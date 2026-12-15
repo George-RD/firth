@@ -7,8 +7,10 @@ specification and the VM target contract.
 The machine-readable TCB inventory and its fail-closed validator live at
 `specs/tcb-boundary.toml` and `tools/loop/check_tcb_boundary.py`. The inventory
 is the executable companion to this map: every listed output names a trusted
-revalidator and evidence stage, while the conditional SMT policy records when
-the solver may be included in the trusted base.
+revalidator and evidence stage. It lists no trusted solver, because no solver
+result is accepted: the SMT stack is archived (`archive/smt/README.md`,
+`dec.real-software-direction` section 9), and PRD goal G4 is open and not
+claimed.
 
 ## 1. Boundary rule
 
@@ -21,8 +23,9 @@ may add a language meaning by interpreting an implementation detail.
 The component specifications describe checked artefacts and projections of
 that kernel. A component is trustworthy when its required evidence exists and
 its boundary conformance tests pass. It is not thereby added to the trusted
-computing base. The v0.1 TCB remains the Lean kernel, the pinned SMT solver
-where an accepted `unsat` result is used, and the VM. The reference
+computing base. The v0.1 TCB is the Lean kernel and the VM; no SMT solver is
+in it while no solver result is accepted (`dec.real-software-direction`
+section 9). The reference
 interpreter is the executable witness of the kernel semantics; the
 differential harness detects disagreement rather than becoming a second
 semantic authority.
@@ -52,11 +55,13 @@ The dependency order is a partial order aligned with the implementation edges
 in `cairn.blueprint`. Arrows below use Cairn's direction: `A -> B` means
 component A requires prerequisite B.
 
+The SMT boundary that the elaborator once required is archived
+(`archive/smt/README.md`).
+
 ```text
 surface/type rules -> frozen kernel specification
 reference interpreter -> frozen kernel specification
-SMT boundary -> frozen kernel specification
-elaborator -> surface/type rules, SMT boundary, frozen kernel specification
+elaborator -> surface/type rules, frozen kernel specification
 VM target -> reference interpreter
 compiler -> frozen kernel specification, VM target
 differential harness -> compiler, reference interpreter

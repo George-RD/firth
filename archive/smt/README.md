@@ -18,7 +18,8 @@ the scripts that kept them: the SMT proof bindings and source envelope
 (`tools/loop/check_smt_attestation.py`), and the governed proof-module
 manifest (`src/elaborator/refinement-proof-module.sha256`, kept by
 `tools/loop/update_proof_manifest.py`), plus a CI job that fetched the pinned
-solver on an ARM runner.
+solver on an ARM runner. That job is kept verbatim, outside `.github` so it
+does not run, in `ci/smt-pinned-solver.yml`.
 
 Paths below this directory are the paths the files had in the repository.
 
