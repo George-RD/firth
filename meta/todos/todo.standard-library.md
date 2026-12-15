@@ -44,6 +44,7 @@ proved words.
 `todo.text-values`, `todo.first-class-data`,
 `todo.quotation-typed-parameters`, `todo.generic-words`,
 `todo.data-declarations-and-match` and, for its cases, `todo.firth-command`;
-its last criterion also needs `todo.real-programs` and `todo.world-io`. Gaps reported by
+the criterion that programs use the library also needs `todo.real-programs`,
+whose programs need `todo.world-io`. Gaps reported by
 S7 authors (`todo.harder-tier-sequence-gaps`, `eval/s7/README.md`): slice,
 concat, min, max, abs, Bool equality, short-circuit and/or.

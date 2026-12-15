@@ -143,7 +143,10 @@ it said so. Those are what a parser, a tree or a list of names need.
   UTF-8. Operations by byte are primitives (length, byte at, slice, concat,
   equality, order, to and from `Seq Int`); anything that can be written in
   Firth over those is a library word, not a primitive. That boundary is a
-  rule of this decision: `Γ` holds only what Firth cannot express.
+  rule of this decision for the primitives it adds: one is admitted only
+  where Firth cannot express the operation, or can express it only element
+  by element where a host does it in one step. The primitives `Γ` already
+  has stay (section 10).
 - Structural equality is a primitive on every data type.
 
 ### 3. The kernel: atoms and rules stay, typing is repaired
@@ -158,9 +161,11 @@ it said so. Those are what a parser, a tree or a list of names need.
   row of the primitive's signature, as (WORD) does for a word. As written, a
   primitive is typed only on a stack that is exactly its signature's input,
   with nothing beneath its arguments that the signature's row does not
-  name. The specification's own section 7 already writes an effectful
-  primitive's signature over a schematic `Σ`, which is the reading the
-  erratum makes explicit. No other typing rule changes.
+  name. This is a change to the rule as written, not a restatement of it.
+  The specification's section 7 supports it: it writes an effectful
+  primitive's signature over a schematic `Σ`
+  (`Σ · World^linear · args → Σ · World^linear · results`), which has a use
+  only if (PRIM) instantiates that `Σ`. No other typing rule changes.
 - The mechanised `AtomTyping` rules for `word` and `prim` gain that row
   instantiation: (WORD)'s as the specification already has it, and (PRIM)'s
   by the erratum. Preservation, progress, determinism and the linearity

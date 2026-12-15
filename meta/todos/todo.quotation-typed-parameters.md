@@ -24,8 +24,9 @@ reported as `firth.elaboration.untracked-local`.
   above that row holds exactly its arguments. Where the word has working
   values or live locals above the row, the elaborator moves them out of the
   way and back (for example with `dip`, or by packing them with `quote` and
-  `compose`); the author does not. The cost in kernel steps of a call made
-  that way is stated in the docs.
+  `compose`); the author does not. The docs state the cost in kernel steps
+  of a call made that way as a function of the number of values moved, and
+  a test checks the measured cost of an example against it.
 - A quotation literal passed to such a word is checked against the declared
   type, with a diagnostic that names the parameter and the mismatch.
 - Erasure reads declared effects, so a local bound to a quotation whose type
@@ -34,8 +35,9 @@ reported as `firth.elaboration.untracked-local`.
 - Linearity uses the kernel's two usages. A quotation that captures a
   linear value is `linear`. A parameter the word calls more than once, or
   duplicates or drops, must be `many`; a `linear` quotation parameter is
-  consumed by one `call` or `dip`, and the checker enforces that through a
-  parameter as it does elsewhere.
+  used at most once (`call`, `dip` and `compose` consume it, or the word
+  passes it on), and the checker enforces that through a parameter as it
+  does elsewhere.
 - Examples with hand-written expected results: `each`, `fold` and `map-int`
   over `Seq Int` written in Firth and used at two call sites each, with
   locals live at the callback call. Refused cases: a quotation of the wrong

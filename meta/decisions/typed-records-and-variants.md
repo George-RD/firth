@@ -16,7 +16,8 @@ date: 2026-10-13
 > locals, the flat host boundary, the erased costs and the work order. The
 > sections that describe those are marked below and kept as the record.
 > The declaration syntax, the naming rules, the generated operation names
-> and the nominal checks stand.
+> and the nominal checks stand; `todo.data-declarations-and-match` extends
+> the syntax with type parameters, which this record does not have.
 
 ## Context
 

@@ -38,4 +38,5 @@ working todo for generic words (its flat-erasure criteria no longer apply;
 its criteria for type parameters on declarations moved to
 `todo.data-declarations-and-match`). Needs `todo.text-values`,
 `todo.type-expression-trees`, `todo.quotation-typed-parameters` and
-`todo.first-class-data`.
+`todo.first-class-data`, which lands with
+`todo.kernel-typing-row-instantiation` as work order line 7.

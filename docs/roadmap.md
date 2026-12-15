@@ -95,7 +95,7 @@ line whose needs have landed and that no open PR owns (`AGENTS.md` rule 16).
 | 8 | Quotation types in effects; type variables and monomorphisation | `todo.quotation-typed-parameters`, `todo.generic-words` | 4, 7 |
 | 9 | Data declarations and `match` on the new values | `todo.data-declarations-and-match` | 4, 7; type parameters need 8 |
 | 10 | The standard library, the R6 programs, the documents rewritten for the larger language, and the R8 task set | `todo.standard-library`, `todo.real-programs`, `todo.s7-real-software-tier` | 3, 5, 6, 8, 9 |
-| 11 | The kernel checker that connects the elaborator to the metatheory | `todo.kernel-checked-elaboration` | 3, 7; its last criterion closes after 10 |
+| 11 | The kernel checker that connects the elaborator to the metatheory | `todo.kernel-checked-elaboration` | 3, 7; its corpus criterion (the library and the R6 programs pass the checker) closes after 10 |
 
 Also open and independent of the lines above: running the reference
 interpreter under the checked 64-bit registry (`dec.int64-arithmetic`,
@@ -146,7 +146,7 @@ requires its own accepted decision and metatheory checks, not a silent patch.
 Added 30 September 2026 following the maintainer's suggestions. This is planned work,
 not a status change: no goal above moves because of it.
 
-Note of 15 December 2026: the tiers run under this plan are frozen as a
+Note of 15 December 2026: the tiers run so far are frozen as a
 record (`dec.real-software-direction` section 9). The next measurement is
 row R8, on programs of the R6 kind (`todo.s7-real-software-tier`). The rest
 of this section is kept as written.

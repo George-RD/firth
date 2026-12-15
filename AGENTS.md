@@ -102,7 +102,8 @@ inside this repository to the coordinating agent: the session that message
 was addressed to
 (`https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K`;
 `dec.real-software-direction` quotes the message), or a session the
-maintainer names later. No other agent is the coordinator. Changing the
+maintainer names later in this repository (a commit, or a comment from the
+maintainer's account). No other agent is the coordinator. Changing the
 kernel, `Γ` or an acceptance criterion needs an accepted decision record
 approved by the maintainer or that coordinator. A record approved under the
 delegation says so and cites `dec.real-software-direction`, and the PR that

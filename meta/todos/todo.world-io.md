@@ -28,10 +28,12 @@ the compiler, and `World` cannot be reached from source.
   returns) in the kernel specification's `Γ` section and the docs, and each
   primitive has at least one case with a hand-written expected result.
 - The checker's `Γ` already types `send` over `World`, `Handle` and a
-  linear `Bytes`, none of which any target implements (`prim send` is
-  refused with `firth.compile.unsupported-primitive`). The PR either gives
-  them a meaning in this model or removes them, and says which in
-  `spec/surface/syntax.md` and the docs. They are not left as they are.
+  linear `Bytes`. The targets have a `World` value and a `Bytes` value, but
+  none implements `send` (`prim send` is refused with
+  `firth.compile.unsupported-primitive`) and none gives `Handle` a meaning.
+  The PR either gives `send`, `Handle` and `Bytes` a meaning in this model
+  or removes them from `Γ`, and says which in `spec/surface/syntax.md` and
+  the docs. They are not left as they are.
 - The reduction relation is unchanged. Preservation, progress, determinism
   and the linearity theorems hold with the new primitives in each registry,
   with no `sorry`. The linearity contract covers them, so a program cannot
