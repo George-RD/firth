@@ -18,6 +18,12 @@ reported as `firth.elaboration.untracked-local`.
   or an output. A quotation type with no row uses the word's row variable:
   the quotation sees the caller's stack below its arguments and must leave
   it as it was. No higher-rank rows are added.
+- A callback typed at the word's row can be called only when the stack
+  above that row holds exactly its arguments. Where the word has working
+  values or live locals above the row, the elaborator moves them out of the
+  way and back (for example with `dip`, or by packing them with `quote` and
+  `compose`); the author does not. The cost in kernel steps of a call made
+  that way is stated in the docs.
 - A quotation literal passed to such a word is checked against the declared
   type, with a diagnostic that names the parameter and the mismatch.
 - Erasure reads declared effects, so a local bound to a quotation whose type
@@ -27,9 +33,9 @@ reported as `firth.elaboration.untracked-local`.
   `once`, and the checker enforces that through a parameter as it does
   elsewhere.
 - Examples with hand-written expected results: `each`, `fold` and `map-int`
-  over `Seq Int` written in Firth and used at two call sites each. Refused
-  cases: a quotation of the wrong arity, one that changes the stack below,
-  one called twice when `once`.
+  over `Seq Int` written in Firth and used at two call sites each, with
+  locals live at the callback call. Refused cases: a quotation of the wrong
+  arity, one that changes the stack below, one called twice when `once`.
 - `spec/surface/syntax.md` and `dec.type-system-specification`'s description
   agree with what is built; the docs describe it (S7 inputs, said in the
   PR).

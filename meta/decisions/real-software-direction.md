@@ -27,10 +27,12 @@ A survey of `main` at df11e2c (9 to 15 December 2026, eight read-only
 reports, each citing files and lines) found the following. Each is the reason
 for one part of the decision.
 
-1. **Values.** A Firth value is an `Int`, a `Bool`, a `Seq Int` or a
+1. **Values.** A Firth data value is an `Int`, a `Bool`, a `Seq Int` or a
    `Seq Bool` (`Literal` and `BaseType` in
-   `src/interpreter/Firth/Interpreter.lean`). There is no text, no record, no
-   nested sequence. Text and character literals parse and are then refused
+   `src/interpreter/Firth/Interpreter.lean`; the definitions also have a
+   unit, which no source program can produce, and the world, and a
+   quotation is a value too). There is no text, no record, no nested
+   sequence. Text and character literals parse and are then refused
    (`firth.elaboration.unsupported-literal`).
 2. **Effects.** A program's only input and output is a JSON stack given to
    `tools/loop/firth_run.py`. `prim send` type-checks and is refused by the
@@ -48,7 +50,8 @@ for one part of the decision.
    task writers reported the same gaps: no records, tuples or nested
    sequences, no text, no slice or concat, no multi-way branch, a step budget
    that shaped the task set (`todo.harder-tier-sequence-gaps`,
-   `eval/s7/README.md`).
+   `eval/s7/README.md`). The figures are in
+   `eval/s7/harder/runs/2026-10-11-scored/results.md`.
 5. **Kernel metatheory.** Preservation, progress and determinism are proved
    for any `Γ` meeting a stated contract, but the mechanised typing rules for
    words and primitives have no row instantiation: `AtomTyping.prim` types
@@ -154,7 +157,9 @@ it said so. Those are what a parser, a tree or a list of names need.
   row of the primitive's signature, as (WORD) does for a word. As written, a
   primitive is typed only on a stack that is exactly its signature's input,
   with nothing beneath its arguments that the signature's row does not
-  name. No other typing rule changes.
+  name. The specification's own section 7 already writes an effectful
+  primitive's signature over a schematic `Σ`, which is the reading the
+  erratum makes explicit. No other typing rule changes.
 - The mechanised `AtomTyping` rules for `word` and `prim` gain that row
   instantiation: (WORD)'s as the specification already has it, and (PRIM)'s
   by the erratum. Preservation, progress, determinism and the linearity
@@ -221,10 +226,21 @@ This amends `dec.type-system-specification`, which already describes both.
 
 ### 7. Integers
 
-`dec.int64-arithmetic` is accepted with its recommended option: the
-reference runner uses the checked registry, so `+`, `-`, `*` and `div` fault
-outside the signed 64-bit range on both hosts, and overflow is defined
-behaviour that the two hosts agree on.
+`dec.int64-arithmetic` is accepted with its recommended option 2, all of it
+as that record lists it:
+
+- the reference runner uses the checked registry, so `+`, `-`, `*` and `div`
+  fault outside the signed 64-bit range on both hosts, and overflow is
+  defined behaviour that the two hosts agree on;
+- `seq-int.len` and `seq-bool.len` are checked too, and fault on a length of
+  2^63 or more;
+- the reference runner refuses integer literals and starting-stack values
+  outside the range, as the target does;
+- the two recorded allocator contracts gain a precondition that their
+  sequences are shorter than 2^63 elements. That record says this narrows a
+  recorded contract and is part of what is approved. It is approved here. It
+  narrows no goal, since a valid batch has at most 64 requests, but the
+  evidence text in the S5 row changes with it, in its own PR (rule 1).
 
 ### 8. Elaborator
 
@@ -255,8 +271,10 @@ own decision and a blocker that the in-place route cannot pass.
   and todos keep their place and format under `meta/`.
 - The S7 tiers run so far are frozen as a record. Their Firth references
   stay in CI as regression tests while the language stays additive.
-  Calibration 4 is void under its own rule, since `src/` now changes, and is
-  not run. PR #262 is closed. The next S7 measurement is R8.
+  Calibration 4 has not run. Under its own rule
+  (`eval/s7/harder/next-run/calibration.md`) its result would be reported
+  as stale and its selection not used once `src/` changes, so it is not
+  run. PR #262 is closed. The next S7 measurement is R8.
 - PRs #261 and #263 (flat-erased records) are closed. Their declaration
   parser, name reservation and declaration checks are reused in the data
   work.
@@ -264,7 +282,13 @@ own decision and a blocker that the in-place route cannot pass.
 ### 10. Compatibility
 
 The language stays additive: a program that checks and runs at df11e2c keeps
-its meaning. Proof records are re-keyed when the encoding of a value
+its meaning, with two named exceptions, both of which bring a run closer to
+the specification. Under section 7 the reference interpreter stops where the
+VM already stops (overflow, an out-of-range literal or starting value, a
+length of 2^63 or more), so the reference result of such a run changes and
+its VM result does not. Under section 6 a run that stopped at the fuel cap
+or at 256 frames goes on under the production executor; the conformance
+executor keeps both stops. Proof records are re-keyed when the encoding of a value
 changes, and the proofs are updated in the same PR; no proved contract is
 dropped to land a change, and S5 stays Met only while its proofs stand.
 

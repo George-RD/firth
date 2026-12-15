@@ -21,7 +21,7 @@ the consumers that decide what the language and its library need.
      report the position of a syntax error);
   3. a CSV aggregator (group by a column, sum and count another, sorted
      output);
-  4. an expression calculator with a tokenizer, a recursive-descent parser
+  4. an expression calculator with a tokeniser, a recursive-descent parser
      and an evaluator over 64-bit integers, reporting overflow and division
      by zero;
   5. the inventory allocator taking ID strings, with the host's base-65

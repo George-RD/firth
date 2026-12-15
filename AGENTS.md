@@ -98,14 +98,20 @@ The reasons are in `dec.agent-development-rules`.
     edit files another open PR is changing; coordinate instead.
 
 **Who decides.** On 9 December 2026 the maintainer delegated decisions
-inside this repository to the coordinating agent
-(`dec.real-software-direction` quotes the delegation). Changing the kernel,
-`Γ` or an acceptance criterion needs an accepted decision record approved by
-the maintainer or that coordinator; an implementing agent does not approve
-its own. Reviving the archived loop and anything outside this repository
-still need the maintainer, who can reverse any decision. When there is
-nothing assigned, pick the first open line of the roadmap's work order (M4)
-that no open PR owns.
+inside this repository to the coordinating agent: the session that message
+was addressed to
+(`https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K`;
+`dec.real-software-direction` quotes the message), or a session the
+maintainer names later. No other agent is the coordinator. Changing the
+kernel, `Γ` or an acceptance criterion needs an accepted decision record
+approved by the maintainer or that coordinator. A record approved under the
+delegation says so and cites `dec.real-software-direction`, and the PR that
+adds it still gets the independent review of rule 14, which checks the
+decision as well as the diff. An implementing agent does not approve its
+own. Reviving the archived loop and anything outside this repository still
+need the maintainer, who can reverse any decision. When there is nothing
+assigned, pick the first open line of the roadmap's work order (M4) whose
+needs have landed and that no open PR owns.
 
 ## Project Overview
 
@@ -174,9 +180,6 @@ CI is authoritative.
   `CLAUDE.md`. A change to any of them changes what the next run measures:
   say so in the PR, and record in the run's notes which version its authors
   saw.
-- **Every source file (tests included) must fall under a module `path` in
-  `cairn.blueprint`.** If none fits, extend a module's paths or declare a new
-  module before writing the file.
 - `tools/loop/` holds the runner and product checks; it kept its name
   because `src/` refers to its paths. `archive/loop/` is frozen (rule 5).
 
@@ -192,11 +195,9 @@ CI is authoritative.
   (`dec.agent-development-rules`); the rules above and the PR description
   are enough.
 
-<!-- cairn:agent-guide-begin -->
 ## Cairn orientation
 
 Decisions and todos under `meta/` are in cairn's format, and
 `.cairn/AGENTS.md` describes the tool. Using it is optional. A change does
 not have to update `cairn.blueprint` (`dec.real-software-direction` section
 9); the architecture map may lag the code, so read the code.
-<!-- cairn:agent-guide-end -->

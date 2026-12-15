@@ -79,8 +79,9 @@ a discharged contract and a successful test run are different evidence.
 
 The M4 order, from `dec.real-software-direction` section 11. Each line is
 one or more PRs from `main` with tests, docs and planted bugs. Lines that do
-not depend on each other run in parallel. Pick the first line that is open
-and not owned by another open PR (`AGENTS.md` rule 16).
+not depend on each other run in parallel. "Needs" lists the lines that must
+have landed for a line's acceptance criteria to be met. Pick the first open
+line whose needs have landed and that no open PR owns (`AGENTS.md` rule 16).
 
 | # | Work | Todo | Needs |
 | --- | --- | --- | --- |
@@ -88,13 +89,13 @@ and not owned by another open PR (`AGENTS.md` rule 16).
 | 2 | Text values end to end | `todo.text-values` | |
 | 3 | The `firth` command over what exists | `todo.firth-command` | |
 | 4 | Type expressions as trees in the elaborator | `todo.type-expression-trees` | |
-| 5 | World state and the I/O primitives, scripted and real hosts, the entry convention | `todo.world-io` | 2 |
+| 5 | World state and the I/O primitives, scripted and real hosts, the entry convention | `todo.world-io` | 2, 3 |
 | 6 | The VM's production executor, limits and shared values | `todo.vm-production-executor` | |
 | 7 | Kernel typing with row instantiation; the primitive key; generic sequences and declared data in `Γ`, compiler, proofs and VM | `todo.kernel-typing-row-instantiation`, `todo.first-class-data` | 2 |
 | 8 | Quotation types in effects; type variables and monomorphisation | `todo.quotation-typed-parameters`, `todo.generic-words` | 4, 7 |
 | 9 | Data declarations and `match` on the new values | `todo.data-declarations-and-match` | 4, 7 |
-| 10 | The standard library, the R6 programs, the documents rewritten for the larger language, and the R8 task set | `todo.standard-library`, `todo.real-programs`, `todo.s7-real-software-tier` | 5, 8, 9 |
-| 11 | The kernel checker that connects the elaborator to the metatheory | `todo.kernel-checked-elaboration` | 7 |
+| 10 | The standard library, the R6 programs, the documents rewritten for the larger language, and the R8 task set | `todo.standard-library`, `todo.real-programs`, `todo.s7-real-software-tier` | 3, 5, 6, 8, 9 |
+| 11 | The kernel checker that connects the elaborator to the metatheory | `todo.kernel-checked-elaboration` | 3, 7; its last criterion closes after 10 |
 
 Also open and independent of the lines above: running the reference
 interpreter under the checked 64-bit registry (`dec.int64-arithmetic`,
@@ -144,6 +145,11 @@ requires its own accepted decision and metatheory checks, not a silent patch.
 
 Added 30 September 2026 following the maintainer's suggestions. This is planned work,
 not a status change: no goal above moves because of it.
+
+Note of 15 December 2026: the tiers run under this plan are frozen as a
+record (`dec.real-software-direction` section 9). The next measurement is
+row R8, on programs of the R6 kind (`todo.s7-real-software-tier`). The rest
+of this section is kept as written.
 
 **Is Firth worth reaching for?** Runs 1 to 4 scored Python on the same
 tasks, and it was at the ceiling each time for both Sonnet and Haiku (22 of
