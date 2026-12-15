@@ -32,9 +32,10 @@ also moves.
   it had two uses and both served the solver: it authenticated the seven
   built modules a solver proof was checked against, and, once all seven had
   authenticated, it stamped the discharge record with the first hash in the
-  manifest (the `Refinement` module's). Those modules are still built from
-  source on every run of CI and stay under the zero-admit check and the
-  axiom audit.
+  manifest (the `Refinement` module's). The four named here that are not
+  archived (`StackEffect`, `Erasure`, `Parser` and `Interpreter`) are still
+  built from source on every run of CI and stay under the zero-admit check
+  and the axiom audit.
 - A source refinement annotation is still refused with
   `firth.refinement.unsupported-source`, checked by a test outside the
   archive that `lake test` runs. The pipeline's
