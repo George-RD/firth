@@ -80,9 +80,10 @@ binding references are:
    that freeze and states that a mismatch is a VM defect.
 3. The elaborator consumes the frozen stack and usage rules. Its public
    contract is `(WordType, Spec)`, while the kernel dictionary stores only the
-   erased `(WordType, Program)` pair. The refinement service follows
-   `spec/smt/refinement-discharge-architecture.md` and
-   `dec.refinement-discharge-architecture`.
+   erased `(WordType, Program)` pair. No refinement service exists: the
+   design in `dec.refinement-discharge-architecture` and its SMT
+   implementation were archived unreached (`archive/smt/README.md`), and PRD
+   goal G4 is open.
 4. The diagnostic envelope carries elaborator and discharge results without
    exposing kernel constructors, solver traces, or internal ASTs. Its wire
    compatibility rules are fixed by `dec.agent-diagnostic-envelope`.

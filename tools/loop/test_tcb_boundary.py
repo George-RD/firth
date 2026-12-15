@@ -92,15 +92,15 @@ class TcbBoundaryTests(unittest.TestCase):
         manifest["source_spec"] = "../outside-spec.md"
         self.assert_fails_with(manifest, "safe repository-relative path")
 
-    def test_structured_smt_policy_is_required(self) -> None:
+    def test_an_smt_solver_cannot_rejoin_the_trusted_base_silently(self) -> None:
+        # The SMT stack is archived (archive/smt/README.md): nothing accepts a
+        # solver result, so a trusted solver row is refused until a decision
+        # changes the pinned set.
         manifest = deepcopy(self.manifest)
-        manifest["smt_policy"]["accepted_result"] = "sat"
-        self.assert_fails_with(manifest, "accepted_result must be unsat")
+        manifest["trusted_components"].append(
+            {"id": "smt-solver", "name": "Pinned SMT solver", "condition": "unsat only"})
+        self.assert_fails_with(manifest, "trusted components must be exactly lean-kernel, vm")
 
-    def test_non_string_smt_terms_fail_closed(self) -> None:
-        manifest = deepcopy(self.manifest)
-        manifest["smt_policy"]["required_terms"].append(1)
-        self.assert_fails_with(manifest, "required_terms must be exactly")
     def test_unclassified_output_fails_closed(self) -> None:
         manifest = deepcopy(self.manifest)
         manifest["components"][0]["outputs"][0]["accepted_by"] = []
@@ -110,22 +110,6 @@ class TcbBoundaryTests(unittest.TestCase):
         manifest = deepcopy(self.manifest)
         manifest["stages"][0]["evidence_paths"] = ["does-not-exist"]
         self.assert_fails_with(manifest, "stage evidence path missing")
-
-    def test_smt_policy_cannot_become_unconditional(self) -> None:
-        manifest = deepcopy(self.manifest)
-        manifest["smt_policy"]["solver_pinned"] = False
-        self.assert_fails_with(manifest, "smt_policy.solver_pinned must be true")
-
-    def test_smt_required_terms_are_pinned(self) -> None:
-        manifest = deepcopy(self.manifest)
-        manifest["smt_policy"]["required_terms"] = [
-            "unsat",
-            "content-addressed",
-            "Lean",
-            "rechecked",
-        ]
-        self.assert_fails_with(manifest, "required_terms must be exactly")
-
 
     def test_nested_stage_checker_values_fail_closed(self) -> None:
         manifest = deepcopy(self.manifest)
