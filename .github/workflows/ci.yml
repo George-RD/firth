@@ -126,6 +126,12 @@ jobs:
         run: python3 tools/loop/check_language_examples.py 2>&1 | tee /tmp/language-examples.log
       - name: Run example programs on both hosts against expected results
         run: python3 examples/programs/check_programs.py 2>&1 | tee /tmp/language-programs.log
+      - name: Build the firth command, run the example cases through it and run its tests
+        run: |
+          (cd src/runtime/vm && cargo build --release --locked)
+          lake build firth firthCliTest
+          .lake/build/bin/firth test examples/programs/cases.json 2>&1 | tee /tmp/language-firth-test.log
+          .lake/build/bin/firthCliTest 2>&1 | tee /tmp/language-firth-cli.log
       - name: Check the frozen S7 MVP authoring tasks and their Firth references
         run: python3 eval/s7/test_mvp.py 2>&1 | tee /tmp/language-s7-mvp.log
       - name: Check that the S7 author tool-list check refuses planted logs

@@ -797,6 +797,21 @@ private def stableWarningCode (code : String) : String :=
   | "STACK_JUGGLE" => "firth.elaboration.stack-juggle"
   | _ => "firth.elaboration.warning"
 
+/-- The diagnostic code of a lint warning the erasure reports as `code`. -/
+def warningDiagnosticCode (code : String) : String := stableWarningCode code
+
+/-- A plain-language sentence and a hint for a lint warning the erasure
+reports as `code` in `word`. A warning never refuses a program. -/
+def warningExplanation (code word : String) : String × String :=
+  match code with
+  | "LOCAL_DEPTH" =>
+      (s!"This `locals` block in `{word}` binds more than four names.",
+       "A word that needs this many named values is often clearer split into smaller words.")
+  | "STACK_JUGGLE" =>
+      (s!"Once its locals are erased, the body of `{word}` has more than four stack operations (`dup`, `drop`, `swap`, `pick`, `roll`, `dip`) in a row.",
+       "Naming the values with `locals`, or moving part of the body into its own word, usually reads better.")
+  | other => (s!"The checker reported lint `{other}` in `{word}`.", "")
+
 def erasureWarningEnvelope (context : EmissionContext)
     (warning : Firth.Elaborator.LintWarning) : Envelope :=
   let code := stableWarningCode warning.code

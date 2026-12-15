@@ -22,18 +22,28 @@ Do not substitute an arbitrary Lean version: proof-module identities are
 verified against the pinned build. Rust's pin includes rustfmt and clippy.
 
 ```sh
-python3 --version
 lake --version
 cargo --version
 lake build
-(cd src/runtime/vm && cargo build --locked)
+(cd src/runtime/vm && cargo build --release --locked)
 ```
 
-Run commands from the repository root. The runner rebuilds its three Lean
-adapters and the Rust executable incrementally before use. Build messages do
-not contaminate its JSON output. No external SMT solver is needed for the
-pure examples below. The CI workflow tests the source build on Ubuntu 24.04;
-other environments must pass the same gates before their results are trusted.
+`lake build` builds the `firth` command at `.lake/build/bin/firth`; the
+cargo step builds the VM it runs programs on. Put the command on your path,
+or call it by that path:
+
+```sh
+export PATH="$PWD/.lake/build/bin:$PATH"
+firth --version
+```
+
+`firth` does not build anything itself. After changing the toolchain, run
+`lake build` (and the cargo step, for a VM change) again. It finds the VM as
+`--vm <path>`, else `$FIRTH_VM`, else the release build and then the debug
+build under `src/runtime/vm/target` of the checkout it was built in. No
+Python and no external SMT solver is needed for the examples below. The CI
+workflow tests the source build on Ubuntu 24.04; other environments must
+pass the same gates before their results are trusted.
 
 ## First program
 
@@ -51,24 +61,44 @@ The body runs left to right. `41` and `1` push values; `prim +` consumes both
 and pushes their sum. `^many` means a value can be copied or discarded.
 
 ```sh
-python3 tools/loop/firth_run.py check add.firth
-python3 tools/loop/firth_run.py run add.firth --entry main
+firth check add.firth
+firth run add.firth --entry main
 ```
+
+`check` prints `add.firth: ok (1 word checked and compiled, 0 warnings)`.
+`run` prints the final stack as one JSON array, bottom to top:
+
+```json
+[42]
+```
+
+`check` checks every definition and then compiles every word, so a word the
+portable compiler cannot lower (such as one using `prim send`) is refused by
+`check` too. A refusal is printed with the file, line and column, the source
+line with a caret under the error, the message, the hint and the diagnostic
+code, as here:
+
+```text
+add.firth:3:15: error: `prim +` in `main` takes 2 values (Int, Int), bottom to top, but only 1 value is on the stack before it: the result of `prim +` (Int). `main` declares no inputs, but its body takes 1 input.
+ 3 |   41 1 prim + prim +;
+   |               ^^^^^^
+  word: main
+  hint: Push the missing value before `prim +`, or take it as an input in the signature.
+  code: firth.type.stack-underflow
+
+add.firth: refused (1 error)
+```
+
+That is what `check` prints if the body had an extra `prim +`
+(`41 1 prim + prim +;`); it exits with status 1.
+
+Lines and columns start at 1 and count characters, not bytes. Warnings are
+printed the same way and do not fail the check. `firth check --json` prints
+the checker's JSON diagnostic envelopes instead.
 
 A program with imports is loaded from the source file's directory. `--root DIR`
 (accepted by `check`, `run` and `test`) names another source root, for imports
 that use `..` to reach files above it.
-
-The run result is a JSON object containing:
-
-```json
-{"status":"success","command":"run","entry":"main","stack":[42]}
-```
-
-The actual object also includes `words`, `fuel`, `kernel_cost` and `vm_cost`.
-The example above shows the result fields to inspect, not the entire output.
-`check` validates definitions but does not establish that every feature has a
-portable compiler implementation. `run` also compiles and executes.
 
 ## Inputs, multiple words and branches
 
@@ -113,26 +143,21 @@ Brackets create a quotation: code that runs only when called or selected.
 quotation for `true`, or the second for `false`.
 
 ```sh
-python3 tools/loop/firth_run.py check examples/mvp/choose-increment.firth
-python3 tools/loop/firth_run.py run examples/mvp/choose-increment.firth \
-  --entry main --stack '[41, true]'
-python3 tools/loop/firth_run.py run examples/mvp/choose-increment.firth \
-  --entry main --stack '[41, false]'
+firth check examples/mvp/choose-increment.firth
+firth run examples/mvp/choose-increment.firth --entry main --stack '[41, true]'
+firth run examples/mvp/choose-increment.firth --entry main --stack '[41, false]'
 ```
 
-These runs return stacks `[42]` and `[41]`. JSON stack values are written
-bottom to top. Booleans must be JSON `true` and `false`, not strings. The
-runner checks the supplied values against the selected word's declared input
+These runs print `[42]` and `[41]`. JSON stack values are written
+bottom to top. Booleans must be JSON `true` and `false`, not strings. `run`
+checks the supplied values against the selected word's declared input
 types before executing.
 
 The entry is explicit. It can precede a helper, follow it, or itself be a
 helper. A final unused definition does not become the entry by accident.
-The checked dictionary, including the entry itself, is passed to the
-reference interpreter so ordinary calls and recursion resolve consistently.
 
 ```sh
-python3 tools/loop/firth_run.py run examples/mvp/choose-increment.firth \
-  --entry increment --stack '[9]'
+firth run examples/mvp/choose-increment.firth --entry increment --stack '[9]'
 ```
 
 That returns `[10]`. A qualified entry uses its full source name, such as
@@ -157,68 +182,94 @@ ownership model; the support table below takes precedence for this runner.
 
 ## Saved regression tests
 
-The same public runner can check saved input/output cases against both the VM
-and reference interpreter:
+Keep a program's cases in a case file beside it, written by hand, and run
+them with `firth test`:
 
 ```sh
-python3 tools/loop/firth_run.py test examples/mvp/choose-increment.tests.json
+firth test examples/mvp/choose-increment.cases.json
 ```
 
-A suite uses the following format. `source` is relative to the suite file,
-not the current working directory. Every case names its entry explicitly.
+`firth test prog.firth` reads `prog.cases.json` beside it. A case file is
+JSON in the format `firth.cases.v1`:
 
 ```json
 {
-  "schema": "firth.tests.v1",
+  "schema": "firth.cases.v1",
   "source": "choose-increment.firth",
   "cases": [
-    {"name": "increment when true", "entry": "main", "stack": [41, true], "expected_stack": [42]},
-    {"name": "keep value when false", "entry": "main", "stack": [41, false], "expected_stack": [41]},
-    {"name": "call helper directly", "entry": "increment", "stack": [9], "expected_stack": [10]}
+    {"name": "increment when true", "entry": "main", "stack": [41, true], "expect": [42]},
+    {"name": "keep value when false", "entry": "main", "stack": [41, false], "expect": [41]},
+    {"name": "call helper directly", "entry": "increment", "stack": [9], "expect": [10]}
   ]
 }
 ```
 
-A suite must have 1 to 128 cases with unique non-empty names, fit within
-1,048,576 UTF-8 bytes, and use at most 256 values per input or expected stack.
-Both stacks use the portable integers, Booleans and sequences listed below;
-`true` never matches `1`. Unknown or duplicate JSON fields, invalid values and empty suites
-are rejected before a build. Absolute source paths are not accepted. Relative
-paths such as `../src/component.firth` are supported.
+The file's members are `schema` (required), `cases` (required, at least
+one), `source` (the source every case uses unless it names its own), `root`
+(the source root imports resolve under; default: the case file's directory)
+and `comment`. Paths are relative to the case file, never absolute.
 
-The toolchain builds once per suite. Each case then checks and compiles the
-source in a separate scratch workspace, compares both hosts, and checks the
-expected stack. A failure does not skip later cases. `--fuel` has the same
-bounds as `run` and applies separately to every case. Exhaustion is a failure,
-not a passing test. Version 1 does not support expected-error cases or skips.
+Each case has `entry`, `stack` (the starting stack, bottom to top), an
+optional `name`, `source` and `fuel` (default 100,000, at most 1,000,000),
+and exactly one expected outcome:
 
-A completed suite prints one `firth.test-results.v1` JSON report to stdout with
-`status`, `passed`, `failed` and ordered `cases`. Its exit code is `0` only when
-all cases pass, otherwise `1`. Invalid input or a setup/build failure instead
-prints a JSON error to stderr and exits `1`; command usage errors exit `2`.
-Each completed execution retains its `trace_comparison` label. A matching
-expected stack does not upgrade unsupported quotation-trace comparison to
-agreement, prove a source contract or establish compiler correctness.
+| Member | The case passes when |
+| --- | --- |
+| `expect` | every executor finishes with this stack, bottom to top. Values are compared with their types, so `true` never matches `1`. |
+| `expect_trap` | every executor stops with this fault, such as `"primitive-fault"`. Fuel exhaustion is never an expected outcome. |
+| `expect_error` | the checker or the compiler refuses the program, and one of its diagnostics has exactly this code, such as `"firth.type.branch-mismatch"`. |
+
+Unknown or duplicate members, a case with no expected outcome or with two,
+and invalid values are refused before anything runs.
+`examples/programs/cases.json` is a case file for every example program
+there. The earlier `firth.tests.v1` suites (with `expected_stack`) are read
+too.
+
+Every case that compiles runs on three executors: the Rust VM, the Lean model
+of the target semantics, and the Lean reference interpreter. They must agree
+on the status, the fault, the final stack, the cost and the trace, as
+`tools/loop/mvp_agent_gate.py` compares them. `firth test` prints one line
+per case and a summary, and reports three kinds of failure apart:
+
+- `FAIL`: the executors agree, but not with the case (a wrong stack, fault or
+  refusal code), or the case itself is invalid, or every executor ran out of
+  fuel, which is inconclusive.
+- `DIFF`: the executors disagree. Each one's result is printed.
+- `ERROR`: a tool failure, such as a VM that failed to run.
+
+A failure does not skip later cases. A passing case does not prove a source
+contract or establish compiler correctness.
 
 ## Errors and finite execution
 
-Normal successful output is one JSON object on stdout with exit status `0`.
-A source, input, compilation, execution or comparison failure produces a JSON
-error on stderr and exit status `1`. Argument usage errors use argparse's
-message and exit status `2`. Do not interpret a missing result as success.
+`firth` exits with one of these statuses. Do not interpret a missing result
+as success.
+
+| Status | Meaning |
+| --- | --- |
+| 0 | accepted; the run finished; every case passed |
+| 1 | the checker or the compiler refused the program |
+| 2 | `run`: the program trapped, or ran out of fuel |
+| 3 | `test`: a case failed |
+| 4 | `test`: the executors disagreed on a case |
+| 5 | tool failure: a file could not be read, the VM is missing or failed, or an internal error |
+| 64 | usage: bad arguments, an unknown entry word, or a starting stack of the wrong form or type |
+
+For `test`, when several apply, the highest of 5, 4 and 3 is returned.
 
 ```sh
-# Wrong input type: this must fail, not coerce true to 1.
-python3 tools/loop/firth_run.py run examples/mvp/double.firth \
-  --entry main --stack '[true]'
+# Wrong input type: this must fail (status 64), not coerce true to 1.
+firth run examples/mvp/double.firth --entry main --stack '[true]'
 
-# Unknown entry: this must fail, not fall back to another word.
-python3 tools/loop/firth_run.py run examples/mvp/double.firth \
-  --entry missing --stack '[21]'
+# Unknown entry: this must fail (status 64), not fall back to another word.
+firth run examples/mvp/double.firth --entry missing --stack '[21]'
 ```
 
-The default fuel budget is 100,000 steps, and `--fuel` accepts an integer from
-0 to 1,000,000 (the largest budget the VM adapter accepts). Each host records
+`run` runs the VM only. The default fuel budget is 100,000 steps, and
+`--fuel` accepts an integer from 0 to 1,000,000 (the largest budget the VM
+accepts). The VM also refuses a request over 1 MiB, a body over 4096
+instructions, more than 4096 words and call depth over 256. In `test`, each
+host records
 only the first 4096 trace events; later steps still run and are charged, the
 final stack and kernel cost are compared in full, and the trace comparison is
 then reported as `agreed-prefix` rather than `agreed`. Recursive
@@ -250,7 +301,7 @@ and `a b prim mod` the remainder `r` with `a = b*q + r` and `0 <= r < |b|`, so
 overflows on the VM like `prim *`. The reference interpreter's integers are unbounded; the
 finite VM's refusal is not evidence of agreement.
 
-The comparison gate validates every returned scalar before comparing stacks.
+The comparison in `firth test` validates every returned scalar before comparing stacks.
 It rejects malformed values, Boolean/integer payload coercions, and unsupported
 quotation results. Quotations may still be created and consumed inside a
 program, as in the conditional example above. This is not full quotation or
@@ -285,7 +336,7 @@ the row promises or refuses; they are tests, not proofs.
 
 In particular, the `send-once` example in the frozen agent guide describes the
 intended linear-effect surface, not an executable network operation available
-through `firth_run.py`. An unsupported primitive must be rejected by compilation.
+through `firth`. An unsupported primitive must be rejected by compilation.
 
 ## Source guarantees are not inferred from syntax
 
@@ -303,9 +354,10 @@ predicate written in source was translated or discharged. See the
 
 ## What a successful run establishes
 
-The runner checks source, compiles the checked representation, and compares
-successful terminal status, final stack and kernel-comparable cost with the
-Lean reference interpreter. It bounds each execution and compares the two
+`firth run` checks the source, compiles the checked representation and runs
+it on the VM. `firth test` also runs every case on the Lean target semantics
+and the Lean reference interpreter, and compares terminal status, final stack
+and kernel-comparable cost. It bounds each execution and compares the two
 traces event by event after projecting both onto kernel-charged steps: the
 projected lengths and per-step charges must match, and when no intermediate
 stack holds a quotation every stack must be equal (`trace_comparison:
@@ -318,12 +370,13 @@ Non-pure world observations are refused.
 
 The low-level JSON adapters are internal pipeline boundaries. A string such
 as `"checking_state":"checked"` is not an externally authenticated proof.
-Use the source runner rather than constructing purported checked records by
+Use `firth` rather than constructing purported checked records by
 hand. A successful `check` is not a security sandbox for untrusted host code.
 
 For an agent, the working loop is: declare the stack effect, write a small
-word, run `check`, run an explicit entry with representative inputs, and
-inspect both the exit status and JSON. Preserve failing cases as tests. Never
+word, run `firth check`, run an explicit entry with representative inputs
+with `firth run`, and inspect both the exit status and the output. Keep the
+cases in a case file and run `firth test`. Never
 replace an expected output just because the implementation produced another.
 
 ## Reproduce the checks
@@ -350,8 +403,12 @@ their separate source and transcript provenance in the MVP manifest.
 ## Troubleshooting
 
 **`lake` or `cargo` not found:** install elan/rustup, then ensure their binary
-directories are on PATH in the shell running Python. Build from the repository
-root so the checked-in toolchain pins apply.
+directories are on PATH. Build from the repository root so the checked-in
+toolchain pins apply.
+
+**`firth: no firth-vm found`:** build the VM with
+`(cd src/runtime/vm && cargo build --release --locked)`, or name a VM binary
+with `--vm` or `FIRTH_VM`.
 
 **Proof-module hash unavailable or mismatched:** check the Lean pin and use a
 clean build. Do not skip the check or regenerate the committed manifest merely

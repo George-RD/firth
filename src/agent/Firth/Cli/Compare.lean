@@ -1,0 +1,391 @@
+import Lean.Data.Json
+
+/-!
+The agreement check `firth test` applies to the three executors of one case:
+the Rust VM, the Lean target semantics (`firthTargetRun`'s model) and the Lean
+reference interpreter.
+
+It reproduces, on the same JSON observations, what the Python gate compares
+(`tools/loop/mvp_agent_gate.py`): `compare_target_semantics` for the VM
+against the target semantics, and `compare` with `compare_traces` and
+`without_faulting_step` for the reference against the VM. The checks, their
+order and their tolerances are the gate's; each function below names the gate
+function it ports. Two things differ, and only in how a failure is classified,
+never in what is compared:
+
+* The gate is told in advance whether a run must trap (`expected_trap`). Here
+  the executors are compared first and the expectation afterwards, so when
+  both the VM and the reference trap with the same code, that code is the one
+  `compare` is given. When they stop differently that is a disagreement.
+* A run whose result the comparison cannot represent (the target semantics
+  answering `unsupported`, or a quotation in a final stack) is reported as
+  unsupported rather than as a disagreement, since no executor is shown wrong.
+
+The manifest `[comparison]` contract check of `compare` is not ported: it
+guards the Python gate's manifest, and here the comparison is fixed in code.
+-/
+
+namespace Firth.Cli.Compare
+
+open Lean
+
+/-- The largest fuel budget any executor accepts (`firth_vm::MAX_FUEL`). -/
+def maxFuel : Nat := 1000000
+
+/-- The default fuel budget, as the gate's `FUEL`. -/
+def defaultFuel : Nat := 100000
+
+/-- Both hosts record at most this many trace events (`MAX_TRACE_EVENTS`). -/
+def maxTraceEvents : Nat := 4096
+
+def portableIntMin : Int := -9223372036854775808
+def portableIntMax : Int := 9223372036854775807
+
+def traceAgreed : String := "agreed"
+def traceUnsupported : String := "unsupported-quotation-values"
+def tracePrefixAgreed : String := "agreed-prefix"
+
+private def fail (message : String) : Except String α := .error message
+
+/-- The member `key` of an object, or `none`. -/
+def member (value : Json) (key : String) : Option Json :=
+  match value with
+  | .obj values => values.get? key
+  | _ => none
+
+/-- The member names of an object. -/
+def memberNames (value : Json) : List String :=
+  match value with
+  | .obj values => values.toList.map (·.1)
+  | _ => []
+
+/-- Whether an object has exactly the members `names`. -/
+def hasExactly (value : Json) (names : List String) : Bool :=
+  match value with
+  | .obj _ =>
+      let own := memberNames value
+      own.length == names.length && names.all own.contains
+  | _ => false
+
+/-- A JSON integer, as Python's `type(x) is int`: no fraction, no exponent. -/
+def asInt? : Json → Option Int
+  | .num n => if n.exponent == 0 then some n.mantissa else none
+  | _ => none
+
+/-- A JSON array's items. -/
+def asArray? : Json → Option (List Json)
+  | .arr items => some items.toList
+  | _ => none
+
+/-- A JSON string. -/
+def asStr? : Json → Option String
+  | .str value => some value
+  | _ => none
+
+/-- Python's `json.dumps(value, sort_keys=True)` in spirit: a canonical
+compact form for messages and for type-exact comparison. -/
+def canonical (value : Json) : String := value.compress
+
+private def nonNegative? (value : Option Json) : Option Nat :=
+  match value.bind asInt? with
+  | some n => if n ≥ 0 then some n.toNat else none
+  | none => none
+
+/-- Port of `validate_portable_stack`: every value is a literal of type int,
+bool, seq-int or seq-bool with a well-formed payload. -/
+def validatePortableStack (stack : Json) (label : String) : Except String Unit := do
+  let some items := asArray? stack | fail s!"{label}: stack is not an array"
+  for (value, index) in items.zipIdx do
+    let field := s!"{label} stack[{index}]"
+    let some kind := member value "kind" | fail s!"{field}: malformed result value"
+    if kind == .str "quotation" then
+      fail s!"{field}: unsupported quotation result; body/capture equivalence is not implemented"
+    if kind != .str "literal" then
+      fail s!"{field}: unsupported result value kind {canonical kind}"
+    if !hasExactly value ["kind", "literal"] then fail s!"{field}: malformed result value envelope"
+    let some literal := member value "literal" | fail s!"{field}: malformed result literal"
+    let some (.str literalType) := member literal "type" | fail s!"{field}: malformed result literal"
+    if !["int", "bool", "seq-int", "seq-bool"].contains literalType then
+      fail s!"{field}: unsupported result literal type {literalType}"
+    if !hasExactly literal ["type", "value"] then fail s!"{field}: malformed result literal envelope"
+    let payload := (member literal "value").getD .null
+    let inRange (item : Json) : Bool := match asInt? item with
+      | some n => portableIntMin ≤ n && n ≤ portableIntMax
+      | none => false
+    match literalType with
+    | "int" =>
+        if !inRange payload then fail s!"{field}: integer payload must be a signed 64-bit integer"
+    | "seq-int" =>
+        match asArray? payload with
+        | some xs => if !xs.all inRange then
+            fail s!"{field}: Seq Int payload must be an array of signed 64-bit integers"
+        | none => fail s!"{field}: Seq Int payload must be an array of signed 64-bit integers"
+    | "seq-bool" =>
+        match asArray? payload with
+        | some xs => if !xs.all (fun x => x matches .bool _) then
+            fail s!"{field}: Seq Bool payload must be an array of booleans"
+        | none => fail s!"{field}: Seq Bool payload must be an array of booleans"
+    | _ =>
+        if !(payload matches .bool _) then fail s!"{field}: Boolean payload must be true or false"
+
+/-- Port of `validate_pure_world`. -/
+def validatePureWorld (reference target : Json) (name : String) : Except String Unit := do
+  let referencePure := hasExactly reference ["ids"] && member reference "ids" == some (.arr #[])
+  let targetPure := hasExactly target ["bytes"] &&
+    (match (member target "bytes").bind asArray? with
+     | some [byte] => asInt? byte == some 0
+     | _ => false)
+  if !referencePure || !targetPure then
+    fail s!"{name}: effectful or malformed world observations are not supported by the portable comparison"
+
+def referenceEventFields : List String := ["index", "stack", "program", "cost"]
+def targetEventFields : List String :=
+  ["index", "word", "pc", "stack", "cost", "kernel_cost", "image_version", "frames"]
+
+/-- Whether a stack holds a quotation, as `holds_quotation`. -/
+def holdsQuotation (stack : Json) : Bool :=
+  ((asArray? stack).getD []).any fun value => member value "kind" == some (.str "quotation")
+
+/-- Port of `validate_trace`. -/
+def validateTrace (trace : Option Json) (fields charges : List String) (label : String) :
+    Except String (List Json) := do
+  let some events := trace.bind asArray? | fail s!"{label}: trace is not an array"
+  for (event, index) in events.zipIdx do
+    let field := s!"{label} trace[{index}]"
+    if !hasExactly event fields then fail s!"{field}: malformed trace event"
+    if (member event "index").bind asInt? != some (Int.ofNat index) then
+      fail s!"{field}: event index does not match its position"
+    for key in charges do
+      if (nonNegative? (member event key)).isNone then
+        fail s!"{field}: {key} must be a non-negative integer"
+    if ((member event "stack").bind asArray?).isNone then fail s!"{field}: stack is not an array"
+    if fields.contains "kernel_cost" then
+      if (nonNegative? (member event "kernel_cost")).getD 0 > (nonNegative? (member event "cost")).getD 0 then
+        fail s!"{field}: kernel charge exceeds the target charge"
+  pure events
+
+private def charge (event : Json) (key : String) : Nat := (nonNegative? (member event key)).getD 0
+
+/-- Port of `compare_traces`: the two traces projected onto kernel-charged
+steps must have the same length (or, when either reached the trace limit, are
+cut to their common length), the same per-event charges, and, when no
+projected stack holds a quotation, equal stacks. Returns the trace label. -/
+def compareTraces (reference target : Json) (name : String) : Except String String := do
+  let referenceTrace ← validateTrace (member reference "trace") referenceEventFields ["cost"]
+    s!"{name}: reference"
+  let targetTrace ← validateTrace (member target "trace") targetEventFields ["cost", "kernel_cost"]
+    s!"{name}: target"
+  let mut left := referenceTrace.filter (charge · "cost" > 0)
+  let mut right := targetTrace.filter (charge · "kernel_cost" > 0)
+  let truncated := referenceTrace.length == maxTraceEvents || targetTrace.length == maxTraceEvents
+  if truncated then
+    let common := min left.length right.length
+    left := left.take common
+    right := right.take common
+  else if left.length != right.length then
+    fail s!"{name}: kernel-charged trace lengths differ: reference {left.length} against target {right.length}"
+  let place (event : Json) : String :=
+    s!"{canonical ((member event "word").getD .null)}@{canonical ((member event "pc").getD .null)}"
+  for ((l, r), index) in (left.zip right).zipIdx do
+    if charge l "cost" != charge r "kernel_cost" then
+      fail s!"{name}: trace event {index} charges {charge l "cost"} against the VM kernel charge {charge r "kernel_cost"} at {place r}"
+  if (left ++ right).any (fun event => holdsQuotation ((member event "stack").getD .null)) then
+    return traceUnsupported
+  for ((l, r), index) in (left.zip right).zipIdx do
+    let ls := (member l "stack").getD .null
+    let rs := (member r "stack").getD .null
+    validatePortableStack ls s!"{name}: reference trace[{index}]"
+    validatePortableStack rs s!"{name}: target trace[{index}]"
+    if ls != rs then
+      fail s!"{name}: trace event {index} stack {canonical ls} against {canonical rs} at {place r}"
+  pure (if truncated then tracePrefixAgreed else traceAgreed)
+
+/-- Port of `without_faulting_step`: the VM observation at a trap, less the
+event and the charges of the instruction that faulted. -/
+def withoutFaultingStep (target : Json) (name : String) : Except String Json := do
+  let some trace := (member target "trace").bind asArray?
+    | fail s!"{name}: target trace does not end at the faulting instruction"
+  if trace.isEmpty || trace.length ≥ maxTraceEvents then
+    fail s!"{name}: target trace does not end at the faulting instruction"
+  let _ ← validateTrace (some (.arr trace.toArray)) targetEventFields ["cost", "kernel_cost"]
+    s!"{name}: target"
+  let last := trace.getLast!
+  let cost := (member target "cost").getD .null
+  let some lastCost := (member last "cost").bind asInt?
+    | fail s!"{name}: target trap event or cost report is malformed"
+  let some lastKernel := (member last "kernel_cost").bind asInt?
+    | fail s!"{name}: target trap event or cost report is malformed"
+  let some total := (member cost "total").bind asInt?
+    | fail s!"{name}: target trap event or cost report is malformed"
+  let some kernel := (member cost "kernel").bind asInt?
+    | fail s!"{name}: target trap event or cost report is malformed"
+  if lastKernel ≤ 0 then fail s!"{name}: the target's faulting instruction has no kernel charge"
+  let cost := cost.setObjVal! "total" (Json.num (JsonNumber.fromInt (total - lastCost)))
+  let cost := cost.setObjVal! "kernel" (Json.num (JsonNumber.fromInt (kernel - lastKernel)))
+  pure ((target.setObjVal! "trace" (.arr trace.dropLast.toArray)).setObjVal! "cost" cost)
+
+private def statusOf (observation : Json) : Option Json := member observation "status"
+private def trapOf (observation : Json) : Json := (member observation "trap").getD .null
+
+/-- Port of `compare`: terminal status, trap, final stack, kernel cost, world
+purity and the bounded traces of the reference against the VM. With
+`expectedTrap`, both must have trapped with it. Returns the trace label. -/
+def compare (reference target : Json) (name : String) (fuel : Nat)
+    (expectedTrap : Option String := none) : Except String String := do
+  if let some trap := expectedTrap then
+    if trap.isEmpty || trap == "fuel-exhausted" then
+      fail s!"{name}: {trap} cannot be an expected trap"
+  if fuel > maxFuel then fail s!"{name}: fuel must be an integer from 0 to {maxFuel}"
+  for (side, observation) in [("reference", reference), ("target", target)] do
+    if !(observation matches .obj _) then fail s!"{name}: {side} observation is not an object"
+  let exhausted (observation : Json) : Bool :=
+    statusOf observation == some (.str "trap") && trapOf observation == .str "fuel-exhausted"
+  if exhausted reference && exhausted target then
+    fail s!"{name}: both hosts exhausted the budget, which is inconclusive, not agreement"
+  for (side, observation) in [("reference", reference), ("target", target)] do
+    let required := ["status", "trap", "stack", "trace", "cost", "world_observation"]
+    if !required.all (memberNames observation).contains then
+      fail s!"{name}: {side} observation is incomplete"
+    match expectedTrap with
+    | some trap =>
+        if statusOf observation != some (.str "trap") || trapOf observation != .str trap then
+          fail s!"{name}: {side} did not trap with {trap}: {canonical ((statusOf observation).getD .null)} {canonical (trapOf observation)}"
+    | none =>
+        if statusOf observation != some (.str "success") || trapOf observation != .null then
+          fail s!"{name}: {side} did not terminate successfully: {canonical (trapOf observation)}"
+    validatePortableStack ((member observation "stack").getD .null) s!"{name}: {side}"
+  if statusOf reference != statusOf target then
+    fail s!"{name}: status {canonical ((statusOf reference).getD .null)} against {canonical ((statusOf target).getD .null)}"
+  if trapOf reference != trapOf target then
+    fail s!"{name}: trap {canonical (trapOf reference)} against {canonical (trapOf target)}"
+  let referenceStack := (member reference "stack").getD .null
+  let targetStack := (member target "stack").getD .null
+  if referenceStack != targetStack then
+    fail s!"{name}: residual stack {canonical referenceStack} against {canonical targetStack}"
+  for (side, observation) in [("reference", reference), ("target", target)] do
+    let some trace := (member observation "trace").bind asArray?
+      | fail s!"{name}: {side} trace is not an array"
+    if trace.length > min fuel maxTraceEvents then
+      fail s!"{name}: {side} trace is not bounded by the fuel budget and the trace limit"
+  let target ← if expectedTrap.isSome then withoutFaultingStep target name else pure target
+  let referenceCost := (member reference "cost").getD .null
+  let targetCost := (member target "cost").getD .null
+  if !(referenceCost matches .obj _) || !(targetCost matches .obj _) then
+    fail s!"{name}: a cost report is not an object"
+  for (side, report, keys) in [("reference", referenceCost, ["total", "steps"]),
+      ("target", targetCost, ["total", "kernel", "steps"])] do
+    if keys.any (fun key => (nonNegative? (member report key)).isNone) then
+      fail s!"{name}: {side} cost report is malformed"
+  let referenceTotal := charge referenceCost "total"
+  let targetKernel := charge targetCost "kernel"
+  if targetKernel > charge targetCost "total" then fail s!"{name}: kernel cost exceeds target total"
+  if referenceTotal != targetKernel then
+    fail s!"{name}: cost {referenceTotal} against {targetKernel} (target kernel cost)"
+  validatePureWorld ((member reference "world_observation").getD .null)
+    ((member target "world_observation").getD .null) name
+  compareTraces reference target name
+
+/-- Port of `compare_target_semantics`: the VM and the Lean target semantics
+must agree exactly on status, stack, cost (`steps`, `total`, `kernel`), the
+implied word-entry charge, and the trap and its subcode. A semantics run that
+ended `unsupported` never agrees. -/
+def compareTargetSemantics (vm semantics : Json) (name : String) : Except String Unit := do
+  let label := s!"{name} target semantics"
+  if statusOf semantics == some (.str "unsupported") then
+    fail s!"{label}: unsupported by the Lean semantics (trap {canonical (trapOf semantics)}); the VM reported status {canonical ((statusOf vm).getD .null)}, so there is no agreement to check"
+  if statusOf semantics != some (.str "success") && statusOf semantics != some (.str "trap") then
+    fail s!"{label}: status {canonical ((statusOf semantics).getD .null)} is neither success nor trap"
+  if trapOf vm == .str "fuel-exhausted" || trapOf semantics == .str "fuel-exhausted" then
+    fail s!"{label}: a run exhausted its fuel (VM trap {canonical (trapOf vm)}, Lean trap {canonical (trapOf semantics)}), so the comparison is inconclusive"
+  if statusOf vm != statusOf semantics then
+    fail s!"{label}: status differs: VM {canonical ((statusOf vm).getD .null)}, Lean {canonical ((statusOf semantics).getD .null)}"
+  let some vmStack := (member vm "stack").bind asArray?
+    | fail s!"{label}: stack is not an array on both sides"
+  let some leanStack := (member semantics "stack").bind asArray?
+    | fail s!"{label}: stack is not an array on both sides"
+  for index in List.range (max vmStack.length leanStack.length) do
+    let left := (vmStack[index]?.map canonical).getD "<absent>"
+    let right := (leanStack[index]?.map canonical).getD "<absent>"
+    if left != right then
+      fail s!"{label}: stack[{index}] (bottom is 0) differs: VM {left}, Lean {right}"
+  let vmCost := (member vm "cost").getD .null
+  let leanCost := (member semantics "cost").getD .null
+  if !(vmCost matches .obj _) || !(leanCost matches .obj _) then
+    fail s!"{label}: cost is not an object on both sides"
+  for key in ["steps", "total", "kernel"] do
+    let left := (member vmCost key).bind asInt?
+    let right := (member leanCost key).bind asInt?
+    match left, right with
+    | some l, some r => if l != r then fail s!"{label}: cost.{key} differs: VM {l}, Lean {r}"
+    | _, _ => fail s!"{label}: cost.{key} is not an integer on both sides"
+  let steps := ((member leanCost "steps").bind asInt?).getD 0
+  if (member leanCost "instructions").bind asInt? != some steps then
+    fail s!"{label}: Lean cost.instructions is not its cost.steps {steps}"
+  let implied := ((member vmCost "total").bind asInt?).getD 0 - ((member vmCost "steps").bind asInt?).getD 0
+  if (member leanCost "word_entries").bind asInt? != some implied then
+    fail s!"{label}: cost.word_entries differs: VM implies {implied}, Lean {canonical ((member leanCost "word_entries").getD .null)}"
+  match (member leanCost "primitives").bind asInt? with
+  | some p => if p < 0 || p > steps then
+      fail s!"{label}: Lean cost.primitives {p} is not within its steps"
+  | none => fail s!"{label}: Lean cost.primitives is not within its steps"
+  for key in ["trap", "trap_subcode"] do
+    match member vm key, member semantics key with
+    | some l, some r =>
+        if l != r then fail s!"{label}: {key} differs: VM {canonical l}, Lean {canonical r}"
+    | l, _ =>
+        fail s!"{label}: {key} is missing: VM {if l.isSome then "has" else "lacks"} it, Lean {if (member semantics key).isSome then "has" else "lacks"} it"
+
+/-! ## Classifying three observations -/
+
+/-- What three executors agreed on. `stack` is the final (or trapping) stack
+as the VM reported it, already validated as portable values. -/
+structure Agreement where
+  /-- `none` for a run that finished, the trap code for one that trapped. -/
+  trap : Option String
+  stack : Json
+  traceComparison : String
+  kernelCost : Nat
+  vmCost : Nat
+  deriving Inhabited
+
+/-- How the three observations of one case relate. -/
+inductive Verdict where
+  /-- All three agree. -/
+  | agreed (agreement : Agreement)
+  /-- All three ran out of fuel: inconclusive, never agreement. -/
+  | exhausted
+  /-- The executors differ; the message names the first difference. -/
+  | disagreed (message : String)
+  /-- The comparison cannot represent this run, so nobody is shown wrong. -/
+  | unsupported (message : String)
+
+private def exhaustedRun (observation : Json) : Bool :=
+  statusOf observation == some (.str "trap") && trapOf observation == .str "fuel-exhausted"
+
+/-- Classifies the observations of one case. `vm` and `reference` are the
+`firth.observation.v1` responses, `target` the target semantics response.
+Every check of `compareTargetSemantics` and `compare` is applied. -/
+def classify (vm target reference : Json) (name : String) (fuel : Nat) : Verdict :=
+  if statusOf target == some (.str "unsupported") then
+    .unsupported s!"{name}: the Lean target semantics does not support this run (trap {canonical (trapOf target)})"
+  else if [vm, target, reference].all exhaustedRun then .exhausted
+  else if [vm, target, reference].any exhaustedRun then
+    .disagreed s!"{name}: only some executors exhausted the fuel budget"
+  else if [vm, reference].any (fun observation => holdsQuotation ((member observation "stack").getD .null)) then
+    .unsupported s!"{name}: a final stack holds a quotation; body/capture equivalence is not implemented"
+  else
+    match compareTargetSemantics vm target name with
+    | .error message => .disagreed message
+    | .ok () =>
+        if statusOf vm != statusOf reference || trapOf vm != trapOf reference then
+          .disagreed s!"{name}: the VM stopped with {canonical ((statusOf vm).getD .null)} {canonical (trapOf vm)}, the reference with {canonical ((statusOf reference).getD .null)} {canonical (trapOf reference)}"
+        else
+          let trap := asStr? (trapOf vm)
+          match compare reference vm name fuel trap with
+          | .error message => .disagreed message
+          | .ok label =>
+              let cost := (member vm "cost").getD .null
+              .agreed { trap, stack := (member vm "stack").getD (.arr #[]), traceComparison := label,
+                        kernelCost := charge cost "kernel", vmCost := charge cost "total" }
+
+end Firth.Cli.Compare

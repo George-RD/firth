@@ -1,0 +1,475 @@
+import Lean.Data.Json
+import agent.Firth.Cli.Compare
+import agent.Firth.Cli.Pipeline
+import agent.Firth.Cli.Render
+import agent.Firth.Cli.Cases
+
+/-!
+The `firth` command: `check`, `run`, `test`, `help` and `--version`.
+
+The host's part is the one the specification gives it: read files, start the
+executors, print what they answer. Checking, compiling and running are the
+elaborator's, the compiler's and the executors'.
+-/
+
+namespace Firth.Cli
+
+open Lean
+open Firth.Cli.Compare
+open Firth.Cli.Pipeline
+
+def version : String := "0.1.0"
+
+/-! ## Exit statuses -/
+
+def exitOk : UInt32 := 0
+def exitRefused : UInt32 := 1
+def exitTrapped : UInt32 := 2
+def exitCaseFailed : UInt32 := 3
+def exitDisagreed : UInt32 := 4
+def exitToolFailure : UInt32 := 5
+def exitUsage : UInt32 := 64
+
+def helpText : String := "firth " ++ version ++ ": check, run and test Firth programs
+
+Usage:
+  firth check <file> [--root <dir>] [--json]
+  firth run <file> --entry <word> [--stack <json>] [--fuel <n>] [--root <dir>] [--vm <path>]
+  firth test <case-file> [--root <dir>] [--vm <path>]
+  firth help | --help | -h
+  firth --version
+
+check   Checks the program and every file it imports, then compiles every
+        word, so a word the compiler refuses (such as one using `prim send`)
+        is reported too. Errors and warnings are printed with their file,
+        line, column, source line, message, hint and diagnostic code.
+        Warnings do not fail the check. --json prints the checker's or the
+        compiler's JSON answer unchanged instead, or on success
+        {\"status\":\"success\",\"command\":\"check\",\"words\":[...],\"warnings\":[...]}.
+
+run     Checks and compiles the program, runs <word> on the Rust VM, and
+        prints the final stack as one JSON array, bottom to top. --stack gives
+        the starting stack the same way (default []): integers, true/false,
+        and arrays of either (a Seq Int or Seq Bool). It runs the VM only, not
+        the Lean executors; use `firth test` to compare them.
+        Current limits: --fuel is a step budget from 0 to 1000000 (default
+        100000); the VM refuses a request over 1 MiB, a body over 4096
+        instructions, more than 4096 words and call depth over 256.
+
+test    Runs every case in a case file (format firth.cases.v1; see
+        docs/getting-started.md). The case file names its source files. Each
+        case that runs is executed on the VM, on the Lean target semantics and
+        on the reference interpreter, which must agree, and the result is
+        compared with the case's expected stack, fault or refusal. Given
+        <name>.firth, the case file <name>.cases.json beside it is read.
+
+Options:
+  --root <dir>   source root that imports resolve under (default: the
+                 directory of the source file, or for test the case file's
+                 `root`)
+  --vm <path>    the firth-vm binary; else $FIRTH_VM; else the release build,
+                 then the debug build, under this checkout's src/runtime/vm
+
+Exit status:
+  0   accepted; the run finished; every case passed
+  1   the program was refused by the checker or the compiler
+  2   run: the program trapped (a fault, or the fuel ran out)
+  3   test: a case failed (a wrong result, a wrong or missing refusal or
+      fault, an invalid case, or every executor ran out of fuel)
+  4   test: the executors disagreed on a case
+  5   tool failure: a file could not be read, the VM is missing or failed, or
+      an internal error
+  64  usage: bad arguments, an unknown entry word, or a starting stack of the
+      wrong form or type
+For test, when several apply the highest of 5, 4 and 3 is returned.
+"
+
+/-! ## Arguments -/
+
+structure Options where
+  positional : List String := []
+  root : Option String := none
+  entry : Option String := none
+  stack : Option String := none
+  fuel : Option String := none
+  vm : Option String := none
+  json : Bool := false
+
+private def valued : List String := ["--root", "--entry", "--stack", "--fuel", "--vm"]
+
+def parseOptions (allowed : List String) : List String → Options → Except String Options
+  | [], options => pure { options with positional := options.positional.reverse }
+  | "--json" :: rest, options =>
+      if allowed.contains "--json" then parseOptions allowed rest { options with json := true }
+      else .error "unknown option --json"
+  | flag :: rest, options =>
+      if valued.contains flag then
+        if !allowed.contains flag then .error s!"unknown option {flag}" else
+        match rest with
+        | value :: rest =>
+            let options := match flag with
+              | "--root" => { options with root := some value }
+              | "--entry" => { options with entry := some value }
+              | "--stack" => { options with stack := some value }
+              | "--fuel" => { options with fuel := some value }
+              | _ => { options with vm := some value }
+            parseOptions allowed rest options
+        | [] => .error s!"{flag} needs a value"
+      else if flag.startsWith "-" && flag != "-" then .error s!"unknown option {flag}"
+      else parseOptions allowed rest { options with positional := flag :: options.positional }
+
+/-- An error that ends the command with a given exit status. -/
+structure Stop where
+  status : UInt32
+  message : String
+
+abbrev CliM := ExceptT Stop IO
+
+private def stop (status : UInt32) (message : String) : CliM α := throw { status, message }
+
+/-- Runs an `IO` step, reporting any error it throws as a tool failure. -/
+def tool (action : IO α) : CliM α := do
+  match ← (action.toBaseIO) with
+  | .ok value => pure value
+  | .error error => stop exitToolFailure (toString error)
+
+def parseFuel (text : Option String) : CliM Nat :=
+  match text with
+  | none => pure defaultFuel
+  | some text => match text.toNat? with
+    | some n => if n ≤ maxFuel then pure n else
+        stop exitUsage s!"--fuel: expected an integer from 0 to {maxFuel}"
+    | none => stop exitUsage s!"--fuel: expected an integer from 0 to {maxFuel}"
+
+/-! ## Finding the VM -/
+
+/-- The checkout this `firth` was built in: the executable is
+`<checkout>/.lake/build/bin/firth`. -/
+def checkout : IO (Option System.FilePath) := do
+  let app ← IO.appPath
+  pure (app.parent >>= (·.parent) >>= (·.parent) >>= (·.parent))
+
+/-- The `firth-vm` to run: `--vm`, else `FIRTH_VM`, else the checkout's
+release build, else its debug build. Never builds anything. -/
+def findVm (explicit : Option String) : IO String := do
+  let named ← match explicit with
+    | some path => pure (some (path, "--vm"))
+    | none => pure ((← IO.getEnv "FIRTH_VM").map (·, "FIRTH_VM"))
+  if let some (path, origin) := named then
+    if (← System.FilePath.pathExists path) && !(← System.FilePath.isDir path) then return path
+    throw <| IO.userError s!"{origin} names {path}, which is not a file"
+  let some root ← checkout | throw <| IO.userError "cannot locate the firth executable"
+  for profile in ["release", "debug"] do
+    let candidate := root / "src" / "runtime" / "vm" / "target" / profile / "firth-vm"
+    if ← candidate.pathExists then return candidate.toString
+  throw <| IO.userError s!"no firth-vm found. Build it with `(cd {root / "src" / "runtime" / "vm"} && cargo build --release --locked)`, or name one with --vm or FIRTH_VM"
+
+/-! ## Printing values -/
+
+/-- The plain JSON of a portable value, as `--stack` takes it; a quotation is
+shown as a marker, since it has no plain form. -/
+def plainValue (value : Json) : String :=
+  match member value "literal" with
+  | some literal => ((member literal "value").getD .null).compress
+  | none => "\"<quotation>\""
+
+def plainStack (stack : Json) : String :=
+  "[" ++ ", ".intercalate (((asArray? stack).getD []).map plainValue) ++ "]"
+
+/-! ## check -/
+
+private def fileOfWord (elaboration : Json) (word : String) : Option String :=
+  (((member elaboration "sources").bind asArray?).getD []).findSome? fun entry =>
+    if (((member entry "words").bind asArray?).getD []).contains (.str word) then
+      (member entry "source_path").bind asStr?
+    else none
+
+private def diagnostics (elaboration : Json) : List Json :=
+  ((member elaboration "diagnostics").bind asArray?).getD []
+
+private def warnings (elaboration : Json) : List Json :=
+  ((member elaboration "warnings").bind asArray?).getD []
+
+/-- The rendered refusal of a program: every diagnostic, then a summary. -/
+def refusalText (loaded : Loaded) (elaboration : Json) (compiled : Option Json) : String :=
+  let display := loaded.display
+  let text? := loaded.text?
+  let parts := match compiled with
+    | none => (diagnostics elaboration).map (Render.diagnostic display text?)
+    | some compiled =>
+        (warnings elaboration).map (Render.warning display text?) ++
+          [Render.compileError display (fileOfWord elaboration)
+            ((member compiled "compile_error").getD .null)]
+  let errors := match compiled with
+    | none => (diagnostics elaboration).filter fun envelope =>
+        ((member envelope "body").bind (member · "severity")) != some (Json.str "warning")
+    | some _ => [Json.null]
+  "\n\n".intercalate parts ++ s!"\n\n{display loaded.main.path}: refused ({Render.count errors.length "error"})"
+
+/-- `firth check`. -/
+def check (options : Options) : CliM UInt32 := do
+  let [file] := options.positional | stop exitUsage "check takes one source file"
+  let loaded ← tool (load file options.root)
+  let elaboration ← tool (elaborate loaded "check")
+  if member elaboration "status" == some (.str "failure") then
+    IO.println (if options.json then elaboration.compress else refusalText loaded elaboration none)
+    return exitRefused
+  let words := wordNames elaboration
+  let compiled ← tool (compile loaded elaboration words.head! "check")
+  if member compiled "status" == some (.str "failure") then
+    IO.println (if options.json then compiled.compress else refusalText loaded elaboration (some compiled))
+    return exitRefused
+  if options.json then
+    IO.println (Json.mkObj [("status", .str "success"), ("command", .str "check"),
+      ("words", .arr (words.map Json.str).toArray),
+      ("warnings", .arr (warnings elaboration).toArray)]).compress
+  else
+    for item in warnings elaboration do
+      IO.println (Render.warning loaded.display loaded.text? item ++ "\n")
+    IO.println s!"{loaded.display loaded.main.path}: ok ({Render.count words.length "word"} checked and compiled, {Render.count (warnings elaboration).length "warning"})"
+  return exitOk
+
+/-! ## run -/
+
+/-- Parses `--stack` and checks it against the entry's declared inputs. -/
+def startingStack (elaboration : Json) (entry : String) (text : String) : CliM (List Json) := do
+  let json ← match Json.parse text with
+    | .ok json => pure json
+    | .error error => stop exitUsage s!"--stack: not JSON ({error})"
+  let values ← match initialValues json with
+    | .ok values => pure values
+    | .error error => stop exitUsage s!"--stack: {error}"
+  match validateInitialStack elaboration entry values with
+  | .ok values => pure values
+  | .error error => stop exitUsage error
+
+private def entryCheck (elaboration : Json) (entry : String) : Except String Unit :=
+  let words := wordNames elaboration
+  if words.contains entry then pure ()
+  else .error s!"unknown entry word `{entry}`; the program defines {", ".intercalate (words.map (s!"`{·}`"))}"
+
+/-- `firth run`. -/
+def run (options : Options) : CliM UInt32 := do
+  let [file] := options.positional | stop exitUsage "run takes one source file"
+  let some entry := options.entry | stop exitUsage "run needs --entry <word>"
+  let fuel ← parseFuel options.fuel
+  match Json.parse (options.stack.getD "[]") with
+  | .ok json => match initialValues json with
+    | .ok _ => pure ()
+    | .error error => stop exitUsage s!"--stack: {error}"
+  | .error error => stop exitUsage s!"--stack: not JSON ({error})"
+  let vm ← tool (findVm options.vm)
+  let loaded ← tool (load file options.root)
+  let elaboration ← tool (elaborate loaded "run")
+  if member elaboration "status" == some (.str "failure") then
+    IO.eprintln (refusalText loaded elaboration none)
+    return exitRefused
+  if let .error error := entryCheck elaboration entry then stop exitUsage error
+  let stack ← startingStack elaboration entry (options.stack.getD "[]")
+  let compiled ← tool (compile loaded elaboration entry "run")
+  if member compiled "status" == some (.str "failure") then
+    IO.eprintln (refusalText loaded elaboration (some compiled))
+    return exitRefused
+  let observation ← tool (runVm vm (vmRequest compiled stack fuel "run") "run")
+  tool (expectRun "vm-run" observation)
+  let finalStack := (member observation "stack").getD (.arr #[])
+  match member observation "status" with
+  | some (.str "success") =>
+      if holdsQuotation finalStack then
+        stop exitToolFailure s!"`{entry}` finished, but its final stack holds a quotation, which has no JSON form: {plainStack finalStack}"
+      IO.println (plainStack finalStack)
+      return exitOk
+  | _ =>
+      let trap := ((member observation "trap").bind asStr?).getD "?"
+      let subcode := match (member observation "trap_subcode").bind asStr? with
+        | some code => if code.isEmpty then "" else s!" ({code})"
+        | none => ""
+      let what := if trap == "fuel-exhausted" then
+          s!"ran out of fuel after {fuel} steps; --fuel raises the budget, up to {maxFuel}"
+        else s!"trapped with {trap}{subcode}"
+      IO.eprintln s!"{loaded.display loaded.main.path}: `{entry}` {what}\n  stack at the trap, bottom to top: {plainStack finalStack}"
+      return exitTrapped
+
+/-! ## test -/
+
+/-- How one case ended. -/
+inductive Outcome where
+  | passed (detail : String)
+  | failed (reason : String)
+  | disagreed (reason : String) (vm target reference : Json)
+  | toolFailure (reason : String)
+
+/-- One executor's result in a line. -/
+def describe (observation : Json) : String :=
+  let status := ((member observation "status").bind asStr?).getD "?"
+  let trap := match (member observation "trap").bind asStr? with
+    | some trap => s!" {trap}" ++ (match (member observation "trap_subcode").bind asStr? with
+        | some code => if code.isEmpty then "" else s!" ({code})"
+        | none => "")
+    | none => ""
+  let cost := (member observation "cost").getD .null
+  let costs := ["total", "kernel"].filterMap fun key =>
+    ((member cost key).bind asInt?).map (s!"{key} {·}")
+  s!"{status}{trap}, stack {plainStack ((member observation "stack").getD (.arr #[]))}, cost {", ".intercalate costs}"
+
+/-- The executors' results compared with what the case expects. -/
+def judge (case : Cases.Case) (agreement : Agreement) : Outcome :=
+  match case.expect, agreement.trap with
+  | .stack expected, none =>
+      let observed := (asArray? agreement.stack).getD []
+      match initialValues expected (literalTypes observed) with
+      | .error error => .failed s!"the expected stack is not a portable stack: {error}"
+      | .ok typed =>
+          if typed == observed then .passed s!"{plainStack agreement.stack} (kernel cost {agreement.kernelCost}, trace {agreement.traceComparison})"
+          else .failed s!"wrong result: expected {expected.compress}, every executor gave {plainStack agreement.stack}"
+  | .stack expected, some trap =>
+      .failed s!"wrong result: expected {expected.compress}, every executor trapped with {trap}"
+  | .trap expected, some trap =>
+      if trap == expected then .passed s!"every executor trapped with {trap}"
+      else .failed s!"wrong result: expected the fault {expected}, every executor trapped with {trap}"
+  | .trap expected, none =>
+      .failed s!"wrong result: expected the fault {expected}, every executor finished with {plainStack agreement.stack}"
+  | .refusal code, _ => .failed s!"expected a refusal with {code}, but the program was accepted and ran"
+
+/-- The diagnostic codes of a refusal. -/
+def refusalCodes (elaboration : Json) (compiled : Option Json) : List String :=
+  match compiled with
+  | some compiled => (((member compiled "compile_error").bind (member · "code")).bind asStr?).toList
+  | none => (diagnostics elaboration).filterMap fun envelope =>
+      ((member envelope "body").bind (member · "code")).bind asStr?
+
+/-- Caches, so each source is loaded and checked once and each entry compiled
+once, as the same text. -/
+structure Cache where
+  loaded : List (String × Loaded) := []
+  elaborated : List (String × Json) := []
+  compiled : List ((String × String) × Json) := []
+
+/-- Runs one case on the three executors. -/
+def runCase (vm root : String) (case : Cases.Case) : StateT Cache IO Outcome := do
+  let cache ← get
+  let loaded ← match cache.loaded.lookup case.source with
+    | some loaded => pure loaded
+    | none =>
+        let loaded ← load case.source (some root)
+        modify fun c => { c with loaded := c.loaded ++ [(case.source, loaded)] }
+        pure loaded
+  let elaboration ← match (← get).elaborated.lookup case.source with
+    | some json => pure json
+    | none =>
+        let json ← elaborate loaded "case"
+        modify fun c => { c with elaborated := c.elaborated ++ [(case.source, json)] }
+        pure json
+  let refused (codes : List String) : Outcome :=
+    let shown := ", ".intercalate codes
+    match case.expect with
+    | .refusal code =>
+        if codes.contains code then .passed s!"refused with {code}"
+        else .failed s!"wrong refusal: expected {code}, refused with {shown}"
+    | _ => .failed s!"the program was refused with {shown}"
+  if member elaboration "status" == some (.str "failure") then
+    return refused (refusalCodes elaboration none)
+  if let .error error := entryCheck elaboration case.entry then
+    return .failed s!"invalid case: {error}"
+  let compiled ← match (← get).compiled.lookup (case.source, case.entry) with
+    | some json => pure json
+    | none =>
+        let json ← compile loaded elaboration case.entry "case"
+        modify fun c => { c with compiled := c.compiled ++ [((case.source, case.entry), json)] }
+        pure json
+  if member compiled "status" == some (.str "failure") then
+    return refused (refusalCodes elaboration (some compiled))
+  if let .refusal code := case.expect then
+    return .failed s!"expected a refusal with {code}, but the program was accepted"
+  let stack ← match initialValues case.stack >>= validateInitialStack elaboration case.entry with
+    | .ok stack => pure stack
+    | .error error => return .failed s!"invalid case: {error}"
+  let dictionary ← checkedDictionary elaboration
+  let request := vmRequest compiled stack case.fuel "case"
+  let vmObservation ← runVm vm request "case"
+  expectRun "vm-run" vmObservation
+  let target ← runTarget request "case"
+  expectRun "target-run" target
+  let reference ← runReference dictionary case.entry stack case.fuel "case"
+  expectRun "reference-run" reference
+  match classify vmObservation target reference case.name case.fuel with
+  | .unsupported reason => return .toolFailure reason
+  | .disagreed reason => return .disagreed reason vmObservation target reference
+  | .exhausted => return .failed s!"every executor ran out of fuel ({case.fuel} steps), which is inconclusive"
+  | .agreed agreement => return judge case agreement
+
+/-- The case file a `firth test` argument names. -/
+def caseFile (argument : String) : String :=
+  if argument.endsWith ".firth" then (argument.dropEnd ".firth".length).toString ++ ".cases.json"
+  else argument
+
+/-- `firth test`. -/
+def test (options : Options) : CliM UInt32 := do
+  let [argument] := options.positional | stop exitUsage "test takes one case file"
+  let path := caseFile argument
+  let text ← tool (IO.FS.readFile path)
+  let dir := ((System.FilePath.parent path).map (·.toString)).getD "."
+  let suite ← match Cases.decode dir text with
+    | .ok suite => pure suite
+    | .error error => stop exitUsage s!"{path}: {error}"
+  let root := options.root.getD suite.root
+  let vm ← tool (findVm options.vm)
+  let mut cache : Cache := {}
+  let mut passed := 0
+  let mut failed := 0
+  let mut disagreed := 0
+  let mut tools := 0
+  for case in suite.cases do
+    let (outcome, next) ← match ← ((runCase vm root case).run cache).toBaseIO with
+      | .ok result => pure result
+      | .error error => pure (Outcome.toolFailure (toString error), cache)
+    cache := next
+    match outcome with
+    | .passed detail =>
+        passed := passed + 1
+        IO.println s!"ok    {case.name}: {detail}"
+    | .failed reason =>
+        failed := failed + 1
+        IO.println s!"FAIL  {case.name}: {reason}"
+    | .disagreed reason vmObservation target reference =>
+        disagreed := disagreed + 1
+        IO.println s!"DIFF  {case.name}: the executors disagree: {reason}\n        VM:              {describe vmObservation}\n        target model:    {describe target}\n        reference:       {describe reference}"
+    | .toolFailure reason =>
+        tools := tools + 1
+        IO.println s!"ERROR {case.name}: tool failure: {reason}"
+  IO.println s!"{Render.count suite.cases.length "case"}: {passed} passed, {failed} failed, {disagreed} disagreed, {Render.count tools "tool failure"}"
+  return if tools > 0 then exitToolFailure else if disagreed > 0 then exitDisagreed
+    else if failed > 0 then exitCaseFailed else exitOk
+
+/-! ## Entry point -/
+
+def dispatch : List String → CliM UInt32
+  | [] => do IO.eprintln helpText; return exitUsage
+  | "help" :: _ | "--help" :: _ | "-h" :: _ => do IO.println helpText; return exitOk
+  | ["--version"] | ["version"] => do
+      IO.println s!"firth {version} (language {languageVersion}, Gamma {gammaVersion}, target {targetVersion})"
+      return exitOk
+  | command :: rest => do
+      let allowed := match command with
+        | "check" => ["--root", "--json"]
+        | "run" => ["--root", "--entry", "--stack", "--fuel", "--vm"]
+        | "test" => ["--root", "--vm"]
+        | _ => []
+      if allowed.isEmpty then stop exitUsage s!"unknown command `{command}`; see `firth help`"
+      let options ← match parseOptions allowed rest {} with
+        | .ok options => pure options
+        | .error error => stop exitUsage s!"{command}: {error}"
+      match command with
+      | "check" => check options
+      | "run" => run options
+      | _ => test options
+
+def main (args : List String) : IO UInt32 := do
+  match ← (dispatch args).run with
+  | .ok status => return status
+  | .error { status, message } =>
+      IO.eprintln s!"firth: {message}"
+      if status == exitUsage then IO.eprintln "Run `firth help` for usage."
+      return status
+
+end Firth.Cli
