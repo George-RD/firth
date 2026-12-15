@@ -144,9 +144,14 @@ it said so. Those are what a parser, a tree or a list of names need.
   equality, order, to and from `Seq Int`); anything that can be written in
   Firth over those is a library word, not a primitive. That boundary is a
   rule of this decision for the primitives it adds: one is admitted only
-  where Firth cannot express the operation, or can express it only element
-  by element where a host does it in one step. The primitives `Γ` already
-  has stay (section 10).
+  where Firth cannot express the operation. There is one closed list of
+  exceptions, which Firth could write as a loop over length and element
+  access and a host does as one copy or comparison: on text, slice,
+  concatenation, equality, order and conversion to `Seq Int`; on `Seq T`,
+  replace at, slice and concatenation. Everything else Firth can express
+  (`map`, `fold`, `sort`, searching, parsing a number) is a library word,
+  and a primitive outside this decision's lists needs its own accepted
+  decision (rule 7). The primitives `Γ` already has stay (section 10).
 - Structural equality is a primitive on every data type.
 
 ### 3. The kernel: atoms and rules stay, typing is repaired

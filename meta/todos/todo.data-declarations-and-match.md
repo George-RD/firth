@@ -32,11 +32,12 @@ A program declares records and variants and takes them apart with `match`
 - A declaration may take type parameters (`Option T`, `Result T E`,
   `Pair A B`), instantiated as `todo.generic-words` instantiates a word.
   The wrong number of type arguments and an unknown type parameter are
-  stable errors, each with a planted case. A linear type argument (the
-  world, a linear quotation) is refused with a diagnostic and a planted
-  case: in this step a data value holds no linear value
-  (`todo.first-class-data`), and `todo.data-holding-quotations` decides
-  whether that changes.
+  stable errors, each with a planted case. A type argument that is the
+  world or a quotation type, `many` or `linear`, is refused with a
+  diagnostic, with a planted case for the world and one for a `many`
+  quotation: in this step a data value holds no quotation and no linear
+  value (`todo.first-class-data`), and `todo.data-holding-quotations`
+  decides whether that changes.
 - Diagnostics for every refusal, each with a planted case. An author who
   writes the wrong field name or the wrong case name is told the names that
   exist.

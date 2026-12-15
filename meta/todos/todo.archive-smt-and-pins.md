@@ -29,10 +29,12 @@ also moves.
   the commit it last built at. Nothing under `archive/smt/` is built or
   tested. The manifest also held the built hashes of `StackEffect`,
   `Erasure`, `Parser` and `Interpreter`; that check goes with it, because
-  it had two uses and both served the solver: it authenticated the modules
-  a solver proof was checked against, and it bound the discharge record to
-  them. Those modules are still built from source on every run of CI and
-  stay under the zero-admit check and the axiom audit.
+  it had two uses and both served the solver: it authenticated the seven
+  built modules a solver proof was checked against, and, once all seven had
+  authenticated, it stamped the discharge record with the first hash in the
+  manifest (the `Refinement` module's). Those modules are still built from
+  source on every run of CI and stay under the zero-admit check and the
+  axiom audit.
 - A source refinement annotation is still refused with
   `firth.refinement.unsupported-source`, checked by a test outside the
   archive that `lake test` runs. The pipeline's
