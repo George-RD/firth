@@ -1,0 +1,473 @@
+    // The production executor against the conformance executor, and against
+    // expected results written independently of both (AGENTS.md rule 10).
+
+    #[allow(dead_code)]
+    mod production_programs {
+        include!("../examples/production_bench/programs.rs");
+    }
+    use production_programs as bench;
+
+    fn production_image<S: AsRef<str>>(words: &[(&str, S)]) -> Image {
+        decode_fixture_line(&bench::fixture_row(words, &[]))
+            .expect("well-formed program")
+            .image
+    }
+
+    fn seq_int(values: &[i64]) -> Value {
+        Value::PrimitiveValue {
+            tag: SEQ_INT_TAG,
+            bytes: values.iter().flat_map(|value| value.to_le_bytes()).collect(),
+        }
+    }
+
+    /// One corpus case: an image, an entry, an initial stack and, where one
+    /// was written, the expected final stack.
+    struct ProductionCase {
+        name: String,
+        image: Image,
+        entry: String,
+        stack: Vec<Value>,
+        expected: Option<Vec<Value>>,
+    }
+
+    fn case<S: AsRef<str>>(
+        name: &str,
+        words: &[(&str, S)],
+        stack: Vec<Value>,
+        expected: Option<Vec<Value>>,
+    ) -> ProductionCase {
+        ProductionCase {
+            name: String::from(name),
+            image: production_image(words),
+            entry: String::from("main"),
+            stack,
+            expected,
+        }
+    }
+
+    /// Every program in this corpus runs on both executors. The kernel
+    /// fixture rows are the Lean reference's own corpus; the rest are whole
+    /// programs, faults and World uses written for this comparison.
+    fn production_corpus() -> Vec<ProductionCase> {
+        let mut cases = Vec::new();
+        for line in include_str!("../fixtures/kernel.tsv")
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        {
+            let fixture = decode_fixture_line(line).expect("valid fixture row");
+            cases.push(ProductionCase {
+                name: fixture.name,
+                image: fixture.image,
+                entry: String::from("main"),
+                stack: fixture.initial_stack,
+                expected: None,
+            });
+        }
+        for n in [0, 1, 10, 2000] {
+            cases.push(case(
+                "sum-to",
+                bench::SUM_TO,
+                vec![Value::Int(n)],
+                Some(vec![Value::Int(bench::expected_sum_to(n))]),
+            ));
+        }
+        for n in [1, 2, 7, 40] {
+            cases.push(case(
+                "sort",
+                bench::SORT,
+                vec![Value::Int(n)],
+                Some(vec![seq_int(&bench::expected_sorted(n))]),
+            ));
+        }
+        for n in [2, 30, 1000] {
+            cases.push(case(
+                "sieve",
+                bench::SIEVE,
+                vec![Value::Int(n)],
+                Some(vec![Value::Int(bench::expected_prime_count(n))]),
+            ));
+        }
+        for n in [0, 5, 300] {
+            cases.push(case(
+                "seq-sum",
+                bench::SEQ_SUM,
+                vec![Value::Int(n)],
+                Some(vec![Value::Int(bench::expected_seq_sum(n))]),
+            ));
+        }
+        for n in [0, 3, 200] {
+            cases.push(case(
+                "deep",
+                bench::DEEP,
+                vec![Value::Int(n)],
+                Some(vec![Value::Int(n)]),
+            ));
+        }
+        for (name, body, expected) in [
+            ("set", bench::SET_BODY, seq_int(&[0, 1, 0])),
+            ("push", bench::PUSH_BODY, seq_int(&[2, 1, 0, 2, 1, 0])),
+            ("read", bench::READ_BODY, seq_int(&[2, 1, 0])),
+        ] {
+            cases.push(case(
+                name,
+                &bench::sequence_operation(body),
+                vec![Value::Int(3), Value::Int(3)],
+                Some(vec![expected]),
+            ));
+        }
+        // Closures as the compiler builds them: values captured by `quote`,
+        // joined by `compose`, read back by `PUSH_CAPTURE`, twice when the
+        // composed quotation is copied.
+        cases.push(case(
+            "closure",
+            &[(
+                "main",
+                "pushi:3 quote pushi:4 quote compose pushq:[ prim:addInt ] compose \
+                 dup call swap call prim:mulInt",
+            )],
+            vec![],
+            Some(vec![Value::Int(49)]),
+        ));
+        cases.push(case(
+            "closure-in-dip",
+            &[(
+                "main",
+                "pushi:5 pushi:6 quote pushq:[ pushi:1 prim:addInt ] compose dip",
+            )],
+            vec![],
+            Some(vec![Value::Int(7), Value::Int(5)]),
+        ));
+        // A composed quotation left on the stack is reported as the value
+        // the conformance executor builds.
+        cases.push(case(
+            "composed-result",
+            &[("main", "pushi:1 quote pushq:[ ] compose pushi:2 quote compose")],
+            vec![],
+            None,
+        ));
+        // Faults, each reported with the stack before the faulting step.
+        cases.push(case(
+            "at-out-of-range",
+            &[("main", "pushi:9 prim:intSeqEmpty pushi:7 prim:intSeqPush pushi:3 prim:intSeqAt")],
+            vec![],
+            None,
+        ));
+        cases.push(case(
+            "set-out-of-range-nested",
+            &[(
+                "main",
+                "pushi:1 prim:intSeqEmpty pushq:[ pushi:0 pushi:1 prim:intSeqSet ] call",
+            )],
+            vec![],
+            None,
+        ));
+        cases.push(case(
+            "divide-by-zero-in-dip",
+            &[("main", "pushi:4 pushi:8 pushq:[ pushi:0 prim:divInt ] dip")],
+            vec![],
+            None,
+        ));
+        cases.push(case(
+            "overflow",
+            &[("main", "pushi:9223372036854775807 pushi:1 prim:addInt")],
+            vec![],
+            None,
+        ));
+        cases.push(case(
+            "unknown-word-in-branch",
+            &[("main", "pushb:true pushq:[ word:missing ] pushq:[ ] if")],
+            vec![],
+            None,
+        ));
+        cases.push(case(
+            "unknown-primitive",
+            &[("main", "pushi:1 prim:nothing")],
+            vec![],
+            None,
+        ));
+        cases.push(case("type-fault", &[("main", "pushi:1 call")], vec![], None));
+        cases.push(case(
+            "if-type-fault",
+            &[("main", "pushi:1 pushq:[ ] pushq:[ ] if")],
+            vec![],
+            None,
+        ));
+        cases.push(case("stack-fault", &[("main", "pushi:1 roll:3")], vec![], None));
+        // World: made, captured, moved through a quotation and consumed;
+        // copied (refused); made twice (refused); left on the stack.
+        cases.push(case(
+            "world-through-quote",
+            &[("main", "prim:makeWorld quote call prim:consumeWorld")],
+            vec![],
+            Some(vec![]),
+        ));
+        cases.push(case(
+            "world-dup",
+            &[("main", "pushi:1 prim:makeWorld dup")],
+            vec![],
+            None,
+        ));
+        cases.push(case(
+            "world-twice",
+            &[("main", "prim:makeWorld prim:makeWorld")],
+            vec![],
+            None,
+        ));
+        cases.push(case(
+            "world-capture-dropped",
+            &[("main", "prim:makeWorld quote drop")],
+            vec![],
+            None,
+        ));
+        cases.push(case(
+            "world-capture-unconsumed",
+            &[("main", "prim:makeWorld quote pushq:[ drop ] compose call")],
+            vec![],
+            None,
+        ));
+        cases.push(case(
+            "world-left",
+            &[("main", "pushi:1 prim:makeWorld")],
+            vec![],
+            Some(vec![Value::Int(1)]),
+        ));
+        // Fuel: the conformance executor runs out of fuel, the production
+        // executor reaches its step limit at the same point.
+        cases.push(case("fuel", bench::SUM_TO, vec![Value::Int(100_000)], None));
+        cases
+    }
+
+    /// Runs `case` on both executors and compares them, then compares the
+    /// production result with the expected stack where one was written.
+    fn production_verdict(
+        case: &ProductionCase,
+        mutant: Option<ProductionMutant>,
+    ) -> Result<Agreement, String> {
+        let registry = default_registry();
+        let fuel = 1_000_000;
+        let conformance = conformance_diagnostic_entry(
+            &case.image,
+            &case.entry,
+            case.stack.clone(),
+            fuel,
+            &registry,
+            None,
+        );
+        let production = match ProductionProgram::load(&case.image, &registry) {
+            Ok(program) => {
+                program.run_configured(&case.entry, case.stack.clone(), limits_for_fuel(fuel), mutant)
+            }
+            Err(error) => refused(error),
+        };
+        if let Some(expected) = &case.expected {
+            same("expected status", &ProductionStatus::Complete, &production.status)?;
+            same("expected stack", expected, &production.stack)?;
+        }
+        compare_production(&conformance, &production, false)
+    }
+
+    #[test]
+    fn the_production_executor_agrees_with_the_conformance_executor_on_the_corpus() {
+        let corpus = production_corpus();
+        let mut one_sided = Vec::new();
+        for case in &corpus {
+            match production_verdict(case, None) {
+                Ok(Agreement::Agree) => {}
+                Ok(Agreement::OneSided(reason)) => one_sided.push((case.name.clone(), reason)),
+                Err(mismatch) => panic!("{}: {mismatch}", case.name),
+            }
+        }
+        // `deep 200` and the 2000-element sum are inside the conformance
+        // executor's bounds; nothing in the corpus is compared one-sidedly.
+        assert!(one_sided.is_empty(), "{one_sided:?}");
+        assert_eq!(corpus.len(), 58);
+    }
+
+    #[test]
+    fn the_corpus_covers_faults_fuel_and_quotation_results() {
+        let registry = default_registry();
+        let mut traps = Vec::new();
+        for case in production_corpus() {
+            let report = execute_production(
+                &case.image,
+                &case.entry,
+                case.stack,
+                &registry,
+                limits_for_fuel(1_000_000),
+            );
+            if let ProductionStatus::Trap { error, .. } = &report.status {
+                traps.push(error.stable_code());
+            }
+            if case.name == "fuel" {
+                assert_eq!(report.status, ProductionStatus::Limit(ProductionLimit::Steps));
+                assert_eq!(report.cost.steps, 1_000_000);
+            }
+            if case.name == "composed-result" {
+                let [Value::Quotation(quotation)] = report.stack.as_slice() else {
+                    panic!("expected one quotation, got {:?}", report.stack);
+                };
+                assert_eq!(quotation.captures, vec![Value::Int(1), Value::Int(2)]);
+                assert_eq!(quotation.code.len(), 2);
+                assert_eq!(
+                    quotation.code[1].operand,
+                    Some(Operand::Capture(1)),
+                    "the second capture is renumbered past the first"
+                );
+            }
+        }
+        for code in [
+            "primitive-fault",
+            "unknown-word",
+            "unknown-primitive",
+            "type-fault",
+            "stack-fault",
+            "resource-fault",
+        ] {
+            assert!(traps.contains(&code), "no {code} trap in {traps:?}");
+        }
+    }
+
+    /// Planted defects (AGENTS.md rule 9): with either one, the corpus
+    /// comparison fails.
+    #[test]
+    fn a_planted_defect_in_the_production_executor_fails_the_corpus() {
+        for mutant in [ProductionMutant::ShallowRoll, ProductionMutant::ChargedCapture] {
+            let failures = production_corpus()
+                .iter()
+                .filter(|case| production_verdict(case, Some(mutant)).is_err())
+                .count();
+            assert!(failures > 0, "{mutant:?} was not detected");
+        }
+    }
+
+    /// A defect both executors would share is caught only by the expected
+    /// results: a wrong expected stack fails even though the two agree.
+    #[test]
+    fn a_wrong_expected_result_fails_although_the_executors_agree() {
+        let mut wrong = case(
+            "sum-to",
+            bench::SUM_TO,
+            vec![Value::Int(10)],
+            Some(vec![Value::Int(56)]),
+        );
+        assert!(production_verdict(&wrong, None).is_err());
+        wrong.expected = None;
+        assert_eq!(production_verdict(&wrong, None), Ok(Agreement::Agree));
+    }
+
+    #[test]
+    fn the_unit_tests_cross_check_every_conformance_run() {
+        let before = CROSS_CHECKS.load(core::sync::atomic::Ordering::Relaxed);
+        let image = production_image(bench::SUM_TO);
+        let outcome =
+            execute_diagnostic_with_stack(&image, vec![Value::Int(5)], 1000, &default_registry());
+        assert!(matches!(outcome, ExecutionOutcome::Complete(_)));
+        assert!(CROSS_CHECKS.load(core::sync::atomic::Ordering::Relaxed) > before);
+    }
+
+    #[test]
+    fn the_cross_check_rejects_a_disagreeing_result() {
+        let image = production_image(bench::SUM_TO);
+        let registry = default_registry();
+        let conformance =
+            conformance_diagnostic_entry(&image, "main", vec![Value::Int(4)], 1000, &registry, None);
+        let mut production =
+            execute_production(&image, "main", vec![Value::Int(4)], &registry, limits_for_fuel(1000));
+        assert_eq!(compare_production(&conformance, &production, false), Ok(Agreement::Agree));
+        production.cost.kernel += 1;
+        assert!(compare_production(&conformance, &production, false).is_err());
+        production.cost.kernel -= 1;
+        production.stack = vec![Value::Int(11)];
+        assert!(compare_production(&conformance, &production, false).is_err());
+    }
+
+    fn production_request(request: &str, executor: &str) -> String {
+        let at = request.rfind(",\"fuel\":").expect("a fuel member");
+        let mut changed = String::from(&request[..at]);
+        changed.push(',');
+        changed.push_str(executor);
+        changed.push('}');
+        changed
+    }
+
+    fn member_int(value: &Json, name: &str) -> i64 {
+        match value.member(name) {
+            Some(Json::Int(number)) => *number,
+            other => panic!("{name} is not an integer: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn vm_run_selects_the_production_executor_by_an_additive_member() {
+        let code = "[{\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":3}},\
+                    {\"op\":\"push-quote\",\"quotation\":{\"kind\":\"quotation\",\"code\":[\
+                    {\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":4}},\
+                    {\"op\":\"prim\",\"primitive\":\"addInt\"}],\"captures\":[],\"consumed\":[]}},\
+                    {\"op\":\"call\"}]";
+        let conformance_request = adapter_request("main", code, 100);
+        let conformance = response_of(&conformance_request);
+        // The pinned request, with `executor` set to the default, is unchanged.
+        let explicit = response_of(&production_request(
+            &conformance_request,
+            "\"executor\":\"conformance\",\"fuel\":100",
+        ));
+        assert_eq!(render_json(&explicit), render_json(&conformance));
+
+        let production = response_of(&production_request(
+            &conformance_request,
+            "\"executor\":\"production\"",
+        ));
+        assert_eq!(member_str(&production, "executor"), "production");
+        assert_eq!(member_str(&production, "status"), "success");
+        assert!(production.member("trace").is_none());
+        assert!(production.member("frames").is_none());
+        assert_eq!(
+            render_json(production.member("stack").expect("stack")),
+            render_json(conformance.member("stack").expect("stack"))
+        );
+        let (cost, expected) = (
+            production.member("cost").expect("cost"),
+            conformance.member("cost").expect("cost"),
+        );
+        for name in ["steps", "total", "kernel"] {
+            assert_eq!(member_int(cost, name), member_int(expected, name), "{name}");
+        }
+
+        let limited = response_of(&production_request(
+            &conformance_request,
+            "\"executor\":\"production\",\"limits\":{\"steps\":2}",
+        ));
+        assert_eq!(member_str(&limited, "status"), "limit");
+        assert_eq!(member_str(&limited, "limit"), "step-limit");
+        assert_eq!(member_int(limited.member("cost").expect("cost"), "steps"), 2);
+    }
+
+    #[test]
+    fn vm_run_refuses_mixed_or_unknown_executor_members() {
+        let request = adapter_request("main", "[{\"op\":\"drop\"}]", 100);
+        for changed in [
+            // Fuel belongs to the conformance executor.
+            production_request(&request, "\"executor\":\"production\",\"fuel\":100"),
+            // Limits belong to the production executor.
+            production_request(&request, "\"fuel\":100,\"limits\":{\"steps\":1}"),
+            production_request(&request, "\"executor\":\"fast\",\"fuel\":100"),
+            production_request(&request, "\"executor\":\"production\",\"limits\":{\"depth\":1}"),
+            production_request(&request, "\"executor\":\"production\",\"limits\":{\"steps\":-1}"),
+            production_request(&request, "\"executor\":\"production\",\"limits\":[]"),
+        ] {
+            let error = vm_run(&changed).expect_err("refused");
+            assert_eq!(error.code, "invalid-request", "{changed}");
+        }
+        // A production fault carries the conformance trap code.
+        let trap = response_of(&production_request(&request, "\"executor\":\"production\""));
+        assert_eq!(member_str(&trap, "status"), "trap");
+        assert_eq!(member_str(&trap, "trap"), "stack-fault");
+    }
+
+    /// The documented default budgets (32 MiB of frames, 160 MiB of slots)
+    /// rest on these sizes.
+    #[test]
+    fn production_frames_and_slots_have_the_documented_sizes() {
+        assert!(core::mem::size_of::<ProdFrame>() <= 32);
+        assert!(core::mem::size_of::<ProdSlot>() <= 40);
+    }

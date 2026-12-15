@@ -16,3 +16,5 @@ include!("tests_image.rs");
 include!("tests_patch_validation.rs");
 #[cfg(feature = "std")]
 include!("tests_image_concurrency.rs");
+#[cfg(feature = "std")]
+include!("tests_production.rs");

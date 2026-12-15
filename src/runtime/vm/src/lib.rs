@@ -49,6 +49,10 @@ include!("decode.rs");
 include!("word_resolver.rs");
 include!("execute.rs");
 include!("execute_steps.rs");
+include!("production.rs");
+include!("production_run.rs");
+#[cfg(test)]
+include!("production_check.rs");
 include!("resource_bounds.rs");
 include!("validation.rs");
 include!("syntax.rs");

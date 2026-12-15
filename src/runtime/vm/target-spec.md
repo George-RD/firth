@@ -563,3 +563,48 @@ compiler's vocabulary: `admission=structural-digest-recheck`,
 Image checks are structural, the evidence digests name payloads the VM never
 sees, and a published patch is exactly as trusted as the caller's verifier (§6).
 The label states this; it does not change it.
+
+### Production executor
+
+Everything above describes the conformance executor: the oracle the gates
+compare with the Lean reference and target semantics, with its trace, frame
+reports, per-step rollback, `MAX_CALL_DEPTH` and `MAX_FUEL`. The crate also
+has a production executor (`execute_production`, `ProductionProgram`, and
+`vm-run` with `"executor": "production"`) over the same decoded image,
+`Value` type and primitive registry. It resolves words and primitives to
+indices once at load, keeps frames on a heap stack (so recursion depth is not
+bounded by the native stack), records no trace, copies no stack per step and
+counts cost as numbers. A literal quotation is held by index and a composed
+one by its code ranges and captures; a capture read for the last time in its
+frame is moved rather than copied. Its limits are options, not constants: a
+step limit (default: none), a frame budget (default
+`DEFAULT_PRODUCTION_MAX_FRAMES`, 2^20 frames, the running one included) and a
+value-stack budget (default `DEFAULT_PRODUCTION_MAX_STACK`, 2^22 values,
+counting values set aside by `dip`). Reaching one is a reported stop with its
+own status (`step-limit`, `frame-limit` or `stack-limit`) and the stack before
+the instruction that would have passed it, never a trap and never a native
+stack overflow.
+
+Its observable results are the conformance executor's: the same final stack,
+the same trap code and subcode with the stack the conformance executor
+reports at that fault, the same step, target and kernel cost, and the same
+World observation; a conformance run that exhausts its fuel stops at the same
+point under an equal step limit. Instead of copying the stack, each
+instruction is validated before it changes anything; a primitive's scalar
+inputs are copied for undo, and the default sequence primitives are guarded
+(an index outside the sequence is found, and room for a push reserved, before
+the handler takes its inputs). It reports no frames and no trace, and a trap
+found when a frame or the run ends (an unconsumed linear capture or a linear
+value left on the stack) carries no location. An allocation failure is
+reported as `resource-fault`/`allocation-failure` where it reserves the value
+stack, the frame stack or room in a sequence; smaller allocations (building a
+composed quotation) abort on exhaustion as `Vec` growth does, and the
+conformance executor's rollback of an allocation failure inside a tail chain
+to the transferring instruction is not reproduced.
+
+The production executor is trusted and tested against the conformance
+executor, not proved (`specs/tcb-boundary.toml`, part
+`rust-vm-production-executor`): every unit test that runs an image compares
+the two, and `tools/loop/check_vm_executor_agreement.py` compares them on every
+compiled example and checks the production result against the written
+expected one. No theorem is about it.

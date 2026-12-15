@@ -1,0 +1,799 @@
+// The production executor: a second executor over the same decoded image,
+// `Value` type and primitive table as the conformance executor in
+// `execute.rs`, built to run programs rather than to be compared step by
+// step with the Lean reference.
+//
+// The conformance executor is the oracle. It recurses natively, copies the
+// stack before every instruction so it can roll a failed one back, records a
+// trace and allocates a cost record per step. This one resolves words and
+// primitives to indices once at load, keeps its frames on a heap stack,
+// moves values instead of cloning them where the program cannot tell the
+// difference, and counts cost as numbers. It is trusted and tested against
+// the conformance executor (`tests_production.rs`, and every unit test that
+// runs an image, through the cross-check in `execute_diagnostic_entry`). It is
+// not proved: the Lean theorems are about the target semantics, which the
+// conformance executor is tested against.
+//
+// A fault is reported with the stack as it was before the faulting
+// instruction, as the conformance executor reports it. Instead of copying the
+// stack, each instruction validates first and mutates second; a primitive
+// whose handler may fail after taking its inputs gets a constant-time guard
+// or, when it takes only scalars, a copy of those scalars (`run_primitive`).
+
+/// The most frames the production executor holds unless told otherwise:
+/// about 32 MiB of frame records. A deeper run stops with
+/// `ProductionLimit::Frames`; it never exhausts the native stack, which this
+/// executor does not use per call.
+pub const DEFAULT_PRODUCTION_MAX_FRAMES: usize = 1 << 20;
+
+/// The most values the production executor holds on its value stack
+/// (including values set aside by `dip`) unless told otherwise: about
+/// 160 MiB of slots, not counting the bytes of sequences, which are bounded
+/// only by the allocator. A larger stack stops with `ProductionLimit::Stack`.
+pub const DEFAULT_PRODUCTION_MAX_STACK: usize = 1 << 22;
+
+/// The limits of one production run. None of them is a constant of the
+/// language: each is an option of the run, and reaching one is a reported
+/// stop (`ProductionStatus::Limit`), not a trap and not a crash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProductionLimits {
+    /// The most instructions the run executes. `None` is no limit.
+    pub max_steps: Option<u64>,
+    /// The most frames (the running one included) held at once.
+    pub max_frames: usize,
+    /// The most values held on the value stack and by `dip` at once.
+    pub max_stack: usize,
+}
+
+impl Default for ProductionLimits {
+    fn default() -> Self {
+        Self {
+            max_steps: None,
+            max_frames: DEFAULT_PRODUCTION_MAX_FRAMES,
+            max_stack: DEFAULT_PRODUCTION_MAX_STACK,
+        }
+    }
+}
+
+/// The limit a production run stopped at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProductionLimit {
+    Steps,
+    Frames,
+    Stack,
+}
+
+impl ProductionLimit {
+    /// The stable spelling of this stop.
+    pub fn canonical(self) -> &'static str {
+        match self {
+            Self::Steps => "step-limit",
+            Self::Frames => "frame-limit",
+            Self::Stack => "stack-limit",
+        }
+    }
+}
+
+/// How a production run ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProductionStatus {
+    /// The entry word returned and no linear value was left on the stack.
+    Complete,
+    /// The run trapped with the same code the conformance executor reports.
+    /// `location` is the faulting instruction; it is `None` for a fault found
+    /// when a frame or the run ends, and for a refusal before the run starts.
+    Trap {
+        error: VmError,
+        location: Option<TrapLocation>,
+    },
+    /// The run reached one of its limits before the next instruction.
+    Limit(ProductionLimit),
+}
+
+/// The cost of a production run, as numbers. `steps`, `total`,
+/// `word_entries` and `primitives` are the conformance executor's
+/// `CostReport` counters and `kernel` is its `kernel_total()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ProductionCost {
+    pub steps: u64,
+    pub total: u64,
+    pub kernel: u64,
+    pub word_entries: u64,
+    pub primitives: u64,
+}
+
+/// The result of a production run: no trace and no frames, only the final
+/// stack (bottom to top, the World marker left out as the conformance
+/// executor leaves it out), the status, the cost and the World observation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProductionReport {
+    pub status: ProductionStatus,
+    pub stack: Vec<Value>,
+    pub cost: ProductionCost,
+    pub world: WorldState,
+}
+
+/// A planted defect, for showing that the agreement tests reject a wrong
+/// production executor. Only unit tests can set one.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProductionMutant {
+    /// `ROLL n` takes the value one place nearer the top than it should.
+    ShallowRoll,
+    /// `PUSH_CAPTURE` is charged one kernel step instead of none.
+    ChargedCapture,
+}
+
+/// One stack value inside the production executor. Scalars and sequences are
+/// the same data as `Value`; a quotation literal from the image is held as an
+/// index instead of a copy of its code, and a quotation built at run time is
+/// held as the code ranges and captures it was built from. `export` turns any
+/// slot back into the `Value` the conformance executor would hold.
+#[derive(Debug, Clone)]
+enum ProdSlot {
+    Int(i64),
+    Bool(bool),
+    Bytes(Vec<u8>),
+    /// A registry value (`Value::PrimitiveValue`), such as a sequence.
+    Prim {
+        tag: u64,
+        bytes: Vec<u8>,
+    },
+    /// A quotation literal without captures, by its index in `quotes`.
+    Quote(u32),
+    /// A quotation with captures, or one built by `compose` or `quote`.
+    Dyn(Box<DynQuote>),
+    /// The administrative World marker.
+    World,
+    /// A capture that has been moved out of its frame.
+    Taken,
+}
+
+/// A quotation as a list of code ranges over its own captures. Each segment
+/// reads the captures from `base` on, exactly as `rebase_captures` would
+/// renumber them in the conformance executor; segments with no code are left
+/// out, since they add nothing to the composed code.
+#[derive(Debug, Clone)]
+struct DynQuote {
+    segments: Vec<Segment>,
+    captures: Vec<ProdSlot>,
+    linear: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Segment {
+    range: u32,
+    base: u32,
+}
+
+/// One resolved instruction. Operands are decoded once, at load.
+#[derive(Debug, Clone, Copy)]
+enum ProdInstr {
+    PushInt(i64),
+    PushBool(bool),
+    PushConst(u32),
+    PushQuote(u32),
+    /// `last` is set when no later instruction of the same range reads this
+    /// capture, so a non-linear value can be moved instead of copied.
+    PushCapture {
+        index: u32,
+        last: bool,
+    },
+    Dup,
+    Drop,
+    Swap,
+    /// Depths past `u32::MAX` are saturated: no stack is that deep, so both
+    /// fault the same way.
+    Pick(u32),
+    Roll(u32),
+    Call,
+    Dip,
+    Compose,
+    Quote,
+    If,
+    CallWord(u32),
+    /// A word the image does not define, by its index in `names`. It faults
+    /// only if it is executed, as in the conformance executor.
+    UnknownWord(u32),
+    Prim(u32),
+    UnknownPrim(u32),
+}
+
+/// A contiguous run of instructions, with the code it was compiled from.
+#[derive(Debug, Clone)]
+struct ProdRange {
+    start: u32,
+    end: u32,
+    source: alloc::sync::Arc<[Instruction]>,
+}
+
+/// A quotation literal: its code range, its captures, and the literal itself
+/// for reporting it as a `Value`.
+#[derive(Debug, Clone)]
+struct ProdQuote {
+    range: u32,
+    linear: bool,
+    captures: Vec<ProdSlot>,
+    value: alloc::sync::Arc<Quotation>,
+}
+
+/// The compiled code of a program. A run clones it (instructions are plain
+/// data and sources are shared), so that a quotation arriving at run time
+/// (in the initial stack, or from a primitive) can be compiled into it.
+#[derive(Debug, Clone)]
+struct ProdCode {
+    instrs: Vec<ProdInstr>,
+    ranges: Vec<ProdRange>,
+    quotes: Vec<ProdQuote>,
+    consts: Vec<ProdSlot>,
+    names: Vec<String>,
+}
+
+/// How a primitive's inputs are kept for undo while its handler runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PrimGuard {
+    /// Not a default-registry handler: inputs that are not scalars are copied
+    /// before the call, which costs their size.
+    CopyInputs,
+    /// The default handler cannot fail once its inputs are validated.
+    Infallible,
+    /// The default `at`/`set` handler: fails only on an index outside the
+    /// sequence (first input), which is checked before the call.
+    Index { width: usize },
+    /// The default `push` handler: fails only if the sequence cannot grow by
+    /// `bytes`, which is reserved before the call.
+    Reserve { bytes: usize },
+}
+
+#[derive(Clone, Copy)]
+struct ProdPrim {
+    definition: PrimitiveDefinition,
+    signature: PrimitiveSignature,
+    guard: PrimGuard,
+}
+
+#[derive(Debug, Clone)]
+struct ProdWord {
+    name: String,
+    range: u32,
+}
+
+/// The range that `quote` gives a quotation: `PUSH_CAPTURE 0`.
+const QUOTE_RANGE: u32 = 0;
+
+/// An image loaded for the production executor: checked once, with words and
+/// primitives resolved to indices. It can run any number of times.
+pub struct ProductionProgram {
+    image_version: u64,
+    words: Vec<ProdWord>,
+    prims: Vec<ProdPrim>,
+    tags: Vec<(u64, Usage)>,
+    code: ProdCode,
+}
+
+/// Runs `entry` of `image` on the production executor. A refusal before the
+/// run (an image, entry or initial stack the conformance executor would also
+/// refuse) is a `Trap` with an empty stack and no cost, as there.
+pub fn execute_production(
+    image: &Image,
+    entry: &str,
+    initial_stack: Vec<Value>,
+    registry: &PrimitiveRegistry,
+    limits: ProductionLimits,
+) -> ProductionReport {
+    match ProductionProgram::load(image, registry) {
+        Ok(program) => program.run(entry, initial_stack, limits),
+        Err(error) => refused(error),
+    }
+}
+
+fn refused(error: VmError) -> ProductionReport {
+    ProductionReport {
+        status: ProductionStatus::Trap {
+            error,
+            location: None,
+        },
+        stack: Vec::new(),
+        cost: ProductionCost::default(),
+        world: WorldState::new(),
+    }
+}
+
+impl ProductionProgram {
+    /// Checks `image` exactly as the conformance executor does before a run
+    /// and compiles it for `registry`.
+    pub fn load(image: &Image, registry: &PrimitiveRegistry) -> Result<Self, VmError> {
+        validate_image(image)?;
+        if registry.version != image.gamma_version {
+            return Err(VmError::UnsupportedGamma(registry.version));
+        }
+        let defaults = default_registry();
+        let prims = registry
+            .definitions
+            .iter()
+            .map(|definition| ProdPrim {
+                definition: *definition,
+                signature: definition.signature(),
+                guard: prim_guard(definition, &defaults),
+            })
+            .collect();
+        let mut tags: Vec<(u64, Usage)> = Vec::new();
+        for (tag, usage) in registry
+            .definitions
+            .iter()
+            .flat_map(|definition| definition.value_tags)
+        {
+            if !tags.iter().any(|(known, _)| known == tag) {
+                tags.push((*tag, *usage));
+            }
+        }
+        let mut program = Self {
+            image_version: image.image_version,
+            words: Vec::new(),
+            prims,
+            tags,
+            code: ProdCode {
+                instrs: Vec::new(),
+                ranges: Vec::new(),
+                quotes: Vec::new(),
+                consts: Vec::new(),
+                names: Vec::new(),
+            },
+        };
+        program.words = image
+            .words
+            .iter()
+            .map(|word| ProdWord {
+                name: word.name.clone(),
+                range: 0,
+            })
+            .collect();
+        let mut code = ProdCode::empty();
+        let quote_code = [Instruction {
+            op: Op::PushCapture,
+            operand: Some(Operand::Capture(0)),
+        }];
+        let range = code.compile(&quote_code, &program);
+        debug_assert_eq!(range, QUOTE_RANGE);
+        for (index, word) in image.words.iter().enumerate() {
+            program.words[index].range = code.compile(&word.code, &program);
+        }
+        program.code = code;
+        Ok(program)
+    }
+
+    /// Runs `entry` with a bottom-to-top initial stack.
+    pub fn run(
+        &self,
+        entry: &str,
+        initial_stack: Vec<Value>,
+        limits: ProductionLimits,
+    ) -> ProductionReport {
+        self.run_configured(
+            entry,
+            initial_stack,
+            limits,
+            #[cfg(test)]
+            None,
+        )
+    }
+
+    fn run_configured(
+        &self,
+        entry: &str,
+        initial_stack: Vec<Value>,
+        limits: ProductionLimits,
+        #[cfg(test)] mutant: Option<ProductionMutant>,
+    ) -> ProductionReport {
+        let Ok(word) = self
+            .words
+            .binary_search_by(|word| word.name.as_bytes().cmp(entry.as_bytes()))
+        else {
+            return refused(VmError::UnknownWord(String::from(entry)));
+        };
+        if let Err(error) = validate_initial_stack(&initial_stack) {
+            return refused(error);
+        }
+        if initial_stack
+            .iter()
+            .any(|value| !matches!(value, Value::World) && value_contains_world(value))
+        {
+            return refused(VmError::WorldFault);
+        }
+        let world_active = match world_count(&initial_stack) {
+            Ok(count) => count != 0,
+            Err(error) => return refused(error),
+        };
+        let mut code = self.code.clone();
+        let mut stack = Vec::new();
+        if stack.try_reserve(initial_stack.len()).is_err() {
+            return refused(VmError::AllocationFailure);
+        }
+        for value in initial_stack {
+            stack.push(code.import(value, self));
+        }
+        let range = &code.ranges[self.words[word].range as usize];
+        let root = ProdFrame {
+            pc: range.start,
+            start: range.start,
+            end: range.end,
+            word: word as u32,
+            segment: 0,
+            flags: 0,
+            quote: None,
+        };
+        let mut machine = ProdMachine {
+            program: self,
+            code,
+            stack,
+            dips: Vec::new(),
+            frames: Vec::new(),
+            current: root,
+            world: WorldState {
+                observation: vec![0],
+                active: world_active,
+            },
+            cost: ProductionCost::default(),
+            max_steps: limits.max_steps.unwrap_or(u64::MAX),
+            max_frames: limits.max_frames.max(1),
+            max_stack: limits.max_stack,
+            linear_origins: Vec::new(),
+            scratch: Vec::new(),
+            undo: Vec::new(),
+            #[cfg(test)]
+            mutant,
+        };
+        let status = if machine.stack.len() > machine.max_stack {
+            ProductionStatus::Limit(ProductionLimit::Stack)
+        } else {
+            match machine.run() {
+                Ok(()) => machine.terminal(),
+                Err(Halt::Trap(error, location)) => ProductionStatus::Trap { error, location },
+                Err(Halt::Limit(limit)) => ProductionStatus::Limit(limit),
+            }
+        };
+        let stack = core::mem::take(&mut machine.stack)
+            .into_iter()
+            .filter(|slot| !matches!(slot, ProdSlot::World))
+            .map(|slot| machine.code.export(slot))
+            .collect();
+        ProductionReport {
+            status,
+            stack,
+            cost: machine.cost,
+            world: machine.world,
+        }
+    }
+
+    fn tag_usage(&self, tag: u64) -> Usage {
+        self.tags
+            .iter()
+            .find(|(known, _)| *known == tag)
+            .map_or(Usage::Linear, |(_, usage)| *usage)
+    }
+
+    fn slot_usage(&self, code: &ProdCode, slot: &ProdSlot) -> Usage {
+        match slot {
+            ProdSlot::Int(_) | ProdSlot::Bool(_) | ProdSlot::Bytes(_) | ProdSlot::Taken => {
+                Usage::Many
+            }
+            ProdSlot::Prim { tag, .. } => self.tag_usage(*tag),
+            ProdSlot::Quote(id) => {
+                if code.quotes[*id as usize].linear {
+                    Usage::Linear
+                } else {
+                    Usage::Many
+                }
+            }
+            ProdSlot::Dyn(quote) => {
+                if quote.linear {
+                    Usage::Linear
+                } else {
+                    Usage::Many
+                }
+            }
+            ProdSlot::World => Usage::Linear,
+        }
+    }
+
+    /// `Value::usage`, with registry tags looked up in the loaded table.
+    fn value_usage(&self, value: &Value) -> Usage {
+        match value {
+            Value::Int(_) | Value::Bool(_) | Value::Bytes(_) => Usage::Many,
+            Value::PrimitiveValue { tag, .. } => self.tag_usage(*tag),
+            Value::World => Usage::Linear,
+            Value::Quotation(quotation) => quotation
+                .captures
+                .iter()
+                .fold(Usage::Many, |usage, value| usage.meet(self.value_usage(value))),
+        }
+    }
+}
+
+/// Chooses how a primitive's inputs survive a failing handler. Only a
+/// handler that is the default registry's own, for the same name, gets a
+/// constant-time guard; anything else is treated as unknown.
+fn prim_guard(definition: &PrimitiveDefinition, defaults: &PrimitiveRegistry) -> PrimGuard {
+    let is_default = defaults.definitions.iter().any(|default| {
+        default.name == definition.name
+            && core::ptr::fn_addr_eq(default.handler, definition.handler)
+            && default.input == definition.input
+            && default.output == definition.output
+    });
+    if !is_default {
+        return PrimGuard::CopyInputs;
+    }
+    match definition.name {
+        "intSeqLen" | "boolSeqLen" => PrimGuard::Infallible,
+        "intSeqAt" | "intSeqSet" => PrimGuard::Index { width: 8 },
+        "boolSeqAt" | "boolSeqSet" => PrimGuard::Index { width: 1 },
+        "intSeqPush" => PrimGuard::Reserve { bytes: 8 },
+        "boolSeqPush" => PrimGuard::Reserve { bytes: 1 },
+        // Every other default primitive takes only scalars (or the World
+        // marker), which are copied for undo at no real cost.
+        _ => PrimGuard::CopyInputs,
+    }
+}
+
+impl ProdCode {
+    fn empty() -> Self {
+        Self {
+            instrs: Vec::new(),
+            ranges: Vec::new(),
+            quotes: Vec::new(),
+            consts: Vec::new(),
+            names: Vec::new(),
+        }
+    }
+
+    /// Compiles one code vector into a new range. Nested quotation literals
+    /// get ranges of their own first, so each range is contiguous.
+    fn compile(
+        &mut self,
+        source: &[Instruction],
+        program: &ProductionProgram,
+    ) -> u32 {
+        let mut body = Vec::with_capacity(source.len());
+        for (pc, instruction) in source.iter().enumerate() {
+            body.push(self.compile_instruction(source, pc, instruction, program));
+        }
+        let start = self.instrs.len() as u32;
+        self.instrs.extend(body);
+        let end = self.instrs.len() as u32;
+        self.ranges.push(ProdRange {
+            start,
+            end,
+            source: alloc::sync::Arc::from(source),
+        });
+        (self.ranges.len() - 1) as u32
+    }
+
+    fn compile_instruction(
+        &mut self,
+        source: &[Instruction],
+        pc: usize,
+        instruction: &Instruction,
+        program: &ProductionProgram,
+    ) -> ProdInstr {
+        let depth = |operand: Option<&Operand>| match operand {
+            Some(Operand::Depth(depth)) => u32::try_from(*depth).unwrap_or(u32::MAX),
+            _ => u32::MAX,
+        };
+        match instruction.op {
+            Op::PushLiteral => match instruction.operand.as_ref() {
+                Some(Operand::Literal(Value::Int(value))) => ProdInstr::PushInt(*value),
+                Some(Operand::Literal(Value::Bool(value))) => ProdInstr::PushBool(*value),
+                Some(Operand::Literal(value)) => {
+                    let slot = self.import(value.clone(), program);
+                    self.consts.push(slot);
+                    ProdInstr::PushConst((self.consts.len() - 1) as u32)
+                }
+                // `validate_image` refuses a literal without its operand.
+                _ => ProdInstr::PushConst(u32::MAX),
+            },
+            Op::PushQuote => match instruction.operand.as_ref() {
+                Some(Operand::Quote(quotation)) => {
+                    ProdInstr::PushQuote(self.quotation(quotation.clone(), program))
+                }
+                _ => ProdInstr::PushQuote(u32::MAX),
+            },
+            Op::PushCapture => {
+                let index = match instruction.operand.as_ref() {
+                    Some(Operand::Capture(index)) => *index,
+                    _ => u64::MAX,
+                };
+                let last = !source[pc + 1..].iter().any(|later| {
+                    later.op == Op::PushCapture
+                        && matches!(later.operand.as_ref(), Some(Operand::Capture(other)) if *other == index)
+                });
+                ProdInstr::PushCapture {
+                    index: u32::try_from(index).unwrap_or(u32::MAX),
+                    last,
+                }
+            }
+            Op::Dup => ProdInstr::Dup,
+            Op::Drop => ProdInstr::Drop,
+            Op::Swap => ProdInstr::Swap,
+            Op::Pick => ProdInstr::Pick(depth(instruction.operand.as_ref())),
+            Op::Roll => ProdInstr::Roll(depth(instruction.operand.as_ref())),
+            Op::Call => ProdInstr::Call,
+            Op::Dip => ProdInstr::Dip,
+            Op::Compose => ProdInstr::Compose,
+            Op::Quote => ProdInstr::Quote,
+            Op::If => ProdInstr::If,
+            Op::CallWord => {
+                let name = match instruction.operand.as_ref() {
+                    Some(Operand::Word(name)) => name.as_str(),
+                    _ => "",
+                };
+                let found = program
+                    .words
+                    .binary_search_by(|word| word.name.as_bytes().cmp(name.as_bytes()))
+                    .ok();
+                match found {
+                    Some(index) => ProdInstr::CallWord(index as u32),
+                    None => ProdInstr::UnknownWord(self.name(name)),
+                }
+            }
+            Op::Prim => {
+                let name = match instruction.operand.as_ref() {
+                    Some(Operand::Primitive(name)) => name.as_str(),
+                    _ => "",
+                };
+                match program
+                    .prims
+                    .iter()
+                    .position(|prim| prim.definition.name == name)
+                {
+                    Some(index) => ProdInstr::Prim(index as u32),
+                    None => ProdInstr::UnknownPrim(self.name(name)),
+                }
+            }
+        }
+    }
+
+    fn name(&mut self, name: &str) -> u32 {
+        self.names.push(String::from(name));
+        (self.names.len() - 1) as u32
+    }
+
+    /// Compiles a quotation literal into a new `quotes` entry.
+    fn quotation(
+        &mut self,
+        quotation: Quotation,
+        program: &ProductionProgram,
+    ) -> u32 {
+        let range = self.compile(&quotation.code, program);
+        let captures: Vec<ProdSlot> = quotation
+            .captures
+            .iter()
+            .map(|value| self.import(value.clone(), program))
+            .collect();
+        let linear = program.value_usage(&Value::Quotation(quotation.clone())) == Usage::Linear;
+        self.quotes.push(ProdQuote {
+            range,
+            linear,
+            captures,
+            value: alloc::sync::Arc::new(quotation),
+        });
+        (self.quotes.len() - 1) as u32
+    }
+
+    /// The production slot for a value.
+    fn import(&mut self, value: Value, program: &ProductionProgram) -> ProdSlot {
+        match value {
+            Value::Int(value) => ProdSlot::Int(value),
+            Value::Bool(value) => ProdSlot::Bool(value),
+            Value::Bytes(bytes) => ProdSlot::Bytes(bytes),
+            Value::PrimitiveValue { tag, bytes } => ProdSlot::Prim { tag, bytes },
+            Value::World => ProdSlot::World,
+            Value::Quotation(quotation) => {
+                let id = self.quotation(quotation, program);
+                self.push_quote(id)
+            }
+        }
+    }
+
+    /// The slot `PUSH_QUOTE` pushes for literal `id`.
+    fn push_quote(&self, id: u32) -> ProdSlot {
+        let quote = &self.quotes[id as usize];
+        if quote.captures.is_empty() {
+            ProdSlot::Quote(id)
+        } else {
+            ProdSlot::Dyn(Box::new(DynQuote {
+                segments: self.segments_of(quote.range, 0),
+                captures: quote.captures.clone(),
+                linear: quote.linear,
+            }))
+        }
+    }
+
+    fn segments_of(&self, range: u32, base: u32) -> Vec<Segment> {
+        let code = &self.ranges[range as usize];
+        if code.start == code.end {
+            Vec::new()
+        } else {
+            vec![Segment { range, base }]
+        }
+    }
+
+    /// The `Value` a slot stands for.
+    fn export(&self, slot: ProdSlot) -> Value {
+        match slot {
+            ProdSlot::Int(value) => Value::Int(value),
+            ProdSlot::Bool(value) => Value::Bool(value),
+            ProdSlot::Bytes(bytes) => Value::Bytes(bytes),
+            ProdSlot::Prim { tag, bytes } => Value::PrimitiveValue { tag, bytes },
+            ProdSlot::World => Value::World,
+            // What a moved capture leaves behind in the conformance executor.
+            ProdSlot::Taken => Value::Bytes(Vec::new()),
+            ProdSlot::Quote(id) => Value::Quotation((*self.quotes[id as usize].value).clone()),
+            ProdSlot::Dyn(quote) => {
+                let DynQuote {
+                    segments, captures, ..
+                } = *quote;
+                let mut code = Vec::new();
+                for segment in segments {
+                    let source = &self.ranges[segment.range as usize].source;
+                    match rebase_captures(source, segment.base as usize) {
+                        Ok(rebased) => code.extend(rebased),
+                        Err(_) => code.extend(source.iter().cloned()),
+                    }
+                }
+                let consumed = vec![false; captures.len()];
+                Value::Quotation(Quotation {
+                    code,
+                    captures: captures.into_iter().map(|slot| self.export(slot)).collect(),
+                    consumed,
+                })
+            }
+        }
+    }
+}
+
+/// Frame flags.
+const RESTORE_DIP: u8 = 1;
+const CHECK_LINEAR: u8 = 2;
+
+/// One frame of the heap frame stack. `pc` runs from `start` to `end` over
+/// the current range; a composed quotation moves on to its next segment.
+struct ProdFrame {
+    pc: u32,
+    start: u32,
+    end: u32,
+    /// The word the code is attributed to.
+    word: u32,
+    segment: u32,
+    flags: u8,
+    quote: Option<Box<DynQuote>>,
+}
+
+enum Halt {
+    Trap(VmError, Option<TrapLocation>),
+    Limit(ProductionLimit),
+}
+
+struct ProdMachine<'p> {
+    program: &'p ProductionProgram,
+    code: ProdCode,
+    stack: Vec<ProdSlot>,
+    /// Values set aside by `dip`, restored when its quotation returns.
+    dips: Vec<ProdSlot>,
+    /// The callers of `current`, innermost last.
+    frames: Vec<ProdFrame>,
+    current: ProdFrame,
+    world: WorldState,
+    cost: ProductionCost,
+    max_steps: u64,
+    max_frames: usize,
+    max_stack: usize,
+    /// Where each linear quotation literal was pushed, as the conformance
+    /// executor's `linear_quotes`: a literal that owns a linear capture can
+    /// be pushed once per origin.
+    linear_origins: Vec<(u32, usize, Vec<u8>)>,
+    /// Reused buffers for primitive calls.
+    scratch: Vec<Slot>,
+    undo: Vec<ProdSlot>,
+    #[cfg(test)]
+    mutant: Option<ProductionMutant>,
+}

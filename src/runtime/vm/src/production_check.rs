@@ -1,0 +1,176 @@
+// Agreement between the production executor and the conformance executor,
+// for unit tests only. `execute_diagnostic_entry` and `execute_report_entry`
+// call these after every conformance run, so each unit test that runs an
+// image is also an agreement test; `tests_production.rs` adds a corpus of
+// whole programs and the planted defects the comparison must reject.
+
+/// The verdict of one comparison. `OneSided` names a conformance outcome the
+/// production executor is designed not to reproduce: the 256-frame
+/// call-depth bound, which it does not have, and an allocation failure that
+/// a test induced with the conformance executor's allocation budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Agreement {
+    Agree,
+    OneSided(&'static str),
+}
+
+/// How many runs the hooks have compared, agreeing or one-sided.
+static CROSS_CHECKS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// The production limits that mirror a conformance fuel budget: the step
+/// limit is the fuel, so a fuel-exhausted run is compared at the same point.
+fn limits_for_fuel(fuel: u64) -> ProductionLimits {
+    ProductionLimits {
+        max_steps: Some(fuel),
+        ..ProductionLimits::default()
+    }
+}
+
+fn production_cost_of(cost: &CostReport) -> ProductionCost {
+    ProductionCost {
+        steps: cost.instructions,
+        total: cost.total,
+        kernel: cost.kernel_total(),
+        word_entries: cost.word_entries,
+        primitives: cost.primitives,
+    }
+}
+
+fn same<T: PartialEq + core::fmt::Debug>(
+    field: &str,
+    conformance: T,
+    production: T,
+) -> Result<(), String> {
+    if conformance == production {
+        Ok(())
+    } else {
+        Err(alloc::format!(
+            "{field}: conformance {conformance:?}, production {production:?}"
+        ))
+    }
+}
+
+/// Compares a production run with the conformance outcome of the same
+/// image, entry, initial stack and fuel: the same status, the same trap
+/// code, the same final stack, the same costs (kernel cost included) and the
+/// same World observation. A fuel-exhausted conformance run must be a
+/// step-limit stop at the same stack and cost. Where the production
+/// executor reports a trap location, it must be the conformance location.
+fn compare_production(
+    conformance: &ExecutionOutcome,
+    production: &ProductionReport,
+    budgeted: bool,
+) -> Result<Agreement, String> {
+    match conformance {
+        ExecutionOutcome::Complete(report) => {
+            same("status", &ProductionStatus::Complete, &production.status)?;
+            same("stack", &report.stack, &production.stack)?;
+            same("cost", production_cost_of(&report.cost), production.cost)?;
+            same(
+                "world",
+                report.world.observation(),
+                production.world.observation(),
+            )?;
+            Ok(Agreement::Agree)
+        }
+        ExecutionOutcome::Trap(trap) => {
+            if budgeted && trap.error == VmError::AllocationFailure {
+                return Ok(Agreement::OneSided("allocation-budget"));
+            }
+            if trap.error == VmError::CallDepthExceeded {
+                return Ok(Agreement::OneSided("call-depth"));
+            }
+            match (&trap.error, &production.status) {
+                (VmError::FuelExhausted, ProductionStatus::Limit(ProductionLimit::Steps)) => {}
+                (error, ProductionStatus::Trap { error: found, location }) if error == found => {
+                    if let Some(location) = location {
+                        same("location", trap.location.as_ref(), Some(location))?;
+                    }
+                }
+                (error, status) => {
+                    return Err(alloc::format!(
+                        "status: conformance trapped with {error:?}, production ended {status:?}"
+                    ));
+                }
+            }
+            same("stack", &trap.stack, &production.stack)?;
+            same("cost", production_cost_of(&trap.cost), production.cost)?;
+            same(
+                "world",
+                trap.world.observation(),
+                production.world.observation(),
+            )?;
+            Ok(Agreement::Agree)
+        }
+    }
+}
+
+/// The hook in `execute_diagnostic_entry`. It panics on a disagreement, so
+/// the unit test that ran the image fails.
+fn production_cross_check(
+    image: &Image,
+    entry: &str,
+    initial_stack: Vec<Value>,
+    fuel: u64,
+    registry: &PrimitiveRegistry,
+    budgeted: bool,
+    conformance: &ExecutionOutcome,
+) {
+    let production = execute_production(
+        image,
+        entry,
+        initial_stack,
+        registry,
+        limits_for_fuel(fuel),
+    );
+    match compare_production(conformance, &production, budgeted) {
+        Ok(_) => {
+            CROSS_CHECKS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        }
+        Err(mismatch) => panic!("the production executor disagrees on `{entry}`: {mismatch}"),
+    }
+}
+
+/// The hook in `execute_report_entry`, whose error carries no stack: the
+/// status and trap code must agree, and on success everything does.
+fn production_cross_check_report(
+    image: &Image,
+    entry: &str,
+    initial_stack: Vec<Value>,
+    fuel: u64,
+    registry: &PrimitiveRegistry,
+    conformance: &Result<ExecutionReport, VmError>,
+) {
+    let production = execute_production(
+        image,
+        entry,
+        initial_stack,
+        registry,
+        limits_for_fuel(fuel),
+    );
+    let verdict = match conformance {
+        Ok(report) => compare_production(
+            &ExecutionOutcome::Complete(report.clone()),
+            &production,
+            false,
+        ),
+        Err(VmError::CallDepthExceeded) => Ok(Agreement::OneSided("call-depth")),
+        Err(error) => match (error, &production.status) {
+            (VmError::FuelExhausted, ProductionStatus::Limit(ProductionLimit::Steps)) => {
+                Ok(Agreement::Agree)
+            }
+            (error, ProductionStatus::Trap { error: found, .. }) if error == found => {
+                Ok(Agreement::Agree)
+            }
+            (error, status) => Err(alloc::format!(
+                "status: conformance failed with {error:?}, production ended {status:?}"
+            )),
+        },
+    };
+    match verdict {
+        Ok(_) => {
+            CROSS_CHECKS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        }
+        Err(mismatch) => panic!("the production executor disagrees on `{entry}`: {mismatch}"),
+    }
+}
