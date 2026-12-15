@@ -4,6 +4,11 @@ status: open
 created: 2026-09-30
 ---
 
+Replaced on 15 December 2026 by `todo.firth-command`
+(`dec.real-software-direction`). This file is kept as the record of where
+the need was found. The work and its acceptance criteria are in the new
+todo, and this one closes with it.
+
 # The checker's command line prints only the raw diagnostic envelope
 
 Found while designing S7 run 12 (`eval/s7/runs/2026-09-30-check-tool/`),

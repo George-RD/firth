@@ -44,8 +44,13 @@ The reasons are in `dec.agent-development-rules`.
    case, and do not let the host do the work the Firth program is meant to do.
    *Check:* the gap has a todo, and host code only does what the spec assigns
    to the host.
-7. The kernel is frozen. Changing it needs an accepted decision and keeps the
-   metatheory complete (for example `dec.kernel-indexed-shuffles`).
+7. The kernel is frozen: its atoms, reduction rules and typing rules.
+   Changing it needs an accepted decision and keeps the metatheory complete
+   (for example `dec.kernel-indexed-shuffles`). The primitive profile `Γ`
+   (literals, base types, primitives) is a parameter of the kernel. It grows
+   under `dec.real-software-direction`, and a change to it also needs an
+   accepted decision, with the theorems re-proved for the new `Γ` in the
+   same PR.
 
 **Evidence**
 
@@ -92,11 +97,15 @@ The reasons are in `dec.agent-development-rules`.
 16. When several agents work at once, one owns each area at a time. Do not
     edit files another open PR is changing; coordinate instead.
 
-**Still needs the maintainer:** changing the kernel or an acceptance
-criterion, reviving the archived loop, and anything outside this
-repository. When there is nothing assigned, pick the next open item from
-"Goal status" and the roadmap's work order, favouring what most improves how
-well models can write Firth (S7).
+**Who decides.** On 9 December 2026 the maintainer delegated decisions
+inside this repository to the coordinating agent
+(`dec.real-software-direction` quotes the delegation). Changing the kernel,
+`Γ` or an acceptance criterion needs an accepted decision record approved by
+the maintainer or that coordinator; an implementing agent does not approve
+its own. Reviving the archived loop and anything outside this repository
+still need the maintainer, who can reverse any decision. When there is
+nothing assigned, pick the first open line of the roadmap's work order (M4)
+that no open PR owns.
 
 ## Project Overview
 
@@ -186,7 +195,8 @@ CI is authoritative.
 <!-- cairn:agent-guide-begin -->
 ## Cairn orientation
 
-This project uses cairn to keep its architecture map in sync with code. Read
-`.cairn/AGENTS.md` for full orientation, then follow
-`.claude/skills/cairn-dev/SKILL.md` for the development loop.
+Decisions and todos under `meta/` are in cairn's format, and
+`.cairn/AGENTS.md` describes the tool. Using it is optional. A change does
+not have to update `cairn.blueprint` (`dec.real-software-direction` section
+9); the architecture map may lag the code, so read the code.
 <!-- cairn:agent-guide-end -->

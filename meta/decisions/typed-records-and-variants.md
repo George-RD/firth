@@ -2,10 +2,18 @@
 id: dec.typed-records-and-variants
 nodes: [firth.language.surface, firth.language.types, firth.toolchain.elaborator, firth.toolchain.compiler, firth.ecosystem.stdlib]
 status: accepted
-related: [dec.multi-file-imports, dec.source-type-names, dec.locals-input-order, dec.kernel-spec-freeze, dec.agent-development-rules]
+related: [dec.multi-file-imports, dec.source-type-names, dec.locals-input-order, dec.kernel-spec-freeze, dec.agent-development-rules, dec.real-software-direction]
 date: 2026-10-13
 ---
 # Typed records and results: surface types that erase to the stack
+
+> **Superseded in part on 15 December 2026** by
+> `dec.real-software-direction` section 2. Erasure to the flat stack, the
+> refusals that follow from it (recursive types, records in sequences,
+> records in quotations, record locals) and the work order below no longer
+> apply: records and variants become first-class values in `Γ`. The
+> declaration syntax, the naming rules, the generated operation names and
+> the nominal checks stand.
 
 ## Context
 

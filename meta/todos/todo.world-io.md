@@ -1,0 +1,51 @@
+---
+node: firth.language.kernel
+status: open
+created: 2026-12-15
+---
+
+## Goal
+
+A program reads and writes the outside through the linear `World` token
+(`dec.real-software-direction` section 4, work order line 5; roadmap R2).
+Today the only input and output is a JSON stack, `prim send` is refused by
+the compiler, and `World` cannot be reached from source.
+
+## Acceptance criteria
+
+- `World` is a linear value that carries the modelled state: unread standard
+  input, the arguments, a map from file names to contents, and what has been
+  written to standard output, standard error and files. It is a source type
+  name.
+- The first primitives, each a deterministic function that takes the world
+  and returns it: read a line of standard input, read all of standard input,
+  write text to standard output, write text to standard error, the argument
+  count, an argument by index, read a whole file, write a whole file. A
+  result that can fail returns a flag beside its value (a result type
+  replaces the flag in the library once variants exist). End of input is a
+  result, not a fault.
+- The reduction relation is unchanged. Preservation, progress, determinism
+  and the linearity theorems hold with the new primitives in each registry,
+  with no `sorry`. The linearity contract covers them, so a program cannot
+  duplicate or drop the world.
+- The compiler lowers them, the Lean target semantics models them, and
+  `compileWords_correct` covers runs that hold a world, or the PR states
+  exactly which runs it does not cover and files that gap as a todo.
+- The VM performs the effects through a host interface with a real
+  implementation and a scripted one. On scripted worlds the VM and the
+  reference interpreter agree on the final stack, the fault if any, the cost
+  and every byte written.
+- `firth run` gives the entry word the world (and takes it back, with an
+  optional exit status); `firth test` cases can script standard input,
+  arguments and files and state the expected output.
+- Examples with hand-written expected output: echo, a line counter, a file
+  copy, and a refused program that drops or duplicates the world. Planted
+  bugs show the agreement check fails on a wrong byte.
+- The roadmap's "Deliberately not next" and `dec.usable-language-milestones`
+  no longer bar an I/O layer; the docs describe it (S7 inputs, said in the
+  PR).
+
+## Traceability
+
+`dec.real-software-direction` section 4. Needs `todo.text-values`. The
+consumers are the programs of `todo.real-programs`.

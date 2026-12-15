@@ -4,6 +4,11 @@ status: open
 created: 2026-10-13
 ---
 
+Replaced on 15 December 2026 by `todo.quotation-typed-parameters` and `todo.first-class-data`
+(`dec.real-software-direction`). This file is kept as the record of where
+the need was found. The work and its acceptance criteria are in the new
+todo, and this one closes with it.
+
 ## Goal
 
 Let a quotation apply structural atoms (`dup`, `drop`, `swap`, `dip`, `quote`) to a

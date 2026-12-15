@@ -6,6 +6,11 @@ created: 2026-10-13
 
 ## Goal
 
+Replaced on 15 December 2026 by `todo.generic-words`
+(`dec.real-software-direction`). This file is kept as the record of where
+the need was found. The work and its acceptance criteria are in the new
+todo, and this one closes with it.
+
 Let a program write a result or optional type once and use it at several
 types, e.g. `Result Int Int` and `Result (Seq Int) Int`, in place of one
 `variant` declaration per instantiation.

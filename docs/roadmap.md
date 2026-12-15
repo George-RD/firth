@@ -17,6 +17,13 @@ its obligations matrix and its completion check were frozen on 27 September
 2026 (`dec.loop-freeze`, `archive/loop/README.md`). `meta/todos/` is a record
 of tasks, not a definition of done.
 
+Revised 15 December 2026. On 9 December 2026 the maintainer set the aim "get
+Firth ready to create real software" and delegated decisions inside this
+repository to the coordinating agent. `dec.real-software-direction` records
+what that aim means (milestone M4 and rows R1 to R8 below), what changes in
+the language to reach it and the order of work. S1 to S7 keep their wording;
+the R rows add to them.
+
 ## Goal status
 
 Checked on 27 September 2026 against `main` at c6b1a19. "Met" means the PRD's
@@ -36,6 +43,23 @@ own wording is satisfied, not a narrowed reading of it.
 The MVP gate (`tools/loop/mvp_agent_gate.py`) stays as a regression check that
 the example corpus still builds and runs. It is not evidence for S5 or S7.
 
+## Real software (M4) status
+
+Added 15 December 2026 by `dec.real-software-direction`, section 1. Each row
+is Open until a PR shows its evidence under `AGENTS.md` rule 1. Checked
+against `main` at df11e2c.
+
+| Row | Status | What honestly done looks like | Where it stands |
+| --- | --- | --- | --- |
+| R1. Data | Open | A program declares records and variants, including recursive ones, builds sequences of any element type and nests them, and uses text. Each such value is one stack slot. | Values are `Int`, `Bool`, `Seq Int` and `Seq Bool`. Text literals parse and are refused. `todo.text-values`, `todo.first-class-data`, `todo.data-declarations-and-match`. |
+| R2. Effects | Open | A program reads standard input, arguments and files and writes standard output, standard error and files through the linear `World` token. The reference interpreter models the same effects, and the VM agrees with it on scripted worlds. | The only input and output is a JSON stack. `todo.world-io`. |
+| R3. Reuse | Open | Words can take type parameters and quotation-typed parameters. A standard library written in Firth offers at least map, fold, filter, find and sort over sequences, text operations, optional and result types, and a map from keys to values, with a subset proved in Lean. | A quotation type cannot be written in an effect. `stdlib/core.firth` has four shuffles and two proved words. `todo.quotation-typed-parameters`, `todo.generic-words`, `todo.standard-library`. |
+| R4. Runtime | Open | An ordinary run has no fixed step or depth cap. Reading, replacing or appending one element of a sequence the program holds once costs constant time. Throughput is measured and reported on a fixed set of programs; the first target is 20 million kernel steps a second on a scalar loop on the CI machine class. | Measured at df11e2c on a release build: about 3 million steps a second on a scalar loop, 0.36 million when summing 4,000 elements (every step copies the stack), fuel capped at 1,000,000 steps, non-tail recursion at 256 frames. `todo.vm-production-executor`. |
+| R5. One command | Open | `firth check`, `firth run`, `firth test` and `firth build` work on a program with imports, from a built checkout, with no Python in the path. | Programs run through `python3 tools/loop/firth_run.py`. `todo.firth-command`. |
+| R6. Real programs | Open | At least five programs of real weight live in `examples/`, each reading input and writing output, with expected outputs written independently of the implementation, at least one over 500 lines of Firth. The first set: a word and line counter, a JSON parser and printer, a CSV aggregator, an expression calculator with a parser, and the inventory allocator taking ID strings. | None can be written yet. `todo.real-programs`. |
+| R7. Guarantees stated | Open | For each layer the roadmap says what is proved, what is tested and what is trusted. The kernel typing judgement has row instantiation and the elaborator's output is checked against it. | The mechanised typing rules for words and primitives have no row instantiation, and no theorem connects the elaborator's checker to the kernel judgement. `todo.kernel-typing-row-instantiation`, `todo.kernel-checked-elaboration`. |
+| R8. Authorship measured | Open | A fresh-context model writes programs of the R6 kind from the public documents, with the pass rate retained. | Not measurable until R6. `todo.s7-real-software-tier`. |
+
 ## Milestones and acceptance
 
 | Milestone | Deliverable | Acceptance evidence |
@@ -44,6 +68,7 @@ the example corpus still builds and runs. It is not evidence for S5 or S7.
 | M1. Useful component | Stock allocation written in Firth, called through a small host interface | Independent fixed acceptance corpus, invalid inputs, checked conservation/policy properties, matching VM/reference execution, and a policy change that preserves other requirements |
 | M2. Agent-usable release | Reproducible install and check/run/test workflow, executable docs and local contract/diagnostic discovery | A clean environment follows the docs; fresh-context agents implement, change and repair the consumer without inspecting language internals |
 | M3. Expand only on evidence | Verified live-patch demonstration, broader libraries/targets and measured comparative authorship | Relevant original S3/S4/S7 criteria, retained authentic results and explicit limitations; never inferred from closing tasks |
+| M4. Ready for real software | First-class data, effects through `World`, generic words and a standard library, a runtime without the oracle's limits, one `firth` command, and real programs (`dec.real-software-direction`) | Rows R1 to R8 under "Real software (M4) status", each moved by its own PR under rule 1 |
 
 M0 does not promise source-level refinement execution. Until M1's real
 source-to-obligation path is implemented, annotations must be rejected rather
@@ -51,6 +76,35 @@ than reported as proved. The kernel metatheory, a type-checked source program,
 a discharged contract and a successful test run are different evidence.
 
 ## Work order
+
+The M4 order, from `dec.real-software-direction` section 11. Each line is
+one or more PRs from `main` with tests, docs and planted bugs. Lines that do
+not depend on each other run in parallel. Pick the first line that is open
+and not owned by another open PR (`AGENTS.md` rule 16).
+
+| # | Work | Todo | Needs |
+| --- | --- | --- | --- |
+| 1 | Archive the SMT stack and cut the pins that make Lean PRs conflict | `todo.archive-smt-and-pins` | |
+| 2 | Text values end to end | `todo.text-values` | |
+| 3 | The `firth` command over what exists | `todo.firth-command` | |
+| 4 | Type expressions as trees in the elaborator | `todo.type-expression-trees` | |
+| 5 | World state and the I/O primitives, scripted and real hosts, the entry convention | `todo.world-io` | 2 |
+| 6 | The VM's production executor, limits and shared values | `todo.vm-production-executor` | |
+| 7 | Kernel typing with row instantiation; the primitive key; generic sequences and declared data in `Γ`, compiler, proofs and VM | `todo.kernel-typing-row-instantiation`, `todo.first-class-data` | 2 |
+| 8 | Quotation types in effects; type variables and monomorphisation | `todo.quotation-typed-parameters`, `todo.generic-words` | 4, 7 |
+| 9 | Data declarations and `match` on the new values | `todo.data-declarations-and-match` | 4, 7 |
+| 10 | The standard library, the R6 programs, the documents rewritten for the larger language, and the R8 task set | `todo.standard-library`, `todo.real-programs`, `todo.s7-real-software-tier` | 5, 8, 9 |
+| 11 | The kernel checker that connects the elaborator to the metatheory | `todo.kernel-checked-elaboration` | 7 |
+
+Also open and independent of the lines above: running the reference
+interpreter under the checked 64-bit registry (`dec.int64-arithmetic`,
+accepted 15 December 2026, `todo.language-11-arithmetic-comparison`), and
+the diagnostics todos in `meta/todos/`.
+
+### Work order to M1 (history)
+
+The order that led to M1. Its open items are carried by the todos above or
+stay open in `meta/todos/`.
 
 | Work | Tracker task(s) |
 | --- | --- |
@@ -151,11 +205,13 @@ insufficient: allocating nothing can conserve stock but violate fulfilment.
 
 ## Deliberately not next
 
-Do not start a language server, package registry, web framework, general I/O
-layer or new autonomous orchestration system before the consumer exposes a
-need. Do not extend the SMT path to sequences: the chosen route for sequence
-properties is Lean proofs (`dec.s5-proof-standard`), which are not written
-yet. Do not market runtime hashes as authenticated proofs, finite tests as a
+Do not start a language server, package registry, web framework or new
+autonomous orchestration system before a consumer exposes a need. The bar on
+a general I/O layer was lifted on 15 December 2026 for the R6 programs
+(`dec.real-software-direction` section 4). Do not extend the SMT path:
+`dec.real-software-direction` section 9 archives it
+(`todo.archive-smt-and-pins`), and the route for program properties is Lean
+proofs over exported kernel programs (`dec.s5-proof-standard`). Do not market runtime hashes as authenticated proofs, finite tests as a
 compiler theorem, or kernel cost as a hardware timing guarantee.
 
 The decision after the first pilot is evidence-driven: expand when Firth

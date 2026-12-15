@@ -1,0 +1,56 @@
+---
+node: firth.language.types
+status: open
+created: 2026-12-15
+---
+
+## Goal
+
+Data are first-class values in `Γ`: sequences of any element type, nested,
+and values of declared types, each one stack slot
+(`dec.real-software-direction` section 2, work order line 7; roadmap R1).
+This is the value model under `todo.data-declarations-and-match`.
+
+## Acceptance criteria
+
+- `BaseType` is recursive: `Int`, `Bool`, `Unit`, `Text`, `Seq T` for any
+  data type `T`, a declared data type by name, and `World`. A data value is
+  an immutable tree: an integer, a boolean, a text, a sequence of data
+  values, or a node of a declared type and case with its fields. Data values
+  are `many`.
+- A value carries what its type needs (the element type of a sequence, the
+  declared type and case of a node), so value typing is a function and an
+  empty sequence has one type.
+- `Γ` takes the declared types of a program as a parameter. The primitive
+  families are indexed by type: for `Seq T`, empty, length, element at,
+  replace at, append, slice and concatenation; for a declared type, a
+  constructor for each case, a case test or case index, field projection and
+  field replacement; structural equality at every data type. A primitive is
+  named by a structured key with one canonical spelling for the target and
+  the VM.
+- `Seq Int` and `Seq Bool` are `Seq T` at `Int` and `Bool`. The spellings
+  `Seq Int`, `Seq Bool`, `prim seq-int.*` and `prim seq-bool.*` keep
+  working, and every existing program keeps its meaning.
+- Reference semantics, costs, compiler lowering, Lean target semantics and
+  agreement lemmas for each family, so `compileWords_correct` covers them.
+  The kernel theorems hold with no `sorry`.
+- The VM implements the values and the families. A packed representation
+  for `Seq Int` and `Seq Bool` is allowed only if no program can observe it.
+- Proof records are re-keyed where an encoding changes, and every recorded
+  contract is re-proved in the same PR. None is dropped.
+- Host JSON reads and prints nested sequences and declared values in a
+  documented form (this carries `todo.host-record-values`).
+- Hand-written examples: a sequence of sequences, a sequence of texts, a
+  tree built from kernel-level constructors. Planted bugs for each new
+  check.
+
+In this step a data value holds no quotation and no linear value
+(`todo.data-holding-quotations`).
+
+## Traceability
+
+`dec.real-software-direction` section 2. Replaces `todo.seq-of-seq-records`
+and `todo.host-record-values` as the working todo, and carries the second
+item of `todo.language-text-values` (a sequence of texts). Needs
+`todo.kernel-typing-row-instantiation` first or in the same series, since
+both change the kernel typing definitions.
