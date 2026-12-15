@@ -6,8 +6,10 @@ created: 2026-12-15
 
 ## Goal
 
-A word or a declared type is written once and used at several types
+A word is written once and used at several types
 (`dec.real-software-direction` section 5, work order line 8; roadmap R3).
+Type parameters on declared types use the same instantiation and are
+carried by `todo.data-declarations-and-match`.
 
 ## Acceptance criteria
 
@@ -17,19 +19,23 @@ A word or a declared type is written once and used at several types
 - Each instantiation is one dictionary word (monomorphisation), with a
   stable, documented name and digest, so kernel word types still quantify
   rows only and proof records can name an instance.
-- A declared type may take type parameters (`Option T`, `Result T E`,
-  `Pair A B`), instantiated the same way.
+- A type variable that is not bound in the `forall`, and a type variable
+  that no input determines, are stable errors, each with a planted case.
 - A type variable may stand for any data type. A linear argument is refused
   where the word duplicates or drops the value, with a diagnostic.
 - Recursion at the same instance works; polymorphic recursion at a growing
   type is refused with a diagnostic, not a loop.
 - Examples with hand-written expected results: `map`, `fold`, `filter` over
-  `Seq T` used at `Int`, `Text` and a record; `Option T` and `Result T E`
-  used at two types each. Refused cases for each diagnostic.
+  `Seq T` used at `Int`, `Text` and `Seq Int`. Refused cases for each
+  diagnostic. (Uses at a record, and `Option T` and `Result T E`, are
+  examples of `todo.data-declarations-and-match`.)
 - The docs describe it (S7 inputs, said in the PR).
 
 ## Traceability
 
 `dec.real-software-direction` section 5. Replaces `todo.generic-types` as the
-working todo (its flat-erasure criteria no longer apply). Needs
-`todo.quotation-typed-parameters` and `todo.first-class-data`.
+working todo for generic words (its flat-erasure criteria no longer apply;
+its criteria for type parameters on declarations moved to
+`todo.data-declarations-and-match`). Needs `todo.text-values`,
+`todo.type-expression-trees`, `todo.quotation-typed-parameters` and
+`todo.first-class-data`.

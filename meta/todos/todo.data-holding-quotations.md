@@ -21,11 +21,15 @@ another linear resource.
   values, both or neither, with the cost to value typing (a data value would
   no longer always be `many`), to structural equality (a quotation has none)
   and to the compiler proof's value relation.
-- If accepted: the kernel `Γ` change, the theorems re-proved, and examples
-  (a dispatch table, a record owning a resource) with hand-written expected
-  results.
-- If declined: the docs say what to write instead (a variant of cases and a
-  `match`, in place of a table of quotations).
+- If quotations in data are accepted: the kernel `Γ` change, the theorems
+  re-proved, and a dispatch-table example with hand-written expected
+  results. If declined: the docs say what to write instead (a variant of
+  cases and a `match`, in place of a table of quotations).
+- If linear values in data are accepted: the kernel `Γ` change, the
+  linearity theorems re-proved for data that is no longer always `many`,
+  and an example of a record that owns a resource, with hand-written
+  expected results. If declined: the docs say how a program carries a
+  resource beside its data (on the stack, threaded through its words).
 
 ## Traceability
 

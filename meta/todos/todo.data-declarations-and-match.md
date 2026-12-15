@@ -22,8 +22,18 @@ A program declares records and variants and takes them apart with `match`
 - `match` on a variant is exhaustive, checks every arm to the same effect,
   and binds the case's fields. A missing or repeated case is a diagnostic
   that names it.
-- Declared types are exported and imported with their vocabulary (this
-  closes the type re-export item of `todo.language-12-data-and-modules`).
+- Declared types are exported and imported with their vocabulary. A record
+  or variant with a member type imported from another file can itself be
+  exported and used by a third file; today that is refused with
+  `firth.name.export-imported-member` because exports are not transitive.
+  That is the type re-export item of `todo.language-12-data-and-modules`,
+  and it closes only when this case works, with a test across three files.
+- A declaration may take type parameters (`Option T`, `Result T E`,
+  `Pair A B`), instantiated as `todo.generic-words` instantiates a word.
+  The wrong number of type arguments and an unknown type parameter are
+  stable errors, each with a planted case. A parameter used at a linear
+  type is refused where the declaration would let the value be copied or
+  dropped.
 - Diagnostics for every refusal, each with a planted case. An author who
   writes the wrong field name or the wrong case name is told the names that
   exist.
@@ -36,4 +46,6 @@ A program declares records and variants and takes them apart with `match`
 
 `dec.real-software-direction` section 2, superseding the flat erasure of
 `dec.typed-records-and-variants`. Carries the open data part of
-`todo.language-12-data-and-modules`. Needs `todo.first-class-data`.
+`todo.language-12-data-and-modules`, and the type-parameter criteria of
+`todo.generic-types`. Needs `todo.type-expression-trees`,
+`todo.first-class-data` and, for type parameters, `todo.generic-words`.

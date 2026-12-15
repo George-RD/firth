@@ -93,7 +93,7 @@ line whose needs have landed and that no open PR owns (`AGENTS.md` rule 16).
 | 6 | The VM's production executor, limits and shared values | `todo.vm-production-executor` | |
 | 7 | Kernel typing with row instantiation; the primitive key; generic sequences and declared data in `Γ`, compiler, proofs and VM | `todo.kernel-typing-row-instantiation`, `todo.first-class-data` | 2 |
 | 8 | Quotation types in effects; type variables and monomorphisation | `todo.quotation-typed-parameters`, `todo.generic-words` | 4, 7 |
-| 9 | Data declarations and `match` on the new values | `todo.data-declarations-and-match` | 4, 7 |
+| 9 | Data declarations and `match` on the new values | `todo.data-declarations-and-match` | 4, 7; type parameters need 8 |
 | 10 | The standard library, the R6 programs, the documents rewritten for the larger language, and the R8 task set | `todo.standard-library`, `todo.real-programs`, `todo.s7-real-software-tier` | 3, 5, 6, 8, 9 |
 | 11 | The kernel checker that connects the elaborator to the metatheory | `todo.kernel-checked-elaboration` | 3, 7; its last criterion closes after 10 |
 

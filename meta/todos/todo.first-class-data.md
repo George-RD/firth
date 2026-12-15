@@ -15,8 +15,8 @@ This is the value model under `todo.data-declarations-and-match`.
 
 - `BaseType` is recursive: `Int`, `Bool`, `Unit`, `Text`, `Seq T` for any
   data type `T`, a declared data type by name, and `World`. A data value is
-  an immutable tree: an integer, a boolean, a text, a sequence of data
-  values, or a node of a declared type and case with its fields. Data values
+  an immutable tree: an integer, a boolean, a unit, a text, a sequence of
+  data values, or a node of a declared type and case with its fields. Data values
   are `many`.
 - A value carries what its type needs (the element type of a sequence, the
   declared type and case of a node), so value typing is a function and an
@@ -39,7 +39,12 @@ This is the value model under `todo.data-declarations-and-match`.
 - Proof records are re-keyed where an encoding changes, and every recorded
   contract is re-proved in the same PR. None is dropped.
 - Host JSON reads and prints nested sequences and declared values in a
-  documented form (this carries `todo.host-record-values`).
+  documented form, by field and case name. A malformed shape (a missing or
+  extra field, a wrong type, an unknown case) is refused with a stable
+  error, each with a malformed-data test. A value that would hold a `World`
+  or any other linear resource is refused at the boundary: shape conversion
+  cannot create one. Host code converts shape only (rule 6). This carries
+  `todo.host-record-values`.
 - Hand-written examples: a sequence of sequences, a sequence of texts, a
   tree built from kernel-level constructors. Planted bugs for each new
   check.

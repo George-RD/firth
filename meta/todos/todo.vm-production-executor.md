@@ -35,8 +35,9 @@ steps and non-tail recursion at 256 native frames; a full trace of a
 - `unsafe` stays forbidden, clippy stays clean, and the crate keeps zero
   dependencies unless the PR says what a dependency buys.
 - `compileWords_correct` takes the call-depth and fuel bounds as parameters
-  and not as the constants 256 and the product's fuel cap, or the PR files
-  that as its own todo with the reason.
+  and not as the constants 256 and the product's fuel cap. This is Lean
+  work and may land in a later PR than the executor; this todo stays open
+  until it has.
 - `specs/tcb-boundary.toml` and the roadmap say that the production executor
   is trusted and tested against the conformance executor, not proved.
 

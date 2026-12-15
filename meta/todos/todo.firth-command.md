@@ -9,7 +9,7 @@ created: 2026-12-15
 One command, `firth`, checks, builds, runs and tests a program, with no
 Python in the path (`dec.real-software-direction` section 6, work order line
 3; roadmap R5). Today the only way to run a program is
-`python3 tools/loop/firth_run.py`, which starts four Lean adapters and the
+`python3 tools/loop/firth_run.py`, which starts five Lean adapters and the
 VM and compares three executors on every run.
 
 ## Acceptance criteria
@@ -20,13 +20,16 @@ VM and compares three executors on every run.
     with the source line and a caret. `--json` prints the diagnostic envelope
     as today. This closes `todo.checker-cli-text-output`.
   - `firth build <file> -o <image>` writes the image the VM runs.
-  - `firth run <file> --entry <word>` builds and runs it on the Rust VM and
-    prints the result. It does not run the Lean executors. Until
+  - `firth run <file> --entry <word> [--stack <json>]` builds and runs it on
+    the Rust VM and prints the result. It does not run the Lean executors. Until
     `todo.world-io` lands, the starting stack is given as JSON as today.
-  - `firth test <file>` runs a program's cases. A case names an entry word, a
-    starting stack and the expected final stack or the expected fault, in a
-    documented format kept beside the source and written by hand. Each case
-    runs on the VM, the Lean target semantics and the reference interpreter.
+  - `firth test <cases>` runs a program's cases. The argument is the case
+    file, which names its source file; the format is documented, kept beside
+    the source and written by hand. A case names an entry word and a
+    starting stack and states exactly one expected outcome: a final stack, a
+    fault by its name, or a refusal by its diagnostic code (matched exactly).
+    Each case that runs is executed on the VM, the Lean target semantics and
+    the reference interpreter.
     A wrong result and a disagreement between executors are reported as
     different failures.
 - Exit statuses are documented and distinguish a refused program, a failed

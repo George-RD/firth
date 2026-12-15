@@ -20,6 +20,12 @@ not proved, for what the toolchain accepts.
   a typing or a refusal, proved sound for `ProgramTyping`: if it accepts,
   the derivation exists. No `sorry`, `admit`, `axiom` or new
   `native_decide`.
+- It checks every word of the dictionary against its declared type, not
+  only the entry word, and its soundness theorem gives
+  `DictionaryWellTyped`, the premise preservation and progress take. The
+  registry premises those theorems also take (`LiteralTypingSound`,
+  `PrimitivesWellFormed`) are proved for the registry the program runs
+  under, so that no premise of the theorems is left assumed.
 - `firth check` runs it on the kernel program the elaborator emits, with the
   word types the elaborator declared. A program the elaborator accepts and
   the kernel checker refuses is reported as a toolchain defect with both
