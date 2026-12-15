@@ -39,6 +39,8 @@ the consumers that decide what the language and its library need.
 
 ## Traceability
 
-`dec.real-software-direction` section 1 (R6). Needs `todo.world-io`,
-`todo.data-declarations-and-match` and `todo.standard-library`; the word
-counter needs only `todo.text-values` and `todo.world-io` and comes first.
+`dec.real-software-direction` section 1 (R6). Needs `todo.firth-command`,
+`todo.world-io`, `todo.vm-production-executor`,
+`todo.data-declarations-and-match` and `todo.standard-library`. Of the
+language todos the word counter needs only `todo.text-values` and
+`todo.world-io`, so it comes first.

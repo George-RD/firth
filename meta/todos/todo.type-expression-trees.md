@@ -16,8 +16,10 @@ step needs the tree.
 ## Acceptance criteria
 
 - One type representation from the parser to the stack-effect checker and
-  the diagnostics: base types, `Seq T` with any element type, a declared type
-  by name, and room for quotation types and type variables (which
+  the diagnostics: base types, `Seq T` with the element type held as a tree
+  (so the representation can express `Seq (Seq Int)`; which element types
+  the checker accepts does not change here, see below), a declared type by
+  name, and room for quotation types and type variables (which
   `todo.quotation-typed-parameters` and `todo.generic-words` fill in). No
   code compares types by formatting them to strings.
 - The parser reads a type application generally. `Seq Int` and `Seq Bool`

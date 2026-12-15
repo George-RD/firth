@@ -17,8 +17,9 @@ records, I/O or a library, and their task sets were shaped by a
 - A task set written before any trial and pinned by hash: about twenty
   programs of the R6 kind (read input, hold structured data, write output),
   covering each of the five R6 shapes with fresh tasks that are not in the
-  repository, at least one of them with a Firth reference over 500 lines,
-  each with a specification and hidden cases written from it.
+  repository, several of them with a Firth reference over 100 lines and at
+  least one over 500 lines, each with a specification and hidden cases
+  written from it.
 - The same tasks in Python as the baseline, by the same subject models,
   scored by the same cases, over several independent samples per task and
   language. The sample count and the rule for comparing the two languages

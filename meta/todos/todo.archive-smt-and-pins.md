@@ -27,9 +27,14 @@ also moves.
   `update_proof_manifest.py`) and the pinned-solver CI job move to
   `archive/smt/`, with a README saying what it was, why it was archived and
   the commit it last built at. Nothing under `archive/smt/` is built or
-  tested.
+  tested. The manifest also held the built hashes of `StackEffect`,
+  `Erasure`, `Parser` and `Interpreter`; that check goes with it, because
+  its only use was to bind a solver discharge record to the modules it
+  trusted. Those modules are still built from source on every run of CI and
+  stay under the zero-admit check and the axiom audit.
 - A source refinement annotation is still refused with
-  `firth.refinement.unsupported-source`, with its test kept. The pipeline's
+  `firth.refinement.unsupported-source`, checked by a test outside the
+  archive that `lake test` runs. The pipeline's
   imports of the refinement module (`checkBodyRefinements`,
   `emptyRefinementBuilder`, `BodyTypingPremises` and their uses in
   `Pipeline.lean`) are cut without changing what any accepted program

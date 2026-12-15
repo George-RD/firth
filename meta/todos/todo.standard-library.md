@@ -33,7 +33,8 @@ proved words.
   after insert. The roadmap says which words are proved and which are only
   tested.
 - At least three of the `todo.real-programs` programs import the library and
-  use it. S4 moves to Met only in its own PR (rule 1).
+  use it, the inventory allocator among them (it is the M1 component S4
+  names). S4 moves to Met only in its own PR (rule 1).
 - Every missing primitive found while writing it is a todo, not a
   workaround.
 

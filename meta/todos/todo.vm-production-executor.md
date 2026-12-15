@@ -26,8 +26,11 @@ steps and non-tail recursion at 256 native frames; a full trace of a
 - Replacing, reading or appending one element of a sequence the program
   holds once takes constant time, shown by a measurement at several sizes.
 - A corpus test runs every example through both executors and requires the
-  same final stack, fault and kernel cost. A planted bug in the production
-  executor (for example a wrong `roll`) makes it fail.
+  same final stack, fault and kernel cost from the two. Agreement alone
+  cannot catch a bug they share (rule 10), so the production executor's
+  result is also checked against the hand-written expected outcome of each
+  case that has one (`examples/programs/cases.json`). A planted bug in the
+  production executor (for example a wrong `roll`) makes the test fail.
 - A benchmark set in the repository, with the measured kernel steps a second
   reported in the PR for each program on the CI machine class. The first
   target is 20 million steps a second on a scalar loop. A missed target is

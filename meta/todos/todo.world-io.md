@@ -23,7 +23,10 @@ the compiler, and `World` cannot be reached from source.
   count, an argument by index, read a whole file, write a whole file. A
   result that can fail returns a flag beside its value (a result type
   replaces the flag in the library once variants exist). End of input is a
-  result, not a fault.
+  result, not a fault. The PR writes each primitive's stack effect (the
+  world in and out, the text, name or index it takes, the value and flag it
+  returns) in the kernel specification's `Γ` section and the docs, and each
+  primitive has at least one case with a hand-written expected result.
 - The checker's `Γ` already types `send` over `World`, `Handle` and a
   linear `Bytes`, none of which any target implements (`prim send` is
   refused with `firth.compile.unsupported-primitive`). The PR either gives
@@ -38,8 +41,9 @@ the compiler, and `World` cannot be reached from source.
   exactly which runs it does not cover and files that gap as a todo.
 - The VM performs the effects through a host interface with a real
   implementation and a scripted one. On scripted worlds the VM and the
-  reference interpreter agree on the final stack, the fault if any, the cost
-  and every byte written.
+  reference interpreter agree on the final stack, the fault if any, the
+  cost, every byte written and the world returned (the unread input and the
+  contents of each file).
 - `firth run` gives the entry word the world (and takes it back, with an
   optional exit status); `firth test` cases can script standard input,
   arguments and files and state the expected output.

@@ -512,8 +512,9 @@ calibration pin PR to merge.
 
 ## Rejected alternatives
 
-_The first and last alternatives below (`Γ` base types; a `Seq` of records
-that hold sequences) were taken up on 15 December 2026 by
+_The first, third and last alternatives below (`Γ` base types; type
+parameters on a declaration such as `Result T E`; a `Seq` of records that
+hold sequences) were taken up on 15 December 2026 by
 `dec.real-software-direction`. The list is kept as the record._
 
 - **New `Γ` base types or a tuple/sum in the kernel** (a record is one stack

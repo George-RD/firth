@@ -142,7 +142,8 @@ it said so. Those are what a parser, a tree or a list of names need.
 - Text is a sequence of bytes with its own type. Literals are written in
   UTF-8. Operations by byte are primitives (length, byte at, slice, concat,
   equality, order, to and from `Seq Int`); anything that can be written in
-  Firth over those is a library word, not a primitive (`AGENTS.md` rule 5).
+  Firth over those is a library word, not a primitive. That boundary is a
+  rule of this decision: `Γ` holds only what Firth cannot express.
 - Structural equality is a primitive on every data type.
 
 ### 3. The kernel: atoms and rules stay, typing is repaired
@@ -195,7 +196,10 @@ it said so. Those are what a parser, a tree or a list of names need.
 
 ### 5. Generic words and quotation-typed parameters
 
-This amends `dec.type-system-specification`, which already describes both.
+This amends `dec.type-system-specification`. That decision has quotation
+types for local quotation values and quantifies rows only; this section
+extends its quotation rules to declared effects and adds type variables,
+which it does not have.
 
 - A stack effect may name a quotation type, `f:[ a:A -- b:B ]`. A quotation
   type with no row uses the word's row variable, so a callback sees the

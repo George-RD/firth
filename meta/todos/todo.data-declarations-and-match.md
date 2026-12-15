@@ -24,7 +24,8 @@ A program declares records and variants and takes them apart with `match`
   that names it.
 - Declared types are exported and imported with their vocabulary. A record
   or variant with a member type imported from another file can itself be
-  exported and used by a third file; today that is refused with
+  exported and used by a third file; the records design
+  (`dec.typed-records-and-variants`) refuses this with
   `firth.name.export-imported-member` because exports are not transitive.
   That is the type re-export item of `todo.language-12-data-and-modules`,
   and it closes only when this case works, with a test across three files.
@@ -38,8 +39,11 @@ A program declares records and variants and takes them apart with `match`
   writes the wrong field name or the wrong case name is told the names that
   exist.
 - Examples with hand-written expected results: a record of mixed fields, an
-  expression tree evaluated by a recursive word, an `Option` and a `Result`
-  used across words. VM and reference agree on each.
+  expression tree evaluated by a recursive word, `Option T` and
+  `Result T E` each instantiated at two types (for example `Result Int Int`
+  and `Result (Seq Int) Int`) and used across words, and the generic `map`,
+  `fold` and `filter` of `todo.generic-words` used at a record. VM and
+  reference agree on each.
 - The docs describe it (S7 inputs, said in the PR).
 
 ## Traceability
