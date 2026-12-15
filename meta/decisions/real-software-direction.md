@@ -143,15 +143,16 @@ it said so. Those are what a parser, a tree or a list of names need.
   UTF-8. Operations by byte are primitives (length, byte at, slice, concat,
   equality, order, to and from `Seq Int`); anything that can be written in
   Firth over those is a library word, not a primitive. That boundary is a
-  rule of this decision for the primitives it adds: one is admitted only
-  where Firth cannot express the operation. There is one closed list of
-  exceptions, which Firth could write as a loop over length and element
-  access and a host does as one copy or comparison: on text, slice,
-  concatenation, equality, order and conversion to `Seq Int`; on `Seq T`,
-  replace at, slice and concatenation. Everything else Firth can express
-  (`map`, `fold`, `sort`, searching, parsing a number) is a library word,
-  and a primitive outside this decision's lists needs its own accepted
-  decision (rule 7). The primitives `Γ` already has stay (section 10).
+  rule of this decision. The primitives it adds are the ones named in this
+  section and section 4 and listed in `todo.text-values`,
+  `todo.first-class-data` and `todo.world-io` as accepted with it, and they
+  are admitted as listed. Firth could write some of them as a loop over the
+  others (a slice, a concatenation, an equality); they are primitives
+  because a host does each as one copy or comparison. Any further primitive
+  needs its own accepted decision (rule 7) and is admitted only where Firth
+  cannot express the operation, so `map`, `fold`, `sort`, searching and
+  parsing a number are library words. The primitives `Γ` already has stay
+  (section 10).
 - Structural equality is a primitive on every data type.
 
 ### 3. The kernel: atoms and rules stay, typing is repaired
