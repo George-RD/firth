@@ -38,13 +38,24 @@ Stack-held quotations grow the same way. For
 test` peaked at 237 MB with Q one `0 drop` and at 1943 MB (8.2 s) with Q 1000 of
 them (same method, d67379a). A reviewer measured 228 MB and 1932 MB.
 
-`firth run` on that old `long-trap.firth`, which runs only the VM, peaked at
-140 MB. A reviewer saw `firth test` on it reach 9.9 GB before the system
+`firth run` on that old `long-trap.firth`, which runs only the VM (then its
+conformance executor), peaked at 140 MB. A reviewer saw `firth test` on it reach 9.9 GB before the system
 killed it. `firth`'s own number scan of each answer used a list cell per
 character until PR #267 replaced it with a fold.
 `Firth.Agent.rejectDuplicateMembers` (`JsonMembers.lean`), which every host
 runs on every answer, still converts the answer to a `List Char`. The fixture
 now uses short bodies so the test stays small.
+
+The VM's conformance answer, which `firth test` also reads, grows the same
+way in the other factor: each of its trace events (up to 4096) carries the
+whole stack and the frames, so it grows with events times (stack plus
+frames). For `sum` in `examples/programs/sequences.firth` over the numbers
+0 to 1999 (64,023 steps, 4096 events recorded) the conformance answer is
+97,255,640 bytes, over `firth`'s 64 MiB output limit, so that run cannot be a
+`firth test` case; the production executor's answer for it, which `firth
+run` now uses, is 527 bytes (measured 16 December 2026, release
+`firth-vm`). This bounds `firth test` until the conformance trace stops
+repeating the stack (or `firth test` stops needing it), which is VM work.
 
 To close: a reference answer's size is linear in the run's length, not in
 length times the size of the residual program or of the stack. That needs

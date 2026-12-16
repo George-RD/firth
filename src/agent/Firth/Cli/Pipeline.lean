@@ -280,6 +280,77 @@ def vmRequest (compiled : Json) (stack : List Json) (fuel : Nat) (requestId : St
       ("gamma_version", (targetGammaVersion : Json))]),
     ("gamma_version", .str gammaVersion), ("fuel", (fuel : Json))]).compress
 
+/-- The `vm-run` request for the VM's production executor
+(`target-spec.md`, "Production executor"), which `firth run` uses: no trace
+and no frames, so its answer does not grow with the run. `steps` is its step
+limit; the request carries no `fuel`. -/
+def vmProductionRequest (compiled : Json) (stack : List Json) (steps : Nat) (requestId : String) :
+    String :=
+  (Json.mkObj [("request_id", .str requestId), ("executor", .str "production"),
+    ("target_program", (member compiled "target_program").getD .null),
+    ("initial_stack", .arr stack.toArray),
+    ("image", Json.mkObj [("image_version", (imageFormatVersion : Json)),
+      ("gamma_version", (targetGammaVersion : Json))]),
+    ("gamma_version", .str gammaVersion),
+    ("limits", Json.mkObj [("steps", (steps : Json))])]).compress
+
+/-- The members of a production response, as the spec lists them. -/
+def productionMembers : List String :=
+  ["request_id", "executor", "status", "stack", "cost", "trap", "trap_subcode", "location",
+    "limit", "world_observation", "verification"]
+
+/-- Checks a production response's shape before `run` uses it: exactly the
+spec's members, `executor` `production`, a `stack` array, a `cost` with
+non-negative `steps`, `total` and `kernel`, and for each `status` the members
+that go with it. `success`: `trap`, `trap_subcode`, `limit` and `location`
+null. `trap`: a fault name in `trap`, `limit` null, and `location` null or
+the faulting instruction's `word`, `pc` and `image_version`. `limit`: one of
+`step-limit`, `frame-limit`, `stack-limit` in `limit`, and `trap`,
+`trap_subcode` and `location` null. -/
+def expectProduction (observation : Json) : IO Unit := do
+  let label := "vm-run (production)"
+  match member observation "status" with
+  | some (.str "success") | some (.str "trap") | some (.str "limit") => pure ()
+  | _ => match member observation "error" with
+    | some error => toolError s!"{label}: {canonical error}"
+    | none => toolError s!"{label}: the answer's `status` is not `success`, `trap` or `limit`"
+  if !hasExactly observation productionMembers then
+    toolError s!"{label}: the answer does not have exactly the members of a production response"
+  if member observation "executor" != some (.str "production") then
+    toolError s!"{label}: the answer is not from the production executor"
+  if !((member observation "stack").getD .null matches .arr _) then
+    toolError s!"{label}: the answer has no `stack` array"
+  let cost := (member observation "cost").getD .null
+  let counted (key : String) : Bool := match (member cost key).bind asInt? with
+    | some n => n ≥ 0
+    | none => false
+  if !(hasExactly cost ["steps", "total", "kernel"] && ["steps", "total", "kernel"].all counted) then
+    toolError s!"{label}: `cost` must hold non-negative integers `steps`, `total` and `kernel`"
+  let isNull (key : String) : Bool := member observation key == some .null
+  match member observation "status" with
+  | some (.str "success") =>
+      if !(["trap", "trap_subcode", "limit", "location"].all isNull) then
+        toolError s!"{label}: a successful run has a `trap`, `trap_subcode`, `limit` or `location` other than null"
+  | some (.str "trap") =>
+      match member observation "trap" with
+      | some (.str trap) => if trap.isEmpty then toolError s!"{label}: a trap with an empty `trap`"
+      | _ => toolError s!"{label}: a trap with no fault name in `trap`"
+      if !(member observation "trap_subcode" matches some (.str _) | some .null) then
+        toolError s!"{label}: a trap with a `trap_subcode` that is neither a string nor null"
+      if !isNull "limit" then toolError s!"{label}: a trap with a `limit` other than null"
+      let location := (member observation "location").getD .null
+      if !(location matches .null) then
+        let fine := hasExactly location ["word", "pc", "image_version"] &&
+          ((member location "word").bind asStr?).isSome &&
+          ((member location "pc").bind asInt?).isSome && ((member location "image_version").bind asInt?).isSome
+        if !fine then toolError s!"{label}: a trap's `location` must be null or hold `word`, `pc` and `image_version`"
+  | _ =>
+      match (member observation "limit").bind asStr? with
+      | some "step-limit" | some "frame-limit" | some "stack-limit" => pure ()
+      | _ => toolError s!"{label}: a limit stop with no `step-limit`, `frame-limit` or `stack-limit` in `limit`"
+      if !(["trap", "trap_subcode", "location"].all isNull) then
+        toolError s!"{label}: a limit stop has a `trap`, `trap_subcode` or `location` other than null"
+
 /-- How long `firth` waits for the VM to answer one request, as the gate's
 `timeout=60`. -/
 def vmTimeoutMs : Nat := 60000

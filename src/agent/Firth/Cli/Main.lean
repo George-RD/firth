@@ -75,12 +75,17 @@ run     Checks and compiles the program, runs <word> on the Rust VM, and
         is reported as a tool failure, as is a malformed answer from the VM.
         The VM, with every process it started that stays in its process
         group, is killed after 60 seconds, or once its answer or error output
-        passes 64 MiB; firth goes on once the group is killed and reaped. It makes a
-        temporary directory under $TMPDIR (else $TMP, $TEMP, /tmp) per run. run
-        and test use the VM's conformance executor. Its limits: in run,
-        --fuel is a step budget from 0 to 1000000 (default
-        100000); the VM refuses a request over 1 MiB, a body over 4096
-        instructions, more than 4096 words and call depth over 256.
+        passes 64 MiB; firth goes on once the group is killed and reaped. It
+        makes a temporary directory under $TMPDIR (else $TMP, $TEMP, /tmp)
+        per run. run uses the VM's production executor, which keeps no trace,
+        so its answer does not grow with the run. Its limits: --fuel is a step
+        limit from 0 to 1000000 (default 100000), so a run is bounded in steps;
+        the VM stops a run at 2^20 frames or 2^22 stack values; a run that
+        reaches a limit exits 70 with the stack before the step that would
+        pass it. The VM refuses a request over 1 MiB, a body over 4096
+        instructions and more than 4096 words. Memory is not limited: a run
+        that builds ever larger values can use all of it before any step
+        limit.
 
 test    Runs every case in a case file (format firth.cases.v1; see
         docs/getting-started.md). The case file names its source files. Each
@@ -88,7 +93,12 @@ test    Runs every case in a case file (format firth.cases.v1; see
         on the reference interpreter, which must agree, and the result is
         compared with the case's expected stack, fault or refusal. Given
         <name>.firth, the case file <name>.cases.json beside it is read.
-        Results go to stdout, one line per case.
+        Results go to stdout, one line per case. test uses the VM's
+        conformance executor, whose limits differ from run's: each case's
+        `fuel` (from 0 to 1000000) is its step budget, call depth is capped
+        at 256 frames, and its answer, like the reference interpreter's, records
+        every step, so it grows with the steps times the size of the stack
+        and frames.
 
 Options:
   --root <dir>   source root that imports resolve under (default: the
@@ -111,7 +121,8 @@ Exit status:
       MiB, no temporary directory could be made, an executor's answer was
       malformed, a run the comparison cannot judge, or an internal
       error
-  70  run: the program trapped (a fault, or the fuel ran out)
+  70  run: the program trapped, or reached a limit (the --fuel step limit,
+      or the VM's frame or stack budget)
   141 a write to standard output failed because it was closed (for example,
       piped into `head`). A command that writes nothing there, such as a run
       that traps, keeps its own status. Writing to a closed standard error is
@@ -349,8 +360,10 @@ def run (options : Options) : CliM UInt32 := do
   -- The VM is looked for only once the program and the inputs are known to
   -- be good, so a usage error is reported as one even with no VM.
   let vm ← tool (findVm options.vm)
-  let observation ← tool (runVm vm (vmRequest compiled stack fuel "run") "run")
-  tool (expectRun "vm-run" observation)
+  -- The production executor: no trace, so the answer's size does not grow
+  -- with the run. `--fuel` is its step limit.
+  let observation ← tool (runVm vm (vmProductionRequest compiled stack fuel "run") "run")
+  tool (expectProduction observation)
   let finalStack := (member observation "stack").getD (.arr #[])
   if let .error error := validatePureWorld (Json.mkObj [("ids", .arr #[])])
       ((member observation "world_observation").getD .null) s!"`{entry}`" then
@@ -363,21 +376,28 @@ def run (options : Options) : CliM UInt32 := do
         stop exitToolFailure error
       say (plainStack finalStack)
       return exitOk
-  | _ =>
-      -- `expectRun` has checked the fault name; each value is checked as a
-      -- portable value, a quotation apart, which is shown as a marker.
+  | status =>
+      -- `expectProduction` has checked the fault name or the limit; each
+      -- value is checked as a portable value, a quotation apart, which is
+      -- shown as a marker.
+      let stopped := if status == some (.str "limit") then "firth-vm limit" else "firth-vm trap"
       for (value, index) in ((asArray? finalStack).getD []).zipIdx do
         if !(member value "kind" == some (.str "quotation")) then
-          if let .error error := validatePortableStack (.arr #[value]) "firth-vm trap" then
+          if let .error error := validatePortableStack (.arr #[value]) stopped then
             stop exitToolFailure (error.replace "stack[0]" s!"stack[{index}]")
       let trap := ((member observation "trap").bind asStr?).getD "?"
       let subcode := match (member observation "trap_subcode").bind asStr? with
         | some code => if code.isEmpty then "" else s!" ({code})"
         | none => ""
-      let what := if trap == "fuel-exhausted" then
-          s!"ran out of fuel after {fuel} steps; --fuel raises the budget, up to {maxFuel}"
-        else s!"trapped with {trap}{subcode}"
-      warn s!"{loaded.display loaded.main.path}: `{entry}` {what}\n  stack at the trap, bottom to top: {plainStack finalStack}"
+      if status == some (.str "limit") then
+        let limit := ((member observation "limit").bind asStr?).getD "?"
+        let what := match limit with
+          | "step-limit" => s!"reached the step limit of {fuel} steps; --fuel raises it, up to {maxFuel}"
+          | "frame-limit" => "reached the VM's frame budget (frame-limit)"
+          | _ => "reached the VM's value-stack budget (stack-limit)"
+        warn s!"{loaded.display loaded.main.path}: `{entry}` {what}\n  stack before the step that would pass it, bottom to top: {plainStack finalStack}"
+      else
+        warn s!"{loaded.display loaded.main.path}: `{entry}` trapped with {trap}{subcode}\n  stack at the trap, bottom to top: {plainStack finalStack}"
       return exitTrapped
 
 /-! ## test -/

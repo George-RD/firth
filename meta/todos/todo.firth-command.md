@@ -91,8 +91,9 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   killed and its leader reaped. If `firth` is interrupted while the VM
   runs, a watcher in the group removes the directory and kills the group;
   interrupted just before the VM starts or just after the group is killed,
-  `firth` leaves the directory behind (it installs no signal handler). Today's limits (the VM's
-  conformance executor) are stated in `firth help`.
+  `firth` leaves the directory behind (it installs no signal handler). `run`
+  uses the VM's production executor (`"executor": "production"`), with
+  `--fuel` as `limits.steps`; its limits are stated in `firth help`.
 - Met: `firth test <cases>` reads a `firth.cases.v1` case file (documented in
   `docs/getting-started.md` and `src/agent/Firth/Cli/Cases.lean`), which
   names its source; each case has exactly one of `expect`, `expect_trap`,
@@ -134,10 +135,19 @@ by hand) and `firth test examples/programs/cases.json` unless named.
 - Open: `firth build <file> -o <image>`. It needs a `firth-vm` change (an
   image written from Lean, or the VM writing one from a compiled program),
   which the VM work owns.
-- Open: the VM has a production executor, but `firth` sends no `executor`
-  member in its `vm-run` request, so `run` and `test` use the conformance
-  executor, whose limits `firth help` lists. Moving to the production
-  executor is follow-up work, which `todo.real-programs` needs.
+- Met for `run`: `firth run` sends `"executor": "production"` with
+  `--fuel` as `limits.steps` (default 100,000, so a run is bounded in
+  steps), checks the production answer's shape (exactly the spec's members,
+  `executor`, `status`, `stack`, `cost`, and the nulls, trap, location and
+  limit each status allows), and exits 0, 70 for a trap or a limit, or 69
+  for a malformed answer. Summing a 2,000-element sequence answers in 527
+  bytes, where the conformance executor's answer is 97,255,640 bytes, over
+  the 64 MiB output limit (firthCliTest "run sum over 2000 elements").
+- Open: `firth test` keeps the conformance executor, which it needs: it
+  compares traces. Its answer holds up to 4096 trace events, each with the
+  whole stack and the frames, so it grows with events times (stack plus
+  frames), and a case over a large stack can pass the 64 MiB limit
+  (`todo.reference-trace-residual-program`).
 - Open: callers of `firth_run.py` (the S7 eval harness, the inventory runner,
   `check_language_examples.py`) still use it; it keeps working, and moving
   them is follow-up work.

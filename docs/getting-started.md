@@ -287,7 +287,7 @@ as success.
 | 66 | `test`: a case failed, including an invalid case (an unknown entry or a stack of the wrong type for it) and fuel that ran out |
 | 67 | `test`: the executors disagreed on a case |
 | 69 | tool failure: a file or case file could not be read, the VM is missing or failed (its message is shown after `firth-vm:`), did not answer within 60 seconds or gave an answer or error output over 64 MiB, no temporary directory could be made, an executor's answer was malformed, a run the comparison cannot judge, or an internal error |
-| 70 | `run`: the program trapped, or ran out of fuel |
+| 70 | `run`: the program trapped, or reached a limit (the `--fuel` step limit, or the VM's frame or stack budget) |
 | 141 | a write to standard output failed because it was closed, for example when the output is piped into `head`; a command that writes nothing there, such as a `run` that traps, keeps its own status |
 
 For `test`, when several apply, the highest of 69, 67 and 66 is returned. A
@@ -322,12 +322,25 @@ runs, the group is killed and the directory removed (interrupted just
 before or after, the directory may be left behind). An output file that is
 not a regular file, such as a pipe put in its place, is a tool failure. A
 process that left the group (by `setsid`) is not killed, and a pipe it
-swaps in after that check is beyond what `firth` guards against. These limits are those of the VM's conformance executor, which
-`run` and `test` use. The default fuel budget is 100,000 steps, and
-`--fuel` accepts an integer (digits only) from 0 to 1,000,000 (the largest
-budget the VM accepts). The VM also refuses a request over 1 MiB, a body over 4096
-instructions, more than 4096 words and call depth over 256. In `test`, each
-host records
+swaps in after that check is beyond what `firth` guards against.
+
+`run` and `test` use different executors of the VM, with different limits.
+`run` uses the production executor, which records no trace, so its answer
+stays small however long the run (summing a 2,000-element sequence gives an
+answer of 527 bytes). `--fuel` is its step limit: an integer (digits only)
+from 0 to 1,000,000, default 100,000, so every run is bounded in steps. The
+production executor also stops a run at 2^20 frames or 2^22 stack values.
+A run that reaches any of these limits exits 70, naming the limit and
+showing the stack before the step that would have passed it. Memory is not
+limited: a run that keeps building larger values can exhaust it before any
+step limit. `test` uses the conformance executor, whose answer records a
+trace: each case's `fuel` (same range and default) is its step budget, and
+call depth over 256 is a fault there. Its answer holds up to 4096 trace
+events, each with the whole stack and the frames, so it grows with the
+steps times the size of the stack: for the same 2,000-element sum it is
+97,255,640 bytes (93 MiB), over the 64 MiB limit, so that run is a `firth run`, not a
+`firth test` case. In both, the VM refuses a request over 1 MiB, a body over
+4096 instructions and more than 4096 words. In `test`, each host records
 only the first 4096 trace events; later steps still run and are charged, the
 final stack and kernel cost are compared in full, and the trace comparison is
 then reported as `agreed-prefix` rather than `agreed`. Recursive

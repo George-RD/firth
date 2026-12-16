@@ -201,8 +201,18 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "run trap" ["run", "examples/programs/division.firth", "--root", ".",
     "--entry", "divmod", "--stack", "[7, 0]"] 70 (stdout := some "")
     (stderr := some "examples/programs/division.firth: `divmod` trapped with primitive-fault\n  stack at the trap, bottom to top: [7, 0, 7, 0]\n")
-  let _ ← expectRun counter "run fuel exhausted" ["run", "examples/programs/sum-to.firth",
+  let _ ← expectRun counter "run reaches the step limit" ["run", "examples/programs/sum-to.firth",
     "--entry", "sum-to", "--stack", "[100]", "--fuel", "10"] 70 (stdout := some "")
+  -- With no steps allowed the stack before the first step is the starting one.
+  let _ ← expectRun counter "run with a step limit of 0" ["run", "examples/programs/sum-to.firth",
+    "--entry", "sum-to", "--stack", "[100]", "--fuel", "0"] 70 (stdout := some "")
+    (stderr := some "examples/programs/sum-to.firth: `sum-to` reached the step limit of 0 steps; --fuel raises it, up to 1000000\n  stack before the step that would pass it, bottom to top: [100]\n")
+  -- `run` uses the production executor, whose answer does not grow with the
+  -- run. The sum of 0 .. 1999 is 1999 * 2000 / 2 = 1999000. The conformance
+  -- executor's answer for this run passes the 64 MiB output limit.
+  let thousands := "[" ++ ", ".intercalate ((List.range 2000).map toString) ++ "]"
+  let _ ← expectRun counter "run sum over 2000 elements" ["run", "examples/programs/sequences.firth", "--root", ".",
+    "--entry", "sum", "--stack", s!"[{thousands}]"] 0 (stdout := some "[1999000]\n")
   let _ ← expectRun counter "run refused" ["run", "examples/programs/refused/send.firth",
     "--entry", "main"] 65 (stdout := some "")
   let _ ← expectRun counter "run unknown entry" ["run", "examples/mvp/double.firth",
@@ -388,10 +398,28 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
       "firth: vm-run: response: a number has a fraction or an exponent; only integers are accepted\n"),
     ("uppercase-exponent", "s/\"value\":42}/\"value\":42E0}/",
       "firth: vm-run: response: a number has a fraction or an exponent; only integers are accepted\n"),
-    ("no-stack", "s/\"stack\":\\[[^]]*\\],//",
-      "firth: vm-run: the answer has no `stack` array\n"),
+    ("no-stack", "s/\"stack\":\\[[^]]*\\],/\"stack\":null,/",
+      "firth: vm-run (production): the answer has no `stack` array\n"),
+    ("stack-missing", "s/\"stack\":\\[[^]]*\\],//",
+      "firth: vm-run (production): the answer does not have exactly the members of a production response\n"),
     ("success-with-trap", "s/\"trap\":null/\"trap\":\"primitive-fault\"/",
-      "firth: vm-run: a successful run has a `trap` other than null\n"),
+      "firth: vm-run (production): a successful run has a `trap`, `trap_subcode`, `limit` or `location` other than null\n"),
+    ("success-with-limit", "s/\"limit\":null/\"limit\":\"step-limit\"/",
+      "firth: vm-run (production): a successful run has a `trap`, `trap_subcode`, `limit` or `location` other than null\n"),
+    ("success-with-location", "s/\"location\":null/\"location\":{\"word\":\"main\",\"pc\":0,\"image_version\":1}/",
+      "firth: vm-run (production): a successful run has a `trap`, `trap_subcode`, `limit` or `location` other than null\n"),
+    ("extra-member", "s/\"limit\":null,/\"limit\":null,\"frames\":[],/",
+      "firth: vm-run (production): the answer does not have exactly the members of a production response\n"),
+    ("conformance-shape", "s/\"location\":null,/\"frames\":[],/",
+      "firth: vm-run (production): the answer does not have exactly the members of a production response\n"),
+    ("wrong-executor", "s/\"executor\":\"production\"/\"executor\":\"conformance\"/",
+      "firth: vm-run (production): the answer is not from the production executor\n"),
+    ("unknown-status", "s/\"status\":\"success\"/\"status\":\"fuel-exhausted\"/",
+      "firth: vm-run (production): the answer's `status` is not `success`, `trap` or `limit`\n"),
+    ("negative-cost", "s/\"steps\":2,/\"steps\":-2,/",
+      "firth: vm-run (production): `cost` must hold non-negative integers `steps`, `total` and `kernel`\n"),
+    ("cost-missing-kernel", "s/,\"kernel\":2}/}/",
+      "firth: vm-run (production): `cost` must hold non-negative integers `steps`, `total` and `kernel`\n"),
     ("duplicate", "s/\"status\":\"success\"/\"status\":\"success\",\"status\":\"success\"/",
       "firth: vm-run: response has a duplicate JSON member\n"),
     ("world", "s/\"bytes\":\\[0\\]/\"bytes\":[1]/",
@@ -401,17 +429,49 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   -- The same for answers that trap: divmod on 7 and 0.
   let trapAnswers := [
     ("trap-null", "s/\"trap\":\"primitive-fault\"/\"trap\":null/",
-      "firth: vm-run: a trap with no fault name in `trap`\n"),
+      "firth: vm-run (production): a trap with no fault name in `trap`\n"),
+    ("trap-empty", "s/\"trap\":\"primitive-fault\"/\"trap\":\"\"/",
+      "firth: vm-run (production): a trap with an empty `trap`\n"),
     ("trap-missing", "s/\"trap\":\"primitive-fault\",//",
-      "firth: vm-run: a trap with no fault name in `trap`\n"),
-    ("trap-no-stack", "s/\"stack\":\\[[^]]*\\],//",
-      "firth: vm-run: the answer has no `stack` array\n"),
+      "firth: vm-run (production): the answer does not have exactly the members of a production response\n"),
+    ("trap-no-stack", "s/\"stack\":\\[[^]]*\\],/\"stack\":{},/",
+      "firth: vm-run (production): the answer has no `stack` array\n"),
+    ("trap-numeric-subcode", "s/\"trap_subcode\":\"\"/\"trap_subcode\":0/",
+      "firth: vm-run (production): a trap with a `trap_subcode` that is neither a string nor null\n"),
+    ("trap-with-limit", "s/\"limit\":null/\"limit\":\"step-limit\"/",
+      "firth: vm-run (production): a trap with a `limit` other than null\n"),
+    ("trap-bad-location", "s/\"pc\":2,/\"pc\":\"2\",/",
+      "firth: vm-run (production): a trap's `location` must be null or hold `word`, `pc` and `image_version`\n"),
+    ("trap-location-extra", "s/\"image_version\":1}/\"image_version\":1,\"frame\":0}/",
+      "firth: vm-run (production): a trap's `location` must be null or hold `word`, `pc` and `image_version`\n"),
     ("trap-out-of-range", "s/\"value\":7}/\"value\":9223372036854775808}/",
       "firth: firth-vm trap stack[0]: integer payload must be a signed 64-bit integer\n")]
   for (name, sed, message) in trapAnswers do
     let vm ← planted name sed
     let _ ← expectRun counter s!"run on a planted VM trap answer ({name})" ["run", "examples/programs/division.firth",
       "--root", ".", "--entry", "divmod", "--stack", "[7, 0]", "--vm", vm.toString] 69 (stdout := some "") (stderr := some message)
+  -- The same for answers that stop at a limit: fact on 5 with 10 steps.
+  let limitAnswers := [
+    ("limit-unknown", "s/\"limit\":\"step-limit\"/\"limit\":\"time-limit\"/",
+      "firth: vm-run (production): a limit stop with no `step-limit`, `frame-limit` or `stack-limit` in `limit`\n"),
+    ("limit-null", "s/\"limit\":\"step-limit\"/\"limit\":null/",
+      "firth: vm-run (production): a limit stop with no `step-limit`, `frame-limit` or `stack-limit` in `limit`\n"),
+    ("limit-with-trap", "s/\"trap\":null/\"trap\":\"primitive-fault\"/",
+      "firth: vm-run (production): a limit stop has a `trap`, `trap_subcode` or `location` other than null\n"),
+    ("limit-with-location", "s/\"location\":null/\"location\":{\"word\":\"fact\",\"pc\":0,\"image_version\":1}/",
+      "firth: vm-run (production): a limit stop has a `trap`, `trap_subcode` or `location` other than null\n"),
+    ("limit-bad-stack", "s/\"value\":1}/\"value\":true}/",
+      "firth: firth-vm limit stack[0]: integer payload must be a signed 64-bit integer\n")]
+  for (name, sed, message) in limitAnswers do
+    let vm ← planted name sed
+    let _ ← expectRun counter s!"run on a planted VM limit answer ({name})" ["run", "examples/programs/factorial.firth",
+      "--root", ".", "--entry", "fact", "--stack", "[5]", "--fuel", "10", "--vm", vm.toString] 69 (stdout := some "") (stderr := some message)
+  -- The VM's own budgets, as the production executor reports them.
+  for (limit, what) in [("frame-limit", "frame budget"), ("stack-limit", "value-stack budget")] do
+    let vm ← planted limit s!"s/\"limit\":\"step-limit\"/\"limit\":\"{limit}\"/"
+    let _ ← expectRun counter s!"run that reaches the VM's {limit}" ["run", "examples/programs/factorial.firth",
+      "--root", ".", "--entry", "fact", "--stack", "[5]", "--fuel", "10", "--vm", vm.toString] 70 (stdout := some "")
+      (stderr := some s!"examples/programs/factorial.firth: `fact` reached the VM's {what} ({limit})\n  stack before the step that would pass it, bottom to top: [1, 5, 5]\n")
   for (name, sed, message) in answers do
     let vm ← planted name sed
     let _ ← expectRun counter s!"run on a planted VM answer ({name})" ["run", "examples/mvp/double.firth",
