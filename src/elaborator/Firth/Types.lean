@@ -1,0 +1,163 @@
+/-!
+# The checker's types
+
+The stack-effect checker's types are trees (`todo.type-expression-trees`): a
+type constructor applied to its arguments (`Int`, `Seq Int`), a quotation
+type, or a variable the checker solves. They are built from the source's
+`TypeTree`s by `StackEffect.stackFromItems`.
+
+Two encodings keep the bytes other components see as they were when every
+type was a name:
+
+- `AType.legacyName?` and `AType.ofLegacy` translate to and from the names
+  (`Int`, `Seq Int`) the compile request carries.
+- The `Repr` instances print a type that has a legacy name as the old
+  constructor did, `Firth.Elaborator.StackEffect.AType.base "Seq Int" …`.
+  The `lean_repr` field of a diagnostic envelope is this text, and S7
+  authors see it, so it is kept byte for byte until a separate change
+  replaces that field.
+-/
+
+namespace Firth.Elaborator.StackEffect
+
+inductive Row where
+  | rigid (name : String)
+  | mvar (id : Nat)
+  deriving Repr, BEq, DecidableEq
+
+inductive AUsage where
+  | many
+  | linear
+  | mvar (id : Nat)
+  | meet (left right : AUsage)
+  deriving Repr, BEq, Nonempty
+
+mutual
+  inductive AType where
+    /-- A type constructor applied to its arguments: `Int` is
+    `con "Int" [] u` and `Seq Int` is `con "Seq" [con "Int" [] .many] u`.
+    The usage is the whole value's. -/
+    | con (name : String) (args : List AType) (usage : AUsage)
+    | quotation (input output : AStack) (usage : AUsage)
+    | mvar (id : Nat) (usage : AUsage)
+    deriving BEq, Nonempty
+
+  inductive AStack where
+    | empty
+    | row (tail : Row)
+    | snoc (rest : AStack) (value : AType)
+    deriving BEq, Nonempty
+end
+
+namespace AType
+
+def int : AType := .con "Int" [] .many
+def bool : AType := .con "Bool" [] .many
+def text : AType := .con "Text" [] .many
+def seq (element : AType) (usage : AUsage := .many) : AType := .con "Seq" [element] usage
+
+/-- The usage of the whole value. -/
+def usage : AType → AUsage
+  | .con _ _ usage | .quotation _ _ usage | .mvar _ usage => usage
+
+/-- The type with the whole value's usage replaced. -/
+def withUsage : AType → AUsage → AType
+  | .con name args _, usage => .con name args usage
+  | .quotation input output _, usage => .quotation input output usage
+  | .mvar id _, usage => .mvar id usage
+
+/-- The name a type had when every type was a name: a constructor with no
+arguments is its name, and a sequence of such a type, with no usage of its
+own, is `Seq` and the element's name, as the parser once wrote `Seq Int`.
+Any other type has none, and so does a constructor whose name has a space,
+which no source type has: two types never share a legacy name. -/
+def legacyName? : AType → Option String
+  | .con name [] _ => if name.contains ' ' then none else some name
+  | .con "Seq" [.con element [] .many] _ =>
+      if element.contains ' ' then none else some ("Seq " ++ element)
+  | _ => none
+
+/-- The type a legacy name stands for, with `usage`: the inverse of
+`legacyName?`. -/
+def ofLegacy (name : String) (usage : AUsage) : AType :=
+  match name.splitOn " " with
+  | ["Seq", element] => .seq (.con element [] .many) usage
+  | _ => .con name [] usage
+
+end AType
+
+private def renderUsage : AUsage → String
+  | .linear => "^linear"
+  | _ => ""
+
+private def renderRow : Row → String
+  | .rigid name => name
+  | .mvar _ => ".."
+
+mutual
+  /-- Render a type in source notation, such as `Int`, `Seq Int` or
+  `[ ρ Int -- ρ Bool ]`. An argument that has arguments of its own, is a
+  quotation or has a usage of its own is written in parentheses. -/
+  partial def renderType : AType → String
+    | .con name args usage => name ++ String.join (args.map renderArgument) ++ renderUsage usage
+    | .quotation input output usage =>
+        s!"[ {renderStack input} -- {renderStack output} ]{renderUsage usage}"
+    | .mvar id usage => s!"?t{id}{renderUsage usage}"
+
+  private partial def renderArgument (argument : AType) : String :=
+    match argument with
+    | .con _ [] usage | .mvar _ usage =>
+        if renderUsage usage == "" then " " ++ renderType argument
+        else " (" ++ renderType argument ++ ")"
+    | _ => " (" ++ renderType argument ++ ")"
+
+  /-- Render a stack bottom to top in source notation, such as `ρ Int Bool`. -/
+  partial def renderStack : AStack → String
+    | .empty => "(empty)"
+    | .row row => renderRow row
+    | .snoc .empty value => renderType value
+    | .snoc rest value => renderStack rest ++ " " ++ renderType value
+end
+
+open Std in
+/-- A constructor and its fields as a derived `Repr` prints them (Lean's
+`Deriving/Repr.lean`, `mkBodyForInduct`). -/
+private def reprConstructor (name : String) (fields : List Format) (prec : Nat) : Format :=
+  Repr.addAppParen (Format.group (Format.nest (if prec >= max_prec then 1 else 2)
+    (fields.foldl (fun shown field => shown ++ Format.line ++ field) (Format.text name)))) prec
+
+open Std in
+mutual
+  /-- `Repr` for `AType`: the derived form, except that a type with a legacy
+  name prints as the `base` constructor every type once was. -/
+  private partial def reprAType (type : AType) (prec : Nat) : Format :=
+    match type.legacyName?, type with
+    | some name, _ =>
+        reprConstructor "Firth.Elaborator.StackEffect.AType.base"
+          [reprArg name, reprArg type.usage] prec
+    | none, .con name args usage =>
+        let shown := match args with
+          | [] => Format.text "[]"
+          | _ => Format.bracket "[" (Format.joinSep (args.map (reprAType · 0)) ("," ++ Format.line)) "]"
+        reprConstructor "Firth.Elaborator.StackEffect.AType.con"
+          [reprArg name, shown, reprArg usage] prec
+    | none, .quotation input output usage =>
+        reprConstructor "Firth.Elaborator.StackEffect.AType.quotation"
+          [reprAStack input max_prec, reprAStack output max_prec, reprArg usage] prec
+    | none, .mvar id usage =>
+        reprConstructor "Firth.Elaborator.StackEffect.AType.mvar" [reprArg id, reprArg usage] prec
+
+  /-- `Repr` for `AStack`, as derived. -/
+  private partial def reprAStack (stack : AStack) (prec : Nat) : Format :=
+    match stack with
+    | .empty => reprConstructor "Firth.Elaborator.StackEffect.AStack.empty" [] prec
+    | .row tail => reprConstructor "Firth.Elaborator.StackEffect.AStack.row" [reprArg tail] prec
+    | .snoc rest value =>
+        reprConstructor "Firth.Elaborator.StackEffect.AStack.snoc"
+          [reprAStack rest max_prec, reprAType value max_prec] prec
+end
+
+instance : Repr AType := ⟨reprAType⟩
+instance : Repr AStack := ⟨reprAStack⟩
+
+end Firth.Elaborator.StackEffect

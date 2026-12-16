@@ -10,7 +10,7 @@ private def mixedUsageConfig : PipelineConfig :=
   let signature : Signature := { input := [.linear], output := [] }
   let scheme : Scheme :=
     { rowVariables := ["ρ"]
-      input := .snoc (.row (.rigid "ρ")) (.base "Int" .linear)
+      input := .snoc (.row (.rigid "ρ")) (.con "Int" [] .linear)
       output := .row (.rigid "ρ") }
   { erasureEnv :=
       { primitive := fun name =>
@@ -24,7 +24,7 @@ private def linearUsageConfig : PipelineConfig :=
   let signature : Signature := { input := [.linear], output := [] }
   let scheme : Scheme :=
     { rowVariables := ["ρ"]
-      input := .snoc (.row (.rigid "ρ")) (.base "Handle" .linear)
+      input := .snoc (.row (.rigid "ρ")) (.con "Handle" [] .linear)
       output := .row (.rigid "ρ") }
   { erasureEnv :=
       { primitive := fun name =>
@@ -212,6 +212,25 @@ def runPipelineTests : IO Unit := do
   match elaborateWith { typingEnv := { literal := defaultLiteralType } } ": keep ( x:Foo -- x:Foo ) ;" with
   | .success _ => pure ()
   | result => fail s!"expected an unrestricted environment to accept Foo, got {repr result}"
+
+  -- A type the language does not have yet is refused by the default
+  -- pipeline with the existing code, at the whole type
+  -- (`todo.type-expression-trees`); with no table the same program checks,
+  -- its type held as a tree.
+  for (source, subject) in [(": keep ( x:Seq (Seq Int) -- x:Seq (Seq Int) ) ;", "Seq (Seq Int)"),
+      (": keep ( x:Seq Text -- x:Seq Text ) ;", "Seq Text")] do
+    match elaborate source with
+    | .failure [.stackEffect diagnostic] =>
+        expectEq diagnostic.code "firth.type.unknown-type" s!"the default pipeline refuses {subject}"
+        expectEq diagnostic.subject (some subject) s!"{subject} is named"
+        expectEq diagnostic.unknownReason (some .notAdmitted) s!"{subject}: Seq does not take it"
+    | result => fail s!"expected {subject} to be refused, got {repr result}"
+  match elaborateWith { typingEnv := { literal := defaultLiteralType } }
+      ": keep ( x:Seq (Seq Int) -- x:Seq (Seq Int) ) ;" with
+  | .success { words := [word] } =>
+      let nested : AType := .con "Seq" [.con "Seq" [.con "Int" [] .many] .many] .many
+      expectEq word.scheme.input (.snoc .empty nested) "Seq (Seq Int) as a tree, unrestricted"
+  | result => fail s!"expected an unrestricted environment to accept Seq (Seq Int), got {repr result}"
 
   match elaborate ":" with
   | .failure [.parse error] =>

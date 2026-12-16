@@ -35,3 +35,22 @@ step needs the tree.
 
 `dec.real-software-direction` section 8, first step. Found by the elaborator
 survey of 9 to 15 December 2026.
+
+## Progress
+
+The work is in two pull requests (the elaborator design, row A1 then A2).
+
+- A1, types as trees (branch `claude/type-expression-trees`): the parser
+  reads a type application generally into a `TypeTree`
+  (`src/elaborator/Firth/TypeSyntax.lean`), and the checker holds
+  `AType.con name args usage` (`src/elaborator/Firth/Types.lean`), checked
+  against a type table (`sourceTypeTable`, `TypeInfo`) that accepts the same
+  types as before. `Seq (Seq Int)` and `Seq Text` are refused with the
+  unknown-type diagnostic, with tests. Accepted programs, their digests and
+  the proof records are unchanged.
+- Still open, for A2: code still compares types as strings. The agent's
+  diagnostics read rendered types and the `Seq ` prefix
+  (`ElaboratorDiagnostics.lean`, `Account.lean`), erasure's branch reports
+  carry type strings (`Erasure.lean`), and the pipeline's `plainType`,
+  `reordering`, `typesKept` and `swappedTypes` work on names
+  (`Pipeline.lean`). A2 replaces them and closes this todo.
