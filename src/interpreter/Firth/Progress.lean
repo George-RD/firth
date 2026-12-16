@@ -8,8 +8,10 @@ The executable `Gamma` type is intentionally permissive, so progress carries
 the specification's literal-signature well-formedness condition explicitly.
 Likewise, primitive totality is a premise because `PrimitiveSpec.delta` is
 represented as an `Option` in the unchecked interpreter. A primitive declared
-with `faults := true` (a sequence index read or replaced, or integer division
-and remainder on a zero divisor) is exempt from totality, so progress
+with `faults := true` (a sequence or text index read or replaced, a text
+slice whose range is out of order or past the end, a `Seq Int` element outside
+0 to 255 given to `text.from-bytes`, or integer division and remainder on a
+zero divisor) is exempt from totality, so progress
 has exactly one exception: such a primitive faulting on its typed input.
 -/
 

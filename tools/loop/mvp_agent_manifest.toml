@@ -11,7 +11,7 @@ gate_path = "tools/loop/mvp_agent_gate.py"
 [inputs]
 model_only = true
 guide_path = "docs/firth-agent-guide.md"
-guide_sha256 = "d1b0f2073c1eed1e43dcb3695838a79a140d77696aef88612d7976d9435fcb7f"
+guide_sha256 = "f97be19429fa258bb77b10933b1511e8ddb5dbd11090570e61e2a84f0a429c89"
 interface_paths = [
   "src/agent/Firth/Agent/DiagnosticEnvelope.lean",
   "src/agent/Firth/Agent/Validation.lean",

@@ -67,9 +67,11 @@ The text primitives are `prim text.len`, `.at`, `.slice`, `.concat`, `.eq`,
 `.from-bytes` (from `Seq Int`; an element outside 0 to 255 faults).
 
 A character literal `'a'` elaborates to the `Int` of its Unicode code point:
-`'a'` is 97 and `'é'` is 233. It is a byte, and so equal to what `prim
-text.at` reads from a text, only for an ASCII character (code point below
-128); `'é'` is two bytes, 195 169, in a text.
+`'a'` is 97, `'é'` is 233 and `'日'` is 26085. It equals what `prim text.at`
+reads from a text holding that character only for an ASCII character (code
+point below 128); `'é'` is two bytes, 195 169, in a text. A character literal
+takes no escapes: `'''` is 39 and `'\'` is 92, and a character outside the
+printable set has no literal, so write `10` for a newline and `9` for a tab.
 
 Comments are erased before parsing. A line comment begins with `\` and ends
 at the newline. A block comment begins with `(*` and ends with the first

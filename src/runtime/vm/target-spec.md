@@ -320,6 +320,9 @@ cloning, formatting, and collection growth as infallible trusted
 infrastructure, consistent with the VM's trusted-but-unverified TCB position.
 A bare-metal or `no_std`-allocator port owns interception and rollback of those
 host allocation operations as part of its platform contract.
+Fuel does not bound memory: `text.concat` can double a text in one step, so a
+run can exhaust host memory well within its fuel, and the hosted VM then
+aborts rather than reporting a trap (`todo.bulk-primitive-cost`).
 
 ## 5. Cost accounting
 

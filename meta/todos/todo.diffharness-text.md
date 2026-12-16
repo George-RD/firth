@@ -13,10 +13,13 @@ text or sequence primitive is ever run on generated inputs.
 
 ## Acceptance criteria
 
-- The generator produces fragments that build, slice, concatenate, compare
-  and convert texts (and sequences), with inputs that reach each primitive
-  fault (an index or range outside the text, a byte outside 0 to 255) and
-  bytes above 127.
+- The generator produces fragments that use each of the eight text
+  primitives (`text.len`, `.at`, `.slice`, `.concat`, `.eq`, `.lt`,
+  `.to-bytes`, `.from-bytes`) and each sequence primitive (`seq-int.empty`,
+  `.len`, `.at`, `.push`, `.set`, and the same for `seq-bool`), with inputs
+  that reach each primitive fault (a text or sequence index outside the
+  value, a slice range out of order or past the end, a byte outside 0 to 255)
+  and bytes above 127.
 - The oracle states each fragment's result from the documented meaning of
   the primitives, not from either host, and planted shared bugs (an
   off-by-one slice, a signed byte order, a wrapping `text.from-bytes`) are

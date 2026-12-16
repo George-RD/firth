@@ -122,7 +122,8 @@ python3 tools/loop/firth_run.py run examples/programs/sequences.firth --entry su
 A `Text` is a sequence of bytes, each from 0 to 255. A string literal is the
 UTF-8 bytes of its characters, so `"héllo"` is six bytes: `é` is the two
 bytes 195 169. A text is an ordinary value, used any number of times, and
-every primitive returns a new one. `text.firth` has a word for each
+no primitive changes its operands: `text.slice`, `text.concat` and
+`text.from-bytes` return a new text. `text.firth` has a word for each
 primitive, counts the spaces in a text with a loop, and reverses a text one
 byte at a time.
 

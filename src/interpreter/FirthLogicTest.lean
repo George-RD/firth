@@ -267,6 +267,15 @@ example : sliceOneEarly [i 6, i 0, t hello] = none := rfl
 example : signedLt [127] [128] = false := rfl
 example : wrappingFromBytes [.literal (.intSeq [104, 256])] = some [t [104, 0]] := rfl
 
+/- `runs_atom` steps through a checked `text.len`, leaving its `InInt64`
+side goal, that the length is in the i64 range, to `simp`. -/
+example : Runs int64Gamma (fun _ => none) defaultCosts
+    (.cons (.lit (.text [104, 105])) (.cons (.prim "text.len") .empty)) []
+    [.literal (.int (([104, 105] : List UInt8).length : Int))] (1 + (1 + 0))
+    (defaultCosts.atom (.lit (.text [104, 105])) + (defaultCosts.primitive "text.len" + 0)) := by
+  repeat' runs_atom
+  all_goals simp [InInt64]
+
 /- `text.len` is the one text primitive `int64Gamma` checks. -/
 example : int64Gamma.primitive "text.len" = some
     { input := .snoc (.row "ρ") (.base .text .many), output := .snoc (.row "ρ") (.base .int .many),

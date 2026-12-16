@@ -231,6 +231,20 @@ fn a_request_outside_the_schema_is_refused_rather_than_repaired() {
             .code,
         "unsupported-gamma"
     );
+    // A downgrade is what the version bump guards against: the registry
+    // before text, adapter "0.8" and image version 8, is refused too.
+    assert_eq!(
+        vm_run(&base.replace("\"gamma_version\":\"0.9\"", "\"gamma_version\":\"0.8\""))
+            .expect_err("old gamma version")
+            .code,
+        "unsupported-gamma"
+    );
+    assert_eq!(
+        vm_run(&base.replace("\"gamma_version\":9}", "\"gamma_version\":8}"))
+            .expect_err("old image gamma version")
+            .code,
+        "unsupported-gamma"
+    );
     assert_eq!(
         vm_run(&base.replace("\"format_version\":1", "\"format_version\":2"))
             .expect_err("format version")

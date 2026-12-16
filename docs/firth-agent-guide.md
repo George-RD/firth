@@ -118,8 +118,10 @@ characters, after escapes, so `"héllo"` is six bytes long. A `Text` is a
 sequence of bytes, from 0 to 255 each, and need not be UTF-8. Its primitives
 work on bytes: `prim text.len` (`Text -- Int`), `prim text.at` (`Text Int --
 Int`, the byte at an index), `prim text.slice` (`Text Int Int -- Text`, bytes
-from start up to but not including end), `prim text.concat`, `prim text.eq`
-and `prim text.lt` (bytewise order, a proper prefix first), `prim
+from start up to but not including end), `prim text.concat` (`Text Text --
+Text`, the lower text first), `prim text.eq` (`Text Text -- Bool`) and `prim
+text.lt` (`Text Text -- Bool`, bytewise order with bytes read as 0 to 255, a
+proper prefix first), `prim
 text.to-bytes` (`Text -- Seq Int`) and `prim text.from-bytes` (`Seq Int --
 Text`). An index out of range, a slice unless `0 <= start <= end <= length`,
 and a byte outside 0 to 255 trap with `primitive-fault`. A character literal

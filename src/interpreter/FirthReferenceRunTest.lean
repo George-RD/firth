@@ -61,6 +61,20 @@ def main : IO Unit := do
     "\"value\":1"
   expectError "tag-inapplicable field rejected"
     (validRequest "[{\"kind\":\"dup\",\"name\":\"unexpected\"}]")
+  -- Texts, written out by hand: "h\u00e9" is the bytes 104 195 169, so its
+  -- length is 3; the bytes 255 0 are not UTF-8 and come back as a byte list.
+  expectContains "text literal round trip"
+    (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"text\",\"value\":\"h\u00e9\"}}]")
+    "{\"type\":\"text\",\"value\":\"h\u00e9\"}"
+  expectContains "text input as bytes, length in bytes"
+    (request "[{\"kind\":\"prim\",\"name\":\"text.len\"}]"
+      "[{\"kind\":\"literal\",\"literal\":{\"type\":\"text\",\"value\":{\"bytes\":[104,195,169]}}}]")
+    "{\"type\":\"int\",\"value\":3}"
+  expectContains "bytes that are not UTF-8 stay a byte list"
+    (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"text\",\"value\":{\"bytes\":[255,0]}}}]")
+    "{\"type\":\"text\",\"value\":{\"bytes\":[255,0]}}"
+  expectError "a text byte of 256 is refused"
+    (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"text\",\"value\":{\"bytes\":[104,256]}}}]")
   expectContains "fuel trap"
     (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":7}}]" 0)
     "\"trap\":\"fuel-exhausted\""

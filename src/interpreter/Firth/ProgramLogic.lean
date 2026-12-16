@@ -1246,6 +1246,7 @@ macro "runs_atom" : tactic => `(tactic| first
   | apply runs_cons (runs_text_eq _ _ _)
   | apply runs_cons (runs_text_lt _ _ _)
   | apply runs_cons (runs_text_to_bytes _ _)
+  | apply runs_cons (runs_text_len_int64 _ ?_)
   | apply runs_cons (runs_dip ?_)
   | apply runs_cons (runs_call ?_)
   | (apply runs_cons (runs_if_of_true ?condition ?_); case condition => runs_condition)

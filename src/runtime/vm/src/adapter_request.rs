@@ -2,15 +2,9 @@
 // values, the request envelope and its bounds, and the seal-encode-decode
 // round trip that hands every structural rule to the trusted decoder.
 
-/// A value the reference adapter can also carry, so the same `initial_stack`
-/// may be sent to both hosts.
-///
-/// The frozen kernel's `unit` literal has no v0.1 target representation, and a
-/// kernel-shaped quotation would have to be lowered first, which is the
-/// compiler's job and not this adapter's. Both are refused rather than
-/// approximated.
 /// The bytes of a portable text: a JSON string stands for its UTF-8 bytes,
-/// and `{"bytes": [...]}` lists the bytes of a text that is not valid UTF-8.
+/// and `{"bytes": [...]}` lists any bytes; it is the only form for bytes that
+/// are not valid UTF-8.
 /// Both hosts read and write this form, so any text round-trips. The JSON
 /// reader has already refused a lone surrogate escape, which names no
 /// character and so no bytes.
@@ -39,6 +33,13 @@ fn adapter_text(value: &Json, context: &str) -> Result<Vec<u8>, AdapterError> {
     }
 }
 
+/// A value the reference adapter can also carry, so the same `initial_stack`
+/// may be sent to both hosts.
+///
+/// The frozen kernel's `unit` literal has no v0.1 target representation, and a
+/// kernel-shaped quotation would have to be lowered first, which is the
+/// compiler's job and not this adapter's. Both are refused rather than
+/// approximated.
 fn adapter_reference_value(value: &Json, context: &str) -> Result<Value, AdapterError> {
     let kind = string(member(value, context, "kind")?, context)?;
     match kind.as_str() {

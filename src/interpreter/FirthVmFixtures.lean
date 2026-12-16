@@ -10,7 +10,8 @@ def renderHex (bytes : List UInt8) : String :=
     if value < 10 then Char.ofNat ('0'.toNat + value) else Char.ofNat ('a'.toNat + value - 10)
   String.ofList (bytes.flatMap fun byte => [digit (byte.toNat / 16), digit (byte.toNat % 16)])
 
-/-- The eight little-endian two's-complement bytes of an `i64`. -/
+/-- The eight little-endian two's-complement bytes of an `i64`. Only for a
+value inside the `i64` range; `renderValue` checks that first. -/
 def int64Bytes (value : Int) : List UInt8 :=
   let word := (value % (2 ^ 64 : Int)).toNat
   (List.range 8).map fun index => UInt8.ofNat ((word / 256 ^ index) % 256)
@@ -22,7 +23,13 @@ def renderValue : Value → String
   | .literal (.int value) => s!"{value}"
   | .literal (.bool value) => if value then "true" else "false"
   | .literal .unit => "unit"
-  | .literal (.intSeq values) => s!"primitive:2:{renderHex (values.flatMap int64Bytes)}"
+  | .literal (.intSeq values) =>
+      -- A reference element outside `i64` has no target encoding. It is
+      -- rendered as a token no VM value matches, so that row disagrees
+      -- rather than comparing against a wrapped value.
+      if values.all fun value => -(2 ^ 63 : Int) ≤ value ∧ value < 2 ^ 63 then
+        s!"primitive:2:{renderHex (values.flatMap int64Bytes)}"
+      else "seq-int-outside-i64"
   | .literal (.boolSeq values) =>
       s!"primitive:3:{renderHex (values.map fun value => if value then 1 else 0)}"
   | .literal (.text bytes) => s!"primitive:4:{renderHex bytes}"

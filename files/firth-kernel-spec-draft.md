@@ -82,9 +82,19 @@ sequence `c`. Its primitives are `text.len : Text → Int`, `text.at : Text Int
 → Int` (a byte), `text.slice : Text Int Int → Text`, `text.concat : Text Text
 → Text`, `text.eq` and `text.lt : Text Text → Bool` (bytewise order),
 `text.to-bytes : Text → Seq Int` and `text.from-bytes : Seq Int → Text`.
-`text.at`, `text.slice` and `text.from-bytes` are partial: an index or range
-outside the text, or a byte outside 0 to 255, has no successor, as an
-out-of-range sequence index has none (`faults` in `PrimitiveSpec`).
+`text.at`, `text.slice` and `text.from-bytes` are partial: where they have no
+result there is no successor, as for an out-of-range sequence index (`faults`
+in `PrimitiveSpec`). `t i text.at` gives the byte at index `i`, read as 0 to
+255, and has no successor unless `0 ≤ i < length t`. `t s e text.slice`
+gives the bytes from index `s` up to but not including `e`, and has no
+successor unless `0 ≤ s ≤ e ≤ length t`; so `t 2 1 text.slice` has none.
+`a b text.concat` gives the bytes of `a` followed by those of `b`, and `a b
+text.eq` whether they are the same bytes. `a b text.lt` is lexicographic
+order on bytes read as 0 to 255 (not as signed values), with a proper prefix
+first: it is true when `a` is a proper prefix of `b`, or at the first index
+where they differ the byte of `a` is the smaller. `text.to-bytes` gives each
+byte as an `Int` from 0 to 255, and `xs text.from-bytes` has no successor if
+any element of `xs` is outside 0 to 255.
 `int64Gamma` also faults `text.len` on a length that is not below 2^63.
 Adding `Text` changed `Γ` only, under `dec.real-software-direction`: no atom,
 reduction rule or typing rule changed, and the metatheory below is re-proved
