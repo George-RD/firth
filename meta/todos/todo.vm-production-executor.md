@@ -104,9 +104,13 @@ adds `src/runtime/vm/src/production.rs`):
   `execute_diagnostic_entry` or `execute_report_entry` compares the two
   executors, except a run the conformance executor stops at
   `MAX_CALL_DEPTH`, which the production executor does not have, and runs
-  through `execute_active_report`, which is not hooked. The comparison
-  requires the conformance trap location wherever the production executor
-  found the trap at an instruction. A corpus of 66 cases (the kernel
+  through `execute_active_report`, which is not hooked. The diagnostic
+  cross-check (`compare_production`, also used by the corpus and the seeded
+  fuzzer) requires the conformance trap location wherever the production
+  executor found the trap at an instruction. The `execute_report_entry`
+  hook compares trap status and code only, because that entry returns a
+  bare `VmError` with no stack or location; on success it compares
+  everything. A corpus of 66 cases (the kernel
   fixtures, whole programs, faults with their written trap codes and some
   with their written locations, World uses, a linear value duplicated, a
   capture read twice, `dip` bodies ending in tail calls, a linear capture
