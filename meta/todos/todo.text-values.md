@@ -94,8 +94,9 @@ steps, as `dup compose` already doubled a quotation's code, and the
 conformance VM aborts on a doubling loop at the default fuel instead of
 reporting a fault (`todo.bulk-primitive-cost`).
 
-Next step, owned by another open PR until it merges:
-- After the `firth` command PR (#267): `Text` in `Cli/Compare.lean`
+Next step, for the `firth` command PR (#267), which merges after this one and
+adds it:
+- `Text` in `Cli/Compare.lean`
   `validatePortableStack` with a canonical-form check like
   `mvp_agent_gate.py`'s; `Cli/Pipeline.lean` `initialValues` and
   `validateInitialStack` (strings and `{"bytes": [...]}`); `Main.lean`'s
