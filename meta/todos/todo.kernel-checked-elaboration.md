@@ -53,12 +53,14 @@ not proved, for what the toolchain accepts.
   states the mapping it uses for these signatures, and states that the
   kernel is then wider than the elaborator for these words. That is safe:
   preservation and progress hold for the wider judgement. It also states
-  what a planted elaborator bug can and cannot show here: an elaborator that
-  wrongly accepted a call to such a word under a deeper stack would pass the
-  kernel checker, since the kernel accepts that call too, while a wrong type
-  for the values the word takes or leaves is still caught. Making the kernel
-  match the elaborator instead would need a kernel change under its own
-  decision (AGENTS.md rule 7).
+  what a planted elaborator bug can and cannot show here. An elaborator that
+  wrongly accepted a call to such a word under a deeper stack is not
+  guaranteed to be caught, because the kernel has a derivation for that
+  call. The checker's soundness guarantees a rejection only when the erased
+  program has no derivation at the effect checked, so a wrong type that
+  leaves the erased program and its declared effect derivable can pass.
+  Making the kernel match the elaborator instead would need a kernel change
+  under its own decision (AGENTS.md rule 7).
 - A run the guarantee covers starts from a typed configuration
   (`TypedConfig`): the starting stack is checked against the entry word's
   declared input before any executor starts, and a stack of other types is

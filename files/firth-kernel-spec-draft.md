@@ -189,7 +189,9 @@ The program judgement is `Γ;D ⊢ p : Σ₁ → Σ₂`. Value and stack judgeme
 ```
 
 (WORD) and (PRIM) instantiate the rows of the declared signature, so a word
-or primitive is typed under any stack deeper than its declared input:
+or primitive is typed at any instance of its declared signature,
+`(Σ₁ → Σ₂)[σ]`; in particular under a stack deeper than its declared input,
+when the whole input matches one substitution, quotation types included:
 `1 2 3 prim +` types, with `+` at `(ρ · Int · Int → ρ · Int)[ρ := ρ · Int]`.
 A word's signature is closed when every row it mentions is one of its `ρ⃗`;
 a signature written in source is, since the parser refuses a row the
@@ -223,6 +225,13 @@ Dictionary well-formedness requires every `D(w) = (T,p)` to satisfy
 mutual recursion. The dictionary contains no refinement specifications.
 Non-termination is expressible; the kernel guarantees safety, not totality.
 
+Literal well-formedness requires every literal constant that `Γ` types
+`Bool^many` to be a boolean, `true` or `false`, so that `if` can select a
+branch on it. Without it, a `Γ` that typed `lit 1` as `Bool` would type
+`1 [ ] [ ] if`, which has no successor and is not a primitive fault. The
+reference `Γ` meets it (`LiteralTypingSound` and
+`defaultGamma_literalTypingSound` in `src/interpreter/Firth/Progress.lean`).
+
 Primitive-signature well-formedness requires each declared `π` to have one
 typed input and output stack shape, a deterministic delta operation that maps
 every instance of the input shape to the same instance of the output shape and
@@ -233,8 +242,8 @@ out-of-range index or a zero divisor.
 `δ_π` may return linear resources whenever its typed signature declares a
 linear result, whether or not it threads `World`; it may neither duplicate nor
 silently discard a linear value. These
-conditions, together with dictionary well-formedness and the syntax-directed
-rules, are the assumptions used by determinism and progress.
+conditions, together with literal and dictionary well-formedness and the
+syntax-directed rules, are the assumptions used by determinism and progress.
 
 ### 5. Operational Semantics
 
@@ -263,10 +272,11 @@ Small-step execution is over configurations `⟨V ∣ p⟩`. The administrative 
 `call` and `w` unfold by program concatenation. There is no return stack, so
 the semantics is a pure rewrite system. Effectful primitives thread the
 linear `World` value. `S-LIT` can therefore only push a many literal; it never
-introduces a linear resource. Terminal configurations are `⟨V ∣ ε⟩`; every other
-well-typed configuration can take a step, except one whose next atom is a
-partial primitive whose `δ_π` has no result on the stack: that run stops
-there with a primitive fault.
+introduces a linear resource. Terminal configurations are `⟨V ∣ ε⟩`. Under a
+`Γ` and `D` that meet the literal, primitive-signature and dictionary
+well-formedness conditions of §4, every other well-typed configuration can
+take a step, except one whose next atom is a partial primitive whose `δ_π`
+has no result on the stack: that run stops there with a primitive fault.
 
 ### 6. Metatheory Obligations
 
@@ -280,9 +290,11 @@ Lean mechanisation targets zero admitted proofs (S1):
    invariant. It rests on the substitution lemma: a typing derivation stays a
    derivation when every row in it is replaced by a stack type, which is why
    (WORD) ranges over every row and (QUOTE) over every frame.
-3. **Progress.** Every well-typed non-terminal configuration steps, or its
-   next atom is a primitive declared partial whose `δ_π` has no result on the
-   stack (a primitive fault, the one way a well-typed run may stop early).
+3. **Progress.** Under the literal, primitive-signature and dictionary
+   well-formedness conditions of §4, every well-typed non-terminal
+   configuration steps, or its next atom is a primitive declared partial
+   whose `δ_π` has no result on the stack (a primitive fault, the one way a
+   well-typed run may stop early).
 4. **At-most-once linearity safety.** Over every finite execution trace, no
    linear value is duplicated, silently discarded, or consumed by two distinct
    events. Divergence may leave a linear value live indefinitely.
