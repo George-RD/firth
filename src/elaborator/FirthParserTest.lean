@@ -43,6 +43,14 @@ private def expectSpanFailure (source code : String) (start stop : Nat) : IO Uni
       if start == stop then fail "lex failure span must be non-zero" else pure ()
   | _ => fail s!"expected one span failure for {source}"
 
+private def expectEarlyEndNoFix (source : String) (start stop : Nat) : IO Unit :=
+  match parse source with
+  | .failure [error] => do
+      expectEq error.code "firth.syntax.definition-ended-early" s!"early-end code for {source}"
+      expectEq (error.primary.start.offset, error.primary.stop.offset) (start, stop) s!"early-end span for {source}"
+      expectEq (error.closedBy.map fun (_, _, f) => f) none s!"early-end hint for {source}"
+  | _ => fail s!"expected one early-end failure for {source}"
+
 private def expectWordBoundary (source : String) (inputCount outputCount : Nat) : IO Unit :=
   match parse source with
   | .success { declarations := [.word word], .. } => do
@@ -316,7 +324,8 @@ def runParserTests : IO Unit := do
   -- The first error in the source is reported, lexical or not.
   expectSpanFailure ": f ( -- Bool ) @ ;" "firth.syntax.unnamed-stack-item" 9 13
   expectSpanFailure ": f ( -- Bool ) a_b @ ;" "firth.syntax.unnamed-stack-item" 9 13
-  -- A lexical error before a parse error stays the report.
+  -- A lexical error with only valid tokens before it stays the report; the
+  -- cut is not an error of its own.
   expectSpanFailure ": f ( -- r:Int ) @ Bool ( ;" "firth.syntax.invalid-token" 17 18
   -- The cut that the lexical error makes is not an error of its own.
   expectSpanFailure ": f ( -- r:Int @ ;" "firth.syntax.invalid-token" 15 16
@@ -331,6 +340,16 @@ def runParserTests : IO Unit := do
   -- needs its `)`), while an unterminated one before the error still is.
   expectSpanFailure ": f ( -- x:Int{positive @ } ) ;" "firth.syntax.invalid-token" 24 25
   expectSpanFailure ": f ( x:Int{positive ) @ ;" "firth.syntax.unterminated-refinement" 11 12
+  -- The earliest start decides, not the earliest stop.
+  expectSpanFailure ": f ( Seq Foo_bar -- ) @ ;" "firth.syntax.unnamed-stack-item" 6 17
+  -- A lexical error that starts where a parse error does is the report: it
+  -- describes what was written.
+  expectSpanFailure ": dup' ( -- ) ;" "firth.syntax.quote-in-name" 2 6
+  expectSpanFailure "use dup' ;" "firth.syntax.quote-in-name" 4 8
+  -- The cut hides what follows a `;`, so its early-end report names no fix
+  -- that claims no `;` follows.
+  expectEarlyEndNoFix ": f ( -- ) [ 1 ; ] @ ;" 15 16
+  expectEarlyEndNoFix ": f ( -- ) locals { a } { a ; } @ ;" 28 29
   IO.println "parser tests passed"
 
 def main : IO Unit := runParserTests

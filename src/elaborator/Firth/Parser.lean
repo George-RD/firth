@@ -774,12 +774,18 @@ def parse (source : String) : ParseOutput :=
       let tokens := before.reverse
       let truncated : Parser := { tokens := tokens.toArray, index := 0, eofPosition := e.primary.start }
       let earlier : Option ParseError := match parseDeclarations truncated none true with
-        | .error pe => if pe.code == "firth.syntax.unexpected-eof" then none else some pe
+        | .error pe =>
+            if pe.code == "firth.syntax.unexpected-eof" then none
+            -- The cut hides what follows the `;`, so only a fix that needs a
+            -- real `;` before it is known: `move` and `endAfterBody` say that
+            -- none follows the closer.
+            else some { pe with closedBy := pe.closedBy.filter (fun (_, _, f) => f == .delete) }
         | .ok _ => none
       -- The earliest start wins; on equal starts the first listed does: the
-      -- underscore, then the parse error, then the lexical error (a
-      -- `quote-in-name` report starts where the name does).
-      let candidates := [underscoreError tokens, earlier].filterMap id ++ [e]
+      -- underscore, then the lexical error, then the parse error. Only a
+      -- `quote-in-name` report can tie with a parse error (the cut falls in
+      -- the name), and it describes what was written.
+      let candidates := [underscoreError tokens].filterMap id ++ [e] ++ [earlier].filterMap id
       let first : Option ParseError := candidates.foldl (fun best c => match best with
         | some b => if c.primary.start.offset < b.primary.start.offset then some c else some b
         | none => some c) none
