@@ -241,9 +241,11 @@ fn main() {
             .iter()
             .map(|&size| {
                 // A copying read costs the sequence's size, so it runs fewer
-                // iterations at the larger sizes.
+                // iterations at the larger sizes, but at least 200, so the
+                // copies outweigh building the sequence (the baseline the
+                // noise cutoff is judged against) even at 1e6 elements.
                 let count = if count == 0 {
-                    (20_000_000 / size).clamp(20, 100_000)
+                    (20_000_000 / size).clamp(200, 100_000)
                 } else {
                     count
                 };

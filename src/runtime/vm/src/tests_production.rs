@@ -35,6 +35,7 @@
     impl ProductionCase {
         fn traps(mut self, code: &'static str) -> Self {
             self.trap = Some(code);
+            self.expected = None;
             self
         }
     }
@@ -321,6 +322,68 @@
             vec![],
             vec![Value::Int(1), Value::Int(10), Value::Int(1), Value::Int(10)],
         ));
+        // A quotation that owns a linear capture its body never reads, and
+        // whose last instruction would be a tail transfer (a `call`, then a
+        // word call): the frame must still end and find the capture
+        // unconsumed, so the run traps instead of dropping a linear value.
+        let owning = |tail: Instruction| Quotation {
+            code: vec![
+                instruction(
+                    Op::PushQuote,
+                    Some(Operand::Quote(Quotation {
+                        code: Vec::new(),
+                        captures: Vec::new(),
+                        consumed: Vec::new(),
+                    })),
+                ),
+                tail,
+            ],
+            captures: vec![Value::PrimitiveValue {
+                tag: 1,
+                bytes: Vec::new(),
+            }],
+            consumed: vec![false],
+        };
+        cases.push(
+            raw_case(
+                "linear-capture-left-by-a-tail-call",
+                main_image(vec![
+                    instruction(
+                        Op::PushQuote,
+                        Some(Operand::Quote(owning(instruction(Op::Call, None)))),
+                    ),
+                    instruction(Op::Call, None),
+                ]),
+                vec![],
+                Vec::new(),
+            )
+            .traps("resource-fault"),
+        );
+        cases.push(
+            raw_case(
+                "linear-capture-left-by-a-tail-word",
+                decode(&encode_image(&fixture_image(vec![
+                    fixture_word(
+                        "main",
+                        vec![
+                            instruction(
+                                Op::PushQuote,
+                                Some(Operand::Quote(owning(instruction(
+                                    Op::CallWord,
+                                    Some(Operand::Word(String::from("w"))),
+                                )))),
+                            ),
+                            instruction(Op::Call, None),
+                        ],
+                    ),
+                    fixture_word("w", vec![instruction(Op::Drop, None)]),
+                ])))
+                .expect("well-formed program"),
+                vec![],
+                Vec::new(),
+            )
+            .traps("resource-fault"),
+        );
         // A `dip` body that ends in a tail transfer: the value set aside is
         // still restored when the transferred-to code returns.
         cases.push(case(
@@ -411,7 +474,7 @@
         // `deep 200` and the 2000-element sum are inside the conformance
         // executor's bounds; nothing in the corpus is compared one-sidedly.
         assert!(one_sided.is_empty(), "{one_sided:?}");
-        assert_eq!(corpus.len(), 63);
+        assert_eq!(corpus.len(), 65);
     }
 
     #[test]
@@ -458,11 +521,13 @@
         }
     }
 
-    const MUTANTS: [ProductionMutant; 4] = [
+    const MUTANTS: [ProductionMutant; 6] = [
         ProductionMutant::ShallowRoll,
         ProductionMutant::ChargedCapture,
         ProductionMutant::AlwaysMove,
         ProductionMutant::DroppedDipRestore,
+        ProductionMutant::TailOutOfLinear,
+        ProductionMutant::DroppedFaultLocation,
     ];
 
     /// Planted defects (AGENTS.md rule 9): with any one, the corpus
@@ -682,4 +747,46 @@
         );
         assert_eq!(member_str(&frames, "limit"), "frame-limit");
         assert_eq!(frames.member("stack"), Some(&Json::Array(Vec::new())));
+    }
+
+    /// `copied_bytes` counts each copy of sequence bytes the design makes,
+    /// written from the design: pushing a 10-element sequence literal copies
+    /// its 80 bytes out of the image, and `DUP` copies them again (160 in
+    /// all); pushing a quotation literal whose capture is that sequence
+    /// copies it out of the image (80), and a body reading that capture twice
+    /// copies it on the first read (80) and moves it on the last (0).
+    #[test]
+    fn copied_bytes_counts_dup_and_capture_copies() {
+        let sequence = Value::PrimitiveValue {
+            tag: SEQ_INT_TAG,
+            bytes: (0..10_i64).flat_map(|value| value.to_le_bytes()).collect(),
+        };
+        let run = |image: Image| {
+            let report = execute_production(
+                &image,
+                "main",
+                Vec::new(),
+                &default_registry(),
+                ProductionLimits::default(),
+            );
+            assert_eq!(report.status, ProductionStatus::Complete);
+            report.copied_bytes
+        };
+        let dup = main_image(vec![
+            instruction(Op::PushLiteral, Some(Operand::Literal(sequence.clone()))),
+            instruction(Op::Dup, None),
+        ]);
+        assert_eq!(run(dup), 160);
+        let twice = main_image(vec![
+            instruction(
+                Op::PushQuote,
+                Some(Operand::Quote(Quotation {
+                    code: vec![push_capture(0), push_capture(0)],
+                    captures: vec![sequence],
+                    consumed: vec![false],
+                })),
+            ),
+            instruction(Op::Call, None),
+        ]);
+        assert_eq!(run(twice), 160);
     }

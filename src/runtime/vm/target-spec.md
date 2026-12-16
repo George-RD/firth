@@ -603,9 +603,11 @@ process instead of stopping with a status:
   measuring and dropping a composed quotation recurse over its nesting, so
   `main: pushi:1 word:q; q: quote word:q` under a step limit of 30,000 or
   40,000 aborts with a native stack overflow on the 8 MiB main thread
-  (measured on both). The conformance executor finishes the same input with
-  `fuel-exhausted` at both budgets (measured; about 850 MB resident, and over
-  a minute at 40,000 in a release build).
+  (measured on both). In a release build the conformance executor finishes
+  the same input with `fuel-exhausted` at both budgets (measured; about
+  850 MB resident, and over a minute at 40,000); in a debug build it
+  overflows the native stack too (seen in review at fuel 30,000, after
+  43 s).
 
 Both are open in `meta/todos/todo.vm-production-executor.md`.
 
@@ -636,7 +638,10 @@ the `firth.observation.v1` response, unchanged. With `"executor":
 "production"` the request carries no `fuel` (a `fuel` member is refused with
 `invalid-request`) and may carry `limits`, an object with any of `steps`,
 `frames` and `stack`, each a non-negative integer; an absent member keeps the
-default above (no step limit). `limits` without `"executor": "production"`,
+default above (no step limit). A production request without
+`limits.steps` therefore has no bound on run time: a program that does not
+terminate never returns, so the caller passes a step limit or enforces its
+own timeout. `limits` without `"executor": "production"`,
 an unknown member of `limits` and an unknown executor are refused with
 `invalid-request`. The production response is its own document, not a
 `firth.observation.v1` observation, with these members in this order:
@@ -669,6 +674,10 @@ corpus of whole programs and a seeded generator of structured programs
 compare them in the crate's tests, and
 `tools/loop/check_vm_executor_agreement.py` compares them on every case of
 `examples/programs/cases.json` and `examples/mvp/*.tests.json`, the MVP
-applications, the S5 protocol handler and the inventory acceptance corpus,
-and checks the production result against each case's written expected one.
+applications and the other `examples/mvp` programs, the S5 protocol handler,
+and the 30 of the inventory acceptance corpus's 53 cases that reach Firth
+(through the allocator and through the policy-change client of each case's
+policy; the other 23 are answered by the host alone and run on neither
+executor), and checks the production result against each case's written
+expected one.
 No theorem is about it.

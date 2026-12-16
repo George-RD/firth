@@ -164,8 +164,13 @@ impl ProdMachine<'_> {
     /// `allow_tail && pc == last`).
     fn in_tail(&self) -> bool {
         let frame = &self.current;
+        #[cfg(test)]
+        let checked = self.mutant == Some(ProductionMutant::TailOutOfLinear)
+            || frame.flags & CHECK_LINEAR == 0;
+        #[cfg(not(test))]
+        let checked = frame.flags & CHECK_LINEAR == 0;
         frame.pc + 1 == frame.end
-            && frame.flags & CHECK_LINEAR == 0
+            && checked
             && frame
                 .quote
                 .as_ref()
@@ -684,6 +689,10 @@ impl ProdMachine<'_> {
                 if !inside {
                     self.charge(prim.definition.cost, true);
                     self.cost.primitives += 1;
+                    #[cfg(test)]
+                    if self.mutant == Some(ProductionMutant::DroppedFaultLocation) {
+                        return Err(Halt::Trap(VmError::PrimitiveFault, None));
+                    }
                     return Err(self.trap(VmError::PrimitiveFault));
                 }
             }
@@ -753,8 +762,17 @@ fn prim_outputs_valid(program: &ProductionProgram, outputs: &[Slot], prim: &Prod
 /// quotation included. Iterative, so a deeply nested quotation is counted
 /// without native recursion.
 fn payload_bytes(slot: &ProdSlot) -> u64 {
+    // Only a composed quotation needs a work list; every other slot is a
+    // leaf, so the hot copy instructions (`DUP`, `PICK`) allocate nothing.
+    let quote = match slot {
+        ProdSlot::Bytes(bytes) | ProdSlot::Prim { bytes, .. } => return bytes.len() as u64,
+        ProdSlot::Dyn(quote) => quote,
+        ProdSlot::Int(_) | ProdSlot::Bool(_) | ProdSlot::Quote(_) | ProdSlot::World | ProdSlot::Taken => {
+            return 0;
+        }
+    };
     let mut total = 0_u64;
-    let mut pending = vec![slot];
+    let mut pending: Vec<&ProdSlot> = quote.captures.iter().collect();
     while let Some(slot) = pending.pop() {
         match slot {
             ProdSlot::Bytes(bytes) | ProdSlot::Prim { bytes, .. } => {

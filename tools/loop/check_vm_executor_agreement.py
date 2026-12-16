@@ -7,13 +7,17 @@ The cases come from five sources:
 - each case of the `examples/mvp/*.tests.json` files;
 - each MVP application in `tools/loop/mvp_agent_manifest.toml`, with the
   result written in `APPLICATION_RESULTS` below;
+- the other `examples/mvp` programs, with the inputs and results written in
+  `MVP_PROGRAMS` below;
 - `examples/s5/protocol-handler.firth`, with the result and kernel cost its
   stated specification (`protocol-handler.spec.toml`) gives;
 - each case of the inventory acceptance corpus
   (`specs/inventory-allocation-cases.json`) that reaches the component,
   through the host functions of `examples/inventory/run_cases.py`, whose
-  answer must be the corpus's expected output. A case the host refuses never
-  reaches Firth and is counted as not run.
+  answer must be the corpus's expected output, run through `allocator.firth`
+  and, for the cases of its own policy, through each client in
+  `examples/inventory/policy-change`. A case the host refuses never reaches
+  Firth and is counted as not run (23 of the corpus's 53).
 
 Each program is elaborated and compiled with the Lean adapters
 (`firthSources`, `firthElaborate`, `firthCompile`), exactly as
@@ -36,6 +40,9 @@ disagreements (rule 9).
 
     python3 tools/loop/check_vm_executor_agreement.py
     python3 tools/loop/check_vm_executor_agreement.py --no-build --lean-bin DIR
+
+With `--no-build` the Lean adapters, `inventoryHost` (both in the Lean bin
+directory) and the debug `firth-vm` must already be built.
 """
 from __future__ import annotations
 
@@ -64,6 +71,15 @@ INVENTORY_CASES = ROOT / "specs" / "inventory-allocation-cases.json"
 # `42`, `[ 7 ] call`, `false [ 42 ] [ 0 ] if` and `41 1 prim +`.
 APPLICATION_RESULTS = {"literal-int": [42], "quotation-call": [7], "conditional": [0],
                        "add-one": [42]}
+
+# The `examples/mvp` programs in no manifest or tests file: source, entry,
+# initial stack and result, written from the source, not from a run.
+# `dup prim +` doubles; `locals { a b } { a b prim + }` adds; the
+# qualified `arithmetic.increment` adds 1; `42 quote call` leaves 42.
+MVP_PROGRAMS = [("double.firth", "main", [21], [42]),
+                ("locals-add.firth", "main", [40, 2], [42]),
+                ("qualified-call.firth", "main", [41], [42]),
+                ("quoted-value.firth", "main", [], [42])]
 
 
 class Mismatch(Exception):
@@ -250,6 +266,13 @@ def self_test() -> None:
         planted.append(True)
     else:
         raise SystemExit("self-test: a wrong inventory answer was accepted")
+    double = next(program for program in MVP_PROGRAMS if program[0] == "double.firth")
+    try:
+        check_expected({"expect": double[3]}, production)
+    except Mismatch:
+        planted.append(True)
+    else:
+        raise SystemExit("self-test: double.firth's written result was not checked")
     try:
         check_expected({}, production)
     except Mismatch:
@@ -280,6 +303,11 @@ def inventory_cases() -> tuple[list[dict[str, Any]], list[str]]:
 
     # The host is a Lean executable, built beside the adapters.
     inventory.HOST = gate.LEAN_BIN / "inventoryHost"
+    if not inventory.HOST.is_file():
+        raise SystemExit(f"{inventory.HOST} is missing: with --no-build, build it first "
+                         "(`lake build`, whose default targets include inventoryHost)")
+    clients = {"partial": INVENTORY / "policy-change" / "partial.firth",
+               "all-or-nothing": INVENTORY / "policy-change" / "all-or-nothing.firth"}
     runnable, host_only = [], []
     for case in json.loads(INVENTORY_CASES.read_text(encoding="utf-8"))["cases"]:
         decoded = inventory.host_decode(case["input"])
@@ -292,6 +320,14 @@ def inventory_cases() -> tuple[list[dict[str, Any]], list[str]]:
         runnable.append({**case, "inventory": inventory, "path": inventory.SOURCE,
                          "entry": inventory.ENTRY, "stack": decoded, "fuel": inventory.FUEL,
                          "label": f"inventory {case['name']}"})
+        # The client of the case's own policy (`policy_change.run_client`):
+        # `reserve` supplies the policy, so the stack has no policy flag.
+        available, _, ids, quantities = decoded
+        policy = case["input"]["policy"]
+        runnable.append({**case, "inventory": inventory, "path": clients[policy],
+                         "entry": "reserve", "stack": [available, ids, quantities],
+                         "fuel": inventory.FUEL,
+                         "label": f"inventory {policy} client {case['name']}"})
     return runnable, host_only
 
 
@@ -312,6 +348,9 @@ def cases() -> list[dict[str, Any]]:
         found.append({"path": ROOT / entry["source_path"], "entry": entry["entry"], "stack": [],
                       "expect": APPLICATION_RESULTS.get(entry["entry"]),
                       "label": f"application {entry['entry']}"})
+    for source, entry, stack, expected in MVP_PROGRAMS:
+        found.append({"path": MVP / source, "entry": entry, "stack": stack,
+                      "expect": expected, "label": f"mvp/{source} {entry} {json.dumps(stack)}"})
     spec = tomllib.loads(S5_SPEC.read_text(encoding="utf-8"))
     found.append({"path": ROOT / spec["source_path"], "entry": spec["structure"]["entry"],
                   "stack": spec["behaviour"]["initial_stack"],

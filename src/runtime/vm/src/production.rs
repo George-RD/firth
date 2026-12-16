@@ -117,10 +117,14 @@ pub struct ProductionReport {
     pub cost: ProductionCost,
     pub world: WorldState,
     /// Bytes of sequence and byte-string payload the run copied: by `DUP`,
-    /// `PICK`, a sequence literal, a capture read that is not its last, or
-    /// the inputs of a primitive handler that is not the default registry's.
-    /// Moving a value copies nothing, so `set` and `push` on a sequence held
-    /// once add zero. A measure of copying, not part of the cost model.
+    /// `PICK`, a sequence literal, a quotation literal's captures, a capture
+    /// read that is not its last, or the inputs of a primitive handler that
+    /// is not the default registry's. Moving a value copies nothing, so `set`
+    /// and `push` on a sequence held once add zero. Not counted: the
+    /// allocator moving a sequence when `push` grows it (amortised by `Vec`
+    /// growth), and the captures of a quotation that enters the run from the
+    /// initial stack or a primitive's outputs. A measure of copying, not part
+    /// of the cost model.
     pub copied_bytes: u64,
 }
 
@@ -138,6 +142,12 @@ enum ProductionMutant {
     /// A tail transfer out of a `dip` body forgets to restore the value set
     /// aside.
     DroppedDipRestore,
+    /// The last instruction of a frame that owns linear captures is taken as
+    /// a tail transfer, so the frame-end check of those captures is skipped.
+    TailOutOfLinear,
+    /// An index fault in a sequence primitive is reported without its
+    /// location.
+    DroppedFaultLocation,
 }
 
 /// One stack value inside the production executor. Scalars and sequences are

@@ -134,7 +134,30 @@
                 *st = vec![T::X; st.len()];
                 return;
             }
-            match self.rng.below(24) {
+            match self.rng.below(25) {
+                // A literal quotation that owns a linear capture its body
+                // never reads, called: the run must trap `resource-fault`
+                // when that frame ends, also when its last instruction is a
+                // tail transfer (`call`).
+                24 if self.rng.chance(25) => {
+                    let body = match self.rng.below(3) {
+                        0 => vec![q_(Vec::new()), o_(Op::Call)],
+                        1 => vec![i_(self.small()), o_(Op::Drop)],
+                        _ => Vec::new(),
+                    };
+                    code.push(ins(
+                        Op::PushQuote,
+                        Some(Operand::Quote(Quotation {
+                            code: body,
+                            captures: vec![Value::PrimitiveValue {
+                                tag: 1,
+                                bytes: Vec::new(),
+                            }],
+                            consumed: vec![false],
+                        })),
+                    ));
+                    code.push(o_(Op::Call));
+                }
                 0 | 1 => {
                     code.push(i_(self.small()));
                     st.push(T::I);
@@ -443,6 +466,7 @@
             if matches!(conformance, ExecutionOutcome::Complete(_)) {
                 complete += 1;
             }
+            let stack_copy = stack.clone();
             let production = match ProductionProgram::load(&image, &registry) {
                 Ok(program) => {
                     program.run_configured("main", stack, limits_for_fuel(fuel), mutant)
@@ -450,7 +474,13 @@
                 Err(error) => refused(error),
             };
             if let Err(mismatch) = compare_production(&conformance, &production, false) {
-                failures.push(alloc::format!("seed {seed:#x} case {case}: {mismatch}"));
+                // Enough to replay the case: every word, the initial stack
+                // and the fuel.
+                failures.push(alloc::format!(
+                    "seed {seed:#x} case {case}: {mismatch}\n  fuel {fuel}, stack {:?}\n  words {:?}",
+                    stack_copy,
+                    image.words.iter().map(|word| (&word.name, &word.code)).collect::<Vec<_>>()
+                ));
             }
         }
         (failures, complete)

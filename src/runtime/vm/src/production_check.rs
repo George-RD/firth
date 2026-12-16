@@ -65,7 +65,9 @@ fn same<T: PartialEq + core::fmt::Debug>(
 /// code, the same final stack, the same costs (kernel cost included) and the
 /// same World observation. A fuel-exhausted conformance run must be a
 /// step-limit stop at the same stack and cost. Where the production
-/// executor reports a trap location, it must be the conformance location.
+/// executor reports a trap location, it must be the conformance location; it
+/// may omit one only for a resource fault found at a frame or run end, or an
+/// allocation failure.
 fn compare_production(
     conformance: &ExecutionOutcome,
     production: &ProductionReport,
@@ -93,8 +95,22 @@ fn compare_production(
             match (&trap.error, &production.status) {
                 (VmError::FuelExhausted, ProductionStatus::Limit(ProductionLimit::Steps)) => {}
                 (error, ProductionStatus::Trap { error: found, location }) if error == found => {
-                    if let Some(location) = location {
-                        same("location", trap.location.as_ref(), Some(location))?;
+                    match location {
+                        Some(location) => {
+                            same("location", trap.location.as_ref(), Some(location))?;
+                        }
+                        // Only a fault found when a frame or the run ends (an
+                        // unconsumed linear capture or linear value) or an
+                        // allocation failure has no faulting instruction.
+                        None if trap.location.is_some()
+                            && !matches!(error, VmError::ResourceFault | VmError::AllocationFailure) =>
+                        {
+                            return Err(alloc::format!(
+                                "location: conformance {:?}, production none for {error:?}",
+                                trap.location
+                            ));
+                        }
+                        None => {}
                     }
                 }
                 (error, status) => {

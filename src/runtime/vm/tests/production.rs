@@ -169,9 +169,10 @@ fn copied_by(program: &ProductionProgram, size: i64, count: i64, body: &str) -> 
     report.copied_bytes
 }
 
-/// Whether `body` copies nothing at any size: the deterministic form of
-/// "takes constant time", since an operation on a sequence held once is
-/// constant time exactly when it copies none of the sequence.
+/// Whether `body` copies none of the sequence's bytes at any size. This is
+/// what the test checks, not a proof of constant time: `copied_bytes` does
+/// not count the allocator moving a sequence when `push` grows it (amortised
+/// by `Vec` growth), and an operation can be slow without copying.
 fn copies_nothing(body: &str) -> Result<(), String> {
     let program = ProductionProgram::load(
         &image(&programs::sequence_operation(body)),
@@ -207,6 +208,43 @@ fn element_updates_copy_nothing_at_any_size() {
             copied_by(&read, size, 100, programs::READ_BODY),
             100 * 8 * size as u64
         );
+    }
+}
+
+/// A `set` loop on a sequence held in a quotation's capture, as compiled
+/// programs hold their locals: each iteration calls the quotation (its one
+/// read of the capture is the last, so the sequence is moved out), sets
+/// element 0, and quotes the sequence again (`quote` moves its input). By
+/// that design nothing is copied: 0 bytes at every size.
+#[test]
+fn a_set_loop_on_a_captured_sequence_copies_nothing() {
+    let words = [
+        (
+            "main",
+            "prim:intSeqEmpty roll:2 word:fill quote swap word:lp",
+        ),
+        (
+            "fill",
+            "dup pushi:0 prim:eqInt pushq:[ drop ] \
+             pushq:[ pushi:1 prim:subInt swap pick:1 prim:intSeqPush swap word:fill ] if",
+        ),
+        (
+            "lp",
+            "dup pushi:0 prim:eqInt pushq:[ drop ] \
+             pushq:[ pushi:1 prim:subInt swap call pushi:0 pick:2 prim:intSeqSet \
+                     quote swap word:lp ] if",
+        ),
+    ];
+    let program = ProductionProgram::load(&image(&words), &default_registry()).expect("loads");
+    for size in [1_000, 10_000, 100_000] {
+        let report = program.run(
+            "main",
+            vec![Value::Int(size), Value::Int(100)],
+            ProductionLimits::default(),
+        );
+        assert_eq!(report.status, ProductionStatus::Complete);
+        assert_eq!(report.stack.len(), 1, "one quotation left");
+        assert_eq!(report.copied_bytes, 0, "at {size} elements");
     }
 }
 

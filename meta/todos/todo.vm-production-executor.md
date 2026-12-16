@@ -83,8 +83,10 @@ adds `src/runtime/vm/src/production.rs`):
     measuring the exported value (`value_usage`) and dropping it (the
     generated drop of nested `Box<DynQuote>`) all recurse over its nesting;
     which of them overflows first was not identified. The conformance executor
-    finishes the same input with `fuel-exhausted` at both budgets (measured
-    in a release build: about 850 MB resident, and over a minute at 40,000).
+    finishes the same input with `fuel-exhausted` at both budgets in a
+    release build (measured: about 850 MB resident, and over a minute at
+    40,000); in a debug build it overflows the native stack too (seen in
+    review at fuel 30,000).
     Making `export` and `Drop` iterative alone would not close this: the
     exported `Value` is itself a nested `Quotation`, whose own drop and
     rendering also recurse (the conformance executor survives this depth,
@@ -102,24 +104,31 @@ adds `src/runtime/vm/src/production.rs`):
   `execute_diagnostic_entry` or `execute_report_entry` compares the two
   executors, except a run the conformance executor stops at
   `MAX_CALL_DEPTH`, which the production executor does not have, and runs
-  through `execute_active_report`, which is not hooked. A corpus of 63
+  through `execute_active_report`, which is not hooked. A corpus of 65
   cases (the kernel fixtures, whole programs, faults with their written trap
   codes, World uses, a capture read twice, `dip` bodies ending in tail
-  calls) compares them and checks the production result against
-  independently written expected results; four planted defects (a wrong
-  `roll`, a kernel charge for `PUSH_CAPTURE`, a capture always moved, a
-  `dip` restore dropped on a tail call) each fail it. A seeded generator of
-  structured programs (2 seeds, 2,000 programs each) compares the two and
-  rejects all four defects. `tools/loop/check_vm_executor_agreement.py`
-  compiles every case of `examples/programs/cases.json`, the
-  `examples/mvp/*.tests.json` cases, the MVP applications, the S5 protocol
-  handler and the inventory acceptance corpus with the Lean adapters, runs
-  each on both executors and checks the production result against the
+  calls, a linear capture left by a tail call) compares them and checks the
+  production result against independently written expected results; six
+  planted defects (a wrong `roll`, a kernel charge for `PUSH_CAPTURE`, a
+  capture always moved, a `dip` restore dropped on a tail call, a tail
+  transfer out of a frame owning linear captures, a fault location dropped)
+  each fail it. A seeded generator of structured programs (2 seeds, 2,000
+  programs each) compares the two and rejects all six defects.
+  `tools/loop/check_vm_executor_agreement.py` compiles, with the Lean
+  adapters, every case of `examples/programs/cases.json` (which covers
+  every program under `examples/programs`), the `examples/mvp/*.tests.json`
+  cases, the MVP applications, the other `examples/mvp` programs, the S5
+  protocol handler, and the 30 of the inventory acceptance corpus's 53 cases
+  that reach Firth, through the allocator and through the policy-change
+  client of each case's policy (the other 23 are answered by the host alone
+  and run on neither executor). So every `.firth` file under `examples/` is
+  compiled, and each one the compiler accepts runs on both executors (the
+  `examples/programs/refused` programs must be refused). It checks the production result against each
   case's written expected result, in CI.
 - Partly met: the benchmark set (`examples/production_bench`), with numbers
-  in the PR. The scalar loop ran at about 27 million kernel steps a second
-  on the development container (16 December 2026), not on the CI machine
-  class. Open: CI does not run the benchmark, so the CI-class number is not
+  in the PR. The scalar loop ran at 28 to 32 million kernel steps a second
+  on the development container (16 December 2026, two runs, load average 3
+  to 5), not on the CI machine class. Open: CI does not run the benchmark, so the CI-class number is not
   measured.
 - Met: `unsafe` stays forbidden, clippy is clean, no dependency added.
 - Open: `compileWords_correct` still takes the 256-frame bound and the fuel
