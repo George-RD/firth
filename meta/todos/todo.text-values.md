@@ -87,7 +87,20 @@ Carries the first acceptance item of `todo.language-text-values` (2 October
 
 Open: the differential harness generates no text values
 (`todo.diffharness-text`), and neither does the production executor's seeded
-fuzzer, so only its corpus covers text. Fuel does not bound memory: `dup
+fuzzer, so only its corpus covers text (also in `todo.diffharness-text`).
+
+Next steps, owned by other open PRs until they merge:
+- After the `firth` command PR (#267): `Text` in `Cli/Compare.lean`
+  `validatePortableStack` with a canonical-form check like
+  `mvp_agent_gate.py`'s; `Cli/Pipeline.lean` `initialValues` and
+  `validateInitialStack` (strings and `{"bytes": [...]}`); `Main.lean`'s
+  `--stack` parsing, refusing lone surrogates as `Cases.lean`'s
+  `rejectDuplicateMembers` does; the `--stack` help text; the `FirthCliTest`
+  expectations of "Gamma 0.8" and the primitive list in the unknown-word
+  hint; and the stack-values paragraph of `docs/getting-started.md`.
+- After the parser PR (#269): `Text` in the parser's unnamed-type list
+  (`Parser.lean`), so that `: f ( -- Text ) ;` reports an unnamed stack item
+  rather than an unexpected token. Fuel does not bound memory: `dup
 prim text.concat` doubles a text in two steps, as `dup compose` already
 doubled a quotation's code, and the conformance VM aborts on a doubling loop
 at the default fuel instead of reporting a fault

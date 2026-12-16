@@ -75,6 +75,21 @@ def main : IO Unit := do
     "{\"type\":\"text\",\"value\":{\"bytes\":[255,0]}}"
   expectError "a text byte of 256 is refused"
     (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"text\",\"value\":{\"bytes\":[104,256]}}}]")
+  -- A JSON `\u` escape of a UTF-16 surrogate: a lone high, a lone low, and a
+  -- high followed by a character that is not an escaped low surrogate name no
+  -- character and are refused. The pair `\ud83d\ude00` is U+1F600, whose
+  -- UTF-8 bytes are 240 159 152 128 (F0 9F 98 80), written out by hand.
+  expectError "a lone high surrogate escape is refused"
+    (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"text\",\"value\":\"\\ud800\"}}]")
+  expectError "a lone low surrogate escape is refused"
+    (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"text\",\"value\":\"\\udc00\"}}]")
+  expectError "a high surrogate escape before a letter is refused"
+    (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"text\",\"value\":\"\\ud800A\"}}]")
+  expectContains "an escaped surrogate pair is the four bytes of its character"
+    (validRequest
+      ("[{\"kind\":\"lit\",\"value\":{\"type\":\"text\",\"value\":\"\\ud83d\\ude00\"}}," ++
+        "{\"kind\":\"prim\",\"name\":\"text.to-bytes\"}]"))
+    "[240,159,152,128]"
   expectContains "fuel trap"
     (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":7}}]" 0)
     "\"trap\":\"fuel-exhausted\""

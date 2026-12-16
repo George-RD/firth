@@ -35,6 +35,9 @@
         /// The faulting instruction (word, pc) a fault case must report,
         /// written by hand.
         location: Option<(&'static str, usize)>,
+        /// The stack a fault case must leave (the stack before the faulting
+        /// step), written by hand.
+        fault_stack: Option<Vec<Value>>,
     }
 
     impl ProductionCase {
@@ -46,6 +49,11 @@
 
         fn at(mut self, word: &'static str, pc: usize) -> Self {
             self.location = Some((word, pc));
+            self
+        }
+
+        fn leaving(mut self, stack: Vec<Value>) -> Self {
+            self.fault_stack = Some(stack);
             self
         }
     }
@@ -109,6 +117,7 @@
             expected: Some(expected),
             trap: None,
             location: None,
+            fault_stack: None,
         }
     }
 
@@ -126,6 +135,7 @@
             expected,
             trap: None,
             location: None,
+            fault_stack: None,
         }
     }
 
@@ -152,6 +162,7 @@
                 expected,
                 trap: None,
             location: None,
+            fault_stack: None,
             });
         }
         for n in [0, 1, 10, 2000] {
@@ -632,8 +643,13 @@
                 Value::Bool(false),
             ),
             (
-                "text-lt-prefix-first",
+                "text-lt-first-byte-decides",
                 String::from("pushv:primitive:4:6162 pushv:primitive:4:62 prim:textLt"),
+                Value::Bool(true),
+            ),
+            (
+                "text-lt-proper-prefix-first",
+                String::from("pushv:primitive:4:6162 pushv:primitive:4:616263 prim:textLt"),
                 Value::Bool(true),
             ),
             (
@@ -672,25 +688,34 @@
             &[("main", "pushi:1 pushv:primitive:4:6869 pushi:2 prim:textAt")],
             vec![],
             None,
-        ).traps("primitive-fault").at("main", 3));
+        ).traps("primitive-fault").at("main", 3)
+            .leaving(vec![Value::Int(1), text(b"hi"), Value::Int(2)]));
         cases.push(case(
             "text-at-negative",
             &[("main", "pushv:primitive:4:6869 pushi:-1 prim:textAt")],
             vec![],
             None,
-        ).traps("primitive-fault").at("main", 2));
+        ).traps("primitive-fault").at("main", 2)
+            .leaving(vec![text(b"hi"), Value::Int(-1)]));
         cases.push(case(
             "text-slice-start-after-end",
             &[("main", "pushi:1 pushv:primitive:4:68c3a96c6c6f pushi:3 pushi:1 prim:textSlice")],
             vec![],
             None,
-        ).traps("primitive-fault").at("main", 4));
+        ).traps("primitive-fault").at("main", 4)
+            .leaving(vec![
+                Value::Int(1),
+                text(&[104, 195, 169, 108, 108, 111]),
+                Value::Int(3),
+                Value::Int(1),
+            ]));
         cases.push(case(
             "text-slice-end-past-length",
             &[("main", "pushv:primitive:4:6869 pushi:0 pushi:3 prim:textSlice")],
             vec![],
             None,
-        ).traps("primitive-fault").at("main", 3));
+        ).traps("primitive-fault").at("main", 3)
+            .leaving(vec![text(b"hi"), Value::Int(0), Value::Int(3)]));
         cases.push(case(
             "text-slice-in-word",
             &[
@@ -699,7 +724,8 @@
             ],
             vec![],
             None,
-        ).traps("primitive-fault").at("cut", 2));
+        ).traps("primitive-fault").at("cut", 2)
+            .leaving(vec![Value::Int(7), text(b"hi"), Value::Int(2), Value::Int(1)]));
         cases.push(case(
             "text-from-bytes-out-of-range",
             &[(
@@ -709,13 +735,38 @@
             )],
             vec![],
             None,
-        ).traps("primitive-fault").at("main", 6));
+        ).traps("primitive-fault").at("main", 6)
+            .leaving(vec![Value::Int(7), seq_int(&[104, 256])]));
         cases.push(case(
             "text-from-bytes-negative",
             &[("main", "prim:intSeqEmpty pushi:-1 prim:intSeqPush prim:textFromBytes")],
             vec![],
             None,
-        ).traps("primitive-fault").at("main", 3));
+        ).traps("primitive-fault").at("main", 3)
+            .leaving(vec![seq_int(&[-1])]));
+        // A registry value of the wrong tag is a type fault at the `PRIM`,
+        // charged nothing: one case for each tag-checked slot type.
+        cases.push(case(
+            "text-len-of-int-seq",
+            &[("main", "pushi:5 prim:intSeqEmpty prim:textLen")],
+            vec![],
+            None,
+        ).traps("type-fault").at("main", 2)
+            .leaving(vec![Value::Int(5), seq_int(&[])]));
+        cases.push(case(
+            "int-seq-len-of-text",
+            &[("main", "pushv:primitive:4:61 prim:intSeqLen")],
+            vec![],
+            None,
+        ).traps("type-fault").at("main", 1)
+            .leaving(vec![text(b"a")]));
+        cases.push(case(
+            "bool-seq-len-of-int-seq",
+            &[("main", "pushi:5 prim:intSeqEmpty prim:boolSeqLen")],
+            vec![],
+            None,
+        ).traps("type-fault").at("main", 2)
+            .leaving(vec![Value::Int(5), seq_int(&[])]));
         // Fuel: the conformance executor runs out of fuel, the production
         // executor reaches its step limit at the same point.
         cases.push(case("fuel", bench::SUM_TO, vec![Value::Int(100_000)], None));
@@ -769,6 +820,9 @@
             };
             written("trap", Some(code), found)?;
         }
+        if let Some(stack) = &case.fault_stack {
+            written("fault stack", stack, &production.stack)?;
+        }
         if let Some((word, pc)) = case.location {
             let found = match &production.status {
                 ProductionStatus::Trap {
@@ -796,7 +850,7 @@
         // `deep 200` and the 2000-element sum are inside the conformance
         // executor's bounds; nothing in the corpus is compared one-sidedly.
         assert!(one_sided.is_empty(), "{one_sided:?}");
-        assert_eq!(corpus.len(), 102);
+        assert_eq!(corpus.len(), 106);
     }
 
     #[test]

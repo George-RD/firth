@@ -116,11 +116,13 @@ pub struct ProductionReport {
     pub stack: Vec<Value>,
     pub cost: ProductionCost,
     pub world: WorldState,
-    /// Bytes of sequence and byte-string payload the run copied: by `DUP`,
-    /// `PICK`, a sequence literal, a quotation literal's captures, a capture
-    /// read that is not its last, or the inputs of a primitive handler that
-    /// is not the default registry's. Moving a value copies nothing, so `set`
-    /// and `push` on a sequence held once add zero. Not counted: the
+    /// Bytes of sequence, text and byte-string payload the run copied: by
+    /// `DUP`, `PICK`, a sequence or text literal, a quotation literal's
+    /// captures, a capture read that is not its last, the inputs of a
+    /// primitive handler that is not the default registry's, or the input of
+    /// the default `textToBytes` or `textFromBytes` (kept for undo). Moving
+    /// a value copies nothing, so `set` and `push` on a sequence held once
+    /// add zero. Not counted: the
     /// allocator moving a sequence when `push` grows it (amortised by `Vec`
     /// growth), and the captures of a quotation that enters the run from the
     /// initial stack or a primitive's outputs. A measure of copying, not part

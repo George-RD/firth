@@ -98,6 +98,20 @@ def main : IO Unit := do
   expectError "unknown member"
     "{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\"\",\"extra\":1,\
       \"language_version\":\"0.1\",\"gamma_version\":\"0.9\"}"
+  -- Every Lean adapter reads its request through the same member scanner,
+  -- which refuses a `\u` escape of a lone surrogate (Lean's own decoder
+  -- would read it as U+FFFD). Here the escapes are in `source_text`.
+  for (name, escape) in [("high", "\\ud800"), ("low", "\\udc00"), ("high then letter", "\\ud800A")] do
+    expectError s!"a lone {name} surrogate escape in the source is refused"
+      ("{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\"" ++ escape ++
+        "\",\"language_version\":\"0.1\",\"gamma_version\":\"0.9\"}")
+  -- The pair is U+1F600, the bytes 240 159 152 128, so the literal is a
+  -- four-byte text.
+  expectContains "an escaped surrogate pair in the source is its character"
+    ("{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":" ++
+      "\": smile ( -- t:Text^many ) \\\"\\ud83d\\ude00\\\" ;\"," ++
+      "\"language_version\":\"0.1\",\"gamma_version\":\"0.9\"}")
+    "{\"type\":\"text\",\"value\":\"😀\"}"
   expectError "missing member"
     "{\"request_id\":\"a\",\"source_path\":\"t\",\"language_version\":\"0.1\",\
       \"gamma_version\":\"0.9\"}"
