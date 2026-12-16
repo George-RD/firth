@@ -382,8 +382,13 @@ signatures. R15 is enabled by keeping specifications in the elaborator.
 
 The Lean v0.1 definitions must agree with this document on the atom set,
 `Γ` versus `Σ` notation, value and stack typing, recursive quotation usage,
-the `if` many and equal-effect premises, administrative `push`, deterministic
-`δ_π`, literal and dictionary well-formedness, finite-trace at-most-once safety,
-conditional exact-once termination, World threading, erased patch obligations,
-and the parameterised total cost table. Any mismatch is a governed erratum,
-not an implicit specification change.
+the `if` many and equal-effect premises, row substitution in (WORD) and
+(PRIM) (inside quotation types too) and (QUOTE) at any frame, administrative
+`push`, primitive-signature well-formedness (a deterministic `δ_π` that maps
+each instance of its input to the same instance of its output, total unless
+declared partial, with ownership consistent with its usages), literal and
+dictionary well-formedness, determinism, preservation and the substitution
+lemma it rests on, progress with its primitive-fault exception, finite-trace
+at-most-once safety, conditional exact-once termination, World threading,
+erased patch obligations, and the parameterised total cost table. Any
+mismatch is a governed erratum, not an implicit specification change.
