@@ -127,6 +127,16 @@ approved SMT fragment or Lean, with a content-addressed record. Unsupported,
 unknown, timed-out, malformed, or unsoundly translated SMT work, and results
 not produced by the pinned solver process, cannot count as success.
 
+Archived on 15 December 2026 (`dec.real-software-direction` section 9): the
+discharge route this paragraph requires, through the SMT fragment and a
+content-addressed record, is archived unreached with its implementation
+(`archive/smt/README.md`). It is kept here as the record of what was
+required. Today the elaborator refuses every source refinement with
+`firth.refinement.unsupported-source`, so no obligation is generated and no
+discharge record exists; the elaborator's "discharge records" output in the
+ownership table is likewise not produced. A refinement route returns only
+with its own decision (PRD goal G4 is open).
+
 ### Kernel to VM and compiler
 
 Lowering is structural and deterministic for every kernel atom. The VM and an
@@ -197,7 +207,9 @@ meanings and are covered by conformance tests:
 - new VM witnesses, seeds, shrinkers, and diagnostic renderings that do not
   alter existing classifications; and
 - additional refinement predicates or supported SMT definitions whose
-  translation soundness and hashes are recorded.
+  translation soundness and hashes are recorded (archived on 15 December 2026
+  with the SMT stack, `dec.real-software-direction` section 9: no SMT
+  definition is supported while the stack is archived).
 
 An additive change that cannot be shown to preserve an existing conformance
 obligation is treated as a constitutional change. No component may silently

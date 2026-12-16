@@ -101,6 +101,11 @@ class TcbBoundaryTests(unittest.TestCase):
             {"id": "smt-solver", "name": "Pinned SMT solver", "condition": "unsat only"})
         self.assert_fails_with(manifest, "trusted components must be exactly lean-kernel, vm")
 
+    def test_an_archived_smt_policy_table_is_refused(self) -> None:
+        manifest = deepcopy(self.manifest)
+        manifest["smt_policy"] = {"accepted_result": "unsat", "solver_pinned": True}
+        self.assert_fails_with(manifest, "unknown top-level keys: smt_policy")
+
     def test_unclassified_output_fails_closed(self) -> None:
         manifest = deepcopy(self.manifest)
         manifest["components"][0]["outputs"][0]["accepted_by"] = []

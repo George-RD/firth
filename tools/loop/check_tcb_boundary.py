@@ -104,6 +104,21 @@ EXPECTED_REVALIDATORS = {
     "gate-and-boundary-results": {"lean-kernel", "vm"},
 }
 REQUIRED_SCHEMA = "firth.tcb-boundary"
+# The exact top-level tables and keys. A key outside this set, such as the
+# `smt_policy` table archived with the SMT stack (archive/smt/README.md), is
+# refused rather than silently ignored.
+TOP_LEVEL_KEYS = frozenset(
+    {
+        "schema",
+        "version",
+        "source_spec",
+        "source_decision",
+        "required_component_ids",
+        "trusted_components",
+        "components",
+        "stages",
+    }
+)
 
 
 def _as_list(value: Any, label: str, errors: list[str]) -> list[Any]:
@@ -135,6 +150,9 @@ def _string_set(value: Any) -> set[str] | None:
 
 def validate_manifest(manifest: dict[str, Any], root: Path) -> list[str]:
     errors: list[str] = []
+    unknown_keys = sorted(set(manifest) - TOP_LEVEL_KEYS)
+    if unknown_keys:
+        errors.append("unknown top-level keys: " + ", ".join(unknown_keys))
     if manifest.get("schema") != REQUIRED_SCHEMA:
         errors.append(f"schema must be {REQUIRED_SCHEMA!r}")
     if type(manifest.get("version")) is not int or manifest["version"] != 1:
