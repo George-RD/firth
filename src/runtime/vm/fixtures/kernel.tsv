@@ -16,4 +16,12 @@ word||one=pushi:1|word:one|terminal|1|2|-|3
 dictionary-before-redefinition||value=pushi:1|word:value|terminal|1|2|-|3
 dictionary-after-redefinition||value=pushi:2|word:value|terminal|2|2|-|3
 addInt||-|pushi:3,pushi:4,prim:"addInt"|terminal|7|3|-|3
+text-len||-|pushv:primitive:4:68c3a96c6c6f,prim:"textLen"|terminal|6|2|-|2
+text-at||-|pushv:primitive:4:68c3a96c6c6f,pushi:2,prim:"textAt"|terminal|169|3|-|3
+text-slice||-|pushv:primitive:4:68c3a96c6c6f,pushi:1,pushi:3,prim:"textSlice"|terminal|primitive:4:c3a9|4|-|4
+text-concat||-|pushv:primitive:4:6869,pushv:primitive:4:21,prim:"textConcat"|terminal|primitive:4:686921|3|-|3
+text-eq||-|pushv:primitive:4:61,pushv:primitive:4:61,prim:"textEq"|terminal|true|3|-|3
+text-lt||-|pushv:primitive:4:7f,pushv:primitive:4:80,prim:"textLt"|terminal|true|3|-|3
+text-to-bytes||-|pushv:primitive:4:00ff,prim:"textToBytes"|terminal|primitive:2:0000000000000000ff00000000000000|2|-|2
+text-from-bytes||-|pushv:primitive:2:68000000000000006900000000000000,prim:"textFromBytes"|terminal|primitive:4:6869|2|-|2
 world||-|prim:"makeWorld",prim:"consumeWorld"|terminal||2|-|2

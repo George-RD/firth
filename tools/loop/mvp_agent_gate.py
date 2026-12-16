@@ -66,10 +66,10 @@ MANIFEST = ROOT / "tools" / "loop" / "mvp_agent_manifest.toml"
 HASH = re.compile(r"^[0-9a-f]{64}$")
 
 LANGUAGE_VERSION = "0.1"
-GAMMA_VERSION = "0.8"
+GAMMA_VERSION = "0.9"
 TARGET_VERSION = "0.1"
 IMAGE_FORMAT_VERSION = 1
-TARGET_GAMMA_VERSION = 8
+TARGET_GAMMA_VERSION = 9
 # The VM adapter refuses a larger budget (`firth_vm::MAX_FUEL`), so every
 # caller of this module shares one bound. `FUEL` is the default budget.
 MAX_FUEL = 1_000_000
@@ -83,6 +83,11 @@ MAX_TRACE_EVENTS = 4096
 PORTABLE_INT_MIN = -9223372036854775808
 PORTABLE_INT_MAX = 9223372036854775807
 SEQUENCE_TYPES = {"seq-int": "Seq Int", "seq-bool": "Seq Bool"}
+# The portable text literal type and the source type it carries. Its value is
+# a JSON string when the bytes are UTF-8 and `{"bytes": [...]}` otherwise
+# (`textJson` in src/agent/Firth/Agent/JsonMembers.lean, `text_json` in the
+# VM), so every text has exactly one portable form.
+TEXT_TYPES = {"text": "Text"}
 
 # The pinned adapters and the schemas each one speaks, as the manifest must
 # declare them.
@@ -122,7 +127,7 @@ ADAPTER_TIMEOUT_SECONDS = 60
 LEAN_ADAPTERS = ("firthElaborate", "firthCompile", "firthReferenceRun", "firthTargetRun", "firthSources")
 # The primitives the portable elaborator, compiler and VM all execute
 # (`surfacePrimitives` in src/interpreter/Firth/Interpreter.lean).
-PORTABLE_PRIMITIVES = ("+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set")
+PORTABLE_PRIMITIVES = ("+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes")
 VM_BINARY = ROOT / "src" / "runtime" / "vm" / "target" / "debug" / "firth-vm"
 LEAN_BIN = ROOT / ".lake" / "build" / "bin"
 
@@ -500,7 +505,7 @@ def validate_portable_stack(stack: Any, label: str) -> None:
         if not isinstance(literal, dict) or "type" not in literal:
             fail(f"{field}: malformed result literal")
         literal_type = literal["type"]
-        if literal_type not in ("int", "bool", *SEQUENCE_TYPES):
+        if literal_type not in ("int", "bool", *SEQUENCE_TYPES, *TEXT_TYPES):
             fail(f"{field}: unsupported result literal type {literal_type!r}")
         if set(literal) != {"type", "value"}:
             fail(f"{field}: malformed result literal envelope")
@@ -516,6 +521,11 @@ def validate_portable_stack(stack: Any, label: str) -> None:
         elif literal_type == "seq-bool":
             if not isinstance(payload, list) or any(type(item) is not bool for item in payload):
                 fail(f"{field}: Seq Bool payload must be an array of booleans")
+        elif literal_type == "text":
+            bytes_value = text_bytes(payload)
+            if bytes_value is None or text_json(bytes_value) != payload:
+                fail(f"{field}: Text payload must be a UTF-8 string, or "
+                     '{"bytes": [...]} for bytes that are not UTF-8')
         elif type(payload) is not bool:
             fail(f"{field}: Boolean payload must be true or false")
 
@@ -749,13 +759,40 @@ def compare(reference: dict[str, Any], target: dict[str, Any], name: str,
     return compare_traces(reference, target, name)
 
 
+def text_bytes(value: Any) -> bytes | None:
+    """The bytes a portable text value stands for, or None if it is not one.
+
+    A string is its UTF-8 bytes; a string holding a lone surrogate (which
+    Python's JSON reader admits from an escape such as `\\ud800`) names no
+    character and so no bytes. `{"bytes": [...]}` lists bytes from 0 to 255.
+    """
+    if isinstance(value, str):
+        try:
+            return value.encode("utf-8")
+        except UnicodeEncodeError:
+            return None
+    if isinstance(value, dict) and set(value) == {"bytes"} and isinstance(value["bytes"], list) \
+            and all(type(item) is int and 0 <= item <= 255 for item in value["bytes"]):
+        return bytes(value["bytes"])
+    return None
+
+
+def text_json(data: bytes) -> Any:
+    """The one portable form of a text: a string when `data` is UTF-8."""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return {"bytes": list(data)}
+
+
 def initial_values(values: Any, types: list[str] | None = None) -> list[dict[str, Any]]:
     """Encode portable input values once for both execution adapters.
 
     A JSON array is a sequence: `seq-int` when its elements are integers and
     `seq-bool` when they are booleans. An empty array has no element type of
     its own; it takes the literal type at the same position in `types` when
-    that is a sequence type, and is `seq-int` otherwise.
+    that is a sequence type, and is `seq-int` otherwise. A JSON string, or
+    `{"bytes": [...]}`, is a `text`, written in its one portable form.
     """
     if not isinstance(values, list):
         fail("initial stack: expected a JSON array")
@@ -771,9 +808,12 @@ def initial_values(values: Any, types: list[str] | None = None) -> list[dict[str
                 type(item) is int and PORTABLE_INT_MIN <= item <= PORTABLE_INT_MAX for item in value):
             hint = types[index] if types is not None and index < len(types) else None
             kind = "seq-bool" if not value and hint == "seq-bool" else "seq-int"
+        elif (data := text_bytes(value)) is not None:
+            kind = "text"
+            value = text_json(data)
         else:
-            fail("initial stack: use booleans, signed 64-bit integers, "
-                 "or arrays of one of those")
+            fail("initial stack: use booleans, signed 64-bit integers, arrays of one "
+                 'of those, strings, or {"bytes": [...]} with bytes from 0 to 255')
         encoded.append({"kind": "literal", "literal": {"type": kind, "value": value}})
     return encoded
 
@@ -825,7 +865,7 @@ def validate_initial_stack(elaboration: dict[str, Any], entry: str,
                 and literal["type"] == "seq-int" and literal["value"] == []:
             # An empty array takes its element type from the declared input.
             literal["type"] = "seq-bool"
-        actual = {"int": "Int", "bool": "Bool", **SEQUENCE_TYPES}[literal["type"]]
+        actual = {"int": "Int", "bool": "Bool", **SEQUENCE_TYPES, **TEXT_TYPES}[literal["type"]]
         if expected != {"kind": "base", "name": actual, "usage": "many"}:
             fail(f"entry {entry}: initial stack type mismatch; the input is declared as "
                  f"`{firth_type(expected)}`, but the case gives `{actual}`")

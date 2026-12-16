@@ -40,6 +40,8 @@ inductive ValRel (M : List (String × String)) : SValue → TValue → Prop
       ValRel M (.literal (.intSeq xs)) (.primitiveValue Target.seqIntTag (Target.seqIntBytes xs))
   | boolSeq {bs : List Bool} :
       ValRel M (.literal (.boolSeq bs)) (.primitiveValue Target.seqBoolTag (Target.seqBoolBytes bs))
+  | text {bytes : List UInt8} :
+      ValRel M (.literal (.text bytes)) (.primitiveValue Target.textTag (Target.textBytes bytes))
   | quotation {body : SProgram} {code : TCode} {caps : List TValue} :
       CodeRel M caps code body → linearValues caps = false →
       ValRel M (.quotation body .many) (.quotation code caps (fresh caps))
@@ -72,7 +74,7 @@ end
 /-! ## Structural facts -/
 
 theorem ValRel.not_linear {M} {v : SValue} {t : TValue} (h : ValRel M v t) : linearValue t = false := by
-  cases h <;> simp_all [linearValue, Target.seqIntTag, Target.seqBoolTag]
+  cases h <;> simp_all [linearValue, Target.seqIntTag, Target.seqBoolTag, Target.textTag]
 
 theorem linearValues_append {a b : List TValue} :
     linearValues (a ++ b) = (linearValues a || linearValues b) := by
@@ -170,6 +172,7 @@ theorem lowerLiteral_rel {M : List (String × String)} {context : Context}
         have := List.find?_eq_none.mp hnone x hx
         simpa using this
   | boolSeq bs => cases h; exact .boolSeq
+  | text bytes => cases h; exact .text
 
 theorem resolveWord_rel {context : Context} {name target : String}
     (h : resolveWord context name = .ok target) :

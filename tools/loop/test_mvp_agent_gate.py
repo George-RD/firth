@@ -55,9 +55,9 @@ def contract_tables() -> dict[str, object]:
     }
     return {
         "gamma": {
-            "version": "0.8",
-            "primitives": ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "send"],
-            "primitive": {name: {"effect": "declared"} for name in ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "send"]},
+            "version": "0.9",
+            "primitives": ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "send"],
+            "primitive": {name: {"effect": "declared"} for name in ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "send"]},
         },
         "entry_point": {
             name: {"version": "0.1", "adapter": adapter, "transport": "structured-json",
@@ -481,7 +481,7 @@ class ExecutionWiringTests(unittest.TestCase):
     def test_input_values_distinguish_booleans_from_integers(self) -> None:
         encoded = self.gate.initial_values([True, 1])
         self.assertEqual([value["literal"]["type"] for value in encoded], ["bool", "int"])
-        for values in (["1"], [-2**63 - 1], [2**63], [None], [1.0], {}):
+        for values in (["\ud800"], [{"bytes": [256]}], [-2**63 - 1], [2**63], [None], [1.0], {}):
             with self.subTest(values=values), self.assertRaises(self.gate.GateError):
                 self.gate.initial_values(values)
 

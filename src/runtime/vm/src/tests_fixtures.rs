@@ -22,8 +22,8 @@
 
     #[test]
     fn lean_reference_fixture_vectors_agree_through_the_conformance_boundary() {
-        // The frozen corpus is unchanged. Fourteen rows fix their stacks and
-        // frames completely and must agree exactly. Row `quote` states its
+        // The corpus is frozen apart from the eight text rows, one per text
+        // primitive. Every row but one fixes its stack and frames completely and must agree exactly. Row `quote` states its
         // result only as `quotation-many`, a usage projection that fixes no
         // body or capture, so the comparison is unsupported: asserting
         // agreement on it would be exactly the false agreement being closed.
@@ -59,7 +59,7 @@
             }
             rows += 1;
         }
-        assert_eq!(rows, 19, "the frozen corpus lost or gained a row");
+        assert_eq!(rows, 27, "the frozen corpus lost or gained a row");
         assert_eq!(unsupported_rows, vec![String::from("quote")]);
     }
 
@@ -132,13 +132,14 @@
         assert_eq!(decode(&bytes), Err(VmError::InvalidLiteralEncoding));
 
         // Of the primitive values only sequences, in their canonical
-        // encoding, are literals.
+        // encoding, and texts (any bytes) are literals.
         for (tag, bytes, accepted) in [
             (SEQ_INT_TAG, 7_i64.to_le_bytes().to_vec(), true),
             (SEQ_BOOL_TAG, vec![0, 1], true),
             (SEQ_INT_TAG, (-1_i64).to_le_bytes().to_vec(), true),
             (SEQ_INT_TAG, vec![7], false),
             (SEQ_BOOL_TAG, vec![2], false),
+            (TEXT_TAG, vec![0xff, 0x00], true),
             (99, vec![], false),
         ] {
             let image = test_image(vec![word(

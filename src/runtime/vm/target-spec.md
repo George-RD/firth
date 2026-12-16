@@ -117,14 +117,15 @@ sequence.
 | `w` | `CALL_WORD name(w)` | Resolves and runs the current definition of `w`. |
 | `prim π` | `PRIM id(π)` | Applies deterministic `delta_pi` from `Gamma`, threading hidden `WorldState` linearly. |
 
-The default registry is target Gamma version 8 (adapter `gamma_version` "0.8").
+The default registry is target Gamma version 9 (adapter `gamma_version` "0.9").
 Version 1 (adapter "0.1") had `addInt` as its only pure primitive, version 2
 ("0.2") added the other arithmetic and comparison primitives, version 3
 ("0.3") added sequences, version 4 made kernel integers signed, version 5
 added the Boolean `and`, `or` and `not`, version 6 added Euclidean
 integer `div` and `mod`, version 7 added the sequence element replacement
-`seq-int.set` and `seq-bool.set`, and version 8 added the comparisons
-`<=`, `>` and `>=`. Changing
+`seq-int.set` and `seq-bool.set`, version 8 added the comparisons
+`<=`, `>` and `>=`, and version 9 added the `Text` type and its eight
+primitives. Changing
 the registry bumps both versions, so an image or request tagged with an older
 registry is refused rather than run under a different one. The pure
 primitives of the default registry act on signed kernel integers, carried as
@@ -155,6 +156,14 @@ target `i64` values:
 | `prim seq-bool.at` | `PRIM boolSeqAt` | `Seq Bool Int -- Bool`; a negative index, or one at or past the length, is a `primitive-fault`. |
 | `prim seq-bool.push` | `PRIM boolSeqPush` | `Seq Bool Bool -- Seq Bool`; appends at the end. |
 | `prim seq-bool.set` | `PRIM boolSeqSet` | `Seq Bool Int Bool -- Seq Bool`; for `xs i b`, `xs` with element `i` replaced by `b`. A negative index, or one at or past the length, is a `primitive-fault`. |
+| `prim text.len` | `PRIM textLen` | `Text -- Int`; the number of bytes. A length not below 2^63 is a `primitive-fault`. |
+| `prim text.at` | `PRIM textAt` | `Text Int -- Int`; the byte at an index, from 0 to 255. A negative index, or one at or past the length, is a `primitive-fault`. |
+| `prim text.slice` | `PRIM textSlice` | `Text Int Int -- Text`; for `t s e`, bytes `s` up to but not including `e`. Unless `0 <= s <= e <= length`, a `primitive-fault`. |
+| `prim text.concat` | `PRIM textConcat` | `Text Text -- Text`; the lower operand's bytes, then the upper's. |
+| `prim text.eq` | `PRIM textEq` | `Text Text -- Bool`; whether the bytes are equal. |
+| `prim text.lt` | `PRIM textLt` | `Text Text -- Bool`; bytewise lexicographic order, bytes compared as 0 to 255, a proper prefix first. |
+| `prim text.to-bytes` | `PRIM textToBytes` | `Text -- Seq Int`; the bytes, each from 0 to 255. |
+| `prim text.from-bytes` | `PRIM textFromBytes` | `Seq Int -- Text`; the text with these bytes. An element outside 0 to 255 is a `primitive-fault`. |
 
 Sequences are `many` registry values. A `Seq Int` is `PrimitiveValue(2,
 bytes)` holding each element as an 8-byte little-endian two's-complement `i64`; a
@@ -163,9 +172,15 @@ Any other byte length, or a `Seq Bool` byte other than 0 or 1, is not
 canonical and is refused. The target spells the two
 types `SeqInt` and `SeqBool`, so the compiler refuses a source type with
 either of those names. Every sequence
-primitive costs 1. `PUSH_LITERAL` accepts a canonical sequence as well as the
-scalar literals, so `{ 1 2 3 }` compiles to one instruction; no other primitive
-value is a literal. The kernel treats an out-of-range `at` as a primitive with
+primitive costs 1. A `Text` is `PrimitiveValue(4, bytes)` holding its bytes
+as they are; every byte string is canonical, whether or not it is UTF-8. It
+is `many`, and every text primitive also costs 1: the cost counts steps, not
+bytes, so a long `text.concat` costs the same as a short one
+(`todo.bulk-primitive-cost`). `PUSH_LITERAL` accepts a canonical sequence or
+a text as well as the scalar literals, so `{ 1 2 3 }` and `"abc"` each compile
+to one instruction; no other primitive value is a literal. In the
+conformance grammar a text renders as any registry value does,
+`primitive:4:` and its bytes in hexadecimal. The kernel treats an out-of-range `at` as a primitive with
 no successor (its `faults` flag), so the progress theorem allows a stuck
 configuration only at such a primitive, and the VM traps there instead of
 returning a default.

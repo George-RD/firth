@@ -660,7 +660,10 @@ private def literalAtom : Firth.Elaborator.Literal → Option Firth.Interpreter.
   | .boolean value => some (.bool value)
   | .integers values => some (.intSeq values)
   | .booleans values => some (.boolSeq values)
-  | _ => none
+  -- A text literal is its UTF-8 bytes; a character literal is the `Int` of
+  -- its Unicode code point (`spec/surface/syntax.md`).
+  | .string value => some (.text value.toUTF8.data.toList)
+  | .character value => some (.int value.toNat)
 
 private def applySignature (name : String) (span : Span) (signature : Signature) (state : State) : Except ErasureError State :=
   if state.stack.length < signature.input.length then .error (.effectUnderflow name span)

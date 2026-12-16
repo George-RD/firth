@@ -26,7 +26,7 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("source", type=Path)
     run.add_argument("--root", type=Path, help="source root for imports (default: the source's directory)")
     run.add_argument("--entry", required=True, help="source word name, for example main or app.main")
-    run.add_argument("--stack", default="[]", help="JSON array of integers/booleans, bottom to top")
+    run.add_argument("--stack", default="[]", help="JSON array, bottom to top, of integers, booleans, arrays of either, and strings (or {\"bytes\": [...]}) for Text")
     run.add_argument("--fuel", type=int, default=gate.FUEL,
                      help=f"finite step budget, 0 to {gate.MAX_FUEL}")
     test = commands.add_parser("test", help="compare saved input/output cases on both hosts")

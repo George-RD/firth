@@ -9,6 +9,7 @@ include!("tests_reference_conformance.rs");
 include!("tests_adapter.rs");
 include!("tests_adapter_payloads.rs");
 include!("tests_capture_cost.rs");
+include!("tests_text.rs");
 
 #[cfg(feature = "std")]
 include!("tests_image.rs");

@@ -160,4 +160,120 @@ example (values : List Int) (index value : Int) (tail : Stack)
 
 end SequenceSet
 
+/- The text primitives against results written by hand from their meaning.
+`héllo` is the six bytes 104 195 169 108 108 111 in UTF-8 (`é` is 195 169).
+Each primitive is run under both registries, and each fault is a stuck
+configuration at the primitive, never a default value. -/
+section Text
+open Firth.Interpreter Firth.ReferenceRun
+
+private def hello : List UInt8 := [104, 195, 169, 108, 108, 111]
+
+private def textOp (name : String) (stack : Stack) : Config :=
+  { stack := stack, program := .cons (.prim name) .empty }
+
+private def gives (name : String) (stack result : Stack) : Prop :=
+  step int64Gamma (fun _ => none) defaultCosts (textOp name stack) =
+      .stepped { stack := result, program := .empty } 1 ∧
+    step adapterGamma (fun _ => none) defaultCosts (textOp name stack) =
+      .stepped { stack := result, program := .empty } 1
+
+private def faults (name : String) (stack : Stack) : Prop :=
+  step int64Gamma (fun _ => none) defaultCosts (textOp name stack) = .stuck (textOp name stack) ∧
+    step adapterGamma (fun _ => none) defaultCosts (textOp name stack) = .stuck (textOp name stack)
+
+private def t (bytes : List UInt8) : Value := .literal (.text bytes)
+private def i (value : Int) : Value := .literal (.int value)
+private def b (value : Bool) : Value := .literal (.bool value)
+
+example : gives "text.len" [t hello] [i 6] := ⟨rfl, rfl⟩
+example : gives "text.len" [t []] [i 0] := ⟨rfl, rfl⟩
+
+example : gives "text.at" [i 0, t hello] [i 104] := ⟨rfl, rfl⟩
+example : gives "text.at" [i 1, t hello] [i 195] := ⟨rfl, rfl⟩
+example : gives "text.at" [i 5, t hello] [i 111] := ⟨rfl, rfl⟩
+example : faults "text.at" [i 6, t hello] := ⟨rfl, rfl⟩
+example : faults "text.at" [i (-1), t hello] := ⟨rfl, rfl⟩
+example : faults "text.at" [i 0, t []] := ⟨rfl, rfl⟩
+
+example : gives "text.slice" [i 3, i 1, t hello] [t [195, 169]] := ⟨rfl, rfl⟩
+example : gives "text.slice" [i 6, i 0, t hello] [t hello] := ⟨rfl, rfl⟩
+example : gives "text.slice" [i 2, i 2, t hello] [t []] := ⟨rfl, rfl⟩
+example : gives "text.slice" [i 6, i 6, t hello] [t []] := ⟨rfl, rfl⟩
+example : faults "text.slice" [i 1, i 2, t hello] := ⟨rfl, rfl⟩
+example : faults "text.slice" [i 7, i 0, t hello] := ⟨rfl, rfl⟩
+example : faults "text.slice" [i 2, i (-1), t hello] := ⟨rfl, rfl⟩
+example : faults "text.slice" [i 7, i 7, t hello] := ⟨rfl, rfl⟩
+
+example : gives "text.concat" [t [98, 99], t [97]] [t [97, 98, 99]] := ⟨rfl, rfl⟩
+example : gives "text.concat" [t [], t [97]] [t [97]] := ⟨rfl, rfl⟩
+
+example : gives "text.eq" [t [97, 98], t [97, 98]] [b true] := ⟨rfl, rfl⟩
+example : gives "text.eq" [t [97, 98], t [97]] [b false] := ⟨rfl, rfl⟩
+example : gives "text.eq" [t [], t []] [b true] := ⟨rfl, rfl⟩
+
+-- `a b prim text.lt` asks whether `a` comes first: the stack is `b` on top.
+example : gives "text.lt" [t [97, 98], t [97]] [b true] := ⟨rfl, rfl⟩
+example : gives "text.lt" [t [97], t [97, 98]] [b false] := ⟨rfl, rfl⟩
+example : gives "text.lt" [t [97], t [97]] [b false] := ⟨rfl, rfl⟩
+example : gives "text.lt" [t [128], t [127]] [b true] := ⟨rfl, rfl⟩
+example : gives "text.lt" [t [100], t [200]] [b false] := ⟨rfl, rfl⟩
+example : gives "text.lt" [t [97, 255], t [98]] [b false] := ⟨rfl, rfl⟩
+example : gives "text.lt" [t [0], t []] [b true] := ⟨rfl, rfl⟩
+example : gives "text.lt" [t [], t []] [b false] := ⟨rfl, rfl⟩
+
+example : gives "text.to-bytes" [t [0, 104, 255]] [.literal (.intSeq [0, 104, 255])] :=
+  ⟨rfl, rfl⟩
+example : gives "text.from-bytes" [.literal (.intSeq [104, 105])] [t [104, 105]] := ⟨rfl, rfl⟩
+example : gives "text.from-bytes" [.literal (.intSeq [])] [t []] := ⟨rfl, rfl⟩
+example : gives "text.from-bytes" [.literal (.intSeq [0, 255])] [t [0, 255]] := ⟨rfl, rfl⟩
+example : faults "text.from-bytes" [.literal (.intSeq [104, 256])] := ⟨rfl, rfl⟩
+example : faults "text.from-bytes" [.literal (.intSeq [-1])] := ⟨rfl, rfl⟩
+
+-- A text operand of the wrong kind is refused, not coerced.
+example : faults "text.len" [.literal (.intSeq [104])] := ⟨rfl, rfl⟩
+example : faults "text.concat" [t [97], i 1] := ⟨rfl, rfl⟩
+
+/- Planted bugs. Each mutant below is a plausible wrong definition, and each
+is shown to disagree with an expectation stated above, so those expectations
+would reject it: a slice that starts one byte early (bytes 1 to 3 of `héllo`
+must be `[195, 169]`, and 0 to 6 must not fault), an order that compares
+bytes as signed values (128 must come after 127, which `text.lt [t [128],
+t [127]]` above checks), and a conversion that wraps an out-of-range byte
+instead of faulting (256 must fault). -/
+private def sliceOneEarly : Stack → Option Stack
+  | .literal (.int stop) :: .literal (.int start) :: .literal (.text bytes) :: rest =>
+      (sliceAt? bytes (start - 1) stop).map fun bytes => .literal (.text bytes) :: rest
+  | _ => none
+
+private def signedLt : List UInt8 → List UInt8 → Bool
+  | [], [] => false
+  | [], _ :: _ => true
+  | _ :: _, [] => false
+  | left :: lefts, right :: rights =>
+      let signed (byte : UInt8) : Int := if byte.toNat < 128 then byte.toNat else byte.toNat - 256
+      if signed left < signed right then true
+      else if signed right < signed left then false
+      else signedLt lefts rights
+
+private def wrappingFromBytes : Stack → Option Stack
+  | .literal (.intSeq values) :: rest =>
+      some (.literal (.text (values.map fun value => UInt8.ofNat (value % 256).toNat)) :: rest)
+  | _ => none
+
+example : sliceOneEarly [i 3, i 1, t hello] = some [t [104, 195, 169]] := rfl
+example : [t [104, 195, 169]] ≠ [t [195, 169]] := by simp [t]
+example : sliceOneEarly [i 6, i 0, t hello] = none := rfl
+example : signedLt [127] [128] = false := rfl
+example : wrappingFromBytes [.literal (.intSeq [104, 256])] = some [t [104, 0]] := rfl
+
+/- `text.len` is the one text primitive `int64Gamma` checks. -/
+example : int64Gamma.primitive "text.len" = some
+    { input := .snoc (.row "ρ") (.base .text .many), output := .snoc (.row "ρ") (.base .int .many),
+      delta := checkedTextLenDelta, faults := true } := by
+  simp [int64Gamma, adapterGamma, kernelPrimitive, surfacePrimitives, defaultGamma, int64Delta,
+    Int64Checked]
+
+end Text
+
 end Firth.LogicTest

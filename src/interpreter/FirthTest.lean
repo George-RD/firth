@@ -9,7 +9,9 @@ def testPolicy : PrimitiveOwnershipPolicy where
   authorised := fun name consumed produced =>
     (name ∈ ["addInt", "subInt", "mulInt", "ltInt", "eqInt", "leInt", "gtInt", "geInt", "divInt", "modInt", "andBool", "orBool",
         "notBool", "intSeqEmpty", "intSeqLen", "intSeqAt", "intSeqPush", "intSeqSet",
-        "boolSeqEmpty", "boolSeqLen", "boolSeqAt", "boolSeqPush", "boolSeqSet"] ∧
+        "boolSeqEmpty", "boolSeqLen", "boolSeqAt", "boolSeqPush", "boolSeqSet",
+        "textLen", "textAt", "textSlice", "textConcat", "textEq", "textLt", "textToBytes",
+        "textFromBytes"] ∧
       consumed = [] ∧ produced = []) ∨
     (name == "makeWorld" ∧ consumed = [] ∧ produced.length = 1) ∨
     (name == "consumeWorld" ∧ consumed.length = 1 ∧ produced = [])
@@ -434,6 +436,7 @@ theorem examplePrimitiveTagLift_addInt :
       | unit => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, addIntDelta] at hdelta; cases hdelta
       | intSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, addIntDelta] at hdelta; cases hdelta
       | boolSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, addIntDelta] at hdelta; cases hdelta
+      | text _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, addIntDelta] at hdelta; cases hdelta
       | int right =>
         cases inputTail with
         | nil => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, addIntDelta] at hdelta; cases hdelta
@@ -447,6 +450,7 @@ theorem examplePrimitiveTagLift_addInt :
             | unit => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, addIntDelta] at hdelta; cases hdelta
             | intSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, addIntDelta] at hdelta; cases hdelta
             | boolSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, addIntDelta] at hdelta; cases hdelta
+            | text _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, addIntDelta] at hdelta; cases hdelta
             | int left =>
               simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, addIntDelta] at hdelta
               have hplainOutput := Option.some.inj hdelta
@@ -562,6 +566,7 @@ theorem examplePrimitiveTagLift_subInt :
       | unit => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, subIntDelta] at hdelta; cases hdelta
       | intSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, subIntDelta] at hdelta; cases hdelta
       | boolSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, subIntDelta] at hdelta; cases hdelta
+      | text _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, subIntDelta] at hdelta; cases hdelta
       | int right =>
         cases inputTail with
         | nil => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, subIntDelta] at hdelta; cases hdelta
@@ -575,6 +580,7 @@ theorem examplePrimitiveTagLift_subInt :
             | unit => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, subIntDelta] at hdelta; cases hdelta
             | intSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, subIntDelta] at hdelta; cases hdelta
             | boolSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, subIntDelta] at hdelta; cases hdelta
+            | text _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, subIntDelta] at hdelta; cases hdelta
             | int left =>
               simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, subIntDelta] at hdelta
               have hplainOutput := Option.some.inj hdelta
@@ -690,6 +696,7 @@ theorem examplePrimitiveTagLift_mulInt :
       | unit => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, mulIntDelta] at hdelta; cases hdelta
       | intSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, mulIntDelta] at hdelta; cases hdelta
       | boolSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, mulIntDelta] at hdelta; cases hdelta
+      | text _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, mulIntDelta] at hdelta; cases hdelta
       | int right =>
         cases inputTail with
         | nil => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, mulIntDelta] at hdelta; cases hdelta
@@ -703,6 +710,7 @@ theorem examplePrimitiveTagLift_mulInt :
             | unit => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, mulIntDelta] at hdelta; cases hdelta
             | intSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, mulIntDelta] at hdelta; cases hdelta
             | boolSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, mulIntDelta] at hdelta; cases hdelta
+            | text _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, mulIntDelta] at hdelta; cases hdelta
             | int left =>
               simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, mulIntDelta] at hdelta
               have hplainOutput := Option.some.inj hdelta
@@ -818,6 +826,7 @@ theorem examplePrimitiveTagLift_ltInt :
       | unit => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, ltIntDelta] at hdelta; cases hdelta
       | intSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, ltIntDelta] at hdelta; cases hdelta
       | boolSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, ltIntDelta] at hdelta; cases hdelta
+      | text _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, ltIntDelta] at hdelta; cases hdelta
       | int right =>
         cases inputTail with
         | nil => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, ltIntDelta] at hdelta; cases hdelta
@@ -831,6 +840,7 @@ theorem examplePrimitiveTagLift_ltInt :
             | unit => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, ltIntDelta] at hdelta; cases hdelta
             | intSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, ltIntDelta] at hdelta; cases hdelta
             | boolSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, ltIntDelta] at hdelta; cases hdelta
+            | text _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, ltIntDelta] at hdelta; cases hdelta
             | int left =>
               simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, ltIntDelta] at hdelta
               have hplainOutput := Option.some.inj hdelta
@@ -946,6 +956,7 @@ theorem examplePrimitiveTagLift_eqInt :
       | unit => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, eqIntDelta] at hdelta; cases hdelta
       | intSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, eqIntDelta] at hdelta; cases hdelta
       | boolSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, eqIntDelta] at hdelta; cases hdelta
+      | text _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, eqIntDelta] at hdelta; cases hdelta
       | int right =>
         cases inputTail with
         | nil => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, eqIntDelta] at hdelta; cases hdelta
@@ -959,6 +970,7 @@ theorem examplePrimitiveTagLift_eqInt :
             | unit => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, eqIntDelta] at hdelta; cases hdelta
             | intSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, eqIntDelta] at hdelta; cases hdelta
             | boolSeq _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, eqIntDelta] at hdelta; cases hdelta
+            | text _ => simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, eqIntDelta] at hdelta; cases hdelta
             | int left =>
               simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, List.map, eraseValue, eqIntDelta] at hdelta
               have hplainOutput := Option.some.inj hdelta
@@ -1908,6 +1920,241 @@ theorem examplePrimitiveTagLift_geInt :
             (by simp [geIntDelta, eraseValue]) .geInt
             (Or.inl ⟨by decide, rfl, rfl⟩) hwellformed
 
+theorem examplePrimitiveTagLift_textLen :
+    PrimitiveTagLift examplePolicy exampleGamma "textLen" := by
+  intro input residue nextTag specification plainInput plainOutput
+    hname hinput hdelta hwellformed
+  have hspec := (Option.some.inj hname).symm
+  subst specification
+  subst plainInput
+  cases input with
+  | nil => simp [textLenDelta] at hdelta
+  | cons top tail =>
+    cases top with
+    | quotation => simp [textLenDelta, eraseValue] at hdelta
+    | world => simp [textLenDelta, eraseValue] at hdelta
+    | literal tag lit =>
+      cases lit <;> simp [textLenDelta, eraseValue] at hdelta
+      rename_i v
+      subst hdelta
+      exact literalPrimitiveTagLift (top := [.literal tag (.text v)])
+        (out := [.literal tag (.int v.length)]) hname rfl rfl
+        (by simp [textLenDelta, eraseValue]) .textLen (Or.inl ⟨by decide, rfl, rfl⟩) hwellformed
+
+theorem examplePrimitiveTagLift_textAt :
+    PrimitiveTagLift examplePolicy exampleGamma "textAt" := by
+  intro input residue nextTag specification plainInput plainOutput
+    hname hinput hdelta hwellformed
+  have hspec := (Option.some.inj hname).symm
+  subst specification
+  subst plainInput
+  cases input with
+  | nil => simp [textAtDelta] at hdelta
+  | cons top tail =>
+    cases top with
+    | quotation => simp [textAtDelta, eraseValue] at hdelta
+    | world => simp [textAtDelta, eraseValue] at hdelta
+    | literal rightTag rightLiteral =>
+      cases tail with
+      | nil => cases rightLiteral <;> simp [textAtDelta, eraseValue] at hdelta
+      | cons below tail =>
+        cases below with
+        | quotation => cases rightLiteral <;> simp [textAtDelta, eraseValue] at hdelta
+        | world => cases rightLiteral <;> simp [textAtDelta, eraseValue] at hdelta
+        | literal leftTag leftLiteral =>
+          cases rightLiteral <;> cases leftLiteral <;>
+            first | (simp [textAtDelta, eraseValue] at hdelta; done) | skip
+          rename_i right left
+          simp only [textAtDelta, eraseValue, List.map, Option.map_eq_some_iff] at hdelta
+          obtain ⟨w, hfound, hout⟩ := hdelta
+          subst hout
+          exact literalPrimitiveTagLift
+            (top := [.literal rightTag (.int right), .literal leftTag (.text left)])
+            (out := [.literal rightTag (.int w.toNat)]) hname rfl rfl
+            (by simp [textAtDelta, eraseValue, hfound]) (.textAt hfound)
+            (Or.inl ⟨by decide, rfl, rfl⟩) hwellformed
+
+theorem examplePrimitiveTagLift_textSlice :
+    PrimitiveTagLift examplePolicy exampleGamma "textSlice" := by
+  intro input residue nextTag specification plainInput plainOutput
+    hname hinput hdelta hwellformed
+  have hspec := (Option.some.inj hname).symm
+  subst specification
+  subst plainInput
+  cases input with
+  | nil => simp [textSliceDelta] at hdelta
+  | cons top tail =>
+    cases top with
+    | quotation => simp [textSliceDelta, eraseValue] at hdelta
+    | world => simp [textSliceDelta, eraseValue] at hdelta
+    | literal topTag topLiteral =>
+      cases tail with
+      | nil => cases topLiteral <;> simp [textSliceDelta, eraseValue] at hdelta
+      | cons middle tail =>
+        cases middle with
+        | quotation => cases topLiteral <;> simp [textSliceDelta, eraseValue] at hdelta
+        | world => cases topLiteral <;> simp [textSliceDelta, eraseValue] at hdelta
+        | literal startTag startLiteral =>
+          cases tail with
+          | nil => cases topLiteral <;> cases startLiteral <;> simp [textSliceDelta, eraseValue] at hdelta
+          | cons below tail =>
+            cases below with
+            | quotation => cases topLiteral <;> cases startLiteral <;> simp [textSliceDelta, eraseValue] at hdelta
+            | world => cases topLiteral <;> cases startLiteral <;> simp [textSliceDelta, eraseValue] at hdelta
+            | literal textTag textLiteral =>
+              cases topLiteral <;> cases startLiteral <;> cases textLiteral <;>
+                first | (simp [textSliceDelta, eraseValue] at hdelta; done) | skip
+              rename_i stop start bytes
+              simp only [textSliceDelta, eraseValue, List.map, Option.map_eq_some_iff] at hdelta
+              obtain ⟨sliced, hfound, hout⟩ := hdelta
+              subst hout
+              exact literalPrimitiveTagLift
+                (top := [.literal topTag (.int stop), .literal startTag (.int start),
+                  .literal textTag (.text bytes)])
+                (out := [.literal topTag (.text sliced)]) hname rfl rfl
+                (by simp [textSliceDelta, eraseValue, hfound]) (.textSlice hfound)
+                (Or.inl ⟨by decide, rfl, rfl⟩) hwellformed
+
+theorem examplePrimitiveTagLift_textConcat :
+    PrimitiveTagLift examplePolicy exampleGamma "textConcat" := by
+  intro input residue nextTag specification plainInput plainOutput
+    hname hinput hdelta hwellformed
+  have hspec := (Option.some.inj hname).symm
+  subst specification
+  subst plainInput
+  cases input with
+  | nil => simp [textConcatDelta] at hdelta
+  | cons top tail =>
+    cases top with
+    | quotation => simp [textConcatDelta, eraseValue] at hdelta
+    | world => simp [textConcatDelta, eraseValue] at hdelta
+    | literal rightTag rightLiteral =>
+      cases tail with
+      | nil => cases rightLiteral <;> simp [textConcatDelta, eraseValue] at hdelta
+      | cons below tail =>
+        cases below with
+        | quotation => cases rightLiteral <;> simp [textConcatDelta, eraseValue] at hdelta
+        | world => cases rightLiteral <;> simp [textConcatDelta, eraseValue] at hdelta
+        | literal leftTag leftLiteral =>
+          cases rightLiteral <;> cases leftLiteral <;>
+            first | (simp [textConcatDelta, eraseValue] at hdelta; done) | skip
+          rename_i right left
+          simp only [textConcatDelta, eraseValue, List.map, Option.some.injEq] at hdelta
+          subst hdelta
+          exact literalPrimitiveTagLift
+            (top := [.literal rightTag (.text right), .literal leftTag (.text left)])
+            (out := [.literal rightTag (.text (left ++ right))]) hname rfl rfl
+            (by simp [textConcatDelta, eraseValue]) .textConcat
+            (Or.inl ⟨by decide, rfl, rfl⟩) hwellformed
+
+theorem examplePrimitiveTagLift_textEq :
+    PrimitiveTagLift examplePolicy exampleGamma "textEq" := by
+  intro input residue nextTag specification plainInput plainOutput
+    hname hinput hdelta hwellformed
+  have hspec := (Option.some.inj hname).symm
+  subst specification
+  subst plainInput
+  cases input with
+  | nil => simp [textEqDelta] at hdelta
+  | cons top tail =>
+    cases top with
+    | quotation => simp [textEqDelta, eraseValue] at hdelta
+    | world => simp [textEqDelta, eraseValue] at hdelta
+    | literal rightTag rightLiteral =>
+      cases tail with
+      | nil => cases rightLiteral <;> simp [textEqDelta, eraseValue] at hdelta
+      | cons below tail =>
+        cases below with
+        | quotation => cases rightLiteral <;> simp [textEqDelta, eraseValue] at hdelta
+        | world => cases rightLiteral <;> simp [textEqDelta, eraseValue] at hdelta
+        | literal leftTag leftLiteral =>
+          cases rightLiteral <;> cases leftLiteral <;>
+            first | (simp [textEqDelta, eraseValue] at hdelta; done) | skip
+          rename_i right left
+          simp only [textEqDelta, eraseValue, List.map, Option.some.injEq] at hdelta
+          subst hdelta
+          exact literalPrimitiveTagLift
+            (top := [.literal rightTag (.text right), .literal leftTag (.text left)])
+            (out := [.literal rightTag (.bool (decide (left = right)))]) hname rfl rfl
+            (by simp [textEqDelta, eraseValue]) .textEq
+            (Or.inl ⟨by decide, rfl, rfl⟩) hwellformed
+
+theorem examplePrimitiveTagLift_textLt :
+    PrimitiveTagLift examplePolicy exampleGamma "textLt" := by
+  intro input residue nextTag specification plainInput plainOutput
+    hname hinput hdelta hwellformed
+  have hspec := (Option.some.inj hname).symm
+  subst specification
+  subst plainInput
+  cases input with
+  | nil => simp [textLtDelta] at hdelta
+  | cons top tail =>
+    cases top with
+    | quotation => simp [textLtDelta, eraseValue] at hdelta
+    | world => simp [textLtDelta, eraseValue] at hdelta
+    | literal rightTag rightLiteral =>
+      cases tail with
+      | nil => cases rightLiteral <;> simp [textLtDelta, eraseValue] at hdelta
+      | cons below tail =>
+        cases below with
+        | quotation => cases rightLiteral <;> simp [textLtDelta, eraseValue] at hdelta
+        | world => cases rightLiteral <;> simp [textLtDelta, eraseValue] at hdelta
+        | literal leftTag leftLiteral =>
+          cases rightLiteral <;> cases leftLiteral <;>
+            first | (simp [textLtDelta, eraseValue] at hdelta; done) | skip
+          rename_i right left
+          simp only [textLtDelta, eraseValue, List.map, Option.some.injEq] at hdelta
+          subst hdelta
+          exact literalPrimitiveTagLift
+            (top := [.literal rightTag (.text right), .literal leftTag (.text left)])
+            (out := [.literal rightTag (.bool (bytesLt left right))]) hname rfl rfl
+            (by simp [textLtDelta, eraseValue]) .textLt
+            (Or.inl ⟨by decide, rfl, rfl⟩) hwellformed
+
+theorem examplePrimitiveTagLift_textToBytes :
+    PrimitiveTagLift examplePolicy exampleGamma "textToBytes" := by
+  intro input residue nextTag specification plainInput plainOutput
+    hname hinput hdelta hwellformed
+  have hspec := (Option.some.inj hname).symm
+  subst specification
+  subst plainInput
+  cases input with
+  | nil => simp [textToBytesDelta] at hdelta
+  | cons top tail =>
+    cases top with
+    | quotation => simp [textToBytesDelta, eraseValue] at hdelta
+    | world => simp [textToBytesDelta, eraseValue] at hdelta
+    | literal tag lit =>
+      cases lit <;> simp [textToBytesDelta, eraseValue] at hdelta
+      rename_i v
+      subst hdelta
+      exact literalPrimitiveTagLift (top := [.literal tag (.text v)])
+        (out := [.literal tag (.intSeq (v.map fun byte => (byte.toNat : Int)))]) hname rfl rfl
+        (by simp [textToBytesDelta, eraseValue]) .textToBytes (Or.inl ⟨by decide, rfl, rfl⟩) hwellformed
+
+theorem examplePrimitiveTagLift_textFromBytes :
+    PrimitiveTagLift examplePolicy exampleGamma "textFromBytes" := by
+  intro input residue nextTag specification plainInput plainOutput
+    hname hinput hdelta hwellformed
+  have hspec := (Option.some.inj hname).symm
+  subst specification
+  subst plainInput
+  cases input with
+  | nil => simp [textFromBytesDelta] at hdelta
+  | cons top tail =>
+    cases top with
+    | quotation => simp [textFromBytesDelta, eraseValue] at hdelta
+    | world => simp [textFromBytesDelta, eraseValue] at hdelta
+    | literal tag lit =>
+      cases lit <;> first | (simp [textFromBytesDelta, eraseValue] at hdelta; done) | skip
+      rename_i v
+      simp only [textFromBytesDelta, eraseValue, List.map, Option.map_eq_some_iff] at hdelta
+      obtain ⟨w, hfound, hout⟩ := hdelta
+      subst hout
+      exact literalPrimitiveTagLift (top := [.literal tag (.intSeq v)])
+        (out := [.literal tag (.text w)]) hname rfl rfl
+        (by simp [textFromBytesDelta, eraseValue, hfound]) (.textFromBytes hfound) (Or.inl ⟨by decide, rfl, rfl⟩) hwellformed
+
 theorem examplePrimitiveTagLift_unknown (name : Prim)
     (haddInt : name ≠ "addInt")
     (hsubInt : name ≠ "subInt")
@@ -1927,7 +2174,8 @@ theorem examplePrimitiveTagLift_unknown (name : Prim)
     (handBool : name ≠ "andBool") (horBool : name ≠ "orBool") (hnotBool : name ≠ "notBool")
     (hdivInt : name ≠ "divInt") (hmodInt : name ≠ "modInt")
     (hintSeqSet : name ≠ "intSeqSet") (hboolSeqSet : name ≠ "boolSeqSet")
-    (hleInt : name ≠ "leInt") (hgtInt : name ≠ "gtInt") (hgeInt : name ≠ "geInt") :
+    (hleInt : name ≠ "leInt") (hgtInt : name ≠ "gtInt") (hgeInt : name ≠ "geInt")
+    (htextLen : name ≠ "textLen") (htextAt : name ≠ "textAt") (htextSlice : name ≠ "textSlice") (htextConcat : name ≠ "textConcat") (htextEq : name ≠ "textEq") (htextLt : name ≠ "textLt") (htextToBytes : name ≠ "textToBytes") (htextFromBytes : name ≠ "textFromBytes") :
     PrimitiveTagLift examplePolicy exampleGamma name := by
   intro input residue nextTag specification plainInput plainOutput hname
     hinput hdelta hwellformed
@@ -1935,7 +2183,7 @@ theorem examplePrimitiveTagLift_unknown (name : Prim)
     simp only [List.foldr, List.singleton_append, List.cons_append, List.append_assoc, or_false, false_or, and_true, true_and, or_true, true_or, false_and, not_false_eq_true, eq_self, List.map, List.append_nil, List.nil_append, List.mem_append, List.mem_cons, List.not_mem_nil, Bool.false_eq_true, if_true, if_false, exampleGamma, defaultGamma, haddInt, hsubInt, hmulInt, hltInt, heqInt, hmakeWorld, hconsumeWorld,
       hintSeqEmpty, hintSeqLen, hintSeqAt, hintSeqPush, hboolSeqEmpty, hboolSeqLen, hboolSeqAt, hboolSeqPush,
       handBool, horBool, hnotBool, hdivInt, hmodInt, hintSeqSet, hboolSeqSet, hleInt, hgtInt,
-      hgeInt]
+      hgeInt, htextLen, htextAt, htextSlice, htextConcat, htextEq, htextLt, htextToBytes, htextFromBytes]
   rw [hnone] at hname
   cases hname
 
@@ -2017,13 +2265,37 @@ theorem examplePrimitiveTagLift :
                                                 · by_cases hgeInt : name = "geInt"
                                                   · subst name
                                                     exact examplePrimitiveTagLift_geInt
-                                                  · exact examplePrimitiveTagLift_unknown name haddInt
-                                                      hsubInt hmulInt hltInt heqInt hmakeWorld
-                                                      hconsumeWorld hintSeqEmpty hintSeqLen hintSeqAt
-                                                      hintSeqPush hboolSeqEmpty hboolSeqLen hboolSeqAt
-                                                      hboolSeqPush handBool horBool hnotBool hdivInt
-                                                      hmodInt hintSeqSet hboolSeqSet hleInt hgtInt
-                                                      hgeInt
+                                                  · by_cases htextLen : name = "textLen"
+                                                    · subst name
+                                                      exact examplePrimitiveTagLift_textLen
+                                                    · by_cases htextAt : name = "textAt"
+                                                      · subst name
+                                                        exact examplePrimitiveTagLift_textAt
+                                                      · by_cases htextSlice : name = "textSlice"
+                                                        · subst name
+                                                          exact examplePrimitiveTagLift_textSlice
+                                                        · by_cases htextConcat : name = "textConcat"
+                                                          · subst name
+                                                            exact examplePrimitiveTagLift_textConcat
+                                                          · by_cases htextEq : name = "textEq"
+                                                            · subst name
+                                                              exact examplePrimitiveTagLift_textEq
+                                                            · by_cases htextLt : name = "textLt"
+                                                              · subst name
+                                                                exact examplePrimitiveTagLift_textLt
+                                                              · by_cases htextToBytes : name = "textToBytes"
+                                                                · subst name
+                                                                  exact examplePrimitiveTagLift_textToBytes
+                                                                · by_cases htextFromBytes : name = "textFromBytes"
+                                                                  · subst name
+                                                                    exact examplePrimitiveTagLift_textFromBytes
+                                                                  · exact examplePrimitiveTagLift_unknown name haddInt
+                                                                      hsubInt hmulInt hltInt heqInt hmakeWorld
+                                                                      hconsumeWorld hintSeqEmpty hintSeqLen hintSeqAt
+                                                                      hintSeqPush hboolSeqEmpty hboolSeqLen hboolSeqAt
+                                                                      hboolSeqPush handBool horBool hnotBool hdivInt
+                                                                      hmodInt hintSeqSet hboolSeqSet hleInt hgtInt
+                                                                      hgeInt htextLen htextAt htextSlice htextConcat htextEq htextLt htextToBytes htextFromBytes
 
 #print axioms filterContainsEqSelf_explicit
 #print axioms examplePrimitiveTagLift_addInt
@@ -2038,6 +2310,8 @@ theorem examplePrimitiveTagLift :
 #print axioms examplePrimitiveTagLift_leInt
 #print axioms examplePrimitiveTagLift_gtInt
 #print axioms examplePrimitiveTagLift_geInt
+#print axioms examplePrimitiveTagLift_textSlice
+#print axioms examplePrimitiveTagLift_textFromBytes
 #print axioms examplePrimitiveTagLift_unknown
 #print axioms examplePrimitiveTagLift
 

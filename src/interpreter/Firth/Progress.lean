@@ -21,6 +21,7 @@ def LiteralTypingSound (gamma : Gamma) : Prop :=
     | .unit, .unit => True
     | .intSeq _, .intSeq => True
     | .boolSeq _, .boolSeq => True
+    | .text _, .text => True
     | _, _ => False
 
 def PrimitivesTotal (gamma : Gamma) (dictionary : Dictionary) : Prop :=
@@ -219,6 +220,12 @@ theorem progress (gamma : Gamma) (dictionary : Dictionary) (costs : CostTable)
                       exact False.elim (by
                         have h := literalTypingSound (.boolSeq values) .bool conditionType
                         simp at h)
+                  | text bytes =>
+                    cases conditionTyping with
+                    | literal conditionType =>
+                      exact False.elim (by
+                        have h := literalTypingSound (.text bytes) .bool conditionType
+                        simp at h)
         | word name =>
             cases headTyping with
             | word h =>
@@ -257,6 +264,7 @@ theorem defaultGamma_int_literal {dictionary : Dictionary} {value : Value}
     | unit => simp [defaultGamma] at hlit
     | intSeq _ => simp [defaultGamma] at hlit
     | boolSeq _ => simp [defaultGamma] at hlit
+    | text _ => simp [defaultGamma] at hlit
 
 theorem defaultGamma_bool_literal {dictionary : Dictionary} {value : Value}
     (h : ValueTyping defaultGamma dictionary value (.base .bool .many)) :
@@ -270,6 +278,7 @@ theorem defaultGamma_bool_literal {dictionary : Dictionary} {value : Value}
     | unit => simp [defaultGamma] at hlit
     | intSeq _ => simp [defaultGamma] at hlit
     | boolSeq _ => simp [defaultGamma] at hlit
+    | text _ => simp [defaultGamma] at hlit
 
 theorem defaultGamma_intSeq_literal {dictionary : Dictionary} {value : Value}
     (h : ValueTyping defaultGamma dictionary value (.base .intSeq .many)) :
@@ -283,6 +292,7 @@ theorem defaultGamma_intSeq_literal {dictionary : Dictionary} {value : Value}
     | bool _ => simp [defaultGamma] at hlit
     | unit => simp [defaultGamma] at hlit
     | boolSeq _ => simp [defaultGamma] at hlit
+    | text _ => simp [defaultGamma] at hlit
 
 theorem defaultGamma_boolSeq_literal {dictionary : Dictionary} {value : Value}
     (h : ValueTyping defaultGamma dictionary value (.base .boolSeq .many)) :
@@ -296,6 +306,34 @@ theorem defaultGamma_boolSeq_literal {dictionary : Dictionary} {value : Value}
     | bool _ => simp [defaultGamma] at hlit
     | unit => simp [defaultGamma] at hlit
     | intSeq _ => simp [defaultGamma] at hlit
+    | text _ => simp [defaultGamma] at hlit
+
+theorem defaultGamma_text_literal {dictionary : Dictionary} {value : Value}
+    (h : ValueTyping defaultGamma dictionary value (.base .text .many)) :
+    ∃ bytes, value = .literal (.text bytes) := by
+  cases h with
+  | literal hlit =>
+    rename_i literal
+    cases literal with
+    | text bytes => exact ⟨bytes, rfl⟩
+    | int _ => simp [defaultGamma] at hlit
+    | bool _ => simp [defaultGamma] at hlit
+    | unit => simp [defaultGamma] at hlit
+    | intSeq _ => simp [defaultGamma] at hlit
+    | boolSeq _ => simp [defaultGamma] at hlit
+
+theorem defaultGamma_text_pair {dictionary : Dictionary} {stack : Stack}
+    (h : StackTyping defaultGamma dictionary stack
+      (.snoc (.snoc (.row "ρ") (.base .text .many)) (.base .text .many))) :
+    ∃ left right, stack = [.literal (.text right), .literal (.text left)] := by
+  cases h with
+  | cons rightType tailType =>
+    cases tailType with
+    | cons leftType emptyType =>
+      cases emptyType
+      obtain ⟨right, rfl⟩ := defaultGamma_text_literal rightType
+      obtain ⟨left, rfl⟩ := defaultGamma_text_literal leftType
+      exact ⟨left, right, rfl⟩
 
 theorem defaultGamma_int_pair {dictionary : Dictionary} {stack : Stack}
     (h : StackTyping defaultGamma dictionary stack
@@ -492,6 +530,71 @@ theorem defaultGamma_primitivesWellFormed (dictionary : Dictionary) :
             | some updated =>
               simp only [hset, Option.map_some, Option.some.injEq] at hdelta; subst hdelta
               exact literal_stack _ _ rfl
+    · -- textLen
+      cases htyped with
+      | cons textType emptyType =>
+        cases emptyType
+        obtain ⟨bytes, rfl⟩ := defaultGamma_text_literal textType
+        simp only [textLenDelta, Option.some.injEq] at hdelta; subst hdelta
+        exact literal_stack _ _ rfl
+    · -- textAt
+      cases htyped with
+      | cons indexType tailType =>
+        cases tailType with
+        | cons textType emptyType =>
+          cases emptyType
+          obtain ⟨index, rfl⟩ := defaultGamma_int_literal indexType
+          obtain ⟨bytes, rfl⟩ := defaultGamma_text_literal textType
+          simp only [textAtDelta] at hdelta
+          cases hat : elementAt? bytes index with
+          | none => simp [hat] at hdelta
+          | some byte =>
+            simp only [hat, Option.map_some, Option.some.injEq] at hdelta; subst hdelta
+            exact literal_stack _ _ rfl
+    · -- textSlice
+      cases htyped with
+      | cons stopType tailType =>
+        cases tailType with
+        | cons startType tailType =>
+          cases tailType with
+          | cons textType emptyType =>
+            cases emptyType
+            obtain ⟨stop, rfl⟩ := defaultGamma_int_literal stopType
+            obtain ⟨start, rfl⟩ := defaultGamma_int_literal startType
+            obtain ⟨bytes, rfl⟩ := defaultGamma_text_literal textType
+            simp only [textSliceDelta] at hdelta
+            cases hslice : sliceAt? bytes start stop with
+            | none => simp [hslice] at hdelta
+            | some sliced =>
+              simp only [hslice, Option.map_some, Option.some.injEq] at hdelta; subst hdelta
+              exact literal_stack _ _ rfl
+    · obtain ⟨l, r, rfl⟩ := defaultGamma_text_pair htyped
+      simp only [textConcatDelta, Option.some.injEq] at hdelta; subst hdelta
+      exact literal_stack _ _ rfl
+    · obtain ⟨l, r, rfl⟩ := defaultGamma_text_pair htyped
+      simp only [textEqDelta, Option.some.injEq] at hdelta; subst hdelta
+      exact literal_stack _ _ rfl
+    · obtain ⟨l, r, rfl⟩ := defaultGamma_text_pair htyped
+      simp only [textLtDelta, Option.some.injEq] at hdelta; subst hdelta
+      exact literal_stack _ _ rfl
+    · -- textToBytes
+      cases htyped with
+      | cons textType emptyType =>
+        cases emptyType
+        obtain ⟨bytes, rfl⟩ := defaultGamma_text_literal textType
+        simp only [textToBytesDelta, Option.some.injEq] at hdelta; subst hdelta
+        exact literal_stack _ _ rfl
+    · -- textFromBytes
+      cases htyped with
+      | cons seqType emptyType =>
+        cases emptyType
+        obtain ⟨values, rfl⟩ := defaultGamma_intSeq_literal seqType
+        simp only [textFromBytesDelta] at hdelta
+        cases hbytes : bytesOfInts? values with
+        | none => simp [hbytes] at hdelta
+        | some bytes =>
+          simp only [hbytes, Option.map_some, Option.some.injEq] at hdelta; subst hdelta
+          exact literal_stack _ _ rfl
     · cases htyped
       simp only [makeWorldDelta, Option.some.injEq] at hdelta; subst hdelta
       exact .cons .world .empty
@@ -508,6 +611,7 @@ theorem defaultGamma_primitivesWellFormed (dictionary : Dictionary) :
       | (simp at hfaults; done)
       | (obtain ⟨l, r, rfl⟩ := defaultGamma_int_pair htyped; exact ⟨_, rfl⟩)
       | (obtain ⟨l, r, rfl⟩ := defaultGamma_bool_pair htyped; exact ⟨_, rfl⟩)
+      | (obtain ⟨l, r, rfl⟩ := defaultGamma_text_pair htyped; exact ⟨_, rfl⟩)
       | exact ⟨_, rfl⟩
       | (cases htyped with
          | cons seqType emptyType =>
@@ -515,6 +619,7 @@ theorem defaultGamma_primitivesWellFormed (dictionary : Dictionary) :
            first
              | (obtain ⟨values, rfl⟩ := defaultGamma_intSeq_literal seqType; exact ⟨_, rfl⟩)
              | (obtain ⟨values, rfl⟩ := defaultGamma_boolSeq_literal seqType; exact ⟨_, rfl⟩)
+             | (obtain ⟨bytes, rfl⟩ := defaultGamma_text_literal seqType; exact ⟨_, rfl⟩)
              | (obtain ⟨value, rfl⟩ := defaultGamma_bool_literal seqType; exact ⟨_, rfl⟩))
       | (cases htyped with
          | cons valueType tailType =>
@@ -534,7 +639,8 @@ theorem defaultGamma_primitivesWellFormed (dictionary : Dictionary) :
 /-- Type safety for the shipped primitive table: a well-typed configuration
 under a well-typed dictionary either has finished, steps to a configuration
 that is again well typed, or stops at a primitive declared `faults := true`:
-a sequence index out of range for `at` or `set`, or a zero divisor. No premise about primitives remains. -/
+a sequence index out of range for `at` or `set`, a zero divisor, a text index
+or slice out of range, or a `Seq Int` element that is not a byte. No premise about primitives remains. -/
 theorem defaultGamma_typeSafety (dictionary : Dictionary) (costs : CostTable)
     (dictionaryWellTyped : DictionaryWellTyped defaultGamma dictionary) {config : Config}
     (configTyping : TypedConfig defaultGamma dictionary config)
@@ -551,11 +657,13 @@ theorem defaultGamma_typeSafety (dictionary : Dictionary) (costs : CostTable)
   · exact .inr fault
 
 /-- The primitives that may fault are exactly the two sequence reads, the two
-sequence replacements, and integer division and remainder. -/
+sequence replacements, integer division and remainder, and the three text
+primitives that can be given an index, a range or a byte out of range. -/
 theorem defaultGamma_faulting_primitives (name : Prim) (specification : PrimitiveSpec)
     (h : defaultGamma.primitive name = some specification) (faults : specification.faults = true) :
     name = "intSeqAt" ∨ name = "boolSeqAt" ∨ name = "intSeqSet" ∨ name = "boolSeqSet" ∨
-      name = "divInt" ∨ name = "modInt" := by
+      name = "divInt" ∨ name = "modInt" ∨ name = "textAt" ∨ name = "textSlice" ∨
+      name = "textFromBytes" := by
   simp only [defaultGamma] at h
   split at h <;> cases h <;> simp_all
 

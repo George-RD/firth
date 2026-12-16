@@ -165,8 +165,12 @@ class SavedCaseTests(unittest.TestCase):
 
     def test_only_exact_portable_values_are_allowed_in_both_stacks(self) -> None:
         for field in ("stack", "expected_stack"):
-            for value in (-2**63 - 1, 2**63, 1.0, 0.0, "1", None, {}, [-2**63 - 1], [2**63], [1.0],
-                          [1, True], [[1]], ["1"], {"kind": "quotation", "body": []}):
+            for value in (-2**63 - 1, 2**63, 1.0, 0.0, None, {}, [-2**63 - 1], [2**63], [1.0],
+                          [1, True], [[1]], ["1"], {"kind": "quotation", "body": []},
+                          # A text is a string or a list of bytes from 0 to 255;
+                          # a lone surrogate names no bytes.
+                          "\ud800", {"bytes": [256]}, {"bytes": [-1]}, {"bytes": [True]},
+                          {"bytes": [1.0]}, {"bytes": "68"}, {"bytes": [1], "extra": 1}):
                 with self.subTest(field=field, value=value):
                     self.write({**self.suite, "cases": [{**self.case, field: [value]}]})
                     self.refuse_before_build(field)
@@ -177,6 +181,48 @@ class SavedCaseTests(unittest.TestCase):
                 with self.subTest(field=field, value=value):
                     self.write({**self.suite, "cases": [{**self.case, field: [value]}]})
                     runner.load_suite(self.path)
+
+    def test_texts_are_strings_or_byte_lists(self) -> None:
+        for field in ("stack", "expected_stack"):
+            for value in ("", "h\u00e9llo", "\U0001F600", {"bytes": []}, {"bytes": [0, 255]}):
+                with self.subTest(field=field, value=value):
+                    self.write({**self.suite, "cases": [{**self.case, field: [value]}]})
+                    runner.load_suite(self.path)
+
+    def test_text_inputs_take_one_portable_form(self) -> None:
+        # Written by hand: "hi" is the bytes 104 105, and 255 0 is not UTF-8.
+        self.assertEqual(gate.initial_values(["hi", {"bytes": [104, 105]}, {"bytes": [255, 0]}]),
+                         [{"kind": "literal", "literal": {"type": "text", "value": "hi"}},
+                          {"kind": "literal", "literal": {"type": "text", "value": "hi"}},
+                          {"kind": "literal", "literal": {"type": "text",
+                                                          "value": {"bytes": [255, 0]}}}])
+
+    def test_text_results_print_as_strings_or_byte_lists(self) -> None:
+        def literal(value: object) -> dict:
+            return {"kind": "literal", "literal": {"type": "text", "value": value}}
+        for value, expected in (("h\u00e9llo", "h\u00e9llo"), ({"bytes": [255]}, {"bytes": [255]}),
+                                ("", "")):
+            with self.subTest(value=value):
+                self.write({**self.suite, "cases": [{**self.case, "expected_stack": [expected]}]})
+                observation = {**self.observation([]), "stack": [literal(value)]}
+                with patch.object(gate, "build_toolchain"), \
+                        patch.object(gate, "rebuild", return_value=observation):
+                    code, result, _ = self.invoke()
+                self.assertEqual(code, 0, result)
+                self.assertEqual(result["cases"][0]["stack"], [expected])
+        # A result in the wrong form, or of the wrong bytes, never passes:
+        # bytes that are UTF-8 must be reported as the string they spell. An
+        # expected text may be written in either form; it means its bytes.
+        for value, expected in (({"bytes": [104, 105]}, "hi"), ("hi", "hj"), ({"bytes": [255]}, {"bytes": [254]}),
+                                ({"bytes": [256]}, "x"), ("\ud800", "x")):
+            with self.subTest(value=value, expected=expected):
+                self.write({**self.suite, "cases": [{**self.case, "expected_stack": [expected]}]})
+                observation = {**self.observation([]), "stack": [literal(value)]}
+                with patch.object(gate, "build_toolchain"), \
+                        patch.object(gate, "rebuild", return_value=observation):
+                    code, result, _ = self.invoke()
+                self.assertEqual(code, 1)
+                self.assertEqual(result["cases"][0]["status"], "failed")
 
     def test_both_stacks_must_be_arrays(self) -> None:
         for field in ("stack", "expected_stack"):

@@ -459,6 +459,43 @@ inductive PrimitiveStackContract : Prim → AStack → AStack → Prop where
         (.literal valueTag (.bool value) :: .literal indexTag (.int index) ::
           .literal seqTag (.boolSeq values) :: rest)
         (.literal outputTag (.boolSeq updated) :: rest)
+  | textLen {textTag outputTag : Tag} {bytes : List UInt8} {rest : AStack} :
+      PrimitiveStackContract "textLen"
+        (.literal textTag (.text bytes) :: rest)
+        (.literal outputTag (.int bytes.length) :: rest)
+  | textAt {indexTag textTag outputTag : Tag} {index : Int} {byte : UInt8}
+      {bytes : List UInt8} {rest : AStack} (found : elementAt? bytes index = some byte) :
+      PrimitiveStackContract "textAt"
+        (.literal indexTag (.int index) :: .literal textTag (.text bytes) :: rest)
+        (.literal outputTag (.int byte.toNat) :: rest)
+  | textSlice {stopTag startTag textTag outputTag : Tag} {start stop : Int}
+      {bytes sliced : List UInt8} {rest : AStack}
+      (found : sliceAt? bytes start stop = some sliced) :
+      PrimitiveStackContract "textSlice"
+        (.literal stopTag (.int stop) :: .literal startTag (.int start) ::
+          .literal textTag (.text bytes) :: rest)
+        (.literal outputTag (.text sliced) :: rest)
+  | textConcat {rightTag leftTag outputTag : Tag} {right left : List UInt8} {rest : AStack} :
+      PrimitiveStackContract "textConcat"
+        (.literal rightTag (.text right) :: .literal leftTag (.text left) :: rest)
+        (.literal outputTag (.text (left ++ right)) :: rest)
+  | textEq {rightTag leftTag outputTag : Tag} {right left : List UInt8} {rest : AStack} :
+      PrimitiveStackContract "textEq"
+        (.literal rightTag (.text right) :: .literal leftTag (.text left) :: rest)
+        (.literal outputTag (.bool (decide (left = right))) :: rest)
+  | textLt {rightTag leftTag outputTag : Tag} {right left : List UInt8} {rest : AStack} :
+      PrimitiveStackContract "textLt"
+        (.literal rightTag (.text right) :: .literal leftTag (.text left) :: rest)
+        (.literal outputTag (.bool (bytesLt left right)) :: rest)
+  | textToBytes {textTag outputTag : Tag} {bytes : List UInt8} {rest : AStack} :
+      PrimitiveStackContract "textToBytes"
+        (.literal textTag (.text bytes) :: rest)
+        (.literal outputTag (.intSeq (bytes.map fun byte => (byte.toNat : Int))) :: rest)
+  | textFromBytes {seqTag outputTag : Tag} {values : List Int} {bytes : List UInt8}
+      {rest : AStack} (found : bytesOfInts? values = some bytes) :
+      PrimitiveStackContract "textFromBytes"
+        (.literal seqTag (.intSeq values) :: rest)
+        (.literal outputTag (.text bytes) :: rest)
   | makeWorld {tag : Tag} {rest : AStack} :
       PrimitiveStackContract "makeWorld" rest (.world tag 0 :: rest)
   | consumeWorld {tag : Tag} {payload : Nat} {rest : AStack} :
@@ -2789,6 +2826,9 @@ theorem backward_adequacy
                                                 simp [eraseAConfig, eraseProgram, eraseAtom,
                                                   eraseValue, step] at hstep
                                             | boolSeq values =>
+                                                simp [eraseAConfig, eraseProgram, eraseAtom,
+                                                  eraseValue, step] at hstep
+                                            | text bytes =>
                                                 simp [eraseAConfig, eraseProgram, eraseAtom,
                                                   eraseValue, step] at hstep
                                             | bool condition =>

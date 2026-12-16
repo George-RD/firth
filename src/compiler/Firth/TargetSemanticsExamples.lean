@@ -15,6 +15,7 @@ def render : Value → String
   | .bool value => toString value
   | .world => "world"
   | .quotation .. => "quotation"
+  | .primitiveValue 4 bytes => s!"text{bytes.data.toList}"
   | .primitiveValue tag bytes => s!"primitive{tag}:{bytes.size}"
   | .bytes bytes => s!"bytes:{bytes.size}"
 
@@ -26,6 +27,9 @@ def summary : Outcome → String
       s!"{trap.code}{if trap.subcode.isEmpty then "" else "/" ++ trap.subcode} " ++
         s!"{machine.stack.reverse.map render} {machine.cost.total}/{machine.cost.kernel}"
   | .outOfBound _ => "out-of-bound"
+
+/-- A text literal with these bytes. -/
+def txt (bytes : List UInt8) : Value := .primitiveValue 4 ⟨bytes.toArray⟩
 
 def word (name : String) (code : List Instruction) : WordEntry :=
   { name, erasedWordType := "", code, kernelEvidenceDigest := .empty,
@@ -83,6 +87,50 @@ def runMain (code : List Instruction) (stack : List Value := []) (fuel : Nat := 
     .pushLiteral (.int 0), .prim "intSeqAt"] == "halted [5] 5/5"
 #guard runMain [.prim "intSeqEmpty", .pushLiteral (.int 0), .prim "intSeqAt"] ==
   "primitive-fault [primitive2:0, 0] 3/3"
+
+-- Texts (tag 4). `héllo` is the six UTF-8 bytes 104 195 169 108 108 111.
+-- Each text primitive costs one unit, whatever the length.
+#guard runMain [.pushLiteral (txt [104, 195, 169, 108, 108, 111]), .prim "textLen"] ==
+  "halted [6] 2/2"
+#guard runMain [.pushLiteral (txt [104, 195, 169]), .pushLiteral (.int 2), .prim "textAt"] ==
+  "halted [169] 3/3"
+#guard runMain [.pushLiteral (txt [104, 195, 169]), .pushLiteral (.int 3), .prim "textAt"] ==
+  "primitive-fault [text[104, 195, 169], 3] 3/3"
+#guard runMain [.pushLiteral (txt [104, 195, 169]), .pushLiteral (.int (-1)), .prim "textAt"] ==
+  "primitive-fault [text[104, 195, 169], -1] 3/3"
+#guard runMain [.pushLiteral (txt [104, 195, 169, 108]), .pushLiteral (.int 1),
+    .pushLiteral (.int 3), .prim "textSlice"] == "halted [text[195, 169]] 4/4"
+#guard runMain [.pushLiteral (txt [104, 195]), .pushLiteral (.int 2),
+    .pushLiteral (.int 2), .prim "textSlice"] == "halted [text[]] 4/4"
+#guard runMain [.pushLiteral (txt [104, 195]), .pushLiteral (.int 2),
+    .pushLiteral (.int 1), .prim "textSlice"] == "primitive-fault [text[104, 195], 2, 1] 4/4"
+#guard runMain [.pushLiteral (txt [104, 195]), .pushLiteral (.int 0),
+    .pushLiteral (.int 3), .prim "textSlice"] == "primitive-fault [text[104, 195], 0, 3] 4/4"
+#guard runMain [.pushLiteral (txt [104, 105]), .pushLiteral (txt [33]), .prim "textConcat"] ==
+  "halted [text[104, 105, 33]] 3/3"
+#guard runMain [.pushLiteral (txt [97]), .pushLiteral (txt [97]), .prim "textEq"] ==
+  "halted [true] 3/3"
+#guard runMain [.pushLiteral (txt [97]), .pushLiteral (txt [97, 0]), .prim "textEq"] ==
+  "halted [false] 3/3"
+-- 127 comes before 128 (bytes are unsigned), and a proper prefix comes first.
+#guard runMain [.pushLiteral (txt [127]), .pushLiteral (txt [128]), .prim "textLt"] ==
+  "halted [true] 3/3"
+#guard runMain [.pushLiteral (txt [128]), .pushLiteral (txt [127]), .prim "textLt"] ==
+  "halted [false] 3/3"
+#guard runMain [.pushLiteral (txt [97]), .pushLiteral (txt [97, 0]), .prim "textLt"] ==
+  "halted [true] 3/3"
+#guard runMain [.pushLiteral (txt [97, 0]), .pushLiteral (txt [97]), .prim "textLt"] ==
+  "halted [false] 3/3"
+-- `to-bytes` gives a `Seq Int` of 8-byte elements; `from-bytes` faults on 256.
+#guard runMain [.pushLiteral (txt [0, 255]), .prim "textToBytes"] == "halted [primitive2:16] 2/2"
+#guard runMain [.pushLiteral (txt [0, 255]), .prim "textToBytes", .prim "textFromBytes"] ==
+  "halted [text[0, 255]] 3/3"
+#guard runMain [.prim "intSeqEmpty", .pushLiteral (.int 256), .prim "intSeqPush",
+    .prim "textFromBytes"] == "primitive-fault [primitive2:8] 4/4"
+#guard runMain [.prim "intSeqEmpty", .pushLiteral (.int (-1)), .prim "intSeqPush",
+    .prim "textFromBytes"] == "primitive-fault [primitive2:8] 4/4"
+-- A text primitive given another kind of value is a type fault, not charged.
+#guard runMain [.pushLiteral (.int 1), .prim "textLen"] == "type-fault [1] 1/1"
 
 -- A `World` threaded through `quote call` is moved, not copied, and is
 -- removed from the reported stack.
