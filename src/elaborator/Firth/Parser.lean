@@ -600,26 +600,27 @@ private def parseStackEffect (p : Parser) : Except ParseError (StackEffect × Pa
           -- strictly before the cut. Kept: `multiple-separators` (two `--`
           -- seen), `unnamed-stack-item` (only when a token after the type
           -- is before the cut, since the cut token may change the item),
-          -- and the row and `forall` binder errors, each decided by tokens
-          -- already read. Everything else falls back to the end-of-input
-          -- report, which loses the tie to the lexical error, so the
-          -- lexical error is reported (the planted `: f ( x: @ ) ;` guards
-          -- `closing := none`). Known gaps, filed in the todo
-          -- `lexical-error-hides-earlier-parse-error`: errors whose span
-          -- starts before the cut but depend on tokens after it
-          -- (a second `--` past the cut, `missing-separator`), and
-          -- definite errors not listed (`invalid-usage`,
-          -- `invalid-stack-name`, refinement errors).
+          -- and the `forall` and row binder errors. These assume that no
+          -- second `--` follows the cut (an output item that a later `--`
+          -- would turn into an input one; see the todo). Every other code
+          -- is dropped on a cut, not only the ones that depend on tokens
+          -- after it: the end-of-input report stands in, which `parse`
+          -- drops from the cut parse, so the lexical error is reported.
+          -- The gaps are listed in the todo
+          -- `lexical-error-hides-earlier-parse-error`.
           let definiteInCut (e : ParseError) : Bool :=
             if e.code == "firth.syntax.unnamed-stack-item" then
               ts.any (fun t => t.span.start.offset >= e.primary.stop.offset)
             else
               ["firth.syntax.multiple-separators",
-               "firth.syntax.invalid-row", "firth.syntax.duplicate-row",
+               "firth.syntax.duplicate-row",
                "firth.syntax.repeated-forall", "firth.syntax.missing-row-binder",
                "firth.syntax.missing-forall-separator", "firth.syntax.unbound-row"].contains e.code
           match validated with
           | .error e => if definiteInCut e then .error e else atCut
+          -- A prefix that validates is still no effect: the `)` is missing.
+          -- (Returning the prefix's effect instead would reach the same
+          -- end-of-input report one step later, so this is for clarity.)
           | .ok _ => atCut
 
 /-- The bracket, after token `start`, that closes the last of `pending` (closers,

@@ -53,8 +53,17 @@ before the cut but that depend on tokens after it are not seen, and a later
 kept error or the lexical error is reported instead: a second `--` past the
 cut (`: f ( -- Bool x:Int @ -- ) ;`), `missing-separator` when no `--`
 follows (`: f ( x:Int @ ) ;`) and `mixed-sequence` (`: f ( -- ) { 1 true @ } ;`).
-Definite errors that are not kept: `invalid-usage` (`x:Int^banana @`),
-`invalid-stack-name`, `empty-refinement` and the comma error of a closed
-refinement. Each needs its own argument and planted case. The approach that
+Every error code outside the kept list is dropped on a cut, so the lexical
+error is reported instead. The definite ones among them: `invalid-usage`
+(`x:Int^banana @`), `invalid-stack-name`, `empty-refinement`, the comma error
+of a closed refinement, `expected-name` (`: f ( 5 @ -- ) ;`, `: f ( , @ ) ;`),
+`unexpected-token` after a bare name with no `:` (`: f ( x y @ -- ) ;`,
+`: f ( Foo y:Bool @ ) ;`), `invalid-name` of a type (`: f ( x:foo.bar. @ -- ) ;`,
+`: f ( x:dup @ ) ;`), `invalid-refinement` for a nested `{`
+(`: f ( x:Int{ a { @ -- ) ;`) and `multiple-refinements`
+(`: f ( x:Int{a}{b} @ -- ) ;`). A `_` name between such an error and the cut is
+reported in its place (`: f ( , a_b @` gives `underscore-in-name` at 8-11
+although `expected-name` at 6-7 comes first). The kept binder and
+unnamed-item reports also assume that no second `--` follows the cut. Each needs its own argument and planted case. The approach that
 would close all of them is to lex past the error so the parser sees the real
 continuation.

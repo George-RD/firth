@@ -43,6 +43,14 @@ private def expectSpanFailure (source code : String) (start stop : Nat) : IO Uni
       if start == stop then fail "lex failure span must be non-zero" else pure ()
   | _ => fail s!"expected one span failure for {source}"
 
+/-- Code and byte offsets only, for sources whose columns are not offsets. -/
+private def expectOffsets (source code : String) (start stop : Nat) : IO Unit :=
+  match parse source with
+  | .failure [error] => do
+      expectEq error.code code s!"code for {source}"
+      expectEq (error.primary.start.offset, error.primary.stop.offset) (start, stop) s!"span for {source}: {repr error.primary}"
+  | _ => fail s!"expected one failure for {source}"
+
 private def expectEofExpected (source what : String) : IO Unit :=
   match parse source with
   | .failure [error] => do
@@ -124,6 +132,14 @@ private def runFirstErrorTests : IO Unit := do
   expectEofExpected ": f ( -- Bool" ")"
   expectEofExpected ": f ( Bool --" ")"
   expectEofExpected ": f ( -- x:Int" ")"
+  -- Each kept binder error of a cut effect.
+  expectOffsets ": f ( forall ρa ρa @ ) ;" "firth.syntax.duplicate-row" 17 20
+  expectOffsets ": f ( ρ @ ) ;" "firth.syntax.unbound-row" 6 8
+  expectOffsets ": f ( ρ -- @ ) ;" "firth.syntax.unbound-row" 6 8
+  expectOffsets ": f ( forall ; @ ) ;" "firth.syntax.missing-row-binder" 13 14
+  expectOffsets ": f ( forall ρ ; forall @ ) ;" "firth.syntax.repeated-forall" 18 24
+  -- A token right after the type, before the cut, decides it is unnamed.
+  expectSpanFailure ": f ( -- Bool^ @ ) ;" "firth.syntax.unnamed-stack-item" 9 13
   -- Not an error of the cut's making: the `--` or `;` may follow.
   expectSpanFailure ": f ( x:Int @ -- ) ;" "firth.syntax.invalid-token" 12 13
   expectSpanFailure ": f ( x: @ ) ;" "firth.syntax.invalid-token" 9 10
