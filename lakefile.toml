@@ -6,7 +6,7 @@ testDriver = "firthAllTest"
 [[lean_lib]]
 name = "Firth"
 srcDir = "src/interpreter"
-roots = ["Firth", "FirthReferenceRun", "FirthLogicTest"]
+roots = ["Firth", "FirthReferenceRun", "FirthLogicTest", "FirthTypingTest"]
 
 [[lean_lib]]
 name = "FirthElaborator"

@@ -59,6 +59,54 @@ typing premise (`step_deterministic`) and covers them.
   the repaired judgement.
 - The S1 row of the roadmap is brought up to date in its own PR (rule 1).
 
+## Progress
+
+The PR that adds `dec.kernel-row-instantiation` (branch
+`claude/kernel-row-instantiation`) does the following against each
+criterion. The todo stays open: the last criterion is for its own PR.
+
+- Rows instantiated: done in that PR. `AtomTyping.word` and
+  `AtomTyping.prim` take a row substitution `σ` (`RowSubst`,
+  `StackType.subst`, `ValueType.subst`, which substitute inside quotation
+  types too), with the equations as premises. `σ` is unrestricted, and
+  `word_rule_closed` (`KernelMetatheory.lean`) proves this is the
+  specification's `[ρ⃗ := Σ⃗]` on a closed signature. The specification's
+  (PRIM) and (WORD) say so. Value typing is closed under substitution
+  (`ValueTyping.subst`). `StackTyping.empty` still types the empty stack at
+  the row `ρ`, as the decision records.
+- Theorems re-proved: done in that PR, by the full `lake build` and
+  `check_zero_admit.py`. `ProgramTyping.subst` (the substitution theorem),
+  `preservation`, `progress` and `step_deterministic` hold for the repaired
+  judgement; `PrimitivesPreserve` and `PrimitivesTotal` quantify over `σ`,
+  and `defaultGamma_primitivesWellFormed`,
+  `adapterGamma_primitivesWellFormed` and `int64Gamma_primitivesWellFormed`
+  are re-proved through `defaultGamma_specification_preserves` and
+  `defaultGamma_specification_total` (`Progress.lean`), so every registry
+  proved today still is. `backward_adequacy` and `trace_backward_adequacy`
+  (`Linearity.lean`) are re-proved.
+- Lean tests: done in that PR, in `src/interpreter/FirthTypingTest.lean`.
+  `oneTwoThreePlus_typed` (`1 2 3 prim +` under `adapterGamma` and
+  `int64Gamma`), `inc_called_deeper`, `factAcc_called_deeper` (the exported
+  `fact-acc` and `factorial`), `oneFiveQuoteCall_typed`,
+  `fiveOneQuoteCall_typed`, `booleansDictionary_wellTyped` (the exported
+  `all-from`, whose body is the full two-capture lowering
+  `roll 2 quote roll 2 quote compose [ ... ] compose`),
+  `coreDictionary_wellTyped` (`core.min-int` and the rest of the core
+  dictionary) and `inc_over_world_typed` (a linear `World` beneath the
+  arguments). The planted ill-typed programs `true 1 prim addInt`,
+  `true 1 prim +`, `make-world dup` and `true inc` are refuted by proofs
+  (`trueOneAddInt_untyped`, `trueOnePlus_untyped`, `makeWorldDup_untyped`,
+  `trueInc_untyped`). The (QUOTE) reading is settled by
+  `dec.kernel-row-instantiation` and written into the specification's
+  (QUOTE) as "for any Σ'".
+- Fault erratum: done in that PR, in sections 4, 5 and 6 of the
+  specification.
+- The quotation criterion: done in that PR (`AtomTyping.quote` at any
+  frame; `oneFiveQuoteCall_typed`, `fiveOneQuoteCall_typed`,
+  `booleansDictionary_wellTyped`).
+- The S1 row: open. It is for its own PR (AGENTS.md rule 1), once that PR
+  has merged.
+
 ## Evidence
 
 A Lean probe against the real modules, checked with `lake env lean` at
