@@ -220,12 +220,24 @@ def compareTraces (reference target : Json) (name : String) : Except String Stri
       fail s!"{name}: trace event {index} stack {canonical ls} against {canonical rs} at {place r}"
   pure (if truncated then tracePrefixAgreed else traceAgreed)
 
+/-- Whether a VM trace was cut at the trace limit, so its faulting event is
+not in it. The VM records one event for each instruction it charges until it
+holds `maxTraceEvents`, so the trace was cut when the VM charged more
+instructions (`cost.steps`) than it holds events. A trace of exactly
+`maxTraceEvents` events whose last is the faulting instruction is whole. -/
+def traceTruncated (observation : Json) : Bool :=
+  match (member observation "trace").bind asArray? with
+  | some events =>
+      let steps := ((member ((member observation "cost").getD .null) "steps").bind asInt?).getD 0
+      events.length ≥ maxTraceEvents && steps > events.length
+  | none => false
+
 /-- Port of `without_faulting_step`: the VM observation at a trap, less the
 event and the charges of the instruction that faulted. -/
 def withoutFaultingStep (target : Json) (name : String) : Except String Json := do
   let some trace := (member target "trace").bind asArray?
     | fail s!"{name}: target trace does not end at the faulting instruction"
-  if trace.isEmpty || trace.length ≥ maxTraceEvents then
+  if trace.isEmpty || trace.length > maxTraceEvents || traceTruncated target then
     fail s!"{name}: target trace does not end at the faulting instruction"
   let _ ← validateTrace (some (.arr trace.toArray)) targetEventFields ["cost", "kernel_cost"]
     s!"{name}: target"
@@ -429,13 +441,6 @@ def referenceAloneExhausted (vm target reference : Json) (fuel : Nat) : Bool :=
      | some charged, some kernel => 0 ≤ charged && charged ≤ kernel
      | _, _ => false)
 
-/-- Whether a VM trace was cut at the trace limit, so its faulting event is
-not in it. -/
-def traceTruncated (observation : Json) : Bool :=
-  match (member observation "trace").bind asArray? with
-  | some events => events.length ≥ maxTraceEvents
-  | none => false
-
 /-- On a trap, whether the VM's last trace event, the faulting instruction,
 holds the VM's final stack. No other executor reports that event (the
 reference has none for a step with no successor, and the target semantics
@@ -463,8 +468,9 @@ reference's must agree. Only then is a run the comparison cannot judge
 reported as unsupported: a quotation in a final stack, since the reference
 and the VM have no shared quotation form, or a fault after the VM's trace
 reached its 4096-event limit, since the faulting event, whose charges the
-comparison takes off the VM's cost, is then not in the trace. Otherwise
-`compare` decides. -/
+comparison takes off the VM's cost, is then not in the trace; there the VM's
+and the reference's stacks at the fault are still compared, and a difference
+is a disagreement. Otherwise `compare` decides. -/
 def classify (vm target reference : Json) (name : String) (fuel : Nat) : Verdict :=
   if statusOf target == some (.str "unsupported") then
     .unsupported s!"{name}: the Lean target semantics does not support this run (trap {canonical (trapOf target)})"
@@ -487,7 +493,15 @@ def classify (vm target reference : Json) (name : String) (fuel : Nat) : Verdict
         else if [vm, reference].any (fun observation => holdsQuotation ((member observation "stack").getD .null)) then
           .unsupported s!"{name}: a final stack holds a quotation; body/capture equivalence is not implemented"
         else if statusOf vm == some (.str "trap") && traceTruncated vm then
-          .unsupported s!"{name}: the run faulted after the VM's trace reached its {maxTraceEvents}-event limit, so the faulting instruction's charges cannot be taken off the VM's cost and the costs cannot be compared"
+          -- The costs cannot be compared, but the stacks at the fault can.
+          let vmStack := (member vm "stack").getD .null
+          let referenceStack := (member reference "stack").getD .null
+          (match validatePortableStack vmStack s!"{name}: VM", validatePortableStack referenceStack s!"{name}: reference" with
+          | .error message, _ | _, .error message => .disagreed message
+          | .ok (), .ok () =>
+              if vmStack != referenceStack then
+                .disagreed s!"{name}: residual stack {canonical referenceStack} against {canonical vmStack}"
+              else .unsupported s!"{name}: the run faulted after the VM's trace reached its {maxTraceEvents}-event limit, so the faulting instruction's charges cannot be taken off the VM's cost and the costs cannot be compared")
         else if statusOf vm == some (.str "trap") && !faultingEventMatches vm then
           .disagreed s!"{name}: the VM's faulting trace event holds a different stack from its final stack"
         else

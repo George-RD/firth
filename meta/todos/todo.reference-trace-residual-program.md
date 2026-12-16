@@ -17,7 +17,8 @@ is linear in the program and stack sizes times 4096. The comparison
 requires the `program` member (`referenceEventFields` in
 `src/agent/Firth/Cli/Compare.lean`, enforced by `hasExactly` in
 `validateTrace`, and the gate's `REFERENCE_EVENT_FIELDS`) but never reads its
-value; every host still builds the string, and `firth test` scans and parses
+value; the reference adapter still builds the string (the target semantics'
+and the VM's events have no `program`), and `firth test` scans and parses
 it. One consumer does read it: `overflows()` in `src/diffharness/harness.py`,
 which runs in CI, reads the next instruction from `event["program"][0]`.
 

@@ -1,3 +1,4 @@
+import Std.Data.HashSet
 import Lean.Data.Json
 import agent.Firth.Agent.JsonMembers
 import agent.Firth.Cli.Compare
@@ -29,8 +30,8 @@ imports resolve under; default: the case file's directory) and `comment`
 
 A case has `entry` and `stack` (bottom to top, as `firth run --stack`), an
 optional `name` (unique in the file, with no control characters or line separators; without one, the
-case is named by its source, entry and stack, with its index added when two
-such names would be the same), `source` (unless the file gives one) and `fuel` (default
+case is named by its source, entry and stack, with its index added when that
+name is already taken, by another case's `name` or an earlier unnamed case), `source` (unless the file gives one) and `fuel` (default
 100,000, at most 1,000,000), and exactly one expected outcome:
 
 * `expect`: the final stack, bottom to top. Compared as typed values, so
@@ -199,15 +200,30 @@ def decode (dir text : String) : Except String Suite := do
     | none => pure (if legacy then legacyRoot else if dir.isEmpty then "." else dir)
   let some items := (member json "cases").bind asArray? | fail "case file: `cases` must be an array"
   if items.isEmpty then fail "case file: `cases` is empty"
-  let mut cases : List Case := []
+  let mut decoded : Array (Case × Bool) := #[]
   for (item, index) in items.zipIdx do
-    let (case, generated) ← decodeCase dir defaultSource legacy s!"cases[{index}]" item
-    -- A name made up from the case is made unique with its index; a name
-    -- the file gives twice is an error in the file.
-    let case := if generated && cases.any (·.name == case.name) then
-        { case with name := s!"{case.name} (cases[{index}])" } else case
-    if cases.any (·.name == case.name) then fail s!"cases[{index}]: duplicate case name `{case.name}`"
-    cases := cases ++ [case]
-  pure { root, cases }
+    decoded := decoded.push (← decodeCase dir defaultSource legacy s!"cases[{index}]" item)
+  -- A name the file gives twice is an error in the file. The names it gives
+  -- are reserved first, so a name made up from a case never takes one; a
+  -- made-up name already taken is made unique with the case's index, then
+  -- with a count.
+  let mut taken : Std.HashSet String := {}
+  for ((case, generated), index) in decoded.toList.zipIdx do
+    if !generated then
+      if taken.contains case.name then fail s!"cases[{index}]: duplicate case name `{case.name}`"
+      taken := taken.insert case.name
+  let mut cases : Array Case := #[]
+  for ((case, generated), index) in decoded.toList.zipIdx do
+    if !generated then
+      cases := cases.push case
+    else
+      let mut name := case.name
+      let mut count := 1
+      while taken.contains name do
+        name := if count == 1 then s!"{case.name} (cases[{index}])" else s!"{case.name} (cases[{index}], {count})"
+        count := count + 1
+      taken := taken.insert name
+      cases := cases.push { case with name }
+  pure { root, cases := cases.toList }
 
 end Firth.Cli.Cases

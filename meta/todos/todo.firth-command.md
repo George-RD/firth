@@ -170,7 +170,10 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   group is killed with Lean's `Child.kill`, which sends `SIGKILL` to the
   group in Lean 4.30 although its docstring says `SIGTERM`; firthCliTest
   fails if a toolchain update changes that. A fault after the
-  VM's 4096-event trace limit cannot be compared (the gate cannot either),
+  VM's 4096-event trace limit cannot be compared (the gate cannot either;
+  a fault on the 4096th step itself is the last event kept and is
+  compared, `edge-trap.cases.json`, where the gate, which counts events
+  only, still refuses it),
   and is reported as a tool failure. `firth_run.py`'s limits of 128 cases
   and 256 values per stack are not kept: the corpus case file has 182
   cases, and the VM's 1 MiB request limit bounds a stack.

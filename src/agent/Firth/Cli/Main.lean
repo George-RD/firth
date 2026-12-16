@@ -307,18 +307,23 @@ def check (options : Options) : CliM UInt32 := do
 
 /-! ## run -/
 
-/-- Parses `--stack` and checks it against the entry's declared inputs. -/
-def startingStack (elaboration : Json) (entry : String) (text : String) : CliM (List Json) := do
+/-- Parses `--stack` as JSON, refusing what `Json.parse` alone would let
+through: a number with a fraction or an exponent, a duplicate member, and a
+string with a lone surrogate escape, which names no bytes (Lean's reader would
+turn it into U+FFFD). -/
+def parseStack (text : String) : CliM Json := do
   if let .error error := integerNumbersOnly text then stop exitUsage s!"--stack: {error}"
-  -- Refuses a duplicate member and a string with a lone surrogate escape,
-  -- which names no bytes (Lean's reader would turn it into U+FFFD).
   match Firth.Agent.rejectDuplicateMembers text with
   | .ok () => pure ()
   | .error .duplicate => stop exitUsage "--stack: a JSON object has a duplicate member"
   | .error .malformed => stop exitUsage "--stack: not JSON, or a string holds a lone surrogate escape"
-  let json ← match Json.parse text with
-    | .ok json => pure json
-    | .error error => stop exitUsage s!"--stack: not JSON ({error})"
+  match Json.parse text with
+  | .ok json => pure json
+  | .error error => stop exitUsage s!"--stack: not JSON ({error})"
+
+/-- Parses `--stack` and checks it against the entry's declared inputs. -/
+def startingStack (elaboration : Json) (entry : String) (text : String) : CliM (List Json) := do
+  let json ← parseStack text
   let values ← match initialValues json with
     | .ok values => pure values
     | .error error => stop exitUsage s!"--stack: {error}"
@@ -339,13 +344,10 @@ def run (options : Options) : CliM UInt32 := do
     | [] => stop exitUsage "run needs a source file"
     | _ => stop exitUsage s!"run takes one source file, but was given {options.positional.length}: {" ".intercalate options.positional}"
   let fuel ← parseFuel options.fuel
-  if let .error error := integerNumbersOnly (options.stack.getD "[]") then
+  -- The starting stack's form is checked before the program is loaded, so a
+  -- malformed one is a usage error whatever the program.
+  if let .error error := initialValues (← parseStack (options.stack.getD "[]")) then
     stop exitUsage s!"--stack: {error}"
-  match Json.parse (options.stack.getD "[]") with
-  | .ok json => match initialValues json with
-    | .ok _ => pure ()
-    | .error error => stop exitUsage s!"--stack: {error}"
-  | .error error => stop exitUsage s!"--stack: not JSON ({error})"
   let loaded ← tool (load file options.root)
   let elaboration ← tool (elaborate loaded "run")
   if member elaboration "status" == some (.str "failure") then
@@ -523,9 +525,15 @@ def test (options : Options) : CliM UInt32 := do
     stop exitToolFailure s!"no case file {looked}; {convention}"
   if ← System.FilePath.isDir path then
     stop exitToolFailure s!"{path} is a directory; name a case file, such as <name>.cases.json ({convention})"
-  let text ← match ← (IO.FS.readFile path).toBaseIO with
-    | .ok text => pure text
+  -- Read bounded, so a file far over the limit is refused without being
+  -- read whole.
+  let bytes ← match ← (readAtMost path (Cases.maxCaseFileBytes + 1)).toBaseIO with
+    | .ok bytes => pure bytes
     | .error error => stop exitToolFailure s!"cannot read the case file {path}: {error}"
+  if bytes.size > Cases.maxCaseFileBytes then
+    stop exitUsage s!"{path}: case file: larger than {Cases.maxCaseFileBytes} bytes; split it into several case files"
+  let some text := String.fromUTF8? bytes
+    | stop exitToolFailure s!"cannot read the case file {path}: it is not UTF-8"
   let dir := ((System.FilePath.parent path).map (·.toString)).getD "."
   let suite ← match Cases.decode dir text with
     | .ok suite => pure suite

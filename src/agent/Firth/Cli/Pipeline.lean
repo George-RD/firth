@@ -201,7 +201,9 @@ private def useValues : String :=
 def initialValues (values : Json) (types : List String := []) (label := "initial stack") :
     Except String (List Json) := do
   let some items := asArray? values | .error s!"{label}: expected a JSON array"
-  let mut encoded : List Json := []
+  -- Arrays, so that a long stack is not copied once per value.
+  let types := types.toArray
+  let mut encoded : Array Json := #[]
   for (value, index) in items.zipIdx do
     let kind ← match value with
       | .bool _ => pure "bool"
@@ -220,8 +222,8 @@ def initialValues (values : Json) (types : List String := []) (label := "initial
         | .ok bytes => pure (Firth.Agent.textJson bytes)
         | .error _ => .error s!"{label}: {useValues}"
       else pure value
-    encoded := encoded ++ [literal kind value]
-  pure encoded
+    encoded := encoded.push (literal kind value)
+  pure encoded.toList
 
 /-- The literal type at each position of an encoded stack (`literal_types`). -/
 def literalTypes (stack : List Json) : List String :=
@@ -255,7 +257,7 @@ def validateInitialStack (elaboration : Json) (entry : String) (stack : List Jso
   if stack.length < items.length || (closed && stack.length != items.length) then
     .error s!"entry {entry}: initial stack does not match its declared input count"
   let start := stack.length - items.length
-  let mut result : List Json := stack.take start
+  let mut result : Array Json := (stack.take start).toArray
   for (expected, value) in items.zip (stack.drop start) do
     let lit := (member value "literal").getD .null
     let mut type := ((member lit "type").bind asStr?).getD ""
@@ -268,8 +270,8 @@ def validateInitialStack (elaboration : Json) (entry : String) (stack : List Jso
       | "text" => "Text" | other => other
     if expected != base actual then
       .error s!"entry {entry}: initial stack type mismatch; the input is declared as `{firthType expected}`, but the case gives `{actual}`"
-    result := result ++ [value]
-  pure result
+    result := result.push value
+  pure result.toList
 
 /-- The `firth.vm-run.v1` request, which the target semantics also takes. -/
 def vmRequest (compiled : Json) (stack : List Json) (fuel : Nat) (requestId : String) : String :=
@@ -351,6 +353,18 @@ def expectProduction (observation : Json) : IO Unit := do
       if !(["trap", "trap_subcode", "location"].all isNull) then
         toolError s!"{label}: a limit stop has a `trap`, `trap_subcode` or `location` other than null"
 
+/-- At most `limit` bytes from the start of a file, read through a handle so
+that a larger file is never read whole. -/
+def readAtMost (path : System.FilePath) (limit : Nat) : IO ByteArray := do
+  let handle ← IO.FS.Handle.mk path .read
+  let mut bytes := ByteArray.empty
+  repeat
+    if bytes.size ≥ limit then break
+    let chunk ← handle.read (min 65536 (limit - bytes.size)).toUSize
+    if chunk.isEmpty then break
+    bytes := bytes ++ chunk
+  pure bytes
+
 /-- How long `firth` waits for the VM to answer one request, as the gate's
 `timeout=60`. -/
 def vmTimeoutMs : Nat := 60000
@@ -359,10 +373,13 @@ def vmTimeoutMs : Nat := 60000
 error. A larger answer or error output is a tool failure. -/
 def vmOutputLimit : Nat := 64 * 1024 * 1024
 
-/-- The shell script that runs the VM: `$1` is the VM, `$2` to `$5` are the
-request, answer, error and status files, and `$6` is their directory. The VM
-reads and writes files, not pipes, so nothing the VM leaves behind can hold
-up `firth`. The shell's standard input is a pipe from `firth` that never
+/-- The shell script that runs the VM: `$1` is the VM, `$2` to `$4` are the
+request, answer and error files, `$5` the prefix of the status file's name and
+`$6` their directory. The VM reads and writes files, not pipes, so nothing the
+VM leaves behind can hold up `firth`. The VM's exit status is recorded in the
+name of an empty file, `$5.<status>`, so `firth` learns it by listing the
+directory without opening anything a process in the group could have
+replaced with a FIFO. The shell's standard input is a pipe from `firth` that never
 carries data. A watcher in the group waits on it: when `firth` ends without
 stopping the group (it was interrupted or killed), the pipe closes, and the
 watcher removes the directory and kills the group, VM included. Once the VM
@@ -372,7 +389,7 @@ def vmScript : String :=
   "exec 3<&0\n" ++
   "{ read _ <&3; rm -rf -- \"$6\"; kill -KILL 0; } &\n" ++
   "\"$1\" vm-run <\"$2\" >\"$3\" 2>\"$4\" 3<&-\n" ++
-  "echo $? >\"$5\"\nread _ || :\n"
+  ": >\"$5.$?\"\nread _ || :\n"
 
 /-- Makes a fresh directory, mode 0700, under `$TMPDIR` (else `$TMP`, else
 `$TEMP`, else `/tmp`) with `mktemp -d`, which creates it atomically.
@@ -472,19 +489,16 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeo
       if (← fileSize errors) > outputLimit then
         stop
         toolError s!"firth-vm: the error output is larger than {outputLimit} bytes; the VM was stopped"
-      -- Every file is checked to be a regular file before it is read: a
-      -- process in the group could put a FIFO there, which would block.
-      let recorded ← match ← fileKind status with
-        | .missing => pure ""
-        | .other =>
-            stop
-            toolError "firth-vm: the VM's status file is not a regular file; the VM was stopped"
-        | .regular => try IO.FS.readFile status catch _ => pure ""
-      if recorded.endsWith "\n" then
+      -- The status is in a file's name: listing the directory opens no file
+      -- that a process in the group could have replaced with a FIFO.
+      let entries ← try dir.readDir catch _ => pure #[]
+      let statusPrefix := "status."
+      if let some entry := entries.find? (·.fileName.startsWith statusPrefix) then
         stop
-        match recorded.trimAscii.toString.toNat? with
+        let recorded := (entry.fileName.drop statusPrefix.length).toString
+        match recorded.toNat? with
         | some code => code? := some code.toUInt32
-        | none => toolError s!"firth-vm: the VM's exit status could not be read: {recorded.trimAscii}"
+        | none => toolError s!"firth-vm: the VM's exit status could not be read: {recorded}"
         break
       -- On either failure below the group is killed first, so nothing the VM
       -- started outlives the error; the shell is not waited for.
@@ -546,7 +560,8 @@ def runReference (dictionary : Json) (entry : String) (stack : List Json) (fuel 
   runAdapter "reference-run" requestId (Firth.ReferenceRun.runRequest request.compress)
 
 /-- The status every executor must answer with: a run finished or trapped,
-with a `stack` array, `trap` null on success and a fault name on a trap. -/
+with a `stack` array, `trap` null on success and a fault name on a trap, and
+the other members the comparison reads. -/
 def expectRun (label : String) (observation : Json) : IO Unit := do
   match member observation "status" with
   | some (.str "success") | some (.str "trap") => pure ()
@@ -560,5 +575,27 @@ def expectRun (label : String) (observation : Json) : IO Unit := do
   | some (.str "success"), _ => toolError s!"{label}: a successful run has a `trap` other than null"
   | _, some (.str trap) => if trap.isEmpty then toolError s!"{label}: a trap with an empty `trap`"
   | _, _ => toolError s!"{label}: a trap with no fault name in `trap`"
+  -- What the comparison reads, so that a malformed answer is a tool failure
+  -- rather than a disagreement: from the VM and the reference a `trace`
+  -- array and a `world_observation`; from the VM and the target semantics a
+  -- `trap_subcode`; and the `cost` members each reports, as non-negative
+  -- integers.
+  let traced := label != "target-run"
+  if traced && !((member observation "trace").getD .null matches .arr _) then
+    toolError s!"{label}: the answer has no `trace` array"
+  if traced && (member observation "world_observation").isNone then
+    toolError s!"{label}: the answer has no `world_observation`"
+  if label != "reference-run" && (member observation "trap_subcode").isNone then
+    toolError s!"{label}: the answer has no `trap_subcode`"
+  let keys := match label with
+    | "reference-run" => ["steps", "total"]
+    | "target-run" => ["steps", "total", "kernel", "instructions", "word_entries", "primitives"]
+    | _ => ["steps", "total", "kernel"]
+  let cost := (member observation "cost").getD .null
+  let counted (key : String) : Bool := match (member cost key).bind asInt? with
+    | some n => n ≥ 0
+    | none => false
+  if !(keys.all counted) then
+    toolError s!"{label}: `cost` must hold non-negative integers {", ".intercalate (keys.map (s!"`{·}`"))}"
 
 end Firth.Cli.Pipeline

@@ -224,8 +224,9 @@ and `comment`. Paths are relative to the case file, never absolute.
 Each case has `entry`, `stack` (the starting stack, bottom to top), an
 optional `name`, `source` and `fuel` (default 100,000, at most 1,000,000),
 and exactly one expected outcome. A case without a `name` is named by its
-source, entry and stack, with its index added when two such names would be
-the same; a `name` given twice in one file makes the file malformed. Names,
+source, entry and stack, with its index added when that name is already
+taken, by another case's `name` or by an earlier unnamed case; a `name`
+given twice in one file makes the file malformed. Names,
 entries, sources and expected codes are non-empty strings with no control
 characters or line separators, so a name cannot forge a result line.
 
@@ -238,9 +239,9 @@ characters or line separators, so a name cannot forge a result line.
 Unknown or duplicate members, a case with no expected outcome or with two, a
 number with a fraction or an exponent (`1.0`, `1e3`), a stack or expected
 stack that is not booleans, signed 64-bit integers, arrays of one of those,
-strings or `{"bytes": [...]}` (a `Text`; a string with a lone surrogate
-escape names no bytes), and a file over 1 MiB make the case file malformed: `firth test` exits 64 and
-runs nothing. A case that is well formed but does not fit its program (an
+strings or `{"bytes": [...]}` (a `Text`), a string with a lone surrogate
+escape (it names no bytes), and a file over 1 MiB make the case file
+malformed: `firth test` exits 64 and runs nothing. A case that is well formed but does not fit its program (an
 unknown entry, a stack of the wrong type for the entry) is a failed case,
 exit 66.
 `examples/programs/cases.json` is a case file for every example program
@@ -466,7 +467,9 @@ python3 tools/loop/check_language_examples.py
 ```
 
 `firthCliTest` runs the `firth` command on fixtures and planted bugs and
-compares its output with text written by hand. `firth test
+compares its output with text written by hand. It needs Linux: its process
+tests read `/proc` and use `setsid` and `timeout`, so on macOS run it in a
+Linux container (CI uses Ubuntu). `firth test
 examples/programs/cases.json` runs every example case on the three executors.
 `check_language_examples.py` exercises the examples, both conditional paths,
 word ordering, row preservation, external input failures, a type error, fuel
