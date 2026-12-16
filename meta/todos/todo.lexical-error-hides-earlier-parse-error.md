@@ -1,6 +1,6 @@
 ---
 node: firth.toolchain.elaborator
-status: open
+status: done
 created: 2026-10-11
 ---
 
@@ -31,3 +31,13 @@ a truncated token stream may produce a spurious error of its own (not checked).
   parse error, checked on the program above and on the `a_b` variant.
 - A truncated stack effect before the lexical error does not produce a
   report of its own (planted case).
+
+## Progress
+
+Done. `parse` parses the tokens read before the lexical error, leaves out an
+end-of-input report from that truncated parse, and reports the earliest of the
+underscore report, the parse error and the lexical error (ties in that order).
+Both acceptance criteria are cases in `src/elaborator/FirthParserTest.lean`:
+the `Bool` and `a_b` programs, and the truncated stack effect, bracket and
+refinement cases (`: f ( -- r:Int @ ;`, `: f ( -- r:Int ) dup [ @ ;`,
+`: f ( -- x:Int{positive @ } ) ;`).
