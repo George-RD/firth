@@ -39,7 +39,27 @@ judgement as mechanised, so they say nothing about such programs.
 - The specification gains the fault erratum the Lean code already has: a
   primitive declared partial may stop a well-typed run, and progress says
   so.
+- `AtomTyping.quote` (`Interpreter.lean` lines 717 to 720) gives a quotation
+  a bare row variable as its input, so `x quote y quote compose` (the
+  lowering of a quotation capturing two or more locals,
+  `src/elaborator/Firth/Erasure.lean` lines 897 to 904) and `1 5 quote call`
+  have no derivation. The specification's (QUOTE) says only "where Σ' is a
+  fresh row". Settle the reading of "fresh row", and require both programs to
+  type under the repaired judgement. If the specification cannot type them as
+  written, correct (QUOTE) through a decision record, because
+  `dec.real-software-direction` section 3 approves only the (PRIM) erratum.
 - The S1 row of the roadmap is brought up to date in its own PR (rule 1).
+
+## Evidence
+
+A Lean probe against the real modules, checked with `lake env lean` at
+276697d (it is not committed; its source and output are in the description of
+PR #270): `word_typing_iff`, `prim_typing_iff`,
+`inc_not_typed_with_extra_below`, `int64_plus_not_typed_with_extra_below`,
+`core_dictionary_not_wellTyped`, `factAcc_body_untyped`, the reviewer's
+`one_two_three_plus_untyped_int64` (the exact program `1 2 3 prim +`),
+`determinism_covers_untyped`, `one_five_quote_call_untyped` and
+`quote_quote_compose_untyped`, each with a positive control.
 
 ## Traceability
 
