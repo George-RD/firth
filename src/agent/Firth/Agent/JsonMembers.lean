@@ -65,9 +65,24 @@ private def decodeKey (raw : String) : Except MemberScanError String :=
 private def scalarDelimiter (character : Char) : Bool :=
   whitespace character || character == ',' || character == ']' || character == '}'
 
+/-- A number token is an integer with one spelling, as the Rust host reads it
+(`parse_number` in `json.rs`): an optional `-`, then digits with no leading
+zero, and no fraction or exponent. Lean's own decoder reads `1e0` and `1E0`
+as 1, so without this a Lean adapter would accept a value the VM refuses. -/
+private def plainInteger (token : List Char) : Bool :=
+  let digits := match token with
+    | '-' :: rest => rest
+    | _ => token
+  !digits.isEmpty && digits.all Char.isDigit && (digits.head? != some '0' || digits.length == 1)
+
 private def scanScalar (input : List Char) : Except MemberScanError (List Char) :=
   let (token, rest) := input.span fun character => !scalarDelimiter character
-  if token.isEmpty then .error .malformed else .ok rest
+  if token.isEmpty then .error .malformed
+  else match token.head? with
+    | some first =>
+        if (first == '-' || first.isDigit) && !plainInteger token then .error .malformed
+        else .ok rest
+    | none => .error .malformed
 
 mutual
   private partial def scanValue (input : List Char) : Except MemberScanError (List Char) :=

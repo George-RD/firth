@@ -299,6 +299,18 @@ fn guarded_text_primitives_copy_nothing_at_any_size() {
         }
         let (copied, _) = text_copies("prim:textToBytes", vec![text_of(size)]);
         assert_eq!(copied, size as u64, "textToBytes copies its input");
+        // A `Seq Int` of `size` elements holding 97 is 8 bytes an element;
+        // `textFromBytes` copies all of it and gives `size` bytes of `a`.
+        let sequence = Value::PrimitiveValue {
+            tag: 2,
+            bytes: (0..size).flat_map(|_| 97_i64.to_le_bytes()).collect(),
+        };
+        let (copied, stack) = text_copies("prim:textFromBytes", vec![sequence]);
+        assert_eq!(copied, 8 * size as u64, "textFromBytes copies its input");
+        assert!(
+            stack == vec![text_of(size)],
+            "textFromBytes gives {size} bytes of a"
+        );
     }
 }
 

@@ -90,6 +90,23 @@ def main : IO Unit := do
       ("[{\"kind\":\"lit\",\"value\":{\"type\":\"text\",\"value\":\"\\ud83d\\ude00\"}}," ++
         "{\"kind\":\"prim\",\"name\":\"text.to-bytes\"}]"))
     "[240,159,152,128]"
+  -- A number has one spelling, as the Rust host reads it: no exponent or
+  -- fraction, even where Lean's decoder would read it as an integer, for an
+  -- int value and for a text byte alike. A plain integer, and `-0`, which
+  -- Rust reads as 0, stay accepted.
+  for number in ["1e0", "1E0", "1.0", "01"] do
+    expectError s!"the int value {number} is refused"
+      (validRequest ("[{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":" ++ number ++ "}}]"))
+    expectError s!"the text byte {number} is refused"
+      (validRequest ("[{\"kind\":\"lit\",\"value\":{\"type\":\"text\",\"value\":{\"bytes\":[" ++
+        number ++ "]}}}]"))
+  expectContains "a plain integer byte is accepted"
+    (request "[{\"kind\":\"prim\",\"name\":\"text.to-bytes\"}]"
+      "[{\"kind\":\"literal\",\"literal\":{\"type\":\"text\",\"value\":{\"bytes\":[1,200]}}}]")
+    "[1,200]"
+  expectContains "minus zero is the int 0"
+    (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":-0}}]")
+    "{\"type\":\"int\",\"value\":0}"
   expectContains "fuel trap"
     (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":7}}]" 0)
     "\"trap\":\"fuel-exhausted\""

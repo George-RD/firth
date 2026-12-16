@@ -18,7 +18,10 @@ sequences needs.
 
 Fuel does not bound memory. `dup compose` doubles a quotation's code in two
 steps: the VM's `step_compose` copies the right code after the left, and the
-reference builds `p ++ q`. That was already true before text. `dup prim
+reference builds `p ++ q`. The captures are joined the same way, and a
+capture can hold a text or a sequence, so `dup compose` on a quotation that
+captures a text doubles that text's bytes as well. That was already true
+before text. `dup prim
 text.concat` doubles a text in two steps in the same way. Memory is therefore
 exponential in fuel, with as few as 2 steps per doubling. The PR #268 review
 ran a doubling word at the default fuel of 100000 on the conformance VM under
@@ -34,8 +37,9 @@ inference, not measured).
 Two fixes close this, and each needs its own decision:
 
 - Charging by size. The bulk primitives would cost the bytes they copy or
-  compare, and `compose` the code it copies (or composed code would be
-  represented without copying). Charging only the bulk primitives leaves
+  compare, and `compose` the code and the captured values it copies, the
+  bytes of captured texts and sequences included (or composed quotations
+  would share their code and captures instead of copying them). Charging only the bulk primitives leaves
   `dup compose` exponential, so it does not make memory linear in fuel on
   its own. This changes the cost table of `Γ` and the cost of a kernel atom,
   so it needs an accepted decision and the cost agreement re-proved.
