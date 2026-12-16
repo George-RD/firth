@@ -9,7 +9,9 @@ date: 2026-08-08
 
 > **Amended on 15 December 2026** by `dec.real-software-direction`
 > ("Superseded and amended"): the manifest no longer pins file hashes, so
-> the hash checks of items 2 and 3 no longer apply. The rest stands.
+> the hash checks of items 2 and 3 no longer apply, and neither does the
+> drift detection that item 4 and the Rationale credit to hash-binding. The
+> rest stands.
 
 ## Context
 

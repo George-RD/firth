@@ -28,8 +28,9 @@ Paths below this directory are the paths the files had in the repository.
 It was never reachable from Firth source. `checkWord` in
 `src/elaborator/Firth/Pipeline.lean` refused every source refinement
 annotation with `firth.refinement.unsupported-source` before any obligation
-was built, and the default refinement builder produced no obligations, so
-only tests that built obligations by hand ever reached the solver. The pins,
+was built, and the default refinement builder produced only an empty
+obligation, which Lean closed without the solver, so only tests that built
+obligations by hand ever reached the solver. The pins,
 meanwhile, hashed every `src/**/*.lean` file and seven built `.olean` files,
 so every pull request that touched Lean had to regenerate them and conflicted
 with every other such pull request.

@@ -131,9 +131,11 @@ Archived on 15 December 2026 (`dec.real-software-direction` section 9): the
 discharge route this paragraph requires, through the SMT fragment and a
 content-addressed record, is archived unreached with its implementation
 (`archive/smt/README.md`). It is kept here as the record of what was
-required. Today the elaborator refuses every source refinement with
-`firth.refinement.unsupported-source`, so no obligation is generated and no
-discharge record exists; the elaborator's "discharge records" output in the
+required. Today the elaborator refuses every source refinement: on an
+otherwise well-formed type with `firth.refinement.unsupported-source`, and
+where an earlier check fails first (an unknown type, for example) with that
+check's diagnostic. No obligation is generated and no discharge record
+exists; the elaborator's "discharge records" output in the
 ownership table is likewise not produced. A refinement route returns only
 with its own decision (PRD goal G4 is open).
 
