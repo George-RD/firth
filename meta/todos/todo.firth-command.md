@@ -109,8 +109,8 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   ran out, having spent the whole budget and charged no more than the VM's
   kernel cost, while the VM and the target semantics agree. A run the comparison cannot judge (a quotation on a final
   stack, a fault after the VM's 4096-event trace limit) is a tool failure.
-  `examples/programs/cases.json` is a case file: `firth test` passes 182 of
-  182, as `check_programs.py` does.
+  `examples/programs/cases.json` is a case file: `firth test` passes 244 of
+  244, as `check_programs.py` does.
 - Met: documented exit statuses, in one table that world mode will share:
   0 success, 64 usage or malformed case file, 65 refused, 66 case failed,
   67 disagreement, 69 tool failure, 70 trapped, 141 standard output closed
@@ -175,7 +175,7 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   compared, `edge-trap.cases.json`, where the gate, which counts events
   only, still refuses it),
   and is reported as a tool failure. `firth_run.py`'s limits of 128 cases
-  and 256 values per stack are not kept: the corpus case file has 182
+  and 256 values per stack are not kept: the corpus case file has 244
   cases, and the VM's 1 MiB request limit bounds a stack.
 - Open: `firth test` needs memory that grows with trace events times
   (residual program plus stack size), quadratic in a body's length up to the
