@@ -1,0 +1,64 @@
+---
+node: firth.language.kernel
+status: open
+created: 2026-12-15
+---
+
+## Goal
+
+A program reads and writes the outside through the linear `World` token
+(`dec.real-software-direction` section 4, work order line 5; roadmap R2).
+Today the only input and output is a JSON stack, `prim send` is refused by
+the compiler, and `World` cannot be reached from source.
+
+## Acceptance criteria
+
+- `World` is a linear value that carries the modelled state: unread standard
+  input, the arguments, a map from file names to contents, and what has been
+  written to standard output, standard error and files. It is a source type
+  name.
+- The first primitives, each a deterministic function that takes the world
+  and returns it: read a line of standard input, read all of standard input,
+  write text to standard output, write text to standard error, the argument
+  count, an argument by index, read a whole file, write a whole file. A
+  result that can fail returns a flag beside its value (a result type
+  replaces the flag in the library once variants exist). End of input is a
+  result, not a fault. The PR writes each primitive's stack effect (the
+  world in and out, the text, name or index it takes, the value and flag it
+  returns) in the kernel specification's `Γ` section and the docs, and each
+  primitive has at least one case with a hand-written expected result.
+- The checker's `Γ` already types `send` over `World`, `Handle` and a
+  linear `Bytes`. The targets represent the world (the Lean target
+  semantics as a `World` value, the VM as a marker on its stack with the
+  state held beside it) and have a `Bytes` value, but none implements
+  `send` (`prim send` is refused with `firth.compile.unsupported-primitive`)
+  and none gives `Handle` a meaning.
+  The PR either gives `send`, `Handle` and `Bytes` a meaning in this model
+  or removes them from `Γ`, and says which in `spec/surface/syntax.md` and
+  the docs. They are not left as they are.
+- The reduction relation is unchanged. Preservation, progress, determinism
+  and the linearity theorems hold with the new primitives in each registry,
+  with no `sorry`. The linearity contract covers them, so a program cannot
+  duplicate or drop the world.
+- The compiler lowers them, the Lean target semantics models them, and
+  `compileWords_correct` covers runs that hold a world, or the PR states
+  exactly which runs it does not cover and files that gap as a todo.
+- The VM performs the effects through a host interface with a real
+  implementation and a scripted one. On scripted worlds the VM and the
+  reference interpreter agree on the final stack, the fault if any, the
+  cost, every byte written and the world returned (the unread input and the
+  contents of each file).
+- `firth run` gives the entry word the world (and takes it back, with an
+  optional exit status); `firth test` cases can script standard input,
+  arguments and files and state the expected output.
+- Examples with hand-written expected output: echo, a line counter, a file
+  copy, and a refused program that drops or duplicates the world. Planted
+  bugs show the agreement check fails on a wrong byte.
+- The roadmap's "Deliberately not next" and `dec.usable-language-milestones`
+  no longer bar an I/O layer; the docs describe it (S7 inputs, said in the
+  PR).
+
+## Traceability
+
+`dec.real-software-direction` section 4. Needs `todo.text-values`. The
+consumers are the programs of `todo.real-programs`.
