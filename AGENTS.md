@@ -130,11 +130,10 @@ lake build && lake test
 ( cd src/runtime/vm && cargo fmt --check && \
   cargo clippy --locked --all-targets -- -D warnings && cargo test --locked )
 python3 tools/loop/check_zero_admit.py
+python3 tools/loop/check_cost_bound.py
 # Proof pins, as CI checks them; drop --check to regenerate:
 python3 tools/loop/update_kernel_exports.py --check
 python3 tools/loop/update_inventory_spec_corpus.py --check
-python3 tools/loop/update_smt_proof_bindings.py --check
-python3 tools/loop/update_proof_manifest.py --check
 python3 tools/loop/update_proof_records.py --check
 python3 tools/loop/firth_run.py check <file.firth>
 python3 tools/loop/firth_run.py run <file.firth> --entry <word> --stack '[...]'
@@ -148,28 +147,21 @@ CI is authoritative.
 
 ## Pitfalls
 
-- **Governed proof modules.** `lake test` checks the built `.olean` hashes of
-  the modules in `governedProofModules` (`src/elaborator/Firth/Refinement.lean`)
-  against `src/elaborator/refinement-proof-module.sha256`. After changing one,
-  run `lake build && python3 tools/loop/update_proof_manifest.py`, or the gate
-  fails with "refinement proof-module hash is unavailable".
 - **Proof records.** A Lean proof about an exported word counts as evidence
   only once `src/proofs/contracts.json` names it and
   `python3 tools/loop/update_proof_records.py` records it in
   `src/proofs/records.json`, bound to the body digests of the words it covers.
-- **Regenerated pins conflict between parallel PRs.** The SMT source envelope
-  hashes every `src/**.lean`, so even a test edit moves it. The second PR to
-  merge merges `main`, then regenerates in order: `lake build` (the
-  exporter needs a current binary), kernel exports, inventory spec corpus,
-  SMT bindings, `lake build`, proof manifest, `lake build`, proof records.
-  Two pins have
-  no script. `tools/loop/mvp_agent_manifest.toml` holds the `sha256` of
-  the agent guide and the three `src/agent` interface files it lists
-  (`check_mvp_agent_inputs.py`), so update them by hand with `sha256sum`.
-  `src/runtime/vm/fixtures/kernel.tsv` is the output of
-  `lake exe firthVmFixtures` (`check_kernel_fixtures.sh`), so regenerate it
-  after a build when that check fails. Then check for conflict markers and
-  get re-approval (rule 14).
+- **Regenerated pins.** The remaining pins move only when what they pin
+  changes: an exported source or the compiler (kernel exports), the
+  inventory corpus (spec corpus), a proof, contract or covered word (proof
+  records), the interpreter's kernel fixtures (`kernel.tsv`). When a merge
+  of `main` leaves one stale, regenerate in this order: `lake build` (the
+  exporter needs a current binary), `update_kernel_exports.py`,
+  `update_inventory_spec_corpus.py`, `lake build`,
+  `update_proof_records.py`. `src/runtime/vm/fixtures/kernel.tsv` is the
+  output of `lake exe firthVmFixtures` (`check_kernel_fixtures.sh`), so
+  regenerate it after a build when that check fails. Then check for
+  conflict markers and get re-approval (rule 14).
 - **The MVP gate** (`mvp_agent_gate.py`) is a regression check that the
   corpus still builds and runs. It is not evidence for S5 or S7.
 - **The S7 eval** measures S7 and the MVP agent authoring row. Its protocol
@@ -182,7 +174,8 @@ CI is authoritative.
   say so in the PR, and record in the run's notes which version its authors
   saw.
 - `tools/loop/` holds the runner and product checks; it kept its name
-  because `src/` refers to its paths. `archive/loop/` is frozen (rule 5).
+  because `src/` refers to its paths. `archive/loop/` and `archive/smt/` are
+  frozen (rule 5; `archive/smt/README.md`).
 
 ## Conventions
 

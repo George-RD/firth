@@ -1,6 +1,6 @@
 ---
 node: firth.toolchain.agent
-status: open
+status: done
 created: 2026-09-29
 ---
 
@@ -25,3 +25,9 @@ agree.
   three kinds at once.
 - Add a test with a refinement builder whose obligation the edited word fails,
   so the sentence cannot claim more than was run (planted failure).
+
+## Closed
+
+- 15 December 2026: superseded. The `PipelineConfig.refinementBuilder` seam it
+  describes was removed with the SMT stack (`todo.archive-smt-and-pins`), so a
+  hint's "checks" now means exactly the erasure and type checking that run.
