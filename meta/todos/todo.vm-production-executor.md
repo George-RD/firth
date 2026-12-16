@@ -104,16 +104,20 @@ adds `src/runtime/vm/src/production.rs`):
   `execute_diagnostic_entry` or `execute_report_entry` compares the two
   executors, except a run the conformance executor stops at
   `MAX_CALL_DEPTH`, which the production executor does not have, and runs
-  through `execute_active_report`, which is not hooked. A corpus of 65
-  cases (the kernel fixtures, whole programs, faults with their written trap
-  codes, World uses, a capture read twice, `dip` bodies ending in tail
-  calls, a linear capture left by a tail call) compares them and checks the
-  production result against independently written expected results; six
-  planted defects (a wrong `roll`, a kernel charge for `PUSH_CAPTURE`, a
-  capture always moved, a `dip` restore dropped on a tail call, a tail
-  transfer out of a frame owning linear captures, a fault location dropped)
-  each fail it. A seeded generator of structured programs (2 seeds, 2,000
-  programs each) compares the two and rejects all six defects.
+  through `execute_active_report`, which is not hooked. The comparison
+  requires the conformance trap location wherever the production executor
+  found the trap at an instruction. A corpus of 66 cases (the kernel
+  fixtures, whole programs, faults with their written trap codes and some
+  with their written locations, World uses, a linear value duplicated, a
+  capture read twice, `dip` bodies ending in tail calls, a linear capture
+  left by a tail call) compares them and checks the production result
+  against independently written expected results; seven planted defects (a
+  wrong `roll`, a kernel charge for `PUSH_CAPTURE`, a capture always moved,
+  a `dip` restore dropped on a tail call, a tail transfer out of a frame
+  owning linear captures, a primitive fault's location dropped, a resource
+  fault's location dropped) each fail it. A seeded generator of structured
+  programs (2 seeds, 2,000 programs each) compares the two and rejects all
+  seven defects.
   `tools/loop/check_vm_executor_agreement.py` compiles, with the Lean
   adapters, every case of `examples/programs/cases.json` (which covers
   every program under `examples/programs`), the `examples/mvp/*.tests.json`

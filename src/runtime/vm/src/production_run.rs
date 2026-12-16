@@ -63,12 +63,20 @@ impl ProdMachine<'_> {
                 .iter()
                 .any(|slot| self.program.slot_usage(&self.code, slot) == Usage::Linear)
         {
+            #[cfg(test)]
+            {
+                self.unlocated_at_end = true;
+            }
             return Err(Halt::Trap(VmError::ResourceFault, None));
         }
         if self.current.flags & RESTORE_DIP != 0 {
             let saved = self.dips.pop().ok_or(Halt::Trap(VmError::StackFault, None))?;
             if self.stack.try_reserve(1).is_err() {
                 self.dips.push(saved);
+                #[cfg(test)]
+                {
+                    self.unlocated_at_end = true;
+                }
                 return Err(Halt::Trap(VmError::AllocationFailure, None));
             }
             self.stack.push(saved);
@@ -189,6 +197,13 @@ impl ProdMachine<'_> {
     /// Validation shared by `DUP`, `DROP` and `PICK`: the value must be one
     /// that may be copied or discarded.
     fn ensure_many(&self, index: usize) -> Result<(), Halt> {
+        #[cfg(test)]
+        if self.mutant == Some(ProductionMutant::DroppedResourceLocation)
+            && (matches!(self.stack[index], ProdSlot::World)
+                || self.usage(&self.stack[index]) == Usage::Linear)
+        {
+            return Err(Halt::Trap(VmError::ResourceFault, None));
+        }
         match &self.stack[index] {
             ProdSlot::World => Err(self.trap(VmError::ResourceFault)),
             slot if self.usage(slot) == Usage::Linear => Err(self.trap(VmError::ResourceFault)),
@@ -767,9 +782,11 @@ fn payload_bytes(slot: &ProdSlot) -> u64 {
     let quote = match slot {
         ProdSlot::Bytes(bytes) | ProdSlot::Prim { bytes, .. } => return bytes.len() as u64,
         ProdSlot::Dyn(quote) => quote,
-        ProdSlot::Int(_) | ProdSlot::Bool(_) | ProdSlot::Quote(_) | ProdSlot::World | ProdSlot::Taken => {
-            return 0;
-        }
+        ProdSlot::Int(_)
+        | ProdSlot::Bool(_)
+        | ProdSlot::Quote(_)
+        | ProdSlot::World
+        | ProdSlot::Taken => return 0,
     };
     let mut total = 0_u64;
     let mut pending: Vec<&ProdSlot> = quote.captures.iter().collect();

@@ -126,6 +126,12 @@ pub struct ProductionReport {
     /// initial stack or a primitive's outputs. A measure of copying, not part
     /// of the cost model.
     pub copied_bytes: u64,
+    /// Test builds only: whether a trap without a location was found when a
+    /// frame or the run ended (`leave_frame`, `terminal`), the only places a
+    /// trap in a run has no faulting instruction. The cross-check accepts a
+    /// missing location only then.
+    #[cfg(test)]
+    pub(crate) unlocated_at_end: bool,
 }
 
 /// A planted defect, for showing that the agreement tests reject a wrong
@@ -148,6 +154,9 @@ enum ProductionMutant {
     /// An index fault in a sequence primitive is reported without its
     /// location.
     DroppedFaultLocation,
+    /// `DUP`, `DROP` or `PICK` of the World marker or a linear value is
+    /// reported without its location.
+    DroppedResourceLocation,
 }
 
 /// One stack value inside the production executor. Scalars and sequences are
@@ -323,6 +332,8 @@ fn refused(error: VmError) -> ProductionReport {
         cost: ProductionCost::default(),
         world: WorldState::new(),
         copied_bytes: 0,
+        #[cfg(test)]
+        unlocated_at_end: false,
     }
 }
 
@@ -470,6 +481,8 @@ impl ProductionProgram {
             copied_bytes: 0,
             #[cfg(test)]
             mutant,
+            #[cfg(test)]
+            unlocated_at_end: false,
         };
         // The root frame counts against the frame budget, so a budget of
         // zero frames stops the run before its first instruction.
@@ -479,7 +492,14 @@ impl ProductionProgram {
             ProductionStatus::Limit(ProductionLimit::Stack)
         } else {
             match machine.run() {
-                Ok(()) => machine.terminal(),
+                Ok(()) => {
+                    let status = machine.terminal();
+                    #[cfg(test)]
+                    {
+                        machine.unlocated_at_end = matches!(status, ProductionStatus::Trap { .. });
+                    }
+                    status
+                }
                 Err(Halt::Trap(error, location)) => ProductionStatus::Trap { error, location },
                 Err(Halt::Limit(limit)) => ProductionStatus::Limit(limit),
             }
@@ -495,6 +515,8 @@ impl ProductionProgram {
             cost: machine.cost,
             world: machine.world,
             copied_bytes: machine.copied_bytes,
+            #[cfg(test)]
+            unlocated_at_end: machine.unlocated_at_end,
         }
     }
 
@@ -831,4 +853,7 @@ struct ProdMachine<'p> {
     copied_bytes: u64,
     #[cfg(test)]
     mutant: Option<ProductionMutant>,
+    /// See `ProductionReport::unlocated_at_end`.
+    #[cfg(test)]
+    unlocated_at_end: bool,
 }

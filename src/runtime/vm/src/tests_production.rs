@@ -30,12 +30,20 @@
         expected: Option<Vec<Value>>,
         /// The trap code a fault case must stop with, written by hand.
         trap: Option<&'static str>,
+        /// The faulting instruction (word, pc) a fault case must report,
+        /// written by hand.
+        location: Option<(&'static str, usize)>,
     }
 
     impl ProductionCase {
         fn traps(mut self, code: &'static str) -> Self {
             self.trap = Some(code);
             self.expected = None;
+            self
+        }
+
+        fn at(mut self, word: &'static str, pc: usize) -> Self {
+            self.location = Some((word, pc));
             self
         }
     }
@@ -73,6 +81,7 @@
             stack,
             expected: Some(expected),
             trap: None,
+            location: None,
         }
     }
 
@@ -89,6 +98,7 @@
             stack,
             expected,
             trap: None,
+            location: None,
         }
     }
 
@@ -114,6 +124,7 @@
                 stack: fixture.initial_stack,
                 expected,
                 trap: None,
+            location: None,
             });
         }
         for n in [0, 1, 10, 2000] {
@@ -204,7 +215,7 @@
             &[("main", "pushi:9 prim:intSeqEmpty pushi:7 prim:intSeqPush pushi:3 prim:intSeqAt")],
             vec![],
             None,
-        ).traps("primitive-fault"));
+        ).traps("primitive-fault").at("main", 5));
         cases.push(case(
             "set-out-of-range-nested",
             &[(
@@ -259,7 +270,7 @@
             &[("main", "pushi:1 prim:makeWorld dup")],
             vec![],
             None,
-        ).traps("resource-fault"));
+        ).traps("resource-fault").at("main", 2));
         cases.push(case(
             "world-twice",
             &[("main", "prim:makeWorld prim:makeWorld")],
@@ -322,6 +333,21 @@
             vec![],
             vec![Value::Int(1), Value::Int(10), Value::Int(1), Value::Int(10)],
         ));
+        // `DUP` of a linear value (a tag-1 primitive value) from the initial
+        // stack faults at that instruction.
+        cases.push(
+            raw_case(
+                "linear-dup",
+                main_image(vec![instruction(Op::Dup, None)]),
+                vec![Value::PrimitiveValue {
+                    tag: 1,
+                    bytes: Vec::new(),
+                }],
+                Vec::new(),
+            )
+            .traps("resource-fault")
+            .at("main", 0),
+        );
         // A quotation that owns a linear capture its body never reads, and
         // whose last instruction would be a tail transfer (a `call`, then a
         // word call): the frame must still end and find the capture
@@ -457,6 +483,16 @@
             };
             written("trap", Some(code), found)?;
         }
+        if let Some((word, pc)) = case.location {
+            let found = match &production.status {
+                ProductionStatus::Trap {
+                    location: Some(location),
+                    ..
+                } => Some((location.word.as_str(), location.pc)),
+                _ => None,
+            };
+            written("location", Some((word, pc)), found)?;
+        }
         compare_production(&conformance, &production, false)
     }
 
@@ -474,7 +510,7 @@
         // `deep 200` and the 2000-element sum are inside the conformance
         // executor's bounds; nothing in the corpus is compared one-sidedly.
         assert!(one_sided.is_empty(), "{one_sided:?}");
-        assert_eq!(corpus.len(), 65);
+        assert_eq!(corpus.len(), 66);
     }
 
     #[test]
@@ -521,13 +557,14 @@
         }
     }
 
-    const MUTANTS: [ProductionMutant; 6] = [
+    const MUTANTS: [ProductionMutant; 7] = [
         ProductionMutant::ShallowRoll,
         ProductionMutant::ChargedCapture,
         ProductionMutant::AlwaysMove,
         ProductionMutant::DroppedDipRestore,
         ProductionMutant::TailOutOfLinear,
         ProductionMutant::DroppedFaultLocation,
+        ProductionMutant::DroppedResourceLocation,
     ];
 
     /// Planted defects (AGENTS.md rule 9): with any one, the corpus

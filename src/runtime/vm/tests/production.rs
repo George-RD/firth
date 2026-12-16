@@ -223,11 +223,7 @@ fn a_set_loop_on_a_captured_sequence_copies_nothing() {
             "main",
             "prim:intSeqEmpty roll:2 word:fill quote swap word:lp",
         ),
-        (
-            "fill",
-            "dup pushi:0 prim:eqInt pushq:[ drop ] \
-             pushq:[ pushi:1 prim:subInt swap pick:1 prim:intSeqPush swap word:fill ] if",
-        ),
+        programs::FILL,
         (
             "lp",
             "dup pushi:0 prim:eqInt pushq:[ drop ] \

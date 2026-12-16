@@ -21,7 +21,7 @@ pub const SUM_TO: &[(&str, &str)] = &[
 
 /// `fill`: `xs n -- xs'`, appending n-1, n-2, ..., 0. The sequence is held
 /// once (moved by `SWAP`, never copied), so each append is constant time.
-const FILL: (&str, &str) = (
+pub const FILL: (&str, &str) = (
     "fill",
     "dup pushi:0 prim:eqInt pushq:[ drop ] \
      pushq:[ pushi:1 prim:subInt swap pick:1 prim:intSeqPush swap word:fill ] if",
