@@ -64,8 +64,11 @@ December 2026.
 
 ## Progress
 
-15 December 2026, branch `claude/archive-smt-and-pins` (PR #265). Evidence
-below is from local runs on that branch; CI has not yet run on its head.
+15 and 16 December 2026, branch `claude/archive-smt-and-pins` (PR #265).
+Evidence below is from local runs on that branch: the S7 digest comparison
+and the differential harness on 15 December (at 3c4d434), the other checks
+again on 16 December after merging `main` at 763006d. CI has not yet run on
+its head.
 
 - Archived with `git mv` under `archive/smt/` at their old paths:
   `src/smt/**`, `src/elaborator/Firth/Refinement.lean`, its three test
