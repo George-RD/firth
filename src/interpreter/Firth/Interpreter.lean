@@ -152,7 +152,8 @@ structure PrimitiveSpec where
   output : StackType
   delta : Stack → Option Stack
   /-- A partial primitive may fault on a well-typed stack (an out-of-range
-  sequence index to read or replace, or a zero divisor); `delta` is then `none` and execution stops with a
+  sequence or text index to read or replace, a text range out of order or
+  past the end, a byte outside 0 to 255, or a zero divisor); `delta` is then `none` and execution stops with a
   primitive fault. Every other primitive must be total on its typed input,
   and progress is stated with that exception only. -/
   faults : Bool := false

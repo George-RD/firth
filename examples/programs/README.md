@@ -1,7 +1,7 @@
 # Example programs
 
 Small programs that use arithmetic, comparison, conditionals, tail-recursive
-loops and sequences. `check_programs.py` runs every case in `cases.json` through the checker
+loops, sequences and text. `check_programs.py` runs every case in `cases.json` through the checker
 and compiler, then on both the VM and the reference interpreter, and fails
 unless both hosts agree and produce the expected stack.
 
@@ -115,6 +115,47 @@ from the word's signature:
 
 ```sh
 python3 tools/loop/firth_run.py run examples/programs/sequences.firth --entry sum --stack '[[4, 5, 6]]'
+```
+
+## Text
+
+A `Text` is a sequence of bytes, each from 0 to 255. A string literal is the
+UTF-8 bytes of its characters, so `"héllo"` is six bytes: `é` is the two
+bytes 195 169. A text is an ordinary value, used any number of times, and
+every primitive returns a new one. `text.firth` has a word for each
+primitive, counts the spaces in a text with a loop, and reverses a text one
+byte at a time.
+
+```
+"héllo"                    \ -- Text         (escapes: \\ \" \n \r \t)
+'a'                        \ -- Int          (the code point, 97)
+t prim text.len            \ Text -- Int     (bytes, not characters: "héllo" gives 6)
+t i prim text.at           \ Text Int -- Int (the byte at i, 0 to 255)
+t s e prim text.slice      \ Text Int Int -- Text   (bytes s up to but not including e)
+a b prim text.concat       \ Text Text -- Text      (a, then b)
+a b prim text.eq           \ Text Text -- Bool
+a b prim text.lt           \ Text Text -- Bool      (a before b, byte by byte)
+t prim text.to-bytes       \ Text -- Seq Int
+xs prim text.from-bytes    \ Seq Int -- Text
+```
+
+`text.at` with a negative index or one at or past the length,
+`text.slice` unless `0 <= s <= e <= length`, and `text.from-bytes` on an
+element outside 0 to 255 trap with `primitive-fault` on both hosts.
+`text.lt` compares bytes as 0 to 255 and puts a proper prefix first, so
+`"ab"` comes before `"abc"` and `"Z"` before `"a"`. Only an ASCII character
+is a single byte: `'a'` equals the byte `"a" 0 prim text.at`, but `'é'` is
+233 and `"é"` holds 195 and 169. Slicing can cut a character in two, so a
+text need not be UTF-8. Each text primitive costs one step, however long its
+operands: the cost counts steps, not bytes.
+
+On the command line and in `cases.json` a text is a JSON string. Bytes that
+are not UTF-8 are written `{"bytes": [255, 0]}`, and a result prints that
+way exactly when its bytes are not UTF-8:
+
+```sh
+python3 tools/loop/firth_run.py run examples/programs/text.firth --entry count-spaces --stack '["a b  c"]'
+python3 tools/loop/firth_run.py run examples/programs/text.firth --entry reverse --stack '["héllo"]'
 ```
 
 ## Standard library

@@ -68,7 +68,7 @@ def main : IO Unit := do
   expectError "unchecked kernel"
     "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.9\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.9\",\"fuel\":1}"
   expectError "unsupported Gamma"
-    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.9\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.9\",\"fuel\":1}"
+    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.10\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.10\",\"fuel\":1}"
 
 end Firth.ReferenceRunTest
 

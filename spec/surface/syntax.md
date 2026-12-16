@@ -54,6 +54,23 @@ and each must be a literal token, not an item to run
 sequences are `prim seq-int.empty` and `prim seq-bool.empty`. Elements may be
 negative, as integer literals may.
 
+A string literal `"..."` elaborates to one `lit c` of type `Text`, whose value
+is the UTF-8 bytes of the characters between the quotes, after the escapes
+`\\`, `\"`, `\n`, `\r` and `\t` are replaced by a backslash, a quote, a
+newline (byte 10), a return (13) and a tab (9). `"héllo"` is six bytes, not
+five: a character outside ASCII is more than one byte. `""` is the empty text.
+A `Text` is a sequence of bytes and need not be UTF-8: `prim text.slice` can
+cut a character in two. Its primitives work on bytes: `prim text.len` counts
+bytes, and `prim text.at` gives the byte at an index, an `Int` from 0 to 255.
+The text primitives are `prim text.len`, `.at`, `.slice`, `.concat`, `.eq`,
+`.lt` (bytewise order, a proper prefix first), `.to-bytes` (to `Seq Int`) and
+`.from-bytes` (from `Seq Int`; an element outside 0 to 255 faults).
+
+A character literal `'a'` elaborates to the `Int` of its Unicode code point:
+`'a'` is 97 and `'é'` is 233. It is a byte, and so equal to what `prim
+text.at` reads from a text, only for an ASCII character (code point below
+128); `'é'` is two bytes, 195 169, in a text.
+
 Comments are erased before parsing. A line comment begins with `\` and ends
 at the newline. A block comment begins with `(*` and ends with the first
 `*)`; block comments do not nest. Comment delimiters inside strings and
@@ -345,7 +362,7 @@ The chosen v0.1 annotation is a parenthesised effect at the word boundary:
                        [ "{" , predicate , { "," , predicate } , "}" ] ;
 
 A stack effect may declare only the types a program can make a value of:
-`Int`, `Bool`, `Seq Int` and `Seq Bool`, and the effect types `World`,
+`Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, and the effect types `World`,
 `Handle` and `Bytes` that the world primitives thread. A stack effect naming anything else, `Seq` with no element
 type, or the target spellings `SeqInt` and `SeqBool`, is refused with
 `firth.type.unknown-type` at that type (`dec.source-type-names`).

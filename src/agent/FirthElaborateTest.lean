@@ -112,7 +112,7 @@ def main : IO Unit := do
       \"language_version\":\"0.2\",\"gamma_version\":\"0.9\"}"
   expectError "unsupported gamma version"
     "{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\"\",\
-      \"language_version\":\"0.1\",\"gamma_version\":\"0.9\"}"
+      \"language_version\":\"0.1\",\"gamma_version\":\"0.10\"}"
 
 end Firth.ElaborateTest
 

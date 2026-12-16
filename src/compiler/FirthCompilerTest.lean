@@ -449,7 +449,7 @@ def main : IO Unit := do
       ++ "}],\"gamma_version\":\"0.9\",\"target_version\":\"0.1\"}")
   expectError "unsupported gamma version"
     (("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],"
-      ++ "\"gamma_version\":\"0.9\",\"target_version\":\"0.1\"}"))
+      ++ "\"gamma_version\":\"0.10\",\"target_version\":\"0.1\"}"))
   expectError "unsupported target version"
     (("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],"
       ++ "\"gamma_version\":\"0.9\",\"target_version\":\"0.2\"}"))

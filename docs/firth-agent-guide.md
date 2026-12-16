@@ -113,12 +113,24 @@ The reserved kernel atoms are `dup`, `drop`, `swap`, `dip`, `call`, `compose`,
 must be present in the execution adapter's validated Gamma profile. A literal
 is always a replayable `many` value. It cannot introduce a linear resource.
 
-The grammar accepts character and string tokens, but a program may use them
-only when the Gamma profile declares corresponding nominal sorts and literal
-types. The guide's MVP profile permits source-visible `Int`, `Bool`, `Handle`,
-and `Bytes` values, plus the hidden linear `World` token used by effectful
-primitives. The gate validates the same profile in the companion manifest.
-Examples therefore use integer and Boolean literals only.
+A string literal `"héllo"` is a `Text` value: the UTF-8 bytes of its
+characters, after escapes, so `"héllo"` is six bytes long. A `Text` is a
+sequence of bytes, from 0 to 255 each, and need not be UTF-8. Its primitives
+work on bytes: `prim text.len` (`Text -- Int`), `prim text.at` (`Text Int --
+Int`, the byte at an index), `prim text.slice` (`Text Int Int -- Text`, bytes
+from start up to but not including end), `prim text.concat`, `prim text.eq`
+and `prim text.lt` (bytewise order, a proper prefix first), `prim
+text.to-bytes` (`Text -- Seq Int`) and `prim text.from-bytes` (`Seq Int --
+Text`). An index out of range, a slice unless `0 <= start <= end <= length`,
+and a byte outside 0 to 255 trap with `primitive-fault`. A character literal
+`'a'` is the `Int` of its code point (97); only an ASCII character is a single
+byte, so `'a'` equals `"a" 0 prim text.at` but `'é'` (233) is not a byte of
+`"é"` (195 169).
+
+The guide's MVP profile permits source-visible `Int`, `Bool`, `Seq Int`,
+`Seq Bool`, `Text`, `Handle` and `Bytes` values, plus the hidden linear
+`World` token used by effectful primitives. The gate validates the same
+profile in the companion manifest.
 
 ## 3. Stack effects
 
@@ -358,8 +370,9 @@ request.
 For each application:
 
 1. Write a source file containing only the syntax in this guide and primitive
-names permitted by the validated MVP Gamma profile (`Int`, `Bool`, `Handle`,
-`Bytes`; effectful primitives additionally consume hidden `World`).
+names permitted by the validated MVP Gamma profile (`Int`, `Bool`, `Seq Int`,
+`Seq Bool`, `Text`, `Handle`, `Bytes`; effectful primitives additionally
+consume hidden `World`).
 2. Declare every word's complete boundary effect before writing its body.
 3. Run the validated elaboration adapter. Its logical contract is
 `firth.elaborate.v1`; a successful result is a checked word dictionary and
