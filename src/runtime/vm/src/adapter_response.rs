@@ -403,8 +403,78 @@ fn observation_json(
     ])
 }
 
-/// Runs one decoded request and renders its `firth.observation.v1` response.
+/// The response to a production request (`target-spec.md`, "Production
+/// executor"): no trace and no frames. `status` is `success`, `trap` (with
+/// the conformance executor's trap code and subcode, and the faulting
+/// instruction's `location` where the executor knows it) or `limit` (with
+/// the limit reached); `cost` carries the same `steps`, `total` and `kernel`
+/// counters as a conformance observation, and `verification` the same
+/// admission label.
+fn production_json(request_id: &str, report: &ProductionReport, registry: &PrimitiveRegistry) -> Json {
+    let (status, trap, subcode, limit, location) = match &report.status {
+        ProductionStatus::Complete => ("success", Json::Null, Json::Null, Json::Null, Json::Null),
+        ProductionStatus::Trap { error, location } => (
+            "trap",
+            Json::Str(String::from(error.stable_code())),
+            Json::Str(String::from(error.stable_subcode())),
+            Json::Null,
+            location.as_ref().map_or(Json::Null, |location| {
+                Json::Object(vec![
+                    (String::from("word"), Json::Str(location.word.clone())),
+                    (String::from("pc"), Json::Int(location.pc as i64)),
+                    (
+                        String::from("image_version"),
+                        Json::Int(location.image_version as i64),
+                    ),
+                ])
+            }),
+        ),
+        ProductionStatus::Limit(limit) => (
+            "limit",
+            Json::Null,
+            Json::Null,
+            Json::Str(String::from(limit.canonical())),
+            Json::Null,
+        ),
+    };
+    Json::Object(vec![
+        (String::from("request_id"), Json::Str(String::from(request_id))),
+        (String::from("executor"), Json::Str(String::from("production"))),
+        (String::from("status"), Json::Str(String::from(status))),
+        (String::from("stack"), stack_json(&report.stack, registry)),
+        (
+            String::from("cost"),
+            Json::Object(vec![
+                (String::from("steps"), Json::Int(report.cost.steps as i64)),
+                (String::from("total"), Json::Int(report.cost.total as i64)),
+                (String::from("kernel"), Json::Int(report.cost.kernel as i64)),
+            ]),
+        ),
+        (String::from("trap"), trap),
+        (String::from("trap_subcode"), subcode),
+        (String::from("location"), location),
+        (String::from("limit"), limit),
+        (
+            String::from("world_observation"),
+            world_json(report.world.observation()),
+        ),
+        (String::from("verification"), verification_json()),
+    ])
+}
+
+/// Runs one decoded request and renders its `firth.observation.v1` response,
+/// or, for a production request, the production response.
 pub fn run_vm_request(request: &VmRunRequest, registry: &PrimitiveRegistry) -> Json {
+    if let Some(limits) = request.production {
+        let report = execute_production(
+            &request.image,
+            &request.entry,
+            request.initial_stack.clone(),
+            registry,
+            limits,
+        );
+        return production_json(&request.request_id, &report, registry);
+    }
     match execute_diagnostic_entry(
         &request.image,
         &request.entry,
