@@ -4,6 +4,14 @@ status: open
 created: 2026-10-13
 ---
 
+Replaced on 15 December 2026 (`dec.real-software-direction`). Both of its
+criteria below are carried by `todo.data-declarations-and-match`. Two other
+todos bear on it: `todo.first-class-data` makes a record one stack slot,
+which is what lets a quotation handle it, and
+`todo.quotation-typed-parameters` covers a quotation passed as a parameter.
+This file is kept as the record of where the need was found, and it closes
+with `todo.data-declarations-and-match`.
+
 ## Goal
 
 Let a quotation apply structural atoms (`dup`, `drop`, `swap`, `dip`, `quote`) to a

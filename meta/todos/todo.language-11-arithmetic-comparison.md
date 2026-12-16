@@ -58,6 +58,10 @@ Deliver the portable arithmetic and comparisons required by allocation.
   choose the reason code as well as the amount, so a `min` call would add a
   comparison without removing one. S4 therefore stays open
   (`docs/roadmap.md`): the M1 component does not yet use the library.
+- 15 December 2026: `dec.int64-arithmetic` is accepted, option 2
+  (`dec.real-software-direction` section 7). Still open: the change itself,
+  in its own PR with everything option 2 lists, and the VM overflow trap
+  among the example cases.
 
 ## Traceability
 

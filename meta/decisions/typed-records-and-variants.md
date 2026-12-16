@@ -2,10 +2,25 @@
 id: dec.typed-records-and-variants
 nodes: [firth.language.surface, firth.language.types, firth.toolchain.elaborator, firth.toolchain.compiler, firth.ecosystem.stdlib]
 status: accepted
-related: [dec.multi-file-imports, dec.source-type-names, dec.locals-input-order, dec.kernel-spec-freeze, dec.agent-development-rules]
+related: [dec.multi-file-imports, dec.source-type-names, dec.locals-input-order, dec.kernel-spec-freeze, dec.agent-development-rules, dec.real-software-direction]
 date: 2026-10-13
 ---
 # Typed records and results: surface types that erase to the stack
+
+> **Superseded in part on 15 December 2026** by
+> `dec.real-software-direction` sections 2 and 11. Erasure to the flat
+> stack no longer applies: records and variants become first-class values
+> in `Γ`. With it go the refusals erasure forced (recursive types, a
+> sequence of records that hold sequences, a structural atom applied to a
+> composite inside a quotation), the slot-by-slot treatment of record
+> locals, the flat host boundary, the erased costs and the work order. The
+> sections that describe those are marked below and kept as the record.
+> The declaration syntax, the naming rules, the generated operation names
+> and the nominal checks stand; `todo.data-declarations-and-match` extends
+> the syntax with type parameters, which this record does not have. One
+> declaration rule changes: `^linear` on a record field, which this record
+> allows on a base type, is refused while a data value holds no linear
+> value (`dec.real-software-direction` section 2).
 
 ## Context
 
@@ -29,6 +44,8 @@ The question this record has to answer first is whether that needs a kernel
 change, since the kernel is frozen (`AGENTS.md` rule 7).
 
 ## Answer: no kernel change
+
+_Superseded on 15 December 2026 by `dec.real-software-direction`; kept as the record._
 
 Records and results are **surface types that erase to flat stack values**.
 The kernel gets no new atom, type, typing rule or semantic rule, and `Γ`
@@ -200,6 +217,8 @@ of `dec.multi-file-imports`; `firth.name.not-exported` applies to types. A
 type's canonical key, like a word's, does not depend on who imports it.
 
 ### Erasure
+
+_Superseded on 15 December 2026 by `dec.real-software-direction`; kept as the record._
 
 Widths. The **flat form** of a type is a list of kernel types:
 
@@ -410,6 +429,8 @@ above has a planted-bug test showing the check can fail (`AGENTS.md` rule 9).
 
 ### Host boundary
 
+_Superseded on 15 December 2026 by `dec.real-software-direction`; kept as the record._
+
 The host and the VM see the erased stack. A word over `Request` takes two
 `Int`s, a word over `Seq Request` takes one `Seq Int` per field. A variant
 is its payload slots then its tags. The input and output stacks of
@@ -434,6 +455,8 @@ changes nothing in the language: `todo.host-record-values` records it.
 
 ### Costs
 
+_Superseded on 15 December 2026 by `dec.real-software-direction`; kept as the record._
+
 Erasure emits straight-line code of length linear in the width of the
 types involved: a constructor or field read costs `O(width)` steps, a
 `match` `O(cases + total payload width)` executed steps, a `T.seq.at`
@@ -448,6 +471,8 @@ not a claim of this record. Erased code is the code one would write by hand
 for the flat stack; the implementation PRs measure it on the examples.
 
 ### Proofs
+
+_Superseded on 15 December 2026 by `dec.real-software-direction`; kept as the record._
 
 Contracts and proofs are stated over the erased words and the flat stack
 (`WordContract`, `.Holds`), as for locals. Nothing in `src/proofs/` needs to
@@ -469,6 +494,8 @@ claimed. If one is wanted it would extend `erase_sound`
 
 ### Work, in order
 
+_Superseded on 15 December 2026 by `dec.real-software-direction`; kept as the record._
+
 Each is its own PR, from `main`, with tests, docs and the planted-bug cases
 (rule 9), and every one that touches `src/` or `stdlib/` waits for the S7
 calibration pin PR to merge.
@@ -488,6 +515,11 @@ calibration pin PR to merge.
 `todo.language-12` stays open until all five are merged (rule 1, rule 2).
 
 ## Rejected alternatives
+
+_The first, third and last alternatives below (`Γ` base types; type
+parameters on a declaration such as `Result T E`; a `Seq` of records that
+hold sequences) were taken up on 15 December 2026 by
+`dec.real-software-direction`. The list is kept as the record._
 
 - **New `Γ` base types or a tuple/sum in the kernel** (a record is one stack
   value, projections and case analysis are primitives or atoms). Cleaner

@@ -4,6 +4,11 @@ status: open
 created: 2026-09-30
 ---
 
+Replaced on 15 December 2026 by `todo.s7-real-software-tier`
+(`dec.real-software-direction`). This file is kept as the record of where
+the need was found. The work and its acceptance criteria are in the new
+todo, and this one closes with it.
+
 # S7 baseline: the same tasks in Firth and Python
 
 Full S7 needs the same tasks in a mainstream language as the baseline

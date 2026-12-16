@@ -17,8 +17,14 @@ VM and compares three executors on every run.
 - A Lean executable `firth`, built by `lake build`, with four subcommands
   that work on a source file with imports:
   - `firth check <file>` checks it and prints diagnostics a person can read,
-    with the source line and a caret. `--json` prints the diagnostic envelope
-    as today. This closes `todo.checker-cli-text-output`.
+    with the source line and a caret, and for each diagnostic its code,
+    location (line and column) and message, and its word, expected, actual
+    and hint wherever the diagnostic has them (a lexical error has no
+    expected stack). `--json` prints the checker's diagnostic envelopes
+    unchanged, as JSON; today `tools/loop/firth_run.py check` has no such
+    mode and prints their Python repr inside one `error` string. This is
+    the text form `todo.checker-cli-text-output` asks for; that todo closes
+    when the authorship eval also uses it (`todo.s7-real-software-tier`).
   - `firth build <file> -o <image>` writes the image the VM runs.
   - `firth run <file> --entry <word> [--stack <json>]` builds and runs it on
     the Rust VM and prints the result. It does not run the Lean executors. Until
@@ -41,6 +47,12 @@ VM and compares three executors on every run.
   `firth test`, and a planted executor disagreement is reported as one.
 - `docs/getting-started.md` uses `firth` for its commands. It is an S7 input,
   and the PR says so.
+
+## Traceability
+
+`dec.real-software-direction` section 6. Replaces `todo.checker-cli-text-output`
+as the working todo for readable checker output, and carries the open tooling
+part of `todo.language-20-agent-workflow`.
 
 ## Progress
 
@@ -113,9 +125,3 @@ by hand) and `firth test examples/programs/cases.json` unless named.
 - Gaps found: `todo.compile-error-location`,
   `todo.unsupported-literal-message`, and `todo.checker-scaling` (checking
   time on very large inputs).
-
-## Traceability
-
-`dec.real-software-direction` section 6. Replaces `todo.checker-cli-text-output`
-as the working todo for readable checker output, and carries the open tooling
-part of `todo.language-20-agent-workflow`.
