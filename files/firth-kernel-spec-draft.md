@@ -104,6 +104,14 @@ Rows are rest-of-stack rows. Quantification is prenex only: row variables are
 bound at word signatures, never inside types. Higher-rank stack polymorphism,
 subtyping, and overloading are outside v0.1 to keep inference decidable.
 
+A row substitution `σ` maps each row variable to a stack type. `Σ[σ]` is `Σ`
+with every row variable `ρ` replaced by `σ(ρ)`, inside quotation types too;
+`(Σ₁ → Σ₂)[σ]` is `Σ₁[σ] → Σ₂[σ]`. `[ρ⃗ := Σ⃗]` is the substitution that
+replaces each `ρᵢ` by `Σᵢ` and leaves every other row as it is. A primitive's
+signature in `Γ` may mention any rows, and (PRIM) instantiates them all by
+`σ`; every registry of the reference `Γ` writes its signatures over the one
+row `ρ`.
+
 The usage of `β = ι^u` is `u`. Literal constants are always `many`, even when
 `Γ` contains a linear resource type. Define `literalUsage(p) = many`, after
 checking recursively that every `lit c` in `p`, including nested quotation
@@ -168,17 +176,39 @@ The program judgement is `Γ;D ⊢ p : Σ₁ → Σ₂`. Value and stack judgeme
               → Σ · [Σ₁ → Σ₃]^{u₁ ⊓ u₂}
 
 (QUOTE)     Γ;D ⊢ quote : Σ · τ → Σ · [Σ' → Σ' · τ]^{many ⊓ usage(τ)}
-            where Σ' is a fresh row
+            for any Σ'
 
 (IF)        Γ;D ⊢ if :
               Σ · Bool^many · [Σ → Σ']^many · [Σ → Σ']^many → Σ'
 
 (WORD)      D(w) = (∀ρ⃗. Σ₁ → Σ₂, _)
-            Γ;D ⊢ w : (Σ₁ → Σ₂)[ρ⃗ := Σ⃗]
+            Γ;D ⊢ w : (Σ₁ → Σ₂)[σ]        for any row substitution σ
 
 (PRIM)      π : Σ₁ → Σ₂ ∈ Γ
-            Γ;D ⊢ prim π : Σ₁ → Σ₂
+            Γ;D ⊢ prim π : (Σ₁ → Σ₂)[σ]   for any row substitution σ
 ```
+
+(WORD) and (PRIM) instantiate the rows of the declared signature, so a word
+or primitive is typed at any instance of its declared signature,
+`(Σ₁ → Σ₂)[σ]`; in particular under a stack deeper than its declared input,
+when the whole input matches one substitution, quotation types included:
+`1 2 3 prim +` types, with `+` at `(ρ · Int · Int → ρ · Int)[ρ := ρ · Int]`.
+A word's signature is closed when every row it mentions is one of its `ρ⃗`;
+a signature written in source is, since the parser refuses a row the
+signature does not bind. On a closed signature, `(Σ₁ → Σ₂)[σ]` is
+`(Σ₁ → Σ₂)[ρ⃗ := σ(ρ⃗)]`, so (WORD) is the rule
+`Γ;D ⊢ w : (Σ₁ → Σ₂)[ρ⃗ := Σ⃗]`; `σ` ranges over every row so that the
+substitution lemma of §6 holds for any dictionary. A source signature with
+no row, such as `( -- result:Int^many )`, has no kernel stack type yet
+(`todo.kernel-checked-elaboration`). (QUOTE)'s frame `Σ'` is any stack type,
+not only a row, for two separate reasons. Once a word is typed under a
+deeper stack, its unfolded body may have a `quote` whose frame is not a row.
+Independently, `x quote y quote compose` needs one, because the second
+quotation's input is the first's output. These readings are the
+errata of `dec.real-software-direction` §3 (PRIM) and
+`dec.kernel-row-instantiation` (WORD, QUOTE), recorded with the mechanised
+rules `AtomTyping.word`, `.prim` and `.quote` in
+`src/interpreter/Firth/Interpreter.lean`.
 
 The `if` branches must both be `many` and have identical stack effects. The
 unchosen branch is then safe to discard. `call` and `dip` consume their
@@ -195,14 +225,25 @@ Dictionary well-formedness requires every `D(w) = (T,p)` to satisfy
 mutual recursion. The dictionary contains no refinement specifications.
 Non-termination is expressible; the kernel guarantees safety, not totality.
 
+Literal well-formedness requires every literal constant that `Γ` types
+`Bool^many` to be a boolean, `true` or `false`, so that `if` can select a
+branch on it. Without it, a `Γ` that typed `lit 1` as `Bool` would type
+`1 [ ] [ ] if`, which has no successor and is not a primitive fault. The
+reference `Γ` meets it (`LiteralTypingSound` and
+`defaultGamma_literalTypingSound` in `src/interpreter/Firth/Progress.lean`).
+
 Primitive-signature well-formedness requires each declared `π` to have one
-typed input and output stack shape, a deterministic total delta operation on
-that shape, and ownership behaviour consistent with its usage annotations.
+typed input and output stack shape, a deterministic delta operation that maps
+every instance of the input shape to the same instance of the output shape and
+is total on it unless `π` is declared partial, and ownership behaviour
+consistent with its usage annotations. A partial primitive (`faults` in
+`PrimitiveSpec`) may have no result on a well-typed stack, such as an
+out-of-range index or a zero divisor.
 `δ_π` may return linear resources whenever its typed signature declares a
 linear result, whether or not it threads `World`; it may neither duplicate nor
 silently discard a linear value. These
-conditions, together with dictionary well-formedness and the syntax-directed
-rules, are the assumptions used by determinism and progress.
+conditions, together with literal and dictionary well-formedness and the
+syntax-directed rules, are the assumptions used by determinism and progress.
 
 ### 5. Operational Semantics
 
@@ -231,8 +272,11 @@ Small-step execution is over configurations `⟨V ∣ p⟩`. The administrative 
 `call` and `w` unfold by program concatenation. There is no return stack, so
 the semantics is a pure rewrite system. Effectful primitives thread the
 linear `World` value. `S-LIT` can therefore only push a many literal; it never
-introduces a linear resource. Terminal configurations are `⟨V ∣ ε⟩`; every other
-well-typed configuration can take a step.
+introduces a linear resource. Terminal configurations are `⟨V ∣ ε⟩`. Under a
+`Γ` and `D` that meet the literal, primitive-signature and dictionary
+well-formedness conditions of §4, every other well-typed configuration can
+take a step, except one whose next atom is a partial primitive whose `δ_π`
+has no result on the stack: that run stops there with a primitive fault.
 
 ### 6. Metatheory Obligations
 
@@ -243,8 +287,14 @@ Lean mechanisation targets zero admitted proofs (S1):
    well-typed configuration with an appropriately residual stack type. In
    particular, `S-QUOTE` preserves the captured value's usage in the resulting
    quotation ownership footprint, and `S-LIT` preserves the many-only literal
-   invariant.
-3. **Progress.** Every well-typed non-terminal configuration steps.
+   invariant. It rests on the substitution lemma: a typing derivation stays a
+   derivation when every row in it is replaced by a stack type, which is why
+   (WORD) ranges over every row and (QUOTE) over every frame.
+3. **Progress.** Under the literal, primitive-signature and dictionary
+   well-formedness conditions of §4, every well-typed non-terminal
+   configuration steps, or its next atom is a primitive declared partial
+   whose `δ_π` has no result on the stack (a primitive fault, the one way a
+   well-typed run may stop early).
 4. **At-most-once linearity safety.** Over every finite execution trace, no
    linear value is duplicated, silently discarded, or consumed by two distinct
    events. Divergence may leave a linear value live indefinitely.
@@ -332,8 +382,13 @@ signatures. R15 is enabled by keeping specifications in the elaborator.
 
 The Lean v0.1 definitions must agree with this document on the atom set,
 `Γ` versus `Σ` notation, value and stack typing, recursive quotation usage,
-the `if` many and equal-effect premises, administrative `push`, deterministic
-`δ_π` and dictionary well-formedness, finite-trace at-most-once safety,
-conditional exact-once termination, World threading, erased patch obligations,
-and the parameterised total cost table. Any mismatch is a governed erratum,
-not an implicit specification change.
+the `if` many and equal-effect premises, row substitution in (WORD) and
+(PRIM) (inside quotation types too) and (QUOTE) at any frame, administrative
+`push`, primitive-signature well-formedness (a deterministic `δ_π` that maps
+each instance of its input to the same instance of its output, total unless
+declared partial, with ownership consistent with its usages), literal and
+dictionary well-formedness, determinism, preservation and the substitution
+lemma it rests on, progress with its primitive-fault exception, finite-trace
+at-most-once safety, conditional exact-once termination, World threading,
+erased patch obligations, and the parameterised total cost table. Any
+mismatch is a governed erratum, not an implicit specification change.

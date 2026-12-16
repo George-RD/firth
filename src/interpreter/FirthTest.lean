@@ -2347,11 +2347,10 @@ theorem example_backward_adequacy_primitive_step :
     · exact .cons (.literal rfl) (.cons (.literal rfl) .empty)
     · exact ProgramTyping.cons
         (AtomTyping.prim (name := "addInt")
-          (specification :=
-            { input := .snoc (.snoc (.row "ρ") (.base .int .many))
+          ⟨{ input := .snoc (.snoc (.row "ρ") (.base .int .many))
                 (.base .int .many),
               output := .snoc (.row "ρ") (.base .int .many),
-              delta := addIntDelta }) rfl)
+              delta := addIntDelta }, StackType.row, rfl, rfl, rfl⟩)
         ProgramTyping.empty
   have hstep : HasSuccessor exampleGamma emptyDictionary defaultCosts before after := by
     refine ⟨defaultCosts.primitive "addInt", ?_⟩
@@ -2480,7 +2479,7 @@ def reqR9TypingB :
       reqR9EntryB.type.input reqR9EntryB.type.output := by
   apply ProgramTyping.cons
   · apply AtomTyping.word
-    exact ⟨reqR9EntryA, by rfl, rfl, rfl⟩
+    exact ⟨reqR9EntryA, StackType.row, by rfl, rfl, rfl⟩
   · exact ProgramTyping.empty
 
 def reqR9TypingC :
@@ -2488,7 +2487,7 @@ def reqR9TypingC :
       reqR9EntryC.type.input reqR9EntryC.type.output := by
   apply ProgramTyping.cons
   · apply AtomTyping.word
-    exact ⟨reqR9EntryB, by rfl, rfl, rfl⟩
+    exact ⟨reqR9EntryB, StackType.row, by rfl, rfl, rfl⟩
   · exact ProgramTyping.empty
 
 def reqR9BoundaryA : KernelEffectBoundary defaultGamma reqR9Dictionary

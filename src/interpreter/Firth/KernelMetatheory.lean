@@ -22,10 +22,10 @@ theorem push_program_typing {value : Value} {type : ValueType} {stack : StackTyp
       (.cons (.push value) .empty) stack (.snoc stack type) := by
   exact ProgramTyping.cons (AtomTyping.push hv) ProgramTyping.empty
 
-theorem quote_program_typing {value : Value} {type : ValueType} {row : String}
+theorem quote_program_typing {value : Value} {type : ValueType} {frame : StackType}
     (hv : ValueTyping gamma dictionary value type) :
     ProgramTyping gamma dictionary
-      (.cons (.push value) .empty) (.row row) (.snoc (.row row) type) := by
+      (.cons (.push value) .empty) frame (.snoc frame type) := by
   exact push_program_typing hv
 
 theorem quotation_capture_footprint {value : Value} {type : ValueType}
@@ -125,6 +125,183 @@ theorem stackTyping_rollAt {stack : Stack} {stackType : StackType}
             exact ⟨value, head :: rolledTail, by simp [rollOut, rolled], typed,
               StackTyping.cons valueTyping tailTyped⟩
 
+/-! ### Row substitution
+
+(WORD) and (PRIM) instantiate the rows of a declared signature by a row
+substitution, so preservation needs the substitution theorem: a typing
+derivation stays a derivation when every row in it is replaced. It is
+admissible, not a rule, so the judgement stays syntax directed. Each case is
+the same rule at the substituted indices; `word` and `prim` compose the two
+substitutions, and `quote` is why (QUOTE) takes any frame: substituting into a
+bare row frame gives a frame that is no longer a row. -/
+
+theorem ValueType.usage_subst (σ : RowSubst) (type : ValueType) :
+    (type.subst σ).usage = type.usage := by
+  cases type <;> rfl
+
+mutual
+  theorem ValueType.subst_comp (σ τ : RowSubst) : (type : ValueType) →
+      (type.subst σ).subst τ = type.subst (fun name => (σ name).subst τ)
+    | .base _ _ => rfl
+    | .quotation input output usage => by
+        simp only [ValueType.subst, StackType.subst_comp σ τ input,
+          StackType.subst_comp σ τ output]
+
+  /-- Substituting twice is substituting once by the composite. -/
+  theorem StackType.subst_comp (σ τ : RowSubst) : (stack : StackType) →
+      (stack.subst σ).subst τ = stack.subst (fun name => (σ name).subst τ)
+    | .row _ => rfl
+    | .snoc rest value => by
+        simp only [StackType.subst, StackType.subst_comp σ τ rest,
+          ValueType.subst_comp σ τ value]
+end
+
+mutual
+  theorem ValueType.subst_row : (type : ValueType) → type.subst StackType.row = type
+    | .base _ _ => rfl
+    | .quotation input output usage => by
+        simp only [ValueType.subst, StackType.subst_row input, StackType.subst_row output]
+
+  /-- `StackType.row` is the identity substitution. -/
+  theorem StackType.subst_row : (stack : StackType) → stack.subst StackType.row = stack
+    | .row _ => rfl
+    | .snoc rest value => by
+        simp only [StackType.subst, StackType.subst_row rest, ValueType.subst_row value]
+end
+
+mutual
+  theorem ValueType.subst_congr {σ τ : RowSubst} : (type : ValueType) →
+      (∀ name, name ∈ type.rows → σ name = τ name) → type.subst σ = type.subst τ
+    | .base _ _, _ => rfl
+    | .quotation input output usage, agree => by
+        simp only [ValueType.subst]
+        rw [StackType.subst_congr input
+            (fun name found => agree name (by simp [ValueType.rows, found])),
+          StackType.subst_congr output
+            (fun name found => agree name (by simp [ValueType.rows, found]))]
+
+  /-- A substitution matters only on the rows a type mentions. -/
+  theorem StackType.subst_congr {σ τ : RowSubst} : (stack : StackType) →
+      (∀ name, name ∈ stack.rows → σ name = τ name) → stack.subst σ = stack.subst τ
+    | .row name, agree => agree name (by simp [StackType.rows])
+    | .snoc rest value, agree => by
+        simp only [StackType.subst]
+        rw [StackType.subst_congr rest
+            (fun name found => agree name (by simp [StackType.rows, found])),
+          ValueType.subst_congr value
+            (fun name found => agree name (by simp [StackType.rows, found]))]
+end
+
+theorem StackType.pickAt_subst (σ : RowSubst) :
+    ∀ {stack : StackType} {depth : Nat} {type : ValueType},
+      stack.pickAt depth = some type → (stack.subst σ).pickAt depth = some (type.subst σ)
+  | .row _, _, _, found => by simp [StackType.pickAt] at found
+  | .snoc _ _, 0, _, found => by
+      simp only [StackType.pickAt, Option.some.injEq] at found
+      subst found
+      rfl
+  | .snoc _ _, depth + 1, _, found => by
+      simp only [StackType.pickAt] at found
+      exact StackType.pickAt_subst σ (depth := depth) found
+
+theorem StackType.rollAt_subst (σ : RowSubst) :
+    ∀ {stack rest : StackType} {depth : Nat} {type : ValueType},
+      stack.rollAt depth = some (rest, type) →
+        (stack.subst σ).rollAt depth = some (rest.subst σ, type.subst σ)
+  | .row _, _, _, _, found => by simp [StackType.rollAt] at found
+  | .snoc _ _, _, 0, _, found => by
+      simp only [StackType.rollAt, Option.some.injEq, Prod.mk.injEq] at found
+      rcases found with ⟨rfl, rfl⟩
+      rfl
+  | .snoc _ top, _, depth + 1, _, found => by
+      simp only [StackType.rollAt, Option.map_eq_some_iff] at found
+      rcases found with ⟨⟨remaining, moved⟩, inner, pairEq⟩
+      simp only [Prod.mk.injEq] at pairEq
+      rcases pairEq with ⟨rfl, rfl⟩
+      simp only [StackType.subst, StackType.rollAt, StackType.rollAt_subst σ inner,
+        Option.map_some]
+
+mutual
+  theorem ValueTyping.subst {gamma : Gamma} {dictionary : Dictionary} {value : Value}
+      {type : ValueType} (σ : RowSubst)
+      (typing : ValueTyping gamma dictionary value type) :
+      ValueTyping gamma dictionary value (type.subst σ) := by
+    cases typing with
+    | literal h => exact .literal h
+    | world => exact .world
+    | quotation bodyTyping => exact .quotation (ProgramTyping.subst σ bodyTyping)
+
+  theorem AtomTyping.subst {gamma : Gamma} {dictionary : Dictionary} {atom : Atom}
+      {input output : StackType} (σ : RowSubst)
+      (typing : AtomTyping gamma dictionary atom input output) :
+      AtomTyping gamma dictionary atom (input.subst σ) (output.subst σ) := by
+    cases typing with
+    | lit h => exact .lit h
+    | push h => exact .push (ValueTyping.subst σ h)
+    | quotation h => exact .quotation (ProgramTyping.subst σ h)
+    | dup h => exact .dup (by rw [ValueType.usage_subst]; exact h)
+    | drop h => exact .drop (by rw [ValueType.usage_subst]; exact h)
+    | swap => exact .swap
+    | pick h many =>
+        exact .pick (StackType.pickAt_subst σ h) (by rw [ValueType.usage_subst]; exact many)
+    | roll h => exact .roll (StackType.rollAt_subst σ h)
+    | call => exact .call
+    | dip => exact .dip
+    | compose => exact .compose
+    | @quote stack frame type =>
+        have quoted := AtomTyping.quote (gamma := gamma) (dictionary := dictionary)
+          (stack := stack.subst σ) (frame := frame.subst σ) (type := type.subst σ)
+        rw [ValueType.usage_subst] at quoted
+        exact quoted
+    | ifThenElse => exact .ifThenElse
+    | word h =>
+        obtain ⟨entry, τ, entryEq, rfl, rfl⟩ := h
+        exact .word ⟨entry, fun name => (τ name).subst σ, entryEq,
+          (StackType.subst_comp τ σ _).symm, (StackType.subst_comp τ σ _).symm⟩
+    | prim h =>
+        obtain ⟨specification, τ, specificationEq, rfl, rfl⟩ := h
+        exact .prim ⟨specification, fun name => (τ name).subst σ, specificationEq,
+          (StackType.subst_comp τ σ _).symm, (StackType.subst_comp τ σ _).symm⟩
+
+  /-- The substitution theorem: replacing every row of a typing derivation by
+  a stack type gives a derivation. -/
+  theorem ProgramTyping.subst {gamma : Gamma} {dictionary : Dictionary} {program : Program}
+      {input output : StackType} (σ : RowSubst)
+      (typing : ProgramTyping gamma dictionary program input output) :
+      ProgramTyping gamma dictionary program (input.subst σ) (output.subst σ) := by
+    cases typing with
+    | empty => exact .empty
+    | cons headTyping tailTyping =>
+        exact .cons (AtomTyping.subst σ headTyping) (ProgramTyping.subst σ tailTyping)
+end
+
+/-- On a closed word type the unrestricted (WORD) rule is the specification's
+`(Σ₁ → Σ₂)[ρ⃗ := Σ⃗]`: a typing of `w` is an instance by a substitution that
+moves only the declared row variables `ρ⃗`. -/
+theorem word_rule_closed {gamma : Gamma} {dictionary : Dictionary} {name : String}
+    {entry : WordEntry} {input output : StackType}
+    (entryEq : dictionary name = some entry) (closed : entry.type.Closed) :
+    AtomTyping gamma dictionary (.word name) input output ↔
+      ∃ σ : RowSubst, (∀ row, row ∉ entry.type.rowVariables → σ row = .row row) ∧
+        entry.type.input.subst σ = input ∧ entry.type.output.subst σ = output := by
+  constructor
+  · intro typing
+    cases typing with
+    | word h =>
+      obtain ⟨found, σ, foundEq, foundInput, foundOutput⟩ := h
+      rw [entryEq, Option.some.injEq] at foundEq
+      subst foundEq
+      refine ⟨fun row => if row ∈ entry.type.rowVariables then σ row else .row row,
+        fun row outside => by simp [outside], ?_, ?_⟩
+      · rw [← foundInput]
+        exact StackType.subst_congr _ fun row mentioned => by
+          simp [closed row (.inl mentioned)]
+      · rw [← foundOutput]
+        exact StackType.subst_congr _ fun row mentioned => by
+          simp [closed row (.inr mentioned)]
+  · rintro ⟨σ, _, entryInput, entryOutput⟩
+    exact .word ⟨entry, σ, entryEq, entryInput, entryOutput⟩
+
 theorem step_deterministic (gamma : Gamma) (dictionary : Dictionary)
     (costs : CostTable) (config : Config) :
     ∀ next₁ next₂,
@@ -167,12 +344,14 @@ theorem preservation_lit {literal : Literal} {stack : Stack}
       { stack := .literal literal :: stack, program := rest } := by
   exact ⟨_, _, StackTyping.cons (.literal literalTyping) stackTyping, restTyping⟩
 
+/-- `quote` preserves typing at any frame `Σ'` of the quotation it builds:
+the captured value is pushed by the body, which types at every stack. -/
 theorem preservation_quote {value : Value} {type : ValueType} {stack : Stack}
-    {stackType output : StackType}
+    {frame stackType output : StackType}
     (valueTyping : ValueTyping gamma dictionary value type)
     (stackTyping : StackTyping gamma dictionary stack stackType)
     (restTyping : ProgramTyping gamma dictionary rest
-      (.snoc stackType (.quotation (.row "ρ") (.snoc (.row "ρ") type)
+      (.snoc stackType (.quotation frame (.snoc frame type)
         (usageMeet .many type.usage))) output) :
     TypedConfig gamma dictionary
       { stack := .quotation (.cons (.push value) .empty) (quotationUsage value) :: stack,
@@ -183,11 +362,11 @@ theorem preservation_quote {value : Value} {type : ValueType} {stack : Stack}
     | world => rfl
     | quotation h => cases programUsage _ <;> rfl
   have bodyTyping : ProgramTyping gamma dictionary
-      (.cons (.push value) .empty) (.row "ρ")
-      (.snoc (.row "ρ") type) := push_program_typing valueTyping
+      (.cons (.push value) .empty) frame
+      (.snoc frame type) := push_program_typing valueTyping
   have quotationTyping : ValueTyping gamma dictionary
       (.quotation (.cons (.push value) .empty) (quotationUsage value))
-      (.quotation (.row "ρ") (.snoc (.row "ρ") type)
+      (.quotation frame (.snoc frame type)
         (usageMeet .many type.usage)) := by
     simpa [programUsage, atomUsage, usageBridge, usageMeet_many_left,
       usageMeet_many_right, usageMeet_assoc] using
@@ -212,32 +391,6 @@ theorem valueTyping_quotation_unpack {value : Value} {usage : Usage}
       ProgramTyping gamma dictionary body input output := by
   cases h
   exact ⟨_, rfl, rfl, by assumption⟩
-
-theorem preservation_quote_row {value : Value} {type : ValueType} {stack : Stack}
-    {row : String} {stackType output : StackType}
-    (valueTyping : ValueTyping gamma dictionary value type)
-    (stackTyping : StackTyping gamma dictionary stack stackType)
-    (restTyping : ProgramTyping gamma dictionary rest
-      (.snoc stackType (.quotation (.row row) (.snoc (.row row) type)
-        (usageMeet .many type.usage))) output) :
-    TypedConfig gamma dictionary
-      { stack := .quotation (.cons (.push value) .empty) (quotationUsage value) :: stack,
-        program := rest } := by
-  have bodyTyping : ProgramTyping gamma dictionary
-      (.cons (.push value) .empty) (.row row)
-      (.snoc (.row row) type) := push_program_typing valueTyping
-  have quotationTyping : ValueTyping gamma dictionary
-      (.quotation (.cons (.push value) .empty) (quotationUsage value))
-      (.quotation (.row row) (.snoc (.row row) type)
-        (usageMeet .many type.usage)) := by
-    have usageBridge : quotationUsage value = usageMeet .many type.usage := by
-      cases valueTyping with
-      | literal h => rfl
-      | world => rfl
-      | quotation h => cases programUsage _ <;> rfl
-    simpa [programUsage, atomUsage, usageBridge, usageMeet_many_left,
-      usageMeet_many_right, usageMeet_assoc] using (ValueTyping.quotation bodyTyping)
-  exact ⟨_, _, StackTyping.cons quotationTyping stackTyping, restTyping⟩
 
 theorem preservation_dup {value : Value} {tail : Stack} {type : ValueType}
     {stackType output : StackType}
@@ -323,30 +476,33 @@ theorem preservation_if {branch : Program}
       { stack := tail, program := branch.append rest } :=
   ⟨_, _, tailTyping, programTyping_append branch rest branchTyping restTyping⟩
 
+/-- (S-WORD) preserves typing at every instance of the word's type: the
+body is typed at the declared type (`DictionaryWellTyped`), so by the
+substitution theorem at the instance the call was typed at. -/
 theorem preservation_word {name : String} {entry : WordEntry} {tail : Stack}
-    {middle stackType resultType : StackType}
+    {σ : RowSubst} {middle stackType resultType : StackType}
     (entryEq : dictionary name = some entry)
-    (entryInput : entry.type.input = stackType)
-    (entryOutput : entry.type.output = middle)
+    (entryInput : entry.type.input.subst σ = stackType)
+    (entryOutput : entry.type.output.subst σ = middle)
     (dictionaryWellTyped : DictionaryWellTyped gamma dictionary)
     (tailTyping : StackTyping gamma dictionary tail stackType)
     (restTyping : ProgramTyping gamma dictionary rest middle resultType) :
     TypedConfig gamma dictionary
       { stack := tail, program := entry.body.append rest } := by
-  have entryTyping := dictionaryWellTyped name entry entryEq
+  have entryTyping := (dictionaryWellTyped name entry entryEq).subst σ
   subst entryInput
   subst entryOutput
   exact ⟨_, _, tailTyping, programTyping_append entry.body rest entryTyping restTyping⟩
 
-theorem preservation_prim {name : Prim} {specification : PrimitiveSpec}
+theorem preservation_prim {name : Prim} {specification : PrimitiveSpec} {σ : RowSubst}
     {stack result : Stack} {resultType : StackType}
     (specificationEq : gamma.primitive name = some specification)
     (primitivesPreserve : PrimitivesPreserve gamma dictionary)
-    (stackTyping : StackTyping gamma dictionary stack specification.input)
+    (stackTyping : StackTyping gamma dictionary stack (specification.input.subst σ))
     (deltaEq : specification.delta stack = some result)
-    (restTyping : ProgramTyping gamma dictionary rest specification.output resultType) :
+    (restTyping : ProgramTyping gamma dictionary rest (specification.output.subst σ) resultType) :
     TypedConfig gamma dictionary { stack := result, program := rest } := by
-  exact ⟨_, _, primitivesPreserve name specification stack result specificationEq
+  exact ⟨_, _, primitivesPreserve name specification σ stack result specificationEq
     stackTyping deltaEq, restTyping⟩
 
 theorem compose_usage_runtime_eq (left right : Usage) :
@@ -465,7 +621,7 @@ theorem preservation (gamma : Gamma) (dictionary : Dictionary) (costs : CostTabl
                 rcases stackTyping_snoc_inv stackTyping with ⟨value, tail, rfl, valueTyping, tailTyping⟩
                 simp [step] at successor
                 rcases successor with ⟨rfl, rfl⟩
-                exact preservation_quote_row valueTyping tailTyping restTyping
+                exact preservation_quote valueTyping tailTyping restTyping
         | ifThenElse =>
             cases headTyping with
             | ifThenElse =>
@@ -497,7 +653,7 @@ theorem preservation (gamma : Gamma) (dictionary : Dictionary) (costs : CostTabl
         | word name =>
             cases headTyping with
             | word h =>
-                rcases h with ⟨entry, entryEq, entryInput, entryOutput⟩
+                rcases h with ⟨entry, σ, entryEq, entryInput, entryOutput⟩
                 simp [step, entryEq] at successor
                 rcases successor with ⟨rfl, rfl⟩
                 exact preservation_word (middle := _) (resultType := outputType) entryEq entryInput entryOutput
@@ -505,6 +661,7 @@ theorem preservation (gamma : Gamma) (dictionary : Dictionary) (costs : CostTabl
         | prim name =>
             cases headTyping with
             | prim h =>
+                rcases h with ⟨specification, σ, h, rfl, rfl⟩
                 simp [step, h] at successor
                 split at successor
                 case h_1 hdelta =>
@@ -590,10 +747,11 @@ mutual
     | quote => exact ⟨[], rfl⟩
     | ifThenElse => exact ⟨[], rfl⟩
     | @word name input output h =>
-        rcases h with ⟨entry, entryEq, _, _⟩
+        rcases h with ⟨entry, _, entryEq, _, _⟩
         refine ⟨[.word name entry.type], ?_⟩
         simp [resolveKernelAtomDependencies, entryEq]
-    | @prim name specification h =>
+    | @prim name input output h =>
+        rcases h with ⟨specification, _, h, _, _⟩
         refine ⟨[.primitive name specification.input specification.output], ?_⟩
         simp [resolveKernelAtomDependencies, h]
 
