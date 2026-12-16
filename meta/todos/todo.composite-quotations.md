@@ -4,13 +4,13 @@ status: open
 created: 2026-10-13
 ---
 
-Replaced on 15 December 2026 (`dec.real-software-direction`) by
-`todo.data-declarations-and-match`, which carries its two criteria,
-`todo.quotation-typed-parameters` (a quotation passed as a parameter) and
-`todo.first-class-data` (the one-slot value that makes a record in a
-quotation ordinary). This file is kept as the record of where the need was
-found. The work and its acceptance criteria are in the new todos, and this
-one closes with them.
+Replaced on 15 December 2026 (`dec.real-software-direction`). Both of its
+criteria below are carried by `todo.data-declarations-and-match`. Two other
+todos bear on it: `todo.first-class-data` makes a record one stack slot,
+which is what lets a quotation handle it, and
+`todo.quotation-typed-parameters` covers a quotation passed as a parameter.
+This file is kept as the record of where the need was found, and it closes
+with `todo.data-declarations-and-match`.
 
 ## Goal
 

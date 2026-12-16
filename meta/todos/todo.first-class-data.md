@@ -49,7 +49,8 @@ This is the value model under `todo.data-declarations-and-match`.
 - Hand-written examples: a sequence of sequences, a sequence of texts, a
   tree built from kernel-level constructors. Expected results are written
   by hand, and the VM and the reference interpreter agree on every example.
-  Planted bugs for each new check and for the new representation.
+  Each new check and the new representation has a planted bug that its
+  check rejects.
 
 In this step a data value holds no quotation and no linear value
 (`todo.data-holding-quotations`).

@@ -18,10 +18,13 @@ VM and compares three executors on every run.
   that work on a source file with imports:
   - `firth check <file>` checks it and prints diagnostics a person can read,
     with the source line and a caret, and for each diagnostic its code,
-    word, location (line and column), message, expected, actual and hint.
-    `--json` prints the diagnostic envelope as today. This is the text form
-    `todo.checker-cli-text-output` asks for; that todo closes when the
-    authorship eval also uses it (`todo.s7-real-software-tier`).
+    location (line and column) and message, and its word, expected, actual
+    and hint wherever the diagnostic has them (a lexical error has no
+    expected stack). `--json` prints the checker's diagnostic envelopes
+    unchanged, as JSON; today `tools/loop/firth_run.py check` has no such
+    mode and prints their Python repr inside one `error` string. This is
+    the text form `todo.checker-cli-text-output` asks for; that todo closes
+    when the authorship eval also uses it (`todo.s7-real-software-tier`).
   - `firth build <file> -o <image>` writes the image the VM runs.
   - `firth run <file> --entry <word> [--stack <json>]` builds and runs it on
     the Rust VM and prints the result. It does not run the Lean executors. Until

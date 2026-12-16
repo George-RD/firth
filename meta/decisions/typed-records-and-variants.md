@@ -18,9 +18,9 @@ date: 2026-10-13
 > The declaration syntax, the naming rules, the generated operation names
 > and the nominal checks stand; `todo.data-declarations-and-match` extends
 > the syntax with type parameters, which this record does not have. One
-> declaration rule changes: `^linear` on a field, which this record allows
-> on a base type, is refused while a data value holds no linear value
-> (`dec.real-software-direction` section 2).
+> declaration rule changes: `^linear` on a record field, which this record
+> allows on a base type, is refused while a data value holds no linear
+> value (`dec.real-software-direction` section 2).
 
 ## Context
 
