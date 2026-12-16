@@ -11,7 +11,6 @@ gate_path = "tools/loop/mvp_agent_gate.py"
 [inputs]
 model_only = true
 guide_path = "docs/firth-agent-guide.md"
-guide_sha256 = "f97be19429fa258bb77b10933b1511e8ddb5dbd11090570e61e2a84f0a429c89"
 interface_paths = [
   "src/agent/Firth/Agent/DiagnosticEnvelope.lean",
   "src/agent/Firth/Agent/Validation.lean",
@@ -20,17 +19,14 @@ interface_paths = [
 
 [[inputs.interface]]
 path = "src/agent/Firth/Agent/DiagnosticEnvelope.lean"
-sha256 = "e61ee6d9912a2c74f1b9a149c5be268499e5d7d7c56546de617758bdb6386bd3"
 role = "envelope-types-and-canonical-encoding"
 
 [[inputs.interface]]
 path = "src/agent/Firth/Agent/Validation.lean"
-sha256 = "4e434eeee5f151d1dd42ccc78511fc06a9a7befebfd954b95f5334110326c2da"
 role = "envelope-validation"
 
 [[inputs.interface]]
 path = "src/agent/Firth/Agent/ElaboratorDiagnostics.lean"
-sha256 = "d0d918a2a50a0e2b674c97b9ea1dd6e6ba14538b461831eef69823bbfbf841dc"
 role = "elaborator-to-envelope-adapters"
 
 [gamma]

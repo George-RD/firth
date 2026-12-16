@@ -113,10 +113,7 @@ class MvpAgentGateTests(unittest.TestCase):
         entry: dict[str, object] = {
             "name": f"app{index}",
             "source_path": f"examples/mvp/app{index}.firth",
-            "source_sha256": sha256(APPLICATION),
             "transcript_path": f"meta/sources/app{index}.md",
-            "transcript_output_sha256": sha256(APPLICATION),
-            "transcript_sha256": sha256(transcript(index)),
         }
         entry.update(overrides)
         return entry
@@ -129,10 +126,9 @@ class MvpAgentGateTests(unittest.TestCase):
             "inputs": {
                 "model_only": True,
                 "guide_path": "docs/firth-agent-guide.md",
-                "guide_sha256": sha256(GUIDE),
                 "interface_paths": list(INTERFACE_PATHS),
                 "interface": [
-                    {"path": path, "sha256": sha256(INTERFACE), "role": "r"}
+                    {"path": path, "role": "r"}
                     for path in INTERFACE_PATHS
                 ],
             },
@@ -177,20 +173,15 @@ class MvpAgentGateTests(unittest.TestCase):
         self.write_manifest("this is not toml\n")
         self.assert_refused("invalid TOML")
 
-    def test_a_drifted_guide_is_refused(self) -> None:
-        self.manifest()
-        (self.root / "docs" / "firth-agent-guide.md").write_text("# other\n", encoding="utf-8")
-        self.assert_refused("the guide has drifted")
-
     def test_a_missing_guide_is_refused(self) -> None:
         self.manifest()
         (self.root / "docs" / "firth-agent-guide.md").unlink()
         self.assert_refused("missing file")
 
-    def test_a_drifted_interface_file_is_refused(self) -> None:
+    def test_a_missing_interface_file_is_refused(self) -> None:
         self.manifest()
-        (self.root / INTERFACE_PATHS[1]).write_text("-- changed\n", encoding="utf-8")
-        self.assert_refused("has drifted from its pinned hash")
+        (self.root / INTERFACE_PATHS[1]).unlink()
+        self.assert_refused("missing file")
 
     def test_an_unlisted_interface_path_is_refused(self) -> None:
         self.manifest()
@@ -202,20 +193,13 @@ class MvpAgentGateTests(unittest.TestCase):
 
     def test_a_missing_application_key_is_refused(self) -> None:
         entry = self.entry(0)
-        del entry["transcript_output_sha256"]
+        del entry["transcript_path"]
         self.manifest([entry, self.entry(1), self.entry(2)])
-        self.assert_refused("transcript_output_sha256: missing")
+        self.assert_refused("transcript_path: missing")
 
-    def test_a_drifted_application_source_is_refused(self) -> None:
+    def test_a_source_its_transcript_does_not_record_is_refused(self) -> None:
         self.manifest()
         (self.root / "examples" / "mvp" / "app1.firth").write_text(": other\n", encoding="utf-8")
-        self.assert_refused("has drifted")
-
-    def test_a_transcript_that_records_another_output_is_refused(self) -> None:
-        self.manifest(
-            [self.entry(0, transcript_output_sha256=sha256("something else")),
-             self.entry(1), self.entry(2)]
-        )
         self.assert_refused("records an output that is not the checked-in")
 
     def test_a_missing_transcript_is_refused(self) -> None:
@@ -242,10 +226,6 @@ class MvpAgentGateTests(unittest.TestCase):
     def test_an_absolute_path_is_refused(self) -> None:
         self.manifest([self.entry(0, source_path="/etc/passwd"), self.entry(1), self.entry(2)])
         self.assert_refused("expected a non-empty relative path")
-
-    def test_a_malformed_hash_is_refused(self) -> None:
-        self.manifest([self.entry(0, source_sha256="NOTAHASH"), self.entry(1), self.entry(2)])
-        self.assert_refused("expected a lowercase SHA-256")
 
     def test_a_source_root_outside_the_repository_or_the_source_is_refused(self) -> None:
         (self.root / "docs" / "other").mkdir()
@@ -277,19 +257,19 @@ class MvpAgentGateTests(unittest.TestCase):
         code, stderr = self.run_gate()
         self.assertEqual(code, 1, stderr)
         error = json.loads(stderr)["error"]
-        for provenance in ("drifted", "missing file", "invalid TOML", "SHA-256", "entries"):
+        for provenance in ("transcript", "missing file", "invalid TOML", "entries"):
             self.assertNotIn(provenance, error)
         self.assertTrue(
             error.startswith("toolchain:") or error.startswith("lake:") or error.startswith("cargo:"),
             error,
         )
 
-    def test_transcript_byte_drift_is_refused(self) -> None:
+    def test_a_transcript_without_frontmatter_is_refused(self) -> None:
         self.manifest()
         (self.root / "meta/sources/app0.md").write_text("fabricated\n", encoding="utf-8")
-        self.assert_refused("transcript has drifted")
+        self.assert_refused("missing frontmatter")
 
-    def test_repinning_a_transcript_does_not_skip_its_content_checks(self) -> None:
+    def test_a_transcript_that_disagrees_with_its_source_is_refused(self) -> None:
         cases = [
             (transcript(0).replace(sha256(APPLICATION), "0" * 64), "records an output"),
             (transcript(0).replace("  42;", "  99;"), "model output bytes"),
@@ -302,7 +282,7 @@ class MvpAgentGateTests(unittest.TestCase):
         for text, reason in cases:
             with self.subTest(reason=reason):
                 (self.root / "meta/sources/app0.md").write_text(text, encoding="utf-8")
-                self.manifest([self.entry(0, transcript_sha256=sha256(text)), self.entry(1), self.entry(2)])
+                self.manifest()
                 self.assert_refused(reason)
 
     def test_an_application_name_cannot_escape_the_scratch_workspace(self) -> None:
@@ -346,8 +326,8 @@ class MvpAgentGateTests(unittest.TestCase):
 
     def test_a_manifest_declaring_the_implemented_contract_reaches_provenance(self) -> None:
         self.manifest()
-        (self.root / "docs" / "firth-agent-guide.md").write_text("# other\n", encoding="utf-8")
-        self.assert_refused("the guide has drifted")
+        (self.root / "docs" / "firth-agent-guide.md").unlink()
+        self.assert_refused("guide_path: missing file")
 
 
 class ExecutionWiringTests(unittest.TestCase):

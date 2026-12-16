@@ -29,3 +29,10 @@ this task.
 ## Traceability
 
 PRD G4, R8/R9/R15. The temporary source-refinement refusal is not completion of this task.
+
+## Progress
+
+- 15 December 2026: the SMT route this task assumed (the pinned solver, the
+  discharge records and the refinement-builder seam) is archived unreached
+  (`archive/smt/README.md`, `todo.archive-smt-and-pins`). The task and PRD G4
+  stay open; whichever route it takes starts from its own decision.

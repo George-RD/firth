@@ -7,6 +7,12 @@ date: 2026-08-08
 ---
 # MVP Gate Pinning and Authorship Provenance
 
+> **Amended on 15 December 2026** by `dec.real-software-direction`
+> ("Superseded and amended"): the manifest no longer pins file hashes, so
+> the hash checks of items 2 and 3 no longer apply, and neither does the
+> drift detection that item 4 and the Rationale credit to hash-binding. The
+> rest stands.
+
 ## Context
 
 dec.mvp-completion clause 4 defines the MVP acceptance gate in prose: a

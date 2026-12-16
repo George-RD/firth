@@ -40,3 +40,10 @@ VM-side shape check is not evidence binding.
 PRD R7, R6 and 4.3; obligations `req-r7` and `scope-runtime-patch`. Opened by
 the baseline obligation audit (`meta/changes/baseline-obligation-audit/`) at
 `80a9d41`.
+
+## Progress
+
+- 15 December 2026: the SMT discharge records this task would bind to are
+  archived unreached (`archive/smt/README.md`, `todo.archive-smt-and-pins`),
+  and the SMT solver is no longer in `specs/tcb-boundary.toml`. Still open: it
+  waits on `language-06-source-refinement-execution`.

@@ -14,8 +14,8 @@ Two checks, both under AGENTS.md rule 11:
    `Lean.ofReduceNat`, `Lean.trustCompiler` and the auxiliary `_native`
    axioms, however they were written. Every `.lean` file under `src` is
    audited: Lake modules after `lake build` has brought each up to date, and
-   the few files that are run with `lean --run` rather than built (the SMT
-   process tests) compiled from their current source into a scratch directory.
+   any file that is run with `lean --run` rather than built compiled from its
+   current source into a scratch directory.
 
 Before auditing the repository, the audit is run on planted modules, each of
 which must be refused naming the axiom it rests on, and on a clean one, which

@@ -18,8 +18,8 @@ cd firth
 ```
 
 The checked-in pins select Lean `leanprover/lean4:v4.30.0` and Rust `1.93.0`.
-Do not substitute an arbitrary Lean version: proof-module identities are
-verified against the pinned build. Rust's pin includes rustfmt and clippy.
+Do not substitute an arbitrary Lean version: the proof records and exported
+kernel programs are checked against what the pinned toolchain builds. Rust's pin includes rustfmt and clippy.
 
 ```sh
 python3 --version
@@ -31,8 +31,7 @@ lake build
 
 Run commands from the repository root. The runner rebuilds its three Lean
 adapters and the Rust executable incrementally before use. Build messages do
-not contaminate its JSON output. No external SMT solver is needed for the
-pure examples below. The CI workflow tests the source build on Ubuntu 24.04;
+not contaminate its JSON output. The CI workflow tests the source build on Ubuntu 24.04;
 other environments must pass the same gates before their results are trusted.
 
 ## First program
@@ -269,7 +268,7 @@ execution-trace equivalence.
 | Quotations as external inputs/results | Explicitly rejected; returned bodies and captures do not yet have a shared comparison format | `test_portable_observations.py` (`test_quotation_results_are_explicitly_unsupported`); a quotation-shaped input in `test_firth_run.py` |
 | Text and characters | `Text`, a sequence of bytes, written `"héllo"` (its UTF-8 bytes, six here; escapes `\\ \" \n \r \t`). `prim text.at` reads a byte, 0 to 255; `text.at` out of range, `text.slice` unless `0 <= start <= end <= length`, and `text.from-bytes` on an element outside 0 to 255 trap with `primitive-fault` on both hosts. `'a'` is the `Int` of its code point (97); only an ASCII character is one byte. Each text primitive costs one step, whatever the length | `text.firth` cases (each primitive, each fault, `count-spaces`, `reverse`), `text-literal.firth`, `char-literal.firth`, `refused/text-plus.firth`; `tests_text.rs`; the text section of `FirthLogicTest.lean` and the text examples in `TargetSemanticsExamples.lean` |
 | `send`, file/network I/O, external resources | Not implemented by this portable execution path | `refused/send.firth` |
-| Source refinement annotations `{...}` | Rejected with `firth.refinement.unsupported-source` until source predicates and bodies are translated and checked, even when the annotation happens to be true | `check_trust_boundaries.py` (`firth.refinement.unsupported-source`) |
+| Source refinement annotations `{...}` | Rejected with `firth.refinement.unsupported-source` until source predicates and bodies are translated and checked, even when the annotation happens to be true | `check_trust_boundaries.py` (`firth.refinement.unsupported-source`); `FirthPipelineTest.lean` (code, span and word of the refusal) |
 | Linear effects and pushed linear quotation values | Not supported by the portable compiler; unsupported ownership is rejected rather than erased | `check_compiler_admission.py` (linear kernel cases and a forged linear quotation push) |
 | Multi-file programs | `import "path.firth";` first in a file, then `export name ...;` to offer words; paths are relative to the importing file and stay inside the source root; an importer sees the exported words of its direct imports only; one program is one dictionary, so two files defining one name are refused; files load imports first, the root last, and cycles are refused | `FirthImportsTest.lean` (load order, a known-bad program for each import refusal, the loader's source-root refusals, the compiler's binding of imported files); `examples/inventory/policy_change.py` (both clients import `allocator.firth`); `test_firth_run.py` (`test_a_suite_source_resolves_its_imports_under_the_given_root`); `test_mvp_agent_gate.py` (`test_rebuild_passes_imported_files_to_elaborate_and_compile`) |
 | Core vocabulary | `stdlib/core.firth` exports its words (`export core.identity ...`); a program imports it by a relative path and then writes `use core;`. It is not automatically imported. `core.min-int` and `core.max-int` leave the smaller and the larger of two integers | `core.min-int` and `core.max-int` cases in `cases.json`, with contracts proved in `src/proofs/Stdlib/Core.lean`; `FirthPipelineTest.lean` (elaborates `stdlib/core.firth` and checks each word's lowered body); `refused/core-not-imported.firth`; the `use` and `use as` cases in `FirthImportsTest.lean` import a vocabulary of the same shape, not `stdlib/core.firth` itself |
@@ -297,9 +296,8 @@ typed-only execution; do not remove a required contract merely to get a pass.
 Empty source, including a vocabulary with no words, is a structured
 `firth.elaboration.empty-program` failure.
 
-The solver's internal unit/integration facilities do not establish that a
-predicate written in source was translated or discharged. See the
-[roadmap](roadmap.md) for the separate source-refinement implementation task.
+Nothing in the toolchain checks a refinement today. See the
+[roadmap](roadmap.md) for the source-refinement goal, which is open.
 
 ## What a successful run establishes
 
@@ -352,12 +350,6 @@ their separate source and transcript provenance in the MVP manifest.
 **`lake` or `cargo` not found:** install elan/rustup, then ensure their binary
 directories are on PATH in the shell running Python. Build from the repository
 root so the checked-in toolchain pins apply.
-
-**Proof-module hash unavailable or mismatched:** check the Lean pin and use a
-clean build. Do not skip the check or regenerate the committed manifest merely
-to get a passing result. An intentional change to governed proof modules needs
-a reviewed rebuild and updated bindings under the repository's development
-procedure.
 
 **A word checks but does not compile:** compare its primitives and value types
 with the portable support table. Parsing or checking a wider design feature

@@ -45,3 +45,5 @@ superseded 2026 loop criteria, kept for history.
   v0.1 vocabulary cannot express one and what a `Gamma` extension would need.
 - Refinement-level verification. The stated specification is the checked word
   type until the SMT slice lands.
+  The SMT slice is archived (`archive/smt/README.md`, `todo.archive-smt-and-pins`);
+  refinement-level verification waits on PRD G4.

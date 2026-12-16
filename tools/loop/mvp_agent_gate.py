@@ -8,17 +8,20 @@ authorship or of PRD S5/S7: `dec.loop-freeze` superseded that reading, and
 both.
 
 Provenance. Before anything is executed it verifies
-`tools/loop/mvp_agent_manifest.toml`: the guide and every pinned interface file
-exists and hashes to the recorded digest, every application entry names a
-source and a transcript that exist, each source hashes to its recorded digest,
-and each transcript's recorded output hash equals the checked-in application's
-own hash. A missing file, a stale hash, a malformed entry, or a manifest that
-is not valid TOML stops the gate before a single adapter runs.
+`tools/loop/mvp_agent_manifest.toml`: the guide and every listed interface file
+exists, every application entry names a source and a transcript that exist,
+and each transcript records the checked-in source as its output, both as the
+output hash in its frontmatter and as the bytes of its Firth output block. A
+missing file, a transcript that no longer matches its source, a malformed
+entry, or a manifest that is not valid TOML stops the gate before a single
+adapter runs. The manifest pins no file hashes: they had to be edited by hand
+on every change to the guide or the interface files, and were removed with the
+SMT stack under `dec.real-software-direction`.
 
 `dec.mvp-gate-provenance` clause 4 records the residual trust boundary in
 writing: no gate can prove a transcript was not fabricated, since the loop is
-itself a code model. What this half proves is byte-level drift detection, not
-authorship.
+itself a code model. What this half checks is that each transcript and its
+source agree, not authorship.
 
 Contract. The manifest's declared contract (language and Gamma versions, the
 four declared adapters with their transports and schemas, and the `[comparison]` table)
@@ -63,7 +66,6 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "tools" / "loop" / "mvp_agent_manifest.toml"
-HASH = re.compile(r"^[0-9a-f]{64}$")
 
 LANGUAGE_VERSION = "0.1"
 GAMMA_VERSION = "0.9"
@@ -234,17 +236,14 @@ def verify_contract(data: dict[str, Any]) -> None:
     check_comparison_contract(data.get("comparison"))
 
 
-def verify_transcript(path: Path, entry: dict[str, Any], inputs: dict[str, Any]) -> None:
-    """Bind the complete transcript, its declared inputs and the recorded source.
+def verify_transcript(path: Path, entry: dict[str, Any], inputs: dict[str, Any],
+                      source: Path) -> None:
+    """Bind the transcript to its declared inputs and to the checked-in source.
 
-    This detects drift, not independent authorship. The latter cannot be proved
-    from a transcript supplied by the same agent that supplied the program.
+    This detects a source and a transcript that disagree, not independent
+    authorship. The latter cannot be proved from a transcript supplied by the
+    same agent that supplied the program.
     """
-    expected = entry.get("transcript_sha256")
-    if not isinstance(expected, str) or not HASH.fullmatch(expected):
-        fail("transcript_sha256: expected a lowercase SHA-256")
-    if digest(path) != expected:
-        fail("transcript_sha256: the transcript has drifted")
     text = path.read_bytes().decode("utf-8")
     parts = text.split("---\n", 2)
     if len(parts) != 3 or parts[0]:
@@ -259,7 +258,7 @@ def verify_transcript(path: Path, entry: dict[str, Any], inputs: dict[str, Any])
         fail("transcript: wrong record type")
     if metadata.get("file") != entry["source_path"]:
         fail("transcript: records another source path")
-    if metadata.get("output_sha256") != entry["source_sha256"]:
+    if metadata.get("output_sha256") != digest(source):
         fail("transcript: records an output that is not the checked-in source")
     sections = parts[2].split("## Model output\n")
     if len(sections) != 2:
@@ -270,12 +269,12 @@ def verify_transcript(path: Path, entry: dict[str, Any], inputs: dict[str, Any])
     outputs = re.findall(r"(?ms)^```firth[ \t]*\n(.*?)^```[ \t]*$", sections[1])
     if len(outputs) != 1:
         fail("transcript: expected one Firth output block")
-    if hashlib.sha256(outputs[0].encode("utf-8")).hexdigest() != entry["source_sha256"]:
+    if outputs[0].encode("utf-8") != source.read_bytes():
         fail("transcript: model output bytes do not match the source")
 
 
 def verify_provenance(data: dict[str, Any]) -> list[dict[str, str]]:
-    """Verifies every pinned input and returns the application entries.
+    """Verifies every listed input and returns the application entries.
 
     Nothing is executed until this returns.
     """
@@ -283,14 +282,9 @@ def verify_provenance(data: dict[str, Any]) -> list[dict[str, str]]:
     if not isinstance(inputs, dict):
         fail("inputs: expected a table")
 
-    guide = manifest_path(data.get("guide_path"), "guide_path")
+    manifest_path(data.get("guide_path"), "guide_path")
     if inputs.get("guide_path") != data.get("guide_path"):
         fail("inputs.guide_path: must equal guide_path")
-    guide_hash = inputs.get("guide_sha256")
-    if not isinstance(guide_hash, str) or not HASH.fullmatch(guide_hash):
-        fail("inputs.guide_sha256: expected a lowercase SHA-256")
-    if guide_hash != digest(guide):
-        fail("inputs.guide_sha256: the guide has drifted from its pinned hash")
 
     interfaces = inputs.get("interface")
     if not isinstance(interfaces, list) or not interfaces:
@@ -309,12 +303,7 @@ def verify_provenance(data: dict[str, Any]) -> list[dict[str, str]]:
         if value in seen:
             fail(f"{field}.path: duplicate interface path")
         seen.add(value)
-        path = manifest_path(value, f"{field}.path")
-        expected = item.get("sha256")
-        if not isinstance(expected, str) or not HASH.fullmatch(expected):
-            fail(f"{field}.sha256: expected a lowercase SHA-256")
-        if expected != digest(path):
-            fail(f"{field}.sha256: {value} has drifted from its pinned hash")
+        manifest_path(value, f"{field}.path")
     if sorted(seen) != sorted(listed):
         fail("inputs.interface: paths must equal inputs.interface_paths")
 
@@ -334,13 +323,7 @@ def verify_provenance(data: dict[str, Any]) -> list[dict[str, str]]:
         field = f"applications.entries[{index}]"
         if not isinstance(entry, dict):
             fail(f"{field}: expected a table")
-        for key in (
-            "name",
-            "source_path",
-            "source_sha256",
-            "transcript_path",
-            "transcript_output_sha256",
-        ):
+        for key in ("name", "source_path", "transcript_path"):
             if key not in entry:
                 fail(f"{field}.{key}: missing")
         name = entry["name"]
@@ -351,18 +334,7 @@ def verify_provenance(data: dict[str, Any]) -> list[dict[str, str]]:
         names.add(name)
         source = manifest_path(entry["source_path"], f"{field}.source_path")
         transcript = manifest_path(entry["transcript_path"], f"{field}.transcript_path")
-        for key in ("source_sha256", "transcript_output_sha256"):
-            if not isinstance(entry[key], str) or not HASH.fullmatch(entry[key]):
-                fail(f"{field}.{key}: expected a lowercase SHA-256")
-        actual = digest(source)
-        if entry["source_sha256"] != actual:
-            fail(f"{field}.source_sha256: {entry['source_path']} has drifted")
-        if entry["transcript_output_sha256"] != actual:
-            fail(
-                f"{field}.transcript_output_sha256: the transcript records an output "
-                f"that is not the checked-in {entry['source_path']}"
-            )
-        verify_transcript(transcript, entry, inputs)
+        verify_transcript(transcript, entry, inputs, source)
         # The directory the source's imports resolve under, when not its own.
         source_root: dict[str, str] = {}
         if "source_root" in entry:
