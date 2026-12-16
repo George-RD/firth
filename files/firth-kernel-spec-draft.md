@@ -187,14 +187,15 @@ The program judgement is `Γ;D ⊢ p : Σ₁ → Σ₂`. Value and stack judgeme
 ```
 
 (WORD) and (PRIM) instantiate the rows of the declared signature, so a word
-or primitive is typed under any stack deeper than its declared input: `1 2 3
-prim +` types, with `+` at `(ρ · Int · Int → ρ · Int)[ρ := ρ · Int]`. A
-word's signature is closed when every row it mentions is one of its `ρ⃗`; a
-signature written in source is, since the parser refuses a row the signature
-does not bind. On a closed signature `(Σ₁ →
-Σ₂)[σ]` is `(Σ₁ → Σ₂)[ρ⃗ := σ(ρ⃗)]`, so (WORD) is the rule `Γ;D ⊢ w : (Σ₁ →
-Σ₂)[ρ⃗ := Σ⃗]`; `σ` ranges over every row so that the substitution lemma of §6
-holds for any dictionary. (QUOTE)'s frame `Σ'` is any stack type, not only a
+or primitive is typed under any stack deeper than its declared input:
+`1 2 3 prim +` types, with `+` at `(ρ · Int · Int → ρ · Int)[ρ := ρ · Int]`.
+A word's signature is closed when every row it mentions is one of its `ρ⃗`;
+a signature written in source is, since the parser refuses a row the
+signature does not bind. On a closed signature, `(Σ₁ → Σ₂)[σ]` is
+`(Σ₁ → Σ₂)[ρ⃗ := σ(ρ⃗)]`, so (WORD) is the rule
+`Γ;D ⊢ w : (Σ₁ → Σ₂)[ρ⃗ := Σ⃗]`; `σ` ranges over every row so that the
+substitution lemma of §6 holds for any dictionary. (QUOTE)'s frame `Σ'` is
+any stack type, not only a
 row: once a word is typed under a deeper stack, its unfolded body has a
 `quote` at a frame that is not a row, as in `x quote y quote compose` where
 the second quotation's input is the first's output. These readings are the
