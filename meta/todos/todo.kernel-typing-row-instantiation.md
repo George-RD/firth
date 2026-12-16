@@ -59,7 +59,9 @@ PR #270): `word_typing_iff`, `prim_typing_iff`,
 `core_dictionary_not_wellTyped`, `factAcc_body_untyped`, the reviewer's
 `one_two_three_plus_untyped_int64` (the exact program `1 2 3 prim +`),
 `determinism_covers_untyped`, `one_five_quote_call_untyped` and
-`quote_quote_compose_untyped`, each with a positive control.
+`quote_quote_compose_untyped`, with positive controls for the program
+shapes (`inc_word_typed_exact`, `one_two_plus_typed_int64`,
+`five_quote_call_typed`, `quote_lit_compose_typed`).
 
 ## Traceability
 
