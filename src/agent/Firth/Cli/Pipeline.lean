@@ -292,9 +292,12 @@ def vmScript : String :=
 `IO.FS.createTempDir` is not used: in Lean 4.30 it crashes the process
 (SIGSEGV) when the base directory does not exist. -/
 def makeTempDir : IO System.FilePath := do
+  let mut base := "/tmp"
+  for name in ["TEMP", "TMP", "TMPDIR"] do
+    if let some value ← IO.getEnv name then
+      if !value.isEmpty then base := value
   -- `--` keeps a base starting with `-` from being read as an option.
-  let script := "mktemp -d -- \"${TMPDIR:-${TMP:-${TEMP:-/tmp}}}/firth.XXXXXX\""
-  let args : IO.Process.SpawnArgs := { cmd := "/bin/sh", args := #["-c", script] }
+  let args : IO.Process.SpawnArgs := { cmd := "mktemp", args := #["-d", "--", s!"{base}/firth.XXXXXX"] }
   let out ← try IO.Process.output args
     catch error => toolError s!"firth-vm: cannot make a temporary directory: {error}"
   -- Only the final newline is mktemp's; a base may start with a space.
