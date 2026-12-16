@@ -5,7 +5,6 @@
 
 use std::io::Write;
 use std::process::{Command, Stdio};
-use std::time::Instant;
 
 use firth_vm::{
     ExecutionOutcome, Image, MAX_FUEL, ProductionLimit, ProductionLimits, ProductionProgram,
@@ -148,63 +147,85 @@ fn without_a_step_limit_a_run_goes_past_the_conformance_fuel_cap() {
     assert!(report.cost.steps > 2 * MAX_FUEL, "{}", report.cost.steps);
 }
 
-/// Best-of-three nanoseconds per loop iteration of `body` on a sequence of
-/// `size` elements held once (the run with `count` iterations minus the run
-/// with none).
-fn per_iteration(program: &ProductionProgram, size: i64, count: i64) -> f64 {
-    let time = |count: i64| {
-        (0..3)
-            .map(|_| {
-                let start = Instant::now();
-                let report = program.run(
-                    "main",
-                    vec![Value::Int(size), Value::Int(count)],
-                    ProductionLimits::default(),
-                );
-                assert_eq!(report.status, ProductionStatus::Complete);
-                start.elapsed().as_secs_f64()
-            })
-            .fold(f64::MAX, f64::min)
+/// The bytes of sequence payload a run of `body`, `count` times on a
+/// sequence of `size` elements held once, copied (`copied_bytes`), with the
+/// final sequence checked.
+fn copied_by(program: &ProductionProgram, size: i64, count: i64, body: &str) -> u64 {
+    let report = program.run(
+        "main",
+        vec![Value::Int(size), Value::Int(count)],
+        ProductionLimits::default(),
+    );
+    assert_eq!(report.status, ProductionStatus::Complete);
+    let [Value::PrimitiveValue { bytes, .. }] = report.stack.as_slice() else {
+        panic!("expected one sequence, got {:?}", report.stack.len());
     };
-    (time(count) - time(0)).max(0.0) / count as f64 * 1e9
+    let grown = if body == programs::PUSH_BODY {
+        count
+    } else {
+        0
+    };
+    assert_eq!(bytes.len() as i64, 8 * (size + grown));
+    report.copied_bytes
 }
 
-/// `set` and `push` on a sequence held once cost the same at 1e3 and 1e5
-/// elements. The same measurement of a read that copies its sequence (the
-/// only way to read and keep a sequence, since `intSeqAt` consumes it) grows
-/// with the size, which shows the measurement can tell the two apart.
-#[test]
-fn element_updates_take_constant_time() {
-    let registry = default_registry();
-    let load = |body| {
-        ProductionProgram::load(&image(&programs::sequence_operation(body)), &registry)
-            .expect("loads")
-    };
-    // Timing in a shared test process is noisy, so a size pair is measured
-    // up to three times; a cost that grows with the size fails every time.
-    for body in [programs::SET_BODY, programs::PUSH_BODY] {
-        let program = load(body);
-        let mut seen = Vec::new();
-        let flat = (0..3).any(|_| {
-            let small = per_iteration(&program, 1_000, 50_000);
-            let large = per_iteration(&program, 100_000, 50_000);
-            seen.push((small as u64, large as u64));
-            large < small * 4.0 + 200.0
-        });
-        assert!(flat, "{body}: ns at 1e3 and 1e5: {seen:?}");
+/// Whether `body` copies nothing at any size: the deterministic form of
+/// "takes constant time", since an operation on a sequence held once is
+/// constant time exactly when it copies none of the sequence.
+fn copies_nothing(body: &str) -> Result<(), String> {
+    let program = ProductionProgram::load(
+        &image(&programs::sequence_operation(body)),
+        &default_registry(),
+    )
+    .expect("loads");
+    for size in [1_000, 10_000, 100_000] {
+        let copied = copied_by(&program, size, 100, body);
+        if copied != 0 {
+            return Err(format!("{copied} bytes copied at {size} elements"));
+        }
     }
-    let program = load(programs::READ_BODY);
-    let mut seen = Vec::new();
-    let grows = (0..3).any(|_| {
-        let small = per_iteration(&program, 1_000, 2_000);
-        let large = per_iteration(&program, 100_000, 2_000);
-        seen.push((small as u64, large as u64));
-        large > small * 4.0 + 200.0
-    });
-    assert!(
-        grows,
-        "a copying read did not grow: ns at 1e3 and 1e5: {seen:?}"
+    Ok(())
+}
+
+/// `set` and `push` on a sequence held once copy none of it, at 1e3, 1e4 and
+/// 1e5 elements. A read that keeps its sequence (`pick`, then `intSeqAt`,
+/// which consumes what it reads) copies the whole sequence each time, so the
+/// same check rejects it: that is the known-bad input showing the check can
+/// fail.
+#[test]
+fn element_updates_copy_nothing_at_any_size() {
+    copies_nothing(programs::SET_BODY).expect("set copies nothing");
+    copies_nothing(programs::PUSH_BODY).expect("push copies nothing");
+    assert!(copies_nothing(programs::READ_BODY).is_err());
+    let read = ProductionProgram::load(
+        &image(&programs::sequence_operation(programs::READ_BODY)),
+        &default_registry(),
+    )
+    .expect("loads");
+    for size in [1_000, 10_000] {
+        assert_eq!(
+            copied_by(&read, size, 100, programs::READ_BODY),
+            100 * 8 * size as u64
+        );
+    }
+}
+
+#[test]
+fn a_zero_frame_budget_stops_before_the_first_instruction() {
+    let report = run(
+        &image(programs::SUM_TO),
+        vec![Value::Int(3)],
+        ProductionLimits {
+            max_frames: 0,
+            ..ProductionLimits::default()
+        },
     );
+    assert_eq!(
+        report.status,
+        ProductionStatus::Limit(ProductionLimit::Frames)
+    );
+    assert_eq!(report.cost.steps, 0);
+    assert_eq!(report.stack, vec![Value::Int(3)]);
 }
 
 #[test]

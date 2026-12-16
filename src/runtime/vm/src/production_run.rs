@@ -87,6 +87,15 @@ impl ProdMachine<'_> {
     /// the code vector the frame runs (for a composed quotation, the index in
     /// the composed code).
     fn here(&self) -> TrapLocation {
+        TrapLocation {
+            word: self.program.words[self.current.word as usize].name.clone(),
+            pc: self.here_pc(),
+            image_version: self.program.image_version,
+        }
+    }
+
+    /// The `pc` part of `here`, without building the location.
+    fn here_pc(&self) -> usize {
         let frame = &self.current;
         let mut pc = (frame.pc - frame.start) as usize;
         if let Some(quote) = frame.quote.as_ref() {
@@ -95,11 +104,13 @@ impl ProdMachine<'_> {
                 pc += (range.end - range.start) as usize;
             }
         }
-        TrapLocation {
-            word: self.program.words[frame.word as usize].name.clone(),
-            pc,
-            image_version: self.program.image_version,
-        }
+        pc
+    }
+
+    /// Counts the sequence and byte payload a copy of `slot` duplicated
+    /// (`ProductionReport::copied_bytes`).
+    fn copied(&mut self, slot: &ProdSlot) {
+        self.copied_bytes = self.copied_bytes.saturating_add(payload_bytes(slot));
     }
 
     fn trap(&self, error: VmError) -> Halt {
@@ -212,6 +223,7 @@ impl ProdMachine<'_> {
                     return Err(self.trap(VmError::InvalidLiteralEncoding));
                 };
                 let value = value.clone();
+                self.copied(&value);
                 self.room(1)?;
                 self.charge(1, true);
                 self.stack.push(value);
@@ -224,6 +236,7 @@ impl ProdMachine<'_> {
                 self.room(1)?;
                 self.charge(1, true);
                 let copy = self.stack[top].clone();
+                self.copied(&copy);
                 self.stack.push(copy);
             }
             ProdInstr::Drop => {
@@ -243,6 +256,7 @@ impl ProdMachine<'_> {
                 self.room(1)?;
                 self.charge(1, true);
                 let copy = self.stack[index].clone();
+                self.copied(&copy);
                 self.stack.push(copy);
             }
             ProdInstr::Roll(depth) => {
@@ -337,10 +351,9 @@ impl ProdMachine<'_> {
             return Err(self.trap(VmError::StackFault));
         };
         let origin = if quote.linear {
-            let location = self.here();
             let origin = (
                 self.current.word,
-                location.pc,
+                self.here_pc(),
                 canonical_code(&quote.value.code),
             );
             if self.linear_origins.contains(&origin) {
@@ -359,6 +372,7 @@ impl ProdMachine<'_> {
         }
         self.charge(1, true);
         let slot = self.code.push_quote(id);
+        self.copied(&slot);
         self.stack.push(slot);
         Ok(())
     }
@@ -383,6 +397,8 @@ impl ProdMachine<'_> {
         if matches!(slot, ProdSlot::Taken) {
             return Err(self.trap(VmError::ResourceFault));
         }
+        #[cfg(test)]
+        let last = last || self.mutant == Some(ProductionMutant::AlwaysMove);
         let moved = last || matches!(slot, ProdSlot::World) || self.usage(slot) == Usage::Linear;
         self.room(1)?;
         #[cfg(test)]
@@ -399,6 +415,9 @@ impl ProdMachine<'_> {
         } else {
             slot.clone()
         };
+        if !moved {
+            self.copied(&value);
+        }
         self.stack.push(value);
         Ok(())
     }
@@ -488,7 +507,13 @@ impl ProdMachine<'_> {
     /// tail transfer, otherwise above it (`frame_room` reserved the slot).
     fn push_frame(&mut self, mut frame: ProdFrame, tail: bool) {
         if tail {
-            frame.flags |= self.current.flags & RESTORE_DIP;
+            #[cfg(test)]
+            let keep = self.mutant != Some(ProductionMutant::DroppedDipRestore);
+            #[cfg(not(test))]
+            let keep = true;
+            if keep {
+                frame.flags |= self.current.flags & RESTORE_DIP;
+            }
             self.current = frame;
         } else {
             self.current.pc += 1;
@@ -578,6 +603,10 @@ impl ProdMachine<'_> {
             // Scalars and the World marker copy in constant time; anything
             // else is an unknown handler's input and is copied in full.
             self.undo.extend(self.stack[base..].iter().cloned());
+            for index in 0..self.undo.len() {
+                let bytes = payload_bytes(&self.undo[index]);
+                self.copied_bytes = self.copied_bytes.saturating_add(bytes);
+            }
         }
         let world = (self.world.observation.len(), self.world.active);
         self.scratch.clear();
@@ -630,6 +659,8 @@ impl ProdMachine<'_> {
             self.stack.push(slot);
         }
         self.scratch = taken;
+        // A copied input of an unknown handler is not kept past its call.
+        self.undo.clear();
         Ok(())
     }
 
@@ -716,4 +747,26 @@ fn prim_outputs_valid(program: &ProductionProgram, outputs: &[Slot], prim: &Prod
         .iter()
         .zip(prim.signature.output)
         .all(|(slot, kind)| slot_matches_type(slot, *kind))
+}
+
+/// The bytes of sequence and byte-string payload in `slot`, captures of a
+/// quotation included. Iterative, so a deeply nested quotation is counted
+/// without native recursion.
+fn payload_bytes(slot: &ProdSlot) -> u64 {
+    let mut total = 0_u64;
+    let mut pending = vec![slot];
+    while let Some(slot) = pending.pop() {
+        match slot {
+            ProdSlot::Bytes(bytes) | ProdSlot::Prim { bytes, .. } => {
+                total = total.saturating_add(bytes.len() as u64);
+            }
+            ProdSlot::Dyn(quote) => pending.extend(quote.captures.iter()),
+            ProdSlot::Int(_)
+            | ProdSlot::Bool(_)
+            | ProdSlot::Quote(_)
+            | ProdSlot::World
+            | ProdSlot::Taken => {}
+        }
+    }
+    total
 }

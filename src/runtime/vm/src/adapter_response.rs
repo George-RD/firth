@@ -403,24 +403,38 @@ fn observation_json(
     ])
 }
 
-/// The response to a production request: no trace and no frames. `status`
-/// is `success`, `trap` (with the conformance executor's trap code and
-/// subcode) or `limit` (with the limit reached), and `cost` carries the same
-/// `steps`, `total` and `kernel` counters as a conformance observation.
+/// The response to a production request (`target-spec.md`, "Production
+/// executor"): no trace and no frames. `status` is `success`, `trap` (with
+/// the conformance executor's trap code and subcode, and the faulting
+/// instruction's `location` where the executor knows it) or `limit` (with
+/// the limit reached); `cost` carries the same `steps`, `total` and `kernel`
+/// counters as a conformance observation, and `verification` the same
+/// admission label.
 fn production_json(request_id: &str, report: &ProductionReport, registry: &PrimitiveRegistry) -> Json {
-    let (status, trap, subcode, limit) = match &report.status {
-        ProductionStatus::Complete => ("success", Json::Null, Json::Null, Json::Null),
-        ProductionStatus::Trap { error, .. } => (
+    let (status, trap, subcode, limit, location) = match &report.status {
+        ProductionStatus::Complete => ("success", Json::Null, Json::Null, Json::Null, Json::Null),
+        ProductionStatus::Trap { error, location } => (
             "trap",
             Json::Str(String::from(error.stable_code())),
             Json::Str(String::from(error.stable_subcode())),
             Json::Null,
+            location.as_ref().map_or(Json::Null, |location| {
+                Json::Object(vec![
+                    (String::from("word"), Json::Str(location.word.clone())),
+                    (String::from("pc"), Json::Int(location.pc as i64)),
+                    (
+                        String::from("image_version"),
+                        Json::Int(location.image_version as i64),
+                    ),
+                ])
+            }),
         ),
         ProductionStatus::Limit(limit) => (
             "limit",
             Json::Null,
             Json::Null,
             Json::Str(String::from(limit.canonical())),
+            Json::Null,
         ),
     };
     Json::Object(vec![
@@ -438,11 +452,13 @@ fn production_json(request_id: &str, report: &ProductionReport, registry: &Primi
         ),
         (String::from("trap"), trap),
         (String::from("trap_subcode"), subcode),
+        (String::from("location"), location),
         (String::from("limit"), limit),
         (
             String::from("world_observation"),
             world_json(report.world.observation()),
         ),
+        (String::from("verification"), verification_json()),
     ])
 }
 

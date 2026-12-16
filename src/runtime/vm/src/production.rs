@@ -22,19 +22,24 @@
 
 /// The most frames the production executor holds unless told otherwise:
 /// about 32 MiB of frame records. A deeper run stops with
-/// `ProductionLimit::Frames`; it never exhausts the native stack, which this
-/// executor does not use per call.
+/// `ProductionLimit::Frames`; a call does not use the native stack. (Values
+/// nested deeply enough still can: see `target-spec.md`, "Production
+/// executor".)
 pub const DEFAULT_PRODUCTION_MAX_FRAMES: usize = 1 << 20;
 
 /// The most values the production executor holds on its value stack
-/// (including values set aside by `dip`) unless told otherwise: about
-/// 160 MiB of slots, not counting the bytes of sequences, which are bounded
-/// only by the allocator. A larger stack stops with `ProductionLimit::Stack`.
+/// (including values set aside by `dip`) unless told otherwise: 160 MiB of
+/// slots at their final size, not counting the bytes of sequences or
+/// composed quotations, which are bounded only by the allocator. A larger
+/// stack stops with `ProductionLimit::Stack`. A run measured to that stop
+/// peaked at about 420 MB resident, because the slot vector grows by doubling
+/// and the final stack is exported as a second, `Value`, copy.
 pub const DEFAULT_PRODUCTION_MAX_STACK: usize = 1 << 22;
 
 /// The limits of one production run. None of them is a constant of the
 /// language: each is an option of the run, and reaching one is a reported
-/// stop (`ProductionStatus::Limit`), not a trap and not a crash.
+/// stop (`ProductionStatus::Limit`), not a trap. There is no memory limit:
+/// see `target-spec.md`, "Production executor".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProductionLimits {
     /// The most instructions the run executes. `None` is no limit.
@@ -111,6 +116,12 @@ pub struct ProductionReport {
     pub stack: Vec<Value>,
     pub cost: ProductionCost,
     pub world: WorldState,
+    /// Bytes of sequence and byte-string payload the run copied: by `DUP`,
+    /// `PICK`, a sequence literal, a capture read that is not its last, or
+    /// the inputs of a primitive handler that is not the default registry's.
+    /// Moving a value copies nothing, so `set` and `push` on a sequence held
+    /// once add zero. A measure of copying, not part of the cost model.
+    pub copied_bytes: u64,
 }
 
 /// A planted defect, for showing that the agreement tests reject a wrong
@@ -122,6 +133,11 @@ enum ProductionMutant {
     ShallowRoll,
     /// `PUSH_CAPTURE` is charged one kernel step instead of none.
     ChargedCapture,
+    /// `PUSH_CAPTURE` moves every capture, even one read again later.
+    AlwaysMove,
+    /// A tail transfer out of a `dip` body forgets to restore the value set
+    /// aside.
+    DroppedDipRestore,
 }
 
 /// One stack value inside the production executor. Scalars and sequences are
@@ -296,6 +312,7 @@ fn refused(error: VmError) -> ProductionReport {
         stack: Vec::new(),
         cost: ProductionCost::default(),
         world: WorldState::new(),
+        copied_bytes: 0,
     }
 }
 
@@ -435,15 +452,20 @@ impl ProductionProgram {
             },
             cost: ProductionCost::default(),
             max_steps: limits.max_steps.unwrap_or(u64::MAX),
-            max_frames: limits.max_frames.max(1),
+            max_frames: limits.max_frames,
             max_stack: limits.max_stack,
             linear_origins: Vec::new(),
             scratch: Vec::new(),
             undo: Vec::new(),
+            copied_bytes: 0,
             #[cfg(test)]
             mutant,
         };
-        let status = if machine.stack.len() > machine.max_stack {
+        // The root frame counts against the frame budget, so a budget of
+        // zero frames stops the run before its first instruction.
+        let status = if machine.max_frames == 0 {
+            ProductionStatus::Limit(ProductionLimit::Frames)
+        } else if machine.stack.len() > machine.max_stack {
             ProductionStatus::Limit(ProductionLimit::Stack)
         } else {
             match machine.run() {
@@ -462,6 +484,7 @@ impl ProductionProgram {
             stack,
             cost: machine.cost,
             world: machine.world,
+            copied_bytes: machine.copied_bytes,
         }
     }
 
@@ -794,6 +817,8 @@ struct ProdMachine<'p> {
     /// Reused buffers for primitive calls.
     scratch: Vec<Slot>,
     undo: Vec<ProdSlot>,
+    /// See `ProductionReport::copied_bytes`.
+    copied_bytes: u64,
     #[cfg(test)]
     mutant: Option<ProductionMutant>,
 }

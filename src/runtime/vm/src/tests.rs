@@ -18,3 +18,5 @@ include!("tests_patch_validation.rs");
 include!("tests_image_concurrency.rs");
 #[cfg(feature = "std")]
 include!("tests_production.rs");
+#[cfg(feature = "std")]
+include!("tests_production_fuzz.rs");

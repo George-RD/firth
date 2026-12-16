@@ -1,22 +1,35 @@
 #!/usr/bin/env python3
-"""Run every compiled example through both VM executors and check them.
+"""Run the compiled examples through both VM executors and check them.
 
-Each case of `examples/programs/cases.json`, each case of the
-`examples/mvp/*.tests.json` files and each MVP application in
-`tools/loop/mvp_agent_manifest.toml` is elaborated and compiled with the Lean
-adapters (`firthSources`, `firthElaborate`, `firthCompile`), exactly as
-`mvp_agent_gate.rebuild` does, into one `firth.vm-execution.v1` request. The
-request is sent to `firth-vm vm-run` twice: as it is (the conformance
-executor) and with `"executor": "production"` and a step limit equal to its
-fuel. The two must agree on status, trap and subcode, final stack, step,
-target and kernel cost and World observation; a conformance run that ran out
-of fuel must be a production step-limit stop at the same point.
+The cases come from five sources:
+
+- each case of `examples/programs/cases.json`;
+- each case of the `examples/mvp/*.tests.json` files;
+- each MVP application in `tools/loop/mvp_agent_manifest.toml`, with the
+  result written in `APPLICATION_RESULTS` below;
+- `examples/s5/protocol-handler.firth`, with the result and kernel cost its
+  stated specification (`protocol-handler.spec.toml`) gives;
+- each case of the inventory acceptance corpus
+  (`specs/inventory-allocation-cases.json`) that reaches the component,
+  through the host functions of `examples/inventory/run_cases.py`, whose
+  answer must be the corpus's expected output. A case the host refuses never
+  reaches Firth and is counted as not run.
+
+Each program is elaborated and compiled with the Lean adapters
+(`firthSources`, `firthElaborate`, `firthCompile`), exactly as
+`mvp_agent_gate.rebuild` does, into one `firth.vm-execution.v1` request per
+case. The request is sent to `firth-vm vm-run` twice: as it is (the
+conformance executor) and with `"executor": "production"` and a step limit
+equal to its fuel. The two must agree on status, trap and subcode, final
+stack, step, target and kernel cost and World observation; a conformance run
+that ran out of fuel must be a production step-limit stop at the same point.
 
 Agreement alone cannot catch a bug the executors share (AGENTS.md rule 10),
 so the production result is also checked against the case's hand-written
-expected stack (`expect`, `expected_stack`) or trap (`expect_trap`). A case
-with `expect_error` must be refused by the compiler and is not run; it is
-counted as such, never as a pass.
+expected result: a stack (`expect`, `expected_stack`), a trap
+(`expect_trap`) or, for the inventory corpus, the expected answer. A case
+that runs without one fails. A case with `expect_error` must be refused by
+the compiler and is not run; it is counted as such, never as a pass.
 
 Before any case runs, the comparison is shown to reject planted
 disagreements (rule 9).
@@ -43,15 +56,24 @@ import mvp_agent_gate as gate  # noqa: E402
 
 PROGRAMS = ROOT / "examples" / "programs"
 MVP = ROOT / "examples" / "mvp"
+S5_SPEC = ROOT / "examples" / "s5" / "protocol-handler.spec.toml"
+INVENTORY = ROOT / "examples" / "inventory"
+INVENTORY_CASES = ROOT / "specs" / "inventory-allocation-cases.json"
+
+# The MVP applications' results, written from their sources, not from a run:
+# `42`, `[ 7 ] call`, `false [ 42 ] [ 0 ] if` and `41 1 prim +`.
+APPLICATION_RESULTS = {"literal-int": [42], "quotation-call": [7], "conditional": [0],
+                       "add-one": [42]}
 
 
 class Mismatch(Exception):
     """The executors disagree, or the production result is not the expected one."""
 
 
-def compile_request(name: str, source: Path, entry: str, stack: list[Any],
-                    workspace: Path) -> dict[str, Any]:
-    """The `vm-run` request `mvp_agent_gate.rebuild` would send for this case."""
+def compile_program(name: str, source: Path, entry: str,
+                    workspace: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The elaboration and compiled target program `mvp_agent_gate.rebuild`
+    would build for `entry` of `source`."""
     scratch = workspace / name
     scratch.mkdir()
     loaded = gate.load_sources(name, source, ROOT, workspace)
@@ -64,8 +86,6 @@ def compile_request(name: str, source: Path, entry: str, stack: list[Any],
          "gamma_version": gate.GAMMA_VERSION},
         scratch, f"{name} elaborate")
     gate.expect_status(elaboration, "success", f"{name} elaborate")
-    initial_stack = gate.initial_values(stack)
-    gate.validate_initial_stack(elaboration, entry, initial_stack)
     compiled = gate.adapter(
         [str(gate.LEAN_BIN / "firthCompile")],
         {"request_id": name, "entry": entry, "checked_words": elaboration["checked_words"],
@@ -74,14 +94,41 @@ def compile_request(name: str, source: Path, entry: str, stack: list[Any],
          "source": {**envelope, "language_version": gate.LANGUAGE_VERSION}},
         scratch, f"{name} compile")
     gate.expect_status(compiled, "success", f"{name} compile")
-    return {
-        "request_id": name,
-        "target_program": compiled["target_program"],
-        "initial_stack": initial_stack,
-        "image": {"image_version": 1, "gamma_version": gate.TARGET_GAMMA_VERSION},
-        "gamma_version": gate.GAMMA_VERSION,
-        "fuel": gate.FUEL,
-    }
+    return elaboration, compiled["target_program"]
+
+
+class Compiler:
+    """Compiles each program once and builds one request per case from it."""
+
+    def __init__(self, workspace: Path) -> None:
+        self.workspace = workspace
+        self.programs: dict[tuple[str, str], Any] = {}
+
+    def request(self, case: dict[str, Any]) -> dict[str, Any]:
+        """The `vm-run` request `mvp_agent_gate.rebuild` would send for this
+        case; raises `gate.GateError` as the compiler or the stack check does."""
+        key = (str(case["path"]), case["entry"])
+        if key not in self.programs:
+            try:
+                self.programs[key] = compile_program(
+                    f"program-{len(self.programs)}", case["path"], case["entry"],
+                    self.workspace)
+            except gate.GateError as error:
+                self.programs[key] = error
+        program = self.programs[key]
+        if isinstance(program, gate.GateError):
+            raise program
+        elaboration, target_program = program
+        initial_stack = gate.initial_values(case["stack"])
+        gate.validate_initial_stack(elaboration, case["entry"], initial_stack)
+        return {
+            "request_id": "case",
+            "target_program": target_program,
+            "initial_stack": initial_stack,
+            "image": {"image_version": 1, "gamma_version": gate.TARGET_GAMMA_VERSION},
+            "gamma_version": gate.GAMMA_VERSION,
+            "fuel": case.get("fuel", gate.FUEL),
+        }
 
 
 def production_request(request: dict[str, Any]) -> dict[str, Any]:
@@ -117,6 +164,11 @@ def compare(conformance: dict[str, Any], production: dict[str, Any]) -> None:
 
 def check_expected(case: dict[str, Any], production: dict[str, Any]) -> str:
     """Raises `Mismatch` unless the production result is the written one."""
+    if "inventory" in case:
+        return check_inventory(case, production)
+    if "expect_kernel_cost" in case and production["cost"]["kernel"] != case["expect_kernel_cost"]:
+        raise Mismatch(f"expected kernel cost {case['expect_kernel_cost']}, production "
+                       f"charged {production['cost']['kernel']}")
     if case.get("expect_trap") is not None:
         if production["status"] != "trap" or production["trap"] != case["expect_trap"]:
             raise Mismatch(f"expected trap {case['expect_trap']}, production ended "
@@ -124,13 +176,25 @@ def check_expected(case: dict[str, Any], production: dict[str, Any]) -> str:
         return f"trap {production['trap']}"
     expected = case.get("expect", case.get("expected_stack"))
     if expected is None:
-        return "no expected result written"
+        raise Mismatch("no expected result is written for this case")
     if production["status"] != "success":
         raise Mismatch(f"expected {expected}, production ended {production['status']}")
     stack = [value["literal"]["value"] for value in production["stack"]]
     if [gate._canonical(value) for value in stack] != [gate._canonical(value) for value in expected]:
         raise Mismatch(f"expected {expected}, production gave {stack}")
     return f"{stack}"
+
+
+def check_inventory(case: dict[str, Any], production: dict[str, Any]) -> str:
+    """The inventory host's answer from the production stack must be the
+    corpus's expected output (`run_cases.run_case`)."""
+    if production["status"] != "success":
+        raise Mismatch(f"production ended {production['status']} {production.get('trap')}")
+    stack = [value["literal"]["value"] for value in production["stack"]]
+    answer = case["inventory"].host_encode(case["input"]["requests"], stack)
+    if answer != case["expected"]:
+        raise Mismatch(f"expected {case['expected']}, the host answered {answer}")
+    return f"{answer['status']} (the corpus's expected answer)"
 
 
 def vm_run(request: dict[str, Any], workspace: Path, label: str) -> dict[str, Any]:
@@ -170,6 +234,34 @@ def self_test() -> None:
         planted.append(True)
     else:
         raise SystemExit("self-test: a wrong expected result was accepted")
+    class Host:
+        """A host whose answer for the planted run is fixed."""
+        @staticmethod
+        def host_encode(requests: list[Any], stack: list[Any]) -> dict[str, Any]:
+            return {"status": "ok", "remaining": stack[0], "allocations": requests}
+
+    check_expected({"inventory": Host, "input": {"requests": []},
+                    "expected": {"status": "ok", "remaining": 3, "allocations": []}}, production)
+    try:
+        check_expected({"inventory": Host, "input": {"requests": []},
+                        "expected": {"status": "ok", "remaining": 4, "allocations": []}},
+                       production)
+    except Mismatch:
+        planted.append(True)
+    else:
+        raise SystemExit("self-test: a wrong inventory answer was accepted")
+    try:
+        check_expected({}, production)
+    except Mismatch:
+        planted.append(True)
+    else:
+        raise SystemExit("self-test: a case without an expected result was accepted")
+    try:
+        check_expected({"expect": [3], "expect_kernel_cost": 5}, production)
+    except Mismatch:
+        planted.append(True)
+    else:
+        raise SystemExit("self-test: a wrong kernel cost was accepted")
     try:
         check_expected({"expect": [True]}, {**production, "stack": [
             {"kind": "literal", "literal": {"type": "int", "value": 1}}]})
@@ -180,8 +272,32 @@ def self_test() -> None:
     print(f"self-test: {len(planted)} planted disagreements rejected")
 
 
+def inventory_cases() -> tuple[list[dict[str, Any]], list[str]]:
+    """The inventory corpus cases that reach the component, and the names of
+    those the host answers alone. Needs `inventoryHost` built."""
+    sys.path.insert(0, str(INVENTORY))
+    import run_cases as inventory  # noqa: E402
+
+    # The host is a Lean executable, built beside the adapters.
+    inventory.HOST = gate.LEAN_BIN / "inventoryHost"
+    runnable, host_only = [], []
+    for case in json.loads(INVENTORY_CASES.read_text(encoding="utf-8"))["cases"]:
+        decoded = inventory.host_decode(case["input"])
+        if isinstance(decoded, dict):
+            if decoded != case["expected"]:
+                raise SystemExit(f"inventory {case['name']}: the host answered {decoded}, "
+                                 f"expected {case['expected']}")
+            host_only.append(case["name"])
+            continue
+        runnable.append({**case, "inventory": inventory, "path": inventory.SOURCE,
+                         "entry": inventory.ENTRY, "stack": decoded, "fuel": inventory.FUEL,
+                         "label": f"inventory {case['name']}"})
+    return runnable, host_only
+
+
 def cases() -> list[dict[str, Any]]:
-    """Every runnable case, with its source, entry, stack and expectation."""
+    """Every case but the inventory corpus, with its source, entry, stack and
+    expectation."""
     found = []
     for case in json.loads((PROGRAMS / "cases.json").read_text(encoding="utf-8"))["cases"]:
         found.append({**case, "path": PROGRAMS / case["source"],
@@ -194,7 +310,15 @@ def cases() -> list[dict[str, Any]]:
     manifest = tomllib.loads((ROOT / "tools" / "loop" / "mvp_agent_manifest.toml").read_text())
     for entry in manifest["applications"]["entries"]:
         found.append({"path": ROOT / entry["source_path"], "entry": entry["entry"], "stack": [],
+                      "expect": APPLICATION_RESULTS.get(entry["entry"]),
                       "label": f"application {entry['entry']}"})
+    spec = tomllib.loads(S5_SPEC.read_text(encoding="utf-8"))
+    found.append({"path": ROOT / spec["source_path"], "entry": spec["structure"]["entry"],
+                  "stack": spec["behaviour"]["initial_stack"],
+                  "fuel": spec["behaviour"]["fuel"],
+                  "expect": [spec["behaviour"]["result"]],
+                  "expect_kernel_cost": spec["cost"]["kernel_cost"],
+                  "label": f"s5 {spec['structure']['entry']}"})
     return found
 
 
@@ -209,14 +333,19 @@ def main() -> int:
         gate.LEAN_BIN = arguments.lean_bin.resolve()
     if not arguments.no_build:
         gate.build_toolchain()
+    if not arguments.no_build:
+        gate.run([gate.shutil.which("lake") or "lake", "build", "inventoryHost"], cwd=ROOT,
+                 stdin=None, timeout=gate.BUILD_TIMEOUT_SECONDS)
+    inventory, host_only = inventory_cases()
     failures = refused = compared = expected_checked = 0
-    for index, case in enumerate(cases()):
-        name = f"case-{index}"
-        with tempfile.TemporaryDirectory(prefix="firth-executors-") as directory:
-            workspace = Path(directory)
+    with tempfile.TemporaryDirectory(prefix="firth-executors-") as directory:
+        compiler = Compiler(Path(directory))
+        for index, case in enumerate(cases() + inventory):
+            name = f"case-{index}"
+            workspace = Path(directory) / name
+            workspace.mkdir()
             try:
-                request = compile_request(name, case["path"], case["entry"], case["stack"],
-                                          workspace)
+                request = compiler.request(case)
             except gate.GateError as error:
                 if case.get("expect_error") and f"'code': '{case['expect_error']}'" in str(error):
                     refused += 1
@@ -235,13 +364,14 @@ def main() -> int:
                 compare(conformance, production)
                 compared += 1
                 result = check_expected(case, production)
-                if result != "no expected result written":
-                    expected_checked += 1
+                expected_checked += 1
             except (Mismatch, gate.GateError) as error:
                 failures += 1
                 print(f"FAIL {case['label']}: {error}")
                 continue
             print(f"ok   {case['label']} -> {result} (kernel cost {production['cost']['kernel']})")
+    print(f"{len(host_only)} inventory cases answered by the host alone and not run: "
+          f"{', '.join(host_only)}")
     print(f"{compared} runs agree on both executors, {expected_checked} of them also checked "
           f"against a written expected result; {refused} cases refused by the compiler as "
           f"expected and not run; {failures} failures")

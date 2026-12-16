@@ -3,14 +3,25 @@
 //! `cargo run --release --example production_bench` runs the built-in set:
 //! a scalar loop, an insertion sort, a sieve and a sequence sum (see
 //! `programs.rs`), each checked against its independently computed result,
-//! and the per-operation time of `set`, `push` and a copying read on a
-//! sequence of 1e3 to 1e6 elements. Kernel steps a second count executed
-//! instructions (`steps`) over execution time; loading and checking the
-//! image is not timed.
+//! and, for `set`, `push` and a copying read on a sequence of 1e3 to 1e6
+//! elements, the bytes copied per iteration (`ProductionReport::copied_bytes`,
+//! deterministic) and the time per iteration (measured, noisy). Kernel steps
+//! a second count executed instructions (`steps`) over execution time;
+//! loading and checking the image is not timed.
+//!
+//! Every timing is the fastest of `REPEATS` runs on whatever machine runs
+//! the bench, with no isolation from other load, so the figures are
+//! indicative only. A per-iteration time is the difference of two such
+//! timings over the iteration count; where that difference is under a tenth
+//! of the baseline run it is reported as noise rather than as a number.
 //!
 //! `cargo run --release --example production_bench -- request.json ...`
 //! also times `firth.vm-execution.v1` requests (as `firth-vm vm-run` takes
-//! them, for example compiled from `examples/programs`) on both executors.
+//! them, for example compiled from `examples/programs`) on both executors,
+//! within the request's own budget: its `fuel` for both executors, or its
+//! `limits` for the production executor and the conformance executor's
+//! largest budget for the other. Where both executors complete, or both
+//! trap, their results must agree; any other pair of outcomes is reported.
 
 use std::time::{Duration, Instant};
 
@@ -25,7 +36,7 @@ mod programs;
 
 /// The conformance executor's largest budget (`firth_vm::MAX_FUEL`).
 const CONFORMANCE_FUEL: u64 = 1_000_000;
-const REPEATS: usize = 3;
+const REPEATS: usize = 5;
 
 fn image<S: AsRef<str>>(words: &[(&str, S)]) -> Image {
     decode_fixture_line(&programs::fixture_row(words, &[]))
@@ -119,15 +130,21 @@ fn benchmark(name: &str, words: &[(&str, &str)], sizes: &[i64], expected: impl F
     }
 }
 
-/// Per-iteration time of `body` on a sequence of `size` elements held once:
-/// the run with `count` iterations minus the run with none, over `count`.
-fn per_operation(body: &str, size: i64, count: i64) -> f64 {
+/// Bytes copied and time taken per iteration of `body` on a sequence of
+/// `size` elements held once: the run with `count` iterations minus the run
+/// with none, over `count`. The time is `None` when the difference is within
+/// the noise (under a tenth of the run with none).
+fn per_operation(body: &str, size: i64, count: i64) -> (u64, Option<f64>) {
     let image = image(&programs::sequence_operation(body));
     let (with, with_time) = production(&image, vec![Value::Int(size), Value::Int(count)]);
     let (without, without_time) = production(&image, vec![Value::Int(size), Value::Int(0)]);
     assert_eq!(with.status, ProductionStatus::Complete);
     assert_eq!(without.status, ProductionStatus::Complete);
-    (with_time.as_secs_f64() - without_time.as_secs_f64()).max(0.0) / count as f64 * 1e9
+    let copied = (with.copied_bytes - without.copied_bytes) / count as u64;
+    let difference = with_time.as_secs_f64() - without_time.as_secs_f64();
+    let time =
+        (difference > without_time.as_secs_f64() / 10.0).then(|| difference / count as f64 * 1e9);
+    (copied, time)
 }
 
 fn requests(paths: &[String]) {
@@ -137,30 +154,47 @@ fn requests(paths: &[String]) {
     for path in paths {
         let text = std::fs::read_to_string(path).expect("readable request");
         let request = decode_vm_run_request(&text).expect("valid request");
+        // The request's own budget: `limits` for a production request, its
+        // `fuel` (as a step limit) for a conformance one.
+        let (limits, fuel) = match request.production {
+            Some(limits) => (limits, CONFORMANCE_FUEL),
+            None => (
+                ProductionLimits {
+                    max_steps: Some(request.fuel),
+                    ..ProductionLimits::default()
+                },
+                request.fuel,
+            ),
+        };
         let program = ProductionProgram::load(&request.image, &registry).expect("loads");
-        let (report, time) = best(|| {
-            program.run(
-                &request.entry,
-                request.initial_stack.clone(),
-                ProductionLimits::default(),
-            )
-        });
+        let (report, time) =
+            best(|| program.run(&request.entry, request.initial_stack.clone(), limits));
         let steps = report.cost.steps;
         let (outcome, conformance_time) = best(|| {
             execute_diagnostic_entry(
                 &request.image,
                 &request.entry,
                 request.initial_stack.clone(),
-                CONFORMANCE_FUEL,
+                fuel,
                 &registry,
                 None,
             )
         });
-        let conformance = match outcome {
-            ExecutionOutcome::Complete(done) if done.cost.instructions == steps => {
+        let conformance = match (&outcome, &report.status) {
+            (ExecutionOutcome::Complete(done), ProductionStatus::Complete) => {
+                assert_eq!(done.cost.instructions, steps, "{path}: step counts differ");
+                assert_eq!(done.stack, report.stack, "{path}: results differ");
                 format!("{} M/s", rate(steps, conformance_time))
             }
-            _ => String::from("did not complete within its fuel cap"),
+            (ExecutionOutcome::Trap(trap), ProductionStatus::Trap { error, .. })
+                if trap.code != "fuel-exhausted" =>
+            {
+                assert_eq!(trap.code, error.stable_code(), "{path}: trap codes differ");
+                assert_eq!(trap.stack, report.stack, "{path}: trap stacks differ");
+                format!("trap {} (agrees)", trap.code)
+            }
+            (ExecutionOutcome::Trap(trap), _) => format!("trap {}", trap.code),
+            (ExecutionOutcome::Complete(_), _) => String::from("complete"),
         };
         println!(
             "| {path} | {steps} | {} M/s ({:?}) | {conformance} |",
@@ -191,12 +225,16 @@ fn main() {
         Value::Int(programs::expected_seq_sum(n))
     });
     println!();
-    println!("Nanoseconds per loop iteration (about 13 kernel steps) on a sequence of n elements:");
+    println!(
+        "Bytes copied (deterministic) and nanoseconds (measured, noisy) per loop iteration \
+         (about 13 kernel steps) on a sequence of n elements:"
+    );
     println!("| operation | 1e3 | 1e4 | 1e5 | 1e6 |");
     println!("|---|---:|---:|---:|---:|");
     for (name, body, count) in [
         ("set", programs::SET_BODY, 1_000_000),
-        ("push", programs::PUSH_BODY, 1_000_000),
+        // Each iteration appends, so the sequence ends at n + 1e6 elements.
+        ("push (grows by 1e6)", programs::PUSH_BODY, 1_000_000),
         ("copy+read", programs::READ_BODY, 0),
     ] {
         let cells: Vec<String> = [1_000, 10_000, 100_000, 1_000_000]
@@ -209,7 +247,11 @@ fn main() {
                 } else {
                     count
                 };
-                format!("{:.0}", per_operation(body, size, count))
+                let (copied, time) = per_operation(body, size, count);
+                match time {
+                    Some(time) => format!("{copied} B, {time:.0} ns"),
+                    None => format!("{copied} B, noise"),
+                }
             })
             .collect();
         println!("| {name} | {} |", cells.join(" | "));

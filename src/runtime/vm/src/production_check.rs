@@ -14,8 +14,18 @@ enum Agreement {
     OneSided(&'static str),
 }
 
-/// How many runs the hooks have compared, agreeing or one-sided.
-static CROSS_CHECKS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+// How many runs the hooks have compared on this thread, agreeing or
+// one-sided. Per thread, so a test reads only its own runs while other tests
+// run in parallel.
+#[cfg(feature = "std")]
+std::thread_local! {
+    static CROSS_CHECKS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+fn count_cross_check() {
+    #[cfg(feature = "std")]
+    CROSS_CHECKS.with(|count| count.set(count.get() + 1));
+}
 
 /// The production limits that mirror a conformance fuel budget: the step
 /// limit is the fuel, so a fuel-exhausted run is compared at the same point.
@@ -125,7 +135,7 @@ fn production_cross_check(
     );
     match compare_production(conformance, &production, budgeted) {
         Ok(_) => {
-            CROSS_CHECKS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            count_cross_check();
         }
         Err(mismatch) => panic!("the production executor disagrees on `{entry}`: {mismatch}"),
     }
@@ -169,7 +179,7 @@ fn production_cross_check_report(
     };
     match verdict {
         Ok(_) => {
-            CROSS_CHECKS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            count_cross_check();
         }
         Err(mismatch) => panic!("the production executor disagrees on `{entry}`: {mismatch}"),
     }
