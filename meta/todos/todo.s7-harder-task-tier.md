@@ -4,6 +4,11 @@ status: open
 created: 2026-09-30
 ---
 
+Replaced on 15 December 2026 by `todo.s7-real-software-tier`
+(`dec.real-software-direction`). This file is kept as the record of where
+the need was found. The work and its acceptance criteria are in the new
+todo, and this one closes with it.
+
 # A harder S7 task tier, and more eval subject models
 
 Sonnet already scores 19 to 20 of 20 on the MVP tasks and Python scored 20

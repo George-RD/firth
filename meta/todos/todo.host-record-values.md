@@ -6,6 +6,11 @@ created: 2026-10-13
 
 ## Goal
 
+Replaced on 15 December 2026 by `todo.first-class-data`
+(`dec.real-software-direction`). This file is kept as the record of where
+the need was found. The work and its acceptance criteria are in the new
+todo, and this one closes with it.
+
 Let a host (the runners and the eval harness) give and read record and
 variant values by field and case name instead of as the flat stack that
 `dec.typed-records-and-variants` defines for the boundary.

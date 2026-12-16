@@ -6,6 +6,11 @@ created: 2026-10-13
 
 ## Goal
 
+Replaced on 15 December 2026 by `todo.first-class-data`
+(`dec.real-software-direction`). This file is kept as the record of where
+the need was found. The work and its acceptance criteria are in the new
+todo, and this one closes with it.
+
 Allow a `Seq` of records that hold sequences (and so `Seq (Seq Int)`), and a
 `Seq` of a variant with a non-scalar payload (for example
 `variant V { none some:Seq Int }`), which the typed-records design cannot erase
