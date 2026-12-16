@@ -31,6 +31,11 @@ A program declares records and variants and takes them apart with `match`
   and it closes only when this case works, with a test across three files.
 - A declaration may take type parameters (`Option T`, `Result T E`,
   `Pair A B`), instantiated as `todo.generic-words` instantiates a word.
+  Two instantiations are different types (`Result Int Int` and
+  `Result (Seq Int) Int` do not unify), a value carries which one it is, so
+  value typing stays a function, and the lowering is total over every
+  well-formed instantiation. This is what "one erased layout per
+  instantiation" in `todo.generic-types` becomes without flat erasure.
   The wrong number of type arguments and an unknown type parameter are
   stable errors, each with a planted case. A type argument that is the
   world or a quotation type, `many` or `linear`, is refused with a
@@ -48,14 +53,27 @@ A program declares records and variants and takes them apart with `match`
   expression tree evaluated by a recursive word, `Option T` and
   `Result T E` each instantiated at two types (for example `Result Int Int`
   and `Result (Seq Int) Int`) and used across words, and the generic `map`,
-  `fold` and `filter` of `todo.generic-words` used at a record. VM and
-  reference agree on each.
+  `fold` and `filter` of `todo.generic-words` used at a record, and the two
+  cases of `todo.seq-of-seq-records`: a sequence of records that each hold a
+  sequence, and a sequence of a variant whose payload holds a sequence, each
+  built, indexed, updated and measured for length. VM and reference agree
+  on each.
+- A quotation applies `dup`, `drop`, `swap`, `dip` and `quote` to a record,
+  a variant or a sequence of records that it did not build, as it does to
+  an `Int` (`[ quote ]` on a record quotes the whole value), and `call`,
+  `dip` and `if` accept such a quotation where the stack holds those
+  values. Each of the five atoms and each of the three callers has a test
+  with a hand-written expected result and a planted bug, and the lowering
+  to kernel atoms is total. This carries the criteria of
+  `todo.composite-quotations`; a quotation passed as a parameter is
+  `todo.quotation-typed-parameters`.
 - The docs describe it (S7 inputs, said in the PR).
 
 ## Traceability
 
 `dec.real-software-direction` section 2, superseding the flat erasure of
 `dec.typed-records-and-variants`. Carries the open data part of
-`todo.language-12-data-and-modules`, and the type-parameter criteria of
-`todo.generic-types`. Needs `todo.type-expression-trees`,
+`todo.language-12-data-and-modules`, the type-parameter criteria of
+`todo.generic-types`, the criteria of `todo.composite-quotations` and the
+two surface cases of `todo.seq-of-seq-records`. Needs `todo.type-expression-trees`,
 `todo.first-class-data` and, for type parameters, `todo.generic-words`.

@@ -41,13 +41,15 @@ This is the value model under `todo.data-declarations-and-match`.
 - Host JSON reads and prints nested sequences and declared values in a
   documented form, by field and case name. A malformed shape (a missing or
   extra field, a wrong type, an unknown case) is refused with a stable
-  error, each with a malformed-data test. A value that would hold a `World`
-  or any other linear resource is refused at the boundary: shape conversion
-  cannot create one. Host code converts shape only (rule 6). This carries
-  `todo.host-record-values`.
+  error, each with a malformed-data test. A value that would hold a `World`,
+  a `Handle`, a `Bytes` or any other linear resource is refused at the
+  boundary with a stable error, and it has a malformed-data test too: shape
+  conversion cannot create one. Host code converts shape only (rule 6).
+  This carries `todo.host-record-values`.
 - Hand-written examples: a sequence of sequences, a sequence of texts, a
-  tree built from kernel-level constructors. Planted bugs for each new
-  check.
+  tree built from kernel-level constructors. Expected results are written
+  by hand, and the VM and the reference interpreter agree on every example.
+  Planted bugs for each new check and for the new representation.
 
 In this step a data value holds no quotation and no linear value
 (`todo.data-holding-quotations`).
@@ -55,7 +57,10 @@ In this step a data value holds no quotation and no linear value
 ## Traceability
 
 `dec.real-software-direction` section 2. Replaces `todo.seq-of-seq-records`
-and `todo.host-record-values` as the working todo, and carries the second
+and `todo.host-record-values` as the working todo (the two surface cases of
+the first, a sequence of records that hold sequences and a sequence of a
+variant with a sequence payload, are examples in
+`todo.data-declarations-and-match`), and carries the second
 item of `todo.language-text-values` (a sequence of texts). Needs
 `todo.kernel-typing-row-instantiation` first or in the same series, since
 both change the kernel typing definitions.
