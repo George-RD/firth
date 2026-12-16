@@ -151,9 +151,13 @@ enum ProductionMutant {
     /// The last instruction of a frame that owns linear captures is taken as
     /// a tail transfer, so the frame-end check of those captures is skipped.
     TailOutOfLinear,
-    /// An index fault in a sequence primitive is reported without its
-    /// location.
+    /// An index fault in a sequence or text primitive, or a range fault in
+    /// `textSlice`, is reported without its location.
     DroppedFaultLocation,
+    /// A text primitive runs with neither its guard nor a copy of its
+    /// inputs, so a text fault reports the stack after the handler took
+    /// them.
+    UnguardedText,
     /// `DUP`, `DROP` or `PICK` of the World marker or a linear value is
     /// reported without its location.
     DroppedResourceLocation,
@@ -292,12 +296,20 @@ enum PrimGuard {
     CopyInputs,
     /// The default handler cannot fail once its inputs are validated.
     Infallible,
-    /// The default `at`/`set` handler: fails only on an index outside the
-    /// sequence (first input), which is checked before the call.
+    /// The default `at`/`set` handler of a sequence, or `textAt`: fails only
+    /// on an index outside the sequence or text (first input), which is
+    /// checked before the call.
     Index { width: usize },
     /// The default `push` handler: fails only if the sequence cannot grow by
     /// `bytes`, which is reserved before the call.
     Reserve { bytes: usize },
+    /// The default `textSlice`: fails only unless `0 <= start <= end <=
+    /// length` (the second and third inputs against the first), which is
+    /// checked before the call.
+    Range,
+    /// The default `textConcat`: fails only if the lower text cannot grow by
+    /// the length of the upper one, which is reserved before the call.
+    Append,
 }
 
 #[derive(Clone, Copy)]
@@ -604,8 +616,18 @@ fn prim_guard(definition: &PrimitiveDefinition, defaults: &PrimitiveRegistry) ->
         "boolSeqAt" | "boolSeqSet" => PrimGuard::Index { width: 1 },
         "intSeqPush" => PrimGuard::Reserve { bytes: 8 },
         "boolSeqPush" => PrimGuard::Reserve { bytes: 1 },
-        // Every other default primitive takes only scalars (or the World
-        // marker), which are copied for undo at no real cost.
+        // `textLen` cannot fail; `textEq` and `textLt` only compare.
+        "textLen" | "textEq" | "textLt" => PrimGuard::Infallible,
+        "textAt" => PrimGuard::Index { width: 1 },
+        "textSlice" => PrimGuard::Range,
+        "textConcat" => PrimGuard::Append,
+        // `textToBytes` and `textFromBytes` build a new value of the size of
+        // their input, so either can fail to allocate after taking it, and
+        // `textFromBytes` also faults on an element outside 0 to 255. Their
+        // input is copied for undo: the copy is the size of what the
+        // handler reads anyway, so it does not change the order of their
+        // cost. Every other default primitive takes only scalars (or the
+        // World marker), which are copied for undo at no real cost.
         _ => PrimGuard::CopyInputs,
     }
 }

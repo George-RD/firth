@@ -69,6 +69,12 @@ Carries the first acceptance item of `todo.language-text-values` (2 October
 - VM: tag 4 values, the eight primitives, text literals, `kernel.tsv` rows
   (one per primitive) and the portable JSON form. Target `Γ` version 9
   (adapter "0.9").
+- Production executor: `Text` slots, and the eight primitives guarded so
+  that `textAt`, `textSlice`, `textConcat`, `textLen`, `textEq` and `textLt`
+  copy no text; `textToBytes` and `textFromBytes` copy their input for undo.
+  Its corpus has a success case for each primitive and every text fault with
+  a hand-written trap and location, and `check_vm_executor_agreement.py` runs
+  every text example on both executors.
 - Surface: `"..."` is a UTF-8 `Text` literal, `Text` is a source type name,
   and `'a'` is the `Int` of its code point (`spec/surface/syntax.md`).
 - Host JSON: a string is a `Text`; a result prints as a string when its bytes
@@ -80,7 +86,8 @@ Carries the first acceptance item of `todo.language-text-values` (2 October
   (`todo.bulk-primitive-cost`).
 
 Open: the differential harness generates no text values
-(`todo.diffharness-text`). Fuel does not bound memory: `dup
+(`todo.diffharness-text`), and neither does the production executor's seeded
+fuzzer, so only its corpus covers text. Fuel does not bound memory: `dup
 prim text.concat` doubles a text in two steps, as `dup compose` already
 doubled a quotation's code, and the conformance VM aborts on a doubling loop
 at the default fuel instead of reporting a fault

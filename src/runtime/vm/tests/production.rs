@@ -244,6 +244,64 @@ fn a_set_loop_on_a_captured_sequence_copies_nothing() {
     }
 }
 
+/// The bytes a run of `code` over `stack` copies, with its final stack.
+fn text_copies(code: &str, stack: Vec<Value>) -> (u64, Vec<Value>) {
+    let report = run(
+        &image(&[("main", code)]),
+        stack,
+        ProductionLimits::default(),
+    );
+    assert_eq!(report.status, ProductionStatus::Complete, "{code}");
+    (report.copied_bytes, report.stack)
+}
+
+fn text_of(size: usize) -> Value {
+    Value::PrimitiveValue {
+        tag: 4,
+        bytes: vec![b'a'; size],
+    }
+}
+
+/// The guarded text primitives (`textAt`, `textSlice`, `textConcat`, and the
+/// infallible `textLen`, `textEq`, `textLt`) copy none of a text they take,
+/// at any size. `textToBytes` and `textFromBytes` copy their input for undo:
+/// that is the known-bad input showing the count can fail, and its size is
+/// what each handler reads anyway.
+#[test]
+fn guarded_text_primitives_copy_nothing_at_any_size() {
+    for size in [1_000, 100_000] {
+        let int = |value: i64| Value::Int(value);
+        for (code, stack, expected) in [
+            ("prim:textLen", vec![text_of(size)], vec![int(size as i64)]),
+            ("prim:textAt", vec![text_of(size), int(1)], vec![int(97)]),
+            (
+                "prim:textSlice",
+                vec![text_of(size), int(1), int(3)],
+                vec![text_of(2)],
+            ),
+            (
+                "prim:textConcat",
+                vec![text_of(size), text_of(1)],
+                vec![text_of(size + 1)],
+            ),
+            (
+                "prim:textEq",
+                vec![text_of(size), text_of(size)],
+                vec![Value::Bool(true)],
+            ),
+            (
+                "prim:textLt",
+                vec![text_of(size), text_of(size)],
+                vec![Value::Bool(false)],
+            ),
+        ] {
+            assert_eq!(text_copies(code, stack), (0, expected), "{code} at {size}");
+        }
+        let (copied, _) = text_copies("prim:textToBytes", vec![text_of(size)]);
+        assert_eq!(copied, size as u64, "textToBytes copies its input");
+    }
+}
+
 #[test]
 fn a_zero_frame_budget_stops_before_the_first_instruction() {
     let report = run(

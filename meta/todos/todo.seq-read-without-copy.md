@@ -17,7 +17,10 @@ consume the sequence they read,
 - `intSeqLen`: `Seq Int -- Int`, and `boolSeqLen`: `Seq Bool -- Int`;
 
 so a program that reads an element or the length and keeps the sequence must
-copy it first (`dup` or `pick`), and the copy is the whole sequence. The
+copy it first (`dup` or `pick`), and the copy is the whole sequence. The text
+primitives `textAt`, `textLen`, `textEq`, `textLt` and `textToBytes` consume
+the text they read in the same way, so reading a text that is kept costs a
+copy of it too. The
 executor cannot avoid it without changing what the program means, because
 `Value` has no sharing and the copy is the program's own instruction.
 

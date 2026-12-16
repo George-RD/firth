@@ -20,6 +20,8 @@
         }
     }
 
+    // `text(bytes)` is the helper in `tests_text.rs`.
+
     /// One corpus case: an image, an entry, an initial stack and, where one
     /// was written, the expected final stack.
     struct ProductionCase {
@@ -592,6 +594,128 @@
             vec![],
             Some(vec![Value::Int(6), Value::Int(6)]),
         ));
+        // Text: each of the eight primitives once, with results worked out
+        // by hand from their meaning. `héllo` is the UTF-8 bytes
+        // 68 c3 a9 6c 6c 6f (`é` is c3 a9).
+        let hello = "pushv:primitive:4:68c3a96c6c6f";
+        for (name, code, expected) in [
+            ("text-len", format!("{hello} prim:textLen"), Value::Int(6)),
+            ("text-at", format!("{hello} pushi:1 prim:textAt"), Value::Int(195)),
+            (
+                "text-slice",
+                format!("{hello} pushi:1 pushi:3 prim:textSlice"),
+                text(&[195, 169]),
+            ),
+            (
+                "text-slice-empty-at-end",
+                format!("{hello} pushi:6 pushi:6 prim:textSlice"),
+                text(&[]),
+            ),
+            (
+                "text-concat",
+                String::from("pushv:primitive:4:6869 pushv:primitive:4:21 prim:textConcat"),
+                text(b"hi!"),
+            ),
+            (
+                "text-concat-dup",
+                String::from("pushv:primitive:4:6162 dup prim:textConcat"),
+                text(b"abab"),
+            ),
+            (
+                "text-eq",
+                String::from("pushv:primitive:4:6162 pushv:primitive:4:6162 prim:textEq"),
+                Value::Bool(true),
+            ),
+            (
+                "text-eq-prefix",
+                String::from("pushv:primitive:4:6162 pushv:primitive:4:61 prim:textEq"),
+                Value::Bool(false),
+            ),
+            (
+                "text-lt-prefix-first",
+                String::from("pushv:primitive:4:6162 pushv:primitive:4:62 prim:textLt"),
+                Value::Bool(true),
+            ),
+            (
+                "text-lt-unsigned",
+                String::from("pushv:primitive:4:80 pushv:primitive:4:7f prim:textLt"),
+                Value::Bool(false),
+            ),
+            (
+                "text-to-bytes",
+                String::from("pushv:primitive:4:68c3a9 prim:textToBytes"),
+                seq_int(&[104, 195, 169]),
+            ),
+            (
+                "text-from-bytes",
+                String::from(
+                    "prim:intSeqEmpty pushi:104 prim:intSeqPush pushi:255 prim:intSeqPush \
+                     prim:textFromBytes",
+                ),
+                text(&[104, 255]),
+            ),
+        ] {
+            cases.push(case(name, &[("main", code)], vec![], Some(vec![expected])));
+        }
+        // A text kept below a read is untouched by it.
+        cases.push(case(
+            "text-at-keeps-text",
+            &[("main", "pushv:primitive:4:6869 dup pushi:0 prim:textAt")],
+            vec![],
+            Some(vec![text(b"hi"), Value::Int(104)]),
+        ));
+        // Text faults: the trap code and the faulting instruction (zero-based
+        // pc) counted by hand; the stack, cost and trap are compared with the
+        // conformance executor, which reports the stack before the step.
+        cases.push(case(
+            "text-at-past-end",
+            &[("main", "pushi:1 pushv:primitive:4:6869 pushi:2 prim:textAt")],
+            vec![],
+            None,
+        ).traps("primitive-fault").at("main", 3));
+        cases.push(case(
+            "text-at-negative",
+            &[("main", "pushv:primitive:4:6869 pushi:-1 prim:textAt")],
+            vec![],
+            None,
+        ).traps("primitive-fault").at("main", 2));
+        cases.push(case(
+            "text-slice-start-after-end",
+            &[("main", "pushi:1 pushv:primitive:4:68c3a96c6c6f pushi:3 pushi:1 prim:textSlice")],
+            vec![],
+            None,
+        ).traps("primitive-fault").at("main", 4));
+        cases.push(case(
+            "text-slice-end-past-length",
+            &[("main", "pushv:primitive:4:6869 pushi:0 pushi:3 prim:textSlice")],
+            vec![],
+            None,
+        ).traps("primitive-fault").at("main", 3));
+        cases.push(case(
+            "text-slice-in-word",
+            &[
+                ("main", "pushi:7 pushv:primitive:4:6869 word:cut pushi:8"),
+                ("cut", "pushi:2 pushi:1 prim:textSlice"),
+            ],
+            vec![],
+            None,
+        ).traps("primitive-fault").at("cut", 2));
+        cases.push(case(
+            "text-from-bytes-out-of-range",
+            &[(
+                "main",
+                "pushi:7 prim:intSeqEmpty pushi:104 prim:intSeqPush pushi:256 prim:intSeqPush \
+                 prim:textFromBytes",
+            )],
+            vec![],
+            None,
+        ).traps("primitive-fault").at("main", 6));
+        cases.push(case(
+            "text-from-bytes-negative",
+            &[("main", "prim:intSeqEmpty pushi:-1 prim:intSeqPush prim:textFromBytes")],
+            vec![],
+            None,
+        ).traps("primitive-fault").at("main", 3));
         // Fuel: the conformance executor runs out of fuel, the production
         // executor reaches its step limit at the same point.
         cases.push(case("fuel", bench::SUM_TO, vec![Value::Int(100_000)], None));
@@ -672,7 +796,7 @@
         // `deep 200` and the 2000-element sum are inside the conformance
         // executor's bounds; nothing in the corpus is compared one-sidedly.
         assert!(one_sided.is_empty(), "{one_sided:?}");
-        assert_eq!(corpus.len(), 82);
+        assert_eq!(corpus.len(), 102);
     }
 
     #[test]
@@ -719,7 +843,7 @@
         }
     }
 
-    const MUTANTS: [ProductionMutant; 12] = [
+    const MUTANTS: [ProductionMutant; 13] = [
         ProductionMutant::ShallowRoll,
         ProductionMutant::ChargedCapture,
         ProductionMutant::AlwaysMove,
@@ -732,6 +856,7 @@
         ProductionMutant::DroppedSiteLocation(ResourceSite::LinearIf),
         ProductionMutant::SkippedLinearDrop,
         ProductionMutant::SelectedBranchOnly,
+        ProductionMutant::UnguardedText,
     ];
 
     /// Planted defects (AGENTS.md rule 9): with any one, the corpus

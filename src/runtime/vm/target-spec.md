@@ -641,7 +641,13 @@ point under an equal step limit. Instead of copying the stack, each
 instruction is validated before it changes anything; a primitive's scalar
 inputs are copied for undo, and the default sequence primitives are guarded
 (an index outside the sequence is found, and room for a push reserved, before
-the handler takes its inputs). It reports no frames and no trace, and a trap
+the handler takes its inputs). The default text primitives are classified the
+same way: `textAt` has the index guard, `textSlice` a range guard
+(`0 <= start <= end <= length`), `textConcat` reserves room for the upper
+text in the lower one, and `textLen`, `textEq` and `textLt` cannot fail, so
+none of them copies a text. `textToBytes` and `textFromBytes` build a new
+value of their input's size and can fail after taking it, so their input is
+copied for undo, at the size the handler reads anyway. It reports no frames and no trace, and a trap
 found when a frame or the run ends (an unconsumed linear capture or a linear
 value left on the stack) carries no location. An allocation failure is
 reported as `resource-fault`/`allocation-failure` where it reserves the value
