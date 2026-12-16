@@ -41,3 +41,13 @@ Both acceptance criteria are cases in `src/elaborator/FirthParserTest.lean`:
 the `Bool` and `a_b` programs, and the truncated stack effect, bracket and
 refinement cases (`: f ( -- r:Int @ ;`, `: f ( -- r:Int ) dup [ @ ;`,
 `: f ( -- x:Int{positive @ } ) ;`).
+
+A stack effect that the lexical error cuts before its `)` is validated as far
+as it goes, and an error the cut cannot change is reported when it comes
+first: `: f ( -- x:Int -- @ ) ;` (multiple-separators), `: f ( -- Bool @ ) ;`,
+`: f ( Bool -- x:Int @ ) ;` (unnamed-stack-item) and
+`: f ( forall r x:Int @ ) ;` (missing-forall-separator). `missing-separator`,
+an unterminated refinement and a binder list or item cut short are not
+reported, since the rest of the source may fix them: `: f ( x:Int @ -- ) ;`,
+`: f ( x: @ ) ;` still report the lexical error. The cases are in
+`runFirstErrorTests` in `FirthParserTest`.

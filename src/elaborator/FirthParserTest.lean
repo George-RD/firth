@@ -75,6 +75,48 @@ private def expectEffectShape (source : String) (rows : List String) (input outp
       if word.effect.span.start.offset >= word.effect.span.stop.offset then fail "worked example effect span" else pure ()
   | _ => fail "expected worked example effect"
 
+private def runFirstErrorTests : IO Unit := do
+  -- The first error in the source is reported, lexical or not.
+  expectSpanFailure ": f ( -- Bool ) @ ;" "firth.syntax.unnamed-stack-item" 9 13
+  expectSpanFailure ": f ( -- Bool ) a_b @ ;" "firth.syntax.unnamed-stack-item" 9 13
+  -- A lexical error with only valid tokens before it stays the report; the
+  -- cut is not an error of its own.
+  expectSpanFailure ": f ( -- r:Int ) @ Bool ( ;" "firth.syntax.invalid-token" 17 18
+  -- The cut that the lexical error makes is not an error of its own.
+  expectSpanFailure ": f ( -- r:Int @ ;" "firth.syntax.invalid-token" 15 16
+  expectSpanFailure ": f ( -- r:Int ) dup [ @ ;" "firth.syntax.invalid-token" 23 24
+  -- A name with `_` before the lexical error is the report, unless a parse
+  -- error comes before it.
+  expectSpanFailure ": f ( -- r:Int ) a_b @ ;" "firth.syntax.underscore-in-name" 17 20
+  expectSpanFailure ": f ( -- r:Int ) a_b : @ ;" "firth.syntax.underscore-in-name" 17 20
+  -- A lexical error that starts where the name with `_` does loses the tie.
+  expectSpanFailure ": f ( -- ) a_b' ;" "firth.syntax.underscore-in-name" 11 14
+  -- A cut inside a refinement is not an error of its own (the stack effect
+  -- needs its `)`), while an unterminated one before the error still is.
+  expectSpanFailure ": f ( -- x:Int{positive @ } ) ;" "firth.syntax.invalid-token" 24 25
+  expectSpanFailure ": f ( x:Int{positive ) @ ;" "firth.syntax.unterminated-refinement" 11 12
+  -- The earliest start decides, not the earliest stop.
+  expectSpanFailure ": f ( Seq Foo_bar -- ) @ ;" "firth.syntax.unnamed-stack-item" 6 17
+  -- A lexical error that starts where a parse error does is the report: it
+  -- describes what was written.
+  expectSpanFailure ": dup' ( -- ) ;" "firth.syntax.quote-in-name" 2 6
+  expectSpanFailure "use dup' ;" "firth.syntax.quote-in-name" 4 8
+  -- A stack effect cut by the lexical error is validated as far as it goes:
+  -- an error the cut cannot change is reported when it comes first.
+  expectSpanFailure ": f ( -- x:Int -- @ ) ;" "firth.syntax.multiple-separators" 6 8
+  expectSpanFailure ": f ( -- Bool @ ) ;" "firth.syntax.unnamed-stack-item" 9 13
+  expectSpanFailure ": f ( Bool -- x:Int @ ) ;" "firth.syntax.unnamed-stack-item" 6 10
+  expectSpanFailure ": f ( forall r x:Int @ ) ;" "firth.syntax.missing-forall-separator" 13 14
+  -- Not an error of the cut's making: the `--` or `;` may follow.
+  expectSpanFailure ": f ( x:Int @ -- ) ;" "firth.syntax.invalid-token" 12 13
+  expectSpanFailure ": f ( x: @ ) ;" "firth.syntax.invalid-token" 9 10
+  -- The cut hides what follows a `;`, so its early-end report names no fix
+  -- that claims no `;` follows.
+  expectEarlyEndNoFix ": f ( -- ) [ 1 ; ] @ ;" 15 16
+  expectEarlyEndNoFix ": f ( -- ) locals { a } { a ; } @ ;" 28 29
+  expectEarlyEndNoFix ": f ( -- ) [ 1 ; ] dup @ ;" 15 16
+  expectEarlyEndNoFix ": f ( -- ) locals { a } { a ; } dup @ ;" 28 29
+
 def runParserTests : IO Unit := do
   let source := "\\ ignored comment\nuse core.math as math;\nvocab demo { : inc (forall ρ; ρ n:Int^many{positive n} -- ρ n:Int^many) 1 prim math.add [ false ] if ; }"
   let file ← success source
@@ -321,37 +363,7 @@ def runParserTests : IO Unit := do
     "firth.syntax.invalid-character" 12 13
   expectSpanFailure (": x ( -- ) '" ++ String.singleton (Char.ofNat 1) ++ "' ;")
     "firth.syntax.invalid-character" 11 14
-  -- The first error in the source is reported, lexical or not.
-  expectSpanFailure ": f ( -- Bool ) @ ;" "firth.syntax.unnamed-stack-item" 9 13
-  expectSpanFailure ": f ( -- Bool ) a_b @ ;" "firth.syntax.unnamed-stack-item" 9 13
-  -- A lexical error with only valid tokens before it stays the report; the
-  -- cut is not an error of its own.
-  expectSpanFailure ": f ( -- r:Int ) @ Bool ( ;" "firth.syntax.invalid-token" 17 18
-  -- The cut that the lexical error makes is not an error of its own.
-  expectSpanFailure ": f ( -- r:Int @ ;" "firth.syntax.invalid-token" 15 16
-  expectSpanFailure ": f ( -- r:Int ) dup [ @ ;" "firth.syntax.invalid-token" 23 24
-  -- A name with `_` before the lexical error is the report, unless a parse
-  -- error comes before it.
-  expectSpanFailure ": f ( -- r:Int ) a_b @ ;" "firth.syntax.underscore-in-name" 17 20
-  expectSpanFailure ": f ( -- r:Int ) a_b : @ ;" "firth.syntax.underscore-in-name" 17 20
-  -- A lexical error that starts where the name with `_` does loses the tie.
-  expectSpanFailure ": f ( -- ) a_b' ;" "firth.syntax.underscore-in-name" 11 14
-  -- A cut inside a refinement is not an error of its own (the stack effect
-  -- needs its `)`), while an unterminated one before the error still is.
-  expectSpanFailure ": f ( -- x:Int{positive @ } ) ;" "firth.syntax.invalid-token" 24 25
-  expectSpanFailure ": f ( x:Int{positive ) @ ;" "firth.syntax.unterminated-refinement" 11 12
-  -- The earliest start decides, not the earliest stop.
-  expectSpanFailure ": f ( Seq Foo_bar -- ) @ ;" "firth.syntax.unnamed-stack-item" 6 17
-  -- A lexical error that starts where a parse error does is the report: it
-  -- describes what was written.
-  expectSpanFailure ": dup' ( -- ) ;" "firth.syntax.quote-in-name" 2 6
-  expectSpanFailure "use dup' ;" "firth.syntax.quote-in-name" 4 8
-  -- The cut hides what follows a `;`, so its early-end report names no fix
-  -- that claims no `;` follows.
-  expectEarlyEndNoFix ": f ( -- ) [ 1 ; ] @ ;" 15 16
-  expectEarlyEndNoFix ": f ( -- ) locals { a } { a ; } @ ;" 28 29
-  expectEarlyEndNoFix ": f ( -- ) [ 1 ; ] dup @ ;" 15 16
-  expectEarlyEndNoFix ": f ( -- ) locals { a } { a ; } dup @ ;" 28 29
+  runFirstErrorTests
   IO.println "parser tests passed"
 
 def main : IO Unit := runParserTests

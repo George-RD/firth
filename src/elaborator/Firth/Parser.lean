@@ -526,63 +526,86 @@ private def parseStackEffect (p : Parser) : Except ParseError (StackEffect × Pa
   match current p with
   | none => expected p "("
   | some opening => if !isSymbol "(" opening then expected p "(" else
-      let rec collect (fuel : Nat) (q : Parser) (acc : List Token) : Except ParseError (List Token × Parser × Token) :=
-        if fuel = 0 then expected q ")" else
+      -- The tokens up to the `)`. A stream that ends first (a lexical error
+      -- cuts it) gives its tokens with no closer: the effect is then
+      -- validated on that prefix, and only a validation error that the rest
+      -- of the source cannot change is kept (see `definiteInCut`).
+      let rec collect (fuel : Nat) (q : Parser) (acc : List Token) : List Token × Parser × Option Token :=
+        if fuel = 0 then (acc.reverse, q, none) else
         match current q with
-        | none => expected q ")"
-        | some t => if isSymbol ")" t then .ok (acc.reverse, bump q, t) else collect (fuel - 1) (bump q) (t :: acc)
+        | none => (acc.reverse, q, none)
+        | some t => if isSymbol ")" t then (acc.reverse, bump q, some t) else collect (fuel - 1) (bump q) (t :: acc)
       match collect (remaining p + 1) (bump p) [] with
-      | .error e => .error e
-      | .ok (ts, after, closing) =>
-          let sub : Parser := { tokens := ts.toArray, index := 0, eofPosition := p.eofPosition, closing := some closing }
-          let parseBinderName (q : Parser) (acc : List LocatedName) : Except ParseError (LocatedName × Parser) :=
-            takeIdent q >>= fun (n, s, next) =>
-              if !isRowName n then .error (err "firth.syntax.invalid-row" s .validation)
-              else if acc.any (fun binder => binder.name == n) then .error (err "firth.syntax.duplicate-row" s .validation)
-              else .ok ({ name := n, span := s }, next)
-          let parseForall (q : Parser) : Except ParseError (List LocatedName × Parser) :=
-            let rec more (fuel : Nat) (r : Parser) (acc : List LocatedName) : Except ParseError (List LocatedName × Parser) :=
-              if fuel = 0 then .error (err "firth.syntax.invalid-stack-effect" (eofSpan opening.span.stop) .validation)
-              else match current r with
-                | some t => if isSymbol ";" t then
-                    if acc.isEmpty then .error (err "firth.syntax.missing-row-binder" t.span .validation)
-                    else .ok (acc.reverse, bump r)
-                  else if t.kind == .identifier "forall" then
-                    .error (err "firth.syntax.repeated-forall" t.span .validation)
-                  else if t.kind == .identifier (kindText t.kind) && isRowName (kindText t.kind) then
-                    parseBinderName r acc >>= fun (binder, next) => more (fuel - 1) next (binder :: acc)
-                  else .error (err "firth.syntax.missing-forall-separator" t.span .delimiter (some ";") none)
-                | none => expected r ";"
-            more (ts.length + 1) q []
-          let bindersResult : Except ParseError (List LocatedName × Parser) := match current sub with
-            | some t => if t.kind == TokenKind.identifier "forall" then
-                parseForall (bump sub) >>= fun result =>
-                  if (current result.2).any (fun next => next.kind == TokenKind.identifier "forall") then
-                    .error (err "firth.syntax.repeated-forall" (current result.2 |>.get!).span .validation)
-                  else .ok result
-              else
-                if isRowName (kindText t.kind) then .error (err "firth.syntax.unbound-row" t.span .validation)
-                else .ok ([], sub)
-            | none => .ok ([], sub)
-          match bindersResult with
-          | .error e => .error e
-          | .ok (binders, q1) =>
-                let rec items (fuel : Nat) (q : Parser) (bound : List String) (acc : List StackItem) : Except ParseError (List StackItem × Parser) :=
-                  if fuel = 0 then .error (err "firth.syntax.invalid-stack-effect" (eofSpan opening.span.stop) .validation) else
-                  match current q with
-                  | none => .ok (acc.reverse, q)
-                  | some t => if isSymbol "--" t then .ok (acc.reverse, bump q) else parseStackItem q bound >>= fun (item, next) => items (fuel - 1) next bound (item :: acc)
-                match items (ts.length + 1) q1 (binders.map (fun binder => binder.name)) [] with
-                | .error e => .error e
-                | .ok (input, q2) =>
-                    let sepCount := ts.countP (fun t => isSymbol "--" t)
-                    if sepCount = 0 then .error (err "firth.syntax.missing-separator" opening.span .validation (some "--") none)
-                    else if sepCount > 1 then .error (err "firth.syntax.multiple-separators" (ts.find? (isSymbol "--") |>.get!).span .validation)
-                    else
-                      match items (ts.length + 1) q2 (binders.map (fun binder => binder.name)) [] with
-                      | .error e => .error e
-                      | .ok (output, q3) => if (current q3).isSome then .error (err "firth.syntax.invalid-stack-effect" (current q3 |>.get!).span .validation)
-                        else .ok ({ rowBinders := binders, rows := (input ++ output).filterMap (fun x => match x with | StackItem.row n _ => some n | _ => none), input, output, span := mkSpan opening.span.start closing.span.stop }, after)
+      | (ts, after, closer) =>
+          let truncated := closer.isNone
+          let closing : Token := closer.getD opening
+          let validated : Except ParseError (StackEffect × Parser) :=
+              let sub : Parser := { tokens := ts.toArray, index := 0, eofPosition := p.eofPosition, closing := if truncated then none else some closing }
+              let parseBinderName (q : Parser) (acc : List LocatedName) : Except ParseError (LocatedName × Parser) :=
+                takeIdent q >>= fun (n, s, next) =>
+                  if !isRowName n then .error (err "firth.syntax.invalid-row" s .validation)
+                  else if acc.any (fun binder => binder.name == n) then .error (err "firth.syntax.duplicate-row" s .validation)
+                  else .ok ({ name := n, span := s }, next)
+              let parseForall (q : Parser) : Except ParseError (List LocatedName × Parser) :=
+                let rec more (fuel : Nat) (r : Parser) (acc : List LocatedName) : Except ParseError (List LocatedName × Parser) :=
+                  if fuel = 0 then .error (err "firth.syntax.invalid-stack-effect" (eofSpan opening.span.stop) .validation)
+                  else match current r with
+                    | some t => if isSymbol ";" t then
+                        if acc.isEmpty then .error (err "firth.syntax.missing-row-binder" t.span .validation)
+                        else .ok (acc.reverse, bump r)
+                      else if t.kind == .identifier "forall" then
+                        .error (err "firth.syntax.repeated-forall" t.span .validation)
+                      else if t.kind == .identifier (kindText t.kind) && isRowName (kindText t.kind) then
+                        parseBinderName r acc >>= fun (binder, next) => more (fuel - 1) next (binder :: acc)
+                      else .error (err "firth.syntax.missing-forall-separator" t.span .delimiter (some ";") none)
+                    | none => expected r ";"
+                more (ts.length + 1) q []
+              let bindersResult : Except ParseError (List LocatedName × Parser) := match current sub with
+                | some t => if t.kind == TokenKind.identifier "forall" then
+                    parseForall (bump sub) >>= fun result =>
+                      if (current result.2).any (fun next => next.kind == TokenKind.identifier "forall") then
+                        .error (err "firth.syntax.repeated-forall" (current result.2 |>.get!).span .validation)
+                      else .ok result
+                  else
+                    if isRowName (kindText t.kind) then .error (err "firth.syntax.unbound-row" t.span .validation)
+                    else .ok ([], sub)
+                | none => .ok ([], sub)
+              match bindersResult with
+              | .error e => .error e
+              | .ok (binders, q1) =>
+                    let rec items (fuel : Nat) (q : Parser) (bound : List String) (acc : List StackItem) : Except ParseError (List StackItem × Parser) :=
+                      if fuel = 0 then .error (err "firth.syntax.invalid-stack-effect" (eofSpan opening.span.stop) .validation) else
+                      match current q with
+                      | none => .ok (acc.reverse, q)
+                      | some t => if isSymbol "--" t then .ok (acc.reverse, bump q) else parseStackItem q bound >>= fun (item, next) => items (fuel - 1) next bound (item :: acc)
+                    match items (ts.length + 1) q1 (binders.map (fun binder => binder.name)) [] with
+                    | .error e => .error e
+                    | .ok (input, q2) =>
+                        let sepCount := ts.countP (fun t => isSymbol "--" t)
+                        if sepCount = 0 then .error (err "firth.syntax.missing-separator" opening.span .validation (some "--") none)
+                        else if sepCount > 1 then .error (err "firth.syntax.multiple-separators" (ts.find? (isSymbol "--") |>.get!).span .validation)
+                        else
+                          match items (ts.length + 1) q2 (binders.map (fun binder => binder.name)) [] with
+                          | .error e => .error e
+                          | .ok (output, q3) => if (current q3).isSome then .error (err "firth.syntax.invalid-stack-effect" (current q3 |>.get!).span .validation)
+                            else .ok ({ rowBinders := binders, rows := (input ++ output).filterMap (fun x => match x with | StackItem.row n _ => some n | _ => none), input, output, span := mkSpan opening.span.start closing.span.stop }, after)
+          if !truncated then validated else
+          -- The `)` is missing, so tokens after the cut are unknown. A
+          -- validation error is kept only if it is true of every possible
+          -- rest: each of these is decided by tokens before the cut (a
+          -- `--` counted twice, an item that is no name, a row binder). Not
+          -- kept: `missing-separator` (the `--` may follow), an
+          -- unterminated or comma-bad refinement, an item or binder list
+          -- cut short, and the end-of-input reports; the end of input is
+          -- reported for those, as before.
+          let definiteInCut (c : String) : Bool :=
+            ["firth.syntax.multiple-separators", "firth.syntax.unnamed-stack-item",
+             "firth.syntax.invalid-row", "firth.syntax.duplicate-row",
+             "firth.syntax.repeated-forall", "firth.syntax.missing-row-binder",
+             "firth.syntax.missing-forall-separator", "firth.syntax.unbound-row"].contains c
+          match validated with
+          | .error e => if definiteInCut e.code then .error e else expected { p with index := p.tokens.size, closing := none } ")"
+          | .ok _ => expected { p with index := p.tokens.size, closing := none } ")"
 
 /-- The bracket, after token `start`, that closes the last of `pending` (closers,
 innermost first), when the brackets that follow close all of them in order
