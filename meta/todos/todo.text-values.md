@@ -51,3 +51,56 @@ allocator on ID strings (`todo.real-programs`).
 Carries the first acceptance item of `todo.language-text-values` (2 October
 2026), which this replaces as the working todo. Its second item moved to
 `todo.first-class-data` and its third to `todo.real-programs`.
+
+## Progress
+
+15 December 2026, branch `claude/text-values`:
+
+- Kernel `Γ`: `Literal.text (bytes : List UInt8)`, `BaseType.text`, always
+  `many`, and the eight primitives listed above in `defaultGamma`,
+  `adapterGamma` and `int64Gamma`. `text.at`, `text.slice` and
+  `text.from-bytes` are declared faulting; `int64Gamma` also checks
+  `text.len`. Progress, preservation, linearity contracts and tag lifts are
+  re-proved for each registry. No atom, reduction rule or typing rule
+  changed.
+- Compiler: text lowers to target tag 4, with `ValRel.text`, an agreement
+  lemma per primitive and `prim_agree` over all 31 primitives, so
+  `compileWords_correct` covers text with no new exception.
+- VM: tag 4 values, the eight primitives, text literals, `kernel.tsv` rows
+  (one per primitive) and the portable JSON form. Target `Γ` version 9
+  (adapter "0.9").
+- Production executor: `Text` slots, and the eight primitives guarded so
+  that `textAt`, `textSlice`, `textConcat`, `textLen`, `textEq` and `textLt`
+  copy no text; `textToBytes` and `textFromBytes` copy their input for undo.
+  Its corpus has a success case for each primitive and every text fault with
+  a hand-written trap and location, and `check_vm_executor_agreement.py` runs
+  every text example on both executors.
+- Surface: `"..."` is a UTF-8 `Text` literal, `Text` is a source type name
+  (an unnamed `Text` in a stack effect is reported as unnamed, like `Bool`),
+  and `'a'` is the `Int` of its code point (`spec/surface/syntax.md`).
+- Host JSON: a string is a `Text`; a result prints as a string when its bytes
+  are UTF-8 and as `{"bytes": [...]}` otherwise, in Lean, Rust and Python.
+- Examples: `examples/programs/text.firth` with hand-written cases for each
+  primitive and fault, `count-spaces` and `reverse`; the two refused literal
+  examples now run.
+- Cost: each text primitive costs 1, which counts steps, not bytes
+  (`todo.bulk-primitive-cost`).
+
+Open: the differential harness generates no text values
+(`todo.diffharness-text`), and neither does the production executor's seeded
+fuzzer, so only its corpus covers text (also in `todo.diffharness-text`).
+Fuel does not bound memory: `dup prim text.concat` doubles a text in two
+steps, as `dup compose` already doubled a quotation's code, and the
+conformance VM aborts on a doubling loop at the default fuel instead of
+reporting a fault (`todo.bulk-primitive-cost`).
+
+Next step, for the `firth` command PR (#267), which merges after this one and
+adds it:
+- `Text` in `Cli/Compare.lean`
+  `validatePortableStack` with a canonical-form check like
+  `mvp_agent_gate.py`'s; `Cli/Pipeline.lean` `initialValues` and
+  `validateInitialStack` (strings and `{"bytes": [...]}`); `Main.lean`'s
+  `--stack` parsing, refusing lone surrogates as `Cases.lean`'s
+  `rejectDuplicateMembers` does; the `--stack` help text; the `FirthCliTest`
+  expectations of "Gamma 0.8" and the primitive list in the unknown-word
+  hint; and the stack-values paragraph of `docs/getting-started.md`.

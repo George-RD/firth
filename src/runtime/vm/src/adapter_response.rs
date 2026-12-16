@@ -2,25 +2,41 @@
 // values, traces, frames and the verification label, rendered from the
 // execution report. Request decoding lives in `adapter.rs`.
 
-/// A sequence as the portable literal both hosts report: `seq-int` elements
-/// are integers, `seq-bool` elements booleans.
+/// The portable form of a text's bytes (`adapter_text`): a JSON string when
+/// they are valid UTF-8, and `{"bytes": [...]}` otherwise.
+fn text_json(bytes: &[u8]) -> Json {
+    match core::str::from_utf8(bytes) {
+        Ok(text) => Json::Str(String::from(text)),
+        Err(_) => Json::Object(vec![(
+            String::from("bytes"),
+            Json::Array(bytes.iter().map(|byte| Json::Int(i64::from(*byte))).collect()),
+        )]),
+    }
+}
+
+/// A sequence or a text as the portable literal both hosts report:
+/// `seq-int` elements are integers, `seq-bool` elements booleans, and a
+/// `text` value is in the form of `text_json`.
 fn sequence_json(tag: u64, bytes: &[u8]) -> Option<Json> {
-    let (kind, items) = match tag {
+    let (kind, value) = match tag {
         SEQ_INT_TAG if bytes.len().is_multiple_of(8) => (
             "seq-int",
-            bytes
-                .chunks_exact(8)
-                .map(|chunk| {
-                    let mut word = [0u8; 8];
-                    word.copy_from_slice(chunk);
-                    Json::Int(i64::from_le_bytes(word))
-                })
-                .collect(),
+            Json::Array(
+                bytes
+                    .chunks_exact(8)
+                    .map(|chunk| {
+                        let mut word = [0u8; 8];
+                        word.copy_from_slice(chunk);
+                        Json::Int(i64::from_le_bytes(word))
+                    })
+                    .collect(),
+            ),
         ),
         SEQ_BOOL_TAG => (
             "seq-bool",
-            bytes.iter().map(|byte| Json::Bool(*byte == 1)).collect(),
+            Json::Array(bytes.iter().map(|byte| Json::Bool(*byte == 1)).collect()),
         ),
+        TEXT_TAG => ("text", text_json(bytes)),
         _ => return None,
     };
     Some(Json::Object(vec![
@@ -29,7 +45,7 @@ fn sequence_json(tag: u64, bytes: &[u8]) -> Option<Json> {
             String::from("literal"),
             Json::Object(vec![
                 (String::from("type"), Json::Str(String::from(kind))),
-                (String::from("value"), Json::Array(items)),
+                (String::from("value"), value),
             ]),
         ),
     ]))

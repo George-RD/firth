@@ -176,6 +176,9 @@ def lowerLiteral (context : Context) : Literal → Except CompileError Target.Va
           s!"sequence element exceeds the target integer: {value}")
       | none => .ok (.primitiveValue Target.seqIntTag (Target.seqIntBytes values))
   | .boolSeq values => .ok (.primitiveValue Target.seqBoolTag (Target.seqBoolBytes values))
+  | .text bytes =>
+      -- A text is the registry's primitive value `text`: its bytes.
+      .ok (.primitiveValue Target.textTag (Target.textBytes bytes))
 
 mutual
 

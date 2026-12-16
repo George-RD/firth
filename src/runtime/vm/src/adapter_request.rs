@@ -2,6 +2,37 @@
 // values, the request envelope and its bounds, and the seal-encode-decode
 // round trip that hands every structural rule to the trusted decoder.
 
+/// The bytes of a portable text: a JSON string stands for its UTF-8 bytes,
+/// and `{"bytes": [...]}` lists any bytes; it is the only form for bytes that
+/// are not valid UTF-8.
+/// Both hosts read and write this form, so any text round-trips. The JSON
+/// reader has already refused a lone surrogate escape, which names no
+/// character and so no bytes.
+fn adapter_text(value: &Json, context: &str) -> Result<Vec<u8>, AdapterError> {
+    match value {
+        Json::Str(text) => Ok(text.as_bytes().to_vec()),
+        Json::Object(_) => {
+            object(value, context, &["bytes"])?;
+            let Json::Array(items) = member(value, context, "bytes")? else {
+                return Err(AdapterError::field("invalid-request", context, "expected array"));
+            };
+            items
+                .iter()
+                .map(|item| {
+                    u8::try_from(integer(item, context)?).map_err(|_| {
+                        AdapterError::field("invalid-request", context, "expected a byte from 0 to 255")
+                    })
+                })
+                .collect()
+        }
+        _ => Err(AdapterError::field(
+            "invalid-request",
+            context,
+            "expected a string or {\"bytes\": [...]}",
+        )),
+    }
+}
+
 /// A value the reference adapter can also carry, so the same `initial_stack`
 /// may be sent to both hosts.
 ///
@@ -59,6 +90,11 @@ fn adapter_reference_value(value: &Json, context: &str) -> Result<Value, Adapter
                         }
                     }
                     Ok(Value::PrimitiveValue { tag: SEQ_BOOL_TAG, bytes })
+                }
+                "text" => {
+                    object(literal, context, &["type", "value"])?;
+                    adapter_text(member(literal, context, "value")?, context)
+                        .map(|bytes| Value::PrimitiveValue { tag: TEXT_TAG, bytes })
                 }
                 "unit" => Err(AdapterError::field(
                     "unsupported-value",

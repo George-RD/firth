@@ -1,0 +1,5 @@
+\ A text is not an integer: `prim +` takes two `Int`s, so adding a text to a
+\ number is refused when the word is checked rather than run.
+: plus-text
+  ( -- n:Int^many )
+  "1" 1 prim + ;

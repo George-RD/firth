@@ -177,6 +177,91 @@ fn bool_seq_set(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     context.push_primitive(SEQ_BOOL_TAG, bytes)
 }
 
+/// The number of bytes in a text. A length past `i64` is a primitive fault,
+/// as the reference's checked `text.len` is; no text the VM can hold has one.
+fn text_len(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let bytes = context.pop_primitive(TEXT_TAG)?;
+    context.push_int(i64::try_from(bytes.len()).map_err(|_| VmError::PrimitiveFault)?)
+}
+
+/// The byte at an index, from 0 to 255. An index that is negative or past the
+/// end is a primitive fault, like `intSeqAt`.
+fn text_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let index = context.pop_int()?;
+    let bytes = context.pop_primitive(TEXT_TAG)?;
+    let byte = element(&bytes, index, 1)?[0];
+    context.push_int(i64::from(byte))
+}
+
+/// The bytes from `start` up to but not including `end`. It is a primitive
+/// fault unless `0 <= start <= end <= length`.
+fn text_slice(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let end = context.pop_int()?;
+    let start = context.pop_int()?;
+    let mut bytes = context.pop_primitive(TEXT_TAG)?;
+    let start = usize::try_from(start).map_err(|_| VmError::PrimitiveFault)?;
+    let end = usize::try_from(end).map_err(|_| VmError::PrimitiveFault)?;
+    if start > end || end > bytes.len() {
+        return Err(VmError::PrimitiveFault);
+    }
+    bytes.truncate(end);
+    bytes.drain(..start);
+    context.push_primitive(TEXT_TAG, bytes)
+}
+
+/// Pops two texts, `left` below `right`.
+fn pop_text_pair(context: &mut PrimitiveContext<'_>) -> Result<(Vec<u8>, Vec<u8>), VmError> {
+    let right = context.pop_primitive(TEXT_TAG)?;
+    let left = context.pop_primitive(TEXT_TAG)?;
+    Ok((left, right))
+}
+
+fn text_concat(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let (mut left, right) = pop_text_pair(context)?;
+    reserve(&mut left, right.len())?;
+    left.extend_from_slice(&right);
+    context.push_primitive(TEXT_TAG, left)
+}
+
+fn text_eq(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let (left, right) = pop_text_pair(context)?;
+    context.push_bool(left == right)
+}
+
+/// Bytewise lexicographic order: `[u8]` compares bytes as unsigned values and
+/// puts a proper prefix first.
+fn text_lt(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let (left, right) = pop_text_pair(context)?;
+    context.push_bool(left.as_slice() < right.as_slice())
+}
+
+/// The bytes of a text as a `Seq Int`, each from 0 to 255.
+fn text_to_bytes(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let bytes = context.pop_primitive(TEXT_TAG)?;
+    let size = bytes.len().checked_mul(8).ok_or(VmError::AllocationFailure)?;
+    let mut sequence = Vec::new();
+    reserve(&mut sequence, size)?;
+    for byte in bytes {
+        sequence.extend_from_slice(&i64::from(byte).to_le_bytes());
+    }
+    context.push_primitive(SEQ_INT_TAG, sequence)
+}
+
+/// The text whose bytes are the elements of a `Seq Int`. An element outside
+/// 0 to 255 is a primitive fault.
+fn text_from_bytes(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let sequence = context.pop_primitive(SEQ_INT_TAG)?;
+    let mut bytes = Vec::new();
+    reserve(&mut bytes, sequence.len() / 8)?;
+    for chunk in sequence.chunks_exact(8) {
+        let mut word = [0u8; 8];
+        word.copy_from_slice(chunk);
+        let value = i64::from_le_bytes(word);
+        bytes.push(u8::try_from(value).map_err(|_| VmError::PrimitiveFault)?);
+    }
+    context.push_primitive(TEXT_TAG, bytes)
+}
+
 fn make_world(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     context.make_world()?;
     reserve(&mut context.world.observation, 1)?;
@@ -395,6 +480,78 @@ pub fn default_registry() -> PrimitiveRegistry {
                 cost: 1,
                 handler: bool_seq_set,
                 input: &[Usage::Many, Usage::Many, Usage::Many],
+                output: &[Usage::Many],
+                world: false,
+                value_tags: &[],
+            },
+            PrimitiveDefinition {
+                name: "textLen",
+                cost: 1,
+                handler: text_len,
+                input: &[Usage::Many],
+                output: &[Usage::Many],
+                world: false,
+                value_tags: &[(TEXT_TAG, Usage::Many)],
+            },
+            PrimitiveDefinition {
+                name: "textAt",
+                cost: 1,
+                handler: text_at,
+                input: &[Usage::Many, Usage::Many],
+                output: &[Usage::Many],
+                world: false,
+                value_tags: &[],
+            },
+            PrimitiveDefinition {
+                name: "textSlice",
+                cost: 1,
+                handler: text_slice,
+                input: &[Usage::Many, Usage::Many, Usage::Many],
+                output: &[Usage::Many],
+                world: false,
+                value_tags: &[],
+            },
+            PrimitiveDefinition {
+                name: "textConcat",
+                cost: 1,
+                handler: text_concat,
+                input: &[Usage::Many, Usage::Many],
+                output: &[Usage::Many],
+                world: false,
+                value_tags: &[],
+            },
+            PrimitiveDefinition {
+                name: "textEq",
+                cost: 1,
+                handler: text_eq,
+                input: &[Usage::Many, Usage::Many],
+                output: &[Usage::Many],
+                world: false,
+                value_tags: &[],
+            },
+            PrimitiveDefinition {
+                name: "textLt",
+                cost: 1,
+                handler: text_lt,
+                input: &[Usage::Many, Usage::Many],
+                output: &[Usage::Many],
+                world: false,
+                value_tags: &[],
+            },
+            PrimitiveDefinition {
+                name: "textToBytes",
+                cost: 1,
+                handler: text_to_bytes,
+                input: &[Usage::Many],
+                output: &[Usage::Many],
+                world: false,
+                value_tags: &[],
+            },
+            PrimitiveDefinition {
+                name: "textFromBytes",
+                cost: 1,
+                handler: text_from_bytes,
+                input: &[Usage::Many],
                 output: &[Usage::Many],
                 world: false,
                 value_tags: &[],

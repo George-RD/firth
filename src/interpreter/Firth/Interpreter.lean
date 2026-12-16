@@ -21,6 +21,10 @@ inductive Literal where
   | intSeq (values : List Int)
   /-- An immutable sequence of booleans (`Seq Bool` in source). -/
   | boolSeq (values : List Bool)
+  /-- An immutable text (`Text` in source): a finite sequence of bytes. A text
+  literal in source is encoded in UTF-8, but a text value may hold any bytes.
+  Like the sequences, a text is flat `many` data. -/
+  | text (bytes : List UInt8)
   deriving BEq, DecidableEq, Repr
 
 abbrev Prim := String
@@ -32,6 +36,7 @@ inductive BaseType where
   | world
   | intSeq
   | boolSeq
+  | text
   deriving BEq, DecidableEq, Repr
 
 mutual
@@ -147,7 +152,8 @@ structure PrimitiveSpec where
   output : StackType
   delta : Stack → Option Stack
   /-- A partial primitive may fault on a well-typed stack (an out-of-range
-  sequence index to read or replace, or a zero divisor); `delta` is then `none` and execution stops with a
+  sequence or text index to read or replace, a text range out of order or
+  past the end, a byte outside 0 to 255, or a zero divisor); `delta` is then `none` and execution stops with a
   primitive fault. Every other primitive must be total on its typed input,
   and progress is stated with that exception only. -/
   faults : Bool := false
@@ -289,6 +295,94 @@ def boolSeqSetDelta : Stack → Option Stack
       (replaceAt? values index value).map fun values => .literal (.boolSeq values) :: rest
   | _ => none
 
+/-! ### Text
+
+A text is a sequence of bytes. The text primitives work on bytes, never on
+characters, and each costs one kernel step whatever the length of its operands
+(`todo.bulk-primitive-cost`). -/
+
+/-- `t prim text.len`: the number of bytes in `t`. -/
+def textLenDelta : Stack → Option Stack
+  | .literal (.text bytes) :: rest => some (.literal (.int bytes.length) :: rest)
+  | _ => none
+
+/-- `t i prim text.at`: the byte at index `i`, as an `Int` from 0 to 255. Like
+`seq-int.at`, it faults on an index that is negative or past the end. -/
+def textAtDelta : Stack → Option Stack
+  | .literal (.int index) :: .literal (.text bytes) :: rest =>
+      (elementAt? bytes index).map fun byte => .literal (.int byte.toNat) :: rest
+  | _ => none
+
+/-- The bytes from `start` up to but not including `stop`, when
+`0 ≤ start ≤ stop ≤ length`; otherwise nothing. -/
+def sliceAt? {α : Type} (values : List α) (start stop : Int) : Option (List α) :=
+  if 0 ≤ start ∧ start ≤ stop ∧ stop ≤ values.length then
+    some ((values.drop start.toNat).take (stop.toNat - start.toNat))
+  else none
+
+/-- `t start stop prim text.slice`: the bytes of `t` from `start` up to but
+not including `stop`. It faults unless `0 ≤ start ≤ stop ≤ length`. -/
+def textSliceDelta : Stack → Option Stack
+  | .literal (.int stop) :: .literal (.int start) :: .literal (.text bytes) :: rest =>
+      (sliceAt? bytes start stop).map fun bytes => .literal (.text bytes) :: rest
+  | _ => none
+
+/-- `a b prim text.concat`: the bytes of `a` followed by those of `b`. -/
+def textConcatDelta : Stack → Option Stack
+  | .literal (.text right) :: .literal (.text left) :: rest =>
+      some (.literal (.text (left ++ right)) :: rest)
+  | _ => none
+
+/-- `a b prim text.eq`: whether `a` and `b` hold the same bytes. -/
+def textEqDelta : Stack → Option Stack
+  | .literal (.text right) :: .literal (.text left) :: rest =>
+      some (.literal (.bool (decide (left = right))) :: rest)
+  | _ => none
+
+/-- Bytewise lexicographic order: the first differing byte decides, and a
+proper prefix comes first. -/
+def bytesLt : List UInt8 → List UInt8 → Bool
+  | [], [] => false
+  | [], _ :: _ => true
+  | _ :: _, [] => false
+  | left :: lefts, right :: rights =>
+      if left.toNat < right.toNat then true
+      else if right.toNat < left.toNat then false
+      else bytesLt lefts rights
+
+/-- `a b prim text.lt`: whether `a` comes before `b` in bytewise
+lexicographic order. -/
+def textLtDelta : Stack → Option Stack
+  | .literal (.text right) :: .literal (.text left) :: rest =>
+      some (.literal (.bool (bytesLt left right)) :: rest)
+  | _ => none
+
+/-- `t prim text.to-bytes`: the bytes of `t` as a `Seq Int`, each from 0 to
+255. -/
+def textToBytesDelta : Stack → Option Stack
+  | .literal (.text bytes) :: rest =>
+      some (.literal (.intSeq (bytes.map fun byte => (byte.toNat : Int))) :: rest)
+  | _ => none
+
+/-- The byte an integer names, if it is from 0 to 255. -/
+def byteOfInt? (value : Int) : Option UInt8 :=
+  if 0 ≤ value ∧ value < 256 then some (UInt8.ofNat value.toNat) else none
+
+/-- Every element as a byte, or nothing if one is outside 0 to 255. -/
+def bytesOfInts? : List Int → Option (List UInt8)
+  | [] => some []
+  | value :: values =>
+      match byteOfInt? value, bytesOfInts? values with
+      | some byte, some bytes => some (byte :: bytes)
+      | _, _ => none
+
+/-- `s prim text.from-bytes`: the text whose bytes are the elements of `s`. It
+faults if an element is outside 0 to 255. -/
+def textFromBytesDelta : Stack → Option Stack
+  | .literal (.intSeq values) :: rest =>
+      (bytesOfInts? values).map fun bytes => .literal (.text bytes) :: rest
+  | _ => none
+
 def makeWorldDelta : Stack → Option Stack
   | rest => some (.world 0 :: rest)
 
@@ -303,6 +397,7 @@ def defaultGamma : Gamma :=
       | .unit => some .unit
       | .intSeq _ => some .intSeq
       | .boolSeq _ => some .boolSeq
+      | .text _ => some .text
     primitive := fun primitive => match primitive with
       | "addInt" => some { input := .snoc (.snoc (.row "ρ") (.base .int .many)) (.base .int .many),
                            output := .snoc (.row "ρ") (.base .int .many), delta := addIntDelta }
@@ -358,6 +453,26 @@ def defaultGamma : Gamma :=
                                    (.base .int .many)) (.base .bool .many),
                                output := .snoc (.row "ρ") (.base .boolSeq .many), delta := boolSeqSetDelta,
                                faults := true }
+      | "textLen" => some { input := .snoc (.row "ρ") (.base .text .many),
+                            output := .snoc (.row "ρ") (.base .int .many), delta := textLenDelta }
+      | "textAt" => some { input := .snoc (.snoc (.row "ρ") (.base .text .many)) (.base .int .many),
+                           output := .snoc (.row "ρ") (.base .int .many), delta := textAtDelta,
+                           faults := true }
+      | "textSlice" => some { input := .snoc (.snoc (.snoc (.row "ρ") (.base .text .many))
+                                  (.base .int .many)) (.base .int .many),
+                              output := .snoc (.row "ρ") (.base .text .many), delta := textSliceDelta,
+                              faults := true }
+      | "textConcat" => some { input := .snoc (.snoc (.row "ρ") (.base .text .many)) (.base .text .many),
+                               output := .snoc (.row "ρ") (.base .text .many), delta := textConcatDelta }
+      | "textEq" => some { input := .snoc (.snoc (.row "ρ") (.base .text .many)) (.base .text .many),
+                           output := .snoc (.row "ρ") (.base .bool .many), delta := textEqDelta }
+      | "textLt" => some { input := .snoc (.snoc (.row "ρ") (.base .text .many)) (.base .text .many),
+                           output := .snoc (.row "ρ") (.base .bool .many), delta := textLtDelta }
+      | "textToBytes" => some { input := .snoc (.row "ρ") (.base .text .many),
+                                output := .snoc (.row "ρ") (.base .intSeq .many), delta := textToBytesDelta }
+      | "textFromBytes" => some { input := .snoc (.row "ρ") (.base .intSeq .many),
+                                  output := .snoc (.row "ρ") (.base .text .many), delta := textFromBytesDelta,
+                                  faults := true }
       | "makeWorld" => some { input := .row "ρ",
                                output := .snoc (.row "ρ") (.base .world .linear), delta := makeWorldDelta }
       | "consumeWorld" => some { input := .snoc (.row "ρ") (.base .world .linear),
@@ -375,7 +490,10 @@ def surfacePrimitives : List (String × Prim) :=
    ("seq-int.empty", "intSeqEmpty"), ("seq-int.len", "intSeqLen"),
    ("seq-int.at", "intSeqAt"), ("seq-int.push", "intSeqPush"), ("seq-int.set", "intSeqSet"),
    ("seq-bool.empty", "boolSeqEmpty"), ("seq-bool.len", "boolSeqLen"),
-   ("seq-bool.at", "boolSeqAt"), ("seq-bool.push", "boolSeqPush"), ("seq-bool.set", "boolSeqSet")]
+   ("seq-bool.at", "boolSeqAt"), ("seq-bool.push", "boolSeqPush"), ("seq-bool.set", "boolSeqSet"),
+   ("text.len", "textLen"), ("text.at", "textAt"), ("text.slice", "textSlice"),
+   ("text.concat", "textConcat"), ("text.eq", "textEq"), ("text.lt", "textLt"),
+   ("text.to-bytes", "textToBytes"), ("text.from-bytes", "textFromBytes")]
 
 def kernelPrimitive (surface : String) : Option Prim :=
   (surfacePrimitives.find? (·.1 == surface)).map (·.2)

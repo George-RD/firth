@@ -69,6 +69,13 @@ def seqIntTag : Nat := 2
 /-- The registry tag of a `Seq Bool` value. -/
 def seqBoolTag : Nat := 3
 
+/-- The registry tag of a `Text` value: its bytes, one byte each. -/
+def textTag : Nat := 4
+
+/-- The canonical bytes of a `Text`: the bytes themselves. Every byte string
+is a canonical text. -/
+def textBytes (bytes : List UInt8) : ByteArray := ⟨bytes.toArray⟩
+
 /-- The canonical bytes of a `Seq Int`: each element as eight little-endian
 bytes in two's complement. Elements must satisfy `isInt64`. -/
 def seqIntBytes (values : List Int) : ByteArray :=

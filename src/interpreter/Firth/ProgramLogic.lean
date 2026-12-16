@@ -372,6 +372,15 @@ def checkedDivDelta : Stack → Option Stack
       else none
   | _ => none
 
+/-- The length of a text, faulting when it leaves i64, as the VM's does. No
+text the VM can hold is that long, so this is a fault in principle only; it
+is declared so that `text.len` needs no exception in the compiler's
+correctness theorem (unlike `seq-int.len`, see `LenOverflow`). -/
+def checkedTextLenDelta : Stack → Option Stack
+  | .literal (.text bytes) :: rest =>
+      if InInt64 bytes.length then some (.literal (.int bytes.length) :: rest) else none
+  | _ => none
+
 /-- The delta `int64Gamma` gives a surface primitive whose reference delta is
 `delta`. -/
 def int64Delta (primitive : Prim) (delta : Stack → Option Stack) : Stack → Option Stack :=
@@ -379,17 +388,20 @@ def int64Delta (primitive : Prim) (delta : Stack → Option Stack) : Stack → O
   else if primitive = "-" then checkedIntDelta (· - ·)
   else if primitive = "*" then checkedIntDelta (· * ·)
   else if primitive = "div" then checkedDivDelta
+  else if primitive = "text.len" then checkedTextLenDelta
   else delta
 
 /-- Whether `int64Gamma` checks a surface primitive for i64 overflow. `mod`
 is not checked: its result lies between 0 and its divisor. -/
 def Int64Checked (primitive : Prim) : Prop :=
-  primitive = "+" ∨ primitive = "-" ∨ primitive = "*" ∨ primitive = "div"
+  primitive = "+" ∨ primitive = "-" ∨ primitive = "*" ∨ primitive = "div" ∨
+    primitive = "text.len"
 
 instance (primitive : Prim) : Decidable (Int64Checked primitive) := by
   unfold Int64Checked; exact inferInstance
 
-/-- The reference registry with `+`, `-`, `*` and `div` checked for i64 overflow.
+/-- The reference registry with `+`, `-`, `*`, `div` and `text.len` checked for
+i64 overflow.
 The checked primitives are declared `faults := true`, since an overflow is a
 primitive fault on a well-typed stack, as the VM's trap is. Progress and
 preservation hold for this registry (`int64Gamma_primitivesWellFormed` and
@@ -411,7 +423,7 @@ theorem int64Gamma_checked_faults {primitive : Prim} {specification : PrimitiveS
   simp [hChecked]
 
 /-- A registry that agrees with the reference runner's on literal types and on
-every primitive other than `+`, `-`, `*` and `div`. -/
+every primitive other than `+`, `-`, `*`, `div` and `text.len`. -/
 class ReferenceRegistry (gamma : Gamma) : Prop where
   literalType : gamma.literalType = defaultGamma.literalType
   primitive : ∀ primitive : Prim, ¬ Int64Checked primitive →
@@ -425,11 +437,11 @@ instance : ReferenceRegistry int64Gamma where
   literalType := rfl
   primitive primitive hChecked := by
     simp only [Int64Checked, not_or] at hChecked
-    obtain ⟨hAdd, hSub, hMul, hDiv⟩ := hChecked
+    obtain ⟨hAdd, hSub, hMul, hDiv, hLen⟩ := hChecked
     cases h : adapterGamma.primitive primitive with
     | none => simp [int64Gamma, h]
     | some specification =>
-        simp [int64Gamma, h, int64Delta, Int64Checked, hAdd, hSub, hMul, hDiv]
+        simp [int64Gamma, h, int64Delta, Int64Checked, hAdd, hSub, hMul, hDiv, hLen]
 
 end Registries
 
@@ -592,6 +604,65 @@ theorem runs_boolSeq_push (values : List Bool) (value : Bool) (tail : Stack) :
       (.literal (.boolSeq (values ++ [value])) :: tail) 1 (costs.primitive "seq-bool.push") :=
   runs_prim (registry_prim (kernel := "boolSeqPush") (by decide) rfl rfl) rfl
 
+theorem runs_literal_text (bytes : List UInt8) (stack : Stack) :
+    Runs gamma dictionary costs (.cons (.lit (.text bytes)) .empty) stack
+      (.literal (.text bytes) :: stack) 1 (costs.atom (.lit (.text bytes))) :=
+  runs_lit (type := .text) stack (by rw [ReferenceRegistry.literalType]; rfl)
+
+/-- `text.at` at an index inside the text: the byte there, from 0 to 255.
+Outside it the primitive faults, and no `Runs` fact holds. -/
+theorem runs_text_at {bytes : List UInt8} {index : Nat} {byte : UInt8} (tail : Stack)
+    (h : bytes[index]? = some byte) :
+    Runs gamma dictionary costs (.cons (.prim "text.at") .empty)
+      (.literal (.int index) :: .literal (.text bytes) :: tail)
+      (.literal (.int byte.toNat) :: tail) 1 (costs.primitive "text.at") :=
+  runs_prim (registry_prim (kernel := "textAt") (by decide) rfl rfl)
+    (by simp [textAtDelta, elementAt?, h])
+
+/-- `text.slice` of a range inside the text. -/
+theorem runs_text_slice {bytes : List UInt8} {start stop : Int} (tail : Stack)
+    (hStart : 0 ≤ start) (hOrder : start ≤ stop) (hStop : stop ≤ bytes.length) :
+    Runs gamma dictionary costs (.cons (.prim "text.slice") .empty)
+      (.literal (.int stop) :: .literal (.int start) :: .literal (.text bytes) :: tail)
+      (.literal (.text ((bytes.drop start.toNat).take (stop.toNat - start.toNat))) :: tail) 1
+      (costs.primitive "text.slice") :=
+  runs_prim (registry_prim (kernel := "textSlice") (by decide) rfl rfl)
+    (by simp [textSliceDelta, sliceAt?, hStart, hOrder, hStop])
+
+theorem runs_text_concat (left right : List UInt8) (tail : Stack) :
+    Runs gamma dictionary costs (.cons (.prim "text.concat") .empty)
+      (.literal (.text right) :: .literal (.text left) :: tail)
+      (.literal (.text (left ++ right)) :: tail) 1 (costs.primitive "text.concat") :=
+  runs_prim (registry_prim (kernel := "textConcat") (by decide) rfl rfl) rfl
+
+theorem runs_text_eq (left right : List UInt8) (tail : Stack) :
+    Runs gamma dictionary costs (.cons (.prim "text.eq") .empty)
+      (.literal (.text right) :: .literal (.text left) :: tail)
+      (.literal (.bool (decide (left = right))) :: tail) 1 (costs.primitive "text.eq") :=
+  runs_prim (registry_prim (kernel := "textEq") (by decide) rfl rfl) rfl
+
+theorem runs_text_lt (left right : List UInt8) (tail : Stack) :
+    Runs gamma dictionary costs (.cons (.prim "text.lt") .empty)
+      (.literal (.text right) :: .literal (.text left) :: tail)
+      (.literal (.bool (bytesLt left right)) :: tail) 1 (costs.primitive "text.lt") :=
+  runs_prim (registry_prim (kernel := "textLt") (by decide) rfl rfl) rfl
+
+theorem runs_text_to_bytes (bytes : List UInt8) (tail : Stack) :
+    Runs gamma dictionary costs (.cons (.prim "text.to-bytes") .empty)
+      (.literal (.text bytes) :: tail)
+      (.literal (.intSeq (bytes.map fun byte => (byte.toNat : Int))) :: tail) 1
+      (costs.primitive "text.to-bytes") :=
+  runs_prim (registry_prim (kernel := "textToBytes") (by decide) rfl rfl) rfl
+
+/-- `text.from-bytes` of a sequence whose elements are all bytes. -/
+theorem runs_text_from_bytes {values : List Int} {bytes : List UInt8} (tail : Stack)
+    (h : bytesOfInts? values = some bytes) :
+    Runs gamma dictionary costs (.cons (.prim "text.from-bytes") .empty)
+      (.literal (.intSeq values) :: tail) (.literal (.text bytes) :: tail) 1
+      (costs.primitive "text.from-bytes") :=
+  runs_prim (registry_prim (kernel := "textFromBytes") (by decide) rfl rfl)
+    (by simp [textFromBytesDelta, h])
+
 /-- `seq-int.at` at an index given as an `Int`, as arithmetic on the stack
 leaves it: the index must be non-negative and inside the sequence. -/
 theorem runs_intSeq_at_int {values : List Int} {index : Int} {value : Int} (tail : Stack)
@@ -646,6 +717,8 @@ primitives faulting outside the i64 range, as the VM's do. A `Runs` fact under `
 arithmetic step overflowed, and `Runs.of_int64` recovers the same fact under
 `adapterGamma`. Literals need no check: the compiler refuses an out-of-range
 literal, and `seq-int.len` of a sequence the VM can hold fits in i64.
+`text.len` is checked too, so that the compiler's correctness theorem needs
+no exception for it.
 -/
 
 section Overflow
@@ -698,6 +771,16 @@ private theorem int64Delta_sound {primitive : Prim} {specification : PrimitiveSp
     · split at h
       · simp at h
       · split at h <;> simp_all [divIntDelta]
+    · simp at h
+  split at h
+  · subst primitive
+    have : specification.delta = textLenDelta := by
+      simp [adapterGamma, kernelPrimitive, surfacePrimitives, defaultGamma] at hSpec
+      rw [← hSpec]
+    rw [this]
+    unfold checkedTextLenDelta at h
+    split at h
+    · split at h <;> simp_all [textLenDelta]
     · simp at h
   exact h
 
@@ -765,6 +848,14 @@ theorem runs_mul_int64 {left right : Int} (tail : Stack) (hRange : InInt64 (left
       (.literal (.int (left * right)) :: tail) 1 (costs.primitive "*") :=
   runs_prim (int64_prim rfl) (by simp [int64Delta, checkedIntDelta, hRange])
 
+/-- `text.len` under `int64Gamma`, for a text whose length is an i64. -/
+theorem runs_text_len_int64 {bytes : List UInt8} (tail : Stack)
+    (hRange : InInt64 bytes.length) :
+    Runs int64Gamma dictionary costs (.cons (.prim "text.len") .empty)
+      (.literal (.text bytes) :: tail) (.literal (.int bytes.length) :: tail) 1
+      (costs.primitive "text.len") :=
+  runs_prim (int64_prim rfl) (by simp [int64Delta, checkedTextLenDelta, hRange])
+
 theorem runs_div_int64 {left right : Int} (tail : Stack) (hNonzero : right ≠ 0)
     (hRange : InInt64 (left / right)) :
     Runs int64Gamma dictionary costs (.cons (.prim "div") .empty)
@@ -803,8 +894,8 @@ theorem runs_prim_int64 {primitive : Prim} {before after : Stack} {cost : Nat}
     | some specification =>
         simp only [hSpec] at stepProof
         simp only [Int64Checked, not_or] at hOther
-        obtain ⟨hAdd, hSub, hMul, hDiv⟩ := hOther
-        simpa [int64Gamma, hSpec, int64Delta, hAdd, hSub, hMul, hDiv] using stepProof
+        obtain ⟨hAdd, hSub, hMul, hDiv, hLen⟩ := hOther
+        simpa [int64Gamma, hSpec, int64Delta, hAdd, hSub, hMul, hDiv, hLen] using stepProof
   simpa using Reaches.head hStep (Reaches.refl (gamma := int64Gamma) (dictionary := dictionary)
     (costs := costs) { stack := after, program := rest })
 
@@ -1130,6 +1221,7 @@ macro "runs_atom" : tactic => `(tactic| first
   | apply runs_cons (runs_quotation _ _)
   | apply runs_cons (runs_literal_int _ _)
   | apply runs_cons (runs_literal_bool _ _)
+  | apply runs_cons (runs_literal_text _ _)
   | apply runs_cons (runs_add _ _ _)
   | apply runs_cons (runs_sub _ _ _)
   | apply runs_cons (runs_mul _ _ _)
@@ -1150,6 +1242,11 @@ macro "runs_atom" : tactic => `(tactic| first
   | apply runs_cons (runs_boolSeq_empty _)
   | apply runs_cons (runs_boolSeq_len _ _)
   | apply runs_cons (runs_boolSeq_push _ _ _)
+  | apply runs_cons (runs_text_concat _ _ _)
+  | apply runs_cons (runs_text_eq _ _ _)
+  | apply runs_cons (runs_text_lt _ _ _)
+  | apply runs_cons (runs_text_to_bytes _ _)
+  | apply runs_cons (runs_text_len_int64 _ ?_)
   | apply runs_cons (runs_dip ?_)
   | apply runs_cons (runs_call ?_)
   | (apply runs_cons (runs_if_of_true ?condition ?_); case condition => runs_condition)

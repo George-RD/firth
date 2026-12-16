@@ -197,6 +197,17 @@ def main : IO Unit := do
   | .ok result => fail s!"unexpected inferred quotation: {repr result.program}"
   | .error error => fail s!"quotation inference failed: {repr error}"
 
+  -- A string literal is one `Text` literal of its UTF-8 bytes, written out by
+  -- hand: `é` is 195 169, and the escapes are 34 92 10 13 9. A character
+  -- literal is the `Int` of its code point: `a` is 97 and `é` is 233.
+  let textLiteral ← parsed ": text-literal ( -- ) \"h\u00e9\" ;"
+  expectKernelAtoms textLiteral [.lit (.text [104, 195, 169])]
+  let escapedText ← parsed ": escaped-text ( -- ) \"\\\"\\\\\\n\\r\\t\" ;"
+  expectKernelAtoms escapedText [.lit (.text [34, 92, 10, 13, 9])]
+  let emptyText ← parsed ": empty-text ( -- ) \"\" ;"
+  expectKernelAtoms emptyText [.lit (.text [])]
+  let characters ← parsed ": characters ( -- ) 'a' '\u00e9' ;"
+  expectKernelAtoms characters [.lit (.int 97), .lit (.int 233)]
   -- Kernel atoms have no EffectEnv entry. Quotation inference must still
   -- consider their input demand, including cumulative and nested demand.
   let quotedIdentity ← parsed ": quoted-identity ( -- ) [ dup drop ] ;"

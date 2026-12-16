@@ -148,11 +148,11 @@ def main() -> int:
         gamma = data.get("gamma")
         if not isinstance(gamma, dict):
             fail("gamma: expected a table")
-        if gamma.get("version") != "0.8" or gamma.get("portable") is not True:
-            fail("gamma: expected portable version 0.8")
-        if gamma.get("primitives") != ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "send"]:
+        if gamma.get("version") != "0.9" or gamma.get("portable") is not True:
+            fail("gamma: expected portable version 0.9")
+        if gamma.get("primitives") != ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "send"]:
             fail("gamma.primitives: unexpected profile")
-        if gamma.get("values") != ["Int", "Bool", "Seq Int", "Seq Bool", "Handle", "Bytes", "World"]:
+        if gamma.get("values") != ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "Handle", "Bytes", "World"]:
             fail("gamma.values: unexpected profile")
         if gamma.get("predicates") != ["positive", "nonzero", "is-open"]:
             fail("gamma.predicates: unexpected profile")
@@ -270,6 +270,46 @@ def main() -> int:
             "seq-bool.set": {
                 "effect": "Seq Bool^many Int^many Bool^many -- Seq Bool^many",
                 "transition": "deterministic-sequence-replace-faulting-outside-bounds",
+                "observation": "pure",
+            },
+            "text.len": {
+                "effect": "Text^many -- Int^many",
+                "transition": "deterministic-text-byte-length",
+                "observation": "pure",
+            },
+            "text.at": {
+                "effect": "Text^many Int^many -- Int^many",
+                "transition": "deterministic-text-byte-index-faulting-out-of-range",
+                "observation": "pure",
+            },
+            "text.slice": {
+                "effect": "Text^many Int^many Int^many -- Text^many",
+                "transition": "deterministic-text-byte-range-faulting-outside-bounds",
+                "observation": "pure",
+            },
+            "text.concat": {
+                "effect": "Text^many Text^many -- Text^many",
+                "transition": "deterministic-text-append",
+                "observation": "pure",
+            },
+            "text.eq": {
+                "effect": "Text^many Text^many -- Bool^many",
+                "transition": "deterministic-text-byte-equality",
+                "observation": "pure",
+            },
+            "text.lt": {
+                "effect": "Text^many Text^many -- Bool^many",
+                "transition": "deterministic-text-bytewise-lexicographic-order",
+                "observation": "pure",
+            },
+            "text.to-bytes": {
+                "effect": "Text^many -- Seq Int^many",
+                "transition": "deterministic-text-to-byte-sequence",
+                "observation": "pure",
+            },
+            "text.from-bytes": {
+                "effect": "Seq Int^many -- Text^many",
+                "transition": "deterministic-byte-sequence-to-text-faulting-outside-0-255",
                 "observation": "pure",
             },
             "send": {

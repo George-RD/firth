@@ -51,6 +51,7 @@ private def literalTerm : Literal → String
   | .unit => ".unit"
   | .intSeq values => s!"(.intSeq {listTerm (values.map intTerm)})"
   | .boolSeq values => s!"(.boolSeq {listTerm (values.map toString)})"
+  | .text bytes => s!"(.text {listTerm (bytes.map fun byte => toString byte.toNat)})"
 
 private def usageTerm : Usage → String
   | .many => ".many"

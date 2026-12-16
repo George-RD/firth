@@ -37,7 +37,7 @@ open Firth.Elaborator.StackEffect
 def languageVersion : String := "0.1"
 
 /-- The `Gamma` version this adapter speaks. -/
-def gammaVersion : String := "0.8"
+def gammaVersion : String := "0.9"
 
 private def err (message : String) : Except String α := .error message
 
@@ -128,6 +128,7 @@ private def surfaceBase : Firth.Interpreter.BaseType → String
   | .world => "World"
   | .intSeq => "Seq Int"
   | .boolSeq => "Seq Bool"
+  | .text => "Text"
 
 mutual
   /-- A kernel stack type in surface terms. -/
@@ -318,6 +319,7 @@ mutual
     | .intSeq values => obj [("type", quote "seq-int"), ("value", arr (values.map toString))]
     | .boolSeq values => obj [("type", quote "seq-bool"),
         ("value", arr (values.map fun value => if value then "true" else "false"))]
+    | .text bytes => obj [("type", quote "text"), ("value", (Firth.Agent.textJson bytes).compress)]
 
   private def valueJson : Firth.Interpreter.Value → String
     | .literal value => obj [("kind", quote "literal"), ("literal", literalJson value)]

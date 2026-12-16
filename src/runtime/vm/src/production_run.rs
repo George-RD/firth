@@ -618,8 +618,8 @@ impl ProdMachine<'_> {
     /// on them, and its outputs are validated, as in `run_primitive` in
     /// `validation.rs`. Instead of copying the whole stack, a failing handler
     /// is undone from a copy of its scalar inputs, or prevented by the
-    /// definition's guard; only an unknown handler with non-scalar inputs has
-    /// those inputs copied.
+    /// definition's guard; only an unknown handler, or `textToBytes` and
+    /// `textFromBytes`, with non-scalar inputs has those inputs copied.
     fn run_primitive(&mut self, index: u32) -> Result<(), Halt> {
         let prim = self.program.prims[index as usize];
         let definition = prim.definition;
@@ -651,7 +651,13 @@ impl ProdMachine<'_> {
             self.room(outputs - inputs)?;
         }
         let guarded = !scalars && prim.guard != PrimGuard::CopyInputs;
-        if guarded {
+        #[cfg(test)]
+        let unguarded = self.mutant == Some(ProductionMutant::UnguardedText)
+            && definition.name.starts_with("text");
+        #[cfg(not(test))]
+        let unguarded = false;
+        let guarded = guarded || unguarded;
+        if guarded && !unguarded {
             self.guard(&prim, base)?;
         }
         self.charge(definition.cost, true);
@@ -659,7 +665,8 @@ impl ProdMachine<'_> {
         self.undo.clear();
         if !guarded {
             // Scalars and the World marker copy in constant time; anything
-            // else is an unknown handler's input and is copied in full.
+            // else is an unknown handler's input, or the input of a text
+            // conversion, and is copied in full.
             self.undo.extend(self.stack[base..].iter().cloned());
             for index in 0..self.undo.len() {
                 let bytes = payload_bytes(&self.undo[index]);
@@ -722,10 +729,10 @@ impl ProdMachine<'_> {
         Ok(())
     }
 
-    /// The precondition under which a default sequence handler cannot fail
-    /// after taking its inputs. A failed index check is the handler's own
-    /// fault, charged, with the stack as it was; a failed reservation is an
-    /// allocation failure, not charged.
+    /// The precondition under which a default sequence or text handler
+    /// cannot fail after taking its inputs. A failed index or range check is
+    /// the handler's own fault, charged, with the stack as it was; a failed
+    /// reservation is an allocation failure, not charged.
     fn guard(&mut self, prim: &ProdPrim, base: usize) -> Result<(), Halt> {
         match prim.guard {
             PrimGuard::Index { width } => {
@@ -752,6 +759,42 @@ impl ProdMachine<'_> {
             PrimGuard::Reserve { bytes } => {
                 if let ProdSlot::Prim { bytes: data, .. } = &mut self.stack[base]
                     && data.try_reserve(bytes).is_err()
+                {
+                    return Err(self.trap(VmError::AllocationFailure));
+                }
+            }
+            PrimGuard::Range => {
+                let length = match &self.stack[base] {
+                    ProdSlot::Prim { bytes, .. } => bytes.len(),
+                    _ => 0,
+                };
+                let bound = |slot: Option<&ProdSlot>| match slot {
+                    Some(ProdSlot::Int(value)) => usize::try_from(*value).ok(),
+                    _ => None,
+                };
+                let start = bound(self.stack.get(base + 1));
+                let end = bound(self.stack.get(base + 2));
+                let inside = match (start, end) {
+                    (Some(start), Some(end)) => start <= end && end <= length,
+                    _ => false,
+                };
+                if !inside {
+                    self.charge(prim.definition.cost, true);
+                    self.cost.primitives += 1;
+                    #[cfg(test)]
+                    if self.mutant == Some(ProductionMutant::DroppedFaultLocation) {
+                        return Err(Halt::Trap(VmError::PrimitiveFault, None));
+                    }
+                    return Err(self.trap(VmError::PrimitiveFault));
+                }
+            }
+            PrimGuard::Append => {
+                let upper = match self.stack.get(base + 1) {
+                    Some(ProdSlot::Prim { bytes, .. }) => bytes.len(),
+                    _ => 0,
+                };
+                if let ProdSlot::Prim { bytes: data, .. } = &mut self.stack[base]
+                    && data.try_reserve(upper).is_err()
                 {
                     return Err(self.trap(VmError::AllocationFailure));
                 }
@@ -785,6 +828,7 @@ fn prod_slot_matches_type(slot: &ProdSlot, kind: PrimitiveType) -> bool {
         PrimitiveType::Bool => matches!(slot, ProdSlot::Bool(_)),
         PrimitiveType::IntSeq => matches!(slot, ProdSlot::Prim { tag: SEQ_INT_TAG, .. }),
         PrimitiveType::BoolSeq => matches!(slot, ProdSlot::Prim { tag: SEQ_BOOL_TAG, .. }),
+        PrimitiveType::Text => matches!(slot, ProdSlot::Prim { tag: TEXT_TAG, .. }),
         PrimitiveType::Bytes => matches!(slot, ProdSlot::Bytes(_)),
         PrimitiveType::Quotation => matches!(slot, ProdSlot::Quote(_) | ProdSlot::Dyn(_)),
         PrimitiveType::World => matches!(slot, ProdSlot::World),

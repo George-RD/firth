@@ -62,7 +62,7 @@ mutual
 not declare `many`, or a quotation owning a linear capture (§2). -/
 def linearValue : Value → Bool
   | .quotation _ captures _ => linearValues captures
-  | .primitiveValue tag _ => !(tag == seqIntTag || tag == seqBoolTag)
+  | .primitiveValue tag _ => !(tag == seqIntTag || tag == seqBoolTag || tag == textTag)
   | .world => true
   | .int _ | .bool _ | .bytes _ => false
 
@@ -99,13 +99,18 @@ def decodeSeqInt (bytes : ByteArray) : List Int := seqIntElements bytes.data.toL
 
 def decodeSeqBool (bytes : ByteArray) : List Bool := bytes.data.toList.map (· == 1)
 
-/-- Canonical sequence bytes, as the VM's `canonical_primitive_bytes`. -/
+/-- The bytes of a `Text`. -/
+def decodeText (bytes : ByteArray) : List UInt8 := bytes.data.toList
+
+/-- Canonical sequence and text bytes, as the VM's `canonical_primitive_bytes`.
+Any bytes are a canonical text. -/
 def canonicalSeq (tag : Nat) (bytes : ByteArray) : Bool :=
   if tag == seqIntTag then bytes.size % 8 == 0
   else if tag == seqBoolTag then bytes.data.toList.all (fun byte => byte == 0 || byte == 1)
-  else false
+  else tag == textTag
 
-/-- A value `PUSH_LITERAL` may carry: a scalar or a canonical sequence. -/
+/-- A value `PUSH_LITERAL` may carry: a scalar, a canonical sequence or a
+text. -/
 def isLiteral : Value → Bool
   | .int value => isInt64 value
   | .bool _ | .bytes _ => true
@@ -114,15 +119,17 @@ def isLiteral : Value → Bool
 
 /-! ## Primitives
 
-The registry the compiler can target: target Gamma version 8 without the
+The registry the compiler can target: target Gamma version 9 without the
 `World` primitives. Each entry lists its operand kinds bottom-first and acts
-on the top-first stack. Every primitive costs one unit. -/
+on the top-first stack. Every primitive costs one unit, the text primitives
+included, whatever the length of their operands. -/
 
 inductive Kind where
   | int
   | bool
   | intSeq
   | boolSeq
+  | text
   deriving BEq, DecidableEq, Repr
 
 def hasKind : Kind → Value → Bool
@@ -130,6 +137,7 @@ def hasKind : Kind → Value → Bool
   | .bool, .bool _ => true
   | .intSeq, .primitiveValue tag _ => tag == seqIntTag
   | .boolSeq, .primitiveValue tag _ => tag == seqBoolTag
+  | .text, .primitiveValue tag _ => tag == textTag
   | _, _ => false
 
 /-- An `i64` result, or a primitive fault. -/
@@ -138,6 +146,32 @@ def int64Result (value : Int) (rest : List Value) : Option (List Value) :=
 
 def intSeqValue (values : List Int) : Value := .primitiveValue seqIntTag (seqIntBytes values)
 def boolSeqValue (values : List Bool) : Value := .primitiveValue seqBoolTag (seqBoolBytes values)
+def textValue (bytes : List UInt8) : Value := .primitiveValue textTag (textBytes bytes)
+
+/-- The bytes from `start` up to but not including `stop`, or nothing unless
+`0 ≤ start ≤ stop ≤ length`. -/
+def sliceRange {α : Type} (values : List α) (start stop : Int) : Option (List α) :=
+  if start < 0 || stop < start || (values.length : Int) < stop then none
+  else some ((values.drop start.toNat).take (stop.toNat - start.toNat))
+
+/-- Bytewise lexicographic order, as the VM's comparison of byte slices: the
+first differing byte decides, and a proper prefix comes first. -/
+def bytesLess : List UInt8 → List UInt8 → Bool
+  | [], [] => false
+  | [], _ :: _ => true
+  | _ :: _, [] => false
+  | left :: lefts, right :: rights =>
+      if left.toNat < right.toNat then true
+      else if right.toNat < left.toNat then false
+      else bytesLess lefts rights
+
+/-- Each integer as a byte, or nothing if one is outside 0 to 255. -/
+def bytesOfIntegers : List Int → Option (List UInt8)
+  | [] => some []
+  | value :: values =>
+      if 0 ≤ value && value < 256 then
+        (bytesOfIntegers values).map fun bytes => UInt8.ofNat value.toNat :: bytes
+      else none
 
 /-- The element at a signed index, or nothing for a negative index or one at
 or past the end. -/
@@ -188,6 +222,16 @@ def seqSetBoolOp (f : ByteArray → Int → Bool → List Value → Option (List
   | .bool value :: .int index :: .primitiveValue _ bytes :: rest => f bytes index value rest
   | _ => none
 
+def seqRangeOp (f : ByteArray → Int → Int → List Value → Option (List Value)) :
+    List Value → Option (List Value)
+  | .int stop :: .int start :: .primitiveValue _ bytes :: rest => f bytes start stop rest
+  | _ => none
+
+def seqPairOp (f : ByteArray → ByteArray → List Value → Option (List Value)) :
+    List Value → Option (List Value)
+  | .primitiveValue _ right :: .primitiveValue _ left :: rest => f left right rest
+  | _ => none
+
 /-- One primitive's transition on an already validated stack, or `none` for a
 primitive fault. -/
 def primitiveDelta : String → List Value → Option (List Value)
@@ -222,6 +266,21 @@ def primitiveDelta : String → List Value → Option (List Value)
       some (boolSeqValue (decodeSeqBool bytes ++ [value]) :: rest)
   | "boolSeqSet" => seqSetBoolOp fun bytes index value rest =>
       (replaceAt (decodeSeqBool bytes) index value).map fun values => boolSeqValue values :: rest
+  | "textLen" => seqOp fun bytes rest => int64Result (decodeText bytes).length rest
+  | "textAt" => seqIntOp fun bytes index rest =>
+      (elementAt (decodeText bytes) index).map fun byte => .int byte.toNat :: rest
+  | "textSlice" => seqRangeOp fun bytes start stop rest =>
+      (sliceRange (decodeText bytes) start stop).map fun bytes => textValue bytes :: rest
+  | "textConcat" => seqPairOp fun left right rest =>
+      some (textValue (decodeText left ++ decodeText right) :: rest)
+  | "textEq" => seqPairOp fun left right rest =>
+      some (.bool (decide (decodeText left = decodeText right)) :: rest)
+  | "textLt" => seqPairOp fun left right rest =>
+      some (.bool (bytesLess (decodeText left) (decodeText right)) :: rest)
+  | "textToBytes" => seqOp fun bytes rest =>
+      some (intSeqValue ((decodeText bytes).map fun byte => (byte.toNat : Int)) :: rest)
+  | "textFromBytes" => seqOp fun bytes rest =>
+      (bytesOfIntegers (decodeSeqInt bytes)).map fun bytes => textValue bytes :: rest
   | _ => fun _ => none
 
 /-- The operand kinds of each registry primitive, bottom-first. -/
@@ -238,6 +297,11 @@ def primitiveInputs : String → Option (List Kind)
   | "boolSeqAt" => some [.boolSeq, .int]
   | "boolSeqPush" => some [.boolSeq, .bool]
   | "boolSeqSet" => some [.boolSeq, .int, .bool]
+  | "textLen" | "textToBytes" => some [.text]
+  | "textAt" => some [.text, .int]
+  | "textSlice" => some [.text, .int, .int]
+  | "textConcat" | "textEq" | "textLt" => some [.text, .text]
+  | "textFromBytes" => some [.intSeq]
   | _ => none
 
 /-- The registry cost of a primitive (`kappa_vm`, §5). -/

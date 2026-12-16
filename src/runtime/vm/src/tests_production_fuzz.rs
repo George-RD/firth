@@ -524,7 +524,9 @@
     /// generator never reads a linear capture twice, pushes a linear literal
     /// twice from one origin or gives `IF` a linear branch, so it cannot
     /// reach those sites (0 failing programs on either seed); the corpus
-    /// rejects each of them.
+    /// rejects each of them. `UnguardedText` is excluded too: the generator
+    /// makes no text values, so it never runs a text primitive; the corpus's
+    /// text fault cases reject it.
     #[test]
     fn the_seeded_fuzzer_rejects_every_planted_defect() {
         let missed = on_fuzz_stack(|| {
@@ -535,6 +537,7 @@
                         mutant,
                         ProductionMutant::DroppedSiteLocation(_)
                             | ProductionMutant::SelectedBranchOnly
+                            | ProductionMutant::UnguardedText
                     )
                 })
                 .filter(|mutant| {

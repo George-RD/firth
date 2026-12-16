@@ -1777,6 +1777,10 @@ private def runSourceTypeTests : IO Unit := do
   expectReport "unnamed output" unnamed "firth.syntax.unnamed-stack-item"
     "`Int` here is a type with no name: every item in a stack effect is written `name:Type`."
     "Give it a name, as in `name:Int`." 2 16
+  expectReport "unnamed text output"
+    ": f ( -- Text ) \"a\" ;" "firth.syntax.unnamed-stack-item"
+    "`Text` here is a type with no name: every item in a stack effect is written `name:Type`."
+    "Give it a name, as in `name:Text`." 1 10
   expectReport "unnamed sequence input"
     ": f ( Seq Int -- n:Int ) drop 0 ;" "firth.syntax.unnamed-stack-item"
     "`Seq Int` here is a type with no name: every item in a stack effect is written `name:Type`."
@@ -1910,7 +1914,7 @@ private def runSourceTypeTests : IO Unit := do
     "`a_b` is not a name: a name cannot contain `_`." "" 1 24
   -- `todo.unknown-base-type`'s program and its three planted types, and
   -- the target spelling `SeqInt`.
-  let typeHint := "The types a stack effect can declare are `Int`, `Bool`, `Seq Int` and `Seq Bool`, and `World`, `Handle` and `Bytes` for effects."
+  let typeHint := "The types a stack effect can declare are `Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, and `World`, `Handle` and `Bytes` for effects."
   expectReport "a made-up type" ": main\n  (forall ρ; ρ s:Foo^many -- ρ n:Int^many)\n  drop 0 ;"
     "firth.type.unknown-type" "`Foo` in the stack effect of `main` is not a type." typeHint 2 18
   expectReport "Seq alone" ": main\n  (forall ρ; ρ cells:Seq^many -- ρ n:Int^many)\n  drop 0 ;"
@@ -3249,7 +3253,9 @@ def runElaboratorDiagnosticTests : IO Unit := do
   -- that falls behind the language fails.
   let everyPrimitive := ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not",
     "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set",
-    "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "send"]
+    "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set",
+    "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes",
+    "text.from-bytes", "send"]
   -- The list is the checker's: each name has a signature in the agent Gamma,
   -- which refuses a name that is not a primitive.
   for name in everyPrimitive do

@@ -99,6 +99,10 @@ fn fixture_instruction(token: &str) -> Result<Instruction, VmError> {
             op: Op::PushLiteral,
             operand: Some(Operand::Literal(Value::Bool(&token[6..] == "true"))),
         }),
+        token if token.starts_with("pushv:primitive:") => Ok(Instruction {
+            op: Op::PushLiteral,
+            operand: Some(Operand::Literal(fixture_primitive_value(&token[16..])?)),
+        }),
         token if token.starts_with("pushq:[") && token.ends_with(']') => Ok(Instruction {
             op: Op::PushQuote,
             operand: Some(Operand::Quote(Quotation {
@@ -109,6 +113,22 @@ fn fixture_instruction(token: &str) -> Result<Instruction, VmError> {
         }),
         _ => Err(VmError::InvalidOpcode(255)),
     }
+}
+
+/// A registry value in the conformance grammar's `TAG:HEX` form, such as
+/// `4:6869` for the text `hi`.
+fn fixture_primitive_value(encoded: &str) -> Result<Value, VmError> {
+    let (tag, hex) = encoded.split_once(':').ok_or(VmError::Truncated)?;
+    let tag = tag.parse().map_err(|_| VmError::InvalidLeb128)?;
+    if !hex.len().is_multiple_of(2) || !hex.is_ascii() {
+        return Err(VmError::InvalidLiteralEncoding);
+    }
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&hex[index..index + 2], 16))
+        .collect::<Result<Vec<u8>, _>>()
+        .map_err(|_| VmError::InvalidLiteralEncoding)?;
+    Ok(Value::PrimitiveValue { tag, bytes })
 }
 
 fn fixture_word(name: &str, code: Vec<Instruction>) -> WordEntry {
