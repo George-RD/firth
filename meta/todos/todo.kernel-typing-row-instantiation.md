@@ -19,8 +19,9 @@ So `1 2 3 prim +` has no derivation, and neither has a call to a word under
 a deeper stack than its declared input. The specification's (WORD) rule
 instantiates the word's rows; the Lean rule does not. The specification's
 (PRIM) rule is written without instantiation and the Lean rule follows it to
-the letter. Preservation, progress and determinism are proved for the
-judgement as mechanised, so they say nothing about such programs.
+the letter. Preservation and progress are proved for the judgement as
+mechanised, so they say nothing about such programs. Determinism has no
+typing premise (`step_deterministic`) and covers them.
 
 ## Acceptance criteria
 
@@ -34,8 +35,11 @@ judgement as mechanised, so they say nothing about such programs.
   `native_decide`, for every registry they are proved for today.
 - A Lean test derives the typing of programs the old judgement could not
   type (a primitive under a deeper stack, a word called under a deeper
-  stack, a recursive word), and a planted ill-typed program has no
-  derivation, shown by a proof.
+  stack, a recursive word, `1 5 quote call`, and a two-capture closure
+  `x quote y quote compose` as `Erasure.lean` lowers it), and a planted ill-typed program has no
+  derivation, shown by a proof. The settled reading of (QUOTE) is written
+  into (QUOTE) in the specification; if that changes the rule's text, it is
+  an erratum that needs an accepted decision (AGENTS.md rule 7).
 - The specification gains the fault erratum the Lean code already has: a
   primitive declared partial may stop a well-typed run, and progress says
   so.
