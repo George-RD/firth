@@ -340,6 +340,18 @@ private def surfacePrimitiveName (name : String) : String :=
   | some (surface, _) => s!"prim {surface}"
   | none => s!"prim {name}"
 
+/-- A text with `\\`, `\"`, newline, carriage return and tab written as the
+escapes `spec/surface/syntax.md` defines, so it reads as the literal it came
+from. -/
+private def escapeText (text : String) : String :=
+  String.join (text.toList.map fun character => match character with
+    | '\\' => "\\\\"
+    | '"' => "\\\""
+    | '\n' => "\\n"
+    | '\r' => "\\r"
+    | '\t' => "\\t"
+    | other => other.toString)
+
 /-- The surface spelling of a kernel atom, for diagnostics. -/
 def atomName : Atom → String
   | .lit (.int value) => toString value
@@ -348,6 +360,9 @@ def atomName : Atom → String
   | .lit (.intSeq values) => "{ " ++ String.intercalate " " (values.map toString) ++ " }"
   | .lit (.boolSeq values) =>
       "{ " ++ String.intercalate " " (values.map fun value => if value then "true" else "false") ++ " }"
+  | .lit (.text bytes) => match String.fromUTF8? ⟨bytes.toArray⟩ with
+      | some text => "\"" ++ escapeText text ++ "\""
+      | none => s!"a text of {bytes.length} bytes"
   | .push _ => "value"
   | .quotation _ => "[ ... ]"
   | .dup => "dup"
@@ -394,6 +409,7 @@ def defaultLiteralType : Firth.Interpreter.Literal → Option AType
   | .unit => some (.base "Unit" .many)
   | .intSeq _ => some (.base "Seq Int" .many)
   | .boolSeq _ => some (.base "Seq Bool" .many)
+  | .text _ => some (.base "Text" .many)
 
 private def algorithmicUsage : Firth.Interpreter.Usage → AUsage
   | .many => .many
@@ -720,12 +736,12 @@ def schemeOfEffect (effect : StackEffect) : Except Diagnostic Scheme := do
     pure { rowVariables := names, input, output }
 
 /-- The base types a source stack effect may declare (`dec.source-type-names`):
-`Int`, `Bool`, `Seq Int` and `Seq Bool`, which literals and primitives give,
+`Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, which literals and primitives give,
 and `World`, `Handle` and `Bytes`, which the world primitives thread. The
 default pipeline restricts to these; the agent's `sourceTypes` derives the
 same list from the primitives' schemes, and its tests check the two agree. -/
 def sourceTypeNames : List String :=
-  ["Int", "Bool", "Seq Int", "Seq Bool", "World", "Handle", "Bytes"]
+  ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "World", "Handle", "Bytes"]
 
 /-- The first declared type in `effect` that `env` does not know, as a
 `firth.type.unknown-type` diagnostic at that type, its name the subject. -/

@@ -1,0 +1,6 @@
+\ A string literal is a `Text` value, its UTF-8 bytes. This word pushes one
+\ and drops it, so the result is the 5 that follows. It was refused before
+\ text had a runtime representation (`todo.text-values`).
+: greeting-length
+  ( -- n:Int^many )
+  "hello" drop 5 ;

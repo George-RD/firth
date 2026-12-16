@@ -73,6 +73,33 @@ judgement components. `Γ` must contain `Bool^many`; resource types such as
 handles and `World` are declared `linear`, while ordinary numeric types are
 declared `many`.
 
+The reference `Γ` (`defaultGamma` in `src/interpreter/Firth/Interpreter.lean`,
+with `adapterGamma` and `int64Gamma` built from it) declares the many base
+types `Int`, `Bool`, `Unit`, `Seq Int`, `Seq Bool` and `Text`, and the linear
+`World`. A `Text` value is a sequence of bytes, each from 0 to 255; it need
+not be UTF-8, and it is always `many`. Its literals are `lit c` for any byte
+sequence `c`. Its primitives are `text.len : Text → Int`, `text.at : Text Int
+→ Int` (a byte), `text.slice : Text Int Int → Text`, `text.concat : Text Text
+→ Text`, `text.eq` and `text.lt : Text Text → Bool` (bytewise order),
+`text.to-bytes : Text → Seq Int` and `text.from-bytes : Seq Int → Text`.
+`text.at`, `text.slice` and `text.from-bytes` are partial: where they have no
+result there is no successor, as for an out-of-range sequence index (`faults`
+in `PrimitiveSpec`). `t i text.at` gives the byte at index `i`, read as 0 to
+255, and has no successor unless `0 ≤ i < length t`. `t s e text.slice`
+gives the bytes from index `s` up to but not including `e`, and has no
+successor unless `0 ≤ s ≤ e ≤ length t`; so `t 2 1 text.slice` has none.
+`a b text.concat` gives the bytes of `a` followed by those of `b`, and `a b
+text.eq` whether they are the same bytes. `a b text.lt` is lexicographic
+order on bytes read as 0 to 255 (not as signed values), with a proper prefix
+first: it is true when `a` is a proper prefix of `b`, or at the first index
+where they differ the byte of `a` is the smaller. `text.to-bytes` gives each
+byte as an `Int` from 0 to 255, and `xs text.from-bytes` has no successor if
+any element of `xs` is outside 0 to 255.
+`int64Gamma` also faults `text.len` on a length that is not below 2^63.
+Adding `Text` changed `Γ` only, under `dec.real-software-direction`: no atom,
+reduction rule or typing rule changed, and the metatheory below is re-proved
+for the new `Γ`.
+
 Rows are rest-of-stack rows. Quantification is prenex only: row variables are
 bound at word signatures, never inside types. Higher-rank stack polymorphism,
 subtyping, and overloading are outside v0.1 to keep inference decidable.
@@ -245,7 +272,10 @@ Each step carries a cost from the uninstantiated total table `κ`: `κ(a)` for
 kernel atoms, `κ(π)` for primitives, and `κ(unfold)` for `S-WORD`. A trace cost
 is the sum of its step costs. Targets instantiate `κ`; concrete target values
 belong to the VM target specification. The kernel guarantees determinism and
-compositionality of cost, not a target-specific bound.
+compositionality of cost, not a target-specific bound. `κ(π)` is one number
+per primitive, so it counts steps, not the bytes a step touches: in the
+reference table every text primitive costs 1, whatever the length of its
+operands (`todo.bulk-primitive-cost`).
 
 ### 9. Dictionary and Patch Layering
 

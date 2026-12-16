@@ -93,13 +93,14 @@ private def stackBaseNames : Firth.Elaborator.StackEffect.AStack → List String
   | .snoc rest _ => stackBaseNames rest
   | .empty | .row _ => []
 
-/-- The base types a source stack effect may declare: the four value types a
-literal or a surface primitive gives (`Int`, `Bool`, `Seq Int`, `Seq Bool`),
+/-- The base types a source stack effect may declare: the five value types a
+literal or a surface primitive gives (`Int`, `Bool`, `Seq Int`, `Seq Bool`,
+`Text`),
 then the nominal types `worldPrimitiveSchemes` threads (`World`, `Handle`,
 `Bytes`). The kernel's `Unit` is not one: no literal or primitive a program
 can write gives a `Unit` value (`dec.source-type-names`). -/
 def sourceTypes : List String :=
-  ["Int", "Bool", "Seq Int", "Seq Bool"] ++
+  ["Int", "Bool", "Seq Int", "Seq Bool", "Text"] ++
     (worldPrimitiveSchemes.flatMap fun entry =>
       stackBaseNames entry.2.input ++ stackBaseNames entry.2.output).eraseDups
 
@@ -552,6 +553,7 @@ def primitiveRoles : String → Option (List String)
   | "seq-int.set" | "seq-bool.set" => some ["the sequence", "the index", "the new value"]
   | "seq-int.at" | "seq-bool.at" => some ["the sequence", "the index"]
   | "seq-int.push" | "seq-bool.push" => some ["the sequence", "the value pushed"]
+  | "text.slice" => some ["the text", "the start", "the end"]
   | _ => none
 
 /-- `primitiveRoles` for an operation as a report writes it, `` `prim seq-int.set` ``. -/
@@ -1218,7 +1220,7 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"`if`{inWord} needs a Bool condition under its two quotations, but the stack before it is {before}.",
         "Write `condition [ then-branch ] [ else-branch ] if`, where the condition is Bool, for example from `prim <` or `prim =`.")
   | "firth.type.unknown-type", _, _ =>
-      let types := s!"The types a stack effect can declare are {listing ((sourceTypes.take 4).map (s!"`{·}`"))}, and {listing ((sourceTypes.drop 4).map (s!"`{·}`"))} for effects."
+      let types := s!"The types a stack effect can declare are {listing ((sourceTypes.take 5).map (s!"`{·}`"))}, and {listing ((sourceTypes.drop 5).map (s!"`{·}`"))} for effects."
       let place := match diagnostic.word with
         | some word => s!" in the stack effect of `{word}`"
         | none => ""

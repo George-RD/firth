@@ -1,0 +1,7 @@
+\ A character literal is the integer of its code point, so `'a'` is 97. This
+\ word pushes one and drops it, so the result is the 1 that follows. It was
+\ refused before characters had a runtime representation
+\ (`todo.text-values`).
+: initial
+  ( -- n:Int^many )
+  'a' drop 1 ;

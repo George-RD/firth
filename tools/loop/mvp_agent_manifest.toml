@@ -30,10 +30,10 @@ path = "src/agent/Firth/Agent/ElaboratorDiagnostics.lean"
 role = "elaborator-to-envelope-adapters"
 
 [gamma]
-version = "0.8"
+version = "0.9"
 portable = true
-primitives = ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "send"]
-values = ["Int", "Bool", "Seq Int", "Seq Bool", "Handle", "Bytes", "World"]
+primitives = ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "send"]
+values = ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "Handle", "Bytes", "World"]
 predicates = ["positive", "nonzero", "is-open"]
 
 [gamma.primitive."+"]
@@ -149,6 +149,46 @@ observation = "pure"
 [gamma.primitive."seq-bool.set"]
 effect = "Seq Bool^many Int^many Bool^many -- Seq Bool^many"
 transition = "deterministic-sequence-replace-faulting-outside-bounds"
+observation = "pure"
+
+[gamma.primitive."text.len"]
+effect = "Text^many -- Int^many"
+transition = "deterministic-text-byte-length"
+observation = "pure"
+
+[gamma.primitive."text.at"]
+effect = "Text^many Int^many -- Int^many"
+transition = "deterministic-text-byte-index-faulting-out-of-range"
+observation = "pure"
+
+[gamma.primitive."text.slice"]
+effect = "Text^many Int^many Int^many -- Text^many"
+transition = "deterministic-text-byte-range-faulting-outside-bounds"
+observation = "pure"
+
+[gamma.primitive."text.concat"]
+effect = "Text^many Text^many -- Text^many"
+transition = "deterministic-text-append"
+observation = "pure"
+
+[gamma.primitive."text.eq"]
+effect = "Text^many Text^many -- Bool^many"
+transition = "deterministic-text-byte-equality"
+observation = "pure"
+
+[gamma.primitive."text.lt"]
+effect = "Text^many Text^many -- Bool^many"
+transition = "deterministic-text-bytewise-lexicographic-order"
+observation = "pure"
+
+[gamma.primitive."text.to-bytes"]
+effect = "Text^many -- Seq Int^many"
+transition = "deterministic-text-to-byte-sequence"
+observation = "pure"
+
+[gamma.primitive."text.from-bytes"]
+effect = "Seq Int^many -- Text^many"
+transition = "deterministic-byte-sequence-to-text-faulting-outside-0-255"
 observation = "pure"
 
 [gamma.primitive.send]

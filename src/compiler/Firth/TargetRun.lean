@@ -35,10 +35,10 @@ open Firth.Compiler.Target
 open Firth.Compiler.TargetSemantics
 
 /-- The `gamma_version` the request states, as the VM's adapter checks it. -/
-def gammaVersion : String := "0.8"
+def gammaVersion : String := "0.9"
 
 /-- The target registry version (`GAMMA_VERSION` in the VM). -/
-def targetGammaVersion : Nat := 8
+def targetGammaVersion : Nat := 9
 
 /-- The frozen target image format version. -/
 def formatVersion : Nat := 1
@@ -277,6 +277,11 @@ private def decodeInitial (value : Json) : Except String Value := do
           let items ← array s!"{context}.value" (← required context "value" members)
           let flags ← decodeList (bool s!"{context}.value") items
           pure (.primitiveValue seqBoolTag (seqBoolBytes flags))
+      | "text" =>
+          let members ← object context literal ["type", "value"]
+          let bytes ← Firth.Agent.decodeTextJson s!"{context}.value"
+            (← required context "value" members)
+          pure (.primitiveValue textTag (textBytes bytes))
       | "unit" => err s!"{context}: the unit literal has no v0.1 target representation"
       | _ => err s!"{context}: unknown literal type"
   | "quotation" =>
@@ -383,8 +388,8 @@ end
 private def literalJson (type : String) (value : Json) : Json :=
   jsonObject [("kind", "literal"), ("literal", jsonObject [("type", type), ("value", value)])]
 
-/-- A stack value as the VM's `value_json` renders it: scalars and the two
-sequence types as portable literals, a quotation with its usage and canonical
+/-- A stack value as the VM's `value_json` renders it: scalars, the two
+sequence types and text as portable literals, a quotation with its usage and canonical
 body digest. -/
 private def stackValueJson : Value → Json
   | .primitiveValue tag bytes =>
@@ -392,6 +397,8 @@ private def stackValueJson : Value → Json
         literalJson "seq-int" (Json.arr ((decodeSeqInt bytes).map jsonInt).toArray)
       else if tag == seqBoolTag then
         literalJson "seq-bool" (Json.arr ((bytes.data.toList.map fun byte => Json.bool (byte == 1)).toArray))
+      else if tag == textTag then
+        literalJson "text" (Firth.Agent.textJson bytes.data.toList)
       else jsonObject [("kind", "primitive"), ("tag", jsonNat tag), ("value", hex bytes)]
   | .int value => literalJson "int" (jsonInt value)
   | .bool value => literalJson "bool" (Json.bool value)

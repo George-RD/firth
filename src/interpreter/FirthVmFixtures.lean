@@ -4,15 +4,48 @@ namespace Firth.Interpreter
 
 def one (atom : Atom) : Program := .cons atom .empty
 
+/-- Lowercase hexadecimal, two digits a byte, as the VM's `render_hex`. -/
+def renderHex (bytes : List UInt8) : String :=
+  let digit (value : Nat) : Char :=
+    if value < 10 then Char.ofNat ('0'.toNat + value) else Char.ofNat ('a'.toNat + value - 10)
+  String.ofList (bytes.flatMap fun byte => [digit (byte.toNat / 16), digit (byte.toNat % 16)])
+
+/-- The eight little-endian two's-complement bytes of an `i64`. Only for a
+value inside the `i64` range; `renderValue` checks that first. -/
+def int64Bytes (value : Int) : List UInt8 :=
+  let word := (value % (2 ^ 64 : Int)).toNat
+  (List.range 8).map fun index => UInt8.ofNat ((word / 256 ^ index) % 256)
+
+/-- Values in the VM's conformance grammar (`target-spec.md` §4): a sequence
+or a text is the registry value it is lowered to, `primitive:TAG:HEX`, with
+tag 2 for `Seq Int`, 3 for `Seq Bool` and 4 for `Text`. -/
 def renderValue : Value → String
   | .literal (.int value) => s!"{value}"
   | .literal (.bool value) => if value then "true" else "false"
   | .literal .unit => "unit"
-  | .literal (.intSeq values) => s!"seq-int:{String.intercalate ";" (values.map toString)}"
+  | .literal (.intSeq values) =>
+      -- A reference element outside `i64` has no target encoding. It is
+      -- rendered as a token no VM value matches, so that row disagrees
+      -- rather than comparing against a wrapped value.
+      if values.all fun value => -(2 ^ 63 : Int) ≤ value ∧ value < 2 ^ 63 then
+        s!"primitive:2:{renderHex (values.flatMap int64Bytes)}"
+      else "seq-int-outside-i64"
   | .literal (.boolSeq values) =>
-      s!"seq-bool:{String.intercalate ";" (values.map fun value => if value then "true" else "false")}"
+      s!"primitive:3:{renderHex (values.map fun value => if value then 1 else 0)}"
+  | .literal (.text bytes) => s!"primitive:4:{renderHex bytes}"
   | .quotation _ usage => if usage == .many then "quotation-many" else "quotation-linear"
   | .world _ => "world"
+
+/- Hand-written checks of the `i64` guard. 2^63 - 1 is the bytes 7f ff .. ff,
+little-endian, and -2^63 is 80 00 .. 00; one past either end has no
+encoding. -/
+#guard renderValue (.literal (.intSeq [2 ^ 63])) == "seq-int-outside-i64"
+#guard renderValue (.literal (.intSeq [-(2 ^ 63) - 1])) == "seq-int-outside-i64"
+#guard renderValue (.literal (.intSeq [1, 2 ^ 63])) == "seq-int-outside-i64"
+#guard renderValue (.literal (.intSeq [2 ^ 63 - 1])) == "primitive:2:ffffffffffffff7f"
+#guard renderValue (.literal (.intSeq [-(2 ^ 63)])) == "primitive:2:0000000000000080"
+#guard renderValue (.literal (.intSeq [1, -1])) ==
+  "primitive:2:0100000000000000ffffffffffffffff"
 
 def renderStack (stack : Stack) : String :=
   String.intercalate "," (stack.reverse.map renderValue)
@@ -24,6 +57,7 @@ def renderAtom : Atom → String
   | .lit .unit => "pushu"
   | .lit (.intSeq values) => s!"pushv:{renderValue (.literal (.intSeq values))}"
   | .lit (.boolSeq values) => s!"pushv:{renderValue (.literal (.boolSeq values))}"
+  | .lit (.text bytes) => s!"pushv:{renderValue (.literal (.text bytes))}"
   | .push value => s!"pushv:{renderValue value}"
   | .quotation body => s!"pushq:[{renderProgram body}]"
   | .dup => "dup"
@@ -115,6 +149,33 @@ def main : IO Unit := do
   emit "addInt" "-" "3" emptyDictionary
     { stack := [], program := .cons (.lit (.int 3))
         (.cons (.lit (.int 4)) (one (.prim "addInt"))) }
+  -- `héllo` in UTF-8, and each text primitive once. Each instruction costs
+  -- one target unit. There are no fault rows: this format renders a stuck
+  -- frame only as `main@0` and has no kernel cost for a charged fault, so a
+  -- primitive fault cannot be stated in it exactly. The faults are checked in
+  -- `FirthLogicTest`, the target semantics tests and the VM's own tests.
+  let hello : List UInt8 := [104, 195, 169, 108, 108, 111]
+  emit "text-len" "-" "2" emptyDictionary
+    { stack := [], program := .cons (.lit (.text hello)) (one (.prim "textLen")) }
+  emit "text-at" "-" "3" emptyDictionary
+    { stack := [], program := .cons (.lit (.text hello)) (.cons (.lit (.int 2))
+        (one (.prim "textAt"))) }
+  emit "text-slice" "-" "4" emptyDictionary
+    { stack := [], program := .cons (.lit (.text hello)) (.cons (.lit (.int 1))
+        (.cons (.lit (.int 3)) (one (.prim "textSlice")))) }
+  emit "text-concat" "-" "3" emptyDictionary
+    { stack := [], program := .cons (.lit (.text [104, 105])) (.cons (.lit (.text [33]))
+        (one (.prim "textConcat"))) }
+  emit "text-eq" "-" "3" emptyDictionary
+    { stack := [], program := .cons (.lit (.text [97])) (.cons (.lit (.text [97]))
+        (one (.prim "textEq"))) }
+  emit "text-lt" "-" "3" emptyDictionary
+    { stack := [], program := .cons (.lit (.text [127])) (.cons (.lit (.text [128]))
+        (one (.prim "textLt"))) }
+  emit "text-to-bytes" "-" "2" emptyDictionary
+    { stack := [], program := .cons (.lit (.text [0, 255])) (one (.prim "textToBytes")) }
+  emit "text-from-bytes" "-" "2" emptyDictionary
+    { stack := [], program := .cons (.lit (.intSeq [104, 105])) (one (.prim "textFromBytes")) }
   emit "world" "-" "2" emptyDictionary
     { stack := [], program := .cons (.prim "makeWorld") (one (.prim "consumeWorld")) }
 

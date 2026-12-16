@@ -1,0 +1,37 @@
+---
+node: firth.toolchain.diffharness
+status: open
+created: 2026-12-15
+---
+
+## Goal
+
+The differential harness (`src/diffharness/harness.py`) generates programs
+over integers and Booleans only. Its oracle threads one integer through each
+fragment, so it generates no `Seq Int`, `Seq Bool` or `Text` value, and no
+text or sequence primitive is ever run on generated inputs. The VM's seeded
+production-executor fuzzer generates no text values either.
+
+## Acceptance criteria
+
+- The generator produces fragments that use each of the eight text
+  primitives (`text.len`, `.at`, `.slice`, `.concat`, `.eq`, `.lt`,
+  `.to-bytes`, `.from-bytes`) and each sequence primitive (`seq-int.empty`,
+  `.len`, `.at`, `.push`, `.set`, and the same for `seq-bool`), with inputs
+  that reach each primitive fault (a text or sequence index outside the
+  value, a slice range out of order or past the end, a byte outside 0 to 255)
+  and bytes above 127.
+- The VM's seeded production-executor fuzzer (`tests_production_fuzz.rs`)
+  generates `Text` values and runs each text primitive on them, including
+  the inputs that fault, and rejects the planted `UnguardedText` defect,
+  which is then no longer excluded from its planted-defect test.
+- The oracle states each fragment's result from the documented meaning of
+  the primitives, not from either host, and planted shared bugs (an
+  off-by-one slice, a signed byte order, a wrapping `text.from-bytes`) are
+  shown to be caught, as the existing integer planted bugs are.
+
+## Traceability
+
+Found by the text-values PR (`todo.text-values`): extending the generator was
+not a contained change, because its case model and oracle are built around
+one integer value per fragment.

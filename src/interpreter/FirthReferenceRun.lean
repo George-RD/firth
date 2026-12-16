@@ -62,6 +62,7 @@ private def literal (value : Json) : Except String Literal := do
   | "seq-bool" => do
       let items ← array "literal.value" (← required "literal" "value" values)
       .boolSeq <$> items.mapM (bool "literal.value[]")
+  | "text" => .text <$> Firth.Agent.decodeTextJson "literal.value" (← required "literal" "value" values)
   | kind => err s!"unsupported literal type {kind}"
 
 mutual
@@ -181,7 +182,7 @@ private def decodeRequest (value : Json) : Except String Request := do
     ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel"]
   let requestId ← nonempty "request_id" =<< reqStr "request" "request_id" values
   let version ← reqStr "request" "gamma_version" values
-  if version != "0.8" then err "unsupported gamma version"
+  if version != "0.9" then err "unsupported gamma version"
   let kernel ← object "checked_kernel" (← required "request" "checked_kernel" values)
     ["checking_state", "proof_state", "gamma_version", "program"]
     ["checking_state", "proof_state", "gamma_version", "program"]
@@ -269,6 +270,7 @@ mutual
     | .intSeq values => obj [("type", quote "seq-int"), ("value", arr (values.map toString))]
     | .boolSeq values => obj [("type", quote "seq-bool"),
         ("value", arr (values.map fun value => if value then "true" else "false"))]
+    | .text bytes => obj [("type", quote "text"), ("value", (Firth.Agent.textJson bytes).compress)]
   private def valueJson : Value → String
     | .literal value => obj [("kind", quote "literal"), ("literal", literalJson value)]
     | .quotation body usage => obj [("kind", quote "quotation"), ("body", programJson body),

@@ -1,10 +1,13 @@
 pub const FORMAT_VERSION: u16 = 1;
-pub const GAMMA_VERSION: u64 = 8;
+pub const GAMMA_VERSION: u64 = 9;
 /// The registry tag of a `Seq Int` value: each element as eight little-endian
 /// bytes of a two's-complement 64-bit integer.
 pub const SEQ_INT_TAG: u64 = 2;
 /// The registry tag of a `Seq Bool` value: one byte, 0 or 1, per element.
 pub const SEQ_BOOL_TAG: u64 = 3;
+/// The registry tag of a `Text` value: the text's bytes, one byte each. Every
+/// byte string is a canonical text.
+pub const TEXT_TAG: u64 = 4;
 
 /// Whether `bytes` is the canonical encoding of a registry value with `tag`.
 /// Values with other known tags carry no byte-level invariant here.
@@ -13,6 +16,7 @@ pub fn canonical_primitive_bytes(tag: u64, bytes: &[u8]) -> bool {
         // Each element is a little-endian two's-complement i64.
         SEQ_INT_TAG => bytes.len().is_multiple_of(8),
         SEQ_BOOL_TAG => bytes.iter().all(|byte| *byte <= 1),
+        // Any bytes are a text, and so are the values of unknown tags here.
         _ => true,
     }
 }
@@ -482,6 +486,8 @@ pub enum PrimitiveType {
     IntSeq,
     /// `PrimitiveValue` with `SEQ_BOOL_TAG`.
     BoolSeq,
+    /// `PrimitiveValue` with `TEXT_TAG`.
+    Text,
     Bytes,
     Quotation,
     World,
@@ -555,6 +561,34 @@ impl PrimitiveDefinition {
             "boolSeqAt" => PrimitiveSignature {
                 input: &[PrimitiveType::BoolSeq, PrimitiveType::Int],
                 output: &[PrimitiveType::Bool],
+            },
+            "textLen" => PrimitiveSignature {
+                input: &[PrimitiveType::Text],
+                output: &[PrimitiveType::Int],
+            },
+            "textAt" => PrimitiveSignature {
+                input: &[PrimitiveType::Text, PrimitiveType::Int],
+                output: &[PrimitiveType::Int],
+            },
+            "textSlice" => PrimitiveSignature {
+                input: &[PrimitiveType::Text, PrimitiveType::Int, PrimitiveType::Int],
+                output: &[PrimitiveType::Text],
+            },
+            "textConcat" => PrimitiveSignature {
+                input: &[PrimitiveType::Text, PrimitiveType::Text],
+                output: &[PrimitiveType::Text],
+            },
+            "textEq" | "textLt" => PrimitiveSignature {
+                input: &[PrimitiveType::Text, PrimitiveType::Text],
+                output: &[PrimitiveType::Bool],
+            },
+            "textToBytes" => PrimitiveSignature {
+                input: &[PrimitiveType::Text],
+                output: &[PrimitiveType::IntSeq],
+            },
+            "textFromBytes" => PrimitiveSignature {
+                input: &[PrimitiveType::IntSeq],
+                output: &[PrimitiveType::Text],
             },
             "boolSeqPush" => PrimitiveSignature {
                 input: &[PrimitiveType::BoolSeq, PrimitiveType::Bool],

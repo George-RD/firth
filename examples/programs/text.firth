@@ -1,0 +1,97 @@
+\ Text: `Text` values, `"..."` literals, `'a'` character literals and the
+\ `text.*` primitives. A text is a sequence of bytes. A string literal is its
+\ UTF-8 bytes, so `"héllo"` is six bytes long, not five. `text.at` reads one
+\ byte, from 0 to 255; only an ASCII character is a single byte. A text is an
+\ ordinary value: it can be used any number of times.
+
+: len
+  (forall ρ; ρ t:Text^many -- ρ n:Int^many)
+  prim text.len;
+
+: byte-at
+  (forall ρ; ρ t:Text^many i:Int^many -- ρ b:Int^many)
+  prim text.at;
+
+\ Bytes `start` up to but not including `end`.
+: slice
+  (forall ρ; ρ t:Text^many start:Int^many end:Int^many -- ρ r:Text^many)
+  prim text.slice;
+
+: join
+  (forall ρ; ρ a:Text^many b:Text^many -- ρ r:Text^many)
+  prim text.concat;
+
+: same?
+  (forall ρ; ρ a:Text^many b:Text^many -- ρ r:Bool^many)
+  prim text.eq;
+
+\ Byte order: bytes compare as 0 to 255, and a proper prefix comes first.
+: before?
+  (forall ρ; ρ a:Text^many b:Text^many -- ρ r:Bool^many)
+  prim text.lt;
+
+: bytes
+  (forall ρ; ρ t:Text^many -- ρ r:Seq Int^many)
+  prim text.to-bytes;
+
+: from-bytes
+  (forall ρ; ρ xs:Seq Int^many -- ρ r:Text^many)
+  prim text.from-bytes;
+
+\ Through `Seq Int` and back.
+: round-trip
+  (forall ρ; ρ t:Text^many -- ρ r:Text^many)
+  prim text.to-bytes prim text.from-bytes;
+
+\ Literals. The é in `héllo` is two bytes, so the text is six bytes long.
+: greeting-length
+  (forall ρ; ρ -- ρ n:Int^many)
+  "héllo" prim text.len;
+
+: greeting
+  (forall ρ; ρ -- ρ r:Text^many)
+  "héllo";
+
+\ The five escapes: a quote, a backslash, a newline, a return and a tab.
+: escapes
+  (forall ρ; ρ -- ρ r:Seq Int^many)
+  "\"\\\n\r\t" prim text.to-bytes;
+
+\ A character literal is the integer of its code point.
+: initial
+  (forall ρ; ρ -- ρ n:Int^many)
+  'a';
+
+: e-acute
+  (forall ρ; ρ -- ρ n:Int^many)
+  'é';
+
+\ How many spaces a text holds, one byte at a time.
+: count-spaces-from
+  (forall ρ; ρ t:Text^many acc:Int^many i:Int^many -- ρ r:Int^many)
+  locals { t acc i }
+  { i t prim text.len prim <
+    [ t
+      t i prim text.at ' ' prim = [ acc 1 prim + ] [ acc ] if
+      i 1 prim + count-spaces-from ]
+    [ acc ] if };
+
+: count-spaces
+  (forall ρ; ρ t:Text^many -- ρ n:Int^many)
+  0 0 count-spaces-from;
+
+\ The bytes of a text in reverse order, built one byte at a time: the byte
+\ at `i` goes in front of what has been reversed so far. Reversing bytes
+\ splits a multi-byte character, so the result need not be UTF-8.
+: reverse-from
+  (forall ρ; ρ t:Text^many acc:Text^many i:Int^many -- ρ r:Text^many)
+  locals { t acc i }
+  { i t prim text.len prim <
+    [ t
+      t i i 1 prim + prim text.slice acc prim text.concat
+      i 1 prim + reverse-from ]
+    [ acc ] if };
+
+: reverse
+  (forall ρ; ρ t:Text^many -- ρ r:Text^many)
+  "" 0 reverse-from;

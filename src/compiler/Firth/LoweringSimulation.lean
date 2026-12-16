@@ -222,6 +222,7 @@ theorem isLiteral_of {M l v} (h : ValRel M (.literal l) v) : isLiteral v = true 
   | intSeq _ => simp [isLiteral, canonicalSeq, seqIntBytes_size]
   | boolSeq =>
       simp [isLiteral, canonicalSeq, Target.seqBoolBytes, Target.seqIntTag, Target.seqBoolTag, List.all_map]
+  | text => simp [isLiteral, canonicalSeq, Target.seqIntTag, Target.seqBoolTag, Target.textTag]
 
 theorem stuck_self {cfg : Config} (h : istep cfg = .stuck cfg) : Stuck D cfg := ⟨cfg, h⟩
 
@@ -383,6 +384,7 @@ theorem instr_sim {M image} (hI : ImageRel M D image) {f : Frame} {callers : Lis
         | bool => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
         | intSeq _ => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
         | boolSeq => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
+        | text => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
         | quotation hq hlin =>
             rename_i body code caps
             refine ⟨fun t ht => by simp [validate] at ht, fun _ => ?_⟩
@@ -410,6 +412,7 @@ theorem instr_sim {M image} (hI : ImageRel M D image) {f : Frame} {callers : Lis
         | bool => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
         | intSeq _ => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
         | boolSeq => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
+        | text => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
         | quotation hq hlin =>
             rename_i body code caps
             refine ⟨fun t ht => by simp [validate] at ht, fun _ => ?_⟩
@@ -533,7 +536,7 @@ theorem terminalStack_rel {M} : ∀ {S : List SValue} {s : List TValue}, ListRel
   | _, _, .nil => rfl
   | _, _, .cons hv hr => by
       cases hv <;> simp_all [terminalStack, terminalStack_rel hr, linearValue, Target.seqIntTag,
-        Target.seqBoolTag]
+        Target.seqBoolTag, Target.textTag]
 
 theorem step_sim {M image} (hI : ImageRel M D image) {m : Machine} {P : SProgram} {S : List SValue}
     (hF : FramesRel M m.frames P) (hS : ListRel (ValRel M) S m.stack) :

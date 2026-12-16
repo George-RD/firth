@@ -1,0 +1,75 @@
+---
+node: firth.language.kernel
+status: open
+created: 2026-12-15
+---
+
+## Goal
+
+The kernel cost table `κ` gives each primitive one number, so it counts
+steps, not the work a step does. That was harmless while every primitive did
+a bounded amount of work on 64-bit integers, but `text.concat`, `text.slice`,
+`text.to-bytes` and `text.from-bytes` copy as many bytes as their operands
+hold, and `text.eq` and `text.lt` compare up to all of them, and each still
+costs 1 (as `seq-int.push` and `seq-int.set` already do, since they copy the
+sequence). A cost bound proved or measured over kernel cost therefore says
+nothing about the time or memory a program that handles long texts or
+sequences needs.
+
+Fuel does not bound memory. `dup compose` doubles a quotation's code in two
+steps: the VM's `step_compose` copies the right code after the left, and the
+reference builds `p ++ q`. The captures are joined the same way, and a
+capture can hold a text or a sequence, so `dup compose` on a quotation that
+captures a text doubles that text's bytes as well. That was already true
+before text. `dup prim
+text.concat` doubles a text in two steps in the same way. Memory is therefore
+exponential in fuel, with as few as 2 steps per doubling. The PR #268 review
+ran a doubling word at the default fuel of 100000 on the conformance VM under
+a 1.5 GB address-space limit: it printed `memory allocation of 16777216 bytes
+failed` and aborted (SIGABRT, exit 134) instead of reporting a
+`resource-fault` or `allocation-failure`. Main's VM at 1c560dd, before text,
+does the same on 40 doublings of `dup compose drop` (`memory allocation of
+184549376 bytes failed`, exit 134). The Lean reference interpreter and the
+Lean target runner hold code and texts as lists and `ByteArray`s with no
+bound either, so they would exhaust host memory on the same programs (an
+inference, not measured).
+
+Two fixes close this, and each needs its own decision:
+
+- Charging by size. The bulk primitives would cost the bytes they copy or
+  compare, and `compose` the code and the captured values it copies, the
+  bytes of captured texts and sequences included (or composed quotations
+  would share their code and captures instead of copying them). Charging only the bulk primitives leaves
+  `dup compose` exponential, so it does not make memory linear in fuel on
+  its own. This changes the cost table of `Γ` and the cost of a kernel atom,
+  so it needs an accepted decision and the cost agreement re-proved.
+- A memory limit that stops a run with a reported error rather than a crash,
+  on every executor. This covers both causes. The production executor's
+  limit options (`todo.vm-production-executor`) are where the VM gets one;
+  the conformance VM and the Lean runners have none.
+
+## Acceptance criteria
+
+- A decision record says whether the cost of a primitive may depend on the
+  size of its operands, and if so how the kernel specification's §8, the
+  cost invariance theorem and the VM target specification state it.
+- If it may, the reference interpreter, the target semantics and the VM
+  charge the text and sequence primitives by the size they copy or compare,
+  with the cost theorems re-proved. A conformance check compares those costs
+  between the reference, the target semantics and the VM, faulting runs
+  included: `kernel.tsv` cannot state the cost of a charged primitive fault,
+  so either its format records it or another check (such as the target
+  semantics agreement in `test_target_semantics_agreement.py`) covers the
+  fault cases.
+- A run that would exceed the memory available stops with a reported
+  error on every executor, not a host abort. The planted cases are a loop
+  that doubles a text with `dup prim text.concat` and a chain of `dup
+  compose`, each at the default fuel.
+- If it may not, the documentation that reports kernel cost (the VM target
+  specification, `docs/getting-started.md` and any cost-bound claim) says
+  that it counts steps, not bytes, and names this limit.
+
+## Traceability
+
+Filed by the text-values PR (`todo.text-values`), which gave each text
+primitive cost 1 in the existing table rather than invent a cost model.

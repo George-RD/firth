@@ -305,6 +305,10 @@ fn slot_matches_type(slot: &Slot, kind: PrimitiveType) -> bool {
             slot,
             Slot::Value(Value::PrimitiveValue { tag: SEQ_BOOL_TAG, .. })
         ),
+        PrimitiveType::Text => matches!(
+            slot,
+            Slot::Value(Value::PrimitiveValue { tag: TEXT_TAG, .. })
+        ),
         PrimitiveType::Bytes => matches!(slot, Slot::Value(Value::Bytes(_))),
         PrimitiveType::Quotation => matches!(slot, Slot::Value(Value::Quotation(_))),
         PrimitiveType::World => matches!(slot, Slot::WorldMarker),
@@ -509,14 +513,15 @@ fn validate_quotation_structure(quotation: &Quotation, depth: usize) -> Result<(
     Ok(())
 }
 
-/// A value an instruction may push as a literal: a scalar, or a sequence
-/// (`{ 1 2 3 }`) in its canonical encoding. No other primitive value, and
-/// no quotation, is a literal.
+/// A value an instruction may push as a literal: a scalar, a sequence
+/// (`{ 1 2 3 }`) in its canonical encoding, or a text (`"abc"`). No other
+/// primitive value, and no quotation, is a literal.
 fn is_literal(value: &Value) -> bool {
     match value {
         Value::Int(_) | Value::Bool(_) | Value::Bytes(_) => true,
         Value::PrimitiveValue { tag, bytes } => {
-            matches!(*tag, SEQ_INT_TAG | SEQ_BOOL_TAG) && canonical_primitive_bytes(*tag, bytes)
+            matches!(*tag, SEQ_INT_TAG | SEQ_BOOL_TAG | TEXT_TAG)
+                && canonical_primitive_bytes(*tag, bytes)
         }
         _ => false,
     }

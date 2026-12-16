@@ -7,7 +7,7 @@ Progress and preservation for the reference runner's registries.
 `defaultGamma_primitivesWellFormed` covers the kernel's own primitive table.
 The reference runner resolves surface names through `adapterGamma`, and every
 proof record states its contract under `int64Gamma`, which checks `+`, `-`,
-`*` and `div` for i64 overflow. This file proves both premises of `progress`
+`*`, `div` and `text.len` for i64 overflow. This file proves both premises of `progress`
 for those two registries, so the kernel's progress and preservation theorems
 apply to the registry the recorded contracts use.
 
@@ -135,7 +135,20 @@ theorem int64Delta_some {primitive : Prim} {specification : PrimitiveSpec}
         · simp_all
         · cases h
     · cases h
-  simpa [hAdd, hSub, hMul, hDiv] using h
+  by_cases hLen : primitive = "text.len"
+  · subst hLen
+    rw [show adapterGamma.primitive "text.len" = defaultGamma.primitive "textLen" from rfl] at hSpec
+    simp only [defaultGamma, Option.some.injEq] at hSpec; subst hSpec
+    rw [if_neg (by decide), if_neg (by decide), if_neg (by decide), if_neg (by decide),
+      if_pos rfl] at h
+    simp only [checkedTextLenDelta] at h
+    split at h
+    · simp only [textLenDelta]
+      split at h
+      · exact h
+      · cases h
+    · cases h
+  simpa [hAdd, hSub, hMul, hDiv, hLen] using h
 
 /-- The registry every proof record's contract is stated under satisfies
 both premises of progress and preservation. Its checked primitives are
@@ -162,8 +175,8 @@ theorem int64Gamma_primitivesWellFormed (dictionary : Dictionary) :
     obtain ⟨kernel, hKernel⟩ := adapterGamma_spec hBase
     obtain ⟨hIn, _⟩ := defaultGamma_baseOnly hKernel
     simp only [Int64Checked, not_or] at hUnchecked
-    obtain ⟨hAdd, hSub, hMul, hDiv⟩ := hUnchecked
-    simp only [int64Delta, hAdd, hSub, hMul, hDiv, if_false]
+    obtain ⟨hAdd, hSub, hMul, hDiv, hLen⟩ := hUnchecked
+    simp only [int64Delta, hAdd, hSub, hMul, hDiv, hLen, if_false]
     exact hTotal name base stack hBase hBaseFaults
       (stackTyping_transfer (gamma := int64Gamma) (gamma' := adapterGamma) rfl hIn hTyped)
 
@@ -193,8 +206,8 @@ theorem int64Gamma_literalTypingSound : LiteralTypingSound int64Gamma :=
   defaultGamma_literalTypingSound
 
 /-- The faulting primitives of `int64Gamma` are those of the reference
-runner's registry plus the checked `+`, `-`, `*` and `div`, and nothing
-else. -/
+runner's registry plus the checked `+`, `-`, `*`, `div` and `text.len`, and
+nothing else. -/
 theorem int64Gamma_faults_iff {name : Prim} {specification : PrimitiveSpec}
     (h : int64Gamma.primitive name = some specification) :
     specification.faults = true ↔

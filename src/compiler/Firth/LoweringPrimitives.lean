@@ -4,7 +4,7 @@ import compiler.Firth.LoweringCorrect
 Every surface primitive the compiler lowers does on the target what it does in
 the reference interpreter under `int64Gamma`.
 
-`prim_agree` covers the 23 primitives of `Interpreter.surfacePrimitives`. On
+`prim_agree` covers the 31 primitives of `Interpreter.surfacePrimitives`. On
 related stacks, a primitive the interpreter runs to a result runs on the target
 to a related result, and one the interpreter faults on faults on the target
 (by a failed operand check or a primitive fault). The single exception is
@@ -92,6 +92,10 @@ theorem all_of_elementAt {α} {p : α → Bool} {xs : List α} {i : Int} {a : α
   | negSucc _ => cases ha
 theorem tag_int_bool : (Target.seqIntTag == Target.seqBoolTag) = false := rfl
 theorem tag_bool_int : (Target.seqBoolTag == Target.seqIntTag) = false := rfl
+theorem tag_text_int : (Target.textTag = Target.seqIntTag) ↔ False := by decide
+theorem tag_text_bool : (Target.textTag = Target.seqBoolTag) ↔ False := by decide
+theorem tag_int_text : (Target.seqIntTag = Target.textTag) ↔ False := by decide
+theorem tag_bool_text : (Target.seqBoolTag = Target.textTag) ↔ False := by decide
 theorem all_of_replaceAt {α} {p : α → Bool} {xs ys : List α} {i : Int} {a : α}
     (h : xs.all p = true) (ha : p a = true) (hr : Firth.Interpreter.replaceAt? xs i a = some ys) :
     ys.all p = true := by
@@ -123,7 +127,7 @@ theorem agree_add {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "+" "add
   rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
     (try cases h1) <;> (try cases h2) <;>
     simp [tprim, validate, in_add, pd_add, hasKind, Firth.Logic.checkedIntDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
 
 theorem sprim_sub (s : List SValue) : sprim "-" s = Firth.Logic.checkedIntDelta (· - ·) s := by rfl
 theorem in_sub : primitiveInputs "subInt" = some [.int, .int] := rfl
@@ -133,7 +137,7 @@ theorem agree_sub {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "-" "sub
   rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
     (try cases h1) <;> (try cases h2) <;>
     simp [tprim, validate, in_sub, pd_sub, hasKind, Firth.Logic.checkedIntDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
 
 theorem sprim_mul (s : List SValue) : sprim "*" s = Firth.Logic.checkedIntDelta (· * ·) s := by rfl
 theorem in_mul : primitiveInputs "mulInt" = some [.int, .int] := rfl
@@ -143,7 +147,7 @@ theorem agree_mul {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "*" "mul
   rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
     (try cases h1) <;> (try cases h2) <;>
     simp [tprim, validate, in_mul, pd_mul, hasKind, Firth.Logic.checkedIntDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
 
 theorem sprim_div (s : List SValue) : sprim "div" s = Firth.Logic.checkedDivDelta s := by rfl
 theorem in_div : primitiveInputs "divInt" = some [.int, .int] := rfl
@@ -153,7 +157,7 @@ theorem agree_div {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "div" "d
   rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
     (try cases h1) <;> (try cases h2) <;>
     simp [tprim, validate, in_div, pd_div, hasKind, Firth.Logic.checkedDivDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *] <;>
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *] <;>
     (try split) <;> simp_all [isInt64_iff]
 
 theorem sprim_mod (s : List SValue) : sprim "mod" s = Firth.Interpreter.modIntDelta s := by rfl
@@ -164,7 +168,7 @@ theorem agree_mod {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "mod" "m
   rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
     (try cases h1) <;> (try cases h2) <;>
     simp [tprim, validate, in_mod, pd_mod, hasKind, Firth.Interpreter.modIntDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *] <;>
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *] <;>
     (try split) <;> simp_all [isInt64_iff, emod_in]
 
 theorem sprim_lt (s : List SValue) : sprim "<" s = Firth.Interpreter.ltIntDelta s := by rfl
@@ -175,7 +179,7 @@ theorem agree_lt {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "<" "ltIn
   rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
     (try cases h1) <;> (try cases h2) <;>
     simp [tprim, validate, in_lt, pd_lt, hasKind, Firth.Interpreter.ltIntDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
 
 theorem sprim_eq (s : List SValue) : sprim "=" s = Firth.Interpreter.eqIntDelta s := by rfl
 theorem in_eq : primitiveInputs "eqInt" = some [.int, .int] := rfl
@@ -185,7 +189,7 @@ theorem agree_eq {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "=" "eqIn
   rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
     (try cases h1) <;> (try cases h2) <;>
     simp [tprim, validate, in_eq, pd_eq, hasKind, Firth.Interpreter.eqIntDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
 
 theorem sprim_le (s : List SValue) : sprim "<=" s = Firth.Interpreter.leIntDelta s := by rfl
 theorem in_le : primitiveInputs "leInt" = some [.int, .int] := rfl
@@ -195,7 +199,7 @@ theorem agree_le {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "<=" "leI
   rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
     (try cases h1) <;> (try cases h2) <;>
     simp [tprim, validate, in_le, pd_le, hasKind, Firth.Interpreter.leIntDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
 
 theorem sprim_gt (s : List SValue) : sprim ">" s = Firth.Interpreter.gtIntDelta s := by rfl
 theorem in_gt : primitiveInputs "gtInt" = some [.int, .int] := rfl
@@ -205,7 +209,7 @@ theorem agree_gt {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M ">" "gtIn
   rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
     (try cases h1) <;> (try cases h2) <;>
     simp [tprim, validate, in_gt, pd_gt, hasKind, Firth.Interpreter.gtIntDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
 
 theorem sprim_ge (s : List SValue) : sprim ">=" s = Firth.Interpreter.geIntDelta s := by rfl
 theorem in_ge : primitiveInputs "geInt" = some [.int, .int] := rfl
@@ -215,7 +219,7 @@ theorem agree_ge {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M ">=" "geI
   rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
     (try cases h1) <;> (try cases h2) <;>
     simp [tprim, validate, in_ge, pd_ge, hasKind, Firth.Interpreter.geIntDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
 
 theorem sprim_and (s : List SValue) : sprim "and" s = Firth.Interpreter.andBoolDelta s := by rfl
 theorem in_and : primitiveInputs "andBool" = some [.bool, .bool] := rfl
@@ -225,7 +229,7 @@ theorem agree_and {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "and" "a
   rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
     (try cases h1) <;> (try cases h2) <;>
     simp [tprim, validate, in_and, pd_and, hasKind, Firth.Interpreter.andBoolDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
 
 theorem sprim_or (s : List SValue) : sprim "or" s = Firth.Interpreter.orBoolDelta s := by rfl
 theorem in_or : primitiveInputs "orBool" = some [.bool, .bool] := rfl
@@ -235,7 +239,7 @@ theorem agree_or {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "or" "orB
   rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
     (try cases h1) <;> (try cases h2) <;>
     simp [tprim, validate, in_or, pd_or, hasKind, Firth.Interpreter.orBoolDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
 
 theorem sprim_not (s : List SValue) : sprim "not" s = Firth.Interpreter.notBoolDelta s := by rfl
 theorem in_not : primitiveInputs "notBool" = some [.bool] := rfl
@@ -245,7 +249,7 @@ theorem agree_not {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "not" "n
   rcases hs with _ | ⟨h1, hr⟩ <;>
     (try cases h1) <;>
     simp [tprim, validate, in_not, pd_not, hasKind, Firth.Interpreter.notBoolDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
 
 theorem sprim_iempty (s : List SValue) : sprim "seq-int.empty" s = Firth.Interpreter.intSeqEmptyDelta s := by rfl
 theorem in_iempty : primitiveInputs "intSeqEmpty" = some [] := rfl
@@ -253,7 +257,7 @@ theorem pd_iempty (s : List TValue) : primitiveDelta "intSeqEmpty" s = (fun rest
 theorem agree_iempty {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "seq-int.empty" "intSeqEmpty" s s' := by
   unfold PrimAgree; rw [sprim_iempty]
   simp [tprim, validate, in_iempty, pd_iempty, hasKind, Firth.Interpreter.intSeqEmptyDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
 
 theorem sprim_bempty (s : List SValue) : sprim "seq-bool.empty" s = Firth.Interpreter.boolSeqEmptyDelta s := by rfl
 theorem in_bempty : primitiveInputs "boolSeqEmpty" = some [] := rfl
@@ -261,7 +265,7 @@ theorem pd_bempty (s : List TValue) : primitiveDelta "boolSeqEmpty" s = (fun res
 theorem agree_bempty {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "seq-bool.empty" "boolSeqEmpty" s s' := by
   unfold PrimAgree; rw [sprim_bempty]
   simp [tprim, validate, in_bempty, pd_bempty, hasKind, Firth.Interpreter.boolSeqEmptyDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
 
 theorem sprim_iat (s : List SValue) : sprim "seq-int.at" s = Firth.Interpreter.intSeqAtDelta s := by rfl
 theorem in_iat : primitiveInputs "intSeqAt" = some [.intSeq, .int] := rfl
@@ -271,7 +275,7 @@ theorem agree_iat {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "seq-int
   rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
     (try cases h1) <;> (try cases h2) <;>
     simp [tprim, validate, in_iat, pd_iat, hasKind, Firth.Interpreter.intSeqAtDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
   intro a ha
   exact .inl ⟨_, ⟨a, ha, rfl⟩, .cons (.int (all_of_elementAt ‹_› ha)) hr⟩
 
@@ -283,7 +287,7 @@ theorem agree_bat {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "seq-boo
   rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
     (try cases h1) <;> (try cases h2) <;>
     simp [tprim, validate, in_bat, pd_bat, hasKind, Firth.Interpreter.boolSeqAtDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
   intro r h
   rcases h with ⟨ha, rfl⟩ | ⟨ha, rfl⟩
   · exact .inl ⟨_, .inl ⟨ha, rfl⟩, .cons .bool hr⟩
@@ -297,7 +301,7 @@ theorem agree_ipush {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "seq-i
   rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
     (try cases h1) <;> (try cases h2) <;>
     simp [tprim, validate, in_ipush, pd_ipush, hasKind, Firth.Interpreter.intSeqPushDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
 
 theorem sprim_bpush (s : List SValue) : sprim "seq-bool.push" s = Firth.Interpreter.boolSeqPushDelta s := by rfl
 theorem in_bpush : primitiveInputs "boolSeqPush" = some [.boolSeq, .bool] := rfl
@@ -307,7 +311,7 @@ theorem agree_bpush {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "seq-b
   rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
     (try cases h1) <;> (try cases h2) <;>
     simp [tprim, validate, in_bpush, pd_bpush, hasKind, Firth.Interpreter.boolSeqPushDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
 
 theorem sprim_iset (s : List SValue) : sprim "seq-int.set" s = Firth.Interpreter.intSeqSetDelta s := by rfl
 theorem in_iset : primitiveInputs "intSeqSet" = some [.intSeq, .int, .int] := rfl
@@ -317,7 +321,7 @@ theorem agree_iset {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "seq-in
   rcases hs with _ | ⟨h1, _ | ⟨h2, _ | ⟨h3, hr⟩⟩⟩ <;>
     (try cases h1) <;> (try cases h2) <;> (try cases h3) <;>
     simp [tprim, validate, in_iset, pd_iset, hasKind, Firth.Interpreter.intSeqSetDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
   intro a ha
   exact .inl ⟨_, ⟨a, ha, rfl⟩, .cons (.intSeq (all_of_replaceAt ‹_› ‹_› ha)) hr⟩
 
@@ -329,7 +333,7 @@ theorem agree_bset {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "seq-bo
   rcases hs with _ | ⟨h1, _ | ⟨h2, _ | ⟨h3, hr⟩⟩⟩ <;>
     (try cases h1) <;> (try cases h2) <;> (try cases h3) <;>
     simp [tprim, validate, in_bset, pd_bset, hasKind, Firth.Interpreter.boolSeqSetDelta,
-      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, *]
   intro a ha
   exact .inl ⟨_, ⟨a, ha, rfl⟩, .cons .boolSeq hr⟩
 
@@ -357,7 +361,7 @@ theorem agree_ilen {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "seq-in
           rw [tprim, hv]
           simp only
           rw [pd_ilen, seqOp_pv, decodeSeqInt_encode _ hall, int64Result_in hlen]
-    | _ => simp [tprim, validate, in_ilen, hasKind, Firth.Interpreter.intSeqLenDelta, tag_bool_int]
+    | _ => simp [tprim, validate, in_ilen, hasKind, Firth.Interpreter.intSeqLenDelta, tag_bool_int, tag_text_int]
 
 theorem sprim_blen (s : List SValue) : sprim "seq-bool.len" s = Firth.Interpreter.boolSeqLenDelta s := by rfl
 theorem in_blen : primitiveInputs "boolSeqLen" = some [.boolSeq] := rfl
@@ -383,7 +387,185 @@ theorem agree_blen {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "seq-bo
           rw [tprim, hv]
           simp only
           rw [pd_blen, seqOp_pv, decodeSeqBool_encode xs, int64Result_in hlen]
-    | _ => simp [tprim, validate, in_blen, hasKind, Firth.Interpreter.boolSeqLenDelta, tag_int_bool]
+    | _ => simp [tprim, validate, in_blen, hasKind, Firth.Interpreter.boolSeqLenDelta, tag_int_bool, tag_text_bool]
+
+/-! ### Text
+
+A text is the registry value with `textTag` whose bytes are the text's own
+bytes, so a target text decodes back to exactly the reference text, and each
+target helper below is the reference's, proved equal. -/
+
+theorem valRel_text {M bytes t} : ValRel M (.literal (.text bytes)) t ↔
+    t = .primitiveValue Target.textTag (Target.textBytes bytes) := by
+  constructor
+  · intro h; cases h; rfl
+  · rintro rfl; exact .text
+theorem decodeText_encode (bytes : List UInt8) : decodeText (Target.textBytes bytes) = bytes := by
+  simp [decodeText, Target.textBytes]
+theorem sliceRange_eq {α} (xs : List α) (start stop : Int) :
+    sliceRange xs start stop = Firth.Interpreter.sliceAt? xs start stop := by
+  unfold sliceRange Firth.Interpreter.sliceAt?
+  by_cases h : 0 ≤ start ∧ start ≤ stop ∧ stop ≤ xs.length
+  · rw [if_pos h, if_neg (by simp; omega)]
+  · rw [if_neg h, if_pos (by simp; omega)]
+theorem bytesLess_eq : ∀ left right : List UInt8,
+    bytesLess left right = Firth.Interpreter.bytesLt left right
+  | [], [] => rfl
+  | [], _ :: _ => rfl
+  | _ :: _, [] => rfl
+  | l :: ls, r :: rs => by
+      simp only [bytesLess, Firth.Interpreter.bytesLt, bytesLess_eq ls rs]
+theorem bytesOfIntegers_eq : ∀ values : List Int,
+    bytesOfIntegers values = Firth.Interpreter.bytesOfInts? values
+  | [] => rfl
+  | v :: vs => by
+      simp only [bytesOfIntegers, Firth.Interpreter.bytesOfInts?, Firth.Interpreter.byteOfInt?,
+        bytesOfIntegers_eq vs]
+      by_cases h : 0 ≤ v ∧ v < 256
+      · rw [if_pos (by simp [h.1, h.2]), if_pos h]
+        cases Firth.Interpreter.bytesOfInts? vs <;> rfl
+      · rw [if_neg (by simpa using h), if_neg h]
+theorem byte_inInt64 (byte : UInt8) : Firth.Logic.InInt64 (byte.toNat : Int) := by
+  have h : byte.toNat < 256 := byte.toNat_lt
+  unfold Firth.Logic.InInt64
+  constructor <;> omega
+theorem byte_isInt64 (byte : UInt8) : Target.isInt64 (byte.toNat : Int) = true :=
+  (isInt64_iff _).mpr (byte_inInt64 byte)
+theorem bytes_all_isInt64 (bytes : List UInt8) :
+    (bytes.map fun byte => (byte.toNat : Int)).all Target.isInt64 = true := by
+  rw [List.all_eq_true]
+  intro x hx
+  obtain ⟨b, _, rfl⟩ := List.mem_map.mp hx
+  exact byte_isInt64 b
+
+theorem sprim_tlen (s : List SValue) : sprim "text.len" s = Firth.Logic.checkedTextLenDelta s := by rfl
+theorem in_tlen : primitiveInputs "textLen" = some [.text] := rfl
+theorem pd_tlen (s : List TValue) :
+    primitiveDelta "textLen" s = seqOp (fun b rest => int64Result (decodeText b).length rest) s := rfl
+/-- `text.len` agrees with no exception: `int64Gamma` checks it, so a length
+that is not an `i64` faults on both sides. -/
+theorem agree_tlen {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "text.len" "textLen" s s' := by
+  unfold PrimAgree; rw [sprim_tlen]
+  rcases hs with _ | ⟨h1, hr⟩
+  · simp [tprim, validate, in_tlen, Firth.Logic.checkedTextLenDelta]
+  · cases h1 with
+    | text =>
+        rename_i as bs xs
+        have hv : validate (.prim "textLen")
+            (.primitiveValue Target.textTag (Target.textBytes xs) :: bs) [] [] = none := by
+          simp [validate, in_tlen, hasKind]
+        have ht : tprim "textLen" (.primitiveValue Target.textTag (Target.textBytes xs) :: bs) =
+            int64Result xs.length bs := by
+          rw [tprim, hv]; simp only; rw [pd_tlen, seqOp_pv, decodeText_encode]
+        rw [ht]
+        by_cases hlen : Firth.Logic.InInt64 (xs.length : Int)
+        · have hin := (isInt64_iff _).mpr hlen
+          have hc : Firth.Logic.checkedTextLenDelta (.literal (.text xs) :: as) =
+              some (.literal (.int xs.length) :: as) := by
+            simp only [Firth.Logic.checkedTextLenDelta, if_pos hlen]
+          rw [hc, int64Result_in hin]
+          refine ⟨fun r hr' => ?_, fun h => by cases h⟩
+          cases hr'
+          exact .inl ⟨_, rfl, .cons (.int hin) hr⟩
+        · have hc : Firth.Logic.checkedTextLenDelta (.literal (.text xs) :: as) = none := by
+            simp only [Firth.Logic.checkedTextLenDelta, if_neg hlen]
+          have hout : Target.isInt64 (xs.length : Int) = false := by
+            cases h : Target.isInt64 (xs.length : Int)
+            · rfl
+            · exact absurd ((isInt64_iff _).mp h) hlen
+          rw [hc, int64Result_out hout]
+          simp
+    | _ => simp [tprim, validate, in_tlen, hasKind, Firth.Logic.checkedTextLenDelta, tag_int_text,
+        tag_bool_text]
+
+theorem sprim_tat (s : List SValue) : sprim "text.at" s = Firth.Interpreter.textAtDelta s := by rfl
+theorem in_tat : primitiveInputs "textAt" = some [.text, .int] := rfl
+theorem pd_tat (s : List TValue) : primitiveDelta "textAt" s = seqIntOp (fun b i rest => (elementAt (decodeText b) i).map fun byte => .int byte.toNat :: rest) s := rfl
+theorem agree_tat {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "text.at" "textAt" s s' := by
+  unfold PrimAgree; rw [sprim_tat]
+  rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
+    (try cases h1) <;> (try cases h2) <;>
+    simp [tprim, validate, in_tat, pd_tat, hasKind, Firth.Interpreter.textAtDelta,
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, valRel_text, decodeText_encode, sliceRange_eq, bytesLess_eq, bytesOfIntegers_eq, seqRangeOp, seqPairOp, textValue, *]
+  intro a ha
+  exact .inl ⟨_, ⟨a, ha, rfl⟩, .cons (.int (byte_isInt64 a)) hr⟩
+
+theorem sprim_tslice (s : List SValue) : sprim "text.slice" s = Firth.Interpreter.textSliceDelta s := by rfl
+theorem in_tslice : primitiveInputs "textSlice" = some [.text, .int, .int] := rfl
+theorem pd_tslice (s : List TValue) : primitiveDelta "textSlice" s = seqRangeOp (fun b start stop rest => (sliceRange (decodeText b) start stop).map fun bytes => textValue bytes :: rest) s := rfl
+theorem agree_tslice {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "text.slice" "textSlice" s s' := by
+  unfold PrimAgree; rw [sprim_tslice]
+  rcases hs with _ | ⟨h1, _ | ⟨h2, _ | ⟨h3, hr⟩⟩⟩ <;>
+    (try cases h1) <;> (try cases h2) <;> (try cases h3) <;>
+    simp [tprim, validate, in_tslice, pd_tslice, hasKind, Firth.Interpreter.textSliceDelta,
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, valRel_text, decodeText_encode, sliceRange_eq, bytesLess_eq, bytesOfIntegers_eq, seqRangeOp, seqPairOp, textValue, *]
+  intro a ha
+  exact .inl ⟨_, ⟨a, ha, rfl⟩, .cons .text hr⟩
+
+theorem sprim_tconcat (s : List SValue) : sprim "text.concat" s = Firth.Interpreter.textConcatDelta s := by rfl
+theorem in_tconcat : primitiveInputs "textConcat" = some [.text, .text] := rfl
+theorem pd_tconcat (s : List TValue) : primitiveDelta "textConcat" s = seqPairOp (fun l r rest => some (textValue (decodeText l ++ decodeText r) :: rest)) s := rfl
+theorem agree_tconcat {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "text.concat" "textConcat" s s' := by
+  unfold PrimAgree; rw [sprim_tconcat]
+  rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
+    (try cases h1) <;> (try cases h2) <;>
+    simp [tprim, validate, in_tconcat, pd_tconcat, hasKind, Firth.Interpreter.textConcatDelta,
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, valRel_text, decodeText_encode, sliceRange_eq, bytesLess_eq, bytesOfIntegers_eq, seqRangeOp, seqPairOp, textValue, *]
+
+theorem sprim_teq (s : List SValue) : sprim "text.eq" s = Firth.Interpreter.textEqDelta s := by rfl
+theorem in_teq : primitiveInputs "textEq" = some [.text, .text] := rfl
+theorem pd_teq (s : List TValue) : primitiveDelta "textEq" s = seqPairOp (fun l r rest => some (.bool (decide (decodeText l = decodeText r)) :: rest)) s := rfl
+theorem agree_teq {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "text.eq" "textEq" s s' := by
+  unfold PrimAgree; rw [sprim_teq]
+  rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
+    (try cases h1) <;> (try cases h2) <;>
+    simp [tprim, validate, in_teq, pd_teq, hasKind, Firth.Interpreter.textEqDelta,
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, valRel_text, decodeText_encode, sliceRange_eq, bytesLess_eq, bytesOfIntegers_eq, seqRangeOp, seqPairOp, textValue, *]
+
+theorem sprim_tlt (s : List SValue) : sprim "text.lt" s = Firth.Interpreter.textLtDelta s := by rfl
+theorem in_tlt : primitiveInputs "textLt" = some [.text, .text] := rfl
+theorem pd_tlt (s : List TValue) : primitiveDelta "textLt" s = seqPairOp (fun l r rest => some (.bool (bytesLess (decodeText l) (decodeText r)) :: rest)) s := rfl
+theorem agree_tlt {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "text.lt" "textLt" s s' := by
+  unfold PrimAgree; rw [sprim_tlt]
+  rcases hs with _ | ⟨h1, _ | ⟨h2, hr⟩⟩ <;>
+    (try cases h1) <;> (try cases h2) <;>
+    simp [tprim, validate, in_tlt, pd_tlt, hasKind, Firth.Interpreter.textLtDelta,
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, valRel_text, decodeText_encode, sliceRange_eq, bytesLess_eq, bytesOfIntegers_eq, seqRangeOp, seqPairOp, textValue, *]
+
+theorem sprim_tbytes (s : List SValue) : sprim "text.to-bytes" s = Firth.Interpreter.textToBytesDelta s := by rfl
+theorem in_tbytes : primitiveInputs "textToBytes" = some [.text] := rfl
+theorem pd_tbytes (s : List TValue) : primitiveDelta "textToBytes" s = seqOp (fun b rest => some (intSeqValue ((decodeText b).map fun byte => (byte.toNat : Int)) :: rest)) s := rfl
+theorem agree_tbytes {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "text.to-bytes" "textToBytes" s s' := by
+  unfold PrimAgree; rw [sprim_tbytes]
+  rcases hs with _ | ⟨h1, hr⟩
+  · simp [tprim, validate, in_tbytes, Firth.Interpreter.textToBytesDelta]
+  · cases h1 with
+    | text =>
+        rename_i as bs xs
+        have hv : validate (.prim "textToBytes")
+            (.primitiveValue Target.textTag (Target.textBytes xs) :: bs) [] [] = none := by
+          simp [validate, in_tbytes, hasKind]
+        have ht : tprim "textToBytes" (.primitiveValue Target.textTag (Target.textBytes xs) :: bs) =
+            some (intSeqValue (xs.map fun byte => (byte.toNat : Int)) :: bs) := by
+          rw [tprim, hv]; simp only; rw [pd_tbytes, seqOp_pv, decodeText_encode]
+        rw [ht]
+        refine ⟨fun r hr' => ?_, fun h => by cases h⟩
+        cases hr'
+        exact .inl ⟨_, rfl, .cons (.intSeq (bytes_all_isInt64 xs)) hr⟩
+    | _ => simp [tprim, validate, in_tbytes, hasKind, Firth.Interpreter.textToBytesDelta,
+        tag_int_text, tag_bool_text]
+
+theorem sprim_tfrom (s : List SValue) : sprim "text.from-bytes" s = Firth.Interpreter.textFromBytesDelta s := by rfl
+theorem in_tfrom : primitiveInputs "textFromBytes" = some [.intSeq] := rfl
+theorem pd_tfrom (s : List TValue) : primitiveDelta "textFromBytes" s = seqOp (fun b rest => (bytesOfIntegers (decodeSeqInt b)).map fun bytes => textValue bytes :: rest) s := rfl
+theorem agree_tfrom {M s s'} (hs : ListRel (ValRel M) s s') : PrimAgree M "text.from-bytes" "textFromBytes" s s' := by
+  unfold PrimAgree; rw [sprim_tfrom]
+  rcases hs with _ | ⟨h1, hr⟩ <;>
+    (try cases h1) <;>
+    simp [tprim, validate, in_tfrom, pd_tfrom, hasKind, Firth.Interpreter.textFromBytesDelta,
+      listRel_cons_cons, isInt64_iff, valRel_int, valRel_bool, valRel_intSeq, valRel_boolSeq, self_imp_or, len1, len2, len3, and_assoc, exists_and_left, tag_int_bool, tag_bool_int, tag_text_int, tag_text_bool, tag_int_text, tag_bool_text, decodeSeqInt_encode, decodeSeqBool_encode, elementAt_eq, replaceAt_eq, List.all_append, intOp, boolOp, boolOp1, seqOp, seqIntOp, seqBoolOp, seqSetIntOp, seqSetBoolOp, int64Result, intSeqValue, boolSeqValue, valRel_text, decodeText_encode, sliceRange_eq, bytesLess_eq, bytesOfIntegers_eq, seqRangeOp, seqPairOp, textValue, *]
+  intro a ha
+  exact .inl ⟨_, ⟨a, ha, rfl⟩, .cons .text hr⟩
 
 theorem prim_agree {M name k s s'} (hk : Firth.Interpreter.kernelPrimitive name = some k)
     (hs : ListRel (ValRel M) s s') : PrimAgree M name k s s' := by
@@ -393,7 +575,8 @@ theorem prim_agree {M name k s s'} (hk : Firth.Interpreter.kernelPrimitive name 
   rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
     ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
     ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
-    ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
+    ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact agree_add hs
   · exact agree_sub hs
   · exact agree_mul hs
@@ -417,5 +600,13 @@ theorem prim_agree {M name k s s'} (hk : Firth.Interpreter.kernelPrimitive name 
   · exact agree_bat hs
   · exact agree_bpush hs
   · exact agree_bset hs
+  · exact agree_tlen hs
+  · exact agree_tat hs
+  · exact agree_tslice hs
+  · exact agree_tconcat hs
+  · exact agree_teq hs
+  · exact agree_tlt hs
+  · exact agree_tbytes hs
+  · exact agree_tfrom hs
 
 end Firth.Compiler.LoweringCorrect
