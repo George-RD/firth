@@ -118,8 +118,8 @@ it said so. Those are what a parser, a tree or a list of names need.
 
 - `BaseType` becomes recursive: `Int`, `Bool`, `Unit`, `Text`, `Seq T` for
   any data type `T`, a declared data type by name, and `World`.
-- A data value is an immutable tree: an integer, a boolean, a text, a
-  sequence of data values, or a node (declared type, case, fields). Data
+- A data value is an immutable tree: an integer, a boolean, a unit, a text,
+  a sequence of data values, or a node (declared type, case, fields). Data
   values are always `many`. In this step a data value holds no quotation and
   no linear value; `todo.data-holding-quotations` records that limit. So a
   record field declared `^linear`, which `dec.typed-records-and-variants`

@@ -38,12 +38,13 @@ This is the value model under `todo.data-declarations-and-match`.
   for `Seq Int` and `Seq Bool` is allowed only if no program can observe it.
 - Proof records are re-keyed where an encoding changes, and every recorded
   contract is re-proved in the same PR. None is dropped.
-- The runners (`firth run` and `firth test`, and `tools/loop/firth_run.py`
-  while it remains) take a starting stack and print a result with nested
+- `firth run` takes a starting stack and prints a result with nested
   sequences and declared values in a documented JSON form, by field and
   case name: a record argument is given as a JSON object and a record
-  result is printed as one. A malformed shape (a missing or
-  extra field, a wrong type, an unknown case) is refused with a stable
+  result is printed as one. The starting stacks and expected results in the
+  case files `firth test` reads use the same form, and so does
+  `tools/loop/firth_run.py` while it remains. A malformed shape (a missing
+  or extra field, a wrong type, an unknown case) is refused with a stable
   error, each with a malformed-data test. A value that would hold a `World`,
   a `Handle`, a `Bytes` or any other linear resource is refused at the
   boundary with a stable error, and it has a malformed-data test too: shape
