@@ -30,7 +30,7 @@ role = "envelope-validation"
 
 [[inputs.interface]]
 path = "src/agent/Firth/Agent/ElaboratorDiagnostics.lean"
-sha256 = "90f73b4ce4173cf557da1208ed54ed1f7412b226cf295dd7c97394e4cf740623"
+sha256 = "3de5a74616e8bbd2fd4b422ede83e80dbbba9efca3a7f107d5ee452499584709"
 role = "elaborator-to-envelope-adapters"
 
 [gamma]
