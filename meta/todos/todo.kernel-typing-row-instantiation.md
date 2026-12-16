@@ -19,8 +19,9 @@ So `1 2 3 prim +` has no derivation, and neither has a call to a word under
 a deeper stack than its declared input. The specification's (WORD) rule
 instantiates the word's rows; the Lean rule does not. The specification's
 (PRIM) rule is written without instantiation and the Lean rule follows it to
-the letter. Preservation, progress and determinism are proved for the
-judgement as mechanised, so they say nothing about such programs.
+the letter. Preservation and progress are proved for the judgement as
+mechanised, so they say nothing about such programs. Determinism has no
+typing premise (`step_deterministic`) and covers them.
 
 ## Acceptance criteria
 
@@ -34,12 +35,42 @@ judgement as mechanised, so they say nothing about such programs.
   `native_decide`, for every registry they are proved for today.
 - A Lean test derives the typing of programs the old judgement could not
   type (a primitive under a deeper stack, a word called under a deeper
-  stack, a recursive word), and a planted ill-typed program has no
-  derivation, shown by a proof.
+  stack, a recursive word, `1 5 quote call`, and a quotation capturing two
+  locals as `Erasure.lean` lowers it in full,
+  `x quote y quote compose [ locals { x y } { s } ] compose`), and a planted
+  ill-typed program has no derivation, shown by a proof. The reading of
+  (QUOTE)'s "fresh row" is settled by an accepted decision record (AGENTS.md
+  rule 7), whether or not it changes the rule's text, and is written into
+  (QUOTE) in the specification.
 - The specification gains the fault erratum the Lean code already has: a
   primitive declared partial may stop a well-typed run, and progress says
   so.
+- `AtomTyping.quote` (`Interpreter.lean` lines 717 to 720) gives a quotation
+  a bare row variable as its input, so `x quote y quote compose`, the prefix
+  of the lowering of a quotation capturing two or more locals
+  (`src/elaborator/Firth/Erasure.lean` lines 897 to 904), already has no
+  derivation, and neither has `1 5 quote call`. The criterion is that the
+  full lowering
+  `x quote y quote compose [ locals { x y } { s } ] compose` types. The
+  specification's (QUOTE) says only "where Σ' is a fresh row". Settle the
+  reading of "fresh row" by an accepted decision record, whether or not the
+  rule's text changes, because `dec.real-software-direction` section 3
+  approves only the (PRIM) erratum, and require both programs to type under
+  the repaired judgement.
 - The S1 row of the roadmap is brought up to date in its own PR (rule 1).
+
+## Evidence
+
+A Lean probe against the real modules, checked with `lake env lean` at
+276697d (it is not committed; its source and output are in the description of
+PR #270): `word_typing_iff`, `prim_typing_iff`,
+`inc_not_typed_with_extra_below`, `int64_plus_not_typed_with_extra_below`,
+`core_dictionary_not_wellTyped`, `factAcc_body_untyped`, the reviewer's
+`one_two_three_plus_untyped_int64` (the exact program `1 2 3 prim +`),
+`determinism_covers_untyped`, `one_five_quote_call_untyped` and
+`quote_quote_compose_untyped`, with positive controls for the program
+shapes (`inc_word_typed_exact`, `one_two_plus_typed_int64`,
+`five_quote_call_typed`, `quote_lit_compose_typed`).
 
 ## Traceability
 
