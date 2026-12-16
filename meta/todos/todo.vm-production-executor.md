@@ -110,23 +110,26 @@ adds `src/runtime/vm/src/production.rs`):
   executor found the trap at an instruction. The `execute_report_entry`
   hook compares trap status and code only, because that entry returns a
   bare `VmError` with no stack or location; on success it compares
-  everything. A corpus of 70 cases (the kernel fixtures, whole programs,
+  everything. A corpus of 74 cases (the kernel fixtures, whole programs,
   faults with their written trap codes and some with their written
-  locations, World uses, a linear value duplicated and dropped, a linear
-  capture read twice, a linear literal pushed twice from one origin, an `if`
-  with linear branches, a capture read twice, `dip` bodies ending in tail
-  calls, a linear capture left by a tail call) compares them and checks the
-  production result against independently written expected results. Eleven
-  planted defects each fail it: a wrong `roll`, a kernel charge for
-  `PUSH_CAPTURE`, a capture always moved, a `dip` restore dropped on a tail
-  call, a tail transfer out of a frame owning linear captures, a primitive
-  fault's location dropped, a `DUP`/`DROP`/`PICK` resource fault's location
-  dropped, the location dropped at each of three other resource-fault sites
-  (a taken capture, a repeated linear origin, a linear `if` branch; one
-  defect per site), and a `DROP` of a linear value skipped. A seeded
-  generator of structured programs (2 seeds, 2,000 programs each) compares
-  the two and rejects eight of them. It cannot reach the three per-site
-  defects, because it never generates those faults; only the corpus covers
+  locations, World uses, the World called and given to `dip`, a linear
+  value duplicated and dropped, a linear capture read twice, a linear
+  literal pushed twice from one origin, an `if` with linear branches and
+  with one linear branch that is not selected, a capture read twice, `dip`
+  bodies ending in tail calls, a linear capture left by a tail call)
+  compares them and checks the production result against independently
+  written expected results. Twelve planted defects each fail it: a wrong
+  `roll`, a kernel charge for `PUSH_CAPTURE`, a capture always moved, a
+  `dip` restore dropped on a tail call, a tail transfer out of a frame
+  owning linear captures, a primitive fault's location dropped, a
+  `DUP`/`DROP`/`PICK` resource fault's location dropped, the location
+  dropped at each of three other resource-fault sites (a taken capture, a
+  repeated linear origin, a linear `if` branch; one defect per site), a
+  `DROP` of a linear value skipped, and an `if` that checks only the
+  selected branch. A seeded generator of structured programs (2 seeds,
+  2,000 programs each) compares the two and rejects eight of them. It never
+  generates the faults behind the three per-site defects or a linear `if`
+  branch, so it cannot reach those four defects; only the corpus covers
   them.
   `tools/loop/check_vm_executor_agreement.py` compiles, with the Lean
   adapters, every case of `examples/programs/cases.json` (which covers

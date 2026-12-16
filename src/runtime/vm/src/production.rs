@@ -163,6 +163,8 @@ enum ProductionMutant {
     /// `DROP` of a linear value is skipped (no charge, no pop), so the value
     /// is found only when the run ends.
     SkippedLinearDrop,
+    /// `IF` checks only the selected branch for linearity, not both.
+    SelectedBranchOnly,
 }
 
 /// The instruction-level resource faults `DroppedSiteLocation` can plant at.
@@ -677,7 +679,10 @@ impl ProdCode {
                 };
                 let last = !source[pc + 1..].iter().any(|later| {
                     later.op == Op::PushCapture
-                        && matches!(later.operand.as_ref(), Some(Operand::Capture(other)) if *other == index)
+                        && matches!(
+                            later.operand.as_ref(),
+                            Some(Operand::Capture(other)) if *other == index
+                        )
                 });
                 ProdInstr::PushCapture {
                     index: u32::try_from(index).unwrap_or(u32::MAX),

@@ -384,10 +384,14 @@ impl ProdMachine<'_> {
             );
             if self.linear_origins.contains(&origin) {
                 #[cfg(test)]
-            if self.mutant == Some(ProductionMutant::DroppedSiteLocation(ResourceSite::LinearOrigin)) {
-                return Err(Halt::Trap(VmError::ResourceFault, None));
-            }
-            return Err(self.trap(VmError::ResourceFault));
+                if self.mutant
+                    == Some(ProductionMutant::DroppedSiteLocation(
+                        ResourceSite::LinearOrigin,
+                    ))
+                {
+                    return Err(Halt::Trap(VmError::ResourceFault, None));
+                }
+                return Err(self.trap(VmError::ResourceFault));
             }
             Some(origin)
         } else {
@@ -426,7 +430,11 @@ impl ProdMachine<'_> {
         };
         if matches!(slot, ProdSlot::Taken) {
             #[cfg(test)]
-            if self.mutant == Some(ProductionMutant::DroppedSiteLocation(ResourceSite::TakenCapture)) {
+            if self.mutant
+                == Some(ProductionMutant::DroppedSiteLocation(
+                    ResourceSite::TakenCapture,
+                ))
+            {
                 return Err(Halt::Trap(VmError::ResourceFault, None));
             }
             return Err(self.trap(VmError::ResourceFault));
@@ -474,8 +482,20 @@ impl ProdMachine<'_> {
         let false_branch = self.pop();
         let true_branch = self.pop();
         let condition = matches!(self.pop(), ProdSlot::Bool(true));
-        if self.usage(&true_branch) == Usage::Linear || self.usage(&false_branch) == Usage::Linear
-        {
+        // Both branches must be many, whichever is selected (kernel spec).
+        let linear = self.usage(&true_branch) == Usage::Linear
+            || self.usage(&false_branch) == Usage::Linear;
+        #[cfg(test)]
+        let linear = if self.mutant == Some(ProductionMutant::SelectedBranchOnly) {
+            self.usage(if condition {
+                &true_branch
+            } else {
+                &false_branch
+            }) == Usage::Linear
+        } else {
+            linear
+        };
+        if linear {
             #[cfg(test)]
             if self.mutant == Some(ProductionMutant::DroppedSiteLocation(ResourceSite::LinearIf)) {
                 return Err(Halt::Trap(VmError::ResourceFault, None));

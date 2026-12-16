@@ -83,6 +83,14 @@
         }
     }
 
+    /// `PUSH_QUOTE` of a linear quotation literal that reads its capture.
+    fn linear_literal() -> Instruction {
+        instruction(
+            Op::PushQuote,
+            Some(Operand::Quote(linear_quote(vec![push_capture(0)]))),
+        )
+    }
+
     /// An image of `main` alone, from instructions rather than fixture text
     /// (which cannot write a quotation literal with captures).
     fn main_image(code: Vec<Instruction>) -> Image {
@@ -273,7 +281,10 @@
             vec![],
             None,
         ).traps("type-fault"));
-        cases.push(case("stack-fault", &[("main", "pushi:1 roll:3")], vec![], None).traps("stack-fault"));
+        cases.push(
+            case("stack-fault", &[("main", "pushi:1 roll:3")], vec![], None)
+                .traps("stack-fault"),
+        );
         // World: made, captured, moved through a quotation and consumed;
         // copied (refused); made twice (refused); left on the stack.
         cases.push(case(
@@ -404,8 +415,8 @@
                 "linear-if-branch",
                 main_image(vec![
                     instruction(Op::PushLiteral, Some(Operand::Literal(Value::Bool(true)))),
-                    instruction(Op::PushQuote, Some(Operand::Quote(linear_quote(vec![push_capture(0)])))),
-                    instruction(Op::PushQuote, Some(Operand::Quote(linear_quote(vec![push_capture(0)])))),
+                    linear_literal(),
+                    linear_literal(),
                     instruction(Op::If, None),
                 ]),
                 vec![],
@@ -413,6 +424,63 @@
             )
             .traps("resource-fault")
             .at("main", 3),
+        );
+        // `IF` with one linear branch that is not the selected one: both
+        // branches must be many, so each faults at `IF` (pc 3, after the
+        // condition at pc 0 and the branches at pc 1 and 2).
+        let many_literal = || {
+            instruction(
+                Op::PushQuote,
+                Some(Operand::Quote(Quotation {
+                    code: Vec::new(),
+                    captures: Vec::new(),
+                    consumed: Vec::new(),
+                })),
+            )
+        };
+        for (name, condition, branches) in [
+            (
+                "linear-if-false-branch-unselected",
+                true,
+                [many_literal(), linear_literal()],
+            ),
+            (
+                "linear-if-true-branch-unselected",
+                false,
+                [linear_literal(), many_literal()],
+            ),
+        ] {
+            let [first, second] = branches;
+            cases.push(
+                raw_case(
+                    name,
+                    main_image(vec![
+                        instruction(
+                            Op::PushLiteral,
+                            Some(Operand::Literal(Value::Bool(condition))),
+                        ),
+                        first,
+                        second,
+                        instruction(Op::If, None),
+                    ]),
+                    vec![],
+                    Vec::new(),
+                )
+                .traps("resource-fault")
+                .at("main", 3),
+            );
+        }
+        // The World where a quotation is expected: `call` at pc 1, `dip` at
+        // pc 2.
+        cases.push(
+            case("world-call", &[("main", "prim:makeWorld call")], vec![], None)
+                .traps("resource-fault")
+                .at("main", 1),
+        );
+        cases.push(
+            case("world-dip", &[("main", "pushi:1 prim:makeWorld dip")], vec![], None)
+                .traps("resource-fault")
+                .at("main", 2),
         );
         // A linear quotation literal pushed twice from one origin: `w` pushes
         // it at its pc 0, and the second call of `w` faults there.
@@ -604,7 +672,7 @@
         // `deep 200` and the 2000-element sum are inside the conformance
         // executor's bounds; nothing in the corpus is compared one-sidedly.
         assert!(one_sided.is_empty(), "{one_sided:?}");
-        assert_eq!(corpus.len(), 70);
+        assert_eq!(corpus.len(), 74);
     }
 
     #[test]
@@ -651,7 +719,7 @@
         }
     }
 
-    const MUTANTS: [ProductionMutant; 11] = [
+    const MUTANTS: [ProductionMutant; 12] = [
         ProductionMutant::ShallowRoll,
         ProductionMutant::ChargedCapture,
         ProductionMutant::AlwaysMove,
@@ -663,6 +731,7 @@
         ProductionMutant::DroppedSiteLocation(ResourceSite::LinearOrigin),
         ProductionMutant::DroppedSiteLocation(ResourceSite::LinearIf),
         ProductionMutant::SkippedLinearDrop,
+        ProductionMutant::SelectedBranchOnly,
     ];
 
     /// Planted defects (AGENTS.md rule 9): with any one, the corpus
