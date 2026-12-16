@@ -11,13 +11,18 @@ measure different things.
 
 - The VM's admission (`validate_image_resource_bounds` in
   `src/runtime/vm/src/resource_bounds.rs`, called by `validate_image`)
-  bounds code and capture vector lengths and quotation nesting. It also
-  measures every literal's payload bytes and the total encoded size of the
-  image against `MAX_BYTES`, 1 MiB (`measure_value`, `measure_bytes`,
-  `measure_add`).
+  bounds the number of words in the image to `MAX_INSTRUCTIONS`, 4096
+  (`image.words.len()`), and code and capture vector lengths and quotation
+  nesting. It also measures every literal's payload bytes and the total
+  encoded size of the image against `MAX_BYTES`, 1 MiB (`measure_value`,
+  `measure_bytes`, `measure_add`).
 - The compiler's admission (`Target.boundViolation` and
-  `quotationViolation`) mirrors only the first part: vector lengths and
-  nesting. It measures no payload and no total size.
+  `quotationViolation`) mirrors only each word's vector lengths and
+  nesting. It does not check the number of words (neither
+  `Lowering.prepareWord` nor `Compile.lean` compares the dictionary length
+  with `Target.maxInstructions`), and it measures no payload and no total
+  size. So a 4097-word image passes the compiler and is refused by the VM
+  however small it is (read from the code, not reproduced).
 
 Separately, the `vm-run` adapter refuses a raw request over
 `MAX_INPUT_BYTES`, also 1 MiB, as `input-too-large`, before it decodes
@@ -63,6 +68,11 @@ ingress checks together.
   specification and getting-started) states it separately from the image
   bound, including that a large initial stack can exceed it with an
   admissible image.
+- (c) Word count. The compiler refuses, with a stated reason, an image of
+  more than 4096 words, the VM's `MAX_INSTRUCTIONS` (or the two limits
+  change together). A test compiles a 4096-word program, which loads, and
+  a 4097-word one, which the compiler refuses. A planted bug (the check
+  removed) fails the 4097-word case.
 
 ## Traceability
 
