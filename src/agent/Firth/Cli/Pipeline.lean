@@ -284,7 +284,7 @@ def vmRequest (compiled : Json) (stack : List Json) (fuel : Nat) (requestId : St
 
 /-- The `vm-run` request for the VM's production executor
 (`target-spec.md`, "Production executor"), which `firth run` uses: no trace
-and no frames, so its answer does not grow with the run. `steps` is its step
+and no frames, so its answer does not grow with the number of steps. `steps` is its step
 limit; the request carries no `fuel`. -/
 def vmProductionRequest (compiled : Json) (stack : List Json) (steps : Nat) (requestId : String) :
     String :=
@@ -323,10 +323,10 @@ def expectProduction (observation : Json) : IO Unit := do
   if !((member observation "stack").getD .null matches .arr _) then
     toolError s!"{label}: the answer has no `stack` array"
   let cost := (member observation "cost").getD .null
-  let counted (key : String) : Bool := match (member cost key).bind asInt? with
+  let counted (object : Json) (key : String) : Bool := match (member object key).bind asInt? with
     | some n => n ≥ 0
     | none => false
-  if !(hasExactly cost ["steps", "total", "kernel"] && ["steps", "total", "kernel"].all counted) then
+  if !(hasExactly cost ["steps", "total", "kernel"] && ["steps", "total", "kernel"].all (counted cost)) then
     toolError s!"{label}: `cost` must hold non-negative integers `steps`, `total` and `kernel`"
   let isNull (key : String) : Bool := member observation key == some .null
   match member observation "status" with
@@ -343,9 +343,8 @@ def expectProduction (observation : Json) : IO Unit := do
       let location := (member observation "location").getD .null
       if !(location matches .null) then
         let fine := hasExactly location ["word", "pc", "image_version"] &&
-          ((member location "word").bind asStr?).isSome &&
-          ((member location "pc").bind asInt?).isSome && ((member location "image_version").bind asInt?).isSome
-        if !fine then toolError s!"{label}: a trap's `location` must be null or hold `word`, `pc` and `image_version`"
+          ((member location "word").bind asStr?).isSome && counted location "pc" && counted location "image_version"
+        if !fine then toolError s!"{label}: a trap's `location` must be null or hold a `word` and non-negative integers `pc` and `image_version`"
   | _ =>
       match (member observation "limit").bind asStr? with
       | some "step-limit" | some "frame-limit" | some "stack-limit" => pure ()
@@ -583,10 +582,26 @@ def expectRun (label : String) (observation : Json) : IO Unit := do
   let traced := label != "target-run"
   if traced && !((member observation "trace").getD .null matches .arr _) then
     toolError s!"{label}: the answer has no `trace` array"
+  -- Each trace event's members and charges, as `compare` reads them.
+  if traced then
+    let (fields, charges) := if label == "reference-run" then (referenceEventFields, ["cost"])
+      else (targetEventFields, ["cost", "kernel_cost"])
+    if let .error error := validateTrace (member observation "trace") fields charges label then
+      toolError error
   if traced && (member observation "world_observation").isNone then
     toolError s!"{label}: the answer has no `world_observation`"
-  if label != "reference-run" && (member observation "trap_subcode").isNone then
-    toolError s!"{label}: the answer has no `trap_subcode`"
+  -- The world observation's form: `ids` from the reference, `bytes` from the
+  -- VM. Whether it shows an effect is for the comparison.
+  if traced then
+    let world := (member observation "world_observation").getD .null
+    let key := if label == "reference-run" then "ids" else "bytes"
+    if !(hasExactly world [key] && ((member world key).bind asArray?).isSome) then
+      toolError s!"{label}: the `world_observation` is not an object holding a `{key}` array"
+  if label != "reference-run" then
+    match member observation "trap_subcode" with
+    | some (.str _) | some .null => pure ()
+    | some _ => toolError s!"{label}: `trap_subcode` is neither a string nor null"
+    | none => toolError s!"{label}: the answer has no `trap_subcode`"
   let keys := match label with
     | "reference-run" => ["steps", "total"]
     | "target-run" => ["steps", "total", "kernel", "instructions", "word_entries", "primitives"]

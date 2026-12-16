@@ -472,9 +472,11 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
     ("trap-with-limit", "s/\"limit\":null/\"limit\":\"step-limit\"/",
       "firth: vm-run (production): a trap with a `limit` other than null\n"),
     ("trap-bad-location", "s/\"pc\":2,/\"pc\":\"2\",/",
-      "firth: vm-run (production): a trap's `location` must be null or hold `word`, `pc` and `image_version`\n"),
+      "firth: vm-run (production): a trap's `location` must be null or hold a `word` and non-negative integers `pc` and `image_version`\n"),
+    ("trap-negative-pc", "s/\"pc\":2,/\"pc\":-2,/",
+      "firth: vm-run (production): a trap's `location` must be null or hold a `word` and non-negative integers `pc` and `image_version`\n"),
     ("trap-location-extra", "s/\"image_version\":1}/\"image_version\":1,\"frame\":0}/",
-      "firth: vm-run (production): a trap's `location` must be null or hold `word`, `pc` and `image_version`\n"),
+      "firth: vm-run (production): a trap's `location` must be null or hold a `word` and non-negative integers `pc` and `image_version`\n"),
     ("trap-out-of-range", "s/\"value\":7}/\"value\":9223372036854775808}/",
       "firth: firth-vm trap stack[0]: integer payload must be a signed 64-bit integer\n")]
   for (name, sed, message) in trapAnswers do
@@ -555,6 +557,9 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
       ("no-cost", "s/\"cost\":{[^}]*},//", "vm-run: `cost` must hold non-negative integers `steps`, `total`, `kernel`"),
       ("negative-kernel", "s/\"kernel\":\\([0-9]*\\)}/\"kernel\":-\\1}/", "vm-run: `cost` must hold non-negative integers `steps`, `total`, `kernel`"),
       ("no-world", "s/\"world_observation\":{\"bytes\":\\[0\\]},//", "vm-run: the answer has no `world_observation`"),
+      ("subcode-number", "s/\"trap_subcode\":null/\"trap_subcode\":0/", "vm-run: `trap_subcode` is neither a string nor null"),
+      ("event-misnamed", "s/\"kernel_cost\":/\"kernel_costs\":/", "vm-run trace[0]: malformed trace event"),
+      ("world-misnamed", "s/\"world_observation\":{\"bytes\"/\"world_observation\":{\"byte\"/", "vm-run: the `world_observation` is not an object holding a `bytes` array"),
       ("trace-not-array", "s/\"trace\":\\[/\"trace\":{\"events\":[/; s/,\"cost\":{/},\"cost\":{/", "vm-run: the answer has no `trace` array")] do
     let vm ← planted s!"test-{name}" sed
     let out ← expectRun counter s!"test on a VM answer with {name}" ["test", "src/agent/cli-fixtures/agree.cases.json", "--vm", vm.toString] 69

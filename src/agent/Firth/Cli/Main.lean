@@ -78,7 +78,7 @@ run     Checks and compiles the program, runs <word> on the Rust VM, and
         passes 64 MiB; firth goes on once the group is killed and reaped. It
         makes a temporary directory under $TMPDIR (else $TMP, $TEMP, /tmp)
         per run. run uses the VM's production executor, which keeps no trace,
-        so its answer does not grow with the run. Its limits: --fuel is a step
+        so its answer does not grow with the number of steps. Its limits: --fuel is a step
         limit from 0 to 1000000 (default 100000), so a run is bounded in steps;
         the VM stops a run at 2^20 frames or 2^22 stack values; a run that
         reaches a limit exits 70 with the stack before the step that would
@@ -362,8 +362,8 @@ def run (options : Options) : CliM UInt32 := do
   -- The VM is looked for only once the program and the inputs are known to
   -- be good, so a usage error is reported as one even with no VM.
   let vm ← tool (findVm options.vm)
-  -- The production executor: no trace, so the answer's size does not grow
-  -- with the run. `--fuel` is its step limit.
+  -- The production executor: no trace, so the answer's size does not grow with
+  -- the number of steps. `--fuel` is its step limit.
   let observation ← tool (runVm vm (vmProductionRequest compiled stack fuel "run") "run")
   tool (expectProduction observation)
   let finalStack := (member observation "stack").getD (.arr #[])

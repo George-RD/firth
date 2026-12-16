@@ -327,7 +327,8 @@ swaps in after that check is beyond what `firth` guards against.
 
 `run` and `test` use different executors of the VM, with different limits.
 `run` uses the production executor, which records no trace, so its answer
-stays small however long the run (summing a 2,000-element sequence gives an
+does not grow with the number of steps; it still holds the final stack,
+which can be large (summing a 2,000-element sequence, 64,023 steps, gives an
 answer of 527 bytes). `--fuel` is its step limit: an integer (digits only)
 from 0 to 1,000,000, default 100,000, so every run is bounded in steps. The
 production executor also stops a run at 2^20 frames or 2^22 stack values.
