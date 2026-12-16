@@ -350,6 +350,8 @@ def runParserTests : IO Unit := do
   -- that claims no `;` follows.
   expectEarlyEndNoFix ": f ( -- ) [ 1 ; ] @ ;" 15 16
   expectEarlyEndNoFix ": f ( -- ) locals { a } { a ; } @ ;" 28 29
+  expectEarlyEndNoFix ": f ( -- ) [ 1 ; ] dup @ ;" 15 16
+  expectEarlyEndNoFix ": f ( -- ) locals { a } { a ; } dup @ ;" 28 29
   IO.println "parser tests passed"
 
 def main : IO Unit := runParserTests
