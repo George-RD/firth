@@ -371,6 +371,9 @@ private structure Parser where
   (a stack effect's `)`): running out of tokens is meeting it, not the end of
   the input. -/
   closing : Option Token := none
+  /-- Set only for the parse of the tokens before a lexical error (see
+  `parse`): the end of these tokens is a cut, not the end of the source. -/
+  lexicalCut : Bool := false
   deriving Nonempty
 
 private def current (p : Parser) : Option Token := p.tokens[p.index]?
@@ -526,10 +529,10 @@ private def parseStackEffect (p : Parser) : Except ParseError (StackEffect × Pa
   match current p with
   | none => expected p "("
   | some opening => if !isSymbol "(" opening then expected p "(" else
-      -- The tokens up to the `)`. A stream that ends first (a lexical error
-      -- cuts it) gives its tokens with no closer: the effect is then
-      -- validated on that prefix, and only a validation error that the rest
-      -- of the source cannot change is kept (see `definiteInCut`).
+      -- The tokens up to the `)`. A stream that ends first gives its tokens
+      -- with no closer. At the end of the source that is the end-of-input
+      -- report. When a lexical error cut the stream (`lexicalCut`), the
+      -- prefix is validated and only some errors are kept (`definiteInCut`).
       let rec collect (fuel : Nat) (q : Parser) (acc : List Token) : List Token × Parser × Option Token :=
         if fuel = 0 then (acc.reverse, q, none) else
         match current q with
@@ -590,22 +593,34 @@ private def parseStackEffect (p : Parser) : Except ParseError (StackEffect × Pa
                           | .ok (output, q3) => if (current q3).isSome then .error (err "firth.syntax.invalid-stack-effect" (current q3 |>.get!).span .validation)
                             else .ok ({ rowBinders := binders, rows := (input ++ output).filterMap (fun x => match x with | StackItem.row n _ => some n | _ => none), input, output, span := mkSpan opening.span.start closing.span.stop }, after)
           if !truncated then validated else
-          -- The `)` is missing, so tokens after the cut are unknown. A
-          -- validation error is kept only if it is true of every possible
-          -- rest: each of these is decided by tokens before the cut (a
-          -- `--` counted twice, an item that is no name, a row binder). Not
-          -- kept: `missing-separator` (the `--` may follow), an
-          -- unterminated or comma-bad refinement, an item or binder list
-          -- cut short, and the end-of-input reports; the end of input is
-          -- reported for those, as before.
-          let definiteInCut (c : String) : Bool :=
-            ["firth.syntax.multiple-separators", "firth.syntax.unnamed-stack-item",
-             "firth.syntax.invalid-row", "firth.syntax.duplicate-row",
-             "firth.syntax.repeated-forall", "firth.syntax.missing-row-binder",
-             "firth.syntax.missing-forall-separator", "firth.syntax.unbound-row"].contains c
+          let atCut : Except ParseError (StackEffect × Parser) :=
+            expected { p with index := p.tokens.size, closing := none } ")"
+          if !p.lexicalCut then atCut else
+          -- Policy: a report from the cut stream must be decided by tokens
+          -- strictly before the cut. Kept: `multiple-separators` (two `--`
+          -- seen), `unnamed-stack-item` (only when a token after the type
+          -- is before the cut, since the cut token may change the item),
+          -- and the row and `forall` binder errors, each decided by tokens
+          -- already read. Everything else falls back to the end-of-input
+          -- report, which loses the tie to the lexical error, so the
+          -- lexical error is reported (the planted `: f ( x: @ ) ;` guards
+          -- `closing := none`). Known gaps, filed in the todo
+          -- `lexical-error-hides-earlier-parse-error`: errors whose span
+          -- starts before the cut but depend on tokens after it
+          -- (a second `--` past the cut, `missing-separator`), and
+          -- definite errors not listed (`invalid-usage`,
+          -- `invalid-stack-name`, refinement errors).
+          let definiteInCut (e : ParseError) : Bool :=
+            if e.code == "firth.syntax.unnamed-stack-item" then
+              ts.any (fun t => t.span.start.offset >= e.primary.stop.offset)
+            else
+              ["firth.syntax.multiple-separators",
+               "firth.syntax.invalid-row", "firth.syntax.duplicate-row",
+               "firth.syntax.repeated-forall", "firth.syntax.missing-row-binder",
+               "firth.syntax.missing-forall-separator", "firth.syntax.unbound-row"].contains e.code
           match validated with
-          | .error e => if definiteInCut e.code then .error e else expected { p with index := p.tokens.size, closing := none } ")"
-          | .ok _ => expected { p with index := p.tokens.size, closing := none } ")"
+          | .error e => if definiteInCut e then .error e else atCut
+          | .ok _ => atCut
 
 /-- The bracket, after token `start`, that closes the last of `pending` (closers,
 innermost first), when the brackets that follow close all of them in order
@@ -795,7 +810,7 @@ def parse (source : String) : ParseOutput :=
       -- of those tokens is the cut, not a mistake of the program, so an
       -- end-of-input report from them is not one.
       let tokens := before.reverse
-      let truncated : Parser := { tokens := tokens.toArray, index := 0, eofPosition := e.primary.start }
+      let truncated : Parser := { tokens := tokens.toArray, index := 0, eofPosition := e.primary.start, lexicalCut := true }
       let earlier : Option ParseError := match parseDeclarations truncated none true with
         | .error pe =>
             if pe.code == "firth.syntax.unexpected-eof" then none

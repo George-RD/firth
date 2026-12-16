@@ -1,6 +1,6 @@
 ---
 node: firth.toolchain.elaborator
-status: done
+status: open
 created: 2026-10-11
 ---
 
@@ -34,20 +34,27 @@ a truncated token stream may produce a spurious error of its own (not checked).
 
 ## Progress
 
-Done. `parse` parses the tokens read before the lexical error, leaves out an
-end-of-input report from that truncated parse, and reports the earliest of the
-underscore report, the lexical error and the parse error (ties in that order).
-Both acceptance criteria are cases in `src/elaborator/FirthParserTest.lean`:
-the `Bool` and `a_b` programs, and the truncated stack effect, bracket and
-refinement cases (`: f ( -- r:Int @ ;`, `: f ( -- r:Int ) dup [ @ ;`,
-`: f ( -- x:Int{positive @ } ) ;`).
+Partly done. `parse` parses the tokens read before the lexical error and
+reports the earliest of the underscore report, the lexical error and the
+parse error (ties in that order). A report from that cut parse must be
+decided by tokens strictly before the cut; an end-of-input report from it
+is the cut, not an error. For a stack effect that the cut leaves without its
+`)`, the prefix is validated and only these are kept: multiple-separators
+(two `--` seen), unnamed-stack-item (only when a later token before the cut
+shows the item is not `name:Type`), and the row and `forall` binder errors.
+Sources with no lexical error are unchanged. The cases are in
+`runFirstErrorTests` in `src/elaborator/FirthParserTest.lean`, for instance
+`: f ( -- Bool x:Int @ ) ;`, `: f ( -- x:Int -- @ ) ;`, the truncated
+stack effect, bracket and refinement cases, and the planted
+`: f ( x:Int @ -- ) ;`.
 
-A stack effect that the lexical error cuts before its `)` is validated as far
-as it goes, and an error the cut cannot change is reported when it comes
-first: `: f ( -- x:Int -- @ ) ;` (multiple-separators), `: f ( -- Bool @ ) ;`,
-`: f ( Bool -- x:Int @ ) ;` (unnamed-stack-item) and
-`: f ( forall r x:Int @ ) ;` (missing-forall-separator). `missing-separator`,
-an unterminated refinement and a binder list or item cut short are not
-reported, since the rest of the source may fix them: `: f ( x:Int @ -- ) ;`,
-`: f ( x: @ ) ;` still report the lexical error. The cases are in
-`runFirstErrorTests` in `FirthParserTest`.
+Remaining, so the first criterion is not met yet. Errors whose span starts
+before the cut but that depend on tokens after it are not seen, and a later
+kept error or the lexical error is reported instead: a second `--` past the
+cut (`: f ( -- Bool x:Int @ -- ) ;`), `missing-separator` when no `--`
+follows (`: f ( x:Int @ ) ;`) and `mixed-sequence` (`: f ( -- ) { 1 true @ } ;`).
+Definite errors that are not kept: `invalid-usage` (`x:Int^banana @`),
+`invalid-stack-name`, `empty-refinement` and the comma error of a closed
+refinement. Each needs its own argument and planted case. The approach that
+would close all of them is to lex past the error so the parser sees the real
+continuation.

@@ -43,6 +43,13 @@ private def expectSpanFailure (source code : String) (start stop : Nat) : IO Uni
       if start == stop then fail "lex failure span must be non-zero" else pure ()
   | _ => fail s!"expected one span failure for {source}"
 
+private def expectEofExpected (source what : String) : IO Unit :=
+  match parse source with
+  | .failure [error] => do
+      expectEq error.code "firth.syntax.unexpected-eof" s!"EOF code for {source}"
+      expectEq error.expected (some what) s!"EOF expected for {source}"
+  | _ => fail s!"expected one EOF failure for {source}"
+
 private def expectEarlyEndNoFix (source : String) (start stop : Nat) : IO Unit :=
   match parse source with
   | .failure [error] => do
@@ -104,9 +111,19 @@ private def runFirstErrorTests : IO Unit := do
   -- A stack effect cut by the lexical error is validated as far as it goes:
   -- an error the cut cannot change is reported when it comes first.
   expectSpanFailure ": f ( -- x:Int -- @ ) ;" "firth.syntax.multiple-separators" 6 8
-  expectSpanFailure ": f ( -- Bool @ ) ;" "firth.syntax.unnamed-stack-item" 9 13
+  expectSpanFailure ": f ( -- Bool x:Int @ ) ;" "firth.syntax.unnamed-stack-item" 9 13
+  -- The cut token may change the item, so a type last before the cut is not
+  -- reported as unnamed.
+  expectSpanFailure ": f ( -- Bool @ ) ;" "firth.syntax.invalid-token" 14 15
+  expectSpanFailure ": f ( -- Seq Int' ) ;" "firth.syntax.quote-in-name" 13 17
   expectSpanFailure ": f ( Bool -- x:Int @ ) ;" "firth.syntax.unnamed-stack-item" 6 10
   expectSpanFailure ": f ( forall r x:Int @ ) ;" "firth.syntax.missing-forall-separator" 13 14
+  -- Without a lexical error, an effect cut by the end of the source is the
+  -- end-of-input report, as before.
+  expectEofExpected ": f ( -- x:Int -- y:Int" ")"
+  expectEofExpected ": f ( -- Bool" ")"
+  expectEofExpected ": f ( Bool --" ")"
+  expectEofExpected ": f ( -- x:Int" ")"
   -- Not an error of the cut's making: the `--` or `;` may follow.
   expectSpanFailure ": f ( x:Int @ -- ) ;" "firth.syntax.invalid-token" 12 13
   expectSpanFailure ": f ( x: @ ) ;" "firth.syntax.invalid-token" 9 10
