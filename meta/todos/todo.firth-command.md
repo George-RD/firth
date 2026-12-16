@@ -17,8 +17,11 @@ VM and compares three executors on every run.
 - A Lean executable `firth`, built by `lake build`, with four subcommands
   that work on a source file with imports:
   - `firth check <file>` checks it and prints diagnostics a person can read,
-    with the source line and a caret. `--json` prints the diagnostic envelope
-    as today. This closes `todo.checker-cli-text-output`.
+    with the source line and a caret, and for each diagnostic its code,
+    word, location (line and column), message, expected, actual and hint.
+    `--json` prints the diagnostic envelope as today. This is the text form
+    `todo.checker-cli-text-output` asks for; that todo closes when the
+    authorship eval also uses it (`todo.s7-real-software-tier`).
   - `firth build <file> -o <image>` writes the image the VM runs.
   - `firth run <file> --entry <word> [--stack <json>]` builds and runs it on
     the Rust VM and prints the result. It does not run the Lean executors. Until

@@ -26,7 +26,9 @@ the consumers that decide what the language and its library need.
      by zero;
   5. the inventory allocator taking ID strings, with the host's base-65
      encoding removed and the duplicate-ID contract stated on the strings
-     (the third item of `todo.language-text-values`).
+     and proved in Lean, with its proof record bound to the new word bodies
+     (the third item of `todo.language-text-values`; no proved contract is
+     dropped, `dec.real-software-direction` section 10).
 - Each runs with `firth run` on the production executor and passes its cases
   under `firth test` on all three executors, within stated input sizes.
 - The host does only what the specification gives it: starting the program

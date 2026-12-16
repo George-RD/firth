@@ -30,12 +30,25 @@ not proved, for what the toolchain accepts.
   word types the elaborator declared. A program the elaborator accepts and
   the kernel checker refuses is reported as a toolchain defect with both
   types, never silently accepted.
+- The dictionary the theorems are applied to is the one that runs. Today
+  the reference runner and the exported dictionaries give every entry the
+  placeholder type `adapterWordType` (`ρ` to `ρ`), which most bodies do not
+  have. Either the entries carry the declared word types, or a theorem shows
+  that a run does not depend on an entry's type, so that
+  `DictionaryWellTyped` is about the executed dictionary.
 - The whole example corpus, the standard library and the R6 programs pass
   the kernel checker. A planted elaborator bug (an erased program whose
   declared effect is wrong) is caught by it.
+- A run the guarantee covers starts from a typed configuration
+  (`TypedConfig`): the starting stack is checked against the entry word's
+  declared input before any executor starts, and a stack of other types is
+  refused with a diagnostic, shown by a planted ill-typed stack. Today the
+  reference adapter validates each starting value on its own and never
+  against the entry word's input.
 - The roadmap's statement of guarantees (R7) then says, for an accepted
-  program: well typed in the kernel by a proved checker, so preservation,
-  progress and determinism apply to its runs under the reference semantics.
+  program started from a stack of its entry word's input type: well typed
+  in the kernel by a proved checker, so preservation, progress and
+  determinism apply to its runs under the reference semantics.
 - Whether the linearity theorem applies in the same way is stated, with a
   todo if it does not.
 

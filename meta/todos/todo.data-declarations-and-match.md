@@ -37,7 +37,10 @@ A program declares records and variants and takes them apart with `match`
   diagnostic, with a planted case for the world and one for a `many`
   quotation: in this step a data value holds no quotation and no linear
   value (`todo.first-class-data`), and `todo.data-holding-quotations`
-  decides whether that changes.
+  decides whether that changes. For the same reason a field or payload
+  declared `^linear`, which `dec.typed-records-and-variants` allowed on a
+  base type, is refused in this step with a stable diagnostic and a planted
+  case for each of an `Int^linear` field and a world field.
 - Diagnostics for every refusal, each with a planted case. An author who
   writes the wrong field name or the wrong case name is told the names that
   exist.

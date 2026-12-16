@@ -75,8 +75,9 @@ The roadmap gains a milestone, M4, with these acceptance rows. Each is Open
 until a PR shows the evidence (`AGENTS.md` rule 1).
 
 - **R1 Data.** A program declares records and variants, including recursive
-  ones, builds sequences of any element type and nests them, and uses text.
-  Each such value is one stack slot.
+  ones, builds sequences of any data type and nests them, and uses text.
+  Each such value is one stack slot. Section 2 says which types are data: a
+  quotation or a linear value is not, in this step.
 - **R2 Effects.** A program reads standard input, arguments and files and
   writes standard output, standard error and files through the linear
   `World` token. The reference interpreter models the same effects, and the
@@ -120,7 +121,9 @@ it said so. Those are what a parser, a tree or a list of names need.
 - A data value is an immutable tree: an integer, a boolean, a text, a
   sequence of data values, or a node (declared type, case, fields). Data
   values are always `many`. In this step a data value holds no quotation and
-  no linear value; `todo.data-holding-quotations` records that limit.
+  no linear value; `todo.data-holding-quotations` records that limit. So a
+  field or payload declared `^linear`, which `dec.typed-records-and-variants`
+  allowed on a base type, is refused in this step.
 - A value carries what its type needs to be read off it (the element type of
   a sequence, the declared type and case of a node), so that value typing
   stays a function and an empty sequence has one type.
@@ -255,7 +258,11 @@ as that record lists it:
   sequences are shorter than 2^63 elements. That record says this narrows a
   recorded contract and is part of what is approved. It is approved here. It
   narrows no goal, since a valid batch has at most 64 requests, but the
-  evidence text in the S5 row changes with it, in its own PR (rule 1).
+  evidence text in the S5 row changes with it. The PR that adds the
+  precondition also rewrites the S5 sentence that says what the recorded
+  contract assumes, citing this decision, so the row is never wrong on
+  `main`. S5 stays Met: no status cell moves, and that PR changes nothing
+  else in the row.
 
 ### 8. Elaborator
 
