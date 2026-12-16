@@ -115,7 +115,10 @@ PR description lists the commands and the planted bugs each check rejects.
   substitution lemma for any entry with a free row. Keeping it would need a
   closedness premise in `DictionaryWellTyped` and in every theorem that uses
   it, and a check of `rowVariables` in `AtomTyping`, to give the same typings
-  on the closed signatures that occur.
+  on the closed signatures that occur. A source signature with no row,
+  written over a free row as the kernel needs, is exactly the `w0` of point
+  3: the restricted rule would confine such a word to the whole stack, but
+  only by breaking the substitution lemma.
 - **Keep (QUOTE) at a bare row.** Preservation is then false (point 2), and
   the closures erasure builds for a quotation capturing two or more locals,
   `x quote y quote compose [ locals { x y } { s } ] compose`, have no
@@ -134,19 +137,29 @@ PR description lists the commands and the planted bugs each check rejects.
 - `todo.kernel-typing-row-instantiation` records the evidence against each
   of its criteria. The S1 row of `docs/roadmap.md` is updated in its own PR
   (`AGENTS.md` rule 1).
-- A signature with no row at all, such as `( -- result:Int^many )`, has no
-  kernel stack type yet: a kernel stack type always ends in a row. Written
-  over a free row, as the tests do for `core.example`, the unrestricted
-  (WORD) types it under any stack, where the elaborator types it only on the
-  whole stack. The kernel checker of `todo.kernel-checked-elaboration` has to
-  choose how such a signature maps to the kernel.
+- A signature with no row at all, such as `core.example`'s
+  `( -- result:Int^many )`, has no kernel stack type: a kernel stack type
+  always ends in a row. Under the rule accepted here no encoding settles
+  this. (WORD)'s `σ` moves every row, and `AtomTyping.word` does not read
+  `rowVariables`, so whatever row such a signature is written over, a call
+  to the word is typed under any stack, where the elaborator types it only
+  on the whole stack. With the free-row encoding the tests use, the kernel
+  types `5 core.example` (`coreExample_called_deeper` in
+  `src/interpreter/FirthTypingTest.lean`), and the elaborator refuses it with
+  `firth.type.word-input-mismatch`. The kernel is wider than the elaborator
+  for these words, which is safe, since preservation and progress hold for
+  the wider judgement. `todo.kernel-checked-elaboration` carries the gap: its
+  checker states the mapping it uses, this width, and what a planted
+  elaborator bug can and cannot show here. Making the kernel match the
+  elaborator would need a kernel change under its own decision (`AGENTS.md`
+  rule 7).
 
 ## Approval
 
 Accepted on 16 December 2026 by the coordinating agent
 (`https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K`), under the
 maintainer's delegation of 9 December 2026 (`dec.real-software-direction`),
-as its answers K1 and K2 to the open questions of the data design. The
-implementing agent recorded it and did not approve it. The PR that adds it
+as the coordinator's decision on the data design's kernel typing questions,
+recorded in full here. The implementing agent recorded it and did not approve it. The PR that adds it
 gets the independent review of `AGENTS.md` rule 14, which checks the
 decision as well as the diff. The maintainer can reverse it.

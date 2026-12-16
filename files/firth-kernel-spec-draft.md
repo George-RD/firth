@@ -108,7 +108,9 @@ A row substitution `σ` maps each row variable to a stack type. `Σ[σ]` is `Σ`
 with every row variable `ρ` replaced by `σ(ρ)`, inside quotation types too;
 `(Σ₁ → Σ₂)[σ]` is `Σ₁[σ] → Σ₂[σ]`. `[ρ⃗ := Σ⃗]` is the substitution that
 replaces each `ρᵢ` by `Σᵢ` and leaves every other row as it is. A primitive's
-signature in `Γ` is written over the one row `ρ`, as `∀ρ. Σ₁ → Σ₂`.
+signature in `Γ` may mention any rows, and (PRIM) instantiates them all by
+`σ`; every registry of the reference `Γ` writes its signatures over the one
+row `ρ`.
 
 The usage of `β = ι^u` is `u`. Literal constants are always `many`, even when
 `Γ` contains a linear resource type. Define `literalUsage(p) = many`, after
@@ -182,7 +184,7 @@ The program judgement is `Γ;D ⊢ p : Σ₁ → Σ₂`. Value and stack judgeme
 (WORD)      D(w) = (∀ρ⃗. Σ₁ → Σ₂, _)
             Γ;D ⊢ w : (Σ₁ → Σ₂)[σ]        for any row substitution σ
 
-(PRIM)      π : ∀ρ. Σ₁ → Σ₂ ∈ Γ
+(PRIM)      π : Σ₁ → Σ₂ ∈ Γ
             Γ;D ⊢ prim π : (Σ₁ → Σ₂)[σ]   for any row substitution σ
 ```
 
@@ -194,11 +196,13 @@ a signature written in source is, since the parser refuses a row the
 signature does not bind. On a closed signature, `(Σ₁ → Σ₂)[σ]` is
 `(Σ₁ → Σ₂)[ρ⃗ := σ(ρ⃗)]`, so (WORD) is the rule
 `Γ;D ⊢ w : (Σ₁ → Σ₂)[ρ⃗ := Σ⃗]`; `σ` ranges over every row so that the
-substitution lemma of §6 holds for any dictionary. (QUOTE)'s frame `Σ'` is
-any stack type, not only a
-row: once a word is typed under a deeper stack, its unfolded body has a
-`quote` at a frame that is not a row, as in `x quote y quote compose` where
-the second quotation's input is the first's output. These readings are the
+substitution lemma of §6 holds for any dictionary. A source signature with
+no row, such as `( -- result:Int^many )`, has no kernel stack type yet
+(`todo.kernel-checked-elaboration`). (QUOTE)'s frame `Σ'` is any stack type,
+not only a row, for two separate reasons. Once a word is typed under a
+deeper stack, its unfolded body may have a `quote` whose frame is not a row.
+Independently, `x quote y quote compose` needs one, because the second
+quotation's input is the first's output. These readings are the
 errata of `dec.real-software-direction` §3 (PRIM) and
 `dec.kernel-row-instantiation` (WORD, QUOTE), recorded with the mechanised
 rules `AtomTyping.word`, `.prim` and `.quote` in

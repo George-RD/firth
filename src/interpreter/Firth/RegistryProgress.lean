@@ -11,15 +11,18 @@ proof record states its contract under `int64Gamma`, which checks `+`, `-`,
 for those two registries, so the kernel's progress and preservation theorems
 apply to the registry the recorded contracts use.
 
-The argument is the kernel table's own. Both registries resolve every name to
-a `defaultGamma` specification and share its literal types, and the proofs
-in `Progress.lean` (`defaultGamma_specification_preserves`,
-`defaultGamma_specification_total`) are stated for any registry with those
-literal types. So they apply to a typing under these registries directly, at
-any instance of a primitive's signature, including one whose row holds a
-quotation. A checked delta either refuses or returns what the unchecked one
-returns, and the checked primitives are declared `faults := true`, so
-totality does not cover them.
+The argument is the kernel table's own. `adapterGamma` resolves every name to
+a `defaultGamma` specification (`adapterGamma_spec`). `int64Gamma` resolves it
+to the same specification's signature, but for its checked primitives with a
+delta and `faults` flag of its own. Both share `defaultGamma`'s signatures and
+literal types, and the proofs in `Progress.lean`
+(`defaultGamma_specification_preserves`, `defaultGamma_specification_total`)
+are stated for any registry with those literal types. So they apply to a
+typing under these registries directly, at any instance of a primitive's
+signature, including one whose row holds a quotation. For `int64Gamma`'s
+checked deltas the bridge is `int64Delta_some`: a checked delta either
+refuses or returns what the unchecked one returns. The checked primitives are
+declared `faults := true`, so totality does not cover them.
 -/
 
 namespace Firth.Logic

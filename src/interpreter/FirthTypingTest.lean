@@ -179,6 +179,68 @@ theorem inc_over_world_safe (costs : CostTable) :
         (.cons (.prim ⟨_, on ρ, rfl, rfl, rfl⟩) .empty))⟩
     (by simp)
 
+/-! ### A word whose signature holds a quotation type
+
+`twice : ∀ρ. ρ·Int·[ρ·Int → ρ·Int] → ρ·Int`, body `dup dip call`, applies its
+quotation argument twice. Called under a deeper stack, the instance
+substitutes inside the quotation type too: at `ρ := ρ·Int` its input is
+`ρ·Int·Int·[ρ·Int·Int → ρ·Int·Int]`. A substitution that left quotation types
+alone would give `ρ·Int·Int·[ρ·Int → ρ·Int]`, which is not the type of the
+quotation on the stack. -/
+
+def twiceEntry : WordEntry :=
+  { type := { rowVariables := ["ρ"],
+              input := .snoc (.snoc ρ I) (.quotation (.snoc ρ I) (.snoc ρ I) .many),
+              output := .snoc ρ I },
+    body := .cons .dup (.cons .dip (.cons .call .empty)) }
+
+def twiceDictionary : Dictionary
+  | "twice" => some twiceEntry
+  | _ => none
+
+theorem twiceBody_typed :
+    ProgramTyping defaultGamma twiceDictionary twiceEntry.body
+      twiceEntry.type.input twiceEntry.type.output :=
+  .cons (.dup rfl) (.cons .dip (.cons .call .empty))
+
+theorem twiceDictionary_wellTyped : DictionaryWellTyped defaultGamma twiceDictionary := by
+  intro name entry found
+  unfold twiceDictionary at found
+  split at found
+  · cases found; exact twiceBody_typed
+  · cases found
+
+/-- `[ 1 prim addInt ]`, the quotation passed to `twice` below. -/
+def addOne : Program := .cons (.lit (.int 1)) (.cons (.prim "addInt") .empty)
+
+/-- `9 5 [ 1 prim addInt ] twice`: `twice` is called with `9` beneath its
+arguments, at `ρ := ρ·Int`, and its quotation argument is typed at
+`ρ·Int·Int → ρ·Int·Int`, the instance of the quotation type in its
+signature. -/
+theorem twice_called_deeper :
+    ProgramTyping defaultGamma twiceDictionary
+      (.cons (.lit (.int 9)) (.cons (.lit (.int 5)) (.cons (.quotation addOne)
+        (.cons (.word "twice") .empty))))
+      ρ (.snoc (.snoc ρ I) I) :=
+  .cons (.lit rfl) (.cons (.lit rfl)
+    (.cons (.quotation (.cons (.lit rfl) (.cons (.prim ⟨_, on (.snoc ρ I), rfl, rfl, rfl⟩) .empty)))
+    (.cons (.word ⟨twiceEntry, on (.snoc ρ I), rfl, rfl, rfl⟩) .empty)))
+
+/-- The configuration at the call, with the quotation value on the stack, is
+typed, so type safety covers it. -/
+theorem twice_called_deeper_safe (costs : CostTable) :
+    let config : Config :=
+      { stack := [.quotation addOne (programUsage addOne), .literal (.int 5), .literal (.int 9)],
+        program := .cons (.word "twice") .empty }
+    (∃ next, HasSuccessor defaultGamma twiceDictionary costs config next ∧
+        TypedConfig defaultGamma twiceDictionary next) ∨
+      PrimitiveFault defaultGamma twiceDictionary costs config :=
+  defaultGamma_typeSafety twiceDictionary costs twiceDictionary_wellTyped
+    ⟨_, _, .cons (.quotation (.cons (.lit rfl) (.cons (.prim ⟨_, on (.snoc ρ I), rfl, rfl, rfl⟩) .empty)))
+      (.cons (.literal rfl) (.cons (.literal rfl) .empty)),
+      .cons (.word ⟨twiceEntry, on (.snoc ρ I), rfl, rfl, rfl⟩) .empty⟩
+    (by simp)
+
 /-! ### `1 5 quote call` and `5 1 quote call` -/
 
 theorem oneFiveQuoteCall_typed :
@@ -423,6 +485,18 @@ theorem coreDictionary_wellTyped {gamma : Gamma} (runner : RunnerGamma gamma) :
       (.cons (.roll rfl) (.cons .quote (.cons (.quotation .empty) (.cons .compose
       (.cons .ifThenElse .empty)))))))))))
 
+/-- The gap `todo.kernel-checked-elaboration` records, not a behaviour this
+PR wants: with `core.example`'s rowless signature written over a free row,
+`5 core.example` is typed under a deeper stack, at `ρ := ρ·Int`. The
+elaborator refuses that call (`firth.type.word-input-mismatch`). Under the
+unrestricted (WORD) no encoding of a rowless signature avoids this, since `σ`
+moves every row (`dec.kernel-row-instantiation`, Consequences). -/
+theorem coreExample_called_deeper {gamma : Gamma} (runner : RunnerGamma gamma) :
+    ProgramTyping gamma coreDictionary
+      (.cons (.lit (.int 5)) (.cons (.word "core.example") .empty)) ρ (.snoc (.snoc ρ I) I) := by
+  rcases runner with rfl | rfl <;>
+  exact .cons (.lit rfl) (.cons (.word ⟨_, on (.snoc ρ I), rfl, rfl, rfl⟩) .empty)
+
 def minIntEntry : WordEntry :=
   { type := { rowVariables := ["ρ"], input := .snoc (.snoc ρ I) I, output := .snoc ρ I },
     body := «core.min-int».body }
@@ -541,6 +615,8 @@ end RowInstantiation
 #print axioms RowInstantiation.plus_over_quotation_preserved
 #print axioms RowInstantiation.inc_called_deeper_safe
 #print axioms RowInstantiation.inc_over_world_safe
+#print axioms RowInstantiation.twice_called_deeper
+#print axioms RowInstantiation.twice_called_deeper_safe
 #print axioms RowInstantiation.oneFiveQuoteCall_typed
 #print axioms RowInstantiation.fiveOneQuoteCall_typed
 #print axioms RowInstantiation.factorialDictionary_wellTyped
@@ -548,6 +624,7 @@ end RowInstantiation
 #print axioms RowInstantiation.booleansDictionary_wellTyped
 #print axioms RowInstantiation.coreDictionary_wellTyped
 #print axioms RowInstantiation.minInt_call_is_instance
+#print axioms RowInstantiation.coreExample_called_deeper
 #print axioms RowInstantiation.trueOneAddInt_untyped
 #print axioms RowInstantiation.trueOnePlus_untyped
 #print axioms RowInstantiation.makeWorldDup_untyped

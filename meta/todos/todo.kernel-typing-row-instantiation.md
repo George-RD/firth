@@ -92,8 +92,9 @@ criterion. The todo stays open: the last criterion is for its own PR.
   `all-from`, whose body is the full two-capture lowering
   `roll 2 quote roll 2 quote compose [ ... ] compose`),
   `coreDictionary_wellTyped` (`core.min-int` and the rest of the core
-  dictionary) and `inc_over_world_typed` (a linear `World` beneath the
-  arguments). The planted ill-typed programs `true 1 prim addInt`,
+  dictionary), `inc_over_world_typed` (a linear `World` beneath the
+  arguments) and `twice_called_deeper` (a word whose signature holds a
+  quotation type, called under a deeper stack). The planted ill-typed programs `true 1 prim addInt`,
   `true 1 prim +`, `make-world dup` and `true inc` are refuted by proofs
   (`trueOneAddInt_untyped`, `trueOnePlus_untyped`, `makeWorldDup_untyped`,
   `trueInc_untyped`). The (QUOTE) reading is settled by
