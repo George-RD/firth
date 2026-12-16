@@ -207,7 +207,7 @@ private def wordTypeWitnesses : IO Unit := do
   | .ok rendered => fail s!"a non-canonical type name rendered: {rendered}"
   | .error _ => pure ()
   -- The checker now refuses a source type outside `Int`, `Bool`, `Seq Int`,
-  -- `Seq Bool` and the effect types (`dec.source-type-names`), so `SeqInt`
+  -- `Seq Bool`, `Text` and the effect types (`dec.source-type-names`), so `SeqInt`
   -- never reaches here from source; the compiler keeps its own guard for a
   -- word type built some other way. `SeqInt` is a canonical identifier, so
   -- only the guard refuses it: without it, it would render as the target's

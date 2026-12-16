@@ -140,6 +140,9 @@ private def runFirstErrorTests : IO Unit := do
   expectOffsets ": f ( forall ρ ; forall @ ) ;" "firth.syntax.repeated-forall" 18 24
   -- A token right after the type, before the cut, decides it is unnamed.
   expectSpanFailure ": f ( -- Bool^ @ ) ;" "firth.syntax.unnamed-stack-item" 9 13
+  -- `Text` is a base type like `Bool`: unnamed, with or without the cut.
+  expectSpanFailure ": f ( -- Text ) ;" "firth.syntax.unnamed-stack-item" 9 13
+  expectSpanFailure ": f ( -- Text^ @ ) ;" "firth.syntax.unnamed-stack-item" 9 13
   -- Not an error of the cut's making: the `--` or `;` may follow.
   expectSpanFailure ": f ( x:Int @ -- ) ;" "firth.syntax.invalid-token" 12 13
   expectSpanFailure ": f ( x: @ ) ;" "firth.syntax.invalid-token" 9 10

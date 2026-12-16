@@ -1777,6 +1777,10 @@ private def runSourceTypeTests : IO Unit := do
   expectReport "unnamed output" unnamed "firth.syntax.unnamed-stack-item"
     "`Int` here is a type with no name: every item in a stack effect is written `name:Type`."
     "Give it a name, as in `name:Int`." 2 16
+  expectReport "unnamed text output"
+    ": f ( -- Text ) \"a\" ;" "firth.syntax.unnamed-stack-item"
+    "`Text` here is a type with no name: every item in a stack effect is written `name:Type`."
+    "Give it a name, as in `name:Text`." 1 10
   expectReport "unnamed sequence input"
     ": f ( Seq Int -- n:Int ) drop 0 ;" "firth.syntax.unnamed-stack-item"
     "`Seq Int` here is a type with no name: every item in a stack effect is written `name:Type`."

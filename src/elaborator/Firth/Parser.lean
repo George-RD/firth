@@ -511,7 +511,7 @@ private def parseStackItem (p : Parser) (bound : List String) : Except ParseErro
         | .error e =>
             -- A type with no name before it, as in `-- Bool )`: every item
             -- is written `name:Type`. `Seq` takes its element type with it.
-            if ["Int", "Bool", "Seq", "World", "Handle", "Bytes"].contains n then
+            if ["Int", "Bool", "Seq", "Text", "World", "Handle", "Bytes"].contains n then
               let (typeName, typeSpan) := match n, current q with
                 | "Seq", some t => match t.kind with
                   | .identifier elem =>
