@@ -35,23 +35,28 @@ typing premise (`step_deterministic`) and covers them.
   `native_decide`, for every registry they are proved for today.
 - A Lean test derives the typing of programs the old judgement could not
   type (a primitive under a deeper stack, a word called under a deeper
-  stack, a recursive word, `1 5 quote call`, and a two-capture closure
-  `x quote y quote compose` as `Erasure.lean` lowers it), and a planted ill-typed program has no
-  derivation, shown by a proof. The settled reading of (QUOTE) is written
-  into (QUOTE) in the specification; if that changes the rule's text, it is
-  an erratum that needs an accepted decision (AGENTS.md rule 7).
+  stack, a recursive word, `1 5 quote call`, and a quotation capturing two
+  locals as `Erasure.lean` lowers it in full,
+  `x quote y quote compose [ locals { x y } { s } ] compose`), and a planted
+  ill-typed program has no derivation, shown by a proof. The reading of
+  (QUOTE)'s "fresh row" is settled by an accepted decision record (AGENTS.md
+  rule 7), whether or not it changes the rule's text, and is written into
+  (QUOTE) in the specification.
 - The specification gains the fault erratum the Lean code already has: a
   primitive declared partial may stop a well-typed run, and progress says
   so.
 - `AtomTyping.quote` (`Interpreter.lean` lines 717 to 720) gives a quotation
-  a bare row variable as its input, so `x quote y quote compose` (the
-  lowering of a quotation capturing two or more locals,
-  `src/elaborator/Firth/Erasure.lean` lines 897 to 904) and `1 5 quote call`
-  have no derivation. The specification's (QUOTE) says only "where Σ' is a
-  fresh row". Settle the reading of "fresh row", and require both programs to
-  type under the repaired judgement. If the specification cannot type them as
-  written, correct (QUOTE) through a decision record, because
-  `dec.real-software-direction` section 3 approves only the (PRIM) erratum.
+  a bare row variable as its input, so `x quote y quote compose`, the prefix
+  of the lowering of a quotation capturing two or more locals
+  (`src/elaborator/Firth/Erasure.lean` lines 897 to 904), already has no
+  derivation, and neither has `1 5 quote call`. The criterion is that the
+  full lowering
+  `x quote y quote compose [ locals { x y } { s } ] compose` types. The
+  specification's (QUOTE) says only "where Σ' is a fresh row". Settle the
+  reading of "fresh row" by an accepted decision record, whether or not the
+  rule's text changes, because `dec.real-software-direction` section 3
+  approves only the (PRIM) erratum, and require both programs to type under
+  the repaired judgement.
 - The S1 row of the roadmap is brought up to date in its own PR (rule 1).
 
 ## Evidence
