@@ -1,0 +1,48 @@
+---
+node: firth.language.kernel
+status: open
+created: 2026-12-15
+---
+
+## Goal
+
+The mechanised kernel typing judgement types the programs the kernel
+specification types (`dec.real-software-direction` section 3, work order line
+7; roadmap R7 and the gap in S1).
+
+In `src/interpreter/Firth/Interpreter.lean` at df11e2c, `AtomTyping.prim`
+types `prim π` only at exactly the primitive's declared input and output,
+`AtomTyping.word` types a word only at exactly its entry type, and
+`StackTyping.empty` types the empty stack only at the row named `ρ`. There
+is no rule that instantiates a row or frames a typing under a deeper stack.
+So `1 2 3 prim +` has no derivation, and neither has a call to a word under
+a deeper stack than its declared input. The specification's (WORD) rule
+instantiates the word's rows; the Lean rule does not. The specification's
+(PRIM) rule is written without instantiation and the Lean rule follows it to
+the letter. Preservation, progress and determinism are proved for the
+judgement as mechanised, so they say nothing about such programs.
+
+## Acceptance criteria
+
+- `AtomTyping` for `word` instantiates the rows of the declared type, as
+  the specification's (WORD) rule does. `AtomTyping` for `prim` instantiates
+  the row of the primitive's signature, and the specification's (PRIM) rule
+  is corrected to say so (the erratum `dec.real-software-direction` section
+  3 approves). Value and stack typing agree with both.
+- Preservation, progress, determinism and the linearity theorems are proved
+  for the repaired judgement with no `sorry`, `admit`, `axiom` or new
+  `native_decide`, for every registry they are proved for today.
+- A Lean test derives the typing of programs the old judgement could not
+  type (a primitive under a deeper stack, a word called under a deeper
+  stack, a recursive word), and a planted ill-typed program has no
+  derivation, shown by a proof.
+- The specification gains the fault erratum the Lean code already has: a
+  primitive declared partial may stop a well-typed run, and progress says
+  so.
+- The S1 row of the roadmap is brought up to date in its own PR (rule 1).
+
+## Traceability
+
+Found by the kernel survey of 9 to 15 December 2026, confirmed by reading
+`Interpreter.lean` lines 648 to 761. The step after it is
+`todo.kernel-checked-elaboration`.

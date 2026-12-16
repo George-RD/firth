@@ -12,6 +12,11 @@ informed_by:
 ---
 # Machine-readable trusted computing-base boundary
 
+> **Amended on 15 December 2026** by `dec.real-software-direction`
+> ("Superseded and amended"): the conditional `smt-solver` trusted
+> component, `smt_policy` and the SMT-backed components no longer apply;
+> the trusted components are the Lean kernel and the VM. The rest stands.
+
 ## Context
 
 The accepted component boundary map in `specs/component-spec-boundaries.md`
