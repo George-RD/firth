@@ -22,13 +22,18 @@ def version : String := "0.1.0"
 
 /-! ## Exit statuses -/
 
+/-! One table serves every mode. In world mode (a program that takes the
+world, not yet built) the program's own status passes through as 1 to 63,
+and 74 (host error) and 141 (standard output closed) are its host's; nothing
+here produces them, so a stack-mode status never collides with a program's. -/
+
 def exitOk : UInt32 := 0
-def exitRefused : UInt32 := 1
-def exitTrapped : UInt32 := 2
-def exitCaseFailed : UInt32 := 3
-def exitDisagreed : UInt32 := 4
-def exitToolFailure : UInt32 := 5
 def exitUsage : UInt32 := 64
+def exitRefused : UInt32 := 65
+def exitCaseFailed : UInt32 := 66
+def exitDisagreed : UInt32 := 67
+def exitToolFailure : UInt32 := 69
+def exitTrapped : UInt32 := 70
 
 def helpText : String := "firth " ++ version ++ ": check, run and test Firth programs
 
@@ -51,7 +56,7 @@ check   Checks the program and every file it imports, then compiles every
         (its diagnostic envelopes) or the compiler's answer (its
         compile_error) unchanged, or on success
         {\"status\":\"success\",\"command\":\"check\",\"words\":[...],\"warnings\":[...]},
-        and exits 1 on a refusal. This is the same content as the checker's
+        and exits 65 on a refusal. This is the same content as the checker's
         JSON, not what `tools/loop/firth_run.py check` prints.
 
 run     Checks and compiles the program, runs <word> on the Rust VM, and
@@ -83,17 +88,21 @@ Options:
 
 Exit status:
   0   accepted; the run finished; every case passed
-  1   the program was refused by the checker or the compiler
-  2   run: the program trapped (a fault, or the fuel ran out)
-  3   test: a case failed (a wrong result, a wrong or missing refusal or
-      fault, an invalid case such as an unknown entry or a stack of the wrong
-      type for it, or the fuel ran out, which is inconclusive)
-  4   test: the executors disagreed on a case
-  5   tool failure: a file or case file could not be read, the VM is missing,
-      failed or timed out, or an internal error
   64  usage: bad arguments, an unknown entry word, a starting stack of the
       wrong form or type, or (test) a malformed case file, when no case runs
-For test, when several apply the highest of 5, 4 and 3 is returned.
+  65  the program was refused by the checker or the compiler
+  66  test: a case failed (a wrong result, a wrong or missing refusal or
+      fault, an invalid case such as an unknown entry or a stack of the wrong
+      type for it, or the fuel ran out, which is inconclusive)
+  67  test: the executors disagreed on a case
+  69  tool failure: a file or case file could not be read, the VM is missing,
+      failed or timed out, an executor's answer was malformed, or an internal
+      error
+  70  run: the program trapped (a fault, or the fuel ran out)
+For test, when several apply the highest of 69, 67 and 66 is returned.
+1 to 63, 74 and 141 are reserved for programs that take the world: there 1
+to 63 will be the status the program returned, 74 a host error and 141 a
+closed standard output. Nothing produces them yet.
 "
 
 /-! ## Arguments -/

@@ -13,20 +13,20 @@ rejected:
 * `src/agent/cli-fixtures/planted.cases.json`: a wrong expected stack, a
   Boolean expected where the program returns an Int, a wrong refusal code, an
   expected refusal of a program that compiles, and a wrong fault. Each must be
-  a failed case, and the file must exit with status 3.
+  a failed case, and the file must exit with status 66.
 * A VM whose final stack is perturbed (a shell wrapper around the real VM):
   `firth test` must report a disagreement, print each executor's result and
-  exit with status 4, while the real VM passes the same case.
+  exit with status 67, while the real VM passes the same case.
 * Perturbed observations given to `Compare.classify` directly: a changed
   reference cost, target trap, trace stack or world, and a VM that traps with
   a quotation on its stack, must each be a disagreement; a VM alone running
   out of fuel is a disagreement too.
 * Fuel too small to conclude (`fuel.cases.json`), including a budget that ends
-  at a faulting step: each must be a failed case, exit 3.
+  at a faulting step: each must be a failed case, exit 66.
 * VM answers with an exponent-form integer, a duplicate member, a non-pure
   world or a literal of an unknown type, a VM that does not answer in time,
   and a VM that fails on one case while another case disagrees: each must be
-  a tool failure, exit 5.
+  a tool failure, exit 69.
 * Case files and `--stack` values with an exponent-form integer, and stacks
   that are not portable values: each must be refused before anything runs.
 -/
@@ -78,7 +78,7 @@ private def lines (items : List String) : String := String.join (items.map (· +
 
 /-- Readable diagnostics, exact text. -/
 private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
-  let _ ← expectRun counter "check type error" ["check", "src/agent/cli-fixtures/type-error.firth"] 1
+  let _ ← expectRun counter "check type error" ["check", "src/agent/cli-fixtures/type-error.firth"] 65
     (stdout := some (lines [
       "src/agent/cli-fixtures/type-error.firth:3:12: error: `prim +` in `count-positive` takes Int, Int, bottom to top, but here it gets, bottom to top, the input `n` (Int) and the result of `prim >` (Bool).",
       " 3 |   0 prim > prim + ;",
@@ -91,7 +91,7 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
       "",
       "src/agent/cli-fixtures/type-error.firth: refused (1 error)"]))
   -- `missing-word` starts at character 38; three `ρ` before it make that byte 41.
-  let _ ← expectRun counter "check name error" ["check", "src/agent/cli-fixtures/name-error.firth"] 1
+  let _ ← expectRun counter "check name error" ["check", "src/agent/cli-fixtures/name-error.firth"] 65
     (stdout := some (lines [
       "src/agent/cli-fixtures/name-error.firth:1:38: error: `missing-word` is not a defined word, primitive or local.",
       " 1 | : main (forall ρ; ρ -- ρ n:Int^many) missing-word ;",
@@ -102,7 +102,7 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
       "",
       "src/agent/cli-fixtures/name-error.firth: refused (1 error)"]))
   -- `#` is character 41 of the line.
-  let _ ← expectRun counter "check lexical error" ["check", "src/agent/cli-fixtures/lexical-error.firth"] 1
+  let _ ← expectRun counter "check lexical error" ["check", "src/agent/cli-fixtures/lexical-error.firth"] 65
     (stdout := some (lines [
       "src/agent/cli-fixtures/lexical-error.firth:1:41: error: This is not valid here (invalid token).",
       " 1 | : main (forall ρ; ρ -- ρ n:Int^many) 1 2#3 ;",
@@ -122,7 +122,7 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
       "",
       "src/agent/cli-fixtures/warning.firth: ok (1 word checked and compiled, 1 warning)"]))
   -- A compile-time refusal, which an elaboration-only check misses.
-  let _ ← expectRun counter "check compile refusal" ["check", "examples/programs/refused/send.firth"] 1
+  let _ ← expectRun counter "check compile refusal" ["check", "examples/programs/refused/send.firth"] 65
     (stdout := some (lines [
       "examples/programs/refused/send.firth: error: the compiler refused `deliver`: primitive has no v0.1 target implementation: send",
       "  word: deliver",
@@ -130,14 +130,14 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
       "",
       "examples/programs/refused/send.firth: refused (1 error)"]))
   -- The refused word is the second one, so every word must be compiled.
-  let _ ← expectRun counter "check compile refusal in a later word" ["check", "src/agent/cli-fixtures/later-refusal.firth"] 1
+  let _ ← expectRun counter "check compile refusal in a later word" ["check", "src/agent/cli-fixtures/later-refusal.firth"] 65
     (stdout := some (lines [
       "src/agent/cli-fixtures/later-refusal.firth: error: the compiler refused `deliver`: primitive has no v0.1 target implementation: send",
       "  word: deliver",
       "  code: firth.compile.unsupported-primitive",
       "",
       "src/agent/cli-fixtures/later-refusal.firth: refused (1 error)"]))
-  let _ ← expectRun counter "check duplicate definition" ["check", "src/agent/cli-fixtures/duplicate.firth"] 1
+  let _ ← expectRun counter "check duplicate definition" ["check", "src/agent/cli-fixtures/duplicate.firth"] 65
     (stdout := some (lines [
       "src/agent/cli-fixtures/duplicate.firth:2:1: error: `main` is defined more than once in this file. A program has one word, and one vocabulary, of each name.",
       " 2 | : main ( -- n:Int^many ) 2 ;",
@@ -148,7 +148,7 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
       "",
       "src/agent/cli-fixtures/duplicate.firth: refused (1 error)"]))
   -- `{n > 0}` is characters 23 to 29.
-  let _ ← expectRun counter "check source refinement" ["check", "src/agent/cli-fixtures/refinement.firth"] 1
+  let _ ← expectRun counter "check source refinement" ["check", "src/agent/cli-fixtures/refinement.firth"] 65
     (stdout := some (lines [
       "src/agent/cli-fixtures/refinement.firth:1:23: error: The stack effect of `main` has a refinement `{ ... }` here, and the checker does not check refinements written in source yet, so the word is refused rather than accepted unchecked.",
       " 1 | : main ( -- n:Int^many{n > 0} ) 1 ;",
@@ -159,7 +159,7 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
       "",
       "src/agent/cli-fixtures/refinement.firth: refused (1 error)"]))
   -- `dup` is characters 60 to 62; it is an atom here, not a local.
-  let _ ← expectRun counter "check dup of a linear value" ["check", "src/agent/cli-fixtures/linear-dup.firth"] 1
+  let _ ← expectRun counter "check dup of a linear value" ["check", "src/agent/cli-fixtures/linear-dup.firth"] 65
     (stdout := some (lines [
       "src/agent/cli-fixtures/linear-dup.firth:1:60: error: `dup` would copy the value on top of the stack, which is linear.",
       " 1 | : main ( w:World^linear -- w:World^linear v:World^linear ) dup ;",
@@ -169,7 +169,7 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
       "  code: firth.linearity.copy",
       "",
       "src/agent/cli-fixtures/linear-dup.firth: refused (1 error)"]))
-  let json ← expectRun counter "check --json refusal" ["check", "--json", "src/agent/cli-fixtures/type-error.firth"] 1
+  let json ← expectRun counter "check --json refusal" ["check", "--json", "src/agent/cli-fixtures/type-error.firth"] 65
   let parsed := Json.parse json.stdout
   let codes := match parsed with
     | .ok value => ((member value "diagnostics").bind asArray?).getD [] |>.filterMap fun envelope =>
@@ -190,12 +190,12 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "run sequence result" ["run", "examples/programs/sequences.firth", "--root", ".",
     "--entry", "element", "--stack", "[[7, 8, 9], 2]"] 0 (stdout := some "[9]\n")
   let _ ← expectRun counter "run trap" ["run", "examples/programs/division.firth", "--root", ".",
-    "--entry", "divmod", "--stack", "[7, 0]"] 2 (stdout := some "")
+    "--entry", "divmod", "--stack", "[7, 0]"] 70 (stdout := some "")
     (stderr := some "examples/programs/division.firth: `divmod` trapped with primitive-fault\n  stack at the trap, bottom to top: [7, 0, 7, 0]\n")
   let _ ← expectRun counter "run fuel exhausted" ["run", "examples/programs/sum-to.firth",
-    "--entry", "sum-to", "--stack", "[100]", "--fuel", "10"] 2 (stdout := some "")
+    "--entry", "sum-to", "--stack", "[100]", "--fuel", "10"] 70 (stdout := some "")
   let _ ← expectRun counter "run refused" ["run", "examples/programs/refused/send.firth",
-    "--entry", "main"] 1 (stdout := some "")
+    "--entry", "main"] 65 (stdout := some "")
   let _ ← expectRun counter "run unknown entry" ["run", "examples/mvp/double.firth",
     "--entry", "missing", "--stack", "[21]"] 64 (stdout := some "")
     (stderr := some "firth: unknown entry word `missing`; the program defines `main`\nRun `firth help` for usage.\n")
@@ -207,10 +207,10 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
     "--entry", "main", "--stack", "[21]", "--fuel", "1000001"] 64 (stdout := some "")
   let _ ← expectRun counter "run without --entry" ["run", "examples/mvp/double.firth"] 64
   let _ ← expectRun counter "run with a missing VM" ["run", "examples/mvp/double.firth",
-    "--entry", "main", "--stack", "[21]", "--vm", "/nonexistent/firth-vm"] 5 (stdout := some "")
+    "--entry", "main", "--stack", "[21]", "--vm", "/nonexistent/firth-vm"] 69 (stdout := some "")
     (stderr := some "firth: --vm names /nonexistent/firth-vm, which is not a file\n")
   let _ ← expectRun counter "run an unreadable file" ["run", "examples/mvp/no-such-file.firth",
-    "--entry", "main"] 5 (stdout := some "")
+    "--entry", "main"] 69 (stdout := some "")
     (stderr := some "firth: examples/mvp/no-such-file.firth: no such file\n")
   let _ ← expectRun counter "run the largest fuel" ["run", "examples/mvp/double.firth",
     "--entry", "main", "--stack", "[21]", "--fuel", "1000000"] 0 (stdout := some "[42]\n")
@@ -224,7 +224,7 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "run a program with an import" ["run", "examples/programs/allocate.firth",
     "--root", ".", "--entry", "allocate", "--stack", "[5, 7, false]"] 0 (stdout := some "[0, 5, 1]\n")
   let _ ← expectRun counter "run an import that leaves the root" ["run", "examples/programs/allocate.firth",
-    "--entry", "allocate", "--stack", "[5, 7, false]"] 1 (stdout := some "")
+    "--entry", "allocate", "--stack", "[5, 7, false]"] 65 (stdout := some "")
   let _ ← expectRun counter "check a program with an import" ["check", "examples/programs/allocate.firth",
     "--root", "."] 0
   -- With no VM at all, a bad entry is still a usage error.
@@ -242,12 +242,12 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
   let root ← checkoutRoot
   let badUtf8 := root / ".lake" / "build" / "firth-cli-test-bad.firth"
   IO.FS.writeBinFile badUtf8 (ByteArray.mk #[0xff, 0xfe, 0x0a])
-  let _ ← expectRun counter "check a file that is not UTF-8" ["check", ".lake/build/firth-cli-test-bad.firth"] 5
+  let _ ← expectRun counter "check a file that is not UTF-8" ["check", ".lake/build/firth-cli-test-bad.firth"] 69
     (stderr := some "firth: .lake/build/firth-cli-test-bad.firth is not UTF-8\n")
 
 /-- `firth test` and its planted bugs. -/
 private def tests (counter : IO.Ref Nat) : IO Unit := do
-  let planted ← expectRun counter "test planted cases" ["test", "src/agent/cli-fixtures/planted.cases.json"] 3
+  let planted ← expectRun counter "test planted cases" ["test", "src/agent/cli-fixtures/planted.cases.json"] 66
   for line in [
       "ok    fact 5: [120] (kernel cost 75, trace unsupported-quotation-values)",
       "FAIL  planted wrong stack: wrong result: expected [121], every executor gave [120]",
@@ -267,7 +267,7 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   IO.FS.writeFile script s!"#!/bin/sh\n\"{real}\" vm-run | sed 's/\"value\":120}/\"value\":121}/'\n"
   IO.setAccessRights script { user := { read := true, write := true, execution := true } }
   let diff ← expectRun counter "test planted disagreement" ["test", "src/agent/cli-fixtures/agree.cases.json",
-    "--vm", script.toString] 4
+    "--vm", script.toString] 67
   let out := diff.stdout.splitOn "\n"
   expectThat counter "test planted disagreement is reported as one, with each executor's result"
     (out.any (·.startsWith "DIFF  fact 5: the executors disagree: ") &&
@@ -275,19 +275,19 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
      out.contains "        target model:    success, stack [120], cost total 81, kernel 75" &&
      out.contains "        reference:       success, stack [120], cost total 75" &&
      out.contains "1 case: 0 passed, 0 failed, 1 disagreed, 0 tool failures") diff.stdout
-  let _ ← expectRun counter "test a missing case file" ["test", "src/agent/cli-fixtures/none.cases.json"] 5
+  let _ ← expectRun counter "test a missing case file" ["test", "src/agent/cli-fixtures/none.cases.json"] 69
     (stdout := some "")
     (stderr := some "firth: no case file src/agent/cli-fixtures/none.cases.json; a program's cases are kept in <name>.cases.json beside <name>.firth\n")
-  let _ ← expectRun counter "test a source with no case file" ["test", "src/agent/cli-fixtures/duplicate.firth"] 5
+  let _ ← expectRun counter "test a source with no case file" ["test", "src/agent/cli-fixtures/duplicate.firth"] 69
     (stderr := some "firth: no case file src/agent/cli-fixtures/duplicate.cases.json, the case file of src/agent/cli-fixtures/duplicate.firth; a program's cases are kept in <name>.cases.json beside <name>.firth\n")
-  let _ ← expectRun counter "test a directory" ["test", "src/agent/cli-fixtures"] 5
+  let _ ← expectRun counter "test a directory" ["test", "src/agent/cli-fixtures"] 69
     (stderr := some "firth: src/agent/cli-fixtures is a directory; name a case file, such as <name>.cases.json (a program's cases are kept in <name>.cases.json beside <name>.firth)\n")
-  let _ ← expectRun counter "test a missing root" ["test", "src/agent/cli-fixtures/agree.cases.json", "--root", "/nonexistent"] 5
+  let _ ← expectRun counter "test a missing root" ["test", "src/agent/cli-fixtures/agree.cases.json", "--root", "/nonexistent"] 69
     (stdout := some "")
     (stderr := some "firth: the source root /nonexistent (--root) does not exist\n")
-  let _ ← expectRun counter "check a missing root" ["check", "examples/mvp/double.firth", "--root", "/nonexistent"] 5
+  let _ ← expectRun counter "check a missing root" ["check", "examples/mvp/double.firth", "--root", "/nonexistent"] 69
     (stderr := some "firth: /nonexistent: the source root does not exist\n")
-  let _ ← expectRun counter "test too little fuel" ["test", "src/agent/cli-fixtures/fuel.cases.json"] 3
+  let _ ← expectRun counter "test too little fuel" ["test", "src/agent/cli-fixtures/fuel.cases.json"] 66
     (stdout := some (lines [
       "FAIL  fact 5 on 3 steps: every executor ran out of fuel (3 steps), which is inconclusive; raise the case's `fuel`",
       "FAIL  divmod 7 0 on 2 steps: the fuel (2 steps) ran out at the faulting step: the VM and the target semantics charge that step before running it and stop with fuel-exhausted, the reference stops with primitive-fault; this is inconclusive, so raise the case's `fuel`",
@@ -298,7 +298,7 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
     s!"printf '%s' \"$request\" | \"{real}\" vm-run | sed 's/\"value\":120}/\"value\":121}/'\n")
   IO.setAccessRights mixed { user := { read := true, write := true, execution := true } }
   let both ← expectRun counter "test a tool failure and a disagreement" ["test", "src/agent/cli-fixtures/mixed.cases.json",
-    "--vm", mixed.toString] 5
+    "--vm", mixed.toString] 69
   let out := both.stdout.splitOn "\n"
   expectThat counter "test a tool failure and a disagreement reports both"
     (out.any (·.startsWith "DIFF  fact 5: the executors disagree: ") &&
@@ -328,10 +328,10 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   for (name, sed, message) in answers do
     let vm ← planted name sed
     let _ ← expectRun counter s!"run on a planted VM answer ({name})" ["run", "examples/mvp/double.firth",
-      "--entry", "main", "--stack", "[21]", "--vm", vm.toString] 5 (stdout := some "") (stderr := some message)
+      "--entry", "main", "--stack", "[21]", "--vm", vm.toString] 69 (stdout := some "") (stderr := some message)
   let dupTest ← planted "duplicate-test" "s/\"status\":\"success\"/\"status\":\"success\",\"status\":\"success\"/"
   let dup ← expectRun counter "test on a VM answer with a duplicate member" ["test",
-    "src/agent/cli-fixtures/agree.cases.json", "--vm", dupTest.toString] 5
+    "src/agent/cli-fixtures/agree.cases.json", "--vm", dupTest.toString] 69
   expectThat counter "test on a VM answer with a duplicate member is a tool failure"
     ((dup.stdout.splitOn "\n").contains "ERROR fact 5: tool failure: vm-run: response has a duplicate JSON member") dup.stdout
   -- A VM that never answers is stopped.
@@ -350,7 +350,8 @@ private def commands (counter : IO.Ref Nat) : IO Unit := do
   let help ← expectRun counter "help" ["help"] 0
   expectThat counter "help names every command and exit status"
     (["firth check <file>", "firth run <file> --entry <word>", "firth test <case-file>",
-      "  4   test: the executors disagreed on a case", "  64  usage:"].all
+      "  67  test: the executors disagreed on a case", "  64  usage:",
+      "1 to 63, 74 and 141 are reserved for programs that take the world"].all
       fun text => (help.stdout.splitOn text).length > 1) help.stdout
   let _ ← expectRun counter "--help" ["--help"] 0
   let _ ← expectRun counter "--version" ["--version"] 0

@@ -75,7 +75,7 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   no line, column, caret or hint (`todo.compile-error-location`), and
   `firth.compile.unsupported-literal` has no message
   (`todo.unsupported-literal-message`). `--json` prints the same content as
-  the checker's (or compiler's) JSON, compact on stdout, and exits 1 on a
+  the checker's (or compiler's) JSON, compact on stdout, and exits 65 on a
   refusal; `firth_run.py check` has no such mode and prints a Python repr in
   one `error` string. This does not close `todo.checker-cli-text-output`:
   the S7 harness does not use it yet.
@@ -96,9 +96,11 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   is inconclusive (`FAIL`), including a budget that ends at a faulting step.
   `examples/programs/cases.json` is a case file: `firth test` passes 182 of
   182, as `check_programs.py` does.
-- Met: documented exit statuses: 0, 1 refused, 2 trapped, 3 case failed,
-  4 disagreement, 5 tool failure, 64 usage or malformed case file; each
-  tested, with 5 over 4 over 3 when a file has several.
+- Met: documented exit statuses, in one table that world mode will share:
+  0 success, 64 usage or malformed case file, 65 refused, 66 case failed,
+  67 disagreement, 69 tool failure, 70 trapped; each tested, with 69 over 67
+  over 66 when a file has several. 1 to 63, 74 and 141 are reserved for
+  programs that take the world and are not produced.
 - Met: planted bugs: `src/agent/cli-fixtures/planted.cases.json` (wrong
   stack, Bool for Int, wrong refusal code, refusal of an accepted program,
   wrong fault), `fuel.cases.json`, VM wrappers that change the final stack,

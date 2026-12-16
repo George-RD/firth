@@ -204,17 +204,17 @@ structure SmtProofBindings where
 
 def defaultSmtProofBindings : SmtProofBindings :=
   { translationRuleHashes :=
-      ["sha256:a68c7fd1370148027a36b5f43a8e32d5485de7a07999f35b976693280496e3a2",
-       "sha256:39b0ef045542f857aed6cf586cd9e0b38fc998829195c8847b50c897e9a1e9c3",
-       "sha256:ec5cafc2c65bcac7c0975e3e2438f33e225f0ce3aaac775f160a920a6aee9764",
-       "sha256:5b71866e5b2494e2821dad230ce33e77d0fb7afd42290dd331f5db062f475fc5"]
+      ["sha256:e48e624ec71c417b9696bed87042bc4ab90ff8ab9dc300149fcf56b56e396611",
+       "sha256:e291af83bccc24316b4415c0e4ba51b75130c3b4ebb58a505a1d4dd32cb11acd",
+       "sha256:819714d015be2c90d7686d05cdcadaa37f36a609cbbc4e3cf7fdd0a07c7a5694",
+       "sha256:999e3c3c7e8d6168d6cde95749c8fe0b2f5fff5a159f921dae24085cee8c0556"]
     translationSoundnessProofHashes :=
-      ["sha256:9eb07a438a749ec69fda398f94e03802f2863f997aaca708eb1799ded88224b3",
-       "sha256:7d3d0c2298e429c99772a33a2f810a24423cabb4c426a1a438fe58053e807535",
-       "sha256:352d1a9caf491a9ad3d95cdfb23ac3d1291f85b5183729e7b1c32e89d254444b",
-       "sha256:287a6f338c4fc97f37c887b45d1b8b7ade0f117c99baad2bd47041399ad3bd0d",
-       "sha256:6a4e7afe3bdad635af82c498b336c19e8f844cd321eab26663ded43bb69d7567",
-       "sha256:0d81f69a64ed119792cfb6ecc169129fe6cad991b7acc6812b81d018e969ab92"] }
+      ["sha256:755e8562e0648b23ba3fe6454db1c36fcf95c4d9cb94fbe24c2f80044e5b579b",
+       "sha256:456005de213229b620ec005aa63c43c597b270a84e89dfee8058ec4fcc071004",
+       "sha256:93da15973f1943e267ec053ee44e490f3fd1a68c28697a380ffd410b90b22a01",
+       "sha256:50560b97c136f488dc01512c9d383a1e509610a58f0d9b9f44269e116be8a626",
+       "sha256:e09ed14772e14474022d505aa0ca2531b952cf8498f7c5fd01a82b2191a7d82b",
+       "sha256:bed861cc37c90723fec808b42843ee2d8f9e5f6a9c5bded2c11b7d74aa8132b1"] }
 
 def validSmtProofBindings (bindings : SmtProofBindings) : Bool :=
   bindings == defaultSmtProofBindings

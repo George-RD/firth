@@ -91,7 +91,7 @@ add.firth: refused (1 error)
 ```
 
 That is what `check` prints if the body had an extra `prim +`
-(`41 1 prim + prim +;`); it exits with status 1.
+(`41 1 prim + prim +;`); it exits with status 65.
 
 Lines and columns start at 1 and count characters, not bytes. Warnings are
 printed the same way and do not fail the check. A compiler refusal has no
@@ -100,7 +100,7 @@ source position yet (`todo.compile-error-location`): it is printed as
 the code, and no line, caret or hint.
 
 `firth check --json` prints the same content as JSON, compact on one line on
-stdout, and exits 1 on a refusal: the checker's answer with its diagnostic
+stdout, and exits 65 on a refusal: the checker's answer with its diagnostic
 envelopes (`status` `failure`, `diagnostics`), or the compiler's answer with
 its `compile_error` (`code`, `word`, `message`), or on success
 `{"command":"check","status":"success","warnings":[...],"words":[...]}`. This
@@ -237,7 +237,7 @@ stack that is not booleans, signed 64-bit integers or arrays of one of those,
 and a file over 1 MiB make the case file malformed: `firth test` exits 64 and
 runs nothing. A case that is well formed but does not fit its program (an
 unknown entry, a stack of the wrong type for the entry) is a failed case,
-exit 3.
+exit 66.
 `examples/programs/cases.json` is a case file for every example program
 there. The earlier `firth.tests.v1` suites (with `expected_stack`) are read
 too.
@@ -269,14 +269,18 @@ as success.
 | Status | Meaning |
 | --- | --- |
 | 0 | accepted; the run finished; every case passed |
-| 1 | the checker or the compiler refused the program |
-| 2 | `run`: the program trapped, or ran out of fuel |
-| 3 | `test`: a case failed, including an invalid case (an unknown entry or a stack of the wrong type for it) and fuel that ran out |
-| 4 | `test`: the executors disagreed on a case |
-| 5 | tool failure: a file or case file could not be read, the VM is missing, failed or did not answer within 60 seconds, an executor's answer was malformed, or an internal error |
 | 64 | usage: bad arguments, an unknown entry word, a starting stack of the wrong form or type, or a malformed case file (nothing runs) |
+| 65 | the checker or the compiler refused the program |
+| 66 | `test`: a case failed, including an invalid case (an unknown entry or a stack of the wrong type for it) and fuel that ran out |
+| 67 | `test`: the executors disagreed on a case |
+| 69 | tool failure: a file or case file could not be read, the VM is missing, failed or did not answer within 60 seconds, an executor's answer was malformed, or an internal error |
+| 70 | `run`: the program trapped, or ran out of fuel |
 
-For `test`, when several apply, the highest of 5, 4 and 3 is returned.
+For `test`, when several apply, the highest of 69, 67 and 66 is returned.
+1 to 63, 74 and 141 are reserved for programs that take the world, which
+`firth` cannot run yet: there 1 to 63 will be the status the program
+returned, 74 a host error and 141 a closed standard output. Nothing produces
+them today.
 
 ```sh
 # Wrong input type: this must fail (status 64), not coerce true to 1.
