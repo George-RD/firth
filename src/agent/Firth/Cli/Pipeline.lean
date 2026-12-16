@@ -292,16 +292,28 @@ def vmScript : String :=
 `IO.FS.createTempDir` is not used: in Lean 4.30 it crashes the process
 (SIGSEGV) when the base directory does not exist. -/
 def makeTempDir : IO System.FilePath := do
-  let script := "mktemp -d \"${TMPDIR:-${TMP:-${TEMP:-/tmp}}}/firth.XXXXXX\""
+  -- `--` keeps a base starting with `-` from being read as an option.
+  let script := "mktemp -d -- \"${TMPDIR:-${TMP:-${TEMP:-/tmp}}}/firth.XXXXXX\""
   let args : IO.Process.SpawnArgs := { cmd := "/bin/sh", args := #["-c", script] }
   let out ← try IO.Process.output args
     catch error => toolError s!"firth-vm: cannot make a temporary directory: {error}"
-  let path := out.stdout.trimAscii.toString
+  -- Only the final newline is mktemp's; a base may start with a space.
+  let path := if out.stdout.endsWith "\n" then out.stdout.dropEnd 1 |>.toString else out.stdout
   if out.exitCode != 0 || path.isEmpty then
     let said := (out.stderr.splitOn "\n").filter (!·.trimAscii.isEmpty)
     let reason := (said.getLast?.getD s!"mktemp exited with {out.exitCode}").trimAscii.toString
     toolError s!"firth-vm: cannot make a temporary directory: {reason}"
   pure path
+
+/-- Whether the file at `path` is missing, a regular file, or something else
+(a FIFO, say, which would block a reader). Symbolic links are followed. -/
+private inductive FileKind where
+  | missing | regular | other
+
+private def fileKind (path : System.FilePath) : IO FileKind := do
+  match ← path.metadata.toBaseIO with
+  | .ok info => pure (if info.type == .file then .regular else .other)
+  | .error _ => pure .missing
 
 /-- The size of the file at `path`, or 0 if it cannot be read. -/
 private def fileSize (path : System.FilePath) : IO Nat := do
@@ -328,8 +340,14 @@ returns would signal the shell alone, so the shell's standard input is never
 taken. `runVm` returns once the group is killed and the shell reaped (it
 waits at most 5 s for the reap). A process that left the VM's process group
 (by `setsid`, say) is not killed and may outlive the command. It cannot
-delay `firth` by holding a file open, but `runVm` cannot guard against such a
-process replacing an output file with a FIFO that never ends. -/
+delay `firth` by holding a file open. Each file is checked to be a regular
+file before it is read, so a FIFO put there by a process in the group is a
+tool failure; one put there by a process that left the group, between the
+check and the read, is beyond what `runVm` can guard against. If `firth` is
+interrupted while the VM runs, the watcher removes the directory and kills
+the group; interrupted just before the VM starts or just after the group is
+killed, it leaves the directory behind, since `firth` installs no signal
+handler. -/
 def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeoutMs)
     (outputLimit : Nat := vmOutputLimit) : IO Json := do
   let dir ← makeTempDir
@@ -358,10 +376,20 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeo
         IO.sleep 5
     let mut code? : Option UInt32 := none
     repeat
-      if (← fileSize answer) > outputLimit || (← fileSize errors) > outputLimit then
+      if (← fileSize answer) > outputLimit then
         stop
         toolError s!"firth-vm: the answer is larger than {outputLimit} bytes; the VM was stopped"
-      let recorded ← try IO.FS.readFile status catch _ => pure ""
+      if (← fileSize errors) > outputLimit then
+        stop
+        toolError s!"firth-vm: the error output is larger than {outputLimit} bytes; the VM was stopped"
+      -- Every file is checked to be a regular file before it is read: a
+      -- process in the group could put a FIFO there, which would block.
+      let recorded ← match ← fileKind status with
+        | .missing => pure ""
+        | .other =>
+            stop
+            toolError "firth-vm: the VM's status file is not a regular file; the VM was stopped"
+        | .regular => try IO.FS.readFile status catch _ => pure ""
       if recorded.endsWith "\n" then
         stop
         match recorded.trimAscii.toString.toNat? with
@@ -384,7 +412,10 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeo
     let code := code?.getD 0
     -- Read through a handle and bounded, so memory stays bounded even if a
     -- process that left the group is still writing to the file.
-    let text (path : System.FilePath) : IO String := do
+    -- The group is dead by now, so nothing can swap a file after the check.
+    let text (path : System.FilePath) (stream : String) : IO String := do
+      unless (← fileKind path) matches .regular do
+        toolError s!"firth-vm: the VM's {stream} file is not a regular file"
       let handle ← try IO.FS.Handle.mk path .read
         catch error => toolError s!"firth-vm: cannot read the VM's output: {error}"
       let mut bytes := ByteArray.empty
@@ -393,12 +424,12 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeo
         if chunk.isEmpty then break
         bytes := bytes ++ chunk
         if bytes.size > outputLimit then
-          toolError s!"firth-vm: the answer is larger than {outputLimit} bytes; the VM was stopped"
+          toolError s!"firth-vm: the {stream} is larger than {outputLimit} bytes; the VM was stopped"
       match String.fromUTF8? bytes with
       | some text => pure text
-      | none => toolError "firth-vm: the answer is not UTF-8"
-    let output ← text answer
-    let errorText ← text errors
+      | none => toolError s!"firth-vm: the {stream} is not UTF-8"
+    let output ← text answer "answer"
+    let errorText ← text errors "error output"
     if code != 0 then
       -- The last line that says something: a Rust panic ends with a
       -- `note: run with RUST_BACKTRACE` line after its message.

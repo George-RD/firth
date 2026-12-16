@@ -88,8 +88,10 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   `mktemp -d` under `$TMPDIR` (else `$TMP`, `$TEMP`, `/tmp`). The group is
   killed with `SIGKILL` when the VM exits, after 60 seconds, or once its
   answer or error output passes 64 MiB; `firth` goes on once the group is
-  killed and its leader reaped. If `firth` is interrupted, a watcher in the
-  group removes the directory and kills the group. Today's limits (the VM's
+  killed and its leader reaped. If `firth` is interrupted while the VM
+  runs, a watcher in the group removes the directory and kills the group;
+  interrupted just before the VM starts or just after the group is killed,
+  `firth` leaves the directory behind (it installs no signal handler). Today's limits (the VM's
   conformance executor) are stated in `firth help`.
 - Met: `firth test <cases>` reads a `firth.cases.v1` case file (documented in
   `docs/getting-started.md` and `src/agent/Firth/Cli/Cases.lean`), which
@@ -150,10 +152,11 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   invalid token at 1:1, and the caret sits under the invisible mark. A
   process the VM starts that leaves its process group (by `setsid`, say) is
   not killed and may outlive the command; it cannot delay `firth`, which
-  reads the VM's answer from a file; a FIFO such a process puts in place of
-  an output file is beyond what `firth` guards against. Running the VM needs
-  `/bin/sh`, `mktemp` and a writable temporary directory, and costs two
-  extra process starts per run (`mktemp` and the shell). The
+  reads the VM's answer from a file. Output files must be regular files (a
+  FIFO is a tool failure), but a FIFO such a process swaps in after that
+  check is beyond what `firth` guards against. Running the VM needs
+  `/bin/sh`, `mktemp` and a writable temporary directory, and costs three
+  extra processes per run (`mktemp`, the shell and its watcher). The
   group is killed with Lean's `Child.kill`, which sends `SIGKILL` to the
   group in Lean 4.30 although its docstring says `SIGTERM`; firthCliTest
   fails if a toolchain update changes that. A fault after the
@@ -161,8 +164,10 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   and is reported as a tool failure. `firth_run.py`'s limits of 128 cases
   and 256 values per stack are not kept: the corpus case file has 182
   cases, and the VM's 1 MiB request limit bounds a stack.
-- Open: `firth test` needs memory quadratic in a body's length, because
-  each reference trace event carries the residual program
+- Open: `firth test` needs memory that grows with trace events times
+  (residual program plus stack size), quadratic in a body's length up to the
+  4096-event cap, because each reference trace event carries the residual
+  program and the whole stack, quotation bodies included
   (`todo.reference-trace-residual-program`, with measurements).
 - Gaps found: `todo.reference-trace-residual-program`,
   `todo.compile-error-location`, `todo.unsupported-literal-message`, and

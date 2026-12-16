@@ -315,10 +315,12 @@ or `/tmp`), so a process it leaves behind cannot hold up `firth` by keeping
 a pipe open. That group, with every process the VM started that stays in
 it, is killed when the VM exits, 60 seconds after it started, or once its
 answer or error output passes 64 MiB, and `firth` goes on once the group is
-killed and its leader reaped. If `firth` itself is interrupted, the group is
-killed and the directory removed. A process that left the group (by
-`setsid`) is not killed; `firth` cannot guard against such a process
-replacing an output file with a pipe that never ends. These limits are those of the VM's conformance executor, which
+killed and its leader reaped. If `firth` itself is interrupted while the VM
+runs, the group is killed and the directory removed (interrupted just
+before or after, the directory may be left behind). An output file that is
+not a regular file, such as a pipe put in its place, is a tool failure. A
+process that left the group (by `setsid`) is not killed, and a pipe it
+swaps in after that check is beyond what `firth` guards against. These limits are those of the VM's conformance executor, which
 `run` and `test` use. The default fuel budget is 100,000 steps, and
 `--fuel` accepts an integer (digits only) from 0 to 1,000,000 (the largest
 budget the VM accepts). The VM also refuses a request over 1 MiB, a body over 4096

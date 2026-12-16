@@ -541,14 +541,16 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
     let _ ← IO.Process.output { cmd := "kill", args := #["-KILL", toString pid] }
   -- An answer or error output larger than the limit, from a VM that stays
   -- alive: it is stopped at once, not at the deadline.
+  -- The pid is written before the flood: the group may be killed as soon as
+  -- the first bytes land.
   for (stream, redirect) in [("answer", ""), ("error output", " >&2")] do
-    let flood ← wrapper "flooding" s!"cat >/dev/null\nhead -c 100000 /dev/zero{redirect}\necho $$ > \"{pidFile}\"\nexec sleep 30\n"
+    let flood ← wrapper "flooding" s!"cat >/dev/null\necho $$ > \"{pidFile}\"\nhead -c 100000 /dev/zero{redirect}\nexec sleep 30\n"
     let started ← IO.monoMsNow
     let flooded ← (Pipeline.runVm flood.toString "{}" "unit" (timeoutMs := 20000) (outputLimit := 1000)).toBaseIO
     let took := (← IO.monoMsNow) - started
     expectThat counter s!"a VM {stream} over the size limit is refused at once"
       ((match flooded with
-        | .error error => toString error == "firth-vm: the answer is larger than 1000 bytes; the VM was stopped"
+        | .error error => toString error == s!"firth-vm: the {stream} is larger than 1000 bytes; the VM was stopped"
         | .ok _ => false) && took < 5000)
       s!"took {took} ms: {match flooded with | .error error => toString error | .ok _ => "ok"}"
     expectThat counter s!"a VM {stream} over the size limit: the VM is killed" (← gone pidFile)
@@ -564,6 +566,24 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
       | .ok _ => false) && took < 5000)
     s!"took {took} ms: {match orphaned with | .error error => toString error | .ok _ => "ok"}"
   expectThat counter "a VM whose shell is killed: the rest of the group is killed" (← gone pidFile)
+  -- A wrapper that kills the watcher, its sibling, and then the shell: only
+  -- `firth`'s own kill can now stop the wrapper's `sleep`.
+  let siblingKiller ← wrapper "sibling-killer" (s!"cat >/dev/null\necho $$ > \"{pidFile}\"\n" ++
+    "for p in $(pgrep -P $PPID); do [ \"$p\" = $$ ] || kill -KILL \"$p\"; done\nkill -KILL $PPID\nexec sleep 30\n")
+  let orphaned ← (Pipeline.runVm siblingKiller.toString "{}" "unit" (timeoutMs := 20000)).toBaseIO
+  expectThat counter "a VM that kills the watcher and the shell is reported"
+    (match orphaned with
+     | .error error => (toString error).startsWith "firth-vm: the shell running the VM ended (status "
+     | .ok _ => false) (match orphaned with | .error error => toString error | .ok _ => "ok")
+  expectThat counter "a VM that kills the watcher and the shell: firth kills the rest of the group" (← gone pidFile)
+  -- A process in the group that puts a FIFO in place of the answer file: a
+  -- tool failure, not a hang. `timeout` stops a `firth` that hangs.
+  let fifoMaker ← wrapper "fifo" "cat >/dev/null\nf=$(readlink /proc/$$/fd/1)\nrm -f \"$f\"\nmkfifo \"$f\"\nexit 0\n"
+  let fifoRun ← IO.Process.output { cmd := "timeout", cwd := root, args := #["20", (root / ".lake" / "build" / "bin" / "firth").toString, "run",
+    "examples/mvp/double.firth", "--entry", "main", "--stack", "[21]", "--vm", fifoMaker.toString] }
+  expectThat counter "a FIFO in place of the VM's answer file is a tool failure"
+    (fifoRun.exitCode == 69 && fifoRun.stderr == "firth: firth-vm: the VM's answer file is not a regular file\n")
+    s!"status {fifoRun.exitCode}\nstderr {fifoRun.stderr}"
   -- No temporary directory can be made: a tool failure, never a crash (Lean
   -- 4.30's `IO.FS.createTempDir` dies with SIGSEGV here).
   let firthBin := (root / ".lake" / "build" / "bin" / "firth").toString
@@ -578,6 +598,16 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
         else (out.stdout.splitOn "\n").contains s!"ERROR fact 5: tool failure: {message}"
       expectThat counter s!"{command.head!} where {label}: exit 69 and the reason"
         (out.exitCode == 69 && said) s!"status {out.exitCode}\nstdout {out.stdout}\nstderr {out.stderr}"
+  -- A base directory whose name starts with `-` (not an option to mktemp)
+  -- or with a space (kept, not trimmed).
+  let cwd := root / ".lake" / "build" / "firth-cli-test-cwd"
+  for base in ["-firth-tmp", " firth-tmp"] do
+    IO.FS.createDirAll (cwd / base)
+    let spawn : IO.Process.SpawnArgs := { cmd := firthBin, cwd := cwd, args := #["run",
+      (root / "examples" / "mvp" / "double.firth").toString, "--entry", "main", "--stack", "[21]"] }
+    let out ← IO.Process.output { spawn with env := #[("TMPDIR", some base)] }
+    expectThat counter s!"TMPDIR {base.quote} is used as named"
+      (out.exitCode == 0 && out.stdout == "[42]\n") s!"status {out.exitCode}\nstderr {out.stderr}"
   -- An interrupted `firth`: the VM's group is killed and the temporary
   -- directory removed, though `firth` never reached its own clean-up.
   let tmp := root / ".lake" / "build" / "firth-cli-test-tmp"
@@ -604,7 +634,6 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
     (toString (left.map (·.fileName)).toList)
   -- A bare `--vm` name is the file in the current directory, not one found
   -- on `PATH`.
-  let cwd := root / ".lake" / "build" / "firth-cli-test-cwd"
   IO.FS.createDirAll cwd
   try IO.FS.removeFile (cwd / "firth-vm-bare-test") catch _ => pure ()
   let _ ← IO.Process.output { cmd := "ln", args := #["-s", real, (cwd / "firth-vm-bare-test").toString] }

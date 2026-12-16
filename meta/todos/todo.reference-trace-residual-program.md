@@ -4,15 +4,18 @@ status: open
 created: 2026-12-16
 ---
 
-# `firth test` needs memory quadratic in a body's length: each reference trace event carries the residual program
+# `firth test` memory grows with events times (residual program plus stack): each reference trace event carries both
 
 Found in review of `todo.firth-command` (PR #267). The reference adapter
 (`src/interpreter/FirthReferenceRun.lean`, `traceJson`) writes every trace
 event with the whole residual program (`"program"`), and keeps up to 4096
-events. A run through one long body therefore answers with about
-`events × body length` atoms. The comparison never reads `program` (the
-gate does not compare residual programs either), but every host still builds
-the string, and `firth test` scans and parses it.
+events. Each event also carries the whole stack (`stackJson`, `valueJson`),
+quotation bodies included. A run's answer therefore holds about
+`events × (residual program + stack size)` atoms, with events capped at
+4096. Up to that cap the growth is quadratic in a body's length; past it, it
+is linear in the program and stack sizes times 4096. The comparison never
+reads `program` (the gate does not compare residual programs either), but
+every host still builds the string, and `firth test` scans and parses it.
 
 Measured on 16 December 2026 on a 4-core container with 15 GB of memory.
 Peak RSS is `VmHWM` sampled from `/proc` every 50 ms, with the run killed if
@@ -26,6 +29,11 @@ it passes 4 GB. Each program is `: pad ( -- ) 0 drop` repeated n times,
 | 500 (2004 events) | 32.4 MB | 1356 MB | 3.3 s |
 | `long-trap.firth` as it was (one 3000-instruction body, called twice) | | killed at 4 GB after 5.1 s | |
 
+Stack-held quotations grow the same way. For
+`: main ( -- n:Int^many ) [ Q ] 0 drop ... (250 times) drop 7 0 prim div`, `firth
+test` peaked at 237 MB with Q one `0 drop` and at 1943 MB (8.2 s) with Q 1000 of
+them (same method, d67379a). A reviewer measured 228 MB and 1932 MB.
+
 `firth run` on that old `long-trap.firth`, which runs only the VM, peaked at
 140 MB. A reviewer saw `firth test` on it reach 9.9 GB before the system
 killed it. `firth`'s own number scan of each answer used a list cell per
@@ -35,8 +43,12 @@ runs on every answer, still converts the answer to a `List Char`. The fixture
 now uses short bodies so the test stays small.
 
 To close: a reference answer's size is linear in the run's length, not in
-length times body size. For example, drop `program` from trace events, or
-send it only on request, with the gate's `REFERENCE_EVENT_FIELDS` changed to
-match. The duplicate-member scan should also not build a list per character.
-The test: `firth test` on a 4096-event run through one 4000-instruction body,
-under a memory limit of a few hundred megabytes.
+length times the size of the residual program or of the stack. That needs
+both: `program` dropped from trace events (or sent only on request, with the
+gate's `REFERENCE_EVENT_FIELDS` changed to match), and stack values in
+events that do not repeat quotation bodies (sent by reference, for example,
+or the trace stacks bounded). The duplicate-member scan should also not
+build a list per character. The tests: `firth test`, under a memory limit of
+a few hundred megabytes, on a 4096-event run through one 4000-instruction
+body, and on a 4096-event run with a 4000-instruction quotation held on the
+stack throughout.
