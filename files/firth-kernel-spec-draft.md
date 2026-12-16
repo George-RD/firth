@@ -383,7 +383,7 @@ signatures. R15 is enabled by keeping specifications in the elaborator.
 The Lean v0.1 definitions must agree with this document on the atom set,
 `Γ` versus `Σ` notation, value and stack typing, recursive quotation usage,
 the `if` many and equal-effect premises, administrative `push`, deterministic
-`δ_π` and dictionary well-formedness, finite-trace at-most-once safety,
+`δ_π`, literal and dictionary well-formedness, finite-trace at-most-once safety,
 conditional exact-once termination, World threading, erased patch obligations,
 and the parameterised total cost table. Any mismatch is a governed erratum,
 not an implicit specification change.
