@@ -48,3 +48,108 @@ steps and non-tail recursion at 256 native frames; a full trace of a
 
 `dec.real-software-direction` section 6. Numbers from the VM survey of 9 to
 15 December 2026.
+
+## Progress
+
+15 and 16 December 2026, branch `claude/vm-production-executor` (the PR that
+adds `src/runtime/vm/src/production.rs`):
+
+- Partly met: a production executor beside the conformance executor over the
+  same image, `Value` and primitive registry, with a heap frame stack, no
+  per-step copy of the stack and no trace; a sequence held once is moved,
+  not copied, and updated in place. Open: values are not shared by
+  reference. `Value` is unchanged in this PR (another PR is adding a text
+  value), so a copy (`dup`, `pick`) still copies the whole sequence.
+- Partly met: limits are options, not constants (steps, default none;
+  frames, default 2^20; stack values, default 2^22), and reaching one is a
+  reported `limit` stop. Non-tail recursion 200,000 deep completes on a
+  128 KiB native stack (`tests/production.rs`). The frame and stack budgets
+  have defaults, so a run that sets no limits is still bounded by them; that
+  is a default of an option, not a constant of the language. Open, and each
+  of these ends the process instead of stopping with a status:
+  - There is no memory limit. Sequence bytes and composed quotations are
+    outside the stack budget and bounded only by the allocator, and their
+    growth aborts the process (or has it killed). Repros, measured on the
+    development container through `execute_production`: `main: pushi:1
+    quote word:lp; lp: dup compose word:lp` with a 200-step limit (killed at
+    about 11 GB resident; the review saw SIGABRT under a `ulimit -v`), and
+    `dup` of a 100,000-element sequence in a loop (`main: prim:intSeqEmpty
+    pushi:100000 word:fill word:d; d: dup word:d`) under the default limits
+    (killed at about 13 GB).
+  - Deeply nested values overflow the native stack. `main: pushi:1 word:q;
+    q: quote word:q` with a step limit of 30,000 or 40,000 aborts with
+    "thread 'main' has overflowed its stack" on the 8 MiB main thread
+    (measured on both). Exporting a composed quotation (`export`),
+    measuring the exported value (`value_usage`) and dropping it (the
+    generated drop of nested `Box<DynQuote>`) all recurse over its nesting;
+    which of them overflows first was not identified. The conformance executor
+    finishes the same input with `fuel-exhausted` at both budgets in a
+    release build (measured: about 850 MB resident, and over a minute at
+    40,000); in a debug build it overflows the native stack too (seen in
+    review at fuel 30,000).
+    Making `export` and `Drop` iterative alone would not close this: the
+    exported `Value` is itself a nested `Quotation`, whose own drop and
+    rendering also recurse (the conformance executor survives this depth,
+    not every depth), so the fix is a run-time nesting budget or iterative
+    handling of both forms, which this PR leaves to the change to shared
+    values.
+- Partly met: replacing and appending one element copy nothing on a sequence held
+  once, at 1e3, 1e4 and 1e5 elements (`copied_bytes`, a deterministic
+  count; `element_updates_copy_nothing_at_any_size` in
+  `tests/production.rs`, which also shows a copying read copying 8 bytes
+  per element per iteration). Not met for reading: `intSeqAt`, `boolSeqAt`
+  and the two `len` primitives consume the sequence, so keeping it needs a
+  copy. Filed as `todo.seq-read-without-copy`.
+- Met: the corpus test. Every unit test that runs an image through
+  `execute_diagnostic_entry` or `execute_report_entry` compares the two
+  executors, except a run the conformance executor stops at
+  `MAX_CALL_DEPTH`, which the production executor does not have, and runs
+  through `execute_active_report`, which is not hooked. The diagnostic
+  cross-check (`compare_production`, also used by the corpus and the seeded
+  fuzzer) requires the conformance trap location wherever the production
+  executor found the trap at an instruction. The `execute_report_entry`
+  hook compares trap status and code only, because that entry returns a
+  bare `VmError` with no stack or location; on success it compares
+  everything. A corpus of 74 cases (the kernel fixtures, whole programs,
+  faults with their written trap codes and some with their written
+  locations, World uses, the World called and given to `dip`, a linear
+  value duplicated and dropped, a linear capture read twice, a linear
+  literal pushed twice from one origin, an `if` with linear branches and
+  with one linear branch that is not selected, a capture read twice, `dip`
+  bodies ending in tail calls, a linear capture left by a tail call)
+  compares them and checks the production result against independently
+  written expected results. Twelve planted defects each fail it: a wrong
+  `roll`, a kernel charge for `PUSH_CAPTURE`, a capture always moved, a
+  `dip` restore dropped on a tail call, a tail transfer out of a frame
+  owning linear captures, a primitive fault's location dropped, a
+  `DUP`/`DROP`/`PICK` resource fault's location dropped, the location
+  dropped at each of three other resource-fault sites (a taken capture, a
+  repeated linear origin, a linear `if` branch; one defect per site), a
+  `DROP` of a linear value skipped, and an `if` that checks only the
+  selected branch. A seeded generator of structured programs (2 seeds,
+  2,000 programs each) compares the two and rejects eight of them. It never
+  generates the faults behind the three per-site defects or a linear `if`
+  branch, so it cannot reach those four defects; only the corpus covers
+  them.
+  `tools/loop/check_vm_executor_agreement.py` compiles, with the Lean
+  adapters, every case of `examples/programs/cases.json` (which covers
+  every program under `examples/programs`), the `examples/mvp/*.tests.json`
+  cases, the MVP applications, the other `examples/mvp` programs, the S5
+  protocol handler, and the 30 of the inventory acceptance corpus's 53 cases
+  that reach Firth, through the allocator and through the policy-change
+  client of each case's policy (the other 23 are answered by the host alone
+  and run on neither executor). So every `.firth` file under `examples/` is
+  compiled, and each one the compiler accepts runs on both executors (the
+  `examples/programs/refused` programs must be refused). It checks the production result against each
+  case's written expected result, in CI.
+- Partly met: the benchmark set (`examples/production_bench`), with numbers
+  in the PR. The scalar loop ran at 28 to 32 million kernel steps a second
+  on the development container (16 December 2026, two runs, load average 3
+  to 5), not on the CI machine class. Open: CI does not run the benchmark, so the CI-class number is not
+  measured.
+- Met: `unsafe` stays forbidden, clippy is clean, no dependency added.
+- Open: `compileWords_correct` still takes the 256-frame bound and the fuel
+  cap as constants. That is Lean work for a later PR.
+- Met for `specs/tcb-boundary.toml` (part `rust-vm-production-executor`)
+  and `src/runtime/vm/target-spec.md`. Open for `docs/roadmap.md`, which
+  this PR does not edit.

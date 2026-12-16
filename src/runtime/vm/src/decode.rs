@@ -227,10 +227,17 @@ pub fn execute_report_entry(
     fuel: u64,
     registry: &PrimitiveRegistry,
 ) -> Result<ExecutionReport, VmError> {
-    validate_image_resource_bounds(image)?;
-    let resolver = StaticWordResolver { image };
-    let word = resolver.resolve(entry)?;
-    execute_report_resolved(word, &resolver, initial_stack, fuel, registry)
+    #[cfg(test)]
+    let checked = initial_stack.clone();
+    let result = (|| {
+        validate_image_resource_bounds(image)?;
+        let resolver = StaticWordResolver { image };
+        let word = resolver.resolve(entry)?;
+        execute_report_resolved(word, &resolver, initial_stack, fuel, registry)
+    })();
+    #[cfg(test)]
+    production_cross_check_report(image, entry, checked, fuel, registry, &result);
+    result
 }
 
 fn execute_report_resolved(
@@ -338,6 +345,39 @@ pub fn execute_diagnostic_with_stack_budget(
 /// wrapping it, so the cost report carries no administrative call it did not
 /// really make.
 pub fn execute_diagnostic_entry(
+    image: &Image,
+    entry: &str,
+    initial_stack: Vec<Value>,
+    fuel: u64,
+    registry: &PrimitiveRegistry,
+    allocation_budget: Option<usize>,
+) -> ExecutionOutcome {
+    #[cfg(test)]
+    let checked = initial_stack.clone();
+    let outcome = conformance_diagnostic_entry(
+        image,
+        entry,
+        initial_stack,
+        fuel,
+        registry,
+        allocation_budget,
+    );
+    // Every unit test that runs an image through the conformance executor
+    // also runs it through the production executor and requires agreement.
+    #[cfg(test)]
+    production_cross_check(
+        image,
+        entry,
+        checked,
+        fuel,
+        registry,
+        allocation_budget.is_some(),
+        &outcome,
+    );
+    outcome
+}
+
+fn conformance_diagnostic_entry(
     image: &Image,
     entry: &str,
     initial_stack: Vec<Value>,

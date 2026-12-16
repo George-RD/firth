@@ -128,8 +128,66 @@ pub struct VmRunRequest {
     pub entry: String,
     /// Bottom-to-top initial value stack.
     pub initial_stack: Vec<Value>,
-    /// The execution budget.
+    /// The execution budget of the conformance executor. Zero, and unused,
+    /// when the request selects the production executor.
     pub fuel: u64,
+    /// `Some` when the request selects the production executor
+    /// (`"executor": "production"`), with the run's limits.
+    pub production: Option<ProductionLimits>,
+}
+
+/// Reads the optional `executor` member. Absent, or `"conformance"`, keeps
+/// the `firth.vm-execution.v1` request exactly as it was; `"production"`
+/// selects the production executor.
+fn requested_executor(json: &Json) -> Result<bool, AdapterError> {
+    match json.member("executor") {
+        None => Ok(false),
+        Some(value) => match string(value, "request.executor")?.as_str() {
+            "conformance" => Ok(false),
+            "production" => Ok(true),
+            _ => Err(AdapterError::field(
+                "invalid-request",
+                "request.executor",
+                "unknown executor",
+            )),
+        },
+    }
+}
+
+/// Reads the optional `limits` member of a production request: any of
+/// `steps`, `frames` and `stack`, each a non-negative integer. An absent
+/// member keeps the default (`ProductionLimits::default`: no step limit).
+fn production_limits(json: &Json) -> Result<ProductionLimits, AdapterError> {
+    let mut limits = ProductionLimits::default();
+    let Some(value) = json.member("limits") else {
+        return Ok(limits);
+    };
+    let Json::Object(_) = value else {
+        return Err(AdapterError::field(
+            "invalid-request",
+            "request.limits",
+            "expected object",
+        ));
+    };
+    for name in value.member_names() {
+        let Some(member) = value.member(name) else {
+            continue;
+        };
+        let number = unsigned(member, "request.limits")?;
+        match name {
+            "steps" => limits.max_steps = Some(number),
+            "frames" => limits.max_frames = usize::try_from(number).unwrap_or(usize::MAX),
+            "stack" => limits.max_stack = usize::try_from(number).unwrap_or(usize::MAX),
+            _ => {
+                return Err(AdapterError::field(
+                    "invalid-request",
+                    "request.limits",
+                    "unknown member",
+                ));
+            }
+        }
+    }
+    Ok(limits)
 }
 
 /// Decodes and seals a `firth.vm-execution.v1` request.
@@ -141,18 +199,25 @@ pub fn decode_vm_run_request(input: &str) -> Result<VmRunRequest, AdapterError> 
     let json = parse_json(input).map_err(|error| {
         AdapterError::new(error.stable_code(), "the request is not an accepted JSON document")
     })?;
-    object(
-        &json,
-        "request",
-        &[
-            "request_id",
-            "target_program",
-            "initial_stack",
-            "image",
-            "gamma_version",
-            "fuel",
-        ],
-    )?;
+    let production = requested_executor(&json)?;
+    // Without `executor` the member set is the pinned one. With it, a
+    // production request carries `limits` (optional) instead of `fuel`.
+    let mut members = vec![
+        "request_id",
+        "target_program",
+        "initial_stack",
+        "image",
+        "gamma_version",
+    ];
+    if json.member("executor").is_some() {
+        members.push("executor");
+    }
+    if !production {
+        members.push("fuel");
+    } else if json.member("limits").is_some() {
+        members.push("limits");
+    }
+    object(&json, "request", &members)?;
     let request_id = nonempty_string(member(&json, "request", "request_id")?, "request.request_id")?;
     let gamma_version = string(
         member(&json, "request", "gamma_version")?,
@@ -165,14 +230,19 @@ pub fn decode_vm_run_request(input: &str) -> Result<VmRunRequest, AdapterError> 
             "unsupported gamma version",
         ));
     }
-    let fuel = unsigned(member(&json, "request", "fuel")?, "request.fuel")?;
-    if fuel > MAX_FUEL {
-        return Err(AdapterError::field(
-            "invalid-request",
-            "request.fuel",
-            "fuel exceeds the adapter budget",
-        ));
-    }
+    let (fuel, production) = if production {
+        (0, Some(production_limits(&json)?))
+    } else {
+        let fuel = unsigned(member(&json, "request", "fuel")?, "request.fuel")?;
+        if fuel > MAX_FUEL {
+            return Err(AdapterError::field(
+                "invalid-request",
+                "request.fuel",
+                "fuel exceeds the adapter budget",
+            ));
+        }
+        (fuel, None)
+    };
 
     let program = member(&json, "request", "target_program")?;
     object(program, "target_program", &["format_version", "entry", "words"])?;
@@ -247,5 +317,6 @@ pub fn decode_vm_run_request(input: &str) -> Result<VmRunRequest, AdapterError> 
         entry,
         initial_stack,
         fuel,
+        production,
     })
 }

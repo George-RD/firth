@@ -175,6 +175,18 @@
 
     #[test]
     fn if_requires_many_branches_even_when_the_linear_one_is_not_selected() {
+        // `true [] [linear] if`: the true branch, a many quotation, is
+        // selected; the unselected false branch is linear.
+        let many_quote = || {
+            instruction(
+                Op::PushQuote,
+                Some(Operand::Quote(Quotation {
+                    code: vec![],
+                    captures: vec![],
+                    consumed: vec![],
+                })),
+            )
+        };
         let linear_quote = || {
             instruction(
                 Op::PushQuote,
@@ -192,7 +204,7 @@
             "main",
             vec![
                 instruction(Op::PushLiteral, Some(Operand::Literal(Value::Bool(true)))),
-                linear_quote(),
+                many_quote(),
                 linear_quote(),
                 instruction(Op::If, None),
             ],
