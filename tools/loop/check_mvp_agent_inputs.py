@@ -3,9 +3,7 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
-import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -14,7 +12,6 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "tools" / "loop" / "mvp_agent_manifest.toml"
-HASH = re.compile(r"^[0-9a-f]{64}$")
 REQUIRED_ENTRY_POINTS = ("compile", "elaborate", "reference_run", "vm_run")
 REQUIRED_GUIDE_HEADINGS = (
     "## 1. The programming model",
@@ -47,10 +44,6 @@ def path_from_manifest(value: Any, field: str) -> tuple[str, Path]:
     if not path.is_file():
         fail(f"{field}: missing file {value}")
     return value, path
-
-
-def digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def string_list(value: Any, field: str, *, nonempty: bool = True) -> list[str]:
@@ -95,12 +88,6 @@ def main() -> int:
             fail("inputs.model_only: expected true")
         if inputs.get("guide_path") != guide_value:
             fail("inputs.guide_path: must equal guide_path")
-        guide_hash = inputs.get("guide_sha256")
-        if not isinstance(guide_hash, str) or not HASH.fullmatch(guide_hash):
-            fail("inputs.guide_sha256: expected a lowercase SHA-256")
-        actual_guide_hash = digest(guide_path)
-        if guide_hash != actual_guide_hash:
-            fail("inputs.guide_sha256: hash mismatch")
 
         interface_paths = string_list(inputs.get("interface_paths"), "inputs.interface_paths")
         interfaces = inputs.get("interface")
@@ -111,7 +98,7 @@ def main() -> int:
         ):
             fail("inputs.interface: paths must equal inputs.interface_paths")
 
-        interface_hashes: dict[str, str] = {}
+        seen: set[str] = set()
         for index, item in enumerate(interfaces):
             field = f"inputs.interface[{index}]"
             if not isinstance(item, dict):
@@ -123,16 +110,10 @@ def main() -> int:
                 fail(f"{field}.path: outside interface_root")
             if value not in interface_paths:
                 fail(f"{field}.path: not listed in inputs.interface_paths")
-            expected = item.get("sha256")
-            if not isinstance(expected, str) or not HASH.fullmatch(expected):
-                fail(f"{field}.sha256: expected a lowercase SHA-256")
             if not isinstance(item.get("role"), str) or not item["role"]:
                 fail(f"{field}.role: expected a non-empty role")
-            actual = digest(path)
-            if expected != actual:
-                fail(f"{field}.sha256: hash mismatch")
-            interface_hashes[value] = actual
-        if len(interface_hashes) != len(interface_paths):
+            seen.add(value)
+        if len(seen) != len(interface_paths):
             fail("inputs.interface: duplicate path")
 
         guide_text = guide_path.read_text(encoding="utf-8")
@@ -506,8 +487,7 @@ def main() -> int:
         result = {
             "application_count": len(applications["entries"]),
             "entry_points": list(REQUIRED_ENTRY_POINTS),
-            "guide_sha256": actual_guide_hash,
-            "interface_sha256": interface_hashes,
+            "interface_paths": sorted(seen),
             "manifest": "tools/loop/mvp_agent_manifest.toml",
             "status": "ok",
         }

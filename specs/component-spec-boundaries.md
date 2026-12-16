@@ -7,8 +7,10 @@ specification and the VM target contract.
 The machine-readable TCB inventory and its fail-closed validator live at
 `specs/tcb-boundary.toml` and `tools/loop/check_tcb_boundary.py`. The inventory
 is the executable companion to this map: every listed output names a trusted
-revalidator and evidence stage, while the conditional SMT policy records when
-the solver may be included in the trusted base.
+revalidator and evidence stage. It lists no trusted solver, because no solver
+result is accepted: the SMT stack is archived (`archive/smt/README.md`,
+`dec.real-software-direction` section 9), and PRD goal G4 is open and not
+claimed.
 
 ## 1. Boundary rule
 
@@ -21,8 +23,9 @@ may add a language meaning by interpreting an implementation detail.
 The component specifications describe checked artefacts and projections of
 that kernel. A component is trustworthy when its required evidence exists and
 its boundary conformance tests pass. It is not thereby added to the trusted
-computing base. The v0.1 TCB remains the Lean kernel, the pinned SMT solver
-where an accepted `unsat` result is used, and the VM. The reference
+computing base. The v0.1 TCB is the Lean kernel and the VM; no SMT solver is
+in it while no solver result is accepted (`dec.real-software-direction`
+section 9). The reference
 interpreter is the executable witness of the kernel semantics; the
 differential harness detects disagreement rather than becoming a second
 semantic authority.
@@ -52,11 +55,13 @@ The dependency order is a partial order aligned with the implementation edges
 in `cairn.blueprint`. Arrows below use Cairn's direction: `A -> B` means
 component A requires prerequisite B.
 
+The SMT boundary that the elaborator once required is archived
+(`archive/smt/README.md`).
+
 ```text
 surface/type rules -> frozen kernel specification
 reference interpreter -> frozen kernel specification
-SMT boundary -> frozen kernel specification
-elaborator -> surface/type rules, SMT boundary, frozen kernel specification
+elaborator -> surface/type rules, frozen kernel specification
 VM target -> reference interpreter
 compiler -> frozen kernel specification, VM target
 differential harness -> compiler, reference interpreter
@@ -80,9 +85,10 @@ binding references are:
    that freeze and states that a mismatch is a VM defect.
 3. The elaborator consumes the frozen stack and usage rules. Its public
    contract is `(WordType, Spec)`, while the kernel dictionary stores only the
-   erased `(WordType, Program)` pair. The refinement service follows
-   `spec/smt/refinement-discharge-architecture.md` and
-   `dec.refinement-discharge-architecture`.
+   erased `(WordType, Program)` pair. No refinement service exists: the
+   design in `dec.refinement-discharge-architecture` and its SMT
+   implementation were archived unreached (`archive/smt/README.md`), and PRD
+   goal G4 is open.
 4. The diagnostic envelope carries elaborator and discharge results without
    exposing kernel constructors, solver traces, or internal ASTs. Its wire
    compatibility rules are fixed by `dec.agent-diagnostic-envelope`.
@@ -120,6 +126,18 @@ kernel and are attached as `Spec`; each obligation is discharged by the
 approved SMT fragment or Lean, with a content-addressed record. Unsupported,
 unknown, timed-out, malformed, or unsoundly translated SMT work, and results
 not produced by the pinned solver process, cannot count as success.
+
+Archived on 15 December 2026 (`dec.real-software-direction` section 9): the
+discharge route this paragraph requires, through the SMT fragment and a
+content-addressed record, is archived unreached with its implementation
+(`archive/smt/README.md`). It is kept here as the record of what was
+required. Today the elaborator refuses every source refinement: on an
+otherwise well-formed type with `firth.refinement.unsupported-source`, and
+where an earlier check fails first (an unknown type, for example) with that
+check's diagnostic. No obligation is generated and no discharge record
+exists; the elaborator's "discharge records" output in the
+ownership table is likewise not produced. A refinement route returns only
+with its own decision (PRD goal G4 is open).
 
 ### Kernel to VM and compiler
 
@@ -191,7 +209,9 @@ meanings and are covered by conformance tests:
 - new VM witnesses, seeds, shrinkers, and diagnostic renderings that do not
   alter existing classifications; and
 - additional refinement predicates or supported SMT definitions whose
-  translation soundness and hashes are recorded.
+  translation soundness and hashes are recorded (archived on 15 December 2026
+  with the SMT stack, `dec.real-software-direction` section 9: no SMT
+  definition is supported while the stack is archived).
 
 An additive change that cannot be shown to preserve an existing conformance
 obligation is treated as a constitutional change. No component may silently

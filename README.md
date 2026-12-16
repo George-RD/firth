@@ -186,7 +186,6 @@ finite corpus is not a universal compiler proof.
 ## Build and test
 
 Pins: Lean `leanprover/lean4:v4.30.0`, Rust `1.93.0`, Python `3.11` or newer.
-No external SMT executable is required for the portable examples.
 
 ```sh
 lake build
@@ -198,7 +197,7 @@ python3 tools/loop/check_language_examples.py
 python3 examples/programs/check_programs.py
 ```
 
-For changes to governed code, also run the proof manifest check in
+For changes to Lean definitions, also run the proof-pin checks in
 [AGENTS.md](AGENTS.md). Do not rewrite expected results or proof pins to conceal
 a failing gate.
 
@@ -211,7 +210,6 @@ a failing gate.
 | `src/interpreter/` | Reference execution and kernel metatheory |
 | `src/runtime/vm/` | Rust VM, image lifecycle and target contract |
 | `src/agent/` | Structured diagnostic and elaboration adapters |
-| `src/smt/` | Refinement solver integration |
 | `src/exports/`, `src/proofs/` | Kernel programs exported to Lean, and Lean proofs about them |
 | `src/diffharness/` | Differential compiler-versus-reference testing |
 | `examples/mvp/` | Authored corpus and executable regression examples |
@@ -224,6 +222,7 @@ a failing gate.
 | `spec/`, `specs/`, `files/` | Specifications and design material |
 | `cairn.blueprint`, `meta/` | Architecture and development provenance |
 | `archive/loop/` | Frozen autonomous-loop machinery, kept for reference |
+| `archive/smt/` | Frozen SMT refinement-discharge stack, never reachable from source |
 
 ## Licence
 

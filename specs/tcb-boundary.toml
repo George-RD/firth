@@ -3,19 +3,23 @@ version = 1
 source_spec = "specs/component-spec-boundaries.md"
 source_decision = "meta/decisions/tcb-boundary-inventory.md"
 
+# The SMT stack (the pinned solver, its policy and stage, the SMT components
+# and the elaborator's refinement translator and discharge-record cache) was
+# archived on 15 December 2026 under dec.real-software-direction section 9:
+# no source refinement was ever checked through it (archive/smt/README.md).
+# Nothing accepts an SMT result, so the solver is not in the trusted base.
+# PRD goal G4 stays open; a design that checks refinements adds its trusted
+# components and stages back with its own decision.
+
 required_component_ids = [
   "firth.language.kernel",
   "firth.language.surface",
   "firth.language.types",
   "firth.toolchain.elaborator",
-  "firth.toolchain.elaborator.translator",
-  "firth.toolchain.elaborator.cache",
   "firth.toolchain.interpreter",
   "firth.toolchain.compiler",
   "firth.toolchain.compiler.translator",
   "firth.toolchain.diffharness",
-  "firth.toolchain.smt",
-  "firth.toolchain.smt.translator",
   "firth.toolchain.agent",
   "firth.toolchain.agent.diagnostic",
   "firth.runtime.vm",
@@ -31,13 +35,6 @@ required_component_ids = [
 id = "lean-kernel"
 name = "Lean kernel"
 condition = "The pinned Lean kernel checks every accepted theorem, definition, type, and proof term. No unproved escape hatch is accepted."
-
-[[trusted_components]]
-id = "smt-solver"
-name = "Pinned SMT solver"
-conditional = true
-condition = "Included only for an approved profile when the pinned solver process, spawned by the toolchain with its executable digest verified against the pin, returns unsat, the input and result are content-addressed, the translation-soundness bridge is checked by Lean, and the record is regenerated and rechecked; a result not produced by that process, including one from an injected runner, is never admitted."
-excluded_results = ["sat", "unknown", "timeout", "resource-exhausted", "malformed", "crashed", "unchecked-unsat", "unattested-provenance", "unsupported", "translation-failure"]
 
 [[trusted_components]]
 id = "vm"
@@ -84,15 +81,6 @@ id = "image-match"
 paths = ["src/compiler/Firth/ProofRecords.lean", "examples/inventory/run_cases.py", "tools/loop/mvp_agent_gate.py"]
 role = "firthProofRecords lowers each exported word and records its target name and body_digest (an evaluated program, not a proof); mvp_agent_gate.rebuild builds the list of names and body digests of the image it hands the VM; run_cases.check_image requires that image to publish exactly those."
 
-[smt_policy]
-required_terms = ["unsat", "pinned", "content-addressed", "Lean", "rechecked"]
-accepted_result = "unsat"
-solver_pinned = true
-record_content_addressed = true
-translation_soundness_checked_by = "lean-kernel"
-record_rechecked = true
-excluded_results = ["sat", "unknown", "timeout", "resource-exhausted", "malformed", "crashed", "unchecked-unsat", "unattested-provenance", "unsupported", "translation-failure"]
-
 [[components]]
 id = "firth.language.kernel"
 module = "firth.language.kernel"
@@ -136,36 +124,6 @@ trusted = false
 id = "checked-kernel-terms-and-word-contracts"
 accepted_by = ["lean-kernel"]
 evidence = ["lean-build", "lean-test-driver"]
-[[components.outputs]]
-id = "refinement-specifications-and-discharge-records"
-accepted_by = ["lean-kernel"]
-evidence = ["smt-boundary", "lean-test-driver"]
-
-[[components]]
-id = "firth.toolchain.elaborator.translator"
-module = "firth.toolchain.elaborator"
-category = "refinement-translator"
-status = "planned"
-trusted = false
-[[components.outputs]]
-id = "sound-smt-formulas"
-accepted_by = ["lean-kernel"]
-evidence = ["smt-boundary"]
-
-[[components]]
-id = "firth.toolchain.elaborator.cache"
-module = "firth.toolchain.elaborator"
-category = "content-addressed-cache"
-# smt-discharge-record-recheck implemented the content-addressed
-# DischargeRecord and its full recheck (SmtBoundary.recheckDischargeRecord,
-# consumed by Refinement.recheckRecord). No persistent record store exists yet,
-# so cached records are supplied by the caller and are data until rechecked.
-status = "implemented"
-trusted = false
-[[components.outputs]]
-id = "rechecked-cached-discharge-records"
-accepted_by = ["lean-kernel"]
-evidence = ["smt-boundary", "lean-test-driver"]
 
 [[components]]
 id = "firth.toolchain.interpreter"
@@ -214,28 +172,6 @@ trusted = false
 id = "reproducible-agreement-or-failure-artefacts"
 accepted_by = ["lean-kernel", "vm"]
 evidence = ["lean-test-driver", "vm-conformance"]
-
-[[components]]
-id = "firth.toolchain.smt"
-module = "firth.toolchain.smt"
-category = "smt-integration"
-status = "implemented"
-trusted = false
-[[components.outputs]]
-id = "discharge-records"
-accepted_by = ["lean-kernel"]
-evidence = ["smt-boundary", "lean-test-driver"]
-
-[[components]]
-id = "firth.toolchain.smt.translator"
-module = "firth.toolchain.smt"
-category = "smt-normaliser-encoder-serialiser"
-status = "implemented"
-trusted = false
-[[components.outputs]]
-id = "normalised-verification-conditions-and-smt-lib"
-accepted_by = ["lean-kernel"]
-evidence = ["smt-boundary"]
 
 [[components]]
 id = "firth.toolchain.agent"
@@ -359,12 +295,6 @@ id = "lean-test-driver"
 command = "lake test"
 trusted_components = ["lean-kernel"]
 evidence_paths = ["lakefile.toml", "src/agent/FirthAllTest.lean"]
-
-[[stages]]
-id = "smt-boundary"
-command = "lake exe smtBoundaryTest"
-trusted_components = ["lean-kernel"]
-evidence_paths = ["src/smt/Firth/SmtBoundary.lean", "src/smt/Firth/SmtBoundaryTest.lean"]
 
 [[stages]]
 id = "vm-conformance"

@@ -351,6 +351,23 @@ Each line is one or more PRs from `main`, with tests, docs and planted bugs
 - `dec.core-stdlib-vocabulary`: a library word may now also use the data
   and I/O primitives of `Γ`.
 - `AGENTS.md` "Still needs the maintainer": delegated as quoted above.
+- `dec.mvp-gate-provenance`: items 2 and 3 are amended by section 9. The
+  manifest holds no file hashes. The gate still binds each transcript to
+  the checked-in source it records (the output hash in its front matter
+  against the source, and the output block against the source's bytes),
+  still checks that the transcript lists the manifest's inputs, and still
+  checks the manifest's structure.
+- `dec.tcb-boundary-inventory`: the conditional `smt-solver` trusted
+  component, `smt_policy` and the SMT-backed components leave
+  `specs/tcb-boundary.toml` with the archived stack (section 9). The
+  trusted components are the Lean kernel and the VM. A solver returns to
+  the inventory only with the refinement decision section 9 asks for.
+- `dec.elaborator-pipeline-failures`: the refinement adapter and the
+  `firth.elaboration.internal` diagnostic are removed with the stack; no
+  live path could produce either.
+- The `dec.smt-*` records and `dec.refinement-discharge-architecture`
+  describe code that now lives under `archive/smt/`. They are kept as
+  history and bind nothing that is built.
 
 ## Rejected alternatives
 
