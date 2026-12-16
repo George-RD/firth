@@ -13,9 +13,13 @@ events. Each event also carries the whole stack (`stackJson`, `valueJson`),
 quotation bodies included. A run's answer therefore holds about
 `events × (residual program + stack size)` atoms, with events capped at
 4096. Up to that cap the growth is quadratic in a body's length; past it, it
-is linear in the program and stack sizes times 4096. The comparison never
-reads `program` (the gate does not compare residual programs either), but
-every host still builds the string, and `firth test` scans and parses it.
+is linear in the program and stack sizes times 4096. The comparison
+requires the `program` member (`referenceEventFields` in
+`src/agent/Firth/Cli/Compare.lean`, enforced by `hasExactly` in
+`validateTrace`, and the gate's `REFERENCE_EVENT_FIELDS`) but never reads its
+value; every host still builds the string, and `firth test` scans and parses
+it. One consumer does read it: `overflows()` in `src/diffharness/harness.py`,
+which runs in CI, reads the next instruction from `event["program"][0]`.
 
 Measured on 16 December 2026 on a 4-core container with 15 GB of memory.
 Peak RSS is `VmHWM` sampled from `/proc` every 50 ms, with the run killed if
@@ -45,7 +49,9 @@ now uses short bodies so the test stays small.
 To close: a reference answer's size is linear in the run's length, not in
 length times the size of the residual program or of the stack. That needs
 both: `program` dropped from trace events (or sent only on request, with the
-gate's `REFERENCE_EVENT_FIELDS` changed to match), and stack values in
+gate's `REFERENCE_EVENT_FIELDS`, `referenceEventFields` in `Compare.lean` and
+the diffharness's `overflows()`, which would need the next instruction some
+other way, changed to match), and stack values in
 events that do not repeat quotation bodies (sent by reference, for example,
 or the trace stacks bounded). The duplicate-member scan should also not
 build a list per character. The tests: `firth test`, under a memory limit of

@@ -358,10 +358,11 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   let forged ← expectRun counter "test a case name with a newline" ["test", "src/agent/cli-fixtures/control-name.cases.json"] 64
     (stdout := some "")
   expectThat counter "test a case name with a newline: the reason"
-    ((forged.stderr.splitOn "cases[0].name: expected a non-empty string with no control characters").length == 2) forged.stderr
+    ((forged.stderr.splitOn "cases[0].name: expected a non-empty string with no control characters or line separators").length == 2) forged.stderr
   let nameFile := root / ".lake" / "build" / "firth-cli-test-name.cases.json"
   for (label, escape, refused) in [("U+0085", "\\u0085", true), ("U+009B", "\\u009b", true),
       ("U+2028", "\\u2028", true), ("U+2029", "\\u2029", true), ("DEL", "\\u007f", true), ("a tab", "\\t", true),
+      ("U+0080", "\\u0080", true), ("U+009F", "\\u009f", true), ("U+00A0", "\\u00a0", false),
       ("an accented letter", "\\u00e9", false)] do
     IO.FS.writeFile nameFile ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", " ++
       "\"source\": \"../../examples/programs/factorial.firth\", \"cases\": [{\"name\": \"fact 5" ++ escape ++
@@ -370,7 +371,7 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
     if refused then
       expectThat counter s!"test a case name with {label} is refused"
         (out.status == 64 && out.stdout == "" &&
-         (out.stderr.splitOn "cases[0].name: expected a non-empty string with no control characters").length == 2)
+         (out.stderr.splitOn "cases[0].name: expected a non-empty string with no control characters or line separators").length == 2)
         s!"status {out.status}\nstdout {out.stdout}\nstderr {out.stderr}"
     else
       expectThat counter s!"test a case name with {label} is accepted" (out.status == 0) out.stdout

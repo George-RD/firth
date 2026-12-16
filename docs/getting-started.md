@@ -227,7 +227,7 @@ and exactly one expected outcome. A case without a `name` is named by its
 source, entry and stack, with its index added when two such names would be
 the same; a `name` given twice in one file makes the file malformed. Names,
 entries, sources and expected codes are non-empty strings with no control
-characters, so a name cannot forge a result line.
+characters or line separators, so a name cannot forge a result line.
 
 | Member | The case passes when |
 | --- | --- |
@@ -313,7 +313,8 @@ refuses `prim send`). Anything else is a tool failure. The VM runs in its own
 process group, reading its request from a file and writing its answer and
 errors to files in a fresh directory under `$TMPDIR` (else `$TMP`, `$TEMP`
 or `/tmp`), so a process it leaves behind cannot hold up `firth` by keeping
-a pipe open. That group, with every process the VM started that stays in
+a pipe open. So `run` and `test` need `/bin/sh`, `mktemp` and a writable
+temporary directory. That group, with every process the VM started that stays in
 it, is killed when the VM exits, 60 seconds after it started, or once its
 answer or error output passes 64 MiB, and `firth` goes on once the group is
 killed and its leader reaped. If `firth` itself is interrupted while the VM

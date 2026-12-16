@@ -28,7 +28,7 @@ imports resolve under; default: the case file's directory) and `comment`
 (ignored). Paths are relative to the case file's directory.
 
 A case has `entry` and `stack` (bottom to top, as `firth run --stack`), an
-optional `name` (unique in the file, with no control characters; without one, the
+optional `name` (unique in the file, with no control characters or line separators; without one, the
 case is named by its source, entry and stack, with its index added when two
 such names would be the same), `source` (unless the file gives one) and `fuel` (default
 100,000, at most 1,000,000), and exactly one expected outcome:
@@ -99,15 +99,16 @@ private def str (label : String) (value : Option Json) : Except String (Option S
   match value with
   | none => pure none
   | some (.str text) =>
-      -- A control character (a newline, say) in a name could forge a result
-      -- line, so none is accepted: C0, DEL, C1 (U+0080 to U+009F, NEL
-      -- among them) and the line and paragraph separators U+2028 and
-      -- U+2029. That is every separator Python's `splitlines` knows.
+      -- A control character or line separator (a newline, say) in a name
+      -- could forge a result line, so none is accepted: C0, DEL, C1 (U+0080
+      -- to U+009F, NEL among them) and the line and paragraph separators
+      -- U+2028 and U+2029. That is every separator Python's `splitlines`
+      -- knows.
       if text.trimAscii.isEmpty || text.toList.any (fun c =>
           c.toNat < 32 || (127 ≤ c.toNat && c.toNat ≤ 0x9F) || c.toNat == 0x2028 || c.toNat == 0x2029) then
-        fail s!"{label}: expected a non-empty string with no control characters"
+        fail s!"{label}: expected a non-empty string with no control characters or line separators"
       else pure (some text)
-  | some _ => fail s!"{label}: expected a non-empty string with no control characters"
+  | some _ => fail s!"{label}: expected a non-empty string with no control characters or line separators"
 
 private def onlyMembers (label : String) (value : Json) (allowed : List String) : Except String Unit := do
   if !(value matches .obj _) then fail s!"{label}: expected an object"
