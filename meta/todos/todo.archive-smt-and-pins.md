@@ -1,6 +1,6 @@
 ---
 node: firth.toolchain.smt
-status: open
+status: done
 created: 2026-12-15
 ---
 
@@ -61,3 +61,58 @@ also moves.
 
 `dec.real-software-direction` section 9. Found by the pins survey of 9 to 15
 December 2026.
+
+## Progress
+
+15 December 2026, branch `claude/archive-smt-and-pins` (PR #265). Evidence
+below is from local runs on that branch; CI has not yet run on its head.
+
+- Archived with `git mv` under `archive/smt/` at their old paths:
+  `src/smt/**`, `src/elaborator/Firth/Refinement.lean`, its three test
+  suites (`FirthRefinementTest`, `FirthRecordIntegrityTest`,
+  `FirthAdapterIntegrationTest`, which test only SMT and record machinery),
+  `spec/smt/`, `refinement-proof-module.sha256`,
+  `update_smt_proof_bindings.py`, `check_smt_attestation.py`,
+  `update_proof_manifest.py` and the three `test_smt_*.py`. The removed
+  `smt-pinned-solver` CI job is kept verbatim in
+  `archive/smt/ci/smt-pinned-solver.yml`, outside `.github`.
+  `archive/smt/README.md` says what it was, why, that G4 stays open, and that
+  it last built at df11e2c. Nothing under `archive/` is built or tested.
+- The refusal is kept: `FirthPipelineTest.lean` checks the code, span and
+  word. Deleting the `unsupportedSourceRefinements` match in `checkWord`,
+  rebuilding and running `lake exe firthPipelineTest` exits 1 with
+  "uncaught exception: source refinement annotation was not refused".
+  `lake test` runs `firthAllTest`, which runs `firthPipelineTest` and so this
+  test. The refinement stage, `RefinementBuilder`, `CheckedWord.refinement`
+  and the `refinement` and `internal` diagnostics are removed.
+- The olean-hash check goes with the manifest. `StackEffect`, `Erasure`,
+  `Parser` and `Interpreter` are still built by `lake build` and audited:
+  `check_zero_admit.py` scans every `src/**/*.lean` and audits every module
+  under `src` (its `module_of` lists `elaborator.Firth.StackEffect`,
+  `elaborator.Firth.Erasure`, `elaborator.Firth.Parser` and
+  `Firth.Interpreter`), printing "zero-admit check passed" and "audit of
+  axioms passed: 13258 declarations in 101 modules rest only on propext,
+  Classical.choice and Quot.sound" after the merge of `main` at 763006d.
+- Same output for accepted programs: the kernel exports, inventory corpus
+  and proof records checks pass unchanged (`records.json` not regenerated:
+  "proof records match; 28 exported words are contract_verified"). Every S7
+  reference program (56 files, both tiers, under `eval/s7/reference` and
+  `eval/s7/harder/reference`) was elaborated and compiled, once per checked
+  word as entry, with the adapters built at df11e2c and at the branch head:
+  the two listings (56 elaboration digests and 15,880 word digests) are
+  byte-identical (both sha256 `63fb125e...caf368`).
+- `mvp_agent_manifest.toml` pins no hashes; `test_check_mvp_agent_inputs.py`
+  plants structural errors (Gamma profile, schema, missing interface file,
+  empty role, missing guide section) and each is refused.
+- Kept checks pass locally: `check_zero_admit.py` and the axiom audit,
+  kernel exports, inventory corpus, proof records, cost bound, kernel
+  fixtures, the example suites, and the differential harness as CI runs it
+  (locals erasure: 300 agreed, 0 mismatched; seeded campaign: 72 cases,
+  status ok; failure round trip: status ok).
+- `AGENTS.md` (commands and pitfalls), the CI workflow, `README.md`,
+  `docs/getting-started.md`, `docs/firth-agent-guide.md` and
+  `specs/component-spec-boundaries.md` are updated.
+- `todo.language-06-source-refinement-execution`,
+  `todo.patch-refinement-evidence-admission` and
+  `todo.s5-bounded-cost-envelope` say the route is archived;
+  `todo.edit-outcome-refinements` is closed as superseded.
