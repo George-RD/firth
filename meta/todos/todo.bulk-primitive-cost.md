@@ -16,28 +16,33 @@ sequence). A cost bound proved or measured over kernel cost therefore says
 nothing about the time or memory a program that handles long texts or
 sequences needs.
 
-Fuel no longer bounds memory. `t t prim text.concat` doubles a text in one
-step, so a loop that doubles reaches 2^n bytes in about 6n steps: memory is
-exponential in fuel, where before text it grew only polynomially (each step
-could add at most a bounded number of sequence elements). The PR #268 review
+Fuel does not bound memory. `dup compose` doubles a quotation's code in two
+steps: the VM's `step_compose` copies the right code after the left, and the
+reference builds `p ++ q`. That was already true before text. `dup prim
+text.concat` doubles a text in two steps in the same way. Memory is therefore
+exponential in fuel, with as few as 2 steps per doubling. The PR #268 review
 ran a doubling word at the default fuel of 100000 on the conformance VM under
 a 1.5 GB address-space limit: it printed `memory allocation of 16777216 bytes
 failed` and aborted (SIGABRT, exit 134) instead of reporting a
-`resource-fault` or `allocation-failure`. The Lean reference interpreter and
-the Lean target runner hold texts as `List UInt8` and `ByteArray` with no
-bound either, so they would exhaust host memory on the same program (an
+`resource-fault` or `allocation-failure`. Main's VM at 1c560dd, before text,
+does the same on 40 doublings of `dup compose drop` (`memory allocation of
+184549376 bytes failed`, exit 134). The Lean reference interpreter and the
+Lean target runner hold code and texts as lists and `ByteArray`s with no
+bound either, so they would exhaust host memory on the same programs (an
 inference, not measured).
 
-Two fixes close this, and either needs its own decision:
+Two fixes close this, and each needs its own decision:
 
-- Charging the bulk primitives by the bytes they copy or compare. Then a step
-  that produces n bytes costs about n, and memory is linear in fuel again.
-  This changes the cost table of `Γ`, so it needs an accepted decision and
-  the cost agreement re-proved.
+- Charging by size. The bulk primitives would cost the bytes they copy or
+  compare, and `compose` the code it copies (or composed code would be
+  represented without copying). Charging only the bulk primitives leaves
+  `dup compose` exponential, so it does not make memory linear in fuel on
+  its own. This changes the cost table of `Γ` and the cost of a kernel atom,
+  so it needs an accepted decision and the cost agreement re-proved.
 - A memory limit that stops a run with a reported error rather than a crash,
-  on every executor. The production executor's limit options
-  (`todo.vm-production-executor`) are where the VM gets one; the conformance
-  VM and the Lean runners have none.
+  on every executor. This covers both causes. The production executor's
+  limit options (`todo.vm-production-executor`) are where the VM gets one;
+  the conformance VM and the Lean runners have none.
 
 ## Acceptance criteria
 
@@ -53,8 +58,9 @@ Two fixes close this, and either needs its own decision:
   semantics agreement in `test_target_semantics_agreement.py`) covers the
   fault cases.
 - A run that would exceed the memory available stops with a reported
-  error on every executor, not a host abort; a doubling `text.concat` loop at
-  the default fuel is the planted case.
+  error on every executor, not a host abort. The planted cases are a loop
+  that doubles a text with `dup prim text.concat` and a chain of `dup
+  compose`, each at the default fuel.
 - If it may not, the documentation that reports kernel cost (the VM target
   specification, `docs/getting-started.md` and any cost-bound claim) says
   that it counts steps, not bytes, and names this limit.

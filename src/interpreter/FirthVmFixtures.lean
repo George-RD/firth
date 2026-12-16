@@ -36,6 +36,17 @@ def renderValue : Value → String
   | .quotation _ usage => if usage == .many then "quotation-many" else "quotation-linear"
   | .world _ => "world"
 
+/- Hand-written checks of the `i64` guard. 2^63 - 1 is the bytes 7f ff .. ff,
+little-endian, and -2^63 is 80 00 .. 00; one past either end has no
+encoding. -/
+#guard renderValue (.literal (.intSeq [2 ^ 63])) == "seq-int-outside-i64"
+#guard renderValue (.literal (.intSeq [-(2 ^ 63) - 1])) == "seq-int-outside-i64"
+#guard renderValue (.literal (.intSeq [1, 2 ^ 63])) == "seq-int-outside-i64"
+#guard renderValue (.literal (.intSeq [2 ^ 63 - 1])) == "primitive:2:ffffffffffffff7f"
+#guard renderValue (.literal (.intSeq [-(2 ^ 63)])) == "primitive:2:0000000000000080"
+#guard renderValue (.literal (.intSeq [1, -1])) ==
+  "primitive:2:0100000000000000ffffffffffffffff"
+
 def renderStack (stack : Stack) : String :=
   String.intercalate "," (stack.reverse.map renderValue)
 

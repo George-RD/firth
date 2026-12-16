@@ -80,7 +80,8 @@ Carries the first acceptance item of `todo.language-text-values` (2 October
   (`todo.bulk-primitive-cost`).
 
 Open: the differential harness generates no text values
-(`todo.diffharness-text`). Fuel no longer bounds memory, since
-`text.concat` doubles a text in one step; the conformance VM aborts on a
-doubling loop at the default fuel instead of reporting a fault
+(`todo.diffharness-text`). Fuel does not bound memory: `dup
+prim text.concat` doubles a text in two steps, as `dup compose` already
+doubled a quotation's code, and the conformance VM aborts on a doubling loop
+at the default fuel instead of reporting a fault
 (`todo.bulk-primitive-cost`).
