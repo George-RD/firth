@@ -285,7 +285,7 @@ as success.
 | 65 | the checker or the compiler refused the program |
 | 66 | `test`: a case failed, including an invalid case (an unknown entry or a stack of the wrong type for it) and fuel that ran out |
 | 67 | `test`: the executors disagreed on a case |
-| 69 | tool failure: a file or case file could not be read, the VM is missing or failed (its message is shown after `firth-vm:`), did not answer within 60 seconds or answered more than 64 MiB, an executor's answer was malformed, a run the comparison cannot judge, or an internal error |
+| 69 | tool failure: a file or case file could not be read, the VM is missing or failed (its message is shown after `firth-vm:`), did not answer within 60 seconds or gave an answer or error output over 64 MiB, no temporary directory could be made, an executor's answer was malformed, a run the comparison cannot judge, or an internal error |
 | 70 | `run`: the program trapped, or ran out of fuel |
 | 141 | a write to standard output failed because it was closed, for example when the output is piped into `head`; a command that writes nothing there, such as a `run` that traps, keeps its own status |
 
@@ -309,12 +309,16 @@ a trap or an error on stderr. It checks the VM's answer before using it: a
 shown as `"<quotation>"`), `trap` null on success and a fault name on a trap,
 and a pure world observation (no program can run an effect yet: the compiler
 refuses `prim send`). Anything else is a tool failure. The VM runs in its own
-process group, reading its request from a file and writing its answer to
-files, so nothing it leaves behind can hold up `firth`. That group, with
-every process the VM started that stays in it, is killed when the VM exits,
-60 seconds after it started, or once its answer passes 64 MiB, and `firth`
-then exits at once; a process that left the group (by `setsid`) is not
-killed. These limits are those of the VM's conformance executor, which
+process group, reading its request from a file and writing its answer and
+errors to files in a fresh directory under `$TMPDIR` (else `$TMP`, `$TEMP`
+or `/tmp`), so a process it leaves behind cannot hold up `firth` by keeping
+a pipe open. That group, with every process the VM started that stays in
+it, is killed when the VM exits, 60 seconds after it started, or once its
+answer or error output passes 64 MiB, and `firth` goes on once the group is
+killed and its leader reaped. If `firth` itself is interrupted, the group is
+killed and the directory removed. A process that left the group (by
+`setsid`) is not killed; `firth` cannot guard against such a process
+replacing an output file with a pipe that never ends. These limits are those of the VM's conformance executor, which
 `run` and `test` use. The default fuel budget is 100,000 steps, and
 `--fuel` accepts an integer (digits only) from 0 to 1,000,000 (the largest
 budget the VM accepts). The VM also refuses a request over 1 MiB, a body over 4096

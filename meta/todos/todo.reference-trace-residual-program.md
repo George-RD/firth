@@ -1,0 +1,42 @@
+---
+node: firth.toolchain.agent
+status: open
+created: 2026-12-16
+---
+
+# `firth test` needs memory quadratic in a body's length: each reference trace event carries the residual program
+
+Found in review of `todo.firth-command` (PR #267). The reference adapter
+(`src/interpreter/FirthReferenceRun.lean`, `traceJson`) writes every trace
+event with the whole residual program (`"program"`), and keeps up to 4096
+events. A run through one long body therefore answers with about
+`events × body length` atoms. The comparison never reads `program` (the
+gate does not compare residual programs either), but every host still builds
+the string, and `firth test` scans and parses it.
+
+Measured on 16 December 2026 on a 4-core container with 15 GB of memory.
+Peak RSS is `VmHWM` sampled from `/proc` every 50 ms, with the run killed if
+it passes 4 GB. Each program is `: pad ( -- ) 0 drop` repeated n times,
+`: main ( -- n:Int^many ) pad pad 7 0 prim div`:
+
+| n (steps about 4n) | reference answer | `firth test` peak RSS | time |
+| --- | --- | --- | --- |
+| 125 | | 149 MB | 0.3 s |
+| 250 (1004 events) | 8.2 MB | 384 MB | 0.9 s |
+| 500 (2004 events) | 32.4 MB | 1356 MB | 3.3 s |
+| `long-trap.firth` as it was (one 3000-instruction body, called twice) | | killed at 4 GB after 5.1 s | |
+
+`firth run` on that old `long-trap.firth`, which runs only the VM, peaked at
+140 MB. A reviewer saw `firth test` on it reach 9.9 GB before the system
+killed it. `firth`'s own number scan of each answer used a list cell per
+character until PR #267 replaced it with a fold.
+`Firth.Agent.rejectDuplicateMembers` (`JsonMembers.lean`), which every host
+runs on every answer, still converts the answer to a `List Char`. The fixture
+now uses short bodies so the test stays small.
+
+To close: a reference answer's size is linear in the run's length, not in
+length times body size. For example, drop `program` from trace events, or
+send it only on request, with the gate's `REFERENCE_EVENT_FIELDS` changed to
+match. The duplicate-member scan should also not build a list per character.
+The test: `firth test` on a 4096-event run through one 4000-instruction body,
+under a memory limit of a few hundred megabytes.

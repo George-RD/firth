@@ -10,7 +10,7 @@ It reproduces, on the same JSON observations, what the Python gate compares
 against the target semantics, and `compare` with `compare_traces` and
 `without_faulting_step` for the reference against the VM. The checks, their
 order and their tolerances are the gate's; each function below names the gate
-function it ports. Two things differ, and only in how a failure is classified,
+function it ports. Three things differ, and only in how a failure is classified,
 never in what is compared:
 
 * The gate is told in advance whether a run must trap (`expected_trap`). Here
@@ -24,7 +24,12 @@ never in what is compared:
 * Fuel exhaustion is inconclusive, as in the gate, when every executor ran
   out, or when only the VM and the target semantics did because the budget
   ends exactly at the step where the reference faults (`fuelEndsAtFault`).
-  Any other partial exhaustion is a disagreement.
+  Unlike the gate, it is also inconclusive when only the reference ran out,
+  having spent the whole budget and charged no more than the VM's kernel
+  cost, while the VM and the target semantics agree
+  (`referenceAloneExhausted`): the reference spends fuel on administrative
+  steps the VM does not count. Any other partial exhaustion is a
+  disagreement.
 
 The manifest `[comparison]` contract check of `compare` is not ported: it
 guards the Python gate's manifest, and here the comparison is fixed in code.
@@ -397,7 +402,15 @@ did when it stopped. The reference's charged cost is its `cost.total`, which
 `cost.total`, which also counts the VM's own administrative instructions. A
 reference that had already charged more than the VM's whole run has done
 something the VM did not, which is a disagreement however much fuel there
-was. -/
+was.
+
+The bound is necessary for the asymmetry, not sufficient: a reference that
+went wrong while charging less than the VM's kernel cost is still called
+inconclusive. On a VM trap the VM's kernel cost includes the faulting
+instruction, which the reference never charges, so a tighter bound (less
+that instruction's kernel charge) is also sound there; it is not applied.
+For example, `qovf.firth` at fuel 4 is inconclusive, where at the default
+fuel it is a disagreement. -/
 def referenceAloneExhausted (vm target reference : Json) (fuel : Nat) : Bool :=
   exhaustedRun reference && !exhaustedRun vm && !exhaustedRun target &&
     (((member reference "cost").bind (member · "steps")).bind asInt? == some (Int.ofNat fuel)) &&
@@ -483,22 +496,24 @@ def classify (vm target reference : Json) (name : String) (fuel : Nat) : Verdict
 uses, reads such a token as a float, which is never a portable integer; Lean's
 `Json.parse` would read `2e0` as the integer 2. So every executor answer, case
 file and `--stack` value is checked with this before it is parsed. -/
-def integerNumbersOnly (text : String) : Except String Unit := Id.run do
-  let mut inString := false
-  let mut escaped := false
-  let mut inNumber := false
-  for c in text.toList do
-    if inString then
-      if escaped then escaped := false
-      else if c == '\\' then escaped := true
-      else if c == '"' then inString := false
-    else if c == '"' then
-      inString := true
-      inNumber := false
-    else if c.isDigit || c == '-' then inNumber := true
-    else if inNumber && (c == '.' || c == 'e' || c == 'E' || c == '+') then
-      return .error "a number has a fraction or an exponent; only integers are accepted"
-    else inNumber := false
-  return .ok ()
+def integerNumbersOnly (text : String) : Except String Unit :=
+  -- A fold over the characters, not `text.toList`: a list cell per character
+  -- would need about forty bytes for every byte of an executor's answer.
+  -- State: in a string, after a backslash in one, in a number, refused.
+  let step : Bool × Bool × Bool × Bool → Char → Bool × Bool × Bool × Bool :=
+    fun (inString, escaped, inNumber, refused) c =>
+      if refused then (inString, escaped, inNumber, true)
+      else if inString then
+        if escaped then (true, false, false, false)
+        else if c == '\\' then (true, true, false, false)
+        else if c == '"' then (false, false, false, false)
+        else (true, false, false, false)
+      else if c == '"' then (true, false, false, false)
+      else if c.isDigit || c == '-' then (false, false, true, false)
+      else if inNumber && (c == '.' || c == 'e' || c == 'E' || c == '+') then (false, false, false, true)
+      else (false, false, false, false)
+  if (text.foldl step (false, false, false, false)).2.2.2 then
+    .error "a number has a fraction or an exponent; only integers are accepted"
+  else .ok ()
 
 end Firth.Cli.Compare

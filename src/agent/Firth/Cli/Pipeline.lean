@@ -269,17 +269,39 @@ def vmRequest (compiled : Json) (stack : List Json) (fuel : Nat) (requestId : St
 def vmTimeoutMs : Nat := 60000
 
 /-- The most bytes taken from the VM's standard output, and from its standard
-error. A larger answer is a tool failure. -/
+error. A larger answer or error output is a tool failure. -/
 def vmOutputLimit : Nat := 64 * 1024 * 1024
 
-/-- The shell script that runs the VM: `$1` is the VM, and `$2` to `$5` are the
-request, answer, error and status files. The VM reads and writes files, not
-pipes, so nothing the VM leaves behind can hold up `firth`. Once the VM exits
-the shell records its status and waits on its own standard input, a pipe from
-`firth`, so the process group keeps its id until `firth` kills it; if `firth`
-dies, the pipe closes and the shell exits. -/
+/-- The shell script that runs the VM: `$1` is the VM, `$2` to `$5` are the
+request, answer, error and status files, and `$6` is their directory. The VM
+reads and writes files, not pipes, so nothing the VM leaves behind can hold
+up `firth`. The shell's standard input is a pipe from `firth` that never
+carries data. A watcher in the group waits on it: when `firth` ends without
+stopping the group (it was interrupted or killed), the pipe closes, and the
+watcher removes the directory and kills the group, VM included. Once the VM
+exits the shell records its status and waits on the same pipe, so the group
+keeps its id until `firth` kills it. -/
 def vmScript : String :=
-  "\"$1\" vm-run <\"$2\" >\"$3\" 2>\"$4\"\necho $? >\"$5\"\nread _ || :\n"
+  "exec 3<&0\n" ++
+  "{ read _ <&3; rm -rf -- \"$6\"; kill -KILL 0; } &\n" ++
+  "\"$1\" vm-run <\"$2\" >\"$3\" 2>\"$4\" 3<&-\n" ++
+  "echo $? >\"$5\"\nread _ || :\n"
+
+/-- Makes a fresh directory, mode 0700, under `$TMPDIR` (else `$TMP`, else
+`$TEMP`, else `/tmp`) with `mktemp -d`, which creates it atomically.
+`IO.FS.createTempDir` is not used: in Lean 4.30 it crashes the process
+(SIGSEGV) when the base directory does not exist. -/
+def makeTempDir : IO System.FilePath := do
+  let script := "mktemp -d \"${TMPDIR:-${TMP:-${TEMP:-/tmp}}}/firth.XXXXXX\""
+  let args : IO.Process.SpawnArgs := { cmd := "/bin/sh", args := #["-c", script] }
+  let out ← try IO.Process.output args
+    catch error => toolError s!"firth-vm: cannot make a temporary directory: {error}"
+  let path := out.stdout.trimAscii.toString
+  if out.exitCode != 0 || path.isEmpty then
+    let said := (out.stderr.splitOn "\n").filter (!·.trimAscii.isEmpty)
+    let reason := (said.getLast?.getD s!"mktemp exited with {out.exitCode}").trimAscii.toString
+    toolError s!"firth-vm: cannot make a temporary directory: {reason}"
+  pure path
 
 /-- The size of the file at `path`, or 0 if it cannot be read. -/
 private def fileSize (path : System.FilePath) : IO Nat := do
@@ -291,8 +313,9 @@ echoes, are checked as the gate checks them.
 
 The VM runs under `/bin/sh` (`vmScript`), in a new session and process group
 whose leader is that shell, with its request, answer and error in files in a
-fresh temporary directory. `firth` starts no thread for it and reads no pipe
-from it, so its own exit never waits on the VM or on anything the VM started.
+fresh temporary directory (`makeTempDir`). `firth` starts no thread for it
+and reads no pipe from it, so its own exit never waits on the VM or on
+anything the VM started. `firth` checks the files every 5 ms.
 One deadline (`timeoutMs`, from the start) covers the VM's run. The process
 group is killed when the VM exits, on the deadline, and once its answer or
 its error output passes `outputLimit` bytes; the shell, which leads the
@@ -302,13 +325,14 @@ for a child started with `setsid` it signals the whole group, with
 `SIGKILL` in Lean 4.30 (its docstring says `SIGTERM`; firthCliTest pins
 `SIGKILL` with a VM that ignores `SIGTERM`). The `Child` that `takeStdin`
 returns would signal the shell alone, so the shell's standard input is never
-taken. A process that left the VM's process
-group (by `setsid`, say) is not killed: it may outlive the command, but
-cannot delay it. -/
+taken. `runVm` returns once the group is killed and the shell reaped (it
+waits at most 5 s for the reap). A process that left the VM's process group
+(by `setsid`, say) is not killed and may outlive the command. It cannot
+delay `firth` by holding a file open, but `runVm` cannot guard against such a
+process replacing an output file with a FIFO that never ends. -/
 def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeoutMs)
     (outputLimit : Nat := vmOutputLimit) : IO Json := do
-  let dir ← try IO.FS.createTempDir
-    catch error => toolError s!"firth-vm: cannot make a temporary directory: {error}"
+  let dir ← makeTempDir
   try
     let input := dir / "request.json"
     let answer := dir / "answer"
@@ -319,7 +343,7 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeo
     let config : IO.Process.SpawnArgs :=
       { cmd := "/bin/sh",
         args := #["-c", vmScript, "firth-vm", vm, input.toString, answer.toString, errors.toString,
-          status.toString],
+          status.toString, dir.toString],
         stdin := .piped, stdout := .null, stderr := .null, setsid := true }
     let started ← IO.monoMsNow
     let child ← try IO.Process.spawn config
@@ -344,19 +368,32 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeo
         | some code => code? := some code.toUInt32
         | none => toolError s!"firth-vm: the VM's exit status could not be read: {recorded.trimAscii}"
         break
+      -- On either failure below the group is killed first, so nothing the VM
+      -- started outlives the error; the shell is not waited for.
       let ended ← try child.tryWait
-        catch error => toolError s!"firth-vm: cannot wait for the shell running the VM: {error}"
+        catch error => do
+          try child.kill catch _ => pure ()
+          toolError s!"firth-vm: cannot wait for the shell running the VM: {error}"
       if let some code := ended then
+        try child.kill catch _ => pure ()
         toolError s!"firth-vm: the shell running the VM ended (status {code}) before the VM's status was recorded"
       if (← IO.monoMsNow) - started ≥ timeoutMs then
         stop
         toolError s!"firth-vm: no answer within {timeoutMs / 1000} s; the VM was stopped"
       IO.sleep 5
     let code := code?.getD 0
+    -- Read through a handle and bounded, so memory stays bounded even if a
+    -- process that left the group is still writing to the file.
     let text (path : System.FilePath) : IO String := do
-      if (← fileSize path) > outputLimit then
-        toolError s!"firth-vm: the answer is larger than {outputLimit} bytes; the VM was stopped"
-      let bytes ← try IO.FS.readBinFile path catch _ => pure .empty
+      let handle ← try IO.FS.Handle.mk path .read
+        catch error => toolError s!"firth-vm: cannot read the VM's output: {error}"
+      let mut bytes := ByteArray.empty
+      repeat
+        let chunk ← handle.read 65536
+        if chunk.isEmpty then break
+        bytes := bytes ++ chunk
+        if bytes.size > outputLimit then
+          toolError s!"firth-vm: the answer is larger than {outputLimit} bytes; the VM was stopped"
       match String.fromUTF8? bytes with
       | some text => pure text
       | none => toolError "firth-vm: the answer is not UTF-8"

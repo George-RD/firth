@@ -100,8 +100,11 @@ private def str (label : String) (value : Option Json) : Except String (Option S
   | none => pure none
   | some (.str text) =>
       -- A control character (a newline, say) in a name could forge a result
-      -- line, so none is accepted.
-      if text.trimAscii.isEmpty || text.toList.any (fun c => c.toNat < 32 || c.toNat == 127) then
+      -- line, so none is accepted: C0, DEL, C1 (U+0080 to U+009F, NEL
+      -- among them) and the line and paragraph separators U+2028 and
+      -- U+2029. That is every separator Python's `splitlines` knows.
+      if text.trimAscii.isEmpty || text.toList.any (fun c =>
+          c.toNat < 32 || (127 ≤ c.toNat && c.toNat ≤ 0x9F) || c.toNat == 0x2028 || c.toNat == 0x2029) then
         fail s!"{label}: expected a non-empty string with no control characters"
       else pure (some text)
   | some _ => fail s!"{label}: expected a non-empty string with no control characters"

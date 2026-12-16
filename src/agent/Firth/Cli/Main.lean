@@ -70,9 +70,11 @@ run     Checks and compiles the program, runs <word> on the Rust VM, and
         Only pure programs run: a run whose world observation shows an effect
         is reported as a tool failure, as is a malformed answer from the VM.
         The VM, with every process it started that stays in its process
-        group, is killed after 60 seconds, or once its answer passes 64 MiB,
-        and firth then exits at once. Current limits of the VM's conformance
-        executor, which run and test use: --fuel is a step budget from 0 to 1000000 (default
+        group, is killed after 60 seconds, or once its answer or error output
+        passes 64 MiB; firth goes on once the group is killed and reaped. It makes a
+        temporary directory under $TMPDIR (else $TMP, $TEMP, /tmp) per run. run
+        and test use the VM's conformance executor. Its limits: in run,
+        --fuel is a step budget from 0 to 1000000 (default
         100000); the VM refuses a request over 1 MiB, a body over 4096
         instructions, more than 4096 words and call depth over 256.
 
@@ -101,8 +103,9 @@ Exit status:
       type for it, or the fuel ran out, which is inconclusive)
   67  test: the executors disagreed on a case
   69  tool failure: a file or case file could not be read, the VM is missing,
-      failed, ran past 60 seconds or answered more than 64 MiB, an executor's
-      answer was malformed, a run the comparison cannot judge, or an internal
+      failed, ran past 60 seconds or gave an answer or error output over 64
+      MiB, no temporary directory could be made, an executor's answer was
+      malformed, a run the comparison cannot judge, or an internal
       error
   70  run: the program trapped (a fault, or the fuel ran out)
   141 a write to standard output failed because it was closed (for example,
@@ -200,13 +203,18 @@ def checkout : IO (Option System.FilePath) := do
   pure (app.parent >>= (·.parent) >>= (·.parent) >>= (·.parent))
 
 /-- The `firth-vm` to run: `--vm`, else `FIRTH_VM`, else the checkout's
-release build, else its debug build. Never builds anything. -/
+release build, else its debug build. Never builds anything. A relative path
+is made absolute against the current directory, so the file checked here is
+the one run (the shell would search `PATH` for a bare name). -/
 def findVm (explicit : Option String) : IO String := do
   let named ← match explicit with
     | some path => pure (some (path, "--vm"))
     | none => pure ((← IO.getEnv "FIRTH_VM").map (·, "FIRTH_VM"))
   if let some (path, origin) := named then
-    if (← System.FilePath.pathExists path) && !(← System.FilePath.isDir path) then return path
+    if (← System.FilePath.pathExists path) && !(← System.FilePath.isDir path) then
+      let file : System.FilePath := path
+      let cwd ← IO.currentDir
+      return (if file.isAbsolute then file else cwd / file).toString
     throw <| IO.userError s!"{origin} names {path}, which is not a file"
   let some root ← checkout | throw <| IO.userError "cannot locate the firth executable"
   for profile in ["release", "debug"] do
