@@ -1,4 +1,5 @@
 import Lean.Data.Json
+import agent.Firth.Agent.JsonMembers
 
 /-!
 The agreement check `firth test` applies to the three executors of one case:
@@ -102,7 +103,10 @@ private def nonNegative? (value : Option Json) : Option Nat :=
   | none => none
 
 /-- Port of `validate_portable_stack`: every value is a literal of type int,
-bool, seq-int or seq-bool with a well-formed payload. -/
+bool, seq-int, seq-bool or text with a well-formed payload. A text payload
+must be in its one portable form (`Firth.Agent.textJson`): a string, or
+`{"bytes": [...]}` only for bytes that are not UTF-8, so equal texts compare
+equal as JSON. -/
 def validatePortableStack (stack : Json) (label : String) : Except String Unit := do
   let some items := asArray? stack | fail s!"{label}: stack is not an array"
   for (value, index) in items.zipIdx do
@@ -115,7 +119,7 @@ def validatePortableStack (stack : Json) (label : String) : Except String Unit :
     if !hasExactly value ["kind", "literal"] then fail s!"{field}: malformed result value envelope"
     let some literal := member value "literal" | fail s!"{field}: malformed result literal"
     let some (.str literalType) := member literal "type" | fail s!"{field}: malformed result literal"
-    if !["int", "bool", "seq-int", "seq-bool"].contains literalType then
+    if !["int", "bool", "seq-int", "seq-bool", "text"].contains literalType then
       fail s!"{field}: unsupported result literal type {literalType}"
     if !hasExactly literal ["type", "value"] then fail s!"{field}: malformed result literal envelope"
     let payload := (member literal "value").getD .null
@@ -135,6 +139,12 @@ def validatePortableStack (stack : Json) (label : String) : Except String Unit :
         | some xs => if !xs.all (fun x => x matches .bool _) then
             fail s!"{field}: Seq Bool payload must be an array of booleans"
         | none => fail s!"{field}: Seq Bool payload must be an array of booleans"
+    | "text" =>
+        let canonicalText := match Firth.Agent.decodeTextJson field payload with
+          | .ok bytes => Firth.Agent.textJson bytes == payload
+          | .error _ => false
+        if !canonicalText then
+          fail s!"{field}: Text payload must be a UTF-8 string, or \{\"bytes\": [...]} for bytes that are not UTF-8"
     | _ =>
         if !(payload matches .bool _) then fail s!"{field}: Boolean payload must be true or false"
 

@@ -64,7 +64,11 @@ check   Checks the program and every file it imports, then compiles every
 run     Checks and compiles the program, runs <word> on the Rust VM, and
         prints the final stack as one JSON array, bottom to top. --stack gives
         the starting stack the same way (default []): integers, true/false,
-        and arrays of either (a Seq Int or Seq Bool). It runs the VM only, not
+        arrays of either (a Seq Int or Seq Bool), and strings (a Text, its
+        UTF-8 bytes) or {\"bytes\": [...]} for a Text of any bytes; a string
+        with a lone surrogate escape names no bytes and is refused. A Text
+        result prints as a string when its bytes are UTF-8, otherwise as
+        {\"bytes\": [...]}. It runs the VM only, not
         the Lean executors; use `firth test` to compare them. The stack is
         printed on stdout; a refusal, a trap and every error go to stderr.
         Only pure programs run: a run whose world observation shows an effect
@@ -295,6 +299,12 @@ def check (options : Options) : CliM UInt32 := do
 /-- Parses `--stack` and checks it against the entry's declared inputs. -/
 def startingStack (elaboration : Json) (entry : String) (text : String) : CliM (List Json) := do
   if let .error error := integerNumbersOnly text then stop exitUsage s!"--stack: {error}"
+  -- Refuses a duplicate member and a string with a lone surrogate escape,
+  -- which names no bytes (Lean's reader would turn it into U+FFFD).
+  match Firth.Agent.rejectDuplicateMembers text with
+  | .ok () => pure ()
+  | .error .duplicate => stop exitUsage "--stack: a JSON object has a duplicate member"
+  | .error .malformed => stop exitUsage "--stack: not JSON, or a string holds a lone surrogate escape"
   let json ← match Json.parse text with
     | .ok json => pure json
     | .error error => stop exitUsage s!"--stack: not JSON ({error})"

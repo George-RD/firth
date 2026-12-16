@@ -96,11 +96,13 @@ gate's `adapter` does. -/
 def parseResponse (label requestId : String) (output : String) : IO Json := do
   -- As the gate reads an answer with Python's `json`: a repeated member is
   -- refused rather than resolved, and `2e0` is a float, never an integer.
+  -- The number check comes first, so a float gets its own message rather
+  -- than the scanner's "not JSON".
+  if let .error error := integerNumbersOnly output then toolError s!"{label}: response: {error}"
   match Firth.Agent.rejectDuplicateMembers output with
   | .ok () => pure ()
   | .error .duplicate => toolError s!"{label}: response has a duplicate JSON member"
   | .error .malformed => toolError s!"{label}: response is not JSON"
-  if let .error error := integerNumbersOnly output then toolError s!"{label}: response: {error}"
   let json ← match Json.parse output with
     | .ok json => pure json
     | .error error => toolError s!"{label}: response is not JSON ({error})"
@@ -187,7 +189,15 @@ private def literal (type : String) (value : Json) : Json :=
 /-- Port of `initial_values`: plain JSON values as portable literals. An array
 is a sequence, `seq-bool` when its items are Booleans and `seq-int` when they
 are integers. An empty array takes the type at its position in `types` when
-that is `seq-bool`, and is `seq-int` otherwise. -/
+that is `seq-bool`, and is `seq-int` otherwise. A string, or
+`{"bytes": [...]}` with bytes from 0 to 255, is a `text`, written in its one
+portable form (`Firth.Agent.textJson`): a string when the bytes are UTF-8.
+The JSON text must already have passed `rejectDuplicateMembers`, which
+refuses a lone surrogate escape (Lean's own reader would make it U+FFFD). -/
+private def useValues : String :=
+  "use booleans, signed 64-bit integers, arrays of one of those, strings, " ++
+    "or {\"bytes\": [...]} with bytes from 0 to 255"
+
 def initialValues (values : Json) (types : List String := []) (label := "initial stack") :
     Except String (List Json) := do
   let some items := asArray? values | .error s!"{label}: expected a JSON array"
@@ -195,15 +205,21 @@ def initialValues (values : Json) (types : List String := []) (label := "initial
   for (value, index) in items.zipIdx do
     let kind ← match value with
       | .bool _ => pure "bool"
+      | .str _ | .obj _ => pure "text"
       | .arr elements =>
           let elements := elements.toList
           if !elements.isEmpty && elements.all (· matches .bool _) then pure "seq-bool"
           else if elements.all inRange then
             pure (if elements.isEmpty && types[index]? == some "seq-bool" then "seq-bool" else "seq-int")
-          else .error s!"{label}: use booleans, signed 64-bit integers, or arrays of one of those"
+          else .error s!"{label}: {useValues}"
       | value =>
           if inRange value then pure "int"
-          else .error s!"{label}: use booleans, signed 64-bit integers, or arrays of one of those"
+          else .error s!"{label}: {useValues}"
+    let value ← if kind == "text" then
+        match Firth.Agent.decodeTextJson label value with
+        | .ok bytes => pure (Firth.Agent.textJson bytes)
+        | .error _ => .error s!"{label}: {useValues}"
+      else pure value
     encoded := encoded ++ [literal kind value]
   pure encoded
 
@@ -249,7 +265,7 @@ def validateInitialStack (elaboration : Json) (entry : String) (stack : List Jso
       value := literal "seq-bool" (.arr #[])
     let actual := match type with
       | "int" => "Int" | "bool" => "Bool" | "seq-int" => "Seq Int" | "seq-bool" => "Seq Bool"
-      | other => other
+      | "text" => "Text" | other => other
     if expected != base actual then
       .error s!"entry {entry}: initial stack type mismatch; the input is declared as `{firthType expected}`, but the case gives `{actual}`"
     result := result ++ [value]

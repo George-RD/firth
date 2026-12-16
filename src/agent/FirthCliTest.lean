@@ -106,7 +106,7 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
       " 1 | : main (forall ρ; ρ -- ρ n:Int^many) missing-word ;",
       "   |                                      ^^^^^^^^^^^^",
       "  word: main",
-      "  hint: Define it (definitions may appear in any order), fix the spelling, or bind it as a local with `locals { name } { ... }`. Primitives are written with `prim`: `prim +`, `prim -`, `prim *`, `prim <`, `prim =`, `prim <=`, `prim >`, `prim >=`, `prim div`, `prim mod`, `prim and`, `prim or`, `prim not`, `prim seq-int.empty`, `prim seq-int.len`, `prim seq-int.at`, `prim seq-int.push`, `prim seq-int.set`, `prim seq-bool.empty`, `prim seq-bool.len`, `prim seq-bool.at`, `prim seq-bool.push`, `prim seq-bool.set`, `prim send`. A definition looks like `: name (forall ρ; ρ n:Int^many -- ρ r:Int^many) body;`.",
+      "  hint: Define it (definitions may appear in any order), fix the spelling, or bind it as a local with `locals { name } { ... }`. Primitives are written with `prim`: `prim +`, `prim -`, `prim *`, `prim <`, `prim =`, `prim <=`, `prim >`, `prim >=`, `prim div`, `prim mod`, `prim and`, `prim or`, `prim not`, `prim seq-int.empty`, `prim seq-int.len`, `prim seq-int.at`, `prim seq-int.push`, `prim seq-int.set`, `prim seq-bool.empty`, `prim seq-bool.len`, `prim seq-bool.at`, `prim seq-bool.push`, `prim seq-bool.set`, `prim text.len`, `prim text.at`, `prim text.slice`, `prim text.concat`, `prim text.eq`, `prim text.lt`, `prim text.to-bytes`, `prim text.from-bytes`, `prim send`. A definition looks like `: name (forall ρ; ρ n:Int^many -- ρ r:Int^many) body;`.",
       "  code: firth.name.unresolved",
       "",
       "src/agent/cli-fixtures/name-error.firth: refused (1 error)"]))
@@ -415,6 +415,41 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
     let vm ← planted name sed
     let _ ← expectRun counter s!"run on a planted VM answer ({name})" ["run", "examples/mvp/double.firth",
       "--entry", "main", "--stack", "[21]", "--vm", vm.toString] 69 (stdout := some "") (stderr := some message)
+  -- Text. The expected results in `text.cases.json` are written by hand.
+  let _ ← expectRun counter "test the Text cases" ["test", "src/agent/cli-fixtures/text.cases.json"] 0
+  let text := "src/agent/cli-fixtures/text.firth"
+  let _ ← expectRun counter "run with Text bytes that are UTF-8: printed as a string" ["run", text,
+    "--entry", "same", "--stack", "[{\"bytes\": [104, 105]}]"] 0 (stdout := some "[\"hi\"]\n")
+  let _ ← expectRun counter "run with Text bytes that are not UTF-8: printed as bytes" ["run", text,
+    "--entry", "same", "--stack", "[{\"bytes\": [255]}]"] 0 (stdout := some "[{\"bytes\":[255]}]\n")
+  let _ ← expectRun counter "run with a surrogate pair: four bytes" ["run", text,
+    "--entry", "len", "--stack", "[\"\\ud83d\\ude00\"]"] 0 (stdout := some "[4]\n")
+  let _ ← expectRun counter "run with a lone surrogate is refused" ["run", text,
+    "--entry", "len", "--stack", "[\"\\ud800\"]"] 64 (stdout := some "")
+    (stderr := some "firth: --stack: not JSON, or a string holds a lone surrogate escape\nRun `firth help` for usage.\n")
+  for (label, value) in [("a byte over 255", "[{\"bytes\": [256]}]"), ("another member", "[{\"bytes\": [1], \"x\": 2}]"),
+      ("a byte that is not an integer", "[{\"bytes\": [true]}]")] do
+    let _ ← expectRun counter s!"run with Text bytes holding {label} is refused" ["run", text,
+      "--entry", "len", "--stack", value] 64 (stdout := some "")
+      (stderr := some "firth: --stack: initial stack: use booleans, signed 64-bit integers, arrays of one of those, strings, or {\"bytes\": [...]} with bytes from 0 to 255\nRun `firth help` for usage.\n")
+  let _ ← expectRun counter "run with a Text where an Int is declared" ["run", "examples/mvp/double.firth",
+    "--entry", "main", "--stack", "[\"hi\"]"] 64 (stdout := some "")
+    (stderr := some "firth: entry main: initial stack type mismatch; the input is declared as `Int`, but the case gives `Text`\nRun `firth help` for usage.\n")
+  -- A VM answer with a Text in a form that is not its one portable form.
+  let textVm := root / ".lake" / "build" / "firth-cli-test-text-form-vm.sh"
+  IO.FS.writeFile textVm s!"#!/bin/sh\n\"{real}\" vm-run | sed 's/\"value\":\"hi\"/\"value\":\{\"bytes\":[104,105]}/'\n"
+  IO.setAccessRights textVm { user := { read := true, write := true, execution := true } }
+  let textRun ← expectRun counter "run on a VM answer with Text bytes that are UTF-8" ["run", text,
+    "--entry", "same", "--stack", "[\"hi\"]", "--vm", textVm.toString] 69 (stdout := some "")
+  expectThat counter "run on a VM answer with Text bytes that are UTF-8: the reason"
+    ((textRun.stderr.splitOn "Text payload must be a UTF-8 string, or {\"bytes\": [...]} for bytes that are not UTF-8").length == 2)
+    textRun.stderr
+  -- In `test` the VM's answer differs from the target semantics' "hi": a
+  -- disagreement.
+  let textTest ← expectRun counter "test on a VM answer with Text bytes that are UTF-8" ["test",
+    "src/agent/cli-fixtures/text.cases.json", "--vm", textVm.toString] 67
+  expectThat counter "test on a VM answer with Text bytes that are UTF-8: a disagreement"
+    ((textTest.stdout.splitOn "\n").any (·.startsWith "DIFF  UTF-8 bytes print as a string: ")) textTest.stdout
   let dupTest ← planted "duplicate-test" "s/\"status\":\"success\"/\"status\":\"success\",\"status\":\"success\"/"
   let dup ← expectRun counter "test on a VM answer with a duplicate member" ["test",
     "src/agent/cli-fixtures/agree.cases.json", "--vm", dupTest.toString] 69
@@ -691,7 +726,7 @@ private def commands (counter : IO.Ref Nat) : IO Unit := do
       fun text => (help.stdout.splitOn text).length > 1) help.stdout
   let _ ← expectRun counter "--help" ["--help"] 0
   let _ ← expectRun counter "--version" ["--version"] 0
-    (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.8, target 0.1)\n")
+    (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.9, target 0.1)\n")
   let _ ← expectRun counter "no command" [] 64 (stdout := some "")
   let _ ← expectRun counter "unknown command" ["build", "x.firth"] 64 (stdout := some "")
   let _ ← expectRun counter "unknown option" ["check", "--stack", "[]", "x.firth"] 64 (stdout := some "")
@@ -915,11 +950,15 @@ private def caseFormat (counter : IO.Ref Nat) : IO Unit := do
     ("{\"schema\":\"firth.cases.v1\",\"comment\":\"" ++ String.ofList (List.replicate (1024 * 1024) 'x') ++
       "\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[],\"expect\":[1]}]}")
   expectThat counter "case file: an expected stack that is not portable is named as the expected stack"
-    (decode "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[],\"expect\":[\"x\"]}]}" matches
-      .error "cases[0].expect: use booleans, signed 64-bit integers, or arrays of one of those")
+    (decode "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[],\"expect\":[null]}]}" matches
+      .error "cases[0].expect: use booleans, signed 64-bit integers, arrays of one of those, strings, or {\"bytes\": [...]} with bytes from 0 to 255")
+  -- A Text in an expected stack is accepted; `text.cases.json` checks what
+  -- it is compared as.
+  expectThat counter "case file: a Text in an expected stack is accepted"
+    (decode "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[\"x\"],\"expect\":[{\"bytes\":[120]}]}]}" matches .ok _)
   expectThat counter "case file: a stack that is not portable is named as the stack"
     (decode "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[null],\"expect\":[1]}]}" matches
-      .error "cases[0].stack: use booleans, signed 64-bit integers, or arrays of one of those")
+      .error "cases[0].stack: use booleans, signed 64-bit integers, arrays of one of those, strings, or {\"bytes\": [...]} with bytes from 0 to 255")
   let legacy := decode "{\"schema\":\"firth.tests.v1\",\"source\":\"p.firth\",\"cases\":[{\"name\":\"a\",\"entry\":\"m\",\"stack\":[1],\"expected_stack\":[2]}]}"
   let legacyRead : Bool := match legacy with
     | .ok suite => suite.cases.all (fun c => c.expect matches .stack _)

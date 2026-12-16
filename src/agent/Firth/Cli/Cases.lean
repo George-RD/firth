@@ -44,8 +44,8 @@ such names would be the same), `source` (unless the file gives one) and `fuel` (
 
 Unknown and duplicate members are refused, as is a case with no expected
 outcome or with two, a number with a fraction or an exponent, a stack or
-expected stack that is not booleans, signed 64-bit integers or arrays of one of
-those, and a file over 1 MiB. Each of these makes the whole file malformed, so
+expected stack that is not booleans, signed 64-bit integers, arrays of one of
+those, strings or `{"bytes": [...]}` (a Text), and a file over 1 MiB. Each of these makes the whole file malformed, so
 no case runs. The earlier suite format `firth.tests.v1` (`source`,
 and cases with `name`, `entry`, `stack`, `expected_stack`) is read too, each
 case meaning `expect`.

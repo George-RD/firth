@@ -1,0 +1,25 @@
+\ Text through `firth`: inputs as strings or `{"bytes": [...]}`, results in
+\ their one portable form (a string when the bytes are UTF-8).
+: same
+  (forall ρ; ρ t:Text^many -- ρ t:Text^many)
+  0 drop;
+
+: len
+  (forall ρ; ρ t:Text^many -- ρ n:Int^many)
+  prim text.len;
+
+: join
+  (forall ρ; ρ a:Text^many b:Text^many -- ρ r:Text^many)
+  prim text.concat;
+
+: slice
+  (forall ρ; ρ t:Text^many start:Int^many end:Int^many -- ρ r:Text^many)
+  prim text.slice;
+
+: from-bytes
+  (forall ρ; ρ xs:Seq Int^many -- ρ r:Text^many)
+  prim text.from-bytes;
+
+: greet
+  (forall ρ; ρ -- ρ t:Text^many)
+  "héllo";
