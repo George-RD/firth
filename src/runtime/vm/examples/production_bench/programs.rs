@@ -1,0 +1,212 @@
+// Hand-written kernel programs for the production executor's benchmarks and
+// agreement tests. They are written in the shape the compiler emits (`PICK`
+// to read a value that is used again, `ROLL` and `SWAP` to move one that is
+// not), as dictionary rows for `decode_fixture_line`, with whitespace-separated
+// tokens and `[ ... ]` for a quotation. Each benchmark's expected result is
+// computed independently (`expected_*`), not by either executor.
+//
+// This file is shared by `examples/production_bench/main.rs` and
+// `src/tests_production.rs`, so it uses nothing but `alloc`/`std` strings.
+
+/// `sum-to` exactly as `firthCompile` lowers `examples/programs/sum-to.firth`:
+/// a tail-recursive scalar loop, `n -- 1 + 2 + ... + n`.
+pub const SUM_TO: &[(&str, &str)] = &[
+    ("main", "pushi:0 swap word:sum_hacc"),
+    (
+        "sum_hacc",
+        "dup pushi:0 prim:eqInt pushq:[ drop ] \
+         pushq:[ dup pushi:1 prim:subInt pushq:[ prim:addInt ] dip word:sum_hacc ] if",
+    ),
+];
+
+/// `fill`: `xs n -- xs'`, appending n-1, n-2, ..., 0. The sequence is held
+/// once (moved by `SWAP`, never copied), so each append is constant time.
+pub const FILL: (&str, &str) = (
+    "fill",
+    "dup pushi:0 prim:eqInt pushq:[ drop ] \
+     pushq:[ pushi:1 prim:subInt swap pick:1 prim:intSeqPush swap word:fill ] if",
+);
+
+/// Insertion sort of `n-1, ..., 0` (reversed input, the worst case): `n -- xs`.
+/// Reading an element needs a copy of the sequence (`PICK`), because
+/// `intSeqAt` consumes the sequence it reads; this is the language's cost,
+/// not the executor's.
+pub const SORT: &[(&str, &str)] = &[
+    (
+        "main",
+        "prim:intSeqEmpty swap word:fill pushi:1 word:sort_hfrom",
+    ),
+    FILL,
+    (
+        "sort_hfrom",
+        "dup pick:2 prim:intSeqLen prim:ltInt \
+         pushq:[ dup roll:2 swap word:sink swap pushi:1 prim:addInt word:sort_hfrom ] \
+         pushq:[ drop ] if",
+    ),
+    (
+        "sink",
+        "pushi:0 pick:1 prim:ltInt \
+         pushq:[ pick:1 pick:1 pushi:1 prim:subInt prim:intSeqAt \
+                 pick:2 pick:2 prim:intSeqAt \
+                 pick:1 pick:1 prim:gtInt \
+                 pushq:[ roll:3 pick:3 pushi:1 prim:subInt roll:2 prim:intSeqSet \
+                         pick:2 roll:2 prim:intSeqSet swap pushi:1 prim:subInt word:sink ] \
+                 pushq:[ drop drop drop ] if ] \
+         pushq:[ drop ] if",
+    ),
+];
+
+/// The sieve of Eratosthenes on a `Seq Bool`, then a count of the primes
+/// below n: `n -- count`.
+pub const SIEVE: &[(&str, &str)] = &[
+    (
+        "main",
+        "prim:boolSeqEmpty swap word:trues \
+         pushi:0 pushb:false prim:boolSeqSet pushi:1 pushb:false prim:boolSeqSet \
+         pushi:2 word:sieve_hfrom pushi:0 pushi:0 word:count",
+    ),
+    (
+        "trues",
+        "dup pushi:0 prim:eqInt pushq:[ drop ] \
+         pushq:[ pushi:1 prim:subInt swap pushb:true prim:boolSeqPush swap word:trues ] if",
+    ),
+    (
+        "cross",
+        "pick:1 pick:3 prim:boolSeqLen prim:ltInt \
+         pushq:[ roll:2 pick:2 pushb:false prim:boolSeqSet roll:2 roll:2 \
+                 dup roll:2 prim:addInt swap word:cross ] \
+         pushq:[ drop drop ] if",
+    ),
+    (
+        "sieve_hfrom",
+        "dup dup prim:mulInt pick:2 prim:boolSeqLen prim:ltInt \
+         pushq:[ pick:1 pick:1 prim:boolSeqAt \
+                 pushq:[ swap pick:1 dup prim:mulInt pick:2 word:cross swap ] pushq:[ ] if \
+                 pushi:1 prim:addInt word:sieve_hfrom ] \
+         pushq:[ drop ] if",
+    ),
+    (
+        "count",
+        "dup pick:3 prim:boolSeqLen prim:ltInt \
+         pushq:[ pick:2 pick:1 prim:boolSeqAt \
+                 pushq:[ swap pushi:1 prim:addInt swap ] pushq:[ ] if \
+                 pushi:1 prim:addInt word:count ] \
+         pushq:[ drop swap drop ] if",
+    ),
+];
+
+/// The sum of a sequence of n elements (`n-1, ..., 0`): `n -- sum`. Each
+/// read copies the sequence, as in `SORT`.
+pub const SEQ_SUM: &[(&str, &str)] = &[
+    (
+        "main",
+        "prim:intSeqEmpty swap word:fill pushi:0 pushi:0 word:sum_hseq",
+    ),
+    FILL,
+    (
+        "sum_hseq",
+        "dup pick:3 prim:intSeqLen prim:ltInt \
+         pushq:[ pick:2 pick:1 prim:intSeqAt roll:2 prim:addInt swap \
+                 pushi:1 prim:addInt word:sum_hseq ] \
+         pushq:[ drop swap drop ] if",
+    ),
+];
+
+/// Per-operation timing on a sequence held once: `n k -- xs` builds n
+/// elements, then runs k iterations of the operation in `body`.
+pub fn sequence_operation(body: &str) -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "main",
+            String::from("prim:intSeqEmpty roll:2 word:fill swap word:repeat"),
+        ),
+        (FILL.0, String::from(FILL.1)),
+        (
+            "repeat",
+            format!(
+                "dup pushi:0 prim:eqInt pushq:[ drop ] \
+                 pushq:[ pushi:1 prim:subInt {body} word:repeat ] if"
+            ),
+        ),
+    ]
+}
+
+/// `xs k -- xs' k`: replaces element 0 with k.
+pub const SET_BODY: &str = "swap pushi:0 pick:2 prim:intSeqSet swap";
+/// `xs k -- xs' k`: appends k.
+pub const PUSH_BODY: &str = "swap pick:1 prim:intSeqPush swap";
+/// `xs k -- xs k`: reads element 0 of a copy (`intSeqAt` consumes its input).
+pub const READ_BODY: &str = "pick:1 pushi:0 prim:intSeqAt drop";
+
+/// Non-tail recursion n deep: `n -- n`, one frame per level.
+pub const DEEP: &[(&str, &str)] = &[(
+    "main",
+    "dup pushi:0 prim:eqInt pushq:[ ] \
+     pushq:[ pushi:1 prim:subInt word:main pushi:1 prim:addInt ] if",
+)];
+
+/// Recursion with no base case and no tail call.
+pub const RUNAWAY: &[(&str, &str)] = &[("main", "pushi:1 word:main prim:addInt")];
+
+pub fn expected_sum_to(n: i64) -> i64 {
+    n * (n + 1) / 2
+}
+
+pub fn expected_sorted(n: i64) -> Vec<i64> {
+    (0..n).collect()
+}
+
+pub fn expected_prime_count(n: i64) -> i64 {
+    (2..n)
+        .filter(|candidate| {
+            (2..*candidate)
+                .take_while(|d| d * d <= *candidate)
+                .all(|d| candidate % d != 0)
+        })
+        .count() as i64
+}
+
+pub fn expected_seq_sum(n: i64) -> i64 {
+    n * (n - 1) / 2
+}
+
+/// Turns whitespace-separated tokens into the comma-separated form of a
+/// fixture row.
+pub fn fixture_tokens_of(code: &str) -> String {
+    let mut out = String::new();
+    for token in code.split_whitespace() {
+        if token != "]" && !out.is_empty() && !out.ends_with('[') {
+            out.push(',');
+        }
+        out.push_str(token);
+    }
+    out
+}
+
+/// A `decode_fixture_line` row running `main` of `words` on `stack`.
+pub fn fixture_row<S: AsRef<str>>(words: &[(&str, S)], stack: &[i64]) -> String {
+    let main = words
+        .iter()
+        .find(|(name, _)| *name == "main")
+        .map(|(_, code)| fixture_tokens_of(code.as_ref()))
+        .unwrap_or_default();
+    let dictionary: Vec<String> = words
+        .iter()
+        .filter(|(name, _)| *name != "main")
+        .map(|(name, code)| format!("{name}={}", fixture_tokens_of(code.as_ref())))
+        .collect();
+    let stack: Vec<String> = stack.iter().map(|value| value.to_string()).collect();
+    format!(
+        "bench|{}|{}|{main}|terminal|-|0|-|0",
+        if stack.is_empty() {
+            String::from("-")
+        } else {
+            stack.join(",")
+        },
+        if dictionary.is_empty() {
+            String::from("-")
+        } else {
+            dictionary.join(";")
+        },
+    )
+}

@@ -563,3 +563,121 @@ compiler's vocabulary: `admission=structural-digest-recheck`,
 Image checks are structural, the evidence digests name payloads the VM never
 sees, and a published patch is exactly as trusted as the caller's verifier (§6).
 The label states this; it does not change it.
+
+### Production executor
+
+Everything above describes the conformance executor: the oracle the gates
+compare with the Lean reference and target semantics, with its trace, frame
+reports, per-step rollback, `MAX_CALL_DEPTH` and `MAX_FUEL`. The crate also
+has a production executor (`execute_production`, `ProductionProgram`, and
+`vm-run` with `"executor": "production"`) over the same decoded image,
+`Value` type and primitive registry. It resolves words and primitives to
+indices once at load, keeps frames on a heap stack (so recursion depth is not
+bounded by the native stack), records no trace, copies no stack per step and
+counts cost as numbers. A literal quotation is held by index and a composed
+one by its code ranges and captures; a capture read for the last time in its
+frame is moved rather than copied. Its limits are options, not constants: a
+step limit (default: none), a frame budget (default
+`DEFAULT_PRODUCTION_MAX_FRAMES`, 2^20 frames, the running one included) and a
+value-stack budget (default `DEFAULT_PRODUCTION_MAX_STACK`, 2^22 values,
+counting values set aside by `dip`). Reaching one is a reported stop with its
+own status (`step-limit`, `frame-limit` or `stack-limit`) and the stack before
+the instruction that would have passed it, not a trap. The default stack
+budget is 160 MiB of slots at its final size; a run measured to the
+`stack-limit` stop at 4,194,304 values peaked at about 420 MB resident,
+because the slot vector grows by doubling and the final stack is exported as
+a second copy.
+
+These limits do not bound everything, and two kinds of run still end the
+process instead of stopping with a status:
+
+- There is no memory limit. The bytes of sequences and of composed
+  quotations are bounded only by the allocator, and their growth aborts the
+  process (or has it killed) when memory runs out. `main: pushi:1 quote
+  word:lp; lp: dup compose word:lp` doubles a quotation each step and exhausts
+  memory well inside a 200-step limit (measured: killed at about 11 GB
+  resident; the conformance executor is killed the same way), and `dup` of a
+  100,000-element sequence in a loop exhausts it under the default limits
+  (measured: killed at about 13 GB resident, far below the stack budget).
+- Deeply nested values exhaust the native stack. Building, exporting,
+  measuring and dropping a composed quotation recurse over its nesting, so
+  `main: pushi:1 word:q; q: quote word:q` under a step limit of 30,000 or
+  40,000 aborts with a native stack overflow on the 8 MiB main thread
+  (measured on both). In a release build the conformance executor finishes
+  the same input with `fuel-exhausted` at both budgets (measured; about
+  850 MB resident, and over a minute at 40,000); in a debug build it
+  overflows the native stack too (seen in review at fuel 30,000, after
+  43 s).
+
+Both are open in `meta/todos/todo.vm-production-executor.md`.
+
+For a run that reaches none of either executor's own bounds (the
+conformance executor's `MAX_CALL_DEPTH` and `MAX_FUEL`, the production
+executor's frame and stack budgets) and no allocation failure, its observable
+results are the conformance executor's: the same final stack,
+the same trap code and subcode with the stack the conformance executor
+reports at that fault, the same step, target and kernel cost, and the same
+World observation; a conformance run that exhausts its fuel stops at the same
+point under an equal step limit. Instead of copying the stack, each
+instruction is validated before it changes anything; a primitive's scalar
+inputs are copied for undo, and the default sequence primitives are guarded
+(an index outside the sequence is found, and room for a push reserved, before
+the handler takes its inputs). It reports no frames and no trace, and a trap
+found when a frame or the run ends (an unconsumed linear capture or a linear
+value left on the stack) carries no location. An allocation failure is
+reported as `resource-fault`/`allocation-failure` where it reserves the value
+stack, the frame stack or room in a sequence; other allocations (building a
+composed quotation, copying a sequence) abort the process on exhaustion, as
+above, and the conformance executor's rollback of an allocation failure
+inside a tail chain to the transferring instruction is not reproduced.
+
+`vm-run` selects the production executor with an optional request member
+`executor`. Absent, or `"conformance"`, the request is the
+`firth.vm-execution.v1` request above, `fuel` required, and the response is
+the `firth.observation.v1` response, unchanged. With `"executor":
+"production"` the request carries no `fuel` (a `fuel` member is refused with
+`invalid-request`) and may carry `limits`, an object with any of `steps`,
+`frames` and `stack`, each a non-negative integer; an absent member keeps the
+default above (no step limit). A production request without
+`limits.steps` therefore has no bound on run time: a program that does not
+terminate never returns, so the caller passes a step limit or enforces its
+own timeout. `limits` without `"executor": "production"`,
+an unknown member of `limits` and an unknown executor are refused with
+`invalid-request`. The production response is its own document, not a
+`firth.observation.v1` observation, with these members in this order:
+
+- `request_id`, echoed;
+- `executor`: `"production"`;
+- `status`: `"success"`, `"trap"` or `"limit"`;
+- `stack`: the final stack, or the stack before the faulting or stopping
+  instruction, in the observation's value grammar;
+- `cost`: `steps`, `total` and `kernel`, as in an observation;
+- `trap` and `trap_subcode`: the conformance executor's trap code and
+  subcode for a trap, otherwise `null`;
+- `location`: for a trap with a faulting instruction, `word`, `pc` and
+  `image_version` of that instruction (the top frame the conformance
+  response's `frames` reports), otherwise `null`. The production executor
+  keeps no saved stacks or capture slots per frame, so it reports this
+  location rather than a `frames` array, which would have to leave those
+  members out;
+- `limit`: `"step-limit"`, `"frame-limit"` or `"stack-limit"` for a limit,
+  otherwise `null`;
+- `world_observation`, as in an observation;
+- `verification`: the same `firth.vm-verification.v1` label as an
+  observation.
+
+The production executor is trusted and tested against the conformance
+executor, not proved (`specs/tcb-boundary.toml`, part
+`rust-vm-production-executor`): every unit test that runs an image through
+`execute_diagnostic_entry` or `execute_report_entry` compares the two, a
+corpus of whole programs and a seeded generator of structured programs
+compare them in the crate's tests, and
+`tools/loop/check_vm_executor_agreement.py` compares them on every case of
+`examples/programs/cases.json` and `examples/mvp/*.tests.json`, the MVP
+applications and the other `examples/mvp` programs, the S5 protocol handler,
+and the 30 of the inventory acceptance corpus's 53 cases that reach Firth
+(through the allocator and through the policy-change client of each case's
+policy; the other 23 are answered by the host alone and run on neither
+executor), and checks the production result against each case's written
+expected one.
+No theorem is about it.

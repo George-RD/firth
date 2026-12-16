@@ -1,0 +1,996 @@
+    // The production executor against the conformance executor, and against
+    // expected results written independently of both (AGENTS.md rule 10).
+
+    #[allow(dead_code)]
+    mod production_programs {
+        include!("../examples/production_bench/programs.rs");
+    }
+    use production_programs as bench;
+
+    fn production_image<S: AsRef<str>>(words: &[(&str, S)]) -> Image {
+        decode_fixture_line(&bench::fixture_row(words, &[]))
+            .expect("well-formed program")
+            .image
+    }
+
+    fn seq_int(values: &[i64]) -> Value {
+        Value::PrimitiveValue {
+            tag: SEQ_INT_TAG,
+            bytes: values.iter().flat_map(|value| value.to_le_bytes()).collect(),
+        }
+    }
+
+    /// One corpus case: an image, an entry, an initial stack and, where one
+    /// was written, the expected final stack.
+    struct ProductionCase {
+        name: String,
+        image: Image,
+        entry: String,
+        stack: Vec<Value>,
+        expected: Option<Vec<Value>>,
+        /// The trap code a fault case must stop with, written by hand.
+        trap: Option<&'static str>,
+        /// The faulting instruction (word, pc) a fault case must report,
+        /// written by hand.
+        location: Option<(&'static str, usize)>,
+    }
+
+    impl ProductionCase {
+        fn traps(mut self, code: &'static str) -> Self {
+            self.trap = Some(code);
+            self.expected = None;
+            self
+        }
+
+        fn at(mut self, word: &'static str, pc: usize) -> Self {
+            self.location = Some((word, pc));
+            self
+        }
+    }
+
+    // `instruction(op, operand)` is the helper in `tests_basic.rs`.
+
+    fn push_capture(index: u64) -> Instruction {
+        instruction(Op::PushCapture, Some(Operand::Capture(index)))
+    }
+
+    /// `[ PUSH_CAPTURE 0 PUSH_CAPTURE 0 ... ]` over the captures `[5]`: one
+    /// quotation body that reads the same capture twice.
+    fn reads_twice(tail: Vec<Instruction>) -> Quotation {
+        let mut code = vec![push_capture(0), push_capture(0)];
+        code.extend(tail);
+        Quotation {
+            code,
+            captures: vec![Value::Int(5)],
+            consumed: vec![false],
+        }
+    }
+
+    /// A linear value: a tag-1 primitive value.
+    fn linear() -> Value {
+        Value::PrimitiveValue {
+            tag: 1,
+            bytes: Vec::new(),
+        }
+    }
+
+    /// A quotation literal over one linear capture.
+    fn linear_quote(code: Vec<Instruction>) -> Quotation {
+        Quotation {
+            code,
+            captures: vec![linear()],
+            consumed: vec![false],
+        }
+    }
+
+    /// `PUSH_QUOTE` of a linear quotation literal that reads its capture.
+    fn linear_literal() -> Instruction {
+        instruction(
+            Op::PushQuote,
+            Some(Operand::Quote(linear_quote(vec![push_capture(0)]))),
+        )
+    }
+
+    /// An image of `main` alone, from instructions rather than fixture text
+    /// (which cannot write a quotation literal with captures).
+    fn main_image(code: Vec<Instruction>) -> Image {
+        decode(&encode_image(&fixture_image(vec![fixture_word("main", code)])))
+            .expect("well-formed program")
+    }
+
+    fn raw_case(name: &str, image: Image, stack: Vec<Value>, expected: Vec<Value>) -> ProductionCase {
+        ProductionCase {
+            name: String::from(name),
+            image,
+            entry: String::from("main"),
+            stack,
+            expected: Some(expected),
+            trap: None,
+            location: None,
+        }
+    }
+
+    fn case<S: AsRef<str>>(
+        name: &str,
+        words: &[(&str, S)],
+        stack: Vec<Value>,
+        expected: Option<Vec<Value>>,
+    ) -> ProductionCase {
+        ProductionCase {
+            name: String::from(name),
+            image: production_image(words),
+            entry: String::from("main"),
+            stack,
+            expected,
+            trap: None,
+            location: None,
+        }
+    }
+
+    /// Every program in this corpus runs on both executors. The kernel
+    /// fixture rows are the Lean reference's own corpus; the rest are whole
+    /// programs, faults and World uses written for this comparison.
+    fn production_corpus() -> Vec<ProductionCase> {
+        let mut cases = Vec::new();
+        for line in include_str!("../fixtures/kernel.tsv")
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        {
+            let fixture = decode_fixture_line(line).expect("valid fixture row");
+            // The Lean reference's own result, where the row states one as
+            // a stack of scalars (`quotation-many` states only a usage).
+            let expected = (fixture.outcome == "terminal")
+                .then(|| fixture_stack(&fixture.final_stack).ok())
+                .flatten();
+            cases.push(ProductionCase {
+                name: fixture.name,
+                image: fixture.image,
+                entry: String::from("main"),
+                stack: fixture.initial_stack,
+                expected,
+                trap: None,
+            location: None,
+            });
+        }
+        for n in [0, 1, 10, 2000] {
+            cases.push(case(
+                "sum-to",
+                bench::SUM_TO,
+                vec![Value::Int(n)],
+                Some(vec![Value::Int(bench::expected_sum_to(n))]),
+            ));
+        }
+        for n in [1, 2, 7, 40] {
+            cases.push(case(
+                "sort",
+                bench::SORT,
+                vec![Value::Int(n)],
+                Some(vec![seq_int(&bench::expected_sorted(n))]),
+            ));
+        }
+        for n in [2, 30, 1000] {
+            cases.push(case(
+                "sieve",
+                bench::SIEVE,
+                vec![Value::Int(n)],
+                Some(vec![Value::Int(bench::expected_prime_count(n))]),
+            ));
+        }
+        for n in [0, 5, 300] {
+            cases.push(case(
+                "seq-sum",
+                bench::SEQ_SUM,
+                vec![Value::Int(n)],
+                Some(vec![Value::Int(bench::expected_seq_sum(n))]),
+            ));
+        }
+        for n in [0, 3, 200] {
+            cases.push(case(
+                "deep",
+                bench::DEEP,
+                vec![Value::Int(n)],
+                Some(vec![Value::Int(n)]),
+            ));
+        }
+        for (name, body, expected) in [
+            ("set", bench::SET_BODY, seq_int(&[0, 1, 0])),
+            ("push", bench::PUSH_BODY, seq_int(&[2, 1, 0, 2, 1, 0])),
+            ("read", bench::READ_BODY, seq_int(&[2, 1, 0])),
+        ] {
+            cases.push(case(
+                name,
+                &bench::sequence_operation(body),
+                vec![Value::Int(3), Value::Int(3)],
+                Some(vec![expected]),
+            ));
+        }
+        // Closures as the compiler builds them: values captured by `quote`,
+        // joined by `compose`, read back by `PUSH_CAPTURE`, twice when the
+        // composed quotation is copied.
+        cases.push(case(
+            "closure",
+            &[(
+                "main",
+                "pushi:3 quote pushi:4 quote compose pushq:[ prim:addInt ] compose \
+                 dup call swap call prim:mulInt",
+            )],
+            vec![],
+            Some(vec![Value::Int(49)]),
+        ));
+        cases.push(case(
+            "closure-in-dip",
+            &[(
+                "main",
+                "pushi:5 pushi:6 quote pushq:[ pushi:1 prim:addInt ] compose dip",
+            )],
+            vec![],
+            Some(vec![Value::Int(7), Value::Int(5)]),
+        ));
+        // A composed quotation left on the stack is reported as the value
+        // the conformance executor builds.
+        cases.push(case(
+            "composed-result",
+            &[("main", "pushi:1 quote pushq:[ ] compose pushi:2 quote compose")],
+            vec![],
+            None,
+        ));
+        // Faults, each reported with the stack before the faulting step.
+        cases.push(case(
+            "at-out-of-range",
+            &[("main", "pushi:9 prim:intSeqEmpty pushi:7 prim:intSeqPush pushi:3 prim:intSeqAt")],
+            vec![],
+            None,
+        ).traps("primitive-fault").at("main", 5));
+        cases.push(case(
+            "set-out-of-range-nested",
+            &[(
+                "main",
+                "pushi:1 prim:intSeqEmpty pushq:[ pushi:0 pushi:1 prim:intSeqSet ] call",
+            )],
+            vec![],
+            None,
+        ).traps("primitive-fault"));
+        cases.push(case(
+            "divide-by-zero-in-dip",
+            &[("main", "pushi:4 pushi:8 pushq:[ pushi:0 prim:divInt ] dip")],
+            vec![],
+            None,
+        ).traps("primitive-fault"));
+        cases.push(case(
+            "overflow",
+            &[("main", "pushi:9223372036854775807 pushi:1 prim:addInt")],
+            vec![],
+            None,
+        ).traps("primitive-fault"));
+        cases.push(case(
+            "unknown-word-in-branch",
+            &[("main", "pushb:true pushq:[ word:missing ] pushq:[ ] if")],
+            vec![],
+            None,
+        ).traps("unknown-word"));
+        cases.push(case(
+            "unknown-primitive",
+            &[("main", "pushi:1 prim:nothing")],
+            vec![],
+            None,
+        ).traps("unknown-primitive"));
+        cases.push(case("type-fault", &[("main", "pushi:1 call")], vec![], None).traps("type-fault"));
+        cases.push(case(
+            "if-type-fault",
+            &[("main", "pushi:1 pushq:[ ] pushq:[ ] if")],
+            vec![],
+            None,
+        ).traps("type-fault"));
+        cases.push(
+            case("stack-fault", &[("main", "pushi:1 roll:3")], vec![], None)
+                .traps("stack-fault"),
+        );
+        // World: made, captured, moved through a quotation and consumed;
+        // copied (refused); made twice (refused); left on the stack.
+        cases.push(case(
+            "world-through-quote",
+            &[("main", "prim:makeWorld quote call prim:consumeWorld")],
+            vec![],
+            Some(vec![]),
+        ));
+        cases.push(case(
+            "world-dup",
+            &[("main", "pushi:1 prim:makeWorld dup")],
+            vec![],
+            None,
+        ).traps("resource-fault").at("main", 2));
+        cases.push(case(
+            "world-twice",
+            &[("main", "prim:makeWorld prim:makeWorld")],
+            vec![],
+            None,
+        ).traps("primitive-fault"));
+        cases.push(case(
+            "world-capture-dropped",
+            &[("main", "prim:makeWorld quote drop")],
+            vec![],
+            None,
+        ).traps("resource-fault"));
+        cases.push(case(
+            "world-capture-unconsumed",
+            &[("main", "prim:makeWorld quote pushq:[ drop ] compose call")],
+            vec![],
+            None,
+        ).traps("resource-fault"));
+        cases.push(case(
+            "world-left",
+            &[("main", "pushi:1 prim:makeWorld")],
+            vec![],
+            Some(vec![Value::Int(1)]),
+        ));
+        // One quotation body reading the same capture twice: the first read
+        // must copy, only the last may move. As an image literal, as an
+        // initial-stack value, and composed after a `quote` and copied.
+        let literal = reads_twice(Vec::new());
+        cases.push(raw_case(
+            "capture-read-twice",
+            main_image(vec![
+                instruction(Op::PushQuote, Some(Operand::Quote(literal.clone()))),
+                instruction(Op::Call, None),
+            ]),
+            vec![],
+            vec![Value::Int(5), Value::Int(5)],
+        ));
+        cases.push(raw_case(
+            "capture-read-twice-from-the-stack",
+            main_image(vec![instruction(Op::Call, None)]),
+            vec![Value::Quotation(literal)],
+            vec![Value::Int(5), Value::Int(5)],
+        ));
+        let adding = reads_twice(vec![instruction(
+            Op::Prim,
+            Some(Operand::Primitive(String::from("addInt"))),
+        )]);
+        cases.push(raw_case(
+            "capture-read-twice-composed-and-copied",
+            main_image(vec![
+                instruction(Op::PushLiteral, Some(Operand::Literal(Value::Int(1)))),
+                instruction(Op::Quote, None),
+                instruction(Op::PushQuote, Some(Operand::Quote(adding))),
+                instruction(Op::Compose, None),
+                instruction(Op::Dup, None),
+                instruction(Op::Call, None),
+                instruction(Op::Roll, Some(Operand::Depth(2))),
+                instruction(Op::Call, None),
+            ]),
+            vec![],
+            vec![Value::Int(1), Value::Int(10), Value::Int(1), Value::Int(10)],
+        ));
+        // `DUP` of a linear value (a tag-1 primitive value) from the initial
+        // stack faults at that instruction.
+        cases.push(
+            raw_case(
+                "linear-dup",
+                main_image(vec![instruction(Op::Dup, None)]),
+                vec![Value::PrimitiveValue {
+                    tag: 1,
+                    bytes: Vec::new(),
+                }],
+                Vec::new(),
+            )
+            .traps("resource-fault")
+            .at("main", 0),
+        );
+        // `DROP` of a linear value from the initial stack faults at that
+        // instruction, not when the run ends.
+        cases.push(
+            raw_case(
+                "linear-drop",
+                main_image(vec![instruction(Op::Drop, None)]),
+                vec![linear()],
+                Vec::new(),
+            )
+            .traps("resource-fault")
+            .at("main", 0),
+        );
+        // The other instruction-level resource faults, each with the
+        // faulting instruction counted by hand. A quotation body reading its
+        // linear capture twice: the first read moves it, the second (pc 1 of
+        // the body, attributed to `main`) finds it taken.
+        cases.push(
+            raw_case(
+                "linear-capture-read-twice",
+                main_image(vec![
+                    instruction(
+                        Op::PushQuote,
+                        Some(Operand::Quote(linear_quote(vec![push_capture(0), push_capture(0)]))),
+                    ),
+                    instruction(Op::Call, None),
+                ]),
+                vec![],
+                Vec::new(),
+            )
+            .traps("resource-fault")
+            .at("main", 1),
+        );
+        // `IF` with linear branches: true at pc 0, the two quotations at
+        // pc 1 and 2, `IF` at pc 3.
+        cases.push(
+            raw_case(
+                "linear-if-branch",
+                main_image(vec![
+                    instruction(Op::PushLiteral, Some(Operand::Literal(Value::Bool(true)))),
+                    linear_literal(),
+                    linear_literal(),
+                    instruction(Op::If, None),
+                ]),
+                vec![],
+                Vec::new(),
+            )
+            .traps("resource-fault")
+            .at("main", 3),
+        );
+        // `IF` with one linear branch that is not the selected one: both
+        // branches must be many, so each faults at `IF` (pc 3, after the
+        // condition at pc 0 and the branches at pc 1 and 2).
+        let many_literal = || {
+            instruction(
+                Op::PushQuote,
+                Some(Operand::Quote(Quotation {
+                    code: Vec::new(),
+                    captures: Vec::new(),
+                    consumed: Vec::new(),
+                })),
+            )
+        };
+        for (name, condition, branches) in [
+            (
+                "linear-if-false-branch-unselected",
+                true,
+                [many_literal(), linear_literal()],
+            ),
+            (
+                "linear-if-true-branch-unselected",
+                false,
+                [linear_literal(), many_literal()],
+            ),
+        ] {
+            let [first, second] = branches;
+            cases.push(
+                raw_case(
+                    name,
+                    main_image(vec![
+                        instruction(
+                            Op::PushLiteral,
+                            Some(Operand::Literal(Value::Bool(condition))),
+                        ),
+                        first,
+                        second,
+                        instruction(Op::If, None),
+                    ]),
+                    vec![],
+                    Vec::new(),
+                )
+                .traps("resource-fault")
+                .at("main", 3),
+            );
+        }
+        // The World where a quotation is expected: `call` at pc 1, `dip` at
+        // pc 2.
+        cases.push(
+            case("world-call", &[("main", "prim:makeWorld call")], vec![], None)
+                .traps("resource-fault")
+                .at("main", 1),
+        );
+        cases.push(
+            case("world-dip", &[("main", "pushi:1 prim:makeWorld dip")], vec![], None)
+                .traps("resource-fault")
+                .at("main", 2),
+        );
+        // A linear quotation literal pushed twice from one origin: `w` pushes
+        // it at its pc 0, and the second call of `w` faults there.
+        cases.push(
+            raw_case(
+                "linear-literal-pushed-twice",
+                decode(&encode_image(&fixture_image(vec![
+                    fixture_word(
+                        "main",
+                        vec![
+                            instruction(Op::CallWord, Some(Operand::Word(String::from("w")))),
+                            instruction(Op::CallWord, Some(Operand::Word(String::from("w")))),
+                        ],
+                    ),
+                    fixture_word(
+                        "w",
+                        vec![instruction(
+                            Op::PushQuote,
+                            Some(Operand::Quote(linear_quote(vec![push_capture(0)]))),
+                        )],
+                    ),
+                ])))
+                .expect("well-formed program"),
+                vec![],
+                Vec::new(),
+            )
+            .traps("resource-fault")
+            .at("w", 0),
+        );
+        // A quotation that owns a linear capture its body never reads, and
+        // whose last instruction would be a tail transfer (a `call`, then a
+        // word call): the frame must still end and find the capture
+        // unconsumed, so the run traps instead of dropping a linear value.
+        let owning = |tail: Instruction| Quotation {
+            code: vec![
+                instruction(
+                    Op::PushQuote,
+                    Some(Operand::Quote(Quotation {
+                        code: Vec::new(),
+                        captures: Vec::new(),
+                        consumed: Vec::new(),
+                    })),
+                ),
+                tail,
+            ],
+            captures: vec![Value::PrimitiveValue {
+                tag: 1,
+                bytes: Vec::new(),
+            }],
+            consumed: vec![false],
+        };
+        cases.push(
+            raw_case(
+                "linear-capture-left-by-a-tail-call",
+                main_image(vec![
+                    instruction(
+                        Op::PushQuote,
+                        Some(Operand::Quote(owning(instruction(Op::Call, None)))),
+                    ),
+                    instruction(Op::Call, None),
+                ]),
+                vec![],
+                Vec::new(),
+            )
+            .traps("resource-fault"),
+        );
+        cases.push(
+            raw_case(
+                "linear-capture-left-by-a-tail-word",
+                decode(&encode_image(&fixture_image(vec![
+                    fixture_word(
+                        "main",
+                        vec![
+                            instruction(
+                                Op::PushQuote,
+                                Some(Operand::Quote(owning(instruction(
+                                    Op::CallWord,
+                                    Some(Operand::Word(String::from("w"))),
+                                )))),
+                            ),
+                            instruction(Op::Call, None),
+                        ],
+                    ),
+                    fixture_word("w", vec![instruction(Op::Drop, None)]),
+                ])))
+                .expect("well-formed program"),
+                vec![],
+                Vec::new(),
+            )
+            .traps("resource-fault"),
+        );
+        // A `dip` body that ends in a tail transfer: the value set aside is
+        // still restored when the transferred-to code returns.
+        cases.push(case(
+            "dip-body-tail-call",
+            &[(
+                "main",
+                "pushi:5 pushi:6 pushq:[ pushq:[ pushi:1 prim:addInt ] call ] dip",
+            )],
+            vec![],
+            Some(vec![Value::Int(6), Value::Int(6)]),
+        ));
+        cases.push(case(
+            "dip-body-tail-word",
+            &[
+                ("main", "pushi:5 pushi:6 pushq:[ word:inc ] dip"),
+                ("inc", "pushi:1 prim:addInt"),
+            ],
+            vec![],
+            Some(vec![Value::Int(6), Value::Int(6)]),
+        ));
+        // Fuel: the conformance executor runs out of fuel, the production
+        // executor reaches its step limit at the same point.
+        cases.push(case("fuel", bench::SUM_TO, vec![Value::Int(100_000)], None));
+        cases
+    }
+
+    fn written<T: PartialEq + core::fmt::Debug>(
+        field: &str,
+        expected: T,
+        production: T,
+    ) -> Result<(), String> {
+        if expected == production {
+            Ok(())
+        } else {
+            Err(alloc::format!(
+                "{field}: written {expected:?}, production {production:?}"
+            ))
+        }
+    }
+
+    /// Runs `case` on both executors and compares them, then compares the
+    /// production result with the expected stack where one was written.
+    fn production_verdict(
+        case: &ProductionCase,
+        mutant: Option<ProductionMutant>,
+    ) -> Result<Agreement, String> {
+        let registry = default_registry();
+        let fuel = 1_000_000;
+        let conformance = conformance_diagnostic_entry(
+            &case.image,
+            &case.entry,
+            case.stack.clone(),
+            fuel,
+            &registry,
+            None,
+        );
+        let production = match ProductionProgram::load(&case.image, &registry) {
+            Ok(program) => {
+                program.run_configured(&case.entry, case.stack.clone(), limits_for_fuel(fuel), mutant)
+            }
+            Err(error) => refused(error),
+        };
+        if let Some(expected) = &case.expected {
+            written("status", &ProductionStatus::Complete, &production.status)?;
+            written("stack", expected, &production.stack)?;
+        }
+        if let Some(code) = case.trap {
+            let found = match &production.status {
+                ProductionStatus::Trap { error, .. } => Some(error.stable_code()),
+                _ => None,
+            };
+            written("trap", Some(code), found)?;
+        }
+        if let Some((word, pc)) = case.location {
+            let found = match &production.status {
+                ProductionStatus::Trap {
+                    location: Some(location),
+                    ..
+                } => Some((location.word.as_str(), location.pc)),
+                _ => None,
+            };
+            written("location", Some((word, pc)), found)?;
+        }
+        compare_production(&conformance, &production, false)
+    }
+
+    #[test]
+    fn the_production_executor_agrees_with_the_conformance_executor_on_the_corpus() {
+        let corpus = production_corpus();
+        let mut one_sided = Vec::new();
+        for case in &corpus {
+            match production_verdict(case, None) {
+                Ok(Agreement::Agree) => {}
+                Ok(Agreement::OneSided(reason)) => one_sided.push((case.name.clone(), reason)),
+                Err(mismatch) => panic!("{}: {mismatch}", case.name),
+            }
+        }
+        // `deep 200` and the 2000-element sum are inside the conformance
+        // executor's bounds; nothing in the corpus is compared one-sidedly.
+        assert!(one_sided.is_empty(), "{one_sided:?}");
+        assert_eq!(corpus.len(), 74);
+    }
+
+    #[test]
+    fn the_corpus_covers_faults_fuel_and_quotation_results() {
+        let registry = default_registry();
+        let mut traps = Vec::new();
+        for case in production_corpus() {
+            let report = execute_production(
+                &case.image,
+                &case.entry,
+                case.stack,
+                &registry,
+                limits_for_fuel(1_000_000),
+            );
+            if let ProductionStatus::Trap { error, .. } = &report.status {
+                traps.push(error.stable_code());
+            }
+            if case.name == "fuel" {
+                assert_eq!(report.status, ProductionStatus::Limit(ProductionLimit::Steps));
+                assert_eq!(report.cost.steps, 1_000_000);
+            }
+            if case.name == "composed-result" {
+                let [Value::Quotation(quotation)] = report.stack.as_slice() else {
+                    panic!("expected one quotation, got {:?}", report.stack);
+                };
+                assert_eq!(quotation.captures, vec![Value::Int(1), Value::Int(2)]);
+                assert_eq!(quotation.code.len(), 2);
+                assert_eq!(
+                    quotation.code[1].operand,
+                    Some(Operand::Capture(1)),
+                    "the second capture is renumbered past the first"
+                );
+            }
+        }
+        for code in [
+            "primitive-fault",
+            "unknown-word",
+            "unknown-primitive",
+            "type-fault",
+            "stack-fault",
+            "resource-fault",
+        ] {
+            assert!(traps.contains(&code), "no {code} trap in {traps:?}");
+        }
+    }
+
+    const MUTANTS: [ProductionMutant; 12] = [
+        ProductionMutant::ShallowRoll,
+        ProductionMutant::ChargedCapture,
+        ProductionMutant::AlwaysMove,
+        ProductionMutant::DroppedDipRestore,
+        ProductionMutant::TailOutOfLinear,
+        ProductionMutant::DroppedFaultLocation,
+        ProductionMutant::DroppedResourceLocation,
+        ProductionMutant::DroppedSiteLocation(ResourceSite::TakenCapture),
+        ProductionMutant::DroppedSiteLocation(ResourceSite::LinearOrigin),
+        ProductionMutant::DroppedSiteLocation(ResourceSite::LinearIf),
+        ProductionMutant::SkippedLinearDrop,
+        ProductionMutant::SelectedBranchOnly,
+    ];
+
+    /// Planted defects (AGENTS.md rule 9): with any one, the corpus
+    /// comparison fails.
+    #[test]
+    fn a_planted_defect_in_the_production_executor_fails_the_corpus() {
+        for mutant in MUTANTS {
+            let failures = production_corpus()
+                .iter()
+                .filter(|case| production_verdict(case, Some(mutant)).is_err())
+                .count();
+            assert!(failures > 0, "{mutant:?} was not detected");
+        }
+    }
+
+    /// A defect both executors would share is caught only by the expected
+    /// results: a wrong expected stack fails even though the two agree.
+    #[test]
+    fn a_wrong_expected_result_fails_although_the_executors_agree() {
+        let mut wrong = case(
+            "sum-to",
+            bench::SUM_TO,
+            vec![Value::Int(10)],
+            Some(vec![Value::Int(56)]),
+        );
+        assert!(production_verdict(&wrong, None).is_err());
+        wrong.expected = None;
+        assert_eq!(production_verdict(&wrong, None), Ok(Agreement::Agree));
+    }
+
+    #[test]
+    fn the_unit_tests_cross_check_every_conformance_run() {
+        let before = CROSS_CHECKS.with(|count| count.get());
+        let image = production_image(bench::SUM_TO);
+        let outcome =
+            execute_diagnostic_with_stack(&image, vec![Value::Int(5)], 1000, &default_registry());
+        assert!(matches!(outcome, ExecutionOutcome::Complete(_)));
+        assert_eq!(CROSS_CHECKS.with(|count| count.get()), before + 1);
+    }
+
+    #[test]
+    fn the_cross_check_rejects_a_disagreeing_result() {
+        let image = production_image(bench::SUM_TO);
+        let registry = default_registry();
+        let conformance =
+            conformance_diagnostic_entry(&image, "main", vec![Value::Int(4)], 1000, &registry, None);
+        let mut production =
+            execute_production(&image, "main", vec![Value::Int(4)], &registry, limits_for_fuel(1000));
+        assert_eq!(compare_production(&conformance, &production, false), Ok(Agreement::Agree));
+        production.cost.kernel += 1;
+        assert!(compare_production(&conformance, &production, false).is_err());
+        production.cost.kernel -= 1;
+        production.stack = vec![Value::Int(11)];
+        assert!(compare_production(&conformance, &production, false).is_err());
+    }
+
+    fn production_request(request: &str, executor: &str) -> String {
+        let at = request.rfind(",\"fuel\":").expect("a fuel member");
+        let mut changed = String::from(&request[..at]);
+        changed.push(',');
+        changed.push_str(executor);
+        changed.push('}');
+        changed
+    }
+
+    fn member_int(value: &Json, name: &str) -> i64 {
+        match value.member(name) {
+            Some(Json::Int(number)) => *number,
+            other => panic!("{name} is not an integer: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn vm_run_selects_the_production_executor_by_an_additive_member() {
+        let code = "[{\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":3}},\
+                    {\"op\":\"push-quote\",\"quotation\":{\"kind\":\"quotation\",\"code\":[\
+                    {\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":4}},\
+                    {\"op\":\"prim\",\"primitive\":\"addInt\"}],\"captures\":[],\"consumed\":[]}},\
+                    {\"op\":\"call\"}]";
+        let conformance_request = adapter_request("main", code, 100);
+        let conformance = response_of(&conformance_request);
+        // The pinned request, with `executor` set to the default, is unchanged.
+        let explicit = response_of(&production_request(
+            &conformance_request,
+            "\"executor\":\"conformance\",\"fuel\":100",
+        ));
+        assert_eq!(render_json(&explicit), render_json(&conformance));
+
+        let production = response_of(&production_request(
+            &conformance_request,
+            "\"executor\":\"production\"",
+        ));
+        assert_eq!(member_str(&production, "executor"), "production");
+        assert_eq!(member_str(&production, "status"), "success");
+        assert!(production.member("trace").is_none());
+        assert!(production.member("frames").is_none());
+        assert_eq!(
+            render_json(production.member("stack").expect("stack")),
+            render_json(conformance.member("stack").expect("stack"))
+        );
+        let (cost, expected) = (
+            production.member("cost").expect("cost"),
+            conformance.member("cost").expect("cost"),
+        );
+        for name in ["steps", "total", "kernel"] {
+            assert_eq!(member_int(cost, name), member_int(expected, name), "{name}");
+        }
+
+        let limited = response_of(&production_request(
+            &conformance_request,
+            "\"executor\":\"production\",\"limits\":{\"steps\":2}",
+        ));
+        assert_eq!(member_str(&limited, "status"), "limit");
+        assert_eq!(member_str(&limited, "limit"), "step-limit");
+        assert_eq!(member_int(limited.member("cost").expect("cost"), "steps"), 2);
+    }
+
+    #[test]
+    fn vm_run_refuses_mixed_or_unknown_executor_members() {
+        let request = adapter_request("main", "[{\"op\":\"drop\"}]", 100);
+        for changed in [
+            // Fuel belongs to the conformance executor.
+            production_request(&request, "\"executor\":\"production\",\"fuel\":100"),
+            // Limits belong to the production executor.
+            production_request(&request, "\"fuel\":100,\"limits\":{\"steps\":1}"),
+            production_request(&request, "\"executor\":\"fast\",\"fuel\":100"),
+            production_request(&request, "\"executor\":\"production\",\"limits\":{\"depth\":1}"),
+            production_request(&request, "\"executor\":\"production\",\"limits\":{\"steps\":-1}"),
+            production_request(&request, "\"executor\":\"production\",\"limits\":[]"),
+        ] {
+            let error = vm_run(&changed).expect_err("refused");
+            assert_eq!(error.code, "invalid-request", "{changed}");
+        }
+        // A production fault carries the conformance trap code.
+        let trap = response_of(&production_request(&request, "\"executor\":\"production\""));
+        assert_eq!(member_str(&trap, "status"), "trap");
+        assert_eq!(member_str(&trap, "trap"), "stack-fault");
+    }
+
+    /// The documented default budgets (32 MiB of frames, 160 MiB of slots at
+    /// their final size) rest on these sizes.
+    #[test]
+    fn production_frames_and_slots_have_the_documented_sizes() {
+        assert!(core::mem::size_of::<ProdFrame>() <= 32);
+        assert!(core::mem::size_of::<ProdSlot>() <= 40);
+    }
+
+    const VERIFICATION: &str = "{\"schema\":\"firth.vm-verification.v1\",\
+        \"admission\":\"structural-digest-recheck\",\
+        \"image_evidence\":\"legacy-content-identifiers-not-authenticated-proofs\",\
+        \"refinements\":\"not-checked\",\
+        \"patch_admission\":\"external-verifier-unauthenticated\"}";
+
+    /// A whole production response, from its status-specific members. The
+    /// world observation of a run that never touches the world is the
+    /// initial `[0]`.
+    fn expected_response(members: &str) -> Json {
+        let mut text = String::from("{\"request_id\":\"r1\",\"executor\":\"production\",");
+        text.push_str(members);
+        text.push_str(",\"world_observation\":{\"bytes\":[0]},\"verification\":");
+        text.push_str(VERIFICATION);
+        text.push('}');
+        parse_json(&text).expect("the expected response parses")
+    }
+
+    /// The production response for each status, every member written by hand
+    /// from `target-spec.md` ("Production executor"): one charge per literal
+    /// and per `drop`, nothing charged for the faulting instruction.
+    #[test]
+    fn production_responses_carry_the_documented_members() {
+        let one = "{\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":1}}";
+        let drop = "{\"op\":\"drop\"}";
+        let run = |code: String, members: &str| {
+            response_of(&production_request(&adapter_request("main", &code, 1), members))
+        };
+        assert_eq!(
+            run(format!("[{one}]"), "\"executor\":\"production\""),
+            expected_response(
+                "\"status\":\"success\",\"stack\":[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":1}}],\
+                 \"cost\":{\"steps\":1,\"total\":1,\"kernel\":1},\"trap\":null,\
+                 \"trap_subcode\":null,\"location\":null,\"limit\":null"
+            )
+        );
+        assert_eq!(
+            run(
+                format!("[{one},{one},{drop},{drop},{drop}]"),
+                "\"executor\":\"production\""
+            ),
+            expected_response(
+                "\"status\":\"trap\",\"stack\":[],\
+                 \"cost\":{\"steps\":4,\"total\":4,\"kernel\":4},\"trap\":\"stack-fault\",\
+                 \"trap_subcode\":\"\",\
+                 \"location\":{\"word\":\"main\",\"pc\":4,\"image_version\":1},\"limit\":null"
+            )
+        );
+        assert_eq!(
+            run(
+                format!("[{one},{one},{one}]"),
+                "\"executor\":\"production\",\"limits\":{\"steps\":2}"
+            ),
+            expected_response(
+                "\"status\":\"limit\",\
+                 \"stack\":[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":1}},{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":1}}],\
+                 \"cost\":{\"steps\":2,\"total\":2,\"kernel\":2},\"trap\":null,\
+                 \"trap_subcode\":null,\"location\":null,\"limit\":\"step-limit\""
+            )
+        );
+        let stack = run(
+            format!("[{one},{one}]"),
+            "\"executor\":\"production\",\"limits\":{\"stack\":1}",
+        );
+        assert_eq!(member_str(&stack, "status"), "limit");
+        assert_eq!(member_str(&stack, "limit"), "stack-limit");
+        let frames = run(
+            format!("[{one}]"),
+            "\"executor\":\"production\",\"limits\":{\"frames\":0}",
+        );
+        assert_eq!(member_str(&frames, "limit"), "frame-limit");
+        assert_eq!(frames.member("stack"), Some(&Json::Array(Vec::new())));
+    }
+
+    /// `copied_bytes` counts each copy of sequence bytes the design makes,
+    /// written from the design: pushing a 10-element sequence literal copies
+    /// its 80 bytes out of the image, and `DUP` copies them again (160 in
+    /// all); pushing a quotation literal whose capture is that sequence
+    /// copies it out of the image (80), and a body reading that capture twice
+    /// copies it on the first read (80) and moves it on the last (0).
+    #[test]
+    fn copied_bytes_counts_dup_and_capture_copies() {
+        let sequence = Value::PrimitiveValue {
+            tag: SEQ_INT_TAG,
+            bytes: (0..10_i64).flat_map(|value| value.to_le_bytes()).collect(),
+        };
+        let run = |image: Image| {
+            let report = execute_production(
+                &image,
+                "main",
+                Vec::new(),
+                &default_registry(),
+                ProductionLimits::default(),
+            );
+            assert_eq!(report.status, ProductionStatus::Complete);
+            report.copied_bytes
+        };
+        let dup = main_image(vec![
+            instruction(Op::PushLiteral, Some(Operand::Literal(sequence.clone()))),
+            instruction(Op::Dup, None),
+        ]);
+        assert_eq!(run(dup), 160);
+        let twice = main_image(vec![
+            instruction(
+                Op::PushQuote,
+                Some(Operand::Quote(Quotation {
+                    code: vec![push_capture(0), push_capture(0)],
+                    captures: vec![sequence],
+                    consumed: vec![false],
+                })),
+            ),
+            instruction(Op::Call, None),
+        ]);
+        assert_eq!(run(twice), 160);
+    }
