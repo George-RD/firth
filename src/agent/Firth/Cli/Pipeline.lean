@@ -268,38 +268,75 @@ def vmRequest (compiled : Json) (stack : List Json) (fuel : Nat) (requestId : St
 `timeout=60`. -/
 def vmTimeoutMs : Nat := 60000
 
+/-- The most bytes read from the VM's standard output, and from its standard
+error. A larger answer is a tool failure. -/
+def vmOutputLimit : Nat := 64 * 1024 * 1024
+
+/-- Reads `handle` to its end, or stops with `none` once more than `limit`
+bytes have come. -/
+partial def readCapped (handle : IO.FS.Handle) (limit : Nat) (read : ByteArray := .empty) :
+    IO (Option ByteArray) := do
+  let chunk ← handle.read 65536
+  if chunk.isEmpty then return some read
+  if read.size + chunk.size > limit then return none
+  readCapped handle limit (read ++ chunk)
+
 /-- Runs `firth-vm vm-run` on one request and returns its observation. The
 VM is the one process `firth` starts; its exit status, and the request id it
-echoes, are checked as the gate checks them. -/
-def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeoutMs) : IO Json := do
+echoes, are checked as the gate checks them.
+
+One deadline (`timeoutMs`, from the start) covers writing the request, the
+VM's run and reading its answer to its end, each done on its own task while
+this one watches the clock. On the deadline the VM's process group is killed
+(it is started in a new one) and the command reports the VM as stopped,
+without waiting for the tasks. Once the VM itself has exited, Lean's process
+API can no longer signal its group, so a process it left behind that holds
+its pipes keeps the answer unread until the deadline, and may outlive the
+command. -/
+def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeoutMs)
+    (outputLimit : Nat := vmOutputLimit) : IO Json := do
   let config : IO.Process.SpawnArgs :=
-    { cmd := vm, args := #["vm-run"], stdin := .piped, stdout := .piped, stderr := .piped }
+    { cmd := vm, args := #["vm-run"], stdin := .piped, stdout := .piped, stderr := .piped, setsid := true }
+  let started ← IO.monoMsNow
   let child ← try IO.Process.spawn config
     catch error => toolError s!"firth-vm: cannot start {vm}: {error}"
   let (stdin, child) ← child.takeStdin
-  stdin.putStr request
-  stdin.flush
-  -- `stdin` is not used again, so its handle is released here and the VM
-  -- sees the end of its input.
-  let stdout ← IO.asTask child.stdout.readToEnd .dedicated
-  let stderr ← IO.asTask child.stderr.readToEnd .dedicated
-  -- A wall-clock limit, as the gate's: a VM that does not answer in time is
-  -- killed and reported, never waited on for ever.
-  let started ← IO.monoMsNow
-  let mut code? ← child.tryWait
-  while code?.isNone do
+  -- The writer owns the only reference to `stdin`; the handle is released,
+  -- and the VM sees the end of its input, when the writer finishes.
+  let writer ← IO.asTask (do stdin.putStr request; stdin.flush) .dedicated
+  let stdout ← IO.asTask (readCapped child.stdout outputLimit) .dedicated
+  let stderr ← IO.asTask (readCapped child.stderr outputLimit) .dedicated
+  let stopGroup : IO Unit := try child.kill catch _ => pure ()
+  let mut code? : Option UInt32 := none
+  repeat
+    if code?.isNone then
+      code? ← child.tryWait
+    let mut overflow := false
+    for task in [stdout, stderr] do
+      if ← IO.hasFinished task then
+        if let .ok none := task.get then overflow := true
+    if overflow then
+      stopGroup
+      toolError s!"firth-vm: the answer is larger than {outputLimit} bytes; the VM was stopped"
+    if code?.isSome && (← IO.hasFinished writer) && (← IO.hasFinished stdout) && (← IO.hasFinished stderr) then
+      break
     if (← IO.monoMsNow) - started ≥ timeoutMs then
-      child.kill
-      let _ ← child.wait
+      stopGroup
       toolError s!"firth-vm: no answer within {timeoutMs / 1000} s; the VM was stopped"
     IO.sleep 5
-    code? ← child.tryWait
   let code := code?.getD 0
-  let output ← IO.ofExcept stdout.get
-  let stderr ← IO.ofExcept stderr.get
+  let text (task : Task (Except IO.Error (Option ByteArray))) : IO String := do
+    let some bytes ← IO.ofExcept task.get | toolError "firth-vm: the answer is too large"
+    match String.fromUTF8? bytes with
+    | some text => pure text
+    | none => toolError "firth-vm: the answer is not UTF-8"
+  let output ← text stdout
+  let errors ← text stderr
   if code != 0 then
-    let detail := ((if stderr.trimAscii.isEmpty then output else stderr).trimAscii.toString.splitOn "\n").getLast!
+    let detail := ((if errors.trimAscii.isEmpty then output else errors).trimAscii.toString.splitOn "\n").getLast!
     toolError s!"firth-vm: exit {code}: {detail}"
+  if let .error error := writer.get then
+    toolError s!"firth-vm: the request could not be written: {error}"
   parseResponse "vm-run" requestId output
 
 /-- Runs the Lean target semantics on the request the VM ran. -/
@@ -316,12 +353,20 @@ def runReference (dictionary : Json) (entry : String) (stack : List Json) (fuel 
     ("gamma_version", .str gammaVersion), ("fuel", (fuel : Json))]
   runAdapter "reference-run" requestId (Firth.ReferenceRun.runRequest request.compress)
 
-/-- The status every executor must answer with: a run finished or trapped. -/
-def expectRun (label : String) (observation : Json) : IO Unit :=
+/-- The status every executor must answer with: a run finished or trapped,
+with a `stack` array, `trap` null on success and a fault name on a trap. -/
+def expectRun (label : String) (observation : Json) : IO Unit := do
   match member observation "status" with
   | some (.str "success") | some (.str "trap") => pure ()
-  | some (.str "unsupported") => if label == "target-run" then pure () else
+  | some (.str "unsupported") => if label == "target-run" then return else
       toolError s!"{label}: status unsupported"
   | _ => toolError s!"{label}: {(member observation "error").map canonical |>.getD (canonical observation)}"
+  if !((member observation "stack").getD .null matches .arr _) then
+    toolError s!"{label}: the answer has no `stack` array"
+  match member observation "status", member observation "trap" with
+  | some (.str "success"), some .null => pure ()
+  | some (.str "success"), _ => toolError s!"{label}: a successful run has a `trap` other than null"
+  | _, some (.str trap) => if trap.isEmpty then toolError s!"{label}: a trap with an empty `trap`"
+  | _, _ => toolError s!"{label}: a trap with no fault name in `trap`"
 
 end Firth.Cli.Pipeline

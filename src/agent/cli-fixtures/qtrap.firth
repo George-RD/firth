@@ -1,0 +1,4 @@
+\ Traps with a quotation on its stack: `[ 1 ]` is pushed, then `1 0 prim div`
+\ faults. The comparison has no shared form for a quotation, so its cases
+\ cannot be judged, and must be reported as such, never as passing.
+: main ( -- n:Int^many ) [ 1 ] 1 0 prim div swap drop ;

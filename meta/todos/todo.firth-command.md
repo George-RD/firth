@@ -73,17 +73,19 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   error, a lexical error, a warning, a duplicate definition, a source
   refinement and a `dup` of a linear value. Not met: a compiler refusal has
   no line, column, caret or hint (`todo.compile-error-location`), and
-  `firth.compile.unsupported-literal` has no message
+  `firth.elaboration.unsupported-literal` has no message
   (`todo.unsupported-literal-message`). `--json` prints the same content as
   the checker's (or compiler's) JSON, compact on stdout, and exits 65 on a
   refusal; `firth_run.py check` has no such mode and prints a Python repr in
   one `error` string. This does not close `todo.checker-cli-text-output`:
   the S7 harness does not use it yet.
 - Met: `firth run <file> --entry <word> [--stack <json>]` runs on the VM
-  only, prints the final stack on stdout after checking it is a portable
-  stack and the world observation is pure, and prints a fault on stderr.
-  The VM is stopped after 60 seconds. Today's limits are stated in
-  `firth help`.
+  only, checks its answer (a `stack` of portable values on every answer, a
+  quotation on a trap stack shown as a marker; `trap` null on success and a
+  fault name on a trap; a pure world), prints the final stack on stdout and
+  a fault on stderr. One 60-second limit covers writing the request, the
+  run and reading the answer, which may be at most 64 MiB. Today's limits
+  are stated in `firth help`.
 - Met: `firth test <cases>` reads a `firth.cases.v1` case file (documented in
   `docs/getting-started.md` and `src/agent/Firth/Cli/Cases.lean`), which
   names its source; each case has exactly one of `expect`, `expect_trap`,
@@ -93,21 +95,29 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   answers read as the gate reads them (duplicate members refused, integers
   only). Wrong results (`FAIL`), disagreements (`DIFF`, with each executor's
   result) and tool failures (`ERROR`) are reported apart; fuel that runs out
-  is inconclusive (`FAIL`), including a budget that ends at a faulting step.
+  is inconclusive (`FAIL`): every executor ran out, the budget ends at a
+  faulting step, or only the reference ran out while the VM and the target
+  semantics agree. A run the comparison cannot judge (a quotation on a final
+  stack, a fault after the VM's 4096-event trace limit) is a tool failure.
   `examples/programs/cases.json` is a case file: `firth test` passes 182 of
   182, as `check_programs.py` does.
 - Met: documented exit statuses, in one table that world mode will share:
   0 success, 64 usage or malformed case file, 65 refused, 66 case failed,
-  67 disagreement, 69 tool failure, 70 trapped; each tested, with 69 over 67
-  over 66 when a file has several. 1 to 63, 74 and 141 are reserved for
+  67 disagreement, 69 tool failure, 70 trapped, 141 standard output closed
+  (in every mode; a closed standard error is ignored); each tested, with 69
+  over 67 over 66 when a file has several. 1 to 63 and 74 are reserved for
   programs that take the world and are not produced.
 - Met: planted bugs: `src/agent/cli-fixtures/planted.cases.json` (wrong
   stack, Bool for Int, wrong refusal code, refusal of an accepted program,
   wrong fault), `fuel.cases.json`, VM wrappers that change the final stack,
   add an exponent or a duplicate member, make the world impure, change a
   literal type, fail on one case or never answer, and perturbed observations
-  given to `classify` (cost, trap subcode, trap, trace stack, world, a
-  quotation on a trapped VM's stack, one executor out of fuel).
+  given to `classify` (cost, trap subcode, trap, trace stack, the faulting
+  event's stack, world, a quotation on a trapped VM's stack, one executor
+  out of fuel), `diff-fail.cases.json`, `qtrap.cases.json`,
+  `long-trap.cases.json`, malformed VM answers on success and on a trap,
+  VMs that never read, exit without reading, leave a process behind or
+  answer too much, and closed standard output and standard error.
 - Met: `docs/getting-started.md` uses `firth check`, `firth run` and
   `firth test`.
 - Open: `firth build <file> -o <image>`. It needs a `firth-vm` change (an
@@ -118,11 +128,23 @@ by hand) and `firth test examples/programs/cases.json` unless named.
 - Open: callers of `firth_run.py` (the S7 eval harness, the inventory runner,
   `check_language_examples.py`) still use it; it keeps working, and moving
   them is follow-up work.
+- Open: when quotation-typed word boundaries land
+  (`todo.quotation-typed-parameters`), `firth run` refuses before running,
+  with 64, an entry whose declared output holds a quotation ("this entry
+  returns a quotation, which firth run cannot print"), decided from the
+  type. Today a quotation on a successful run's final stack can only come
+  from a VM answer that contradicts the entry's checked type, and is a tool
+  failure (69); a quotation on a trap stack is shown as a marker (70).
 - Open, small: a file starting with a byte order mark is refused with an
-  invalid token at 1:1, and the caret sits under the invisible mark. The
-  VM's stdin is written before the wall-clock limit starts, so a VM that
-  never reads a large request is not stopped. `firth_run.py`'s limits of 128
-  cases and 256 values per stack are not kept: the corpus case file has 182
+  invalid token at 1:1, and the caret sits under the invisible mark. A
+  `--vm` wrapper that exits leaving a descendant that holds its pipes keeps
+  the answer unread until the 60-second limit, and the descendant may
+  outlive the command: the VM runs in its own process group, which is
+  killed at the deadline while the VM is alive, but Lean's process API
+  cannot signal the group once the VM itself has exited. A fault after the
+  VM's 4096-event trace limit cannot be compared (the gate cannot either),
+  and is reported as a tool failure. `firth_run.py`'s limits of 128 cases
+  and 256 values per stack are not kept: the corpus case file has 182
   cases, and the VM's 1 MiB request limit bounds a stack.
 - Gaps found: `todo.compile-error-location`,
   `todo.unsupported-literal-message`, and `todo.checker-scaling` (checking

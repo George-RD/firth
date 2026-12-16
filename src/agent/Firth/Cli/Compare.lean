@@ -371,13 +371,43 @@ private def exhaustedRun (observation : Json) : Bool :=
 /-- Whether a partial exhaustion is the designed charging asymmetry at a
 faulting step: the VM and the target semantics charge an instruction before
 running it, so with a budget that ends exactly at a faulting step both run out
-of fuel, while the reference interpreter, which charges nothing for a step
-with no successor, reaches the fault with its cost equal to the budget. -/
+of fuel, while the reference interpreter, which needs no fuel to find that a
+step has no successor, reaches the fault having spent the whole budget. The
+reference spends one unit of fuel per step, a zero-charge administrative push
+included, so what it spent is its step count (`cost.steps`), not its charged
+cost (`cost.total`), which a zero-charge step leaves below the budget. -/
 def fuelEndsAtFault (vm target reference : Json) (fuel : Nat) : Bool :=
   exhaustedRun vm && exhaustedRun target &&
     statusOf reference == some (.str "trap") && !exhaustedRun reference &&
     (match trapOf reference with | .str _ => true | _ => false) &&
-    (((member reference "cost").bind (member · "total")).bind asInt? == some (Int.ofNat fuel))
+    (((member reference "cost").bind (member · "steps")).bind asInt? == some (Int.ofNat fuel))
+
+/-- Whether only the reference interpreter ran out of fuel, while the VM and
+the target semantics both stopped without running out. The units differ: the
+reference spends one unit of fuel on every step, zero-charge administrative
+pushes included, and the VM and the target semantics one per VM instruction,
+so a budget can be enough for them and not for the reference (factorial of 5
+needs 75 VM steps and 80 reference steps). `classify` calls this inconclusive
+only when the VM and the target semantics agree with each other. -/
+def referenceAloneExhausted (vm target reference : Json) : Bool :=
+  exhaustedRun reference && !exhaustedRun vm && !exhaustedRun target
+
+/-- Whether a VM trace was cut at the trace limit, so its faulting event is
+not in it. -/
+def traceTruncated (observation : Json) : Bool :=
+  match (member observation "trace").bind asArray? with
+  | some events => events.length ≥ maxTraceEvents
+  | none => false
+
+/-- On a trap, whether the VM's last trace event, the faulting instruction,
+holds the VM's final stack. No other executor reports that event (the
+reference has none for a step with no successor, and the target semantics
+reports no trace), so `compare` drops it; this keeps it consistent with the
+VM's own answer. -/
+def faultingEventMatches (vm : Json) : Bool :=
+  match ((member vm "trace").bind asArray?).bind (·.getLast?) with
+  | some event => member event "stack" == member vm "stack"
+  | none => false
 
 /-- Classifies the observations of one case. `vm` and `reference` are the
 `firth.observation.v1` responses, `target` the target semantics response.
@@ -385,12 +415,18 @@ def fuelEndsAtFault (vm target reference : Json) (fuel : Nat) : Bool :=
 In order: a target semantics answer of `unsupported` cannot be compared. A run
 in which every executor ran out of fuel, or in which only the VM and the
 target semantics did because the budget ends exactly at the step where the
-reference faults (`fuelEndsAtFault`), is inconclusive; any other partial
-exhaustion is a disagreement. Then `compareTargetSemantics` (VM against the
-target semantics, quotations included, compared canonically) and the VM's
-status and trap against the reference's must agree. Only then is a quotation
-in a final stack reported as unsupported, since the reference and the VM have
-no shared quotation form; otherwise `compare` decides. -/
+reference faults (`fuelEndsAtFault`), is inconclusive. So is a run in which
+only the reference ran out (`referenceAloneExhausted`) while the VM and the
+target semantics agree with each other; if they do not, it is a
+disagreement, as is any other partial exhaustion. Then
+`compareTargetSemantics` (VM against the target semantics, quotations
+included, compared canonically) and the VM's status and trap against the
+reference's must agree. Only then is a run the comparison cannot judge
+reported as unsupported: a quotation in a final stack, since the reference
+and the VM have no shared quotation form, or a fault after the VM's trace
+reached its 4096-event limit, since the faulting event, whose charges the
+comparison takes off the VM's cost, is then not in the trace. Otherwise
+`compare` decides. -/
 def classify (vm target reference : Json) (name : String) (fuel : Nat) : Verdict :=
   if statusOf target == some (.str "unsupported") then
     .unsupported s!"{name}: the Lean target semantics does not support this run (trap {canonical (trapOf target)})"
@@ -398,6 +434,10 @@ def classify (vm target reference : Json) (name : String) (fuel : Nat) : Verdict
     .exhausted s!"every executor ran out of fuel ({fuel} steps), which is inconclusive; raise the case's `fuel`"
   else if fuelEndsAtFault vm target reference fuel then
     .exhausted s!"the fuel ({fuel} steps) ran out at the faulting step: the VM and the target semantics charge that step before running it and stop with fuel-exhausted, the reference stops with {(asStr? (trapOf reference)).getD "?"}; this is inconclusive, so raise the case's `fuel`"
+  else if referenceAloneExhausted vm target reference then
+    match compareTargetSemantics vm target name with
+    | .error message => .disagreed message
+    | .ok () => .exhausted s!"the reference interpreter ran out of fuel ({fuel} steps) where the VM and the target semantics, which agree, did not: the reference spends fuel on administrative steps the VM does not count, so this is inconclusive; raise the case's `fuel`"
   else if [vm, target, reference].any exhaustedRun then
     .disagreed s!"{name}: only some executors exhausted the fuel budget"
   else
@@ -408,6 +448,10 @@ def classify (vm target reference : Json) (name : String) (fuel : Nat) : Verdict
           .disagreed s!"{name}: the VM stopped with {canonical ((statusOf vm).getD .null)} {canonical (trapOf vm)}, the reference with {canonical ((statusOf reference).getD .null)} {canonical (trapOf reference)}"
         else if [vm, reference].any (fun observation => holdsQuotation ((member observation "stack").getD .null)) then
           .unsupported s!"{name}: a final stack holds a quotation; body/capture equivalence is not implemented"
+        else if statusOf vm == some (.str "trap") && traceTruncated vm then
+          .unsupported s!"{name}: the run faulted after the VM's trace reached its {maxTraceEvents}-event limit, so the faulting instruction's charges cannot be taken off the VM's cost and the costs cannot be compared"
+        else if statusOf vm == some (.str "trap") && !faultingEventMatches vm then
+          .disagreed s!"{name}: the VM's faulting trace event holds a different stack from its final stack"
         else
           let trap := asStr? (trapOf vm)
           match compare reference vm name fuel trap with

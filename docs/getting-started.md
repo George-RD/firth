@@ -223,7 +223,9 @@ and `comment`. Paths are relative to the case file, never absolute.
 
 Each case has `entry`, `stack` (the starting stack, bottom to top), an
 optional `name`, `source` and `fuel` (default 100,000, at most 1,000,000),
-and exactly one expected outcome:
+and exactly one expected outcome. A case without a `name` is named by its
+source, entry and stack, with its index added when two such names would be
+the same; a `name` given twice in one file makes the file malformed.
 
 | Member | The case passes when |
 | --- | --- |
@@ -250,13 +252,20 @@ per case and a summary, and reports three kinds of failure apart:
 
 - `FAIL`: the executors agree, but not with the case (a wrong stack, fault or
   refusal code), or the case itself is invalid, or the fuel ran out, which is
-  inconclusive. The fuel has run out when every executor ran out, or when the
-  budget ends exactly at a step that faults: the VM and the target model
+  inconclusive. The executors count fuel differently, so the fuel has run
+  out, and nothing can be concluded, in three cases. Every executor ran out.
+  The budget ends exactly at a step that faults: the VM and the target model
   charge a step before running it and run out, while the reference
-  interpreter reaches the fault. The message says to raise `fuel`. Any other
-  case where only some executors ran out is a `DIFF`.
+  interpreter reaches the fault. Or only the reference interpreter ran out,
+  while the VM and the target model, which agree with each other, did not:
+  the reference also spends fuel on administrative steps the VM does not
+  count, so factorial of 5 needs 75 steps on the VM and 80 on the reference.
+  The message says to raise `fuel`. Any other case where only some
+  executors ran out is a `DIFF`.
 - `DIFF`: the executors disagree. Each one's result is printed.
-- `ERROR`: a tool failure, such as a VM that failed to run.
+- `ERROR`: a tool failure, such as a VM that failed to run, or a run the
+  comparison cannot judge: a quotation on a final stack, or a fault after
+  the VM's trace reached its 4096-event limit.
 
 A failure does not skip later cases. A passing case does not prove a source
 contract or establish compiler correctness.
@@ -273,14 +282,15 @@ as success.
 | 65 | the checker or the compiler refused the program |
 | 66 | `test`: a case failed, including an invalid case (an unknown entry or a stack of the wrong type for it) and fuel that ran out |
 | 67 | `test`: the executors disagreed on a case |
-| 69 | tool failure: a file or case file could not be read, the VM is missing, failed or did not answer within 60 seconds, an executor's answer was malformed, or an internal error |
+| 69 | tool failure: a file or case file could not be read, the VM is missing or failed (its message is shown after `firth-vm:`), did not answer within 60 seconds or answered more than 64 MiB, an executor's answer was malformed, a run the comparison cannot judge, or an internal error |
 | 70 | `run`: the program trapped, or ran out of fuel |
+| 141 | standard output was closed, for example when the output is piped into `head` |
 
-For `test`, when several apply, the highest of 69, 67 and 66 is returned.
-1 to 63, 74 and 141 are reserved for programs that take the world, which
+For `test`, when several apply, the highest of 69, 67 and 66 is returned. A
+failure to write to standard error is ignored, and the command's own status
+stands. 1 to 63 and 74 are reserved for programs that take the world, which
 `firth` cannot run yet: there 1 to 63 will be the status the program
-returned, 74 a host error and 141 a closed standard output. Nothing produces
-them today.
+returned and 74 a host error. Nothing produces them today.
 
 ```sh
 # Wrong input type: this must fail (status 64), not coerce true to 1.
@@ -291,10 +301,15 @@ firth run examples/mvp/double.firth --entry missing --stack '[21]'
 ```
 
 `run` runs the VM only. It prints the final stack on stdout, and a refusal,
-a trap or an error on stderr. It checks that the VM's answer is a portable
-stack and that its world observation is pure (no program can run an effect
-yet: the compiler refuses `prim send`), and reports anything else as a tool
-failure. The VM is stopped if it has not answered within 60 seconds. The
+a trap or an error on stderr. It checks the VM's answer before using it: a
+`stack` on every answer, holding portable values (on a trap, a quotation is
+shown as `"<quotation>"`), `trap` null on success and a fault name on a trap,
+and a pure world observation (no program can run an effect yet: the compiler
+refuses `prim send`). Anything else is a tool failure. The VM is stopped if
+it has not answered within 60 seconds, counted from its start and covering
+writing the request and reading the answer, or once its answer passes 64 MiB.
+A `--vm` wrapper that exits leaving a process that holds its output open
+keeps the answer unread until that limit. The
 default fuel budget is 100,000 steps, and
 `--fuel` accepts an integer from 0 to 1,000,000 (the largest budget the VM
 accepts). The VM also refuses a request over 1 MiB, a body over 4096

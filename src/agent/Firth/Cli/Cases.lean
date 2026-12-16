@@ -28,7 +28,9 @@ imports resolve under; default: the case file's directory) and `comment`
 (ignored). Paths are relative to the case file's directory.
 
 A case has `entry` and `stack` (bottom to top, as `firth run --stack`), an
-optional `name`, `source` (unless the file gives one) and `fuel` (default
+optional `name` (unique in the file; without one, the
+case is named by its source, entry and stack, with its index added when two
+such names would be the same), `source` (unless the file gives one) and `fuel` (default
 100,000, at most 1,000,000), and exactly one expected outcome:
 
 * `expect`: the final stack, bottom to top. Compared as typed values, so
@@ -108,7 +110,7 @@ private def onlyMembers (label : String) (value : Json) (allowed : List String) 
 
 /-- Decodes one case. -/
 private def decodeCase (dir : String) (defaultSource : Option String) (legacy : Bool)
-    (label : String) (value : Json) : Except String Case := do
+    (label : String) (value : Json) : Except String (Case × Bool) := do
   if legacy then
     if !hasExactly value ["name", "entry", "stack", "expected_stack"] then
       fail s!"{label}: expected exactly entry, expected_stack, name, stack"
@@ -151,10 +153,10 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
         pure (.refusal code)
     | [] => fail s!"{label}: give exactly one of `expect`, `expect_trap` or `expect_error`"
     | _ => fail s!"{label}: give only one of `expect`, `expect_trap` or `expect_error`"
-  let name ← match ← str s!"{label}.name" (member value "name") with
-    | some name => pure name
-    | none => pure s!"{source} {entry} {stack.compress}"
-  pure { name, source, entry, stack, fuel, expect }
+  let (name, generated) ← match ← str s!"{label}.name" (member value "name") with
+    | some name => pure (name, false)
+    | none => pure (s!"{source} {entry} {stack.compress}", true)
+  pure ({ name, source, entry, stack, fuel, expect }, generated)
 
 /-- Decodes a case file's text. `dir` is the case file's directory, as a path
 from the current directory. -/
@@ -192,7 +194,11 @@ def decode (dir text : String) : Except String Suite := do
   if items.isEmpty then fail "case file: `cases` is empty"
   let mut cases : List Case := []
   for (item, index) in items.zipIdx do
-    let case ← decodeCase dir defaultSource legacy s!"cases[{index}]" item
+    let (case, generated) ← decodeCase dir defaultSource legacy s!"cases[{index}]" item
+    -- A name made up from the case is made unique with its index; a name
+    -- the file gives twice is an error in the file.
+    let case := if generated && cases.any (·.name == case.name) then
+        { case with name := s!"{case.name} (cases[{index}])" } else case
     if cases.any (·.name == case.name) then fail s!"cases[{index}]: duplicate case name `{case.name}`"
     cases := cases ++ [case]
   pure { root, cases }

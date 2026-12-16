@@ -24,8 +24,9 @@ def version : String := "0.1.0"
 
 /-! One table serves every mode. In world mode (a program that takes the
 world, not yet built) the program's own status passes through as 1 to 63,
-and 74 (host error) and 141 (standard output closed) are its host's; nothing
-here produces them, so a stack-mode status never collides with a program's. -/
+and 74 is a host error; nothing here produces them, so a stack-mode status
+never collides with a program's. 141 means standard output was closed, in
+every mode. -/
 
 def exitOk : UInt32 := 0
 def exitUsage : UInt32 := 64
@@ -34,6 +35,7 @@ def exitCaseFailed : UInt32 := 66
 def exitDisagreed : UInt32 := 67
 def exitToolFailure : UInt32 := 69
 def exitTrapped : UInt32 := 70
+def exitStdoutClosed : UInt32 := 141
 
 def helpText : String := "firth " ++ version ++ ": check, run and test Firth programs
 
@@ -55,7 +57,7 @@ check   Checks the program and every file it imports, then compiles every
         --json prints, compact on one line on stdout, the checker's answer
         (its diagnostic envelopes) or the compiler's answer (its
         compile_error) unchanged, or on success
-        {\"status\":\"success\",\"command\":\"check\",\"words\":[...],\"warnings\":[...]},
+        {\"command\":\"check\",\"status\":\"success\",\"warnings\":[...],\"words\":[...]},
         and exits 65 on a refusal. This is the same content as the checker's
         JSON, not what `tools/loop/firth_run.py check` prints.
 
@@ -66,7 +68,8 @@ run     Checks and compiles the program, runs <word> on the Rust VM, and
         the Lean executors; use `firth test` to compare them. The stack is
         printed on stdout; a refusal, a trap and every error go to stderr.
         Only pure programs run: a run whose world observation shows an effect
-        is reported as a tool failure. The VM is stopped after 60 seconds.
+        is reported as a tool failure, as is a malformed answer from the VM.
+        The VM is stopped after 60 seconds, or once its answer passes 64 MiB.
         Current limits: --fuel is a step budget from 0 to 1000000 (default
         100000); the VM refuses a request over 1 MiB, a body over 4096
         instructions, more than 4096 words and call depth over 256.
@@ -99,10 +102,12 @@ Exit status:
       failed or timed out, an executor's answer was malformed, or an internal
       error
   70  run: the program trapped (a fault, or the fuel ran out)
+  141 standard output was closed (for example, piped into `head`); writing
+      to a closed standard error is ignored and does not change the status
 For test, when several apply the highest of 69, 67 and 66 is returned.
-1 to 63, 74 and 141 are reserved for programs that take the world: there 1
-to 63 will be the status the program returned, 74 a host error and 141 a
-closed standard output. Nothing produces them yet.
+1 to 63 and 74 are reserved for programs that take the world: there 1 to 63
+will be the status the program returned and 74 a host error. Nothing
+produces them yet.
 "
 
 /-! ## Arguments -/
@@ -153,6 +158,19 @@ structure Stop where
 abbrev CliM := ExceptT Stop IO
 
 private def stop (status : UInt32) (message : String) : CliM α := throw { status, message }
+
+/-- Prints a line on standard output. If it cannot be written (the reader
+has gone, or the stream is closed), the command ends with 141. -/
+def say (line : String) : CliM Unit := do
+  let write : IO Unit := do let out ← IO.getStdout; out.putStrLn line; out.flush
+  match ← write.toBaseIO with
+  | .ok () => pure ()
+  | .error _ => throw { status := exitStdoutClosed, message := "standard output was closed" }
+
+/-- Prints a line on standard error, best effort: a failure to write it is
+ignored, and the command's own status stands. -/
+def warn (line : String) : IO Unit := do
+  try (do let err ← IO.getStderr; err.putStrLn line; err.flush) catch _ => pure ()
 
 /-- Runs an `IO` step, reporting any error it throws as a tool failure. -/
 def tool (action : IO α) : CliM α := do
@@ -242,21 +260,21 @@ def check (options : Options) : CliM UInt32 := do
   let loaded ← tool (load file options.root)
   let elaboration ← tool (elaborate loaded "check")
   if member elaboration "status" == some (.str "failure") then
-    IO.println (if options.json then elaboration.compress else refusalText loaded elaboration none)
+    say (if options.json then elaboration.compress else refusalText loaded elaboration none)
     return exitRefused
   let words := wordNames elaboration
   let compiled ← tool (compile loaded elaboration words.head! "check")
   if member compiled "status" == some (.str "failure") then
-    IO.println (if options.json then compiled.compress else refusalText loaded elaboration (some compiled))
+    say (if options.json then compiled.compress else refusalText loaded elaboration (some compiled))
     return exitRefused
   if options.json then
-    IO.println (Json.mkObj [("status", .str "success"), ("command", .str "check"),
+    say (Json.mkObj [("status", .str "success"), ("command", .str "check"),
       ("words", .arr (words.map Json.str).toArray),
       ("warnings", .arr (warnings elaboration).toArray)]).compress
   else
     for item in warnings elaboration do
-      IO.println (Render.warning loaded.display loaded.text? item ++ "\n")
-    IO.println s!"{loaded.display loaded.main.path}: ok ({Render.count words.length "word"} checked and compiled, {Render.count (warnings elaboration).length "warning"})"
+      say (Render.warning loaded.display loaded.text? item ++ "\n")
+    say s!"{loaded.display loaded.main.path}: ok ({Render.count words.length "word"} checked and compiled, {Render.count (warnings elaboration).length "warning"})"
   return exitOk
 
 /-! ## run -/
@@ -297,13 +315,13 @@ def run (options : Options) : CliM UInt32 := do
   let loaded ← tool (load file options.root)
   let elaboration ← tool (elaborate loaded "run")
   if member elaboration "status" == some (.str "failure") then
-    IO.eprintln (refusalText loaded elaboration none)
+    warn (refusalText loaded elaboration none)
     return exitRefused
   if let .error error := entryCheck elaboration entry then stop exitUsage error
   let stack ← startingStack elaboration entry (options.stack.getD "[]")
   let compiled ← tool (compile loaded elaboration entry "run")
   if member compiled "status" == some (.str "failure") then
-    IO.eprintln (refusalText loaded elaboration (some compiled))
+    warn (refusalText loaded elaboration (some compiled))
     return exitRefused
   -- The VM is looked for only once the program and the inputs are known to
   -- be good, so a usage error is reported as one even with no VM.
@@ -320,9 +338,15 @@ def run (options : Options) : CliM UInt32 := do
         stop exitToolFailure s!"`{entry}` finished, but its final stack holds a quotation, which has no JSON form: {plainStack finalStack}"
       if let .error error := validatePortableStack finalStack "firth-vm" then
         stop exitToolFailure error
-      IO.println (plainStack finalStack)
+      say (plainStack finalStack)
       return exitOk
   | _ =>
+      -- `expectRun` has checked the fault name; each value is checked as a
+      -- portable value, a quotation apart, which is shown as a marker.
+      for (value, index) in ((asArray? finalStack).getD []).zipIdx do
+        if !(member value "kind" == some (.str "quotation")) then
+          if let .error error := validatePortableStack (.arr #[value]) "firth-vm trap" then
+            stop exitToolFailure (error.replace "stack[0]" s!"stack[{index}]")
       let trap := ((member observation "trap").bind asStr?).getD "?"
       let subcode := match (member observation "trap_subcode").bind asStr? with
         | some code => if code.isEmpty then "" else s!" ({code})"
@@ -330,7 +354,7 @@ def run (options : Options) : CliM UInt32 := do
       let what := if trap == "fuel-exhausted" then
           s!"ran out of fuel after {fuel} steps; --fuel raises the budget, up to {maxFuel}"
         else s!"trapped with {trap}{subcode}"
-      IO.eprintln s!"{loaded.display loaded.main.path}: `{entry}` {what}\n  stack at the trap, bottom to top: {plainStack finalStack}"
+      warn s!"{loaded.display loaded.main.path}: `{entry}` {what}\n  stack at the trap, bottom to top: {plainStack finalStack}"
       return exitTrapped
 
 /-! ## test -/
@@ -483,27 +507,27 @@ def test (options : Options) : CliM UInt32 := do
     match outcome with
     | .passed detail =>
         passed := passed + 1
-        IO.println s!"ok    {case.name}: {detail}"
+        say s!"ok    {case.name}: {detail}"
     | .failed reason =>
         failed := failed + 1
-        IO.println s!"FAIL  {case.name}: {reason}"
+        say s!"FAIL  {case.name}: {reason}"
     | .disagreed reason vmObservation target reference =>
         disagreed := disagreed + 1
-        IO.println s!"DIFF  {case.name}: the executors disagree: {reason}\n        VM:              {describe vmObservation}\n        target model:    {describe target}\n        reference:       {describe reference}"
+        say s!"DIFF  {case.name}: the executors disagree: {reason}\n        VM:              {describe vmObservation}\n        target model:    {describe target}\n        reference:       {describe reference}"
     | .toolFailure reason =>
         tools := tools + 1
-        IO.println s!"ERROR {case.name}: tool failure: {reason}"
-  IO.println s!"{Render.count suite.cases.length "case"}: {passed} passed, {failed} failed, {disagreed} disagreed, {Render.count tools "tool failure"}"
+        say s!"ERROR {case.name}: tool failure: {reason}"
+  say s!"{Render.count suite.cases.length "case"}: {passed} passed, {failed} failed, {disagreed} disagreed, {Render.count tools "tool failure"}"
   return if tools > 0 then exitToolFailure else if disagreed > 0 then exitDisagreed
     else if failed > 0 then exitCaseFailed else exitOk
 
 /-! ## Entry point -/
 
 def dispatch : List String → CliM UInt32
-  | [] => do IO.eprintln helpText; return exitUsage
-  | "help" :: _ | "--help" :: _ | "-h" :: _ => do IO.println helpText; return exitOk
+  | [] => do warn helpText; return exitUsage
+  | "help" :: _ | "--help" :: _ | "-h" :: _ => do say helpText; return exitOk
   | ["--version"] | ["version"] => do
-      IO.println s!"firth {version} (language {languageVersion}, Gamma {gammaVersion}, target {targetVersion})"
+      say s!"firth {version} (language {languageVersion}, Gamma {gammaVersion}, target {targetVersion})"
       return exitOk
   | command :: rest => do
       let allowed := match command with
@@ -520,12 +544,29 @@ def dispatch : List String → CliM UInt32
       | "run" => run options
       | _ => test options
 
-def main (args : List String) : IO UInt32 := do
-  match ← (dispatch args).run with
-  | .ok status => return status
-  | .error { status, message } =>
-      IO.eprintln s!"firth: {message}"
-      if status == exitUsage then IO.eprintln "Run `firth help` for usage."
+/-- The status of a command, with any exception that escapes it reported as a
+tool failure. -/
+def statusOf (args : List String) : IO UInt32 := do
+  match ← (dispatch args).run.toBaseIO with
+  | .ok (.ok status) => return status
+  | .ok (.error { status, message }) =>
+      warn s!"firth: {message}"
+      if status == exitUsage then warn "Run `firth help` for usage."
       return status
+  | .error error =>
+      warn s!"firth: internal error: {error}"
+      return exitToolFailure
+
+/-- Runs the command and exits with its status at once, without waiting for
+a task still reading from a VM that was stopped. -/
+def main (args : List String) : IO UInt32 := do
+  let status ← statusOf args
+  -- Anything still buffered is flushed here, where a failure can be seen,
+  -- rather than lost at exit.
+  let flushed : IO Unit := do (← IO.getStdout).flush
+  let status ← match ← flushed.toBaseIO with
+    | .ok () => pure status
+    | .error _ => pure exitStdoutClosed
+  IO.Process.exit status.toUInt8
 
 end Firth.Cli
