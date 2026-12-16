@@ -15,8 +15,10 @@ does for every checker diagnostic. For `examples/programs/refused/send.firth`
 it prints ``examples/programs/refused/send.firth: error: the compiler refused
 `deliver`: ...`` with no position.
 
-To close: a compiler refusal carries the source span of the atom it refuses
+To close: a compiler refusal at an atom carries the source span of that atom
 (the compile adapter already re-elaborates the source and holds every atom's
-span in `verifySource`), the compile adapter emits it, and `firth check`
-shows it with the same excerpt as a checker diagnostic, with a test of the
-exact text.
+span in `verifySource`); a refusal of a whole word or dictionary (a target
+bound, a missing entry) carries the word's declaration span, or explicitly
+no position. The compile adapter emits that location, and `firth check`
+shows it with the same excerpt as a checker diagnostic, with tests of the
+exact text for both forms.

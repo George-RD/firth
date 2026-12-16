@@ -74,9 +74,10 @@ firth run add.firth --entry main
 
 `check` checks every definition and then compiles every word, so a word the
 portable compiler cannot lower (such as one using `prim send`) is refused by
-`check` too. A refusal is printed with the file, line and column, the source
-line with a caret under the error, the message, the hint and the diagnostic
-code, as here:
+`check` too. A checker error is printed on stdout with the file, line and
+column, the source line with a caret under the error, the message, the hint
+and the diagnostic code, and its word, expected and actual stack where it has
+them, as here:
 
 ```text
 add.firth:3:15: error: `prim +` in `main` takes 2 values (Int, Int), bottom to top, but only 1 value is on the stack before it: the result of `prim +` (Int). `main` declares no inputs, but its body takes 1 input.
@@ -93,8 +94,19 @@ That is what `check` prints if the body had an extra `prim +`
 (`41 1 prim + prim +;`); it exits with status 1.
 
 Lines and columns start at 1 and count characters, not bytes. Warnings are
-printed the same way and do not fail the check. `firth check --json` prints
-the checker's JSON diagnostic envelopes instead.
+printed the same way and do not fail the check. A compiler refusal has no
+source position yet (`todo.compile-error-location`): it is printed as
+`<file>: error: the compiler refused `<word>`: <message>`, with the word and
+the code, and no line, caret or hint.
+
+`firth check --json` prints the same content as JSON, compact on one line on
+stdout, and exits 1 on a refusal: the checker's answer with its diagnostic
+envelopes (`status` `failure`, `diagnostics`), or the compiler's answer with
+its `compile_error` (`code`, `word`, `message`), or on success
+`{"command":"check","status":"success","warnings":[...],"words":[...]}`. This
+is not what `python3 tools/loop/firth_run.py check` prints, which is spaced
+JSON on success and, on a refusal, one `error` string on stderr holding the
+diagnostics' Python repr.
 
 A program with imports is loaded from the source file's directory. `--root DIR`
 (accepted by `check`, `run` and `test`) names another source root, for imports
@@ -219,8 +231,13 @@ and exactly one expected outcome:
 | `expect_trap` | every executor stops with this fault, such as `"primitive-fault"`. Fuel exhaustion is never an expected outcome. |
 | `expect_error` | the checker or the compiler refuses the program, and one of its diagnostics has exactly this code, such as `"firth.type.branch-mismatch"`. |
 
-Unknown or duplicate members, a case with no expected outcome or with two,
-and invalid values are refused before anything runs.
+Unknown or duplicate members, a case with no expected outcome or with two, a
+number with a fraction or an exponent (`1.0`, `1e3`), a stack or expected
+stack that is not booleans, signed 64-bit integers or arrays of one of those,
+and a file over 1 MiB make the case file malformed: `firth test` exits 64 and
+runs nothing. A case that is well formed but does not fit its program (an
+unknown entry, a stack of the wrong type for the entry) is a failed case,
+exit 3.
 `examples/programs/cases.json` is a case file for every example program
 there. The earlier `firth.tests.v1` suites (with `expected_stack`) are read
 too.
@@ -232,8 +249,12 @@ on the status, the fault, the final stack, the cost and the trace, as
 per case and a summary, and reports three kinds of failure apart:
 
 - `FAIL`: the executors agree, but not with the case (a wrong stack, fault or
-  refusal code), or the case itself is invalid, or every executor ran out of
-  fuel, which is inconclusive.
+  refusal code), or the case itself is invalid, or the fuel ran out, which is
+  inconclusive. The fuel has run out when every executor ran out, or when the
+  budget ends exactly at a step that faults: the VM and the target model
+  charge a step before running it and run out, while the reference
+  interpreter reaches the fault. The message says to raise `fuel`. Any other
+  case where only some executors ran out is a `DIFF`.
 - `DIFF`: the executors disagree. Each one's result is printed.
 - `ERROR`: a tool failure, such as a VM that failed to run.
 
@@ -250,10 +271,10 @@ as success.
 | 0 | accepted; the run finished; every case passed |
 | 1 | the checker or the compiler refused the program |
 | 2 | `run`: the program trapped, or ran out of fuel |
-| 3 | `test`: a case failed |
+| 3 | `test`: a case failed, including an invalid case (an unknown entry or a stack of the wrong type for it) and fuel that ran out |
 | 4 | `test`: the executors disagreed on a case |
-| 5 | tool failure: a file could not be read, the VM is missing or failed, or an internal error |
-| 64 | usage: bad arguments, an unknown entry word, or a starting stack of the wrong form or type |
+| 5 | tool failure: a file or case file could not be read, the VM is missing, failed or did not answer within 60 seconds, an executor's answer was malformed, or an internal error |
+| 64 | usage: bad arguments, an unknown entry word, a starting stack of the wrong form or type, or a malformed case file (nothing runs) |
 
 For `test`, when several apply, the highest of 5, 4 and 3 is returned.
 
@@ -265,7 +286,12 @@ firth run examples/mvp/double.firth --entry main --stack '[true]'
 firth run examples/mvp/double.firth --entry missing --stack '[21]'
 ```
 
-`run` runs the VM only. The default fuel budget is 100,000 steps, and
+`run` runs the VM only. It prints the final stack on stdout, and a refusal,
+a trap or an error on stderr. It checks that the VM's answer is a portable
+stack and that its world observation is pure (no program can run an effect
+yet: the compiler refuses `prim send`), and reports anything else as a tool
+failure. The VM is stopped if it has not answered within 60 seconds. The
+default fuel budget is 100,000 steps, and
 `--fuel` accepts an integer from 0 to 1,000,000 (the largest budget the VM
 accepts). The VM also refuses a request over 1 MiB, a body over 4096
 instructions, more than 4096 words and call depth over 256. In `test`, each
@@ -386,16 +412,23 @@ lake build
 lake test
 (cd src/runtime/vm && cargo fmt --check && \
   cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
+lake build firth firthCliTest
+(cd src/runtime/vm && cargo build --release --locked)
+.lake/build/bin/firthCliTest
+.lake/build/bin/firth test examples/programs/cases.json
 python3 tools/loop/test_mvp_agent_gate.py
 python3 tools/loop/mvp_agent_gate.py
 python3 tools/loop/check_language_examples.py
 ```
 
+`firthCliTest` runs the `firth` command on fixtures and planted bugs and
+compares its output with text written by hand. `firth test
+examples/programs/cases.json` runs every example case on the three executors.
 `check_language_examples.py` exercises the examples, both conditional paths,
 word ordering, row preservation, external input failures, a type error, fuel
-exhaustion and overflow. It also invokes the documented check/run/test commands
-and runs saved suites covering expected results, typed mismatches and failure
-continuation.
+exhaustion and overflow, through `tools/loop/firth_run.py` (the Python
+runner), not through `firth`, and runs saved suites covering expected results,
+typed mismatches and failure continuation.
 These fixtures test implementation behaviour; they are not presented as a
 fresh independent-agent benchmark. The original four authored examples keep
 their separate source and transcript provenance in the MVP manifest.

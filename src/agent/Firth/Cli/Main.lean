@@ -41,17 +41,27 @@ Usage:
 
 check   Checks the program and every file it imports, then compiles every
         word, so a word the compiler refuses (such as one using `prim send`)
-        is reported too. Errors and warnings are printed with their file,
-        line, column, source line, message, hint and diagnostic code.
-        Warnings do not fail the check. --json prints the checker's or the
-        compiler's JSON answer unchanged instead, or on success
-        {\"status\":\"success\",\"command\":\"check\",\"words\":[...],\"warnings\":[...]}.
+        is reported too. Everything is printed on stdout. A checker error or
+        warning is printed with its file, line, column, source line and caret,
+        message, hint and diagnostic code, and its word, expected and actual
+        stack where it has them. A compiler refusal has no position yet: it
+        names the file and word, the message and the code. Warnings do not
+        fail the check.
+        --json prints, compact on one line on stdout, the checker's answer
+        (its diagnostic envelopes) or the compiler's answer (its
+        compile_error) unchanged, or on success
+        {\"status\":\"success\",\"command\":\"check\",\"words\":[...],\"warnings\":[...]},
+        and exits 1 on a refusal. This is the same content as the checker's
+        JSON, not what `tools/loop/firth_run.py check` prints.
 
 run     Checks and compiles the program, runs <word> on the Rust VM, and
         prints the final stack as one JSON array, bottom to top. --stack gives
         the starting stack the same way (default []): integers, true/false,
         and arrays of either (a Seq Int or Seq Bool). It runs the VM only, not
-        the Lean executors; use `firth test` to compare them.
+        the Lean executors; use `firth test` to compare them. The stack is
+        printed on stdout; a refusal, a trap and every error go to stderr.
+        Only pure programs run: a run whose world observation shows an effect
+        is reported as a tool failure. The VM is stopped after 60 seconds.
         Current limits: --fuel is a step budget from 0 to 1000000 (default
         100000); the VM refuses a request over 1 MiB, a body over 4096
         instructions, more than 4096 words and call depth over 256.
@@ -62,6 +72,7 @@ test    Runs every case in a case file (format firth.cases.v1; see
         on the reference interpreter, which must agree, and the result is
         compared with the case's expected stack, fault or refusal. Given
         <name>.firth, the case file <name>.cases.json beside it is read.
+        Results go to stdout, one line per case.
 
 Options:
   --root <dir>   source root that imports resolve under (default: the
@@ -75,12 +86,13 @@ Exit status:
   1   the program was refused by the checker or the compiler
   2   run: the program trapped (a fault, or the fuel ran out)
   3   test: a case failed (a wrong result, a wrong or missing refusal or
-      fault, an invalid case, or every executor ran out of fuel)
+      fault, an invalid case such as an unknown entry or a stack of the wrong
+      type for it, or the fuel ran out, which is inconclusive)
   4   test: the executors disagreed on a case
-  5   tool failure: a file could not be read, the VM is missing or failed, or
-      an internal error
-  64  usage: bad arguments, an unknown entry word, or a starting stack of the
-      wrong form or type
+  5   tool failure: a file or case file could not be read, the VM is missing,
+      failed or timed out, or an internal error
+  64  usage: bad arguments, an unknown entry word, a starting stack of the
+      wrong form or type, or (test) a malformed case file, when no case runs
 For test, when several apply the highest of 5, 4 and 3 is returned.
 "
 
@@ -100,13 +112,19 @@ private def valued : List String := ["--root", "--entry", "--stack", "--fuel", "
 def parseOptions (allowed : List String) : List String → Options → Except String Options
   | [], options => pure { options with positional := options.positional.reverse }
   | "--json" :: rest, options =>
-      if allowed.contains "--json" then parseOptions allowed rest { options with json := true }
+      if options.json then .error "--json is given twice"
+      else if allowed.contains "--json" then parseOptions allowed rest { options with json := true }
       else .error "unknown option --json"
   | flag :: rest, options =>
       if valued.contains flag then
         if !allowed.contains flag then .error s!"unknown option {flag}" else
+        let given := match flag with
+          | "--root" => options.root | "--entry" => options.entry | "--stack" => options.stack
+          | "--fuel" => options.fuel | _ => options.vm
+        if given.isSome then .error s!"{flag} is given twice" else
         match rest with
         | value :: rest =>
+            if value == "--json" || valued.contains value then .error s!"{flag} needs a value" else
             let options := match flag with
               | "--root" => { options with root := some value }
               | "--entry" => { options with entry := some value }
@@ -162,7 +180,10 @@ def findVm (explicit : Option String) : IO String := do
   for profile in ["release", "debug"] do
     let candidate := root / "src" / "runtime" / "vm" / "target" / profile / "firth-vm"
     if ← candidate.pathExists then return candidate.toString
-  throw <| IO.userError s!"no firth-vm found. Build it with `(cd {root / "src" / "runtime" / "vm"} && cargo build --release --locked)`, or name one with --vm or FIRTH_VM"
+  let vmDir := root / "src" / "runtime" / "vm"
+  let build := if ← vmDir.isDir then s!"`(cd {vmDir} && cargo build --release --locked)`"
+    else "`cargo build --release --locked` in the checkout's src/runtime/vm"
+  throw <| IO.userError s!"no firth-vm found. Build it with {build}, or name one with --vm or FIRTH_VM"
 
 /-! ## Printing values -/
 
@@ -233,6 +254,7 @@ def check (options : Options) : CliM UInt32 := do
 
 /-- Parses `--stack` and checks it against the entry's declared inputs. -/
 def startingStack (elaboration : Json) (entry : String) (text : String) : CliM (List Json) := do
+  if let .error error := integerNumbersOnly text then stop exitUsage s!"--stack: {error}"
   let json ← match Json.parse text with
     | .ok json => pure json
     | .error error => stop exitUsage s!"--stack: not JSON ({error})"
@@ -250,15 +272,19 @@ private def entryCheck (elaboration : Json) (entry : String) : Except String Uni
 
 /-- `firth run`. -/
 def run (options : Options) : CliM UInt32 := do
-  let [file] := options.positional | stop exitUsage "run takes one source file"
   let some entry := options.entry | stop exitUsage "run needs --entry <word>"
+  let file ← match options.positional with
+    | [file] => pure file
+    | [] => stop exitUsage "run needs a source file"
+    | _ => stop exitUsage s!"run takes one source file, but was given {options.positional.length}: {" ".intercalate options.positional}"
   let fuel ← parseFuel options.fuel
+  if let .error error := integerNumbersOnly (options.stack.getD "[]") then
+    stop exitUsage s!"--stack: {error}"
   match Json.parse (options.stack.getD "[]") with
   | .ok json => match initialValues json with
     | .ok _ => pure ()
     | .error error => stop exitUsage s!"--stack: {error}"
   | .error error => stop exitUsage s!"--stack: not JSON ({error})"
-  let vm ← tool (findVm options.vm)
   let loaded ← tool (load file options.root)
   let elaboration ← tool (elaborate loaded "run")
   if member elaboration "status" == some (.str "failure") then
@@ -270,13 +296,21 @@ def run (options : Options) : CliM UInt32 := do
   if member compiled "status" == some (.str "failure") then
     IO.eprintln (refusalText loaded elaboration (some compiled))
     return exitRefused
+  -- The VM is looked for only once the program and the inputs are known to
+  -- be good, so a usage error is reported as one even with no VM.
+  let vm ← tool (findVm options.vm)
   let observation ← tool (runVm vm (vmRequest compiled stack fuel "run") "run")
   tool (expectRun "vm-run" observation)
   let finalStack := (member observation "stack").getD (.arr #[])
+  if let .error error := validatePureWorld (Json.mkObj [("ids", .arr #[])])
+      ((member observation "world_observation").getD .null) s!"`{entry}`" then
+    stop exitToolFailure s!"firth-vm: {error}"
   match member observation "status" with
   | some (.str "success") =>
       if holdsQuotation finalStack then
         stop exitToolFailure s!"`{entry}` finished, but its final stack holds a quotation, which has no JSON form: {plainStack finalStack}"
+      if let .error error := validatePortableStack finalStack "firth-vm" then
+        stop exitToolFailure error
       IO.println (plainStack finalStack)
       return exitOk
   | _ =>
@@ -395,7 +429,7 @@ def runCase (vm root : String) (case : Cases.Case) : StateT Cache IO Outcome := 
   match classify vmObservation target reference case.name case.fuel with
   | .unsupported reason => return .toolFailure reason
   | .disagreed reason => return .disagreed reason vmObservation target reference
-  | .exhausted => return .failed s!"every executor ran out of fuel ({case.fuel} steps), which is inconclusive"
+  | .exhausted reason => return .failed reason
   | .agreed agreement => return judge case agreement
 
 /-- The case file a `firth test` argument names. -/
@@ -407,12 +441,25 @@ def caseFile (argument : String) : String :=
 def test (options : Options) : CliM UInt32 := do
   let [argument] := options.positional | stop exitUsage "test takes one case file"
   let path := caseFile argument
-  let text ← tool (IO.FS.readFile path)
+  let convention := "a program's cases are kept in <name>.cases.json beside <name>.firth"
+  let looked := if path == argument then path else s!"{path}, the case file of {argument}"
+  if !(← System.FilePath.pathExists path) then
+    stop exitToolFailure s!"no case file {looked}; {convention}"
+  if ← System.FilePath.isDir path then
+    stop exitToolFailure s!"{path} is a directory; name a case file, such as <name>.cases.json ({convention})"
+  let text ← match ← (IO.FS.readFile path).toBaseIO with
+    | .ok text => pure text
+    | .error error => stop exitToolFailure s!"cannot read the case file {path}: {error}"
   let dir := ((System.FilePath.parent path).map (·.toString)).getD "."
   let suite ← match Cases.decode dir text with
     | .ok suite => pure suite
     | .error error => stop exitUsage s!"{path}: {error}"
   let root := options.root.getD suite.root
+  let origin := if options.root.isSome then "--root" else s!"the `root` of {path}"
+  if !(← System.FilePath.pathExists root) then
+    stop exitToolFailure s!"the source root {root} ({origin}) does not exist"
+  if !(← System.FilePath.isDir root) then
+    stop exitToolFailure s!"the source root {root} ({origin}) is not a directory"
   let vm ← tool (findVm options.vm)
   let mut cache : Cache := {}
   let mut passed := 0

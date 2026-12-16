@@ -1,5 +1,6 @@
 import Lean.Data.Json
 import agent.Firth.Agent.Sources
+import agent.Firth.Agent.JsonMembers
 import agent.Firth.Agent.ElaborateAdapter
 import compiler.Firth.Compile
 import compiler.Firth.TargetRun
@@ -71,7 +72,9 @@ def load (source : String) (root : Option String) : IO Loaded := do
   if !(← sourcePath.pathExists) then toolError s!"{source}: no such file"
   if (← sourcePath.isDir) then toolError s!"{source}: is a directory, not a source file"
   let rootShown := root.getD ((sourcePath.parent.map (·.toString)).getD ".")
-  let rootReal := (← IO.FS.realPath (if rootShown.isEmpty then "." else rootShown)).toString
+  let rootPath : System.FilePath := if rootShown.isEmpty then "." else rootShown
+  if !(← rootPath.pathExists) then toolError s!"{rootShown}: the source root does not exist"
+  let rootReal := (← IO.FS.realPath rootPath).toString
   if !(← System.FilePath.isDir rootReal) then toolError s!"{rootShown}: the source root is not a directory"
   let sourceReal := (← IO.FS.realPath sourcePath).toString
   let rootPrefix := if rootReal.endsWith "/" then rootReal else rootReal ++ "/"
@@ -79,12 +82,25 @@ def load (source : String) (root : Option String) : IO Loaded := do
     toolError s!"{source} is not inside the source root {rootShown}"
   let relative := (sourceReal.drop rootPrefix.length).toString
   let (main, files) ← try Firth.Agent.Sources.load rootReal relative
-    catch error => toolError s!"{source}: {error}"
+    catch error =>
+      -- The loader names a file by its path under the root; show the root
+      -- file's error once, by the path the caller gave.
+      let message := toString error
+      if message.startsWith (relative ++ " ") then
+        toolError (source ++ (message.drop relative.length).toString)
+      else toolError s!"{source}: {message}"
   pure { root := rootReal, rootShown, main, files }
 
 /-- Parses an adapter's answer and checks it echoes the request id, as the
 gate's `adapter` does. -/
 def parseResponse (label requestId : String) (output : String) : IO Json := do
+  -- As the gate reads an answer with Python's `json`: a repeated member is
+  -- refused rather than resolved, and `2e0` is a float, never an integer.
+  match Firth.Agent.rejectDuplicateMembers output with
+  | .ok () => pure ()
+  | .error .duplicate => toolError s!"{label}: response has a duplicate JSON member"
+  | .error .malformed => toolError s!"{label}: response is not JSON"
+  if let .error error := integerNumbersOnly output then toolError s!"{label}: response: {error}"
   let json ← match Json.parse output with
     | .ok json => pure json
     | .error error => toolError s!"{label}: response is not JSON ({error})"
@@ -172,8 +188,9 @@ private def literal (type : String) (value : Json) : Json :=
 is a sequence, `seq-bool` when its items are Booleans and `seq-int` when they
 are integers. An empty array takes the type at its position in `types` when
 that is `seq-bool`, and is `seq-int` otherwise. -/
-def initialValues (values : Json) (types : List String := []) : Except String (List Json) := do
-  let some items := asArray? values | .error "initial stack: expected a JSON array"
+def initialValues (values : Json) (types : List String := []) (label := "initial stack") :
+    Except String (List Json) := do
+  let some items := asArray? values | .error s!"{label}: expected a JSON array"
   let mut encoded : List Json := []
   for (value, index) in items.zipIdx do
     let kind ← match value with
@@ -183,10 +200,10 @@ def initialValues (values : Json) (types : List String := []) : Except String (L
           if !elements.isEmpty && elements.all (· matches .bool _) then pure "seq-bool"
           else if elements.all inRange then
             pure (if elements.isEmpty && types[index]? == some "seq-bool" then "seq-bool" else "seq-int")
-          else .error "initial stack: use booleans, signed 64-bit integers, or arrays of one of those"
+          else .error s!"{label}: use booleans, signed 64-bit integers, or arrays of one of those"
       | value =>
           if inRange value then pure "int"
-          else .error "initial stack: use booleans, signed 64-bit integers, or arrays of one of those"
+          else .error s!"{label}: use booleans, signed 64-bit integers, or arrays of one of those"
     encoded := encoded ++ [literal kind value]
   pure encoded
 
@@ -247,10 +264,14 @@ def vmRequest (compiled : Json) (stack : List Json) (fuel : Nat) (requestId : St
       ("gamma_version", (targetGammaVersion : Json))]),
     ("gamma_version", .str gammaVersion), ("fuel", (fuel : Json))]).compress
 
+/-- How long `firth` waits for the VM to answer one request, as the gate's
+`timeout=60`. -/
+def vmTimeoutMs : Nat := 60000
+
 /-- Runs `firth-vm vm-run` on one request and returns its observation. The
 VM is the one process `firth` starts; its exit status, and the request id it
 echoes, are checked as the gate checks them. -/
-def runVm (vm : String) (request requestId : String) : IO Json := do
+def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeoutMs) : IO Json := do
   let config : IO.Process.SpawnArgs :=
     { cmd := vm, args := #["vm-run"], stdin := .piped, stdout := .piped, stderr := .piped }
   let child ← try IO.Process.spawn config
@@ -261,9 +282,21 @@ def runVm (vm : String) (request requestId : String) : IO Json := do
   -- `stdin` is not used again, so its handle is released here and the VM
   -- sees the end of its input.
   let stdout ← IO.asTask child.stdout.readToEnd .dedicated
-  let stderr ← child.stderr.readToEnd
+  let stderr ← IO.asTask child.stderr.readToEnd .dedicated
+  -- A wall-clock limit, as the gate's: a VM that does not answer in time is
+  -- killed and reported, never waited on for ever.
+  let started ← IO.monoMsNow
+  let mut code? ← child.tryWait
+  while code?.isNone do
+    if (← IO.monoMsNow) - started ≥ timeoutMs then
+      child.kill
+      let _ ← child.wait
+      toolError s!"firth-vm: no answer within {timeoutMs / 1000} s; the VM was stopped"
+    IO.sleep 5
+    code? ← child.tryWait
+  let code := code?.getD 0
   let output ← IO.ofExcept stdout.get
-  let code ← child.wait
+  let stderr ← IO.ofExcept stderr.get
   if code != 0 then
     let detail := ((if stderr.trimAscii.isEmpty then output else stderr).trimAscii.toString.splitOn "\n").getLast!
     toolError s!"firth-vm: exit {code}: {detail}"

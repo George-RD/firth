@@ -18,8 +18,13 @@ never in what is compared:
   both the VM and the reference trap with the same code, that code is the one
   `compare` is given. When they stop differently that is a disagreement.
 * A run whose result the comparison cannot represent (the target semantics
-  answering `unsupported`, or a quotation in a final stack) is reported as
+  answering `unsupported`, or a quotation in a final stack once the VM agrees
+  with the target semantics and stops as the reference does) is reported as
   unsupported rather than as a disagreement, since no executor is shown wrong.
+* Fuel exhaustion is inconclusive, as in the gate, when every executor ran
+  out, or when only the VM and the target semantics did because the budget
+  ends exactly at the step where the reference faults (`fuelEndsAtFault`).
+  Any other partial exhaustion is a disagreement.
 
 The manifest `[comparison]` contract check of `compare` is not ported: it
 guards the Python gate's manifest, and here the comparison is fixed in code.
@@ -352,8 +357,9 @@ structure Agreement where
 inductive Verdict where
   /-- All three agree. -/
   | agreed (agreement : Agreement)
-  /-- All three ran out of fuel: inconclusive, never agreement. -/
-  | exhausted
+  /-- The fuel ran out, so nothing can be concluded; never agreement. The
+  message says why. -/
+  | exhausted (message : String)
   /-- The executors differ; the message names the first difference. -/
   | disagreed (message : String)
   /-- The comparison cannot represent this run, so nobody is shown wrong. -/
@@ -362,23 +368,46 @@ inductive Verdict where
 private def exhaustedRun (observation : Json) : Bool :=
   statusOf observation == some (.str "trap") && trapOf observation == .str "fuel-exhausted"
 
+/-- Whether a partial exhaustion is the designed charging asymmetry at a
+faulting step: the VM and the target semantics charge an instruction before
+running it, so with a budget that ends exactly at a faulting step both run out
+of fuel, while the reference interpreter, which charges nothing for a step
+with no successor, reaches the fault with its cost equal to the budget. -/
+def fuelEndsAtFault (vm target reference : Json) (fuel : Nat) : Bool :=
+  exhaustedRun vm && exhaustedRun target &&
+    statusOf reference == some (.str "trap") && !exhaustedRun reference &&
+    (match trapOf reference with | .str _ => true | _ => false) &&
+    (((member reference "cost").bind (member · "total")).bind asInt? == some (Int.ofNat fuel))
+
 /-- Classifies the observations of one case. `vm` and `reference` are the
 `firth.observation.v1` responses, `target` the target semantics response.
-Every check of `compareTargetSemantics` and `compare` is applied. -/
+
+In order: a target semantics answer of `unsupported` cannot be compared. A run
+in which every executor ran out of fuel, or in which only the VM and the
+target semantics did because the budget ends exactly at the step where the
+reference faults (`fuelEndsAtFault`), is inconclusive; any other partial
+exhaustion is a disagreement. Then `compareTargetSemantics` (VM against the
+target semantics, quotations included, compared canonically) and the VM's
+status and trap against the reference's must agree. Only then is a quotation
+in a final stack reported as unsupported, since the reference and the VM have
+no shared quotation form; otherwise `compare` decides. -/
 def classify (vm target reference : Json) (name : String) (fuel : Nat) : Verdict :=
   if statusOf target == some (.str "unsupported") then
     .unsupported s!"{name}: the Lean target semantics does not support this run (trap {canonical (trapOf target)})"
-  else if [vm, target, reference].all exhaustedRun then .exhausted
+  else if [vm, target, reference].all exhaustedRun then
+    .exhausted s!"every executor ran out of fuel ({fuel} steps), which is inconclusive; raise the case's `fuel`"
+  else if fuelEndsAtFault vm target reference fuel then
+    .exhausted s!"the fuel ({fuel} steps) ran out at the faulting step: the VM and the target semantics charge that step before running it and stop with fuel-exhausted, the reference stops with {(asStr? (trapOf reference)).getD "?"}; this is inconclusive, so raise the case's `fuel`"
   else if [vm, target, reference].any exhaustedRun then
     .disagreed s!"{name}: only some executors exhausted the fuel budget"
-  else if [vm, reference].any (fun observation => holdsQuotation ((member observation "stack").getD .null)) then
-    .unsupported s!"{name}: a final stack holds a quotation; body/capture equivalence is not implemented"
   else
     match compareTargetSemantics vm target name with
     | .error message => .disagreed message
     | .ok () =>
         if statusOf vm != statusOf reference || trapOf vm != trapOf reference then
           .disagreed s!"{name}: the VM stopped with {canonical ((statusOf vm).getD .null)} {canonical (trapOf vm)}, the reference with {canonical ((statusOf reference).getD .null)} {canonical (trapOf reference)}"
+        else if [vm, reference].any (fun observation => holdsQuotation ((member observation "stack").getD .null)) then
+          .unsupported s!"{name}: a final stack holds a quotation; body/capture equivalence is not implemented"
         else
           let trap := asStr? (trapOf vm)
           match compare reference vm name fuel trap with
@@ -387,5 +416,30 @@ def classify (vm target reference : Json) (name : String) (fuel : Nat) : Verdict
               let cost := (member vm "cost").getD .null
               .agreed { trap, stack := (member vm "stack").getD (.arr #[]), traceComparison := label,
                         kernelCost := charge cost "kernel", vmCost := charge cost "total" }
+
+/-! ## Integer number tokens -/
+
+/-- Refuses JSON text holding a number token with a fraction or an exponent
+(`1.0`, `2e0`), outside strings. Python's `json` decoder, which the gate
+uses, reads such a token as a float, which is never a portable integer; Lean's
+`Json.parse` would read `2e0` as the integer 2. So every executor answer, case
+file and `--stack` value is checked with this before it is parsed. -/
+def integerNumbersOnly (text : String) : Except String Unit := Id.run do
+  let mut inString := false
+  let mut escaped := false
+  let mut inNumber := false
+  for c in text.toList do
+    if inString then
+      if escaped then escaped := false
+      else if c == '\\' then escaped := true
+      else if c == '"' then inString := false
+    else if c == '"' then
+      inString := true
+      inNumber := false
+    else if c.isDigit || c == '-' then inNumber := true
+    else if inNumber && (c == '.' || c == 'e' || c == 'E' || c == '+') then
+      return .error "a number has a fraction or an exponent; only integers are accepted"
+    else inNumber := false
+  return .ok ()
 
 end Firth.Cli.Compare

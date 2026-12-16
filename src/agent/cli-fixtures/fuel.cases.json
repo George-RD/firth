@@ -1,0 +1,9 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Fuel too small to conclude anything. fact 5 needs more than 3 steps, and divmod on 7 and 0 faults at its second step, where a budget of 2 runs out on the VM and the target semantics, which charge a step before running it, while the reference interpreter reaches the fault. Both must be failed cases, never passes or disagreements.",
+  "root": "../../..",
+  "cases": [
+    {"name": "fact 5 on 3 steps", "source": "../../../examples/programs/factorial.firth", "entry": "fact", "stack": [5], "fuel": 3, "expect": [120]},
+    {"name": "divmod 7 0 on 2 steps", "source": "../../../examples/programs/division.firth", "entry": "divmod", "stack": [7, 0], "fuel": 2, "expect_trap": "primitive-fault"}
+  ]
+}

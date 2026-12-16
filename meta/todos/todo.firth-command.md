@@ -44,36 +44,56 @@ VM and compares three executors on every run.
 
 ## Progress
 
-15 December 2026, branch `claude/firth-command`:
+15-16 December 2026, branch `claude/firth-command` (PR #267). Evidence is
+`lake exe firthCliTest` (`src/agent/FirthCliTest.lean`, expected text written
+by hand) and `firth test examples/programs/cases.json` unless named.
 
 - Met: `firth` is a Lean executable (`src/agent/FirthCli.lean`, modules in
   `src/agent/Firth/Cli/`), a default target of `lake build`. It calls the
   loader, the elaborate and compile adapters, the Lean target semantics and
   the reference interpreter in process, and starts only `firth-vm vm-run`.
-- Met: `firth check <file>` elaborates and compiles, so a compile-time
-  refusal (`prim send`) is reported, and prints file, line, column, the source
-  line with a caret, message, hint and code; `--json` prints the adapters'
-  JSON unchanged. Exact text tested for a type error, a name error, a lexical
-  error (both after `ρ`, a two-byte character) and a warning
-  (`src/agent/FirthCliTest.lean`).
+- Partly met: `firth check <file>` checks the program and every file it
+  imports and compiles every word, so a compile-time refusal (`prim send`,
+  also in a later word) is reported. A checker diagnostic is printed with
+  its code, file, line and column, the source line and a caret, message and
+  hint, and its word, expected and actual where it has them (a lexical error
+  has no expected stack). Exact text is tested for a type error, a name
+  error, a lexical error, a warning, a duplicate definition, a source
+  refinement and a `dup` of a linear value. Not met: a compiler refusal has
+  no line, column, caret or hint (`todo.compile-error-location`), and
+  `firth.compile.unsupported-literal` has no message
+  (`todo.unsupported-literal-message`). `--json` prints the same content as
+  the checker's (or compiler's) JSON, compact on stdout, and exits 1 on a
+  refusal; `firth_run.py check` has no such mode and prints a Python repr in
+  one `error` string. This does not close `todo.checker-cli-text-output`:
+  the S7 harness does not use it yet.
 - Met: `firth run <file> --entry <word> [--stack <json>]` runs on the VM
-  only and prints the final stack, or the fault readably. Today's limits are
-  kept and stated in `firth help`.
+  only, prints the final stack on stdout after checking it is a portable
+  stack and the world observation is pure, and prints a fault on stderr.
+  The VM is stopped after 60 seconds. Today's limits are stated in
+  `firth help`.
 - Met: `firth test <cases>` reads a `firth.cases.v1` case file (documented in
   `docs/getting-started.md` and `src/agent/Firth/Cli/Cases.lean`), which
   names its source; each case has exactly one of `expect`, `expect_trap`,
   `expect_error` (code matched exactly). Each case that compiles runs on the
   VM, the Lean target semantics and the reference interpreter, compared as
-  the gate compares them (`src/agent/Firth/Cli/Compare.lean`). Wrong results
-  (`FAIL`), disagreements (`DIFF`, with each executor's result) and tool
-  failures (`ERROR`) are reported apart. `examples/programs/cases.json` is
-  now a case file: `firth test` passes 182 of 182, as `check_programs.py` does.
+  the gate compares them (`src/agent/Firth/Cli/Compare.lean`), with executor
+  answers read as the gate reads them (duplicate members refused, integers
+  only). Wrong results (`FAIL`), disagreements (`DIFF`, with each executor's
+  result) and tool failures (`ERROR`) are reported apart; fuel that runs out
+  is inconclusive (`FAIL`), including a budget that ends at a faulting step.
+  `examples/programs/cases.json` is a case file: `firth test` passes 182 of
+  182, as `check_programs.py` does.
 - Met: documented exit statuses: 0, 1 refused, 2 trapped, 3 case failed,
-  4 disagreement, 5 tool failure, 64 usage; each tested.
-- Met: planted bugs in `src/agent/cli-fixtures/planted.cases.json` (wrong
+  4 disagreement, 5 tool failure, 64 usage or malformed case file; each
+  tested, with 5 over 4 over 3 when a file has several.
+- Met: planted bugs: `src/agent/cli-fixtures/planted.cases.json` (wrong
   stack, Bool for Int, wrong refusal code, refusal of an accepted program,
-  wrong fault) and a planted disagreement (a VM wrapper that changes the
-  final stack, and perturbed observations given to `classify`).
+  wrong fault), `fuel.cases.json`, VM wrappers that change the final stack,
+  add an exponent or a duplicate member, make the world impure, change a
+  literal type, fail on one case or never answer, and perturbed observations
+  given to `classify` (cost, trap subcode, trap, trace stack, world, a
+  quotation on a trapped VM's stack, one executor out of fuel).
 - Met: `docs/getting-started.md` uses `firth check`, `firth run` and
   `firth test`.
 - Open: `firth build <file> -o <image>`. It needs a `firth-vm` change (an
@@ -84,9 +104,15 @@ VM and compares three executors on every run.
 - Open: callers of `firth_run.py` (the S7 eval harness, the inventory runner,
   `check_language_examples.py`) still use it; it keeps working, and moving
   them is follow-up work.
-- Gaps found: `todo.compile-error-location` (a compiler refusal has no source
-  position, so `firth check` names only the file and word) and
-  `todo.unsupported-literal-message` (that diagnostic has no message).
+- Open, small: a file starting with a byte order mark is refused with an
+  invalid token at 1:1, and the caret sits under the invisible mark. The
+  VM's stdin is written before the wall-clock limit starts, so a VM that
+  never reads a large request is not stopped. `firth_run.py`'s limits of 128
+  cases and 256 values per stack are not kept: the corpus case file has 182
+  cases, and the VM's 1 MiB request limit bounds a stack.
+- Gaps found: `todo.compile-error-location`,
+  `todo.unsupported-literal-message`, and `todo.checker-scaling` (checking
+  time on very large inputs).
 
 ## Traceability
 

@@ -18,7 +18,17 @@ rejected:
   `firth test` must report a disagreement, print each executor's result and
   exit with status 4, while the real VM passes the same case.
 * Perturbed observations given to `Compare.classify` directly: a changed
-  reference cost and a changed target trap must each be a disagreement.
+  reference cost, target trap, trace stack or world, and a VM that traps with
+  a quotation on its stack, must each be a disagreement; a VM alone running
+  out of fuel is a disagreement too.
+* Fuel too small to conclude (`fuel.cases.json`), including a budget that ends
+  at a faulting step: each must be a failed case, exit 3.
+* VM answers with an exponent-form integer, a duplicate member, a non-pure
+  world or a literal of an unknown type, a VM that does not answer in time,
+  and a VM that fails on one case while another case disagrees: each must be
+  a tool failure, exit 5.
+* Case files and `--stack` values with an exponent-form integer, and stacks
+  that are not portable values: each must be refused before anything runs.
 -/
 
 open Lean
@@ -107,7 +117,7 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
       "src/agent/cli-fixtures/warning.firth:2:3: warning: This `locals` block in `main` binds more than four names.",
       " 2 |   locals { a b c d e } { a b prim + c prim + d prim + e prim + } ;",
       "   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
-      "  hint: A word that needs this many named values is often clearer split into smaller words.",
+      "  hint: A word that needs this many named values is often clearer when split into smaller words.",
       "  code: firth.elaboration.local-depth",
       "",
       "src/agent/cli-fixtures/warning.firth: ok (1 word checked and compiled, 1 warning)"]))
@@ -119,6 +129,46 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
       "  code: firth.compile.unsupported-primitive",
       "",
       "examples/programs/refused/send.firth: refused (1 error)"]))
+  -- The refused word is the second one, so every word must be compiled.
+  let _ ← expectRun counter "check compile refusal in a later word" ["check", "src/agent/cli-fixtures/later-refusal.firth"] 1
+    (stdout := some (lines [
+      "src/agent/cli-fixtures/later-refusal.firth: error: the compiler refused `deliver`: primitive has no v0.1 target implementation: send",
+      "  word: deliver",
+      "  code: firth.compile.unsupported-primitive",
+      "",
+      "src/agent/cli-fixtures/later-refusal.firth: refused (1 error)"]))
+  let _ ← expectRun counter "check duplicate definition" ["check", "src/agent/cli-fixtures/duplicate.firth"] 1
+    (stdout := some (lines [
+      "src/agent/cli-fixtures/duplicate.firth:2:1: error: `main` is defined more than once in this file. A program has one word, and one vocabulary, of each name.",
+      " 2 | : main ( -- n:Int^many ) 2 ;",
+      "   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+      "  word: main",
+      "  hint: Rename one of the definitions, or delete the one you do not want. Words of the same name in different vocabularies are allowed, since each gets its vocabulary's prefix.",
+      "  code: firth.name.duplicate-canonical",
+      "",
+      "src/agent/cli-fixtures/duplicate.firth: refused (1 error)"]))
+  -- `{n > 0}` is characters 23 to 29.
+  let _ ← expectRun counter "check source refinement" ["check", "src/agent/cli-fixtures/refinement.firth"] 1
+    (stdout := some (lines [
+      "src/agent/cli-fixtures/refinement.firth:1:23: error: The stack effect of `main` has a refinement `{ ... }` here, and the checker does not check refinements written in source yet, so the word is refused rather than accepted unchecked.",
+      " 1 | : main ( -- n:Int^many{n > 0} ) 1 ;",
+      "   |                       ^^^^^^^",
+      "  word: main",
+      "  hint: Delete the `{ ... }` after the type, as in `n:Int^many` for `n:Int^many{n > 0}`. A property of the word's results can be stated and proved in Lean instead (see `src/proofs/README.md`).",
+      "  code: firth.refinement.unsupported-source",
+      "",
+      "src/agent/cli-fixtures/refinement.firth: refused (1 error)"]))
+  -- `dup` is characters 60 to 62; it is an atom here, not a local.
+  let _ ← expectRun counter "check dup of a linear value" ["check", "src/agent/cli-fixtures/linear-dup.firth"] 1
+    (stdout := some (lines [
+      "src/agent/cli-fixtures/linear-dup.firth:1:60: error: `dup` would copy the value on top of the stack, which is linear.",
+      " 1 | : main ( w:World^linear -- w:World^linear v:World^linear ) dup ;",
+      "   |                                                            ^^^",
+      "  word: main",
+      "  hint: A linear value must be used exactly once, so it cannot be copied. Pass it to the one operation that uses it, and keep a copy only of a value whose type is `^many`.",
+      "  code: firth.linearity.copy",
+      "",
+      "src/agent/cli-fixtures/linear-dup.firth: refused (1 error)"]))
   let json ← expectRun counter "check --json refusal" ["check", "--json", "src/agent/cli-fixtures/type-error.firth"] 1
   let parsed := Json.parse json.stdout
   let codes := match parsed with
@@ -161,6 +211,39 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
     (stderr := some "firth: --vm names /nonexistent/firth-vm, which is not a file\n")
   let _ ← expectRun counter "run an unreadable file" ["run", "examples/mvp/no-such-file.firth",
     "--entry", "main"] 5 (stdout := some "")
+    (stderr := some "firth: examples/mvp/no-such-file.firth: no such file\n")
+  let _ ← expectRun counter "run the largest fuel" ["run", "examples/mvp/double.firth",
+    "--entry", "main", "--stack", "[21]", "--fuel", "1000000"] 0 (stdout := some "[42]\n")
+  let _ ← expectRun counter "run an exponent-form --stack" ["run", "examples/mvp/double.firth",
+    "--entry", "main", "--stack", "[2.1e1]"] 64 (stdout := some "")
+    (stderr := some "firth: --stack: a number has a fraction or an exponent; only integers are accepted\nRun `firth help` for usage.\n")
+  let _ ← expectRun counter "run an exponent without a fraction" ["run", "examples/mvp/double.firth",
+    "--entry", "main", "--stack", "[21e0]"] 64 (stdout := some "")
+  -- `allocate.firth` imports `stdlib/core.firth`; the partial case uses its
+  -- `core.min-int`, so 5 of 7 requested are allocated, reason 1.
+  let _ ← expectRun counter "run a program with an import" ["run", "examples/programs/allocate.firth",
+    "--root", ".", "--entry", "allocate", "--stack", "[5, 7, false]"] 0 (stdout := some "[0, 5, 1]\n")
+  let _ ← expectRun counter "run an import that leaves the root" ["run", "examples/programs/allocate.firth",
+    "--entry", "allocate", "--stack", "[5, 7, false]"] 1 (stdout := some "")
+  let _ ← expectRun counter "check a program with an import" ["check", "examples/programs/allocate.firth",
+    "--root", "."] 0
+  -- With no VM at all, a bad entry is still a usage error.
+  let _ ← expectRun counter "run an unknown entry with no VM" ["run", "examples/mvp/double.firth",
+    "--entry", "missing", "--vm", "/nonexistent/firth-vm"] 64 (stdout := some "")
+  let _ ← expectRun counter "run with --entry missing its value" ["run", "--entry", "--stack", "[1]"] 64
+    (stderr := some "firth: run: --entry needs a value\nRun `firth help` for usage.\n")
+  let _ ← expectRun counter "run with --entry twice" ["run", "examples/mvp/double.firth",
+    "--entry", "main", "--entry", "main"] 64
+    (stderr := some "firth: run: --entry is given twice\nRun `firth help` for usage.\n")
+  let _ ← expectRun counter "run with --stack twice" ["run", "examples/mvp/double.firth",
+    "--entry", "main", "--stack", "[1]", "--stack", "[2]"] 64
+  let _ ← expectRun counter "run with two files" ["run", "a.firth", "b.firth", "--entry", "main"] 64
+    (stderr := some "firth: run takes one source file, but was given 2: a.firth b.firth\nRun `firth help` for usage.\n")
+  let root ← checkoutRoot
+  let badUtf8 := root / ".lake" / "build" / "firth-cli-test-bad.firth"
+  IO.FS.writeBinFile badUtf8 (ByteArray.mk #[0xff, 0xfe, 0x0a])
+  let _ ← expectRun counter "check a file that is not UTF-8" ["check", ".lake/build/firth-cli-test-bad.firth"] 5
+    (stderr := some "firth: .lake/build/firth-cli-test-bad.firth is not UTF-8\n")
 
 /-- `firth test` and its planted bugs. -/
 private def tests (counter : IO.Ref Nat) : IO Unit := do
@@ -193,10 +276,75 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
      out.contains "        reference:       success, stack [120], cost total 75" &&
      out.contains "1 case: 0 passed, 0 failed, 1 disagreed, 0 tool failures") diff.stdout
   let _ ← expectRun counter "test a missing case file" ["test", "src/agent/cli-fixtures/none.cases.json"] 5
+    (stdout := some "")
+    (stderr := some "firth: no case file src/agent/cli-fixtures/none.cases.json; a program's cases are kept in <name>.cases.json beside <name>.firth\n")
+  let _ ← expectRun counter "test a source with no case file" ["test", "src/agent/cli-fixtures/duplicate.firth"] 5
+    (stderr := some "firth: no case file src/agent/cli-fixtures/duplicate.cases.json, the case file of src/agent/cli-fixtures/duplicate.firth; a program's cases are kept in <name>.cases.json beside <name>.firth\n")
+  let _ ← expectRun counter "test a directory" ["test", "src/agent/cli-fixtures"] 5
+    (stderr := some "firth: src/agent/cli-fixtures is a directory; name a case file, such as <name>.cases.json (a program's cases are kept in <name>.cases.json beside <name>.firth)\n")
+  let _ ← expectRun counter "test a missing root" ["test", "src/agent/cli-fixtures/agree.cases.json", "--root", "/nonexistent"] 5
+    (stdout := some "")
+    (stderr := some "firth: the source root /nonexistent (--root) does not exist\n")
+  let _ ← expectRun counter "check a missing root" ["check", "examples/mvp/double.firth", "--root", "/nonexistent"] 5
+    (stderr := some "firth: /nonexistent: the source root does not exist\n")
+  let _ ← expectRun counter "test too little fuel" ["test", "src/agent/cli-fixtures/fuel.cases.json"] 3
+    (stdout := some (lines [
+      "FAIL  fact 5 on 3 steps: every executor ran out of fuel (3 steps), which is inconclusive; raise the case's `fuel`",
+      "FAIL  divmod 7 0 on 2 steps: the fuel (2 steps) ran out at the faulting step: the VM and the target semantics charge that step before running it and stop with fuel-exhausted, the reference stops with primitive-fault; this is inconclusive, so raise the case's `fuel`",
+      "2 cases: 0 passed, 2 failed, 0 disagreed, 0 tool failures"]))
+  -- A tool failure and a disagreement in one file: the tool failure's status.
+  let mixed := root / ".lake" / "build" / "firth-cli-test-mixed-vm.sh"
+  IO.FS.writeFile mixed ("#!/bin/sh\nrequest=$(cat)\ncase \"$request\" in *'\"value\":7}'*) echo planted failure >&2; exit 1;; esac\n" ++
+    s!"printf '%s' \"$request\" | \"{real}\" vm-run | sed 's/\"value\":120}/\"value\":121}/'\n")
+  IO.setAccessRights mixed { user := { read := true, write := true, execution := true } }
+  let both ← expectRun counter "test a tool failure and a disagreement" ["test", "src/agent/cli-fixtures/mixed.cases.json",
+    "--vm", mixed.toString] 5
+  let out := both.stdout.splitOn "\n"
+  expectThat counter "test a tool failure and a disagreement reports both"
+    (out.any (·.startsWith "DIFF  fact 5: the executors disagree: ") &&
+     out.contains "ERROR fact 7: tool failure: firth-vm: exit 1: planted failure" &&
+     out.contains "2 cases: 0 passed, 0 failed, 1 disagreed, 1 tool failure") both.stdout
   -- `agree.firth` names the case file `agree.cases.json` beside it.
   let _ ← expectRun counter "test the case file beside a source" ["test", "src/agent/cli-fixtures/agree.firth"] 0
   let _ ← expectRun counter "test a malformed case file" ["test", "src/agent/cli-fixtures/malformed.cases.json"] 64
     (stdout := some "")
+  -- Planted VM answers, each of which must be a tool failure, never a result.
+  let planted (name sed : String) : IO System.FilePath := do
+    let path := root / ".lake" / "build" / s!"firth-cli-test-{name}-vm.sh"
+    IO.FS.writeFile path s!"#!/bin/sh\n\"{real}\" vm-run | sed '{sed}'\n"
+    IO.setAccessRights path { user := { read := true, write := true, execution := true } }
+    pure path
+  let answers := [
+    ("exponent", "s/\"value\":42}/\"value\":4.2e1}/",
+      "firth: vm-run: response: a number has a fraction or an exponent; only integers are accepted\n"),
+    ("bare-exponent", "s/\"value\":42}/\"value\":42e0}/",
+      "firth: vm-run: response: a number has a fraction or an exponent; only integers are accepted\n"),
+    ("duplicate", "s/\"status\":\"success\"/\"status\":\"success\",\"status\":\"success\"/",
+      "firth: vm-run: response has a duplicate JSON member\n"),
+    ("world", "s/\"bytes\":\\[0\\]/\"bytes\":[1]/",
+      "firth: firth-vm: `main`: effectful or malformed world observations are not supported by the portable comparison\n"),
+    ("type", "s/\"type\":\"int\",\"value\":42/\"type\":\"float\",\"value\":42/",
+      "firth: firth-vm stack[0]: unsupported result literal type float\n")]
+  for (name, sed, message) in answers do
+    let vm ← planted name sed
+    let _ ← expectRun counter s!"run on a planted VM answer ({name})" ["run", "examples/mvp/double.firth",
+      "--entry", "main", "--stack", "[21]", "--vm", vm.toString] 5 (stdout := some "") (stderr := some message)
+  let dupTest ← planted "duplicate-test" "s/\"status\":\"success\"/\"status\":\"success\",\"status\":\"success\"/"
+  let dup ← expectRun counter "test on a VM answer with a duplicate member" ["test",
+    "src/agent/cli-fixtures/agree.cases.json", "--vm", dupTest.toString] 5
+  expectThat counter "test on a VM answer with a duplicate member is a tool failure"
+    ((dup.stdout.splitOn "\n").contains "ERROR fact 5: tool failure: vm-run: response has a duplicate JSON member") dup.stdout
+  -- A VM that never answers is stopped.
+  let sleeper := root / ".lake" / "build" / "firth-cli-test-sleeping-vm.sh"
+  IO.FS.writeFile sleeper "#!/bin/sh\ncat >/dev/null\nexec sleep 30\n"
+  IO.setAccessRights sleeper { user := { read := true, write := true, execution := true } }
+  let started ← IO.monoMsNow
+  let timedOut ← (Pipeline.runVm sleeper.toString "{}" "unit" (timeoutMs := 300)).toBaseIO
+  let took := (← IO.monoMsNow) - started
+  expectThat counter "a VM that does not answer in time is stopped and reported"
+    (match timedOut with
+     | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped" && took < 10000
+     | .ok _ => false) s!"took {took} ms"
 
 private def commands (counter : IO.Ref Nat) : IO Unit := do
   let help ← expectRun counter "help" ["help"] 0
@@ -247,11 +395,86 @@ private def classification (counter : IO.Ref Nat) : IO Unit := do
   let vm' := vm.setObjVal! "status" (.str "trap") |>.setObjVal! "trap" (.str "primitive-fault")
   expectThat counter "classify: a planted VM trap is a disagreement"
     (classify vm' target reference "unit" defaultFuel matches .disagreed _)
+  let quotation := Json.mkObj [("kind", .str "quotation"), ("planted", .bool true)]
+  let vmQuoted := vm.setObjVal! "status" (.str "trap") |>.setObjVal! "trap" (.str "primitive-fault")
+    |>.setObjVal! "stack" (.arr #[quotation])
+  expectThat counter "classify: a VM that traps with a quotation on its stack, where the others finish, is a disagreement"
+    (classify vmQuoted target reference "unit" defaultFuel matches .disagreed _)
+  let world := reference.setObjVal! "world_observation" (Json.mkObj [("ids", .arr #[(1 : Json)])])
+  expectThat counter "classify: a non-pure reference world is a disagreement"
+    (classify vm target world "unit" defaultFuel matches .disagreed _)
+  let vmExhausted := vm.setObjVal! "status" (.str "trap") |>.setObjVal! "trap" (.str "fuel-exhausted")
+  expectThat counter "classify: a VM alone out of fuel where the reference finishes is a disagreement"
+    (classify vmExhausted target reference "unit" defaultFuel matches .disagreed _)
+  -- Trace stacks: `double` has no quotation, so its traces are compared step by step.
+  let loaded ← Pipeline.load "examples/mvp/double.firth" none
+  let elaboration ← Pipeline.elaborate loaded "unit"
+  let compiled ← Pipeline.compile loaded elaboration "main" "unit"
+  let dictionary ← Pipeline.checkedDictionary elaboration
+  let stack ← IO.ofExcept (Pipeline.initialValues (Json.arr #[(21 : Json)]))
+  let request := Pipeline.vmRequest compiled stack defaultFuel "unit"
+  let vm ← Pipeline.runVm (← findVm none) request "unit"
+  let target ← Pipeline.runTarget request "unit"
+  let reference ← Pipeline.runReference dictionary "main" stack defaultFuel "unit"
+  expectThat counter "classify: double agrees, trace compared step by step"
+    (match classify vm target reference "unit" defaultFuel with
+     | .agreed agreement => agreement.traceComparison == traceAgreed
+     | _ => false)
+  let trace := ((member reference "trace").bind asArray?).getD []
+  let planted := Json.arr #[Json.mkObj [("kind", .str "literal"),
+    ("literal", Json.mkObj [("type", .str "int"), ("value", (22 : Json))])]]
+  let trace' := trace.mapIdx fun index event => if index == 0 then event.setObjVal! "stack" planted else event
+  expectThat counter "classify: a planted trace stack is a disagreement"
+    (classify vm target (reference.setObjVal! "trace" (.arr trace'.toArray)) "unit" defaultFuel matches .disagreed _)
+  let loaded ← Pipeline.load "examples/programs/factorial.firth" none
+  let elaboration ← Pipeline.elaborate loaded "unit"
+  let compiled ← Pipeline.compile loaded elaboration "fact" "unit"
+  let dictionary ← Pipeline.checkedDictionary elaboration
+  let stack ← IO.ofExcept (Pipeline.initialValues (Json.arr #[(5 : Json)]))
+  let observe (fuel : Nat) : IO (Json × Json × Json) := do
+    let request := Pipeline.vmRequest compiled stack fuel "unit"
+    let vm ← Pipeline.runVm (← findVm none) request "unit"
+    pure (vm, ← Pipeline.runTarget request "unit",
+      ← Pipeline.runReference dictionary "fact" stack fuel "unit")
   let (vm, target, reference) ← observe 3
   expectThat counter "classify: every executor out of fuel is inconclusive"
-    (classify vm target reference "unit" 3 matches .exhausted)
-  expectThat counter "classify: one executor out of fuel is a disagreement"
-    (classify vm target (reference.setObjVal! "trap" (.str "stack-fault")) "unit" 3 matches .disagreed _)
+    (classify vm target reference "unit" 3 matches .exhausted _)
+  expectThat counter "classify: the reference finishing where the others run out of fuel is a disagreement"
+    (classify vm target (reference.setObjVal! "status" (.str "success") |>.setObjVal! "trap" .null) "unit" 3
+      matches .disagreed _)
+  -- The charging asymmetry: divmod on 7 and 0 faults at its second step.
+  let loaded ← Pipeline.load "examples/programs/division.firth" none
+  let elaboration ← Pipeline.elaborate loaded "unit"
+  let compiled ← Pipeline.compile loaded elaboration "divmod" "unit"
+  let dictionary ← Pipeline.checkedDictionary elaboration
+  let stack ← IO.ofExcept (Pipeline.initialValues (Json.arr #[(7 : Json), (0 : Json)]))
+  let request := Pipeline.vmRequest compiled stack 2 "unit"
+  let vm ← Pipeline.runVm (← findVm none) request "unit"
+  let target ← Pipeline.runTarget request "unit"
+  let reference ← Pipeline.runReference dictionary "divmod" stack 2 "unit"
+  expectThat counter "classify: fuel that ends at the faulting step is inconclusive"
+    (classify vm target reference "unit" 2 matches .exhausted _)
+  expectThat counter "classify: the same with the reference's cost off the budget is a disagreement"
+    (classify vm target (reference.setObjVal! "cost" (((member reference "cost").getD .null).setObjVal! "total" (1 : Json)))
+      "unit" 2 matches .disagreed _)
+  expectThat counter "classify: the same with only the VM out of fuel is a disagreement"
+    (classify vm (target.setObjVal! "trap" (.str "primitive-fault")) reference "unit" 2 matches .disagreed _)
+  let request := Pipeline.vmRequest compiled stack defaultFuel "unit"
+  let vm ← Pipeline.runVm (← findVm none) request "unit"
+  let target ← Pipeline.runTarget request "unit"
+  let reference ← Pipeline.runReference dictionary "divmod" stack defaultFuel "unit"
+  expectThat counter "classify: with enough fuel every executor faults alike"
+    (match classify vm target reference "unit" defaultFuel with
+     | .agreed agreement => agreement.trap == some "primitive-fault"
+     | _ => false)
+  -- Executor answers are read as the gate reads them.
+  for (name, text) in [("an exponent", "{\"request_id\":\"r\",\"n\":2e0}"),
+      ("a fraction", "{\"request_id\":\"r\",\"n\":2.0}"),
+      ("a duplicate member", "{\"request_id\":\"r\",\"n\":1,\"n\":1}")] do
+    let parsed ← (Pipeline.parseResponse "unit" "r" text).toBaseIO
+    expectThat counter s!"parseResponse: refuses {name}" (parsed matches .error _)
+  let parsed ← (Pipeline.parseResponse "unit" "r" "{\"request_id\":\"r\",\"s\":\"1e5 \\\" 2.0\",\"n\":-20}").toBaseIO
+  expectThat counter "parseResponse: reads integers, and exponents inside strings" (parsed matches .ok _)
 
 /-- The case format refuses what it does not define. -/
 private def caseFormat (counter : IO.Ref Nat) : IO Unit := do
@@ -284,6 +507,21 @@ private def caseFormat (counter : IO.Ref Nat) : IO Unit := do
   refuses "fuel above the limit"
     "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[],\"fuel\":1000001,\"expect\":[1]}]}"
   refuses "an empty case list" "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[]}"
+  refuses "an exponent in an expected stack"
+    "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[],\"expect\":[1.2e2]}]}"
+  refuses "an exponent in a stack"
+    "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[5e0],\"expect\":[1]}]}"
+  refuses "an exponent in fuel"
+    "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[],\"fuel\":1e3,\"expect\":[1]}]}"
+  refuses "a case file over 1 MiB"
+    ("{\"schema\":\"firth.cases.v1\",\"comment\":\"" ++ String.ofList (List.replicate (1024 * 1024) 'x') ++
+      "\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[],\"expect\":[1]}]}")
+  expectThat counter "case file: an expected stack that is not portable is named as the expected stack"
+    (decode "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[],\"expect\":[\"x\"]}]}" matches
+      .error "cases[0].expect: use booleans, signed 64-bit integers, or arrays of one of those")
+  expectThat counter "case file: a stack that is not portable is named as the stack"
+    (decode "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[null],\"expect\":[1]}]}" matches
+      .error "cases[0].stack: use booleans, signed 64-bit integers, or arrays of one of those")
   let legacy := decode "{\"schema\":\"firth.tests.v1\",\"source\":\"p.firth\",\"cases\":[{\"name\":\"a\",\"entry\":\"m\",\"stack\":[1],\"expected_stack\":[2]}]}"
   let legacyRead : Bool := match legacy with
     | .ok suite => suite.cases.all (fun c => c.expect matches .stack _)

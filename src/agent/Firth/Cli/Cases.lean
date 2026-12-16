@@ -1,6 +1,7 @@
 import Lean.Data.Json
 import agent.Firth.Agent.JsonMembers
 import agent.Firth.Cli.Compare
+import agent.Firth.Cli.Pipeline
 
 /-!
 The case file `firth test` reads (`firth.cases.v1`).
@@ -40,7 +41,10 @@ optional `name`, `source` (unless the file gives one) and `fuel` (default
   of the refusal's diagnostics has exactly that code.
 
 Unknown and duplicate members are refused, as is a case with no expected
-outcome or with two. The earlier suite format `firth.tests.v1` (`source`,
+outcome or with two, a number with a fraction or an exponent, a stack or
+expected stack that is not booleans, signed 64-bit integers or arrays of one of
+those, and a file over 1 MiB. Each of these makes the whole file malformed, so
+no case runs. The earlier suite format `firth.tests.v1` (`source`,
 and cases with `name`, `entry`, `stack`, `expected_stack`) is read too, each
 case meaning `expect`.
 -/
@@ -73,6 +77,12 @@ directory. -/
 structure Suite where
   root : String
   cases : List Case
+
+/-- The largest case file read, in bytes, as `tools/loop/firth_run.py`'s
+`MAX_SUITE_BYTES`. Its 128-case and 256-value limits are not kept: the corpus
+case file has 182 cases, and a stack's size is bounded by the VM's 1 MiB
+request limit, which reports an over-large one as a tool failure. -/
+def maxCaseFileBytes : Nat := 1024 * 1024
 
 private def fail (message : String) : Except String α := .error message
 
@@ -108,6 +118,7 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
   let some entry ← str s!"{label}.entry" (member value "entry") | fail s!"{label}: missing `entry`"
   let some stack := member value "stack" | fail s!"{label}: missing `stack`"
   if !(stack matches .arr _) then fail s!"{label}.stack: expected an array, bottom to top"
+  if let .error error := Firth.Cli.Pipeline.initialValues stack [] s!"{label}.stack" then fail error
   let source ← match ← str s!"{label}.source" (member value "source"), defaultSource with
     | some path, _ => join dir path
     | none, some path => pure path
@@ -125,6 +136,8 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
     | ["expect"] | ["expected_stack"] =>
         let values := (member value outcomes.head!).getD .null
         if !(values matches .arr _) then fail s!"{label}.{outcomes.head!}: expected an array, bottom to top"
+        if let .error error := Firth.Cli.Pipeline.initialValues values [] s!"{label}.{outcomes.head!}" then
+          fail error
         pure (.stack values)
     | ["expect_trap"] =>
         let some code ← str s!"{label}.expect_trap" (member value "expect_trap")
@@ -146,10 +159,13 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
 /-- Decodes a case file's text. `dir` is the case file's directory, as a path
 from the current directory. -/
 def decode (dir text : String) : Except String Suite := do
+  if text.utf8ByteSize > maxCaseFileBytes then
+    fail s!"case file: larger than {maxCaseFileBytes} bytes; split it into several case files"
   match Firth.Agent.rejectDuplicateMembers text with
   | .ok () => pure ()
   | .error .duplicate => fail "case file: duplicate JSON member"
   | .error .malformed => fail "case file: not valid JSON"
+  if let .error error := integerNumbersOnly text then fail s!"case file: {error}"
   let json ← match Json.parse text with
     | .ok json => pure json
     | .error error => fail s!"case file: not valid JSON ({error})"
