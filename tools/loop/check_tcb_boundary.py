@@ -9,21 +9,17 @@ import sys
 import tomllib
 from typing import Any
 
-TRUSTED_IDS = {"lean-kernel", "smt-solver", "vm"}
+TRUSTED_IDS = {"lean-kernel", "vm"}
 REQUIRED_COMPONENT_IDS = frozenset(
     {
         "firth.language.kernel",
         "firth.language.surface",
         "firth.language.types",
         "firth.toolchain.elaborator",
-        "firth.toolchain.elaborator.translator",
-        "firth.toolchain.elaborator.cache",
         "firth.toolchain.interpreter",
         "firth.toolchain.compiler",
         "firth.toolchain.compiler.translator",
         "firth.toolchain.diffharness",
-        "firth.toolchain.smt",
-        "firth.toolchain.smt.translator",
         "firth.toolchain.agent",
         "firth.toolchain.agent.diagnostic",
         "firth.runtime.vm",
@@ -34,14 +30,6 @@ REQUIRED_COMPONENT_IDS = frozenset(
         "firth.ecosystem.specs",
         "firth.governance.loop",
     }
-)
-SMT_REQUIRED_TERMS = {"unsat", "pinned", "content-addressed", "lean", "rechecked"}
-EXPECTED_SMT_CONDITION = (
-    "Included only for an approved profile when the pinned solver process, spawned by "
-    "the toolchain with its executable digest verified against the pin, returns unsat, "
-    "the input and result are content-addressed, the translation-soundness bridge "
-    "is checked by Lean, and the record is regenerated and rechecked; a result not "
-    "produced by that process, including one from an injected runner, is never admitted."
 )
 EXPECTED_STAGES = {
     "lean-zero-admit": (
@@ -58,11 +46,6 @@ EXPECTED_STAGES = {
         "lake test",
         frozenset({"lean-kernel"}),
         frozenset({"lakefile.toml", "src/agent/FirthAllTest.lean"}),
-    ),
-    "smt-boundary": (
-        "lake exe smtBoundaryTest",
-        frozenset({"lean-kernel"}),
-        frozenset({"src/smt/Firth/SmtBoundary.lean", "src/smt/Firth/SmtBoundaryTest.lean"}),
     ),
     "vm-conformance": (
         "cargo test --locked --manifest-path src/runtime/vm/Cargo.toml",
@@ -86,18 +69,11 @@ EXPECTED_OUTPUTS = {
     "firth.language.kernel": {"kernel-definitions-and-metatheory"},
     "firth.language.surface": {"checked-kernel-programs"},
     "firth.language.types": {"typed-stack-effects"},
-    "firth.toolchain.elaborator": {
-        "checked-kernel-terms-and-word-contracts",
-        "refinement-specifications-and-discharge-records",
-    },
-    "firth.toolchain.elaborator.translator": {"sound-smt-formulas"},
-    "firth.toolchain.elaborator.cache": {"rechecked-cached-discharge-records"},
+    "firth.toolchain.elaborator": {"checked-kernel-terms-and-word-contracts"},
     "firth.toolchain.interpreter": {"kernel-execution-traces-and-outcomes"},
     "firth.toolchain.compiler": {"target-code-and-lowering-evidence"},
     "firth.toolchain.compiler.translator": {"canonical-target-instructions"},
     "firth.toolchain.diffharness": {"reproducible-agreement-or-failure-artefacts"},
-    "firth.toolchain.smt": {"discharge-records"},
-    "firth.toolchain.smt.translator": {"normalised-verification-conditions-and-smt-lib"},
     "firth.toolchain.agent": {"typed-holes-and-signature-results"},
     "firth.toolchain.agent.diagnostic": {"validated-diagnostic-json"},
     "firth.runtime.vm": {"target-execution-and-image-boundary"},
@@ -113,15 +89,10 @@ EXPECTED_REVALIDATORS = {
     "checked-kernel-programs": {"lean-kernel"},
     "typed-stack-effects": {"lean-kernel"},
     "checked-kernel-terms-and-word-contracts": {"lean-kernel"},
-    "refinement-specifications-and-discharge-records": {"lean-kernel"},
-    "sound-smt-formulas": {"lean-kernel"},
-    "rechecked-cached-discharge-records": {"lean-kernel"},
     "kernel-execution-traces-and-outcomes": {"lean-kernel"},
     "target-code-and-lowering-evidence": {"vm"},
     "canonical-target-instructions": {"vm"},
     "reproducible-agreement-or-failure-artefacts": {"lean-kernel", "vm"},
-    "discharge-records": {"lean-kernel"},
-    "normalised-verification-conditions-and-smt-lib": {"lean-kernel"},
     "typed-holes-and-signature-results": {"lean-kernel"},
     "validated-diagnostic-json": {"lean-kernel"},
     "target-execution-and-image-boundary": {"vm"},
@@ -133,6 +104,21 @@ EXPECTED_REVALIDATORS = {
     "gate-and-boundary-results": {"lean-kernel", "vm"},
 }
 REQUIRED_SCHEMA = "firth.tcb-boundary"
+# The exact top-level tables and keys. A key outside this set, such as the
+# `smt_policy` table archived with the SMT stack (archive/smt/README.md), is
+# refused rather than silently ignored.
+TOP_LEVEL_KEYS = frozenset(
+    {
+        "schema",
+        "version",
+        "source_spec",
+        "source_decision",
+        "required_component_ids",
+        "trusted_components",
+        "components",
+        "stages",
+    }
+)
 
 
 def _as_list(value: Any, label: str, errors: list[str]) -> list[Any]:
@@ -164,6 +150,9 @@ def _string_set(value: Any) -> set[str] | None:
 
 def validate_manifest(manifest: dict[str, Any], root: Path) -> list[str]:
     errors: list[str] = []
+    unknown_keys = sorted(set(manifest) - TOP_LEVEL_KEYS)
+    if unknown_keys:
+        errors.append("unknown top-level keys: " + ", ".join(unknown_keys))
     if manifest.get("schema") != REQUIRED_SCHEMA:
         errors.append(f"schema must be {REQUIRED_SCHEMA!r}")
     if type(manifest.get("version")) is not int or manifest["version"] != 1:
@@ -202,54 +191,6 @@ def validate_manifest(manifest: dict[str, Any], root: Path) -> list[str]:
             "trusted components must be exactly "
             + ", ".join(sorted(TRUSTED_IDS))
         )
-
-    policy = manifest.get("smt_policy")
-    if not isinstance(policy, dict):
-        errors.append("smt_policy must be a table")
-    else:
-        raw_terms = policy.get("required_terms")
-        policy_terms = (
-            {term.lower() for term in raw_terms}
-            if isinstance(raw_terms, list) and all(isinstance(term, str) for term in raw_terms)
-            else None
-        )
-        if policy_terms != SMT_REQUIRED_TERMS:
-            errors.append(
-                "smt_policy.required_terms must be exactly "
-                + ", ".join(sorted(SMT_REQUIRED_TERMS))
-            )
-        if trusted_by_id.get("smt-solver", {}).get("condition") != EXPECTED_SMT_CONDITION:
-            errors.append("smt-solver condition is not pinned")
-        excluded = _string_set(policy.get("excluded_results"))
-        expected_excluded = {
-            "sat",
-            "unknown",
-            "timeout",
-            "resource-exhausted",
-            "malformed",
-            "crashed",
-            "unchecked-unsat",
-            "unattested-provenance",
-            "unsupported",
-            "translation-failure",
-        }
-        if excluded != expected_excluded:
-            errors.append("smt_policy.excluded_results is incomplete")
-        if policy.get("accepted_result") != "unsat":
-            errors.append("smt_policy.accepted_result must be unsat")
-        if policy.get("solver_pinned") is not True:
-            errors.append("smt_policy.solver_pinned must be true")
-        if policy.get("record_content_addressed") is not True:
-            errors.append("smt_policy.record_content_addressed must be true")
-        if policy.get("translation_soundness_checked_by") != "lean-kernel":
-            errors.append("smt_policy translation soundness must be checked by Lean")
-        if policy.get("record_rechecked") is not True:
-            errors.append("smt_policy.record_rechecked must be true")
-        smt_row = trusted_by_id.get("smt-solver", {})
-        if smt_row.get("conditional") is not True:
-            errors.append("smt-solver must be conditional")
-        if _string_set(smt_row.get("excluded_results")) != excluded:
-            errors.append("smt-solver excluded_results must match smt_policy")
 
     stages = _as_list(manifest.get("stages"), "stages", errors)
     stage_by_id: dict[str, dict[str, Any]] = {}
@@ -373,12 +314,6 @@ def validate_manifest(manifest: dict[str, Any], root: Path) -> list[str]:
                     for stage_id in evidence_set
                 ):
                     errors.append(f"{label} lacks evidence for trusted checker: {checker}")
-            if "smt-solver" in accepted_set and not any(
-                "smt-solver"
-                in (_string_set(stage_by_id.get(stage_id, {}).get("trusted_components")) or set())
-                for stage_id in evidence_set
-            ):
-                errors.append(f"{label} uses SMT without an SMT evidence stage")
 
         expected_output_ids = EXPECTED_OUTPUTS.get(identifier)
         if expected_output_ids is None or output_ids != expected_output_ids:

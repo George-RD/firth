@@ -3,49 +3,8 @@ import agent.Firth.Agent.ElaborateAdapter
 
 open Firth.Elaborator
 open Firth.Elaborator.StackEffect
-open Firth.Elaborator.Refinement
-open Firth.Smt
 open Firth.Interpreter
 
-
-private def refinementPremises (sourcePath : String) (word : WordDefinition)
-    (scheme : Scheme) (declaredPostcondition : RefinementSet)
-    (totality : Option TotalityTypingPremises) : BodyTypingPremises :=
-  let stack : RefinedStack :=
-    { erased := scheme.input, refinements := {} }
-  let context : ObligationContext :=
-    { wordId := word.name
-      bodyHash := "pipeline-test-body"
-      erasedWordTypeHash := "pipeline-test-type"
-      specHash := "pipeline-test-spec"
-      normaliserVersion := "pipeline-test-v1"
-      vcGeneratorVersion := "pipeline-test-v1"
-      leanToolchainHash := "pipeline-test-lean"
-      proofModuleHash := "pipeline-test-proof"
-      toolchainRevision := "pipeline-test-revision"
-      source := { path := sourcePath, span := word.span }
-      expectedStack := stack
-      actualStack := { stack with erased := scheme.output } }
-  { context
-    precondition := {}
-    bodySemantics := {}
-    declaredPostcondition
-    totality }
-
-private def refinementConfig (bodyPredicate : Predicate) : PipelineConfig :=
-  { requestId := "pipeline-test"
-    sourcePath := "configured-pipeline.firth"
-    refinementBuilder := fun _ sourcePath word _ scheme =>
-      refinementPremises sourcePath word scheme { conjuncts := [bodyPredicate] } none }
-
-private def totalityEscalationConfig : PipelineConfig :=
-  { requestId := "pipeline-test"
-    sourcePath := "configured-pipeline.firth"
-    refinementBuilder := fun _ sourcePath word _ scheme =>
-      refinementPremises sourcePath word scheme {}
-        (some
-          { premises := {}
-            conclusion := { conjuncts := [.nonlinear "terminates"] } }) }
 
 private def mixedUsageConfig : PipelineConfig :=
   let signature : Signature := { input := [.linear], output := [] }
@@ -117,10 +76,6 @@ def runPipelineTests : IO Unit := do
       match program.words with
       | [word] =>
           expectEq word.program.length 0 "empty body lowers to an empty kernel program"
-          expectEq word.refinement.leanRecords.length 1
-            "the refinement stage discharges the empty specification"
-          expectEq word.refinement.diagnostics.length 0
-            "successful refinement leaves no diagnostics"
       | _ => fail "checked word is absent"
   | .failure diagnostics => fail s!"valid source failed: {repr diagnostics}"
   let stdlibSource ← IO.FS.readFile "stdlib/core.firth"
@@ -280,37 +235,17 @@ def runPipelineTests : IO Unit := do
         "invalid recursive body retains its stack-effect diagnostic"
   | result => fail s!"invalid recursive dictionary accepted: {repr result}"
 
-  match elaborateWith (refinementConfig .falsity) ": guarded ( -- ) ;" with
-  | .failure [.refinement "guarded" diagnostic] =>
-      expectEq diagnostic.requestId "pipeline-test" "refinement request id is retained"
-      expectEq diagnostic.body.code "firth.refinement.not-decided"
-        "refinement escalation retains its diagnostic code"
-      expectEq diagnostic.body.location.path "configured-pipeline.firth"
-        "refinement diagnostic source path is retained"
-      expectEq diagnostic.body.location.range.start.offset 0
-        "refinement diagnostic starts at the word span"
-      expectEq diagnostic.body.location.range.stop.offset 18
-        "refinement diagnostic preserves the complete word span"
-  | result => fail s!"refinement diagnostic failed: {repr result}"
-
-  match elaborateWith totalityEscalationConfig ": total ( -- ) ;" with
-  | .failure [.refinement "total" diagnostic] =>
-      match diagnostic.body.obligations with
-      | [obligation] =>
-          expectEq obligation.kind .bodyTotality
-            "totality refinement escalation retains obligation kind"
-          expectEq obligation.status .deferred
-            "totality escalation remains deferred for Lean"
-          expectEq diagnostic.body.code "firth.refinement.not-decided"
-            "totality escalation retains its diagnostic code"
-          expectEq diagnostic.body.location.path "configured-pipeline.firth"
-            "totality escalation retains source path"
-          expectEq diagnostic.body.location.range.start.offset 0
-            "totality escalation starts at the word span"
-          expectEq diagnostic.body.location.range.stop.offset 16
-            "totality escalation preserves the complete word span"
-      | obligations => fail s!"unexpected totality obligations: {repr obligations}"
-  | result => fail s!"totality escalation failed: {repr result}"
+  -- A source refinement annotation is refused, not checked (PRD goal G4 is
+  -- open): the code is stable and the span is the annotation's braces.
+  let refined := ": main ( -- n:Int^many{n > 0} ) 1 ;"
+  match elaborate refined with
+  | .failure [.parse error] =>
+      expectEq error.code "firth.refinement.unsupported-source"
+        "a source refinement annotation is refused"
+      expectEq (error.primary.start.offset, error.primary.stop.offset) (22, 29)
+        "the refusal is at the annotation"
+      expectEq error.actual (some "main") "the refusal names the word"
+  | result => fail s!"source refinement annotation was not refused: {repr result}"
 
   let deterministicSource := ": stable ( -- x:Int ) 1 ;"
   expectEq (elaborate deterministicSource) (elaborate deterministicSource)

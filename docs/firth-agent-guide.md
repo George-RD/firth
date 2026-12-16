@@ -17,8 +17,8 @@ shuffle.
 The checked pipeline has four boundaries:
 
 1. **Elaboration** parses source, resolves names, checks stack effects and
-   linear ownership, discharges refinement obligations, and produces a checked
-   kernel program.
+   linear ownership, refuses any source refinement annotation, and produces a
+   checked kernel program.
 2. **Compilation** lowers each checked kernel atom structurally to the target
    instruction set. Compilation must not change the program's stack effect or
    behaviour.
@@ -220,6 +220,11 @@ are not runtime names.
 
 ## 5. Refinements and proof obligations
 
+Today a source refinement annotation is refused with
+`firth.refinement.unsupported-source`: nothing in the toolchain checks a
+refinement. The rest of this section describes the intended design (PRD goal
+G4, which is open).
+
 A refinement is metadata on a typed boundary, not a runtime value or kernel
 instruction:
 
@@ -240,9 +245,9 @@ an effectful primitive. A missing registry entry, wrong arity, wrong sort,
 missing totality evidence, unsupported translation, or incomplete proof is a
 non-success state. Never guess a predicate as true, false, or uninterpreted.
 
-The checker first infers the erased stack effect, then resolves predicate
-identities, builds typed predicate metadata, generates obligations, and
-checks evidence. Refinements erase completely. For the same body, adding a
+The intended checker first infers the erased stack effect, then resolves
+predicate identities, builds typed predicate metadata, generates obligations,
+and checks evidence. Refinements erase completely. For the same body, adding a
 refinement must not add or remove a kernel atom or runtime effect.
 
 A refinement contract is:
@@ -290,7 +295,7 @@ stable namespaces `type`, `linearity`, `refinement`, `elaboration`, `syntax`,
 ```text
 firth.type.stack-mismatch
 firth.linearity.usage-mismatch
-firth.refinement.not-decided
+firth.refinement.unsupported-source
 firth.syntax.invalid-name
 firth.name.ambiguous-use
 firth.protocol.invalid-code
@@ -449,14 +454,15 @@ Before submitting an application, verify all of the following:
   once.
 - Quotations have compatible effects and valid ownership.
 - `if` branches have equal effects and `many` ownership.
-- Refinements name registered pure total predicates and have discharged
-  evidence.
+- No source refinement annotation: one is refused with
+  `firth.refinement.unsupported-source`, since nothing checks refinements today.
 - Elaboration succeeds without deferred or unknown obligations.
 - Compilation consumes the checked kernel program and rejects unknown targets.
 - Reference and VM observations agree for terminal status, stack, trap class,
   hidden world observation, bounded trace, and cost.
-- The source, transcript, and result hashes are recorded by the manifest before
-  the application is considered part of the MVP corpus.
+- The source and its transcript are listed by the manifest, and the transcript
+  records that source, before the application is considered part of the MVP
+  corpus.
 
 When an item fails, report the stable diagnostic or comparison classification.
 Do not hide a failure by changing the expected result, weakening a type, or

@@ -11,6 +11,10 @@ informed_by:
 
 # Integrated pipeline diagnostics
 
+> **Amended on 15 December 2026** by `dec.real-software-direction`
+> ("Superseded and amended"): the refinement adapter and the
+> `firth.elaboration.internal` diagnostic no longer apply. The rest stands.
+
 Autonomous author: loop/todo.elaborator-pipeline-failures
 
 Keep the pure elaborator pipeline and its internal `ElaborationResult` unchanged. Add the integration boundary in the agent module, where the existing stage adapters already depend on both the pipeline types and the accepted diagnostic envelope. The bridge invokes the pure boundary once and returns a typed success-or-failure result: successful checked programs remain available as Lean values, while failures retain every pipeline diagnostic as an envelope.

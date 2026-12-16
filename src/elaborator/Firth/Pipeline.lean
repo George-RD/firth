@@ -3,46 +3,16 @@ import elaborator.Firth.Names
 import elaborator.Firth.Erasure
 import elaborator.Firth.StackEffect
 import elaborator.Firth.Account
-import elaborator.Firth.Refinement
 
 namespace Firth.Elaborator
 
 open Firth.Elaborator.StackEffect
-
-abbrev RefinementBuilder :=
-  String → String → WordDefinition → KernelProgram → Scheme →
-    Refinement.BodyTypingPremises
-
-private def emptyRefinementBuilder (_requestId sourcePath : String)
-    (word : WordDefinition) (_program : KernelProgram) (scheme : Scheme) :
-    Refinement.BodyTypingPremises :=
-  let stack : Refinement.RefinedStack :=
-    { erased := scheme.input, refinements := {} }
-  let context : Refinement.ObligationContext :=
-    { wordId := word.name
-      bodyHash := "pipeline-source-body"
-      erasedWordTypeHash := "pipeline-erased-word-type"
-      specHash := "pipeline-empty-spec"
-      normaliserVersion := "pipeline-v1"
-      vcGeneratorVersion := "pipeline-v1"
-      leanToolchainHash := "pipeline-default"
-      proofModuleHash := "pipeline-default"
-      toolchainRevision := "pipeline-default"
-      source := { path := sourcePath, span := word.span }
-      expectedStack := stack
-      actualStack := { stack with erased := scheme.output } }
-  { context
-    precondition := {}
-    bodySemantics := {}
-    declaredPostcondition := {}
-    totality := none }
 
 structure CheckedWord where
   name : String
   scheme : Scheme
   program : KernelProgram
   warnings : List LintWarning := []
-  refinement : Refinement.PipelineResult
   deriving Repr, BEq
 
 structure CheckedProgram where
@@ -53,12 +23,10 @@ inductive PipelineDiagnostic where
   | parse (error : ParseError)
   | erasure (word : String) (error : ErasureError)
   | stackEffect (diagnostic : StackEffect.Diagnostic)
-  | refinement (word : String) (diagnostic : Refinement.RefinementDiagnostic)
   /-- `word` was not type-checked: at `span` it calls `callee`, whose
   declared effect is not a type scheme, so there is nothing to check the
   call against. -/
   | unchecked (word callee : String) (span : Span)
-  | internal (span : Span)
   /-- `inner`, a report in `word` that depends on the declared effects of
   `callees`, words it calls that have errors of their own. The edit its hint
   offers was checked against the effects of `edits` too, other such words
@@ -80,7 +48,6 @@ structure PipelineConfig where
   typingEnv : Env := { literal := defaultLiteralType, types := some sourceTypeNames }
   requestId : String := "firth.elaborator"
   sourcePath : String := "<source>"
-  refinementBuilder : RefinementBuilder := emptyRefinementBuilder
   /-- Whether two reports read the same. A caller that renders reports
   compares what it renders, so that a difference no reader sees does not
   count. -/
@@ -157,13 +124,9 @@ private def withImportedEffects (config : PipelineConfig) : PipelineConfig :=
         | some word => (schemeOfEffect word.effect).toOption
         | none => config.typingEnv.word name } }
 
-private def refinementDiagnostics (word : String) :
-    Refinement.PipelineResult → List PipelineDiagnostic
-  | result => result.diagnostics.map (PipelineDiagnostic.refinement word)
-
-/-- Source annotations are not yet translated into body-typing premises.
-Reject them before erasure can discard the predicates. An injected builder is
-an internal test seam, not evidence that the source annotation was checked. -/
+/-- Source refinement annotations are not checked: nothing translates them
+into obligations (PRD goal G4 is open). Reject them before erasure can discard
+the predicates, so that an annotation is never read as checked. -/
 private def unsupportedSourceRefinements (word : WordDefinition) : List PipelineDiagnostic :=
   (word.effect.input ++ word.effect.output).flatMap fun item =>
     match item with
@@ -210,17 +173,15 @@ def PipelineDiagnostic.span? : PipelineDiagnostic → Option Span
   | .parse error => some error.primary
   | .erasure _ error => some (erasureSpan error)
   | .stackEffect diagnostic => some diagnostic.primary
-  | .refinement _ diagnostic => some diagnostic.body.location.range
-  | .unchecked _ _ span | .internal span => some span
+  | .unchecked _ _ span => some span
   | .assumes _ _ _ inner => inner.span?
 
 /-- The stage that made a report, in the order the stages run: names and
-`locals` order, erasure, typing, refinements. -/
+`locals` order, erasure, typing. -/
 private def PipelineDiagnostic.stage : PipelineDiagnostic → Nat
   | .parse _ | .unchecked .. => 0
   | .erasure .. => 1
   | .stackEffect _ => 2
-  | .refinement .. | .internal _ => 3
   | .assumes _ _ _ inner => inner.stage
 
 /-- The end of the `locals` block that binds the name at `span`, if one in
@@ -1338,7 +1299,7 @@ private def checkLocalsEdits (config : PipelineConfig) (source : String) (words 
 /-- What checking one word came to. -/
 private inductive WordOutcome where
   | checked (word : CheckedWord)
-  /-- The word's first error, or for refinements the obligations it failed. -/
+  /-- The word's first error. -/
   | refused (diagnostics : List PipelineDiagnostic)
   /-- Not type-checked: it calls a word whose declared effect is not a type
   scheme, so there is nothing to check its call against. -/
@@ -1352,8 +1313,8 @@ private def namedUnknownType (word : WordDefinition) (diagnostic : StackEffect.D
   else diagnostic
 
 /-- One word, stage by stage, as the whole-program pipeline would check it:
-the declared types, names, the `locals` order, source refinements, erasure, the declared effect,
-typing and refinements. A word that calls a word whose effect is refused is
+the declared types, names, the `locals` order, source refinements (refused),
+erasure, the declared effect and typing. A word that calls a word whose effect is refused is
 skipped before erasure, unless its own effect is refused too. The other words are trusted to have their declared
 effects, whatever their bodies do, so an error in one word is never charged
 to another. `words` are all the file's words, resolved where they could be. -/
@@ -1397,19 +1358,11 @@ private def checkWord (config : PipelineConfig) (source : String)
       .refused [withShortCall config source words word (withConditionEdit config source words word (withExtraValue config source word (withCallAccount config source words
         (withBranchEdit config source (withAccount config source words (.stackEffect diagnostic))))))]
   | .ok _ =>
-      let premises := config.refinementBuilder config.requestId config.sourcePath
-        word erased.program declared
-      let refinement := Refinement.checkBodyRefinements config.requestId premises
-      let issues := refinementDiagnostics word.name refinement
-      if !issues.isEmpty then .refused issues
-      else if !refinement.leanQueue.isEmpty || !refinement.smtQueue.isEmpty then
-        .refused [.internal word.span]
-      else .checked
+      .checked
         { name := word.name
           scheme := declared
           program := erased.program
-          warnings := erased.warnings
-          refinement }
+          warnings := erased.warnings }
 
 /-- The environments the words are checked in: each word's declared effect,
 for erasure and for typing, and the words whose effect is no type scheme. -/
