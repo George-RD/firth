@@ -33,9 +33,11 @@ not proved, for what the toolchain accepts.
 - The dictionary the theorems are applied to is the one that runs. Today
   the reference runner and the exported dictionaries give every entry the
   placeholder type `adapterWordType` (`ρ` to `ρ`), which most bodies do not
-  have. Either the entries carry the declared word types, or a theorem shows
-  that a run does not depend on an entry's type, so that
-  `DictionaryWellTyped` is about the executed dictionary.
+  have, so `DictionaryWellTyped` does not hold of the dictionary that runs.
+  Either the entries carry the declared word types, so that it does, or the
+  theorems are applied to a dictionary with the declared types and a
+  further theorem, that a run does not depend on an entry's type, carries
+  their conclusions to the dictionary that runs.
 - The whole example corpus, the standard library and the R6 programs pass
   the kernel checker. A planted elaborator bug (an erased program whose
   declared effect is wrong) is caught by it.

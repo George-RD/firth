@@ -31,6 +31,9 @@ A program declares records and variants and takes them apart with `match`
   and it closes only when this case works, with a test across three files.
 - A declaration may take type parameters (`Option T`, `Result T E`,
   `Pair A B`), instantiated as `todo.generic-words` instantiates a word.
+  An applied type such as `Result Int Int` or `Option (Seq Int)` is written
+  wherever a type is: in a word's stack effect, a field and a payload (the
+  type application in stack effects of `todo.generic-types`).
   Two instantiations are different types (`Result Int Int` and
   `Result (Seq Int) Int` do not unify), a value carries which one it is, so
   value typing stays a function, and the lowering is total over every
@@ -53,7 +56,8 @@ A program declares records and variants and takes them apart with `match`
 - Examples with hand-written expected results: a record of mixed fields, an
   expression tree evaluated by a recursive word, `Option T` and
   `Result T E` each instantiated at two types (for example `Result Int Int`
-  and `Result (Seq Int) Int`) and used across words, and the generic `map`,
+  and `Result (Seq Int) Int`), named in the declared stack effects of the
+  words that pass them to each other, and the generic `map`,
   `fold` and `filter` of `todo.generic-words` used at a record, and the two
   cases of `todo.seq-of-seq-records`: a sequence of records that each hold a
   sequence, and a sequence of a variant whose payload holds a sequence, each
