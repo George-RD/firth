@@ -1,8 +1,8 @@
 ---
 id: dec.int64-arithmetic
 nodes: [firth.language.kernel, firth.toolchain.interpreter, firth.runtime.vm]
-status: proposed
-related: [dec.comparison-primitives, dec.agent-development-rules]
+status: accepted
+related: [dec.comparison-primitives, dec.agent-development-rules, dec.real-software-direction]
 date: 2026-10-10
 ---
 # Signed 64-bit integers, overflow and `MIN div -1`
@@ -126,7 +126,9 @@ hosts may disagree.
      requests, but the published evidence changes with it: the S5 row in
      `docs/roadmap.md` (the contract "assumes nothing about the stock or the
      quantities"), the claim text in `src/proofs/contracts.json` and the
-     regenerated proof records. The S5 row's text changes in a rule 1 PR.
+     regenerated proof records. The S5 row's sentence on what the contract
+     assumes changes in the same PR as the precondition, so the row is
+     never wrong on `main` (`dec.real-software-direction` section 7).
      Only after those proofs pass does the `LenOverflowAt` exception leave
      the target theorems.
 3. **Make the VM unbounded.** This was rejected: it gives up the fixed-width
@@ -152,5 +154,8 @@ and outside an S7 authoring window.
 
 ## Approval
 
-Not yet approved. The semantics section records what ships; the change in
-option 2 waits for the maintainer's decision.
+Option 2 was approved on 15 December 2026 by the coordinating agent, under
+the maintainer's delegation of 9 December 2026
+(`dec.real-software-direction` section 7). The change is not made by this
+approval. It lands in its own PR with everything option 2 lists, tracked by
+`todo.language-11-arithmetic-comparison`. The maintainer can reverse it.

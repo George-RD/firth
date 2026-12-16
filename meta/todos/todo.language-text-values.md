@@ -6,6 +6,13 @@ created: 2026-10-02
 
 ## Goal
 
+Replaced on 15 December 2026 by `todo.text-values` (the type and its
+primitives), `todo.first-class-data` (a sequence of texts) and
+`todo.real-programs` (the allocator on ID strings), under
+`dec.real-software-direction`. This file is kept as the record of where
+the need was found. The work and its acceptance criteria are in the new
+todos, and this one closes with them.
+
 Firth has no string, character or byte values. A program that has to read or
 compare text cannot be written in Firth, so that work falls to the host.
 

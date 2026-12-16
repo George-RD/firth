@@ -4,6 +4,12 @@ status: open
 created: 2026-09-30
 ---
 
+Replaced on 15 December 2026 by `todo.firth-command` (the text form of
+the diagnostics) and `todo.s7-real-software-tier` (the eval using that form
+in place of its own), under `dec.real-software-direction`. This file is kept
+as the record of where the need was found. The work and its acceptance
+criteria are in the new todos, and this one closes with them.
+
 # The checker's command line prints only the raw diagnostic envelope
 
 Found while designing S7 run 12 (`eval/s7/runs/2026-09-30-check-tool/`),

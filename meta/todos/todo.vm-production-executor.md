@@ -91,7 +91,7 @@ adds `src/runtime/vm/src/production.rs`):
     not every depth), so the fix is a run-time nesting budget or iterative
     handling of both forms, which this PR leaves to the change to shared
     values.
-- Met: replacing and appending one element copy nothing on a sequence held
+- Partly met: replacing and appending one element copy nothing on a sequence held
   once, at 1e3, 1e4 and 1e5 elements (`copied_bytes`, a deterministic
   count; `element_updates_copy_nothing_at_any_size` in
   `tests/production.rs`, which also shows a copying read copying 8 bytes
