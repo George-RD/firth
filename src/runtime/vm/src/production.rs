@@ -157,6 +157,24 @@ enum ProductionMutant {
     /// `DUP`, `DROP` or `PICK` of the World marker or a linear value is
     /// reported without its location.
     DroppedResourceLocation,
+    /// One other instruction-level resource fault is reported without its
+    /// location: planted at one site at a time.
+    DroppedSiteLocation(ResourceSite),
+    /// `DROP` of a linear value is skipped (no charge, no pop), so the value
+    /// is found only when the run ends.
+    SkippedLinearDrop,
+}
+
+/// The instruction-level resource faults `DroppedSiteLocation` can plant at.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResourceSite {
+    /// `PUSH_CAPTURE` of a capture already taken.
+    TakenCapture,
+    /// A linear quotation literal pushed a second time from one origin.
+    LinearOrigin,
+    /// `IF` with a linear branch.
+    LinearIf,
 }
 
 /// One stack value inside the production executor. Scalars and sequences are

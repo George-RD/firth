@@ -66,6 +66,23 @@
         }
     }
 
+    /// A linear value: a tag-1 primitive value.
+    fn linear() -> Value {
+        Value::PrimitiveValue {
+            tag: 1,
+            bytes: Vec::new(),
+        }
+    }
+
+    /// A quotation literal over one linear capture.
+    fn linear_quote(code: Vec<Instruction>) -> Quotation {
+        Quotation {
+            code,
+            captures: vec![linear()],
+            consumed: vec![false],
+        }
+    }
+
     /// An image of `main` alone, from instructions rather than fixture text
     /// (which cannot write a quotation literal with captures).
     fn main_image(code: Vec<Instruction>) -> Image {
@@ -348,6 +365,83 @@
             .traps("resource-fault")
             .at("main", 0),
         );
+        // `DROP` of a linear value from the initial stack faults at that
+        // instruction, not when the run ends.
+        cases.push(
+            raw_case(
+                "linear-drop",
+                main_image(vec![instruction(Op::Drop, None)]),
+                vec![linear()],
+                Vec::new(),
+            )
+            .traps("resource-fault")
+            .at("main", 0),
+        );
+        // The other instruction-level resource faults, each with the
+        // faulting instruction counted by hand. A quotation body reading its
+        // linear capture twice: the first read moves it, the second (pc 1 of
+        // the body, attributed to `main`) finds it taken.
+        cases.push(
+            raw_case(
+                "linear-capture-read-twice",
+                main_image(vec![
+                    instruction(
+                        Op::PushQuote,
+                        Some(Operand::Quote(linear_quote(vec![push_capture(0), push_capture(0)]))),
+                    ),
+                    instruction(Op::Call, None),
+                ]),
+                vec![],
+                Vec::new(),
+            )
+            .traps("resource-fault")
+            .at("main", 1),
+        );
+        // `IF` with linear branches: true at pc 0, the two quotations at
+        // pc 1 and 2, `IF` at pc 3.
+        cases.push(
+            raw_case(
+                "linear-if-branch",
+                main_image(vec![
+                    instruction(Op::PushLiteral, Some(Operand::Literal(Value::Bool(true)))),
+                    instruction(Op::PushQuote, Some(Operand::Quote(linear_quote(vec![push_capture(0)])))),
+                    instruction(Op::PushQuote, Some(Operand::Quote(linear_quote(vec![push_capture(0)])))),
+                    instruction(Op::If, None),
+                ]),
+                vec![],
+                Vec::new(),
+            )
+            .traps("resource-fault")
+            .at("main", 3),
+        );
+        // A linear quotation literal pushed twice from one origin: `w` pushes
+        // it at its pc 0, and the second call of `w` faults there.
+        cases.push(
+            raw_case(
+                "linear-literal-pushed-twice",
+                decode(&encode_image(&fixture_image(vec![
+                    fixture_word(
+                        "main",
+                        vec![
+                            instruction(Op::CallWord, Some(Operand::Word(String::from("w")))),
+                            instruction(Op::CallWord, Some(Operand::Word(String::from("w")))),
+                        ],
+                    ),
+                    fixture_word(
+                        "w",
+                        vec![instruction(
+                            Op::PushQuote,
+                            Some(Operand::Quote(linear_quote(vec![push_capture(0)]))),
+                        )],
+                    ),
+                ])))
+                .expect("well-formed program"),
+                vec![],
+                Vec::new(),
+            )
+            .traps("resource-fault")
+            .at("w", 0),
+        );
         // A quotation that owns a linear capture its body never reads, and
         // whose last instruction would be a tail transfer (a `call`, then a
         // word call): the frame must still end and find the capture
@@ -510,7 +604,7 @@
         // `deep 200` and the 2000-element sum are inside the conformance
         // executor's bounds; nothing in the corpus is compared one-sidedly.
         assert!(one_sided.is_empty(), "{one_sided:?}");
-        assert_eq!(corpus.len(), 66);
+        assert_eq!(corpus.len(), 70);
     }
 
     #[test]
@@ -557,7 +651,7 @@
         }
     }
 
-    const MUTANTS: [ProductionMutant; 7] = [
+    const MUTANTS: [ProductionMutant; 11] = [
         ProductionMutant::ShallowRoll,
         ProductionMutant::ChargedCapture,
         ProductionMutant::AlwaysMove,
@@ -565,6 +659,10 @@
         ProductionMutant::TailOutOfLinear,
         ProductionMutant::DroppedFaultLocation,
         ProductionMutant::DroppedResourceLocation,
+        ProductionMutant::DroppedSiteLocation(ResourceSite::TakenCapture),
+        ProductionMutant::DroppedSiteLocation(ResourceSite::LinearOrigin),
+        ProductionMutant::DroppedSiteLocation(ResourceSite::LinearIf),
+        ProductionMutant::SkippedLinearDrop,
     ];
 
     /// Planted defects (AGENTS.md rule 9): with any one, the corpus

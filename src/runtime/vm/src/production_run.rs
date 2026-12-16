@@ -261,6 +261,12 @@ impl ProdMachine<'_> {
             }
             ProdInstr::Drop => {
                 let top = self.reach(0)?;
+                #[cfg(test)]
+                if self.mutant == Some(ProductionMutant::SkippedLinearDrop)
+                    && self.usage(&self.stack[top]) == Usage::Linear
+                {
+                    return Ok(());
+                }
                 self.ensure_many(top)?;
                 self.charge(1, true);
                 self.stack.pop();
@@ -377,7 +383,11 @@ impl ProdMachine<'_> {
                 canonical_code(&quote.value.code),
             );
             if self.linear_origins.contains(&origin) {
-                return Err(self.trap(VmError::ResourceFault));
+                #[cfg(test)]
+            if self.mutant == Some(ProductionMutant::DroppedSiteLocation(ResourceSite::LinearOrigin)) {
+                return Err(Halt::Trap(VmError::ResourceFault, None));
+            }
+            return Err(self.trap(VmError::ResourceFault));
             }
             Some(origin)
         } else {
@@ -415,6 +425,10 @@ impl ProdMachine<'_> {
             return Err(self.trap(VmError::InvalidCaptureIndex(reported)));
         };
         if matches!(slot, ProdSlot::Taken) {
+            #[cfg(test)]
+            if self.mutant == Some(ProductionMutant::DroppedSiteLocation(ResourceSite::TakenCapture)) {
+                return Err(Halt::Trap(VmError::ResourceFault, None));
+            }
             return Err(self.trap(VmError::ResourceFault));
         }
         #[cfg(test)]
@@ -462,6 +476,10 @@ impl ProdMachine<'_> {
         let condition = matches!(self.pop(), ProdSlot::Bool(true));
         if self.usage(&true_branch) == Usage::Linear || self.usage(&false_branch) == Usage::Linear
         {
+            #[cfg(test)]
+            if self.mutant == Some(ProductionMutant::DroppedSiteLocation(ResourceSite::LinearIf)) {
+                return Err(Halt::Trap(VmError::ResourceFault, None));
+            }
             return Err(self.trap(VmError::ResourceFault));
         }
         let branch = if condition { true_branch } else { false_branch };
