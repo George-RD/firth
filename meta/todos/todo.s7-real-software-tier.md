@@ -65,11 +65,14 @@ records, I/O or a library, and their task sets were shaped by a
   own view of the diagnostics, so a result describes the command line an
   author outside the eval would meet. This carries the harness point of
   `todo.checker-cli-text-output`.
-- If the primary subject is at the ceiling in both languages on the scored
-  set, the set is kept and its result reported as it stands, not edited or
-  replaced, and the measurement is not done until a further frozen set of
-  larger programs, written before any of its trials, is reported alongside
-  it. This carries the ceiling rule of `todo.s7-harder-task-tier`.
+- The scored set is one where the primary subject does not sit at the
+  ceiling in Python or in Firth. If a frozen set lands at the ceiling in
+  either language anyway, it is kept and its result reported as it stands,
+  not edited or replaced, and this criterion stays unmet until a further
+  frozen set of larger programs, written before any of its trials, on which
+  the primary subject is at the ceiling in neither language, is reported
+  alongside it. This carries the ceiling rule of
+  `todo.s7-harder-task-tier`.
 - Reported: correct on the first answer and within two rounds, per language
   and model, over the declared samples, with retained transcripts that
   name the model and date, and the time taken. The report says whether

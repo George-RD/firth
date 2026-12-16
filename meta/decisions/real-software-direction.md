@@ -122,8 +122,9 @@ it said so. Those are what a parser, a tree or a list of names need.
   sequence of data values, or a node (declared type, case, fields). Data
   values are always `many`. In this step a data value holds no quotation and
   no linear value; `todo.data-holding-quotations` records that limit. So a
-  field or payload declared `^linear`, which `dec.typed-records-and-variants`
-  allowed on a base type, is refused in this step.
+  record field declared `^linear`, which `dec.typed-records-and-variants`
+  allowed on a base type, is refused in this step (that record already
+  refused `^linear` on a payload).
 - A value carries what its type needs to be read off it (the element type of
   a sequence, the declared type and case of a node), so that value typing
   stays a function and an empty sequence has one type.
