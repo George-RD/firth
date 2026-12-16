@@ -28,7 +28,7 @@ imports resolve under; default: the case file's directory) and `comment`
 (ignored). Paths are relative to the case file's directory.
 
 A case has `entry` and `stack` (bottom to top, as `firth run --stack`), an
-optional `name` (unique in the file; without one, the
+optional `name` (unique in the file, with no control characters; without one, the
 case is named by its source, entry and stack, with its index added when two
 such names would be the same), `source` (unless the file gives one) and `fuel` (default
 100,000, at most 1,000,000), and exactly one expected outcome:
@@ -99,9 +99,12 @@ private def str (label : String) (value : Option Json) : Except String (Option S
   match value with
   | none => pure none
   | some (.str text) =>
-      if text.trimAscii.isEmpty || text.contains '\x00' then fail s!"{label}: expected a non-empty string"
+      -- A control character (a newline, say) in a name could forge a result
+      -- line, so none is accepted.
+      if text.trimAscii.isEmpty || text.toList.any (fun c => c.toNat < 32 || c.toNat == 127) then
+        fail s!"{label}: expected a non-empty string with no control characters"
       else pure (some text)
-  | some _ => fail s!"{label}: expected a non-empty string"
+  | some _ => fail s!"{label}: expected a non-empty string with no control characters"
 
 private def onlyMembers (label : String) (value : Json) (allowed : List String) : Except String Unit := do
   if !(value matches .obj _) then fail s!"{label}: expected an object"

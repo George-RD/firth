@@ -388,9 +388,23 @@ reference spends one unit of fuel on every step, zero-charge administrative
 pushes included, and the VM and the target semantics one per VM instruction,
 so a budget can be enough for them and not for the reference (factorial of 5
 needs 75 VM steps and 80 reference steps). `classify` calls this inconclusive
-only when the VM and the target semantics agree with each other. -/
-def referenceAloneExhausted (vm target reference : Json) : Bool :=
-  exhaustedRun reference && !exhaustedRun vm && !exhaustedRun target
+only when the VM and the target semantics agree with each other.
+
+It is that asymmetry only if the reference spent the whole budget
+(`cost.steps` is the fuel) and had charged no more than the VM's whole run
+did when it stopped. The reference's charged cost is its `cost.total`, which
+`compare` matches against the VM's kernel cost (`cost.kernel`), not the VM's
+`cost.total`, which also counts the VM's own administrative instructions. A
+reference that had already charged more than the VM's whole run has done
+something the VM did not, which is a disagreement however much fuel there
+was. -/
+def referenceAloneExhausted (vm target reference : Json) (fuel : Nat) : Bool :=
+  exhaustedRun reference && !exhaustedRun vm && !exhaustedRun target &&
+    (((member reference "cost").bind (member · "steps")).bind asInt? == some (Int.ofNat fuel)) &&
+    (match ((member reference "cost").bind (member · "total")).bind asInt?,
+        ((member vm "cost").bind (member · "kernel")).bind asInt? with
+     | some charged, some kernel => 0 ≤ charged && charged ≤ kernel
+     | _, _ => false)
 
 /-- Whether a VM trace was cut at the trace limit, so its faulting event is
 not in it. -/
@@ -416,7 +430,8 @@ In order: a target semantics answer of `unsupported` cannot be compared. A run
 in which every executor ran out of fuel, or in which only the VM and the
 target semantics did because the budget ends exactly at the step where the
 reference faults (`fuelEndsAtFault`), is inconclusive. So is a run in which
-only the reference ran out (`referenceAloneExhausted`) while the VM and the
+only the reference ran out (`referenceAloneExhausted`: it spent the whole
+budget, having charged no more than the VM's kernel cost) while the VM and the
 target semantics agree with each other; if they do not, it is a
 disagreement, as is any other partial exhaustion. Then
 `compareTargetSemantics` (VM against the target semantics, quotations
@@ -434,7 +449,7 @@ def classify (vm target reference : Json) (name : String) (fuel : Nat) : Verdict
     .exhausted s!"every executor ran out of fuel ({fuel} steps), which is inconclusive; raise the case's `fuel`"
   else if fuelEndsAtFault vm target reference fuel then
     .exhausted s!"the fuel ({fuel} steps) ran out at the faulting step: the VM and the target semantics charge that step before running it and stop with fuel-exhausted, the reference stops with {(asStr? (trapOf reference)).getD "?"}; this is inconclusive, so raise the case's `fuel`"
-  else if referenceAloneExhausted vm target reference then
+  else if referenceAloneExhausted vm target reference fuel then
     match compareTargetSemantics vm target name with
     | .error message => .disagreed message
     | .ok () => .exhausted s!"the reference interpreter ran out of fuel ({fuel} steps) where the VM and the target semantics, which agree, did not: the reference spends fuel on administrative steps the VM does not count, so this is inconclusive; raise the case's `fuel`"

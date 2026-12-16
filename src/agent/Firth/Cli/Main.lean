@@ -25,8 +25,8 @@ def version : String := "0.1.0"
 /-! One table serves every mode. In world mode (a program that takes the
 world, not yet built) the program's own status passes through as 1 to 63,
 and 74 is a host error; nothing here produces them, so a stack-mode status
-never collides with a program's. 141 means standard output was closed, in
-every mode. -/
+never collides with a program's. 141 means a write to standard output failed
+because it was closed, in every mode. -/
 
 def exitOk : UInt32 := 0
 def exitUsage : UInt32 := 64
@@ -69,8 +69,10 @@ run     Checks and compiles the program, runs <word> on the Rust VM, and
         printed on stdout; a refusal, a trap and every error go to stderr.
         Only pure programs run: a run whose world observation shows an effect
         is reported as a tool failure, as is a malformed answer from the VM.
-        The VM is stopped after 60 seconds, or once its answer passes 64 MiB.
-        Current limits: --fuel is a step budget from 0 to 1000000 (default
+        The VM, with every process it started that stays in its process
+        group, is killed after 60 seconds, or once its answer passes 64 MiB,
+        and firth then exits at once. Current limits of the VM's conformance
+        executor, which run and test use: --fuel is a step budget from 0 to 1000000 (default
         100000); the VM refuses a request over 1 MiB, a body over 4096
         instructions, more than 4096 words and call depth over 256.
 
@@ -99,11 +101,14 @@ Exit status:
       type for it, or the fuel ran out, which is inconclusive)
   67  test: the executors disagreed on a case
   69  tool failure: a file or case file could not be read, the VM is missing,
-      failed or timed out, an executor's answer was malformed, or an internal
+      failed, ran past 60 seconds or answered more than 64 MiB, an executor's
+      answer was malformed, a run the comparison cannot judge, or an internal
       error
   70  run: the program trapped (a fault, or the fuel ran out)
-  141 standard output was closed (for example, piped into `head`); writing
-      to a closed standard error is ignored and does not change the status
+  141 a write to standard output failed because it was closed (for example,
+      piped into `head`). A command that writes nothing there, such as a run
+      that traps, keeps its own status. Writing to a closed standard error is
+      ignored and does not change the status
 For test, when several apply the highest of 69, 67 and 66 is returned.
 1 to 63 and 74 are reserved for programs that take the world: there 1 to 63
 will be the status the program returned and 74 a host error. Nothing
@@ -181,7 +186,7 @@ def tool (action : IO α) : CliM α := do
 def parseFuel (text : Option String) : CliM Nat :=
   match text with
   | none => pure defaultFuel
-  | some text => match text.toNat? with
+  | some text => match (if !text.isEmpty && text.toList.all Char.isDigit then text.toNat? else none) with
     | some n => if n ≤ maxFuel then pure n else
         stop exitUsage s!"--fuel: expected an integer from 0 to {maxFuel}"
     | none => stop exitUsage s!"--fuel: expected an integer from 0 to {maxFuel}"
@@ -557,8 +562,9 @@ def statusOf (args : List String) : IO UInt32 := do
       warn s!"firth: internal error: {error}"
       return exitToolFailure
 
-/-- Runs the command and exits with its status at once, without waiting for
-a task still reading from a VM that was stopped. -/
+/-- Runs the command, flushes standard output and exits with its status.
+`runVm` leaves no thread or pipe behind, so the exit (which flushes every
+open stream) has nothing to wait on. -/
 def main (args : List String) : IO UInt32 := do
   let status ← statusOf args
   -- Anything still buffered is flushed here, where a failure can be seen,

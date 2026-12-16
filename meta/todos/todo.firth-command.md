@@ -83,9 +83,11 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   only, checks its answer (a `stack` of portable values on every answer, a
   quotation on a trap stack shown as a marker; `trap` null on success and a
   fault name on a trap; a pure world), prints the final stack on stdout and
-  a fault on stderr. One 60-second limit covers writing the request, the
-  run and reading the answer, which may be at most 64 MiB. Today's limits
-  are stated in `firth help`.
+  a fault on stderr. The VM runs in its own process group under `/bin/sh`,
+  reading and writing files rather than pipes; the group is killed with
+  `SIGKILL` when the VM exits, after 60 seconds, or once its answer passes
+  64 MiB, and `firth` then exits at once. Today's limits (the VM's
+  conformance executor) are stated in `firth help`.
 - Met: `firth test <cases>` reads a `firth.cases.v1` case file (documented in
   `docs/getting-started.md` and `src/agent/Firth/Cli/Cases.lean`), which
   names its source; each case has exactly one of `expect`, `expect_trap`,
@@ -95,9 +97,11 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   answers read as the gate reads them (duplicate members refused, integers
   only). Wrong results (`FAIL`), disagreements (`DIFF`, with each executor's
   result) and tool failures (`ERROR`) are reported apart; fuel that runs out
-  is inconclusive (`FAIL`): every executor ran out, the budget ends at a
-  faulting step, or only the reference ran out while the VM and the target
-  semantics agree. A run the comparison cannot judge (a quotation on a final
+  is inconclusive (`FAIL`) in three cases only: every executor ran out; the
+  budget ends at a faulting step (the VM and the target out of fuel, the
+  reference at a fault having spent the whole budget); or only the reference
+  ran out, having spent the whole budget and charged no more than the VM's
+  kernel cost, while the VM and the target semantics agree. A run the comparison cannot judge (a quotation on a final
   stack, a fault after the VM's 4096-event trace limit) is a tool failure.
   `examples/programs/cases.json` is a case file: `firth test` passes 182 of
   182, as `check_programs.py` does.
@@ -115,16 +119,20 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   given to `classify` (cost, trap subcode, trap, trace stack, the faulting
   event's stack, world, a quotation on a trapped VM's stack, one executor
   out of fuel), `diff-fail.cases.json`, `qtrap.cases.json`,
-  `long-trap.cases.json`, malformed VM answers on success and on a trap,
-  VMs that never read, exit without reading, leave a process behind or
-  answer too much, and closed standard output and standard error.
+  `long-trap.cases.json`, `qovf.cases.json`, `control-name.cases.json`,
+  malformed VM answers on success and on a trap, VMs that never read, exit
+  without reading, panic, ignore `SIGTERM`, leave a child in their process
+  group (at the deadline and after answering) or outside it, or answer too
+  much, `--fuel 1_000`, and closed standard output and standard error.
 - Met: `docs/getting-started.md` uses `firth check`, `firth run` and
   `firth test`.
 - Open: `firth build <file> -o <image>`. It needs a `firth-vm` change (an
   image written from Lean, or the VM writing one from a compiled program),
   which the VM work owns.
-- Open: running on the production executor once the VM has one; `firth run`
-  uses `vm-run` today.
+- Open: the VM has a production executor, but `firth` sends no `executor`
+  member in its `vm-run` request, so `run` and `test` use the conformance
+  executor, whose limits `firth help` lists. Moving to the production
+  executor is follow-up work, which `todo.real-programs` needs.
 - Open: callers of `firth_run.py` (the S7 eval harness, the inventory runner,
   `check_language_examples.py`) still use it; it keeps working, and moving
   them is follow-up work.
@@ -137,11 +145,12 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   failure (69); a quotation on a trap stack is shown as a marker (70).
 - Open, small: a file starting with a byte order mark is refused with an
   invalid token at 1:1, and the caret sits under the invisible mark. A
-  `--vm` wrapper that exits leaving a descendant that holds its pipes keeps
-  the answer unread until the 60-second limit, and the descendant may
-  outlive the command: the VM runs in its own process group, which is
-  killed at the deadline while the VM is alive, but Lean's process API
-  cannot signal the group once the VM itself has exited. A fault after the
+  process the VM starts that leaves its process group (by `setsid`, say) is
+  not killed and may outlive the command; it cannot delay `firth`, which
+  reads the VM's answer from a file. Running the VM needs `/bin/sh`. The
+  group is killed with Lean's `Child.kill`, which sends `SIGKILL` to the
+  group in Lean 4.30 although its docstring says `SIGTERM`; firthCliTest
+  fails if a toolchain update changes that. A fault after the
   VM's 4096-event trace limit cannot be compared (the gate cannot either),
   and is reported as a tool failure. `firth_run.py`'s limits of 128 cases
   and 256 values per stack are not kept: the corpus case file has 182

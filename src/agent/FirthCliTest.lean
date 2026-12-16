@@ -28,7 +28,16 @@ rejected:
   and a VM that fails on one case while another case disagrees: each must be
   a tool failure, exit 69.
 * Case files and `--stack` values with an exponent-form integer, and stacks
-  that are not portable values: each must be refused before anything runs.
+  that are not portable values: each must be refused before anything runs;
+  so must `--fuel 1_000` and a case name with a newline
+  (`control-name.cases.json`).
+* VM wrappers that leave a child in their process group, at the deadline or
+  after answering, or ignore `SIGTERM`: the child (and the wrapper) must be
+  gone afterwards. A child that leaves the group must not delay `firth`.
+* `qovf.cases.json`: the VM and the target trap with a quotation on the
+  stack and the reference does not: a disagreement (67), not a tool failure;
+  and the reference alone out of fuel having charged more than the VM's
+  kernel cost: a disagreement, not inconclusive.
 -/
 
 open Lean
@@ -205,6 +214,9 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
     "--entry", "main", "--stack", "[21"] 64 (stdout := some "")
   let _ ← expectRun counter "run fuel above the limit" ["run", "examples/mvp/double.firth",
     "--entry", "main", "--stack", "[21]", "--fuel", "1000001"] 64 (stdout := some "")
+  let _ ← expectRun counter "run fuel with an underscore" ["run", "examples/mvp/double.firth",
+    "--entry", "main", "--stack", "[21]", "--fuel", "1_000"] 64 (stdout := some "")
+    (stderr := some "firth: --fuel: expected an integer from 0 to 1000000\nRun `firth help` for usage.\n")
   let _ ← expectRun counter "run without --entry" ["run", "examples/mvp/double.firth"] 64
   let _ ← expectRun counter "run with a missing VM" ["run", "examples/mvp/double.firth",
     "--entry", "main", "--stack", "[21]", "--vm", "/nonexistent/firth-vm"] 69 (stdout := some "")
@@ -303,6 +315,12 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
       "ERROR expects the fault: tool failure: expects the fault: a final stack holds a quotation; body/capture equivalence is not implemented",
       "ERROR expects a stack: tool failure: expects a stack: a final stack holds a quotation; body/capture equivalence is not implemented",
       "2 cases: 0 passed, 0 failed, 0 disagreed, 2 tool failures"]))
+  -- The VM and the target trap with a quotation on the stack, the reference
+  -- does not: a disagreement, not a run the comparison cannot judge.
+  let qovf ← expectRun counter "test a disagreement with a quotation on the stack" ["test", "src/agent/cli-fixtures/qovf.cases.json"] 67
+  expectThat counter "test a disagreement with a quotation on the stack is a DIFF"
+    ((qovf.stdout.splitOn "\n").any (·.startsWith "DIFF  overflow with a quotation: the executors disagree: overflow with a quotation: the VM stopped with \"trap\" \"primitive-fault\", the reference with \"success\" null") &&
+     (qovf.stdout.splitOn "\n").contains "1 case: 0 passed, 0 failed, 1 disagreed, 0 tool failures") qovf.stdout
   let _ ← expectRun counter "run a trap with a quotation on the stack" ["run", "src/agent/cli-fixtures/qtrap.firth",
     "--entry", "main"] 70 (stdout := some "")
     (stderr := some "src/agent/cli-fixtures/qtrap.firth: `main` trapped with primitive-fault\n  stack at the trap, bottom to top: [\"<quotation>\", 1, 0]\n")
@@ -334,6 +352,10 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "test the case file beside a source" ["test", "src/agent/cli-fixtures/agree.firth"] 0
   let _ ← expectRun counter "test a malformed case file" ["test", "src/agent/cli-fixtures/malformed.cases.json"] 64
     (stdout := some "")
+  let forged ← expectRun counter "test a case name with a newline" ["test", "src/agent/cli-fixtures/control-name.cases.json"] 64
+    (stdout := some "")
+  expectThat counter "test a case name with a newline: the reason"
+    ((forged.stderr.splitOn "cases[0].name: expected a non-empty string with no control characters").length == 2) forged.stderr
   -- Planted VM answers, each of which must be a tool failure, never a result.
   let planted (name sed : String) : IO System.FilePath := do
     let path := root / ".lake" / "build" / s!"firth-cli-test-{name}-vm.sh"
@@ -380,6 +402,11 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
     "src/agent/cli-fixtures/agree.cases.json", "--vm", dupTest.toString] 69
   expectThat counter "test on a VM answer with a duplicate member is a tool failure"
     ((dup.stdout.splitOn "\n").contains "ERROR fact 5: tool failure: vm-run: response has a duplicate JSON member") dup.stdout
+
+/-- The VM process: deadlines, answer size, and what the VM leaves behind. -/
+private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
+  let root ← checkoutRoot
+  let real ← findVm none
   -- A VM that never answers is stopped.
   let sleeper := root / ".lake" / "build" / "firth-cli-test-sleeping-vm.sh"
   IO.FS.writeFile sleeper "#!/bin/sh\ncat >/dev/null\nexec sleep 30\n"
@@ -404,27 +431,96 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
     (match timedOut with
      | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped" && took < 10000
      | .ok _ => false) s!"took {took} ms"
-  -- A VM that exits without reading a large request.
+  -- A VM that exits without reading a large request, and answers nothing.
   let quitter := root / ".lake" / "build" / "firth-cli-test-quitting-vm.sh"
   IO.FS.writeFile quitter "#!/bin/sh\nexit 0\n"
   IO.setAccessRights quitter { user := { read := true, write := true, execution := true } }
   let quit ← (Pipeline.runVm quitter.toString large "unit").toBaseIO
-  expectThat counter "a VM that exits without reading its request is reported as the VM's failure"
+  expectThat counter "a VM that exits without reading its request or answering is a tool failure"
     (match quit with
-     | .error error => (toString error).startsWith "firth-vm: the request could not be written: "
+     | .error error => (toString error).startsWith "vm-run: response is not JSON"
      | .ok _ => false) (match quit with | .error error => toString error | .ok _ => "ok")
-  -- A wrapper that leaves a process holding the VM's pipes: the deadline
-  -- still bounds the command.
-  let leaver := root / ".lake" / "build" / "firth-cli-test-leaving-vm.sh"
-  IO.FS.writeFile leaver s!"#!/bin/sh\n(sleep 5 &)\nexec \"{real}\" vm-run\n"
-  IO.setAccessRights leaver { user := { read := true, write := true, execution := true } }
+  -- Processes a VM starts in its process group are killed with it. `gone`
+  -- waits up to 3 s for a process to end: no such process, or a zombie
+  -- (killed, and not yet reaped by its new parent).
+  let gone (pidFile : System.FilePath) : IO Bool := do
+    let text ← try IO.FS.readFile pidFile catch _ => pure ""
+    let pids := (text.trimAscii.toString.splitOn " ").filter (!·.isEmpty)
+    if pids.isEmpty then return false
+    let script := "for p in \"$@\"; do if kill -0 \"$p\" 2>/dev/null; then " ++
+      "s=$(cut -d' ' -f3 /proc/$p/stat 2>/dev/null); [ \"$s\" = Z ] || exit 1; fi; done"
+    let waited ← IO.monoMsNow
+    repeat
+      let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", script, "sh"] ++ pids.toArray }
+      if out.exitCode == 0 then return true
+      if (← IO.monoMsNow) - waited ≥ 3000 then return false
+      IO.sleep 50
+    return false
+  let pidFile := root / ".lake" / "build" / "firth-cli-test-vm-pids"
+  let wrapper (name body : String) : IO System.FilePath := do
+    let path := root / ".lake" / "build" / s!"firth-cli-test-{name}-vm.sh"
+    IO.FS.writeFile path ("#!/bin/sh\n" ++ body)
+    IO.setAccessRights path { user := { read := true, write := true, execution := true } }
+    try IO.FS.removeFile pidFile catch _ => pure ()
+    pure path
+  -- A VM that panics: its message, not Rust's closing note, is shown.
+  let panicker ← wrapper "panicking" ("cat >/dev/null\nprintf '%s\\n' \"thread 'main' panicked at src/main.rs:1:1:\" " ++
+    "'planted panic' 'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace' >&2\nexit 101\n")
+  let panicked ← (Pipeline.runVm panicker.toString "{}" "unit").toBaseIO
+  expectThat counter "a VM that panics is reported with its panic message"
+    (match panicked with
+     | .error error => toString error == "firth-vm: exit 101: planted panic"
+     | .ok _ => false) (match panicked with | .error error => toString error | .ok _ => "ok")
+  -- (a) A wrapper that does not exec, whose child in the group never ends:
+  -- after the deadline the child is gone.
+  let groupie ← wrapper "group-child" s!"cat >/dev/null\nsleep 30 &\necho $! > \"{pidFile}\"\nwait\n"
+  let timedOut ← (Pipeline.runVm groupie.toString "{}" "unit" (timeoutMs := 500)).toBaseIO
+  expectThat counter "a VM stopped at the deadline: the error"
+    (match timedOut with
+     | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped"
+     | .ok _ => false)
+  expectThat counter "a VM stopped at the deadline: its child in the process group is killed too" (← gone pidFile)
+  -- (c) A wrapper and its child that ignore SIGTERM are killed all the same.
+  let deafToTerm ← wrapper "ignores-term" s!"trap '' TERM\nsleep 30 &\necho $$ $! > \"{pidFile}\"\nwait\n"
+  let timedOut ← (Pipeline.runVm deafToTerm.toString "{}" "unit" (timeoutMs := 500)).toBaseIO
+  expectThat counter "a VM that ignores SIGTERM is stopped at the deadline"
+    (match timedOut with
+     | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped"
+     | .ok _ => false)
+  expectThat counter "a VM that ignores SIGTERM: it and its child are killed" (← gone pidFile)
+  -- (b) A wrapper that exits leaving a child in its group holding its output
+  -- open: the answer comes at once, and the child is killed.
+  let loaded ← Pipeline.load "examples/mvp/double.firth" none
+  let compiled ← Pipeline.compile loaded (← Pipeline.elaborate loaded "unit") "main" "unit"
+  let request := Pipeline.vmRequest compiled (← IO.ofExcept (Pipeline.initialValues (Json.arr #[(21 : Json)])))
+    defaultFuel "unit"
+  let leaver ← wrapper "leaving" s!"sleep 30 &\necho $! > \"{pidFile}\"\n\"{real}\" vm-run\n"
   let started ← IO.monoMsNow
-  let left ← (Pipeline.runVm leaver.toString "{}" "unit" (timeoutMs := 1000)).toBaseIO
+  let left ← (Pipeline.runVm leaver.toString request "unit" (timeoutMs := 20000)).toBaseIO
   let took := (← IO.monoMsNow) - started
-  expectThat counter "a VM that leaves a process holding its pipes is stopped at the deadline"
-    (match left with
-     | .error error => toString error == "firth-vm: no answer within 1 s; the VM was stopped" && took < 4000
-     | .ok _ => false) s!"took {took} ms"
+  expectThat counter "a VM that leaves a child holding its output: the answer comes at once"
+    ((match left with
+      | .ok answer => member answer "stack" == some (Json.arr #[Json.mkObj [("kind", .str "literal"),
+          ("literal", Json.mkObj [("type", .str "int"), ("value", (42 : Json))])]])
+      | .error _ => false) && took < 5000)
+    s!"took {took} ms: {match left with | .ok answer => answer.compress | .error error => toString error}"
+  expectThat counter "a VM that leaves a child holding its output: the child is killed" (← gone pidFile)
+  -- (d) End to end: a wrapper whose child leaves the process group and holds
+  -- the output open. The child survives (it left), but `firth` answers and
+  -- exits at once; `timeout` stops a `firth` that hangs.
+  let escaper ← wrapper "escaping" s!"setsid sleep 30 &\necho $! > \"{pidFile}\"\nexec \"{real}\" vm-run\n"
+  let firthPath := (root / ".lake" / "build" / "bin" / "firth").toString
+  let started ← IO.monoMsNow
+  let ran ← IO.Process.output { cmd := "timeout", cwd := root, args := #["20", firthPath, "run",
+    "examples/mvp/double.firth", "--entry", "main", "--stack", "[21]", "--vm", escaper.toString] }
+  let took := (← IO.monoMsNow) - started
+  expectThat counter "firth exits at once when the VM's escaped child holds its output"
+    (ran.exitCode == 0 && ran.stdout == "[42]\n" && took < 10000)
+    s!"took {took} ms, status {ran.exitCode}, stdout {ran.stdout}, stderr {ran.stderr}"
+  -- The escaped child is this test's to clean up.
+  let escaped ← try IO.FS.readFile pidFile catch _ => pure ""
+  if let some pid := escaped.trimAscii.toString.toNat? then
+    let _ ← IO.Process.output { cmd := "kill", args := #["-KILL", toString pid] }
   -- An answer larger than the limit.
   let flood := root / ".lake" / "build" / "firth-cli-test-flooding-vm.sh"
   IO.FS.writeFile flood "#!/bin/sh\ncat >/dev/null\nexec head -c 100000 /dev/zero\n"
@@ -435,9 +531,13 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
      | .error error => toString error == "firth-vm: the answer is larger than 1000 bytes; the VM was stopped"
      | .ok _ => false)
   expectThat counter "the VM time limit is the 60 seconds help gives"
-    (Pipeline.vmTimeoutMs == 60000 && (helpText.splitOn "The VM is stopped after 60 seconds").length == 2)
+    (Pipeline.vmTimeoutMs == 60000 && (helpText.splitOn "is killed after 60 seconds").length == 2)
   expectThat counter "the VM answer limit is the 64 MiB help gives"
     (Pipeline.vmOutputLimit == 64 * 1024 * 1024 && (helpText.splitOn "once its answer passes 64 MiB").length == 2)
+
+/-- Closed output streams. -/
+private def closedStreams (counter : IO.Ref Nat) : IO Unit := do
+  let root ← checkoutRoot
   -- Closed output streams. Standard output closed: 141. Standard error
   -- closed: ignored, so the command's own status stands.
   let firthBin := (root / ".lake" / "build" / "bin" / "firth").toString
@@ -452,6 +552,8 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "check with standard output closed exits 141" (s2 == 141) s!"got {s2}"
   let s6 ← status s!"\"{firthBin}\" run examples/mvp/double.firth --entry main --stack '[21]' >&- 2>/dev/null"
   expectThat counter "run with standard output closed exits 141" (s6 == 141) s!"got {s6}"
+  let s8 ← status s!"\"{firthBin}\" run examples/programs/division.firth --root . --entry divmod --stack '[7,0]' >&- 2>/dev/null"
+  expectThat counter "run that traps, writing nothing to a closed standard output, exits 70" (s8 == 70) s!"got {s8}"
   let s7 ← status s!"\"{firthBin}\" help >&- 2>/dev/null"
   expectThat counter "help with standard output closed exits 141" (s7 == 141) s!"got {s7}"
   let s3 ← status s!"\"{firthBin}\" run examples/mvp/double.firth --entry missing 2>&-"
@@ -460,8 +562,11 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "run that traps with standard error closed exits 70" (s4 == 70) s!"got {s4}"
   -- A reader that has gone: the pipe is closed before firth writes to it.
   let pipeStatus := root / ".lake" / "build" / "firth-cli-test-pipe-status"
+  -- The left side of the pipe is waited for: the shell waits for every
+  -- command of a pipeline before it ends.
+  try IO.FS.removeFile pipeStatus catch _ => pure ()
   let _ ← IO.Process.output { cmd := "/bin/sh", cwd := root, args := #["-c",
-    s!"\{ sleep 1; \"{firthBin}\" test src/agent/cli-fixtures/agree.cases.json 2>/dev/null; echo $? > {pipeStatus}; } | true; sleep 2"] }
+    s!"\{ sleep 1; \"{firthBin}\" test src/agent/cli-fixtures/agree.cases.json 2>/dev/null; echo $? > {pipeStatus}; } | true"] }
   let piped ← IO.FS.readFile pipeStatus
   expectThat counter "test into a pipe whose reader has gone exits 141" (piped.trimAscii.toString == "141") piped
 
@@ -470,7 +575,7 @@ private def commands (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "help names every command and exit status"
     (["firth check <file>", "firth run <file> --entry <word>", "firth test <case-file>",
       "  67  test: the executors disagreed on a case", "  64  usage:",
-      "1 to 63 and 74 are reserved for programs that take the world", "  141 standard output was closed"].all
+      "1 to 63 and 74 are reserved for programs that take the world", "  141 a write to standard output failed"].all
       fun text => (help.stdout.splitOn text).length > 1) help.stdout
   let _ ← expectRun counter "--help" ["--help"] 0
   let _ ← expectRun counter "--version" ["--version"] 0
@@ -526,6 +631,15 @@ private def classification (counter : IO.Ref Nat) : IO Unit := do
   let vmExhausted := vm.setObjVal! "status" (.str "trap") |>.setObjVal! "trap" (.str "fuel-exhausted")
   expectThat counter "classify: a VM alone out of fuel where the reference finishes is a disagreement"
     (classify vmExhausted target reference "unit" defaultFuel matches .disagreed _)
+  -- The reference alone out of fuel, having charged more than the VM's whole
+  -- run (kernel cost 75): it did something the VM did not, so a disagreement.
+  let looping := reference.setObjVal! "status" (.str "trap") |>.setObjVal! "trap" (.str "fuel-exhausted")
+    |>.setObjVal! "cost" (Json.mkObj [("total", (90000 : Json)), ("steps", (100000 : Json))])
+  expectThat counter "classify: the reference alone out of fuel, having charged more than the VM's run, is a disagreement"
+    (classify vm target looping "unit" defaultFuel matches .disagreed _)
+  expectThat counter "classify: a target semantics answer of unsupported cannot be compared"
+    (classify vm (target.setObjVal! "status" (.str "unsupported") |>.setObjVal! "trap" (.str "planted")) reference
+      "unit" defaultFuel matches .unsupported _)
   -- Trace stacks: `double` has no quotation, so its traces are compared step by step.
   let loaded ← Pipeline.load "examples/mvp/double.firth" none
   let elaboration ← Pipeline.elaborate loaded "unit"
@@ -565,6 +679,16 @@ private def classification (counter : IO.Ref Nat) : IO Unit := do
     ("literal", Json.mkObj [("type", .str "int"), ("value", (121 : Json))])]]
   expectThat counter "classify: only the reference out of fuel, the VM and the target disagreeing, is a disagreement"
     (classify (vm75.setObjVal! "stack" stack121) target75 reference75 "unit" 75 matches .disagreed _)
+  let refCost75 := (member reference75 "cost").getD .null
+  let kernel75 := ((member ((member vm75 "cost").getD .null) "kernel").bind asInt?).getD 0
+  let withTotal (total : Int) := reference75.setObjVal! "cost" (refCost75.setObjVal! "total" (Json.num (JsonNumber.fromInt total)))
+  expectThat counter "classify: only the reference out of fuel, charged exactly the VM's kernel cost, is inconclusive"
+    (kernel75 == 75 && classify vm75 target75 (withTotal kernel75) "unit" 75 matches .exhausted _)
+  expectThat counter "classify: only the reference out of fuel, charged one more than the VM's kernel cost, is a disagreement"
+    (classify vm75 target75 (withTotal (kernel75 + 1)) "unit" 75 matches .disagreed _)
+  expectThat counter "classify: only the reference out of fuel, its steps off the budget, is a disagreement"
+    (classify vm75 target75 (reference75.setObjVal! "cost" (refCost75.setObjVal! "steps" (74 : Json))) "unit" 75
+      matches .disagreed _)
   let (vm, target, reference) ← observe 3
   expectThat counter "classify: every executor out of fuel is inconclusive"
     (classify vm target reference "unit" 3 matches .exhausted _)
@@ -694,6 +818,8 @@ def main : IO UInt32 := do
   diagnosticTexts counter
   runs counter
   tests counter
+  vmProcesses counter
+  closedStreams counter
   commands counter
   classification counter
   caseFormat counter

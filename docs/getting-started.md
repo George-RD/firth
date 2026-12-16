@@ -225,7 +225,9 @@ Each case has `entry`, `stack` (the starting stack, bottom to top), an
 optional `name`, `source` and `fuel` (default 100,000, at most 1,000,000),
 and exactly one expected outcome. A case without a `name` is named by its
 source, entry and stack, with its index added when two such names would be
-the same; a `name` given twice in one file makes the file malformed.
+the same; a `name` given twice in one file makes the file malformed. Names,
+entries, sources and expected codes are non-empty strings with no control
+characters, so a name cannot forge a result line.
 
 | Member | The case passes when |
 | --- | --- |
@@ -257,10 +259,11 @@ per case and a summary, and reports three kinds of failure apart:
   The budget ends exactly at a step that faults: the VM and the target model
   charge a step before running it and run out, while the reference
   interpreter reaches the fault. Or only the reference interpreter ran out,
-  while the VM and the target model, which agree with each other, did not:
-  the reference also spends fuel on administrative steps the VM does not
-  count, so factorial of 5 needs 75 steps on the VM and 80 on the reference.
-  The message says to raise `fuel`. Any other case where only some
+  having spent the whole budget and charged no more than the VM's whole run
+  (its kernel cost), while the VM and the target model, which agree with
+  each other, did not: the reference also spends fuel on administrative
+  steps the VM does not count, so factorial of 5 needs 75 steps on the VM
+  and 80 on the reference. The message says to raise `fuel`. Any other case where only some
   executors ran out is a `DIFF`.
 - `DIFF`: the executors disagree. Each one's result is printed.
 - `ERROR`: a tool failure, such as a VM that failed to run, or a run the
@@ -284,7 +287,7 @@ as success.
 | 67 | `test`: the executors disagreed on a case |
 | 69 | tool failure: a file or case file could not be read, the VM is missing or failed (its message is shown after `firth-vm:`), did not answer within 60 seconds or answered more than 64 MiB, an executor's answer was malformed, a run the comparison cannot judge, or an internal error |
 | 70 | `run`: the program trapped, or ran out of fuel |
-| 141 | standard output was closed, for example when the output is piped into `head` |
+| 141 | a write to standard output failed because it was closed, for example when the output is piped into `head`; a command that writes nothing there, such as a `run` that traps, keeps its own status |
 
 For `test`, when several apply, the highest of 69, 67 and 66 is returned. A
 failure to write to standard error is ignored, and the command's own status
@@ -305,14 +308,16 @@ a trap or an error on stderr. It checks the VM's answer before using it: a
 `stack` on every answer, holding portable values (on a trap, a quotation is
 shown as `"<quotation>"`), `trap` null on success and a fault name on a trap,
 and a pure world observation (no program can run an effect yet: the compiler
-refuses `prim send`). Anything else is a tool failure. The VM is stopped if
-it has not answered within 60 seconds, counted from its start and covering
-writing the request and reading the answer, or once its answer passes 64 MiB.
-A `--vm` wrapper that exits leaving a process that holds its output open
-keeps the answer unread until that limit. The
-default fuel budget is 100,000 steps, and
-`--fuel` accepts an integer from 0 to 1,000,000 (the largest budget the VM
-accepts). The VM also refuses a request over 1 MiB, a body over 4096
+refuses `prim send`). Anything else is a tool failure. The VM runs in its own
+process group, reading its request from a file and writing its answer to
+files, so nothing it leaves behind can hold up `firth`. That group, with
+every process the VM started that stays in it, is killed when the VM exits,
+60 seconds after it started, or once its answer passes 64 MiB, and `firth`
+then exits at once; a process that left the group (by `setsid`) is not
+killed. These limits are those of the VM's conformance executor, which
+`run` and `test` use. The default fuel budget is 100,000 steps, and
+`--fuel` accepts an integer (digits only) from 0 to 1,000,000 (the largest
+budget the VM accepts). The VM also refuses a request over 1 MiB, a body over 4096
 instructions, more than 4096 words and call depth over 256. In `test`, each
 host records
 only the first 4096 trace events; later steps still run and are charged, the

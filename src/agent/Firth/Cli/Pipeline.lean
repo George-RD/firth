@@ -268,76 +268,110 @@ def vmRequest (compiled : Json) (stack : List Json) (fuel : Nat) (requestId : St
 `timeout=60`. -/
 def vmTimeoutMs : Nat := 60000
 
-/-- The most bytes read from the VM's standard output, and from its standard
+/-- The most bytes taken from the VM's standard output, and from its standard
 error. A larger answer is a tool failure. -/
 def vmOutputLimit : Nat := 64 * 1024 * 1024
 
-/-- Reads `handle` to its end, or stops with `none` once more than `limit`
-bytes have come. -/
-partial def readCapped (handle : IO.FS.Handle) (limit : Nat) (read : ByteArray := .empty) :
-    IO (Option ByteArray) := do
-  let chunk ← handle.read 65536
-  if chunk.isEmpty then return some read
-  if read.size + chunk.size > limit then return none
-  readCapped handle limit (read ++ chunk)
+/-- The shell script that runs the VM: `$1` is the VM, and `$2` to `$5` are the
+request, answer, error and status files. The VM reads and writes files, not
+pipes, so nothing the VM leaves behind can hold up `firth`. Once the VM exits
+the shell records its status and waits on its own standard input, a pipe from
+`firth`, so the process group keeps its id until `firth` kills it; if `firth`
+dies, the pipe closes and the shell exits. -/
+def vmScript : String :=
+  "\"$1\" vm-run <\"$2\" >\"$3\" 2>\"$4\"\necho $? >\"$5\"\nread _ || :\n"
+
+/-- The size of the file at `path`, or 0 if it cannot be read. -/
+private def fileSize (path : System.FilePath) : IO Nat := do
+  try pure (← path.metadata).byteSize.toNat catch _ => pure 0
 
 /-- Runs `firth-vm vm-run` on one request and returns its observation. The
 VM is the one process `firth` starts; its exit status, and the request id it
 echoes, are checked as the gate checks them.
 
-One deadline (`timeoutMs`, from the start) covers writing the request, the
-VM's run and reading its answer to its end, each done on its own task while
-this one watches the clock. On the deadline the VM's process group is killed
-(it is started in a new one) and the command reports the VM as stopped,
-without waiting for the tasks. Once the VM itself has exited, Lean's process
-API can no longer signal its group, so a process it left behind that holds
-its pipes keeps the answer unread until the deadline, and may outlive the
-command. -/
+The VM runs under `/bin/sh` (`vmScript`), in a new session and process group
+whose leader is that shell, with its request, answer and error in files in a
+fresh temporary directory. `firth` starts no thread for it and reads no pipe
+from it, so its own exit never waits on the VM or on anything the VM started.
+One deadline (`timeoutMs`, from the start) covers the VM's run. The process
+group is killed when the VM exits, on the deadline, and once its answer or
+its error output passes `outputLimit` bytes; the shell, which leads the
+group, is reaped only after that, so the group's id cannot be reused before
+the kill. The kill is `Child.kill` on the `Child` that `spawn` returned:
+for a child started with `setsid` it signals the whole group, with
+`SIGKILL` in Lean 4.30 (its docstring says `SIGTERM`; firthCliTest pins
+`SIGKILL` with a VM that ignores `SIGTERM`). The `Child` that `takeStdin`
+returns would signal the shell alone, so the shell's standard input is never
+taken. A process that left the VM's process
+group (by `setsid`, say) is not killed: it may outlive the command, but
+cannot delay it. -/
 def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeoutMs)
     (outputLimit : Nat := vmOutputLimit) : IO Json := do
-  let config : IO.Process.SpawnArgs :=
-    { cmd := vm, args := #["vm-run"], stdin := .piped, stdout := .piped, stderr := .piped, setsid := true }
-  let started ← IO.monoMsNow
-  let child ← try IO.Process.spawn config
-    catch error => toolError s!"firth-vm: cannot start {vm}: {error}"
-  let (stdin, child) ← child.takeStdin
-  -- The writer owns the only reference to `stdin`; the handle is released,
-  -- and the VM sees the end of its input, when the writer finishes.
-  let writer ← IO.asTask (do stdin.putStr request; stdin.flush) .dedicated
-  let stdout ← IO.asTask (readCapped child.stdout outputLimit) .dedicated
-  let stderr ← IO.asTask (readCapped child.stderr outputLimit) .dedicated
-  let stopGroup : IO Unit := try child.kill catch _ => pure ()
-  let mut code? : Option UInt32 := none
-  repeat
-    if code?.isNone then
-      code? ← child.tryWait
-    let mut overflow := false
-    for task in [stdout, stderr] do
-      if ← IO.hasFinished task then
-        if let .ok none := task.get then overflow := true
-    if overflow then
-      stopGroup
-      toolError s!"firth-vm: the answer is larger than {outputLimit} bytes; the VM was stopped"
-    if code?.isSome && (← IO.hasFinished writer) && (← IO.hasFinished stdout) && (← IO.hasFinished stderr) then
-      break
-    if (← IO.monoMsNow) - started ≥ timeoutMs then
-      stopGroup
-      toolError s!"firth-vm: no answer within {timeoutMs / 1000} s; the VM was stopped"
-    IO.sleep 5
-  let code := code?.getD 0
-  let text (task : Task (Except IO.Error (Option ByteArray))) : IO String := do
-    let some bytes ← IO.ofExcept task.get | toolError "firth-vm: the answer is too large"
-    match String.fromUTF8? bytes with
-    | some text => pure text
-    | none => toolError "firth-vm: the answer is not UTF-8"
-  let output ← text stdout
-  let errors ← text stderr
-  if code != 0 then
-    let detail := ((if errors.trimAscii.isEmpty then output else errors).trimAscii.toString.splitOn "\n").getLast!
-    toolError s!"firth-vm: exit {code}: {detail}"
-  if let .error error := writer.get then
-    toolError s!"firth-vm: the request could not be written: {error}"
-  parseResponse "vm-run" requestId output
+  let dir ← try IO.FS.createTempDir
+    catch error => toolError s!"firth-vm: cannot make a temporary directory: {error}"
+  try
+    let input := dir / "request.json"
+    let answer := dir / "answer"
+    let errors := dir / "errors"
+    let status := dir / "status"
+    try IO.FS.writeFile input request
+      catch error => toolError s!"firth-vm: the request could not be written: {error}"
+    let config : IO.Process.SpawnArgs :=
+      { cmd := "/bin/sh",
+        args := #["-c", vmScript, "firth-vm", vm, input.toString, answer.toString, errors.toString,
+          status.toString],
+        stdin := .piped, stdout := .null, stderr := .null, setsid := true }
+    let started ← IO.monoMsNow
+    let child ← try IO.Process.spawn config
+      catch error => toolError s!"firth-vm: cannot start /bin/sh to run {vm}: {error}"
+    -- Kills the group, then reaps its leader.
+    let stop : IO Unit := do
+      try child.kill catch _ => pure ()
+      let waited ← IO.monoMsNow
+      repeat
+        if (← (child.tryWait).toBaseIO) matches .ok (some _) | .error _ then break
+        if (← IO.monoMsNow) - waited ≥ 5000 then break
+        IO.sleep 5
+    let mut code? : Option UInt32 := none
+    repeat
+      if (← fileSize answer) > outputLimit || (← fileSize errors) > outputLimit then
+        stop
+        toolError s!"firth-vm: the answer is larger than {outputLimit} bytes; the VM was stopped"
+      let recorded ← try IO.FS.readFile status catch _ => pure ""
+      if recorded.endsWith "\n" then
+        stop
+        match recorded.trimAscii.toString.toNat? with
+        | some code => code? := some code.toUInt32
+        | none => toolError s!"firth-vm: the VM's exit status could not be read: {recorded.trimAscii}"
+        break
+      let ended ← try child.tryWait
+        catch error => toolError s!"firth-vm: cannot wait for the shell running the VM: {error}"
+      if let some code := ended then
+        toolError s!"firth-vm: the shell running the VM ended (status {code}) before the VM's status was recorded"
+      if (← IO.monoMsNow) - started ≥ timeoutMs then
+        stop
+        toolError s!"firth-vm: no answer within {timeoutMs / 1000} s; the VM was stopped"
+      IO.sleep 5
+    let code := code?.getD 0
+    let text (path : System.FilePath) : IO String := do
+      if (← fileSize path) > outputLimit then
+        toolError s!"firth-vm: the answer is larger than {outputLimit} bytes; the VM was stopped"
+      let bytes ← try IO.FS.readBinFile path catch _ => pure .empty
+      match String.fromUTF8? bytes with
+      | some text => pure text
+      | none => toolError "firth-vm: the answer is not UTF-8"
+    let output ← text answer
+    let errorText ← text errors
+    if code != 0 then
+      -- The last line that says something: a Rust panic ends with a
+      -- `note: run with RUST_BACKTRACE` line after its message.
+      let said := ((if errorText.trimAscii.isEmpty then output else errorText).splitOn "\n").filter
+        fun line => !line.trimAscii.isEmpty && !line.startsWith "note: "
+      let detail := (said.getLast?.getD "").trimAscii.toString
+      toolError s!"firth-vm: exit {code}: {detail}"
+    parseResponse "vm-run" requestId output
+  finally
+    try IO.FS.removeDirAll dir catch _ => pure ()
 
 /-- Runs the Lean target semantics on the request the VM ran. -/
 def runTarget (request requestId : String) : IO Json :=
