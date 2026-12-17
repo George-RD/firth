@@ -121,14 +121,14 @@ private def surfaceUsage : Firth.Interpreter.Usage → AUsage
   | .many => .many
   | .linear => .linear
 
-private def surfaceBase : Firth.Interpreter.BaseType → String
-  | .int => "Int"
-  | .bool => "Bool"
-  | .unit => "Unit"
-  | .world => "World"
-  | .intSeq => "Seq Int"
-  | .boolSeq => "Seq Bool"
-  | .text => "Text"
+private def surfaceBase (usage : AUsage) : Firth.Interpreter.BaseType → AType
+  | .int => .con "Int" [] usage
+  | .bool => .con "Bool" [] usage
+  | .unit => .con "Unit" [] usage
+  | .world => .con "World" [] usage
+  | .intSeq => .seq .int usage
+  | .boolSeq => .seq .bool usage
+  | .text => .con "Text" [] usage
 
 mutual
   /-- A kernel stack type in surface terms. -/
@@ -137,7 +137,7 @@ mutual
     | .snoc rest value => .snoc (surfaceStack rest) (surfaceValue value)
 
   private partial def surfaceValue : Firth.Interpreter.ValueType → AType
-    | .base type usage => .base (surfaceBase type) (surfaceUsage usage)
+    | .base type usage => surfaceBase (surfaceUsage usage) type
     | .quotation input output usage =>
         .quotation (surfaceStack input) (surfaceStack output) (surfaceUsage usage)
 end
@@ -169,8 +169,7 @@ private def schemeUsage : AUsage → Option Usage
 first. A scheme with an unsolved usage has none. -/
 private def schemeUsages : AStack → Option (List Usage)
   | .empty | .row _ => some []
-  | .snoc rest (.base _ usage) | .snoc rest (.quotation _ _ usage) | .snoc rest (.mvar _ usage) =>
-      return (← schemeUsages rest) ++ [← schemeUsage usage]
+  | .snoc rest value => return (← schemeUsages rest) ++ [← schemeUsage value.usage]
 
 /-- The row a kernel stack type sits on. -/
 private def stackRow : Firth.Interpreter.StackType → String
@@ -196,9 +195,10 @@ def gammaErasure : EffectEnv :=
 
 /-- The same table as a typing scheme, read from `defaultGamma` for every
 surface primitive and from `worldPrimitiveSchemes` for the rest. A stack
-effect may declare only the `sourceTypes`. -/
+effect may declare only the types `sourceTypeTable` gives, which the tests
+check are exactly the `sourceTypes`. -/
 def gammaTyping : Env :=
-  { types := some sourceTypes
+  { typeInfo := some sourceTypeTable
     literal := defaultLiteralType
     primitive := fun name =>
       match kernelSpec name with
@@ -346,8 +346,12 @@ private def usageJson : AUsage → Except String String
 
 mutual
 
+  /-- A type with a legacy name is written as a `base` type of that name
+  (`AType.legacyName?`), which is what the compile request carries for it. -/
   private partial def typeJson : AType → Except String String
-    | .base name usage => do
+    | type@(.con _ _ usage) => do
+        let some name := type.legacyName?
+          | err s!"no target type for {renderType type}"
         pure (obj [("kind", quote "base"), ("name", quote name), ("usage", ← usageJson usage)])
     | .quotation input output usage => do
         pure (obj [("kind", quote "quotation"), ("input", ← stackJson input),

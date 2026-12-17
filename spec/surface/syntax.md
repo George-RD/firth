@@ -359,15 +359,37 @@ The chosen v0.1 annotation is a parenthesised effect at the word boundary:
                        stack-items , "--" , stack-items , ")" ;
     stack-items      = [ stack-item , { stack-item } ] ;
     stack-item       = row-name | ( word-name , ":" , type-expression ) ;
-    type-expression  = ( type-name | "Seq" , ( "Int" | "Bool" ) ) ,
-                       [ "^" , ( "many" | "linear" ) ] ,
+    type-expression  = type , [ "^" , ( "many" | "linear" ) ] ,
                        [ "{" , predicate , { "," , predicate } , "}" ] ;
+    type             = nullary-type
+                     | ( type-name - nullary-type ) , { type-argument } ;
+    nullary-type     = "Int" | "Bool" | "Unit" | "Text" | "World"
+                     | "Handle" | "Bytes" ;
+    type-argument    = type-name | "(" , type , ")" ;
+
+A type is a type name applied to its arguments, as in `Seq Int` or
+`Seq (Seq Int)`. The names in `nullary-type` take no arguments, so in
+`( a:Int Bool -- )` the `Bool` is a second item, with no name. A bare
+`type-argument` is a type name that starts with a capital letter and is not
+followed by `:` (a name followed by `:` labels the next item, and a row name
+or a lower-case name ends the type), and an argument that has arguments of
+its own is written in parentheses. A usage belongs to the whole item and is
+written once, after its whole type: `xs:Seq Int^linear`, not
+`xs:Seq (Int^linear)`, which is refused with
+`firth.syntax.usage-in-type-argument`. Inside a refinement's braces a
+parenthesis is part of the predicate, not of the type. This is the type
+application of `dec.real-software-direction` section 2 (`Seq T` for any data
+type `T`, declared types by name) as the parser reads it; which applications
+are types is the checker's to decide, as follows.
 
 A stack effect may declare only the types a program can make a value of:
 `Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, and the effect types `World`,
 `Handle` and `Bytes` that the world primitives thread. A stack effect naming anything else, `Seq` with no element
 type, or the target spellings `SeqInt` and `SeqBool`, is refused with
-`firth.type.unknown-type` at that type (`dec.source-type-names`).
+`firth.type.unknown-type` at that type (`dec.source-type-names`). So are,
+for now, applications the grammar reads but the language does not have yet,
+such as `Seq (Seq Int)`, `Seq Text` and `Option Int`. `Seq (Int)` is
+`Seq Int`.
 
 Every row variable must be explicitly bound by the prenex `forall` clause. A
 row variable is written as a stack item by itself, for example

@@ -153,6 +153,108 @@ private def runFirstErrorTests : IO Unit := do
   expectEarlyEndNoFix ": f ( -- ) [ 1 ; ] dup @ ;" 15 16
   expectEarlyEndNoFix ": f ( -- ) locals { a } { a ; } dup @ ;" 28 29
 
+/-- A type tree with the byte offsets of each part, as `head@start-stop`,
+arguments in brackets and the whole application's span after them. -/
+private partial def treeShape : TypeTree → String
+  | .name written at_ => s!"{written}@{at_.start.offset}-{at_.stop.offset}"
+  | .app head headSpan args at_ =>
+      s!"{head}@{headSpan.start.offset}-{headSpan.stop.offset}[{",".intercalate (args.map treeShape)}]@{at_.start.offset}-{at_.stop.offset}"
+
+/-- The types of a one-word source's stack effect, input then output, each
+as `treeShape`, its usage, and its whole span. -/
+private def effectTypes (source : String) : IO (List String) := do
+  match (← success source).declarations with
+  | [.word word] =>
+      pure ((word.effect.input ++ word.effect.output).filterMap fun
+        | .value _ type _ =>
+            some s!"{treeShape type.tree} {match type.usage with | .many => "many" | .linear => "linear"} {type.span.start.offset}-{type.span.stop.offset}"
+        | .row _ _ => none)
+  | _ => throw (IO.userError s!"expected one word: {source}")
+
+/-- Types are read as trees (`todo.type-expression-trees`): a type
+application is read generally, its arguments nest in parentheses, and the
+stack effect closes at its own `)`. The expected shapes are written out by
+hand from the sources' byte offsets. -/
+private def runTypeTreeTests : IO Unit := do
+  let expectShapes (actual expected : List String) (message : String) : IO Unit :=
+    if actual == expected then pure () else fail s!"{message}: got {actual}"
+  -- `Seq Int` and `Seq Bool` are applications of `Seq`; a usage after the
+  -- whole type belongs to the item, not to the argument.
+  expectShapes (← effectTypes ": f ( x:Seq Int -- y:Seq Bool^linear ) ;")
+    ["Seq@8-11[Int@12-15]@8-15 many 8-15", "Seq@21-24[Bool@25-29]@21-29 linear 21-36"]
+    "Seq Int and Seq Bool as applications"
+  -- An argument with arguments of its own is written in parentheses, and
+  -- the `)` that closes it does not close the stack effect.
+  expectShapes (← effectTypes ": f ( x:Seq (Seq Int) -- y:Int ) drop 0 ;")
+    ["Seq@8-11[Seq@13-16[Int@17-20]@13-20]@8-21 many 8-21", "Int@27-30 many 27-30"]
+    "Seq (Seq Int) as a nested application"
+  expectShapes (← effectTypes ": f ( x:Int -- y:Seq (Seq Bool)^linear ) ;")
+    ["Int@8-11 many 8-11", "Seq@17-20[Seq@22-25[Bool@26-30]@22-30]@17-31 linear 17-38"]
+    "a nested application among the outputs"
+  -- A head outside the language's types is read the same way; the checker,
+  -- not the parser, refuses it.
+  expectShapes (← effectTypes ": f ( x:Option Int y:Int -- ) drop drop ;")
+    ["Option@8-14[Int@15-18]@8-18 many 8-18", "Int@21-24 many 21-24"]
+    "a type application of any head"
+  expectShapes (← effectTypes ": f ( x:Seq Int Bool -- ) drop ;")
+    ["Seq@8-11[Int@12-15,Bool@16-20]@8-20 many 8-20"]
+    "every argument is read"
+  expectShapes (← effectTypes ": f ( x:Seq (Int) -- ) drop ;")
+    ["Seq@8-11[Int@13-16]@8-17 many 8-17"]
+    "a parenthesised argument with no arguments"
+  -- A capitalised name followed by `:` labels the next item, a type that
+  -- takes no arguments takes none, and a row name or lower-case name ends
+  -- the type.
+  expectShapes (← effectTypes ": f ( x:Seq Int Int:Int -- ) drop drop ;")
+    ["Seq@8-11[Int@12-15]@8-15 many 8-15", "Int@20-23 many 20-23"]
+    "a capitalised label ends the arguments"
+  expectSpanFailure ": f ( a:Int Bool -- ) drop ;" "firth.syntax.unnamed-stack-item" 12 16
+  -- Every type that takes no arguments takes none: a type after it is an
+  -- item with no name, at that type.
+  for nullary in ["Int", "Bool", "Unit", "Text", "World", "Handle", "Bytes"] do
+    expectSpanFailure s!": f ( a:{nullary} Int -- ) drop ;" "firth.syntax.unnamed-stack-item"
+      (9 + nullary.length) (12 + nullary.length)
+  -- A row name after a type is not an argument: the parse ends the type
+  -- there (the checker refuses the row's place later), and a lower-case
+  -- name is not an argument either.
+  expectShapes (← effectTypes ": f ( forall ρ; x:Seq Int ρ -- ρ ) drop ;")
+    ["Seq@19-22[Int@23-26]@19-26 many 19-26"]
+    "a row ends the arguments"
+  expectSpanFailure ": f ( x:Seq int -- ) drop ;" "firth.syntax.unexpected-token" 16 18
+  -- The tree renders as the source writes it.
+  match (← success ": f ( x:Seq (Seq Int) -- ) drop ;").declarations with
+  | [.word { effect := { input := [.value _ type _], .. }, .. }] =>
+      expectEq type.name "Seq (Seq Int)" "a nested type rendered"
+  | _ => fail "a nested type rendered: shape"
+  -- A usage belongs to the whole item, so it cannot be written inside an
+  -- argument's parentheses.
+  expectSpanFailure ": f ( x:Seq (Seq Int^linear) -- ) drop ;" "firth.syntax.usage-in-type-argument" 20 27
+  expectSpanFailure ": f ( x:Seq (Seq Int^) -- ) drop ;" "firth.syntax.usage-in-type-argument" 20 21
+  -- A `(` that nothing closes is reported where it is, as before arguments
+  -- could be parenthesised, and a parenthesised argument left open is
+  -- reported at the token where its `)` is missing, or where the input ends.
+  expectSpanFailure ": f ( a:Int ( -- ) drop ;" "firth.syntax.expected-name" 12 13
+  expectSpanFailure ": f ( a:Int ( -- ) drop ;\n: g ( -- ) ;" "firth.syntax.expected-name" 12 13
+  expectSpanFailure ": f ( x:Seq (Seq Int -- ) drop ;" "firth.syntax.unexpected-token" 21 23
+  expectEofExpected ": f ( x:Seq (Seq Int)" ")"
+  expectEofExpected ": f ( x:Seq (Seq Int" ")"
+  -- The same reports when a lexical error follows (`$` and `@` are not
+  -- tokens): the `(` and the missing `)` come before it, so they are
+  -- reported, not the lexical error (`todo.lexical-error-hides-earlier-parse-error`).
+  expectSpanFailure ": f ( a:Int ( -- n:Int ) drop $ ;" "firth.syntax.expected-name" 12 13
+  expectSpanFailure ": f ( a:Int ( -- n:Int ) drop 0 ;\n: g ( -- n:Int ) 1 $ ;" "firth.syntax.expected-name" 12 13
+  expectSpanFailure ": f ( a:Int ( b:Int ) -- @ ;" "firth.syntax.expected-name" 12 13
+  expectSpanFailure ": f ( x:Seq (Seq Int -- n:Int ) drop 0 ;\n: g ( -- n:Int ) 1 $ ;" "firth.syntax.unexpected-token" 21 23
+  -- A refinement's braces are not type syntax: a parenthesis inside them
+  -- does not open a group, so the effect still closes at its own `)`, and
+  -- the reports after it are main's (the pipeline refuses the refinement
+  -- itself, `FirthPipelineTest`).
+  expectShapes (← effectTypes ": f ( x:Int{ ( } -- ) drop ;")
+    ["Int@8-11 many 8-16"]
+    "a parenthesis inside a refinement"
+  expectSpanFailure ": f ( x:Int{ ( } -- ) drop ; : g ( -- ) ) ;" "firth.syntax.parenthesis-in-body" 40 41
+  expectSpanFailure ": f ( x:Int{ ( } -- y:Int ) dup ) ;" "firth.syntax.parenthesis-in-body" 32 33
+
 def runParserTests : IO Unit := do
   let source := "\\ ignored comment\nuse core.math as math;\nvocab demo { : inc (forall ρ; ρ n:Int^many{positive n} -- ρ n:Int^many) 1 prim math.add [ false ] if ; }"
   let file ← success source
@@ -302,7 +404,7 @@ def runParserTests : IO Unit := do
   | _ => fail "sequence literal inside a quotation"
   -- `Int` followed by `:` labels the next stack item; it is not an element type.
   match parse ": xs ( x:Seq Int:Bool -- x:Seq Int:Bool ) ;" with
-  | .success { declarations := [.word { effect := { input := [.value "x" { name := "Seq", .. } _, .value "Int" { name := "Bool", .. } _], .. }, .. }], .. } => pure ()
+  | .success { declarations := [.word { effect := { input := [.value "x" { tree := .name "Seq" _, .. } _, .value "Int" { tree := .name "Bool" _, .. } _], .. }, .. }], .. } => pure ()
   | _ => fail "Seq followed by a labelled item"
   expectFailure ": xs ( -- ) { } ;" "firth.syntax.empty-sequence"
   expectFailure ": xs ( -- ) { 1 true } ;" "firth.syntax.mixed-sequence"
@@ -400,6 +502,7 @@ def runParserTests : IO Unit := do
   expectSpanFailure (": x ( -- ) '" ++ String.singleton (Char.ofNat 1) ++ "' ;")
     "firth.syntax.invalid-character" 11 14
   runFirstErrorTests
+  runTypeTreeTests
   IO.println "parser tests passed"
 
 def main : IO Unit := runParserTests
