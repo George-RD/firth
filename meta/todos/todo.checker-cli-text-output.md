@@ -31,3 +31,16 @@ To close: the toolchain gives a text form of its diagnostics, for example
 shows. `harness.py` then uses that form instead of rebuilding it. Until then,
 S7 results about authors running the checker describe the eval's view of its
 output, not the command line's.
+
+## Progress
+
+15 December 2026 (`todo.firth-command`): `firth check` prints each checker
+diagnostic as text with the fields `readable` shows (code, word, location
+with the source line and a caret, message, expected, actual, hint), wherever
+the diagnostic has them, tested in `src/agent/FirthCliTest.lean`. Not every
+refusal has them all: a compiler refusal has no location or hint
+(`todo.compile-error-location`), and `firth.elaboration.unsupported-literal` has
+no message (`todo.unsupported-literal-message`). Still open: `eval/s7/harness.py`
+does not use it yet; it still calls `firth_run.py` and rebuilds the view
+itself. Moving the eval is a change to the S7 protocol's inputs, so it is
+left to its own PR.

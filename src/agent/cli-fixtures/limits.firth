@@ -1,0 +1,12 @@
+\ The production executor's limits under `firth run`. `spin` never ends, so
+\ only the step limit stops it. `tri` is non-tail recursion (`prim +` runs
+\ after the inner call returns), one frame per level: tri n = n(n+1)/2.
+: spin
+  (forall ρ; ρ n:Int^many -- ρ r:Int^many)
+  spin;
+
+: tri
+  (forall ρ; ρ n:Int^many -- ρ r:Int^many)
+  dup 0 prim =
+  [ ]
+  [ dup 1 prim - tri prim + ] if;
