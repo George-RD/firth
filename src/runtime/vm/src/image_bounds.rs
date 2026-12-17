@@ -30,7 +30,11 @@ fn validate_candidate_image_bounds(
         .map_err(ImageError::InvalidImage)?;
     for (index, word) in base.words.iter().enumerate() {
         measure_word(
-            if index == replacement_index { replacement } else { word },
+            if index == replacement_index {
+                replacement
+            } else {
+                word
+            },
             &mut size,
         )
         .map_err(ImageError::InvalidImage)?;

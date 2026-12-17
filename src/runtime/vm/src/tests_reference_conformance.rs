@@ -153,11 +153,7 @@ fn a_well_formed_image_still_decodes_through_the_byte_boundary() {
 
 #[test]
 fn primitive_faults_and_unknown_primitives_carry_their_stable_classes() {
-    let overflow = conformance_witness(vec![
-        push_int(i64::MAX),
-        push_int(1),
-        prim("addInt"),
-    ]);
+    let overflow = conformance_witness(vec![push_int(i64::MAX), push_int(1), prim("addInt")]);
     let observed = observe_image(&overflow, Vec::new(), 64, &default_registry());
     assert_eq!(observed.status, ConformanceStatus::Trap);
     assert_eq!(
