@@ -176,6 +176,10 @@ it said so. Those are what a parser, a tree or a list of names need.
   primitive's signature over a schematic `Σ`
   (`Σ · World^linear · args → Σ · World^linear · results`), which has a use
   only if (PRIM) instantiates that `Σ`. No other typing rule changes.
+
+  > **Amended on 16 December 2026** by `dec.kernel-row-instantiation`:
+  > (QUOTE) and (WORD) change too.
+
 - The mechanised `AtomTyping` rules for `word` and `prim` gain that row
   instantiation: (WORD)'s as the specification already has it, and (PRIM)'s
   by the erratum. Preservation, progress, determinism and the linearity

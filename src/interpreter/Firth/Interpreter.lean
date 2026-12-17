@@ -773,6 +773,43 @@ def ValueType.usage : ValueType → Usage
   | .base _ usage => usage
   | .quotation _ _ usage => usage
 
+/-- A row substitution: the stack type each row variable stands for. The
+identity substitution is `StackType.row`. -/
+abbrev RowSubst := String → StackType
+
+mutual
+  /-- Replace every row variable in a value type, inside quotation types too. -/
+  def ValueType.subst (σ : RowSubst) : ValueType → ValueType
+    | .base type usage => .base type usage
+    | .quotation input output usage =>
+        .quotation (StackType.subst σ input) (StackType.subst σ output) usage
+
+  /-- Replace every row variable in a stack type, inside quotation types too:
+  the specification's `Σ[ρ⃗ := Σ⃗]`, for every row at once. -/
+  def StackType.subst (σ : RowSubst) : StackType → StackType
+    | .row name => σ name
+    | .snoc rest value => .snoc (StackType.subst σ rest) (ValueType.subst σ value)
+end
+
+mutual
+  /-- The row variables a value type mentions, inside quotation types too. -/
+  def ValueType.rows : ValueType → List String
+    | .base _ _ => []
+    | .quotation input output _ => StackType.rows input ++ StackType.rows output
+
+  /-- The row variables a stack type mentions, inside quotation types too. -/
+  def StackType.rows : StackType → List String
+    | .row name => [name]
+    | .snoc rest value => StackType.rows rest ++ ValueType.rows value
+end
+
+/-- A word type is closed when every row it mentions is one of its declared
+row variables, as the specification's prenex `∀ρ⃗. Σ₁ → Σ₂` intends.
+`adapterWordType` is closed, and a signature written in source binds every row
+it mentions (the parser refuses one it does not, `firth.syntax.unbound-row`). -/
+def WordType.Closed (type : WordType) : Prop :=
+  ∀ name, name ∈ type.input.rows ∨ name ∈ type.output.rows → name ∈ type.rowVariables
+
 mutual
   inductive ValueTyping (gamma : Gamma) (dictionary : Dictionary) : Value → ValueType → Prop where
     | literal {literal : Literal} {base : BaseType}
@@ -832,21 +869,31 @@ mutual
           (.snoc (.snoc stack (.quotation input middle usage₁))
             (.quotation middle output usage₂))
           (.snoc stack (.quotation input output (usageMeet usage₁ usage₂)))
-    | quote {stack : StackType} {type : ValueType} {row : String} :
+    /- (QUOTE): the quotation's frame `Σ'` is any stack type
+       (`dec.kernel-row-instantiation`). A bare row variable is not enough
+       once (WORD) instantiates rows: a word with body `quote call` called
+       under a deeper stack unfolds to a `quote` whose frame is not a row. -/
+    | quote {stack frame : StackType} {type : ValueType} :
         AtomTyping gamma dictionary .quote (.snoc stack type)
-          (.snoc stack (.quotation (.row row) (.snoc (.row row) type)
+          (.snoc stack (.quotation frame (.snoc frame type)
             (usageMeet .many type.usage)))
     | ifThenElse {input output : StackType} :
         AtomTyping gamma dictionary .ifThenElse
           (.snoc (.snoc (.snoc input (.base .bool .many))
             (.quotation input output .many)) (.quotation input output .many)) output
+    /- (WORD) and (PRIM) instantiate the rows of the declared signature by a
+       substitution `σ`, which is unrestricted: on a closed word type it is the
+       specification's `[ρ⃗ := Σ⃗]` (`word_rule_closed`). The equations are
+       premises, so every index stays a plain variable and `cases` on a typing
+       at concrete stack types still works. -/
     | word {name : String} {input output : StackType}
-        (h : ∃ entry, dictionary name = some entry ∧ entry.type.input = input ∧
-          entry.type.output = output) :
+        (h : ∃ entry, ∃ σ : RowSubst, dictionary name = some entry ∧
+          entry.type.input.subst σ = input ∧ entry.type.output.subst σ = output) :
         AtomTyping gamma dictionary (.word name) input output
-    | prim {name : Prim} {specification : PrimitiveSpec}
-        (h : gamma.primitive name = some specification) :
-        AtomTyping gamma dictionary (.prim name) specification.input specification.output
+    | prim {name : Prim} {input output : StackType}
+        (h : ∃ specification, ∃ σ : RowSubst, gamma.primitive name = some specification ∧
+          specification.input.subst σ = input ∧ specification.output.subst σ = output) :
+        AtomTyping gamma dictionary (.prim name) input output
 
   inductive ProgramTyping (gamma : Gamma) (dictionary : Dictionary) :
       Program → StackType → StackType → Prop where
@@ -867,12 +914,14 @@ def DictionaryWellTyped (gamma : Gamma) (dictionary : Dictionary) : Prop :=
   ∀ name entry, dictionary name = some entry →
     ProgramTyping gamma dictionary entry.body entry.type.input entry.type.output
 
+/-- Every primitive's delta maps a stack typed at any instance of its input
+to one typed at the same instance of its output, as (PRIM) types it. -/
 def PrimitivesPreserve (gamma : Gamma) (dictionary : Dictionary) : Prop :=
-  ∀ name specification stack result,
+  ∀ name specification (σ : RowSubst) stack result,
     gamma.primitive name = some specification →
-    StackTyping gamma dictionary stack specification.input →
+    StackTyping gamma dictionary stack (specification.input.subst σ) →
     specification.delta stack = some result →
-    StackTyping gamma dictionary result specification.output
+    StackTyping gamma dictionary result (specification.output.subst σ)
 
 def emptyDictionary : Dictionary := fun _ => none
 
