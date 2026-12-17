@@ -14,13 +14,21 @@ fn adapter_text(value: &Json, context: &str) -> Result<Vec<u8>, AdapterError> {
         Json::Object(_) => {
             object(value, context, &["bytes"])?;
             let Json::Array(items) = member(value, context, "bytes")? else {
-                return Err(AdapterError::field("invalid-request", context, "expected array"));
+                return Err(AdapterError::field(
+                    "invalid-request",
+                    context,
+                    "expected array",
+                ));
             };
             items
                 .iter()
                 .map(|item| {
                     u8::try_from(integer(item, context)?).map_err(|_| {
-                        AdapterError::field("invalid-request", context, "expected a byte from 0 to 255")
+                        AdapterError::field(
+                            "invalid-request",
+                            context,
+                            "expected a byte from 0 to 255",
+                        )
                     })
                 })
                 .collect()
@@ -56,25 +64,40 @@ fn adapter_reference_value(value: &Json, context: &str) -> Result<Value, Adapter
                     object(literal, context, &["type", "value"])?;
                     match member(literal, context, "value")? {
                         Json::Bool(flag) => Ok(Value::Bool(*flag)),
-                        _ => Err(AdapterError::field("invalid-request", context, "expected boolean")),
+                        _ => Err(AdapterError::field(
+                            "invalid-request",
+                            context,
+                            "expected boolean",
+                        )),
                     }
                 }
                 "seq-int" => {
                     object(literal, context, &["type", "value"])?;
                     let Json::Array(items) = member(literal, context, "value")? else {
-                        return Err(AdapterError::field("invalid-request", context, "expected array"));
+                        return Err(AdapterError::field(
+                            "invalid-request",
+                            context,
+                            "expected array",
+                        ));
                     };
                     let mut bytes = Vec::new();
                     for item in items {
                         let number = integer(item, context)?;
                         bytes.extend_from_slice(&number.to_le_bytes());
                     }
-                    Ok(Value::PrimitiveValue { tag: SEQ_INT_TAG, bytes })
+                    Ok(Value::PrimitiveValue {
+                        tag: SEQ_INT_TAG,
+                        bytes,
+                    })
                 }
                 "seq-bool" => {
                     object(literal, context, &["type", "value"])?;
                     let Json::Array(items) = member(literal, context, "value")? else {
-                        return Err(AdapterError::field("invalid-request", context, "expected array"));
+                        return Err(AdapterError::field(
+                            "invalid-request",
+                            context,
+                            "expected array",
+                        ));
                     };
                     let mut bytes = Vec::new();
                     for item in items {
@@ -89,19 +112,30 @@ fn adapter_reference_value(value: &Json, context: &str) -> Result<Value, Adapter
                             }
                         }
                     }
-                    Ok(Value::PrimitiveValue { tag: SEQ_BOOL_TAG, bytes })
+                    Ok(Value::PrimitiveValue {
+                        tag: SEQ_BOOL_TAG,
+                        bytes,
+                    })
                 }
                 "text" => {
                     object(literal, context, &["type", "value"])?;
-                    adapter_text(member(literal, context, "value")?, context)
-                        .map(|bytes| Value::PrimitiveValue { tag: TEXT_TAG, bytes })
+                    adapter_text(member(literal, context, "value")?, context).map(|bytes| {
+                        Value::PrimitiveValue {
+                            tag: TEXT_TAG,
+                            bytes,
+                        }
+                    })
                 }
                 "unit" => Err(AdapterError::field(
                     "unsupported-value",
                     context,
                     "the unit literal has no v0.1 target representation",
                 )),
-                _ => Err(AdapterError::field("invalid-request", context, "unknown literal type")),
+                _ => Err(AdapterError::field(
+                    "invalid-request",
+                    context,
+                    "unknown literal type",
+                )),
             }
         }
         "quotation" => Err(AdapterError::field(
@@ -114,7 +148,11 @@ fn adapter_reference_value(value: &Json, context: &str) -> Result<Value, Adapter
             context,
             "World is administrative and is never supplied as an initial value",
         )),
-        _ => Err(AdapterError::field("invalid-request", context, "unknown value kind")),
+        _ => Err(AdapterError::field(
+            "invalid-request",
+            context,
+            "unknown value kind",
+        )),
     }
 }
 
@@ -197,7 +235,10 @@ fn production_limits(json: &Json) -> Result<ProductionLimits, AdapterError> {
 /// in the target contract is checked by the same code path a real image takes.
 pub fn decode_vm_run_request(input: &str) -> Result<VmRunRequest, AdapterError> {
     let json = parse_json(input).map_err(|error| {
-        AdapterError::new(error.stable_code(), "the request is not an accepted JSON document")
+        AdapterError::new(
+            error.stable_code(),
+            "the request is not an accepted JSON document",
+        )
     })?;
     let production = requested_executor(&json)?;
     // Without `executor` the member set is the pinned one. With it, a
@@ -218,7 +259,10 @@ pub fn decode_vm_run_request(input: &str) -> Result<VmRunRequest, AdapterError> 
         members.push("limits");
     }
     object(&json, "request", &members)?;
-    let request_id = nonempty_string(member(&json, "request", "request_id")?, "request.request_id")?;
+    let request_id = nonempty_string(
+        member(&json, "request", "request_id")?,
+        "request.request_id",
+    )?;
     let gamma_version = string(
         member(&json, "request", "gamma_version")?,
         "request.gamma_version",
@@ -245,7 +289,11 @@ pub fn decode_vm_run_request(input: &str) -> Result<VmRunRequest, AdapterError> 
     };
 
     let program = member(&json, "request", "target_program")?;
-    object(program, "target_program", &["format_version", "entry", "words"])?;
+    object(
+        program,
+        "target_program",
+        &["format_version", "entry", "words"],
+    )?;
     let format_version = unsigned(
         member(program, "target_program", "format_version")?,
         "target_program.format_version",
@@ -304,11 +352,7 @@ pub fn decode_vm_run_request(input: &str) -> Result<VmRunRequest, AdapterError> 
 
     let sealed = seal_image(image_version, words);
     let image = decode(&encode_image(&sealed)).map_err(|error| {
-        AdapterError::field(
-            "invalid-image",
-            "target_program",
-            error.stable_code(),
-        )
+        AdapterError::field("invalid-image", "target_program", error.stable_code())
     })?;
 
     Ok(VmRunRequest {

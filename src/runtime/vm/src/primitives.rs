@@ -94,9 +94,7 @@ fn element(bytes: &[u8], index: i64, width: usize) -> Result<&[u8], VmError> {
     let index = usize::try_from(index).map_err(|_| VmError::PrimitiveFault)?;
     let start = index.checked_mul(width).ok_or(VmError::PrimitiveFault)?;
     let end = start.checked_add(width).ok_or(VmError::PrimitiveFault)?;
-    bytes
-        .get(start..end)
-        .ok_or(VmError::PrimitiveFault)
+    bytes.get(start..end).ok_or(VmError::PrimitiveFault)
 }
 
 /// The same element of a sequence, writable. Faults exactly where `element`
@@ -105,9 +103,7 @@ fn element_mut(bytes: &mut [u8], index: i64, width: usize) -> Result<&mut [u8], 
     let index = usize::try_from(index).map_err(|_| VmError::PrimitiveFault)?;
     let start = index.checked_mul(width).ok_or(VmError::PrimitiveFault)?;
     let end = start.checked_add(width).ok_or(VmError::PrimitiveFault)?;
-    bytes
-        .get_mut(start..end)
-        .ok_or(VmError::PrimitiveFault)
+    bytes.get_mut(start..end).ok_or(VmError::PrimitiveFault)
 }
 
 fn int_seq_empty(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
@@ -238,7 +234,10 @@ fn text_lt(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 /// The bytes of a text as a `Seq Int`, each from 0 to 255.
 fn text_to_bytes(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let bytes = context.pop_primitive(TEXT_TAG)?;
-    let size = bytes.len().checked_mul(8).ok_or(VmError::AllocationFailure)?;
+    let size = bytes
+        .len()
+        .checked_mul(8)
+        .ok_or(VmError::AllocationFailure)?;
     let mut sequence = Vec::new();
     reserve(&mut sequence, size)?;
     for byte in bytes {
