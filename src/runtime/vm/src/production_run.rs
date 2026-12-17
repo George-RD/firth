@@ -70,7 +70,10 @@ impl ProdMachine<'_> {
             return Err(Halt::Trap(VmError::ResourceFault, None));
         }
         if self.current.flags & RESTORE_DIP != 0 {
-            let saved = self.dips.pop().ok_or(Halt::Trap(VmError::StackFault, None))?;
+            let saved = self
+                .dips
+                .pop()
+                .ok_or(Halt::Trap(VmError::StackFault, None))?;
             if self.stack.try_reserve(1).is_err() {
                 self.dips.push(saved);
                 #[cfg(test)]
@@ -416,7 +419,10 @@ impl ProdMachine<'_> {
         let absolute = frame.quote.as_ref().and_then(|quote| {
             let base = quote.segments.get(frame.segment as usize)?.base;
             let absolute = base.checked_add(index)?;
-            quote.captures.get(absolute as usize).map(|slot| (absolute, slot))
+            quote
+                .captures
+                .get(absolute as usize)
+                .map(|slot| (absolute, slot))
         });
         let Some((absolute, slot)) = absolute else {
             let reported = frame
@@ -483,8 +489,8 @@ impl ProdMachine<'_> {
         let true_branch = self.pop();
         let condition = matches!(self.pop(), ProdSlot::Bool(true));
         // Both branches must be many, whichever is selected (kernel spec).
-        let linear = self.usage(&true_branch) == Usage::Linear
-            || self.usage(&false_branch) == Usage::Linear;
+        let linear =
+            self.usage(&true_branch) == Usage::Linear || self.usage(&false_branch) == Usage::Linear;
         #[cfg(test)]
         let linear = if self.mutant == Some(ProductionMutant::SelectedBranchOnly) {
             self.usage(if condition {
@@ -497,7 +503,11 @@ impl ProdMachine<'_> {
         };
         if linear {
             #[cfg(test)]
-            if self.mutant == Some(ProductionMutant::DroppedSiteLocation(ResourceSite::LinearIf)) {
+            if self.mutant
+                == Some(ProductionMutant::DroppedSiteLocation(
+                    ResourceSite::LinearIf,
+                ))
+            {
                 return Err(Halt::Trap(VmError::ResourceFault, None));
             }
             return Err(self.trap(VmError::ResourceFault));
@@ -826,8 +836,20 @@ fn prod_slot_matches_type(slot: &ProdSlot, kind: PrimitiveType) -> bool {
     match kind {
         PrimitiveType::Int => matches!(slot, ProdSlot::Int(_)),
         PrimitiveType::Bool => matches!(slot, ProdSlot::Bool(_)),
-        PrimitiveType::IntSeq => matches!(slot, ProdSlot::Prim { tag: SEQ_INT_TAG, .. }),
-        PrimitiveType::BoolSeq => matches!(slot, ProdSlot::Prim { tag: SEQ_BOOL_TAG, .. }),
+        PrimitiveType::IntSeq => matches!(
+            slot,
+            ProdSlot::Prim {
+                tag: SEQ_INT_TAG,
+                ..
+            }
+        ),
+        PrimitiveType::BoolSeq => matches!(
+            slot,
+            ProdSlot::Prim {
+                tag: SEQ_BOOL_TAG,
+                ..
+            }
+        ),
         PrimitiveType::Text => matches!(slot, ProdSlot::Prim { tag: TEXT_TAG, .. }),
         PrimitiveType::Bytes => matches!(slot, ProdSlot::Bytes(_)),
         PrimitiveType::Quotation => matches!(slot, ProdSlot::Quote(_) | ProdSlot::Dyn(_)),

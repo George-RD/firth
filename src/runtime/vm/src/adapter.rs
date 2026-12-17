@@ -47,22 +47,30 @@ impl AdapterError {
     }
 }
 
-fn object<'a>(
-    value: &'a Json,
-    context: &str,
-    required: &[&str],
-) -> Result<&'a Json, AdapterError> {
+fn object<'a>(value: &'a Json, context: &str, required: &[&str]) -> Result<&'a Json, AdapterError> {
     let Json::Object(_) = value else {
-        return Err(AdapterError::field("invalid-request", context, "expected object"));
+        return Err(AdapterError::field(
+            "invalid-request",
+            context,
+            "expected object",
+        ));
     };
     for name in value.member_names() {
         if !required.contains(&name) {
-            return Err(AdapterError::field("invalid-request", context, "unknown member"));
+            return Err(AdapterError::field(
+                "invalid-request",
+                context,
+                "unknown member",
+            ));
         }
     }
     for name in required {
         if value.member(name).is_none() {
-            return Err(AdapterError::field("invalid-request", context, "missing member"));
+            return Err(AdapterError::field(
+                "invalid-request",
+                context,
+                "missing member",
+            ));
         }
     }
     Ok(value)
@@ -77,14 +85,22 @@ fn member<'a>(value: &'a Json, context: &str, name: &str) -> Result<&'a Json, Ad
 fn string(value: &Json, context: &str) -> Result<String, AdapterError> {
     match value {
         Json::Str(text) => Ok(text.clone()),
-        _ => Err(AdapterError::field("invalid-request", context, "expected string")),
+        _ => Err(AdapterError::field(
+            "invalid-request",
+            context,
+            "expected string",
+        )),
     }
 }
 
 fn nonempty_string(value: &Json, context: &str) -> Result<String, AdapterError> {
     let text = string(value, context)?;
     if text.is_empty() {
-        return Err(AdapterError::field("invalid-request", context, "empty string"));
+        return Err(AdapterError::field(
+            "invalid-request",
+            context,
+            "empty string",
+        ));
     }
     Ok(text)
 }
@@ -103,20 +119,32 @@ fn unsigned(value: &Json, context: &str) -> Result<u64, AdapterError> {
 fn integer(value: &Json, context: &str) -> Result<i64, AdapterError> {
     match value {
         Json::Int(number) => Ok(*number),
-        _ => Err(AdapterError::field("invalid-request", context, "expected an integer")),
+        _ => Err(AdapterError::field(
+            "invalid-request",
+            context,
+            "expected an integer",
+        )),
     }
 }
 
 fn array<'a>(value: &'a Json, context: &str) -> Result<&'a [Json], AdapterError> {
     match value {
         Json::Array(items) => Ok(items),
-        _ => Err(AdapterError::field("invalid-request", context, "expected array")),
+        _ => Err(AdapterError::field(
+            "invalid-request",
+            context,
+            "expected array",
+        )),
     }
 }
 
 fn adapter_hex(text: &str, context: &str) -> Result<Vec<u8>, AdapterError> {
     if !text.len().is_multiple_of(2) {
-        return Err(AdapterError::field("invalid-request", context, "odd-length hex"));
+        return Err(AdapterError::field(
+            "invalid-request",
+            context,
+            "odd-length hex",
+        ));
     }
     let bytes = text.as_bytes();
     let mut decoded = Vec::with_capacity(text.len() / 2);
@@ -165,14 +193,22 @@ fn adapter_operand_value(value: &Json, context: &str) -> Result<Value, AdapterEr
             object(value, context, &["kind", "value"])?;
             match member(value, context, "value")? {
                 Json::Int(number) => Ok(Value::Int(*number)),
-                _ => Err(AdapterError::field("invalid-request", context, "expected integer")),
+                _ => Err(AdapterError::field(
+                    "invalid-request",
+                    context,
+                    "expected integer",
+                )),
             }
         }
         "bool" => {
             object(value, context, &["kind", "value"])?;
             match member(value, context, "value")? {
                 Json::Bool(flag) => Ok(Value::Bool(*flag)),
-                _ => Err(AdapterError::field("invalid-request", context, "expected boolean")),
+                _ => Err(AdapterError::field(
+                    "invalid-request",
+                    context,
+                    "expected boolean",
+                )),
             }
         }
         "bytes" => {
@@ -190,7 +226,11 @@ fn adapter_operand_value(value: &Json, context: &str) -> Result<Value, AdapterEr
                 bytes: adapter_hex(&text, context)?,
             })
         }
-        _ => Err(AdapterError::field("invalid-request", context, "unknown value kind")),
+        _ => Err(AdapterError::field(
+            "invalid-request",
+            context,
+            "unknown value kind",
+        )),
     }
 }
 
@@ -293,7 +333,10 @@ fn adapter_instruction(value: &Json, context: &str) -> Result<Instruction, Adapt
             object(value, context, &["op", "depth"])?;
             (
                 if op == "pick" { Op::Pick } else { Op::Roll },
-                Some(Operand::Depth(unsigned(member(value, context, "depth")?, context)?)),
+                Some(Operand::Depth(unsigned(
+                    member(value, context, "depth")?,
+                    context,
+                )?)),
             )
         }
         "call-word" => {
@@ -368,7 +411,10 @@ fn adapter_word_entry(value: &Json, context: &str) -> Result<WordEntry, AdapterE
             context,
         )?,
         refinement_evidence_digest: adapter_hex(
-            &string(member(value, context, "refinement_evidence_digest")?, context)?,
+            &string(
+                member(value, context, "refinement_evidence_digest")?,
+                context,
+            )?,
             context,
         )?,
         generation: unsigned(member(value, context, "generation")?, context)?,

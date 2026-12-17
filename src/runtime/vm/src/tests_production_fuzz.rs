@@ -1,552 +1,569 @@
-    // A seeded differential fuzzer: type-directed programs that mostly run
-    // (recursion in tail, non-tail, `call` and `dip` forms, captures read
-    // once or twice, `quote` and `compose` closures, `if`, World), compared
-    // on both executors. Adapted from a reviewer's fuzzer for PR #266. The
-    // seeds and the case count are fixed, so a run is deterministic and
-    // depends on no clock.
-    //
-    // Memory: a loop of `dup compose` doubles a quotation's captures each
-    // turn and aborts the process on allocation failure in both executors,
-    // and neither has a memory budget yet (todo.vm-production-executor). The
-    // generator avoids building one. `COMPOSE` is emitted only by rule 21 on
-    // two quotations whose types it tracks, never as untyped noise, and every
-    // quotation a recursive word builds is dropped before it recurses (the
-    // `fix` step keeps only the bottom value, and a quotation there makes the
-    // next `gtInt` a type fault). So compositions per run are bounded by the
-    // generated code's size, not by the step budget.
+// A seeded differential fuzzer: type-directed programs that mostly run
+// (recursion in tail, non-tail, `call` and `dip` forms, captures read
+// once or twice, `quote` and `compose` closures, `if`, World), compared
+// on both executors. Adapted from a reviewer's fuzzer for PR #266. The
+// seeds and the case count are fixed, so a run is deterministic and
+// depends on no clock.
+//
+// Memory: a loop of `dup compose` doubles a quotation's captures each
+// turn and aborts the process on allocation failure in both executors,
+// and neither has a memory budget yet (todo.vm-production-executor). The
+// generator avoids building one. `COMPOSE` is emitted only by rule 21 on
+// two quotations whose types it tracks, never as untyped noise, and every
+// quotation a recursive word builds is dropped before it recurses (the
+// `fix` step keeps only the bottom value, and a quotation there makes the
+// next `gtInt` a type fault). So compositions per run are bounded by the
+// generated code's size, not by the step budget.
 
-    struct Rng(u64);
+struct Rng(u64);
 
-    impl Rng {
-        fn next(&mut self) -> u64 {
-            let mut x = self.0;
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            self.0 = x;
-            x
+impl Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+
+    fn chance(&mut self, percent: u64) -> bool {
+        self.below(100) < percent
+    }
+}
+
+fn ins(op: Op, operand: Option<Operand>) -> Instruction {
+    Instruction { op, operand }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum T {
+    I,
+    B,
+    S,
+    Q,
+    W,
+    X,
+}
+
+struct Gen {
+    rng: Rng,
+}
+
+fn i_(v: i64) -> Instruction {
+    ins(Op::PushLiteral, Some(Operand::Literal(Value::Int(v))))
+}
+fn b_(v: bool) -> Instruction {
+    ins(Op::PushLiteral, Some(Operand::Literal(Value::Bool(v))))
+}
+fn p_(name: &str) -> Instruction {
+    ins(Op::Prim, Some(Operand::Primitive(String::from(name))))
+}
+fn w_(name: &str) -> Instruction {
+    ins(Op::CallWord, Some(Operand::Word(String::from(name))))
+}
+fn q_(code: Vec<Instruction>) -> Instruction {
+    ins(
+        Op::PushQuote,
+        Some(Operand::Quote(Quotation {
+            code,
+            captures: Vec::new(),
+            consumed: Vec::new(),
+        })),
+    )
+}
+fn o_(op: Op) -> Instruction {
+    ins(op, None)
+}
+
+impl Gen {
+    fn small(&mut self) -> i64 {
+        match self.rng.below(12) {
+            0 => i64::MAX,
+            1 => i64::MIN,
+            2 => -1,
+            3 => 0,
+            _ => self.rng.below(5) as i64,
         }
+    }
 
-        fn below(&mut self, n: u64) -> u64 {
-            self.next() % n
+    // Generates code that starts from `st` (abstract, top last) and
+    // updates `st`. `caps` are the types of the enclosing quotation's
+    // captures (all readable; linear ones are read at most once).
+    fn body(
+        &mut self,
+        st: &mut Vec<T>,
+        caps: &mut [Option<T>],
+        depth: usize,
+        len: u64,
+    ) -> Vec<Instruction> {
+        let mut code = Vec::new();
+        for _ in 0..len {
+            self.one(&mut code, st, caps, depth);
         }
-
-        fn chance(&mut self, percent: u64) -> bool {
-            self.below(100) < percent
-        }
+        code
     }
 
-    fn ins(op: Op, operand: Option<Operand>) -> Instruction {
-        Instruction { op, operand }
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    enum T {
-        I,
-        B,
-        S,
-        Q,
-        W,
-        X,
-    }
-
-    struct Gen {
-        rng: Rng,
-    }
-
-    fn i_(v: i64) -> Instruction {
-        ins(Op::PushLiteral, Some(Operand::Literal(Value::Int(v))))
-    }
-    fn b_(v: bool) -> Instruction {
-        ins(Op::PushLiteral, Some(Operand::Literal(Value::Bool(v))))
-    }
-    fn p_(name: &str) -> Instruction {
-        ins(Op::Prim, Some(Operand::Primitive(String::from(name))))
-    }
-    fn w_(name: &str) -> Instruction {
-        ins(Op::CallWord, Some(Operand::Word(String::from(name))))
-    }
-    fn q_(code: Vec<Instruction>) -> Instruction {
-        ins(
-            Op::PushQuote,
-            Some(Operand::Quote(Quotation {
-                code,
-                captures: Vec::new(),
-                consumed: Vec::new(),
-            })),
-        )
-    }
-    fn o_(op: Op) -> Instruction {
-        ins(op, None)
-    }
-
-    impl Gen {
-        fn small(&mut self) -> i64 {
-            match self.rng.below(12) {
-                0 => i64::MAX,
-                1 => i64::MIN,
-                2 => -1,
-                3 => 0,
-                _ => self.rng.below(5) as i64,
-            }
-        }
-
-        // Generates code that starts from `st` (abstract, top last) and
-        // updates `st`. `caps` are the types of the enclosing quotation's
-        // captures (all readable; linear ones are read at most once).
-        fn body(
-            &mut self,
-            st: &mut Vec<T>,
-            caps: &mut [Option<T>],
-            depth: usize,
-            len: u64,
-        ) -> Vec<Instruction> {
-            let mut code = Vec::new();
-            for _ in 0..len {
-                self.one(&mut code, st, caps, depth);
-            }
-            code
-        }
-
-        fn one(
-            &mut self,
-            code: &mut Vec<Instruction>,
-            st: &mut Vec<T>,
-            caps: &mut [Option<T>],
-            depth: usize,
-        ) {
-            let top = st.last().copied();
-            let second = if st.len() >= 2 { Some(st[st.len() - 2]) } else { None };
-            // 3% pure noise.
-            if self.rng.chance(3) {
-                let noise = [
-                    o_(Op::Dup),
-                    o_(Op::Drop),
-                    o_(Op::Swap),
-                    o_(Op::Call),
-                    o_(Op::Dip),
-                    o_(Op::If),
-                    p_("addInt"),
-                    p_("consumeWorld"),
-                    w_("a"),
-                ];
-                code.push(noise[self.rng.below(noise.len() as u64) as usize].clone());
-                *st = vec![T::X; st.len()];
-                return;
-            }
-            match self.rng.below(25) {
-                // A literal quotation that owns a linear capture its body
-                // never reads, called: the run must trap `resource-fault`
-                // when that frame ends, also when its last instruction is a
-                // tail transfer (`call`).
-                24 if self.rng.chance(25) => {
-                    let body = match self.rng.below(3) {
-                        0 => vec![q_(Vec::new()), o_(Op::Call)],
-                        1 => vec![i_(self.small()), o_(Op::Drop)],
-                        _ => Vec::new(),
-                    };
-                    code.push(ins(
-                        Op::PushQuote,
-                        Some(Operand::Quote(Quotation {
-                            code: body,
-                            captures: vec![Value::PrimitiveValue {
-                                tag: 1,
-                                bytes: Vec::new(),
-                            }],
-                            consumed: vec![false],
-                        })),
-                    ));
-                    code.push(o_(Op::Call));
-                }
-                0 | 1 => {
-                    code.push(i_(self.small()));
-                    st.push(T::I);
-                }
-                2 => {
-                    code.push(b_(self.rng.chance(50)));
-                    st.push(T::B);
-                }
-                3 => {
-                    let n = self.rng.below(4);
-                    let bytes: Vec<u8> = (0..n).flat_map(|k| (k as i64 * 3).to_le_bytes()).collect();
-                    code.push(ins(
-                        Op::PushLiteral,
-                        Some(Operand::Literal(Value::PrimitiveValue { tag: SEQ_INT_TAG, bytes })),
-                    ));
-                    st.push(T::S);
-                }
-                4 if top == Some(T::I) && second == Some(T::I) => {
-                    let ops = ["addInt", "subInt", "mulInt", "divInt", "modInt"];
-                    code.push(p_(ops[self.rng.below(5) as usize]));
-                    st.pop();
-                    st.pop();
-                    st.push(T::I);
-                }
-                5 if top == Some(T::I) && second == Some(T::I) => {
-                    let ops = ["ltInt", "eqInt", "leInt", "gtInt", "geInt"];
-                    code.push(p_(ops[self.rng.below(5) as usize]));
-                    st.pop();
-                    st.pop();
-                    st.push(T::B);
-                }
-                6 if top == Some(T::I) && second == Some(T::S) => {
-                    if self.rng.chance(50) {
-                        code.push(p_("intSeqAt"));
-                        st.pop();
-                        st.pop();
-                        st.push(T::I);
-                    } else {
-                        code.push(p_("intSeqPush"));
-                        st.pop();
-                    }
-                }
-                7 if top == Some(T::S) => {
-                    if self.rng.chance(50) {
-                        code.push(p_("intSeqLen"));
-                        st.pop();
-                        st.push(T::I);
-                    } else {
-                        code.push(i_(self.rng.below(4) as i64 - 1));
-                        code.push(i_(7));
-                        code.push(p_("intSeqSet"));
-                    }
-                }
-                8 if top.is_some_and(|t| t != T::W && t != T::X) => {
-                    code.push(o_(Op::Dup));
-                    st.push(top.unwrap());
-                }
-                9 if top.is_some_and(|t| t != T::W) => {
-                    code.push(o_(Op::Drop));
-                    st.pop();
-                }
-                10 if st.len() >= 2 => {
-                    code.push(o_(Op::Swap));
-                    let n = st.len();
-                    st.swap(n - 1, n - 2);
-                }
-                11 if !st.is_empty() => {
-                    let d = self.rng.below(st.len().min(5) as u64) as usize;
-                    let idx = st.len() - 1 - d;
-                    if self.rng.chance(50) {
-                        code.push(ins(Op::Roll, Some(Operand::Depth(d as u64))));
-                        let t = st.remove(idx);
-                        st.push(t);
-                    } else if st[idx] != T::W {
-                        code.push(ins(Op::Pick, Some(Operand::Depth(d as u64))));
-                        st.push(st[idx]);
-                    }
-                }
-                12 if !st.is_empty() => {
-                    // value quote [call | keep]
-                    code.push(o_(Op::Quote));
-                    let t = st.pop().unwrap();
-                    if self.rng.chance(60) {
-                        code.push(o_(Op::Call));
-                        st.push(t);
-                    } else {
-                        st.push(if t == T::W { T::X } else { T::Q });
-                    }
-                }
-                13 | 14 if depth < 4 => {
-                    // [ body ] call, possibly composed from two parts or with
-                    // a literal capture.
-                    let mut inner = st.clone();
-                    let quote = self.quote_for(&mut inner, depth);
-                    code.extend(quote);
-                    code.push(o_(Op::Call));
-                    *st = inner;
-                }
-                15 if depth < 4 && !st.is_empty() => {
-                    let kept = st.pop().unwrap();
-                    let mut inner = st.clone();
-                    let quote = self.quote_for(&mut inner, depth);
-                    code.extend(quote);
-                    code.push(o_(Op::Dip));
-                    *st = inner;
-                    st.push(kept);
-                }
-                16 if depth < 4 => {
-                    // cond [t] [f] if
-                    if top == Some(T::B) {
-                        st.pop();
-                    } else if top == Some(T::I) && second == Some(T::I) {
-                        code.push(p_("ltInt"));
-                        st.pop();
-                        st.pop();
-                    } else {
-                        code.push(b_(self.rng.chance(50)));
-                    }
-                    let start = st.clone();
-                    let mut t_st = start.clone();
-                    let t = self.quote_for(&mut t_st, depth);
-                    let f = if self.rng.chance(50) {
-                        t.clone()
-                    } else {
-                        let mut f_st = start.clone();
-                        self.quote_for(&mut f_st, depth)
-                    };
-                    code.extend(t);
-                    code.extend(f);
-                    code.push(o_(Op::If));
-                    *st = t_st;
-                }
-                17 if top == Some(T::I) => {
-                    // n a / n b : the recursive words consume an Int and push one
-                    code.push(w_(if self.rng.chance(50) { "a" } else { "b" }));
-                }
-                18 if !caps.is_empty() => {
-                    let k = self.rng.below(caps.len() as u64) as usize;
-                    if let Some(t) = caps[k] {
-                        code.push(ins(Op::PushCapture, Some(Operand::Capture(k as u64))));
-                        st.push(t);
-                        if t == T::W {
-                            caps[k] = None;
-                        } else if self.rng.chance(30) {
-                            // The same capture again: only the last read
-                            // of a capture may move it.
-                            code.push(ins(Op::PushCapture, Some(Operand::Capture(k as u64))));
-                            st.push(t);
-                        }
-                    }
-                }
-                19 if !st.contains(&T::W) && self.rng.chance(30) => {
-                    code.push(p_("makeWorld"));
-                    st.push(T::W);
-                }
-                20 if top == Some(T::W) => {
-                    if self.rng.chance(50) {
-                        code.push(p_("consumeWorld"));
-                        st.pop();
-                    } else {
-                        // World quote call / World quote [ consumeWorld ] compose call
-                        code.push(o_(Op::Quote));
-                        if self.rng.chance(50) {
-                            code.push(q_(vec![p_("consumeWorld")]));
-                            code.push(o_(Op::Compose));
-                            st.pop();
-                        }
-                        code.push(o_(Op::Call));
-                    }
-                }
-                21 if top == Some(T::Q) && second == Some(T::Q) => {
-                    code.push(o_(Op::Compose));
-                    st.pop();
-                }
-                22 if top == Some(T::Q) => {
-                    code.push(o_(Op::Call));
-                    st.pop();
-                    *st = vec![T::X; st.len()];
-                }
-                _ => {
-                    code.push(i_(self.rng.below(3) as i64));
-                    st.push(T::I);
-                }
-            }
-        }
-
-        // Pushes a quotation whose body runs from `st`; leaves its result in
-        // `st`.
-        fn quote_for(&mut self, st: &mut Vec<T>, depth: usize) -> Vec<Instruction> {
-            let len = 1 + self.rng.below(5);
-            match self.rng.below(4) {
-                0 => {
-                    // two literal parts composed
-                    let a = self.body(st, &mut Vec::new(), depth + 1, len);
-                    let b = self.body(st, &mut Vec::new(), depth + 1, len);
-                    vec![q_(a), q_(b), o_(Op::Compose)]
-                }
-                1 => {
-                    // a literal quotation with captures
-                    let extra = self.rng.below(2) as usize;
-                    let ncaps = 1 + extra;
-                    let mut caps = Vec::new();
-                    let mut values = Vec::new();
-                    for _ in 0..ncaps {
-                        if self.rng.chance(50) {
-                            values.push(Value::Int(self.small()));
-                            caps.push(Some(T::I));
-                        } else {
-                            values.push(Value::Bool(self.rng.chance(50)));
-                            caps.push(Some(T::B));
-                        }
-                    }
-                    let code = self.body(st, &mut caps, depth + 1, len);
-                    vec![ins(
-                        Op::PushQuote,
-                        Some(Operand::Quote(Quotation {
-                            code,
-                            consumed: vec![false; values.len()],
-                            captures: values,
-                        })),
-                    )]
-                }
-                2 => {
-                    // a value quoted then composed with a body that uses it
-                    let v = self.small();
-                    st.push(T::I);
-                    let b = self.body(st, &mut Vec::new(), depth + 1, len);
-                    vec![i_(v), o_(Op::Quote), q_(b), o_(Op::Compose)]
-                }
-                _ => {
-                    let b = self.body(st, &mut Vec::new(), depth + 1, len);
-                    vec![q_(b)]
-                }
-            }
-        }
-
-        // A recursive word ( n -- m ): counts n down, running a generated
-        // body each time, in tail or non-tail position, maybe through dip.
-        fn recursive(&mut self, name: &str, other: &str) -> Vec<Instruction> {
-            let mut st = vec![T::I];
-            let steps = self.rng.below(4);
-            let step = self.body(&mut st, &mut Vec::new(), 2, steps);
-            // restore to a single Int as best we can
-            let mut fix = Vec::new();
-            while st.len() > 1 {
-                if st.last() == Some(&T::W) {
-                    fix.push(p_("consumeWorld"));
-                } else {
-                    fix.push(o_(Op::Drop));
-                }
-                st.pop();
-            }
-            let callee = if self.rng.chance(70) { name } else { other };
-            let recur = match self.rng.below(4) {
-                0 => vec![w_(callee)],
-                1 => vec![w_(callee), i_(1), p_("addInt")],
-                2 => vec![q_(vec![w_(callee)]), o_(Op::Call)],
-                _ => vec![i_(0), o_(Op::Swap), q_(vec![w_(callee)]), o_(Op::Dip), p_("addInt")],
-            };
-            let mut then = vec![i_(1), p_("subInt")];
-            then.extend(step);
-            then.extend(fix);
-            then.extend(recur);
-            vec![
+    fn one(
+        &mut self,
+        code: &mut Vec<Instruction>,
+        st: &mut Vec<T>,
+        caps: &mut [Option<T>],
+        depth: usize,
+    ) {
+        let top = st.last().copied();
+        let second = if st.len() >= 2 {
+            Some(st[st.len() - 2])
+        } else {
+            None
+        };
+        // 3% pure noise.
+        if self.rng.chance(3) {
+            let noise = [
                 o_(Op::Dup),
-                i_(0),
-                p_("gtInt"),
-                q_(then),
-                q_(vec![]),
+                o_(Op::Drop),
+                o_(Op::Swap),
+                o_(Op::Call),
+                o_(Op::Dip),
                 o_(Op::If),
-            ]
+                p_("addInt"),
+                p_("consumeWorld"),
+                w_("a"),
+            ];
+            code.push(noise[self.rng.below(noise.len() as u64) as usize].clone());
+            *st = vec![T::X; st.len()];
+            return;
         }
-    }
-
-    /// Runs `cases` generated programs from `seed` on both executors, the
-    /// production one with `mutant` planted. Returns the cases that
-    /// disagree and how many ran to completion.
-    fn fuzz_structured(seed: u64, cases: u64, mutant: Option<ProductionMutant>) -> (Vec<String>, u64) {
-        let registry = default_registry();
-        let mut g = Gen { rng: Rng(seed) };
-        let mut failures = Vec::new();
-        let mut complete = 0;
-        for case in 0..cases {
-            let a = g.recursive("a", "b");
-            let b = g.recursive("b", "a");
-            let mut st = Vec::new();
-            let mut stack = Vec::new();
-            for _ in 0..g.rng.below(3) {
-                stack.push(Value::Int(g.rng.below(6) as i64));
+        match self.rng.below(25) {
+            // A literal quotation that owns a linear capture its body
+            // never reads, called: the run must trap `resource-fault`
+            // when that frame ends, also when its last instruction is a
+            // tail transfer (`call`).
+            24 if self.rng.chance(25) => {
+                let body = match self.rng.below(3) {
+                    0 => vec![q_(Vec::new()), o_(Op::Call)],
+                    1 => vec![i_(self.small()), o_(Op::Drop)],
+                    _ => Vec::new(),
+                };
+                code.push(ins(
+                    Op::PushQuote,
+                    Some(Operand::Quote(Quotation {
+                        code: body,
+                        captures: vec![Value::PrimitiveValue {
+                            tag: 1,
+                            bytes: Vec::new(),
+                        }],
+                        consumed: vec![false],
+                    })),
+                ));
+                code.push(o_(Op::Call));
+            }
+            0 | 1 => {
+                code.push(i_(self.small()));
                 st.push(T::I);
             }
-            if g.rng.chance(15) {
-                stack.push(Value::World);
+            2 => {
+                code.push(b_(self.rng.chance(50)));
+                st.push(T::B);
+            }
+            3 => {
+                let n = self.rng.below(4);
+                let bytes: Vec<u8> = (0..n).flat_map(|k| (k as i64 * 3).to_le_bytes()).collect();
+                code.push(ins(
+                    Op::PushLiteral,
+                    Some(Operand::Literal(Value::PrimitiveValue {
+                        tag: SEQ_INT_TAG,
+                        bytes,
+                    })),
+                ));
+                st.push(T::S);
+            }
+            4 if top == Some(T::I) && second == Some(T::I) => {
+                let ops = ["addInt", "subInt", "mulInt", "divInt", "modInt"];
+                code.push(p_(ops[self.rng.below(5) as usize]));
+                st.pop();
+                st.pop();
+                st.push(T::I);
+            }
+            5 if top == Some(T::I) && second == Some(T::I) => {
+                let ops = ["ltInt", "eqInt", "leInt", "gtInt", "geInt"];
+                code.push(p_(ops[self.rng.below(5) as usize]));
+                st.pop();
+                st.pop();
+                st.push(T::B);
+            }
+            6 if top == Some(T::I) && second == Some(T::S) => {
+                if self.rng.chance(50) {
+                    code.push(p_("intSeqAt"));
+                    st.pop();
+                    st.pop();
+                    st.push(T::I);
+                } else {
+                    code.push(p_("intSeqPush"));
+                    st.pop();
+                }
+            }
+            7 if top == Some(T::S) => {
+                if self.rng.chance(50) {
+                    code.push(p_("intSeqLen"));
+                    st.pop();
+                    st.push(T::I);
+                } else {
+                    code.push(i_(self.rng.below(4) as i64 - 1));
+                    code.push(i_(7));
+                    code.push(p_("intSeqSet"));
+                }
+            }
+            8 if top.is_some_and(|t| t != T::W && t != T::X) => {
+                code.push(o_(Op::Dup));
+                st.push(top.unwrap());
+            }
+            9 if top.is_some_and(|t| t != T::W) => {
+                code.push(o_(Op::Drop));
+                st.pop();
+            }
+            10 if st.len() >= 2 => {
+                code.push(o_(Op::Swap));
+                let n = st.len();
+                st.swap(n - 1, n - 2);
+            }
+            11 if !st.is_empty() => {
+                let d = self.rng.below(st.len().min(5) as u64) as usize;
+                let idx = st.len() - 1 - d;
+                if self.rng.chance(50) {
+                    code.push(ins(Op::Roll, Some(Operand::Depth(d as u64))));
+                    let t = st.remove(idx);
+                    st.push(t);
+                } else if st[idx] != T::W {
+                    code.push(ins(Op::Pick, Some(Operand::Depth(d as u64))));
+                    st.push(st[idx]);
+                }
+            }
+            12 if !st.is_empty() => {
+                // value quote [call | keep]
+                code.push(o_(Op::Quote));
+                let t = st.pop().unwrap();
+                if self.rng.chance(60) {
+                    code.push(o_(Op::Call));
+                    st.push(t);
+                } else {
+                    st.push(if t == T::W { T::X } else { T::Q });
+                }
+            }
+            13 | 14 if depth < 4 => {
+                // [ body ] call, possibly composed from two parts or with
+                // a literal capture.
+                let mut inner = st.clone();
+                let quote = self.quote_for(&mut inner, depth);
+                code.extend(quote);
+                code.push(o_(Op::Call));
+                *st = inner;
+            }
+            15 if depth < 4 && !st.is_empty() => {
+                let kept = st.pop().unwrap();
+                let mut inner = st.clone();
+                let quote = self.quote_for(&mut inner, depth);
+                code.extend(quote);
+                code.push(o_(Op::Dip));
+                *st = inner;
+                st.push(kept);
+            }
+            16 if depth < 4 => {
+                // cond [t] [f] if
+                if top == Some(T::B) {
+                    st.pop();
+                } else if top == Some(T::I) && second == Some(T::I) {
+                    code.push(p_("ltInt"));
+                    st.pop();
+                    st.pop();
+                } else {
+                    code.push(b_(self.rng.chance(50)));
+                }
+                let start = st.clone();
+                let mut t_st = start.clone();
+                let t = self.quote_for(&mut t_st, depth);
+                let f = if self.rng.chance(50) {
+                    t.clone()
+                } else {
+                    let mut f_st = start.clone();
+                    self.quote_for(&mut f_st, depth)
+                };
+                code.extend(t);
+                code.extend(f);
+                code.push(o_(Op::If));
+                *st = t_st;
+            }
+            17 if top == Some(T::I) => {
+                // n a / n b : the recursive words consume an Int and push one
+                code.push(w_(if self.rng.chance(50) { "a" } else { "b" }));
+            }
+            18 if !caps.is_empty() => {
+                let k = self.rng.below(caps.len() as u64) as usize;
+                if let Some(t) = caps[k] {
+                    code.push(ins(Op::PushCapture, Some(Operand::Capture(k as u64))));
+                    st.push(t);
+                    if t == T::W {
+                        caps[k] = None;
+                    } else if self.rng.chance(30) {
+                        // The same capture again: only the last read
+                        // of a capture may move it.
+                        code.push(ins(Op::PushCapture, Some(Operand::Capture(k as u64))));
+                        st.push(t);
+                    }
+                }
+            }
+            19 if !st.contains(&T::W) && self.rng.chance(30) => {
+                code.push(p_("makeWorld"));
                 st.push(T::W);
             }
-            let len = 3 + g.rng.below(14);
-            let main = g.body(&mut st, &mut Vec::new(), 0, len);
-            let image = fixture_image(vec![
-                fixture_word("a", a),
-                fixture_word("b", b),
-                fixture_word("main", main),
-            ]);
-            let fuel = [5_u64, 50, 500, 2000][g.rng.below(4) as usize];
-            let conformance =
-                conformance_diagnostic_entry(&image, "main", stack.clone(), fuel, &registry, None);
-            if matches!(conformance, ExecutionOutcome::Complete(_)) {
-                complete += 1;
-            }
-            let stack_copy = stack.clone();
-            let production = match ProductionProgram::load(&image, &registry) {
-                Ok(program) => {
-                    program.run_configured("main", stack, limits_for_fuel(fuel), mutant)
+            20 if top == Some(T::W) => {
+                if self.rng.chance(50) {
+                    code.push(p_("consumeWorld"));
+                    st.pop();
+                } else {
+                    // World quote call / World quote [ consumeWorld ] compose call
+                    code.push(o_(Op::Quote));
+                    if self.rng.chance(50) {
+                        code.push(q_(vec![p_("consumeWorld")]));
+                        code.push(o_(Op::Compose));
+                        st.pop();
+                    }
+                    code.push(o_(Op::Call));
                 }
-                Err(error) => refused(error),
-            };
-            if let Err(mismatch) = compare_production(&conformance, &production, false) {
-                // Enough to replay the case: every word, the initial stack
-                // and the fuel.
-                failures.push(alloc::format!(
-                    "seed {seed:#x} case {case}: {mismatch}\n  fuel {fuel}, stack {:?}\n  words {:?}",
-                    stack_copy,
-                    image.words.iter().map(|word| (&word.name, &word.code)).collect::<Vec<_>>()
-                ));
+            }
+            21 if top == Some(T::Q) && second == Some(T::Q) => {
+                code.push(o_(Op::Compose));
+                st.pop();
+            }
+            22 if top == Some(T::Q) => {
+                code.push(o_(Op::Call));
+                st.pop();
+                *st = vec![T::X; st.len()];
+            }
+            _ => {
+                code.push(i_(self.rng.below(3) as i64));
+                st.push(T::I);
             }
         }
-        (failures, complete)
     }
 
-    const FUZZ_SEEDS: [u64; 2] = [0x1234_5678_9ABC_DEF1, 0x0F1E_2D3C_4B5A_6978];
-    const FUZZ_CASES: u64 = 2000;
-
-    /// Runs on a thread with a larger native stack: the conformance executor
-    /// recurses natively up to `MAX_CALL_DEPTH` frames in a debug build.
-    fn on_fuzz_stack<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -> T {
-        std::thread::Builder::new()
-            .stack_size(64 << 20)
-            .spawn(body)
-            .expect("thread starts")
-            .join()
-            .expect("no panic")
-    }
-
-    #[test]
-    fn seeded_structured_programs_agree_on_both_executors() {
-        let (failures, complete) = on_fuzz_stack(|| {
-            let mut failures = Vec::new();
-            let mut complete = 0;
-            for seed in FUZZ_SEEDS {
-                let (found, done) = fuzz_structured(seed, FUZZ_CASES, None);
-                failures.extend(found);
-                complete += done;
+    // Pushes a quotation whose body runs from `st`; leaves its result in
+    // `st`.
+    fn quote_for(&mut self, st: &mut Vec<T>, depth: usize) -> Vec<Instruction> {
+        let len = 1 + self.rng.below(5);
+        match self.rng.below(4) {
+            0 => {
+                // two literal parts composed
+                let a = self.body(st, &mut Vec::new(), depth + 1, len);
+                let b = self.body(st, &mut Vec::new(), depth + 1, len);
+                vec![q_(a), q_(b), o_(Op::Compose)]
             }
-            (failures, complete)
-        });
-        assert!(failures.is_empty(), "{}", failures.join("\n"));
-        // The generator writes programs that run, not only faults: about
-        // 43% of the 4,000 cases complete.
-        assert!(complete * 10 > 3 * 2 * FUZZ_CASES, "{complete} complete");
+            1 => {
+                // a literal quotation with captures
+                let extra = self.rng.below(2) as usize;
+                let ncaps = 1 + extra;
+                let mut caps = Vec::new();
+                let mut values = Vec::new();
+                for _ in 0..ncaps {
+                    if self.rng.chance(50) {
+                        values.push(Value::Int(self.small()));
+                        caps.push(Some(T::I));
+                    } else {
+                        values.push(Value::Bool(self.rng.chance(50)));
+                        caps.push(Some(T::B));
+                    }
+                }
+                let code = self.body(st, &mut caps, depth + 1, len);
+                vec![ins(
+                    Op::PushQuote,
+                    Some(Operand::Quote(Quotation {
+                        code,
+                        consumed: vec![false; values.len()],
+                        captures: values,
+                    })),
+                )]
+            }
+            2 => {
+                // a value quoted then composed with a body that uses it
+                let v = self.small();
+                st.push(T::I);
+                let b = self.body(st, &mut Vec::new(), depth + 1, len);
+                vec![i_(v), o_(Op::Quote), q_(b), o_(Op::Compose)]
+            }
+            _ => {
+                let b = self.body(st, &mut Vec::new(), depth + 1, len);
+                vec![q_(b)]
+            }
+        }
     }
 
-    /// Each planted defect makes the seeded fuzzer fail (rule 9), including
-    /// the two the hand-written corpus once missed. The exceptions are the
-    /// three `DroppedSiteLocation` defects and `SelectedBranchOnly`: the
-    /// generator never reads a linear capture twice, pushes a linear literal
-    /// twice from one origin or gives `IF` a linear branch, so it cannot
-    /// reach those sites (0 failing programs on either seed); the corpus
-    /// rejects each of them. `UnguardedText` is excluded too: the generator
-    /// makes no text values, so it never runs a text primitive; the corpus's
-    /// text fault cases reject it.
-    #[test]
-    fn the_seeded_fuzzer_rejects_every_planted_defect() {
-        let missed = on_fuzz_stack(|| {
-            MUTANTS
-                .iter()
-                .filter(|mutant| {
-                    !matches!(
-                        mutant,
-                        ProductionMutant::DroppedSiteLocation(_)
-                            | ProductionMutant::SelectedBranchOnly
-                            | ProductionMutant::UnguardedText
-                    )
-                })
-                .filter(|mutant| {
-                    FUZZ_SEEDS
-                        .iter()
-                        .all(|seed| fuzz_structured(*seed, FUZZ_CASES, Some(**mutant)).0.is_empty())
-                })
-                .copied()
-                .collect::<Vec<_>>()
-        });
-        assert!(missed.is_empty(), "not detected: {missed:?}");
+    // A recursive word ( n -- m ): counts n down, running a generated
+    // body each time, in tail or non-tail position, maybe through dip.
+    fn recursive(&mut self, name: &str, other: &str) -> Vec<Instruction> {
+        let mut st = vec![T::I];
+        let steps = self.rng.below(4);
+        let step = self.body(&mut st, &mut Vec::new(), 2, steps);
+        // restore to a single Int as best we can
+        let mut fix = Vec::new();
+        while st.len() > 1 {
+            if st.last() == Some(&T::W) {
+                fix.push(p_("consumeWorld"));
+            } else {
+                fix.push(o_(Op::Drop));
+            }
+            st.pop();
+        }
+        let callee = if self.rng.chance(70) { name } else { other };
+        let recur = match self.rng.below(4) {
+            0 => vec![w_(callee)],
+            1 => vec![w_(callee), i_(1), p_("addInt")],
+            2 => vec![q_(vec![w_(callee)]), o_(Op::Call)],
+            _ => vec![
+                i_(0),
+                o_(Op::Swap),
+                q_(vec![w_(callee)]),
+                o_(Op::Dip),
+                p_("addInt"),
+            ],
+        };
+        let mut then = vec![i_(1), p_("subInt")];
+        then.extend(step);
+        then.extend(fix);
+        then.extend(recur);
+        vec![
+            o_(Op::Dup),
+            i_(0),
+            p_("gtInt"),
+            q_(then),
+            q_(vec![]),
+            o_(Op::If),
+        ]
     }
+}
+
+/// Runs `cases` generated programs from `seed` on both executors, the
+/// production one with `mutant` planted. Returns the cases that
+/// disagree and how many ran to completion.
+fn fuzz_structured(seed: u64, cases: u64, mutant: Option<ProductionMutant>) -> (Vec<String>, u64) {
+    let registry = default_registry();
+    let mut g = Gen { rng: Rng(seed) };
+    let mut failures = Vec::new();
+    let mut complete = 0;
+    for case in 0..cases {
+        let a = g.recursive("a", "b");
+        let b = g.recursive("b", "a");
+        let mut st = Vec::new();
+        let mut stack = Vec::new();
+        for _ in 0..g.rng.below(3) {
+            stack.push(Value::Int(g.rng.below(6) as i64));
+            st.push(T::I);
+        }
+        if g.rng.chance(15) {
+            stack.push(Value::World);
+            st.push(T::W);
+        }
+        let len = 3 + g.rng.below(14);
+        let main = g.body(&mut st, &mut Vec::new(), 0, len);
+        let image = fixture_image(vec![
+            fixture_word("a", a),
+            fixture_word("b", b),
+            fixture_word("main", main),
+        ]);
+        let fuel = [5_u64, 50, 500, 2000][g.rng.below(4) as usize];
+        let conformance =
+            conformance_diagnostic_entry(&image, "main", stack.clone(), fuel, &registry, None);
+        if matches!(conformance, ExecutionOutcome::Complete(_)) {
+            complete += 1;
+        }
+        let stack_copy = stack.clone();
+        let production = match ProductionProgram::load(&image, &registry) {
+            Ok(program) => program.run_configured("main", stack, limits_for_fuel(fuel), mutant),
+            Err(error) => refused(error),
+        };
+        if let Err(mismatch) = compare_production(&conformance, &production, false) {
+            // Enough to replay the case: every word, the initial stack
+            // and the fuel.
+            failures.push(alloc::format!(
+                "seed {seed:#x} case {case}: {mismatch}\n  fuel {fuel}, stack {:?}\n  words {:?}",
+                stack_copy,
+                image
+                    .words
+                    .iter()
+                    .map(|word| (&word.name, &word.code))
+                    .collect::<Vec<_>>()
+            ));
+        }
+    }
+    (failures, complete)
+}
+
+const FUZZ_SEEDS: [u64; 2] = [0x1234_5678_9ABC_DEF1, 0x0F1E_2D3C_4B5A_6978];
+const FUZZ_CASES: u64 = 2000;
+
+/// Runs on a thread with a larger native stack: the conformance executor
+/// recurses natively up to `MAX_CALL_DEPTH` frames in a debug build.
+fn on_fuzz_stack<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(body)
+        .expect("thread starts")
+        .join()
+        .expect("no panic")
+}
+
+#[test]
+fn seeded_structured_programs_agree_on_both_executors() {
+    let (failures, complete) = on_fuzz_stack(|| {
+        let mut failures = Vec::new();
+        let mut complete = 0;
+        for seed in FUZZ_SEEDS {
+            let (found, done) = fuzz_structured(seed, FUZZ_CASES, None);
+            failures.extend(found);
+            complete += done;
+        }
+        (failures, complete)
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    // The generator writes programs that run, not only faults: about
+    // 43% of the 4,000 cases complete.
+    assert!(complete * 10 > 3 * 2 * FUZZ_CASES, "{complete} complete");
+}
+
+/// Each planted defect makes the seeded fuzzer fail (rule 9), including
+/// the two the hand-written corpus once missed. The exceptions are the
+/// three `DroppedSiteLocation` defects and `SelectedBranchOnly`: the
+/// generator never reads a linear capture twice, pushes a linear literal
+/// twice from one origin or gives `IF` a linear branch, so it cannot
+/// reach those sites (0 failing programs on either seed); the corpus
+/// rejects each of them. `UnguardedText` is excluded too: the generator
+/// makes no text values, so it never runs a text primitive; the corpus's
+/// text fault cases reject it.
+#[test]
+fn the_seeded_fuzzer_rejects_every_planted_defect() {
+    let missed = on_fuzz_stack(|| {
+        MUTANTS
+            .iter()
+            .filter(|mutant| {
+                !matches!(
+                    mutant,
+                    ProductionMutant::DroppedSiteLocation(_)
+                        | ProductionMutant::SelectedBranchOnly
+                        | ProductionMutant::UnguardedText
+                )
+            })
+            .filter(|mutant| {
+                FUZZ_SEEDS.iter().all(|seed| {
+                    fuzz_structured(*seed, FUZZ_CASES, Some(**mutant))
+                        .0
+                        .is_empty()
+                })
+            })
+            .copied()
+            .collect::<Vec<_>>()
+    });
+    assert!(missed.is_empty(), "not detected: {missed:?}");
+}

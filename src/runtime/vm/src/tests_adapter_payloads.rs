@@ -104,7 +104,11 @@ fn trace_costs_are_per_event_charges() {
         panic!("three literals complete")
     };
     assert_eq!(
-        report.trace.iter().map(|event| event.cost).collect::<Vec<_>>(),
+        report
+            .trace
+            .iter()
+            .map(|event| event.cost)
+            .collect::<Vec<_>>(),
         vec![1, 1, 1]
     );
     assert_eq!(
@@ -139,7 +143,11 @@ fn trace_costs_are_per_event_charges() {
         panic!("the call completes")
     };
     assert_eq!(
-        report.trace.iter().map(|event| event.cost).collect::<Vec<_>>(),
+        report
+            .trace
+            .iter()
+            .map(|event| event.cost)
+            .collect::<Vec<_>>(),
         vec![1, 1, 1, 1, 1]
     );
     assert_eq!(
@@ -375,10 +383,7 @@ fn surrogate_pairs_decode_and_lone_surrogates_are_refused() {
         "[{\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":1}}]",
         8,
     )
-    .replace(
-        "\"request_id\":\"r1\"",
-        "\"request_id\":\"\\ud83d\\ude00\"",
-    );
+    .replace("\"request_id\":\"r1\"", "\"request_id\":\"\\ud83d\\ude00\"");
     let response = response_of(&request);
     assert_eq!(member_str(&response, "request_id"), "\u{1F600}");
 }
@@ -397,13 +402,11 @@ fn a_max_nesting_quotation_passes_transport_and_depth_33_is_refused_by_the_decod
     }
     // At depth 33 with an empty innermost body the sealed-image decoder, not
     // the transport, refuses.
-    let error = vm_run(&nested_push_quote_request(MAX_NESTING + 1, "[]"))
-        .expect_err("depth 33 is refused");
+    let error =
+        vm_run(&nested_push_quote_request(MAX_NESTING + 1, "[]")).expect_err("depth 33 is refused");
     assert_eq!(error.code, "invalid-image");
     assert!(
-        error
-            .message
-            .contains(VmError::NestingLimit.stable_code()),
+        error.message.contains(VmError::NestingLimit.stable_code()),
         "{}",
         error.message
     );
@@ -479,5 +482,9 @@ fn a_run_past_the_trace_limit_reports_every_step() {
     // report is read from the rendered text.
     let rendered = vm_run(&adapter_request("main", &program, MAX_FUEL)).expect("accepted");
     assert!(rendered.contains("\"status\":\"success\""));
-    assert!(rendered.contains("\"cost\":{\"steps\":4102,"), "{}", &rendered[rendered.len() - 400..]);
+    assert!(
+        rendered.contains("\"cost\":{\"steps\":4102,"),
+        "{}",
+        &rendered[rendered.len() - 400..]
+    );
 }
