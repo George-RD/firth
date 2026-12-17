@@ -11,49 +11,22 @@ proof record states its contract under `int64Gamma`, which checks `+`, `-`,
 for those two registries, so the kernel's progress and preservation theorems
 apply to the registry the recorded contracts use.
 
-The argument is a transfer. Every primitive's input and output stack types
-hold only base types, and typing a stack of base types reads nothing of the
-registry but its literal types, which all three registries share. So a
-primitive's typed input under one registry is typed under the others, and its
-output likewise. A checked delta either refuses or returns what the
-unchecked one returns, and the checked primitives are declared
-`faults := true`, so totality does not cover them.
+The argument is the kernel table's own. `adapterGamma` resolves every name to
+a `defaultGamma` specification (`adapterGamma_spec`). `int64Gamma` resolves it
+to the same specification's signature, but for its checked primitives with a
+delta and `faults` flag of its own. Both share `defaultGamma`'s signatures and
+literal types, and the proofs in `Progress.lean`
+(`defaultGamma_specification_preserves`, `defaultGamma_specification_total`)
+are stated for any registry with those literal types. So they apply to a
+typing under these registries directly, at any instance of a primitive's
+signature, including one whose row holds a quotation. For `int64Gamma`'s
+checked deltas the bridge is `int64Delta_some`: a checked delta either
+refuses or returns what the unchecked one returns. The checked primitives are
+declared `faults := true`, so totality does not cover them.
 -/
 
 namespace Firth.Logic
 open Firth.Interpreter Firth.ReferenceRun
-
-/-- A stack type built from base types alone, with no quotation. -/
-def StackType.baseOnly : StackType → Bool
-  | .row _ => true
-  | .snoc rest (.base _ _) => StackType.baseOnly rest
-  | .snoc _ (.quotation _ _ _) => false
-
-/-- Typing a stack of base types depends only on the registry's literal
-types. -/
-theorem stackTyping_transfer {gamma gamma' : Gamma} {dictionary : Dictionary}
-    (hLiteral : gamma.literalType = gamma'.literalType) :
-    ∀ {type : StackType} {stack : Stack}, StackType.baseOnly type = true →
-      StackTyping gamma dictionary stack type → StackTyping gamma' dictionary stack type
-  | .row _, _, _, h => by cases h; exact .empty
-  | .snoc rest (.base base usage), _, hBase, h => by
-      simp only [StackType.baseOnly] at hBase
-      cases h with
-      | cons valueType tailType =>
-        refine .cons ?_ (stackTyping_transfer hLiteral hBase tailType)
-        cases valueType with
-        | literal hType => exact .literal (hLiteral ▸ hType)
-        | world => exact .world
-  | .snoc _ (.quotation _ _ _), _, hBase, _ => by simp [StackType.baseOnly] at hBase
-
-/-- Every kernel primitive's input and output stack types are base types
-alone. -/
-theorem defaultGamma_baseOnly {name : Prim} {specification : PrimitiveSpec}
-    (h : defaultGamma.primitive name = some specification) :
-    StackType.baseOnly specification.input = true ∧
-      StackType.baseOnly specification.output = true := by
-  simp only [defaultGamma] at h
-  split at h <;> cases h <;> decide
 
 theorem adapterGamma_spec {name : Prim} {specification : PrimitiveSpec}
     (h : adapterGamma.primitive name = some specification) :
@@ -67,19 +40,13 @@ theorem adapterGamma_spec {name : Prim} {specification : PrimitiveSpec}
 preservation. -/
 theorem adapterGamma_primitivesWellFormed (dictionary : Dictionary) :
     PrimitivesWellFormed adapterGamma dictionary := by
-  obtain ⟨hPreserve, hTotal⟩ := defaultGamma_primitivesWellFormed dictionary
   constructor
-  · intro name specification stack result hName hTyped hDelta
+  · intro name specification σ stack result hName hTyped hDelta
     obtain ⟨kernel, hKernel⟩ := adapterGamma_spec hName
-    obtain ⟨hIn, hOut⟩ := defaultGamma_baseOnly hKernel
-    exact stackTyping_transfer (gamma := defaultGamma) (gamma' := adapterGamma) rfl hOut
-      (hPreserve kernel specification stack result hKernel
-        (stackTyping_transfer (gamma := adapterGamma) (gamma' := defaultGamma) rfl hIn hTyped) hDelta)
-  · intro name specification stack hName hFaults hTyped
+    exact defaultGamma_specification_preserves (gamma := adapterGamma) rfl hKernel σ hTyped hDelta
+  · intro name specification σ stack hName hFaults hTyped
     obtain ⟨kernel, hKernel⟩ := adapterGamma_spec hName
-    obtain ⟨hIn, _⟩ := defaultGamma_baseOnly hKernel
-    exact hTotal kernel specification stack hKernel hFaults
-      (stackTyping_transfer (gamma := adapterGamma) (gamma' := defaultGamma) rfl hIn hTyped)
+    exact defaultGamma_specification_total (gamma := adapterGamma) rfl hKernel σ hFaults hTyped
 
 /-- A checked delta returns only what the unchecked one returns. -/
 theorem int64Delta_some {primitive : Prim} {specification : PrimitiveSpec}
@@ -156,29 +123,24 @@ declared `faults := true`, so an overflow is a primitive fault, the one way
 `progress` lets a well-typed configuration stop. -/
 theorem int64Gamma_primitivesWellFormed (dictionary : Dictionary) :
     PrimitivesWellFormed int64Gamma dictionary := by
-  obtain ⟨hPreserve, hTotal⟩ := adapterGamma_primitivesWellFormed dictionary
   constructor
-  · intro name specification stack result hName hTyped hDelta
+  · intro name specification σ stack result hName hTyped hDelta
     simp only [int64Gamma, Option.map_eq_some_iff] at hName
     obtain ⟨base, hBase, rfl⟩ := hName
     obtain ⟨kernel, hKernel⟩ := adapterGamma_spec hBase
-    obtain ⟨hIn, hOut⟩ := defaultGamma_baseOnly hKernel
-    exact stackTyping_transfer (gamma := adapterGamma) (gamma' := int64Gamma) rfl hOut
-      (hPreserve name base stack result hBase
-        (stackTyping_transfer (gamma := int64Gamma) (gamma' := adapterGamma) rfl hIn hTyped)
-        (int64Delta_some hBase hDelta))
-  · intro name specification stack hName hFaults hTyped
+    exact defaultGamma_specification_preserves (gamma := int64Gamma) rfl hKernel σ hTyped
+      (int64Delta_some hBase hDelta)
+  · intro name specification σ stack hName hFaults hTyped
     simp only [int64Gamma, Option.map_eq_some_iff] at hName
     obtain ⟨base, hBase, rfl⟩ := hName
     simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not] at hFaults
     obtain ⟨hUnchecked, hBaseFaults⟩ := hFaults
     obtain ⟨kernel, hKernel⟩ := adapterGamma_spec hBase
-    obtain ⟨hIn, _⟩ := defaultGamma_baseOnly hKernel
     simp only [Int64Checked, not_or] at hUnchecked
     obtain ⟨hAdd, hSub, hMul, hDiv, hLen⟩ := hUnchecked
     simp only [int64Delta, hAdd, hSub, hMul, hDiv, hLen, if_false]
-    exact hTotal name base stack hBase hBaseFaults
-      (stackTyping_transfer (gamma := int64Gamma) (gamma' := adapterGamma) rfl hIn hTyped)
+    exact defaultGamma_specification_total (gamma := int64Gamma) rfl hKernel σ hBaseFaults
+      hTyped
 
 /-- A mutant of `int64Gamma` whose checked primitives keep the reference's
 `faults` flag. It is not well formed: `+` is declared total but refuses
@@ -192,7 +154,7 @@ def int64GammaUnflagged : Gamma :=
 theorem int64GammaUnflagged_not_total :
     ¬ PrimitivesTotal int64GammaUnflagged emptyDictionary := by
   intro hTotal
-  obtain ⟨result, hResult⟩ := hTotal "+" _
+  obtain ⟨result, hResult⟩ := hTotal "+" _ StackType.row
     [.literal (.int 1), .literal (.int 9223372036854775807)] rfl rfl
     (.cons (.literal rfl) (.cons (.literal rfl) .empty))
   have hRefused : checkedIntDelta (· + ·)

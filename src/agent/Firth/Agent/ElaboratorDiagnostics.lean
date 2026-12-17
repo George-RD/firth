@@ -1,4 +1,5 @@
 import agent.Firth.Agent.DiagnosticEnvelope
+import agent.Firth.Agent.WorldPrimitives
 import elaborator.Firth.Parser
 import elaborator.Firth.Erasure
 import elaborator.Firth.StackEffect
@@ -76,9 +77,10 @@ private def definitionShape : String :=
 
 /-- The primitives the agent language accepts beyond the kernel's
 `surfacePrimitives`, each with its typing scheme: `send`, which threads the
-linear `World` past a `Handle` and `Bytes`. This is the one table for them:
-`ElaborateAdapter.gammaTyping` and `gammaErasure` read their signatures from
-it, and `Lowering.targetPrimitive` refuses exactly these names. -/
+linear `World` past a `Handle` and `Bytes`. This is the one table of their
+schemes: `ElaborateAdapter.gammaTyping` and `gammaErasure` read their
+signatures from it. Its names are `worldPrimitives`
+(`worldPrimitiveSchemes_names`), which `Lowering.targetPrimitive` refuses. -/
 def worldPrimitiveSchemes : List (String × Firth.Elaborator.StackEffect.Scheme) :=
   let row : Firth.Elaborator.StackEffect.AStack := .row (.rigid "ρ")
   [("send",
@@ -104,8 +106,9 @@ def sourceTypes : List String :=
     (worldPrimitiveSchemes.flatMap fun entry =>
       stackBaseNames entry.2.input ++ stackBaseNames entry.2.output).eraseDups
 
-/-- The names in `worldPrimitiveSchemes`. -/
-def worldPrimitives : List String := worldPrimitiveSchemes.map (·.1)
+/-- The schemes are for exactly the `worldPrimitives`, in order: a scheme
+added without its name, or a name without its scheme, fails to build here. -/
+theorem worldPrimitiveSchemes_names : worldPrimitiveSchemes.map (·.1) = worldPrimitives := rfl
 
 /-- Every primitive a program can write: the kernel's `surfacePrimitives`,
 the one table the elaborator, the reference and the compiler share, then

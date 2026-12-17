@@ -2866,7 +2866,7 @@ theorem backward_adequacy
         | word name =>
             cases headTyping with
             | word hword =>
-                rcases hword with ⟨entry, hentry, hinput, houtput⟩
+                rcases hword with ⟨entry, σ, hentry, hinput, houtput⟩
                 simp [eraseAConfig, eraseProgram, eraseAtom, step, hentry] at hstep
                 rcases hstep with ⟨rfl, rfl⟩
                 rcases hdictionary name entry nextTag hentry with
@@ -2886,7 +2886,7 @@ theorem backward_adequacy
         | prim primitive =>
             cases headTyping with
             | prim hname =>
-                rename_i specification
+                rcases hname with ⟨specification, σ, hname, hinput, houtput⟩
                 cases hdelta : specification.delta (stack.map eraseValue) with
                 | none =>
                     simp [eraseAConfig, eraseProgram, eraseAtom, step,

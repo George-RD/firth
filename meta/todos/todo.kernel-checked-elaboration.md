@@ -41,6 +41,26 @@ not proved, for what the toolchain accepts.
 - The whole example corpus, the standard library and the R6 programs pass
   the kernel checker. A planted elaborator bug (an erased program whose
   declared effect is wrong) is caught by it.
+- Signatures with no row (`dec.kernel-row-instantiation`). A source
+  signature with no row, such as stdlib `core.example`'s
+  `( -- result:Int^many )`, has no kernel stack type, because every kernel
+  stack type ends in a row. Under the accepted (WORD) no encoding confines
+  such a word to the whole stack: `AtomTyping.word` does not read
+  `rowVariables`, and `σ` moves every row. With the free-row encoding of
+  `src/interpreter/FirthTypingTest.lean`, the kernel types `5 core.example`
+  under a deeper stack (`coreExample_called_deeper`), while the elaborator
+  refuses that call with `firth.type.word-input-mismatch`. The checker
+  states the mapping it uses for these signatures, and states that the
+  kernel is then wider than the elaborator for these words. That is safe:
+  preservation and progress hold for the wider judgement. It also states
+  what a planted elaborator bug can and cannot show here. An elaborator that
+  wrongly accepted a call to such a word under a deeper stack is not
+  guaranteed to be caught, because the kernel has a derivation for that
+  call. The checker's soundness guarantees a rejection only when the erased
+  program has no derivation at the effect checked, so a wrong type that
+  leaves the erased program and its declared effect derivable can pass.
+  Making the kernel match the elaborator instead would need a kernel change
+  under its own decision (AGENTS.md rule 7).
 - A run the guarantee covers starts from a typed configuration
   (`TypedConfig`): the starting stack is checked against the entry word's
   declared input before any executor starts, and a stack of other types is

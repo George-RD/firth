@@ -231,8 +231,8 @@ private theorem kernelSpec_isSome (name : String) :
 
 private theorem worldScheme_isSome (name : String) :
     (worldScheme name).isSome = worldPrimitives.contains name := by
-  unfold worldScheme worldPrimitives
-  rw [Option.isSome_map, find?_key_isSome]
+  unfold worldScheme
+  rw [Option.isSome_map, find?_key_isSome, worldPrimitiveSchemes_names]
 
 /-- Every scheme in `worldPrimitiveSchemes` is closed, so its erasure
 signature exists. -/
