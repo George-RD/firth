@@ -1,4 +1,5 @@
 import Firth.Interpreter
+import Firth.Registries
 import agent.Firth.Agent.JsonMembers
 import Lean.Data.Json
 
@@ -37,6 +38,15 @@ private def nat (context : String) : Json → Except String Nat
   | value => match value.getNat? with | .ok value => pure value | .error _ => err s!"{context}: expected nat"
 private def integer (context : String) : Json → Except String Int
   | value => match value.getInt? with | .ok value => pure value | .error _ => err s!"{context}: expected int"
+/-- An integer in the signed 64-bit range. The runner refuses any other, in a
+program literal, a sequence literal or a starting value, as the target does
+(the compiler's `firth.compile.unsupported-literal` and the target request
+check in `TargetRun.lean`), so no run starts from a value no VM run can hold
+(`dec.int64-arithmetic`). -/
+private def int64 (context : String) (value : Json) : Except String Int := do
+  let number ← integer context value
+  if Firth.Logic.InInt64 number then pure number
+  else err s!"{context}: integer outside the signed 64-bit range"
 private def bool (context : String) : Json → Except String Bool
   | .bool value => pure value | _ => err s!"{context}: expected bool"
 private def array (context : String) : Json → Except String (List Json)
@@ -53,12 +63,12 @@ private def usage : Json → Except String Usage
 private def literal (value : Json) : Except String Literal := do
   let values ← object "literal" value ["type", "value"] ["type"]
   match ← reqStr "literal" "type" values with
-  | "int" => .int <$> integer "literal.value" (← required "literal" "value" values)
+  | "int" => .int <$> int64 "literal.value" (← required "literal" "value" values)
   | "bool" => .bool <$> bool "literal.value" (← required "literal" "value" values)
   | "unit" => if (field "value" values).isSome then err "unit has value" else pure .unit
   | "seq-int" => do
       let items ← array "literal.value" (← required "literal" "value" values)
-      .intSeq <$> items.mapM (integer "literal.value[]")
+      .intSeq <$> items.mapM (int64 "literal.value[]")
   | "seq-bool" => do
       let items ← array "literal.value" (← required "literal" "value" values)
       .boolSeq <$> items.mapM (bool "literal.value[]")
@@ -123,19 +133,6 @@ private def marker (context : String) (values : List (String × Json)) : Except 
   if (← reqStr context "checking_state" values) != "checked" then err s!"{context}: checking unavailable"
   if (← reqStr context "proof_state" values) != "available" then err s!"{context}: proof unavailable"
 
-/-- The primitive registry the reference runner executes under: kernel
-programs name primitives by their surface names (`+`, `seq-int.at`), and this
-resolves each through `surfacePrimitives` to its `defaultGamma` entry.
-
-Public so that a kernel program exported to Lean (`src/exports/`) is reasoned
-about under exactly the registry the runner uses. -/
-def adapterGamma : Gamma :=
-  { defaultGamma with
-    primitive := fun primitive =>
-      match kernelPrimitive primitive with
-      | some kernel => defaultGamma.primitive kernel
-      | none => none }
-
 /-- The type every dictionary entry carries in the reference runner. `step`
 and `run` never read an entry's type, only its body; typing was already
 checked by the elaborator and is rechecked by the compiler. -/
@@ -176,13 +173,19 @@ mutual
     | _ => pure ()
 end
 
+/-- Decodes a run request. The runner executes under `Firth.Logic.int64Gamma`
+(`Firth/Registries.lean`): every primitive whose result can leave the signed
+64-bit range faults there, as the VM's does, and every integer literal and
+starting value outside that range is refused (`int64`). Gamma 0.10 is the first
+version run this way; a request for an earlier version, whose integers were
+unbounded, is refused rather than run differently. -/
 private def decodeRequest (value : Json) : Except String Request := do
   let values ← object "request" value
     ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel"]
     ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel"]
   let requestId ← nonempty "request_id" =<< reqStr "request" "request_id" values
   let version ← reqStr "request" "gamma_version" values
-  if version != "0.9" then err "unsupported gamma version"
+  if version != "0.10" then err "unsupported gamma version"
   let kernel ← object "checked_kernel" (← required "request" "checked_kernel" values)
     ["checking_state", "proof_state", "gamma_version", "program"]
     ["checking_state", "proof_state", "gamma_version", "program"]
@@ -199,14 +202,14 @@ private def decodeRequest (value : Json) : Except String Request := do
   let rec validateStack : Stack → Except String Unit
     | [] => pure ()
     | value :: rest => do
-        validateValue adapterGamma dictionary value
+        validateValue Firth.Logic.int64Gamma dictionary value
         validateStack rest
   validateStack initialStack
-  validateProgram adapterGamma dictionary body
+  validateProgram Firth.Logic.int64Gamma dictionary body
   for dictionaryBody in dictionaryBodies do
-    validateProgram adapterGamma dictionary dictionaryBody
+    validateProgram Firth.Logic.int64Gamma dictionary dictionaryBody
   let fuel ← reqNat "request" "fuel" values
-  pure { requestId, program := body, stack := initialStack, dictionary, gamma := adapterGamma, fuel }
+  pure { requestId, program := body, stack := initialStack, dictionary, gamma := Firth.Logic.int64Gamma, fuel }
 
 private structure TraceEntry where
   config : Config

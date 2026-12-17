@@ -224,9 +224,9 @@ theorem progress (gamma : Gamma) (dictionary : Dictionary) (costs : CostTable)
 /-! ### The shipped primitive table
 
 The argument is stated for any registry whose literal types are those of
-`defaultGamma`, so the reference runner's `adapterGamma` and the checked
-`int64Gamma` (`RegistryProgress.lean`) reuse it for their own typings,
-including typings at an instance whose row holds a quotation. -/
+`defaultGamma`, so the unbounded `adapterGamma` and the checked `int64Gamma`,
+the reference runner's registry (`RegistryProgress.lean`), reuse it for their
+own typings, including typings at an instance whose row holds a quotation. -/
 
 section DefaultLiterals
 

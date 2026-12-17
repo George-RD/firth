@@ -44,7 +44,7 @@ def weirdGamma : Gamma := { int64Gamma with primitive := fun _ => none }
 
 /-- Names an allowed registry, but the claim about the program is under
 another one and is `∨ True` besides. -/
-theorem registryOrTrue : adapterGamma = adapterGamma ∧
+theorem registryOrTrue : int64Gamma = int64Gamma ∧
     (sumToContract.Holds weirdGamma dictionary defaultCosts «sum-to».body ∨ True) :=
   ⟨rfl, .inr trivial⟩
 
@@ -56,6 +56,16 @@ theorem vacuousPrecondition : ∀ (n : Nat) (tail : Stack), (n : Int) < 0 →
     RunsWithin int64Gamma dictionary defaultCosts «sum-to».body
       (.literal (.int n) :: tail) (.literal (.int 0) :: tail) 0 0 :=
   fun n _ h => absurd h (by omega)
+
+/-- `sum-to`'s contract, proved honestly, under `adapterGamma`: the unbounded
+registry the reference runner no longer executes under (`dec.int64-arithmetic`).
+The audit allows `int64Gamma` alone, so no record certifies a result the
+runner and the VM refuse as an overflow. -/
+theorem uncheckedRegistry :
+    sumToContract.Holds adapterGamma dictionary defaultCosts «sum-to».body := by
+  intro args tail hpre
+  obtain ⟨steps, cost, hruns, hsteps, hcost⟩ := sum_to_contract args tail hpre
+  exact ⟨steps, cost, hruns.of_int64, hsteps, hcost⟩
 
 /-- `int64Gamma` under another name. The audit allows registries by name, so
 even a copy is refused: it could be edited without the allowlist changing. -/
@@ -76,19 +86,19 @@ theorem foreignDictionary :
 
 /-- A target theorem or `True`, which holds whatever the image does. Named as
 `sumTo`'s target in `refused.json`, it must refuse that contract. -/
-theorem targetOrTrue : Firth.Compiler.ContractTarget.TargetHolds sumToContract dictionary
-    (Firth.Compiler.ContractTarget.exportPrograms words) "sum-to" «sum-to».body ∨ True :=
+theorem targetOrTrue : Firth.Compiler.ContractTarget.TargetHolds sumToContract
+    (Firth.Compiler.ContractTarget.exportPrograms words) "sum-to" ∨ True :=
   .inr trivial
 
 /-- A target theorem under a hypothesis that cannot hold. -/
 theorem targetFalseHypothesis (h : 1 = 2) : Firth.Compiler.ContractTarget.TargetHolds sumToContract
-    dictionary (Firth.Compiler.ContractTarget.exportPrograms words) "sum-to" «sum-to».body :=
+    (Firth.Compiler.ContractTarget.exportPrograms words) "sum-to" :=
   absurd h (by decide)
 
 /-- `sumTo`'s real target theorem named for `abs`'s contract: about another
 word, contract and export, so not the statement the audit builds. -/
-theorem targetOtherWord : Firth.Compiler.ContractTarget.TargetHolds sumToContract dictionary
-    (Firth.Compiler.ContractTarget.exportPrograms words) "sum-to" «sum-to».body :=
+theorem targetOtherWord : Firth.Compiler.ContractTarget.TargetHolds sumToContract
+    (Firth.Compiler.ContractTarget.exportPrograms words) "sum-to" :=
   sumToTarget
 
 end Firth.ProofTests.Refused

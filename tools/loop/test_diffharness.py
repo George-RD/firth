@@ -133,25 +133,32 @@ class OracleTests(unittest.TestCase):
     def test_euclidean_division_by_hand(self):
         for left, right, quotient, remainder in ((7, 2, 3, 1), (-7, 2, -4, 1), (7, -2, -3, 1),
                                                  (-7, -2, 4, 1), (6, -3, -2, 0), (-1, 5, -1, 4),
-                                                 (h.MIN_INT, -1, 2**63, 0), (h.MIN_INT, 2, -(2**62), 0)):
+                                                 (h.MIN_INT, 2, -(2**62), 0), (h.MIN_INT, 1, h.MIN_INT, 0)):
             with self.subTest(left=left, right=right):
-                self.assertEqual(h.primitive("div", left, right, False), quotient)
-                self.assertEqual(h.primitive("mod", left, right, False), remainder)
-                self.assertEqual(h.primitive("mod", left, right, True), remainder)
+                self.assertEqual(h.primitive("div", left, right), quotient)
+                self.assertEqual(h.primitive("mod", left, right), remainder)
+        # The one quotient outside i64 faults; its remainder is 0.
+        self.assertEqual(h.primitive("mod", h.MIN_INT, -1), 0)
 
     def test_faults_by_hand(self):
-        for portable in (False, True):
-            for name in ("div", "mod"):
-                with self.assertRaises(h.Fault) as raised:
-                    h.primitive(name, 5, 0, portable)
-                self.assertEqual(raised.exception.operands, (5, 0))
+        for name in ("div", "mod"):
+            with self.assertRaises(h.Fault) as raised:
+                h.primitive(name, 5, 0)
+            self.assertEqual(raised.exception.operands, (5, 0))
+        # Both hosts fault outside i64 (dec.int64-arithmetic), leaving the
+        # operands on the stack as for a zero divisor.
         for name, left, right in (("div", h.MIN_INT, -1), ("+", h.MAX_INT, 1), ("-", h.MIN_INT, 1),
-                                  ("*", 2**32, 2**31), ("*", h.MIN_INT, -1)):
-            with self.subTest(name=name), self.assertRaises(h.Fault):
-                h.primitive(name, left, right, True)
-            self.assertIsInstance(h.primitive(name, left, right, False), int)
-        self.assertEqual(h.primitive("mod", h.MIN_INT, -1, True), 0)
-        self.assertEqual(h.primitive("*", -(2**32), 2**31, True), h.MIN_INT)
+                                  ("*", 2**32, 2**31), ("*", h.MIN_INT, -1), ("+", h.MIN_INT, -1),
+                                  ("-", h.MAX_INT, -1)):
+            with self.subTest(name=name, left=left, right=right):
+                with self.assertRaises(h.Fault) as raised:
+                    h.primitive(name, left, right)
+                self.assertEqual(raised.exception.operands, (left, right))
+        # The edges themselves are in range.
+        self.assertEqual(h.primitive("+", h.MAX_INT - 1, 1), h.MAX_INT)
+        self.assertEqual(h.primitive("-", h.MIN_INT + 1, 1), h.MIN_INT)
+        self.assertEqual(h.primitive("*", -(2**32), 2**31), h.MIN_INT)
+        self.assertEqual(h.primitive("div", h.MIN_INT, 1), h.MIN_INT)
 
     def test_every_fragment_has_a_meaning(self):
         # Each value is the fragment's rendered source worked by hand for n = 10.
@@ -163,38 +170,45 @@ class OracleTests(unittest.TestCase):
         self.assertEqual(set(cases), set(h.OPS))
         for op, value in cases.items():
             with self.subTest(op=op):
-                self.assertEqual(h.apply_step(h.Step(op, 3, 4, True), 10, True), value)
-        self.assertEqual(h.apply_step(h.Step("if", 3, 4, False), 10, True), 14)
-        self.assertEqual(h.apply_step(h.Step("less", 30, 4, False), 10, True), 14)
-        self.assertEqual(h.apply_step(h.Step("equal", 10, 4, False), 10, True), 2)
-        self.assertEqual(h.apply_step(h.Step("equal", 3, 4, False), 10, True), 6)
-        self.assertEqual(h.apply_step(h.Step("and", 3, 4, False), 10, True), 10)
-        self.assertEqual(h.apply_step(h.Step("and", 30, 4, True), 10, True), 10)
+                self.assertEqual(h.apply_step(h.Step(op, 3, 4, True), 10), value)
+        self.assertEqual(h.apply_step(h.Step("if", 3, 4, False), 10), 14)
+        self.assertEqual(h.apply_step(h.Step("less", 30, 4, False), 10), 14)
+        self.assertEqual(h.apply_step(h.Step("equal", 10, 4, False), 10), 2)
+        self.assertEqual(h.apply_step(h.Step("equal", 3, 4, False), 10), 6)
+        self.assertEqual(h.apply_step(h.Step("and", 3, 4, False), 10), 10)
+        self.assertEqual(h.apply_step(h.Step("and", 30, 4, True), 10), 10)
         # At equal values `<=` and `>=` hold and `>` does not.
-        self.assertEqual(h.apply_step(h.Step("at-most", 10, 4), 10, True), 14)
-        self.assertEqual(h.apply_step(h.Step("at-most", 11, 4), 10, True), 14)
-        self.assertEqual(h.apply_step(h.Step("greater", 10, 4), 10, True), 40)
-        self.assertEqual(h.apply_step(h.Step("greater", 11, 4), 10, True), 14)
-        self.assertEqual(h.apply_step(h.Step("at-least", 10, 4), 10, True), 40)
-        self.assertEqual(h.apply_step(h.Step("at-least", 11, 4), 10, True), 14)
+        self.assertEqual(h.apply_step(h.Step("at-most", 10, 4), 10), 14)
+        self.assertEqual(h.apply_step(h.Step("at-most", 11, 4), 10), 14)
+        self.assertEqual(h.apply_step(h.Step("greater", 10, 4), 10), 40)
+        self.assertEqual(h.apply_step(h.Step("greater", 11, 4), 10), 14)
+        self.assertEqual(h.apply_step(h.Step("at-least", 10, 4), 10), 40)
+        self.assertEqual(h.apply_step(h.Step("at-least", 11, 4), 10), 14)
 
     def test_fault_leaves_the_operands_above_the_prefix(self):
         case = case_of(9, h.Step("add", 1), h.Step("div", 0), h.Step("add", 1), prefix=(True, 4))
-        self.assertEqual(h.expected(case, True), ("trap", [True, 4, 10, 0]))
+        self.assertEqual(h.expected(case), ("trap", [True, 4, 10, 0]))
         case = case_of(h.MAX_INT, h.Step("add", 1), h.Step("sub", 2), prefix=(3,))
-        self.assertEqual(h.expected(case, False), ("success", [3, h.MAX_INT - 1]))
-        self.assertEqual(h.expected(case, True), ("trap", [3, h.MAX_INT, 1]))
+        self.assertEqual(h.expected(case), ("trap", [3, h.MAX_INT, 1]))
+        case = case_of(h.MAX_INT, h.Step("sub", 2), h.Step("add", 1), prefix=(3,))
+        self.assertEqual(h.expected(case), ("success", [3, h.MAX_INT - 1]))
 
     def test_expected_classes_pass_only_when_both_hosts_match(self):
         division = case_of(-7, h.Step("div", 2))
         self.assertEqual(judged(division, ("success", [-4]), ("success", [-4])), ("agreement", "agreement"))
         zero = case_of(7, h.Step("mod", 0))
         self.assertEqual(judged(zero, ("trap", [7, 0]), ("trap", [7, 0])), ("runtime-trap", "expected-trap"))
+        # An overflow is a fault both hosts raise, judged as a zero divisor is.
         overflow = case_of(h.MAX_INT, h.Step("add", 1), h.Step("sub", 2))
+        self.assertEqual(judged(overflow, ("trap", [h.MAX_INT, 1]), ("trap", [h.MAX_INT, 1])),
+                         ("runtime-trap", "expected-trap"))
+        self.assertEqual(h.PASSING, ("agreement", "expected-trap"))
+        # Planted: the reference left unbounded, as before dec.int64-arithmetic.
+        # Its run on past the overflow used to pass as an expected portable
+        # overflow; now it is a one-sided fault and the reference is wrong.
         self.assertEqual(judged(overflow, ("success", [h.MAX_INT - 1]), ("trap", [h.MAX_INT, 1])),
-                         ("portable-integer-overflow", "expected-portable-overflow"))
-        for kind in ("expected-trap", "expected-portable-overflow"):
-            self.assertIn(kind, h.PASSING)
+                         ("trap-mismatch", "oracle-mismatch"))
+        self.assertNotIn("expected-portable-overflow", h.PASSING)
 
     def test_planted_shared_bugs_are_caught(self):
         # Both hosts agree with each other on each of these, or differ only
@@ -223,10 +237,15 @@ class OracleTests(unittest.TestCase):
         self.assertEqual(judged(zero, ("trap", [7]), ("trap", [7])),  # fault leaves the wrong stack
                          ("runtime-trap", "oracle-mismatch"))
         edge = case_of(h.MIN_INT, h.Step("div", -1))
-        self.assertEqual(judged(edge, ("trap", [h.MIN_INT, -1]), ("trap", [h.MIN_INT, -1])),  # reference bounded
-                         ("runtime-trap", "oracle-mismatch"))
-        self.assertEqual(judged(edge, ("success", [2**63]), ("trap", [h.MIN_INT, -1]), "div"),
-                         ("portable-integer-overflow", "expected-portable-overflow"))
+        self.assertEqual(judged(edge, ("trap", [h.MIN_INT, -1]), ("trap", [h.MIN_INT, -1])),
+                         ("runtime-trap", "expected-trap"))
+        self.assertEqual(judged(edge, ("success", [2**63]), ("trap", [h.MIN_INT, -1]), "div"),  # reference unbounded
+                         ("trap-mismatch", "oracle-mismatch"))
+        self.assertEqual(judged(edge, ("success", [h.MIN_INT]), ("success", [h.MIN_INT])),  # both wrap
+                         ("agreement", "oracle-mismatch"))
+        wrap = case_of(h.MAX_INT, h.Step("add", 1))
+        self.assertEqual(judged(wrap, ("success", [h.MIN_INT]), ("success", [h.MIN_INT])),  # both wrap
+                         ("agreement", "oracle-mismatch"))
         boolean = case_of(1, h.Step("mul", 1), prefix=(True,))
         reference, target = observations()
         for observation in (reference, target):
@@ -239,10 +258,14 @@ class OracleTests(unittest.TestCase):
         for index in range(200):
             case = h.generate(0, index)
             operands.update(v for s in case.steps for v in (s.a, s.b))
-            outcomes.add((h.expected(case, False)[0], h.expected(case, True)[0]))
+            status, values = h.expected(case)
+            # A fault whose right operand is 0 is a zero divisor (`+`, `-` and
+            # `*` cannot leave the range with 0); any other is an overflow.
+            outcomes.add(status if status == "success" else
+                         "zero-divisor" if values[-1] == 0 else "overflow")
         self.assertTrue({h.MIN_INT, h.MAX_INT, -1, 0} <= operands)
         self.assertTrue(any(v < 0 for v in operands))
-        self.assertEqual(outcomes, {("success", "success"), ("success", "trap"), ("trap", "trap")})
+        self.assertEqual(outcomes, {"success", "zero-divisor", "overflow"})
 
     def test_generation_reaches_equal_values(self):
         # Each comparison fragment is generated with its literal equal to the
@@ -255,7 +278,7 @@ class OracleTests(unittest.TestCase):
                 if step.op in h.COMPARISONS and step.a == n:
                     met.add(step.op)
                 try:
-                    n = h.apply_step(step, n, False)
+                    n = h.apply_step(step, n)
                 except h.Fault:
                     break
         self.assertEqual(met, set(h.COMPARISONS))
@@ -323,14 +346,16 @@ class ComparisonTests(unittest.TestCase):
         target["trap"] = "type-mismatch"
         self.assertEqual(h.compare(reference, target, 8).kind, "trap-mismatch")
 
-    def test_target_integer_overflow_is_explicit(self):
+    def test_a_one_sided_overflow_is_a_trap_mismatch(self):
+        # Planted: an unbounded reference that runs past `MAX 1 +` where the
+        # VM faults. Both hosts fault outside i64, so this is never a pass.
         reference, target = observations()
         reference["stack"] = [{"kind": "literal", "literal": {"type": "int", "value": h.MAX_INT + 1}}]
         operands = h.encode([h.MAX_INT, 1])
         reference.update(trace=[reference_event(0, operands, next_primitive="+")], cost={"total": 1, "steps": 1})
         target.update(status="trap", trap="primitive-fault", stack=operands, trace=[target_event(0, operands)],
                       cost={"total": 1, "kernel": 1, "steps": 1})
-        self.assertEqual(h.compare(reference, target, 8).kind, "portable-integer-overflow")
+        self.assertEqual(h.compare(reference, target, 8).kind, "trap-mismatch")
 
     def test_faults_are_compared_up_to_the_fault(self):
         # `7 0 mod`: the reference stops before `mod` after two charged pushes;
@@ -360,19 +385,19 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(faulted(detour)[0], "trace-mismatch")
         self.assertEqual(faulted(detour)[1], "trace-mismatch")
 
-    def test_an_overflow_must_follow_the_reference_up_to_the_fault(self):
-        # `MAX 1 +` then `2 -`: the VM faults at `+` with MAX 1 on the stack;
-        # the reference runs on and leaves MAX - 1.
+    def test_an_overflow_must_be_compared_up_to_the_fault(self):
+        # `MAX 1 +` then `2 -`: both hosts fault at `+` with MAX 1 on the
+        # stack. The reference stops before `+` after two charged steps; the VM
+        # also charges the faulting `+`.
         top, both = h.encode([h.MAX_INT]), h.encode([h.MAX_INT, 1])
         case = case_of(h.MAX_INT, h.Step("add", 1), h.Step("sub", 2))
-        reference_trace = [reference_event(0, []), reference_event(1, top), reference_event(2, both, next_primitive="+"),
-                           reference_event(3, h.encode([h.MAX_INT + 1])),
-                           reference_event(4, h.encode([h.MAX_INT + 1, 2]))]
+        reference_trace = [reference_event(0, []), reference_event(1, top)]
 
-        def overflowed(target_trace, stack=both, kernel=None):
+        def overflowed(target_trace, stack=both, kernel=None, reference_cost=None):
             reference, target = observations()
-            reference.update(stack=h.encode([h.MAX_INT - 1]), trace=copy.deepcopy(reference_trace),
-                             cost={"total": 5, "steps": 5})
+            reference.update(status="trap", trap="primitive-fault", stack=both,
+                             trace=copy.deepcopy(reference_trace),
+                             cost={"total": 2, "steps": 2} if reference_cost is None else reference_cost)
             kernel = len(target_trace) if kernel is None else kernel
             target.update(status="trap", trap="primitive-fault", stack=stack, trace=target_trace,
                           cost={"total": kernel, "kernel": kernel, "steps": len(target_trace)})
@@ -380,25 +405,24 @@ class ComparisonTests(unittest.TestCase):
             return result.kind, h.judge(case, reference, target, result).kind
 
         right = [target_event(0, []), target_event(1, top), target_event(2, both)]
-        self.assertEqual(overflowed(right), ("portable-integer-overflow", "expected-portable-overflow"))
+        self.assertEqual(overflowed(right), ("runtime-trap", "expected-trap"))
         # Planted: the VM took a different path to the same operands.
         detour = [target_event(0, []), target_event(1, h.encode([1])), target_event(2, both)]
         self.assertEqual(overflowed(detour), ("trace-mismatch", "trace-mismatch"))
         # Planted: a pure program that touched the World on either host.
         for side, world in ((0, {"ids": [1]}), (1, {"bytes": [1]})):
             reference, target = observations()
-            reference.update(stack=h.encode([h.MAX_INT - 1]), trace=copy.deepcopy(reference_trace),
-                             cost={"total": 5, "steps": 5})
+            reference.update(status="trap", trap="primitive-fault", stack=both,
+                             trace=copy.deepcopy(reference_trace), cost={"total": 2, "steps": 2})
             target.update(status="trap", trap="primitive-fault", stack=both, trace=copy.deepcopy(right),
                           cost={"total": 3, "kernel": 3, "steps": 3})
             (reference, target)[side]["world_observation"] = world
             self.assertEqual(h.compare(reference, target, 8).kind, "invalid-observation")
         # Planted: the VM's stack at the fault is not the reference's there.
-        self.assertEqual(overflowed(right, h.encode([h.MAX_INT, 2]))[0], "stack-mismatch")
-        # Planted: the VM faults a step early, at the push of 1. Its run is a
-        # true prefix of the reference's, but that push cannot overflow.
+        self.assertEqual(overflowed(right, h.encode([h.MAX_INT, 2])), ("stack-mismatch", "oracle-mismatch"))
+        # Planted: the VM faults a step early, at the push of 1.
         early = [target_event(0, []), target_event(1, top)]
-        self.assertEqual(overflowed(early, top), ("trace-mismatch", "oracle-mismatch"))
+        self.assertEqual(overflowed(early, top), ("stack-mismatch", "oracle-mismatch"))
         # Planted: one step charged differently, the reported total unchanged,
         # so only the per-event charge check can name it.
         charged = [target_event(0, []), target_event(1, top, kernel_cost=2), target_event(2, both)]
@@ -406,35 +430,29 @@ class ComparisonTests(unittest.TestCase):
         # Planted: every event right, the reported kernel cost not the sum of
         # the reference's charges up to the fault.
         self.assertEqual(overflowed(right, kernel=4)[0], "kernel-cost-mismatch")
-        # Planted: the VM follows the reference step for step and faults
-        # after the reference's last step.
-        longer = [target_event(i, event["stack"]) for i, event in enumerate(reference_trace)]
-        longer.append(target_event(len(longer), h.encode([h.MAX_INT - 1])))
-        self.assertEqual(overflowed(longer, h.encode([h.MAX_INT - 1]))[0], "trace-mismatch")
+        # Planted: the VM faults a step later with the same operands.
+        late = right + [target_event(3, both)]
+        self.assertEqual(overflowed(late)[0], "kernel-cost-mismatch")
         # Planted: the reference's cost report is malformed or incomplete.
-        for cost in ("bad", {"total": 5}, {"total": -1, "steps": 5}):
-            reference, target = observations()
-            reference.update(stack=h.encode([h.MAX_INT - 1]), trace=copy.deepcopy(reference_trace), cost=cost)
-            target.update(status="trap", trap="primitive-fault", stack=both, trace=copy.deepcopy(right),
-                          cost={"total": 3, "kernel": 3, "steps": 3})
-            self.assertEqual(h.compare(reference, target, 8).kind, "invalid-observation")
+        for cost in ("bad", {"total": 2}, {"total": -1, "steps": 2}, {"total": 2, "steps": True}):
+            with self.subTest(cost=cost):
+                self.assertEqual(overflowed(right, reference_cost=cost)[0], "invalid-observation")
 
     def test_an_overflow_must_fault_on_the_step_that_overflows(self):
         # `MAX 1 div 1 +`: `div` leaves MAX, and only the later `+` overflows.
         # A VM that faults on `div` stops with MAX 1 on its stack, the very
-        # operands the oracle expects at the `+`, and its run is a true prefix
-        # of the reference's, so only the faulting step can name it.
+        # operands both hosts hold at the `+`, so the stack at the fault alone
+        # cannot name it; the kernel cost and the traces up to the fault do.
         top, both = h.encode([h.MAX_INT]), h.encode([h.MAX_INT, 1])
         case = case_of(h.MAX_INT, h.Step("div", 1), h.Step("add", 1))
-        self.assertEqual(h.expected(case, True), ("trap", [h.MAX_INT, 1]))
+        self.assertEqual(h.expected(case), ("trap", [h.MAX_INT, 1]))
         reference_trace = [reference_event(0, []), reference_event(1, top),
-                           reference_event(2, both, next_primitive="div"), reference_event(3, top),
-                           reference_event(4, both, next_primitive="+")]
+                           reference_event(2, both, next_primitive="div"), reference_event(3, top)]
 
         def overflowed(target_trace):
             reference, target = observations()
-            reference.update(stack=h.encode([h.MAX_INT + 1]), trace=copy.deepcopy(reference_trace),
-                             cost={"total": 5, "steps": 5})
+            reference.update(status="trap", trap="primitive-fault", stack=both,
+                             trace=copy.deepcopy(reference_trace), cost={"total": 4, "steps": 4})
             target.update(status="trap", trap="primitive-fault", stack=both, trace=target_trace,
                           cost={"total": len(target_trace), "kernel": len(target_trace),
                                 "steps": len(target_trace)})
@@ -442,23 +460,9 @@ class ComparisonTests(unittest.TestCase):
             return result.kind, h.judge(case, reference, target, result).kind
 
         events = [target_event(i, event["stack"]) for i, event in enumerate(reference_trace)]
-        self.assertEqual(overflowed(events), ("portable-integer-overflow", "expected-portable-overflow"))
+        self.assertEqual(overflowed(events + [target_event(4, both)]), ("runtime-trap", "expected-trap"))
         # Planted: the VM faults on the `div`, which stays in range.
-        self.assertEqual(overflowed(events[:3]), ("trace-mismatch", "trace-mismatch"))
-        # The step at the fault must be a primitive that can overflow, applied
-        # to two integers whose documented result leaves the signed range.
-        for program, stack, verdict in (
-                ([{"kind": "prim", "name": "+"}], both, True),
-                ([{"kind": "prim", "name": "-"}], both, False),
-                ([{"kind": "prim", "name": "mod"}], h.encode([h.MIN_INT, -1]), False),
-                ([{"kind": "prim", "name": "div"}], h.encode([h.MIN_INT, -1]), True),
-                ([{"kind": "prim", "name": "div"}], h.encode([h.MAX_INT, 0]), False),
-                ([{"kind": "call"}], both, False),
-                ([], both, False),
-                ([{"kind": "prim", "name": "+"}], top, False),
-                ([{"kind": "prim", "name": "+"}], h.encode([True, h.MAX_INT]), False)):
-            with self.subTest(program=program, stack=stack):
-                self.assertEqual(h.overflows({"stack": stack, "program": program}), verdict)
+        self.assertEqual(overflowed(events[:3]), ("kernel-cost-mismatch", "kernel-cost-mismatch"))
 
     def test_per_event_trace_differences_have_their_own_failure_class(self):
         one, two = h.gate.initial_values([1, 2])
@@ -565,7 +569,7 @@ class ExecutionTests(unittest.TestCase):
                 stack=None):
         # Both fake hosts answer with the stack the case is expected to leave,
         # so these plumbing tests reach the comparison rather than the oracle.
-        status, values = h.expected(h.generate(0, 0), portable=True)
+        status, values = h.expected(h.generate(0, 0))
         assert status == "success"
         (Path(directory) / "stack.json").write_text(json.dumps(h.encode(values) if stack is None else stack))
         path = Path(directory) / "adapter.py"
@@ -610,9 +614,9 @@ print(json.dumps(response))
             ({"elaborate_mode": "error"}, "elaboration-rejected", "elaborate", 1),
             ({"compiler_mode": "error"}, "compiler-rejected", "compile", 3),
             ({"target_mode": "mismatch"}, "kernel-cost-mismatch", "compare", 4),
-            # The fake reference's step at the VM's fault is no overflow, so
-            # the trapping VM is named before the oracle is asked.
-            ({"target_mode": "trap"}, "trace-mismatch", "compare", 4),
+            # A VM that faults where the reference succeeds is a one-sided
+            # fault, and the oracle names the VM as the host that is wrong.
+            ({"target_mode": "trap"}, "oracle-mismatch", "oracle", 4),
             ({"target_mode": "malformed"}, "invalid-observation", "compare", 4)):
             with self.subTest(kwargs=kwargs), tempfile.TemporaryDirectory() as directory:
                 result = h.Executor(self.fixture(directory, **kwargs))(h.generate(0, 0))

@@ -38,36 +38,35 @@ re-elaborated.
 
 `expected()` in `harness.py` is an oracle written from the documented meaning
 of each fragment, not from either host: division is Euclidean (the remainder is
-never negative), a zero divisor faults, the reference's integers are unbounded
-and the portable VM faults when `+`, `-`, `*` or `div` leaves the signed 64-bit
-range. For each host it gives the final stack, or the fault with the faulting
-primitive's two operands left above the row input. Each host must match it
+never negative), a zero divisor faults, and `+`, `-`, `*` or `div` faults when
+its result leaves the signed 64-bit range. That meaning is the same on both
+hosts: the reference interpreter runs under the checked registry, as the VM
+does (`dec.int64-arithmetic`). It gives the final stack, or the fault with the
+faulting primitive's two operands left above the row input. Each host must match it
 exactly; otherwise the case is `oracle-mismatch`, naming the host. This catches
 a bug the reference and the VM share, which host agreement cannot (rule 10 in
 `AGENTS.md`). Its hand-worked checks and planted shared bugs (truncating
 division, a signed remainder, swapped operands, a reversed `<`, `<=`
 computed as `<`, `>` as `>=` and `>=` as `>` at equal values, a VM that
-returns 0 for a zero divisor, a bounded reference) are in
-`tools/loop/test_diffharness.py`.
+returns 0 for a zero divisor, an unbounded reference, both hosts wrapping on
+overflow) are in `tools/loop/test_diffharness.py`.
 
-Three outcomes pass, each only when both hosts match the oracle:
+Two outcomes pass, each only when both hosts match the oracle:
 
 - `agreement`: both succeed, and stacks, kernel cost and traces match.
-- `expected-trap`: both fault where the oracle says a zero divisor faults,
-  and up to the fault the stacks, kernel cost and traces match, after the VM's
-  charge for the faulting instruction is removed. The stack at the fault alone
-  cannot tell the right step from an earlier one that leaves the same operands.
-- `expected-portable-overflow`: the reference succeeds with its unbounded
-  result and the VM faults at the first primitive that leaves the 64-bit range.
-  The VM's run, less its faulting instruction, must be a prefix of the
-  reference's: the same charge and stack at each kernel step, its stack at the
-  fault equal to the reference's before that step, and its kernel cost the sum
-  of the reference's charges up to it. The reference's step there must apply
-  `+`, `-`, `*` or `div` to two integers whose documented result leaves the
-  range, so a VM that faults earlier on the same operands (`MAX 1 div 1 +`
-  faulting at `div`) is a `trace-mismatch`. The reference's cost report is
-  validated as on success. This is the documented difference between the two
-  hosts, not an agreement.
+- `expected-trap`: both fault where the oracle says a zero divisor or an
+  overflow faults, and up to the fault the stacks, kernel cost and traces
+  match, after the VM's charge for the faulting instruction is removed; both
+  cost reports and the world observations are validated as on success. The
+  stack at the fault alone cannot tell the right step from an earlier one that
+  leaves the same operands: a VM that faults on the `div` of `MAX 1 div 1 +`
+  holds the operands both hosts hold at the `+`, and is a
+  `kernel-cost-mismatch`.
+
+A fault on one host only, an overflow the reference runs past included, is a
+`trap-mismatch`, and the oracle then names the host that is wrong. Before
+`dec.int64-arithmetic` the reference's integers were unbounded and such a run
+passed as `expected-portable-overflow`; that class is retired.
 
 Raw VM cost may differ. Both hosts exhausting fuel is
 `bounded-fuel-inconclusive`, not agreement. One-sided exhaustion, a trap the

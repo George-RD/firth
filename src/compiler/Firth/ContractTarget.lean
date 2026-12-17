@@ -12,9 +12,12 @@ target semantics running an image that publishes every exported word as
 `lowerProgram` lowers it: from a stack that stands for the contract's input and
 with at least the contract's step bound as fuel, the target halts with a stack
 that stands for the contract's output, at a kernel cost within the contract's
-cost bound. The stated exceptions are those of `compileWords_correct`: the
-target exceeds its 256-frame call-depth bound, or the run takes the length of a
-sequence with 2^63 or more elements.
+cost bound. The one stated exception is that of `compileWords_correct`: the
+target exceeds its 256-frame call-depth bound, a VM resource limit the
+interpreter does not model. No integer result needs an exception: `int64Gamma`
+faults wherever the target traps on a value outside i64, the length of a
+sequence of 2^63 or more elements included, so a contract proved under it
+already rules those runs out (`dec.int64-arithmetic`).
 
 `PublishesLowering` is what the gate can check of the image the VM is given:
 each exported word published under the name `nameMapOf` gives it, with the code
@@ -45,24 +48,20 @@ def PublishesLowering (M : List (String × String)) (words : List (String × Fir
     image.find? (·.name == target) = some w ∧
     lowerProgram { word := p.1, words := M } p.2 = .ok w.code
 
-/-- What the target does with `word`, whose body is `body`, under `contract`:
-for every image that publishes the lowering of `words`, running `word`'s target
+/-- What the target does with `word` under `contract`: for every image that publishes the lowering of `words`, running `word`'s target
 name from a stack that stands for the contract's input, given at least the
 contract's step bound as fuel, halts with a stack that stands for its output at
 a kernel cost within its cost bound, unless the target exceeds its call-depth
-bound or the run takes the length of a sequence too long for an `i64`. -/
-def TargetHolds (contract : Firth.Logic.WordContract) (D : Firth.Interpreter.Dictionary)
-    (words : List (String × Firth.Interpreter.Program)) (word : String)
-    (body : Firth.Interpreter.Program) : Prop :=
+bound. -/
+def TargetHolds (contract : Firth.Logic.WordContract)
+    (words : List (String × Firth.Interpreter.Program)) (word : String) : Prop :=
   ∀ M image, nameMapOf (words.map (·.1)) = .ok M → PublishesLowering M words image →
     ∃ target, M.find? (fun e => e.1 == word) = some (word, target) ∧
       ∀ (args : contract.Args) tail stack fuel, contract.pre args →
         ListRel (ValRel M) (contract.input args ++ tail) stack → contract.steps args ≤ fuel →
         (∃ s m', execute image target stack fuel = .halted s m' ∧
             ListRel (ValRel M) (contract.output args ++ tail) s ∧ m'.cost.kernel ≤ contract.cost args) ∨
-          (∃ m', execute image target stack fuel = .trapped .callDepthExceeded m') ∨
-          (∃ cfg n k, Firth.Logic.Reaches Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts
-              ⟨contract.input args ++ tail, body⟩ cfg n k ∧ LenOverflowAt cfg)
+          (∃ m', execute image target stack fuel = .trapped .callDepthExceeded m')
 
 /-- An image that publishes the lowering of `words` stands for a dictionary
 that gives each of them its body. -/
@@ -90,7 +89,7 @@ theorem targetHolds_of_holds {contract : Firth.Logic.WordContract} {D : Firth.In
     {words : List (String × Firth.Interpreter.Program)} {word : String} {body : Firth.Interpreter.Program}
     (hH : contract.Holds Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts body)
     (hD : ∀ p ∈ words, ∃ e, D p.1 = some e ∧ e.body = p.2) (hmem : (word, body) ∈ words) :
-    TargetHolds contract D words word body := by
+    TargetHolds contract words word := by
   intro M image hM himage
   have hI := imageRel_of_publishes hD hM himage
   obtain ⟨target, w, hfind, hw, hlower⟩ := himage _ hmem
@@ -101,9 +100,8 @@ theorem targetHolds_of_holds {contract : Firth.Logic.WordContract} {D : Firth.In
   have hrun := hruns .empty
   rw [Firth.Logic.programAppend_empty] at hrun
   rcases execute_of_reaches hI hw hcode hS hrun (Nat.le_trans hsteps hfuel) with
-    ⟨s, m', hex, hrel, hk⟩ | h | h
+    ⟨s, m', hex, hrel, hk⟩ | h
   · exact .inl ⟨s, m', hex, hrel, hk ▸ hcost⟩
-  · exact .inr (.inl h)
-  · exact .inr (.inr h)
+  · exact .inr h
 
 end Firth.Compiler.ContractTarget

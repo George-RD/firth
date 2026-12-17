@@ -119,7 +119,7 @@ def isLiteral : Value → Bool
 
 /-! ## Primitives
 
-The registry the compiler can target: target Gamma version 9 without the
+The registry the compiler can target: target Gamma version 10 without the
 `World` primitives. Each entry lists its operand kinds bottom-first and acts
 on the top-first stack. Every primitive costs one unit, the text primitives
 included, whatever the length of their operands. -/

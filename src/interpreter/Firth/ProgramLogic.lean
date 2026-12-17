@@ -338,82 +338,18 @@ theorem induction_on_measure {α : Sort _} (size : α → Nat) {P : α → Prop}
 /-!
 ## Registries
 
-`adapterGamma` is the reference runner's registry. `int64Gamma` is the same
-registry with `+`, `-`, `*` and `div` faulting outside i64, as the VM's do (see the
-Overflow section). `ReferenceRegistry` holds for both: they agree on literals
-and on every other primitive, so the literal and non-arithmetic primitive
+`int64Gamma` is the reference runner's registry: `adapterGamma` with `+`, `-`,
+`*`, `div`, `text.len`, `seq-int.len` and `seq-bool.len` faulting on a result
+outside i64, as the VM's do (both are defined in `Firth/Registries.lean`; see
+the Overflow section). `ReferenceRegistry` holds for both: they agree on
+literals and on every other primitive, so the literal and unchecked primitive
 lemmas below hold under either.
 -/
 
 section Registries
 open Firth.ReferenceRun
 
-/-- The VM's signed 64-bit range. -/
-def InInt64 (value : Int) : Prop := -9223372036854775808 ≤ value ∧ value ≤ 9223372036854775807
-
-instance (value : Int) : Decidable (InInt64 value) := by
-  unfold InInt64; exact inferInstance
-
-/-- A binary integer primitive that faults when its result leaves i64. -/
-def checkedIntDelta (operation : Int → Int → Int) : Stack → Option Stack
-  | .literal (.int right) :: .literal (.int left) :: rest =>
-      if InInt64 (operation left right) then
-        some (.literal (.int (operation left right)) :: rest)
-      else none
-  | _ => none
-
-/-- Euclidean division that faults on a zero divisor, as the reference's does,
-and also when the quotient leaves i64. The only such quotient is
-`-2^63 div -1`. -/
-def checkedDivDelta : Stack → Option Stack
-  | .literal (.int right) :: .literal (.int left) :: rest =>
-      if right = 0 then none
-      else if InInt64 (left / right) then some (.literal (.int (left / right)) :: rest)
-      else none
-  | _ => none
-
-/-- The length of a text, faulting when it leaves i64, as the VM's does. No
-text the VM can hold is that long, so this is a fault in principle only; it
-is declared so that `text.len` needs no exception in the compiler's
-correctness theorem (unlike `seq-int.len`, see `LenOverflow`). -/
-def checkedTextLenDelta : Stack → Option Stack
-  | .literal (.text bytes) :: rest =>
-      if InInt64 bytes.length then some (.literal (.int bytes.length) :: rest) else none
-  | _ => none
-
-/-- The delta `int64Gamma` gives a surface primitive whose reference delta is
-`delta`. -/
-def int64Delta (primitive : Prim) (delta : Stack → Option Stack) : Stack → Option Stack :=
-  if primitive = "+" then checkedIntDelta (· + ·)
-  else if primitive = "-" then checkedIntDelta (· - ·)
-  else if primitive = "*" then checkedIntDelta (· * ·)
-  else if primitive = "div" then checkedDivDelta
-  else if primitive = "text.len" then checkedTextLenDelta
-  else delta
-
-/-- Whether `int64Gamma` checks a surface primitive for i64 overflow. `mod`
-is not checked: its result lies between 0 and its divisor. -/
-def Int64Checked (primitive : Prim) : Prop :=
-  primitive = "+" ∨ primitive = "-" ∨ primitive = "*" ∨ primitive = "div" ∨
-    primitive = "text.len"
-
-instance (primitive : Prim) : Decidable (Int64Checked primitive) := by
-  unfold Int64Checked; exact inferInstance
-
-/-- The reference registry with `+`, `-`, `*`, `div` and `text.len` checked for
-i64 overflow.
-The checked primitives are declared `faults := true`, since an overflow is a
-primitive fault on a well-typed stack, as the VM's trap is. Progress and
-preservation hold for this registry (`int64Gamma_primitivesWellFormed` and
-`int64Gamma_progress` in `Firth/RegistryProgress.lean`). -/
-def int64Gamma : Gamma :=
-  { adapterGamma with
-    primitive := fun primitive => (adapterGamma.primitive primitive).map fun specification =>
-      { specification with
-        delta := int64Delta primitive specification.delta
-        faults := decide (Int64Checked primitive) || specification.faults } }
-
-/-- The checked arithmetic of `int64Gamma` is declared as faulting. -/
+/-- The checked primitives of `int64Gamma` are declared as faulting. -/
 theorem int64Gamma_checked_faults {primitive : Prim} {specification : PrimitiveSpec}
     (hChecked : Int64Checked primitive)
     (hSpec : int64Gamma.primitive primitive = some specification) :
@@ -422,8 +358,8 @@ theorem int64Gamma_checked_faults {primitive : Prim} {specification : PrimitiveS
   rcases hSpec with ⟨_, _, rfl⟩
   simp [hChecked]
 
-/-- A registry that agrees with the reference runner's on literal types and on
-every primitive other than `+`, `-`, `*`, `div` and `text.len`. -/
+/-- A registry that agrees with `adapterGamma` on literal types and on every
+primitive `int64Gamma` does not check (`Int64Checked`). -/
 class ReferenceRegistry (gamma : Gamma) : Prop where
   literalType : gamma.literalType = defaultGamma.literalType
   primitive : ∀ primitive : Prim, ¬ Int64Checked primitive →
@@ -437,20 +373,24 @@ instance : ReferenceRegistry int64Gamma where
   literalType := rfl
   primitive primitive hChecked := by
     simp only [Int64Checked, not_or] at hChecked
-    obtain ⟨hAdd, hSub, hMul, hDiv, hLen⟩ := hChecked
+    obtain ⟨hAdd, hSub, hMul, hDiv, hLen, hIntLen, hBoolLen⟩ := hChecked
     cases h : adapterGamma.primitive primitive with
     | none => simp [int64Gamma, h]
     | some specification =>
-        simp [int64Gamma, h, int64Delta, Int64Checked, hAdd, hSub, hMul, hDiv, hLen]
+        simp [int64Gamma, h, int64Delta, Int64Checked, hAdd, hSub, hMul, hDiv, hLen, hIntLen,
+          hBoolLen]
 
 end Registries
 
 /-!
 ## Primitives under the reference runner's registry
 
-Kernel programs name primitives by their surface names, and the reference
-runner resolves them through `Firth.ReferenceRun.adapterGamma`. One lemma per
-primitive states its effect under that registry.
+Kernel programs name primitives by their surface names, resolved through
+`Firth.ReferenceRun.adapterGamma` and, in the reference runner, through its
+checked restriction `int64Gamma`. One lemma per primitive states its effect:
+under any `ReferenceRegistry` for an unchecked primitive, and under
+`adapterGamma` for a checked one, whose `int64Gamma` form is in the Overflow
+section.
 -/
 
 section Primitives
@@ -556,11 +496,13 @@ theorem runs_intSeq_empty (tail : Stack) :
       (.literal (.intSeq []) :: tail) 1 (costs.primitive "seq-int.empty") :=
   runs_prim (registry_prim (kernel := "intSeqEmpty") (by decide) rfl rfl) rfl
 
+/-- `seq-int.len` under the unbounded registry. Under `int64Gamma` it also
+needs the length in i64 (`runs_intSeq_len_int64`). -/
 theorem runs_intSeq_len (values : List Int) (tail : Stack) :
-    Runs gamma dictionary costs (.cons (.prim "seq-int.len") .empty)
+    Runs adapterGamma dictionary costs (.cons (.prim "seq-int.len") .empty)
       (.literal (.intSeq values) :: tail) (.literal (.int values.length) :: tail) 1
       (costs.primitive "seq-int.len") :=
-  runs_prim (registry_prim (kernel := "intSeqLen") (by decide) rfl rfl) rfl
+  runs_prim (adapter_prim (kernel := "intSeqLen") rfl rfl) rfl
 
 /-- `seq-int.at` at an index inside the sequence. Outside it the primitive
 faults, and no `Runs` fact holds. -/
@@ -583,11 +525,13 @@ theorem runs_boolSeq_empty (tail : Stack) :
       (.literal (.boolSeq []) :: tail) 1 (costs.primitive "seq-bool.empty") :=
   runs_prim (registry_prim (kernel := "boolSeqEmpty") (by decide) rfl rfl) rfl
 
+/-- `seq-bool.len` under the unbounded registry; see
+`runs_boolSeq_len_int64`. -/
 theorem runs_boolSeq_len (values : List Bool) (tail : Stack) :
-    Runs gamma dictionary costs (.cons (.prim "seq-bool.len") .empty)
+    Runs adapterGamma dictionary costs (.cons (.prim "seq-bool.len") .empty)
       (.literal (.boolSeq values) :: tail) (.literal (.int values.length) :: tail) 1
       (costs.primitive "seq-bool.len") :=
-  runs_prim (registry_prim (kernel := "boolSeqLen") (by decide) rfl rfl) rfl
+  runs_prim (adapter_prim (kernel := "boolSeqLen") rfl rfl) rfl
 
 /-- `seq-bool.at` at an index inside the sequence. -/
 theorem runs_boolSeq_at {values : List Bool} {index : Nat} {value : Bool} (tail : Stack)
@@ -710,15 +654,17 @@ end Primitives
 /-!
 ## Overflow
 
-The VM's integers are signed 64-bit and `+`, `-`, `*` and `div` trap on
-overflow (for `div`, only `-2^63 div -1`), while the reference interpreter's
-`Int` is unbounded. `int64Gamma` is the reference registry with those four
-primitives faulting outside the i64 range, as the VM's do. A `Runs` fact under `int64Gamma` therefore also says that no
-arithmetic step overflowed, and `Runs.of_int64` recovers the same fact under
-`adapterGamma`. Literals need no check: the compiler refuses an out-of-range
-literal, and `seq-int.len` of a sequence the VM can hold fits in i64.
-`text.len` is checked too, so that the compiler's correctness theorem needs
-no exception for it.
+The VM's integers are signed 64-bit: `+`, `-`, `*` and `div` trap on overflow
+(for `div`, only `-2^63 div -1`), and `text.len`, `seq-int.len` and
+`seq-bool.len` trap on a length that is not an i64. `int64Gamma`, the registry
+the reference runner executes under, faults on exactly those, while
+`adapterGamma` computes on Lean's unbounded `Int`. A `Runs` fact under
+`int64Gamma` therefore also says that no step overflowed, and `Runs.of_int64`
+recovers the same fact under `adapterGamma`. Literals and starting values need
+no check here: the compiler and the reference runner refuse one outside i64
+(`firth.compile.unsupported-literal`, `ReferenceRun.decodeRequest`). Because
+every length is checked, the compiler's correctness theorem needs no exception
+for a length.
 -/
 
 section Overflow
@@ -782,6 +728,26 @@ private theorem int64Delta_sound {primitive : Prim} {specification : PrimitiveSp
     split at h
     · split at h <;> simp_all [textLenDelta]
     · simp at h
+  split at h
+  · subst primitive
+    have : specification.delta = intSeqLenDelta := by
+      simp [adapterGamma, kernelPrimitive, surfacePrimitives, defaultGamma] at hSpec
+      rw [← hSpec]
+    rw [this]
+    unfold checkedIntSeqLenDelta at h
+    split at h
+    · split at h <;> simp_all [intSeqLenDelta]
+    · simp at h
+  split at h
+  · subst primitive
+    have : specification.delta = boolSeqLenDelta := by
+      simp [adapterGamma, kernelPrimitive, surfacePrimitives, defaultGamma] at hSpec
+      rw [← hSpec]
+    rw [this]
+    unfold checkedBoolSeqLenDelta at h
+    split at h
+    · split at h <;> simp_all [boolSeqLenDelta]
+    · simp at h
   exact h
 
 /-- Every step `int64Gamma` takes, `adapterGamma` takes identically. -/
@@ -816,7 +782,7 @@ theorem Reaches.of_int64 {start finish : Config} {steps cost : Nat}
   | cons stepCost stepProof tail ih =>
       simpa [traceLength, traceCost] using Reaches.head (step_of_int64 stepProof) ih
 
-/-- A run with no overflow is a run of the reference interpreter. -/
+/-- A run with no overflow is a run under the unbounded `adapterGamma`. -/
 theorem Runs.of_int64 {program : Program} {before after : Stack} {steps cost : Nat}
     (h : Runs int64Gamma dictionary costs program before after steps cost) :
     Runs adapterGamma dictionary costs program before after steps cost :=
@@ -856,6 +822,23 @@ theorem runs_text_len_int64 {bytes : List UInt8} (tail : Stack)
       (costs.primitive "text.len") :=
   runs_prim (int64_prim rfl) (by simp [int64Delta, checkedTextLenDelta, hRange])
 
+/-- `seq-int.len` under `int64Gamma`, for a sequence whose length is an i64,
+that is one of fewer than 2^63 elements. -/
+theorem runs_intSeq_len_int64 {values : List Int} (tail : Stack)
+    (hRange : InInt64 values.length) :
+    Runs int64Gamma dictionary costs (.cons (.prim "seq-int.len") .empty)
+      (.literal (.intSeq values) :: tail) (.literal (.int values.length) :: tail) 1
+      (costs.primitive "seq-int.len") :=
+  runs_prim (int64_prim rfl) (by simp [int64Delta, checkedIntSeqLenDelta, hRange])
+
+/-- `seq-bool.len` under `int64Gamma`, for a sequence whose length is an i64. -/
+theorem runs_boolSeq_len_int64 {values : List Bool} (tail : Stack)
+    (hRange : InInt64 values.length) :
+    Runs int64Gamma dictionary costs (.cons (.prim "seq-bool.len") .empty)
+      (.literal (.boolSeq values) :: tail) (.literal (.int values.length) :: tail) 1
+      (costs.primitive "seq-bool.len") :=
+  runs_prim (int64_prim rfl) (by simp [int64Delta, checkedBoolSeqLenDelta, hRange])
+
 theorem runs_div_int64 {left right : Int} (tail : Stack) (hNonzero : right ≠ 0)
     (hRange : InInt64 (left / right)) :
     Runs int64Gamma dictionary costs (.cons (.prim "div") .empty)
@@ -894,8 +877,9 @@ theorem runs_prim_int64 {primitive : Prim} {before after : Stack} {cost : Nat}
     | some specification =>
         simp only [hSpec] at stepProof
         simp only [Int64Checked, not_or] at hOther
-        obtain ⟨hAdd, hSub, hMul, hDiv, hLen⟩ := hOther
-        simpa [int64Gamma, hSpec, int64Delta, hAdd, hSub, hMul, hDiv, hLen] using stepProof
+        obtain ⟨hAdd, hSub, hMul, hDiv, hLen, hIntLen, hBoolLen⟩ := hOther
+        simpa [int64Gamma, hSpec, int64Delta, hAdd, hSub, hMul, hDiv, hLen, hIntLen, hBoolLen]
+          using stepProof
   simpa using Reaches.head hStep (Reaches.refl (gamma := int64Gamma) (dictionary := dictionary)
     (costs := costs) { stack := after, program := rest })
 
@@ -1180,9 +1164,9 @@ end Extension
 `runs_chain` proves a `Runs` goal for a straight-line program by applying one
 rule per atom: the structural atoms (with `pick` and `roll` on a stack deep
 enough), literals, the arithmetic, comparison and
-sequence-length primitives (under `int64Gamma`, `+`, `-` and `*` leave an
-`InInt64` side goal, closed from the assumptions when linear arithmetic
-suffices), `dip` and `call` of a literal quotation, `if` on a
+sequence-length primitives (under `int64Gamma`, `+`, `-`, `*` and the
+lengths leave an `InInt64` side goal, closed from the assumptions when linear
+arithmetic suffices), `dip` and `call` of a literal quotation, `if` on a
 condition `rfl`, `decide` or an assumption settles, and any word call or atom
 for which a matching `Runs` hypothesis is in context. It then closes the step
 and cost equations with `runs_arith`. Whatever it cannot settle, such as a
@@ -1238,9 +1222,11 @@ macro "runs_atom" : tactic => `(tactic| first
   | apply runs_cons (runs_ge _ _ _)
   | apply runs_cons (runs_intSeq_empty _)
   | apply runs_cons (runs_intSeq_len _ _)
+  | apply runs_cons (runs_intSeq_len_int64 _ ?_)
   | apply runs_cons (runs_intSeq_push _ _ _)
   | apply runs_cons (runs_boolSeq_empty _)
   | apply runs_cons (runs_boolSeq_len _ _)
+  | apply runs_cons (runs_boolSeq_len_int64 _ ?_)
   | apply runs_cons (runs_boolSeq_push _ _ _)
   | apply runs_cons (runs_text_concat _ _ _)
   | apply runs_cons (runs_text_eq _ _ _)

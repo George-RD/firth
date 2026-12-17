@@ -69,6 +69,7 @@ EXPECTED_REFUSALS = {
     f"{REFUSED}.orTrue": NOT_THE_CONTRACT,
     f"{REFUSED}.registryOrTrue": NOT_THE_CONTRACT,
     f"{REFUSED}.vacuousPrecondition": NOT_THE_CONTRACT,
+    f"{REFUSED}.uncheckedRegistry": "Firth.ReferenceRun.adapterGamma is not a reference registry",
     f"{REFUSED}.otherRegistry": f"{REFUSED}.renamedGamma is not a reference registry",
     f"{REFUSED}.foreignDictionary": NOT_THE_CONTRACT,
     f"{ACCEPTED}.absOnly": NOT_THE_CONTRACT,

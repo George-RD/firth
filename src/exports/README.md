@@ -9,8 +9,8 @@ listed in `manifest.json`. For every word in that source it defines:
 - `erasedType`: the erased word type the image records.
 
 It also defines `words` and a `dictionary` that runs under
-`Firth.ReferenceRun.adapterGamma` and `defaultCosts`, exactly as the reference
-runner does. These are the definitions a Lean proof about a Firth program
+`Firth.Logic.int64Gamma` and `defaultCosts`, exactly as the reference runner
+does. These are the definitions a Lean proof about a Firth program
 should mention, so that the proof is about the code the VM runs and not about
 a model of it.
 

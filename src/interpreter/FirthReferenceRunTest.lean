@@ -18,9 +18,15 @@ private def expectError (name input : String) : IO Unit := do
   | .ok output => fail s!"{name}: accepted invalid request\n{output}"
   | .error _ => pure ()
 
+private def expectRefused (name input needle : String) : IO Unit := do
+  match runRequest input with
+  | .ok output => fail s!"{name}: accepted invalid request\n{output}"
+  | .error error =>
+      if error.contains needle then pure () else fail s!"{name}: refused for another reason: {error}"
+
 private def request (program stack : String) (fuel : Nat := 8) : String :=
-  "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.9\",\"program\":"
-    ++ program ++ "},\"initial_stack\":" ++ stack ++ ",\"dictionary\":{},\"gamma_version\":\"0.9\",\"fuel\":"
+  "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.10\",\"program\":"
+    ++ program ++ "},\"initial_stack\":" ++ stack ++ ",\"dictionary\":{},\"gamma_version\":\"0.10\",\"fuel\":"
     ++ toString fuel ++ "}"
 
 private def validRequest (program : String) (fuel : Nat := 8) : String :=
@@ -112,9 +118,67 @@ def main : IO Unit := do
     "\"trap\":\"fuel-exhausted\""
   expectError "malformed JSON" "{"
   expectError "unchecked kernel"
-    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.9\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.9\",\"fuel\":1}"
-  expectError "unsupported Gamma"
-    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.10\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.10\",\"fuel\":1}"
+    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.10\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.10\",\"fuel\":1}"
+  -- Gamma 0.9 ran on unbounded integers; a request for it is refused rather
+  -- than run under the checked registry (`dec.int64-arithmetic`).
+  for version in ["0.9", "0.11"] do
+    expectRefused s!"unsupported Gamma {version}"
+      ("{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"" ++
+        version ++ "\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"" ++
+        version ++ "\",\"fuel\":1}")
+      "unsupported gamma version"
+  -- The runner executes under `int64Gamma` (`dec.int64-arithmetic`). Each
+  -- expected result is written by hand from that decision: an arithmetic
+  -- result or a length outside -2^63 .. 2^63 - 1 is a primitive fault, the
+  -- configuration stops before the faulting step with its operands on the
+  -- stack, and each literal costs 1, the faulting primitive nothing.
+  let max := "9223372036854775807"
+  let min := "-9223372036854775808"
+  let lit (value : String) := "{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":" ++ value ++ "}}"
+  let int (value : String) := "{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":" ++ value ++ "}}"
+  let prim (name : String) := "{\"kind\":\"prim\",\"name\":\"" ++ name ++ "\"}"
+  for (name, left, right) in [("+", max, "1"), ("-", min, "1"), ("*", "4294967296", "2147483648"),
+      ("*", min, "-1"), ("div", min, "-1")] do
+    let output := validRequest ("[" ++ lit left ++ "," ++ lit right ++ "," ++ prim name ++ "]")
+    expectContains s!"{left} {right} {name} traps" output
+      ("\"status\":\"trap\",\"stack\":[" ++ int left ++ "," ++ int right ++ "]")
+    expectContains s!"{left} {right} {name} stops before the faulting step" output
+      "\"cost\":{\"steps\":2,\"total\":2},\"trap\":\"primitive-fault\""
+  expectContains "the largest sum still runs"
+    (validRequest ("[" ++ lit "9223372036854775806" ++ "," ++ lit "1" ++ "," ++ prim "+" ++ "]"))
+    ("\"status\":\"success\",\"stack\":[" ++ int max ++ "]")
+  expectContains "the smallest product still runs"
+    (validRequest ("[" ++ lit "-4294967296" ++ "," ++ lit "2147483648" ++ "," ++ prim "*" ++ "]"))
+    ("\"status\":\"success\",\"stack\":[" ++ int min ++ "]")
+  expectContains "the trap leaves values below the operands in place"
+    (request ("[" ++ lit "1" ++ "," ++ prim "+" ++ "]") ("[" ++ int "5" ++ "," ++ int max ++ "]"))
+    ("\"status\":\"trap\",\"stack\":[" ++ int "5" ++ "," ++ int max ++ "," ++ int "1" ++ "]")
+  expectContains "a sequence length is an Int"
+    (request (prim "seq-int.len" |> fun atom => "[" ++ atom ++ "]")
+      "[{\"kind\":\"literal\",\"literal\":{\"type\":\"seq-int\",\"value\":[7,8,9]}}]")
+    ("\"status\":\"success\",\"stack\":[" ++ int "3" ++ "]")
+  -- Integer literals and starting values outside the range are refused, as
+  -- the compiler and the target request check refuse them; the bounds
+  -- themselves are accepted.
+  let outside := "integer outside the signed 64-bit range"
+  for value in ["9223372036854775808", "-9223372036854775809", "18446744073709551616"] do
+    expectRefused s!"the literal {value} is refused" (validRequest ("[" ++ lit value ++ "]")) outside
+    expectRefused s!"the starting value {value} is refused" (request "[]" ("[" ++ int value ++ "]"))
+      outside
+    expectRefused s!"the sequence literal element {value} is refused"
+      (validRequest ("[{\"kind\":\"lit\",\"value\":{\"type\":\"seq-int\",\"value\":[1," ++
+        value ++ "]}}]")) outside
+    expectRefused s!"the starting sequence element {value} is refused"
+      (request "[]" ("[{\"kind\":\"literal\",\"literal\":{\"type\":\"seq-int\",\"value\":[" ++
+        value ++ "]}}]")) outside
+    expectRefused s!"a starting quotation holding {value} is refused"
+      (request "[]" ("[{\"kind\":\"quotation\",\"body\":[" ++ lit value ++ "],\"usage\":\"many\"}]"))
+      outside
+  for value in [max, min] do
+    expectContains s!"the literal {value} runs" (validRequest ("[" ++ lit value ++ "]"))
+      ("\"status\":\"success\",\"stack\":[" ++ int value ++ "]")
+    expectContains s!"the starting value {value} runs" (request "[]" ("[" ++ int value ++ "]"))
+      ("\"status\":\"success\",\"stack\":[" ++ int value ++ "]")
 
 end Firth.ReferenceRunTest
 
