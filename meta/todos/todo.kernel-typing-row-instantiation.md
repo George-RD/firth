@@ -108,6 +108,33 @@ criterion. The todo stays open: the last criterion is for its own PR.
 - The S1 row: open. It is for its own PR (AGENTS.md rule 1), once that PR
   has merged.
 
+A check of S1 against #271 at 2048cd1 (17 December 2026) found two places
+where the mechanised judgement still differed from the specification's text.
+The PR on branch `claude/kernel-spec-agreement` closes both; the todo stays
+open for the S1 row PR.
+
+- Stack typing. §4's stack typing is pointwise, so it types the empty stack
+  at every row variable; `StackTyping.empty` types it at the row `ρ` only, so
+  `preservation` and `progress` were stated for a narrower `TypedConfig`.
+  That PR adds `src/interpreter/Firth/SpecTyping.lean`: the specification's
+  stack typing and well-typed configurations as written (`SpecStackTyping`,
+  `SpecTypedConfig`), `specTypedConfig_iff` (they type exactly the
+  configurations `TypedConfig` types, by renaming every row to `ρ` with
+  `ValueTyping.subst` and `ProgramTyping.subst`), and `spec_preservation`,
+  `spec_progress` and `defaultGamma_specTypeSafety` as corollaries.
+  `StackTyping` itself does not change. `src/interpreter/FirthSpecTypingTest.lean`
+  holds the planted case (`empty_not_at_alpha`, `callConfig_not_at_alpha`)
+  and three mutants refuted by proof (`renameBottom_breaks_bridge`,
+  `usageless_breaks_bridge`, `loose_breaks_progress`).
+- (QUOT) usage. The specification's (QUOT) gave every `[p]` the usage
+  `many`, which types `[push w] dup` for a World `w`; the Lean gives
+  `programUsage p`. `dec.kernel-quotation-usage` writes the Lean's usage into
+  the specification as §3's `quotationUsage(p, C(p))`, and
+  `programUsage_eq_captures` proves the two equal. Tests:
+  `quotPushWorldDup_typed_at_many`, `quotPushWorldDup_duplicates`,
+  `quotPushWorldDup_untyped`, `quotPushWorldDup_successor_untyped`,
+  `staleQuotationValue_untyped`, `addOne_usage`.
+
 ## Evidence
 
 A Lean probe against the real modules, checked with `lake env lean` at
