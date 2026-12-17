@@ -98,7 +98,16 @@ jobs:
         working-directory: src/runtime/vm
         run: |
           rustup show
-          rustfmt --edition 2024 --check $(find src tests examples -name '*.rs')
+          fmt_check() { rustfmt --edition 2024 --check $(find src tests examples -name '*.rs'); }
+          fmt_check
+          # Rule 9: the check must fail on a planted break in an include!'d file, which cargo fmt never visits.
+          printf '\nfn  planted() {}\n' >> src/tests_text.rs
+          if fmt_check >/dev/null 2>&1; then
+            git checkout -- src/tests_text.rs
+            echo "the format check accepted a planted unformatted include!'d file" >&2
+            exit 1
+          fi
+          git checkout -- src/tests_text.rs
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
       - name: Reject unchecked claims and malformed adapter input
