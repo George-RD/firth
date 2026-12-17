@@ -299,11 +299,17 @@ fn slot_matches_type(slot: &Slot, kind: PrimitiveType) -> bool {
         PrimitiveType::Bool => matches!(slot, Slot::Value(Value::Bool(_))),
         PrimitiveType::IntSeq => matches!(
             slot,
-            Slot::Value(Value::PrimitiveValue { tag: SEQ_INT_TAG, .. })
+            Slot::Value(Value::PrimitiveValue {
+                tag: SEQ_INT_TAG,
+                ..
+            })
         ),
         PrimitiveType::BoolSeq => matches!(
             slot,
-            Slot::Value(Value::PrimitiveValue { tag: SEQ_BOOL_TAG, .. })
+            Slot::Value(Value::PrimitiveValue {
+                tag: SEQ_BOOL_TAG,
+                ..
+            })
         ),
         PrimitiveType::Text => matches!(
             slot,

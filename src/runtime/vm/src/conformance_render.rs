@@ -42,12 +42,7 @@ fn render_conformance_value(value: &Value, registry: &PrimitiveRegistry, out: &m
             });
             out.push(':');
             out.push_str(&render_hex(&sha256(&canonical_code(&quotation.code))));
-            render_conformance_slots(
-                &quotation.captures,
-                &quotation.consumed,
-                registry,
-                out,
-            );
+            render_conformance_slots(&quotation.captures, &quotation.consumed, registry, out);
         }
     }
 }
@@ -133,7 +128,12 @@ pub fn render_conformance_frames(frames: &[FrameTrace], registry: &PrimitiveRegi
             render_conformance_value(saved, registry, &mut rendered);
             rendered.push(')');
         }
-        render_conformance_slots(&frame.capture_values, &frame.captures, registry, &mut rendered);
+        render_conformance_slots(
+            &frame.capture_values,
+            &frame.captures,
+            registry,
+            &mut rendered,
+        );
     }
     rendered
 }
@@ -202,7 +202,6 @@ fn project_frames_to_legacy(frames: &str) -> String {
         .collect::<Vec<_>>()
         .join(";")
 }
-
 
 /// Renders observation bytes as a canonical comma-separated decimal list.
 pub fn render_conformance_bytes(bytes: &[u8]) -> String {

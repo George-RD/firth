@@ -547,7 +547,11 @@ impl PrimitiveDefinition {
                 output: &[PrimitiveType::IntSeq],
             },
             "intSeqSet" => PrimitiveSignature {
-                input: &[PrimitiveType::IntSeq, PrimitiveType::Int, PrimitiveType::Int],
+                input: &[
+                    PrimitiveType::IntSeq,
+                    PrimitiveType::Int,
+                    PrimitiveType::Int,
+                ],
                 output: &[PrimitiveType::IntSeq],
             },
             "boolSeqEmpty" => PrimitiveSignature {
@@ -595,7 +599,11 @@ impl PrimitiveDefinition {
                 output: &[PrimitiveType::BoolSeq],
             },
             "boolSeqSet" => PrimitiveSignature {
-                input: &[PrimitiveType::BoolSeq, PrimitiveType::Int, PrimitiveType::Bool],
+                input: &[
+                    PrimitiveType::BoolSeq,
+                    PrimitiveType::Int,
+                    PrimitiveType::Bool,
+                ],
                 output: &[PrimitiveType::BoolSeq],
             },
             "makeWorld" => PrimitiveSignature {
