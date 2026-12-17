@@ -98,7 +98,7 @@ jobs:
         working-directory: src/runtime/vm
         run: |
           rustup show
-          cargo fmt --check
+          rustfmt --edition 2024 --check $(find src tests examples -name '*.rs')
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
       - name: Reject unchecked claims and malformed adapter input

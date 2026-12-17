@@ -267,7 +267,6 @@ pub fn fixture_reference(case: &FixtureCase) -> Option<ConformanceReference> {
     })
 }
 
-
 fn mismatch(field: &'static str, reference: String, target: String) -> ConformanceMismatch {
     ConformanceMismatch {
         field,
@@ -307,7 +306,11 @@ fn compare_projected(
             });
         }
     } else if reference != target {
-        mismatches.push(mismatch(field, String::from(reference), String::from(target)));
+        mismatches.push(mismatch(
+            field,
+            String::from(reference),
+            String::from(target),
+        ));
     }
 }
 

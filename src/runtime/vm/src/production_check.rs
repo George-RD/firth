@@ -97,7 +97,13 @@ fn compare_production(
             }
             match (&trap.error, &production.status) {
                 (VmError::FuelExhausted, ProductionStatus::Limit(ProductionLimit::Steps)) => {}
-                (error, ProductionStatus::Trap { error: found, location }) if error == found => {
+                (
+                    error,
+                    ProductionStatus::Trap {
+                        error: found,
+                        location,
+                    },
+                ) if error == found => {
                     match location {
                         Some(location) => {
                             same("location", trap.location.as_ref(), Some(location))?;
@@ -142,13 +148,8 @@ fn production_cross_check(
     budgeted: bool,
     conformance: &ExecutionOutcome,
 ) {
-    let production = execute_production(
-        image,
-        entry,
-        initial_stack,
-        registry,
-        limits_for_fuel(fuel),
-    );
+    let production =
+        execute_production(image, entry, initial_stack, registry, limits_for_fuel(fuel));
     match compare_production(conformance, &production, budgeted) {
         Ok(_) => {
             count_cross_check();
@@ -167,13 +168,8 @@ fn production_cross_check_report(
     registry: &PrimitiveRegistry,
     conformance: &Result<ExecutionReport, VmError>,
 ) {
-    let production = execute_production(
-        image,
-        entry,
-        initial_stack,
-        registry,
-        limits_for_fuel(fuel),
-    );
+    let production =
+        execute_production(image, entry, initial_stack, registry, limits_for_fuel(fuel));
     let verdict = match conformance {
         Ok(report) => compare_production(
             &ExecutionOutcome::Complete(report.clone()),

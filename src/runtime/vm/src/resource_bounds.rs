@@ -62,11 +62,7 @@ fn measure_code(code: &[Instruction], depth: usize, size: &mut usize) -> Result<
     Ok(())
 }
 
-fn measure_quotation(
-    quotation: &Quotation,
-    depth: usize,
-    size: &mut usize,
-) -> Result<(), VmError> {
+fn measure_quotation(quotation: &Quotation, depth: usize, size: &mut usize) -> Result<(), VmError> {
     if quotation.captures.len() as u64 > MAX_INSTRUCTIONS
         || quotation.consumed.len() as u64 > MAX_INSTRUCTIONS
     {

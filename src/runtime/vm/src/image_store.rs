@@ -124,8 +124,8 @@ impl ImageStore {
             .try_reserve(state.retired.len())
             .map_err(|_| ImageError::AllocationFailure)?;
         state.retired.retain(|retired| {
-            let reclaim = retired.retired_at <= quiescent_epoch
-                && Arc::strong_count(&retired.image) == 1;
+            let reclaim =
+                retired.retired_at <= quiescent_epoch && Arc::strong_count(&retired.image) == 1;
             if reclaim {
                 reclaimed.push(retired.image.image_version);
             }
