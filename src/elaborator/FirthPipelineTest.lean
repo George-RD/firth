@@ -265,6 +265,18 @@ def runPipelineTests : IO Unit := do
         "the refusal is at the annotation"
       expectEq error.actual (some "main") "the refusal names the word"
   | result => fail s!"source refinement annotation was not refused: {repr result}"
+  -- A parenthesis inside a refinement is not type syntax, so the effect
+  -- closes at its own `)` and the refinement is what is refused, at its
+  -- braces, also when later lines follow; a balanced one is read whole.
+  for (source, stop) in [(": f ( x:Int{ ( } -- ) drop ;", 16), (": f ( x:Int{ (a } -- ) drop ;", 17),
+      (": f ( x:Int{ ( } -- y:Int ) ;\n: g ( a:Int -- b:Int ) ;\n: main ( -- ) ;", 16),
+      (": f ( x:Int{ (positive x) } -- ) drop ;", 27)] do
+    match elaborate source with
+    | .failure [.parse error] =>
+        expectEq error.code "firth.refinement.unsupported-source" s!"a refinement with a parenthesis: {source}"
+        expectEq (error.primary.start.offset, error.primary.stop.offset) (11, stop)
+          s!"the refusal is at the braces: {source}"
+    | result => fail s!"a refinement with a parenthesis: {source}: {repr result}"
 
   let deterministicSource := ": stable ( -- x:Int ) 1 ;"
   expectEq (elaborate deterministicSource) (elaborate deterministicSource)

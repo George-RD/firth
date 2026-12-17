@@ -120,6 +120,21 @@ private def runTypeTreeTests : IO Unit := do
       expectEq diagnostic.expected (some (stack .empty [seqBool])) "Seq Int is not Seq Bool: expected"
       expectEq diagnostic.actual (some (stack .empty [seqInt])) "Seq Int is not Seq Bool: actual"
   | .ok _ => fail "Seq Int is not Seq Bool: accepted"
+  -- When the arguments and the usage both differ, the arguments are
+  -- reported, as when `Seq Int^linear` and `Seq Bool` were names that
+  -- differed: the type, not its usage.
+  let linearSeqInt : AType := .con "Seq" [intType] .linear
+  match check env (exactScheme [linearSeqInt] [seqBool]) [] (span 60 61) with
+  | .error diagnostic => do
+      expectEq diagnostic.code "firth.type.declared-effect-mismatch" "Seq Int^linear is not Seq Bool: code"
+      expectEq diagnostic.expected (some (stack .empty [seqBool])) "Seq Int^linear is not Seq Bool: expected"
+      expectEq diagnostic.actual (some (stack .empty [linearSeqInt])) "Seq Int^linear is not Seq Bool: actual"
+  | .ok _ => fail "Seq Int^linear is not Seq Bool: accepted"
+  -- A `Seq` with no argument is not `Seq Int`: the arities differ.
+  match check env (exactScheme [.con "Seq" [] .many] [seqInt]) [] (span 60 61) with
+  | .error diagnostic =>
+      expectEq diagnostic.code "firth.type.declared-effect-mismatch" "Seq is not Seq Int: code"
+  | .ok _ => fail "Seq is not Seq Int: accepted"
   let seqEnv : Env := {
     literal := defaultLiteralType
     primitive := fun

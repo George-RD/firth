@@ -70,7 +70,9 @@ def withUsage : AType → AUsage → AType
 arguments is its name, and a sequence of such a type, with no usage of its
 own, is `Seq` and the element's name, as the parser once wrote `Seq Int`.
 Any other type has none, and so does a constructor whose name has a space,
-which no source type has: two types never share a legacy name. -/
+which no source type has. The name leaves out the type's own usage, as the
+old names did (the usage was a separate field), so two types that have a
+legacy name share it only when they differ in nothing but that usage. -/
 def legacyName? : AType → Option String
   | .con name [] _ => if name.contains ' ' then none else some name
   | .con "Seq" [.con element [] .many] _ =>

@@ -540,22 +540,26 @@ private def parseStackEffect (p : Parser) : Except ParseError (StackEffect × Pa
   | none => expected p "("
   | some opening => if !isSymbol "(" opening then expected p "(" else
       -- The tokens up to the `)` that closes the effect. With `nest`, a `(`
-      -- inside it, as in `Seq (Seq Int)`, is closed first. A stream that
-      -- ends first gives its tokens with no closer. At the end of the source
-      -- that is the end-of-input report. When a lexical error cut the stream
+      -- inside it, as in `Seq (Seq Int)`, is closed first, and a refinement's
+      -- `{ ... }` is not type syntax, so a parenthesis inside it (`inBraces`)
+      -- neither opens nor closes anything. A stream that ends first gives its
+      -- tokens with no closer. At the end of the source that is the
+      -- end-of-input report. When a lexical error cut the stream
       -- (`lexicalCut`), the prefix is validated and only some errors are
       -- kept (`definiteInCut`).
-      let rec collect (fuel depth : Nat) (nest : Bool) (q : Parser) (acc : List Token) :
+      let rec collect (fuel depth : Nat) (inBraces nest : Bool) (q : Parser) (acc : List Token) :
           List Token × Parser × Option Token :=
         if fuel = 0 then (acc.reverse, q, none) else
         match current q with
         | none => (acc.reverse, q, none)
         | some t =>
-            if isSymbol ")" t then
+            if nest && inBraces then
+              collect (fuel - 1) depth (!isSymbol "}" t) nest (bump q) (t :: acc)
+            else if isSymbol ")" t then
               if depth == 0 then (acc.reverse, bump q, some t)
-              else collect (fuel - 1) (depth - 1) nest (bump q) (t :: acc)
-            else if nest && isSymbol "(" t then collect (fuel - 1) (depth + 1) nest (bump q) (t :: acc)
-            else collect (fuel - 1) depth nest (bump q) (t :: acc)
+              else collect (fuel - 1) (depth - 1) inBraces nest (bump q) (t :: acc)
+            else if nest && isSymbol "(" t then collect (fuel - 1) (depth + 1) inBraces nest (bump q) (t :: acc)
+            else collect (fuel - 1) depth (nest && isSymbol "{" t) nest (bump q) (t :: acc)
       let attempt (collected : List Token × Parser × Option Token) : Except ParseError (StackEffect × Parser) :=
         match collected with
         | (ts, after, closer) =>
@@ -641,18 +645,22 @@ private def parseStackEffect (p : Parser) : Except ParseError (StackEffect × Pa
           -- (Returning the prefix's effect instead would reach the same
           -- end-of-input report one step later, so this is for clarity.)
           | .ok _ => atCut
-      let nested := collect (remaining p + 1) 0 true (bump p) []
+      let nested := collect (remaining p + 1) 0 false true (bump p) []
       match nested with
       | (_, _, some _) => attempt nested
       | (_, _, none) =>
-          if p.lexicalCut then attempt nested else
           -- A `(` that nothing closes, as in `( a:Int ( -- )`: the effect is
           -- read up to the first `)`, as before types had parenthesised
-          -- arguments, so that the report is about that `(`. When that
-          -- reading only runs out inside a parenthesised argument, as in
+          -- arguments, so that the report is about that `(`. That reading's
+          -- `)` comes before any lexical cut, so the report is the same
+          -- whether or not a lexical error follows. When that reading only
+          -- runs out inside a parenthesised argument, as in
           -- `( x:Seq (Seq Int)` at the end of the input, and blames its `)`,
-          -- the missing `)` is reported where the input ends instead.
-          let flat := collect (remaining p + 1) 0 false (bump p) []
+          -- the missing `)` is reported where the input ends instead, or the
+          -- lexical error that cut the stream is. (That reading never
+          -- parses here: a `(` outside a refinement before its `)` is an
+          -- error in it, and with none the nested reading closes there too.)
+          let flat := collect (remaining p + 1) 0 false false (bump p) []
           match flat, attempt flat with
           | (_, _, some closer), .error e =>
               if e.primary.start.offset < closer.span.start.offset then .error e else attempt nested

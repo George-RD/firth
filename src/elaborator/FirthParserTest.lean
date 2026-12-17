@@ -209,9 +209,18 @@ private def runTypeTreeTests : IO Unit := do
     ["Seq@8-11[Int@12-15]@8-15 many 8-15", "Int@20-23 many 20-23"]
     "a capitalised label ends the arguments"
   expectSpanFailure ": f ( a:Int Bool -- ) drop ;" "firth.syntax.unnamed-stack-item" 12 16
-  expectShapes (← effectTypes ": f ( forall ρ; ρ x:Seq Int -- ρ ) drop ;")
-    ["Seq@22-25[Int@26-29]@22-29 many 22-29"]
+  -- Every type that takes no arguments takes none: a type after it is an
+  -- item with no name, at that type.
+  for nullary in ["Int", "Bool", "Unit", "Text", "World", "Handle", "Bytes"] do
+    expectSpanFailure s!": f ( a:{nullary} Int -- ) drop ;" "firth.syntax.unnamed-stack-item"
+      (9 + nullary.length) (12 + nullary.length)
+  -- A row name after a type is not an argument: the parse ends the type
+  -- there (the checker refuses the row's place later), and a lower-case
+  -- name is not an argument either.
+  expectShapes (← effectTypes ": f ( forall ρ; x:Seq Int ρ -- ρ ) drop ;")
+    ["Seq@19-22[Int@23-26]@19-26 many 19-26"]
     "a row ends the arguments"
+  expectSpanFailure ": f ( x:Seq int -- ) drop ;" "firth.syntax.unexpected-token" 16 18
   -- The tree renders as the source writes it.
   match (← success ": f ( x:Seq (Seq Int) -- ) drop ;").declarations with
   | [.word { effect := { input := [.value _ type _], .. }, .. }] =>
@@ -229,6 +238,22 @@ private def runTypeTreeTests : IO Unit := do
   expectSpanFailure ": f ( x:Seq (Seq Int -- ) drop ;" "firth.syntax.unexpected-token" 21 23
   expectEofExpected ": f ( x:Seq (Seq Int)" ")"
   expectEofExpected ": f ( x:Seq (Seq Int" ")"
+  -- The same reports when a lexical error follows (`$` and `@` are not
+  -- tokens): the `(` and the missing `)` come before it, so they are
+  -- reported, not the lexical error (`todo.lexical-error-hides-earlier-parse-error`).
+  expectSpanFailure ": f ( a:Int ( -- n:Int ) drop $ ;" "firth.syntax.expected-name" 12 13
+  expectSpanFailure ": f ( a:Int ( -- n:Int ) drop 0 ;\n: g ( -- n:Int ) 1 $ ;" "firth.syntax.expected-name" 12 13
+  expectSpanFailure ": f ( a:Int ( b:Int ) -- @ ;" "firth.syntax.expected-name" 12 13
+  expectSpanFailure ": f ( x:Seq (Seq Int -- n:Int ) drop 0 ;\n: g ( -- n:Int ) 1 $ ;" "firth.syntax.unexpected-token" 21 23
+  -- A refinement's braces are not type syntax: a parenthesis inside them
+  -- does not open a group, so the effect still closes at its own `)`, and
+  -- the reports after it are main's (the pipeline refuses the refinement
+  -- itself, `FirthPipelineTest`).
+  expectShapes (← effectTypes ": f ( x:Int{ ( } -- ) drop ;")
+    ["Int@8-11 many 8-16"]
+    "a parenthesis inside a refinement"
+  expectSpanFailure ": f ( x:Int{ ( } -- ) drop ; : g ( -- ) ) ;" "firth.syntax.parenthesis-in-body" 40 41
+  expectSpanFailure ": f ( x:Int{ ( } -- y:Int ) dup ) ;" "firth.syntax.parenthesis-in-body" 32 33
 
 def runParserTests : IO Unit := do
   let source := "\\ ignored comment\nuse core.math as math;\nvocab demo { : inc (forall ρ; ρ n:Int^many{positive n} -- ρ n:Int^many) 1 prim math.add [ false ] if ; }"

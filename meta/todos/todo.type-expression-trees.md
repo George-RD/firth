@@ -47,7 +47,21 @@ The work is in two pull requests (the elaborator design, row A1 then A2).
   against a type table (`sourceTypeTable`, `TypeInfo`) that accepts the same
   types as before. `Seq (Seq Int)` and `Seq Text` are refused with the
   unknown-type diagnostic, with tests. Accepted programs, their digests and
-  the proof records are unchanged.
+  the proof records are unchanged. The evidence: a before/after run of
+  `firthElaborate` over 7,075 requests (every `.firth` file under
+  `examples/`, `stdlib/` and `eval/`, every S7 solution and 52 probes), in
+  which only 17 probe outputs differ; `update_kernel_exports.py --check`;
+  and `update_proof_records.py --check` with `records.json` byte-identical
+  to main's (`cmp`), after #272 took the world primitive names off the
+  elaborator's types.
+- For B1 and C1/C2: some matches over the new types end in a wildcard arm,
+  so a new constructor (`AType.var`, `AUsage.param`, `TypeTree.quotation`)
+  falls into it with no compile error. Visit each when adding one:
+  `unifyType`'s last arm (`| _, _ => failAt`, so `var a` against `var a`
+  would be refused) and `literalType` (`StackEffect.lean`); `legacyName?`,
+  `renderUsage` and `renderArgument` (`Types.lean`); `TypeTree.render`
+  (`TypeSyntax.lean`); and `reordering`'s `plain` and `withCallAccount`
+  (`Pipeline.lean`).
 - Still open, for A2: code still compares types as strings. The agent's
   diagnostics read rendered types and the `Seq ` prefix
   (`ElaboratorDiagnostics.lean`, `Account.lean`), erasure's branch reports
