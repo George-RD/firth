@@ -83,8 +83,9 @@ structure Suite where
 
 /-- The largest case file read, in bytes, as `tools/loop/firth_run.py`'s
 `MAX_SUITE_BYTES`. Its 128-case and 256-value limits are not kept: the corpus
-case file has 182 cases, and a stack's size is bounded by the VM's 1 MiB
-request limit, which reports an over-large one as a tool failure. -/
+case file has more than 128 cases, and a starting stack of more than 4096
+values (the VM's limit, `Pipeline.maxStartingValues`) makes the case file
+malformed. -/
 def maxCaseFileBytes : Nat := 1024 * 1024
 
 private def fail (message : String) : Except String α := .error message
@@ -104,7 +105,9 @@ private def str (label : String) (value : Option Json) : Except String (Option S
       -- could forge a result line, so none is accepted: C0, DEL, C1 (U+0080
       -- to U+009F, NEL among them) and the line and paragraph separators
       -- U+2028 and U+2029. That is every separator Python's `splitlines`
-      -- knows.
+      -- knows. A name made up from a case, and the values `firth test`
+      -- prints, escape the ones a JSON string can hold
+      -- (`Pipeline.printable`).
       if text.trimAscii.isEmpty || text.toList.any (fun c =>
           c.toNat < 32 || (127 ≤ c.toNat && c.toNat ≤ 0x9F) || c.toNat == 0x2028 || c.toNat == 0x2029) then
         fail s!"{label}: expected a non-empty string with no control characters or line separators"
@@ -129,6 +132,7 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
   let some stack := member value "stack" | fail s!"{label}: missing `stack`"
   if !(stack matches .arr _) then fail s!"{label}.stack: expected an array, bottom to top"
   if let .error error := Firth.Cli.Pipeline.initialValues stack [] s!"{label}.stack" then fail error
+  if let .error error := Firth.Cli.Pipeline.checkStartingCount stack s!"{label}.stack" then fail error
   let source ← match ← str s!"{label}.source" (member value "source"), defaultSource with
     | some path, _ => join dir path
     | none, some path => pure path
@@ -163,7 +167,7 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
     | _ => fail s!"{label}: give only one of `expect`, `expect_trap` or `expect_error`"
   let (name, generated) ← match ← str s!"{label}.name" (member value "name") with
     | some name => pure (name, false)
-    | none => pure (s!"{source} {entry} {stack.compress}", true)
+    | none => pure (s!"{source} {entry} {Firth.Cli.Pipeline.printable stack.compress}", true)
   pure ({ name, source, entry, stack, fuel, expect }, generated)
 
 /-- Decodes a case file's text. `dir` is the case file's directory, as a path
@@ -217,11 +221,17 @@ def decode (dir text : String) : Except String Suite := do
     if !generated then
       cases := cases.push case
     else
+      -- At most `decoded.size + 1` candidates: `taken` holds at most one name
+      -- per case, and the candidates are distinct, so one of them is free
+      -- and the loop is bounded by the case count.
+      let candidate (count : Nat) : String :=
+        if count == 0 then case.name
+        else if count == 1 then s!"{case.name} (cases[{index}])"
+        else s!"{case.name} (cases[{index}], {count})"
       let mut name := case.name
-      let mut count := 1
-      while taken.contains name do
-        name := if count == 1 then s!"{case.name} (cases[{index}])" else s!"{case.name} (cases[{index}], {count})"
-        count := count + 1
+      for count in [0:decoded.size + 1] do
+        name := candidate count
+        if !taken.contains name then break
       taken := taken.insert name
       cases := cases.push { case with name }
   pure { root, cases := cases.toList }

@@ -83,7 +83,8 @@ run     Checks and compiles the program, runs <word> on the Rust VM, and
         the VM stops a run at 2^20 frames or 2^22 stack values; a run that
         reaches a limit exits 70 with the stack before the step that would
         pass it. The VM refuses a request over 1 MiB, a body over 4096
-        instructions and more than 4096 words. Memory is not limited: a run
+        instructions and more than 4096 words; --stack holds at most 4096
+        values (more is refused with 64). Memory is not limited: a run
         that builds ever larger values can use all of it before any step
         limit.
 
@@ -95,10 +96,12 @@ test    Runs every case in a case file (format firth.cases.v1; see
         <name>.firth, the case file <name>.cases.json beside it is read.
         Results go to stdout, one line per case. test uses the VM's
         conformance executor, whose limits differ from run's: each case's
-        `fuel` (from 0 to 1000000) is its step budget, call depth is capped
-        at 256 frames, and its answer, like the reference interpreter's, records
-        every step, so it grows with the steps times the size of the stack
-        and frames.
+        `fuel` (from 0 to 1000000) is its step budget, a case's stack holds
+        at most 4096 values, and its answer, like the reference
+        interpreter's, records every step, so it grows with the steps times
+        the size of the stack and frames: non-tail recursion passes the
+        64 MiB answer limit (69) at a depth of about 230, before the
+        conformance executor's 256-frame fault.
 
 Options:
   --root <dir>   source root that imports resolve under (default: the
@@ -246,7 +249,7 @@ def findVm (explicit : Option String) : IO String := do
 shown as a marker, since it has no plain form. -/
 def plainValue (value : Json) : String :=
   match member value "literal" with
-  | some literal => ((member literal "value").getD .null).compress
+  | some literal => printable ((member literal "value").getD .null).compress
   | none => "\"<quotation>\""
 
 def plainStack (stack : Json) : String :=
@@ -346,8 +349,10 @@ def run (options : Options) : CliM UInt32 := do
   let fuel ← parseFuel options.fuel
   -- The starting stack's form is checked before the program is loaded, so a
   -- malformed one is a usage error whatever the program.
-  if let .error error := initialValues (← parseStack (options.stack.getD "[]")) then
+  let early ← parseStack (options.stack.getD "[]")
+  if let .error error := initialValues early then
     stop exitUsage s!"--stack: {error}"
+  if let .error error := checkStartingCount early "--stack" then stop exitUsage error
   let loaded ← tool (load file options.root)
   let elaboration ← tool (elaborate loaded "run")
   if member elaboration "status" == some (.str "failure") then
@@ -558,16 +563,16 @@ def test (options : Options) : CliM UInt32 := do
     match outcome with
     | .passed detail =>
         passed := passed + 1
-        say s!"ok    {case.name}: {detail}"
+        say (printable s!"ok    {case.name}: {detail}")
     | .failed reason =>
         failed := failed + 1
-        say s!"FAIL  {case.name}: {reason}"
+        say (printable s!"FAIL  {case.name}: {reason}")
     | .disagreed reason vmObservation target reference =>
         disagreed := disagreed + 1
-        say s!"DIFF  {case.name}: the executors disagree: {reason}\n        VM:              {describe vmObservation}\n        target model:    {describe target}\n        reference:       {describe reference}"
+        say (printable s!"DIFF  {case.name}: the executors disagree: {reason}\n        VM:              {describe vmObservation}\n        target model:    {describe target}\n        reference:       {describe reference}")
     | .toolFailure reason =>
         tools := tools + 1
-        say s!"ERROR {case.name}: tool failure: {reason}"
+        say (printable s!"ERROR {case.name}: tool failure: {reason}")
   say s!"{Render.count suite.cases.length "case"}: {passed} passed, {failed} failed, {disagreed} disagreed, {Render.count tools "tool failure"}"
   return if tools > 0 then exitToolFailure else if disagreed > 0 then exitDisagreed
     else if failed > 0 then exitCaseFailed else exitOk

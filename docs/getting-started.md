@@ -228,7 +228,9 @@ source, entry and stack, with its index added when that name is already
 taken, by another case's `name` or by an earlier unnamed case; a `name`
 given twice in one file makes the file malformed. Names,
 entries, sources and expected codes are non-empty strings with no control
-characters or line separators, so a name cannot forge a result line.
+characters or line separators, and a generated name and every value printed
+in a result line write U+007F to U+009F, U+2028 and U+2029 as `\u`
+escapes, so neither can forge a result line.
 
 | Member | The case passes when |
 | --- | --- |
@@ -337,12 +339,14 @@ showing the stack before the step that would have passed it. Memory is not
 limited: a run that keeps building larger values can exhaust it before any
 step limit. `test` uses the conformance executor, whose answer records a
 trace: each case's `fuel` (same range and default) is its step budget, and
-call depth over 256 is a fault there. Its answer holds up to 4096 trace
+call depth over 256 frames would be a fault there. Its answer holds up to 4096 trace
 events, each with the whole stack and the frames, so it grows with the
 steps times the size of the stack: for the same 2,000-element sum it is
 97,255,640 bytes (93 MiB), over the 64 MiB limit, so that run is a `firth run`, not a
 `firth test` case. In both, the VM refuses a request over 1 MiB, a body over
-4096 instructions and more than 4096 words. In `test`, each host records
+4096 instructions and more than 4096 words, and a starting stack holds at
+most 4096 values: `firth` refuses a longer `--stack` (64), and a case file
+with a longer case `stack` is malformed (64). In `test`, each host records
 only the first 4096 trace events; later steps still run and are charged, the
 final stack and kernel cost are compared in full, and the trace comparison is
 then reported as `agreed-prefix` rather than `agreed`. Recursive
@@ -350,9 +354,14 @@ definitions are permitted, but exhausting the bound does not prove divergence
 and is never accepted as a successful run. A call in last position (a word
 call, `call` or `if` as the final instruction of a word or quotation body) is a
 tail call: it reuses the current frame, so loops written as tail recursion run
-until fuel rather than hitting a depth limit. Non-tail recursion deeper than
-256 administrative frames traps with `resource-fault` on the VM alone, which is
-reported as a mismatch rather than agreement. Quotations that own linear
+until fuel rather than hitting a depth limit. Non-tail recursion is different
+in the two commands. Under `run` (the production executor, 2^20 frames) it
+runs as deep as the step limit allows: `tri` in
+`src/agent/cli-fixtures/limits.firth`, one frame per level, gives `[45150]`
+on `[300]`. Under `test` (the conformance executor) each trace event carries
+the frames, so the answer passes the 64 MiB limit (69) before the
+conformance executor's 256-frame fault: `tri` passes at depth 232 and is a
+tool failure at depth 233. Quotations that own linear
 captures keep their own frame. See `examples/programs/` for loops, factorial,
 Fibonacci and an allocator that run on both hosts. The VM and
 reference interpreter report cost differently: VM word entry and capture

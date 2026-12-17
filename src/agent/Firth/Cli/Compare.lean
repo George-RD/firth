@@ -11,8 +11,8 @@ It reproduces, on the same JSON observations, what the Python gate compares
 against the target semantics, and `compare` with `compare_traces` and
 `without_faulting_step` for the reference against the VM. The checks, their
 order and their tolerances are the gate's; each function below names the gate
-function it ports. Three things differ, and only in how a failure is classified,
-never in what is compared:
+function it ports. Three things differ in how a failure is classified, and
+two in what is compared:
 
 * The gate is told in advance whether a run must trap (`expected_trap`). Here
   the executors are compared first and the expectation afterwards, so when
@@ -31,6 +31,14 @@ never in what is compared:
   (`referenceAloneExhausted`): the reference spends fuel on administrative
   steps the VM does not count. Any other partial exhaustion is a
   disagreement.
+* A trace counts as cut off at the 4096-event limit only when the VM charged
+  more instructions (`cost.steps`) than it recorded (`traceTruncated`). So a
+  fault on exactly the 4096th step, the last event the VM keeps, is compared
+  in full, where the gate's `without_faulting_step` refuses any trace of 4096
+  events.
+* For a fault after the trace limit, which neither can compare in full, the
+  VM's and the reference's stacks at the fault are still compared here, and
+  a difference is a disagreement; the gate stops at the trace.
 
 The manifest `[comparison]` contract check of `compare` is not ported: it
 guards the Python gate's manifest, and here the comparison is fixed in code.

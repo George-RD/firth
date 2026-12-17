@@ -192,6 +192,7 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
 
 /-- `firth run`. -/
 private def runs (counter : IO.Ref Nat) : IO Unit := do
+  let root ← checkoutRoot
   let _ ← expectRun counter "run choose-increment true" ["run", "examples/mvp/choose-increment.firth",
     "--entry", "main", "--stack", "[41, true]"] 0 (stdout := some "[42]\n")
   let _ ← expectRun counter "run choose-increment false" ["run", "examples/mvp/choose-increment.firth",
@@ -207,6 +208,31 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "run with a step limit of 0" ["run", "examples/programs/sum-to.firth",
     "--entry", "sum-to", "--stack", "[100]", "--fuel", "0"] 70 (stdout := some "")
     (stderr := some "examples/programs/sum-to.firth: `sum-to` reached the step limit of 0 steps; --fuel raises it, up to 1000000\n  stack before the step that would pass it, bottom to top: [100]\n")
+  -- The default step limit: `spin` never ends and leaves its stack as it
+  -- was, so with no --fuel it stops at 100000 steps holding [5].
+  let _ ← expectRun counter "run a word that never ends, with the default step limit" ["run",
+    "src/agent/cli-fixtures/limits.firth", "--entry", "spin", "--stack", "[5]"] 70 (stdout := some "")
+    (stderr := some "src/agent/cli-fixtures/limits.firth: `spin` reached the step limit of 100000 steps; --fuel raises it, up to 1000000\n  stack before the step that would pass it, bottom to top: [5]\n")
+  -- Non-tail recursion 300 frames deep, past the conformance executor's 256:
+  -- tri 300 = 300 * 301 / 2 = 45150.
+  let _ ← expectRun counter "run non-tail recursion 300 frames deep" ["run",
+    "src/agent/cli-fixtures/limits.firth", "--entry", "tri", "--stack", "[300]"] 0 (stdout := some "[45150]\n")
+  -- The VM's 4096-value starting stack: 4096 values run, 4097 are refused.
+  let zeros (n : Nat) : String := "[" ++ ", ".intercalate (List.replicate n "0") ++ "]"
+  let _ ← expectRun counter "run with a starting stack of 4096 values" ["run", "examples/mvp/double.firth",
+    "--entry", "main", "--stack", zeros 4096] 0 (stdout := some (zeros 4096 ++ "\n"))
+  let _ ← expectRun counter "run with a starting stack of 4097 values is refused" ["run", "examples/mvp/double.firth",
+    "--entry", "main", "--stack", zeros 4097] 64 (stdout := some "")
+    (stderr := some "firth: --stack: 4097 values, but the VM accepts a starting stack of at most 4096 values\nRun `firth help` for usage.\n")
+  let countFile := root / ".lake" / "build" / "firth-cli-test-count.cases.json"
+  for (n, status) in [(4096, 0), (4097, 64)] do
+    IO.FS.writeFile countFile ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", \"source\": \"../../examples/mvp/double.firth\", \"cases\": [" ++
+      s!"\{\"entry\": \"main\", \"stack\": {zeros n}, \"expect\": {zeros n}}]}")
+    let out ← expectRun counter s!"test a case stack of {n} values" ["test", ".lake/build/firth-cli-test-count.cases.json"] status
+    if n == 4097 then
+      expectThat counter "test a case stack of 4097 values: the reason"
+        (out.stderr == "firth: .lake/build/firth-cli-test-count.cases.json: cases[0].stack: 4097 values, but the VM accepts a starting stack of at most 4096 values\nRun `firth help` for usage.\n")
+        out.stderr
   -- `run` uses the production executor, whose answer does not grow with the
   -- run. The sum of 0 .. 1999 is 1999 * 2000 / 2 = 1999000. The conformance
   -- executor's answer for this run passes the 64 MiB output limit.
@@ -359,6 +385,37 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "test a made-up name that a later case gives: both names"
     (nameLines.any (·.startsWith s!"ok    {made} (cases[0]): [42]") && nameLines.any (·.startsWith s!"ok    {made}: [42]"))
     names.stdout
+  -- A made-up name whose first suffix is taken too gets a count.
+  IO.FS.writeFile namesFile ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", \"source\": \"../../examples/mvp/double.firth\", \"cases\": [" ++
+    "{\"entry\": \"main\", \"stack\": [21], \"expect\": [42]}, " ++
+    s!"\{\"name\": \"{made}\", \"entry\": \"main\", \"stack\": [21], \"expect\": [42]}, " ++
+    s!"\{\"name\": \"{made} (cases[0])\", \"entry\": \"main\", \"stack\": [21], \"expect\": [42]}]}")
+  let names2 ← expectRun counter "test a made-up name whose first suffix is taken" ["test", ".lake/build/firth-cli-test-names.cases.json"] 0
+  expectThat counter "test a made-up name whose first suffix is taken: the count"
+    ((names2.stdout.splitOn "\n").any (·.startsWith s!"ok    {made} (cases[0], 2): [42]")) names2.stdout
+  -- A generated name or a printed Text value cannot break or forge a line:
+  -- U+2028, U+0085 and DEL are written as \u escapes.
+  let forgeFile := root / ".lake" / "build" / "firth-cli-test-forge.cases.json"
+  IO.FS.writeFile forgeFile ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", \"source\": \"../../src/agent/cli-fixtures/text.firth\", \"cases\": [" ++
+    "{\"entry\": \"same\", \"stack\": [\"x\\u2028ok    forged\"], \"expect\": [\"nope\"]}, " ++
+    "{\"name\": \"named\", \"entry\": \"same\", \"stack\": [\"y\\u0085ok    forged\\u007f\"], \"expect\": [\"z\\u2029\"]}]}")
+  let forged ← expectRun counter "test values that would forge a result line" ["test", ".lake/build/firth-cli-test-forge.cases.json"] 66
+  expectThat counter "test values that would forge a result line: no separator, C1 or DEL printed"
+    (!forged.stdout.any (fun c => c == '\u2028' || c == '\u2029' || c == '\u0085' || c == '\u007f') &&
+     (forged.stdout.splitOn "\\u2028ok    forged").length > 1 &&
+     (forged.stdout.splitOn "\n").length == 4)
+    forged.stdout
+  -- A fault on step 4097, the first past the trace limit, cannot be compared.
+  let _ ← expectRun counter "test a fault on the 4097th step" ["test", "src/agent/cli-fixtures/edge-trap-4097.cases.json"] 69
+    (stdout := some (lines [
+      "ERROR fault on the 4097th step: tool failure: fault on the 4097th step: the run faulted after the VM's trace reached its 4096-event limit, so the faulting instruction's charges cannot be taken off the VM's cost and the costs cannot be compared",
+      "1 case: 0 passed, 0 failed, 0 disagreed, 1 tool failure"]))
+  -- Wrong Text expectations, written by hand, must fail.
+  let _ ← expectRun counter "test planted wrong Text expectations" ["test", "src/agent/cli-fixtures/text-planted.cases.json"] 66
+    (stdout := some (lines [
+      "FAIL  planted join order: wrong result: expected [\"cdab\"], every executor gave [\"abcd\"]",
+      "FAIL  planted lost byte: wrong result: expected [{\"bytes\":[255]}], every executor gave [{\"bytes\":[255,0]}]",
+      "2 cases: 0 passed, 2 failed, 0 disagreed, 0 tool failures"]))
   -- The size limit, at its edge: a file of exactly 1 MiB is read, one byte
   -- more is refused (64) without being read whole.
   let sizeFile := root / ".lake" / "build" / "firth-cli-test-size.cases.json"
@@ -449,6 +506,12 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
       "firth: vm-run (production): the answer's `status` is not `success`, `trap` or `limit`\n"),
     ("negative-cost", "s/\"steps\":2,/\"steps\":-2,/",
       "firth: vm-run (production): `cost` must hold non-negative integers `steps`, `total` and `kernel`\n"),
+    ("cost-extra-member", "s/\"kernel\":2}/\"kernel\":2,\"instructions\":9}/",
+      "firth: vm-run (production): `cost` must hold non-negative integers `steps`, `total` and `kernel`\n"),
+    ("success-with-subcode", "s/\"trap_subcode\":null/\"trap_subcode\":\"x\"/",
+      "firth: vm-run (production): a successful run has a `trap`, `trap_subcode`, `limit` or `location` other than null\n"),
+    ("other-request-id", "s/\"request_id\":\"run\"/\"request_id\":\"other\"/",
+      "firth: vm-run: response does not echo the request id\n"),
     ("cost-missing-kernel", "s/,\"kernel\":2}/}/",
       "firth: vm-run (production): `cost` must hold non-negative integers `steps`, `total` and `kernel`\n"),
     ("duplicate", "s/\"status\":\"success\"/\"status\":\"success\",\"status\":\"success\"/",
@@ -475,6 +538,8 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
       "firth: vm-run (production): a trap's `location` must be null or hold a `word` and non-negative integers `pc` and `image_version`\n"),
     ("trap-negative-pc", "s/\"pc\":2,/\"pc\":-2,/",
       "firth: vm-run (production): a trap's `location` must be null or hold a `word` and non-negative integers `pc` and `image_version`\n"),
+    ("trap-word-number", "s/\"word\":\"divmod\"/\"word\":5/",
+      "firth: vm-run (production): a trap's `location` must be null or hold a `word` and non-negative integers `pc` and `image_version`\n"),
     ("trap-location-extra", "s/\"image_version\":1}/\"image_version\":1,\"frame\":0}/",
       "firth: vm-run (production): a trap's `location` must be null or hold a `word` and non-negative integers `pc` and `image_version`\n"),
     ("trap-out-of-range", "s/\"value\":7}/\"value\":9223372036854775808}/",
@@ -492,6 +557,8 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
     ("limit-with-trap", "s/\"trap\":null/\"trap\":\"primitive-fault\"/",
       "firth: vm-run (production): a limit stop has a `trap`, `trap_subcode` or `location` other than null\n"),
     ("limit-with-location", "s/\"location\":null/\"location\":{\"word\":\"fact\",\"pc\":0,\"image_version\":1}/",
+      "firth: vm-run (production): a limit stop has a `trap`, `trap_subcode` or `location` other than null\n"),
+    ("limit-with-subcode", "s/\"trap_subcode\":null/\"trap_subcode\":\"x\"/",
       "firth: vm-run (production): a limit stop has a `trap`, `trap_subcode` or `location` other than null\n"),
     ("limit-bad-stack", "s/\"value\":1}/\"value\":true}/",
       "firth: firth-vm limit stack[0]: integer payload must be a signed 64-bit integer\n")]

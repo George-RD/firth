@@ -186,6 +186,33 @@ private def inRange (value : Json) : Bool :=
 private def literal (type : String) (value : Json) : Json :=
   Json.mkObj [("kind", .str "literal"), ("literal", Json.mkObj [("type", .str type), ("value", value)])]
 
+/-- The most values a starting stack may hold: the VM refuses more than 4096
+initial values before the run (`target-spec.md`, its 4096-value limit) and
+reports that as a trap, so `firth` refuses such a stack itself. -/
+def maxStartingValues : Nat := 4096
+
+/-- Refuses a starting stack of more than `maxStartingValues` values. -/
+def checkStartingCount (values : Json) (label : String) : Except String Unit :=
+  match values with
+  | .arr items =>
+      if items.size > maxStartingValues then
+        .error s!"{label}: {items.size} values, but the VM accepts a starting stack of at most {maxStartingValues} values"
+      else pure ()
+  | _ => pure ()
+
+/-- Text as printed on one line of output, with the characters that some
+readers take as a line break or that do not show (U+007F to U+009F, U+2028
+and U+2029) written as `\uXXXX`. Lean's JSON printer escapes only those
+below U+0020, so a Text value could otherwise break a result line or forge
+one. Inside a JSON string the escape means the same character. -/
+def printable (text : String) : String :=
+  text.foldl (fun out c =>
+    let n := c.toNat
+    if (0x7F ≤ n && n ≤ 0x9F) || n == 0x2028 || n == 0x2029 then
+      let hex := (Nat.toDigits 16 n).asString
+      out ++ "\\u" ++ String.ofList (List.replicate (4 - hex.length) '0') ++ hex
+    else out.push c) ""
+
 /-- Port of `initial_values`: plain JSON values as portable literals. An array
 is a sequence, `seq-bool` when its items are Booleans and `seq-int` when they
 are integers. An empty array takes the type at its position in `types` when

@@ -176,7 +176,27 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   only, still refuses it),
   and is reported as a tool failure. `firth_run.py`'s limits of 128 cases
   and 256 values per stack are not kept: the corpus case file has 244
-  cases, and the VM's 1 MiB request limit bounds a stack.
+  cases. The VM accepts a starting stack of at most 4096 values and reports
+  more as a trap (`malformed-instruction`, empty stack) before anything
+  runs; `firth` refuses a longer `--stack` (64) and treats a longer case
+  stack as a malformed case file (64), and
+  `todo.vm-admission-refusal` asks the VM to report it as a refusal.
+- Open: under `firth test`, non-tail recursion is a tool failure well
+  before the conformance executor's 256-frame fault, because each VM trace
+  event carries the frames: `tri` (`src/agent/cli-fixtures/limits.firth`)
+  passes at depth 232 and passes the 64 MiB answer limit at depth 233
+  (measured 17 December 2026). Under `firth run` it reaches depth 300 and
+  beyond (`[45150]` on `[300]`). See `todo.reference-trace-residual-program`.
+- Open, small (review of 8ba627c): answer validation still accepts a null
+  `trap_subcode` on a trap, junk quotation envelopes on a trap stack, a trap
+  named `fuel-exhausted` from the production executor, and any
+  `verification` object. A VM trace event's `word`, `pc`, `image_version`
+  and `frames` are not type-checked, and a malformed value in a trace stack
+  gives a disagreement (67) rather than a tool failure (69).
+- Open: the VM has no memory limit (`target-spec.md`), so a run that builds
+  ever larger values ends with the system's out-of-memory kill rather than a
+  status. `firth` could cap the VM's address space in `vmScript` (`ulimit
+  -v`) so that such a run ends with 69; not done yet.
 - Open: `firth test` needs memory that grows with trace events times
   (residual program plus stack size), quadratic in a body's length up to the
   4096-event cap, because each reference trace event carries the residual
