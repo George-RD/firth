@@ -1,6 +1,9 @@
 import elaborator.Firth.TypeSyntax
+import elaborator.Firth.Types
 
 namespace Firth.Elaborator
+
+open Firth.Elaborator.StackEffect (AType)
 
 /-- How to fix a `;` that ends a definition while a bracket is still open,
 when the brackets after it close everything. -/
@@ -24,7 +27,7 @@ structure LocalsBlock where
   word : String
   /-- Each name of the block, the stack-effect input it binds and that
   input's type, in the block's order. -/
-  pairs : List (String × String × String)
+  pairs : List (String × String × AType)
   /-- The block to write: every input from the deepest one the old block
   names up to the top, named as `locals` can bind them. -/
   block : List String
@@ -60,6 +63,8 @@ structure ParseError where
   /-- For `firth.name.locals-order`: every word whose opening `locals` block
   binds its inputs out of order. Empty otherwise. -/
   localsBlocks : List LocalsBlock := []
+  /-- For `firth.syntax.unnamed-stack-item`: the type written with no name. -/
+  unnamedType : Option TypeTree := none
   /-- For `firth.syntax.definition-ended-early`: when the text after the
   `;` closes every bracket still open before any other `;`, the text and
   span of the bracket that closes the outermost one, and how to fix the
@@ -522,13 +527,15 @@ private def parseStackItem (p : Parser) (bound : List String) : Except ParseErro
             -- A type with no name before it, as in `-- Bool )`: every item
             -- is written `name:Type`. `Seq` takes its element type with it.
             if ["Int", "Bool", "Seq", "Text", "World", "Handle", "Bytes"].contains n then
-              let (typeName, typeSpan) := match n, current q with
+              let tree : TypeTree := match n, current q with
                 | "Seq", some t => match t.kind with
                   | .identifier elem =>
-                      if (current (bump q)).any (isSymbol ":") then (n, ns) else (s!"Seq {elem}", mkSpan ns.start t.span.stop)
-                  | _ => (n, ns)
-                | _, _ => (n, ns)
-              .error (err "firth.syntax.unnamed-stack-item" typeSpan .validation (some s!"name:{typeName}") (some typeName))
+                      if (current (bump q)).any (isSymbol ":") then .name n ns
+                      else .app n ns [.name elem t.span] (mkSpan ns.start t.span.stop)
+                  | _ => .name n ns
+                | _, _ => .name n ns
+              .error { err "firth.syntax.unnamed-stack-item" tree.span .validation
+                         (some s!"name:{tree.render}") (some tree.render) with unnamedType := some tree }
             else .error e
         | .ok afterColon =>
             match parseName afterColon true with
