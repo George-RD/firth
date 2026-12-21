@@ -32,6 +32,12 @@ private def request (program stack : String) (fuel : Nat := 8) : String :=
 private def validRequest (program : String) (fuel : Nat := 8) : String :=
   request program "[]" fuel
 
+/-- A request whose dictionary holds one word `w` with the given body. -/
+private def dictionaryRequest (program body : String) : String :=
+  (validRequest program).replace "\"dictionary\":{}"
+    ("\"dictionary\":{\"w\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"program\":" ++
+      body ++ "}}")
+
 def main : IO Unit := do
   expectContains "literal execution" (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":7}}]")
     "\"status\":\"success\""
@@ -174,6 +180,26 @@ def main : IO Unit := do
     expectRefused s!"a starting quotation holding {value} is refused"
       (request "[]" ("[{\"kind\":\"quotation\",\"body\":[" ++ lit value ++ "],\"usage\":\"many\"}]"))
       outside
+    -- The same check reaches every depth: nested quotations, a pushed value and
+    -- the dictionary's bodies.
+    let seq := "{\"kind\":\"lit\",\"value\":{\"type\":\"seq-int\",\"value\":[1," ++ value ++ "]}}"
+    let quoted (atom : String) := "{\"kind\":\"quotation\",\"body\":[" ++ atom ++ "]}"
+    for (shape, atom) in [("literal", lit value), ("sequence literal", seq)] do
+      expectRefused s!"the {shape} {value} in a nested quotation is refused"
+        (validRequest ("[" ++ quoted (quoted atom) ++ "]")) outside
+      for (place, body) in [("", atom), (" quotation", quoted atom)] do
+        expectRefused s!"the {shape} {value} in a dictionary body{place} is refused"
+          (dictionaryRequest "[]" ("[" ++ body ++ "]")) outside
+    expectRefused s!"the pushed value {value} is refused"
+      (validRequest ("[{\"kind\":\"push\",\"value\":" ++ int value ++ "}]")) outside
+    -- The decoder the compiler shares is not the runner's check: it must leave
+    -- the literal for `firth.compile.unsupported-literal` to report.
+    match Lean.Json.parse ("[" ++ lit value ++ "," ++ quoted seq ++ "]") >>= decodeProgram with
+    | .ok _ => pure ()
+    | .error error => fail s!"decodeProgram refuses {value}: {error}"
+  expectContains "an in-range dictionary body is accepted"
+    (dictionaryRequest "[{\"kind\":\"word\",\"name\":\"w\"}]" ("[" ++ lit max ++ "]"))
+    ("\"status\":\"success\",\"stack\":[" ++ int max ++ "]")
   for value in [max, min] do
     expectContains s!"the literal {value} runs" (validRequest ("[" ++ lit value ++ "]"))
       ("\"status\":\"success\",\"stack\":[" ++ int value ++ "]")
