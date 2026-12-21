@@ -1,5 +1,7 @@
 {
-  "comment": "Each case runs on the VM and the reference interpreter; both must finish with `expect` (bottom to top). A case with `expect_error` must instead be refused with that diagnostic code.",
+  "schema": "firth.cases.v1",
+  "comment": "Run with `firth test examples/programs/cases.json` (or `python3 examples/programs/check_programs.py`). Each case runs on the VM, the Lean target semantics and the reference interpreter; all must finish with `expect` (bottom to top), or stop with the fault `expect_trap`. A case with `expect_error` must instead be refused with that diagnostic code. Imports resolve under `root`, the repository root, so an example can import `../../stdlib/core.firth`.",
+  "root": "../..",
   "cases": [
     {"source": "factorial.firth", "entry": "fact", "stack": [0], "expect": [1]},
     {"source": "factorial.firth", "entry": "fact", "stack": [5], "expect": [120]},

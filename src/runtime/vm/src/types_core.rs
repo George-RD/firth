@@ -1,5 +1,5 @@
 pub const FORMAT_VERSION: u16 = 1;
-pub const GAMMA_VERSION: u64 = 11;
+pub const GAMMA_VERSION: u64 = 12;
 /// The registry tag of an opaque linear value. No primitive takes or makes
 /// one: it is the value the rules for linear values other than the `World`
 /// are stated and tested with.
@@ -647,13 +647,22 @@ impl PrimitiveDefinition {
 pub struct PrimitiveRegistry {
     pub version: u64,
     pub definitions: Vec<PrimitiveDefinition>,
+    /// Tags of values that no primitive makes or takes. An image or a
+    /// starting stack may still hold one, so the registry gives its usage.
+    pub opaque_tags: &'static [(u64, Usage)],
 }
 
 impl PrimitiveRegistry {
-    fn value_usage(&self, tag: u64) -> Option<Usage> {
+    /// Every value tag of the registry, with its usage.
+    fn value_tags(&self) -> impl Iterator<Item = &'static (u64, Usage)> + '_ {
         self.definitions
             .iter()
             .flat_map(|definition| definition.value_tags)
+            .chain(self.opaque_tags)
+    }
+
+    fn value_usage(&self, tag: u64) -> Option<Usage> {
+        self.value_tags()
             .find(|(value_tag, _)| *value_tag == tag)
             .map(|(_, usage)| *usage)
     }

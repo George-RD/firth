@@ -252,6 +252,17 @@ fn the_real_host_writes_whole_files_and_reads_them_back() {
     assert_eq!(directory.entries(), ["f"]);
 }
 
+/// The rename is the last step that can fail. Here it does, since the target
+/// is a directory, and the temporary file goes too.
+#[test]
+fn a_failed_replacement_leaves_no_temporary_file() {
+    let directory = TestDirectory::new("failed");
+    let target = directory.0.join("target");
+    std::fs::create_dir(&target).expect("directory");
+    assert!(write_and_rename(&target, None, b"x").is_err());
+    assert_eq!(directory.entries(), ["target"]);
+}
+
 #[cfg(unix)]
 #[test]
 fn replacing_a_file_keeps_its_mode_and_the_links_to_it() {

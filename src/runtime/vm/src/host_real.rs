@@ -230,6 +230,17 @@ fn replace_file(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> 
             (resolved.as_path(), Some(metadata.permissions()))
         }
     };
+    write_and_rename(target, permissions, contents)
+}
+
+/// Gives `target` these contents and this mode by way of a temporary file,
+/// which is gone afterwards whatever happened.
+fn write_and_rename(
+    target: &std::path::Path,
+    permissions: Option<std::fs::Permissions>,
+    contents: &[u8],
+) -> std::io::Result<()> {
+    use std::io::Write;
     let directory = match target.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         Some(_) => std::path::Path::new("."),

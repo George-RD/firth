@@ -41,3 +41,17 @@ consumed at most once per event. The default `Gamma` in `Interpreter.lean`
 remains outside the freeze is observational refinement of effectful word
 replacement, recorded separately in
 `dec.gap-firth-runtime-patch-should-effectful-verified-patch-compatibility-use-an`.
+
+## Update, 21 December 2026
+
+The confirmation stands and its executable instance changed.
+`dec.world-primitives` removed `makeWorld` and `consumeWorld`, the instance
+named above. The instance is now the eight I/O primitives of
+`dec.real-software-direction` section 4 (`ioReadLineDelta` and the others in
+`Interpreter.lean`), each of which has the shape section 7 gives,
+`Σ · World^linear · args → Σ · World^linear · results`, and whose `World`
+carries the state of the outside. `defaultGamma_specification_preserves`
+proves that each returns its declared types, `PrimitiveStackContract` that
+each returns the token it took, and
+`exact_once_of_terminating_world_residue` covers the runs that hand the
+`World` back, which every run that does I/O now does.

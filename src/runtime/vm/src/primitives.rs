@@ -264,6 +264,7 @@ fn text_from_bytes(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 pub fn default_registry() -> PrimitiveRegistry {
     PrimitiveRegistry {
         version: GAMMA_VERSION,
+        opaque_tags: &[(LINEAR_TAG, Usage::Linear)],
         definitions: vec![
             PrimitiveDefinition {
                 name: "addInt",
@@ -519,7 +520,7 @@ pub fn default_registry() -> PrimitiveRegistry {
                 body: PrimitiveBody::Io(IoOp::ReadLine),
                 input: &[Usage::Linear],
                 output: &[Usage::Linear, Usage::Many, Usage::Many],
-                value_tags: &[(LINEAR_TAG, Usage::Linear)],
+                value_tags: &[],
             },
             PrimitiveDefinition {
                 name: "ioReadAll",

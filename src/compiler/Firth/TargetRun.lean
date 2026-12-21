@@ -3,7 +3,7 @@ import agent.Firth.Agent.JsonMembers
 import compiler.Firth.TargetSemantics
 
 /-!
-The Lean target runner: a `firth.vm-run.v1` request in, the fields of the
+The Lean target runner: a `firth.vm-run.v2` request in, the fields of the
 VM's `firth.observation.v1` response that the two hosts are compared on out,
 computed by `TargetSemantics.execute` instead of by the Rust VM.
 
@@ -35,7 +35,7 @@ open Firth.Compiler.Target
 open Firth.Compiler.TargetSemantics
 
 /-- The `gamma_version` the request states, as the VM's adapter checks it. -/
-def gammaVersion : String := "0.10"
+def gammaVersion : String := "0.12"
 
 /-- The target registry version (`GAMMA_VERSION` in the VM). -/
 def targetGammaVersion : Nat := 10
@@ -298,7 +298,7 @@ structure Request where
   stack : List Value
   fuel : Nat
 
-/-- Decodes a `firth.vm-run.v1` request as the VM's adapter does. -/
+/-- Decodes a `firth.vm-run.v2` request as the VM's adapter does. -/
 def decodeRequest (json : Json) : Except String Request := do
   let values ← object "request" json
     ["request_id", "target_program", "initial_stack", "image", "gamma_version", "fuel"]

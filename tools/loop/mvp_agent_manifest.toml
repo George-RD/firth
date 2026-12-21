@@ -30,7 +30,7 @@ path = "src/agent/Firth/Agent/ElaboratorDiagnostics.lean"
 role = "elaborator-to-envelope-adapters"
 
 [gamma]
-version = "0.10"
+version = "0.12"
 portable = true
 primitives = ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "send"]
 values = ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "Handle", "Bytes", "World"]
@@ -325,7 +325,7 @@ required = ["request_id", "status", "stack", "trace", "cost", "trap", "world_obs
 version = "0.1"
 kind = "target-execution"
 availability = "gate-required"
-adapter = "firth.vm-run.v1"
+adapter = "firth.vm-run.v2"
 transport = "structured-json"
 request_schema = "firth.vm-execution.v1"
 response_schema = "firth.observation.v1"

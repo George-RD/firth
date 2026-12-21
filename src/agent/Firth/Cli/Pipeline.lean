@@ -1,0 +1,642 @@
+import Lean.Data.Json
+import agent.Firth.Agent.Sources
+import agent.Firth.Agent.JsonMembers
+import agent.Firth.Agent.ElaborateAdapter
+import compiler.Firth.Compile
+import compiler.Firth.TargetRun
+import FirthReferenceRun
+import agent.Firth.Cli.Compare
+
+/-!
+The pipeline behind the `firth` command, in one process.
+
+The loader (`Firth.Agent.Sources.load`), the elaborate adapter, the compile
+adapter, the Lean target semantics and the reference interpreter are called as
+Lean functions: each adapter's `runRequest` is given the request the Python
+gate (`tools/loop/mvp_agent_gate.py`, `rebuild`) sends its executable, and
+answers what the executable would print. Only the Rust VM runs as a separate
+process, through its `firth-vm vm-run` JSON interface.
+
+Using the adapters' own request functions, rather than the typed functions
+under them, keeps one definition of each boundary: the request validation,
+the source binding the compiler re-elaborates, and the observation grammar
+the comparison reads are the ones the gate and CI already exercise.
+
+Failures are of two kinds here. A wrong input from the caller (an unknown
+entry, a stack of the wrong type) is an `Except String` value the command
+reports as a usage error. Anything else that stops the pipeline (an unreadable
+file, a missing VM, an adapter refusing its own request, a malformed
+response) is thrown as an `IO` error and reported as a tool failure.
+-/
+
+namespace Firth.Cli.Pipeline
+
+open Lean
+open Firth.Elaborator
+open Firth.Cli.Compare
+
+def languageVersion : String := Firth.Agent.Elaborate.languageVersion
+def gammaVersion : String := Firth.Agent.Elaborate.gammaVersion
+def targetVersion : String := Firth.Compiler.Compile.targetVersion
+def imageFormatVersion : Nat := 1
+def targetGammaVersion : Nat := Firth.Compiler.TargetRun.targetGammaVersion
+
+/-- A program read from disk: the root file and the files it imports. -/
+structure Loaded where
+  /-- The source root's real path. -/
+  root : String
+  /-- How the root is shown to a person: as the caller wrote it. -/
+  rootShown : String
+  /-- The root file, its path relative to the root. -/
+  main : Source
+  /-- The files it imports, in load order. -/
+  files : List Source
+
+/-- A path relative to the root, as a person would type it from where they
+ran the command. -/
+def Loaded.display (loaded : Loaded) (path : String) : String :=
+  if loaded.rootShown.isEmpty || loaded.rootShown == "." then path
+  else if loaded.rootShown.endsWith "/" then loaded.rootShown ++ path
+  else loaded.rootShown ++ "/" ++ path
+
+/-- The text of a file of the program, by its path under the root. -/
+def Loaded.text? (loaded : Loaded) (path : String) : Option String :=
+  ((loaded.main :: loaded.files).find? (·.path == path)).map (·.text)
+
+private def toolError (message : String) : IO α := throw <| IO.userError message
+
+/-- Loads `source` and its imports. The root is `root` when given, else the
+source's own directory; imports may not leave it (`dec.multi-file-imports`). -/
+def load (source : String) (root : Option String) : IO Loaded := do
+  let sourcePath : System.FilePath := source
+  if !(← sourcePath.pathExists) then toolError s!"{source}: no such file"
+  if (← sourcePath.isDir) then toolError s!"{source}: is a directory, not a source file"
+  let rootShown := root.getD ((sourcePath.parent.map (·.toString)).getD ".")
+  let rootPath : System.FilePath := if rootShown.isEmpty then "." else rootShown
+  if !(← rootPath.pathExists) then toolError s!"{rootShown}: the source root does not exist"
+  let rootReal := (← IO.FS.realPath rootPath).toString
+  if !(← System.FilePath.isDir rootReal) then toolError s!"{rootShown}: the source root is not a directory"
+  let sourceReal := (← IO.FS.realPath sourcePath).toString
+  let rootPrefix := if rootReal.endsWith "/" then rootReal else rootReal ++ "/"
+  if !sourceReal.startsWith rootPrefix then
+    toolError s!"{source} is not inside the source root {rootShown}"
+  let relative := (sourceReal.drop rootPrefix.length).toString
+  let (main, files) ← try Firth.Agent.Sources.load rootReal relative
+    catch error =>
+      -- The loader names a file by its path under the root; show the root
+      -- file's error once, by the path the caller gave.
+      let message := toString error
+      if message.startsWith (relative ++ " ") then
+        toolError (source ++ (message.drop relative.length).toString)
+      else toolError s!"{source}: {message}"
+  pure { root := rootReal, rootShown, main, files }
+
+/-- Parses an adapter's answer and checks it echoes the request id, as the
+gate's `adapter` does. -/
+def parseResponse (label requestId : String) (output : String) : IO Json := do
+  -- As the gate reads an answer with Python's `json`: a repeated member is
+  -- refused rather than resolved, and `2e0` is a float, never an integer.
+  -- The number check comes first, so a float gets its own message rather
+  -- than the scanner's "not JSON".
+  if let .error error := integerNumbersOnly output then toolError s!"{label}: response: {error}"
+  match Firth.Agent.rejectDuplicateMembers output with
+  | .ok () => pure ()
+  | .error .duplicate => toolError s!"{label}: response has a duplicate JSON member"
+  | .error .malformed => toolError s!"{label}: response is not JSON"
+  let json ← match Json.parse output with
+    | .ok json => pure json
+    | .error error => toolError s!"{label}: response is not JSON ({error})"
+  if !(json matches .obj _) then toolError s!"{label}: response is not an object"
+  if member json "request_id" != some (.str requestId) then
+    toolError s!"{label}: response does not echo the request id"
+  pure json
+
+private def runAdapter (label requestId : String) (result : Except String String) : IO Json :=
+  match result with
+  | .ok output => parseResponse label requestId output
+  | .error error => toolError s!"{label}: {error}"
+
+private def sourceMembers (loaded : Loaded) : List (String × Json) :=
+  [("source_path", .str loaded.main.path), ("source_text", .str loaded.main.text)] ++
+    (if loaded.files.isEmpty then [] else
+      [("files", .arr (loaded.files.map fun file =>
+        Json.mkObj [("source_path", .str file.path), ("source_text", .str file.text)]).toArray)])
+
+/-- The `firth.elaborate.v1` response for the program: `status` is `success`
+or `failure` (with `diagnostics`). -/
+def elaborate (loaded : Loaded) (requestId : String) : IO Json := do
+  let request := Json.mkObj ([("request_id", .str requestId)] ++ sourceMembers loaded ++
+    [("language_version", .str languageVersion), ("gamma_version", .str gammaVersion)])
+  let response ← runAdapter "elaborate" requestId (Firth.Agent.Elaborate.runRequest request.compress)
+  match member response "status" with
+  | some (.str "success") =>
+      for key in ["checked_words", "erased_word_types", "kernel_programs"] do
+        match (member response key).bind asArray? with
+        | some (_ :: _) => pure ()
+        | _ => toolError s!"elaborate: {key} is empty"
+      pure response
+  | some (.str "failure") => pure response
+  | _ => toolError s!"elaborate: unexpected status in {response.compress}"
+
+/-- The word names an accepted elaboration checked, in its order. -/
+def wordNames (elaboration : Json) : List String :=
+  (((member elaboration "checked_words").bind asArray?).getD []).filterMap fun word =>
+    (member word "name").bind asStr?
+
+/-- Port of `checked_dictionary`: every checked word with its markers and
+body, as the reference interpreter's `dictionary` member. -/
+def checkedDictionary (elaboration : Json) : IO Json := do
+  let mut entries : List (String × Json) := []
+  for word in ((member elaboration "checked_words").bind asArray?).getD [] do
+    let some name := (member word "name").bind asStr? | toolError "elaborate: malformed checked word"
+    if name.isEmpty then toolError "elaborate: malformed checked word"
+    if entries.any (·.1 == name) then toolError s!"elaborate: duplicate checked word {name}"
+    if member word "checking_state" != some (.str "checked") ||
+        member word "proof_state" != some (.str "available") then
+      toolError s!"elaborate: unavailable checking or proof for {name}"
+    let some program := member word "program" | toolError s!"elaborate: malformed program for {name}"
+    if !(program matches .arr _) then toolError s!"elaborate: malformed program for {name}"
+    entries := entries ++ [(name, Json.mkObj [("checking_state", .str "checked"),
+      ("proof_state", .str "available"), ("program", program)])]
+  pure (Json.mkObj entries)
+
+/-- The `firth.compile.v1` response for an accepted elaboration: `status` is
+`success` (with `target_program`) or `failure` (with `compile_error`). Every
+word is compiled whatever the entry; the entry only selects the image's. -/
+def compile (loaded : Loaded) (elaboration : Json) (entry requestId : String) : IO Json := do
+  let request := Json.mkObj [("request_id", .str requestId), ("entry", .str entry),
+    ("checked_words", (member elaboration "checked_words").getD .null),
+    ("erased_word_types", (member elaboration "erased_word_types").getD .null),
+    ("gamma_version", .str gammaVersion), ("target_version", .str targetVersion),
+    ("source", Json.mkObj (sourceMembers loaded ++ [("language_version", .str languageVersion)]))]
+  let response ← runAdapter "compile" requestId (Firth.Compiler.Compile.runRequest request.compress)
+  match member response "status" with
+  | some (.str "success") =>
+      if ((member response "target_program").bind (member · "words")).isNone then
+        toolError "compile: malformed target program"
+      pure response
+  | some (.str "failure") => pure response
+  | _ => toolError s!"compile: unexpected status in {response.compress}"
+
+private def inRange (value : Json) : Bool :=
+  match asInt? value with
+  | some n => portableIntMin ≤ n && n ≤ portableIntMax
+  | none => false
+
+private def literal (type : String) (value : Json) : Json :=
+  Json.mkObj [("kind", .str "literal"), ("literal", Json.mkObj [("type", .str type), ("value", value)])]
+
+/-- The most values a starting stack may hold: the VM refuses more than 4096
+initial values before the run (`target-spec.md`, its 4096-value limit) and
+reports that as a trap, so `firth` refuses such a stack itself. -/
+def maxStartingValues : Nat := 4096
+
+/-- Refuses a starting stack of more than `maxStartingValues` values. -/
+def checkStartingCount (values : Json) (label : String) : Except String Unit :=
+  match values with
+  | .arr items =>
+      if items.size > maxStartingValues then
+        .error s!"{label}: {items.size} values, but the VM accepts a starting stack of at most {maxStartingValues} values"
+      else pure ()
+  | _ => pure ()
+
+/-- Text as printed on one line of output, with the characters that some
+readers take as a line break or that do not show (U+007F to U+009F, U+2028
+and U+2029) written as `\uXXXX`. Lean's JSON printer escapes only those
+below U+0020, so a Text value could otherwise break a result line or forge
+one. Inside a JSON string the escape means the same character. -/
+def printable (text : String) : String :=
+  text.foldl (fun out c =>
+    let n := c.toNat
+    if (0x7F ≤ n && n ≤ 0x9F) || n == 0x2028 || n == 0x2029 then
+      let hex := (Nat.toDigits 16 n).asString
+      out ++ "\\u" ++ String.ofList (List.replicate (4 - hex.length) '0') ++ hex
+    else out.push c) ""
+
+/-- Port of `initial_values`: plain JSON values as portable literals. An array
+is a sequence, `seq-bool` when its items are Booleans and `seq-int` when they
+are integers. An empty array takes the type at its position in `types` when
+that is `seq-bool`, and is `seq-int` otherwise. A string, or
+`{"bytes": [...]}` with bytes from 0 to 255, is a `text`, written in its one
+portable form (`Firth.Agent.textJson`): a string when the bytes are UTF-8.
+The JSON text must already have passed `rejectDuplicateMembers`, which
+refuses a lone surrogate escape (Lean's own reader would make it U+FFFD). -/
+private def useValues : String :=
+  "use booleans, signed 64-bit integers, arrays of one of those, strings, " ++
+    "or {\"bytes\": [...]} with bytes from 0 to 255"
+
+def initialValues (values : Json) (types : List String := []) (label := "initial stack") :
+    Except String (List Json) := do
+  let some items := asArray? values | .error s!"{label}: expected a JSON array"
+  -- Arrays, so that a long stack is not copied once per value.
+  let types := types.toArray
+  let mut encoded : Array Json := #[]
+  for (value, index) in items.zipIdx do
+    let kind ← match value with
+      | .bool _ => pure "bool"
+      | .str _ | .obj _ => pure "text"
+      | .arr elements =>
+          let elements := elements.toList
+          if !elements.isEmpty && elements.all (· matches .bool _) then pure "seq-bool"
+          else if elements.all inRange then
+            pure (if elements.isEmpty && types[index]? == some "seq-bool" then "seq-bool" else "seq-int")
+          else .error s!"{label}: {useValues}"
+      | value =>
+          if inRange value then pure "int"
+          else .error s!"{label}: {useValues}"
+    let value ← if kind == "text" then
+        match Firth.Agent.decodeTextJson label value with
+        | .ok bytes => pure (Firth.Agent.textJson bytes)
+        | .error _ => .error s!"{label}: {useValues}"
+      else pure value
+    encoded := encoded.push (literal kind value)
+  pure encoded.toList
+
+/-- The literal type at each position of an encoded stack (`literal_types`). -/
+def literalTypes (stack : List Json) : List String :=
+  stack.map fun value => (((member value "literal").bind (member · "type")).bind asStr?).getD ""
+
+/-- A boundary item as a stack effect writes its type (`firth_type`). -/
+def firthType (item : Json) : String :=
+  match member item "kind", (member item "name").bind asStr? with
+  | some (.str "base"), some name =>
+      match member item "usage" with
+      | some (.str "many") => name
+      | some usage => name ++ "^" ++ ((asStr? usage).getD (canonical usage))
+      | none => name ++ "^null"
+  | some (.str "quotation"), _ => "a quotation"
+  | _, _ => canonical item
+
+private def base (name : String) : Json :=
+  Json.mkObj [("kind", .str "base"), ("name", .str name), ("usage", .str "many")]
+
+/-- Port of `validate_initial_stack`: the inputs against the entry word's
+erased input boundary. Returns the stack with an empty array retyped as
+`Seq Bool` where the entry declares one there. -/
+def validateInitialStack (elaboration : Json) (entry : String) (stack : List Json) :
+    Except String (List Json) := do
+  let types := (((member elaboration "erased_word_types").bind asArray?).getD []).filter
+    fun item => member item "word" == some (.str entry)
+  let [declared] := types | .error s!"entry {entry}: missing or ambiguous checked type"
+  let boundary := ((member declared "type").bind (member · "input")).getD .null
+  let items := ((member boundary "items").bind asArray?).getD []
+  let closed := member boundary "row" == some .null
+  if stack.length < items.length || (closed && stack.length != items.length) then
+    .error s!"entry {entry}: initial stack does not match its declared input count"
+  let start := stack.length - items.length
+  let mut result : Array Json := (stack.take start).toArray
+  for (expected, value) in items.zip (stack.drop start) do
+    let lit := (member value "literal").getD .null
+    let mut type := ((member lit "type").bind asStr?).getD ""
+    let mut value := value
+    if expected == base "Seq Bool" && type == "seq-int" && member lit "value" == some (.arr #[]) then
+      type := "seq-bool"
+      value := literal "seq-bool" (.arr #[])
+    let actual := match type with
+      | "int" => "Int" | "bool" => "Bool" | "seq-int" => "Seq Int" | "seq-bool" => "Seq Bool"
+      | "text" => "Text" | other => other
+    if expected != base actual then
+      .error s!"entry {entry}: initial stack type mismatch; the input is declared as `{firthType expected}`, but the case gives `{actual}`"
+    result := result.push value
+  pure result.toList
+
+/-- The `firth.vm-run.v2` request, which the target semantics also takes. -/
+def vmRequest (compiled : Json) (stack : List Json) (fuel : Nat) (requestId : String) : String :=
+  (Json.mkObj [("request_id", .str requestId),
+    ("target_program", (member compiled "target_program").getD .null),
+    ("initial_stack", .arr stack.toArray),
+    ("image", Json.mkObj [("image_version", (imageFormatVersion : Json)),
+      ("gamma_version", (targetGammaVersion : Json))]),
+    ("gamma_version", .str gammaVersion), ("fuel", (fuel : Json))]).compress
+
+/-- The `vm-run` request for the VM's production executor
+(`target-spec.md`, "Production executor"), which `firth run` uses: no trace
+and no frames, so its answer does not grow with the number of steps. `steps` is its step
+limit; the request carries no `fuel`. -/
+def vmProductionRequest (compiled : Json) (stack : List Json) (steps : Nat) (requestId : String) :
+    String :=
+  (Json.mkObj [("request_id", .str requestId), ("executor", .str "production"),
+    ("target_program", (member compiled "target_program").getD .null),
+    ("initial_stack", .arr stack.toArray),
+    ("image", Json.mkObj [("image_version", (imageFormatVersion : Json)),
+      ("gamma_version", (targetGammaVersion : Json))]),
+    ("gamma_version", .str gammaVersion),
+    ("limits", Json.mkObj [("steps", (steps : Json))])]).compress
+
+/-- The members of a production response, as the spec lists them. -/
+def productionMembers : List String :=
+  ["request_id", "executor", "status", "stack", "cost", "trap", "trap_subcode", "location",
+    "limit", "world_observation", "verification"]
+
+/-- Checks a production response's shape before `run` uses it: exactly the
+spec's members, `executor` `production`, a `stack` array, a `cost` with
+non-negative `steps`, `total` and `kernel`, and for each `status` the members
+that go with it. `success`: `trap`, `trap_subcode`, `limit` and `location`
+null. `trap`: a fault name in `trap`, `limit` null, and `location` null or
+the faulting instruction's `word`, `pc` and `image_version`. `limit`: one of
+`step-limit`, `frame-limit`, `stack-limit` in `limit`, and `trap`,
+`trap_subcode` and `location` null. -/
+def expectProduction (observation : Json) : IO Unit := do
+  let label := "vm-run (production)"
+  match member observation "status" with
+  | some (.str "success") | some (.str "trap") | some (.str "limit") => pure ()
+  | _ => match member observation "error" with
+    | some error => toolError s!"{label}: {canonical error}"
+    | none => toolError s!"{label}: the answer's `status` is not `success`, `trap` or `limit`"
+  if !hasExactly observation productionMembers then
+    toolError s!"{label}: the answer does not have exactly the members of a production response"
+  if member observation "executor" != some (.str "production") then
+    toolError s!"{label}: the answer is not from the production executor"
+  if !((member observation "stack").getD .null matches .arr _) then
+    toolError s!"{label}: the answer has no `stack` array"
+  let cost := (member observation "cost").getD .null
+  let counted (object : Json) (key : String) : Bool := match (member object key).bind asInt? with
+    | some n => n ≥ 0
+    | none => false
+  if !(hasExactly cost ["steps", "total", "kernel"] && ["steps", "total", "kernel"].all (counted cost)) then
+    toolError s!"{label}: `cost` must hold non-negative integers `steps`, `total` and `kernel`"
+  let isNull (key : String) : Bool := member observation key == some .null
+  match member observation "status" with
+  | some (.str "success") =>
+      if !(["trap", "trap_subcode", "limit", "location"].all isNull) then
+        toolError s!"{label}: a successful run has a `trap`, `trap_subcode`, `limit` or `location` other than null"
+  | some (.str "trap") =>
+      match member observation "trap" with
+      | some (.str trap) => if trap.isEmpty then toolError s!"{label}: a trap with an empty `trap`"
+      | _ => toolError s!"{label}: a trap with no fault name in `trap`"
+      if !(member observation "trap_subcode" matches some (.str _) | some .null) then
+        toolError s!"{label}: a trap with a `trap_subcode` that is neither a string nor null"
+      if !isNull "limit" then toolError s!"{label}: a trap with a `limit` other than null"
+      let location := (member observation "location").getD .null
+      if !(location matches .null) then
+        let fine := hasExactly location ["word", "pc", "image_version"] &&
+          ((member location "word").bind asStr?).isSome && counted location "pc" && counted location "image_version"
+        if !fine then toolError s!"{label}: a trap's `location` must be null or hold a `word` and non-negative integers `pc` and `image_version`"
+  | _ =>
+      match (member observation "limit").bind asStr? with
+      | some "step-limit" | some "frame-limit" | some "stack-limit" => pure ()
+      | _ => toolError s!"{label}: a limit stop with no `step-limit`, `frame-limit` or `stack-limit` in `limit`"
+      if !(["trap", "trap_subcode", "location"].all isNull) then
+        toolError s!"{label}: a limit stop has a `trap`, `trap_subcode` or `location` other than null"
+
+/-- At most `limit` bytes from the start of a file, read through a handle so
+that a larger file is never read whole. -/
+def readAtMost (path : System.FilePath) (limit : Nat) : IO ByteArray := do
+  let handle ← IO.FS.Handle.mk path .read
+  let mut bytes := ByteArray.empty
+  repeat
+    if bytes.size ≥ limit then break
+    let chunk ← handle.read (min 65536 (limit - bytes.size)).toUSize
+    if chunk.isEmpty then break
+    bytes := bytes ++ chunk
+  pure bytes
+
+/-- How long `firth` waits for the VM to answer one request, as the gate's
+`timeout=60`. -/
+def vmTimeoutMs : Nat := 60000
+
+/-- The most bytes taken from the VM's standard output, and from its standard
+error. A larger answer or error output is a tool failure. -/
+def vmOutputLimit : Nat := 64 * 1024 * 1024
+
+/-- The shell script that runs the VM: `$1` is the VM, `$2` to `$4` are the
+request, answer and error files, `$5` the prefix of the status file's name and
+`$6` their directory. The VM reads and writes files, not pipes, so nothing the
+VM leaves behind can hold up `firth`. The VM's exit status is recorded in the
+name of an empty file, `$5.<status>`, so `firth` learns it by listing the
+directory without opening anything a process in the group could have
+replaced with a FIFO. The shell's standard input is a pipe from `firth` that never
+carries data. A watcher in the group waits on it: when `firth` ends without
+stopping the group (it was interrupted or killed), the pipe closes, and the
+watcher removes the directory and kills the group, VM included. Once the VM
+exits the shell records its status and waits on the same pipe, so the group
+keeps its id until `firth` kills it. -/
+def vmScript : String :=
+  "exec 3<&0\n" ++
+  "{ read _ <&3; rm -rf -- \"$6\"; kill -KILL 0; } &\n" ++
+  "\"$1\" vm-run <\"$2\" >\"$3\" 2>\"$4\" 3<&-\n" ++
+  ": >\"$5.$?\"\nread _ || :\n"
+
+/-- Makes a fresh directory, mode 0700, under `$TMPDIR` (else `$TMP`, else
+`$TEMP`, else `/tmp`) with `mktemp -d`, which creates it atomically.
+`IO.FS.createTempDir` is not used: in Lean 4.30 it crashes the process
+(SIGSEGV) when the base directory does not exist. -/
+def makeTempDir : IO System.FilePath := do
+  let mut base := "/tmp"
+  for name in ["TEMP", "TMP", "TMPDIR"] do
+    if let some value ← IO.getEnv name then
+      if !value.isEmpty then base := value
+  -- `--` keeps a base starting with `-` from being read as an option.
+  let args : IO.Process.SpawnArgs := { cmd := "mktemp", args := #["-d", "--", s!"{base}/firth.XXXXXX"] }
+  let out ← try IO.Process.output args
+    catch error => toolError s!"firth-vm: cannot make a temporary directory: {error}"
+  -- Only the final newline is mktemp's; a base may start with a space.
+  let path := if out.stdout.endsWith "\n" then out.stdout.dropEnd 1 |>.toString else out.stdout
+  if out.exitCode != 0 || path.isEmpty then
+    let said := (out.stderr.splitOn "\n").filter (!·.trimAscii.isEmpty)
+    let reason := (said.getLast?.getD s!"mktemp exited with {out.exitCode}").trimAscii.toString
+    toolError s!"firth-vm: cannot make a temporary directory: {reason}"
+  pure path
+
+/-- Whether the file at `path` is missing, a regular file, or something else
+(a FIFO, say, which would block a reader). Symbolic links are followed. -/
+private inductive FileKind where
+  | missing | regular | other
+
+private def fileKind (path : System.FilePath) : IO FileKind := do
+  match ← path.metadata.toBaseIO with
+  | .ok info => pure (if info.type == .file then .regular else .other)
+  | .error _ => pure .missing
+
+/-- The size of the file at `path`, or 0 if it cannot be read. -/
+private def fileSize (path : System.FilePath) : IO Nat := do
+  try pure (← path.metadata).byteSize.toNat catch _ => pure 0
+
+/-- Runs `firth-vm vm-run` on one request and returns its observation. The
+VM is the one process `firth` starts; its exit status, and the request id it
+echoes, are checked as the gate checks them.
+
+The VM runs under `/bin/sh` (`vmScript`), in a new session and process group
+whose leader is that shell, with its request, answer and error in files in a
+fresh temporary directory (`makeTempDir`). `firth` starts no thread for it
+and reads no pipe from it, so its own exit never waits on the VM or on
+anything the VM started. `firth` checks the files every 5 ms.
+One deadline (`timeoutMs`, from the start) covers the VM's run. The process
+group is killed when the VM exits, on the deadline, and once its answer or
+its error output passes `outputLimit` bytes; the shell, which leads the
+group, is reaped only after that, so the group's id cannot be reused before
+the kill. The kill is `Child.kill` on the `Child` that `spawn` returned:
+for a child started with `setsid` it signals the whole group, with
+`SIGKILL` in Lean 4.30 (its docstring says `SIGTERM`; firthCliTest pins
+`SIGKILL` with a VM that ignores `SIGTERM`). The `Child` that `takeStdin`
+returns would signal the shell alone, so the shell's standard input is never
+taken. `runVm` returns once the group is killed and the shell reaped (it
+waits at most 5 s for the reap). A process that left the VM's process group
+(by `setsid`, say) is not killed and may outlive the command. It cannot
+delay `firth` by holding a file open. Each file is checked to be a regular
+file before it is read, so a FIFO put there by a process in the group is a
+tool failure; one put there by a process that left the group, between the
+check and the read, is beyond what `runVm` can guard against. If `firth` is
+interrupted while the VM runs, the watcher removes the directory and kills
+the group; interrupted just before the VM starts or just after the group is
+killed, it leaves the directory behind, since `firth` installs no signal
+handler. -/
+def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeoutMs)
+    (outputLimit : Nat := vmOutputLimit) : IO Json := do
+  let dir ← makeTempDir
+  try
+    let input := dir / "request.json"
+    let answer := dir / "answer"
+    let errors := dir / "errors"
+    let status := dir / "status"
+    try IO.FS.writeFile input request
+      catch error => toolError s!"firth-vm: the request could not be written: {error}"
+    let config : IO.Process.SpawnArgs :=
+      { cmd := "/bin/sh",
+        args := #["-c", vmScript, "firth-vm", vm, input.toString, answer.toString, errors.toString,
+          status.toString, dir.toString],
+        stdin := .piped, stdout := .null, stderr := .null, setsid := true }
+    let started ← IO.monoMsNow
+    let child ← try IO.Process.spawn config
+      catch error => toolError s!"firth-vm: cannot start /bin/sh to run {vm}: {error}"
+    -- Kills the group, then reaps its leader.
+    let stop : IO Unit := do
+      try child.kill catch _ => pure ()
+      let waited ← IO.monoMsNow
+      repeat
+        if (← (child.tryWait).toBaseIO) matches .ok (some _) | .error _ then break
+        if (← IO.monoMsNow) - waited ≥ 5000 then break
+        IO.sleep 5
+    let mut code? : Option UInt32 := none
+    repeat
+      if (← fileSize answer) > outputLimit then
+        stop
+        toolError s!"firth-vm: the answer is larger than {outputLimit} bytes; the VM was stopped"
+      if (← fileSize errors) > outputLimit then
+        stop
+        toolError s!"firth-vm: the error output is larger than {outputLimit} bytes; the VM was stopped"
+      -- The status is in a file's name: listing the directory opens no file
+      -- that a process in the group could have replaced with a FIFO.
+      let entries ← try dir.readDir catch _ => pure #[]
+      let statusPrefix := "status."
+      if let some entry := entries.find? (·.fileName.startsWith statusPrefix) then
+        stop
+        let recorded := (entry.fileName.drop statusPrefix.length).toString
+        match recorded.toNat? with
+        | some code => code? := some code.toUInt32
+        | none => toolError s!"firth-vm: the VM's exit status could not be read: {recorded}"
+        break
+      -- On either failure below the group is killed first, so nothing the VM
+      -- started outlives the error; the shell is not waited for.
+      let ended ← try child.tryWait
+        catch error => do
+          try child.kill catch _ => pure ()
+          toolError s!"firth-vm: cannot wait for the shell running the VM: {error}"
+      if let some code := ended then
+        try child.kill catch _ => pure ()
+        toolError s!"firth-vm: the shell running the VM ended (status {code}) before the VM's status was recorded"
+      if (← IO.monoMsNow) - started ≥ timeoutMs then
+        stop
+        toolError s!"firth-vm: no answer within {timeoutMs / 1000} s; the VM was stopped"
+      IO.sleep 5
+    let code := code?.getD 0
+    -- Read through a handle and bounded, so memory stays bounded even if a
+    -- process that left the group is still writing to the file.
+    -- The group is dead by now, so nothing can swap a file after the check.
+    let text (path : System.FilePath) (stream : String) : IO String := do
+      unless (← fileKind path) matches .regular do
+        toolError s!"firth-vm: the VM's {stream} file is not a regular file"
+      let handle ← try IO.FS.Handle.mk path .read
+        catch error => toolError s!"firth-vm: cannot read the VM's output: {error}"
+      let mut bytes := ByteArray.empty
+      repeat
+        let chunk ← handle.read 65536
+        if chunk.isEmpty then break
+        bytes := bytes ++ chunk
+        if bytes.size > outputLimit then
+          toolError s!"firth-vm: the {stream} is larger than {outputLimit} bytes; the VM was stopped"
+      match String.fromUTF8? bytes with
+      | some text => pure text
+      | none => toolError s!"firth-vm: the {stream} is not UTF-8"
+    let output ← text answer "answer"
+    let errorText ← text errors "error output"
+    if code != 0 then
+      -- The last line that says something: a Rust panic ends with a
+      -- `note: run with RUST_BACKTRACE` line after its message.
+      let said := ((if errorText.trimAscii.isEmpty then output else errorText).splitOn "\n").filter
+        fun line => !line.trimAscii.isEmpty && !line.startsWith "note: "
+      let detail := (said.getLast?.getD "").trimAscii.toString
+      toolError s!"firth-vm: exit {code}: {detail}"
+    parseResponse "vm-run" requestId output
+  finally
+    try IO.FS.removeDirAll dir catch _ => pure ()
+
+/-- Runs the Lean target semantics on the request the VM ran. -/
+def runTarget (request requestId : String) : IO Json :=
+  runAdapter "target-run" requestId (Firth.Compiler.TargetRun.runRequest request)
+
+/-- Runs the reference interpreter on the entry word's checked body. -/
+def runReference (dictionary : Json) (entry : String) (stack : List Json) (fuel : Nat)
+    (requestId : String) : IO Json := do
+  let some word := member dictionary entry | toolError s!"entry: unknown checked word {entry}"
+  let kernel := word.setObjVal! "gamma_version" (.str gammaVersion)
+  let request := Json.mkObj [("request_id", .str requestId), ("checked_kernel", kernel),
+    ("initial_stack", .arr stack.toArray), ("dictionary", dictionary),
+    ("gamma_version", .str gammaVersion), ("fuel", (fuel : Json))]
+  runAdapter "reference-run" requestId (Firth.ReferenceRun.runRequest request.compress)
+
+/-- The status every executor must answer with: a run finished or trapped,
+with a `stack` array, `trap` null on success and a fault name on a trap, and
+the other members the comparison reads. -/
+def expectRun (label : String) (observation : Json) : IO Unit := do
+  match member observation "status" with
+  | some (.str "success") | some (.str "trap") => pure ()
+  | some (.str "unsupported") => if label == "target-run" then return else
+      toolError s!"{label}: status unsupported"
+  | _ => toolError s!"{label}: {(member observation "error").map canonical |>.getD (canonical observation)}"
+  if !((member observation "stack").getD .null matches .arr _) then
+    toolError s!"{label}: the answer has no `stack` array"
+  match member observation "status", member observation "trap" with
+  | some (.str "success"), some .null => pure ()
+  | some (.str "success"), _ => toolError s!"{label}: a successful run has a `trap` other than null"
+  | _, some (.str trap) => if trap.isEmpty then toolError s!"{label}: a trap with an empty `trap`"
+  | _, _ => toolError s!"{label}: a trap with no fault name in `trap`"
+  -- What the comparison reads, so that a malformed answer is a tool failure
+  -- rather than a disagreement: from the VM and the reference a `trace`
+  -- array and a `world_observation`; from the VM and the target semantics a
+  -- `trap_subcode`; and the `cost` members each reports, as non-negative
+  -- integers.
+  let traced := label != "target-run"
+  if traced && !((member observation "trace").getD .null matches .arr _) then
+    toolError s!"{label}: the answer has no `trace` array"
+  -- Each trace event's members and charges, as `compare` reads them.
+  if traced then
+    let (fields, charges) := if label == "reference-run" then (referenceEventFields, ["cost"])
+      else (targetEventFields, ["cost", "kernel_cost"])
+    if let .error error := validateTrace (member observation "trace") fields charges label then
+      toolError error
+  if traced && (member observation "world_observation").isNone then
+    toolError s!"{label}: the answer has no `world_observation`"
+  -- The world observation's form, `states` from both. Whether it shows an
+  -- effect is for the comparison.
+  if traced then
+    let world := (member observation "world_observation").getD .null
+    if !(hasExactly world ["states"] && ((member world "states").bind asArray?).isSome) then
+      toolError s!"{label}: the `world_observation` is not an object holding a `states` array"
+  if label != "reference-run" then
+    match member observation "trap_subcode" with
+    | some (.str _) | some .null => pure ()
+    | some _ => toolError s!"{label}: `trap_subcode` is neither a string nor null"
+    | none => toolError s!"{label}: the answer has no `trap_subcode`"
+  let keys := match label with
+    | "reference-run" => ["steps", "total"]
+    | "target-run" => ["steps", "total", "kernel", "instructions", "word_entries", "primitives"]
+    | _ => ["steps", "total", "kernel"]
+  let cost := (member observation "cost").getD .null
+  let counted (key : String) : Bool := match (member cost key).bind asInt? with
+    | some n => n ≥ 0
+    | none => false
+  if !(keys.all counted) then
+    toolError s!"{label}: `cost` must hold non-negative integers {", ".intercalate (keys.map (s!"`{·}`"))}"
+
+end Firth.Cli.Pipeline

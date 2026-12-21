@@ -1,4 +1,5 @@
 import Firth
+import agent.Firth.Agent.WorldJson
 
 namespace Firth.Interpreter
 
@@ -94,6 +95,21 @@ def emit (name dictionary targetCost : String) (dictionaryValue : Dictionary) (c
   | .outOfFuel last _ cost =>
       IO.println s!"{name}|{initial}|{dictionary}|{code}|fuel|{renderStack last.stack}|{cost}|-|{targetCost}"
 
+/-- A row for a program: it starts with `world` alone on the stack, and two
+more fields give the state of the world it starts from and of the one it
+leaves, as `worldJson` writes them. -/
+def emitWorld (name targetCost : String) (world : Firth.World.State) (program : Program) :
+    IO Unit := do
+  let config : Config := { stack := [.world world], program }
+  let json (state : Firth.World.State) := (Firth.Agent.worldJson state).compress
+  match run defaultGamma emptyDictionary defaultCosts 64 config with
+  | .terminal final _ cost =>
+      let [left] := observeWorld final.stack
+        | throw <| IO.userError s!"{name}: the run left no world, or several"
+      IO.println <| "|".intercalate [name, renderStack config.stack, "-", renderProgram program,
+        "terminal", renderStack final.stack, toString cost, "-", targetCost, json world, json left]
+  | _ => throw <| IO.userError s!"{name}: the run did not end"
+
 def wordDictionary : Dictionary := fun name =>
   if name == "one" then
     some { type := { rowVariables := ["ρ"], input := .row "ρ", output := .snoc (.row "ρ") (.base .int .many) }, body := one (.lit (.int 1)) }
@@ -176,8 +192,46 @@ def main : IO Unit := do
     { stack := [], program := .cons (.lit (.text [0, 255])) (one (.prim "textToBytes")) }
   emit "text-from-bytes" "-" "2" emptyDictionary
     { stack := [], program := .cons (.lit (.intSeq [104, 105])) (one (.prim "textFromBytes")) }
-  emit "world" "-" "2" emptyDictionary
-    { stack := [], program := .cons (.prim "makeWorld") (one (.prim "consumeWorld")) }
+  -- Each I/O primitive, on a world with something of everything, and the
+  -- outcomes a flag reports. There are no fault rows, as above.
+  let b (text : String) : Firth.World.Bytes := text.toUTF8.data.toList
+  let world : Firth.World.State :=
+    { stdin := b "a b\r\n\nlast"
+      args := [b "-l", [255]]
+      files := [(b "in.txt", { contents := some (b "x\ny"), writable := true }),
+        (b "ro.txt", { contents := some (b "keep"), writable := false }),
+        (b "secret", { contents := none, writable := true })]
+      stdout := b "out", stderr := b "err" }
+  let text (value : String) : Atom := .lit (.text (b value))
+  emitWorld "io-read-line" "1" world (one (.prim "ioReadLine"))
+  emitWorld "io-read-line-last" "1" { world with stdin := b "last" } (one (.prim "ioReadLine"))
+  emitWorld "io-read-line-end" "1" { world with stdin := [] } (one (.prim "ioReadLine"))
+  emitWorld "io-read-all" "1" { world with stdin := [97, 10, 255, 0] } (one (.prim "ioReadAll"))
+  emitWorld "io-write-out" "2" world (.cons (text "é\n") (one (.prim "ioWriteOut")))
+  emitWorld "io-write-err" "2" world (.cons (.lit (.text [255])) (one (.prim "ioWriteErr")))
+  emitWorld "io-arg-count" "1" world (one (.prim "ioArgCount"))
+  emitWorld "io-arg" "2" world (.cons (.lit (.int 1)) (one (.prim "ioArg")))
+  emitWorld "io-arg-past-end" "2" world (.cons (.lit (.int 2)) (one (.prim "ioArg")))
+  emitWorld "io-arg-negative" "2" world (.cons (.lit (.int (-1))) (one (.prim "ioArg")))
+  emitWorld "io-read-file" "2" world (.cons (text "ro.txt") (one (.prim "ioReadFile")))
+  emitWorld "io-read-file-absent" "2" world (.cons (text "none") (one (.prim "ioReadFile")))
+  emitWorld "io-read-file-unreadable" "2" world (.cons (text "secret") (one (.prim "ioReadFile")))
+  emitWorld "io-write-file" "3" world
+    (.cons (text "in.txt") (.cons (text "new") (one (.prim "ioWriteFile"))))
+  emitWorld "io-write-file-new" "3" world
+    (.cons (text "log") (.cons (text "new") (one (.prim "ioWriteFile"))))
+  emitWorld "io-write-file-read-only" "3" world
+    (.cons (text "ro.txt") (.cons (text "new") (one (.prim "ioWriteFile"))))
+  emitWorld "io-write-file-no-name" "3" world
+    (.cons (text "") (.cons (text "new") (one (.prim "ioWriteFile"))))
+  -- `quote call ioReadLine drop [ "> " ioWriteOut ] dip ioWriteOut`: the
+  -- `World` moves through a capture and is used below a value `dip` holds.
+  -- The target charges the `PUSH_CAPTURE` that gives the `World` back, one
+  -- unit more than the kernel (`target-spec.md` §5).
+  emitWorld "io-copy-line" "10" world
+    (.cons .quote (.cons .call (.cons (.prim "ioReadLine") (.cons .drop
+      (.cons (.quotation (.cons (text "> ") (one (.prim "ioWriteOut"))))
+        (.cons .dip (one (.prim "ioWriteOut"))))))))
 
 end Firth.Interpreter
 

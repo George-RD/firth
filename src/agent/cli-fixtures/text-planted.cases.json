@@ -1,0 +1,9 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Planted wrong Text expectations: each must FAIL (66). join puts the lower text first, so \"ab\" \"cd\" gives \"abcd\", not \"cdab\"; the bytes 255 0 are two bytes, not one.",
+  "source": "text.firth",
+  "cases": [
+    {"name": "planted join order", "entry": "join", "stack": ["ab", "cd"], "expect": ["cdab"]},
+    {"name": "planted lost byte", "entry": "same", "stack": [{"bytes": [255, 0]}], "expect": [{"bytes": [255]}]}
+  ]
+}

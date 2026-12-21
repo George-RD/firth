@@ -58,6 +58,38 @@ the compiler, and `World` cannot be reached from source.
   no longer bar an I/O layer; the docs describe it (S7 inputs, said in the
   PR).
 
+## Progress
+
+The work lands in five stages; this todo stays open until the last.
+
+- IO-1, the kernel: `World` carries the state (`Firth/World.lean`), the eight
+  primitives are in `defaultGamma` under kernel names (`ioReadLine`,
+  `ioReadAll`, `ioWriteOut`, `ioWriteErr`, `ioArgCount`, `ioArg`,
+  `ioReadFile`, `ioWriteFile`), the metatheory and the linearity contract
+  cover them, and the specification gives their types and results. Cases with
+  hand-written results and planted bugs are in `FirthWorldTest.lean`.
+  `makeWorld` and `consumeWorld` are gone (`dec.world-primitives`).
+- IO-2, the VM: the primitives in its registry, the host interface with a
+  scripted and a real host, `firth-vm exec` and its exit statuses
+  (`dec.vm-host-interface`, `target-spec.md`). The `io-*` rows of `kernel.tsv`
+  compare the VM with the reference on scripted worlds. Left open by it:
+  - Nothing writes an image file from source, so `firth-vm exec` runs only an
+    image a Rust caller encoded. IO-4 needs that writer for `firth run` and
+    `firth build`.
+  - A `vm-run` request is at most 1 MiB, so a scripted world is too.
+  - The real host reads a whole file, and the real standard input, into memory
+    with no limit of its own; `/dev/zero` ends in a host error or a kill.
+- IO-3, open: the state in the Lean target semantics and in the compiler
+  proof. The target semantics also leaves `World` out of the final stack it
+  reports, which the VM no longer does.
+- IO-4, open: source names, `send`, `Handle` and `Bytes`, the entry
+  convention of `firth run` and `firth test`, and the examples. Until then no
+  source program and no reference-runner request can name an I/O primitive.
+- IO-5, open: the differential comparison on scripted worlds.
+
+- The linearity theorems reach the I/O primitives under `defaultGamma`'s names
+  only (`todo.linearity-contract-registries`).
+
 ## Traceability
 
 `dec.real-software-direction` section 4. Needs `todo.text-values`. The

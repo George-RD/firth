@@ -73,12 +73,24 @@ private def checkRuns : IO Unit := do
         fail s!"fib 20 from the export left {repr final.stack}"
   | _ => fail "fib 20 from the export did not terminate"
 
+/-- A World is the state of a run, never part of a word, so a body holding
+one is refused rather than written out, however deep it is. -/
+private def checkWorldIsRefused : IO Unit := do
+  let held : Program := .cons (.push (.world default)) .empty
+  for program in [held, .cons .dup (.cons (.quotation held) .empty),
+      .cons (.push (.quotation held .linear)) .empty] do
+    match ExportLean.programTerm 2 program with
+    | .ok term => fail s!"exported a World value: {term}"
+    | .error message =>
+        if message != "a World value has no export" then fail s!"unexpected refusal: {message}"
+
 def main : IO Unit := do
   if Firth.Exports.all.isEmpty then fail "no kernel exports"
   for (module, source, words) in Firth.Exports.all do
     checkModule module source words
   checkDigestSeesEdits
   checkRuns
+  checkWorldIsRefused
   IO.println s!"kernel exports: {Firth.Exports.all.length} modules bound to their sources and digests"
 
 end Firth.ExportsTest

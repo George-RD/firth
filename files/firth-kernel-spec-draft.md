@@ -34,6 +34,7 @@ Program   p ::= ε | a p          sequences; ε is the empty program
 
 Value     v ::= c                literal constant
              | ⟦p⟧               quotation value
+             | world s           World value, s a state of the outside (§3)
 
 Stack     V ::= · | V v          bottom to top
 
@@ -45,6 +46,13 @@ The kernel atoms are minimal for v0.1: `dup` and `drop` are structural rules,
 `quote` construct quotations beyond literal formation, `if` selects a branch,
 words provide recursion, and `prim π` supplies the operations declared by
 `Γ`.
+
+A `world s` value is a token of the linear base type `World` (§7) and carries
+the state `s` of the outside, which typing ignores. No atom written in source
+makes one: it is on the stack at the start, or `δ_π` of a primitive returns
+it. This is the erratum of `dec.kernel-world-values`, as `dec.world-primitives`
+amends it. Every other base type of the reference `Γ` (§3) is
+`many`, and its values are constants `c`.
 
 `pick n` and `roll n` (added 2026-09-27) are the one exception, and are kept
 for cost, not expressive power: `pick n` has the effect of `n` nested
@@ -107,6 +115,32 @@ re-proved for the new `Γ`. Checking the sequence lengths in `int64Gamma`
 likewise changed `Γ` only; progress and preservation are re-proved for it
 (`RegistryProgress.lean`).
 
+A `World` value carries the state of the outside it stands for: the standard
+input not yet read, the program's arguments, the files, and every byte
+written to standard output and standard error. A file has a name, contents
+(or none, when it cannot be read) and whether it may be written. A name is
+a non-empty byte sequence with no zero byte, and the files are a finite map
+from names. `Γ` also has the I/O primitives, whose results are fixed
+functions of that state (`Firth/World.lean`,
+`dec.real-software-direction` section 4). Each takes the `World` beneath its
+arguments and returns it beneath its results:
+
+| Primitive | Type | Result |
+|---|---|---|
+| `ioReadLine` | `World → World Text Bool` | The unread input up to and including its first `\n` (byte 10), or all of it if there is none, taken from the input. The flag is `false` only when no input was left, and the text is then empty. |
+| `ioReadAll` | `World → World Text` | All the unread input, taken from it. |
+| `ioWriteOut` | `World Text → World` | The bytes are added to the end of standard output. |
+| `ioWriteErr` | `World Text → World` | The same for standard error. |
+| `ioArgCount` | `World → World Int` | The number of arguments. Partial: no successor at 2^63 or more. |
+| `ioArg` | `World Int → World Text Bool` | The argument at that index, from 0. The flag is `false`, and the text empty, when there is none. |
+| `ioReadFile` | `World Text → World Text Bool` | The contents of the file of that name. The flag is `false`, and the text empty, when the name is not valid, is not there or cannot be read. |
+| `ioWriteFile` | `World Text Text → World Bool` | Given a name and then contents, replaces the whole contents, or adds the file. When the name is not valid or the file cannot be written, the flag is `false` and the `World` is unchanged. |
+
+No byte is decoded or translated: `\r` is an ordinary byte. No primitive of
+the reference `Γ` makes or discards a `World`; a run has the one its caller
+put on the starting stack (`dec.world-primitives`). These are the kernel's
+names. No source program can write them yet (`todo.world-io`).
+
 Rows are rest-of-stack rows. Quantification is prenex only: row variables are
 bound at word signatures, never inside types. Higher-rank stack polymorphism,
 subtyping, and overloading are outside v0.1 to keep inference decidable.
@@ -119,21 +153,30 @@ signature in `Γ` may mention any rows, and (PRIM) instantiates them all by
 `σ`; every registry of the reference `Γ` writes its signatures over the one
 row `ρ`.
 
-The usage of `β = ι^u` is `u`. Literal constants are always `many`, even when
+The usage of `β = ι^u` is `u`. The usage of a value, `usage(v)`, is `many` for
+a constant, the usage it stores for a quotation value, and `linear` for a
+World value. Literal constants are always `many`, even when
 `Γ` contains a linear resource type. Define `literalUsage(p) = many`, after
 checking recursively that every `lit c` in `p`, including nested quotation
 bodies, has a many base type. A quotation's full usage is
 `quotationUsage(p,C) = literalUsage(p) ⊓ meet(usage(v) for v in C)`, where `C`
 is the list of already-linear or many stack values captured by the quotation.
-The empty meet is `many`. Thus a closed `[p]` quotation is `many`, while a
-quotation capturing a linear stack value is `linear`. The meet is
+For a program `p`, `C(p)` is the value `v` of each `push v` atom of `p`, those
+inside nested quotation bodies `[q]` included, in order; a captured quotation
+value counts once, with the usage it stores. (QUOT) and value typing give a
+quotation over `p` the usage `quotationUsage(p, C(p))`
+(`dec.kernel-quotation-usage`). The empty meet is `many`. Thus a closed `[p]`
+quotation, one with `C(p)` empty, is `many`, and every quotation written in
+source is closed, since `push` exists only in the semantics (§5); a quotation
+capturing a linear stack value is `linear`. The meet is
 `many ⊓ many = many` and every meet involving `linear` is `linear`.
 
 This is a kernel invariant: no linear value is introduced by a replayable
 literal. Linear values arise from word inputs already on the stack, from any
 primitive signature that yields a linear result, and from capture of an
-already-linear stack value by `quote`. World threading is one example of an
-effectful primitive that can yield a linear value, not the sole source.
+already-linear stack value by `quote`. The I/O primitives, which return the
+`World` they were given, are one example of a primitive that yields a linear
+value, not the sole source.
 
 `dup` and `drop` require `many`; there is no implicit `linear` to `many`
 coercion. A linear value may be moved, consumed by a primitive, buried by
@@ -159,7 +202,7 @@ The program judgement is `Γ;D ⊢ p : Σ₁ → Σ₂`. Value and stack judgeme
             Γ;D ⊢ push v : Σ → Σ · τ
 
 (QUOT)      Γ;D ⊢ p : Σ₁ → Σ₂
-            Γ;D ⊢ [p] : Σ → Σ · [Σ₁ → Σ₂]^many
+            Γ;D ⊢ [p] : Σ → Σ · [Σ₁ → Σ₂]^{quotationUsage(p, C(p))}
 
 (DUP)       usage(τ) = many
             Γ;D ⊢ dup : Σ · τ → Σ · τ · τ
@@ -215,7 +258,13 @@ quotation's input is the first's output. These readings are the
 errata of `dec.real-software-direction` §3 (PRIM) and
 `dec.kernel-row-instantiation` (WORD, QUOTE), recorded with the mechanised
 rules `AtomTyping.word`, `.prim` and `.quote` in
-`src/interpreter/Firth/Interpreter.lean`.
+`src/interpreter/Firth/Interpreter.lean`. (QUOT) gives `[p]` the usage of what
+`p` captures, `quotationUsage(p, C(p))` of §3, which is `many` for every
+quotation written in source. With `many` for every `[p]`, `[push w] dup` would
+type for a `World` value `w`, and its run duplicates `w`. This is the erratum
+of `dec.kernel-quotation-usage`, recorded with `AtomTyping.quotation`, whose
+`programUsage p` is `quotationUsage(p, C(p))` (`programUsage_eq_captures` in
+`src/interpreter/Firth/SpecTyping.lean`).
 
 The `if` branches must both be `many` and have identical stack effects. The
 unchosen branch is then safe to discard. `call` and `dip` consume their
@@ -223,9 +272,26 @@ quotation value once in the transition and accept either quotation usage.
 `compose` consumes both quotation values and transfers their ownership to the
 result. `quote` transfers the top value without copying it.
 
-Value typing assigns `Γ;D ⊢ᵥ c : ι^many` when `c : ι^many ∈ Γ` and assigns a
-quotation value its stored program effect and usage. Stack typing is the
-pointwise typing of its values against `Σ`, preserving order and usage.
+Value typing has one rule for each form of value in §2. It assigns
+`Γ;D ⊢ᵥ c : ι^many` when `c : ι^many ∈ Γ`, assigns
+`Γ;D ⊢ᵥ world s : World^linear` for every `s` (`dec.kernel-world-values`), and
+assigns a quotation value its stored program effect and usage: `⟦q⟧` has the
+type `[Σ₁ → Σ₂]^u` when `Γ;D ⊢ q : Σ₁ → Σ₂` and the usage `u` it stores is
+`quotationUsage(q, C(q))` (`dec.kernel-quotation-usage`). S-QUOT and S-QUOTE
+store that usage. S-COMP stores the meet of the usages its two inputs store,
+which is `quotationUsage` of the composed body when the inputs are well typed
+(`compose_stores_programUsage` in `src/interpreter/Firth/SpecTyping.lean`).
+`valueTyping_iff` there proves that the mechanised `ValueTyping` is these three
+rules. Stack typing is the
+pointwise typing of its values against `Σ`, preserving order and usage, so the
+empty stack has the type `ρ` for every row variable `ρ`. The mechanised
+`StackTyping` types the
+empty stack at the one row `ρ` only; `specTypedConfig_iff` in
+`src/interpreter/Firth/SpecTyping.lean` proves that the two type the same
+configurations, so preservation and progress hold for the stack typing stated
+here (`spec_preservation`, `spec_progress`). `spec_preservation_output` is
+preservation with the output stack type kept: after a step, what is left of
+the program still ends at the `Σ₂` the program had.
 
 Dictionary well-formedness requires every `D(w) = (T,p)` to satisfy
 `Γ;D ⊢ p : T` while assuming all declared erased signatures, which permits
@@ -278,8 +344,8 @@ Small-step execution is over configurations `⟨V ∣ p⟩`. The administrative 
 
 `call` and `w` unfold by program concatenation. There is no return stack, so
 the semantics is a pure rewrite system. Effectful primitives thread the
-linear `World` value. `S-LIT` can therefore only push a many literal; it never
-introduces a linear resource. Terminal configurations are `⟨V ∣ ε⟩`. Under a
+linear `World` value, `world s` (§2). `S-LIT` can therefore only push a many
+literal; it never introduces a linear resource. Terminal configurations are `⟨V ∣ ε⟩`. Under a
 `Γ` and `D` that meet the literal, primitive-signature and dictionary
 well-formedness conditions of §4, every other well-typed configuration can
 take a step, except one whose next atom is a partial primitive whose `δ_π`
@@ -307,9 +373,12 @@ Lean mechanisation targets zero admitted proofs (S1):
    events. Divergence may leave a linear value live indefinitely.
 5. **Conditional exact-once.** Exact-once consumption is proved only for an
    execution with an explicit termination premise and a terminal configuration
-   with empty linear residue. A terminating trace that leaves a linear value on
-   the terminal stack is a linearity failure, even though divergence may leave
-   a value live indefinitely.
+   with empty linear residue, or with one linear value left, the `World` the
+   run hands back (`dec.world-primitives`). In the second case every other
+   linear value was consumed exactly once and the `World` was not consumed. A
+   terminating trace that leaves any other linear value on the terminal stack
+   is a linearity failure, even though divergence may leave a value live
+   indefinitely.
 6. **Cost invariance.** Cost is well-defined and compositional over `SEQ`
    under the parameterised table in §8.
 
@@ -317,8 +386,12 @@ Lean mechanisation targets zero admitted proofs (S1):
 
 Effects are represented by the linear base type `World` in `Γ`. An effectful
 primitive has a signature `Σ · World^linear · args → Σ · World^linear · results`.
-The single ordered World thread is normative for v0.1. Pure programs do not
-mention `World`; the token compiles to nothing. The kernel does not define
+The single ordered World thread is normative for v0.1. The `World` value
+carries the state of the outside (§3), so an effectful primitive is a
+deterministic function on the stack like any other and the reduction relation
+has no separate notion of effect. Pure programs do not mention `World`. In the
+target encoding and on the VM the token is a marker with no payload; the state
+it stands for is the host's. The kernel does not define
 observational refinement for effectful word replacement. That question remains
 the registered proposed gap
 `dec.gap-firth-runtime-patch-should-effectful-verified-patch-compatibility-use-an`.
@@ -331,8 +404,8 @@ is the sum of its step costs. Targets instantiate `κ`; concrete target values
 belong to the VM target specification. The kernel guarantees determinism and
 compositionality of cost, not a target-specific bound. `κ(π)` is one number
 per primitive, so it counts steps, not the bytes a step touches: in the
-reference table every text primitive costs 1, whatever the length of its
-operands (`todo.bulk-primitive-cost`).
+reference table every text and I/O primitive costs 1, whatever the length of
+its operands or the bytes it reads or writes (`todo.bulk-primitive-cost`).
 
 ### 9. Dictionary and Patch Layering
 
@@ -388,7 +461,9 @@ signatures. R15 is enabled by keeping specifications in the elaborator.
 ### 13. Freeze Checklist
 
 The Lean v0.1 definitions must agree with this document on the atom set,
-`Γ` versus `Σ` notation, value and stack typing, recursive quotation usage,
+`Γ` versus `Σ` notation, value and stack typing (constants, quotation values
+and World values), recursive quotation usage
+(`quotationUsage(p, C(p))` in (QUOT) and in value typing),
 the `if` many and equal-effect premises, row substitution in (WORD) and
 (PRIM) (inside quotation types too) and (QUOTE) at any frame, administrative
 `push`, primitive-signature well-formedness (a deterministic `δ_π` that maps
