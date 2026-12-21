@@ -351,28 +351,38 @@ fn run_tail_chain<'x>(
             }
             None => (image, current_word),
         };
-        let (frame_code, frame_captures, frame_consumed): (&[Instruction], &mut [Value], &mut [bool]) =
-            match (&word, &mut quote) {
-                (_, Some(Quotation {
+        let (frame_code, frame_captures, frame_consumed): (
+            &[Instruction],
+            &mut [Value],
+            &mut [bool],
+        ) = match (&word, &mut quote) {
+            (
+                _,
+                Some(Quotation {
                     code,
                     captures,
                     consumed,
-                })) => (code, captures, consumed),
-                (Some(resolved), None) => (
-                    &resolved.parts().1.code,
-                    &mut no_captures,
-                    &mut no_consumed,
-                ),
-                (None, None) => return Err(VmError::StackFault),
-            };
-        let result = match push_frame(machine, frame_word, frame_code, frame_captures, frame_consumed) {
-            Ok(()) => run_frame(
+                }),
+            ) => (code, captures, consumed),
+            (Some(resolved), None) => {
+                (&resolved.parts().1.code, &mut no_captures, &mut no_consumed)
+            }
+            (None, None) => return Err(VmError::StackFault),
+        };
+        let result = match push_frame(
+            machine,
+            frame_word,
             frame_code,
             frame_captures,
             frame_consumed,
-            frame_image,
-            environment,
-            machine,
+        ) {
+            Ok(()) => run_frame(
+                frame_code,
+                frame_captures,
+                frame_consumed,
+                frame_image,
+                environment,
+                machine,
                 frame_word,
                 true,
             ),
@@ -381,7 +391,13 @@ fn run_tail_chain<'x>(
         match result {
             Ok(exit) => next = exit.map(|exit| exit.tail),
             Err(VmError::AllocationFailure) => {
-                return Err(undo_tail_transfer(undo, frame_depth, image, machine, current_word));
+                return Err(undo_tail_transfer(
+                    undo,
+                    frame_depth,
+                    image,
+                    machine,
+                    current_word,
+                ));
             }
             Err(error) => return Err(error),
         }
@@ -504,7 +520,6 @@ fn run_frame<'x>(
     Ok(exit)
 }
 
-
 /// Dispatches a `CALL`, `IF` or `CALL_WORD` in tail position. A quotation
 /// that owns linear captures keeps its own frame so they are checked when it
 /// ends; any other quotation becomes a tail target with its captures.
@@ -592,17 +607,15 @@ fn step<'x>(
         return Err(error);
     }
     match instruction.op {
-        Op::Call | Op::If | Op::CallWord if tail => step_tail(
-            instruction,
-            image,
-            environment,
-            machine,
-            current_word,
-        ),
+        Op::Call | Op::If | Op::CallWord if tail => {
+            step_tail(instruction, image, environment, machine, current_word)
+        }
         _ => match instruction.op {
             Op::PushLiteral => step_push_literal(instruction, machine),
             Op::PushQuote => step_push_quote(instruction, pc, environment, machine, current_word),
-            Op::PushCapture => step_push_capture(instruction, captures, consumed, environment, machine),
+            Op::PushCapture => {
+                step_push_capture(instruction, captures, consumed, environment, machine)
+            }
             Op::Dup => step_dup(environment, machine),
             Op::Drop => step_drop(environment, machine),
             Op::Swap => step_swap(machine),

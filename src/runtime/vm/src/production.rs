@@ -591,10 +591,11 @@ impl ProductionProgram {
             Value::Int(_) | Value::Bool(_) | Value::Bytes(_) => Usage::Many,
             Value::PrimitiveValue { tag, .. } => self.tag_usage(*tag),
             Value::World => Usage::Linear,
-            Value::Quotation(quotation) => quotation
-                .captures
-                .iter()
-                .fold(Usage::Many, |usage, value| usage.meet(self.value_usage(value))),
+            Value::Quotation(quotation) => {
+                quotation.captures.iter().fold(Usage::Many, |usage, value| {
+                    usage.meet(self.value_usage(value))
+                })
+            }
         }
     }
 }
@@ -647,11 +648,7 @@ impl ProdCode {
 
     /// Compiles one code vector into a new range. Nested quotation literals
     /// get ranges of their own first, so each range is contiguous.
-    fn compile(
-        &mut self,
-        source: &[Instruction],
-        program: &ProductionProgram,
-    ) -> u32 {
+    fn compile(&mut self, source: &[Instruction], program: &ProductionProgram) -> u32 {
         let mut body = Vec::with_capacity(source.len());
         for (pc, instruction) in source.iter().enumerate() {
             body.push(self.compile_instruction(source, pc, instruction, program));
@@ -760,11 +757,7 @@ impl ProdCode {
     }
 
     /// Compiles a quotation literal into a new `quotes` entry.
-    fn quotation(
-        &mut self,
-        quotation: Quotation,
-        program: &ProductionProgram,
-    ) -> u32 {
+    fn quotation(&mut self, quotation: Quotation, program: &ProductionProgram) -> u32 {
         let range = self.compile(&quotation.code, program);
         let captures: Vec<ProdSlot> = quotation
             .captures

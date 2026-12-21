@@ -9,7 +9,12 @@ fn text_json(bytes: &[u8]) -> Json {
         Ok(text) => Json::Str(String::from(text)),
         Err(_) => Json::Object(vec![(
             String::from("bytes"),
-            Json::Array(bytes.iter().map(|byte| Json::Int(i64::from(*byte))).collect()),
+            Json::Array(
+                bytes
+                    .iter()
+                    .map(|byte| Json::Int(i64::from(*byte)))
+                    .collect(),
+            ),
         )]),
     }
 }
@@ -63,10 +68,7 @@ fn value_json(value: &Value, registry: &PrimitiveRegistry) -> Json {
             (
                 String::from("literal"),
                 Json::Object(vec![
-                    (
-                        String::from("type"),
-                        Json::Str(String::from("int")),
-                    ),
+                    (String::from("type"), Json::Str(String::from("int"))),
                     (String::from("value"), Json::Int(*number)),
                 ]),
             ),
@@ -386,7 +388,12 @@ fn cost_json(steps: u64, cost: &CostReport) -> Json {
 fn world_json(observation: &[u8]) -> Json {
     Json::Object(vec![(
         String::from("bytes"),
-        Json::Array(observation.iter().map(|byte| Json::Int(i64::from(*byte))).collect()),
+        Json::Array(
+            observation
+                .iter()
+                .map(|byte| Json::Int(i64::from(*byte)))
+                .collect(),
+        ),
     )])
 }
 
@@ -406,7 +413,10 @@ fn observation_json(
     trap_subcode: Json,
 ) -> Json {
     Json::Object(vec![
-        (String::from("request_id"), Json::Str(String::from(request_id))),
+        (
+            String::from("request_id"),
+            Json::Str(String::from(request_id)),
+        ),
         (String::from("status"), Json::Str(String::from(status))),
         (String::from("stack"), stack),
         (String::from("trace"), trace),
@@ -426,7 +436,11 @@ fn observation_json(
 /// the limit reached); `cost` carries the same `steps`, `total` and `kernel`
 /// counters as a conformance observation, and `verification` the same
 /// admission label.
-fn production_json(request_id: &str, report: &ProductionReport, registry: &PrimitiveRegistry) -> Json {
+fn production_json(
+    request_id: &str,
+    report: &ProductionReport,
+    registry: &PrimitiveRegistry,
+) -> Json {
     let (status, trap, subcode, limit, location) = match &report.status {
         ProductionStatus::Complete => ("success", Json::Null, Json::Null, Json::Null, Json::Null),
         ProductionStatus::Trap { error, location } => (
@@ -454,8 +468,14 @@ fn production_json(request_id: &str, report: &ProductionReport, registry: &Primi
         ),
     };
     Json::Object(vec![
-        (String::from("request_id"), Json::Str(String::from(request_id))),
-        (String::from("executor"), Json::Str(String::from("production"))),
+        (
+            String::from("request_id"),
+            Json::Str(String::from(request_id)),
+        ),
+        (
+            String::from("executor"),
+            Json::Str(String::from("production")),
+        ),
         (String::from("status"), Json::Str(String::from(status))),
         (String::from("stack"), stack_json(&report.stack, registry)),
         (

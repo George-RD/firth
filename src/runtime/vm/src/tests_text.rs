@@ -12,7 +12,10 @@ fn text(bytes: &[u8]) -> Value {
 fn int_seq(values: &[i64]) -> Value {
     Value::PrimitiveValue {
         tag: SEQ_INT_TAG,
-        bytes: values.iter().flat_map(|value| value.to_le_bytes()).collect(),
+        bytes: values
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect(),
     }
 }
 
@@ -22,7 +25,10 @@ fn run_text_primitive(operands: &[Value], name: &str) -> Result<Vec<Value>, VmEr
         .iter()
         .map(|value| instruction(Op::PushLiteral, Some(Operand::Literal(value.clone()))))
         .collect();
-    code.push(instruction(Op::Prim, Some(Operand::Primitive(String::from(name)))));
+    code.push(instruction(
+        Op::Prim,
+        Some(Operand::Primitive(String::from(name))),
+    ));
     execute(&test_image(vec![word("main", code)]))
 }
 
@@ -30,8 +36,14 @@ const HELLO: &[u8] = &[0x68, 0xc3, 0xa9, 0x6c, 0x6c, 0x6f];
 
 #[test]
 fn text_len_counts_bytes_not_characters() {
-    assert_eq!(run_text_primitive(&[text(HELLO)], "textLen"), Ok(vec![Value::Int(6)]));
-    assert_eq!(run_text_primitive(&[text(b"")], "textLen"), Ok(vec![Value::Int(0)]));
+    assert_eq!(
+        run_text_primitive(&[text(HELLO)], "textLen"),
+        Ok(vec![Value::Int(6)])
+    );
+    assert_eq!(
+        run_text_primitive(&[text(b"")], "textLen"),
+        Ok(vec![Value::Int(0)])
+    );
 }
 
 #[test]
@@ -60,14 +72,28 @@ fn text_at_reads_an_unsigned_byte_and_faults_outside_the_text() {
 #[test]
 fn text_slice_takes_a_half_open_range_and_faults_unless_it_is_in_order() {
     let slice = |start, end| {
-        run_text_primitive(&[text(HELLO), Value::Int(start), Value::Int(end)], "textSlice")
+        run_text_primitive(
+            &[text(HELLO), Value::Int(start), Value::Int(end)],
+            "textSlice",
+        )
     };
     assert_eq!(slice(1, 3), Ok(vec![text(&[0xc3, 0xa9])]));
     assert_eq!(slice(0, 6), Ok(vec![text(HELLO)]));
     assert_eq!(slice(6, 6), Ok(vec![text(b"")]));
     assert_eq!(slice(2, 2), Ok(vec![text(b"")]));
-    for (start, end) in [(3, 1), (-1, 2), (0, 7), (7, 7), (0, i64::MAX), (i64::MIN, 0)] {
-        assert_eq!(slice(start, end), Err(VmError::PrimitiveFault), "{start}..{end}");
+    for (start, end) in [
+        (3, 1),
+        (-1, 2),
+        (0, 7),
+        (7, 7),
+        (0, i64::MAX),
+        (i64::MIN, 0),
+    ] {
+        assert_eq!(
+            slice(start, end),
+            Err(VmError::PrimitiveFault),
+            "{start}..{end}"
+        );
     }
 }
 
@@ -85,20 +111,40 @@ fn text_concat_puts_the_lower_operand_first() {
 
 #[test]
 fn text_eq_and_lt_compare_bytes_as_unsigned_values() {
-    let compare = |left: &[u8], right: &[u8], name| {
-        run_text_primitive(&[text(left), text(right)], name)
-    };
-    assert_eq!(compare(b"abc", b"abc", "textEq"), Ok(vec![Value::Bool(true)]));
-    assert_eq!(compare(b"abc", b"abd", "textEq"), Ok(vec![Value::Bool(false)]));
-    assert_eq!(compare(b"ab", b"abc", "textEq"), Ok(vec![Value::Bool(false)]));
+    let compare =
+        |left: &[u8], right: &[u8], name| run_text_primitive(&[text(left), text(right)], name);
+    assert_eq!(
+        compare(b"abc", b"abc", "textEq"),
+        Ok(vec![Value::Bool(true)])
+    );
+    assert_eq!(
+        compare(b"abc", b"abd", "textEq"),
+        Ok(vec![Value::Bool(false)])
+    );
+    assert_eq!(
+        compare(b"ab", b"abc", "textEq"),
+        Ok(vec![Value::Bool(false)])
+    );
     // A proper prefix comes first; the longer text is not below it.
-    assert_eq!(compare(b"ab", b"abc", "textLt"), Ok(vec![Value::Bool(true)]));
-    assert_eq!(compare(b"abc", b"ab", "textLt"), Ok(vec![Value::Bool(false)]));
+    assert_eq!(
+        compare(b"ab", b"abc", "textLt"),
+        Ok(vec![Value::Bool(true)])
+    );
+    assert_eq!(
+        compare(b"abc", b"ab", "textLt"),
+        Ok(vec![Value::Bool(false)])
+    );
     assert_eq!(compare(b"", b"a", "textLt"), Ok(vec![Value::Bool(true)]));
     assert_eq!(compare(b"a", b"a", "textLt"), Ok(vec![Value::Bool(false)]));
     // 127 is below 128: a signed comparison would put 128 (-128) first.
-    assert_eq!(compare(&[127], &[128], "textLt"), Ok(vec![Value::Bool(true)]));
-    assert_eq!(compare(&[128], &[127], "textLt"), Ok(vec![Value::Bool(false)]));
+    assert_eq!(
+        compare(&[127], &[128], "textLt"),
+        Ok(vec![Value::Bool(true)])
+    );
+    assert_eq!(
+        compare(&[128], &[127], "textLt"),
+        Ok(vec![Value::Bool(false)])
+    );
     assert_eq!(compare(b"b", b"ab", "textLt"), Ok(vec![Value::Bool(false)]));
 }
 
@@ -147,25 +193,32 @@ fn a_text_primitive_refuses_an_operand_of_another_kind() {
 
 #[test]
 fn every_byte_string_is_a_text_literal() {
-    for bytes in [vec![], vec![0xff, 0xfe], HELLO.to_vec(), vec![0xed, 0xa0, 0x80]] {
+    for bytes in [
+        vec![],
+        vec![0xff, 0xfe],
+        HELLO.to_vec(),
+        vec![0xed, 0xa0, 0x80],
+    ] {
         let image = test_image(vec![word(
             "main",
-            vec![instruction(Op::PushLiteral, Some(Operand::Literal(text(&bytes))))],
+            vec![instruction(
+                Op::PushLiteral,
+                Some(Operand::Literal(text(&bytes))),
+            )],
         )]);
         assert_eq!(execute(&image), Ok(vec![text(&bytes)]));
     }
 }
 
 fn text_request(initial: &str) -> String {
-    adapter_request("main", "[]", 8).replace(
-        "\"initial_stack\":[]",
-        &{
-            let mut member = String::from("\"initial_stack\":[{\"kind\":\"literal\",\"literal\":{\"type\":\"text\",\"value\":");
-            member.push_str(initial);
-            member.push_str("}}]");
-            member
-        },
-    )
+    adapter_request("main", "[]", 8).replace("\"initial_stack\":[]", &{
+        let mut member = String::from(
+            "\"initial_stack\":[{\"kind\":\"literal\",\"literal\":{\"type\":\"text\",\"value\":",
+        );
+        member.push_str(initial);
+        member.push_str("}}]");
+        member
+    })
 }
 
 fn text_result(initial: &str) -> Json {
@@ -185,11 +238,20 @@ fn text_result(initial: &str) -> Json {
 #[test]
 fn portable_text_is_a_string_when_utf8_and_a_byte_list_otherwise() {
     // Valid UTF-8 goes in and comes back as a string, escaped or not.
-    assert_eq!(text_result("\"h\\u00e9llo\""), Json::Str(String::from("h\u{e9}llo")));
-    assert_eq!(text_result("\"\u{1F600}\""), Json::Str(String::from("\u{1F600}")));
+    assert_eq!(
+        text_result("\"h\\u00e9llo\""),
+        Json::Str(String::from("h\u{e9}llo"))
+    );
+    assert_eq!(
+        text_result("\"\u{1F600}\""),
+        Json::Str(String::from("\u{1F600}"))
+    );
     assert_eq!(text_result("\"\""), Json::Str(String::new()));
     // Bytes that are UTF-8 are reported as the string they spell.
-    assert_eq!(text_result("{\"bytes\":[104,105]}"), Json::Str(String::from("hi")));
+    assert_eq!(
+        text_result("{\"bytes\":[104,105]}"),
+        Json::Str(String::from("hi"))
+    );
     // Bytes that are not UTF-8 (a lone continuation byte, an encoded
     // surrogate) are reported as the same list of bytes.
     assert_eq!(

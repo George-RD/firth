@@ -55,7 +55,10 @@ fn member_str(value: &Json, name: &str) -> String {
 
 #[test]
 fn the_json_grammar_rejects_what_it_does_not_accept() {
-    assert_eq!(parse_json("{\"a\":1,\"a\":2}"), Err(JsonError::DuplicateMember));
+    assert_eq!(
+        parse_json("{\"a\":1,\"a\":2}"),
+        Err(JsonError::DuplicateMember)
+    );
     assert_eq!(parse_json("1.5"), Err(JsonError::UnsupportedNumber));
     assert_eq!(parse_json("1e3"), Err(JsonError::UnsupportedNumber));
     assert_eq!(parse_json("01"), Err(JsonError::Malformed));
@@ -116,7 +119,10 @@ fn a_literal_program_runs_and_reports_a_success_observation() {
     assert_eq!(response.member("trap"), Some(&Json::Null));
     assert_eq!(
         response.member("stack"),
-        Some(&parse_json("[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":42}}]").unwrap())
+        Some(
+            &parse_json("[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":42}}]")
+                .unwrap()
+        )
     );
     assert_eq!(
         response.member("cost"),
@@ -295,10 +301,7 @@ fn an_initial_stack_value_with_no_target_representation_is_refused() {
             "[{\"kind\":\"literal\",\"literal\":{\"type\":\"unit\"}}]",
             "unsupported-value",
         ),
-        (
-            "[{\"kind\":\"world\",\"id\":0}]",
-            "unsupported-value",
-        ),
+        ("[{\"kind\":\"world\",\"id\":0}]", "unsupported-value"),
         (
             "[{\"kind\":\"quotation\",\"body\":[],\"usage\":\"many\"}]",
             "unsupported-value",
@@ -320,7 +323,10 @@ fn an_initial_stack_value_with_no_target_representation_is_refused() {
     assert_eq!(member_str(&response, "status"), "success");
     assert_eq!(
         response.member("stack"),
-        Some(&parse_json("[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":7}}]").unwrap())
+        Some(
+            &parse_json("[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":7}}]")
+                .unwrap()
+        )
     );
 }
 
@@ -339,7 +345,10 @@ fn the_adapter_is_deterministic() {
     let response = parse_json(&first).expect("document");
     assert_eq!(
         response.member("stack"),
-        Some(&parse_json("[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":42}}]").unwrap())
+        Some(
+            &parse_json("[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":42}}]")
+                .unwrap()
+        )
     );
     assert_eq!(
         response.member("cost"),

@@ -127,7 +127,8 @@ proofs about programs in `src/proofs/` (see its README).
 
 ```sh
 lake build && lake test
-( cd src/runtime/vm && cargo fmt --check && \
+( cd src/runtime/vm && \
+  rustfmt --edition 2024 --check $(find src tests examples -name '*.rs') && \
   cargo clippy --locked --all-targets -- -D warnings && cargo test --locked )
 python3 tools/loop/check_zero_admit.py
 python3 tools/loop/check_cost_bound.py

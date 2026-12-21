@@ -336,7 +336,14 @@ pub fn execute_diagnostic_with_stack_budget(
     registry: &PrimitiveRegistry,
     allocation_budget: Option<usize>,
 ) -> ExecutionOutcome {
-    execute_diagnostic_entry(image, "main", initial_stack, fuel, registry, allocation_budget)
+    execute_diagnostic_entry(
+        image,
+        "main",
+        initial_stack,
+        fuel,
+        registry,
+        allocation_budget,
+    )
 }
 
 /// Executes a named entry word while retaining deterministic state and
