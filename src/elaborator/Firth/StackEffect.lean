@@ -562,6 +562,16 @@ private def locateProgram (fallback : Span) (spans : List Span) (program : Progr
     | span :: moreSpans, atom :: rest => { span, atom } :: go moreSpans rest
   go spans (programAtoms program)
 
+/-- The operations erasure runs beneath the top value (`dipWrap`): a
+quotation and the `dip` that runs it, both at the span of the source item.
+No source gives a quotation and a `dip` one span. -/
+private def beneathTop : KernelProgram → Option (KernelProgram × KernelProgram)
+  | { atom := .quotation body, span, children, .. } :: { atom := .dip, span := dipSpan, .. } :: rest =>
+      if span == dipSpan && !children.isEmpty && stripLocations children == body then
+        some (children, rest)
+      else none
+  | _ => none
+
 mutual
 private partial def valueType (env : Env) (span : Span) (current : AStack)
     (value : Value) : InferM AType :=
@@ -729,9 +739,19 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
 private partial def inferSequence (env : Env) : KernelProgram → AStack → InferM (AStack × AStack)
   | [], input => pure (input, input)
   | item :: rest, input => do
-      let next ← tryCatch (inferAtom env item input) fun diagnostic =>
-        throw (if diagnostic.subject.isSome then diagnostic
-          else { diagnostic with subject := some (atomName item.atom) })
+      let (next, rest) ← match beneathTop (item :: rest) with
+        | some (moved, rest) =>
+            -- Checked where it runs, not as a quotation on its own first, so
+            -- an error in it is reported against the values it is given.
+            let (below, preserved) ← pop "firth.type.stack-underflow" item.span input input
+            let (_, output) ← inferSequence env moved below
+            let state ← get
+            pure (push (resolveStack state output) (resolveType state preserved), rest)
+        | none =>
+            let next ← tryCatch (inferAtom env item input) fun diagnostic =>
+              throw (if diagnostic.subject.isSome then diagnostic
+                else { diagnostic with subject := some (atomName item.atom) })
+            pure (next, rest)
       match rest with
       | [] => pure (input, next)
       | _ =>

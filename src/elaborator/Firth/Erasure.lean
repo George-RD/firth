@@ -427,8 +427,8 @@ structure StackEntry where
   know. An anchored quotation runs with this entry next below its inputs. -/
   row : Bool := false
   /-- Whether this is a quotation that runs only on the caller's own stack:
-  one the word declares at its input row, or one that runs or passes on such
-  a quotation. The working values between its inputs and the caller's stack
+  one the word declares at its input row, one that runs or passes on such a
+  quotation, or one a word returned at its own row. The working values between its inputs and the caller's stack
   are moved out of its way when it runs (`ErasureRel.anchored`). One marked
   so that would run anywhere loses only the steps that takes. -/
   anchored : Bool := false
@@ -751,25 +751,48 @@ private def literalAtom : Firth.Elaborator.Literal → Option Firth.Interpreter.
   | .string value => some (.text value.toUTF8.data.toList)
   | .character value => some (.int value.toNat)
 
-/-- The entries of a word's outputs, top first. A quotation among them has
-the effect its type declares. Its row is chosen where the word is called, so
-it is not anchored in the caller. -/
-def outputEntries (signature : Signature) : List StackEntry :=
-  signature.output.zipIdx.map fun (usage, index) =>
-    match (signature.outputShapes[index]?).join with
-    | some shape => { usage, effect := shape.effect, exact := shape.exact }
-    | none => { usage }
+/-- How many values a quotation takes beyond the ones a word that declares
+`shape` for it gives it: `none` when what it takes is not known exactly, or
+is less. Those values are the top ones of the word's row. -/
+def extraInputs (shape : QuotationShape) (entry : StackEntry) : Option Nat :=
+  if !entry.exact then none else entry.effect.bind fun effect =>
+    if shape.consumes ≤ effect.1 then some (effect.1 - shape.consumes) else none
 
-/-- The anchored quotations on `stack` that a word takes at its own row, with
-how many values each takes beyond the ones the word gives it: `none` for a
-quotation of unknown effect, or one that takes fewer. -/
+/-- `extraInputs` of each anchored quotation on `stack` that a word takes at
+its own row. -/
 def anchoredArguments (signature : Signature) (stack : List StackEntry) : List (Option Nat) :=
   (signature.inputShapes.zip stack).filterMap fun
     | (some shape, entry) =>
-        if !(shape.anchored && entry.anchored) then none
-        else some (if !entry.exact then none else entry.effect.bind fun effect =>
-          if shape.consumes ≤ effect.1 then some (effect.1 - shape.consumes) else none)
+        if shape.anchored && entry.anchored then some (extraInputs shape entry) else none
     | (none, _) => none
+
+/-- How many values on `stack`, next below its inputs, a word's row starts
+with before the caller's own stack, for a word that has to be called there:
+one given an anchored quotation at its own row, or one that returns a
+quotation at that row, which could not run anywhere else. `none` for any
+other word, and when the quotations given to it do not agree. -/
+def rowValues (signature : Signature) (stack : List StackEntry) : Option Nat :=
+  match anchoredArguments signature stack with
+  | first :: rest => if rest.all (· == first) then first else none
+  | [] =>
+      if signature.outputShapes.any (·.any (·.anchored)) then
+        some ((signature.inputShapes.zip stack).foldl (init := 0) fun most (shape, entry) =>
+          max most (((shape.filter (·.anchored)).bind (extraInputs · entry)).getD 0))
+      else none
+
+/-- The entries a word leaves for its outputs when it is called on `stack`,
+top first. A quotation among them has the effect its type declares. One at
+the word's own row is anchored, and takes what that row starts with too. One
+at another row runs on any stack: the call chooses that row. -/
+def outputEntries (signature : Signature) (stack : List StackEntry) : List StackEntry :=
+  signature.output.zipIdx.map fun (usage, index) =>
+    match (signature.outputShapes[index]?).join with
+    | some shape =>
+        let effect := if !shape.anchored then shape.effect else
+          (rowValues signature stack).bind fun extra =>
+            shape.effect.map fun (takes, leaves) => (takes + extra, leaves + extra)
+        { usage, effect, exact := shape.exact, anchored := shape.anchored }
+    | none => { usage }
 
 private def initialState (effect : StackEffect) : State :=
   let row := rowOfItems effect.input
@@ -1111,7 +1134,7 @@ inductive AppliesSignature (signature : Signature) (state : State) : State → P
         (fun (expected, actual) => expected == .many && actual.usage == .linear) = false) :
       AppliesSignature signature state
         { state with
-          stack := outputEntries signature ++ state.stack.drop signature.input.length
+          stack := outputEntries signature state.stack ++ state.stack.drop signature.input.length
           inexact := state.inexact || !signature.rowPreserving
           anchoredRan := state.anchoredRan ||
             !(anchoredArguments signature state.stack).isEmpty }
@@ -1311,9 +1334,9 @@ def itemReach (env : EffectEnv) (stack : List StackEntry) : Item → Nat
   | _ => 0
 
 /-- How many top values an item reaches when it runs an anchored quotation,
-or passes one to a word that runs it: the caller's stack has to lie next
-below them. `none` when it does neither, or when what the quotation takes is
-not known exactly. -/
+or calls a word on the caller's own stack (`rowValues`): that stack has to
+lie next below them. `none` when it does neither, or when what the quotation
+takes is not known exactly. -/
 def anchoredReach (env : EffectEnv) (stack : List StackEntry) : Item → Option Nat
   | .atom "call" _ => match stack with
       | quotation :: _ =>
@@ -1332,14 +1355,9 @@ def anchoredReach (env : EffectEnv) (stack : List StackEntry) : Item → Option 
   | .primitive name _ => (env.primitive name).bind (wordReach stack)
   | _ => none
 where
-  -- The row of the word called is what is below its inputs and, for a
-  -- quotation that takes more than the word gives it, less those values.
   wordReach (stack : List StackEntry) (signature : Signature) : Option Nat :=
     if signature.closed || !signature.rowPreserving then none else
-    match anchoredArguments signature stack with
-    | [] => none
-    | first :: rest =>
-        if rest.all (· == first) then first.map (signature.input.length + ·) else none
+    (rowValues signature stack).map (signature.input.length + ·)
 
 /-- `anchoredReach`, with how many values lie between what the item reaches
 and the caller's stack, when there are any. Within a quotation's body, the
@@ -1633,7 +1651,7 @@ private def applySignatureWithProof (name : String) (span : Span) (signature : S
     if mismatch : bad = true then .error (.usageMismatch name span)
     else
       let next := { state with
-        stack := outputEntries signature ++ state.stack.drop signature.input.length
+        stack := outputEntries signature state.stack ++ state.stack.drop signature.input.length
         inexact := state.inexact || !signature.rowPreserving
         anchoredRan := state.anchoredRan ||
           !(anchoredArguments signature state.stack).isEmpty }

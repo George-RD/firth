@@ -11,7 +11,7 @@ roots = ["Firth", "FirthReferenceRun", "FirthLogicTest", "FirthTypingTest"]
 [[lean_lib]]
 name = "FirthElaborator"
 srcDir = "src"
-roots = ["elaborator.Firth.TypeSyntax", "elaborator.Firth.Types", "elaborator.Firth.Parser", "elaborator.Firth.Names", "elaborator.Firth.Erasure", "elaborator.Firth.StackEffect", "elaborator.Firth.Account", "elaborator.Firth.Pipeline", "elaborator.Firth.Imports", "elaborator.FirthElaborator"]
+roots = ["elaborator.Firth.TypeSyntax", "elaborator.Firth.Types", "elaborator.Firth.Parser", "elaborator.Firth.Names", "elaborator.Firth.Erasure", "elaborator.Firth.ErasureMoves", "elaborator.Firth.StackEffect", "elaborator.Firth.Account", "elaborator.Firth.Pipeline", "elaborator.Firth.Imports", "elaborator.FirthElaborator"]
 
 [[lean_lib]]
 name = "FirthCompiler"

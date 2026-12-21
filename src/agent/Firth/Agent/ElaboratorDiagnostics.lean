@@ -1214,8 +1214,13 @@ private def callbackExplanation (inWord at_ : String) (fault : CallbackFault) : 
   let name := match fault.parameter with
     | some name => s!"`{name}`"
     | none => s!"{ordinalFromTop fault.position}"
+  -- A value of a type not known yet reads `any`.
+  let values (types : List AType) := if types.isEmpty then "nothing" else
+    " ".intercalate (types.map fun
+      | .mvar _ _ => "any"
+      | type => renderType type)
   let effect (sides : List AType × List AType) :=
-    s!"takes {renderValues sides.1} and leaves {renderValues sides.2}"
+    s!"takes {values sides.1} and leaves {values sides.2}"
   let base := s!"`{at_}`{inWord} declares {name} as a quotation that {effect fault.declared}, but the one it is given {effect fault.given}."
   let shape := s!"a quotation that {effect fault.declared}"
   match fault.reason with
@@ -1231,7 +1236,7 @@ private def callbackExplanation (inWord at_ : String) (fault : CallbackFault) : 
       (base ++ s!" So it changes the stack below the values `{at_}` gives it.",
         s!"`{at_}` leaves the stack below those values to its caller, so a quotation can read and replace values there only when it leaves the same types in the same places. Write {shape}, or give `{at_}` the value as an input if it declares one for it.")
   | .captures =>
-      (s!"The quotation `{at_}`{inWord} is given for {name} captured a value that must be used exactly once, but `{at_}` may run {name} any number of times, or never.",
+      (s!"`{at_}`{inWord} is given a quotation for {name} that captured a value that must be used exactly once, but `{at_}` may run {name} any number of times, or never.",
         s!"Pass the linear value on the stack to a quotation that takes it and leaves it, or use a word that declares its quotation `^linear`.")
   | .unrestricted =>
       (s!"`{at_}`{inWord} declares {name} `^linear`, and the quotation it is given is not linear.",
