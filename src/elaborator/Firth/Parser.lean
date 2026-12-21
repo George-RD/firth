@@ -1,15 +1,6 @@
+import elaborator.Firth.TypeSyntax
+
 namespace Firth.Elaborator
-
-structure Position where
-  offset : Nat
-  line : Nat
-  column : Nat
-  deriving Repr, BEq, Nonempty
-
-structure Span where
-  start : Position
-  stop : Position
-  deriving Repr, BEq, Nonempty
 
 /-- How to fix a `;` that ends a definition while a bracket is still open,
 when the brackets after it close everything. -/
@@ -97,30 +88,6 @@ inductive Literal where
   | integers (values : List Int)
   /-- `{ true false }`: a non-empty sequence literal of booleans. -/
   | booleans (values : List Bool)
-  deriving Repr, BEq
-
-inductive TokenKind where
-  | identifier (text : String)
-  | integer (text : String)
-  | character (value : Char)
-  | string (value : String)
-  | symbol (text : String)
-  deriving Repr, BEq, Inhabited
-
-inductive Usage where
-  | many | linear
-  deriving Repr, BEq
-
-structure Refinement where
-  span : Span
-  tokens : List TokenKind
-  deriving Repr, BEq
-
-structure TypeExpr where
-  name : String
-  usage : Usage := .many
-  refinements : List Refinement := []
-  span : Span
   deriving Repr, BEq
 
 structure LocatedName where
@@ -455,25 +422,68 @@ private def parseRefinement (p : Parser) (opening : Token) : Except ParseError (
       if badComma then .error (err "firth.syntax.invalid-refinement" (eofSpan stop) .validation)
       else .ok ({ span := mkSpan opening.span.start stop, tokens }, q)
 
+/-- The types that take no arguments. A capitalised name after one of them
+is the next stack item, so `( a:Int Bool -- )` is still an unnamed `Bool`. -/
+private def nullaryTypes : List String :=
+  ["Int", "Bool", "Unit", "Text", "World", "Handle", "Bytes"]
+
+/-- Whether the token at `p` starts a type argument: a `(`, or a capitalised
+name not followed by `:`, which would make it the next item's label. Any
+capitalised name is read as an argument, so that `Seq Foo` is refused as a
+type rather than as stray text. -/
+private def startsTypeArgument (p : Parser) : Bool :=
+  match current p with
+  | some t => match t.kind with
+    | .identifier name => name.front.isUpper && !(current (bump p)).any (isSymbol ":")
+    | .symbol "(" => true
+    | _ => false
+  | none => false
+
+mutual
+  /-- A type whose head `head`, at `headSpan`, has been read: the head and
+  the arguments after it, if it takes any. -/
+  private partial def parseTypeApp (head : String) (headSpan : Span) (p : Parser) :
+      Except ParseError (TypeTree × Parser) :=
+    parseTypeArgs head p [] >>= fun (args, q) =>
+      if args.isEmpty then .ok (.name head headSpan, q)
+      else .ok (.app head headSpan args (mkSpan headSpan.start (lastStop q headSpan.stop)), q)
+
+  /-- The arguments of `head`, as long as the next token starts one. -/
+  private partial def parseTypeArgs (head : String) (p : Parser) (acc : List TypeTree) :
+      Except ParseError (List TypeTree × Parser) :=
+    if nullaryTypes.contains head || !startsTypeArgument p then .ok (acc.reverse, p)
+    else parseTypeArg p >>= fun (arg, q) => parseTypeArgs head q (arg :: acc)
+
+  /-- One argument: a name, or a type in parentheses, which may have
+  arguments of its own. A usage belongs to the whole stack item, so a `^`
+  inside the parentheses is refused. -/
+  private partial def parseTypeArg (p : Parser) : Except ParseError (TypeTree × Parser) :=
+    match current p with
+    | some { kind := .identifier name, span } => .ok (.name name span, bump p)
+    | some { kind := .symbol "(", .. } =>
+        parseName (bump p) true >>= fun (head, headSpan, q) =>
+          parseTypeApp head headSpan q >>= fun (tree, r) =>
+            match current r with
+            | some caret =>
+                if isSymbol "^" caret then
+                  let (text, stop) := match current (bump r) with
+                    | some { kind := .identifier usage, span } => ("^" ++ usage, span.stop)
+                    | _ => ("^", caret.span.stop)
+                  .error (err "firth.syntax.usage-in-type-argument" (mkSpan caret.span.start stop)
+                    .validation none (some text))
+                else takeSymbol r ")" |>.map (tree, ·)
+            | none => takeSymbol r ")" |>.map (tree, ·)
+    | _ => expected p "type"
+end
+
+/-- The type of a stack item, after its `:`: the type, read as a tree from
+its head `name₀` at `nameSpan₀`, then its usage and refinement, which apply
+to the whole type. -/
 private def parseType (p₀ : Parser) (name₀ : String) (nameSpan₀ : Span) : Except ParseError (TypeExpr × Parser) :=
-  -- `Seq Int` and `Seq Bool` name the two sequence types; the element type
-  -- is part of the name, since the checker's base types are names. An
-  -- `Int` or `Bool` followed by `:` is the next stack item's label instead.
-  let (p, name, nameSpan) : Parser × String × Span :=
-    if name₀ == "Seq" then
-      match current p₀ with
-      | some t => match t.kind with
-        | .identifier elem =>
-            let labelsNextItem := match current (bump p₀) with
-              | some next => isSymbol ":" next
-              | none => false
-            -- Any capitalised name is read as the element type, so that
-            -- `Seq Foo` is refused as a type rather than as stray text.
-            if (elem.front.isUpper) && !labelsNextItem then (bump p₀, s!"Seq {elem}", mkSpan nameSpan₀.start t.span.stop)
-            else (p₀, name₀, nameSpan₀)
-        | _ => (p₀, name₀, nameSpan₀)
-      | none => (p₀, name₀, nameSpan₀)
-    else (p₀, name₀, nameSpan₀)
+  match parseTypeApp name₀ nameSpan₀ p₀ with
+  | .error e => .error e
+  | .ok (tree, p) =>
+  let nameSpan := tree.span
   let parseUsage (q : Parser) : Except ParseError (Usage × Parser × Position) :=
     match current q with
     | some caret => if isSymbol "^" caret then
@@ -495,9 +505,9 @@ private def parseType (p₀ : Parser) (name₀ : String) (nameSpan₀ : Span) : 
           | .ok (refinement, after) =>
               if (current after).any (isSymbol "{") then
                 .error (err "firth.syntax.multiple-refinements" (current after |>.get!).span .validation)
-              else .ok ({ name, usage, refinements := [refinement], span := mkSpan nameSpan.start refinement.span.stop }, after)
-        else .ok ({ name, usage, refinements := [], span := mkSpan nameSpan.start usageStop }, q)
-      | none => .ok ({ name, usage, refinements := [], span := mkSpan nameSpan.start usageStop }, q)
+              else .ok ({ tree, usage, refinements := [refinement], span := mkSpan nameSpan.start refinement.span.stop }, after)
+        else .ok ({ tree, usage, refinements := [], span := mkSpan nameSpan.start usageStop }, q)
+      | none => .ok ({ tree, usage, refinements := [], span := mkSpan nameSpan.start usageStop }, q)
 
 private def parseStackItem (p : Parser) (bound : List String) : Except ParseError (StackItem × Parser) :=
   match takeIdent p with
@@ -529,17 +539,34 @@ private def parseStackEffect (p : Parser) : Except ParseError (StackEffect × Pa
   match current p with
   | none => expected p "("
   | some opening => if !isSymbol "(" opening then expected p "(" else
-      -- The tokens up to the `)`. A stream that ends first gives its tokens
-      -- with no closer. At the end of the source that is the end-of-input
-      -- report. When a lexical error cut the stream (`lexicalCut`), the
-      -- prefix is validated and only some errors are kept (`definiteInCut`).
-      let rec collect (fuel : Nat) (q : Parser) (acc : List Token) : List Token × Parser × Option Token :=
+      -- The tokens up to the `)` that closes the effect. With `nest`, a `(`
+      -- inside it, as in `Seq (Seq Int)`, is closed first, and a refinement's
+      -- `{ ... }` is not type syntax, so a parenthesis inside it (`inBraces`)
+      -- neither opens nor closes anything. A `{` or `;` inside the braces
+      -- ends the nested reading with no closer, so that the flat reading
+      -- reports the unterminated refinement instead of a later definition's
+      -- valid one. A stream that ends first gives its tokens with no closer. At
+      -- the end of the source that is the end-of-input report. When a lexical error cut the stream
+      -- (`lexicalCut`), the prefix is validated and only some errors are
+      -- kept (`definiteInCut`).
+      let rec collect (fuel depth : Nat) (inBraces nest : Bool) (q : Parser) (acc : List Token) :
+          List Token × Parser × Option Token :=
         if fuel = 0 then (acc.reverse, q, none) else
         match current q with
         | none => (acc.reverse, q, none)
-        | some t => if isSymbol ")" t then (acc.reverse, bump q, some t) else collect (fuel - 1) (bump q) (t :: acc)
-      match collect (remaining p + 1) (bump p) [] with
-      | (ts, after, closer) =>
+        | some t =>
+            if nest && inBraces && (isSymbol "{" t || isSymbol ";" t) then
+              (acc.reverse, q, none)
+            else if nest && inBraces then
+              collect (fuel - 1) depth (!isSymbol "}" t) nest (bump q) (t :: acc)
+            else if isSymbol ")" t then
+              if depth == 0 then (acc.reverse, bump q, some t)
+              else collect (fuel - 1) (depth - 1) inBraces nest (bump q) (t :: acc)
+            else if nest && isSymbol "(" t then collect (fuel - 1) (depth + 1) inBraces nest (bump q) (t :: acc)
+            else collect (fuel - 1) depth (nest && isSymbol "{" t) nest (bump q) (t :: acc)
+      let attempt (collected : List Token × Parser × Option Token) : Except ParseError (StackEffect × Parser) :=
+        match collected with
+        | (ts, after, closer) =>
           let truncated := closer.isNone
           let closing : Token := closer.getD opening
           let validated : Except ParseError (StackEffect × Parser) :=
@@ -622,6 +649,26 @@ private def parseStackEffect (p : Parser) : Except ParseError (StackEffect × Pa
           -- (Returning the prefix's effect instead would reach the same
           -- end-of-input report one step later, so this is for clarity.)
           | .ok _ => atCut
+      let nested := collect (remaining p + 1) 0 false true (bump p) []
+      match nested with
+      | (_, _, some _) => attempt nested
+      | (_, _, none) =>
+          -- A `(` that nothing closes, as in `( a:Int ( -- )`: the effect is
+          -- read up to the first `)`, as before types had parenthesised
+          -- arguments, so that the report is about that `(`. That reading's
+          -- `)` comes before any lexical cut, so the report is the same
+          -- whether or not a lexical error follows. When that reading only
+          -- runs out inside a parenthesised argument, as in
+          -- `( x:Seq (Seq Int)` at the end of the input, and blames its `)`,
+          -- the missing `)` is reported where the input ends instead, or the
+          -- lexical error that cut the stream is. (That reading never
+          -- parses here: a `(` outside a refinement before its `)` is an
+          -- error in it, and with none the nested reading closes there too.)
+          let flat := collect (remaining p + 1) 0 false false (bump p) []
+          match flat, attempt flat with
+          | (_, _, some closer), .error e =>
+              if e.primary.start.offset < closer.span.start.offset then .error e else attempt nested
+          | _, _ => attempt nested
 
 /-- The bracket, after token `start`, that closes the last of `pending` (closers,
 innermost first), when the brackets that follow close all of them in order

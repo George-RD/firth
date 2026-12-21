@@ -258,7 +258,7 @@ private def checkingUsage : WordType.Usage → Firth.Elaborator.StackEffect.AUsa
 
 mutual
   private partial def checkingType : WordType.ValueType → Firth.Elaborator.StackEffect.AType
-    | .base name usage => .base name (checkingUsage usage)
+    | .base name usage => .ofLegacy name (checkingUsage usage)
     | .quotation input output usage =>
         .quotation (checkingStack input) (checkingStack output) (checkingUsage usage)
 

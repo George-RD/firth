@@ -85,14 +85,14 @@ def worldPrimitiveSchemes : List (String × Firth.Elaborator.StackEffect.Scheme)
   let row : Firth.Elaborator.StackEffect.AStack := .row (.rigid "ρ")
   [("send",
     { rowVariables := ["ρ"]
-      input := .snoc (.snoc (.snoc row (.base "World" .linear))
-        (.base "Handle" .linear)) (.base "Bytes" .linear)
-      output := .snoc row (.base "World" .linear) })]
+      input := .snoc (.snoc (.snoc row (.con "World" [] .linear))
+        (.con "Handle" [] .linear)) (.con "Bytes" [] .linear)
+      output := .snoc row (.con "World" [] .linear) })]
 
-/-- The base type names in a scheme stack, bottom to top. -/
+/-- The names of the types in a scheme stack that have one
+(`AType.legacyName?`), bottom to top. -/
 private def stackBaseNames : Firth.Elaborator.StackEffect.AStack → List String
-  | .snoc rest (.base name _) => stackBaseNames rest ++ [name]
-  | .snoc rest _ => stackBaseNames rest
+  | .snoc rest value => stackBaseNames rest ++ value.legacyName?.toList
   | .empty | .row _ => []
 
 /-- The base types a source stack effect may declare: the five value types a
@@ -277,6 +277,9 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
     | "firth.syntax.quote-in-name" =>
         (s!"{error.actual.map (s!"`{·}`") |>.getD "This name"} is not a name: a name cannot contain `'`.",
           "Rename it without the `'`, for example `q'` as `q2`, and use the new name everywhere the old one appears.")
+    | "firth.syntax.usage-in-type-argument" =>
+        (s!"{error.actual.map (s!"`{·}`") |>.getD "A usage"} is written inside a type argument, but a usage belongs to a whole stack item.",
+          "Write the usage once, after the item's whole type, as in `xs:Seq Int^linear`, or leave it out for `^many`.")
     | _ => fallback
   .mkObj [("message", .str message), ("hint", .str hint)]
 

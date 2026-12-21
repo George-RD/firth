@@ -45,7 +45,7 @@ structure ImportedWord where
 
 structure PipelineConfig where
   erasureEnv : EffectEnv := {}
-  typingEnv : Env := { literal := defaultLiteralType, types := some sourceTypeNames }
+  typingEnv : Env := { literal := defaultLiteralType, typeInfo := some sourceTypeTable }
   requestId : String := "firth.elaborator"
   sourcePath : String := "<source>"
   /-- Whether two reports read the same. A caller that renders reports
@@ -231,8 +231,8 @@ private def PipelineDiagnostic.editConsulted : PipelineDiagnostic → List Strin
 checker's type, when it is one. -/
 private def plainType (type : String) : Option AType :=
   if !type.front.isUpper || type.contains '[' then none
-  else if type.endsWith "^linear" then some (.base (type.dropEnd 7).toString .linear)
-  else some (.base type .many)
+  else if type.endsWith "^linear" then some (.ofLegacy (type.dropEnd 7).toString .linear)
+  else some (.ofLegacy type .many)
 
 /-- A checker error in a word whose body, followed as written, hands an
 earlier word or primitive a value it does not take (`Account.firstMisfed`),
@@ -403,8 +403,8 @@ that type and nothing tells which is which. `none` when the types are not
 all plain types or do not fit. -/
 private def reordering (wanted got : List AType) (names labels texts : List String) :
     Option (List Nat × List (List String)) :=
-  let plain : AType → Option String
-    | .base name usage => some (renderType (.base name usage))
+  let plain (type : AType) : Option String := match type with
+    | .con _ _ _ => some (renderType type)
     | _ => none
   do
     let wanted ← wanted.mapM plain
@@ -470,7 +470,7 @@ private def withCallAccount (config : PipelineConfig) (source : String)
         -- Inside a quotation the checker may not know a value's type yet
         -- (`?t27`) where the walk does, from the local or input it is.
         let got := (present.drop (present.length - wanted.length)).zip account.types |>.map fun
-          | (.base name usage, _) => AType.base name usage
+          | (type@(.con _ _ _), _) => type
           | (other, walked) => ((walked.bind plainType).getD other)
         let names := account.inputs.map fun input => ((input.splitOn ":").head?).getD ""
         reordering wanted got names account.values (ranges.map fun (a, b) => collapse (bytesText source a b))
@@ -1398,7 +1398,10 @@ how many values it takes and leaves. -/
 private def swappedTypes (effect : StackEffect) : List StackEffect :=
   let swap : StackItem → StackItem
     | .value name type span =>
-        .value name { type with name := if type.name == "Int" then "Bool" else "Int", refinements := [] } span
+        let swapped : TypeTree := match type.tree with
+          | .name "Int" at_ => .name "Bool" at_
+          | other => .name "Int" other.span
+        .value name { type with tree := swapped, refinements := [] } span
     | row => row
   let swapWhere (pick : Nat → Bool) : StackEffect :=
     let over (first : Nat) (items : List StackItem) : List StackItem :=
