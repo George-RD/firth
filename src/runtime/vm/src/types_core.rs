@@ -1,5 +1,5 @@
 pub const FORMAT_VERSION: u16 = 1;
-pub const GAMMA_VERSION: u64 = 10;
+pub const GAMMA_VERSION: u64 = 11;
 /// The registry tag of a `Seq Int` value: each element as eight little-endian
 /// bytes of a two's-complement 64-bit integer.
 pub const SEQ_INT_TAG: u64 = 2;
@@ -406,7 +406,6 @@ pub const VM_ADMISSION: AdmissionLabel = AdmissionLabel {
 
 pub struct PrimitiveContext<'a> {
     stack: &'a mut Vec<Slot>,
-    world: &'a mut WorldState,
 }
 
 impl PrimitiveContext<'_> {
@@ -448,31 +447,6 @@ impl PrimitiveContext<'_> {
         self.stack
             .push(Slot::Value(Value::PrimitiveValue { tag, bytes }));
         Ok(())
-    }
-
-    pub fn make_world(&mut self) -> Result<(), VmError> {
-        if self.world.active {
-            return Err(VmError::WorldFault);
-        }
-        reserve(self.stack, 1)?;
-        self.world.active = true;
-        self.stack.push(Slot::WorldMarker);
-        Ok(())
-    }
-
-    pub fn consume_world(&mut self) -> Result<(), VmError> {
-        match self.stack.pop().ok_or(VmError::StackFault)? {
-            Slot::WorldMarker => {
-                if !self.world.active {
-                    return Err(VmError::WorldFault);
-                }
-                reserve(&mut self.world.observation, 1)?;
-                self.world.active = false;
-                self.world.observation.push(1);
-                Ok(())
-            }
-            Slot::Value(_) => Err(VmError::TypeFault),
-        }
     }
 }
 
@@ -606,14 +580,6 @@ impl PrimitiveDefinition {
                 ],
                 output: &[PrimitiveType::BoolSeq],
             },
-            "makeWorld" => PrimitiveSignature {
-                input: &[],
-                output: &[PrimitiveType::World],
-            },
-            "consumeWorld" => PrimitiveSignature {
-                input: &[PrimitiveType::World],
-                output: &[],
-            },
             _ => PrimitiveSignature {
                 input: &[],
                 output: &[],
@@ -626,13 +592,22 @@ impl PrimitiveDefinition {
 pub struct PrimitiveRegistry {
     pub version: u64,
     pub definitions: Vec<PrimitiveDefinition>,
+    /// Tags of values that no primitive makes or takes. An image or a
+    /// starting stack may still hold one, so the registry gives its usage.
+    pub opaque_tags: &'static [(u64, Usage)],
 }
 
 impl PrimitiveRegistry {
-    fn value_usage(&self, tag: u64) -> Option<Usage> {
+    /// Every value tag of the registry, with its usage.
+    fn value_tags(&self) -> impl Iterator<Item = &'static (u64, Usage)> + '_ {
         self.definitions
             .iter()
             .flat_map(|definition| definition.value_tags)
+            .chain(self.opaque_tags)
+    }
+
+    fn value_usage(&self, tag: u64) -> Option<Usage> {
+        self.value_tags()
             .find(|(value_tag, _)| *value_tag == tag)
             .map(|(_, usage)| *usage)
     }

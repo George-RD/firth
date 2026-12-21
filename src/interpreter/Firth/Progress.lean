@@ -348,6 +348,7 @@ theorem defaultGamma_text_pair {stack : Stack} {rest : StackType}
       obtain ⟨left, rfl⟩ := defaultGamma_text_literal literals leftType
       exact ⟨left, right, _, rfl, restType⟩
 
+omit literals in
 /-- A stack whose top is typed `World` holds a `World` there. -/
 theorem world_stack {stack : Stack} {rest : StackType}
     (h : StackTyping gamma dictionary stack (.snoc rest (.base .world .linear))) :
@@ -365,8 +366,8 @@ theorem world_text_stack {stack : Stack} {rest : StackType}
   cases h with
   | cons textType tailType =>
     obtain ⟨text, rfl⟩ := defaultGamma_text_literal literals textType
-    obtain ⟨world, tail, rfl, tailType⟩ := world_stack tailType
-    exact ⟨text, world, tail, rfl, tailType⟩
+    obtain ⟨world, tail, rfl, belowType⟩ := world_stack tailType
+    exact ⟨text, world, tail, rfl, belowType⟩
 
 /-- A result literal pushed on the untouched rest of the stack. -/
 private theorem literal_stack {tail : Stack} {rest : StackType} (literal : Literal)
@@ -619,10 +620,10 @@ theorem defaultGamma_specification_preserves {kernel : Prim} {specification : Pr
     cases htyped with
     | cons indexType tailType =>
       obtain ⟨index, rfl⟩ := defaultGamma_int_literal literals indexType
-      obtain ⟨world, tail, rfl, tailType⟩ := world_stack tailType
+      obtain ⟨world, tail, rfl, belowType⟩ := world_stack tailType
       simp only [ioArgDelta, Option.some.injEq] at hdelta; subst hdelta
       exact literal_stack literals _ _ rfl
-        (literal_stack literals _ _ rfl (.cons .world tailType))
+        (literal_stack literals _ _ rfl (.cons .world belowType))
   · -- ioReadFile
     obtain ⟨name, world, tail, rfl, tailType⟩ := world_text_stack literals htyped
     simp only [ioReadFileDelta, Option.some.injEq] at hdelta; subst hdelta
@@ -631,9 +632,9 @@ theorem defaultGamma_specification_preserves {kernel : Prim} {specification : Pr
     cases htyped with
     | cons contentsType tailType =>
       obtain ⟨contents, rfl⟩ := defaultGamma_text_literal literals contentsType
-      obtain ⟨name, world, tail, rfl, tailType⟩ := world_text_stack literals tailType
+      obtain ⟨name, world, tail, rfl, belowType⟩ := world_text_stack literals tailType
       simp only [ioWriteFileDelta, Option.some.injEq] at hdelta; subst hdelta
-      exact literal_stack literals _ _ rfl (.cons .world tailType)
+      exact literal_stack literals _ _ rfl (.cons .world belowType)
 
 /-- Every primitive of the shipped table not declared `faults := true` has a
 result on every instance of its declared input. -/

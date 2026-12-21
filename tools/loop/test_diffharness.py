@@ -25,7 +25,7 @@ import harness as h
 def observations():
     shared = {"status": "success", "trap": None, "stack": [], "trace": []}
     return ({**copy.deepcopy(shared), "cost": {"total": 0, "steps": 0},
-             "world_observation": {"ids": []}},
+             "world_observation": {"states": []}},
             {**copy.deepcopy(shared), "cost": {"total": 0, "kernel": 0, "steps": 0},
              "world_observation": {"bytes": [0]}})
 
@@ -314,7 +314,7 @@ class ComparisonTests(unittest.TestCase):
 
     def test_malformed_observations_costs_traces_worlds_and_quotes(self):
         mutations = ({"cost": {"total": True, "steps": 0}}, {"trace": [1] * 10},
-                     {"world_observation": {"ids": [1]}}, {"status": "success", "trap": "fault"},
+                     {"world_observation": {"states": [1]}}, {"status": "success", "trap": "fault"},
                      {"stack": [{"kind": "quotation"}]}, {"status": []}, {"trap": False})
         for mutation in mutations:
             reference, target = observations()
@@ -410,7 +410,7 @@ class ComparisonTests(unittest.TestCase):
         detour = [target_event(0, []), target_event(1, h.encode([1])), target_event(2, both)]
         self.assertEqual(overflowed(detour), ("trace-mismatch", "trace-mismatch"))
         # Planted: a pure program that touched the World on either host.
-        for side, world in ((0, {"ids": [1]}), (1, {"bytes": [1]})):
+        for side, world in ((0, {"states": [1]}), (1, {"bytes": [1]})):
             reference, target = observations()
             reference.update(status="trap", trap="primitive-fault", stack=both,
                              trace=copy.deepcopy(reference_trace), cost={"total": 2, "steps": 2})
@@ -585,7 +585,7 @@ elif stage=="compile":
   response={**common,"target_program":{},"status":sys.argv[3]}
 else:
   stack=json.load(open(__file__.replace("adapter.py","stack.json")))
-  response={**common,"trap":None,"stack":stack,"trace":[],"cost":{"total":0,"steps":0},"world_observation":{"ids":[]}}
+  response={**common,"trap":None,"stack":stack,"trace":[],"cost":{"total":0,"steps":0},"world_observation":{"states":[]}}
   if stage=="target":
     response["cost"]["kernel"]=0; response["world_observation"]={"bytes":[0]}
     if sys.argv[2]=="mismatch": response["cost"].update(total=2,kernel=1)

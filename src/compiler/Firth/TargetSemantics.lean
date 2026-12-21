@@ -41,9 +41,10 @@ reaches them is reported as `unsupported` rather than given a meaning here:
 * `PUSH_QUOTE` of a quotation owning a linear capture, whose second execution
   the VM refuses by remembering its origin. The compiler never emits one: every
   quotation it lowers has no captures;
-* the `World` primitives `makeWorld` and `consumeWorld`, which no source
-  program can name (`Interpreter.surfacePrimitives`). They trap `unsupported`
-  here, while any other name the registry lacks is `unknown-primitive`.
+* the I/O primitives of the kernel's `Γ`, which no source program can name yet
+  (`Interpreter.surfacePrimitives`) and the VM's registry does not have
+  either. Like any other name it lacks, they are `unknown-primitive` here
+  (`todo.world-io`).
 
 Allocation failure, traces, residual frame rendering and image replacement are
 host concerns of the VM and are not modelled.
@@ -119,7 +120,7 @@ def isLiteral : Value → Bool
 
 /-! ## Primitives
 
-The registry the compiler can target: target Gamma version 10 without the
+The registry the compiler can target: target Gamma version 11 without the
 `World` primitives. Each entry lists its operand kinds bottom-first and acts
 on the top-first stack. Every primitive costs one unit, the text primitives
 included, whatever the length of their operands. -/
@@ -444,10 +445,7 @@ def validate (instruction : Instruction) (stack : List Value) (captures : List V
   | .callWord _ => none
   | .prim name =>
       match primitiveInputs name with
-      | none =>
-          -- The `World` primitives exist in the registry but are not modelled.
-          if name == "makeWorld" || name == "consumeWorld" then some .unsupported
-          else some .unknownPrimitive
+      | none => some .unknownPrimitive
       | some kinds =>
           if stack.length < kinds.length then some .stackFault
           else if (List.zipWith hasKind kinds (stack.take kinds.length).reverse).all id then none

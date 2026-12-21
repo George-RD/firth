@@ -29,7 +29,7 @@ so a test can hold a real multi-line definition. -/
 private def request (source : String) : String :=
   "{\"request_id\":\"r1\",\"source_path\":\"test.firth\",\"source_text\":"
     ++ (Lean.Json.str source).compress
-    ++ ",\"language_version\":\"0.1\",\"gamma_version\":\"0.10\"}"
+    ++ ",\"language_version\":\"0.1\",\"gamma_version\":\"0.11\"}"
 
 private def literalInt : String :=
   ": literal-int\n  ( -- result:Int^many )\n  42;\n"
@@ -94,39 +94,39 @@ def main : IO Unit := do
   expectError "malformed JSON" "{"
   expectError "duplicate JSON member"
     "{\"request_id\":\"a\",\"request_id\":\"b\",\"source_path\":\"t\",\"source_text\":\"\",\
-      \"language_version\":\"0.1\",\"gamma_version\":\"0.10\"}"
+      \"language_version\":\"0.1\",\"gamma_version\":\"0.11\"}"
   expectError "unknown member"
     "{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\"\",\"extra\":1,\
-      \"language_version\":\"0.1\",\"gamma_version\":\"0.10\"}"
+      \"language_version\":\"0.1\",\"gamma_version\":\"0.11\"}"
   -- Every Lean adapter reads its request through the same member scanner,
   -- which refuses a `\u` escape of a lone surrogate (Lean's own decoder
   -- would read it as U+FFFD). Here the escapes are in `source_text`.
   for (name, escape) in [("high", "\\ud800"), ("low", "\\udc00"), ("high then letter", "\\ud800A")] do
     expectError s!"a lone {name} surrogate escape in the source is refused"
       ("{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\"" ++ escape ++
-        "\",\"language_version\":\"0.1\",\"gamma_version\":\"0.10\"}")
+        "\",\"language_version\":\"0.1\",\"gamma_version\":\"0.11\"}")
   -- The pair is U+1F600, the bytes 240 159 152 128, so the literal is a
   -- four-byte text.
   expectContains "an escaped surrogate pair in the source is its character"
     ("{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":" ++
       "\": smile ( -- t:Text^many ) \\\"\\ud83d\\ude00\\\" ;\"," ++
-      "\"language_version\":\"0.1\",\"gamma_version\":\"0.10\"}")
+      "\"language_version\":\"0.1\",\"gamma_version\":\"0.11\"}")
     "{\"type\":\"text\",\"value\":\"😀\"}"
   expectError "missing member"
     "{\"request_id\":\"a\",\"source_path\":\"t\",\"language_version\":\"0.1\",\
-      \"gamma_version\":\"0.10\"}"
+      \"gamma_version\":\"0.11\"}"
   expectError "empty request id"
     "{\"request_id\":\"\",\"source_path\":\"t\",\"source_text\":\"\",\
-      \"language_version\":\"0.1\",\"gamma_version\":\"0.10\"}"
+      \"language_version\":\"0.1\",\"gamma_version\":\"0.11\"}"
   expectError "empty source path"
     "{\"request_id\":\"a\",\"source_path\":\"\",\"source_text\":\"\",\
-      \"language_version\":\"0.1\",\"gamma_version\":\"0.10\"}"
+      \"language_version\":\"0.1\",\"gamma_version\":\"0.11\"}"
   expectError "unsupported language version"
     "{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\"\",\
-      \"language_version\":\"0.2\",\"gamma_version\":\"0.10\"}"
+      \"language_version\":\"0.2\",\"gamma_version\":\"0.11\"}"
   expectError "unsupported gamma version"
     "{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\"\",\
-      \"language_version\":\"0.1\",\"gamma_version\":\"0.11\"}"
+      \"language_version\":\"0.1\",\"gamma_version\":\"0.12\"}"
 
 end Firth.ElaborateTest
 

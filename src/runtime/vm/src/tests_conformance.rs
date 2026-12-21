@@ -63,20 +63,12 @@ fn every_kernel_control_rule_and_default_primitive_has_a_witness() {
             instruction(Op::PushLiteral, Some(Operand::Literal(Value::Int(2)))),
             instruction(Op::PushLiteral, Some(Operand::Literal(Value::Int(40)))),
             instruction(Op::Prim, Some(Operand::Primitive(String::from("addInt")))),
-            instruction(
-                Op::Prim,
-                Some(Operand::Primitive(String::from("makeWorld"))),
-            ),
-            instruction(
-                Op::Prim,
-                Some(Operand::Primitive(String::from("consumeWorld"))),
-            ),
         ],
     );
     let report = execute_report(&test_image(vec![primitives]), 10).expect("primitive witness");
     assert_eq!(report.stack, vec![Value::Int(42)]);
-    assert_eq!(report.cost.primitives, 3);
-    assert_eq!(report.cost.total, 5);
+    assert_eq!(report.cost.primitives, 1);
+    assert_eq!(report.cost.total, 3);
 
     let linear = word(
         "main",
@@ -217,25 +209,21 @@ fn diagnostic_outcome_contains_stable_location_trace_cost_and_world() {
     let image = test_image(vec![word(
         "main",
         vec![
-            instruction(
-                Op::Prim,
-                Some(Operand::Primitive(String::from("makeWorld"))),
-            ),
-            instruction(
-                Op::Prim,
-                Some(Operand::Primitive(String::from("consumeWorld"))),
-            ),
+            instruction(Op::Quote, None),
+            instruction(Op::Call, None),
         ],
     )]);
-    let complete = execute_diagnostic(&image, 2, &default_registry());
+    let world = || vec![Value::World];
+    let complete = execute_diagnostic_with_stack(&image, world(), 3, &default_registry());
     let ExecutionOutcome::Complete(report) = complete else {
         panic!("expected completion")
     };
-    assert_eq!(report.world.observation(), &[0, 0, 1]);
-    assert_eq!(report.cost.steps.len(), 2);
-    assert_eq!(report.trace.len(), 2);
+    assert_eq!(report.world.observation(), &[0]);
+    assert_eq!(report.stack, vec![]);
+    assert_eq!(report.cost.steps.len(), 3);
+    assert_eq!(report.trace.len(), 3);
 
-    let trapped = execute_diagnostic(&image, 0, &default_registry());
+    let trapped = execute_diagnostic_with_stack(&image, world(), 0, &default_registry());
     let ExecutionOutcome::Trap(trap) = trapped else {
         panic!("expected fuel trap")
     };

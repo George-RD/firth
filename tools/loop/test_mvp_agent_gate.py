@@ -55,7 +55,7 @@ def contract_tables() -> dict[str, object]:
     }
     return {
         "gamma": {
-            "version": "0.10",
+            "version": "0.11",
             "primitives": ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "send"],
             "primitive": {name: {"effect": "declared"} for name in ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "send"]},
         },
@@ -338,7 +338,7 @@ class ExecutionWiringTests(unittest.TestCase):
 
     def observations(self):
         shared = {"status": "success", "trap": None, "stack": [], "trace": []}
-        reference = {**shared, "cost": {"total": 2, "steps": 0}, "world_observation": {"ids": []}}
+        reference = {**shared, "cost": {"total": 2, "steps": 0}, "world_observation": {"states": []}}
         target = {**shared, "trap_subcode": None, "cost": {"total": 3, "kernel": 2, "steps": 0},
                   "world_observation": {"bytes": [0]}}
         return reference, target
@@ -382,7 +382,7 @@ class ExecutionWiringTests(unittest.TestCase):
 
     def test_effectful_observations_are_not_reduced_to_one_bit(self) -> None:
         reference, target = self.observations()
-        reference["world_observation"] = {"ids": [1]}
+        reference["world_observation"] = {"states": [1]}
         target["world_observation"] = {"bytes": [0, 99]}
         with self.assertRaisesRegex(self.gate.GateError, "effectful"):
             self.gate.compare(reference, target, "bad")
@@ -553,7 +553,7 @@ class ExecutionWiringTests(unittest.TestCase):
         literal = {"kind": "literal", "literal": {"type": "int", "value": 42}}
         reference = {"status": "success", "trap": None, "stack": [literal],
                      "trace": [{"index": 0, "stack": [], "program": main["program"], "cost": 1}],
-                     "cost": {"total": 1, "steps": 1}, "world_observation": {"ids": []}}
+                     "cost": {"total": 1, "steps": 1}, "world_observation": {"states": []}}
         target = {"status": "success", "trap": None, "trap_subcode": None, "stack": [literal],
                   "trace": [{"index": 0, "word": "main", "pc": 0, "stack": [], "cost": 1,
                              "kernel_cost": 1, "image_version": 1, "frames": []}],

@@ -390,11 +390,7 @@ impl ProductionProgram {
             })
             .collect();
         let mut tags: Vec<(u64, Usage)> = Vec::new();
-        for (tag, usage) in registry
-            .definitions
-            .iter()
-            .flat_map(|definition| definition.value_tags)
-        {
+        for (tag, usage) in registry.value_tags() {
             if !tags.iter().any(|(known, _)| known == tag) {
                 tags.push((*tag, *usage));
             }

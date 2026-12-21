@@ -21,7 +21,7 @@ fn adapter_request(entry: &str, code: &str, fuel: u64) -> String {
     request.push_str("\",\"refinement_evidence_digest\":\"");
     request.push_str(&evidence);
     request.push_str("\",\"generation\":0}]},\"initial_stack\":[],\"image\":{\"image_version\":1,");
-    request.push_str("\"gamma_version\":10},\"gamma_version\":\"0.10\",\"fuel\":");
+    request.push_str("\"gamma_version\":11},\"gamma_version\":\"0.11\",\"fuel\":");
     request.push_str(&fuel.to_string());
     request.push('}');
     request
@@ -232,7 +232,7 @@ fn a_request_outside_the_schema_is_refused_rather_than_repaired() {
         64,
     );
     assert_eq!(
-        vm_run(&base.replace("\"gamma_version\":\"0.10\"", "\"gamma_version\":\"0.11\""))
+        vm_run(&base.replace("\"gamma_version\":\"0.11\"", "\"gamma_version\":\"0.12\""))
             .expect_err("gamma version")
             .code,
         "unsupported-gamma"
@@ -241,13 +241,13 @@ fn a_request_outside_the_schema_is_refused_rather_than_repaired() {
     // before the reference ran checked 64-bit integers, adapter "0.9" and
     // image version 9, is refused too.
     assert_eq!(
-        vm_run(&base.replace("\"gamma_version\":\"0.10\"", "\"gamma_version\":\"0.9\""))
+        vm_run(&base.replace("\"gamma_version\":\"0.11\"", "\"gamma_version\":\"0.9\""))
             .expect_err("old gamma version")
             .code,
         "unsupported-gamma"
     );
     assert_eq!(
-        vm_run(&base.replace("\"gamma_version\":10}", "\"gamma_version\":9}"))
+        vm_run(&base.replace("\"gamma_version\":11}", "\"gamma_version\":9}"))
             .expect_err("old image gamma version")
             .code,
         "unsupported-gamma"

@@ -58,6 +58,26 @@ the compiler, and `World` cannot be reached from source.
   no longer bar an I/O layer; the docs describe it (S7 inputs, said in the
   PR).
 
+## Progress
+
+The work lands in five stages; this todo stays open until the last.
+
+- IO-1, the kernel: `World` carries the state (`Firth/World.lean`), the eight
+  primitives are in `defaultGamma` under kernel names (`ioReadLine`,
+  `ioReadAll`, `ioWriteOut`, `ioWriteErr`, `ioArgCount`, `ioArg`,
+  `ioReadFile`, `ioWriteFile`), the metatheory and the linearity contract
+  cover them, and the specification gives their types and results. Cases with
+  hand-written results and planted bugs are in `FirthWorldTest.lean`.
+  `makeWorld` and `consumeWorld` are gone (`dec.world-primitives`).
+- IO-2, open: the VM's host interface, real and scripted, and the primitives
+  in its registry.
+- IO-3, open: the state in the Lean target semantics and in the compiler
+  proof.
+- IO-4, open: source names, `send`, `Handle` and `Bytes`, the entry
+  convention of `firth run` and `firth test`, and the examples. Until then no
+  source program and no reference-runner request can name an I/O primitive.
+- IO-5, open: the differential comparison on scripted worlds.
+
 ## Traceability
 
 `dec.real-software-direction` section 4. Needs `todo.text-values`. The

@@ -143,34 +143,32 @@ theorem incBody_framed :
 
 /-! ### A linear World beneath the arguments -/
 
-/-- `prim makeWorld 1 2 prim addInt drop prim consumeWorld`: `addInt` is typed
-at `ρ := ρ·World`, with the linear World beneath its arguments. -/
+/-- `prim ioReadAll drop 1 2 prim addInt drop` takes a World and returns it:
+`addInt` is typed at `ρ := ρ·World`, with the linear World beneath its
+arguments. -/
 theorem addInt_over_world_typed :
     ProgramTyping defaultGamma emptyDictionary
-      (.cons (.prim "makeWorld") (.cons (.lit (.int 1)) (.cons (.lit (.int 2))
-        (.cons (.prim "addInt") (.cons .drop (.cons (.prim "consumeWorld") .empty))))))
-      ρ ρ :=
-  .cons (.prim ⟨_, on ρ, rfl, rfl, rfl⟩) (.cons (.lit rfl) (.cons (.lit rfl)
-    (.cons (.prim ⟨_, on (.snoc ρ W), rfl, rfl, rfl⟩) (.cons (.drop rfl)
-      (.cons (.prim ⟨_, on ρ, rfl, rfl, rfl⟩) .empty)))))
+      (.cons (.prim "ioReadAll") (.cons .drop (.cons (.lit (.int 1)) (.cons (.lit (.int 2))
+        (.cons (.prim "addInt") (.cons .drop .empty))))))
+      (.snoc ρ W) (.snoc ρ W) :=
+  .cons (.prim ⟨_, on ρ, rfl, rfl, rfl⟩) (.cons (.drop rfl) (.cons (.lit rfl) (.cons (.lit rfl)
+    (.cons (.prim ⟨_, on (.snoc ρ W), rfl, rfl, rfl⟩) (.cons (.drop rfl) .empty)))))
 
 /-- A word called with the World beneath its argument:
-`prim makeWorld 5 inc drop prim consumeWorld`, `inc` at `ρ := ρ·World`. -/
+`prim ioArgCount inc drop`, `inc` at `ρ := ρ·World`. -/
 theorem inc_over_world_typed :
     ProgramTyping defaultGamma incDictionary
-      (.cons (.prim "makeWorld") (.cons (.lit (.int 5)) (.cons (.word "inc")
-        (.cons .drop (.cons (.prim "consumeWorld") .empty)))))
-      ρ ρ :=
-  .cons (.prim ⟨_, on ρ, rfl, rfl, rfl⟩) (.cons (.lit rfl)
-    (.cons (.word ⟨incEntry, on (.snoc ρ W), rfl, rfl, rfl⟩) (.cons (.drop rfl)
-      (.cons (.prim ⟨_, on ρ, rfl, rfl, rfl⟩) .empty))))
+      (.cons (.prim "ioArgCount") (.cons (.word "inc") (.cons .drop .empty)))
+      (.snoc ρ W) (.snoc ρ W) :=
+  .cons (.prim ⟨_, on ρ, rfl, rfl, rfl⟩)
+    (.cons (.word ⟨incEntry, on (.snoc ρ W), rfl, rfl, rfl⟩) (.cons (.drop rfl) .empty))
 
 /-- The configuration in the middle of that run, with the World on the stack,
 is typed, so type safety covers it. -/
-theorem inc_over_world_safe (costs : CostTable) :
+theorem inc_over_world_safe (costs : CostTable) (state : Firth.World.State) :
     let config : Config :=
-      { stack := [.literal (.int 5), .world 0],
-        program := .cons (.word "inc") (.cons .drop (.cons (.prim "consumeWorld") .empty)) }
+      { stack := [.literal (.int 5), .world state],
+        program := .cons (.word "inc") (.cons .drop (.cons (.prim "ioReadAll") .empty)) }
     (∃ next, HasSuccessor defaultGamma incDictionary costs config next ∧
         TypedConfig defaultGamma incDictionary next) ∨
       PrimitiveFault defaultGamma incDictionary costs config :=
@@ -574,23 +572,49 @@ theorem trueOnePlus_untyped {dictionary : Dictionary} (input output : StackType)
               subst found trueType oneType
               simp [StackType.subst, ValueType.subst] at instantiated
 
-/-- `prim makeWorld dup` has no derivation: the World is linear at every
-instance, and `dup` needs a `many` value. -/
-theorem makeWorldDup_untyped {dictionary : Dictionary} (input output : StackType) :
+/-- `prim ioReadAll drop dup` has no derivation: the World an I/O primitive
+returns is linear at every instance, and `dup` needs a `many` value. -/
+theorem worldDup_untyped {dictionary : Dictionary} (input output : StackType) :
     ¬ ProgramTyping defaultGamma dictionary
-        (.cons (.prim "makeWorld") (.cons .dup .empty)) input output := by
+        (.cons (.prim "ioReadAll") (.cons .drop (.cons .dup .empty))) input output := by
   intro typing
   cases typing with
-  | cons makeTyping rest =>
-    cases makeTyping with
+  | cons readTyping rest =>
+    cases readTyping with
     | prim h =>
       obtain ⟨specification, σ, found, _, rfl⟩ := h
       simp only [defaultGamma, Option.some.injEq] at found
       subst found
       cases rest with
-      | cons dupTyping _ =>
-        cases dupTyping with
-        | dup many => cases many
+      | cons dropTyping rest =>
+        cases dropTyping with
+        | drop _ =>
+          cases rest with
+          | cons dupTyping _ =>
+            cases dupTyping with
+            | dup many => cases many
+
+/-- `prim ioReadAll drop drop` has no derivation either: a program cannot
+throw its World away. -/
+theorem worldDrop_untyped {dictionary : Dictionary} (input output : StackType) :
+    ¬ ProgramTyping defaultGamma dictionary
+        (.cons (.prim "ioReadAll") (.cons .drop (.cons .drop .empty))) input output := by
+  intro typing
+  cases typing with
+  | cons readTyping rest =>
+    cases readTyping with
+    | prim h =>
+      obtain ⟨specification, σ, found, _, rfl⟩ := h
+      simp only [defaultGamma, Option.some.injEq] at found
+      subst found
+      cases rest with
+      | cons dropTyping rest =>
+        cases dropTyping with
+        | drop _ =>
+          cases rest with
+          | cons dropTyping _ =>
+            cases dropTyping with
+            | drop many => cases many
 
 /-- `true inc` has no derivation: `inc`'s input at any instance ends in `Int`. -/
 theorem trueInc_untyped (input output : StackType) :
@@ -628,5 +652,6 @@ end RowInstantiation
 #print axioms RowInstantiation.coreExample_called_deeper
 #print axioms RowInstantiation.trueOneAddInt_untyped
 #print axioms RowInstantiation.trueOnePlus_untyped
-#print axioms RowInstantiation.makeWorldDup_untyped
+#print axioms RowInstantiation.worldDup_untyped
+#print axioms RowInstantiation.worldDrop_untyped
 #print axioms RowInstantiation.trueInc_untyped

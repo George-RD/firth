@@ -131,7 +131,7 @@ impl Gen {
                 o_(Op::Dip),
                 o_(Op::If),
                 p_("addInt"),
-                p_("consumeWorld"),
+                p_("notBool"),
                 w_("a"),
             ];
             code.push(noise[self.rng.below(noise.len() as u64) as usize].clone());
@@ -316,24 +316,17 @@ impl Gen {
                     }
                 }
             }
-            19 if !st.contains(&T::W) && self.rng.chance(30) => {
-                code.push(p_("makeWorld"));
-                st.push(T::W);
-            }
-            20 if top == Some(T::W) => {
-                if self.rng.chance(50) {
-                    code.push(p_("consumeWorld"));
-                    st.pop();
-                } else {
-                    // World quote call / World quote [ consumeWorld ] compose call
-                    code.push(o_(Op::Quote));
-                    if self.rng.chance(50) {
-                        code.push(q_(vec![p_("consumeWorld")]));
-                        code.push(o_(Op::Compose));
-                        st.pop();
-                    }
-                    code.push(o_(Op::Call));
+            19 | 20 if top == Some(T::W) => {
+                // World quote call / World quote [ ... ] compose call, where
+                // the second body runs above the World.
+                code.push(o_(Op::Quote));
+                if depth < 4 && self.rng.chance(50) {
+                    let len = 1 + self.rng.below(3);
+                    let body = self.body(st, &mut Vec::new(), depth + 1, len);
+                    code.push(q_(body));
+                    code.push(o_(Op::Compose));
                 }
+                code.push(o_(Op::Call));
             }
             21 if top == Some(T::Q) && second == Some(T::Q) => {
                 code.push(o_(Op::Compose));
@@ -410,11 +403,7 @@ impl Gen {
         // restore to a single Int as best we can
         let mut fix = Vec::new();
         while st.len() > 1 {
-            if st.last() == Some(&T::W) {
-                fix.push(p_("consumeWorld"));
-            } else {
-                fix.push(o_(Op::Drop));
-            }
+            fix.push(o_(Op::Drop));
             st.pop();
         }
         let callee = if self.rng.chance(70) { name } else { other };
@@ -462,7 +451,7 @@ fn fuzz_structured(seed: u64, cases: u64, mutant: Option<ProductionMutant>) -> (
             stack.push(Value::Int(g.rng.below(6) as i64));
             st.push(T::I);
         }
-        if g.rng.chance(15) {
+        if g.rng.chance(35) {
             stack.push(Value::World);
             st.push(T::W);
         }

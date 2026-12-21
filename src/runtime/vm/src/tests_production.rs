@@ -330,38 +330,30 @@ fn production_corpus() -> Vec<ProductionCase> {
     cases.push(
         case("stack-fault", &[("main", "pushi:1 roll:3")], vec![], None).traps("stack-fault"),
     );
-    // World: made, captured, moved through a quotation and consumed;
-    // copied (refused); made twice (refused); left on the stack.
+    // World, which only the starting stack can hold: captured, moved
+    // through a quotation and back; copied (refused); lost in a
+    // quotation (refused); left on the stack.
     cases.push(case(
         "world-through-quote",
-        &[("main", "prim:makeWorld quote call prim:consumeWorld")],
-        vec![],
+        &[("main", "quote call")],
+        vec![Value::World],
         Some(vec![]),
     ));
     cases.push(
         case(
             "world-dup",
-            &[("main", "pushi:1 prim:makeWorld dup")],
-            vec![],
+            &[("main", "dup")],
+            vec![Value::Int(1), Value::World],
             None,
         )
         .traps("resource-fault")
-        .at("main", 2),
-    );
-    cases.push(
-        case(
-            "world-twice",
-            &[("main", "prim:makeWorld prim:makeWorld")],
-            vec![],
-            None,
-        )
-        .traps("primitive-fault"),
+        .at("main", 0),
     );
     cases.push(
         case(
             "world-capture-dropped",
-            &[("main", "prim:makeWorld quote drop")],
-            vec![],
+            &[("main", "quote drop")],
+            vec![Value::World],
             None,
         )
         .traps("resource-fault"),
@@ -369,16 +361,16 @@ fn production_corpus() -> Vec<ProductionCase> {
     cases.push(
         case(
             "world-capture-unconsumed",
-            &[("main", "prim:makeWorld quote pushq:[ drop ] compose call")],
-            vec![],
+            &[("main", "quote pushq:[ drop ] compose call")],
+            vec![Value::World],
             None,
         )
         .traps("resource-fault"),
     );
     cases.push(case(
         "world-left",
-        &[("main", "pushi:1 prim:makeWorld")],
-        vec![],
+        &[("main", "")],
+        vec![Value::Int(1), Value::World],
         Some(vec![Value::Int(1)]),
     ));
     // One quotation body reading the same capture twice: the first read
@@ -531,27 +523,26 @@ fn production_corpus() -> Vec<ProductionCase> {
             .at("main", 3),
         );
     }
-    // The World where a quotation is expected: `call` at pc 1, `dip` at
-    // pc 2.
+    // The World where a quotation is expected.
     cases.push(
         case(
             "world-call",
-            &[("main", "prim:makeWorld call")],
-            vec![],
+            &[("main", "call")],
+            vec![Value::World],
             None,
         )
         .traps("resource-fault")
-        .at("main", 1),
+        .at("main", 0),
     );
     cases.push(
         case(
             "world-dip",
-            &[("main", "pushi:1 prim:makeWorld dip")],
-            vec![],
+            &[("main", "dip")],
+            vec![Value::Int(1), Value::World],
             None,
         )
         .traps("resource-fault")
-        .at("main", 2),
+        .at("main", 0),
     );
     // A linear quotation literal pushed twice from one origin: `w` pushes
     // it at its pc 0, and the second call of `w` faults there.

@@ -1,6 +1,7 @@
 import Firth.Interpreter
 import Firth.Registries
 import agent.Firth.Agent.JsonMembers
+import agent.Firth.Agent.WorldJson
 import Lean.Data.Json
 
 namespace Firth.ReferenceRun
@@ -89,16 +90,16 @@ mutual
       | item :: rest => .cons <$> decodeAtom item <*> go rest
     go items
   private partial def decodeValue (input : Json) : Except String Value := do
-    let values ← object "value" input ["kind", "literal", "body", "usage", "id"] ["kind"]
+    let values ← object "value" input ["kind", "literal", "body", "usage", "state"] ["kind"]
     let kind ← reqStr "value" "kind" values
     let allowed := if kind == "literal" then ["kind", "literal"]
       else if kind == "quotation" then ["kind", "body", "usage"]
-      else if kind == "world" then ["kind", "id"] else ["kind"]
+      else if kind == "world" then ["kind", "state"] else ["kind"]
     let _ ← exactMembers "value" values allowed allowed
     match kind with
     | "literal" => .literal <$> literal (← required "value" "literal" values)
     | "quotation" => .quotation <$> decodeProgram (← required "value" "body" values) <*> usage (← required "value" "usage" values)
-    | "world" => .world <$> nat "value.id" (← required "value" "id" values)
+    | "world" => .world <$> Firth.Agent.decodeWorldJson "value.state" (← required "value" "state" values)
     | _ => err s!"unsupported value kind {kind}"
   private partial def decodeAtom (input : Json) : Except String Atom := do
     let values ← object "atom" input ["kind", "value", "body", "name", "depth"] ["kind"]
@@ -185,7 +186,7 @@ private def decodeRequest (value : Json) : Except String Request := do
     ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel"]
   let requestId ← nonempty "request_id" =<< reqStr "request" "request_id" values
   let version ← reqStr "request" "gamma_version" values
-  if version != "0.10" then err "unsupported gamma version"
+  if version != "0.11" then err "unsupported gamma version"
   let kernel ← object "checked_kernel" (← required "request" "checked_kernel" values)
     ["checking_state", "proof_state", "gamma_version", "program"]
     ["checking_state", "proof_state", "gamma_version", "program"]
@@ -205,6 +206,10 @@ private def decodeRequest (value : Json) : Except String Request := do
         validateValue Firth.Logic.int64Gamma dictionary value
         validateStack rest
   validateStack initialStack
+  -- A program that is run twice, or a word, would copy a World in its body.
+  if !(observeWorldProgram body ++ dictionaryBodies.flatMap observeWorldProgram).isEmpty then
+    err "a World can be on the starting stack only"
+  if (observeWorld initialStack).length > 1 then err "a run has at most one World"
   validateProgram Firth.Logic.int64Gamma dictionary body
   for dictionaryBody in dictionaryBodies do
     validateProgram Firth.Logic.int64Gamma dictionary dictionaryBody
@@ -278,7 +283,7 @@ mutual
     | .literal value => obj [("kind", quote "literal"), ("literal", literalJson value)]
     | .quotation body usage => obj [("kind", quote "quotation"), ("body", programJson body),
         ("usage", quote (match usage with | .many => "many" | .linear => "linear"))]
-    | .world id => obj [("kind", quote "world"), ("id", number id)]
+    | .world state => obj [("kind", quote "world"), ("state", (Firth.Agent.worldJson state).compress)]
 end
 private def stackJson (stack : Stack) : String := arr (stack.reverse.map valueJson)
 private def traceJson (trace : List TraceEntry) : String :=
@@ -287,13 +292,17 @@ private def traceJson (trace : List TraceEntry) : String :=
     let index := item.2
     obj [("index", number index), ("stack", stackJson traceEntry.config.stack),
       ("program", programJson traceEntry.config.program), ("cost", number traceEntry.cost)]))
-private def worldJson (config : Config) : String := obj [("ids", arr ((observeWorld config.stack ++ observeWorldProgram config.program).map number))]
+/-- The state of every World the configuration still holds, on the stack or
+captured. A run holds at most the one it started with. -/
+private def worldObservationJson (config : Config) : String :=
+  obj [("states", arr ((observeWorld config.stack ++ observeWorldProgram config.program).map
+    fun state => (Firth.Agent.worldJson state).compress))]
 private def output (request : Request) (execution : Execution) : String := obj [
   ("request_id", quote request.requestId), ("status", quote execution.status),
   ("stack", stackJson execution.config.stack), ("trace", traceJson execution.trace),
   ("cost", obj [("steps", number execution.steps), ("total", number execution.cost)]),
   ("trap", match execution.trap with | none => "null" | some value => quote value),
-  ("world_observation", worldJson execution.config)]
+  ("world_observation", worldObservationJson execution.config)]
 
 private def validateJsonMembers (input : String) : Except String Unit :=
   match Firth.Agent.rejectDuplicateMembers input with

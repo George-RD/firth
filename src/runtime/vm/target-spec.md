@@ -40,12 +40,13 @@ registry must provide canonical serialisation and deterministic transitions.
 Linear values other than `World` are represented by the registry's tagged
 value form and are moved, never implicitly copied or dropped. Literal encoding
 can produce only `many` base values. `World` is absent from the observable
-`Value` algebra: the frozen kernel says that its token compiles to nothing. The
-administrative stack nevertheless keeps one non-observable `WorldMarker` slot
+`Value` algebra: in the target its token has no payload (kernel specification
+section 7). The administrative stack nevertheless keeps one non-observable `WorldMarker` slot
 wherever the erased kernel stack has a `World`, so generic `swap`, `dip`, and
 `quote` remain total without pretending that the token has no stack position.
 The VM also owns one opaque ordered `WorldState`; each effectful `PRIM`
-receives and returns it through the primitive ABI. Neither marker nor state is
+receives and returns it through the primitive ABI (registry version 11 has no
+effectful primitive, so its ABI passes no `WorldState` yet). Neither marker nor state is
 serialised as a language value.
 
 A quotation is immutable `Code[]` plus an ordered vector of owned capture
@@ -117,7 +118,7 @@ sequence.
 | `w` | `CALL_WORD name(w)` | Resolves and runs the current definition of `w`. |
 | `prim π` | `PRIM id(π)` | Applies deterministic `delta_pi` from `Gamma`, threading hidden `WorldState` linearly. |
 
-The default registry is target Gamma version 10 (adapter `gamma_version` "0.10").
+The default registry is target Gamma version 11 (adapter `gamma_version` "0.11").
 Version 1 (adapter "0.1") had `addInt` as its only pure primitive, version 2
 ("0.2") added the other arithmetic and comparison primitives, version 3
 ("0.3") added sequences, version 4 made kernel integers signed, version 5
@@ -130,6 +131,13 @@ reference interpreter faults wherever the VM traps on an integer result
 outside `i64`, lengths included (`dec.int64-arithmetic`). The target
 registry's own primitives did not change in version 10; both versions moved
 so that a request or image tagged for the unbounded reference is refused.
+Version 11 removed `makeWorld` and `consumeWorld`, which no source program
+could name (`dec.world-primitives`). A `World` marker is now on the stack only
+if the starting stack had one, and no primitive of this registry takes one:
+the I/O primitives the reference `Γ` has are not in it yet
+(`todo.world-io`), so an image that names one is refused as
+`unknown-primitive`. Value tag 1 stays registered as an opaque linear value
+that no primitive makes or takes.
 Changing the registry bumps both versions, so an image or request tagged with an older
 registry is refused rather than run under a different one. The pure
 primitives of the default registry act on signed kernel integers, carried as
