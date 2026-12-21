@@ -2,7 +2,7 @@
 //
 // The frozen Lean corpus already witnesses kernel execution itself; these
 // cases exercise the comparison boundary instead, and cover the classes the
-// corpus row format cannot state: the hidden `World` observation, classified
+// corpus row format cannot state: the state of a world, classified
 // traps, malformed input, fuel exhaustion, primitive faults, and the
 // dual-fuel inconclusive verdict.
 
@@ -31,7 +31,6 @@ fn trap_reference(
     subcode: &str,
     stack: &str,
     frames: &str,
-    world_observation: Vec<u8>,
     cost: ConformanceCostReference,
 ) -> ConformanceReference {
     ConformanceReference {
@@ -39,7 +38,7 @@ fn trap_reference(
         stack: String::from(stack),
         frames: String::from(frames),
         cost,
-        world_observation: Some(world_observation),
+        world: None,
         trap: Some(ConformanceTrap {
             code: String::from(code),
             subcode: String::from(subcode),
@@ -66,23 +65,41 @@ fn root_frame(code: &[Instruction], pc: usize) -> String {
     rendered
 }
 
-#[test]
-fn world_threading_agrees_on_the_hidden_observation_and_the_cost_breakdown() {
-    let image = conformance_witness(vec![prim("makeWorld"), prim("consumeWorld")]);
+/// `ioReadLine drop ioWriteOut` over the input `ab\ncd`: the first line is
+/// copied out, and `cd` stays unread.
+fn copied_line(stdout: &str) -> (Image, WorldState, ConformanceReference) {
+    let image = conformance_witness(vec![
+        prim("ioReadLine"),
+        instruction(Op::Drop, None),
+        prim("ioWriteOut"),
+    ]);
+    let initial = WorldState {
+        stdin: b"ab\ncd".to_vec(),
+        ..WorldState::default()
+    };
     let reference = ConformanceReference {
         status: ConformanceStatus::Terminal,
-        stack: String::new(),
+        stack: String::from("world"),
         frames: String::from("-"),
         cost: ConformanceCostReference {
-            total: 2,
-            kernel: 2,
-            breakdown: Some(breakdown(2, 0, 2)),
+            total: 3,
+            kernel: 3,
+            breakdown: Some(breakdown(3, 0, 2)),
         },
-        world_observation: Some(vec![0, 0, 1]),
+        world: Some(WorldState {
+            stdin: b"cd".to_vec(),
+            stdout: stdout.as_bytes().to_vec(),
+            ..WorldState::default()
+        }),
         trap: None,
     };
-    let observed = observe_image(&image, Vec::new(), 64, &default_registry());
-    assert_eq!(observed.world_observation, vec![0, 0, 1]);
+    (image, initial, reference)
+}
+
+#[test]
+fn a_world_run_agrees_on_the_state_it_leaves_and_the_cost_breakdown() {
+    let (image, initial, reference) = copied_line("ab\n");
+    let observed = observe_world(&image, "main", initial, 64, &default_registry());
     assert_eq!(
         compare_conformance(&reference, &observed),
         ConformanceVerdict::Agree
@@ -90,29 +107,23 @@ fn world_threading_agrees_on_the_hidden_observation_and_the_cost_breakdown() {
 }
 
 #[test]
-fn a_wrong_world_observation_disagrees_on_exactly_that_field() {
-    let image = conformance_witness(vec![prim("makeWorld"), prim("consumeWorld")]);
-    let reference = ConformanceReference {
-        status: ConformanceStatus::Terminal,
-        stack: String::new(),
-        frames: String::from("-"),
-        cost: ConformanceCostReference {
-            total: 2,
-            kernel: 2,
-            breakdown: None,
-        },
-        world_observation: Some(vec![0]),
-        trap: None,
-    };
-    let observed = observe_image(&image, Vec::new(), 64, &default_registry());
+fn a_wrong_world_disagrees_on_exactly_that_field() {
+    let (image, initial, reference) = copied_line("ab");
+    let observed = observe_world(&image, "main", initial, 64, &default_registry());
     let ConformanceVerdict::Disagree(mismatches) = compare_conformance(&reference, &observed)
     else {
-        panic!("expected a world-observation disagreement")
+        panic!("expected a world disagreement")
     };
     assert_eq!(mismatches.len(), 1);
-    assert_eq!(mismatches[0].field, "world-observation");
-    assert_eq!(mismatches[0].reference, "0");
-    assert_eq!(mismatches[0].target, "0,0,1");
+    assert_eq!(mismatches[0].field, "world");
+    assert_eq!(
+        mismatches[0].reference,
+        r#"{"stdin":"cd","args":[],"files":[],"stdout":"ab","stderr":""}"#
+    );
+    assert_eq!(
+        mismatches[0].target,
+        r#"{"stdin":"cd","args":[],"files":[],"stdout":"ab\n","stderr":""}"#
+    );
 }
 
 #[test]
@@ -120,14 +131,7 @@ fn malformed_image_bytes_trap_before_any_cost_is_charged() {
     let mut bytes = smoke_image();
     bytes.truncate(bytes.len() - 1);
     let observed = observe_image_bytes(&bytes, Vec::new(), 64, &default_registry());
-    let reference = trap_reference(
-        "malformed-instruction",
-        "",
-        "",
-        "-",
-        WorldState::new().observation().to_vec(),
-        zero_cost(),
-    );
+    let reference = trap_reference("malformed-instruction", "", "", "-", zero_cost());
     assert_eq!(
         compare_conformance(&reference, &observed),
         ConformanceVerdict::Agree
@@ -171,7 +175,6 @@ fn primitive_faults_and_unknown_primitives_carry_their_stable_classes() {
         "",
         "",
         &root_frame(&[prim("missing")], 0),
-        WorldState::new().observation().to_vec(),
         zero_cost(),
     );
     assert_eq!(
@@ -189,7 +192,6 @@ fn a_stack_fault_is_classified_where_the_frozen_corpus_only_says_stuck() {
         "",
         "",
         &root_frame(&[instruction(Op::Drop, None)], 0),
-        WorldState::new().observation().to_vec(),
         ConformanceCostReference {
             total: 0,
             kernel: 0,
@@ -248,7 +250,10 @@ fn fuel_exhaustion_is_its_own_status_and_a_dual_exhaustion_is_inconclusive() {
             kernel: 99,
             breakdown: None,
         },
-        world_observation: Some(vec![9, 9, 9]),
+        world: Some(WorldState {
+            stdin: vec![9],
+            ..WorldState::default()
+        }),
         trap: None,
     };
     assert_eq!(
@@ -276,7 +281,7 @@ fn a_one_sided_exhaustion_disagrees_rather_than_being_inconclusive() {
             kernel: 1,
             breakdown: None,
         },
-        world_observation: None,
+        world: None,
         trap: None,
     };
     let ConformanceVerdict::Disagree(mismatches) = compare_conformance(&exhausted, &terminal)
@@ -298,7 +303,7 @@ fn a_one_sided_exhaustion_disagrees_rather_than_being_inconclusive() {
             kernel: 1,
             breakdown: None,
         },
-        world_observation: None,
+        world: None,
         trap: None,
     };
     assert!(matches!(
@@ -321,7 +326,7 @@ fn a_mismatched_cost_breakdown_is_reported_even_when_the_totals_agree() {
             kernel: 3,
             breakdown: Some(breakdown(3, 0, 0)),
         },
-        world_observation: None,
+        world: None,
         trap: None,
     };
     let ConformanceVerdict::Disagree(mismatches) = compare_conformance(&reference, &observed)
@@ -360,25 +365,14 @@ fn observations_are_deterministic_and_independent_of_the_allocation_budget() {
 
 #[test]
 fn an_unstated_reference_field_is_not_invented_by_the_comparison() {
-    let image = conformance_witness(vec![prim("makeWorld"), prim("consumeWorld")]);
-    let observed = observe_image(&image, Vec::new(), 64, &default_registry());
-    let unstated = ConformanceReference {
-        status: ConformanceStatus::Terminal,
-        stack: String::new(),
-        frames: String::from("-"),
-        cost: ConformanceCostReference {
-            total: 2,
-            kernel: 2,
-            breakdown: None,
-        },
-        world_observation: None,
-        trap: None,
-    };
+    let (image, initial, mut reference) = copied_line("ab\n");
+    reference.world = None;
+    let observed = observe_world(&image, "main", initial, 64, &default_registry());
     assert_eq!(
-        compare_conformance(&unstated, &observed),
+        compare_conformance(&reference, &observed),
         ConformanceVerdict::Agree
     );
-    assert_eq!(observed.world_observation, vec![0, 0, 1]);
+    assert!(observed.world.is_some());
 }
 
 #[test]

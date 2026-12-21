@@ -42,7 +42,7 @@ fn reference(observed: &ConformanceObservation) -> ConformanceReference {
             kernel: observed.cost.kernel,
             breakdown: Some(observed.cost.breakdown),
         },
-        world_observation: Some(observed.world_observation.clone()),
+        world: observed.world.clone(),
         trap: observed.trap.clone(),
     }
 }

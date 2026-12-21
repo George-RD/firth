@@ -108,14 +108,15 @@ pub struct ProductionCost {
 }
 
 /// The result of a production run: no trace and no frames, only the final
-/// stack (bottom to top, the World marker left out as the conformance
-/// executor leaves it out), the status, the cost and the World observation.
+/// stack (bottom to top), the status, the cost and how often the host was
+/// called.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProductionReport {
     pub status: ProductionStatus,
     pub stack: Vec<Value>,
     pub cost: ProductionCost,
-    pub world: WorldState,
+    /// How many times the run called the host.
+    pub io_ops: u64,
     /// Bytes of sequence, text and byte-string payload the run copied: by
     /// `DUP`, `PICK`, a sequence or text literal, a quotation literal's
     /// captures, a capture read that is not its last, the inputs of a
@@ -356,6 +357,23 @@ pub fn execute_production(
     }
 }
 
+/// Runs a program on the production executor: `entry` starts with the
+/// `World` alone on the stack, and every I/O primitive it runs is an effect
+/// of `host`. As with `execute_world`, the caller checks the stack it ends
+/// with and calls `Host::finish`.
+pub fn execute_production_world(
+    image: &Image,
+    entry: &str,
+    registry: &PrimitiveRegistry,
+    limits: ProductionLimits,
+    host: &mut dyn Host,
+) -> ProductionReport {
+    match ProductionProgram::load(image, registry) {
+        Ok(program) => program.run_world(entry, limits, host),
+        Err(error) => refused(error),
+    }
+}
+
 fn refused(error: VmError) -> ProductionReport {
     ProductionReport {
         status: ProductionStatus::Trap {
@@ -364,7 +382,7 @@ fn refused(error: VmError) -> ProductionReport {
         },
         stack: Vec::new(),
         cost: ProductionCost::default(),
-        world: WorldState::new(),
+        io_ops: 0,
         copied_bytes: 0,
         #[cfg(test)]
         unlocated_at_end: false,
@@ -445,16 +463,37 @@ impl ProductionProgram {
             entry,
             initial_stack,
             limits,
+            None,
             #[cfg(test)]
             None,
         )
     }
 
+    /// Runs `entry` with the `World` alone on the stack, over `host`.
+    pub fn run_world(
+        &self,
+        entry: &str,
+        limits: ProductionLimits,
+        host: &mut dyn Host,
+    ) -> ProductionReport {
+        self.run_configured(
+            entry,
+            vec![Value::World],
+            limits,
+            Some(host),
+            #[cfg(test)]
+            None,
+        )
+    }
+
+    /// With a host, `initial_stack` may hold the `World`; without one it may
+    /// not, as in `conformance_diagnostic_entry`.
     fn run_configured(
         &self,
         entry: &str,
         initial_stack: Vec<Value>,
         limits: ProductionLimits,
+        host: Option<&mut dyn Host>,
         #[cfg(test)] mutant: Option<ProductionMutant>,
     ) -> ProductionReport {
         let Ok(word) = self
@@ -466,15 +505,13 @@ impl ProductionProgram {
         if let Err(error) = validate_initial_stack(&initial_stack) {
             return refused(error);
         }
-        if initial_stack
-            .iter()
-            .any(|value| !matches!(value, Value::World) && value_contains_world(value))
-        {
-            return refused(VmError::WorldFault);
-        }
-        let world_active = match world_count(&initial_stack) {
-            Ok(count) => count != 0,
-            Err(error) => return refused(error),
+        let mut no_world = ScriptedHost::default();
+        let host = match host {
+            Some(host) => host,
+            None if initial_stack.iter().any(value_contains_world) => {
+                return refused(VmError::WorldValue);
+            }
+            None => &mut no_world,
         };
         let mut code = self.code.clone();
         let mut stack = Vec::new();
@@ -501,10 +538,8 @@ impl ProductionProgram {
             dips: Vec::new(),
             frames: Vec::new(),
             current: root,
-            world: WorldState {
-                observation: vec![0],
-                active: world_active,
-            },
+            host,
+            io_ops: 0,
             cost: ProductionCost::default(),
             max_steps: limits.max_steps.unwrap_or(u64::MAX),
             max_frames: limits.max_frames,
@@ -540,14 +575,13 @@ impl ProductionProgram {
         };
         let stack = core::mem::take(&mut machine.stack)
             .into_iter()
-            .filter(|slot| !matches!(slot, ProdSlot::World))
             .map(|slot| machine.code.export(slot))
             .collect();
         ProductionReport {
             status,
             stack,
             cost: machine.cost,
-            world: machine.world,
+            io_ops: machine.io_ops,
             copied_bytes: machine.copied_bytes,
             #[cfg(test)]
             unlocated_at_end: machine.unlocated_at_end,
@@ -600,13 +634,18 @@ impl ProductionProgram {
     }
 }
 
-/// Chooses how a primitive's inputs survive a failing handler. Only a
+/// Chooses how a primitive's inputs survive a failing handler. An I/O
+/// primitive has no handler and no guard: see `run_io`. Only a
 /// handler that is the default registry's own, for the same name, gets a
 /// constant-time guard; anything else is treated as unknown.
 fn prim_guard(definition: &PrimitiveDefinition, defaults: &PrimitiveRegistry) -> PrimGuard {
     let is_default = defaults.definitions.iter().any(|default| {
         default.name == definition.name
-            && core::ptr::fn_addr_eq(default.handler, definition.handler)
+            && matches!(
+                (default.body, definition.body),
+                (PrimitiveBody::Pure(default), PrimitiveBody::Pure(own))
+                    if core::ptr::fn_addr_eq(default, own)
+            )
             && default.input == definition.input
             && default.output == definition.output
     });
@@ -629,8 +668,8 @@ fn prim_guard(definition: &PrimitiveDefinition, defaults: &PrimitiveRegistry) ->
         // `textFromBytes` also faults on an element outside 0 to 255. Their
         // input is copied for undo: the copy is the size of what the
         // handler reads anyway, so it does not change the order of their
-        // cost. Every other default primitive takes only scalars (or the
-        // World marker), which are copied for undo at no real cost.
+        // cost. Every other default handler takes only scalars, which are
+        // copied for undo at no real cost.
         _ => PrimGuard::CopyInputs,
     }
 }
@@ -868,7 +907,7 @@ enum Halt {
     Limit(ProductionLimit),
 }
 
-struct ProdMachine<'p> {
+struct ProdMachine<'p, 'h> {
     program: &'p ProductionProgram,
     code: ProdCode,
     stack: Vec<ProdSlot>,
@@ -877,7 +916,9 @@ struct ProdMachine<'p> {
     /// The callers of `current`, innermost last.
     frames: Vec<ProdFrame>,
     current: ProdFrame,
-    world: WorldState,
+    host: &'h mut (dyn Host + 'h),
+    /// See `ProductionReport::io_ops`.
+    io_ops: u64,
     cost: ProductionCost,
     max_steps: u64,
     max_frames: usize,

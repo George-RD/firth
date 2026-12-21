@@ -48,7 +48,7 @@ fn external_evidence_precedes_vm_patch_validation() {
 
     patch.code = vec![instruction(
         Op::Prim,
-        Some(Operand::Primitive(String::from("makeWorld"))),
+        Some(Operand::Primitive(String::from("ioWriteOut"))),
     )];
     patch.body_digest = sha256(&canonical_code(&patch.code)).to_vec();
     verifier.new_body = patch.body_digest.clone();

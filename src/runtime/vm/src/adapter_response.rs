@@ -1,4 +1,4 @@
-// The `firth.observation.v1` response of the `firth.vm-run.v1` adapter:
+// The `firth.observation.v1` response of the `firth.vm-run.v2` adapter:
 // values, traces, frames and the verification label, rendered from the
 // execution report. Request decoding lives in `adapter.rs`.
 
@@ -385,15 +385,13 @@ fn cost_json(steps: u64, cost: &CostReport) -> Json {
     ])
 }
 
-fn world_json(observation: &[u8]) -> Json {
+/// The `world_observation` member, in the reference runner's form: the state
+/// of every world the run left, which is none for a run without a world and
+/// the host's one otherwise.
+fn world_observation_json(world: Option<&WorldState>) -> Json {
     Json::Object(vec![(
-        String::from("bytes"),
-        Json::Array(
-            observation
-                .iter()
-                .map(|byte| Json::Int(i64::from(*byte)))
-                .collect(),
-        ),
+        String::from("states"),
+        Json::Array(world.map(world_state_json).into_iter().collect()),
     )])
 }
 
@@ -439,6 +437,7 @@ fn observation_json(
 fn production_json(
     request_id: &str,
     report: &ProductionReport,
+    world: Option<&WorldState>,
     registry: &PrimitiveRegistry,
 ) -> Json {
     let (status, trap, subcode, limit, location) = match &report.status {
@@ -492,7 +491,7 @@ fn production_json(
         (String::from("limit"), limit),
         (
             String::from("world_observation"),
-            world_json(report.world.observation()),
+            world_observation_json(world),
         ),
         (String::from("verification"), verification_json()),
     ])
@@ -501,24 +500,36 @@ fn production_json(
 /// Runs one decoded request and renders its `firth.observation.v1` response,
 /// or, for a production request, the production response.
 pub fn run_vm_request(request: &VmRunRequest, registry: &PrimitiveRegistry) -> Json {
+    let mut host = request.world.clone().map(ScriptedHost::new);
     if let Some(limits) = request.production {
-        let report = execute_production(
+        let report = match &mut host {
+            Some(host) => {
+                execute_production_world(&request.image, &request.entry, registry, limits, host)
+            }
+            None => execute_production(
+                &request.image,
+                &request.entry,
+                request.initial_stack.clone(),
+                registry,
+                limits,
+            ),
+        };
+        let world = host.map(ScriptedHost::into_state);
+        return production_json(&request.request_id, &report, world.as_ref(), registry);
+    }
+    let outcome = match &mut host {
+        Some(host) => execute_world(&request.image, &request.entry, request.fuel, registry, host),
+        None => execute_diagnostic_entry(
             &request.image,
             &request.entry,
             request.initial_stack.clone(),
+            request.fuel,
             registry,
-            limits,
-        );
-        return production_json(&request.request_id, &report, registry);
-    }
-    match execute_diagnostic_entry(
-        &request.image,
-        &request.entry,
-        request.initial_stack.clone(),
-        request.fuel,
-        registry,
-        None,
-    ) {
+            None,
+        ),
+    };
+    let world = world_observation_json(host.map(ScriptedHost::into_state).as_ref());
+    match outcome {
         ExecutionOutcome::Complete(report) => observation_json(
             &request.request_id,
             "success",
@@ -526,7 +537,7 @@ pub fn run_vm_request(request: &VmRunRequest, registry: &PrimitiveRegistry) -> J
             trace_json(&report.trace, registry),
             cost_json(report.cost.instructions, &report.cost),
             Json::Null,
-            world_json(report.world.observation()),
+            world,
             frames_json(&report.frames, registry),
             Json::Null,
         ),
@@ -537,14 +548,14 @@ pub fn run_vm_request(request: &VmRunRequest, registry: &PrimitiveRegistry) -> J
             trace_json(&trap.trace, registry),
             cost_json(trap.cost.instructions, &trap.cost),
             Json::Str(String::from(trap.code)),
-            world_json(trap.world.observation()),
+            world,
             frames_json(&trap.frames, registry),
             Json::Str(String::from(trap.error.stable_subcode())),
         ),
     }
 }
 
-/// The whole `firth.vm-run.v1` adapter: request bytes in, response bytes out.
+/// The whole `firth.vm-run.v2` adapter: request bytes in, response bytes out.
 pub fn vm_run(input: &str) -> Result<String, AdapterError> {
     let request = decode_vm_run_request(input)?;
     Ok(render_json(&run_vm_request(&request, &default_registry())))

@@ -1,4 +1,4 @@
-// The `firth.vm-run.v1` adapter: one `firth.vm-execution.v1` request in, one
+// The `firth.vm-run.v2` adapter: one `firth.vm-execution.v1` request in, one
 // `firth.observation.v1` response out, as pinned by
 // `tools/loop/mvp_agent_manifest.toml`.
 //
@@ -17,7 +17,7 @@
 
 /// The language-level `Gamma` version this adapter speaks, matching the
 /// reference-run adapter's `gamma_version` check.
-pub const ADAPTER_GAMMA_VERSION: &str = "0.10";
+pub const ADAPTER_GAMMA_VERSION: &str = "0.11";
 
 /// Why a request was refused before any execution happened.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,0 +1,293 @@
+// The real host over streams the test supplies and files in a directory of
+// its own. `tests/exec.rs` runs it as a process.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// One read of the input: some bytes, none (the end, as the system reports
+/// it) or an error.
+enum Read1 {
+    Bytes(&'static [u8]),
+    End,
+    Fails(std::io::ErrorKind),
+}
+
+struct Script {
+    reads: std::collections::VecDeque<Read1>,
+    log: Rc<RefCell<Vec<String>>>,
+}
+
+impl std::io::Read for Script {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.log.borrow_mut().push(String::from("read"));
+        match self.reads.pop_front() {
+            Some(Read1::Bytes(bytes)) => {
+                buffer[..bytes.len()].copy_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            Some(Read1::End) | None => Ok(0),
+            Some(Read1::Fails(kind)) => Err(kind.into()),
+        }
+    }
+}
+
+/// An output that logs what reaches it under its name, or fails.
+struct Sink {
+    name: &'static str,
+    fails: Option<std::io::ErrorKind>,
+    log: Rc<RefCell<Vec<String>>>,
+}
+
+impl std::io::Write for Sink {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if let Some(kind) = self.fails {
+            return Err(kind.into());
+        }
+        self.log.borrow_mut().push(alloc::format!(
+            "{} {}",
+            self.name,
+            String::from_utf8_lossy(bytes)
+        ));
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+type TestHost = RealHost<Script, Sink, Sink>;
+
+fn real_host(
+    reads: Vec<Read1>,
+    out: Option<std::io::ErrorKind>,
+    err: Option<std::io::ErrorKind>,
+) -> (TestHost, Rc<RefCell<Vec<String>>>) {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let sink = |name, fails| Sink {
+        name,
+        fails,
+        log: Rc::clone(&log),
+    };
+    let host = RealHost::new(
+        Script {
+            reads: reads.into(),
+            log: Rc::clone(&log),
+        },
+        sink("out", out),
+        sink("err", err),
+        vec![b"-l".to_vec()],
+    );
+    (host, log)
+}
+
+fn next_line(host: &mut impl Host) -> Result<(Vec<u8>, bool), HostError> {
+    let mut line = Vec::new();
+    let ok = host.read_line(&mut line)?;
+    Ok((line, ok))
+}
+
+#[test]
+fn the_real_host_joins_reads_into_lines_and_remembers_the_end() {
+    // A line over two reads, one of them interrupted; then a last line with
+    // no newline, ended by the system's end of input. A terminal would give
+    // `late` after that if it were asked again.
+    let (mut host, _) = real_host(
+        vec![
+            Read1::Bytes(b"a"),
+            Read1::Fails(std::io::ErrorKind::Interrupted),
+            Read1::Bytes(b"b\r\nc"),
+            Read1::End,
+            Read1::Bytes(b"late\n"),
+        ],
+        None,
+        None,
+    );
+    assert_eq!(next_line(&mut host), Ok((b"ab\r\n".to_vec(), true)));
+    assert_eq!(next_line(&mut host), Ok((b"c".to_vec(), true)));
+    assert_eq!(next_line(&mut host), Ok((Vec::new(), false)));
+    let mut rest = Vec::new();
+    assert_eq!(host.read_all(&mut rest), Ok(()));
+    assert!(rest.is_empty());
+}
+
+#[test]
+fn the_real_host_reads_the_same_lines_as_the_scripted_one() {
+    let bytes = b"one\n\n\xfftwo\r\nthree";
+    let mut scripted = ScriptedHost::new(input(bytes));
+    let (mut real, _) = real_host(vec![Read1::Bytes(bytes)], None, None);
+    for _ in 0..6 {
+        assert_eq!(next_line(&mut real), next_line(&mut scripted));
+    }
+}
+
+#[test]
+fn a_failed_read_is_a_host_error_and_not_the_end() {
+    let (mut host, _) = real_host(
+        vec![Read1::Fails(std::io::ErrorKind::PermissionDenied)],
+        None,
+        None,
+    );
+    assert_eq!(next_line(&mut host), Err(HostError::Io));
+    assert!(host.failure().is_some());
+}
+
+/// Standard output is buffered. Its bytes go out before the host waits for
+/// input and before anything goes to standard error, so a reader sees the
+/// order the program wrote.
+#[test]
+fn output_goes_out_before_a_wait_for_input_and_before_an_error_message() {
+    let (mut host, log) = real_host(vec![Read1::Bytes(b"x\ny\n")], None, None);
+    host.write(Stream::Out, b"a").expect("write");
+    host.write(Stream::Out, b"b").expect("write");
+    assert!(log.borrow().is_empty(), "buffered");
+    next_line(&mut host).expect("a line");
+    host.write(Stream::Out, b"c").expect("write");
+    // The second line is in the buffer already: nothing to wait for.
+    next_line(&mut host).expect("a line");
+    host.write(Stream::Err, b"d").expect("write");
+    host.write(Stream::Out, b"e").expect("write");
+    host.finish().expect("finish");
+    assert_eq!(
+        *log.borrow(),
+        ["out ab", "read", "out c", "err d", "out e"].map(String::from)
+    );
+}
+
+#[test]
+fn a_closed_output_is_told_apart_from_a_failed_one() {
+    use std::io::ErrorKind::{BrokenPipe, PermissionDenied};
+    for (stream, kind, expected) in [
+        (Stream::Out, BrokenPipe, HostError::OutputClosed),
+        (Stream::Out, PermissionDenied, HostError::Io),
+        (Stream::Err, BrokenPipe, HostError::Io),
+        (Stream::Err, PermissionDenied, HostError::Io),
+    ] {
+        let (mut host, _) = real_host(vec![], Some(kind), Some(kind));
+        if stream == Stream::Err {
+            assert_eq!(host.write(stream, b"x"), Err(expected));
+        } else {
+            // The buffer takes the bytes, so the loss shows at the end.
+            assert_eq!(host.write(stream, b"x"), Ok(()));
+            assert_eq!(host.finish(), Err(expected));
+        }
+    }
+}
+
+/// A directory of its own for one test, removed when the test ends.
+struct TestDirectory(std::path::PathBuf);
+
+impl TestDirectory {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(alloc::format!(
+            "firth-vm-host-{}-{name}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path).expect("test directory");
+        Self(path)
+    }
+
+    fn name(&self, file: &str) -> Vec<u8> {
+        self.0.join(file).into_os_string().into_encoded_bytes()
+    }
+
+    fn entries(&self) -> Vec<String> {
+        let mut entries: Vec<_> = std::fs::read_dir(&self.0)
+            .expect("test directory")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .into_string()
+                    .expect("UTF-8")
+            })
+            .collect();
+        entries.sort();
+        entries
+    }
+}
+
+impl Drop for TestDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn whole_file(host: &mut impl Host, name: &[u8]) -> Result<(Vec<u8>, bool), HostError> {
+    let mut contents = Vec::new();
+    let ok = host.read_file(name, &mut contents)?;
+    Ok((contents, ok))
+}
+
+#[test]
+fn the_real_host_writes_whole_files_and_reads_them_back() {
+    let directory = TestDirectory::new("files");
+    let (mut host, _) = real_host(vec![], None, None);
+    let file = directory.name("f");
+    assert_eq!(whole_file(&mut host, &file), Ok((Vec::new(), false)));
+    assert_eq!(host.write_file(&file, b"long contents"), Ok(true));
+    assert_eq!(host.write_file(&file, b"\xff\n"), Ok(true));
+    assert_eq!(whole_file(&mut host, &file), Ok((b"\xff\n".to_vec(), true)));
+    // Names no file can have, a directory, and a name in no directory.
+    for name in [
+        Vec::new(),
+        directory.name("f\0"),
+        directory.name(""),
+        directory.name("."),
+        directory.name(".."),
+        directory.name("new/"),
+        directory.name("none/f"),
+        directory.name("f/g"),
+        b"/".to_vec(),
+    ] {
+        let shown = String::from_utf8_lossy(&name).into_owned();
+        assert_eq!(host.write_file(&name, b"x"), Ok(false), "{shown}");
+        assert_eq!(
+            whole_file(&mut host, &name),
+            Ok((Vec::new(), false)),
+            "{shown}"
+        );
+    }
+    // Nothing else was made, and no temporary file is left.
+    assert_eq!(directory.entries(), ["f"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_a_file_keeps_its_mode_and_the_links_to_it() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let directory = TestDirectory::new("links");
+    let (mut host, _) = real_host(vec![], None, None);
+    let path = |name: &str| directory.0.join(name);
+    std::fs::write(path("script"), "old").expect("file");
+    std::fs::set_permissions(path("script"), std::fs::Permissions::from_mode(0o750)).expect("mode");
+    symlink("script", path("link")).expect("link");
+    symlink("nowhere", path("dangling")).expect("link");
+    assert_eq!(host.write_file(&directory.name("link"), b"new"), Ok(true));
+    assert_eq!(std::fs::read(path("script")).expect("file"), b"new");
+    assert!(
+        std::fs::symlink_metadata(path("link"))
+            .expect("link")
+            .is_symlink()
+    );
+    let mode = std::fs::metadata(path("script"))
+        .expect("file")
+        .permissions();
+    assert_eq!(mode.mode() & 0o777, 0o750);
+    assert_eq!(
+        host.write_file(&directory.name("dangling"), b"x"),
+        Ok(false)
+    );
+    assert_eq!(directory.entries(), ["dangling", "link", "script"]);
+    // Something that is not a file is written to, not replaced by one. (Not
+    // tried on `/dev/null`, which a defect here would destroy.)
+    let made = std::process::Command::new("mkfifo")
+        .arg(path("pipe"))
+        .status();
+    assert!(made.expect("mkfifo starts").success());
+    let pipe = path("pipe");
+    let reader = std::thread::spawn(move || std::fs::read(pipe).expect("pipe"));
+    assert_eq!(host.write_file(&directory.name("pipe"), b"x"), Ok(true));
+    assert_eq!(reader.join().expect("reader"), b"x");
+    assert!(!std::fs::metadata(path("pipe")).expect("pipe").is_file());
+}

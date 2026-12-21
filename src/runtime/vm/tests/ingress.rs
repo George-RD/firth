@@ -63,7 +63,7 @@ fn assert_empty_trap(outcome: ExecutionOutcome, expected: VmError) {
     assert!(trap.frames.is_empty());
     assert!(trap.stack.is_empty());
     assert!(trap.location.is_none());
-    assert_eq!(trap.world.observation(), &[0]);
+    assert_eq!(trap.io_ops, 0);
 }
 
 fn assert_image_rejected(image: Image, expected: VmError) {
