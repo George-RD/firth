@@ -1,0 +1,9 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Malformed on purpose: the case gives two expected outcomes, so firth test must refuse the file (exit status 64).",
+  "source": "../../../examples/programs/factorial.firth",
+  "root": "../../..",
+  "cases": [
+    {"entry": "fact", "stack": [5], "expect": [120], "expect_trap": "primitive-fault"}
+  ]
+}
