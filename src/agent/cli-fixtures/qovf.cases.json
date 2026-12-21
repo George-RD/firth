@@ -1,0 +1,9 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Every executor faults on an i64 overflow. Without a quotation on the stack the case passes; with one the comparison cannot judge it, so it is a tool failure (ERROR) and the file exits 69.",
+  "source": "qovf.firth",
+  "cases": [
+    {"name": "overflow", "entry": "plain", "stack": [], "expect_trap": "primitive-fault"},
+    {"name": "overflow with a quotation", "entry": "main", "stack": [], "expect_trap": "primitive-fault"}
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "One correct case. firthCliTest runs it on the real VM (it must pass) and on a VM whose final stack is perturbed (the executors must be reported as disagreeing).",
+  "root": "../../..",
+  "source": "../../../examples/programs/factorial.firth",
+  "cases": [
+    {"name": "fact 5", "entry": "fact", "stack": [5], "expect": [120]}
+  ]
+}

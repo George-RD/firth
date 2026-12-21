@@ -1,0 +1,9 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Each case traps with a quotation on the stack, which the comparison cannot judge: each must be a tool failure (ERROR), and the file must exit 69, whatever the case expects.",
+  "source": "qtrap.firth",
+  "cases": [
+    {"name": "expects the fault", "entry": "main", "stack": [], "expect_trap": "primitive-fault"},
+    {"name": "expects a stack", "entry": "main", "stack": [], "expect": [5]}
+  ]
+}

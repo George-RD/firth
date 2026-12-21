@@ -1,0 +1,2 @@
+: main ( -- n:Int^many ) 1 ;
+: main ( -- n:Int^many ) 2 ;

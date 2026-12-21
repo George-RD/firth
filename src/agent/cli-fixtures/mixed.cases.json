@@ -1,0 +1,10 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Two correct cases. firthCliTest runs them on a VM that fails on the request for 7 and perturbs the result for 5, so one case is a tool failure and one a disagreement, and the file must exit with the tool failure's status.",
+  "root": "../../..",
+  "source": "../../../examples/programs/factorial.firth",
+  "cases": [
+    {"name": "fact 5", "entry": "fact", "stack": [5], "expect": [120]},
+    {"name": "fact 7", "entry": "fact", "stack": [7], "expect": [5040]}
+  ]
+}

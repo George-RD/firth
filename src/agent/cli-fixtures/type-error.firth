@@ -1,0 +1,3 @@
+: count-positive
+  (forall ρ; ρ n:Int^many x:Int^many -- ρ r:Int^many)
+  0 prim > prim + ;

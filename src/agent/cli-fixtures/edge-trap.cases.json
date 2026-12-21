@@ -1,0 +1,8 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "The fault is the VM's 4096th charged instruction, the last event its trace keeps, so the trace is whole and the run is compared: dividing by zero is a primitive-fault.",
+  "source": "edge-trap.firth",
+  "cases": [
+    {"name": "fault on the 4096th step", "entry": "main", "stack": [], "expect_trap": "primitive-fault"}
+  ]
+}

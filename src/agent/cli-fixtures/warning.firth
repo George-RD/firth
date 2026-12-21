@@ -1,0 +1,2 @@
+: main (forall ρ; ρ a:Int^many b:Int^many c:Int^many d:Int^many e:Int^many -- ρ n:Int^many)
+  locals { a b c d e } { a b prim + c prim + d prim + e prim + } ;

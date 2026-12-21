@@ -1,0 +1,8 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "The fault is the VM's 4097th charged instruction, the first past the 4096 events its trace keeps, so the faulting event is lost and the costs cannot be compared: a tool failure (69), not a pass and not a disagreement.",
+  "source": "edge-trap.firth",
+  "cases": [
+    {"name": "fault on the 4097th step", "entry": "past", "stack": [], "expect_trap": "primitive-fault"}
+  ]
+}
