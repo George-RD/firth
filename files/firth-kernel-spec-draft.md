@@ -34,6 +34,7 @@ Program   p ::= ε | a p          sequences; ε is the empty program
 
 Value     v ::= c                literal constant
              | ⟦p⟧               quotation value
+             | world n           World value, n a natural number
 
 Stack     V ::= · | V v          bottom to top
 
@@ -45,6 +46,12 @@ The kernel atoms are minimal for v0.1: `dup` and `drop` are structural rules,
 `quote` construct quotations beyond literal formation, `if` selects a branch,
 words provide recursion, and `prim π` supplies the operations declared by
 `Γ`.
+
+A `world n` value is a token of the linear base type `World` (§7); `n`
+is a label that typing ignores. No atom written in source makes one: it is on
+the stack at the start, or `δ_π` of a primitive returns it. This is the
+erratum of `dec.kernel-world-values`. Every other base type of the reference `Γ` (§3) is
+`many`, and its values are constants `c`.
 
 `pick n` and `roll n` (added 2026-09-27) are the one exception, and are kept
 for cost, not expressive power: `pick n` has the effect of `n` nested
@@ -112,7 +119,9 @@ signature in `Γ` may mention any rows, and (PRIM) instantiates them all by
 `σ`; every registry of the reference `Γ` writes its signatures over the one
 row `ρ`.
 
-The usage of `β = ι^u` is `u`. Literal constants are always `many`, even when
+The usage of `β = ι^u` is `u`. The usage of a value, `usage(v)`, is `many` for
+a constant, the usage it stores for a quotation value, and `linear` for a
+World value. Literal constants are always `many`, even when
 `Γ` contains a linear resource type. Define `literalUsage(p) = many`, after
 checking recursively that every `lit c` in `p`, including nested quotation
 bodies, has a many base type. A quotation's full usage is
@@ -228,18 +237,26 @@ quotation value once in the transition and accept either quotation usage.
 `compose` consumes both quotation values and transfers their ownership to the
 result. `quote` transfers the top value without copying it.
 
-Value typing assigns `Γ;D ⊢ᵥ c : ι^many` when `c : ι^many ∈ Γ` and assigns a
-quotation value its stored program effect and usage: `⟦q⟧` has the type
-`[Σ₁ → Σ₂]^u` when `Γ;D ⊢ q : Σ₁ → Σ₂` and the usage `u` it stores is
-`quotationUsage(q, C(q))`, as S-QUOT, S-QUOTE and S-COMP store it
-(`dec.kernel-quotation-usage`). Stack typing is the
+Value typing has one rule for each form of value in §2. It assigns
+`Γ;D ⊢ᵥ c : ι^many` when `c : ι^many ∈ Γ`, assigns
+`Γ;D ⊢ᵥ world n : World^linear` for every `n` (`dec.kernel-world-values`), and
+assigns a quotation value its stored program effect and usage: `⟦q⟧` has the
+type `[Σ₁ → Σ₂]^u` when `Γ;D ⊢ q : Σ₁ → Σ₂` and the usage `u` it stores is
+`quotationUsage(q, C(q))` (`dec.kernel-quotation-usage`). S-QUOT and S-QUOTE
+store that usage. S-COMP stores the meet of the usages its two inputs store,
+which is `quotationUsage` of the composed body when the inputs are well typed
+(`compose_stores_programUsage` in `src/interpreter/Firth/SpecTyping.lean`).
+`valueTyping_iff` there proves that the mechanised `ValueTyping` is these three
+rules. Stack typing is the
 pointwise typing of its values against `Σ`, preserving order and usage, so the
 empty stack has the type `ρ` for every row variable `ρ`. The mechanised
 `StackTyping` types the
 empty stack at the one row `ρ` only; `specTypedConfig_iff` in
 `src/interpreter/Firth/SpecTyping.lean` proves that the two type the same
 configurations, so preservation and progress hold for the stack typing stated
-here (`spec_preservation`, `spec_progress`).
+here (`spec_preservation`, `spec_progress`). `spec_preservation_output` is
+preservation with the output stack type kept: after a step, what is left of
+the program still ends at the `Σ₂` the program had.
 
 Dictionary well-formedness requires every `D(w) = (T,p)` to satisfy
 `Γ;D ⊢ p : T` while assuming all declared erased signatures, which permits
@@ -292,8 +309,8 @@ Small-step execution is over configurations `⟨V ∣ p⟩`. The administrative 
 
 `call` and `w` unfold by program concatenation. There is no return stack, so
 the semantics is a pure rewrite system. Effectful primitives thread the
-linear `World` value. `S-LIT` can therefore only push a many literal; it never
-introduces a linear resource. Terminal configurations are `⟨V ∣ ε⟩`. Under a
+linear `World` value, `world n` (§2). `S-LIT` can therefore only push a many
+literal; it never introduces a linear resource. Terminal configurations are `⟨V ∣ ε⟩`. Under a
 `Γ` and `D` that meet the literal, primitive-signature and dictionary
 well-formedness conditions of §4, every other well-typed configuration can
 take a step, except one whose next atom is a partial primitive whose `δ_π`
@@ -402,7 +419,8 @@ signatures. R15 is enabled by keeping specifications in the elaborator.
 ### 13. Freeze Checklist
 
 The Lean v0.1 definitions must agree with this document on the atom set,
-`Γ` versus `Σ` notation, value and stack typing, recursive quotation usage
+`Γ` versus `Σ` notation, value and stack typing (constants, quotation values
+and World values), recursive quotation usage
 (`quotationUsage(p, C(p))` in (QUOT) and in value typing),
 the `if` many and equal-effect premises, row substitution in (WORD) and
 (PRIM) (inside quotation types too) and (QUOTE) at any frame, administrative

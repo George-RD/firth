@@ -135,6 +135,20 @@ open for the S1 row PR.
   `quotPushWorldDup_untyped`, `quotPushWorldDup_successor_untyped`,
   `staleQuotationValue_untyped`, `addOne_usage`.
 
+The review of that PR found two more points, which the same PR closes
+(21 December 2026).
+
+- World values. The specification's value grammar and value typing had no
+  World value, so preservation was false for its text (`prim makeWorld`).
+  `dec.kernel-world-values` adds the value and its rule, as
+  `ValueTyping.world` has it, and `valueTyping_iff` proves that the mechanised
+  value typing is the specification's three rules. Planted case:
+  `oldValueRules_break_preservation`.
+- The residual stack type of §6 obligation 2. `preservation` says only that
+  the successor is typed at some stack types. `preservation_output` and
+  `spec_preservation_output` keep the output stack type, under the same
+  premises. Planted case: `wrongResult_only_weakly_preserved`.
+
 ## Evidence
 
 A Lean probe against the real modules, checked with `lake env lean` at

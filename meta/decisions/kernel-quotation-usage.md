@@ -2,7 +2,7 @@
 id: dec.kernel-quotation-usage
 nodes: [firth.language.kernel, firth.toolchain.interpreter]
 status: accepted
-related: [dec.kernel-row-instantiation, dec.real-software-direction, dec.kernel-spec-freeze, dec.agent-development-rules]
+related: [dec.kernel-world-values, dec.kernel-row-instantiation, dec.real-software-direction, dec.kernel-spec-freeze, dec.agent-development-rules]
 date: 2026-12-17
 ---
 # (QUOT) gives a quotation the usage of what it captures
@@ -28,7 +28,9 @@ The program judgement types `push v` (rule (PUSH)), so a quotation body can
 hold a captured value. Take `w`, a `World` value (`World` is linear). Then
 `[push w] dup` types under (QUOT) as written: the body `push w` types at
 `ρ → ρ · World`, (QUOT) gives `[push w]` the usage `many`, and `dup` accepts a
-`many` value. Its run (S-QUOT, then S-DUP) leaves two quotations that each
+`many` value. (The specification had no typing rule for `w` itself. That
+is a separate gap, closed by `dec.kernel-world-values`, which this witness
+relies on.) Its run (S-QUOT, then S-DUP) leaves two quotations that each
 hold `w`, so one linear value is duplicated. Obligation 4 of §6 (at-most-once
 linearity safety) is then false for a well-typed configuration.
 
@@ -70,8 +72,13 @@ one under (QUOT) as written.
    source programs (QUOT) is unchanged.
 2. **Value typing.** A quotation value `⟦q⟧` has the type `[Σ₁ → Σ₂]^u` when
    `Γ;D ⊢ q : Σ₁ → Σ₂` and the usage `u` it stores is
-   `quotationUsage(q, C(q))`. S-QUOT, S-QUOTE and S-COMP store exactly that
-   usage. Without this, a `⟦push w⟧` that stored `many` would type at `many`,
+   `quotationUsage(q, C(q))`. S-QUOT and S-QUOTE store exactly that usage.
+   S-COMP stores the meet of the usages its two inputs store, which is
+   `quotationUsage` of the composed body when both inputs are well typed
+   (`compose_stores_programUsage` in `src/interpreter/Firth/SpecTyping.lean`).
+   An input with no type can store another usage, and then the result can too
+   (`compose_of_stale_input` in `src/interpreter/FirthSpecTypingTest.lean`).
+   Without this, a `⟦push w⟧` that stored `many` would type at `many`,
    and the same duplication would follow.
 3. **The Lean does not change.** `AtomTyping.quotation`,
    `ValueTyping.quotation`, `programUsage`, `step` and every theorem stay as

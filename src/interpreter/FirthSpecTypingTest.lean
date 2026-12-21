@@ -164,6 +164,114 @@ theorem loose_breaks_progress (costs : CostTable) :
   · simp [step, emptyDrop] at stepped
   · simp [emptyDrop] at program
 
+/-! ## World values: `dec.kernel-world-values`
+
+§2 and §4 had two forms of value, constants and quotation values, and no rule
+for the value a `World`-yielding primitive leaves on the stack. The planted
+case is that value typing: with only those two rules, preservation fails. -/
+
+/-- §4's value typing before the erratum: a constant at `many` and a
+quotation value at the usage of its captures (as `dec.kernel-quotation-usage`
+reads it), with no World rule. Bodies are typed by the mechanised program
+judgement; the refusal below does not depend on that, since no rule here has a
+World value as its subject. -/
+inductive OldValueTyping (gamma : Gamma) (dictionary : Dictionary) : Value → ValueType → Prop where
+  | literal {literal : Literal} {base : BaseType}
+      (h : gamma.literalType literal = some base) :
+      OldValueTyping gamma dictionary (.literal literal) (.base base .many)
+  | quotation {body : Program} {input output : StackType}
+      (h : ProgramTyping gamma dictionary body input output) :
+      OldValueTyping gamma dictionary (.quotation body (programUsage body))
+        (.quotation input output (programUsage body))
+
+inductive OldStackTyping (gamma : Gamma) (dictionary : Dictionary) : Stack → StackType → Prop where
+  | empty (name : String) : OldStackTyping gamma dictionary [] (.row name)
+  | cons {value : Value} {tail : Stack} {rest : StackType} {type : ValueType}
+      (valueType : OldValueTyping gamma dictionary value type)
+      (tailType : OldStackTyping gamma dictionary tail rest) :
+      OldStackTyping gamma dictionary (value :: tail) (.snoc rest type)
+
+def OldTypedConfig (gamma : Gamma) (dictionary : Dictionary) (config : Config) : Prop :=
+  ∃ stackType outputType,
+    OldStackTyping gamma dictionary config.stack stackType ∧
+      ProgramTyping gamma dictionary config.program stackType outputType
+
+def makeWorldConfig : Config := { stack := [], program := .cons (.prim "makeWorld") .empty }
+
+def madeWorldConfig : Config := { stack := [.world 0], program := .empty }
+
+theorem makeWorld_typing :
+    ProgramTyping defaultGamma emptyDictionary makeWorldConfig.program ρ (.snoc ρ W) :=
+  .cons (.prim ⟨_, StackType.row, rfl, rfl, rfl⟩) .empty
+
+theorem makeWorld_steps (costs : CostTable) :
+    HasSuccessor defaultGamma emptyDictionary costs makeWorldConfig madeWorldConfig :=
+  ⟨_, rfl⟩
+
+/-- With only the old two value rules preservation fails: `⟨· ∣ prim makeWorld⟩`
+is typed and steps to `⟨world 0 ∣ ε⟩`, which is not. -/
+theorem oldValueRules_break_preservation (costs : CostTable) :
+    ∃ config next, OldTypedConfig defaultGamma emptyDictionary config ∧
+      HasSuccessor defaultGamma emptyDictionary costs config next ∧
+      ¬ OldTypedConfig defaultGamma emptyDictionary next := by
+  refine ⟨makeWorldConfig, madeWorldConfig, ⟨_, _, .empty "ρ", makeWorld_typing⟩,
+    makeWorld_steps costs, ?_⟩
+  rintro ⟨stackType, outputType, stackTyping, _⟩
+  cases stackTyping with
+  | cons valueTyping _ => cases valueTyping
+
+/-- With the World rule the same successor is typed, at the output type the
+program had: `ρ · World^linear`. -/
+theorem madeWorld_typed :
+    SpecTypedConfigAt defaultGamma emptyDictionary madeWorldConfig (.snoc ρ W) :=
+  ⟨_, .cons (valueTyping_iff.mpr rfl) (.empty "ρ"), .empty⟩
+
+/-! ## Preservation keeps the output type
+
+`preservation` alone would accept a semantics that steps `lit 1` to the stack
+`[true]`: that configuration is well typed. `spec_preservation_output` refuses
+it, since the program's output type is `ρ · Int`. -/
+
+def litOne : Config := { stack := [], program := .cons (.lit (.int 1)) .empty }
+
+def wrongResult : Config := { stack := [.literal (.bool true)], program := .empty }
+
+theorem wrongResult_only_weakly_preserved :
+    SpecTypedConfigAt defaultGamma emptyDictionary litOne (.snoc ρ I) ∧
+      SpecTypedConfig defaultGamma emptyDictionary wrongResult ∧
+      ¬ SpecTypedConfigAt defaultGamma emptyDictionary wrongResult (.snoc ρ I) := by
+  refine ⟨⟨_, .empty "ρ", .cons (.lit rfl) .empty⟩,
+    ⟨_, _, .cons (.literal (base := .bool) rfl) (.empty "ρ"), .empty⟩, ?_⟩
+  rintro ⟨stackType, stackTyping, programTyping⟩
+  cases programTyping
+  cases stackTyping with
+  | cons valueTyping _ =>
+    obtain ⟨base, found, same⟩ := valueTyping_iff.mp valueTyping
+    cases found
+    cases same
+
+/-- The output type is kept at a row other than `ρ` too: `callConfig` ends at
+`α`, and so does its successor. -/
+theorem callConfig_keeps_alpha (costs : CostTable) {next : Config}
+    (successor : HasSuccessor defaultGamma emptyDictionary costs callConfig next) :
+    SpecTypedConfigAt defaultGamma emptyDictionary next α :=
+  spec_preservation_output defaultGamma emptyDictionary costs
+    (fun _ _ found => by cases found) (defaultGamma_primitivesWellFormed emptyDictionary).1
+    ⟨callType, .cons (.quotation .empty) (.empty "α"), .cons .call .empty⟩ successor
+
+/-- `compose` on an input that stores a usage its body does not have stores a
+usage the composed body does not have either: here `⟦push (world 0)⟧` stores
+`many`. Such an input has no type (`staleQuotationValue_untyped`), so
+`compose_stores_programUsage` needs its premises. -/
+theorem compose_of_stale_input (costs : CostTable) :
+    HasSuccessor defaultGamma emptyDictionary costs
+        { stack := [.quotation .empty .many,
+            .quotation (.cons (.push (.world 0)) .empty) .many],
+          program := .cons .compose .empty }
+        { stack := [.quotation (.cons (.push (.world 0)) .empty) .many], program := .empty } ∧
+      programUsage (.cons (.push (.world 0)) .empty) = .linear :=
+  ⟨⟨_, rfl⟩, rfl⟩
+
 /-! ## (QUOT) usage: `dec.kernel-quotation-usage`
 
 `[push (world 0)]` captures a World. The specification's (QUOT) before the
@@ -256,6 +364,11 @@ end SpecTypingTest
 #print axioms SpecTypingTest.renameBottom_breaks_bridge
 #print axioms SpecTypingTest.usageless_breaks_bridge
 #print axioms SpecTypingTest.loose_breaks_progress
+#print axioms SpecTypingTest.oldValueRules_break_preservation
+#print axioms SpecTypingTest.madeWorld_typed
+#print axioms SpecTypingTest.wrongResult_only_weakly_preserved
+#print axioms SpecTypingTest.callConfig_keeps_alpha
+#print axioms SpecTypingTest.compose_of_stale_input
 #print axioms SpecTypingTest.quotPushWorldDup_untyped
 #print axioms SpecTypingTest.quotPushWorldDup_duplicates
 #print axioms SpecTypingTest.quotPushWorldDup_successor_untyped
