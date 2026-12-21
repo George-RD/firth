@@ -1,0 +1,10 @@
+\ Faults on exactly the 4096th VM step: `pad8` (as in `long-trap.firth`) five
+\ times, 24 `0 drop` pairs, then `7 0 prim div`. The VM records an event for
+\ each of its first 4096 charged instructions, so the faulting event is the
+\ last one recorded and nothing was cut off: the run is compared in full.
+\ `past` pushes one more value first, so it faults on step 4097, the first
+\ step past the trace limit: its faulting event is not recorded.
+: pad ( -- ) 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop ;
+: pad8 ( -- ) pad pad pad pad pad pad pad pad ;
+: main ( -- n:Int^many ) pad8 pad8 pad8 pad8 pad8 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 7 0 prim div ;
+: past ( -- a:Int^many n:Int^many ) pad8 pad8 pad8 pad8 pad8 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 7 0 prim div ;

@@ -110,6 +110,10 @@ private def runFirstErrorTests : IO Unit := do
   -- needs its `)`), while an unterminated one before the error still is.
   expectSpanFailure ": f ( -- x:Int{positive @ } ) ;" "firth.syntax.invalid-token" 24 25
   expectSpanFailure ": f ( x:Int{positive ) @ ;" "firth.syntax.unterminated-refinement" 11 12
+  -- An unterminated refinement is not blamed on a later definition's valid
+  -- one: the nested reading stops at a `{` or `;` inside braces.
+  expectSpanFailure ": f ( x:Int{positive x -- y:Int ) ;\n: g ( n:Int -- r:Int{positive r} ) ;" "firth.syntax.unterminated-refinement" 11 12
+  expectSpanFailure "vocab d { : f ( x:Int{ a -- y:Int ) ; }\n: g ( -- ) ) ;" "firth.syntax.unterminated-refinement" 21 22
   -- The earliest start decides, not the earliest stop.
   expectSpanFailure ": f ( Seq Foo_bar -- ) @ ;" "firth.syntax.unnamed-stack-item" 6 17
   -- A lexical error that starts where a parse error does is the report: it

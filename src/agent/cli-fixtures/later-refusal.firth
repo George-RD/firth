@@ -1,0 +1,7 @@
+\ The word the compiler refuses comes after one it accepts, so a check that
+\ compiled only the first word would miss it.
+: main ( -- n:Int^many ) 1 ;
+
+: deliver
+  ( w:World^linear h:Handle^linear b:Bytes^linear -- w:World^linear )
+  prim send ;

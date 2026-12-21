@@ -674,9 +674,11 @@ private def parseStackEffect (p : Parser) : Except ParseError (StackEffect × Pa
       -- The tokens up to the `)` that closes the effect. With `nest`, a `(`
       -- inside it, as in `Seq (Seq Int)`, is closed first, and a refinement's
       -- `{ ... }` is not type syntax, so a parenthesis inside it (`inBraces`)
-      -- neither opens nor closes anything. A stream that ends first gives its
-      -- tokens with no closer. At the end of the source that is the
-      -- end-of-input report. When a lexical error cut the stream
+      -- neither opens nor closes anything. A `{` or `;` inside the braces
+      -- ends the nested reading with no closer, so that the flat reading
+      -- reports the unterminated refinement instead of a later definition's
+      -- valid one. A stream that ends first gives its tokens with no closer. At
+      -- the end of the source that is the end-of-input report. When a lexical error cut the stream
       -- (`lexicalCut`), the prefix is validated and only some errors are
       -- kept (`definiteInCut`).
       let rec collect (fuel depth : Nat) (inBraces nest : Bool) (q : Parser) (acc : List Token) :
@@ -685,7 +687,9 @@ private def parseStackEffect (p : Parser) : Except ParseError (StackEffect × Pa
         match current q with
         | none => (acc.reverse, q, none)
         | some t =>
-            if nest && inBraces then
+            if nest && inBraces && (isSymbol "{" t || isSymbol ";" t) then
+              (acc.reverse, q, none)
+            else if nest && inBraces then
               collect (fuel - 1) depth (!isSymbol "}" t) nest (bump q) (t :: acc)
             else if isSymbol ")" t then
               if depth == 0 then (acc.reverse, bump q, some t)

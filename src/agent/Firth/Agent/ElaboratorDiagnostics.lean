@@ -218,13 +218,18 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
         (s!"{actual} is exported twice.", "List each word in one `export` declaration only; delete the repeat.")
     | "firth.name.duplicate-canonical" =>
         match error.files with
-        | [] => fallback
+        | [] =>
+            (s!"{actual} is defined more than once in this file. A program has one word, and one vocabulary, of each name.",
+              "Rename one of the definitions, or delete the one you do not want. Words of the same name in different vocabularies are allowed, since each gets its vocabulary's prefix.")
         | [other] =>
             (s!"{actual} is also defined in `{other}`, which this file imports. A program has one word of each name, whichever file defines it.",
               s!"Rename one of the two words, or put one file's words in a vocabulary (`vocab name \{ ... }`), which gives them the keys `name.{error.actual.getD "word"}`.")
         | files =>
             (s!"Two files this file imports both define {actual}: {" and ".intercalate (files.map (s!"`{·}`"))}. A program has one word of each name, whichever file defines it.",
               s!"Rename the word in one of the files, or put one file's words in a vocabulary (`vocab name \{ ... }`), which gives them the keys `name.{error.actual.getD "word"}`.")
+    | "firth.refinement.unsupported-source" =>
+        (s!"The stack effect of {actual} has a refinement `\{ ... }` here, and the checker does not check refinements written in source yet, so the word is refused rather than accepted unchecked.",
+          "Delete the `{ ... }` after the type, as in `n:Int^many` for `n:Int^many{n > 0}`. A property of the word's results can be stated and proved in Lean instead (see `src/proofs/README.md`).")
     | "firth.syntax.misplaced-import" =>
         ("`import` is only allowed at the start of a file, before any other declaration.",
           "Move every `import \"path\";` to the top of the file, outside any vocabulary.")
@@ -801,7 +806,16 @@ private def erasureExplanation (code name : String) (params : Json) : String × 
           (params.getObjValAs? Nat "first_column").toOption with
         | some line, some column => s!": first at line {line}, column {column}, and again here"
         | _, _ => ""
-      (s!"The linear local `{name}` is used more than once{first}.", "A linear value must be used exactly once.")
+      -- With no first use the erasure refused the atom itself: `dup` or
+      -- `drop` applied to a linear value, which is not a local.
+      match first, name with
+      | "", "dup" =>
+          ("`dup` would copy the value on top of the stack, which is linear.",
+            "A linear value must be used exactly once, so it cannot be copied. Pass it to the one operation that uses it, and keep a copy only of a value whose type is `^many`.")
+      | "", "drop" =>
+          ("`drop` would discard the value on top of the stack, which is linear.",
+            "A linear value must be used exactly once, so it cannot be dropped. Pass it to the operation that uses it up.")
+      | _, _ => (s!"The linear local `{name}` is used more than once{first}.", "A linear value must be used exactly once.")
   | "firth.linearity.unconsumed-resource" =>
       (s!"The linear local `{name}` is never used.", "A linear value must be used exactly once.")
   | _ => ("", "")
@@ -833,6 +847,21 @@ private def stableWarningCode (code : String) : String :=
   | "LOCAL_DEPTH" => "firth.elaboration.local-depth"
   | "STACK_JUGGLE" => "firth.elaboration.stack-juggle"
   | _ => "firth.elaboration.warning"
+
+/-- The diagnostic code of a lint warning the erasure reports as `code`. -/
+def warningDiagnosticCode (code : String) : String := stableWarningCode code
+
+/-- A plain-language sentence and a hint for a lint warning the erasure
+reports as `code` in `word`. A warning never refuses a program. -/
+def warningExplanation (code word : String) : String × String :=
+  match code with
+  | "LOCAL_DEPTH" =>
+      (s!"This `locals` block in `{word}` binds more than four names.",
+       "A word that needs this many named values is often clearer when split into smaller words.")
+  | "STACK_JUGGLE" =>
+      (s!"Once its locals are erased, the body of `{word}` has more than four stack operations (`dup`, `drop`, `swap`, `pick`, `roll`, `dip`) in a row.",
+       "Naming the values with `locals`, or moving part of the body into its own word, usually reads better.")
+  | other => (s!"The checker reported lint `{other}` in `{word}`.", "")
 
 def erasureWarningEnvelope (context : EmissionContext)
     (warning : Firth.Elaborator.LintWarning) : Envelope :=
