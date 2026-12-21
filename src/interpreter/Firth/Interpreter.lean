@@ -1,3 +1,5 @@
+import Firth.World
+
 namespace Firth.Interpreter
 
 /-!
@@ -86,7 +88,9 @@ mutual
   inductive Value where
     | literal (value : Literal)
     | quotation (body : Program) (usage : Usage)
-    | world (id : Nat)
+    /-- The linear `World`, carrying the state of the outside it stands for.
+    Only a caller puts one on the stack; no atom and no primitive makes one. -/
+    | world (state : Firth.World.State)
     deriving BEq, Repr
 end
 
@@ -153,7 +157,8 @@ structure PrimitiveSpec where
   delta : Stack → Option Stack
   /-- A partial primitive may fault on a well-typed stack (an out-of-range
   sequence or text index to read or replace, a text range out of order or
-  past the end, a byte outside 0 to 255, or a zero divisor); `delta` is then `none` and execution stops with a
+  past the end, a byte outside 0 to 255, a zero divisor, or 2^63 or more
+  arguments to count); `delta` is then `none` and execution stops with a
   primitive fault. Every other primitive must be total on its typed input,
   and progress is stated with that exception only. -/
   faults : Bool := false
@@ -339,16 +344,7 @@ def textEqDelta : Stack → Option Stack
       some (.literal (.bool (decide (left = right))) :: rest)
   | _ => none
 
-/-- Bytewise lexicographic order: the first differing byte decides, and a
-proper prefix comes first. -/
-def bytesLt : List UInt8 → List UInt8 → Bool
-  | [], [] => false
-  | [], _ :: _ => true
-  | _ :: _, [] => false
-  | left :: lefts, right :: rights =>
-      if left.toNat < right.toNat then true
-      else if right.toNat < left.toNat then false
-      else bytesLt lefts rights
+export Firth.World (bytesLt)
 
 /-- `a b prim text.lt`: whether `a` comes before `b` in bytewise
 lexicographic order. -/
@@ -383,11 +379,69 @@ def textFromBytesDelta : Stack → Option Stack
       (bytesOfInts? values).map fun bytes => .literal (.text bytes) :: rest
   | _ => none
 
-def makeWorldDelta : Stack → Option Stack
-  | rest => some (.world 0 :: rest)
+/-! ### The outside world
 
-def consumeWorldDelta : Stack → Option Stack
-  | .world _ :: rest => some rest
+The I/O primitives (`dec.real-software-direction` section 4). Each takes the
+`World` that lies under its arguments and returns it, under its results, with
+the state `Firth.World` gives it. A result that can fail has a `Bool` on top
+that says whether it worked. None of them makes, copies or discards a
+`World`, and each costs one kernel step whatever number of bytes it moves
+(`todo.bulk-primitive-cost`). -/
+
+/-- `w ioReadLine`: the next line of standard input with its `\n`, and
+whether there was one. At the end of input the line is empty and the flag
+`false`; a last line without a `\n` is still a line. -/
+def ioReadLineDelta : Stack → Option Stack
+  | .world world :: rest =>
+      let (world, line, ok) := world.readLine
+      some (.literal (.bool ok) :: .literal (.text line) :: .world world :: rest)
+  | _ => none
+
+/-- `w ioReadAll`: the rest of standard input, empty at its end. -/
+def ioReadAllDelta : Stack → Option Stack
+  | .world world :: rest =>
+      let (world, text) := world.readAll
+      some (.literal (.text text) :: .world world :: rest)
+  | _ => none
+
+/-- `w t ioWriteOut`: write the bytes of `t` to standard output. -/
+def ioWriteOutDelta : Stack → Option Stack
+  | .literal (.text text) :: .world world :: rest => some (.world (world.writeOut text) :: rest)
+  | _ => none
+
+/-- `w t ioWriteErr`: write the bytes of `t` to standard error. -/
+def ioWriteErrDelta : Stack → Option Stack
+  | .literal (.text text) :: .world world :: rest => some (.world (world.writeErr text) :: rest)
+  | _ => none
+
+/-- `w ioArgCount`: the number of arguments. It faults at 2^63 or more, which
+no host can pass. -/
+def ioArgCountDelta : Stack → Option Stack
+  | .world world :: rest =>
+      world.argCount.map fun count => .literal (.int count) :: .world world :: rest
+  | _ => none
+
+/-- `w i ioArg`: the argument at index `i` from 0, and whether there is one. -/
+def ioArgDelta : Stack → Option Stack
+  | .literal (.int index) :: .world world :: rest =>
+      let (argument, ok) := world.arg index
+      some (.literal (.bool ok) :: .literal (.text argument) :: .world world :: rest)
+  | _ => none
+
+/-- `w name ioReadFile`: the contents of a file, and whether it could be
+read. -/
+def ioReadFileDelta : Stack → Option Stack
+  | .literal (.text name) :: .world world :: rest =>
+      let (contents, ok) := world.readFile name
+      some (.literal (.bool ok) :: .literal (.text contents) :: .world world :: rest)
+  | _ => none
+
+/-- `w name contents ioWriteFile`: replace the whole contents of a file, and
+whether that worked. A write that failed changed nothing. -/
+def ioWriteFileDelta : Stack → Option Stack
+  | .literal (.text contents) :: .literal (.text name) :: .world world :: rest =>
+      let (world, ok) := world.writeFile name contents
+      some (.literal (.bool ok) :: .world world :: rest)
   | _ => none
 
 def defaultGamma : Gamma :=
@@ -473,15 +527,45 @@ def defaultGamma : Gamma :=
       | "textFromBytes" => some { input := .snoc (.row "ρ") (.base .intSeq .many),
                                   output := .snoc (.row "ρ") (.base .text .many), delta := textFromBytesDelta,
                                   faults := true }
-      | "makeWorld" => some { input := .row "ρ",
-                               output := .snoc (.row "ρ") (.base .world .linear), delta := makeWorldDelta }
-      | "consumeWorld" => some { input := .snoc (.row "ρ") (.base .world .linear),
-                                  output := .row "ρ", delta := consumeWorldDelta }
+      | "ioReadLine" => some
+          { input := .snoc (.row "ρ") (.base .world .linear),
+            output := .snoc (.snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .text .many)) (.base .bool .many),
+            delta := ioReadLineDelta }
+      | "ioReadAll" => some
+          { input := .snoc (.row "ρ") (.base .world .linear),
+            output := .snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .text .many),
+            delta := ioReadAllDelta }
+      | "ioWriteOut" => some
+          { input := .snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .text .many),
+            output := .snoc (.row "ρ") (.base .world .linear),
+            delta := ioWriteOutDelta }
+      | "ioWriteErr" => some
+          { input := .snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .text .many),
+            output := .snoc (.row "ρ") (.base .world .linear),
+            delta := ioWriteErrDelta }
+      | "ioArgCount" => some
+          { input := .snoc (.row "ρ") (.base .world .linear),
+            output := .snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .int .many),
+            delta := ioArgCountDelta, faults := true }
+      | "ioArg" => some
+          { input := .snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .int .many),
+            output := .snoc (.snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .text .many)) (.base .bool .many),
+            delta := ioArgDelta }
+      | "ioReadFile" => some
+          { input := .snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .text .many),
+            output := .snoc (.snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .text .many)) (.base .bool .many),
+            delta := ioReadFileDelta }
+      | "ioWriteFile" => some
+          { input := .snoc (.snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .text .many)) (.base .text .many),
+            output := .snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .bool .many),
+            delta := ioWriteFileDelta }
       | _ => none }
 
 /-- The surface spelling of each executable kernel primitive. The elaborator,
 the reference-run adapter and the compiler all read this one table, so the
-three hosts accept exactly the same primitive names. -/
+three hosts accept exactly the same primitive names. The I/O primitives have
+no surface name yet: the VM and the compiler do not implement them
+(`todo.world-io`). -/
 def surfacePrimitives : List (String × Prim) :=
   [("+", "addInt"), ("-", "subInt"), ("*", "mulInt"), ("<", "ltInt"), ("=", "eqInt"),
    ("<=", "leInt"), (">", "gtInt"), (">=", "geInt"),
@@ -617,27 +701,27 @@ structure OracleResult where
   status : OracleStatus
   residualStack : Stack
   residualProgram : Program
-  worldState : List Nat
+  worldState : List Firth.World.State
   fuelBudget : Nat
   steps : Nat
   cost : Nat
   deriving BEq, Repr
 
 mutual
-  def observeWorld : Stack → List Nat
+  def observeWorld : Stack → List Firth.World.State
     | [] => []
     | value :: tail => observeWorldValue value ++ observeWorld tail
 
-  def observeWorldValue : Value → List Nat
+  def observeWorldValue : Value → List Firth.World.State
     | .literal _ => []
-    | .world id => [id]
+    | .world state => [state]
     | .quotation body _ => observeWorldProgram body
 
-  def observeWorldProgram : Program → List Nat
+  def observeWorldProgram : Program → List Firth.World.State
     | .empty => []
     | .cons head tail => observeWorldAtom head ++ observeWorldProgram tail
 
-  def observeWorldAtom : Atom → List Nat
+  def observeWorldAtom : Atom → List Firth.World.State
     | .push value => observeWorldValue value
     | .quotation body => observeWorldProgram body
     | _ => []
@@ -708,7 +792,7 @@ structure TargetObservation where
   status : TargetStatus
   residualStack : Stack
   residualProgram : Program
-  worldState : List Nat
+  worldState : List Firth.World.State
   fuelBudget : Nat
   cost : Nat
   deriving BEq, Repr
@@ -819,8 +903,8 @@ mutual
         (h : ProgramTyping gamma dictionary body input output) :
         ValueTyping gamma dictionary (.quotation body (programUsage body))
           (.quotation input output (programUsage body))
-    | world {id : Nat} :
-        ValueTyping gamma dictionary (.world id) (.base .world .linear)
+    | world {state : Firth.World.State} :
+        ValueTyping gamma dictionary (.world state) (.base .world .linear)
 
   inductive StackTyping (gamma : Gamma) (dictionary : Dictionary) : Stack → StackType → Prop where
     | empty : StackTyping gamma dictionary [] (.row "ρ")
