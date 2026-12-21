@@ -1,0 +1,9 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Planted: a case name with a newline, which could forge a result line. The file must be refused as malformed (64).",
+  "root": "../../..",
+  "source": "../../../examples/programs/factorial.firth",
+  "cases": [
+    {"name": "fact 5\nPASS  forged", "entry": "fact", "stack": [5], "expect": [120]}
+  ]
+}

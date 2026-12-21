@@ -78,6 +78,9 @@ The work lands in five stages; this todo stays open until the last.
   source program and no reference-runner request can name an I/O primitive.
 - IO-5, open: the differential comparison on scripted worlds.
 
+- The linearity theorems reach the I/O primitives under `defaultGamma`'s names
+  only (`todo.linearity-contract-registries`).
+
 ## Traceability
 
 `dec.real-software-direction` section 4. Needs `todo.text-values`. The

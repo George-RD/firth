@@ -2,7 +2,7 @@
 id: dec.world-primitives
 nodes: [firth.language.kernel, firth.toolchain.interpreter, firth.runtime.vm]
 status: accepted
-related: [dec.real-software-direction, dec.kernel-spec-freeze, dec.gap-firth-language-kernel-open-2-confirm-the-linear-world-token, dec.agent-development-rules]
+related: [dec.real-software-direction, dec.kernel-world-values, dec.kernel-spec-freeze, dec.gap-firth-language-kernel-open-2-confirm-the-linear-world-token, dec.agent-development-rules]
 date: 2026-12-21
 ---
 # `World` carries its state, and nothing in `Γ` makes or discards one
@@ -32,8 +32,9 @@ decision.
    these two primitives only.
 2. A kernel `World` value is `world s` with `s` a state (`Firth.World.State`):
    unread input, arguments, files, standard output and standard error. It was
-   `world n` with `n` a number that meant nothing. Its type is still
-   `World^linear`, whatever `s` is.
+   `world n` with `n` a number that meant nothing, which is the form
+   `dec.kernel-world-values` gave the specification; this amends its items 1
+   and 2. Its type is still `World^linear`, whatever `s` is.
 3. `ioArgCount` is declared partial. An argument count of 2^63 or more has no
    target `Int`. No host can pass that many, so this never happens in a run,
    but a total primitive would need either an unbounded `Int`, which
@@ -42,6 +43,11 @@ decision.
 4. The JSON of a state gives its files as an array of entries, sorted by
    name, and gives every byte string in the form texts already have: a string
    when it is UTF-8, and `{"bytes": [...]}` when it is not.
+5. Section 6 item 5 of the specification called any linear value left on the
+   terminal stack a linearity failure. A program that does I/O must hand its
+   `World` back, so by that text every such run failed. The item now allows
+   that one value and says what holds then; any other linear value left is
+   still a failure. `exact_once_of_terminating_world_residue` proves it.
 
 No atom, reduction rule or typing rule changes. Preservation, progress,
 determinism and the linearity theorems are re-proved for the new `Γ` in the
@@ -55,6 +61,11 @@ same change.
   (`exact_once_of_terminating_empty_residue`) no longer reaches a run that
   holds a `World`. `exact_once_of_terminating_world_residue` covers those: every
   other linear value was consumed exactly once and the `World` not at all.
+- Both theorems hold for any registry, but the primitive steps they cover are
+  those `PrimitiveStackContract` names, and it names the primitives as
+  `defaultGamma` does. A run under `int64Gamma`, whose names are the surface
+  ones, has no instrumented primitive step at all. The limit is older than this
+  change and is `todo.linearity-contract-registries`.
 - Until the VM has the I/O primitives (`todo.world-io`), a `World` on its
   stack can be moved and quoted and nothing else, and its `kernel.tsv` corpus
   has no `World` row.

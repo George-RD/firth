@@ -1,0 +1,10 @@
+\ Faults after more than 4096 VM steps: `pad` runs 100 instructions, `pad8`
+\ calls it eight times, `main` calls `pad8` six times (4800 instructions) and
+\ then `7 0 prim div` faults. The VM records only the first 4096 trace events,
+\ so the faulting event is not among them. The bodies are short on purpose:
+\ the reference interpreter's trace events each carry the residual program,
+\ so one long body would make `firth test` need gigabytes
+\ (`todo.reference-trace-residual-program`).
+: pad ( -- ) 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop 0 drop ;
+: pad8 ( -- ) pad pad pad pad pad pad pad pad ;
+: main ( -- n:Int^many ) pad8 pad8 pad8 pad8 pad8 pad8 7 0 prim div ;

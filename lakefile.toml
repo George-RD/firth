@@ -1,12 +1,12 @@
 name = "firth"
 version = "0.1.0"
-defaultTargets = ["Firth", "FirthProofs", "FirthProofTests", "firthProofRecords", "firthAxiomAudit", "firthTest", "firthParserTest", "firthCompilerTest", "firthElaborateTest", "firthErasureTest", "firthStackEffectTest", "firthAgentDiagnosticTest", "firthPipelineTest", "firthNamesTest", "firthImportsTest", "firthReferenceRunTest", "firthExportsTest", "firthExportLean", "firthSources", "inventoryHost", "firthAllTest"]
+defaultTargets = ["Firth", "FirthProofs", "FirthProofTests", "firthProofRecords", "firthAxiomAudit", "firthTest", "firthParserTest", "firthCompilerTest", "firthElaborateTest", "firthErasureTest", "firthStackEffectTest", "firthAgentDiagnosticTest", "firthPipelineTest", "firthNamesTest", "firthImportsTest", "firthReferenceRunTest", "firthExportsTest", "firthExportLean", "firthSources", "firth", "inventoryHost", "firthAllTest"]
 testDriver = "firthAllTest"
 
 [[lean_lib]]
 name = "Firth"
 srcDir = "src/interpreter"
-roots = ["Firth", "FirthReferenceRun", "FirthLogicTest", "FirthTypingTest", "FirthWorldTest"]
+roots = ["Firth", "Firth.SpecTyping", "FirthReferenceRun", "FirthLogicTest", "FirthTypingTest", "FirthSpecTypingTest", "FirthWorldTest"]
 
 [[lean_lib]]
 name = "FirthElaborator"
@@ -58,9 +58,19 @@ name = "firthParserTest"
 root = "elaborator.FirthParserTest"
 srcDir = "src"
 
+[[lean_lib]]
+name = "FirthCli"
+srcDir = "src"
+globs = ["agent.Firth.Cli.+"]
+
 [[lean_exe]]
 name = "firth"
-root = "elaborator.FirthPipelineCli"
+root = "agent.FirthCli"
+srcDir = "src"
+
+[[lean_exe]]
+name = "firthCliTest"
+root = "agent.FirthCliTest"
 srcDir = "src"
 
 [[lean_exe]]

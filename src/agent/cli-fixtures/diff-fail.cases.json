@@ -1,0 +1,10 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "firthCliTest runs this on a VM that changes a final 120 to 121: fact 5 is then a disagreement, and fact 3, whose expected stack is wrong on purpose (3! is 6), a failed case. The file must exit with the disagreement's status, 67, not the failure's, 66.",
+  "root": "../../..",
+  "source": "../../../examples/programs/factorial.firth",
+  "cases": [
+    {"name": "fact 5", "entry": "fact", "stack": [5], "expect": [120]},
+    {"name": "planted fact 3", "entry": "fact", "stack": [3], "expect": [7]}
+  ]
+}

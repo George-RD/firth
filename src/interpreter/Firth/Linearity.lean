@@ -2254,7 +2254,12 @@ theorem terminal_tag_not_consumed
 program that does I/O returns the `World` it was given, so
 `exact_once_of_terminating_empty_residue` does not apply to its runs. Here one
 tag `world` is left at the end. Every other linear value the run ever held was
-consumed exactly once, and the value left was not consumed at all. -/
+consumed exactly once, and the value left was not consumed at all.
+
+It holds for any `gamma`, but a trace has a primitive step only where
+`PrimitiveStackContract` has the primitive's name, and that names them as
+`defaultGamma` does. Under `int64Gamma` it says nothing about a run that
+executes a primitive (`todo.linearity-contract-registries`). -/
 theorem exact_once_of_terminating_world_residue
     {policy : PrimitiveOwnershipPolicy}
     {start terminal : AConfig} {configs : List AConfig}
