@@ -1,0 +1,8 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "The VM and the target semantics trap with a quotation on the stack and the reference interpreter does not: a disagreement (DIFF), exit 67.",
+  "source": "qovf.firth",
+  "cases": [
+    {"name": "overflow with a quotation", "entry": "main", "stack": [], "expect_trap": "primitive-fault"}
+  ]
+}

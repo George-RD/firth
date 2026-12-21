@@ -1,0 +1,21 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Planted bugs for firthCliTest: every case named `planted ...` has a wrong expectation, written by hand, and must fail. The others are controls that must pass.",
+  "root": "../../..",
+  "source": "../../../examples/programs/factorial.firth",
+  "cases": [
+    {"name": "fact 5", "entry": "fact", "stack": [5], "expect": [120]},
+    {"name": "planted wrong stack", "entry": "fact", "stack": [5], "expect": [121]},
+    {"name": "planted Bool for Int", "entry": "fact", "stack": [1], "expect": [true]},
+    {"name": "refused send", "source": "../../../examples/programs/refused/send.firth", "entry": "main", "stack": [],
+     "expect_error": "firth.compile.unsupported-primitive"},
+    {"name": "planted wrong refusal code", "source": "../../../examples/programs/refused/send.firth", "entry": "main", "stack": [],
+     "expect_error": "firth.compile.unsupported-literal"},
+    {"name": "planted refusal of an accepted program", "entry": "fact", "stack": [5],
+     "expect_error": "firth.compile.unsupported-primitive"},
+    {"name": "zero divisor", "source": "../../../examples/programs/division.firth", "entry": "divmod", "stack": [7, 0],
+     "expect_trap": "primitive-fault"},
+    {"name": "planted wrong fault", "source": "../../../examples/programs/division.firth", "entry": "divmod", "stack": [7, 0],
+     "expect_trap": "stack-fault"}
+  ]
+}

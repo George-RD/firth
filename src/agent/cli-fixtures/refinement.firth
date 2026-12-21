@@ -1,0 +1,1 @@
+: main ( -- n:Int^many{n > 0} ) 1 ;
