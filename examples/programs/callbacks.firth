@@ -1,0 +1,91 @@
+\ Words that take a quotation: `f:[ x:Int -- ]` in a stack effect says what
+\ the quotation takes and leaves. Its row is the word's own, so it runs on
+\ the caller's stack: it may use what lies there, and must leave it as it was.
+
+\ Runs f on each element of xs, in order.
+: each (forall ρ; ρ xs:Seq Int f:[ x:Int -- ] -- ρ)
+  locals { xs f } { xs 0 f each-from };
+
+: each-from (forall ρ; ρ xs:Seq Int i:Int f:[ x:Int -- ] -- ρ)
+  locals { xs i f } {
+    i xs prim seq-int.len prim <
+    [ xs i prim seq-int.at f call  xs i 1 prim + f each-from ]
+    [ ] if
+  };
+
+\ f(... f(f(acc, x0), x1) ..., xn).
+: fold (forall ρ; ρ xs:Seq Int acc:Int f:[ acc:Int x:Int -- acc:Int ] -- ρ r:Int)
+  locals { xs acc f } { xs 0 acc f fold-from };
+
+: fold-from (forall ρ;
+    ρ xs:Seq Int i:Int acc:Int f:[ acc:Int x:Int -- acc:Int ] -- ρ r:Int)
+  locals { xs i acc f } {
+    i xs prim seq-int.len prim <
+    \ `xs i 1 prim +` is on the stack, below the arguments, when f runs.
+    [ xs i 1 prim +  acc xs i prim seq-int.at f call  f fold-from ]
+    [ acc ] if
+  };
+
+\ The sequence of f(x) for each x in xs.
+: map-int (forall ρ; ρ xs:Seq Int f:[ x:Int -- y:Int ] -- ρ ys:Seq Int)
+  locals { xs f } { xs 0 prim seq-int.empty f map-from };
+
+: map-from (forall ρ;
+    ρ xs:Seq Int i:Int ys:Seq Int f:[ x:Int -- y:Int ] -- ρ zs:Seq Int)
+  locals { xs i ys f } {
+    i xs prim seq-int.len prim <
+    [ xs i 1 prim +  ys xs i prim seq-int.at f call prim seq-int.push  f map-from ]
+    [ ys ] if
+  };
+
+\ The quotation adds each element to the value below the word's inputs.
+: total (forall ρ; ρ xs:Seq Int -- ρ r:Int)
+  locals { xs } { 0 xs [ prim + ] each };
+
+\ How many elements are greater than limit, and the limit again.
+: count-over (forall ρ; ρ xs:Seq Int limit:Int -- ρ r:Int limit:Int)
+  locals { xs limit } {
+    0 xs [ limit prim > [ 1 prim + ] [ ] if ] each limit
+  };
+
+: largest (forall ρ; ρ xs:Seq Int floor:Int -- ρ r:Int)
+  [ locals { a x } { a x prim < [ x ] [ a ] if } ] fold;
+
+\ The polynomial with these coefficients, the highest power first, at x.
+: polynomial (forall ρ; ρ coefficients:Seq Int x:Int -- ρ r:Int)
+  locals { coefficients x } {
+    coefficients 0 [ locals { acc c } { acc x prim * c prim + } ] fold
+  };
+
+: squares (forall ρ; ρ xs:Seq Int -- ρ ys:Seq Int)
+  [ dup prim * ] map-int;
+
+\ A word can hand a quotation it was given to another word, more than once.
+: map-twice (forall ρ; ρ xs:Seq Int f:[ x:Int -- y:Int ] -- ρ ys:Seq Int)
+  locals { xs f } { xs f map-int f map-int };
+
+: shift-twice (forall ρ; ρ xs:Seq Int k:Int -- ρ ys:Seq Int)
+  locals { xs k } { xs [ k prim + ] map-twice };
+
+\ A quotation a word returns runs on any stack when its type names no row.
+: adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ])
+  locals { n } { [ n prim + ] };
+
+\ One that runs quotations the word was given runs only where they do, so
+\ its type names the row.
+: then (forall ρ;
+    ρ f:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ] -- ρ h:[ ρ x:Int -- ρ y:Int ])
+  compose;
+
+\ scale * x + offset for each x in xs.
+: affine (forall ρ; ρ xs:Seq Int scale:Int offset:Int -- ρ ys:Seq Int)
+  locals { xs scale offset } {
+    xs [ scale prim * ] offset adder then map-int
+  };
+
+\ f((a + b)) - f(b): each call runs with other values and locals below it.
+: difference (forall ρ; ρ a:Int b:Int f:[ x:Int -- y:Int ] -- ρ r:Int)
+  locals { a b f } { a b prim + f call b f call prim - };
+
+: square-difference (forall ρ; ρ a:Int b:Int -- ρ r:Int)
+  [ dup prim * ] difference;

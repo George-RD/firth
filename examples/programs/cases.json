@@ -244,6 +244,24 @@
     {"source": "text.firth", "entry": "reverse", "stack": ["abc"], "expect": ["cba"]},
     {"source": "text.firth", "entry": "reverse", "stack": [""], "expect": [""]},
     {"source": "text.firth", "entry": "reverse", "stack": ["a b"], "expect": ["b a"]},
-    {"source": "text.firth", "entry": "reverse", "stack": ["héllo"], "expect": [{"bytes": [111, 108, 108, 169, 195, 104]}]}
+    {"source": "text.firth", "entry": "reverse", "stack": ["héllo"], "expect": [{"bytes": [111, 108, 108, 169, 195, 104]}]},
+    {"source": "callbacks.firth", "entry": "total", "stack": [[3, -1, 4]], "expect": [6]},
+    {"source": "callbacks.firth", "entry": "total", "stack": [[5]], "expect": [5]},
+    {"source": "callbacks.firth", "entry": "total", "stack": [99, [3, 4]], "expect": [99, 7]},
+    {"source": "callbacks.firth", "entry": "count-over", "stack": [[5, 1, 9, 5], 4], "expect": [3, 4]},
+    {"source": "callbacks.firth", "entry": "count-over", "stack": [[1, 2], 2], "expect": [0, 2]},
+    {"source": "callbacks.firth", "entry": "largest", "stack": [[3, 9, 2], 5], "expect": [9]},
+    {"source": "callbacks.firth", "entry": "largest", "stack": [[1, 2], 5], "expect": [5]},
+    {"source": "callbacks.firth", "entry": "polynomial", "stack": [[2, 3, 4], 10], "expect": [234]},
+    {"source": "callbacks.firth", "entry": "polynomial", "stack": [7, [1, 0, -1], 3], "expect": [7, 8]},
+    {"source": "callbacks.firth", "entry": "squares", "stack": [[1, -2, 3]], "expect": [[1, 4, 9]]},
+    {"source": "callbacks.firth", "entry": "shift-twice", "stack": [[1, 2], 3], "expect": [[7, 8]]},
+    {"source": "callbacks.firth", "entry": "affine", "stack": [[1, 2, 3], 2, 5], "expect": [[7, 9, 11]]},
+    {"source": "callbacks.firth", "entry": "affine", "stack": [4, [1], 3, -1], "expect": [4, [2]]},
+    {"source": "callbacks.firth", "entry": "square-difference", "stack": [2, 3], "expect": [16]},
+    {"source": "refused/callback-arity.firth", "entry": "arity", "stack": [1, 2], "expect_error": "firth.type.callback-mismatch"},
+    {"source": "refused/callback-stack-below.firth", "entry": "below", "stack": [true, 1], "expect_error": "firth.type.callback-changes-stack"},
+    {"source": "refused/callback-linear-twice.firth", "entry": "twice", "stack": [1], "expect_error": "firth.linearity.copy"},
+    {"source": "refused/callback-row-not-written.firth", "entry": "run", "stack": [1], "expect_error": "firth.type.declared-effect-mismatch"}
   ]
 }

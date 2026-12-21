@@ -1,0 +1,3 @@
+\ A `^linear` quotation is used exactly once on every path.
+: twice (forall ρ; ρ x:Int f:[ x:Int -- y:Int ]^linear -- ρ y:Int)
+  locals { x f } { x f call f call };
