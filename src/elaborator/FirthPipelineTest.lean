@@ -10,7 +10,7 @@ private def mixedUsageConfig : PipelineConfig :=
   let signature : Signature := { input := [.linear], output := [] }
   let scheme : Scheme :=
     { rowVariables := ["ρ"]
-      input := .snoc (.row (.rigid "ρ")) (.base "Int" .linear)
+      input := .snoc (.row (.rigid "ρ")) (.con "Int" [] .linear)
       output := .row (.rigid "ρ") }
   { erasureEnv :=
       { primitive := fun name =>
@@ -24,7 +24,7 @@ private def linearUsageConfig : PipelineConfig :=
   let signature : Signature := { input := [.linear], output := [] }
   let scheme : Scheme :=
     { rowVariables := ["ρ"]
-      input := .snoc (.row (.rigid "ρ")) (.base "Handle" .linear)
+      input := .snoc (.row (.rigid "ρ")) (.con "Handle" [] .linear)
       output := .row (.rigid "ρ") }
   { erasureEnv :=
       { primitive := fun name =>
@@ -213,6 +213,25 @@ def runPipelineTests : IO Unit := do
   | .success _ => pure ()
   | result => fail s!"expected an unrestricted environment to accept Foo, got {repr result}"
 
+  -- A type the language does not have yet is refused by the default
+  -- pipeline with the existing code, at the whole type
+  -- (`todo.type-expression-trees`); with no table the same program checks,
+  -- its type held as a tree.
+  for (source, subject) in [(": keep ( x:Seq (Seq Int) -- x:Seq (Seq Int) ) ;", "Seq (Seq Int)"),
+      (": keep ( x:Seq Text -- x:Seq Text ) ;", "Seq Text")] do
+    match elaborate source with
+    | .failure [.stackEffect diagnostic] =>
+        expectEq diagnostic.code "firth.type.unknown-type" s!"the default pipeline refuses {subject}"
+        expectEq diagnostic.subject (some subject) s!"{subject} is named"
+        expectEq diagnostic.unknownReason (some .notAdmitted) s!"{subject}: Seq does not take it"
+    | result => fail s!"expected {subject} to be refused, got {repr result}"
+  match elaborateWith { typingEnv := { literal := defaultLiteralType } }
+      ": keep ( x:Seq (Seq Int) -- x:Seq (Seq Int) ) ;" with
+  | .success { words := [word] } =>
+      let nested : AType := .con "Seq" [.con "Seq" [.con "Int" [] .many] .many] .many
+      expectEq word.scheme.input (.snoc .empty nested) "Seq (Seq Int) as a tree, unrestricted"
+  | result => fail s!"expected an unrestricted environment to accept Seq (Seq Int), got {repr result}"
+
   match elaborate ":" with
   | .failure [.parse error] =>
       expectTrue (error.code.startsWith "firth.syntax") "parse diagnostic retains its syntax code"
@@ -246,6 +265,18 @@ def runPipelineTests : IO Unit := do
         "the refusal is at the annotation"
       expectEq error.actual (some "main") "the refusal names the word"
   | result => fail s!"source refinement annotation was not refused: {repr result}"
+  -- A parenthesis inside a refinement is not type syntax, so the effect
+  -- closes at its own `)` and the refinement is what is refused, at its
+  -- braces, also when later lines follow; a balanced one is read whole.
+  for (source, stop) in [(": f ( x:Int{ ( } -- ) drop ;", 16), (": f ( x:Int{ (a } -- ) drop ;", 17),
+      (": f ( x:Int{ ( } -- y:Int ) ;\n: g ( a:Int -- b:Int ) ;\n: main ( -- ) ;", 16),
+      (": f ( x:Int{ (positive x) } -- ) drop ;", 27)] do
+    match elaborate source with
+    | .failure [.parse error] =>
+        expectEq error.code "firth.refinement.unsupported-source" s!"a refinement with a parenthesis: {source}"
+        expectEq (error.primary.start.offset, error.primary.stop.offset) (11, stop)
+          s!"the refusal is at the braces: {source}"
+    | result => fail s!"a refinement with a parenthesis: {source}: {repr result}"
 
   let deterministicSource := ": stable ( -- x:Int ) 1 ;"
   expectEq (elaborate deterministicSource) (elaborate deterministicSource)
