@@ -72,8 +72,9 @@ order is refused with `firth.name.locals-order`, which says what each name
 would have held.
 
 A local can't be used after `call`, `dip` or `if` runs a quotation whose stack
-effect isn't known at that point: a quotation passed in as a value, one
-returned by another quotation, or `[ call ]` itself. The checker can't tell
+effect isn't known at that point: one returned by another quotation, or
+`[ call ]` itself. (One the word takes as an input, or a word returned, has
+the effect its declared type says.) The checker can't tell
 where the local sits afterwards, so it refuses the program with
 `firth.elaboration.untracked-local` rather than guess. Quotations written
 inline, like `[ 1 prim + ] call` or `[ 1 prim + ] [ ] compose call`, are fine
@@ -85,6 +86,48 @@ report names each value by the source that pushed it (a local, a literal, an
 input, or the result of an operation) and says either which operation in a
 branch takes a value the branch did not push, or what each branch leaves. The
 programs under `refused/` must be rejected.
+
+## Words that take a quotation
+
+`callbacks.firth` has `each`, `fold` and `map-int` over `Seq Int`, and words
+that use them. A quotation type in a stack effect says what the quotation
+takes and leaves:
+
+```
+: fold (forall ρ; ρ xs:Seq Int acc:Int f:[ acc:Int x:Int -- acc:Int ] -- ρ r:Int)
+```
+
+An input quotation runs on the caller's stack, below its own inputs. So
+`0 xs [ prim + ] each` works: the quotation adds each element to the `0` that
+lies below the inputs of `each`. It must leave the caller's stack with the
+same types in the same places. A quotation that takes or leaves another number
+of values, or other types, is refused where it is given, with
+`firth.type.callback-mismatch` (`refused/callback-arity.firth`) or
+`firth.type.callback-changes-stack` (`refused/callback-stack-below.firth`).
+
+A quotation that a word returns runs on any stack (`adder`), unless its type
+names a row. One that runs a quotation the word was given has to name the
+word's row (`then`; `refused/callback-row-not-written.firth`).
+
+The body of such a word can run its quotation while other values and locals
+are on the stack. They would lie between the quotation's inputs and the
+caller's stack, so the elaborator moves them away and back. Beyond the call
+itself, that takes
+
+    4k + r kernel steps, and 3k + r kernel cost
+
+for `k` values moved. `r` is the number of values the quotation leaves, or 0
+when only locals were moved: those need no moving back. `k` counts the
+locals still to be used after the call and the values pushed before its
+arguments. `src/elaborator/Firth/ErasureMoves.lean` proves this for the moves,
+and `FirthQuotationTest.lean` checks the steps of whole words against counts
+made by hand.
+A call with nothing to move, like the recursive calls in `callbacks.firth`,
+costs nothing extra and stays a tail call. With `k` above 0 the call is not
+a tail call, and takes `k` more frames while it runs, so in a loop whose
+quotation runs for long, keep few locals live. `compose` of a quotation the
+word was given with one that takes or leaves another number of values costs a
+few steps more in the same way, when the result runs.
 
 ## Sequences
 

@@ -165,6 +165,17 @@ bottom to top. Booleans must be JSON `true` and `false`, not strings: a JSON
 string is a `Text`. `run` checks the supplied values against the selected word's declared input
 types before executing.
 
+A word can take a quotation. Its stack effect says what the quotation takes
+and leaves, here `f:[ x:Int -- y:Int ]`:
+
+```text
+: map-int (forall ρ; ρ xs:Seq Int f:[ x:Int -- y:Int ] -- ρ ys:Seq Int) ... ;
+: squares (forall ρ; ρ xs:Seq Int -- ρ ys:Seq Int) [ dup prim * ] map-int ;
+```
+
+`examples/programs/callbacks.firth` has `map-int`, `each` and `fold` in full,
+and `examples/programs/README.md` describes them.
+
 The entry is explicit. It can precede a helper, follow it, or itself be a
 helper. A final unused definition does not become the entry by accident.
 
@@ -398,7 +409,8 @@ execution-trace equivalence.
 | Primitive operations | `prim +`, `prim -`, `prim *`, `prim div`, `prim mod` : `Int Int -- Int` (`div` and `mod` trap on a zero divisor); `prim <`, `prim <=`, `prim >`, `prim >=`, `prim =` : `Int Int -- Bool`; `prim and`, `prim or` : `Bool Bool -- Bool`; `prim not` : `Bool -- Bool`; `prim seq-int.empty`, `.len`, `.at`, `.push`, `.set` and the same for `seq-bool`; `prim text.len`, `.at`, `.slice`, `.concat`, `.eq`, `.lt`, `.to-bytes`, `.from-bytes` (see `examples/programs/README.md`) | `division.firth`, `comparisons.firth`, `booleans.firth`, `sequences.firth`, `sort.firth` (`seq-int.set`) and `sieve.firth` (`seq-bool.empty`, `seq-bool.set`) cases, with `refused/bool-plus.firth`; `tail_calls.rs` (`a_zero_divisor_faults` for `div` and `mod`, `comparisons_order_every_pair_of_edge_integers`, `boolean_primitives_match_the_reference_definitions`); overflow cases in `check_language_examples.py` |
 | Sequences | `Seq Int` and `Seq Bool`, written `{ 1 2 3 }` or `{ true false }`; a negative or out-of-range `at` or `set` index traps with `primitive-fault` on both hosts | `sequences.firth` trap cases (`element` and `third` for `Seq Int`, `flag` and `clear-flag` for `Seq Bool`), `signed.firth` trap cases, `sort.firth` `replace` trap cases; `tests_fixtures.rs` (`sequence_indexes_past_the_end_fault_at_every_magnitude`, `set_outside_the_sequence_faults_at_every_magnitude`) |
 | Definitions | Explicit stack effects, multiple words, qualified vocabulary names, recursion with finite fuel | `factorial.firth` and `fib.firth` cases; `qualified-call.firth` in `check_language_examples.py`; `refused/if-branch-shape.firth`, `refused/reserved-type-name.firth`; the `fuel-exhausted` case in `check_language_examples.py` |
-| Composition | Core stack operations, quotations, `call`, `if`, named locals (a block takes its values off the stack; a local may be used any number of times, inside `if` branches, inside quotations and inside nested blocks. A local can't be used after running a quotation whose stack effect is unknown there, such as one passed in as a value; that is refused with `firth.elaboration.untracked-local`); matching checked effects are required | `locals.firth`, `quotations.firth` and `nested-loop.firth` cases; `refused/call-unknown-effect.firth`, `refused/dip-unknown-effect.firth`, `refused/nested-quotation-result.firth` |
+| Composition | Core stack operations, quotations, `call`, `if`, named locals (a block takes its values off the stack; a local may be used any number of times, inside `if` branches, inside quotations and inside nested blocks. A local can't be used after running a quotation whose stack effect is unknown there, such as one another quotation returned; that is refused with `firth.elaboration.untracked-local`); matching checked effects are required | `locals.firth`, `quotations.firth` and `nested-loop.firth` cases; `refused/call-unknown-effect.firth`, `refused/dip-unknown-effect.firth`, `refused/nested-quotation-result.firth` |
+| Quotations as inputs and outputs of words | Declared in the stack effect, `f:[ x:Int -- y:Int ]`, over the source types. A body may run one with other values and locals on the stack. No type variables. A `^linear` quotation input takes only a quotation that captured a linear value | `callbacks.firth` cases; `refused/callback-arity.firth`, `refused/callback-stack-below.firth`, `refused/callback-linear-twice.firth`, `refused/callback-row-not-written.firth`; `FirthQuotationTest.lean`; `check_locals_erasure.py --callbacks` |
 | Quotations as external inputs/results | Explicitly rejected; returned bodies and captures do not yet have a shared comparison format | `test_portable_observations.py` (`test_quotation_results_are_explicitly_unsupported`); a quotation-shaped input in `test_firth_run.py` |
 | Text and characters | `Text`, a sequence of bytes, written `"héllo"` (its UTF-8 bytes, six here; escapes `\\ \" \n \r \t`). `prim text.at` reads a byte, 0 to 255; `text.at` out of range, `text.slice` unless `0 <= start <= end <= length`, and `text.from-bytes` on an element outside 0 to 255 trap with `primitive-fault` on both hosts. `'a'` is the `Int` of its code point (97); only an ASCII character is one byte. Each text primitive costs one step, whatever the length | `text.firth` cases (each primitive, each fault, `count-spaces`, `reverse`), `text-literal.firth`, `char-literal.firth`, `refused/text-plus.firth`; `tests_text.rs`; the text section of `FirthLogicTest.lean` and the text examples in `TargetSemanticsExamples.lean` |
 | `send`, file/network I/O, external resources | Not implemented by this portable execution path | `refused/send.firth` |

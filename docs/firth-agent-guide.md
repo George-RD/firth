@@ -162,14 +162,39 @@ The type language uses declared nominal base sorts and quotation types:
 ```text
 Usage       = many | linear
 BaseType    = Sort^Usage
-ValueType   = BaseType | [InputEffect -> OutputEffect]^Usage
+ValueType   = BaseType | [ StackType -- StackType ]^Usage
 StackType   = Row | StackType ValueType
 WordType    = forall Row...; StackType -> StackType
 ```
 
-The quotation form in `ValueType` is an internal checked scheme. It is not
-source syntax for a named boundary entry. In source, write a nominal type name
-for each boundary value and use brackets in a body to create quotation code.
+A word can take or return a quotation. Declare what the quotation takes and
+leaves, with a name for each value, and the usage of the quotation itself
+after the `]`:
+
+```text
+: each (forall ρ; ρ xs:Seq Int f:[ x:Int -- ] -- ρ) ...
+: fold (forall ρ; ρ xs:Seq Int acc:Int f:[ acc:Int x:Int -- acc:Int ] -- ρ r:Int) ...
+: adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ]) locals { n } { [ n prim + ] };
+```
+
+- In the body, push the quotation's inputs, then the quotation, then `call`:
+  `acc x f call`. Other values and locals may be on the stack; the elaborator
+  moves them out of the way. `examples/programs/README.md` gives the cost.
+- An input quotation runs on the caller's stack: `0 xs [ prim + ] each` adds
+  each element to the `0`. It must leave that stack with the same types in
+  the same places.
+- At a call, a quotation that takes or leaves other values is refused with
+  `firth.type.callback-mismatch`, which names the parameter.
+- An output quotation runs on any stack. If it runs a quotation the word was
+  given, as `f g compose` does, it runs only on the word's row, so write the
+  row: `h:[ ρ x:Int -- ρ y:Int ]`.
+- `^linear` on an input quotation means that the body uses it exactly once on
+  every path. For now it takes only a quotation that captured a linear value,
+  so leave `^linear` out unless it has to. An `if` branch cannot capture it
+  as a local: keep it on the stack under the condition.
+
+A type variable cannot be written yet, so a word like `map` is written once
+for each element type.
 
 `many` values may be duplicated or discarded. `linear` values may be moved or
 consumed exactly according to their checked ownership flow. There is no

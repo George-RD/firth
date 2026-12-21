@@ -15,6 +15,12 @@ refuse a program only with a documented checker limit (`TOLERATED_REFUSALS`);
 that is counted, not failed. Any other refusal of a generated program is a
 failure, since every generated program runs, and a program the toolchain
 accepts must give the same final stack.
+
+With `--callbacks` each word also takes quotations, declared in its stack
+effect, and runs them with other values and locals on the stack: directly,
+under `dip`, composed, inside quotations it builds, and through the words of
+`HELPERS`. A program is then a word and an entry word that gives it the
+quotations.
 """
 from __future__ import annotations
 
@@ -37,10 +43,55 @@ MAX_DEPTH = 7
 # cannot reach. Every other refusal is an erasure or checker regression.
 TOLERATED_REFUSALS = ("firth.elaboration.untracked-local", "firth.elaboration.hidden-local")
 NAMES = ["a", "b", "c", "d", "e"]
+# Quotations given to a word, by how many integers they take and leave.
+CALLBACKS = {
+    (1, 1): [[("lit", 2), ("prim", "+")], [("atom", "dup"), ("prim", "*")]],
+    (2, 1): [[("prim", "-")], [("atom", "swap"), ("lit", 3), ("prim", "*"), ("prim", "+")]],
+    (2, 2): [[("atom", "swap")], [("atom", "swap"), ("lit", 1), ("prim", "-")]],
+    (1, 0): [[("atom", "drop")]],
+    (0, 1): [[("lit", 7)]],
+}
 
 
 # Source items: ("lit", n) ("prim", op) ("atom", name) ("ref", name)
 # ("quot", items) ("locals", names, items)
+
+
+# Words that take a quotation: their effects and bodies. Each runs it with
+# other values, or locals still to be used, on the stack.
+HELPERS = {
+    "once": ((1, 1), "x:Int", 1, "r:Int", 1,
+             [("locals", ["x", "q"], [("lit", 10), ("ref", "x"), ("ref", "q"), ("atom", "call"),
+                                      ("prim", "-"), ("ref", "x"), ("prim", "+")])]),
+    "twice": ((1, 1), "x:Int", 1, "r:Int s:Int", 2,
+              [("locals", ["x", "q"], [("ref", "x"), ("ref", "q"), ("atom", "call"),
+                                       ("ref", "x"), ("lit", 1), ("prim", "+"), ("ref", "q"),
+                                       ("atom", "call")])]),
+    "merge": ((2, 1), "x:Int y:Int", 2, "r:Int", 1,
+              [("locals", ["x", "y", "q"],
+                [("ref", "y"), ("ref", "x"), ("lit", 0), ("prim", "<"),
+                 ("quot", [("ref", "x"), ("ref", "y"), ("ref", "q"), ("atom", "call")]),
+                 ("quot", [("ref", "y"), ("ref", "x"), ("ref", "q"), ("word", "nested"),
+                           ("ref", "y"), ("prim", "*")]),
+                 ("atom", "if"), ("prim", "+")])]),
+    "nested": ((2, 1), "x:Int y:Int", 2, "r:Int", 1,
+               [("locals", ["x", "y", "q"],
+                 [("ref", "y"), ("ref", "x"),
+                  ("quot", [("ref", "x"), ("prim", "+"), ("lit", 4), ("ref", "q"), ("atom", "call")]),
+                  ("word", "once"), ("prim", "-")])]),
+}
+
+
+def callback_type(shape: tuple[int, int]) -> str:
+    takes = " ".join(f"a{n}:Int" for n in range(shape[0]))
+    leaves = " ".join(f"r{n}:Int" for n in range(shape[1]))
+    return " ".join(part for part in ("[", takes, "--", leaves, "]") if part)
+
+
+def helper_source() -> str:
+    return "".join(
+        f": {name} (forall ρ; ρ {inputs} q:{callback_type(shape)} -- ρ {outputs})\n  {render(body)};\n"
+        for name, (shape, inputs, _, outputs, _, body) in HELPERS.items())
 
 
 @dataclass
@@ -101,6 +152,8 @@ def step(item: tuple, stack: list, env: dict) -> None:
         stack.append(env[item[1]])
     elif kind == "quot":
         stack.append(Closure(item[1], env))
+    elif kind == "word":
+        run(HELPERS[item[1]][-1], stack, {})
     elif kind == "locals":
         names = item[1]
         if len(stack) < len(names):
@@ -151,7 +204,7 @@ def render(items: list) -> str:
             out.append(str(item[1]))
         elif kind == "prim":
             out.append(f"prim {item[1]}")
-        elif kind in ("atom", "ref"):
+        elif kind in ("atom", "ref", "word"):
             out.append(item[1])
         elif kind == "quot":
             out.append(f"[ {render(item[1])} ]")
@@ -163,8 +216,41 @@ def render(items: list) -> str:
 class Generator:
     """Builds a program while running it, choosing only steps that can run."""
 
-    def __init__(self, rng: random.Random):
+    def __init__(self, rng: random.Random, callbacks: dict | None = None):
         self.rng = rng
+        # The names of the word's quotations, with what each takes and leaves.
+        self.callbacks = callbacks or {}
+
+    def integers(self, count: int, env: dict) -> list:
+        names = [name for name in sorted(env) if name not in self.callbacks
+                 and isinstance(env[name], int) and not isinstance(env[name], bool)]
+        return [("ref", self.rng.choice(names)) if names and self.rng.random() < 0.7
+                else ("lit", self.rng.randint(-9, 9)) for _ in range(count)]
+
+    def callback(self, stack: list, env: dict, nesting: int) -> list:
+        """Runs one of the word's quotations, on integers pushed for it."""
+        rng = self.rng
+        name = rng.choice(sorted(self.callbacks))
+        shape = self.callbacks[name]
+        given = self.integers(shape[0], env)
+        way = rng.choice(["call", "call", "dip", "compose", "quoted", "word", "word"])
+        if way == "dip":
+            return given + self.integers(1, env) + [("ref", name), ("atom", "dip")]
+        if way == "compose" and nesting < 3:
+            trial = stack + [0] * shape[1]
+            rest = ("quot", self.body(trial, env, nesting))
+            return given + [("ref", name), rest, ("atom", "compose"), ("atom", "call")]
+        helpers = [key for key, helper in HELPERS.items() if helper[0] == shape]
+        if way == "word" and helpers:
+            helper = rng.choice(helpers)
+            quotation = ("ref", name)
+            if rng.random() < 0.4:
+                quotation = ("quot", [("ref", name), ("atom", "call"), *self.integers(1, env),
+                                      ("prim", rng.choice("+-"))])
+            return given + [quotation, ("word", helper)]
+        if way == "quoted":
+            return [("quot", given + [("ref", name), ("atom", "call")]), ("atom", "call")]
+        return given + [("ref", name), ("atom", "call")]
 
     def sequence(self, stack: list, env: dict, budget: int, nesting: int) -> list:
         items: list = []
@@ -199,8 +285,11 @@ class Generator:
         ints = [isinstance(v, int) and not isinstance(v, bool) for v in stack]
         usable = len(stack)
         options = []
+        values = [name for name in sorted(env) if name not in self.callbacks]
         if len(stack) < MAX_DEPTH:
-            options += ["lit"] + (["ref"] * 4 if env else [])
+            options += ["lit"] + (["ref"] * 4 if values else [])
+            if self.callbacks:
+                options += ["callback"] * 5
         if usable >= 2 and ints[-1] and ints[-2]:
             options += ["arith", "compare"]
         if usable:
@@ -222,7 +311,9 @@ class Generator:
         if pick == "lit":
             return [("lit", rng.randint(-9, 9))]
         if pick == "ref":
-            return [("ref", rng.choice(sorted(env)))]
+            return [("ref", rng.choice(values))]
+        if pick == "callback":
+            return self.callback(stack, env, nesting)
         if pick == "arith":
             return [("prim", rng.choice("+-*"))]
         if pick == "compare":
@@ -270,16 +361,21 @@ def type_name(value) -> str | None:
     return None
 
 
-def program(rng: random.Random, index: int) -> tuple[str, list, list, list] | None:
+def program(rng: random.Random, index: int,
+            callbacks: bool = False) -> tuple[str, list, list, list] | None:
     arity = rng.randint(1, 3)
     inputs = [rng.randint(-9, 9) for _ in range(arity)]
     names = rng.sample(NAMES, arity)
     stack = list(inputs)
     env = dict(zip(names, inputs))
+    shapes = {name: rng.choice(sorted(CALLBACKS)) for name in ("f", "g")[:rng.randint(1, 2)]} \
+        if callbacks else {}
+    given = {name: rng.choice(CALLBACKS[shape]) for name, shape in shapes.items()}
+    env.update({name: Closure(items, {}) for name, items in given.items()})
     try:
-        body = Generator(rng).sequence([], env, 8, 0)
-        items = [("locals", names, body)]
-        stack = list(inputs)
+        body = Generator(rng, shapes).sequence([], env, 8, 0)
+        items = [("locals", names + list(shapes), body)]
+        stack = list(inputs) + [env[name] for name in shapes]
         run(items, stack, {})
     except (Stuck, RecursionError):
         return None
@@ -287,13 +383,17 @@ def program(rng: random.Random, index: int) -> tuple[str, list, list, list] | No
     if None in types or any(isinstance(v, int) and v > 2**62 for v in stack):
         return None
     word = f"w{index}"
+    takes = " ".join(f"i{n}:Int^many" for n in range(arity))
+    leaves = " ".join(f"o{n}:{kind}^many" for n, kind in enumerate(types))
+    taken = "".join(f" {name}:{callback_type(shape)}" for name, shape in shapes.items())
     source = (
-        f": {word}\n  (forall ρ; ρ "
-        + " ".join(f"i{n}:Int^many" for n in range(arity))
-        + " -- ρ "
-        + " ".join(f"o{n}:{kind}^many" for n, kind in enumerate(types))
-        + f")\n  {render(items)};\n"
+        f": {word + ('-body' if shapes else '')}\n  (forall ρ; ρ {takes}{taken} -- ρ {leaves})\n"
+        f"  {render(items)};\n"
     )
+    if shapes:
+        source += (f": {word} (forall ρ; ρ {takes} -- ρ {leaves})\n  "
+                   + " ".join(f"[ {render(body)} ]" for body in given.values())
+                   + f" {word}-body;\n" + helper_source())
     return source, inputs, stack, items
 
 
@@ -309,6 +409,8 @@ def main(argv: list[str] | None = None) -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--seed", type=int, action="append", default=None)
     cli.add_argument("--cases", type=int, default=100, help="programs per seed")
+    cli.add_argument("--callbacks", action="store_true",
+                     help="give the generated words quotations to run")
     cli.add_argument("--artifacts", type=Path, default=None,
                      help="directory to keep failing programs in")
     args = cli.parse_args(argv)
@@ -322,7 +424,7 @@ def main(argv: list[str] | None = None) -> int:
         attempts = 0
         while made < args.cases and attempts < args.cases * 50:
             attempts += 1
-            generated = program(rng, made)
+            generated = program(rng, made, args.callbacks)
             if generated is None:
                 continue
             made += 1

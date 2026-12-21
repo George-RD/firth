@@ -1,0 +1,246 @@
+import elaborator.Firth.Pipeline
+import agent.Firth.Agent.ElaborateAdapter
+
+/-! Quotation types in stack effects: how they are read, which programs that
+use them are refused and with what report, and what a word does and costs when
+it runs a quotation it was given. Expected stacks, steps and costs are worked
+out by hand in the comments, not taken from a run. -/
+
+open Firth.Elaborator
+open Firth.Elaborator.StackEffect
+open Firth.Interpreter
+open Firth.Agent
+
+private def fail (message : String) : IO α := throw <| IO.userError message
+
+private def expectEq [BEq α] [Repr α] (actual expected : α) (message : String) : IO Unit :=
+  if actual == expected then pure ()
+  else fail s!"{message}\nactual: {repr actual}\nexpected: {repr expected}"
+
+/-- The configuration `firth check` elaborates with. -/
+private def agentConfig : PipelineConfig :=
+  { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
+
+/-! ## Reading -/
+
+/-- A type with the row each quotation type runs on, written or filled in. -/
+private partial def rows : TypeTree → String
+  | .quotation input output _ =>
+      let side (items : List TypeItem) := " ".intercalate (items.map fun
+        | .row name _ written => if written then name else s!"({name})"
+        | .value name type usage _ =>
+            s!"{name}:{rows type}{if usage == .linear then "^linear" else ""}")
+      s!"[{side input} -- {side output}]"
+  | .app head _ args _ => s!"{head}({" ".intercalate (args.map rows)})"
+  | .name written _ => written
+
+private def expectTypes (effect : String) (expected implicit : List String) : IO Unit := do
+  match parse s!": f {effect} ;" with
+  | .success { declarations := [.word word], .. } =>
+      expectEq ((word.effect.input ++ word.effect.output).filterMap fun
+        | .value _ type _ => some (rows type.tree)
+        | .row _ _ => none) expected s!"types of {effect}"
+      expectEq word.effect.implicitRows implicit s!"rows added to {effect}"
+  | result => fail s!"{effect} was not read: {repr result}"
+
+private def runReadingTests : IO Unit := do
+  -- An input with no row takes the word's row; an output takes a row of its
+  -- own, one for each, bound at the word (`dec.quotation-parameter-rows`).
+  expectTypes "(forall ρ; ρ f:[ x:Int -- y:Int ] -- ρ g:[ x:Int -- y:Int ] h:[ x:Bool -- y:Int ])"
+    ["[(ρ) x:Int -- (ρ) y:Int]", "[(ρ1) x:Int -- (ρ1) y:Int]", "[(ρ2) x:Bool -- (ρ2) y:Int]"]
+    ["ρ1", "ρ2"]
+  -- The row added is not one the word already binds.
+  expectTypes "(forall ρ1; ρ1 -- ρ1 g:[ x:Int -- y:Int ])" ["[(ρ2) x:Int -- (ρ2) y:Int]"] ["ρ2"]
+  -- A row written out is kept, in an output too.
+  expectTypes "(forall ρ; ρ -- ρ g:[ ρ x:Int -- ρ y:Int ])" ["[ρ x:Int -- ρ y:Int]"] []
+  -- One inside another runs on the row of the one around it.
+  expectTypes "(forall ρ; ρ -- ρ g:[ k:[ x:Int -- y:Int ] -- y:Int ])"
+    ["[(ρ1) k:[(ρ1) x:Int -- (ρ1) y:Int] -- (ρ1) y:Int]"] ["ρ1"]
+  -- In a word with no row an input runs on the empty stack.
+  expectTypes "(f:[ x:Int -- y:Int ] -- r:Int)" ["[x:Int -- y:Int]", "Int"] []
+  -- Usages of the quotation's items and of the quotation, and a type that
+  -- needs parentheses inside the brackets.
+  expectTypes "(forall ρ; ρ f:[ x:Seq (Seq Int) w:World^linear -- w:World^linear ]^linear -- ρ)"
+    ["[(ρ) x:Seq(Seq(Int)) w:World^linear -- (ρ) w:World^linear]"] []
+  match parse ": f (forall ρ; ρ f:[ x:Int -- ]^linear g:[ x:Int -- ] -- ρ) ;" with
+  | .success { declarations := [.word word], .. } =>
+      expectEq (word.effect.input.filterMap fun
+        | .value _ type _ => some type.usage
+        | .row _ _ => none) [.linear, .many] "the usage after the brackets is the quotation's"
+  | result => fail s!"usages were not read: {repr result}"
+  -- Every refusal, with the bytes it points at. `ρ` is two bytes.
+  for (source, code, start, stop) in
+      [ (": f ( f:[ x:Int -- y:Int -- ) ;", "firth.syntax.unterminated-quotation-type", 8, 9),
+        (": f ( f:[ x:Int ] -- ) ;", "firth.syntax.unterminated-quotation-type", 8, 9),
+        (": f ( f:[ r:Int{ p } -- ] -- ) ;", "firth.syntax.refinement-in-quotation-type", 15, 16),
+        (": f ( f:[ ρ x:Int -- ρ ] -- ) ;", "firth.syntax.unbound-row", 10, 12),
+        (": f (forall ρ; ρ f:[ x:Int ρ -- ρ ] -- ρ) ;", "firth.syntax.misplaced-quotation-row", 29, 31),
+        (": f (forall ρ; ρ f:[ ρ x:Int -- ] -- ρ) ;", "firth.syntax.one-sided-quotation-row", 21, 36),
+        (": f (forall ρ; ρ f:[ x:Int -- ρ ] -- ρ) ;", "firth.syntax.one-sided-quotation-row", 21, 36),
+        (": f (forall ρ ρ2; ρ f:[ x:Int -- ] -- ρ2) ;", "firth.syntax.ambiguous-quotation-row", 25, 37),
+        (": f ( [ x:Int -- ] -- ) ;", "firth.syntax.unnamed-stack-item", 6, 18) ] do
+    match parse source with
+    | .failure (error :: _) =>
+        expectEq (error.code, error.primary.start.offset, error.primary.stop.offset)
+          (code, start, stop) s!"refusal of {source}"
+    | result => fail s!"{source} was not refused: {repr result}"
+
+/-! ## Refusals -/
+
+private def prelude : String :=
+  ": each (forall ρ; ρ xs:Seq Int f:[ x:Int -- ] -- ρ) locals { xs f } { xs 0 prim seq-int.at f call } ;\n" ++
+  ": apply (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] -- ρ y:Int) call ;\n" ++
+  ": once (forall ρ; ρ x:Int f:[ x:Int -- y:Int ]^linear -- ρ y:Int) call ;\n"
+
+/-- The first report's code, and the parameter and reason it names. -/
+private def refusal (source : String) : IO (String × Option String × List String) :=
+  match elaborateWith agentConfig (prelude ++ source) with
+  | .failure (.stackEffect diagnostic :: _) =>
+      pure (diagnostic.code, diagnostic.callback.bind (·.parameter), diagnostic.linearQuotations)
+  | .failure (.erasure _ (.linearCopy name _ _) :: _) => pure ("erasure copy", some name, [])
+  | .failure (.erasure _ (.linearUnused name _) :: _) => pure ("erasure unused", some name, [])
+  | .failure (.erasure _ (.untrackedStack name _ _) :: _) => pure ("erasure untracked", some name, [])
+  | result => fail s!"unexpected result for {source}: {repr result}"
+
+private def runRefusalTests : IO Unit := do
+  for (source, expected) in
+      -- The wrong number of values taken, or left.
+      [ (": a (forall ρ; ρ a:Int b:Int -- ρ r:Int) [ prim + ] apply ;",
+          ("firth.type.callback-mismatch", some "f", [])),
+        (": a (forall ρ; ρ xs:Seq Int -- ρ) [ ] each ;",
+          ("firth.type.callback-mismatch", some "f", [])),
+        -- The right number, another type.
+        (": a (forall ρ; ρ x:Int -- ρ r:Int) [ 0 prim < ] apply ;",
+          ("firth.type.callback-mismatch", some "f", [])),
+        -- The value below the word's inputs replaced by one of another type.
+        (": a (forall ρ; ρ b:Bool xs:Seq Int -- ρ r:Int) [ drop drop 1 ] each ;",
+          ("firth.type.callback-changes-stack", some "f", [])),
+        -- A quotation that captured a linear value, where one that may be
+        -- used many times is declared, and the reverse.
+        (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { g } { 1 [ g call ] apply } ;",
+          ("firth.linearity.callback-captures-linear", some "f", ["g"])),
+        (": a (forall ρ; ρ x:Int -- ρ r:Int) [ 1 prim + ] once ;",
+          ("firth.linearity.callback-not-linear", some "f", [])),
+        -- A linear quotation used twice, or not at all, as a local.
+        (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { g } { 1 g call g call } ;",
+          ("erasure copy", some "g", [])),
+        (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { g } { 1 } ;",
+          ("erasure unused", some "g", [])),
+        -- And on the stack: copied, dropped, and left by one branch.
+        (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear -- ρ r:Int) dup 1 swap call swap 2 swap call prim + ;",
+          ("erasure copy", some "g", [])),
+        (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear -- ρ r:Int) drop 1 ;",
+          ("erasure unused", some "g", [])),
+        (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear b:Bool -- ρ r:Int) [ 1 swap call ] [ 2 ] if ;",
+          ("firth.type.branch-mismatch", none, ["g"])),
+        -- An output that runs a quotation the word was given, with no row.
+        (": a (forall ρ; ρ f:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ] -- ρ h:[ x:Int -- y:Int ]) compose ;",
+          ("firth.type.declared-effect-mismatch", none, [])),
+        -- A quotation another one returned still has no known effect.
+        (": a (forall ρ; ρ x:Int -- ρ r:Int) locals { x } { 1 [ [ 1 prim + ] ] call call x prim + } ;",
+          ("erasure untracked", some "x", [])) ] do
+    expectEq (← refusal source) expected s!"refusal of {source}"
+  -- The same `if`, with the linear quotation used once in each branch.
+  match elaborateWith agentConfig ": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear b:Bool -- ρ y:Int) [ 1 swap call ] [ 2 swap call ] if ;" with
+  | .success _ => pure ()
+  | result => fail s!"a linear quotation used once on each path was refused: {repr result}"
+
+/-! ## Running -/
+
+/-- The kernel's primitives under their surface names, as elaboration gives
+them. -/
+private def surfaceGamma : Gamma :=
+  { defaultGamma with primitive := fun name => (kernelPrimitive name).bind defaultGamma.primitive }
+
+private def int (value : Int) : Value := .literal (.int value)
+
+/-- Adds 1 to an `Int`: two steps, each of cost 1. -/
+private def increment : Value :=
+  .quotation (.cons (.lit (.int 1)) (.cons (.prim "+") .empty)) .many
+
+/-- Runs the body of the word `f` in `source` on `stack`, given bottom first.
+Returns the final stack bottom first, the steps and the cost. -/
+private def runWord (source : String) (stack : List Value) : IO (List Value × Nat × Nat) := do
+  match elaborateWith agentConfig source with
+  | .success program =>
+      let entries := program.words.map fun word =>
+        (word.name, ({ type := { rowVariables := ["ρ"], input := .row "ρ", output := .row "ρ" }
+                       body := toProgram word.program } : WordEntry))
+      match program.words.find? (·.name == "f") with
+      | some word =>
+          match run surfaceGamma (entries.lookup ·) defaultCosts 10000
+              { stack := stack.reverse, program := toProgram word.program } with
+          | .terminal final steps cost => pure (final.stack.reverse, steps, cost)
+          | result => fail s!"{source} did not finish: {repr result}"
+      | none => fail s!"no word f in {source}"
+  | .failure diagnostics => fail s!"{source} was refused: {repr diagnostics}"
+
+/-- `4k + r` steps and `3k + r` cost for the moves around one call, where `k`
+values are moved and `r` results are put back
+(`examples/programs/README.md`, `anchoredProgram_default_cost`). -/
+private def runCostTests : IO Unit := do
+  -- Nothing to move: `call`, then the two steps of `increment`.
+  expectEq (← runWord ": f (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] -- ρ y:Int) call ;"
+      [int 9, int 5, increment]) ([int 9, int 6], 3, 3) "a call with nothing to move"
+  -- One working value `a` below the input. 3 + 4*1 + 1, 3 + 3*1 + 1.
+  expectEq (← runWord ": f (forall ρ; ρ a:Int x:Int f:[ x:Int -- y:Int ] -- ρ a:Int y:Int) call ;"
+      [int 9, int 7, int 5, increment]) ([int 9, int 7, int 6], 8, 7) "one value moved"
+  -- Three working values. 3 + 4*3 + 1, 3 + 3*3 + 1.
+  expectEq (← runWord ": f (forall ρ; ρ a:Int b:Int c:Int x:Int f:[ x:Int -- y:Int ] -- ρ a:Int b:Int c:Int y:Int) call ;"
+      [int 9, int 1, int 2, int 3, int 5, increment])
+    ([int 9, int 1, int 2, int 3, int 6], 16, 13) "three values moved"
+  -- One local, used after the call. `x` and then `f` are brought to the top
+  -- (2); the call and its body take 3; moving `a` takes 4, cost 3, and it is
+  -- on top already when it is used, so nothing is put back.
+  expectEq (← runWord ": f (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] a:Int -- ρ y:Int a:Int) locals { x f a } { x f call a } ;"
+      [int 9, int 5, increment, int 1]) ([int 9, int 6, int 1], 9, 8) "one local moved"
+  -- Three locals. 2 to bring `x` and `f` up, 3 for the call and its body,
+  -- 4*3 (cost 3*3) for the moves, and 3 to bring `a`, `b` and `c` up again,
+  -- each from under the two others.
+  expectEq (← runWord ": f (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] a:Int b:Int c:Int -- ρ y:Int a:Int b:Int c:Int) locals { x f a b c } { x f call a b c } ;"
+      [int 9, int 5, increment, int 1, int 2, int 3])
+    ([int 9, int 6, int 1, int 2, int 3], 20, 17) "three locals moved"
+
+/-- Each way of running a quotation with values in its way leaves the right
+values: calls, `dip`, `if`, `compose`, inside another quotation, and through
+other words. -/
+private def runResultTests : IO Unit := do
+  let stack := [int 100, int 10, int 3, increment]
+  let effect := "(forall ρ; ρ a:Int x:Int f:[ x:Int -- y:Int ] -- ρ r:Int)"
+  for (body, expected) in
+      -- 3 + 1 = 4 and 10 + 1 = 11; 4 - 11.
+      [ ("locals { a x f } { x f call a f call prim - }", -7),
+        -- 7 stays below: 7 - ((3 + 1) + 1) = 2, then 2 * 10.
+        ("locals { a x f } { 7 x f call f call prim - a prim * }", 20),
+        -- `f` under `dip`: 3 + 1 = 4 below 10; 4 - 10.
+        ("locals { a x f } { x a f dip prim - }", -6),
+        -- The branch taken: 20 - (10 + 1) = 9.
+        ("locals { a x f } { 20 x 5 prim < [ a f call ] [ x f call ] if prim - }", 9),
+        -- 5 and 6 are left by the first quotation and `f` takes the 6:
+        -- 5 - 7 = -2, then -2 + 10.
+        ("locals { a x f } { [ 5 6 ] f compose call prim - a prim + }", 8),
+        -- `f` leaves 4 and the second quotation takes the 10 below it too:
+        -- 10 - 4 = 6, then 6 * 3.
+        ("locals { a x f } { a x f [ prim - ] compose call x prim * }", 18),
+        -- Inside another quotation, with 2 below: 2 - (10 + 1) = -9, + 3.
+        ("locals { a x f } { 2 [ a f call ] call prim - x prim + }", -6),
+        -- A quotation that runs `f` and uses a local, given to a word that
+        -- has its own value in the way: 50 - ((3 + 1) * 10) = 10.
+        ("locals { a x f } { x [ f call a prim * ] below }", 10),
+        -- `f` composed with itself by a word, and the result run with a
+        -- value below it: 10 - (3 + 1 + 1) = 5.
+        ("locals { a x f } { a x f f then call prim - }", 5),
+        -- A returned quotation runs on any stack: 10 - (3 + 40) = -33.
+        ("locals { a x f } { a x 40 adder call prim - }", -33) ] do
+    let source := s!": f {effect} {body} ;\n" ++
+      ": below (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] -- ρ r:Int) locals { x f } { 50 x f call prim - } ;\n" ++
+      ": then (forall ρ; ρ f:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ] -- ρ h:[ ρ x:Int -- ρ y:Int ]) compose ;\n" ++
+      ": adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ]) locals { n } { [ n prim + ] } ;"
+    expectEq (← runWord source stack).1 [int 100, int expected] s!"result of {body}"
+
+def main : IO Unit := do
+  runReadingTests
+  runRefusalTests
+  runCostTests
+  runResultTests
+  IO.println "quotation tests passed"

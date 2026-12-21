@@ -1246,6 +1246,56 @@ inductive ExpandsDemand (slot : Slot) (name : String) (span : Span) (count : Nat
       ExpandsDemand slot name span count state
         (demandProgram span depth copies focusDepth) next
 
+/-- `program` run under the top `count` values: `[ [ program ] dip ] dip`... -/
+def dipWrap (span : Span) : Nat → KernelProgram → KernelProgram
+  | 0, program => program
+  | count + 1, program => [locatedQuotation span (dipWrap span count program)] ++ atomList .dip span
+
+/-- Moves the `count` values below the top `reach` ones to the top, in the
+same order. -/
+def parkProgram (span : Span) (reach count : Nat) : KernelProgram :=
+  (List.replicate count (focusProgram span (reach + count - 1))).flatten
+
+/-- Moves the `results` values below the top `count` ones back to the top,
+in the same order. -/
+def restoreProgram (span : Span) (count results : Nat) : KernelProgram :=
+  parkProgram span count results
+
+/-- An item run with `count` values moved out from between its inputs and
+the caller's stack. When only unused locals were moved they stay on top:
+they are names, not values the body can see. -/
+def anchoredProgram (span : Span) (reach count results : Nat) (values : Bool)
+    (program : KernelProgram) : KernelProgram :=
+  parkProgram span reach count ++ dipWrap span count program ++
+    (if values then restoreProgram span count results else [])
+
+/-- `compose`, where one of the two quotations is anchored. What it leaves
+runs on the caller's stack, but one of them then runs with values of the
+other's between its inputs and that stack: the second with those the first
+leaves and it does not take, or the first with those the second takes and it
+does not leave. An anchored one is first wrapped in a quotation that moves
+them out of its way. -/
+def composeProgram (span : Span) (stack : List StackEntry) : KernelProgram :=
+  let plain := atomList .compose span
+  let wrap (effect : Nat × Nat) (count : Nat) : KernelProgram :=
+    atomList .quote span ++
+      [locatedQuotation span
+        (anchoredProgram span (1 + effect.1) count effect.2 true (atomList .call span))] ++
+      atomList .compose span
+  match stack with
+  | second :: first :: _ =>
+      if !first.exact || !second.exact then plain else
+      match first.effect, second.effect with
+      | some firstEffect, some secondEffect =>
+          if second.anchored && secondEffect.1 < firstEffect.2 then
+            wrap secondEffect (firstEffect.2 - secondEffect.1) ++ plain
+          else if first.anchored && firstEffect.2 < secondEffect.1 then
+            atomList .swap span ++ wrap firstEffect (secondEffect.1 - firstEffect.2) ++
+              atomList .swap span ++ plain
+          else plain
+      | _, _ => plain
+  | _ => plain
+
 inductive ErasesAtomTo : String → Span → State → KernelProgram → State → Prop where
   | swap {span : Span} {state : State} {a b : StackEntry} {rest : List StackEntry}
       (shape : state.stack = a :: b :: rest) :
@@ -1287,7 +1337,7 @@ inductive ErasesAtomTo : String → Span → State → KernelProgram → State �
           anchoredRan := state.anchoredRan || runsAnchored "call" state.stack }
   | compose {span : Span} {state : State} {next : List StackEntry} {exact : Bool}
       (moved : composeMove state.stack = some (next, exact)) :
-      ErasesAtomTo "compose" span state (atomList .compose span)
+      ErasesAtomTo "compose" span state (composeProgram span state.stack)
         { state with
           stack := next
           untracked := state.untracked || !exact
@@ -1305,11 +1355,6 @@ inductive ErasesAtomTo : String → Span → State → KernelProgram → State �
 private def NonWord : Item → Prop
   | .word _ _ => False
   | _ => True
-
-/-- `program` run under the top `count` values: `[ [ program ] dip ] dip`... -/
-def dipWrap (span : Span) : Nat → KernelProgram → KernelProgram
-  | 0, program => program
-  | count + 1, program => [locatedQuotation span (dipWrap span count program)] ++ atomList .dip span
 
 /-- Items that take values from the stack, and so may need to run beneath
 unused locals sitting on top of it. -/
@@ -1366,24 +1411,6 @@ def anchoredGap (env : EffectEnv) (stack : List StackEntry) (item : Item) : Opti
   (anchoredReach env stack item).bind fun reach =>
     let caller := (stack.findIdx? (·.row)).getD stack.length
     if reach < caller then some (reach, caller - reach) else none
-
-/-- Moves the `count` values below the top `reach` ones to the top, in the
-same order. -/
-def parkProgram (span : Span) (reach count : Nat) : KernelProgram :=
-  (List.replicate count (focusProgram span (reach + count - 1))).flatten
-
-/-- Moves the `results` values below the top `count` ones back to the top,
-in the same order. -/
-def restoreProgram (span : Span) (count results : Nat) : KernelProgram :=
-  parkProgram span count results
-
-/-- An item run with `count` values moved out from between its inputs and
-the caller's stack. When only unused locals were moved they stay on top:
-they are names, not values the body can see. -/
-def anchoredProgram (span : Span) (reach count results : Nat) (values : Bool)
-    (program : KernelProgram) : KernelProgram :=
-  parkProgram span reach count ++ dipWrap span count program ++
-    (if values then restoreProgram span count results else [])
 
 /-- Whether the values moved are not all unused locals. -/
 def movedValues (reach count : Nat) (stack : List StackEntry) : Bool :=
@@ -1871,7 +1898,7 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
           | none => .error (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
         | "compose" => match movedEq : composeMove state.stack with
           | some (next, exact) => .ok {
-              program := atomList .compose span
+              program := composeProgram span state.stack
               final := { state with
                          stack := next
                          untracked := state.untracked || !exact
