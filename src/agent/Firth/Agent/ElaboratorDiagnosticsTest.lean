@@ -206,6 +206,80 @@ private def runSyntaxMessageTests : IO Unit := do
           fail s!"syntax message: the hint for {source} does not contain {hint}: {gotHint}"
     | _ => fail s!"syntax message: expected a refusal for {source}"
 
+/-- What a word that takes quotations is told when it is given the wrong one,
+and what a quotation type written wrongly is told: each names the parameter
+or the row, and says what to write. -/
+private def runQuotationMessageTests : IO Unit := do
+  let pipelineContext := contextWithSource "pipeline-quotation" "main.fth"
+  let agentConfig : Firth.Elaborator.PipelineConfig :=
+    { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
+  let prelude := ": apply (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] -- ρ y:Int) call ;\n" ++
+    ": once (forall ρ; ρ x:Int f:[ x:Int -- y:Int ]^linear -- ρ y:Int) call ;\n"
+  let linearUse := "`g` is a `^linear` quotation parameter: use it exactly once on every path"
+  let cases : List (String × String × String × String) := [
+    (": a (forall ρ; ρ a:Int b:Int -- ρ r:Int) [ prim + ] apply ;",
+      "firth.type.callback-mismatch",
+      "`apply` in `a` declares `f` as a quotation that takes Int and leaves Int, but the one it is given takes Int Int and leaves Int.",
+      "Write a quotation that takes Int and leaves Int. A value it needs from around it can be a local"),
+    (": a (forall ρ; ρ x:Int -- ρ r:Bool) [ 0 prim < ] apply ;",
+      "firth.type.callback-mismatch",
+      "`apply` in `a` declares `f` as a quotation that takes Int and leaves Int, but the one it is given takes Int and leaves Bool.",
+      "The top value it leaves is Bool, not Int."),
+    (": a (forall ρ; ρ b:Bool x:Int -- ρ r:Int s:Int) [ drop drop 1 2 ] apply ;",
+      "firth.type.callback-changes-stack",
+      "`apply` in `a` declares `f` as a quotation that takes Int and leaves Int, but the one it is given takes any any and leaves Int Int. So it changes the stack below the values `apply` gives it.",
+      "only when it leaves the same types in the same places"),
+    (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { g } { 1 [ g call ] apply } ;",
+      "firth.linearity.callback-captures-linear",
+      "`apply` in `a` is given a quotation for `f` that captured a value that must be used exactly once, but `apply` may run `f` any number of times, or never.",
+      "use a word that declares its quotation `^linear`"),
+    (": a (forall ρ; ρ x:Int -- ρ r:Int) [ 1 prim + ] once ;",
+      "firth.linearity.callback-not-linear",
+      "`once` in `a` declares `f` `^linear`, and the quotation it is given is not linear.",
+      "For now a `^linear` quotation parameter takes only a quotation that captured a linear value."),
+    (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear b:Bool -- ρ r:Int) [ 1 swap call ] [ 2 ] if ;",
+      "firth.type.branch-mismatch",
+      "The two branches of `if` in `a` leave different stacks. Below the condition and the two quotations the stack is ρ [ ρ Int -- ρ Int ]^linear; the true branch leaves ρ Int and the false branch leaves ρ [ ρ Int -- ρ Int ]^linear Int.",
+      linearUse),
+    (": a (forall ρ; ρ f:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ] -- ρ h:[ x:Int -- y:Int ]) compose ;",
+      "firth.type.declared-effect-mismatch",
+      "`a` declares that it leaves ρ [ ρ1 Int -- ρ1 Int ] but its body leaves ρ [ ρ Int -- ρ Int ].",
+      "Write the row first on both sides of that type, as in `[ ρ x:Int -- ρ y:Int ]`."),
+    (": a (forall ρ; ρ f:[ x:Int -- y:Int -- ρ) drop ;",
+      "firth.syntax.unterminated-quotation-type",
+      "The type of a quotation that starts here is missing its closing `]`.", "as in `f:[ x:Int -- y:Int ]`"),
+    (": a (forall ρ ρ2; ρ f:[ x:Int -- ] -- ρ2) drop ;",
+      "firth.syntax.ambiguous-quotation-row",
+      "`f:[ x:Int -- ]` does not say which row the quotation runs on, and this word has more than one (ρ ρ2).",
+      "as in `f:[ ρ x:Int -- ρ ]`"),
+    (": a (forall ρ; ρ f:[ ρ x:Int -- ] -- ρ) drop ;",
+      "firth.syntax.one-sided-quotation-row",
+      "This quotation type names the row `ρ` on one side of its `--` only.", "Write a row on both sides"),
+    (": a (forall ρ; ρ f:[ x:Int ρ -- ρ ] -- ρ) drop ;",
+      "firth.syntax.misplaced-quotation-row",
+      "The row `ρ` is not the first item on its side of this quotation type.", "it comes before every value"),
+    (": a (forall ρ; ρ f:[ x:Int{ p } -- ] -- ρ) drop ;",
+      "firth.syntax.refinement-in-quotation-type",
+      "A refinement is written inside a quotation's type, where none is allowed.", "Remove it."),
+    (": a (forall ρ; ρ x:Int -- ρ r:Int) locals { x } { 1 [ [ 1 prim + ] ] call call x prim + } ;",
+      "firth.elaboration.untracked-local", "", "declare its type in the stack effect")]
+  for (source, code, message, hint) in cases do
+    match elaboratePipeline pipelineContext (prelude ++ source) agentConfig with
+    | .failure (envelope :: _) =>
+        match Lean.Json.parse (encode envelope) with
+        | .ok json =>
+            let body := json.getObjValD "body"
+            let text (key : String) : String :=
+              ((body.getObjValD "message_params").getObjValD key).getStr?.toOption.getD ""
+            expectEqual s!"quotation message: code for {source}"
+              ((body.getObjValD "code").getStr?.toOption.getD "") code
+            unless message.isEmpty do
+              expectEqual s!"quotation message: message for {source}" (text "message") message
+            unless ((text "hint").splitOn hint).length > 1 do
+              fail s!"quotation message: the hint for {source} does not contain {hint}: {text "hint"}"
+        | .error error => fail error
+    | _ => fail s!"quotation message: expected a refusal for {source}"
+
 /-- A refused program gets the first error of each word it refuses, in
 source order, each naming its word. Other words are checked against a word's
 declared effect, whatever its body does, and a word whose declared effect is
@@ -3397,6 +3471,7 @@ def runElaboratorDiagnosticTests : IO Unit := do
   runSourceTypeTests
   runEveryErrorTests
   runSyntaxMessageTests
+  runQuotationMessageTests
   runAssumesTests
 
 end Firth.Agent.Test

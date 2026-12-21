@@ -224,6 +224,13 @@ which it does not have.
   type with no row uses the word's row variable, so a callback sees the
   caller's stack below its arguments and must leave it as it was. No
   higher-rank rows are added.
+
+  > **Amended on 21 December 2026** by `dec.quotation-parameter-rows`: an
+  > output quotation type with no row takes a fresh row bound at the word,
+  > so that a quotation a word returns runs on any stack.
+  > `dec.linear-quotation-parameters` says what `^linear` means on a
+  > quotation parameter.
+
 - A word may bind type variables in its `forall`. A call instantiates them.
   Each instantiation becomes one dictionary word (monomorphisation), so the
   kernel's word types still quantify rows only.

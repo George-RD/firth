@@ -289,7 +289,7 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
           "Write the row first on both sides of the quotation's type, as in `f:[ ρ x:Int -- ρ ]`: the word's own row for a quotation that runs on the caller's stack.")
     | "firth.syntax.one-sided-quotation-row" =>
         (s!"This quotation type names the row {actual} on one side of its `--` only.",
-          s!"Write a row on both sides, as in `[ ρ x:Int -- ρ ]`, or on neither: the quotation then runs on the word's own row.")
+          s!"Write a row on both sides, as in `[ ρ x:Int -- ρ ]`, or on neither.")
     | "firth.syntax.misplaced-quotation-row" =>
         (s!"The row {actual} is not the first item on its side of this quotation type.",
           "A row stands for the rest of the stack, so it comes before every value, as in `[ ρ x:Int -- ρ y:Int ]`.")

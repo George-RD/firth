@@ -148,6 +148,8 @@ jobs:
         run: python3 examples/inventory/check_scan.py 2>&1 | tee /tmp/language-inventory-scan.log
       - name: Compare locals erasure against direct locals semantics
         run: python3 src/diffharness/check_locals_erasure.py --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-locals 2>&1 | tee /tmp/language-locals.log
+      - name: Compare words that take quotations against direct semantics
+        run: python3 src/diffharness/check_locals_erasure.py --callbacks --seed 0 --seed 1 --cases 100 --artifacts /tmp/firth-callbacks 2>&1 | tee /tmp/language-callbacks.log
       - name: Execute the seeded differential source campaign
         run: python3 src/diffharness/harness.py run --seed 0 --seed 1 --seed 20260909 --cases 24 --artifacts /tmp/firth-differential 2>&1 | tee /tmp/language-differential.log
       - name: Replay and shrink a real explicitly exhausted case
