@@ -159,6 +159,12 @@ private partial def treeShape : TypeTree → String
   | .name written at_ => s!"{written}@{at_.start.offset}-{at_.stop.offset}"
   | .app head headSpan args at_ =>
       s!"{head}@{headSpan.start.offset}-{headSpan.stop.offset}[{",".intercalate (args.map treeShape)}]@{at_.start.offset}-{at_.stop.offset}"
+  | .quotation input output at_ =>
+      let side (items : List TypeItem) := " ".intercalate (items.map fun
+        | .row name _ written => if written then name else s!"({name})"
+        | .value name type usage span =>
+            s!"{name}:{treeShape type}{if usage == .linear then "^linear" else ""}@{span.start.offset}-{span.stop.offset}")
+      s!"[{side input} -- {side output}]@{at_.start.offset}-{at_.stop.offset}"
 
 /-- The types of a one-word source's stack effect, input then output, each
 as `treeShape`, its usage, and its whole span. -/

@@ -16,9 +16,45 @@ structure LocatedKernel where
 
 abbrev KernelProgram := List LocatedKernel
 
+/-- What erasure reads from a declared quotation type: how many values the
+quotation takes and leaves above its row. -/
+structure QuotationShape where
+  consumes : Nat
+  produces : Nat
+  /-- Whether the quotation keeps the stack below its inputs: one row, the
+  same on both sides. -/
+  exact : Bool
+  /-- Whether that stack is the one below the inputs of the word that
+  declares the type (its input row, or nothing for a word with no row). The
+  word then has to run the quotation on exactly that stack. -/
+  anchored : Bool
+  deriving Repr, BEq
+
+/-- The shape of a stack item that is a quotation, in a word whose input row
+is `row`. -/
+def shapeOfItem (row : Option String) : StackItem → Option QuotationShape
+  | .value _ { tree := .quotation input output _, .. } _ =>
+      let values (items : List TypeItem) := items.countP fun
+        | .value .. => true
+        | .row .. => false
+      let below := (TypeTree.rowOf input).map (·.1)
+      some { consumes := values input, produces := values output
+             exact := below == (TypeTree.rowOf output).map (·.1)
+             anchored := below == row }
+  | _ => none
+
+/-- How many values a quotation of this shape takes and leaves, when it
+leaves the stack below them as it was. -/
+def QuotationShape.effect (shape : QuotationShape) : Option (Nat × Nat) :=
+  if shape.exact then some (shape.consumes, shape.produces) else none
+
 structure Signature where
   input : List Usage := []
   output : List Usage := []
+  /-- For each input and output that is a quotation, what its declared type
+  says, top first like `input` and `output`; either list may be shorter. -/
+  inputShapes : List (Option QuotationShape) := []
+  outputShapes : List (Option QuotationShape) := []
   /-- Whether the effect keeps the rest of the stack, as `ρ ... -- ρ ...`
   does. One that does not, like `ρ -- ρ2`, can leave a stack of any depth,
   so its input and output counts do not give the depth it leaves. -/
@@ -358,6 +394,19 @@ structure Slot where
   /-- Where erasing the quotation the local holds lost track of the stack: see
   `StackEntry.lost`. Kept so that running the local blames that atom. -/
   lost : Option LostTrack := none
+  /-- Whether the local holds an anchored quotation: see
+  `StackEntry.anchored`. -/
+  anchored : Bool := false
+  deriving Repr, BEq
+
+/-- What is known of a value that a quotation pushes: what `StackEntry` says
+of it. -/
+structure Carried where
+  usage : Usage
+  effect : Option (Nat × Nat) := none
+  exact : Bool := false
+  lost : Option LostTrack := none
+  anchored : Bool := false
   deriving Repr, BEq
 
 structure StackEntry where
@@ -375,8 +424,20 @@ structure StackEntry where
   lost : Option LostTrack := none
   /-- Whether this entry stands for the row of a word's stack effect: the
   caller's values below the word's declared inputs, which the body does not
-  know. Diagnostics only. -/
+  know. An anchored quotation runs with this entry next below its inputs. -/
   row : Bool := false
+  /-- Whether this is a quotation that runs only on the caller's own stack:
+  one the word declares at its input row, or one that runs or passes on such
+  a quotation. The working values between its inputs and the caller's stack
+  are moved out of its way when it runs (`ErasureRel.anchored`). One marked
+  so that would run anywhere loses only the steps that takes. -/
+  anchored : Bool := false
+  /-- For a quotation that only pushes values, built with `quote` and
+  `compose`: the values, the first pushed first. -/
+  pushes : Option (List Carried) := none
+  /-- The declared name of the input this is, when it is a `^linear`
+  quotation. Diagnostics only. -/
+  parameter : Option String := none
   deriving Repr, BEq
 
 structure State where
@@ -391,29 +452,42 @@ structure State where
   directly or inside a quotation: from then on a quotation built here has no
   exact effect. -/
   inexact : Bool := false
+  /-- Set once an anchored quotation has run, or been passed to a word that
+  runs it on its caller's stack: a quotation with this body is anchored. -/
+  anchoredRan : Bool := false
   deriving Repr, BEq
 
 /-- The stack entry of a local: it carries what is known about the quotation
 the local holds (effect, exactness and where it lost track). -/
 def slotEntry (slot : Slot) : StackEntry :=
   { slot := some slot, usage := slot.usage, effect := slot.effect, exact := slot.exact,
-    lost := slot.lost }
+    lost := slot.lost, anchored := slot.anchored }
 
-private def located (span : Span) (atom : Atom) : LocatedKernel := { span, atom }
+/-- What the entry says of its value. -/
+def StackEntry.carried (entry : StackEntry) : Carried :=
+  { usage := entry.usage, effect := entry.effect, exact := entry.exact, lost := entry.lost
+    anchored := entry.anchored }
+
+/-- The stack entry of a value a quotation pushes. -/
+def Carried.entry (value : Carried) : StackEntry :=
+  { usage := value.usage, effect := value.effect, exact := value.exact, lost := value.lost
+    anchored := value.anchored }
+
+def located (span : Span) (atom : Atom) : LocatedKernel := { span, atom }
 
 private def emptySpan : Span :=
   { start := { offset := 0, line := 1, column := 1 }, stop := { offset := 0, line := 1, column := 1 } }
 
 private instance : Inhabited ErasureError := ⟨.missingStackValue emptySpan none⟩
 
-private def toProgram : KernelProgram → Program
+def toProgram : KernelProgram → Program
   | [] => .empty
   | x :: xs => .cons x.atom (toProgram xs)
 
-private def locatedQuotation (span : Span) (program : KernelProgram) : LocatedKernel :=
+def locatedQuotation (span : Span) (program : KernelProgram) : LocatedKernel :=
   { span, atom := .quotation (toProgram program), childSpans := program.map (·.span), children := program }
 
-private def atomList (atom : Atom) (span : Span) : KernelProgram := [located span atom]
+def atomList (atom : Atom) (span : Span) : KernelProgram := [located span atom]
 
 private def structural : Atom → Bool
   | .dup | .drop | .swap | .pick _ | .roll _ | .dip => true
@@ -591,11 +665,24 @@ private def composeEffect : Option (Nat × Nat) → Option (Nat × Nat) → Opti
   | some (i₁, o₁), some (i₂, o₂) => some (i₁ + (i₂ - o₁), o₂ + (o₁ - i₂))
   | _, _ => none
 
+/-- Whether the atom `name` runs an anchored quotation. -/
+private def runsAnchored : String → List StackEntry → Bool
+  | "call", quotation :: _ | "dip", quotation :: _ => quotation.anchored
+  | "if", falseBranch :: trueBranch :: _ => falseBranch.anchored || trueBranch.anchored
+  | _, _ => false
+
+/-- What the quotation `[ first second ]` pushes, when both only push. -/
+private def composePushes : Option (List Carried) → Option (List Carried) → Option (List Carried)
+  | some first, some second => some (first ++ second)
+  | _, _ => none
+
 private def composeMove : List StackEntry → Option (List StackEntry × Bool)
   | second :: first :: rest =>
       some ({ usage := .many, effect := composeEffect first.effect second.effect,
               exact := first.exact && second.exact,
-              lost := first.lost <|> second.lost } :: rest, true)
+              lost := first.lost <|> second.lost
+              anchored := first.anchored || second.anchored
+              pushes := composePushes first.pushes second.pushes } :: rest, true)
   | _ => none
 
 /-- The nearest value marked `id` sits `depth` places below the top; moving it
@@ -664,22 +751,35 @@ private def literalAtom : Firth.Elaborator.Literal → Option Firth.Interpreter.
   | .string value => some (.text value.toUTF8.data.toList)
   | .character value => some (.int value.toNat)
 
-private def applySignature (name : String) (span : Span) (signature : Signature) (state : State) : Except ErasureError State :=
-  if state.stack.length < signature.input.length then .error (.effectUnderflow name span)
-  else if (signature.input.zip (state.stack.take signature.input.length)).any
-      (fun (expected, actual) => expected == .many && actual.usage == .linear) then
-    .error (.usageMismatch name span)
-  else
-    let remaining := state.stack.drop signature.input.length
-    let produced := signature.output.map (fun usage => { usage })
-    .ok { state with
-          stack := produced ++ remaining
-          inexact := state.inexact || !signature.rowPreserving }
+/-- The entries of a word's outputs, top first. A quotation among them has
+the effect its type declares. Its row is chosen where the word is called, so
+it is not anchored in the caller. -/
+def outputEntries (signature : Signature) : List StackEntry :=
+  signature.output.zipIdx.map fun (usage, index) =>
+    match (signature.outputShapes[index]?).join with
+    | some shape => { usage, effect := shape.effect, exact := shape.exact }
+    | none => { usage }
+
+/-- The anchored quotations on `stack` that a word takes at its own row, with
+how many values each takes beyond the ones the word gives it: `none` for a
+quotation of unknown effect, or one that takes fewer. -/
+def anchoredArguments (signature : Signature) (stack : List StackEntry) : List (Option Nat) :=
+  (signature.inputShapes.zip stack).filterMap fun
+    | (some shape, entry) =>
+        if !(shape.anchored && entry.anchored) then none
+        else some (if !entry.exact then none else entry.effect.bind fun effect =>
+          if shape.consumes ≤ effect.1 then some (effect.1 - shape.consumes) else none)
+    | (none, _) => none
 
 private def initialState (effect : StackEffect) : State :=
+  let row := rowOfItems effect.input
   { stack := effect.input.reverse.map fun item => match item with
     | .row _ _ => { usage := .many, row := true }
-    | .value _ type _ => { usage := type.usage } }
+    | .value name type _ => match shapeOfItem row item with
+      | some shape => { usage := type.usage, effect := shape.effect, exact := shape.exact
+                        anchored := shape.anchored
+                        parameter := if type.usage == .linear then some name else none }
+      | none => { usage := type.usage } }
 
 /-- A local not yet used: a name, not a value the body can see on the stack. -/
 def hiddenEntry (entry : StackEntry) : Bool :=
@@ -719,7 +819,7 @@ private def boundSlots (names : List LocatedName) (state : State) : List Slot :=
     { id := 0, name := name.name, usage := entry.usage, origin := name.span,
       family := state.nextId,
       restoredId := entry.slot.map (·.id), effect := entry.effect, exact := entry.exact,
-      lost := entry.lost })
+      lost := entry.lost, anchored := entry.anchored })
   slots.zip (List.range slots.length) |>.map (fun (slot, index) =>
     { slot with id := state.nextId + index })
 
@@ -942,8 +1042,25 @@ private def quotationInferenceFuelWithFuel (fuel : Nat) (env : EffectEnv)
         | _ => 0
       itemWidth + quotationInferenceFuelWithFuel fuel env rest
 
-private def quotationInferenceFuel (env : EffectEnv) (items : List Item) : Nat :=
-  quotationInferenceFuelWithFuel (itemsFuel items) env items
+/-- The most values a quotation given by the declared outputs of the words
+`items` calls takes. -/
+private def outputDepth (fuel : Nat) (env : EffectEnv) (items : List Item) : Nat :=
+  match fuel with
+  | 0 => 0
+  | fuel + 1 => items.foldl (init := 0) fun most item => max most (match item with
+    | .word name _ => (env.word name).elim 0 fun signature =>
+        signature.outputShapes.foldl (fun most shape => max most (shape.elim 0 (·.consumes))) 0
+    | .quotation body _ | .locals _ body _ => outputDepth fuel env body
+    | _ => 0)
+
+/-- How many values of unknown kind a quotation with this body is tried
+with. The quotations it is given (`known`) or that its words return can take
+their inputs from the stack each time an item runs one. -/
+private def quotationInferenceFuel (env : EffectEnv) (known : List StackEntry)
+    (items : List Item) : Nat :=
+  let deepest := known.foldl (fun most entry => max most (entry.effect.elim 0 (·.1)))
+    (outputDepth (itemsFuel items) env items)
+  quotationInferenceFuelWithFuel (itemsFuel items) env items + deepest * itemsFuel items
 
 /- Relational erasure is indexed by the symbolic stack before and after each
    source fragment.  In particular, a local source item relates to a whole
@@ -994,9 +1111,10 @@ inductive AppliesSignature (signature : Signature) (state : State) : State → P
         (fun (expected, actual) => expected == .many && actual.usage == .linear) = false) :
       AppliesSignature signature state
         { state with
-          stack := signature.output.map (fun usage => { usage }) ++
-            state.stack.drop signature.input.length
-          inexact := state.inexact || !signature.rowPreserving }
+          stack := outputEntries signature ++ state.stack.drop signature.input.length
+          inexact := state.inexact || !signature.rowPreserving
+          anchoredRan := state.anchoredRan ||
+            !(anchoredArguments signature state.stack).isEmpty }
 
 inductive BindsLocals (names : List LocatedName) (state : State) : State → List Slot → Prop where
   | bind (enough : names.length ≤ (bindable names.length state.stack).length) :
@@ -1033,7 +1151,7 @@ code that reaches into it, grow with the number of uses. -/
 private def demandCopies (slot : Slot) (name : String) (count : Nat) (state : State) : List Slot :=
   List.range (if count > 1 then 1 else 0) |>.map (fun index =>
     Slot.mk (state.nextId + index) name slot.usage slot.origin none slot.family true true slot.effect
-      slot.exact slot.lost)
+      slot.exact slot.lost slot.anchored)
 
 /-- `dup` applied to the value `depth` places below the top, leaving the
 values above it where they are: `[dup]`, `[[dup] dip]`, `[[[dup] dip] dip]`... -/
@@ -1079,7 +1197,7 @@ inductive DemandCopiesRel (slot : Slot) (name : String) (count : Nat) (state : S
       DemandCopiesRel slot name count state
         (List.range (if count > 1 then 1 else 0) |>.map (fun index =>
           Slot.mk (state.nextId + index) name slot.usage slot.origin none slot.family true true slot.effect
-      slot.exact slot.lost))
+            slot.exact slot.lost slot.anchored))
 
 inductive DemandStateRel (slot : Slot) (state : State) (focused : List StackEntry)
     (copies : List Slot) : State → Prop where
@@ -1124,7 +1242,8 @@ inductive ErasesAtomTo : String → Span → State → KernelProgram → State �
       (shape : state.stack = a :: rest) :
       ErasesAtomTo "quote" span state
         (atomList .quote span)
-        { state with stack := { usage := a.usage, effect := some (0, 1), exact := true } :: rest }
+        { state with stack := { usage := a.usage, effect := some (0, 1), exact := true
+                                pushes := some [a.carried] } :: rest }
   | dip {span : Span} {state : State} {next : List StackEntry} {exact : Bool}
       (moved : dipMove state.stack = some (next, exact)) :
       ErasesAtomTo "dip" span state (atomList .dip span)
@@ -1132,7 +1251,8 @@ inductive ErasesAtomTo : String → Span → State → KernelProgram → State �
           stack := next
           untracked := state.untracked || !exact
           lostAt := lostAfter state exact "dip" span
-          inexact := state.inexact || runInexact "dip" state.stack }
+          inexact := state.inexact || runInexact "dip" state.stack
+          anchoredRan := state.anchoredRan || runsAnchored "dip" state.stack }
   | call {span : Span} {state : State} {next : List StackEntry} {exact : Bool}
       (moved : callMove state.stack = some (next, exact)) :
       ErasesAtomTo "call" span state (atomList .call span)
@@ -1140,7 +1260,8 @@ inductive ErasesAtomTo : String → Span → State → KernelProgram → State �
           stack := next
           untracked := state.untracked || !exact
           lostAt := lostAfter state exact "call" span
-          inexact := state.inexact || runInexact "call" state.stack }
+          inexact := state.inexact || runInexact "call" state.stack
+          anchoredRan := state.anchoredRan || runsAnchored "call" state.stack }
   | compose {span : Span} {state : State} {next : List StackEntry} {exact : Bool}
       (moved : composeMove state.stack = some (next, exact)) :
       ErasesAtomTo "compose" span state (atomList .compose span)
@@ -1155,7 +1276,8 @@ inductive ErasesAtomTo : String → Span → State → KernelProgram → State �
           stack := next
           untracked := state.untracked || !exact
           lostAt := lostAfter state exact "if" span
-          inexact := state.inexact || runInexact "if" state.stack }
+          inexact := state.inexact || runInexact "if" state.stack
+          anchoredRan := state.anchoredRan || runsAnchored "if" state.stack }
 
 private def NonWord : Item → Prop
   | .word _ _ => False
@@ -1187,6 +1309,95 @@ def itemReach (env : EffectEnv) (stack : List StackEntry) : Item → Nat
   | .word name _ => ((env.word name).map (signatureReach stack)).getD 0
   | .primitive name _ => ((env.primitive name).map (signatureReach stack)).getD 0
   | _ => 0
+
+/-- How many top values an item reaches when it runs an anchored quotation,
+or passes one to a word that runs it: the caller's stack has to lie next
+below them. `none` when it does neither, or when what the quotation takes is
+not known exactly. -/
+def anchoredReach (env : EffectEnv) (stack : List StackEntry) : Item → Option Nat
+  | .atom "call" _ => match stack with
+      | quotation :: _ =>
+          if quotation.anchored && quotation.exact then quotation.effect.map (1 + ·.1) else none
+      | _ => none
+  | .atom "dip" _ => match stack with
+      | quotation :: _ :: _ =>
+          if quotation.anchored && quotation.exact then quotation.effect.map (2 + ·.1) else none
+      | _ => none
+  | .atom "if" _ => match stack with
+      | falseBranch :: trueBranch :: _ =>
+          if (falseBranch.anchored || trueBranch.anchored) && falseBranch.exact && trueBranch.exact
+          then (branchEffect trueBranch.effect falseBranch.effect).map (3 + ·.1) else none
+      | _ => none
+  | .word name _ => (env.word name).bind (wordReach stack)
+  | .primitive name _ => (env.primitive name).bind (wordReach stack)
+  | _ => none
+where
+  -- The row of the word called is what is below its inputs and, for a
+  -- quotation that takes more than the word gives it, less those values.
+  wordReach (stack : List StackEntry) (signature : Signature) : Option Nat :=
+    if signature.closed || !signature.rowPreserving then none else
+    match anchoredArguments signature stack with
+    | [] => none
+    | first :: rest =>
+        if rest.all (· == first) then first.map (signature.input.length + ·) else none
+
+/-- `anchoredReach`, with how many values lie between what the item reaches
+and the caller's stack, when there are any. Within a quotation's body, the
+caller's stack is the one the quotation runs on. -/
+def anchoredGap (env : EffectEnv) (stack : List StackEntry) (item : Item) : Option (Nat × Nat) :=
+  (anchoredReach env stack item).bind fun reach =>
+    let caller := (stack.findIdx? (·.row)).getD stack.length
+    if reach < caller then some (reach, caller - reach) else none
+
+/-- Moves the `count` values below the top `reach` ones to the top, in the
+same order. -/
+def parkProgram (span : Span) (reach count : Nat) : KernelProgram :=
+  (List.replicate count (focusProgram span (reach + count - 1))).flatten
+
+/-- Moves the `results` values below the top `count` ones back to the top,
+in the same order. -/
+def restoreProgram (span : Span) (count results : Nat) : KernelProgram :=
+  parkProgram span count results
+
+/-- An item run with `count` values moved out from between its inputs and
+the caller's stack. When only unused locals were moved they stay on top:
+they are names, not values the body can see. -/
+def anchoredProgram (span : Span) (reach count results : Nat) (values : Bool)
+    (program : KernelProgram) : KernelProgram :=
+  parkProgram span reach count ++ dipWrap span count program ++
+    (if values then restoreProgram span count results else [])
+
+/-- Whether the values moved are not all unused locals. -/
+def movedValues (reach count : Nat) (stack : List StackEntry) : Bool :=
+  ((stack.drop reach).take count).any (!hiddenEntry ·)
+
+/-- How many values the item left above the caller's stack. -/
+def anchoredResults (reach count : Nat) (state next : State) : Nat :=
+  next.stack.length - (state.stack.length - reach - count)
+
+/-- The state after `anchoredProgram`. -/
+def anchoredState (reach count : Nat) (state next : State) : State :=
+  let moved := (state.stack.drop reach).take count
+  let results := anchoredResults reach count state next
+  { next with stack :=
+      if movedValues reach count state.stack then
+        next.stack.take results ++ moved ++ next.stack.drop results
+      else moved ++ next.stack }
+
+/-- The values a closure (`closeQuotation`) pushes for its body, top first,
+when `stack` holds the quotation that pushes them: its block then knows what
+each local holds, such as the effect of a quotation. Empty for any other
+quotation. A closure's names have the span of the quotation itself, which no
+name written in a source has. -/
+def closureSeeds (body : List Item) (span : Span) (stack : List StackEntry) : List StackEntry :=
+  match body, stack with
+  | [.locals names _ blockSpan], pushing :: _ => match pushing.pushes with
+    | some values =>
+        if blockSpan == span && names.all (·.span == span) && values.length == names.length then
+          values.reverse.map Carried.entry
+        else []
+    | none => []
+  | _, _ => []
 
 abbrev ScopeState := State
 abbrev SurfaceItem := Item
@@ -1251,14 +1462,31 @@ inductive ErasureRel (env : EffectEnv) :
         { state with stack := state.stack.drop count } program next) :
       ErasureRel env (.item item visible after) state (dipWrap span count program)
         { next with stack := state.stack.take count ++ next.stack }
+  /-- An anchored quotation runs on the caller's own stack, so the values
+  the body has put between that stack and what the item takes (`count` of
+  them, unused locals included) are moved to the top, where the item runs
+  beneath them, and what it leaves is put back above them. -/
+  | anchored {item : Item} {span : Span} {state next : State} {visible : List String}
+      {after : List (List Item)} {reach count : Nat} {program : KernelProgram}
+      (gap : anchoredGap env state.stack item = some (reach, count))
+      (itemRun : ErasureRel env (.item item visible after)
+        { state with stack := state.stack.take reach ++ state.stack.drop (reach + count) }
+        program next) :
+      ErasureRel env (.item item visible after) state
+        (anchoredProgram span reach count (anchoredResults reach count state next)
+          (movedValues reach count state.stack) program)
+        (anchoredState reach count state next)
+  /-- `seeds` is the stack the body is taken to start on: values of unknown
+  kind, or the values a closure pushes for its body (`closureSeeds`). -/
   | quotation {body : List Item} {span : Span} {state bodyFinal : State}
-      {visible : List String} {after : List (List Item)} {program : KernelProgram} {seedCount : Nat}
+      {visible : List String} {after : List (List Item)} {program : KernelProgram}
+      {seeds : List StackEntry}
       (closed : captureIn visible body = none)
-      (bodyRun : ErasureRel env (.items body visible [])
-        { stack := List.replicate seedCount { usage := .many } } program bodyFinal) :
+      (bodyRun : ErasureRel env (.items body visible []) { stack := seeds } program bodyFinal) :
       ErasureRel env (.item (.quotation body span) visible after) state [locatedQuotation span program]
-        { state with stack := { usage := .many, effect := bodyEffect seedCount bodyFinal,
-                                exact := !bodyFinal.inexact, lost := bodyLost bodyFinal } ::
+        { state with stack := { usage := .many, effect := bodyEffect seeds.length bodyFinal,
+                                exact := !bodyFinal.inexact, lost := bodyLost bodyFinal
+                                anchored := bodyFinal.anchoredRan } ::
           state.stack }
   | locals {names : List LocatedName} {body : List Item} {span : Span}
       {state entered final : State} {visible : List String} {after : List (List Item)} {slots : List Slot}
@@ -1355,11 +1583,10 @@ private structure SlotRun (name : String) (stack : List StackEntry) where
   evidence : ResolvesSlot name stack slot
 
 private structure QuotationRun (env : EffectEnv) (body : List Item) (visible : List String) where
-  seedCount : Nat
+  seeds : List StackEntry
   program : KernelProgram
   final : State
-  evidence : ErasesToState env body
-    { stack := List.replicate seedCount { usage := .many } } visible program final
+  evidence : ErasesToState env body { stack := seeds } visible program final
 
 private theorem bool_eq_false_of_not_true {value : Bool} (notTrue : ¬value = true) :
     value = false := by
@@ -1406,9 +1633,10 @@ private def applySignatureWithProof (name : String) (span : Span) (signature : S
     if mismatch : bad = true then .error (.usageMismatch name span)
     else
       let next := { state with
-        stack := signature.output.map (fun usage => { usage }) ++
-          state.stack.drop signature.input.length
-        inexact := state.inexact || !signature.rowPreserving }
+        stack := outputEntries signature ++ state.stack.drop signature.input.length
+        inexact := state.inexact || !signature.rowPreserving
+        anchoredRan := state.anchoredRan ||
+          !(anchoredArguments signature state.stack).isEmpty }
       have compatible : bad = false := bool_eq_false_of_not_true mismatch
       .ok ⟨next, .apply (Nat.le_of_not_gt short) clearEq compatible⟩
 
@@ -1457,31 +1685,32 @@ private def cleanupWithProof (slots : List Slot) (state : State) :
   loop (state.stack.length + 1) state
 
 private def quotationAttemptsWithProof (seedCounts : List Nat) (env : EffectEnv)
-    (body : List Item) (visible : List String) (span : Span)
-    (run : (count : Nat) → Except ErasureError (ItemsRun env body
-      { stack := List.replicate count { usage := .many } } visible)) :
+    (body : List Item) (visible : List String) (span : Span) (known : List StackEntry)
+    (run : (seeds : List StackEntry) → Except ErasureError (ItemsRun env body
+      { stack := seeds } visible)) :
     Except ErasureError (QuotationRun env body visible) :=
   match seedCounts with
   | [] => .error (.effectUnderflow "quotation" span)
-  | seedCount :: rest => match run seedCount with
+  | seedCount :: rest => match run (known ++ List.replicate seedCount { usage := .many }) with
     | .ok bodyRun => .ok {
-        seedCount
+        seeds := known ++ List.replicate seedCount { usage := .many }
         program := bodyRun.program
         final := bodyRun.final
         evidence := bodyRun.evidence }
     | .error (.effectUnderflow _ _ _ _) =>
-        quotationAttemptsWithProof rest env body visible span run
+        quotationAttemptsWithProof rest env body visible span known run
     | .error (.missingStackValue _ _) =>
-        quotationAttemptsWithProof rest env body visible span run
+        quotationAttemptsWithProof rest env body visible span known run
     | .error error => .error error
 
-private def quotationWithProof (fuel seedCount : Nat) (env : EffectEnv)
-    (body : List Item) (visible : List String) (span : Span)
-    (run : (count : Nat) → Except ErasureError (ItemsRun env body
-      { stack := List.replicate count { usage := .many } } visible)) :
+/-- Erases a quotation's body on `known`, with as many values of unknown
+kind below as it turns out to need. -/
+private def quotationWithProof (fuel : Nat) (env : EffectEnv)
+    (body : List Item) (visible : List String) (span : Span) (known : List StackEntry)
+    (run : (seeds : List StackEntry) → Except ErasureError (ItemsRun env body
+      { stack := seeds } visible)) :
     Except ErasureError (QuotationRun env body visible) :=
-  let seedCounts := List.range fuel |>.map (seedCount + ·)
-  quotationAttemptsWithProof seedCounts env body visible span run
+  quotationAttemptsWithProof (List.range fuel) env body visible span known run
 
 private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
     (subject : ErasureSubject) (state : State) :
@@ -1510,7 +1739,9 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
             program := dipWrap (itemSpan item) count inner.program
             final := { inner.final with stack := state.stack.take count ++ inner.final.stack }
             evidence := .beneath (Nat.le_refl _) inner.evidence }
-      else match (if takesValues item then hiddenIn (itemReach env state.stack item) state.stack
+      else match (if takesValues item then
+            hiddenIn (max (itemReach env state.stack item)
+              ((anchoredReach env state.stack item).getD 0)) state.stack
           else none) with
       | some slot =>
         if namedEq : state.stack.any (fun entry => hiddenEntry entry && isFocusTarget slot.id entry)
@@ -1529,6 +1760,18 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                 final := inner.final
                 evidence := .raise namedEq (focusAtoms_correct _ _ _ focusEq) inner.evidence }
         else .error (.hiddenLocal slot.name (itemSpan item))
+      | none => match gapEq : anchoredGap env state.stack item with
+      | some (reach, count) =>
+        match eraseSubjectWithProof depth env (.item item visible after)
+            { state with
+              stack := state.stack.take reach ++ state.stack.drop (reach + count) } with
+        | .error error => .error error
+        | .ok inner => .ok {
+            program := anchoredProgram (itemSpan item) reach count
+              (anchoredResults reach count state inner.final)
+              (movedValues reach count state.stack) inner.program
+            final := anchoredState reach count state inner.final
+            evidence := .anchored gapEq inner.evidence }
       | none => match item with
       | .literal literal span => match translatedEq : literalAtom literal.value with
         | none => .error (.unsupportedLiteral span)
@@ -1567,7 +1810,7 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                 program := atomList .dup span
                 final := { state with stack := a :: a :: rest }
                 evidence := .atom clearEq (.dup stackEq usageEq) }
-            | .linear => .error (.linearCopy name span none)
+            | .linear => .error (.linearCopy (a.parameter.getD name) span none)
           | _ => .error (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
         | "drop" => match stackEq : state.stack with
           | a :: rest => match usageEq : a.usage with
@@ -1575,14 +1818,15 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                 program := atomList .drop span
                 final := { state with stack := rest }
                 evidence := .atom clearEq (.drop stackEq usageEq) }
-            | .linear => match a.slot with
-              | some slot => .error (.linearUnused slot.name span)
+            | .linear => match (a.slot.map (·.name)).or a.parameter with
+              | some held => .error (.linearUnused held span)
               | none => .error (.linearCopy name span none)
           | _ => .error (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
         | "quote" => match stackEq : state.stack with
           | a :: rest => .ok {
               program := atomList .quote span
-              final := { state with stack := { usage := a.usage, effect := some (0, 1), exact := true } :: rest }
+              final := { state with stack := { usage := a.usage, effect := some (0, 1), exact := true
+                                               pushes := some [a.carried] } :: rest }
               evidence := .atom clearEq (.quote stackEq) }
           | _ => .error (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
         | "dip" => match movedEq : dipMove state.stack with
@@ -1592,7 +1836,8 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                          stack := next
                          untracked := state.untracked || !exact
                          lostAt := lostAfter state exact "dip" span
-                         inexact := state.inexact || runInexact "dip" state.stack }
+                         inexact := state.inexact || runInexact "dip" state.stack
+                         anchoredRan := state.anchoredRan || runsAnchored "dip" state.stack }
               evidence := .atom clearEq (.dip movedEq) }
           | none => .error (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
         | "call" => match movedEq : callMove state.stack with
@@ -1602,7 +1847,8 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                          stack := next
                          untracked := state.untracked || !exact
                          lostAt := lostAfter state exact "call" span
-                         inexact := state.inexact || runInexact "call" state.stack }
+                         inexact := state.inexact || runInexact "call" state.stack
+                         anchoredRan := state.anchoredRan || runsAnchored "call" state.stack }
               evidence := .atom clearEq (.call movedEq) }
           | none => .error (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
         | "compose" => match movedEq : composeMove state.stack with
@@ -1623,22 +1869,25 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                            stack := next
                            untracked := state.untracked || !exact
                            lostAt := lostAfter state exact "if" span
-                           inexact := state.inexact || runInexact "if" state.stack }
+                           inexact := state.inexact || runInexact "if" state.stack
+                           anchoredRan := state.anchoredRan || runsAnchored "if" state.stack }
                 evidence := .atom clearEq (.ifThenElse movedEq) }
             | none => .error (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
         | _ => .error (.unsupportedAtom name span)))
       | .quotation body quotationSpan => match closedEq : captureIn visible body with
         | some (name, localSpan) => .error (.unsupportedCapture name localSpan)
         | none =>
-          match quotationWithProof (quotationInferenceFuel env body) 0 env body visible
-              quotationSpan (fun seedCount => eraseSubjectWithProof depth env (.items body visible [])
-                { stack := List.replicate seedCount { usage := .many } }) with
+          let known := closureSeeds body quotationSpan state.stack
+          match quotationWithProof (quotationInferenceFuel env known body) env body visible
+              quotationSpan known (fun seeds => eraseSubjectWithProof depth env (.items body visible [])
+                { stack := seeds }) with
           | .error error => .error error
           | .ok bodyRun => .ok {
               program := [locatedQuotation quotationSpan bodyRun.program]
               final := { state with stack :=
-                { usage := .many, effect := bodyEffect bodyRun.seedCount bodyRun.final,
-                  exact := !bodyRun.final.inexact, lost := bodyLost bodyRun.final } ::
+                { usage := .many, effect := bodyEffect bodyRun.seeds.length bodyRun.final,
+                  exact := !bodyRun.final.inexact, lost := bodyLost bodyRun.final
+                  anchored := bodyRun.final.anchoredRan } ::
                   state.stack }
               evidence := .quotation closedEq bodyRun.evidence }
       | .locals names body span => match uniqueEq : duplicateName names with

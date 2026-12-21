@@ -78,8 +78,13 @@ private def signatureRows : List StackItem → List String
 
 private def signatureOfEffect (effect : StackEffect) : Signature :=
   -- Surface effects are bottom-to-top; erasure states and signatures are top-first.
+  let shapes (items : List StackItem) := (items.filter fun
+    | .value .. => true
+    | .row .. => false).reverse.map (shapeOfItem (rowOfItems effect.input))
   { input := signatureUsages effect.input.reverse
     output := signatureUsages effect.output.reverse
+    inputShapes := shapes effect.input
+    outputShapes := shapes effect.output
     rowPreserving := signatureRows effect.input == signatureRows effect.output
     closed := (signatureRows effect.input).isEmpty }
 
