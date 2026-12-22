@@ -105,3 +105,8 @@
 
 : double-or-next (forall ρ; ρ x:Int c:Bool -- ρ r:Int)
   [ 2 prim * ] [ 1 prim + ] either;
+
+\ An `if` chooses a quotation, and its `call` leaves `a` where it was.
+: chosen-then-local
+  (forall ρ; ρ a:Int^many b:Int^many -- ρ r:Int^many)
+  locals { a b } { a b prim < [ [ a ] ] [ [ b ] ] if call a prim + };
