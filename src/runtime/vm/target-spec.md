@@ -691,6 +691,10 @@ the reference has no answer, it does this:
   and renames it into place, so a failure leaves the old contents and no
   reader sees half of the new ones. A symbolic link is followed; one that
   leads nowhere gives `false`. A file without write permission gives `false`.
+  On Unix a temporary file that replaces a file is created with mode 0600 and
+  has its final mode before the contents are written, so nobody can open it
+  early and read what the old file's mode keeps from them. A file that is new
+  gets the usual mode under the umask.
 - That replacement has costs. The new file belongs to whoever runs the
   program; where that changes the owner or the group, the set-user-ID and
   set-group-ID bits are dropped. (The system may drop them in other cases too,

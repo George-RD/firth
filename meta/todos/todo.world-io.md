@@ -84,7 +84,8 @@ The work lands in five stages; this todo stays open until the last.
     "Real host"). Telling needs code that runs before Rust's runtime, which
     the crate's `forbid(unsafe_code)` rules out.
   - `ioWriteFile` does not `fsync`, loses access control lists and extended
-    attributes, and a killed run can leave `.firth-<process>-<n>.tmp`.
+    attributes, gives the old group's permissions to the new file's group
+    where the two differ, and a killed run can leave `.firth-<process>-<n>.tmp`.
 - IO-3, open: the state in the Lean target semantics and in the compiler
   proof. The target semantics also leaves `World` out of the final stack it
   reports, which the VM no longer does, and `firthTargetRun` refuses the
