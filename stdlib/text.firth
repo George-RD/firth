@@ -1,0 +1,152 @@
+\ Words for a text, which is a sequence of bytes.
+\
+\ Places and lengths count bytes. A split, a trim or a search for a whole
+\ character never cuts a UTF-8 character in two.
+\
+\ `prim text.eq` compares two texts, and `prim text.lt` orders them by their
+\ bytes. To build a long text, add to the end of it with `prim text.concat`:
+\ the text is not copied while nothing else holds it, so the time is
+\ proportional to what is added. `text.join` does that with a sequence.
+import "option.firth";
+import "sequence.firth";
+import "bytes.firth";
+export text.join text.split text.lines text.words text.trim
+  text.starts-with? text.ends-with? text.find text.find-byte text.has-byte?
+  text.byte-from text.place-where text.byte-or;
+
+vocab text {
+  \ The parts with `separator` between them:  `names ", " text.join`
+  : join
+    (forall ρ; ρ parts:Seq Text separator:Text -- ρ t:Text)
+    locals { parts separator }
+    { parts prim seq.len 0 prim = [ "" ]
+      [ parts 1 seq.skip parts 0 prim seq.at
+        [ locals { t part } { t separator prim text.concat part prim text.concat } ]
+        seq.fold ] if };
+
+  \ What is between the bytes `separator`:  `row ',' text.split`. There is one
+  \ part more than there are separators, so the empty text gives one part.
+  : split
+    (forall ρ; ρ t:Text separator:Int -- ρ parts:Seq Text)
+    locals { t separator } { prim seq.empty t separator 0 split-from };
+
+  \ Adds the parts of `t` from `start` on.
+  : split-from
+    (forall ρ; ρ parts:Seq Text t:Text separator:Int start:Int -- ρ parts:Seq Text)
+    locals { parts t separator start }
+    { t separator start byte-from locals { stop }
+      { parts t start stop prim text.slice prim seq.push
+        stop t prim text.len prim <
+        [ t separator stop 1 prim + split-from ] [ ] if } };
+
+  \ The lines without the newline that ends each. The last need not have one.
+  : lines
+    (forall ρ; ρ t:Text -- ρ lines:Seq Text)
+    locals { t }
+    { t "" prim text.eq [ prim seq.empty ]
+      [ t "\n" ends-with?
+        [ t 0 t prim text.len 1 prim - prim text.slice ] [ t ] if
+        bytes.newline split ] if };
+
+  \ The parts between runs of white space. None of them is empty.
+  : words
+    (forall ρ; ρ t:Text -- ρ words:Seq Text)
+    locals { t } { prim seq.empty t 0 words-from };
+
+  \ Adds the words of `t` from place `i` on.
+  : words-from
+    (forall ρ; ρ parts:Seq Text t:Text i:Int -- ρ parts:Seq Text)
+    locals { parts t i }
+    { t i [ bytes.space? prim not ] place-where locals { start }
+      { start t prim text.len prim =
+        [ parts ]
+        [ t start [ bytes.space? ] place-where locals { stop }
+          { parts t start stop prim text.slice prim seq.push
+            t stop words-from } ] if } };
+
+  \ Without the white space at either end.
+  : trim
+    (forall ρ; ρ t:Text -- ρ t:Text)
+    locals { t }
+    { t prim text.len locals { stop }
+      { t 0 [ bytes.space? prim not ] place-where locals { start }
+        { t start t start stop space-start prim text.slice } } };
+
+  \ Goes back from `stop`, not below `start`, over white space.
+  : space-start
+    (forall ρ; ρ t:Text start:Int stop:Int -- ρ stop:Int)
+    locals { t start stop }
+    { start stop prim < [ t stop 1 prim - prim text.at bytes.space? ] [ false ] if
+      [ t start stop 1 prim - space-start ] [ stop ] if };
+
+  : starts-with?
+    (forall ρ; ρ t:Text start:Text -- ρ r:Bool)
+    locals { t start } { t start 0 holds-at? };
+
+  : ends-with?
+    (forall ρ; ρ t:Text end:Text -- ρ r:Bool)
+    locals { t end } { t end t prim text.len end prim text.len prim - holds-at? };
+
+  \ Whether `wanted` is in `t` at place `i`, which may be outside `t`.
+  : holds-at?
+    (forall ρ; ρ t:Text wanted:Text i:Int -- ρ r:Bool)
+    locals { t wanted i }
+    { i wanted prim text.len prim + locals { stop }
+      { i 0 prim >= stop t prim text.len prim <= prim and
+        [ t i stop prim text.slice wanted prim text.eq ] [ false ] if } };
+
+  \ Where `wanted` first is in `t`. The time is at worst the product of the
+  \ two lengths.
+  : find
+    (forall ρ; ρ t:Text wanted:Text -- ρ place:Option Int)
+    locals { t wanted }
+    { wanted "" prim text.eq
+      [ 0 Option.some ] [ t wanted wanted 0 prim text.at 0 find-from ] if };
+
+  \ Looks from `i` on, only at places that hold the first byte of `wanted`.
+  : find-from
+    (forall ρ; ρ t:Text wanted:Text first:Int i:Int -- ρ place:Option Int)
+    locals { t wanted first i }
+    { t first i byte-from locals { place }
+      { place wanted prim text.len prim + t prim text.len prim >
+        [ Option.none ]
+        [ t wanted place holds-at?
+          [ place Option.some ]
+          [ t wanted first place 1 prim + find-from ] if ] if } };
+
+  \ Where the byte `b` first is in `t`:  `line '=' text.find-byte`
+  : find-byte
+    (forall ρ; ρ t:Text b:Int -- ρ place:Option Int)
+    locals { t b }
+    { t b 0 byte-from locals { place }
+      { place t prim text.len prim < [ place Option.some ] [ Option.none ] if } };
+
+  \ Whether `b` is one of the bytes of `t`:  `"+-*/" b text.has-byte?`
+  : has-byte?
+    (forall ρ; ρ t:Text b:Int -- ρ r:Bool)
+    locals { t b } { t b 0 byte-from t prim text.len prim < };
+
+  \ Where the byte `b` first is from place `i` on, or else the length. A
+  \ scanner goes on from there.
+  : byte-from
+    (forall ρ; ρ t:Text b:Int i:Int -- ρ i:Int)
+    locals { t b i } { t i [ b prim = ] place-where };
+
+  \ The first place from `i` on whose byte is `wanted`, or else the length:
+  \ `line 0 [ bytes.digit? prim not ] text.place-where`
+  : place-where
+    (forall ρ; ρ t:Text i:Int wanted:[ b:Int -- r:Bool ] -- ρ i:Int)
+    locals { t i wanted }
+    { i t prim text.len prim <
+      [ t i prim text.at wanted call
+        [ i ] [ t i 1 prim + wanted place-where ] if ]
+      [ i ] if };
+
+  \ The byte at `i`, or `other` when `i` is outside `t`. A scanner that takes
+  \ -1 for `other` need not ask whether the text has ended: -1 is in no class
+  \ of bytes.
+  : byte-or
+    (forall ρ; ρ t:Text i:Int other:Int -- ρ b:Int)
+    locals { t i other }
+    { i 0 prim >= i t prim text.len prim < prim and [ t i prim text.at ] [ other ] if };
+}
