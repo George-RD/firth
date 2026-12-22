@@ -295,7 +295,7 @@ fn seq_text(items: &[&[u8]]) -> Value {
 /// A `Seq Seq Int`.
 fn rows(items: &[&[i64]]) -> Value {
     seq_of(
-        DataType::Seq(Box::new(DataType::Int)),
+        DataType::Seq(Arc::new(DataType::Int)),
         items.iter().map(|item| seq_int(item)).collect(),
     )
 }

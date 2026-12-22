@@ -670,7 +670,7 @@ A quotation whose capture bitmap has a consumed bit set is refused with
 adapter: only an executing frame consumes a slot and no consumed slot is ever
 pushed back as a value. The adapter checks the same envelope on the
 `push-quote` operand path as on the value path. The JSON transport bounds
-nesting at `4 * MAX_NESTING + 9` levels, which admits every structure the
+nesting at `4 * MAX_NESTING + 11` levels, which admits every structure the
 decoder admits (32 admitted). Past that depth the transport and the decoder
 overlap, so a deeper quotation is refused by whichever sees it first and only
 the stable code differs; it decodes escaped surrogate pairs and refuses lone

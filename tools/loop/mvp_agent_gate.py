@@ -916,6 +916,12 @@ def initial_values(values: Any, types: list[Any] | None = None) -> list[dict[str
     return encoded
 
 
+def plain_values(stack: list[dict[str, Any]]) -> list[Any]:
+    """A checked result stack as plain JSON values, `null` for `Unit`, whose
+    portable form has no value."""
+    return [value["literal"].get("value") for value in stack]
+
+
 def literal_types(stack: list[dict[str, Any]]) -> list[Any]:
     """The data type at each position of an encoded stack, if it has one."""
     types = []

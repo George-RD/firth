@@ -224,6 +224,31 @@ class SavedCaseTests(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertEqual(result["cases"][0]["status"], "failed")
 
+    def test_unit_below_the_result_is_reported_by_run_and_test(self) -> None:
+        # The portable form of Unit has no value to read: it prints as null.
+        self.write({**self.suite, "cases": [{**self.case, "stack": [None, 21], "expected_stack": [None, 42]},
+                                            {**self.case, "name": "second"}]})
+        results = [self.observation([None, 42]), self.observation([42])]
+        with patch.object(gate, "build_toolchain"), patch.object(gate, "rebuild", side_effect=results):
+            code, result, _ = self.invoke()
+        self.assertEqual(code, 0, result)
+        self.assertEqual([case["stack"] for case in result["cases"]], [[None, 42], [42]])
+        observation = {**self.observation([None, 42]), "entry": "main", "words": ["main"], "fuel": 10}
+        stdout = io.StringIO()
+        with patch.object(gate, "build_toolchain"), redirect_stdout(stdout), \
+                patch.object(gate, "rebuild", return_value=observation):
+            code = runner.main(["run", str(self.source), "--entry", "main", "--stack", "[null, 21]"])
+        self.assertEqual((code, json.loads(stdout.getvalue())["stack"]), (0, [None, 42]))
+
+    def test_a_duplicate_member_in_a_starting_stack_is_refused(self) -> None:
+        stderr = io.StringIO()
+        with patch.object(gate, "build_toolchain", side_effect=AssertionError("must not build")), \
+                redirect_stderr(stderr):
+            code = runner.main(["run", str(self.source), "--entry", "main",
+                                "--stack", '[{"bytes":[1],"bytes":[2]}, 21]'])
+        self.assertEqual(code, 1)
+        self.assertIn("stack: duplicate JSON member 'bytes'", json.loads(stderr.getvalue())["error"])
+
     def test_both_stacks_must_be_arrays(self) -> None:
         for field in ("stack", "expected_stack"):
             for value in (None, True, 1, {}, "[]"):

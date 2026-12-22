@@ -240,7 +240,7 @@ fn data_family(key: &PrimKey) -> Option<PrimitiveDefinition> {
         return None;
     }
     let item = PrimitiveType::Data(data_type.clone());
-    let seq = PrimitiveType::Data(DataType::Seq(Box::new(data_type.clone())));
+    let seq = PrimitiveType::Data(DataType::Seq(Arc::new(data_type.clone())));
     let pure = |handler: PrimitiveHandler, input: &[PrimitiveType], output: PrimitiveType| {
         definition(key.clone(), PrimitiveBody::Pure(handler), input, &[output])
     };
@@ -267,7 +267,7 @@ pub fn default_registry() -> PrimitiveRegistry {
     const INT: PrimitiveType = PrimitiveType::Data(DataType::Int);
     const BOOL: PrimitiveType = PrimitiveType::Data(DataType::Bool);
     const TEXT: PrimitiveType = PrimitiveType::Data(DataType::Text);
-    let ints = PrimitiveType::Data(DataType::Seq(Box::new(DataType::Int)));
+    let ints = PrimitiveType::Data(DataType::Seq(Arc::new(DataType::Int)));
     let pure = |key, handler: PrimitiveHandler, input: &[PrimitiveType], output| {
         definition(key, PrimitiveBody::Pure(handler), input, &[output])
     };

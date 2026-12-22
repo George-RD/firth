@@ -8,7 +8,7 @@
 fn adapter_literal(literal: &Json, context: &str) -> Result<Value, AdapterError> {
     let invalid = |detail| AdapterError::field("invalid-request", context, detail);
     let literal_type = string(member(literal, context, "type")?, context)?;
-    let sequence = |element| DataType::Seq(Box::new(element));
+    let sequence = |element| DataType::Seq(Arc::new(element));
     let data_type = match literal_type.as_str() {
         "unit" => {
             object(literal, context, &["type"])?;
@@ -133,10 +133,8 @@ fn adapter_text(value: &Json, context: &str) -> Result<Vec<u8>, AdapterError> {
 /// A value the reference adapter can also carry, so the same `initial_stack`
 /// may be sent to both hosts.
 ///
-/// The frozen kernel's `unit` literal has no v0.1 target representation, and a
-/// kernel-shaped quotation would have to be lowered first, which is the
-/// compiler's job and not this adapter's. Both are refused rather than
-/// approximated.
+/// A kernel-shaped quotation would have to be lowered first, which is the
+/// compiler's job and not this adapter's, so it is refused.
 fn adapter_reference_value(value: &Json, context: &str) -> Result<Value, AdapterError> {
     let kind = string(member(value, context, "kind")?, context)?;
     match kind.as_str() {

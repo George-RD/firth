@@ -1,4 +1,3 @@
-use alloc::sync::Arc;
 use std::sync::RwLock;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

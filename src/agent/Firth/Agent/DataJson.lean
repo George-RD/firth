@@ -154,6 +154,7 @@ def decodeLiteral (decls : Decls) (context : String) (json : Json) : Except Stri
       let .str element := element | .error s!"{context}.element: expected string"
       let some element := DataType.parse element
         | .error s!"{context}.element: not the spelling of a type"
+      -- An item would show that the type is unknown; an empty sequence has none.
       unless element.declared decls do
         .error s!"{context}.element: {element.render} has a type that is not declared"
       if element == .int || element == .bool then

@@ -56,6 +56,13 @@ This is the value model under `todo.data-declarations-and-match`.
   Each new check and the new representation has a planted bug that its
   check rejects.
 
+- A value of a recursive declared type may be deep: a list of a million nodes,
+  built by a loop, is compared, copied, dropped, encoded, decoded, type-checked
+  and rendered on the VM without using the native stack, or the run stops with a
+  reported status. The Lean runners do not overflow on it either, or report it.
+  This lands with recursive declared types (`dec.generic-sequences` left it out
+  while every type was finite).
+
 In this step a data value holds no quotation and no linear value
 (`todo.data-holding-quotations`).
 

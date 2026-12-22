@@ -289,6 +289,16 @@ def main : IO Unit := do
       expectRefused s!"a World{place} in a starting quotation stated {usage}"
         (request "[{\"kind\":\"dup\"}]" ("[" ++ starting usage atom ++ "]"))
         "inside a starting quotation"
+  -- A type nobody declared has no value, and an empty sequence of it has no
+  -- item that would show it.
+  for (element, value) in [("@R", "[]"), ("Seq(@R)", "[[]]")] do
+    let absent := "{\"type\":\"seq\",\"element\":\"" ++ element ++ "\",\"value\":" ++ value ++ "}"
+    expectRefused s!"a starting sequence of {element}"
+      (request "[{\"kind\":\"drop\"}]" ("[{\"kind\":\"literal\",\"literal\":" ++ absent ++ "}]"))
+      s!"literal.element: {element} has a type that is not declared"
+    expectRefused s!"a literal sequence of {element}"
+      (validRequest ("[{\"kind\":\"lit\",\"value\":" ++ absent ++ "}]"))
+      s!"literal.element: {element} has a type that is not declared"
   expectContains "a starting quotation without a World is accepted"
     (request "[{\"kind\":\"call\"}]" ("[" ++ starting "many" (lit "7") ++ "]"))
     ("\"status\":\"success\",\"stack\":[" ++ int "7" ++ "]")

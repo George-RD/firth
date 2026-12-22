@@ -562,13 +562,48 @@ private def validateJsonMembers (input : String) : Except String Unit :=
   | .error .duplicate => err "duplicate JSON member"
   | .error .malformed => err "malformed JSON"
 
+/-- The first type a kernel program in a request names, as a primitive's key
+or as the element type of a literal, that nests too deep for the VM to read. No
+reader takes such a spelling, so it is looked for before the program is decoded:
+otherwise the report would be of an unknown primitive or a malformed literal. -/
+private partial def tooDeepType? (json : Json) : Option String :=
+  let member (json : Json) (name : String) : Option Json := (json.getObjVal? name).toOption
+  let spelled (json : Json) (name : String) (tooDeep : String → Bool) : Option String := do
+    let .str spelling ← member json name | none
+    if tooDeep spelling then some spelling else none
+  let nested (spelling : String) : Bool :=
+    Firth.Interpreter.maxTypeNesting < Firth.Interpreter.spellingNesting spelling
+  -- The type a literal states. What it holds is data, and may say anything.
+  let literal (json : Json) := (spelled json "element" nested).or (spelled json "name" nested)
+  match json with
+  | .arr atoms => atoms.findSome? tooDeepType?
+  | json => match member json "kind" with
+    | some (.str "prim") => spelled json "name" Firth.Interpreter.PrimKey.tooDeep
+    | some (.str "lit") => (member json "value").bind literal
+    | some (.str "literal") => (member json "literal").bind literal
+    | some (.str "push") => (member json "value").bind tooDeepType?
+    | some (.str "quotation") => (member json "body").bind tooDeepType?
+    | _ => none
+
+/-- `firth.compile.type-too-deep` for a request that is otherwise read this
+far, with the word that holds the type. -/
+private def tooDeepRequest? (json : Json) : Option String := do
+  let .str requestId ← (json.getObjVal? "request_id").toOption | none
+  let .arr words ← (json.getObjVal? "checked_words").toOption | none
+  words.findSome? fun word => do
+    let .str name ← (word.getObjVal? "name").toOption | none
+    let type ← tooDeepType? (← (word.getObjVal? "program").toOption)
+    some (failureJson requestId (.typeTooDeep name type))
+
 /-- The whole adapter: request bytes in, response bytes out. -/
 def runRequest (input : String) : Except String String := do
   validateJsonMembers input
   let json ← match Json.parse input with
     | .ok value => pure value
     | .error error => err s!"malformed JSON: {error}"
-  compileRequest (← decodeRequest json)
+  match tooDeepRequest? json with
+  | some response => pure response
+  | none => compileRequest (← decodeRequest json)
 
 /-- Renders a refusal in the same shape the reference-run adapter uses. -/
 def errorJson (message : String) : String :=

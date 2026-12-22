@@ -694,6 +694,17 @@ theorem PrimKey.render_of_parse {spelling : String} {key : PrimKey}
       · simpa using (Option.filter_eq_some_iff.mp h).2
       · cases h
 
+/-- Whether a spelling names a type for a data primitive that nests past
+`maxTypeNesting`, which is why `parse` refuses it. It reads no further than the
+parentheses, so a hostile spelling costs no recursion. -/
+def PrimKey.tooDeep (spelling : String) : Bool :=
+  maxTypeNesting < spellingNesting spelling &&
+    match spelling.toList.span (· != '[') with
+    | (head, '[' :: _) =>
+        let head := String.ofList head
+        head == "eq" || head.startsWith "seq." || head.startsWith "node."
+    | _ => false
+
 /-- The key a kernel program's JSON names, keeping a name that is no key as
 `named` so that whoever reads it can report it. -/
 def PrimKey.ofSpelling (spelling : String) : PrimKey :=

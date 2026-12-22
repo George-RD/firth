@@ -12,11 +12,10 @@ and nothing else: concatenation lowers by concatenating, an empty program
 lowers to an empty sequence, and every atom maps to the single instruction
 sequence the table names.
 
-Three things the table cannot cover are refused rather than approximated,
+Two things the table cannot cover are refused rather than approximated,
 because the alternative is putting a claim into an image that the checked
 program never made:
 
-* the `unit` literal, which has no value in the v0.1 target algebra (§2);
 * a `World` value pushed as data, since the frozen kernel says the token
   compiles to nothing and it is never a target value;
 * a primitive with no entry in `standardGamma`.
