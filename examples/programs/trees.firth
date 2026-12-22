@@ -1,0 +1,66 @@
+\ Recursive types: a binary tree of any type, and folders within folders.
+import "generic-seqs.firth";
+
+variant Tree T { leaf fork:Fork T }
+record Fork T { left:Tree T value:T right:Tree T }
+
+\ Puts x into a tree in the order of before. An equal value goes to the right.
+: insert (forall ρ T; ρ t:Tree T x:T before:[ a:T b:T -- c:Bool ] -- ρ t:Tree T)
+  locals { t x before } {
+    t Tree match {
+      leaf [ Tree.leaf x Tree.leaf Fork.pack Tree.fork ]
+      fork { f } [
+        x f Fork.value before call
+        [ f f Fork.left x before insert Fork.set-left ]
+        [ f f Fork.right x before insert Fork.set-right ] if
+        Tree.fork
+      ]
+    }
+  };
+
+: in-order (forall ρ T; ρ t:Tree T -- ρ xs:Seq T)
+  Tree match {
+    leaf [ prim seq.empty ]
+    fork [
+      Fork.unpack locals { left value right } {
+        left in-order value prim seq.push right in-order prim seq.concat
+      }
+    ]
+  };
+
+: height (forall ρ T; ρ t:Tree T -- ρ n:Int)
+  Tree match {
+    leaf [ 0 ]
+    fork { f } [
+      f Fork.left height f Fork.right height
+      locals { a b } { a b prim < [ b ] [ a ] if 1 prim + }
+    ]
+  };
+
+: number-tree (forall ρ; ρ xs:Seq Int -- ρ t:Tree Int)
+  Tree.leaf [ [ prim < ] insert ] fold;
+
+: word-tree (forall ρ; ρ xs:Seq Text -- ρ t:Tree Text)
+  Tree.leaf [ [ prim text.lt ] insert ] fold;
+
+: sort-numbers (forall ρ; ρ xs:Seq Int -- ρ ys:Seq Int) number-tree in-order;
+
+: sort-words (forall ρ; ρ xs:Seq Text -- ρ ys:Seq Text) word-tree in-order;
+
+: number-height (forall ρ; ρ xs:Seq Int -- ρ n:Int) number-tree height;
+
+record Folder { name:Text size:Int folders:Seq Folder }
+
+\ The size of a folder and of all that is in it.
+: total-size (forall ρ; ρ f:Folder -- ρ n:Int)
+  locals { f } {
+    f Folder.folders f Folder.size [ total-size prim + ] fold
+  };
+
+: sample-size (forall ρ; ρ -- ρ n:Int)
+  "home" 1
+  prim seq.empty
+  "music" 20 prim seq.empty "old" 300 prim seq.empty Folder.pack prim seq.push Folder.pack
+  prim seq.push
+  "notes" 4000 prim seq.empty Folder.pack prim seq.push
+  Folder.pack total-size;

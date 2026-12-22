@@ -1,0 +1,33 @@
+\ Two types for results that may be missing, and words for any choice of
+\ what they hold.
+import "generic-seqs.firth";
+
+export Option Result or-else map-option find and-then;
+
+variant Option T { some:T none }
+variant Result T E { ok:T error:E }
+
+: or-else (forall ρ T; ρ o:Option T other:T -- ρ x:T)
+  locals { o other } { o Option match { some [ ] none [ other ] } };
+
+: map-option (forall ρ T U; ρ o:Option T f:[ x:T -- y:U ] -- ρ p:Option U)
+  locals { o f } {
+    o Option match { some { x } [ x f call Option.some ] none [ Option.none ] }
+  };
+
+\ The first element for which wanted leaves true.
+: find (forall ρ T; ρ xs:Seq T wanted:[ x:T -- b:Bool ] -- ρ o:Option T)
+  locals { xs wanted } {
+    xs Option.none
+    [ locals { found x } {
+        found Option.is-none [ x wanted call ] [ false ] if
+        [ x Option.some ] [ found ] if
+      } ] fold
+  };
+
+\ The next step of a computation that can fail. A failure passes unchanged.
+: and-then (forall ρ T U E;
+    ρ r:Result T E f:[ x:T -- r:Result U E ] -- ρ r:Result U E)
+  locals { r f } {
+    r Result match { ok { x } [ x f call ] error [ Result.error ] }
+  };

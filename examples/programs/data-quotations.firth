@@ -1,0 +1,28 @@
+\ Quotations that move a record, a variant or a sequence of records that
+\ they did not make.
+import "options.firth";
+
+record Point { x:Int y:Int }
+
+: twice (forall ρ; ρ p:Point -- ρ p:Point q:Point) [ dup ] call;
+: without (forall ρ; ρ n:Int o:Option Int -- ρ n:Int) [ drop ] call;
+: exchanged (forall ρ; ρ ps:Seq Point p:Point -- ρ p:Point ps:Seq Point) [ swap ] call;
+
+\ The value is held in a quotation, and given back when that runs.
+: held (forall ρ; ρ p:Point -- ρ p:Point) [ quote ] call call;
+: held-option (forall ρ; ρ o:Option Int -- ρ o:Option Int) [ quote ] call call;
+: held-points (forall ρ; ρ ps:Seq Point -- ρ ps:Seq Point) [ quote ] call call;
+
+\ `dip` in a quotation, and `dip` that runs one: both reach below a point.
+: raise-below (forall ρ; ρ n:Int p:Point -- ρ n:Int p:Point) [ [ 1 prim + ] dip ] call;
+: x-below (forall ρ; ρ p:Point n:Int -- ρ x:Int n:Int) [ Point.x ] dip;
+
+: either (forall ρ; ρ p:Point b:Bool -- ρ n:Int) [ Point.x ] [ Point.y ] if;
+: mirrored (forall ρ; ρ p:Point b:Bool -- ρ p:Point)
+  [ Point.unpack swap Point.pack ] [ ] if;
+
+: point-sum (forall ρ; ρ x:Int y:Int -- ρ n:Int)
+  Point.pack [ dup ] call [ Point.x ] dip Point.y prim +;
+: point-side (forall ρ; ρ x:Int y:Int b:Bool -- ρ n:Int)
+  [ Point.pack ] dip either;
+: point-held (forall ρ; ρ x:Int y:Int -- ρ x:Int y:Int) Point.pack held Point.unpack;
