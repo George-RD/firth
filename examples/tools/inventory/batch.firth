@@ -1,0 +1,125 @@
+\ Allocates the stock of one product to its orders, the first order first.
+\
+\ This is the calculation of specs/inventory-allocation.md: one product and its
+\ orders are one batch. A batch is allocated whole or refused whole, and a
+\ refusal says which orders are to blame, by their place in the batch from 0.
+import "std:option.firth";
+import "std:result.firth";
+import "std:sequence.firth";
+export Policy Reason Grant Allocation Repeat Refusal batch.allocate;
+
+\ What an order gets that wants more than is left: all that is left, or nothing.
+variant Policy { partial all-or-nothing }
+
+variant Reason { fulfilled partial out-of-stock insufficient-stock }
+
+\ What one order gets, and why.
+record Grant { quantity:Int reason:Reason }
+
+\ What a batch comes to: what is left of the stock, and a grant for each order.
+record Allocation { left:Int grants:Seq Grant }
+
+\ The places of two orders with one ID.
+record Repeat { first:Int second:Int }
+
+variant Refusal {
+  available-out-of-range
+  quantity-out-of-range:Int
+  too-many-orders:Int
+  repeated-id:Repeat
+}
+
+vocab batch {
+  \ `ids` and `quantities` have one element for each order.
+  : allocate
+    (forall ρ; ρ available:Int policy:Policy ids:Seq Text quantities:Seq Int
+      -- ρ r:Result Allocation Refusal)
+    locals { available policy ids quantities }
+    { available ids quantities refusal Option match {
+        some [ Result.error ]
+        none [ available policy quantities grant-all Result.ok ]
+      } };
+
+  \ ---- What a batch is refused for
+
+  : most-orders (forall ρ; ρ -- ρ n:Int) 64;
+  : most-units (forall ρ; ρ -- ρ n:Int) 1000000;
+
+  \ IDs are compared only in a batch that is in range, so among few orders.
+  : refusal
+    (forall ρ; ρ available:Int ids:Seq Text quantities:Seq Int
+      -- ρ refusal:Option Refusal)
+    locals { available ids quantities }
+    { available quantities range-refusal Option match {
+        some [ Option.some ]
+        none [ ids 1 repeat-from [ Refusal.repeated-id ] option.map ]
+      } };
+
+  : range-refusal
+    (forall ρ; ρ available:Int quantities:Seq Int -- ρ refusal:Option Refusal)
+    locals { available quantities }
+    { available 0 prim >= available most-units prim <= prim and
+      [ quantities 0 order-refusal ]
+      [ Refusal.available-out-of-range Option.some ] if };
+
+  \ The first order from place `i` on that is out of range or one too many.
+  : order-refusal
+    (forall ρ; ρ quantities:Seq Int i:Int -- ρ refusal:Option Refusal)
+    locals { quantities i }
+    { i quantities prim seq.len prim =
+      [ Option.none ]
+      [ quantities i prim seq.at orderable?
+        [ i most-orders prim <
+          [ quantities i 1 prim + order-refusal ]
+          [ i Refusal.too-many-orders Option.some ] if ]
+        [ i Refusal.quantity-out-of-range Option.some ] if ] if };
+
+  : orderable?
+    (forall ρ; ρ quantity:Int -- ρ r:Bool)
+    locals { quantity } { quantity 1 prim >= quantity most-units prim <= prim and };
+
+  \ The first order from place `second` on whose ID an earlier order has.
+  : repeat-from
+    (forall ρ; ρ ids:Seq Text second:Int -- ρ repeat:Option Repeat)
+    locals { ids second }
+    { second ids prim seq.len prim <
+      [ ids ids second prim seq.at 0 place-of locals { first }
+        { first second prim <
+          [ first second Repeat.pack Option.some ]
+          [ ids second 1 prim + repeat-from ] if } ]
+      [ Option.none ] if };
+
+  \ The first place from `i` on that holds `id`. There must be one.
+  : place-of
+    (forall ρ; ρ ids:Seq Text id:Text i:Int -- ρ i:Int)
+    locals { ids id i }
+    { ids i prim seq.at id prim text.eq
+      [ i ] [ ids id i 1 prim + place-of ] if };
+
+  \ ---- What each order gets
+
+  : grant-all
+    (forall ρ; ρ available:Int policy:Policy quantities:Seq Int -- ρ a:Allocation)
+    locals { available policy quantities }
+    { quantities  available prim seq.empty Allocation.pack
+      [ policy grant-next ] seq.fold };
+
+  : grant-next
+    (forall ρ; ρ so-far:Allocation wanted:Int policy:Policy -- ρ so-far:Allocation)
+    locals { so-far wanted policy }
+    { so-far Allocation.unpack locals { left grants }
+      { left wanted policy grant locals { given }
+        { left given Grant.quantity prim -
+          grants given prim seq.push Allocation.pack } } };
+
+  : grant
+    (forall ρ; ρ left:Int wanted:Int policy:Policy -- ρ g:Grant)
+    locals { left wanted policy }
+    { left 0 prim = [ 0 Reason.out-of-stock ]
+      [ wanted left prim <= [ wanted Reason.fulfilled ]
+        [ policy Policy match {
+            partial [ left Reason.partial ]
+            all-or-nothing [ 0 Reason.insufficient-stock ]
+          } ] if ] if
+      Grant.pack };
+}
