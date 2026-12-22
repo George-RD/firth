@@ -178,6 +178,14 @@ case number and its fields, read by the declarations, which come first
 - The reference's version moves to 0.15 and the target's to 15.
 - The exported word types and the kernel exports are regenerated for section 3.5.
   Contracts do not mention them.
+- A body digest names a declared type but does not say what its declaration is.
+  A record of a proof about a word that uses one would stay fresh when the
+  declaration changed under it: with two fields of one type exchanged, the
+  digest is the same and `node.get[N,0,0]` reads the other one. So the audit
+  refuses a contract over a word that names a declared type, or that calls one
+  that does (`coveredWords` in `src/compiler/Firth/ProofRecords.lean`, with
+  planted cases). No such contract exists yet. The refusal goes when a word's
+  digest covers the declarations it reaches (`todo.first-class-data`).
 - A proof about a program with declarations is stated under `standardGamma` of
   the declarations the export carries. The audit that checks which is a later
   PR (`todo.first-class-data`).
