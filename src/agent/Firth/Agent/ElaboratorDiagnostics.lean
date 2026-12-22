@@ -713,6 +713,10 @@ private def declaredInputsExplanation (word : String) (short : Firth.Elaborator.
   let hint := s!"A word's body starts with only the inputs its stack effect declares. If these values are to come from the caller of `{word}`, declare {them} in its stack effect{if inputs.exact then "" else ", or more"}. Otherwise {push}.{condition}"
   (message, hint)
 
+/-- `params`, marked when the value is a `^linear` quotation parameter. -/
+private def withQuotation (quotation : Bool) (params : Json) : Json :=
+  if quotation then params.mergeObj (.mkObj [("quotation_parameter", .bool true)]) else params
+
 private def erasureDiagnostic (word : String) : Firth.Elaborator.ErasureError → ErasureDiagnostic
   | .duplicateLocal name span =>
       { code := "firth.name.duplicate-local", cause := "name-resolution", params := namedParams name, span }
@@ -728,19 +732,15 @@ private def erasureDiagnostic (word : String) : Firth.Elaborator.ErasureError �
             .mkObj [("word", .str word), ("message", .str message), ("hint", .str hint)]
         | _, _ => .mkObj []
       { code := "firth.type.stack-underflow", cause := "type-checking", params, span }
-  | .linearCopy name span first =>
-      let params := match first with
+  | .linearCopy name span first quotation =>
+      let params := withQuotation quotation <| match first with
         | some first => .mkObj [("name", .str name), ("first_line", .num first.start.line),
             ("first_column", .num first.start.column)]
         | none => namedParams name
       { code := "firth.linearity.copy", cause := "linearity", params, span }
-  | .linearUnused name span =>
-      { code := "firth.linearity.unconsumed-resource", cause := "linearity", span
-        params :=
-          let inWord := if word.isEmpty then "" else s!" in `{word}`"
-          (namedParams name).mergeObj (.mkObj ([("message", Json.str s!"`{name}`{inWord} is given a value that must be used exactly once, where it takes one it may copy or drop."),
-            ("hint", .str "Such a value is one of the world, a handle, a quotation that captured one, or a `^linear` parameter of this word. Pass it to a word that declares it `^linear`, or use it here, exactly once on every path.")] ++
-            if word.isEmpty then [] else [("word", .str word)])) }
+  | .linearUnused name span quotation =>
+      { code := "firth.linearity.unconsumed-resource", cause := "linearity"
+        params := withQuotation quotation (namedParams name), span }
   | .unresolvedEffect name span =>
       { code := "firth.name.unresolved-effect", cause := "name-resolution", params := namedParams name, span }
   | .effectUnderflow name span account short =>
@@ -760,12 +760,9 @@ private def erasureDiagnostic (word : String) : Firth.Elaborator.ErasureError �
         | none, none => namedParams name
       { code := "firth.type.stack-underflow", cause := "type-checking", params, span }
   | .usageMismatch name span =>
-      { code := "firth.linearity.usage-mismatch", cause := "linearity", span
-        params :=
-          let inWord := if word.isEmpty then "" else s!" in `{word}`"
-          (namedParams name).mergeObj (.mkObj ([("message", Json.str s!"`{name}`{inWord} is given a value that must be used exactly once, where it takes one it may copy or drop."),
-            ("hint", .str "Such a value is one of the world, a handle, a quotation that captured one, or a `^linear` parameter of this word. Pass it to a word that declares it `^linear`, or use it here, exactly once on every path.")] ++
-            if word.isEmpty then [] else [("word", .str word)])) }
+      let params := if word.isEmpty then namedParams name else
+        (namedParams name).mergeObj (.mkObj [("word", .str word)])
+      { code := "firth.linearity.usage-mismatch", cause := "linearity", params, span }
   | .unsupportedLiteral span =>
       { code := "firth.elaboration.unsupported-literal", cause := "elaboration", params := .mkObj [], span }
   | .unsupportedAtom name span =>
@@ -786,7 +783,15 @@ private def erasureDiagnostic (word : String) : Firth.Elaborator.ErasureError �
   | .hiddenLocal name span =>
       { code := "firth.elaboration.hidden-local", cause := "elaboration", params := namedParams name, span }
 
+/-- What a report about a `^linear` quotation parameter ends with. -/
+private def linearQuotationsHint (names : List String) : String :=
+  let one := names.length == 1
+  s!"{listing (names.map (s!"`{·}`"))} {if one then "is a `^linear` quotation parameter" else "are `^linear` quotation parameters"}: use {if one then "it" else "each"} exactly once on every path, by `call`, `dip` or `compose` or by passing it to a word. A branch of an `if` cannot capture it as a local: leave it on the stack under the condition, and use it in both branches."
+
 private def erasureExplanation (code name : String) (params : Json) : String × String :=
+  let onceHint := "A linear value must be used exactly once." ++
+    if (params.getObjValAs? Bool "quotation_parameter").toOption == some true then
+      " " ++ linearQuotationsHint [name] else ""
   match code with
   | "firth.name.duplicate-local" =>
       (s!"The local `{name}` is bound twice in one `locals` block.", "Give each local a different name.")
@@ -833,9 +838,16 @@ private def erasureExplanation (code name : String) (params : Json) : String × 
       | "", "drop" =>
           ("`drop` would discard the value on top of the stack, which is linear.",
             "A linear value must be used exactly once, so it cannot be dropped. Pass it to the operation that uses it up.")
-      | _, _ => (s!"The linear local `{name}` is used more than once{first}.", "A linear value must be used exactly once.")
+      | "", _ => (s!"`dup` would copy `{name}`, which is linear.", onceHint)
+      | _, _ => (s!"The linear local `{name}` is used more than once{first}.", onceHint)
   | "firth.linearity.unconsumed-resource" =>
-      (s!"The linear local `{name}` is never used.", "A linear value must be used exactly once.")
+      (s!"The linear local `{name}` is never used.", onceHint)
+  | "firth.linearity.usage-mismatch" =>
+      let inWord := match (params.getObjValAs? String "word").toOption with
+        | some word => s!" in `{word}`"
+        | none => ""
+      (s!"`{name}`{inWord} is given a linear value for an input that it may copy or drop.",
+        s!"A linear value must be used exactly once. Pass it to an operation that declares that input `^linear`, and give `{name}` a value it can copy.")
   | _ => ("", "")
 
 def erasureEnvelope (context : EmissionContext)
@@ -877,7 +889,7 @@ def warningExplanation (code word : String) : String × String :=
       (s!"This `locals` block in `{word}` binds more than four names.",
        "A word that needs this many named values is often clearer when split into smaller words.")
   | "STACK_JUGGLE" =>
-      (s!"Once its locals are erased, the body of `{word}` has more than four stack operations (`dup`, `drop`, `swap`, `pick`, `roll`, `dip`) in a row.",
+      (s!"The body of `{word}` has more than four stack operations (`dup`, `drop`, `swap`, `dip`) in a row.",
        "Naming the values with `locals`, or moving part of the body into its own word, usually reads better.")
   | other => (s!"The checker reported lint `{other}` in `{word}`.", "")
 
@@ -1285,8 +1297,11 @@ private def callbackExplanation (inWord at_ : String) (fault : CallbackFault) (p
       (base ++ s!" So it changes the stack below the values `{at_}` gives it.",
         s!"`{at_}` leaves the stack below those values to its caller, so a quotation can read and replace values there only when it leaves the same types in the same places. Write {shape}, or give `{at_}` the value as an input if it declares one for it.")
   | .captures =>
-      (s!"`{at_}`{inWord} is given a quotation for {name} that {if parameters then "must be used exactly once: it is a `^linear` parameter, or captured one or another linear value" else "captured a value that must be used exactly once"}, but `{at_}` may run {name} any number of times, or never.",
+      (s!"`{at_}`{inWord} is given a quotation for {name} that must be used exactly once, because it is declared `^linear` or captured a linear value, but `{at_}` may run {name} any number of times, or never.",
         s!"Pass the linear value on the stack to a quotation that takes it and leaves it, or use a word that declares its quotation `^linear`.")
+  | .elsewhere =>
+      (s!"`{at_}`{inWord} runs {name} on another stack than the one that the quotation it is given runs on.",
+        s!"A quotation held in a local or returned by a word is checked for the one stack it first runs on. Write it again where it is given, or make this code a word that takes the quotation as an input and runs it as often as it needs.")
 
 open Firth.Elaborator.StackEffect in
 /-- The message and hint for a call of a generic word at a type it cannot be
@@ -1335,11 +1350,6 @@ private def unwrittenRow (implicitRows : List String) : AType → AType → Opti
           if implicitRows.contains declared && row != declared then some row else none
       | _, _ => none
   | _, _ => none
-
-/-- What a report about a `^linear` quotation parameter ends with. -/
-private def linearQuotationsHint (names : List String) : String :=
-  let one := names.length == 1
-  s!"{listing (names.map (s!"`{·}`"))} {if one then "is a `^linear` quotation parameter" else "are `^linear` quotation parameters"}: use {if one then "it" else "each"} exactly once on every path, by `call`, `dip` or `compose` or by passing it to a word. A branch of an `if` cannot capture it as a local: leave it on the stack under the condition, and use it in both branches."
 
 open Firth.Elaborator.StackEffect in
 /-- A plain-language sentence and a repair hint for a checker diagnostic,
@@ -1402,7 +1412,7 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"`if`{inWord} needs a Bool condition under its two quotations, but the stack before it is {before}.",
         "Write `condition [ then-branch ] [ else-branch ] if`, where the condition is Bool, for example from `prim <` or `prim =`.")
   | "firth.type.unknown-type", _, _ =>
-      let types := s!"The types a stack effect can declare are {listing ((sourceTypes.take 5).map (s!"`{·}`"))}, and {listing ((sourceTypes.drop 5).map (s!"`{·}`"))} for effects."
+      let types := s!"The types a stack effect can declare are {listing ((sourceTypes.take 5).map (s!"`{·}`"))}, and {listing ((sourceTypes.drop 5).map (s!"`{·}`"))} for effects. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`."
       let place := match diagnostic.word with
         | some word => s!" in the stack effect of `{word}`"
         | none => ""

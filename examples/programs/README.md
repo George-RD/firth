@@ -100,8 +100,10 @@ takes and leaves:
 An input quotation runs on the caller's stack, below its own inputs. So
 `0 xs [ prim + ] each` works: the quotation adds each element to the `0` that
 lies below the inputs of `each`. It must leave the caller's stack with the
-same types in the same places. A quotation that takes or leaves another number
-of values, or other types, is refused where it is given, with
+same types in the same places. One that leaves some of its inputs alone fits
+too: `[ ]` fits `f:[ x:Int -- y:Int ]`. A quotation that adds or removes
+another number of values, or takes or leaves other types, is refused where it
+is given, with
 `firth.type.callback-mismatch` (`refused/callback-arity.firth`) or
 `firth.type.callback-changes-stack` (`refused/callback-stack-below.firth`).
 
@@ -127,7 +129,9 @@ costs nothing extra and stays a tail call. With `k` above 0 the call is not
 a tail call, and takes `k` more frames while it runs, so in a loop whose
 quotation runs for long, keep few locals live. `compose` of a quotation the
 word was given with one that takes or leaves another number of values costs a
-few steps more in the same way, when the result runs.
+few steps more in the same way, when the result runs. So does an `if` whose
+branches reach to different depths when the shallower one runs such a
+quotation, and a word given one that takes fewer values than it declares.
 
 ## Words written once for many types
 

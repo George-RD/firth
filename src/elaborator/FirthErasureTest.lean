@@ -121,7 +121,7 @@ private def expectErrorAt (word : WordDefinition) (expected : ErasureError → B
       if expected error then
         let actual := match error with
           | .duplicateLocal _ actual | .unboundLocal _ actual | .unsupportedCapture _ actual
-          | .missingStackValue actual _ | .linearCopy _ actual _ | .linearUnused _ actual
+          | .missingStackValue actual _ | .linearCopy _ actual .. | .linearUnused _ actual _
           | .unresolvedEffect _ actual | .effectUnderflow _ actual _ _ | .unsupportedLiteral actual
           | .unsupportedAtom _ actual | .usageMismatch _ actual
           | .untrackedStack _ actual _ | .hiddenLocal _ actual | .branchShape actual _ _ _ _ => actual
@@ -284,7 +284,7 @@ def main : IO Unit := do
     | [.locals _ [.word _ first, .word _ span] _] => (first, span)
     | _ => panic! "linear-copy fixture changed"
   expectErrorAt linearCopy (fun error => match error with
-    | .linearCopy name _ (some first) => name == "h" && first == linearCopyFirst
+    | .linearCopy name _ (some first) _ => name == "h" && first == linearCopyFirst
     | _ => false) linearCopySpan
 
   -- A linear local used in an inner block and again after it is used twice
@@ -296,7 +296,7 @@ def main : IO Unit := do
     | [.locals _ [_, .locals _ [.word _ first] _, .word _ second] _] => (first, second)
     | _ => panic! "across fixture changed"
   expectErrorAt across (fun error => match error with
-    | .linearCopy name _ (some first) => name == "h" && first == acrossFirst
+    | .linearCopy name _ (some first) _ => name == "h" && first == acrossFirst
     | _ => false) acrossSecond
   -- A name bound again by an enclosing block is another local: the inner
   -- `h` is the middle block's, and the outer `h` after it is used once.
@@ -352,7 +352,7 @@ def main : IO Unit := do
     | [.locals [binding] _ _] => binding.span
     | _ => panic! "linear-unused fixture changed"
   expectErrorAt linearUnused (fun error => match error with
-    | .linearUnused name _ => name == "h"
+    | .linearUnused name .. => name == "h"
     | _ => false) linearBindingSpan
 
   let explicitDrop ← parsed ": explicit-drop ( h:Handle^linear -- ) locals { h } { h drop } ;"
@@ -360,7 +360,7 @@ def main : IO Unit := do
     | [.locals _ [.word _ _, .atom _ span] _] => span
     | _ => panic! "explicit-drop fixture changed"
   expectErrorAt explicitDrop (fun error => match error with
-    | .linearUnused name _ => name == "h"
+    | .linearUnused name .. => name == "h"
     | _ => false) dropSpan
 
   let usage ← parsed ": usage ( h:Handle^linear -- ) locals { h } { h prim consume } ;"

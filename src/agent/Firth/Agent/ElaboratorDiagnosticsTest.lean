@@ -231,8 +231,27 @@ private def runQuotationMessageTests : IO Unit := do
       "only when it leaves the same types in the same places"),
     (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { g } { 1 [ g call ] apply } ;",
       "firth.linearity.callback-captures-linear",
-      "`apply` in `a` is given a quotation for `f` that must be used exactly once: it is a `^linear` parameter, or captured one or another linear value, but `apply` may run `f` any number of times, or never.",
+      "`apply` in `a` is given a quotation for `f` that must be used exactly once, because it is declared `^linear` or captured a linear value, but `apply` may run `f` any number of times, or never.",
       "use a word that declares its quotation `^linear`"),
+    (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ r:Int) apply ;",
+      "firth.linearity.callback-captures-linear",
+      "`apply` in `a` is given a quotation for `f` that must be used exactly once, because it is declared `^linear` or captured a linear value, but `apply` may run `f` any number of times, or never.", linearUse),
+    (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { x g } { x g apply } ;",
+      "firth.linearity.callback-captures-linear",
+      "`apply` in `a` is given a quotation for `f` that must be used exactly once, because it is declared `^linear` or captured a linear value, but `apply` may run `f` any number of times, or never.", linearUse),
+    (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { x g } { x g call g call } ;",
+      "firth.linearity.copy", "", linearUse),
+    (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { x g } { x g dup call } ;",
+      "firth.linearity.copy", "`dup` would copy `g`, which is linear.", linearUse),
+    (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { x g } { x } ;",
+      "firth.linearity.unconsumed-resource", "The linear local `g` is never used.", linearUse),
+    (": take (forall ρ; ρ s:Seq Int -- ρ) drop ;\n: a (forall ρ; ρ s:Seq Int^linear -- ρ) take ;",
+      "firth.linearity.usage-mismatch",
+      "`take` in `a` is given a linear value for an input that it may copy or drop.", "declares that input `^linear`"),
+    (": adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ]) locals { n } { [ n prim + ] } ;\n: a (forall ρ; ρ -- ρ r:Int s:Int) 3 adder locals { q } { 1 q apply 2 q apply } ;",
+      "firth.type.callback-mismatch",
+      "`apply` in `a` runs `f` on another stack than the one that the quotation it is given runs on.",
+      "make this code a word that takes the quotation as an input"),
     (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear b:Bool -- ρ r:Int) [ 1 swap call ] [ 2 ] if ;",
       "firth.type.branch-mismatch",
       "The two branches of `if` in `a` leave different stacks. Below the condition and the two quotations the stack is ρ [ ρ Int -- ρ Int ]^linear; the true branch leaves ρ Int and the false branch leaves ρ [ ρ Int -- ρ Int ]^linear Int.",
@@ -2049,7 +2068,7 @@ private def runSourceTypeTests : IO Unit := do
     "`a_b` is not a name: a name cannot contain `_`." "" 1 24
   -- `todo.unknown-base-type`'s program and its three planted types, and
   -- the target spelling `SeqInt`.
-  let typeHint := "The types a stack effect can declare are `Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, and `World`, `Handle` and `Bytes` for effects."
+  let typeHint := "The types a stack effect can declare are `Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, and `World`, `Handle` and `Bytes` for effects. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`."
   expectReport "a made-up type" ": main\n  (forall ρ; ρ s:Foo^many -- ρ n:Int^many)\n  drop 0 ;"
     "firth.type.unknown-type" "`Foo` in the stack effect of `main` is not a type." typeHint 2 18
   expectReport "Seq alone" ": main\n  (forall ρ; ρ cells:Seq^many -- ρ n:Int^many)\n  drop 0 ;"

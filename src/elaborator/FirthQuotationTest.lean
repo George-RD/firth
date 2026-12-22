@@ -97,8 +97,8 @@ private def refusal (source : String) : IO (String × Option String × List Stri
   match elaborateWith agentConfig (prelude ++ source) with
   | .failure (.stackEffect diagnostic :: _) =>
       pure (diagnostic.code, diagnostic.callback.bind (·.parameter), diagnostic.linearQuotations)
-  | .failure (.erasure _ (.linearCopy name _ _) :: _) => pure ("erasure copy", some name, [])
-  | .failure (.erasure _ (.linearUnused name _) :: _) => pure ("erasure unused", some name, [])
+  | .failure (.erasure _ (.linearCopy name ..) :: _) => pure ("erasure copy", some name, [])
+  | .failure (.erasure _ (.linearUnused name ..) :: _) => pure ("erasure unused", some name, [])
   | .failure (.erasure _ (.untrackedStack name _ _) :: _) => pure ("erasure untracked", some name, [])
   | result => fail s!"unexpected result for {source}: {repr result}"
 
@@ -119,6 +119,11 @@ private def runRefusalTests : IO Unit := do
         -- used many times is declared. (The reverse is accepted:
         -- `FirthGenericTest`.)
         (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { g } { 1 [ g call ] apply } ;",
+          ("firth.linearity.callback-captures-linear", some "f", ["g"])),
+        -- The word's own linear quotation, given for such an input.
+        (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ r:Int) apply ;",
+          ("firth.linearity.callback-captures-linear", some "f", ["g"])),
+        (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { x g } { x g apply } ;",
           ("firth.linearity.callback-captures-linear", some "f", ["g"])),
         -- A linear quotation used twice, or not at all, as a local.
         (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { g } { 1 g call g call } ;",
@@ -237,9 +242,74 @@ private def runResultTests : IO Unit := do
       ": adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ]) locals { n } { [ n prim + ] } ;"
     expectEq (← runWord source stack).1 [int 100, int expected] s!"result of {body}"
 
+/-- Quotations that take fewer or more values than another one they meet, or
+than the word they are given to declares, each run where the caller's stack
+is. -/
+private def runReachTests : IO Unit := do
+  let prelude :=
+    ": apply (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] -- ρ y:Int) call ;\n" ++
+    ": both (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ] -- ρ y:Int z:Int) locals { x f g } { x f call x g call } ;\n" ++
+    ": when (forall ρ; ρ x:Int p:[ x:Int -- b:Bool ] act:[ x:Int -- ] -- ρ) locals { x p act } { x p call [ x act call ] [ ] if } ;\n"
+  let f := "f:[ x:Int -- y:Int ]"
+  for (effect, body, stack, expected) in
+      -- Branches of different reach: one takes no value and runs `f`, the
+      -- other takes the 5 under the condition. 3 + 1 above the 5, or a copy.
+      [ (s!"ρ a:Int {f} c:Bool -- ρ r:Int s:Int", "locals { a f c } { a c [ 3 f call ] [ dup ] if }",
+          [int 9, int 5, increment, .literal (.bool true)], [int 9, int 5, int 4]),
+        (s!"ρ a:Int {f} c:Bool -- ρ r:Int s:Int", "locals { a f c } { a c [ 3 f call ] [ dup ] if }",
+          [int 9, int 5, increment, .literal (.bool false)], [int 9, int 5, int 5]),
+        -- The same two the other way round.
+        (s!"ρ a:Int {f} c:Bool -- ρ r:Int s:Int", "locals { a f c } { a c [ dup ] [ 3 f call ] if }",
+          [int 9, int 5, increment, .literal (.bool false)], [int 9, int 5, int 4]),
+        -- One takes two values, and the one that runs `f` takes one of them:
+        -- 7 and 5 + 1, or 7 - 5 and 1.
+        (s!"ρ a:Int {f} c:Bool -- ρ r:Int s:Int", "locals { a f c } { 7 a c [ f call ] [ prim - 1 ] if }",
+          [int 9, int 5, increment, .literal (.bool true)], [int 9, int 7, int 6]),
+        (s!"ρ a:Int {f} c:Bool -- ρ r:Int s:Int", "locals { a f c } { 7 a c [ f call ] [ prim - 1 ] if }",
+          [int 9, int 5, increment, .literal (.bool false)], [int 9, int 2, int 1]),
+        -- A quotation given to a word that declares a value it does not take:
+        -- 2 + 1 is computed and dropped, and the 5 is left as it was.
+        (s!"ρ a:Int {f} -- ρ r:Int", "locals { a f } { a [ 2 f call drop ] apply }",
+          [int 9, int 5, increment], [int 9, int 5]),
+        -- One that takes more than declared: the 7 becomes 8 and the 3 is
+        -- returned, with nothing, or an unused local, lying between.
+        ("ρ -- ρ r:Int s:Int u:Int", "7 1 locals { a } { 3 [ swap 1 prim + swap ] apply a }",
+          [int 9], [int 9, int 8, int 3, int 1]),
+        ("ρ -- ρ r:Int s:Int u:Int", "7 1 locals { a } { [ 3 [ swap 1 prim + swap ] apply ] call a }",
+          [int 9], [int 9, int 8, int 3, int 1]),
+        -- Two given together. The one that takes the 7 too makes it 8; `f`
+        -- takes only the 2 and leaves 3.
+        (s!"ρ {f} -- ρ k:Int r:Int s:Int", "locals { f } { 7 2 f [ swap 1 prim + swap ] both }",
+          [int 9, increment], [int 9, int 8, int 3, int 2]),
+        (s!"ρ {f} -- ρ k:Int r:Int s:Int", "locals { f } { 7 2 [ swap 1 prim + swap ] f both }",
+          [int 9, increment], [int 9, int 8, int 2, int 3]),
+        -- `[ drop 1 prim + ]` counts in the 0 below the value it is given,
+        -- when `p` holds of it: 5 < 6, and not 7 < 6.
+        ("ρ x:Int p:[ x:Int -- b:Bool ] -- ρ r:Int", "locals { x p } { 0 x p [ drop 1 prim + ] when }",
+          [int 9, int 5, .quotation (.cons (.lit (.int 6)) (.cons (.prim "<") .empty)) .many], [int 9, int 1]),
+        ("ρ x:Int p:[ x:Int -- b:Bool ] -- ρ r:Int", "locals { x p } { 0 x p [ drop 1 prim + ] when }",
+          [int 9, int 7, .quotation (.cons (.lit (.int 6)) (.cons (.prim "<") .empty)) .many], [int 9, int 0]) ] do
+    let source := s!"{prelude}: f (forall ρ; {effect}) {body} ;"
+    expectEq (← runWord source stack).1 expected s!"result of {body}"
+
+/-- The stack-operations warning counts what the author wrote. -/
+private def runWarningTests : IO Unit := do
+  for (body, expected) in
+      -- One stack operation at most in a row, and many moves once erased.
+      [ ("locals { a b f } { a f call b f call prim + a prim + b prim + }", []),
+        ("locals { a b f } { a b swap swap swap swap swap f call prim + }", ["STACK_JUGGLE"]),
+        -- Four are allowed, and a word between them starts again.
+        ("locals { a b f } { a b swap swap swap swap f call prim + }", []) ] do
+    match elaborateWith agentConfig s!": f (forall ρ; ρ a:Int b:Int f:[ x:Int -- y:Int ] -- ρ r:Int) {body} ;" with
+    | .success program =>
+        expectEq (program.words.flatMap (·.warnings.map (·.code))) expected s!"warnings of {body}"
+    | result => fail s!"{body} was refused: {repr result}"
+
 def main : IO Unit := do
   runReadingTests
   runRefusalTests
   runCostTests
   runResultTests
+  runReachTests
+  runWarningTests
   IO.println "quotation tests passed"

@@ -60,7 +60,14 @@ and locals on the stack at that point.
    otherwise run only on the stack of that moment, locals included.
 7. `compose` runs nothing, but what it makes runs one of its two quotations
    with values of the other's below. Where that one is anchored, erasure
-   first wraps it in a quotation that moves those values.
+   first wraps it in a quotation that moves those values. The same wrap is
+   used where an anchored quotation takes fewer values than will lie above
+   the caller's stack when it runs: one branch of an `if` whose other branch
+   takes more, and a quotation given to a word that declares a value it does
+   not take, or given with another that takes more.
+8. A quotation given to a word may take values below the ones the word
+   declares. The call then reaches those values too, so an unused local lying
+   among them is moved out of the way first.
 
 ## Consequences
 
