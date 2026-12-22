@@ -346,7 +346,14 @@ macro "data_side" : tactic => `(tactic| first
   | (runs_clear_nonarith; simp only [InInt64] at *; omega)
   | (runs_clear_nonarith; simp only [List.length_cons, List.length_nil]; omega)
   | rfl
-  | assumption)
+  | assumption
+  | (simp only [List.map_cons, List.map_nil, *]; rfl))
+
+/-- Proves a condition the hypotheses already settle. -/
+macro "data_fact" : tactic => `(tactic| first
+  | with_reducible assumption
+  | with_reducible rfl
+  | (runs_clear_nonarith; omega))
 
 open Lean Meta in
 /-- The elements of a list that computes. -/
@@ -356,6 +363,21 @@ private partial def listOf? (list : Expr) : MetaM (Option (List Expr)) := do
   if list.isAppOfArity ``List.cons 3 then
     return (← listOf? list.appArg!).map (list.appFn!.appArg! :: ·)
   return none
+
+open Lean Elab Tactic Meta in
+/-- Whether a fact is about another word than `name`: it is a dictionary entry of
+a word or a bound of a call, and names that word. Trying such a fact would have
+Lean compare two entries of the dictionary by unfolding it. -/
+private def namesAnother (name : Expr) (fact : Term) : TacticM Bool := withoutModifyingState do
+  let (_, _, type) ← forallMetaTelescope (← inferType (← elabTerm fact none true))
+  let type ← whnfR type
+  let named : Option Expr := if type.isAppOfArity ``Eq 3 then some (type.getArg! 1).appArg!
+    else if type.isAppOf ``RunsWithin then
+      ((type.getArg! 3).find? fun part => part.isAppOf ``Atom.word).map (·.appArg!)
+    else none
+  match named, name with
+  | some (.lit (.strVal found)), .lit (.strVal wanted) => return found != wanted
+  | _, _ => return false
 
 open Lean Elab Tactic Meta in
 /-- One step of a `Budget` goal, chosen by the next atom. It fails when that
@@ -386,13 +408,13 @@ elab "data_step" "[" facts:term,* "]" : tactic => withMainContext do
       return (← instantiateMVars (← hole.getType)).isAppOf ``Budget
     settle rest sides
   -- Applies `rule`, whose first goal is a bound that one of the facts gives.
-  let known (rule : Name) : TacticM Unit := do
+  let known (rule : Name) (facts : Array Term) : TacticM Unit := do
     let goal ← getMainGoal
     let saved ← saveState
     let attempt (fact : TSyntax `tactic) : TacticM Unit := do
       let head :: rest ← goal.apply (← mkConstWithFreshMVarLevels rule) | throwError "no goal"
       settle [rest.head!] (← evalTacticAt fact head)
-    for fact in facts.getElems do
+    for fact in facts do
       try
         attempt (← `(tactic| apply $fact))
         return
@@ -424,16 +446,19 @@ elab "data_step" "[" facts:term,* "]" : tactic => withMainContext do
     | some ``Atom.ifThenElse => evalTactic (← `(tactic| first
         | refine Budget.ifTrue (by first | rfl | decide | assumption) ?_
         | refine Budget.ifFalse (by first | rfl | decide | assumption) ?_
+        | refine Budget.ifTrue (decide_eq_true (by data_fact)) ?_
+        | refine Budget.ifFalse (decide_eq_false (by data_fact)) ?_
         | refine Budget.ifDecide (fun h => ?_) (fun h => ?_)
         | refine Budget.ifBool (fun h => ?_) (fun h => ?_)))
     | some ``Atom.word =>
+        let facts ← facts.getElems.filterM fun fact => return !(← namesAnother atom.appArg! fact)
         let saved ← saveState
-        for fact in facts.getElems do
+        for fact in facts do
           try
             evalTactic (← `(tactic| refine Budget.word $fact ?_))
             return
           catch _ => restoreState saved
-        known ``Budget.atom
+        known ``Budget.atom facts
     | some ``Atom.prim =>
         let key ← whnfD atom.appArg!
         let op := (← whnfD (key.getArg! 0)).getAppFn.constName?
@@ -487,11 +512,11 @@ elab "data_step" "[" facts:term,* "]" : tactic => withMainContext do
             | (refine Budget.rule (runs_text_len _ ?_) ?_ <;> try data_side)
             | (refine Budget.rule (runs_eq_at ?_ ?_ _) ?_ <;> try data_side)))
     | _ => throwError "data_step: no rule for {atom}"
-  else if args[2]!.isAppOf ``Program.append then known ``Budget.append
-  else known ``Budget.last
+  else if args[2]!.isAppOf ``Program.append then known ``Budget.append facts.getElems
+  else known ``Budget.last facts.getElems
 
 /-- Proves a `RunsWithin` or `Budget` goal by one step for each atom, splitting
-at each `if` that nothing settles. `facts` are bounds of the words the program
+at each `if` that the hypotheses do not settle. `facts` are bounds of the words the program
 calls and of programs it holds in variables, or dictionary entries of words to
 unfold. It leaves the goals it cannot close: the stack a path ends with, and
 the side conditions of a rule that need a proof. -/
