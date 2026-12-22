@@ -394,6 +394,21 @@ private def refusals : List Refusal :=
     ⟨": f (forall ρ; ρ -- ρ n:Int) { \"a\" } prim seq-int.len ;", "firth.type.primitive-input-mismatch", "prim seq-int.len", ["Seq Text"]⟩,
     ⟨item ++ ": f (forall ρ; ρ -- ρ i:Item) Item { 1 \"nut\" } ;", "firth.syntax.record-literal", "Item {", ["`Item.pack`"]⟩,
     -- The primitives that take any type of data.
+    ⟨": f (forall ρ; ρ -- ρ) [ prim = ] drop ;", "firth.type.undetermined-type-argument", "prim =", ["the `T` of `prim =` in `f`", "the values `prim =` is given"]⟩,
+    -- The arm `none` is right: it lacks a type only because `some` is wrong.
+    ⟨option ++ ": f (forall ρ; ρ o:Option Int -- ρ b:Bool) Option match { some { x } [ x 0 prim < x Option.some ] none [ Option.none ] } Option.is-some ;",
+      "firth.type.match-arm-mismatch", "none [ Option.none ]", ["`none` ends with 1 value more", "`some` with 2 values more"]⟩,
+    ⟨option ++ ": f (forall ρ; ρ o:Option Int -- ρ n:Int) Option match { some { x } [ prim seq.empty x prim seq.push 1 ] none [ prim seq.empty ] } prim seq.len ;",
+      "firth.type.match-arm-mismatch", "none [ prim seq.empty ]", ["`none` ends with 1 value more", "`some` with 2 values more"]⟩,
+    ⟨option ++ ": f (forall ρ; ρ o:Option Int -- ρ b:Bool) Option match { some { x } [ x ] none [ Option.none ] } Option.is-some ;",
+      "firth.type.match-arm-mismatch", "none [ Option.none ]", ["`some` leaves `ρ Int`"]⟩,
+    -- A name that is a word of the language is reported where it is declared,
+    -- and not where the operation is used, before it or after it.
+    ⟨"variant Answer { true maybe } : f (forall ρ; ρ -- ρ a:Answer) Answer.true ;", "firth.type.reserved-field-name", "true", ["a word of the language", "`yes`"]⟩,
+    ⟨": f (forall ρ; ρ i:It -- ρ n:Int) It.use ; record It { use:Int }", "firth.type.reserved-field-name", "use", ["a word of the language", "`use-field`"]⟩,
+    ⟨"variant Cmd { many other } : f (forall ρ; ρ -- ρ c:Cmd) Cmd.many ;", "firth.type.reserved-field-name", "many", ["`many-case`"]⟩,
+    ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ) Item.dup ;", "firth.name.unknown-field", "Item.dup", ["no field `dup`"]⟩,
+    ⟨": f (forall ρ; ρ -- ρ) inv.dup ;", "firth.syntax.invalid-name", "inv.dup", []⟩,
     ⟨": f (forall ρ; ρ -- ρ) prim seq.empty drop ;", "firth.type.undetermined-type-argument", "prim seq.empty", ["the `T` of `prim seq.empty` in `f`"]⟩,
     ⟨": f (forall ρ; ρ xs:Seq Text -- ρ ys:Seq Text) 1 prim seq.push ;", "firth.type.primitive-input-mismatch", "prim seq.push", ["`1` (Int)", "takes there (Text)"]⟩,
     ⟨": f (forall ρ; ρ xs:Seq Text -- ρ y:Int) 0 prim seq.at ;", "firth.type.declared-effect-mismatch", "(forall ρ; ρ xs:Seq Text -- ρ y:Int)", ["leaves ρ Text"]⟩,
@@ -756,6 +771,20 @@ private def runSizeTests : IO Unit := do
       s!"record Rx{i} \{ x:{if i == 0 then "Int" else s!"Rx{i - 1}"} }") ++ [f])) []
   each "a ring of 200 records" (lines ((List.range 200).map (fun i => s!"record Rx{i} \{ x:Rx{(i + 1) % 200} }") ++ [f]))
     (List.replicate 200 "firth.type.uninhabited-type")
+  -- A long name counts for more, so that no instance's name passes what the
+  -- kernel takes: 65,536 bytes. The type here has 511 records and 512 `Int`s.
+  let named (bytes : Nat) : String :=
+    let name := "P" ++ String.ofList (List.replicate (bytes - 1) 'p')
+    s!"record {name} A B \{ first:A second:B }\n: f (forall ρ; ρ -- ρ) 1 {(packs 9).replace "Pair" name} drop ;"
+  let longest ← instancesOf [("main.firth", named 60)]
+  let bytes := (longest.flatMap (·.2.map (·.1.utf8ByteSize))).foldl max 0
+  unless 30000 < bytes && bytes ≤ 65536 do fail s!"the longest name has {bytes} bytes"
+  each "names of 61 bytes" (named 61) ["firth.type.type-size"]
+  let letters (count : Nat) := String.ofList (List.replicate count 'a')
+  each "a field's name of 65,536 bytes" s!"record Re \{ {letters 65536}:Int }\n{f}" []
+  each "a field's name of 65,537 bytes" s!"record Re \{ {letters 65537}:Int }\n{f}" ["firth.type.name-too-long"]
+  each "a case's name of 65,537 bytes" s!"variant Va \{ {letters 65537} b }\n{f}" ["firth.type.name-too-long"]
+  each "a type's name of 65,537 bytes" s!"record R{letters 65536} \{ a:Int }\n{f}" ["firth.type.name-too-long"]
   let calls (count : Nat) : String := lines
     ["record Pair A B { a:A b:B }", ": p (forall ρ T; ρ x:T -- ρ o:Pair T T) locals { x } { x x Pair.pack } ;",
       s!": g (forall ρ; ρ -- ρ) 1 {" ".intercalate (List.replicate count "p")} drop ;"]

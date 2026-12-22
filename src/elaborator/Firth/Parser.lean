@@ -296,8 +296,13 @@ private def reserved (s : String) : Bool :=
 def reservedWord (name : String) : Bool := reserved name
 private def validWordName (s : String) : Bool := isWordName s && !reserved s
 
+/-- Whether `s` is a name with the names it is in before it. The last may be a
+word of the language after a type's name, as in `Answer.true`: no type has that
+operation, and the declaration, which may come later, is what is reported. -/
 private def validQualifiedName (s : String) : Bool :=
-  s.splitOn "." |>.all validWordName
+  match (s.splitOn ".").reverse with
+  | last :: type :: scopes => (validWordName last || (reserved last && type.front.isUpper)) && (type :: scopes).all validWordName
+  | parts => parts.all validWordName
 
 private partial def readWhile (pred : Char → Bool) (st : LexState) (acc : List Char) : List Char × LexState :=
   match st.chars with

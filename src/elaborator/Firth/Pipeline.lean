@@ -1427,8 +1427,9 @@ inside one of its arms, which the arm has on the stack the match gives it.
 
 Where such an error is found says little of whose it is, since the `if`s are
 checked from the inside out. So each arm is checked in the match's place, in
-the order of the source, and the first that fails by itself is at fault. When
-none does, the arms are compared, and the first that is not like most of them
+the order of the source, and the first that fails by itself is at fault. An arm
+that only lacks a type, as `none [ Option.none ]` may when nothing after the
+match says it, is not: the other arms give it one. When none fails, the arms are compared, and the first that is not like most of them
 is. -/
 private partial def matchError (config : PipelineConfig) (source : String) (words : List WordDefinition)
     (word : WordDefinition) (error : ErasureError ⊕ StackEffect.Diagnostic) :
@@ -1446,7 +1447,12 @@ private partial def matchError (config : PipelineConfig) (source : String) (word
       | some (.erasure _ error) => some (.inl error)
       | some (.stackEffect diagnostic) => some (.inr diagnostic)
       | _ => none)
-  let results := arms.map fun (name, span, items) => (name, span, checked items)
+  let undetermined : ErasureError ⊕ StackEffect.Diagnostic → Bool
+    | .inr diagnostic => diagnostic.code == "firth.type.undetermined-type-argument"
+    | .inl _ => false
+  let results := arms.map fun (name, span, items) =>
+    let (alone, inside) := checked items
+    (name, span, alone, inside.filter fun inside => undetermined error || !undetermined inside)
   let own := results.findSome? fun (name, span, result) => match result with
     | (alone, some inside) =>
         let at_ := placeOf inside

@@ -80,7 +80,8 @@ Which declarations have a value is decided once for a file, as a least fixpoint
 over the declarations and which of their parameters have one. Following the
 instances instead took time exponential in the number of declarations. A type
 of data has at most 1024 parts and arguments at most 32 deep
-(`firth.type.type-size`), since a chain of calls can double a type at each step.
+(`firth.type.type-size`), a name of more than 60 bytes counting once for each
+60, so that no instance has a longer name than the kernel takes, since a chain of calls can double a type at each step.
 The kernel's own check of a declaration bounds only the depth.
 
 A type holds data, so a generic word that puts a value of its variable `T` in
@@ -141,7 +142,8 @@ a type's argument, and carried to the callers as the need to copy is
 The codes that `dec.typed-records-and-variants` and
 `todo.data-declarations-and-match` do not name are, for declarations:
 `firth.type.operation-clash`, `firth.type.duplicate-type-parameter`,
-`firth.type.type-size`, `firth.type.recursion-limit`, and
+`firth.type.type-size`, `firth.type.name-too-long`,
+`firth.type.recursion-limit`, and
 `firth.syntax.invalid-type-parameter`, `malformed-type-declaration`,
 `member-separator`, `field-without-type`, `type-without-field`,
 `bracketed-type`, `malformed-payload`, `type-not-closed`,

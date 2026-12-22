@@ -128,8 +128,11 @@ eval README.
 
 ## Known gaps
 
-- No typed records or results yet (`todo.language-12-data-and-modules`).
-  Programs of several files work through `import` and `export`
+- Records and variants hold data only, not a quotation or the `World`. A proof
+  record cannot cover a word that names a declared type, and
+  `tools/loop/firth_run.py` does not read or print values of one; the `firth`
+  command does (`todo.data-declarations-and-match`).
+- Programs of several files work through `import` and `export`
   (`dec.multi-file-imports`), and the standard library is
   imported by name (`import "std:decimal.firth";`), not loaded automatically.
 - Input and output use standard streams, arguments and whole files; there is no
