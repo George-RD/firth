@@ -2676,8 +2676,8 @@ private def runWorldPrimitiveTests : IO Unit := do
       (": g ( w:World^linear -- w:World^linear ) prim io.read-line [ \"x\" prim io.write-out prim io.write-out ] [ drop ] if ;", 66, twoTexts),
       -- The `World`s match, and the mismatch is another value's
       -- (CodeRabbit on #283, and one with a linear quotation).
-      (": g ( spare:World w:World^linear n:Int -- spare:World w:World^linear n:Int^linear ) ;", 1, "copies or drops a value"),
-      (": g ( spare:World w:World^linear f:[ x:Int -- x:Int ] -- spare:World w:World^linear f:[ x:Int -- x:Int ]^linear ) ;", 1, "copies or drops a value"),
+      (": g ( spare:World w:World^linear n:Int -- spare:World w:World^linear n:Int^linear ) ;", 5, "leaves World World^linear Int, and one of these must be used exactly once"),
+      (": g ( spare:World w:World^linear f:[ x:Int -- x:Int ] -- spare:World w:World^linear f:[ x:Int -- x:Int ]^linear ) ;", 5, "leaves World World^linear [ Int -- Int ], and one of these must be used exactly once"),
       -- `World` alone is `^many`.
       (": g ( w:World -- w:World ) \"a\" prim io.write-out ;", 32, "Write `World^linear` in the word's stack effect")] do
     match elaboratePipeline pipelineContext source agentConfig with

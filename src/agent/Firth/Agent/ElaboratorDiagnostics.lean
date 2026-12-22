@@ -1497,8 +1497,11 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
         s!"Define it with `: {at_} (forall ρ; ρ in:Int^many -- ρ out:Int^many) ...;` or fix the spelling. Primitives are written with `prim`: {primitiveList}.")
   | "firth.name.unknown-primitive", _, _ =>
       (s!"`{at_}`{inWord} is not a primitive.", availablePrimitives)
-  | "firth.linearity.usage-mismatch", some _, some _ =>
-      if diagnostic.subject.isSome then
+  | "firth.linearity.usage-mismatch", some want, some got =>
+      if worldWithoutLinear want.1 got.1 then
+        (s!"`{at_}`{inWord} takes a `World^linear`, but it gets a `World` declared without `^linear`.",
+          "Write `World^linear` in the word's stack effect, as in `w:World^linear`. A type with no usage is `^many`, a value that may be copied and dropped, and the `World` may not.")
+      else if diagnostic.subject.isSome then
         (s!"`{at_}`{inWord} copies or drops a value that must be used exactly once.",
           "Linear values cannot be duplicated or dropped; pass them on instead.")
       else
@@ -1513,10 +1516,7 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"`{at_}`{inWord} joins two quotations that do not fit: the first leaves {side first.1 diagnostic.expected} where the second takes {side second.1 diagnostic.actual}.",
         "`f g compose` runs `f` and then `g`, so what `f` leaves has to be what `g` takes.")
   | "firth.linearity.usage-mismatch", _, _ =>
-      if expected.any fun want => actual.any fun got => worldWithoutLinear want.1 got.1 then
-        (s!"`{at_}`{inWord} takes a `World^linear`, but it gets a `World` declared without `^linear`.",
-          "Write `World^linear` in the word's stack effect, as in `w:World^linear`. A type with no usage is `^many`, a value that may be copied and dropped, and the `World` may not.")
-      else (s!"`{at_}`{inWord} copies or drops a value that must be used exactly once.",
+      (s!"`{at_}`{inWord} copies or drops a value that must be used exactly once.",
         "Linear values cannot be duplicated or dropped; pass them on instead.")
   | code, _, _ =>
       let detail := match diagnostic.expected, diagnostic.actual with
