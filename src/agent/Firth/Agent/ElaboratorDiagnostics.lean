@@ -1,5 +1,4 @@
 import agent.Firth.Agent.DiagnosticEnvelope
-import agent.Firth.Agent.WorldPrimitives
 import elaborator.Firth.Parser
 import elaborator.Firth.Erasure
 import elaborator.Firth.StackEffect
@@ -75,48 +74,21 @@ private def parseCauseData (error : Firth.Elaborator.ParseError) : Json :=
 private def definitionShape : String :=
   "A definition looks like `: name (forall ρ; ρ n:Int^many -- ρ r:Int^many) body;`."
 
-/-- The primitives the agent language accepts beyond the kernel's
-`surfacePrimitives`, each with its typing scheme: `send`, which threads the
-linear `World` past a `Handle` and `Bytes`. This is the one table of their
-schemes: `ElaborateAdapter.gammaTyping` and `gammaErasure` read their
-signatures from it. Its names are `worldPrimitives`
-(`worldPrimitiveSchemes_names`), which `Lowering.targetPrimitive` refuses. -/
-def worldPrimitiveSchemes : List (String × Firth.Elaborator.StackEffect.Scheme) :=
-  let row : Firth.Elaborator.StackEffect.AStack := .row (.rigid "ρ")
-  [("send",
-    { rowVariables := ["ρ"]
-      input := .snoc (.snoc (.snoc row (.con "World" [] .linear))
-        (.con "Handle" [] .linear)) (.con "Bytes" [] .linear)
-      output := .snoc row (.con "World" [] .linear) })]
-
-open Firth.Elaborator.StackEffect in
-/-- The types in a scheme stack, bottom to top, each without its usage. -/
-private def stackTypes (stack : AStack) : List AType :=
-  (stackValues stack).1.map (·.withUsage .many)
-
-/-- The base types a source stack effect may declare: the five value types a
-literal or a surface primitive gives (`Int`, `Bool`, `Seq Int`, `Seq Bool`,
-`Text`),
-then the nominal types `worldPrimitiveSchemes` threads (`World`, `Handle`,
-`Bytes`). The kernel's `Unit` is not one: no literal or primitive a program
-can write gives a `Unit` value (`dec.source-type-names`). -/
+/-- The base types a source stack effect may declare: the five a literal or a
+pure primitive gives (`Int`, `Bool`, `Seq Int`, `Seq Bool`, `Text`), and
+`World`, which the I/O primitives take and give back. The kernel's `Unit` is
+not one: no literal or primitive a program can write gives a `Unit` value
+(`dec.source-type-names`). -/
 def sourceTypes : List String :=
   let types : List Firth.Elaborator.StackEffect.AType :=
-    [.int, .bool, .seq .int, .seq .bool, .text] ++
-      (worldPrimitiveSchemes.flatMap fun entry =>
-        stackTypes entry.2.input ++ stackTypes entry.2.output).eraseDups
+    [.int, .bool, .seq .int, .seq .bool, .text, .con "World" [] .many]
   types.map Firth.Elaborator.StackEffect.renderType
 
-/-- The schemes are for exactly the `worldPrimitives`, in order: a scheme
-added without its name, or a name without its scheme, fails to build here. -/
-theorem worldPrimitiveSchemes_names : worldPrimitiveSchemes.map (·.1) = worldPrimitives := rfl
-
 /-- Every primitive a program can write: the kernel's `surfacePrimitives`,
-the one table the elaborator, the reference and the compiler share, then
-`worldPrimitives`. Hints list these, so they cannot fall behind the
-language. -/
+the one table the elaborator, the reference and the compiler share. Hints
+list these, so they cannot fall behind the language. -/
 def languagePrimitives : List String :=
-  Firth.Interpreter.surfacePrimitives.map (·.1) ++ worldPrimitives
+  Firth.Interpreter.surfacePrimitives.map (·.1)
 
 /-- `languagePrimitives` as a program writes them. -/
 def primitiveList : String :=
@@ -572,6 +544,7 @@ def primitiveRoles : String → Option (List String)
   | "seq-int.at" | "seq-bool.at" => some ["the sequence", "the index"]
   | "seq-int.push" | "seq-bool.push" => some ["the sequence", "the value pushed"]
   | "text.slice" => some ["the text", "the start", "the end"]
+  | "io.write-file" => some ["the World", "the path", "the contents"]
   | _ => none
 
 /-- `primitiveRoles` for an operation as a report writes it, `` `prim seq-int.set` ``. -/
@@ -781,6 +754,9 @@ private def erasureExplanation (code name : String) (params : Json) : String × 
         "Use the local before running that quotation, or pass the value through the stack explicitly. Quotations written inline with a fixed effect, like `[ 1 prim + ] call`, are fine.")
   | "firth.name.unresolved-effect" =>
       (s!"`prim {name}` is not a primitive.", availablePrimitives)
+  | "firth.linearity.usage-mismatch" =>
+      (s!"`{name}` gets a linear value for an input that takes a `^many` one.",
+        "The value is one that must be used exactly once, usually the `World`, in the place of another. Check the order of the values before it: an `io` primitive takes the `World` from below its other inputs.")
   | "firth.linearity.copy" =>
       let first := match (params.getObjValAs? Nat "first_line").toOption,
           (params.getObjValAs? Nat "first_column").toOption with
@@ -1268,7 +1244,7 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"`if`{inWord} needs a Bool condition under its two quotations, but the stack before it is {before}.",
         "Write `condition [ then-branch ] [ else-branch ] if`, where the condition is Bool, for example from `prim <` or `prim =`.")
   | "firth.type.unknown-type", _, _ =>
-      let types := s!"The types a stack effect can declare are {listing ((sourceTypes.take 5).map (s!"`{·}`"))}, and {listing ((sourceTypes.drop 5).map (s!"`{·}`"))} for effects."
+      let types := s!"The types a stack effect can declare are {listing ((sourceTypes.take 5).map (s!"`{·}`"))}, and `World`, written `World^linear`, for input and output."
       let place := match diagnostic.word with
         | some word => s!" in the stack effect of `{word}`"
         | none => ""

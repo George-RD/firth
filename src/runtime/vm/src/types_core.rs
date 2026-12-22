@@ -411,50 +411,215 @@ pub const VM_ADMISSION: AdmissionLabel = AdmissionLabel {
     patch_admission: "external-verifier-unauthenticated",
 };
 
+/// The operands of a primitive, for its handler: the same handlers run on
+/// the stacks of both executors.
 pub struct PrimitiveContext<'a> {
-    stack: &'a mut Vec<Slot>,
+    stack: ContextStack<'a>,
+}
+
+enum ContextStack<'a> {
+    /// The conformance executor's whole stack. It has kept a copy.
+    Conformance(&'a mut Vec<Slot>),
+    /// The production executor's stack, whose values may be shared. A handler
+    /// reaches nothing below `floor`, where its own operands start.
+    Production {
+        stack: &'a mut Vec<ProdSlot>,
+        floor: usize,
+        /// `ProductionReport::copied_bytes`.
+        copied: &'a mut u64,
+    },
+}
+
+/// The bytes of a registry value, as a handler takes them: the conformance
+/// executor's own copy, or the production executor's shared ones. Reading
+/// them copies nothing; `PrimitiveContext::writable` gives them to be changed.
+enum Payload {
+    Owned(Vec<u8>),
+    Shared(Rc<Vec<u8>>),
+}
+
+impl core::ops::Deref for Payload {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::Shared(bytes) => bytes,
+        }
+    }
 }
 
 impl PrimitiveContext<'_> {
     pub fn pop_int(&mut self) -> Result<i64, VmError> {
-        pop_int_from(self.stack)
+        match &mut self.stack {
+            ContextStack::Conformance(stack) => pop_int_from(stack),
+            ContextStack::Production { .. } => match self.pop_shared()? {
+                ProdSlot::Int(value) => Ok(value),
+                slot => Err(wrong_operand(&slot)),
+            },
+        }
     }
 
     pub fn push_int(&mut self, value: i64) -> Result<(), VmError> {
-        reserve(self.stack, 1)?;
-        self.stack.push(Slot::Value(Value::Int(value)));
-        Ok(())
+        match &mut self.stack {
+            ContextStack::Conformance(stack) => {
+                push_reserved(stack, Slot::Value(Value::Int(value)))
+            }
+            ContextStack::Production { stack, .. } => push_reserved(stack, ProdSlot::Int(value)),
+        }
     }
 
     pub fn push_bool(&mut self, value: bool) -> Result<(), VmError> {
-        reserve(self.stack, 1)?;
-        self.stack.push(Slot::Value(Value::Bool(value)));
-        Ok(())
+        match &mut self.stack {
+            ContextStack::Conformance(stack) => {
+                push_reserved(stack, Slot::Value(Value::Bool(value)))
+            }
+            ContextStack::Production { stack, .. } => push_reserved(stack, ProdSlot::Bool(value)),
+        }
     }
 
     pub fn pop_bool(&mut self) -> Result<bool, VmError> {
-        match self.stack.pop().ok_or(VmError::StackFault)? {
-            Slot::Value(Value::Bool(value)) => Ok(value),
-            Slot::Value(_) => Err(VmError::TypeFault),
-            Slot::WorldMarker => Err(VmError::ResourceFault),
+        match &mut self.stack {
+            ContextStack::Conformance(stack) => match stack.pop().ok_or(VmError::StackFault)? {
+                Slot::Value(Value::Bool(value)) => Ok(value),
+                Slot::Value(_) => Err(VmError::TypeFault),
+                Slot::WorldMarker => Err(VmError::ResourceFault),
+            },
+            ContextStack::Production { .. } => match self.pop_shared()? {
+                ProdSlot::Bool(value) => Ok(value),
+                slot => Err(wrong_operand(&slot)),
+            },
         }
     }
 
-    /// Pops a registry value with `tag`, returning its canonical bytes.
+    /// Pops a registry value with `tag`, returning its canonical bytes. On
+    /// the production executor this copies them if the value is shared.
     pub fn pop_primitive(&mut self, tag: u64) -> Result<Vec<u8>, VmError> {
-        match self.stack.pop().ok_or(VmError::StackFault)? {
-            Slot::Value(Value::PrimitiveValue { tag: found, bytes }) if found == tag => Ok(bytes),
-            Slot::Value(_) => Err(VmError::TypeFault),
-            Slot::WorldMarker => Err(VmError::ResourceFault),
-        }
+        let mut payload = self.take_payload(tag)?;
+        Ok(core::mem::take(self.writable(&mut payload, 0)?))
     }
 
     pub fn push_primitive(&mut self, tag: u64, bytes: Vec<u8>) -> Result<(), VmError> {
-        reserve(self.stack, 1)?;
-        self.stack
-            .push(Slot::Value(Value::PrimitiveValue { tag, bytes }));
-        Ok(())
+        self.push_payload(tag, Payload::Owned(bytes))
     }
+
+    /// Pops a registry value with `tag` without copying its bytes.
+    fn take_payload(&mut self, tag: u64) -> Result<Payload, VmError> {
+        match &mut self.stack {
+            ContextStack::Conformance(stack) => match stack.pop().ok_or(VmError::StackFault)? {
+                Slot::Value(Value::PrimitiveValue { tag: found, bytes }) if found == tag => {
+                    Ok(Payload::Owned(bytes))
+                }
+                Slot::Value(_) => Err(VmError::TypeFault),
+                Slot::WorldMarker => Err(VmError::ResourceFault),
+            },
+            ContextStack::Production { .. } => match self.pop_shared()? {
+                ProdSlot::Prim { tag: found, bytes } if found == tag => Ok(Payload::Shared(bytes)),
+                slot => Err(wrong_operand(&slot)),
+            },
+        }
+    }
+
+    fn push_payload(&mut self, tag: u64, payload: Payload) -> Result<(), VmError> {
+        match &mut self.stack {
+            ContextStack::Conformance(stack) => {
+                let bytes = match payload {
+                    Payload::Owned(bytes) => bytes,
+                    Payload::Shared(bytes) => Rc::unwrap_or_clone(bytes),
+                };
+                push_reserved(stack, Slot::Value(Value::PrimitiveValue { tag, bytes }))
+            }
+            ContextStack::Production { stack, .. } => {
+                let bytes = match payload {
+                    Payload::Owned(bytes) => Rc::new(bytes),
+                    Payload::Shared(bytes) => bytes,
+                };
+                push_reserved(stack, ProdSlot::Prim { tag, bytes })
+            }
+        }
+    }
+
+    /// The bytes of `payload`, to be changed, with room for `additional`
+    /// more. Bytes that another value holds too are copied first, so that
+    /// value does not change.
+    fn writable<'p>(
+        &mut self,
+        payload: &'p mut Payload,
+        additional: usize,
+    ) -> Result<&'p mut Vec<u8>, VmError> {
+        let bytes = match payload {
+            Payload::Owned(bytes) => bytes,
+            Payload::Shared(shared) => {
+                if Rc::get_mut(shared).is_none() {
+                    let size = shared
+                        .len()
+                        .checked_add(additional)
+                        .ok_or(VmError::AllocationFailure)?;
+                    *shared = Rc::new(self.copy_of(shared, size)?);
+                }
+                // Held once now, so this copies nothing.
+                Rc::make_mut(shared)
+            }
+        };
+        reserve(bytes, additional)?;
+        Ok(bytes)
+    }
+
+    /// The bytes of `payload` from `start` to `end`, which are inside it:
+    /// cut down in place, or copied out of bytes another value holds too.
+    fn slice(
+        &mut self,
+        mut payload: Payload,
+        start: usize,
+        end: usize,
+    ) -> Result<Payload, VmError> {
+        if let Payload::Shared(shared) = &mut payload
+            && Rc::get_mut(shared).is_none()
+        {
+            return Ok(Payload::Owned(
+                self.copy_of(&shared[start..end], end - start)?,
+            ));
+        }
+        let bytes = self.writable(&mut payload, 0)?;
+        bytes.truncate(end);
+        bytes.drain(..start);
+        Ok(payload)
+    }
+
+    /// A counted copy of `bytes`, with room for `capacity`.
+    fn copy_of(&mut self, bytes: &[u8], capacity: usize) -> Result<Vec<u8>, VmError> {
+        let mut copy = Vec::new();
+        reserve(&mut copy, capacity)?;
+        copy.extend_from_slice(bytes);
+        if let ContextStack::Production { copied, .. } = &mut self.stack {
+            **copied = copied.saturating_add(bytes.len() as u64);
+        }
+        Ok(copy)
+    }
+
+    /// Pops one of the handler's own operands off the production stack.
+    fn pop_shared(&mut self) -> Result<ProdSlot, VmError> {
+        match &mut self.stack {
+            ContextStack::Production { stack, floor, .. } if stack.len() > *floor => {
+                stack.pop().ok_or(VmError::StackFault)
+            }
+            _ => Err(VmError::StackFault),
+        }
+    }
+}
+
+/// The fault of a handler that finds `slot` where it expects another type.
+fn wrong_operand(slot: &ProdSlot) -> VmError {
+    match slot {
+        ProdSlot::World => VmError::ResourceFault,
+        _ => VmError::TypeFault,
+    }
+}
+
+fn push_reserved<S>(stack: &mut Vec<S>, slot: S) -> Result<(), VmError> {
+    reserve(stack, 1)?;
+    stack.push(slot);
+    Ok(())
 }
 
 pub type PrimitiveHandler = for<'a> fn(&mut PrimitiveContext<'a>) -> Result<(), VmError>;

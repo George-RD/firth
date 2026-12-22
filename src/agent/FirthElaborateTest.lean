@@ -40,9 +40,9 @@ private def quotationCall : String :=
 private def increment : String :=
   ": increment\n  (forall ρ; ρ n:Int^many -- ρ result:Int^many)\n  1 prim +;\n"
 
-private def sendOnce : String :=
-  ": send-once\n  (forall ρ; ρ w:World^linear h:Handle^linear b:Bytes^linear\n"
-    ++ "    -- ρ w2:World^linear)\n  locals { h b } { h b prim send };\n"
+private def writeOnce : String :=
+  ": write-once\n  (forall ρ; ρ w:World^linear t:Text^many\n"
+    ++ "    -- ρ w2:World^linear)\n  locals { w t } { w t prim io.write-out };\n"
 
 def main : IO Unit := do
   expectContains "a checked source elaborates" (request literalInt) "\"status\":\"success\""
@@ -73,9 +73,9 @@ def main : IO Unit := do
   expectContains "the plus primitive resolves" (request increment) "\"status\":\"success\""
   expectContains "a row-polymorphic word keeps its binder" (request increment)
     "\"row_variables\":[\"ρ\"]"
-  expectContains "the world-threading primitive resolves" (request sendOnce)
+  expectContains "the world-threading primitive resolves" (request writeOnce)
     "\"status\":\"success\""
-  expectContains "a linear item keeps its usage" (request sendOnce) "\"usage\":\"linear\""
+  expectContains "a linear item keeps its usage" (request writeOnce) "\"usage\":\"linear\""
 
   -- Failure is structured diagnostics, never a Lean representation.
   expectContains "a type error is reported as a diagnostic"

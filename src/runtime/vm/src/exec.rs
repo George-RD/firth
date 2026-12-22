@@ -8,7 +8,7 @@ use std::io::Write;
 
 use firth_vm::{
     Host, HostError, ProductionLimits, ProductionReport, ProductionStatus, ProgramType, RealHost,
-    Value, VmError, decode, default_registry, execute_production_world, program_type,
+    Value, VmError, decode, default_registry, execute_production_program, program_type,
 };
 
 use crate::{EXIT_OUTPUT_CLOSED, EXIT_TOOL_FAILURE, read_bounded};
@@ -92,7 +92,7 @@ pub fn exec(args: &[OsString]) -> u8 {
             return EXIT_HOST_ERROR;
         }
     };
-    let report = execute_production_world(
+    let report = execute_production_program(
         &image,
         entry,
         &default_registry(),

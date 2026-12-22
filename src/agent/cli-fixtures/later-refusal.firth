@@ -2,6 +2,4 @@
 \ compiled only the first word would miss it.
 : main ( -- n:Int^many ) 1 ;
 
-: deliver
-  ( w:World^linear h:Handle^linear b:Bytes^linear -- w:World^linear )
-  prim send ;
+: too-large ( -- n:Int^many ) 9223372036854775808 ;

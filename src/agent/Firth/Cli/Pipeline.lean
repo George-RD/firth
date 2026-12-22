@@ -38,7 +38,7 @@ open Firth.Cli.Compare
 def languageVersion : String := Firth.Agent.Elaborate.languageVersion
 def gammaVersion : String := Firth.Agent.Elaborate.gammaVersion
 def targetVersion : String := Firth.Compiler.Compile.targetVersion
-def imageFormatVersion : Nat := 1
+def imageFormatVersion : Nat := Firth.Compiler.Target.imageVersion
 def targetGammaVersion : Nat := Firth.Compiler.TargetRun.targetGammaVersion
 
 /-- A program read from disk: the root file and the files it imports. -/
@@ -310,14 +310,118 @@ def validateInitialStack (elaboration : Json) (entry : String) (stack : List Jso
     result := result.push value
   pure result.toList
 
+/-- Makes a fresh directory, mode 0700, under `$TMPDIR` (else `$TMP`, else
+`$TEMP`, else `/tmp`) with `mktemp -d`, which creates it atomically.
+`IO.FS.createTempDir` is not used: in Lean 4.30 it crashes the process
+(SIGSEGV) when the base directory does not exist. -/
+def makeTempDir : IO System.FilePath := do
+  let mut base := "/tmp"
+  for name in ["TEMP", "TMP", "TMPDIR"] do
+    if let some value ← IO.getEnv name then
+      if !value.isEmpty then base := value
+  -- `--` keeps a base starting with `-` from being read as an option.
+  let args : IO.Process.SpawnArgs := { cmd := "mktemp", args := #["-d", "--", s!"{base}/firth.XXXXXX"] }
+  let out ← try IO.Process.output args
+    catch error => toolError s!"firth-vm: cannot make a temporary directory: {error}"
+  -- Only the final newline is mktemp's; a base may start with a space.
+  let path := if out.stdout.endsWith "\n" then out.stdout.dropEnd 1 |>.toString else out.stdout
+  if out.exitCode != 0 || path.isEmpty then
+    let said := (out.stderr.splitOn "\n").filter (!·.trimAscii.isEmpty)
+    let reason := (said.getLast?.getD s!"mktemp exited with {out.exitCode}").trimAscii.toString
+    toolError s!"firth-vm: cannot make a temporary directory: {reason}"
+  pure path
+
+/-! ## Programs: entries that take the world -/
+
+/-- What a program leaves above the `World`. -/
+inductive ProgramType where
+  /-- Nothing: its exit status is 0. -/
+  | plain
+  /-- An `Int`, its exit status. -/
+  | withStatus
+
+private def worldItem : Json :=
+  Json.mkObj [("kind", .str "base"), ("name", .str "World"), ("usage", .str "linear")]
+
+/-- The items of a word's declared inputs and outputs, bottom to top. -/
+private def boundaries (elaboration : Json) (entry : String) : List Json × List Json :=
+  let declared := (((member elaboration "erased_word_types").bind asArray?).getD []).find?
+    fun item => member item "word" == some (.str entry)
+  let side (key : String) : List Json :=
+    (((declared.bind (member · "type")).bind (member · key)).bind (member · "items")).bind asArray?
+      |>.getD []
+  (side "input", side "output")
+
+/-- Whether an entry takes a `World`, as only a run over a world can give it. -/
+def takesWorld (elaboration : Json) (entry : String) : Bool :=
+  (boundaries elaboration entry).1.any (member · "name" == some (.str "World"))
+
+/-- The type a program has (`target-spec.md`, "Running a program"), or why
+the entry, which takes a `World`, is not one. -/
+def programType (elaboration : Json) (entry : String) : Except String ProgramType :=
+  let (input, output) := boundaries elaboration entry
+  if input == [worldItem] && output == [worldItem] then .ok .plain
+  else if input == [worldItem] && output == [worldItem, base "Int"] then .ok .withStatus
+  else .error s!"`{entry}` takes a World but is not a program, which has the type `( World^linear -- World^linear )` or, to return an exit status, `( World^linear -- World^linear Int )`"
+
+/-- The shell script that runs a program: `$1` is the temporary directory,
+which holds the image, `$2` the VM and the rest the VM's arguments. The image
+is opened and the directory removed before the VM starts, so nothing is left
+behind however the run ends. The VM then takes the shell's place, with
+`firth`'s own standard input, output and error. 125 says the image could not
+be opened; a program's own status is at most 63.
+
+A closed standard output is replaced by a pipe that nobody reads: Rust's
+start-up would open `/dev/null` there, and the program's output would be lost
+with status 0. A write to the pipe fails, so the VM ends with 141, and a
+program that writes nothing keeps its status. (The test copies the stream to
+another number, since `dash` lets `>&1` pass when 1 is closed.) -/
+def programScript : String :=
+  "exec 3<\"$1/image\" || exit 125\n" ++
+  "if ! (: 4>&1) 2>/dev/null; then\n" ++
+  "  mkfifo -- \"$1/closed\" && exec 4<>\"$1/closed\" 1>\"$1/closed\" 4>&- || exit 125\nfi\n" ++
+  "rm -rf -- \"$1\"\nvm=$2\nshift 2\nexec \"$vm\" \"$@\"\n"
+
+/-- Runs a compiled program with `firth-vm exec` on the process's own streams
+and returns its exit status. Nothing limits it but `--fuel`: a program may
+wait for its input as long as it likes. -/
+def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List String) :
+    IO UInt32 := do
+  let program := (member compiled "target_program").getD .null
+  let image ← match Firth.Compiler.TargetRun.programImage program with
+    | .ok image => pure image
+    | .error error => toolError s!"the compiled program cannot be written as an image: {error}"
+  let some entry := (member program "entry").bind asStr? | toolError "compile: malformed target program"
+  let dir ← makeTempDir
+  let child ← try
+      IO.FS.writeBinFile (dir / "image") image
+      IO.Process.spawn { cmd := "/bin/sh", args :=
+        #["-c", programScript, "firth-vm", dir.toString, vm, "exec", "/dev/fd/3", "--entry", entry] ++
+          (match fuel with | some n => #["--fuel", toString n] | none => #[]) ++ #["--"] ++ args.toArray }
+    catch error =>
+      try IO.FS.removeDirAll dir catch _ => pure ()
+      toolError s!"firth-vm: cannot start the program: {error}"
+  let status ← child.wait
+  match status with
+  -- `firth` has already checked what these two report, so they mean that this
+  -- VM does not fit this compiler. The VM has said what it refused.
+  | 64 | 65 => toolError s!"firth-vm ({vm}) refused the image `firth` made for it; it may be an older build"
+  | 125 => toolError "firth-vm: the image could not be opened"
+  | 126 | 127 => toolError s!"firth-vm: {vm} could not be started"
+  | _ => pure status
+
+/-- The largest request the VM reads (`MAX_INPUT_BYTES`). -/
+def maxRequestBytes : Nat := 1024 * 1024
+
 /-- The `firth.vm-run.v2` request, which the target semantics also takes. -/
-def vmRequest (compiled : Json) (stack : List Json) (fuel : Nat) (requestId : String) : String :=
-  (Json.mkObj [("request_id", .str requestId),
+def vmRequest (compiled : Json) (stack : List Json) (fuel : Nat) (requestId : String)
+    (world : Option Json := none) : String :=
+  (Json.mkObj ((world.map (("world", ·))).toList ++ [("request_id", .str requestId),
     ("target_program", (member compiled "target_program").getD .null),
     ("initial_stack", .arr stack.toArray),
     ("image", Json.mkObj [("image_version", (imageFormatVersion : Json)),
       ("gamma_version", (targetGammaVersion : Json))]),
-    ("gamma_version", .str gammaVersion), ("fuel", (fuel : Json))]).compress
+    ("gamma_version", .str gammaVersion), ("fuel", (fuel : Json))])).compress
 
 /-- The `vm-run` request for the VM's production executor
 (`target-spec.md`, "Production executor"), which `firth run` uses: no trace
@@ -431,27 +535,6 @@ def vmScript : String :=
   "{ read _ <&3; rm -rf -- \"$6\"; kill -KILL 0; } &\n" ++
   "\"$1\" vm-run <\"$2\" >\"$3\" 2>\"$4\" 3<&-\n" ++
   ": >\"$5.$?\"\nread _ || :\n"
-
-/-- Makes a fresh directory, mode 0700, under `$TMPDIR` (else `$TMP`, else
-`$TEMP`, else `/tmp`) with `mktemp -d`, which creates it atomically.
-`IO.FS.createTempDir` is not used: in Lean 4.30 it crashes the process
-(SIGSEGV) when the base directory does not exist. -/
-def makeTempDir : IO System.FilePath := do
-  let mut base := "/tmp"
-  for name in ["TEMP", "TMP", "TMPDIR"] do
-    if let some value ← IO.getEnv name then
-      if !value.isEmpty then base := value
-  -- `--` keeps a base starting with `-` from being read as an option.
-  let args : IO.Process.SpawnArgs := { cmd := "mktemp", args := #["-d", "--", s!"{base}/firth.XXXXXX"] }
-  let out ← try IO.Process.output args
-    catch error => toolError s!"firth-vm: cannot make a temporary directory: {error}"
-  -- Only the final newline is mktemp's; a base may start with a space.
-  let path := if out.stdout.endsWith "\n" then out.stdout.dropEnd 1 |>.toString else out.stdout
-  if out.exitCode != 0 || path.isEmpty then
-    let said := (out.stderr.splitOn "\n").filter (!·.trimAscii.isEmpty)
-    let reason := (said.getLast?.getD s!"mktemp exited with {out.exitCode}").trimAscii.toString
-    toolError s!"firth-vm: cannot make a temporary directory: {reason}"
-  pure path
 
 /-- Whether the file at `path` is missing, a regular file, or something else
 (a FIFO, say, which would block a reader). Symbolic links are followed. -/
@@ -590,20 +673,31 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeo
 def runTarget (request requestId : String) : IO Json :=
   runAdapter "target-run" requestId (Firth.Compiler.TargetRun.runRequest request)
 
-/-- Runs the reference interpreter on the entry word's checked body. -/
+/-- Runs the reference interpreter on the entry word's checked body. It takes
+the `world` on its starting stack, and shows its state on the final one; the
+answer returned here has the marker there, as the other executors' do, since
+the state is in `world_observation` too. -/
 def runReference (dictionary : Json) (entry : String) (stack : List Json) (fuel : Nat)
-    (requestId : String) : IO Json := do
+    (requestId : String) (world : Option Json := none) : IO Json := do
+  let marker := Json.mkObj [("kind", .str "world")]
+  let stack := (world.map (marker.setObjVal! "state" ·)).toList ++ stack
   let some word := member dictionary entry | toolError s!"entry: unknown checked word {entry}"
   let kernel := word.setObjVal! "gamma_version" (.str gammaVersion)
   let request := Json.mkObj [("request_id", .str requestId), ("checked_kernel", kernel),
     ("initial_stack", .arr stack.toArray), ("dictionary", dictionary),
     ("gamma_version", .str gammaVersion), ("fuel", (fuel : Json))]
-  runAdapter "reference-run" requestId (Firth.ReferenceRun.runRequest request.compress)
+  let observation ← runAdapter "reference-run" requestId (Firth.ReferenceRun.runRequest request.compress)
+  match (member observation "stack").bind asArray? with
+  | some items =>
+      pure (observation.setObjVal! "stack" (.arr (items.map fun item =>
+        if world.isSome && hasExactly item ["kind", "state"] && member item "kind" == some (.str "world")
+        then marker else item).toArray))
+  | none => pure observation
 
 /-- The status every executor must answer with: a run finished or trapped,
 with a `stack` array, `trap` null on success and a fault name on a trap, and
 the other members the comparison reads. -/
-def expectRun (label : String) (observation : Json) : IO Unit := do
+def expectRun (label : String) (observation : Json) (worlds : Bool := false) : IO Unit := do
   match member observation "status" with
   | some (.str "success") | some (.str "trap") => pure ()
   | some (.str "unsupported") => if label == "target-run" then return else
@@ -613,7 +707,7 @@ def expectRun (label : String) (observation : Json) : IO Unit := do
     toolError s!"{label}: the answer has no `stack` array"
   -- A malformed value on the final stack is a tool failure, not a
   -- disagreement; a quotation is left for the comparison.
-  if let .error error := validateTerminalStack ((member observation "stack").getD .null) label then
+  if let .error error := validateTerminalStack ((member observation "stack").getD .null) label worlds then
     toolError error
   match member observation "status", member observation "trap" with
   | some (.str "success"), some .null => pure ()
@@ -622,7 +716,7 @@ def expectRun (label : String) (observation : Json) : IO Unit := do
   | _, _ => toolError s!"{label}: a trap with no fault name in `trap`"
   -- What the comparison reads, so that a malformed answer is a tool failure
   -- rather than a disagreement: from the VM and the reference a `trace`
-  -- array and a `world_observation`; from the VM and the target semantics a
+  -- array; from all three a `world_observation`; from the VM and the target semantics a
   -- `trap_subcode`; and the `cost` members each reports, as non-negative
   -- integers.
   let traced := label != "target-run"
@@ -634,14 +728,13 @@ def expectRun (label : String) (observation : Json) : IO Unit := do
       else (targetEventFields, ["cost", "kernel_cost"])
     if let .error error := validateTrace (member observation "trace") fields charges label then
       toolError error
-  if traced && (member observation "world_observation").isNone then
+  if (member observation "world_observation").isNone then
     toolError s!"{label}: the answer has no `world_observation`"
-  -- The world observation's form, `states` from both. Whether it shows an
-  -- effect is for the comparison.
-  if traced then
-    let world := (member observation "world_observation").getD .null
-    if !(hasExactly world ["states"] && ((member world "states").bind asArray?).isSome) then
-      toolError s!"{label}: the `world_observation` is not an object holding a `states` array"
+  -- The world observation's form, `states` from all three. What it holds is
+  -- for the comparison.
+  let world := (member observation "world_observation").getD .null
+  if !(hasExactly world ["states"] && ((member world "states").bind asArray?).isSome) then
+    toolError s!"{label}: the `world_observation` is not an object holding a `states` array"
   if label != "reference-run" then
     match member observation "trap_subcode" with
     | some (.str _) | some .null => pure ()

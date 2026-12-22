@@ -7,8 +7,7 @@
 // stack before every instruction so it can roll a failed one back, records a
 // trace and allocates a cost record per step. This one resolves words and
 // primitives to indices once at load, keeps its frames on a heap stack,
-// moves values instead of cloning them where the program cannot tell the
-// difference, and counts cost as numbers. It is trusted and tested against
+// moves or shares values instead of cloning them, and counts cost as numbers. It is trusted and tested against
 // the conformance executor (`tests_production.rs`, and every unit test that
 // runs an image, through the cross-check in `execute_diagnostic_entry`). It is
 // not proved: the Lean theorems are about the target semantics, which the
@@ -17,8 +16,8 @@
 // A fault is reported with the stack as it was before the faulting
 // instruction, as the conformance executor reports it. Instead of copying the
 // stack, each instruction validates first and mutates second; a primitive
-// whose handler may fail after taking its inputs gets a constant-time guard
-// or, when it takes only scalars, a copy of those scalars (`run_primitive`).
+// whose handler may fail after taking its inputs gets a constant-time guard,
+// or its inputs are kept, each a reference count (`run_primitive`).
 
 /// The most frames the production executor holds unless told otherwise:
 /// about 32 MiB of frame records. A deeper run stops with
@@ -28,12 +27,12 @@
 pub const DEFAULT_PRODUCTION_MAX_FRAMES: usize = 1 << 20;
 
 /// The most values the production executor holds on its value stack
-/// (including values set aside by `dip`) unless told otherwise: 160 MiB of
+/// (including values set aside by `dip`) unless told otherwise: 96 MiB of
 /// slots at their final size, not counting the bytes of sequences or
 /// composed quotations, which are bounded only by the allocator. A larger
 /// stack stops with `ProductionLimit::Stack`. A run measured to that stop
-/// peaked at about 420 MB resident, because the slot vector grows by doubling
-/// and the final stack is exported as a second, `Value`, copy.
+/// peaked at about 100 MB resident, and at about 400 MB when its report
+/// writes the final stack out as `Value`s.
 pub const DEFAULT_PRODUCTION_MAX_STACK: usize = 1 << 22;
 
 /// The limits of one production run. None of them is a constant of the
@@ -117,17 +116,15 @@ pub struct ProductionReport {
     pub cost: ProductionCost,
     /// How many times the run called the host.
     pub io_ops: u64,
-    /// Bytes of sequence, text and byte-string payload the run copied: by
-    /// `DUP`, `PICK`, a sequence or text literal, a quotation literal's
-    /// captures, a capture read that is not its last, the inputs of a
-    /// primitive handler that is not the default registry's, or the input of
-    /// the default `text.to-bytes` or `text.from-bytes` (kept for undo). Moving
-    /// a value copies nothing, so `set` and `push` on a sequence held once
-    /// add zero. Not counted: the
-    /// allocator moving a sequence when `push` grows it (amortised by `Vec`
-    /// growth), and the captures of a quotation that enters the run from the
-    /// initial stack or a primitive's outputs. A measure of copying, not part
-    /// of the cost model.
+    /// Bytes of sequences and texts the run copied because they were shared:
+    /// the whole value when a primitive writes to one that is held elsewhere
+    /// too (`set`, `push`, the lower text of `text.concat`), and the bytes of
+    /// the slice when `text.slice` cuts such a text. Copying or reading a
+    /// value (`DUP`, `PICK`, a literal, a capture) shares it and adds zero,
+    /// and so does writing to a value held once. Not counted: the bytes a
+    /// primitive reads or writes to build its result, the allocator moving a
+    /// value that grows (amortised by `Vec` growth), and turning the final
+    /// stack into `stack`. A measure of copying, not part of the cost model.
     pub copied_bytes: u64,
     /// Test builds only: whether a trap without a location was found when a
     /// frame or the run ended (`leave_frame`, `terminal`), the only places a
@@ -172,6 +169,15 @@ enum ProductionMutant {
     SkippedLinearDrop,
     /// `IF` checks only the selected branch for linearity, not both.
     SelectedBranchOnly,
+    /// A write to a shared sequence or text also changes the other copies of
+    /// it on the stack.
+    WriteThrough,
+    /// `DUP` and `PICK` copy the bytes of a sequence or text instead of
+    /// sharing them. The results stay right, so only the copied bytes show it.
+    CopiedBytes,
+    /// `IF` keeps the branch it does not run, and with it a count of
+    /// everything the branch captures. Only the copied bytes show it.
+    KeptBranch,
 }
 
 /// The instruction-level resource faults `DroppedSiteLocation` can plant at.
@@ -191,20 +197,26 @@ enum ResourceSite {
 /// index instead of a copy of its code, and a quotation built at run time is
 /// held as the code ranges and captures it was built from. `export` turns any
 /// slot back into the `Value` the conformance executor would hold.
+///
+/// Bytes and quotations are shared by a reference count, so copying any slot
+/// takes constant time. Bytes are changed only through
+/// `PrimitiveContext::writable`, which copies them first when another slot
+/// holds them too, so no program can tell a shared value from a copied one.
+/// The count is `Rc`'s, so a loaded program stays on one thread.
 #[derive(Debug, Clone)]
 enum ProdSlot {
     Int(i64),
     Bool(bool),
-    Bytes(Vec<u8>),
+    Bytes(Rc<Vec<u8>>),
     /// A registry value (`Value::PrimitiveValue`), such as a sequence.
     Prim {
         tag: u64,
-        bytes: Vec<u8>,
+        bytes: Rc<Vec<u8>>,
     },
     /// A quotation literal without captures, by its index in `quotes`.
     Quote(u32),
     /// A quotation with captures, or one built by `compose` or `quote`.
-    Dyn(Box<DynQuote>),
+    Dyn(Rc<DynQuote>),
     /// The administrative World marker.
     World,
     /// A capture that has been moved out of its frame.
@@ -215,11 +227,33 @@ enum ProdSlot {
 /// reads the captures from `base` on, exactly as `rebase_captures` would
 /// renumber them in the conformance executor; segments with no code are left
 /// out, since they add nothing to the composed code.
+///
+/// A quotation that owns a linear capture is held once: `DUP` and `PICK`
+/// refuse it, and its literal is pushed as a new one each time.
 #[derive(Debug, Clone)]
 struct DynQuote {
     segments: Vec<Segment>,
     captures: Vec<ProdSlot>,
     linear: bool,
+}
+
+/// Iterative, so dropping quotations nested to any depth does not use the
+/// native stack.
+impl Drop for DynQuote {
+    fn drop(&mut self) {
+        let nested = |slot: &ProdSlot| matches!(slot, ProdSlot::Dyn(_));
+        if !self.captures.iter().any(nested) {
+            return;
+        }
+        let mut pending = core::mem::take(&mut self.captures);
+        while let Some(slot) = pending.pop() {
+            if let ProdSlot::Dyn(quote) = slot
+                && let Some(mut quote) = Rc::into_inner(quote)
+            {
+                pending.append(&mut quote.captures);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -269,13 +303,13 @@ struct ProdRange {
     source: alloc::sync::Arc<[Instruction]>,
 }
 
-/// A quotation literal: its code range, its captures, and the literal itself
-/// for reporting it as a `Value`.
+/// A quotation literal: its code range, the quotation it pushes if it has
+/// captures, and the literal itself for reporting it as a `Value`.
 #[derive(Debug, Clone)]
 struct ProdQuote {
     range: u32,
     linear: bool,
-    captures: Vec<ProdSlot>,
+    captured: Option<Rc<DynQuote>>,
     value: alloc::sync::Arc<Quotation>,
 }
 
@@ -293,18 +327,24 @@ struct ProdCode {
     unknown: Vec<PrimKey>,
 }
 
-/// How a primitive's inputs are kept for undo while its handler runs.
+/// How a primitive's inputs survive a handler that fails after taking them.
+///
+/// Inputs can always be kept for undo, since that is a reference count each.
+/// But then every payload is held twice, and a handler that writes to its
+/// first input would have to copy it. So a default handler that writes keeps
+/// its inputs only if that input is shared already; when it is held once, the
+/// guard rules the failure out before the call instead (`run_primitive`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PrimGuard {
-    /// Not a default-registry handler: inputs that are not scalars are copied
-    /// before the call, which costs their size.
-    CopyInputs,
+    /// The inputs are kept: a handler that is not the default registry's, or
+    /// a default one that builds a new value or takes only scalars.
+    KeepInputs,
     /// The default handler cannot fail once its inputs are validated.
     Infallible,
     /// The default `at`/`set` handler of a sequence, or `text.at`: fails only
     /// on an index outside the sequence or text (first input), which is
     /// checked before the call.
-    Index { width: usize },
+    Index { width: usize, writes: bool },
     /// The default `push` handler: fails only if the sequence cannot grow by
     /// `bytes`, which is reserved before the call.
     Reserve { bytes: usize },
@@ -315,6 +355,18 @@ enum PrimGuard {
     /// The default `text.concat`: fails only if the lower text cannot grow by
     /// the length of the upper one, which is reserved before the call.
     Append,
+}
+
+impl PrimGuard {
+    /// Whether the handler writes to its first input, and so copies it, which
+    /// can fail, when that input is shared.
+    fn writes(self) -> bool {
+        match self {
+            Self::KeepInputs | Self::Infallible => false,
+            Self::Index { writes, .. } => writes,
+            Self::Reserve { .. } | Self::Range | Self::Append => true,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -371,6 +423,32 @@ pub fn execute_production_world(
 ) -> ProductionReport {
     match ProductionProgram::load(image, registry) {
         Ok(program) => program.run_world(entry, limits, host),
+        Err(error) => refused(error),
+    }
+}
+
+/// `execute_production_world` for a caller that reads the stack of a run
+/// that completes and of no other: a run that traps or reaches a limit
+/// reports an empty one. Values on a stack share their bytes and the report's
+/// do not, so the stack such a run stops with can need far more memory
+/// written out than the run did.
+pub fn execute_production_program(
+    image: &Image,
+    entry: &str,
+    registry: &PrimitiveRegistry,
+    limits: ProductionLimits,
+    host: &mut dyn Host,
+) -> ProductionReport {
+    match ProductionProgram::load(image, registry) {
+        Ok(program) => program.run_reporting(
+            entry,
+            vec![Value::World],
+            limits,
+            Some(host),
+            false,
+            #[cfg(test)]
+            None,
+        ),
         Err(error) => refused(error),
     }
 }
@@ -487,6 +565,28 @@ impl ProductionProgram {
         host: Option<&mut dyn Host>,
         #[cfg(test)] mutant: Option<ProductionMutant>,
     ) -> ProductionReport {
+        self.run_reporting(
+            entry,
+            initial_stack,
+            limits,
+            host,
+            true,
+            #[cfg(test)]
+            mutant,
+        )
+    }
+
+    /// `report_stopped` is whether the report has the stack of a run that did
+    /// not complete (`execute_production_program`).
+    fn run_reporting(
+        &self,
+        entry: &str,
+        initial_stack: Vec<Value>,
+        limits: ProductionLimits,
+        host: Option<&mut dyn Host>,
+        report_stopped: bool,
+        #[cfg(test)] mutant: Option<ProductionMutant>,
+    ) -> ProductionReport {
         let Ok(word) = self
             .words
             .binary_search_by(|word| word.name.as_bytes().cmp(entry.as_bytes()))
@@ -536,11 +636,12 @@ impl ProductionProgram {
             max_frames: limits.max_frames,
             max_stack: limits.max_stack,
             linear_origins: Vec::new(),
-            scratch: Vec::new(),
             undo: Vec::new(),
             copied_bytes: 0,
             #[cfg(test)]
             mutant,
+            #[cfg(test)]
+            kept: Vec::new(),
             #[cfg(test)]
             unlocated_at_end: false,
         };
@@ -564,7 +665,11 @@ impl ProductionProgram {
                 Err(Halt::Limit(limit)) => ProductionStatus::Limit(limit),
             }
         };
-        let stack = core::mem::take(&mut machine.stack)
+        let mut stack = core::mem::take(&mut machine.stack);
+        if !report_stopped && status != ProductionStatus::Complete {
+            stack.clear();
+        }
+        let stack = stack
             .into_iter()
             .map(|slot| machine.code.export(slot))
             .collect();
@@ -641,14 +746,15 @@ fn prim_guard(definition: &PrimitiveDefinition, defaults: &PrimitiveRegistry) ->
             && default.output == definition.output
     });
     if !is_default {
-        return PrimGuard::CopyInputs;
+        return PrimGuard::KeepInputs;
     }
     // The bytes of one element of a default sequence.
     let width = |element: &DataType| if *element == DataType::Int { 8 } else { 1 };
     match &definition.key {
         PrimKey::Seq(SeqOp::Len, _) => PrimGuard::Infallible,
-        PrimKey::Seq(SeqOp::At | SeqOp::Set, element) => PrimGuard::Index {
+        PrimKey::Seq(op @ (SeqOp::At | SeqOp::Set), element) => PrimGuard::Index {
             width: width(element),
+            writes: *op == SeqOp::Set,
         },
         PrimKey::Seq(SeqOp::Push, element) => PrimGuard::Reserve {
             bytes: width(element),
@@ -657,17 +763,17 @@ fn prim_guard(definition: &PrimitiveDefinition, defaults: &PrimitiveRegistry) ->
         PrimKey::Text(TextOp::Len | TextOp::Lt) | PrimKey::Eq(DataType::Text) => {
             PrimGuard::Infallible
         }
-        PrimKey::Text(TextOp::At) => PrimGuard::Index { width: 1 },
+        PrimKey::Text(TextOp::At) => PrimGuard::Index {
+            width: 1,
+            writes: false,
+        },
         PrimKey::Text(TextOp::Slice) => PrimGuard::Range,
         PrimKey::Text(TextOp::Concat) => PrimGuard::Append,
         // `text.to-bytes` and `text.from-bytes` build a new value of the size of
         // their input, so either can fail to allocate after taking it, and
-        // `text.from-bytes` also faults on an element outside 0 to 255. Their
-        // input is copied for undo: the copy is the size of what the
-        // handler reads anyway, so it does not change the order of their
-        // cost. Every other default handler takes only scalars, which are
-        // copied for undo at no real cost.
-        _ => PrimGuard::CopyInputs,
+        // `text.from-bytes` also faults on an element outside 0 to 255. Every
+        // other default handler takes only scalars.
+        _ => PrimGuard::KeepInputs,
     }
 }
 
@@ -806,10 +912,17 @@ impl ProdCode {
             .map(|value| self.import(value.clone(), program))
             .collect();
         let linear = program.value_usage(&Value::Quotation(quotation.clone())) == Usage::Linear;
+        let captured = (!captures.is_empty()).then(|| {
+            Rc::new(DynQuote {
+                segments: self.segments_of(range, 0),
+                captures,
+                linear,
+            })
+        });
         self.quotes.push(ProdQuote {
             range,
             linear,
-            captures,
+            captured,
             value: alloc::sync::Arc::new(quotation),
         });
         (self.quotes.len() - 1) as u32
@@ -820,8 +933,11 @@ impl ProdCode {
         match value {
             Value::Int(value) => ProdSlot::Int(value),
             Value::Bool(value) => ProdSlot::Bool(value),
-            Value::Bytes(bytes) => ProdSlot::Bytes(bytes),
-            Value::PrimitiveValue { tag, bytes } => ProdSlot::Prim { tag, bytes },
+            Value::Bytes(bytes) => ProdSlot::Bytes(Rc::new(bytes)),
+            Value::PrimitiveValue { tag, bytes } => ProdSlot::Prim {
+                tag,
+                bytes: Rc::new(bytes),
+            },
             Value::World => ProdSlot::World,
             Value::Quotation(quotation) => {
                 let id = self.quotation(quotation, program);
@@ -833,14 +949,11 @@ impl ProdCode {
     /// The slot `PUSH_QUOTE` pushes for literal `id`.
     fn push_quote(&self, id: u32) -> ProdSlot {
         let quote = &self.quotes[id as usize];
-        if quote.captures.is_empty() {
-            ProdSlot::Quote(id)
-        } else {
-            ProdSlot::Dyn(Box::new(DynQuote {
-                segments: self.segments_of(quote.range, 0),
-                captures: quote.captures.clone(),
-                linear: quote.linear,
-            }))
+        match &quote.captured {
+            None => ProdSlot::Quote(id),
+            // The frame that runs it marks the linear captures it has taken.
+            Some(captured) if quote.linear => ProdSlot::Dyn(Rc::new((**captured).clone())),
+            Some(captured) => ProdSlot::Dyn(Rc::clone(captured)),
         }
     }
 
@@ -858,18 +971,20 @@ impl ProdCode {
         match slot {
             ProdSlot::Int(value) => Value::Int(value),
             ProdSlot::Bool(value) => Value::Bool(value),
-            ProdSlot::Bytes(bytes) => Value::Bytes(bytes),
-            ProdSlot::Prim { tag, bytes } => Value::PrimitiveValue { tag, bytes },
+            ProdSlot::Bytes(bytes) => Value::Bytes(Rc::unwrap_or_clone(bytes)),
+            ProdSlot::Prim { tag, bytes } => Value::PrimitiveValue {
+                tag,
+                bytes: Rc::unwrap_or_clone(bytes),
+            },
             ProdSlot::World => Value::World,
             // What a moved capture leaves behind in the conformance executor.
             ProdSlot::Taken => Value::Bytes(Vec::new()),
             ProdSlot::Quote(id) => Value::Quotation((*self.quotes[id as usize].value).clone()),
             ProdSlot::Dyn(quote) => {
-                let DynQuote {
-                    segments, captures, ..
-                } = *quote;
+                let mut quote = Rc::unwrap_or_clone(quote);
+                let captures = core::mem::take(&mut quote.captures);
                 let mut code = Vec::new();
-                for segment in segments {
+                for segment in &quote.segments {
                     let source = &self.ranges[segment.range as usize].source;
                     match rebase_captures(source, segment.base as usize) {
                         Ok(rebased) => code.extend(rebased),
@@ -901,7 +1016,7 @@ struct ProdFrame {
     word: u32,
     segment: u32,
     flags: u8,
-    quote: Option<Box<DynQuote>>,
+    quote: Option<Rc<DynQuote>>,
 }
 
 enum Halt {
@@ -929,13 +1044,15 @@ struct ProdMachine<'p, 'h> {
     /// executor's `linear_quotes`: a literal that owns a linear capture can
     /// be pushed once per origin.
     linear_origins: Vec<(u32, usize, Vec<u8>)>,
-    /// Reused buffers for primitive calls.
-    scratch: Vec<Slot>,
+    /// The inputs a primitive keeps for undo; reused.
     undo: Vec<ProdSlot>,
     /// See `ProductionReport::copied_bytes`.
     copied_bytes: u64,
     #[cfg(test)]
     mutant: Option<ProductionMutant>,
+    /// The branches `ProductionMutant::KeptBranch` keeps.
+    #[cfg(test)]
+    kept: Vec<ProdSlot>,
     /// See `ProductionReport::unlocated_at_end`.
     #[cfg(test)]
     unlocated_at_end: bool,

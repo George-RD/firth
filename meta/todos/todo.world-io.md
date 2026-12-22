@@ -92,34 +92,40 @@ The work lands in five stages; this todo stays open until the last.
   `World`, except one that quotes it (`todo.compiler-linear-captures`) or, in
   a program the kernel does not type, copies or discards it
   (`typed_no_world_copy`).
-  `prim_agree` covers them with the rest, so a kernel program that names an
-  `io.*` key compiles and the theorem holds of it. IO-4 adds their source
-  names to `surfacePrimitives`, and a planted I/O miscompile of a whole image
-  (standard error for standard output); today's planted case is one
+  `io_agree` proves each primitive agrees with the reference's delta. IO-4
+  adds them to `surfacePrimitives` and must then extend `prim_agree` with
+  `io_prim_agree`; the proof does not build until it does. IO-4 also adds a
+  planted I/O miscompile of a whole image (standard error for standard
+  output), which cannot be stated while no source name lowers to an I/O
   primitive.
-- IO-4, open: source names, `send`, `Handle` and `Bytes`, the entry
-  convention of `firth run` and `firth test`, and the examples. Until then no
-  source program can name an I/O primitive; a reference-runner request can, by
-  its key. IO-4 must also fix the order of usages in `gammaErasure`
-  (`ElaborateAdapter.lean`). `stackUsages` and `schemeUsages` list a
-  primitive's usages bottom first, but erasure (`applySignature`) and the
-  signatures of words read them top first. No primitive a source program can
-  name today mixes linear and `many` values, so nothing shows it yet. Every
-  I/O primitive with an argument or a result beside the `World` does: after
-  `prim io.read-line` erasure would take the flag for the linear value and
-  the `World` for a `many` one. The type checker reads the order correctly.
-  The test: a program that uses `io.read-line`'s flag and passes its `World`
-  on is accepted, and fails with the order as it is now.
-  `docs/firth-agent-guide.md` must then say that a reported stack shows
-  `World` as `world` (it says the token is not an observable value) and list
-  `host-error` among the traps.
-- IO-5, open: the differential comparison on scripted worlds. It should
-  generate typed programs only: on an ill-typed one that copies, drops or
-  hides a `World`, the reference carries on and the VM traps. The Lean target
-  runner and the VM differ in one known case: when `if` faults because a branch
-  captured the `World`, the VM's `world_observation` holds the state and the
-  Lean runner's is empty. Only an ill-typed image reaches it. The comparison
-  either excludes it by name or the Lean fault keeps the branches.
+- IO-4, from source: the primitives are `prim io.read-line`, `io.read-all`,
+  `io.write-out`, `io.write-err`, `io.arg-count`, `io.arg`, `io.read-file` and
+  `io.write-file`; `send`, `Handle` and `Bytes` are gone (`dec.io-from-source`).
+  `firth run` runs a program on the real host, and `firth test` runs `world`
+  cases on the VM, the Lean target semantics and the reference, which must
+  leave the same state byte for byte. `prim_agree` covers all 39 primitives,
+  and `LoweringSimulationMutants.lean` plants the miscompile above.
+  Examples with hand-written cases are in `examples/io/` (echo, a line counter,
+  a file copy, `wc`, decimal numbers). Left open by it:
+  - A case is run through one `vm-run` request of at most 1 MiB, program and
+    input together. There is no form for a larger input or for one kept in a
+    file beside the case file.
+  - `firth build`, which would write the image `firth run` makes, is in
+    `todo.firth-command`.
+  - `todo.program-fault-location`, `todo.library-search-path`.
+- IO-5, open: the differential comparison on scripted worlds, and the
+  production executor, which `firth run` uses, against the conformance executor
+  on the `examples/io/` cases (`check_vm_executor_agreement.py` reads only
+  cases with a stack). The comparison should generate typed programs
+  only: on an ill-typed one that copies, drops or hides a `World`, the
+  reference carries on and the VM traps. The Lean target runner and the VM differ in one known
+  case: when `if` faults because a branch captured the `World`, the VM's
+  `world_observation` holds the state and the Lean runner's is empty. Only an
+  ill-typed image reaches it. The comparison either excludes it by name or the
+  Lean fault keeps the branches.
+
+- The linearity theorems reach the I/O primitives under `defaultGamma`'s names
+  only (`todo.linearity-contract-registries`).
 
 ## Traceability
 

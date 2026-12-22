@@ -1,0 +1,84 @@
+\ Counts lines, words and bytes, of standard input or of the files named:
+\
+\   echo hello | firth run wc.firth
+\   firth run wc.firth -- one.txt two.txt
+\
+\ A line is a newline byte (10), so a last line without one is not counted; a
+\ word is a run of bytes that are not white space. With more than one file the
+\ last line of output is the total. A file that cannot be read is reported on
+\ standard error, and the exit status is then 1.
+\
+\ The three counts of a text travel together as a `Seq Int`, in the order they
+\ are printed: lines, words, bytes.
+import "decimal.firth";
+
+: main
+  (w:World^linear -- w:World^linear status:Int)
+  prim io.arg-count 0 prim =
+  [ prim io.read-all counts "" report 0 ]
+  [ 0 { 0 0 0 } 0 count-files ] if;
+
+\ The files from argument `i` on, given the totals and the status so far.
+: count-files
+  (forall ρ; ρ w:World^linear i:Int totals:Seq Int status:Int -- ρ w:World^linear status:Int)
+  locals { i totals status }
+  { i prim io.arg
+    [ locals { name }
+      { name prim io.read-file
+        [ counts locals { c }
+          { c " " name prim text.concat report
+            i 1 prim + totals c add status count-files } ]
+        [ drop "wc: cannot read " name prim text.concat "\n" prim text.concat prim io.write-err
+          i 1 prim + totals 1 count-files ] if } ]
+    [ drop i 1 prim > [ totals " total" report ] [ ] if status ] if };
+
+\ One line of output.
+: report
+  (forall ρ; ρ w:World^linear c:Seq Int label:Text -- ρ w:World^linear)
+  locals { c label }
+  { c 0 prim seq-int.at decimal.show " " prim text.concat
+    c 1 prim seq-int.at decimal.show prim text.concat " " prim text.concat
+    c 2 prim seq-int.at decimal.show prim text.concat label prim text.concat
+    "\n" prim text.concat prim io.write-out };
+
+: counts
+  (forall ρ; ρ t:Text -- ρ c:Seq Int)
+  locals { t }
+  { prim seq-int.empty
+    t 0 0 count-lines prim seq-int.push
+    t 0 false 0 count-words prim seq-int.push
+    t prim text.len prim seq-int.push };
+
+: add
+  (forall ρ; ρ a:Seq Int b:Seq Int -- ρ c:Seq Int)
+  locals { a b }
+  { prim seq-int.empty
+    a 0 prim seq-int.at b 0 prim seq-int.at prim + prim seq-int.push
+    a 1 prim seq-int.at b 1 prim seq-int.at prim + prim seq-int.push
+    a 2 prim seq-int.at b 2 prim seq-int.at prim + prim seq-int.push };
+
+\ The newlines from byte `i` on, added to `n`.
+: count-lines
+  (forall ρ; ρ t:Text i:Int n:Int -- ρ n:Int)
+  locals { t i n }
+  { i t prim text.len prim <
+    [ t i 1 prim + t i prim text.at 10 prim = [ n 1 prim + ] [ n ] if count-lines ]
+    [ n ] if };
+
+\ The words from byte `i` on, added to `n`; `inside` says whether the byte
+\ before was in a word.
+: count-words
+  (forall ρ; ρ t:Text i:Int inside:Bool n:Int -- ρ n:Int)
+  locals { t i inside n }
+  { i t prim text.len prim <
+    [ t i 1 prim +
+      t i prim text.at space?
+      [ false n ]
+      [ true inside [ n ] [ n 1 prim + ] if ] if
+      count-words ]
+    [ n ] if };
+
+\ Tab, newline, vertical tab, form feed, return and space.
+: space?
+  (forall ρ; ρ b:Int -- ρ r:Bool)
+  locals { b } { b ' ' prim = b 9 prim >= b 13 prim <= prim and prim or };

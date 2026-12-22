@@ -319,4 +319,35 @@ def canonicalDictionary (words : List WordEntry) : ByteArray := Id.run do
     out := out ++ putUnsigned word.generation
   return out
 
+/-- The version of the image format, of an image as the compiler emits it, and
+of the target primitive registry (`GAMMA_VERSION` in the VM). -/
+def formatVersion : Nat := 1
+def imageVersion : Nat := 1
+def registryVersion : Nat := 13
+
+/-- An image file, as `encode_image` in the VM writes it (§7): the versions,
+the words sorted by name with their count, and the digests of the dictionary
+and of the image. The VM's decoder checks every part of it. -/
+def encodeImage (words : List WordEntry) : ByteArray :=
+  let versions := putUnsigned formatVersion ++ putUnsigned imageVersion ++ putUnsigned registryVersion
+  -- Target names are ASCII (`Lowering.mangle`), so this is the order of their bytes.
+  let dictionary := canonicalDictionary (words.mergeSort fun left right => left.name ≤ right.name)
+  let dictionaryDigest := Digest.sha256 dictionary
+  versions ++ dictionary ++ dictionaryDigest ++ Digest.sha256 (versions ++ dictionaryDigest)
+
+/-- The largest image the VM loads, in bytes (`MAX_BYTES`). -/
+def maxImageBytes : Nat := 1024 * 1024
+
+/-- The first bound a whole image breaks, or `none`: the VM loads at most
+`maxInstructions` words, and at most `maxImageBytes` bytes. The bounds of each
+word's own code are `boundViolation`'s. -/
+def imageViolation (words : List WordEntry) : Option String :=
+  if words.length > maxInstructions then
+    some s!"the program has {words.length} words, and an image holds at most {maxInstructions}"
+  else
+    let size := (encodeImage words).size
+    if size > maxImageBytes then
+      some s!"the program's image is {size} bytes, and the VM loads at most {maxImageBytes}"
+    else none
+
 end Firth.Compiler.Target
