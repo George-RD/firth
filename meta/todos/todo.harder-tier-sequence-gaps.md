@@ -46,6 +46,18 @@ programs, hit these as well, again written by hand in each program:
   runs out by having the draw word set the position past the end of the
   shoe, every drawing loop test that position, and both arms of every `if`
   on the way return the same shape with dummy values.
+  Since 22 December 2026 the standard library has `Result`, and
+  `result.and-then` runs a step only if the one before it succeeded. What is
+  left was met in the CSV aggregator: `add-rows` in
+  `examples/tools/csv/totals.firth` reads a row and adds it to its group, and
+  either can fail. `add-row` takes the groups off the stack, which the
+  quotation of `result.and-then` may not do, so one `match` stands inside the
+  other and both have an arm that reports the error. With the groups in a local
+  and a record for what the two steps leave together (the groups and the next
+  place), `result.and-then` and one arm are enough. That was tried: it gave the
+  same results on seven small tables at slightly fewer steps (4,241 for 4,254
+  on one row). So the price is a type declared for one word, not a missing
+  feature.
 - No records still costs most here: `mini-cpu` packs its whole machine
   (registers, memory, two stacks, flags, status, program, output) into one
   `Seq Int` with named slot offsets; `bank-days` and `blackjack` pack
