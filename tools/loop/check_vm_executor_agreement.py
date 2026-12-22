@@ -223,7 +223,7 @@ def self_test() -> None:
     agreed = {
         "status": "success", "trap": None, "trap_subcode": None,
         "stack": [{"kind": "literal", "literal": {"type": "int", "value": 3}}],
-        "world_observation": {"bytes": [0]}, "cost": {"steps": 4, "total": 5, "kernel": 4},
+        "world_observation": {"states": []}, "cost": {"steps": 4, "total": 5, "kernel": 4},
     }
     production = {**copy.deepcopy(agreed), "executor": "production", "limit": None}
     compare(agreed, production)
@@ -233,7 +233,7 @@ def self_test() -> None:
         lambda p: p["cost"].__setitem__("kernel", 5),
         lambda p: p["stack"][0]["literal"].__setitem__("value", 4),
         lambda p: p.__setitem__("status", "trap"),
-        lambda p: p["world_observation"].__setitem__("bytes", [0, 1]),
+        lambda p: p["world_observation"].__setitem__("states", [{}]),
         lambda p: p.__setitem__("trace", []),
     ):
         bad = copy.deepcopy(production)

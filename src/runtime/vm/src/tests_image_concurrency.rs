@@ -98,10 +98,9 @@ fn executing_calls_take_an_atomic_version_cut_per_word_entry() {
     registry.definitions.push(PrimitiveDefinition {
         name: "pause",
         cost: 1,
-        handler: pause_execution,
+        body: PrimitiveBody::Pure(pause_execution),
         input: &[],
         output: &[],
-        world: false,
         value_tags: &[],
     });
     let executing_store = Arc::clone(&store);

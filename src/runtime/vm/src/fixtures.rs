@@ -23,6 +23,13 @@ fn fixture_stack(encoded: &str) -> Result<Vec<Value>, VmError> {
         .collect()
 }
 
+fn fixture_world(encoded: &str) -> Result<WorldState, VmError> {
+    parse_json(encoded)
+        .ok()
+        .and_then(|json| decode_world_state(&json, "world").ok())
+        .ok_or(VmError::InvalidLiteralEncoding)
+}
+
 fn fixture_dictionary(encoded: &str) -> Result<Vec<WordEntry>, VmError> {
     if encoded == "-" || encoded.is_empty() {
         return Ok(Vec::new());

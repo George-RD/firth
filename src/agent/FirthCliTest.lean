@@ -639,10 +639,10 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   for (name, sed, reason) in [
       ("no-cost", "s/\"cost\":{[^}]*},//", "vm-run: `cost` must hold non-negative integers `steps`, `total`, `kernel`"),
       ("negative-kernel", "s/\"kernel\":\\([0-9]*\\)}/\"kernel\":-\\1}/", "vm-run: `cost` must hold non-negative integers `steps`, `total`, `kernel`"),
-      ("no-world", "s/\"world_observation\":{\"bytes\":\\[0\\]},//", "vm-run: the answer has no `world_observation`"),
+      ("no-world", "s/\"world_observation\":{\"states\":\\[\\]},//", "vm-run: the answer has no `world_observation`"),
       ("subcode-number", "s/\"trap_subcode\":null/\"trap_subcode\":0/", "vm-run: `trap_subcode` is neither a string nor null"),
       ("event-misnamed", "s/\"kernel_cost\":/\"kernel_costs\":/", "vm-run trace[0]: malformed trace event"),
-      ("world-misnamed", "s/\"world_observation\":{\"bytes\"/\"world_observation\":{\"byte\"/", "vm-run: the `world_observation` is not an object holding a `bytes` array"),
+      ("world-misnamed", "s/\"world_observation\":{\"states\"/\"world_observation\":{\"state\"/", "vm-run: the `world_observation` is not an object holding a `states` array"),
       ("trace-not-array", "s/\"trace\":\\[/\"trace\":{\"events\":[/; s/,\"cost\":{/},\"cost\":{/", "vm-run: the answer has no `trace` array")] do
     let vm ← planted s!"test-{name}" sed
     let out ← expectRun counter s!"test on a VM answer with {name}" ["test", "src/agent/cli-fixtures/agree.cases.json", "--vm", vm.toString] 69
@@ -947,7 +947,7 @@ private def commands (counter : IO.Ref Nat) : IO Unit := do
       fun text => (help.stdout.splitOn text).length > 1) help.stdout
   let _ ← expectRun counter "--help" ["--help"] 0
   let _ ← expectRun counter "--version" ["--version"] 0
-    (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.11, target 0.1)\n")
+    (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.12, target 0.1)\n")
   let _ ← expectRun counter "no command" [] 64 (stdout := some "")
   let _ ← expectRun counter "unknown command" ["build", "x.firth"] 64 (stdout := some "")
   let _ ← expectRun counter "unknown option" ["check", "--stack", "[]", "x.firth"] 64 (stdout := some "")

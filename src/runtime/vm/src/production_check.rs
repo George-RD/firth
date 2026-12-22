@@ -63,7 +63,8 @@ fn same<T: PartialEq + core::fmt::Debug>(
 /// Compares a production run with the conformance outcome of the same
 /// image, entry, initial stack and fuel: the same status, the same trap
 /// code, the same final stack, the same costs (kernel cost included) and the
-/// same World observation. A fuel-exhausted conformance run must be a
+/// same number of calls of the host. (The worlds a run leaves are the hosts',
+/// so whoever ran the two compares those.) A fuel-exhausted conformance run must be a
 /// step-limit stop at the same stack and cost. Where the production
 /// executor reports a trap location, it must be the conformance location; it
 /// may omit one only where the conformance executor has none too, or for a
@@ -81,11 +82,7 @@ fn compare_production(
             same("status", &ProductionStatus::Complete, &production.status)?;
             same("stack", &report.stack, &production.stack)?;
             same("cost", production_cost_of(&report.cost), production.cost)?;
-            same(
-                "world",
-                report.world.observation(),
-                production.world.observation(),
-            )?;
+            same("io_ops", report.io_ops, production.io_ops)?;
             Ok(Agreement::Agree)
         }
         ExecutionOutcome::Trap(trap) => {
@@ -127,11 +124,7 @@ fn compare_production(
             }
             same("stack", &trap.stack, &production.stack)?;
             same("cost", production_cost_of(&trap.cost), production.cost)?;
-            same(
-                "world",
-                trap.world.observation(),
-                production.world.observation(),
-            )?;
+            same("io_ops", trap.io_ops, production.io_ops)?;
             Ok(Agreement::Agree)
         }
     }

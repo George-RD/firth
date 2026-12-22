@@ -130,7 +130,7 @@ fn validate_patch_references(
                     .iter()
                     .find(|definition| definition.name == name)
                     .ok_or_else(|| ImageError::UnknownPrimitive(name.clone()))?;
-                if definition.world {
+                if matches!(definition.body, PrimitiveBody::Io(_)) {
                     return Err(ImageError::EffectfulWord);
                 }
             }

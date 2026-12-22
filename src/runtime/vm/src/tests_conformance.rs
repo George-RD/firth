@@ -205,22 +205,23 @@ fn if_requires_many_branches_even_when_the_linear_one_is_not_selected() {
 }
 
 #[test]
-fn diagnostic_outcome_contains_stable_location_trace_cost_and_world() {
+fn diagnostic_outcome_contains_stable_location_trace_and_cost() {
     let image = test_image(vec![word(
         "main",
-        vec![instruction(Op::Quote, None), instruction(Op::Call, None)],
+        vec![
+            instruction(Op::PushLiteral, Some(Operand::Literal(Value::Int(1)))),
+            instruction(Op::Drop, None),
+        ],
     )]);
-    let world = || vec![Value::World];
-    let complete = execute_diagnostic_with_stack(&image, world(), 3, &default_registry());
+    let complete = execute_diagnostic(&image, 2, &default_registry());
     let ExecutionOutcome::Complete(report) = complete else {
         panic!("expected completion")
     };
-    assert_eq!(report.world.observation(), &[0]);
-    assert_eq!(report.stack, vec![]);
-    assert_eq!(report.cost.steps.len(), 3);
-    assert_eq!(report.trace.len(), 3);
+    assert_eq!(report.io_ops, 0);
+    assert_eq!(report.cost.steps.len(), 2);
+    assert_eq!(report.trace.len(), 2);
 
-    let trapped = execute_diagnostic_with_stack(&image, world(), 0, &default_registry());
+    let trapped = execute_diagnostic(&image, 0, &default_registry());
     let ExecutionOutcome::Trap(trap) = trapped else {
         panic!("expected fuel trap")
     };
@@ -289,7 +290,7 @@ fn target_quotation_allocations_are_recoverable() {
     };
     assert_eq!(trap.error, VmError::AllocationFailure);
     assert_eq!(trap.stack, initial);
-    assert_eq!(trap.world, WorldState::new());
+    assert_eq!(trap.io_ops, 0);
     assert!(trap.trace.is_empty());
     assert_eq!(trap.cost.total, 0);
     assert_eq!(
@@ -345,15 +346,21 @@ fn allocation_failure_after_a_tail_call_rolls_back_like_a_nested_call() {
 }
 
 #[test]
-fn invalid_multiple_world_states_are_rejected_at_diagnostic_boundary() {
+fn a_world_in_an_image_or_an_initial_stack_is_refused() {
     let image = test_image(vec![word("main", vec![])]);
+    let ExecutionOutcome::Trap(trap) =
+        execute_diagnostic_with_stack(&image, vec![Value::World], 64, &default_registry())
+    else {
+        panic!("expected a single world refusal")
+    };
+    assert_eq!(trap.error, VmError::WorldValue);
     let worlds = vec![Value::World, Value::World];
     let ExecutionOutcome::Trap(trap) =
         execute_diagnostic_with_stack(&image, worlds, 64, &default_registry())
     else {
-        panic!("expected invalid world state trap")
+        panic!("expected world refusal")
     };
-    assert_eq!(trap.error, VmError::WorldFault);
+    assert_eq!(trap.error, VmError::WorldValue);
 
     let nested = Value::Quotation(Quotation {
         code: vec![],
@@ -363,9 +370,9 @@ fn invalid_multiple_world_states_are_rejected_at_diagnostic_boundary() {
     let ExecutionOutcome::Trap(trap) =
         execute_diagnostic_with_stack(&image, vec![nested], 64, &default_registry())
     else {
-        panic!("expected nested invalid world state trap")
+        panic!("expected nested world refusal")
     };
-    assert_eq!(trap.error, VmError::WorldFault);
+    assert_eq!(trap.error, VmError::WorldValue);
 
     let encoded_image_world = fixture_image(vec![word(
         "main",
@@ -380,7 +387,7 @@ fn invalid_multiple_world_states_are_rejected_at_diagnostic_boundary() {
     )]);
     assert_eq!(
         decode(&encode_image(&encoded_image_world)),
-        Err(VmError::WorldFault)
+        Err(VmError::WorldValue)
     );
 
     let nested_single = Value::Quotation(Quotation {
@@ -391,9 +398,9 @@ fn invalid_multiple_world_states_are_rejected_at_diagnostic_boundary() {
     let ExecutionOutcome::Trap(trap) =
         execute_diagnostic_with_stack(&image, vec![nested_single], 64, &default_registry())
     else {
-        panic!("expected nested single world trap")
+        panic!("expected nested single world refusal")
     };
-    assert_eq!(trap.error, VmError::WorldFault);
+    assert_eq!(trap.error, VmError::WorldValue);
 
     let image_world = test_image(vec![word(
         "main",
@@ -408,7 +415,7 @@ fn invalid_multiple_world_states_are_rejected_at_diagnostic_boundary() {
     )]);
     let ExecutionOutcome::Trap(trap) = execute_diagnostic(&image_world, 64, &default_registry())
     else {
-        panic!("expected image world trap")
+        panic!("expected image world refusal")
     };
-    assert_eq!(trap.error, VmError::WorldFault);
+    assert_eq!(trap.error, VmError::WorldValue);
 }

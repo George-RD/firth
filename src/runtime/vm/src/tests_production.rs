@@ -41,6 +41,10 @@ struct ProductionCase {
     /// The stack a fault case must leave (the stack before the faulting
     /// step), written by hand.
     fault_stack: Option<Vec<Value>>,
+    /// The world the case runs over, which its initial stack then holds.
+    world: Option<WorldState>,
+    /// The world it must leave, written by hand.
+    left: Option<WorldState>,
 }
 
 impl ProductionCase {
@@ -57,6 +61,18 @@ impl ProductionCase {
 
     fn leaving(mut self, stack: Vec<Value>) -> Self {
         self.fault_stack = Some(stack);
+        self
+    }
+
+    /// Runs the case over `world`, with the `World` on top of its stack.
+    fn over(mut self, world: WorldState) -> Self {
+        self.stack.push(Value::World);
+        self.world = Some(world);
+        self
+    }
+
+    fn leaves(mut self, world: WorldState) -> Self {
+        self.left = Some(world);
         self
     }
 }
@@ -123,6 +139,8 @@ fn raw_case(name: &str, image: Image, stack: Vec<Value>, expected: Vec<Value>) -
         trap: None,
         location: None,
         fault_stack: None,
+        world: None,
+        left: None,
     }
 }
 
@@ -141,12 +159,14 @@ fn case<S: AsRef<str>>(
         trap: None,
         location: None,
         fault_stack: None,
+        world: None,
+        left: None,
     }
 }
 
 /// Every program in this corpus runs on both executors. The kernel
 /// fixture rows are the Lean reference's own corpus; the rest are whole
-/// programs, faults and World uses written for this comparison.
+/// programs, faults and uses of the World written for this comparison.
 fn production_corpus() -> Vec<ProductionCase> {
     let mut cases = Vec::new();
     for line in include_str!("../fixtures/kernel.tsv")
@@ -168,6 +188,8 @@ fn production_corpus() -> Vec<ProductionCase> {
             trap: None,
             location: None,
             fault_stack: None,
+            world: fixture.worlds.as_ref().map(|(initial, _)| initial.clone()),
+            left: fixture.worlds.map(|(_, left)| left),
         });
     }
     for n in [0, 1, 10, 2000] {
@@ -330,49 +352,119 @@ fn production_corpus() -> Vec<ProductionCase> {
     cases.push(
         case("stack-fault", &[("main", "pushi:1 roll:3")], vec![], None).traps("stack-fault"),
     );
-    // World, which only the starting stack can hold: captured, moved
-    // through a quotation and back; copied (refused); lost in a
-    // quotation (refused); left on the stack.
-    cases.push(case(
-        "world-through-quote",
-        &[("main", "quote call")],
-        vec![Value::World],
-        Some(vec![]),
-    ));
+    // The World: captured, moved through a quotation and used; copied,
+    // dropped in a capture or left in one (refused); left on the stack.
+    let input = || WorldState {
+        stdin: b"ab\ncd".to_vec(),
+        ..WorldState::default()
+    };
     cases.push(
         case(
-            "world-dup",
-            &[("main", "dup")],
-            vec![Value::Int(1), Value::World],
-            None,
+            "world-through-quote",
+            &[("main", "quote call prim:ioReadLine drop prim:ioWriteOut")],
+            vec![],
+            Some(vec![Value::World]),
         )
-        .traps("resource-fault")
-        .at("main", 0),
+        .over(input())
+        .leaves(WorldState {
+            stdin: b"cd".to_vec(),
+            stdout: b"ab\n".to_vec(),
+            ..WorldState::default()
+        }),
+    );
+    cases.push(
+        case("world-dup", &[("main", "dup")], vec![Value::Int(1)], None)
+            .over(input())
+            .traps("resource-fault")
+            .at("main", 0)
+            .leaving(vec![Value::Int(1), Value::World])
+            .leaves(input()),
     );
     cases.push(
         case(
             "world-capture-dropped",
             &[("main", "quote drop")],
-            vec![Value::World],
+            vec![],
             None,
         )
+        .over(input())
         .traps("resource-fault"),
     );
     cases.push(
         case(
             "world-capture-unconsumed",
             &[("main", "quote pushq:[ drop ] compose call")],
-            vec![Value::World],
+            vec![],
             None,
         )
+        .over(input())
         .traps("resource-fault"),
     );
-    cases.push(case(
-        "world-left",
-        &[("main", "")],
-        vec![Value::Int(1), Value::World],
-        Some(vec![Value::Int(1)]),
-    ));
+    // A World held by `dip` is out of reach, and the effects of the words
+    // called before a fault stand.
+    cases.push(
+        case(
+            "world-under-dip",
+            &[(
+                "main",
+                "pushq:[ pushv:primitive:4:6869 prim:ioWriteOut ] dip prim:ioReadAll",
+            )],
+            vec![],
+            None,
+        )
+        .over(input())
+        .traps("stack-fault")
+        .leaves(input()),
+    );
+    cases.push(
+        case(
+            "world-effect-before-a-fault",
+            &[
+                ("main", "word:say pushi:1 pushi:0 prim:divInt"),
+                ("say", "pushv:primitive:4:6869 prim:ioWriteErr"),
+            ],
+            vec![],
+            None,
+        )
+        .over(input())
+        .traps("primitive-fault")
+        .at("main", 3)
+        .leaving(vec![Value::World, Value::Int(1), Value::Int(0)])
+        .leaves(WorldState {
+            stderr: b"hi".to_vec(),
+            ..input()
+        }),
+    );
+    // An I/O primitive's operands: the World missing, and an argument of
+    // another type.
+    cases.push(
+        case("world-missing", &[("main", "prim:ioReadAll")], vec![], None)
+            .traps("stack-fault")
+            .at("main", 0),
+    );
+    cases.push(
+        case(
+            "world-wrong-argument",
+            &[("main", "pushi:7 prim:ioWriteOut")],
+            vec![],
+            None,
+        )
+        .over(input())
+        .traps("type-fault")
+        .at("main", 1)
+        .leaving(vec![Value::World, Value::Int(7)])
+        .leaves(input()),
+    );
+    cases.push(
+        case(
+            "world-left",
+            &[("main", "")],
+            vec![Value::Int(1)],
+            Some(vec![Value::Int(1), Value::World]),
+        )
+        .over(input())
+        .leaves(input()),
+    );
     // One quotation body reading the same capture twice: the first read
     // must copy, only the last may move. As an image literal, as an
     // initial-stack value, and composed after a `quote` and copied.
@@ -525,19 +617,16 @@ fn production_corpus() -> Vec<ProductionCase> {
     }
     // The World where a quotation is expected.
     cases.push(
-        case("world-call", &[("main", "call")], vec![Value::World], None)
+        case("world-call", &[("main", "call")], vec![], None)
+            .over(input())
             .traps("resource-fault")
             .at("main", 0),
     );
     cases.push(
-        case(
-            "world-dip",
-            &[("main", "dip")],
-            vec![Value::Int(1), Value::World],
-            None,
-        )
-        .traps("resource-fault")
-        .at("main", 0),
+        case("world-dip", &[("main", "dip")], vec![Value::Int(1)], None)
+            .over(input())
+            .traps("resource-fault")
+            .at("main", 0),
     );
     // A linear quotation literal pushed twice from one origin: `w` pushes
     // it at its pc 0, and the second call of `w` faults there.
@@ -897,6 +986,8 @@ fn production_verdict(
 ) -> Result<Agreement, String> {
     let registry = default_registry();
     let fuel = 1_000_000;
+    let mut reference_host = case.world.clone().map(ScriptedHost::new);
+    let mut host = reference_host.clone();
     let conformance = conformance_diagnostic_entry(
         &case.image,
         &case.entry,
@@ -904,12 +995,14 @@ fn production_verdict(
         fuel,
         &registry,
         None,
+        reference_host.as_mut().map(|host| host as &mut dyn Host),
     );
     let production = match ProductionProgram::load(&case.image, &registry) {
         Ok(program) => program.run_configured(
             &case.entry,
             case.stack.clone(),
             limits_for_fuel(fuel),
+            host.as_mut().map(|host| host as &mut dyn Host),
             mutant,
         ),
         Err(error) => refused(error),
@@ -938,6 +1031,15 @@ fn production_verdict(
         };
         written("location", Some((word, pc)), found)?;
     }
+    let left = host.map(ScriptedHost::into_state);
+    if case.left.is_some() {
+        written("world", &case.left, &left)?;
+    }
+    same(
+        "world",
+        &reference_host.map(ScriptedHost::into_state),
+        &left,
+    )?;
     compare_production(&conformance, &production, false)
 }
 
@@ -955,14 +1057,17 @@ fn the_production_executor_agrees_with_the_conformance_executor_on_the_corpus() 
     // `deep 200` and the 2000-element sum are inside the conformance
     // executor's bounds; nothing in the corpus is compared one-sidedly.
     assert!(one_sided.is_empty(), "{one_sided:?}");
-    assert_eq!(corpus.len(), 106);
+    assert_eq!(corpus.len(), 126);
 }
 
 #[test]
 fn the_corpus_covers_faults_fuel_and_quotation_results() {
     let registry = default_registry();
     let mut traps = Vec::new();
-    for case in production_corpus() {
+    for case in production_corpus()
+        .into_iter()
+        .filter(|case| case.world.is_none())
+    {
         let report = execute_production(
             &case.image,
             &case.entry,
@@ -1063,8 +1168,15 @@ fn the_unit_tests_cross_check_every_conformance_run() {
 fn the_cross_check_rejects_a_disagreeing_result() {
     let image = production_image(bench::SUM_TO);
     let registry = default_registry();
-    let conformance =
-        conformance_diagnostic_entry(&image, "main", vec![Value::Int(4)], 1000, &registry, None);
+    let conformance = conformance_diagnostic_entry(
+        &image,
+        "main",
+        vec![Value::Int(4)],
+        1000,
+        &registry,
+        None,
+        None,
+    );
     let mut production = execute_production(
         &image,
         "main",
@@ -1189,13 +1301,12 @@ const VERIFICATION: &str = "{\"schema\":\"firth.vm-verification.v1\",\
         \"refinements\":\"not-checked\",\
         \"patch_admission\":\"external-verifier-unauthenticated\"}";
 
-/// A whole production response, from its status-specific members. The
-/// world observation of a run that never touches the world is the
-/// initial `[0]`.
+/// A whole production response, from its status-specific members, of a run
+/// without a world.
 fn expected_response(members: &str) -> Json {
     let mut text = String::from("{\"request_id\":\"r1\",\"executor\":\"production\",");
     text.push_str(members);
-    text.push_str(",\"world_observation\":{\"bytes\":[0]},\"verification\":");
+    text.push_str(",\"world_observation\":{\"states\":[]},\"verification\":");
     text.push_str(VERIFICATION);
     text.push('}');
     parse_json(&text).expect("the expected response parses")

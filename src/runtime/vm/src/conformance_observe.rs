@@ -33,12 +33,35 @@ pub fn observe_image_entry(
     fuel: u64,
     registry: &PrimitiveRegistry,
 ) -> ConformanceObservation {
-    match execute_diagnostic_entry(image, entry, initial_stack, fuel, registry, None) {
+    let outcome = execute_diagnostic_entry(image, entry, initial_stack, fuel, registry, None);
+    observe_outcome(outcome, None, registry)
+}
+
+/// Observes one run of a program over a scripted world, with the state of the
+/// world it left.
+pub fn observe_world(
+    image: &Image,
+    entry: &str,
+    world: WorldState,
+    fuel: u64,
+    registry: &PrimitiveRegistry,
+) -> ConformanceObservation {
+    let mut host = ScriptedHost::new(world);
+    let outcome = execute_world(image, entry, fuel, registry, &mut host);
+    observe_outcome(outcome, Some(host.into_state()), registry)
+}
+
+fn observe_outcome(
+    outcome: ExecutionOutcome,
+    world: Option<WorldState>,
+    registry: &PrimitiveRegistry,
+) -> ConformanceObservation {
+    match outcome {
         ExecutionOutcome::Complete(report) => ConformanceObservation {
             status: ConformanceStatus::Terminal,
             stack: render_conformance_stack(&report.stack, registry),
             frames: render_conformance_frames(&report.frames, registry),
-            world_observation: report.world.observation().to_vec(),
+            world,
             trap: None,
             cost: conformance_cost(&report.cost),
             admission: VM_ADMISSION,
@@ -51,7 +74,7 @@ pub fn observe_image_entry(
             },
             stack: render_conformance_stack(&trap.stack, registry),
             frames: render_conformance_frames(&trap.frames, registry),
-            world_observation: trap.world.observation().to_vec(),
+            world,
             trap: Some(ConformanceTrap::of_error(&trap.error)),
             cost: conformance_cost(&trap.cost),
             admission: VM_ADMISSION,
@@ -76,7 +99,7 @@ pub fn observe_image_bytes(
             status: ConformanceStatus::Trap,
             stack: String::new(),
             frames: String::from("-"),
-            world_observation: WorldState::new().observation().to_vec(),
+            world: None,
             trap: Some(ConformanceTrap::of_error(&error)),
             cost: ConformanceCost {
                 total: 0,

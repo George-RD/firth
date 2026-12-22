@@ -25,8 +25,8 @@ private def expectRefused (name input needle : String) : IO Unit := do
       if error.contains needle then pure () else fail s!"{name}: refused for another reason: {error}"
 
 private def request (program stack : String) (fuel : Nat := 8) : String :=
-  "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.11\",\"program\":"
-    ++ program ++ "},\"initial_stack\":" ++ stack ++ ",\"dictionary\":{},\"gamma_version\":\"0.11\",\"fuel\":"
+  "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.12\",\"program\":"
+    ++ program ++ "},\"initial_stack\":" ++ stack ++ ",\"dictionary\":{},\"gamma_version\":\"0.12\",\"fuel\":"
     ++ toString fuel ++ "}"
 
 private def validRequest (program : String) (fuel : Nat := 8) : String :=
@@ -124,10 +124,10 @@ def main : IO Unit := do
     "\"trap\":\"fuel-exhausted\""
   expectError "malformed JSON" "{"
   expectError "unchecked kernel"
-    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.11\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.11\",\"fuel\":1}"
+    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.12\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.12\",\"fuel\":1}"
   -- Gamma 0.9 ran on unbounded integers; a request for it is refused rather
   -- than run under the checked registry (`dec.int64-arithmetic`).
-  for version in ["0.9", "0.12"] do
+  for version in ["0.9", "0.13"] do
     expectRefused s!"unsupported Gamma {version}"
       ("{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"" ++
         version ++ "\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"" ++

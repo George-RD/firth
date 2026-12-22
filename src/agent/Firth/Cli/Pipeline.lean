@@ -300,7 +300,7 @@ def validateInitialStack (elaboration : Json) (entry : String) (stack : List Jso
     result := result.push value
   pure result.toList
 
-/-- The `firth.vm-run.v1` request, which the target semantics also takes. -/
+/-- The `firth.vm-run.v2` request, which the target semantics also takes. -/
 def vmRequest (compiled : Json) (stack : List Json) (fuel : Nat) (requestId : String) : String :=
   (Json.mkObj [("request_id", .str requestId),
     ("target_program", (member compiled "target_program").getD .null),
@@ -617,13 +617,12 @@ def expectRun (label : String) (observation : Json) : IO Unit := do
       toolError error
   if traced && (member observation "world_observation").isNone then
     toolError s!"{label}: the answer has no `world_observation`"
-  -- The world observation's form: `states` from the reference, `bytes` from the
-  -- VM. Whether it shows an effect is for the comparison.
+  -- The world observation's form, `states` from both. Whether it shows an
+  -- effect is for the comparison.
   if traced then
     let world := (member observation "world_observation").getD .null
-    let key := if label == "reference-run" then "states" else "bytes"
-    if !(hasExactly world [key] && ((member world key).bind asArray?).isSome) then
-      toolError s!"{label}: the `world_observation` is not an object holding a `{key}` array"
+    if !(hasExactly world ["states"] && ((member world "states").bind asArray?).isSome) then
+      toolError s!"{label}: the `world_observation` is not an object holding a `states` array"
   if label != "reference-run" then
     match member observation "trap_subcode" with
     | some (.str _) | some .null => pure ()

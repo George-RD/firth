@@ -203,16 +203,13 @@ fn project_frames_to_legacy(frames: &str) -> String {
         .join(";")
 }
 
-/// Renders observation bytes as a canonical comma-separated decimal list.
-pub fn render_conformance_bytes(bytes: &[u8]) -> String {
-    let mut rendered = String::new();
-    for (index, byte) in bytes.iter().enumerate() {
-        if index != 0 {
-            rendered.push(',');
-        }
-        rendered.push_str(&byte.to_string());
-    }
-    rendered
+/// Renders the state of a world as its portable JSON, `-` when the run had
+/// none.
+pub fn render_conformance_world(world: Option<&WorldState>) -> String {
+    world.map_or_else(
+        || String::from("-"),
+        |state| render_json(&world_state_json(state)),
+    )
 }
 
 /// Renders a classified trap as `code` or `code/subcode`, `-` when absent.

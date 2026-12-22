@@ -156,14 +156,11 @@ def validatePortableStack (stack : Json) (label : String) : Except String Unit :
     | _ =>
         if !(payload matches .bool _) then fail s!"{field}: Boolean payload must be true or false"
 
-/-- Port of `validate_pure_world`. -/
+/-- Port of `validate_pure_world`: neither host lists a world state. -/
 def validatePureWorld (reference target : Json) (name : String) : Except String Unit := do
-  let referencePure := hasExactly reference ["states"] && member reference "states" == some (.arr #[])
-  let targetPure := hasExactly target ["bytes"] &&
-    (match (member target "bytes").bind asArray? with
-     | some [byte] => asInt? byte == some 0
-     | _ => false)
-  if !referencePure || !targetPure then
+  let pure (world : Json) : Bool :=
+    hasExactly world ["states"] && member world "states" == some (.arr #[])
+  if !pure reference || !pure target then
     fail s!"{name}: effectful or malformed world observations are not supported by the portable comparison"
 
 def referenceEventFields : List String := ["index", "stack", "program", "cost"]

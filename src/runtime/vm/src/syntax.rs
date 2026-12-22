@@ -15,6 +15,56 @@ fn is_canonical_word_type(value: &str) -> bool {
     parser.parse()
 }
 
+/// What a program leaves on the stack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgramType {
+    /// The `World` alone.
+    Plain,
+    /// The `World` below an exit status.
+    WithStatus,
+}
+
+/// The program type that this erased word type is, if it is one: the word
+/// takes the `World` alone and gives it back, alone or below an exit status.
+///
+/// ```text
+/// ( ρ w:World^linear -- ρ w:World^linear )
+/// ( ρ w:World^linear -- ρ w:World^linear status:Int^many )
+/// ```
+///
+/// The names of the values are free, and the row may be left out.
+pub fn program_type(word_type: &str) -> Option<ProgramType> {
+    if !is_canonical_word_type(word_type) || word_type.contains('[') {
+        return None;
+    }
+    let (input, output) = word_type
+        .trim_start_matches('(')
+        .trim_end_matches(')')
+        .rsplit(';')
+        .next()
+        .and_then(|stacks| stacks.split_once("--"))?;
+    // The type of each item, and a row variable as itself.
+    let items = |stack: &str| -> Vec<String> {
+        stack
+            .split(',')
+            .map(|item| String::from(item.split_once(':').map_or(item, |(_, kind)| kind)))
+            .collect()
+    };
+    let (input, output) = (items(input), items(output));
+    let (world, row) = input.split_last()?;
+    if world != "World^linear"
+        || row.len() > 1
+        || !row.iter().all(|row| is_row_name(row.as_bytes()))
+    {
+        return None;
+    }
+    match output.strip_prefix(input.as_slice())? {
+        [] => Some(ProgramType::Plain),
+        [status] if status == "Int^many" => Some(ProgramType::WithStatus),
+        _ => None,
+    }
+}
+
 struct WordTypeParser<'a> {
     bytes: &'a [u8],
     position: usize,

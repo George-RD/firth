@@ -15,7 +15,9 @@ defect, not a new language meaning.
 The VM executes compiled kernel terms from the frozen
 `files/firth-kernel-spec-draft.md`. Its only dynamic data structure is one
 value stack. It has no observable return stack, environment, mutable variables,
-garbage collector, scheduler, or implicit effect channel. Quotations are
+garbage collector, scheduler, or implicit effect channel: an effect happens
+only in an I/O primitive, which takes the linear `World` (§4, "Host
+interface"). Quotations are
 values, and dictionary words are the sole source of recursion. Concurrency,
 foreign calls, and effectful patch compatibility are outside v0.1.
 
@@ -31,7 +33,7 @@ The target value algebra is:
 
 ```text
 Value ::= Int(i64) | Bool(bool) | Bytes(bytes) | Quotation(Code[], Captures)
-        | PrimitiveValue(tag, bytes)
+        | PrimitiveValue(tag, bytes) | World
 ```
 
 `PrimitiveValue` is reserved for values declared by the shared primitive
@@ -39,15 +41,15 @@ registry `Gamma`; it is not a licence for host-specific values. The initial
 registry must provide canonical serialisation and deterministic transitions.
 Linear values other than `World` are represented by the registry's tagged
 value form and are moved, never implicitly copied or dropped. Literal encoding
-can produce only `many` base values. `World` is absent from the observable
-`Value` algebra: in the target its token has no payload (kernel specification
-section 7). The administrative stack nevertheless keeps one non-observable `WorldMarker` slot
-wherever the erased kernel stack has a `World`, so generic `swap`, `dip`, and
-`quote` remain total without pretending that the token has no stack position.
-The VM also owns one opaque ordered `WorldState`; each effectful `PRIM`
-receives and returns it through the primitive ABI (registry version 11 has no
-effectful primitive, so its ABI passes no `WorldState` yet). Neither marker nor state is
-serialised as a language value.
+can produce only `many` base values. `World` has no
+payload in the target. In the kernel its value carries the state of the
+outside (specification section 7); here that state belongs to the host the
+run was given, and the value is a marker (`WorldMarker` on the administrative
+stack) that keeps its place, so `swap`, `dip` and `quote` treat it as any
+other linear value. A reported stack shows it as `world`. A run has at most
+one, which it is given at the start: an image or a caller's initial stack that
+holds one is refused as a `malformed-instruction`, since neither can say what
+state it stands for.
 
 A quotation is immutable `Code[]` plus an ordered vector of owned capture
 slots. `PUSH_CAPTURE i` moves slot `i` onto the value stack exactly once. A
@@ -116,9 +118,9 @@ sequence.
 | `quote` | `QUOTE` | Quotes the top value as a one-slot capture and `PUSH_CAPTURE 0`; moves ownership as specified by the kernel. |
 | `if` | `IF` | Consumes `Bool` and two equal-effect quotations, running the selected one. |
 | `w` | `CALL_WORD name(w)` | Resolves and runs the current definition of `w`. |
-| `prim π` | `PRIM id(π)` | Applies deterministic `delta_pi` from `Gamma`, threading hidden `WorldState` linearly. |
+| `prim π` | `PRIM id(π)` | Applies deterministic `delta_pi` from `Gamma`, or calls the host once for an I/O primitive. |
 
-The default registry is target Gamma version 11 (adapter `gamma_version` "0.11").
+The default registry is target Gamma version 12 (adapter `gamma_version` "0.12").
 Version 1 (adapter "0.1") had `addInt` as its only pure primitive, version 2
 ("0.2") added the other arithmetic and comparison primitives, version 3
 ("0.3") added sequences, version 4 made kernel integers signed, version 5
@@ -132,12 +134,9 @@ outside `i64`, lengths included (`dec.int64-arithmetic`). The target
 registry's own primitives did not change in version 10; both versions moved
 so that a request or image tagged for the unbounded reference is refused.
 Version 11 removed `makeWorld` and `consumeWorld`, which no source program
-could name (`dec.world-primitives`). A `World` marker is now on the stack only
-if the starting stack had one, and no primitive of this registry takes one:
-the I/O primitives the reference `Γ` has are not in it yet
-(`todo.world-io`), so an image that names one is refused as
-`unknown-primitive`. Value tag 1 stays registered as an opaque linear value
-that no primitive makes or takes.
+could name (`dec.world-primitives`). Value tag 1 stays registered as an opaque
+linear value that no primitive makes or takes. Version 12 added the eight I/O
+primitives (`dec.vm-host-interface`).
 Changing the registry bumps both versions, so an image or request tagged with an older
 registry is refused rather than run under a different one. The pure
 primitives of the default registry act on signed kernel integers, carried as
@@ -176,6 +175,23 @@ target `i64` values:
 | `prim text.lt` | `PRIM textLt` | `Text Text -- Bool`; bytewise lexicographic order, bytes compared as 0 to 255, a proper prefix first. |
 | `prim text.to-bytes` | `PRIM textToBytes` | `Text -- Seq Int`; the bytes, each from 0 to 255. |
 | `prim text.from-bytes` | `PRIM textFromBytes` | `Seq Int -- Text`; the text with these bytes. An element outside 0 to 255 is a `primitive-fault`. |
+
+The I/O primitives have no source name yet (`todo.world-io`, stage IO-4). Each
+takes the `World` from below its arguments and gives it back below its
+results, calls the host once and costs 1:
+
+| Target | Effect |
+| --- | --- |
+| `PRIM ioReadLine` | `World -- World Text Bool`; the next line of standard input with its `\n`, and `true`. A last line without a `\n` is still a line. At the end of input, the empty text and `false`. |
+| `PRIM ioReadAll` | `World -- World Text`; all the standard input that is left. |
+| `PRIM ioWriteOut` | `World Text -- World`; writes the bytes to standard output. |
+| `PRIM ioWriteErr` | `World Text -- World`; writes the bytes to standard error. |
+| `PRIM ioArgCount` | `World -- World Int`; the number of the program's arguments, without its own name. A count not below 2^63 is a `primitive-fault`. |
+| `PRIM ioArg` | `World Int -- World Text Bool`; the argument at an index from 0, and `true`. A negative index, or one at or past the count, gives the empty text and `false`. |
+| `PRIM ioReadFile` | `World Text -- World Text Bool`; the whole contents of the file with this name, and `true`. The empty text and `false` when the name is empty or has a zero byte, or the file does not exist or cannot be read. |
+| `PRIM ioWriteFile` | `World Text Text -- World Bool`; for a name and contents, replaces the whole file, or creates it, and gives `true`. `false`, with nothing changed, when the name is not valid or the file cannot be written. |
+
+Texts are bytes throughout: nothing is decoded, and `\r` is an ordinary byte.
 
 Sequences are `many` registry values. A `Seq Int` is `PrimitiveValue(2,
 bytes)` holding each element as an 8-byte little-endian two's-complement `i64`; a
@@ -221,7 +237,7 @@ semantics above are the conformance boundary.
 The abstract machine state is:
 
 ```text
-Machine = (ActiveImageHandle, CallFrames, ValueStack, WorldState,
+Machine = (ActiveImageHandle, CallFrames, ValueStack, Host,
            Fuel, Cost, Trace)
 CallFrame = (code, instruction_pointer, captures, continuation, word_entry)
 continuation ::= Halt | Return(frame) | RestoreDip(saved-slot, frame)
@@ -256,10 +272,11 @@ frame stack differs, and it no longer grows with tail recursion. A loop
 written as a tail-recursive word therefore ends on data or on fuel, never on
 the depth bound below.
 
-At terminal state, hidden `WorldMarker` positions are removed from the
-reported stack. Any other linear resource left in the administrative stack is
-a `resource-fault`, matching the kernel's conditional exact-once termination
-obligation; a non-terminating or fuel-exhausted state may retain it.
+At terminal state the `World` may be on the reported stack: a program hands it
+back there, and it stays in place. Any other linear resource left in the
+administrative stack is a `resource-fault`, matching the kernel's conditional
+exact-once termination obligation; a non-terminating or fuel-exhausted state
+may retain it.
 
 For bounded observations, the VM serialises the complete residual frame stack
 (word name, code digest, instruction pointers, capture states) in the trace.
@@ -436,7 +453,7 @@ must be resolved before an effectful observational contract is added.
 The first conformance suite must include one deterministic witness for every
 row in the lowering table and interactions covering nested quotations,
 `dip`/`call`, `compose` ownership, both `if` branches, recursive word lookup,
-linear `World` primitives, primitive faults, malformed instructions, traps,
+the I/O primitives over a scripted world, primitive faults, malformed instructions, traps,
 fuel, costs, patch atomicity, in-flight calls, rollback, and reclamation
 quiescence. Each witness states the initial image, `Gamma`, stack, program,
 fuel, expected terminal/trap outcome, canonical stack, image version, and cost
@@ -445,8 +462,8 @@ breakdown.
 The landed differential strategy in `dec.diffharness-fuzz-strategy` is the
 agreement gate: deterministic seeded Lean generation produces checked kernel
 cases, runs the Lean reference interpreter and the compiled Rust VM, and
-compares status, residual program, canonical stack, deterministic hidden
-`WorldState` observation, and classified traps. Both hosts use the same case-local `Gamma`,
+compares status, residual program, canonical stack, the state of the world
+the run left, and classified traps. Both hosts use the same case-local `Gamma`,
 dictionary, initial stack, `kappa`, and semantic fuel translation. Dual fuel
 exhaustion is inconclusive; a one-sided exhaustion, unexpected trap, or
 terminal mismatch fails. Rust conformance and differential failures are VM
@@ -464,9 +481,8 @@ value declaration order. Every instruction is its opcode followed by its
 canonical operands: names and primitive IDs are length-prefixed strings,
 capture indices and `PICK`/`ROLL` depths are unsigned integers, and nested quotation code is a vector
 of instructions followed by its capture vector. Capture state is a bitmap of
-consumed slots plus canonical slot values; a `WorldMarker` has a dedicated
-zero-payload tag and `WorldState` is represented only by the registry's
-versioned canonical observation bytes. Trace records are vectors of
+consumed slots plus canonical slot values. `World` has the dedicated
+zero-payload value tag 5, which an image is refused for using. Trace records are vectors of
 `(cost, image_version, word_name, code_digest, instruction_pointer,
 canonical_stack, canonical_frames, outcome)` records. This fixes
 cross-implementation identity while leaving Rust's in-memory layout
@@ -522,7 +538,7 @@ type. The canonical `Name` lexical form is exactly
 
 The trusted implementation should therefore remain dependency-minimal and
 reviewable: bounded LEB128 decoding, explicit bounds checks, no dynamic code
-generation, no implicit host I/O, and no unsafe code unless a separately
+generation, no host I/O outside the host a run is given, and no unsafe code unless a separately
 reviewed implementation need is recorded. The VM may be built `no_std` with
 an injected allocator and host adapters supplied only at the embedding layer;
 the core must not require an operating system. Runtime and emitted artefacts
@@ -532,8 +548,7 @@ use the project's MIT/Apache-2.0 dual-licensing posture.
 
 - Choose the canonical effectful patch observation: World relation, event
   trace, or both, by resolving the registered proposed gap.
-- Specify the process/FFI boundary and whether external effects receive a
-  deterministic replay adapter.
+- Specify the process/FFI boundary.
 
 ### Direct runtime ingress bounds
 
@@ -564,7 +579,7 @@ is not trusted merely because it has content digests.
 The hosted executor admits at most `MAX_CALL_DEPTH` (256) administrative
 frames, trapping deterministically as described in §4 instead of exhausting
 the native stack; the bound is pinned by a test that executes exactly that
-depth inside a 2 MiB thread. The `firth.vm-run.v1` adapter and the `run`
+depth inside a 2 MiB thread. The `firth.vm-run.v2` adapter and the `run`
 command refuse a fuel budget above `MAX_FUEL` (1,000,000; the default budget
 is 100,000). The trace is bounded separately from fuel: an execution records
 only its first `MAX_TRACE_EVENTS` (4096) events, each of at most 256 frames,
@@ -594,6 +609,104 @@ compiler's vocabulary: `admission=structural-digest-recheck`,
 Image checks are structural, the evidence digests name payloads the VM never
 sees, and a published patch is exactly as trusted as the caller's verifier (§6).
 The label states this; it does not change it.
+
+### Host interface
+
+A run that does I/O is given a host (`Host` in `src/host.rs`): one method for
+each I/O primitive, and `finish`, which hands over what the host has buffered.
+`execute_world` (conformance) and `execute_production_world` run an entry with
+`World` alone on the stack over a host. Every other entry point has none and
+refuses an initial `World`, so no I/O primitive passes validation there.
+
+**Order.** An effect cannot be undone, so an I/O primitive runs in a fixed
+order: its operands are validated, room for its results is reserved, the host
+is called once, and the results are pushed into the reserved room, which
+cannot fail. A `stack-fault`, a `type-fault` or a failure to reserve room
+therefore means that the host was not called. Rolling back an instruction
+restores the stack and never the outside: when an allocation failure inside a
+called quotation is rolled back to the call, the reported stack is the one
+before the call and what the quotation wrote stays written.
+
+**Failure.** A host that cannot carry out an effect ends the run with the trap
+`host-error`. Its subcode is `output-closed` when nobody reads standard output
+any more, `allocation` when the host could not get memory for the bytes, and
+`io` otherwise. The instruction is charged, the stack is the one before it,
+and the effect may have been carried out in part. The kernel and the reference
+have no such outcome: agreement with them is claimed only for a run whose host
+does not fail. A file that cannot be read or written is no host error, since
+the program is told by its flag.
+
+**Reports.** Both executors count the calls of the host (`io_ops`), which no
+rollback lowers.
+
+**Scripted host.** `ScriptedHost` holds the state of a world in memory and
+does what `src/interpreter/Firth/World.lean` defines, function by function. The
+state has a JSON form, shared with `worldJson` in the reference:
+
+```text
+{"stdin": text, "args": [text, ...],
+ "files": [{"name": text, "contents": text},
+           {"name": text, "contents": text, "writable": false},
+           {"name": text, "unreadable": true}],
+ "stdout": text, "stderr": text}
+```
+
+A `text` is a string when the bytes are UTF-8 and `{"bytes": [...]}` otherwise.
+Every member is required but `writable`, which is `true` when left out. A file
+has exactly one of `contents` and `"unreadable": true`. `files` is in strictly
+increasing bytewise order of its names. Anything else is refused.
+
+**Real host.** `RealHost` is the operating system. It is trusted, and tested
+only by examples (`specs/tcb-boundary.toml`, part `rust-vm-real-host`). Where
+the reference has no answer, it does this:
+
+- The end of input is final: once the system reports it, nothing is read
+  again, so a terminal is not asked again after Ctrl-D.
+- Standard output is buffered. It is written out before the host waits for
+  input, before anything goes to standard error, and by `finish`.
+- `ioReadFile` gives `false` for whatever the system refuses to open or read.
+  Only running out of memory is a `host-error`.
+- `ioWriteFile` writes the new contents to a temporary file in the same
+  directory (`.firth-<process>-<n>.tmp`), gives it the mode of the old file
+  and renames it into place, so a failure leaves the old contents and no
+  reader sees half of the new ones. Other hard links to the old file keep the
+  old contents, and the file belongs to whoever runs the program. A symbolic
+  link is followed; one that leads nowhere gives `false`. A file without write
+  permission gives `false`. Something that is not a regular file (a terminal,
+  a device, a named pipe) is written to directly, so there a failure may come
+  after some of the bytes.
+- File names and arguments are the system's bytes on Unix. Elsewhere they must
+  be UTF-8.
+- Two names can stand for one file (`f` and `./f`, a link, another case on
+  some systems), and other processes can change files between two calls. In the
+  reference two names are two files and nothing else changes them.
+
+### Running a program
+
+`firth-vm exec <image> [--entry <word>] [--fuel <n>] [-- <argument>...]` runs a
+program on the production executor over the real host. The entry, `main` by
+default, must have the type `World^linear -- World^linear` or `World^linear --
+World^linear Int^many` over one row; the `Int` is the exit status. Without
+`--fuel` a run has no step limit. The exit status is:
+
+| Status | Meaning |
+| --- | --- |
+| 0 | The program ended, and returned 0 or no status. |
+| 1 to 63 | The status the program returned. |
+| 64 | Usage: bad arguments, an image file that cannot be read, no such entry, or an entry of another type. |
+| 65 | The file is not an image this VM accepts. |
+| 69 | A tool failure: a panic in the VM, or an entry that did not leave the stack its type states. |
+| 70 | The program trapped, reached a limit, or returned a status outside 0 to 63. |
+| 74 | `host-error`, other than a closed standard output. |
+| 141 | Standard output was closed. Nothing is said about it. |
+
+For 64 to 74 one line on standard error says why; for a trap it is `firth:
+<code>[/<subcode>] at <word>@<pc>`. It comes after everything the program
+wrote. The buffered output is handed over before the status is chosen, and
+failing to do so gives 141 or 74 whatever else happened, so output is never
+lost silently. The other commands (`run`, `vm-run`, `--smoke`) keep 1 for a
+failure and 2 for usage, and share 69 for a panic or output that could not be
+written and 141 for a closed standard output.
 
 ### Production executor
 
@@ -648,7 +761,7 @@ executor's frame and stack budgets) and no allocation failure, its observable
 results are the conformance executor's: the same final stack,
 the same trap code and subcode with the stack the conformance executor
 reports at that fault, the same step, target and kernel cost, and the same
-World observation; a conformance run that exhausts its fuel stops at the same
+calls of the host in the same order; a conformance run that exhausts its fuel stops at the same
 point under an equal step limit. Instead of copying the stack, each
 instruction is validated before it changes anything; a primitive's scalar
 inputs are copied for undo, and the default sequence primitives are guarded
@@ -667,6 +780,12 @@ stack, the frame stack or room in a sequence; other allocations (building a
 composed quotation, copying a sequence) abort the process on exhaustion, as
 above, and the conformance executor's rollback of an allocation failure
 inside a tail chain to the transferring instruction is not reproduced.
+
+`vm-run` runs a program over a scripted world when the request has the
+optional member `world`, the state it starts from. `initial_stack` must then
+be empty, and the entry starts with the `World` alone. Both executors take it.
+The adapter is `firth.vm-run.v2`: up to `v1` the member did not exist and
+`world_observation` was `{"bytes": [...]}`.
 
 `vm-run` selects the production executor with an optional request member
 `executor`. Absent, or `"conformance"`, the request is the
@@ -699,7 +818,9 @@ an unknown member of `limits` and an unknown executor are refused with
   members out;
 - `limit`: `"step-limit"`, `"frame-limit"` or `"stack-limit"` for a limit,
   otherwise `null`;
-- `world_observation`, as in an observation;
+- `world_observation`, as in an observation: `{"states": [...]}`, which is
+  empty for a request without a world and otherwise holds the one state the
+  run left, also when it trapped or was stopped;
 - `verification`: the same `firth.vm-verification.v1` label as an
   observation.
 

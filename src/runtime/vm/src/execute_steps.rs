@@ -180,10 +180,7 @@ fn step_dip(
         frame.continuation = Continuation::RestoreDip;
         frame.saved.clear();
         reserve(&mut frame.saved, 1)?;
-        frame.saved.push(match &protected {
-            Slot::Value(value) => value.clone(),
-            Slot::WorldMarker => Value::World,
-        });
+        frame.saved.push(slot_value(protected.clone()));
     }
     run_code(
         &quotation.code,
@@ -229,11 +226,7 @@ fn step_compose(machine: &mut Machine) -> Result<(), VmError> {
 
 fn step_quote(machine: &mut Machine) -> Result<(), VmError> {
     reserve_stack(machine, 1)?;
-    let value = machine.stack.pop().ok_or(VmError::StackFault)?;
-    let value = match value {
-        Slot::Value(value) => value,
-        Slot::WorldMarker => Value::World,
-    };
+    let value = slot_value(machine.stack.pop().ok_or(VmError::StackFault)?);
     machine.stack.push(Slot::Value(Value::Quotation(Quotation {
         code: vec![Instruction {
             op: Op::PushCapture,

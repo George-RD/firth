@@ -74,7 +74,7 @@ The target v1 fields `kernel_evidence_digest` and
 compiler they hash canonical code and erased type respectively. They are
 content identifiers, not Lean proofs, solver evidence or authorisation tokens.
 The VM bootstrap loader cannot authenticate the compiler invocation from those
-bytes, and it now says so on every observation surface: `firth.vm-run.v1`
+bytes, and it now says so on every observation surface: `firth.vm-run.v2`
 responses carry a `verification` member with schema
 `firth.vm-verification.v1` stating `admission: structural-digest-recheck`,
 `image_evidence: legacy-content-identifiers-not-authenticated-proofs`,

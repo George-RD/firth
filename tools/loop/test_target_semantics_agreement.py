@@ -4,7 +4,7 @@
 `mvp_agent_gate.compare_target_semantics` requires the Rust VM and the Lean
 target semantics (`lake exe firthTargetRun`) to agree exactly. This suite
 holds two real response pairs, recorded from one run of each binary on the
-same `firth.vm-run.v1` request (`allocate.firth` entry `allocate` on
+same `firth.vm-run.v2` request (`allocate.firth` entry `allocate` on
 `[10, 2, false]`, and `division.firth` entry `divmod` on `[7, 0]`, which
 traps), trimmed to the compared members. It shows the pairs agree and that the
 comparison refuses each planted difference. When both binaries are built, a
@@ -213,8 +213,8 @@ class LiveAgreement(unittest.TestCase):
 
     def test_the_runner_refuses_a_digest_it_cannot_reproduce(self) -> None:
         import subprocess
-        request = {"request_id": "p", "gamma_version": "0.11", "fuel": 10, "initial_stack": [],
-                   "image": {"image_version": 1, "gamma_version": 11},
+        request = {"request_id": "p", "gamma_version": "0.12", "fuel": 10, "initial_stack": [],
+                   "image": {"image_version": 1, "gamma_version": 12},
                    "target_program": {"format_version": 1, "entry": "w", "words": [{
                        "name": "w", "erased_word_type": "(--)", "code": [],
                        "body_digest": "00" * 32, "kernel_evidence_digest": "00" * 32,
