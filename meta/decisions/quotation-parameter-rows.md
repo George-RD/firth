@@ -70,11 +70,14 @@ and locals on the stack at that point.
    among them is moved out of the way first.
 9. Erasure keeps what it knows of each quotation that a quotation leaves, from
    the declared type or from the body, so one returned by a parameter, by a
-   literal quotation or by an `if` is run like any other. Where the two
-   branches of an `if` leave quotations of different effects, that one's
-   effect is not known. A quotation left by another is not wrapped as in point
-   7: if it runs a quotation the word was given, it has to take every
-   value its declared type gives it (`todo.returned-quotation-inputs`).
+   literal quotation or by an `if` is run like any other. Valid
+   programs are still refused in three cases. Where the two branches of an
+   `if` leave quotations of different effects, the effect of the one chosen is
+   not known, and neither is that of one a body finds on the stack, as in
+   `[ call ]` (`todo.chosen-quotation-depths`). A quotation left by another is
+   not wrapped as in point 7: if it runs a quotation the word was given, it
+   has to take exactly the values its declared type gives it
+   (`todo.returned-quotation-inputs`).
 
 ## Consequences
 

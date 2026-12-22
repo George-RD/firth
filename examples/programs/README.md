@@ -137,11 +137,19 @@ word was given with one that takes or leaves another number of values costs a
 few steps more in the same way, when the result runs. So does an `if` whose
 branches reach to different depths when the shallower one runs such a
 quotation, and a word given one that takes fewer values than it declares.
-One limit: a quotation left by another quotation has to take every value its
-declared type gives it if it runs a quotation that the word was given. Let it
-name the ones it does not need and put them back first, as in
-`[ drop [ locals { x } { x b f call drop } ] ]`
-(`todo.returned-quotation-inputs`).
+Some valid programs are still refused, each with a way out:
+
+- A quotation left by another quotation has to take exactly the values its
+  declared type gives it if it runs a quotation that the word was given. Let
+  it name the ones it does not need and put them back first, as in
+  `[ drop [ locals { x } { x b f call drop } ] ]`, and not reach below them
+  (`todo.returned-quotation-inputs`).
+- Two quotations that an `if` chooses between have to take the same number of
+  values. Write `[ locals { y } { y } ]` rather than `[ ]` beside one that
+  takes a value (`todo.chosen-quotation-depths`).
+- `[ call ]` can't run the quotation it finds on the stack with other values
+  in the way. Name the quotation: `[ x f call ]`, not `x f [ call ]`
+  (`todo.chosen-quotation-depths`).
 
 ## Sequences
 

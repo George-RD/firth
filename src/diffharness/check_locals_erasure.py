@@ -25,8 +25,8 @@ closure over one of its own. A quotation given to one of those may take fewer va
 word declares, or more. A program is then a word and an entry word that gives
 it the quotations.
 
-`--planted-bug` gives the toolchain a wrong body for the helper `once`, which
-still type-checks, and passes only when the comparison reports it.
+`--planted-bug` gives the toolchain a wrong body for one helper, `once` or
+`later`, which still type-checks, and passes only when the comparison reports it.
 """
 from __future__ import annotations
 
@@ -98,7 +98,10 @@ DIRECT = ("only", "pair")
 # `once` with the operands of its subtraction swapped.
 PLANTED = {"once": [("locals", ["x", "q"], [
     ("lit", 10), ("ref", "x"), ("ref", "q"), ("atom", "call"), ("atom", "swap"),
-    ("prim", "-"), ("ref", "x"), ("prim", "+")])]}
+    ("prim", "-"), ("ref", "x"), ("prim", "+")])],
+    "later": [("locals", ["x", "m"], [("lit", 3), ("ref", "x"), ("lit", 6), ("ref", "m"),
+                                      ("atom", "call"), ("atom", "call"), ("atom", "swap"),
+                                      ("prim", "-")])]}
 
 
 # The type of a quotation that returns another, and the ones given for it.
@@ -119,14 +122,14 @@ def callback_type(shape: tuple[int, int]) -> str:
     return " ".join(part for part in ("[", takes, "--", leaves, "]") if part)
 
 
-def helper_source(planted: bool = False) -> str:
-    wrong = PLANTED if planted else {}
+def helper_source(planted: str | None = None) -> str:
+    wrong = {planted: PLANTED[planted]} if planted else {}
     return "".join(
         f": {name} (forall ρ; ρ {inputs} "
         + " ".join(f"{quotation}:{callback_type(shape)}" for quotation, shape in zip("qp", shapes))
         + f" -- ρ {outputs})\n  {render(wrong.get(name, body))};\n"
         for name, (shapes, inputs, outputs, body) in HELPERS.items()) + (
-        f": later (forall ρ; ρ x:Int m:{MAKER} -- ρ r:Int)\n  {render(LATER)};\n")
+        f": later (forall ρ; ρ x:Int m:{MAKER} -- ρ r:Int)\n  {render(wrong.get('later', LATER))};\n")
 
 
 @dataclass
@@ -467,7 +470,7 @@ def type_name(value) -> str | None:
 
 
 def program(rng: random.Random, index: int,
-            callbacks: bool = False, planted: bool = False) -> tuple[str, list, list, list] | None:
+            callbacks: bool = False, planted: str | None = None) -> tuple[str, list, list, list] | None:
     arity = rng.randint(1, 3)
     inputs = [rng.randint(-9, 9) for _ in range(arity)]
     names = rng.sample(NAMES, arity)
@@ -520,8 +523,8 @@ def main(argv: list[str] | None = None) -> int:
     cli.add_argument("--cases", type=int, default=100, help="programs per seed")
     cli.add_argument("--callbacks", action="store_true",
                      help="give the generated words quotations to run")
-    cli.add_argument("--planted-bug", action="store_true",
-                     help="with --callbacks, compile a wrong helper and pass only if it is reported")
+    cli.add_argument("--planted-bug", nargs="?", const="once", choices=sorted(PLANTED),
+                     help="with --callbacks, compile this helper wrongly and pass only if it is reported")
     cli.add_argument("--artifacts", type=Path, default=None,
                      help="directory to keep failing programs in")
     args = cli.parse_args(argv)
