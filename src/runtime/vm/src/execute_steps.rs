@@ -352,11 +352,12 @@ fn step_call_word(
 
 fn step_prim(
     instruction: &Instruction,
+    image: &Image,
     environment: &ExecutionEnvironment<'_>,
     machine: &mut Machine,
 ) -> Result<(), VmError> {
     let Some(Operand::Primitive(key)) = instruction.operand.as_ref() else {
         return Err(VmError::InvalidPrimitiveTag);
     };
-    run_primitive(key, environment.registry, machine)
+    run_primitive(key, &image.types, environment.registry, machine)
 }

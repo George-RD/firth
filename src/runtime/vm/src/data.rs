@@ -1,23 +1,31 @@
-// Data values: a unit, a text and a sequence at any element type
-// (`target-spec.md` §2). `Value` holds them whole; the production executor
-// holds the same values shared (`ProdSlot`, `ProdSeq`), at every level.
+// Data values: a unit, a text, a sequence at any element type and a value of
+// a declared type (`target-spec.md` §2). `Value` holds the first three whole;
+// the production executor holds the same values shared (`ProdSlot`,
+// `ProdSeq`, `ProdNode`), at every level.
 //
 // The primitives over them are written once, on the shared form
 // (`primitives.rs`). The conformance executor converts its own values to that
-// form for one call and back, so it shares nothing and stays a check on the
-// sharing.
+// form for one call and back, so it shares no text or sequence and stays a
+// check on the sharing. Making, reading and changing a node is written for
+// each (`PrimitiveContext`), since a node can be too large to convert for
+// every call.
 //
-// Functions here recurse once for each level of a value's type, which
-// `MAX_VALUE_TYPE_NESTING` bounds.
+// A value of a type that names itself nests to any depth, so no function here
+// recurses into a value: each keeps what is still to do in a vector. The same
+// goes for dropping one. A type nests at most `MAX_VALUE_TYPE_NESTING` deep.
 
 /// How deep the type of a value may nest: one deeper than the types a
 /// primitive's key can name, since `seq.empty[T]` makes a `Seq(T)`.
 const MAX_VALUE_TYPE_NESTING: usize = MAX_NESTING + 1;
 
-/// The bytes one item of a sequence counts for in
+/// How deep a value may nest that comes from outside, in an image or an
+/// initial stack: a sequence counts one level and a node two, as they do in
+/// the portable JSON of a value. A value that a program makes may be deeper.
+pub const MAX_VALUE_NESTING: usize = 256;
+
+/// The bytes one item of a sequence, or one field of a node, counts for in
 /// `ProductionReport::copied_bytes`, when the items are not integers or
-/// booleans. A text or a sequence inside another is held by a reference, so
-/// copying the outer one copies the reference and not what it refers to.
+/// booleans. What an item refers to is not copied with it.
 const ITEM_BYTES: usize = 16;
 
 /// The items of a sequence. A sequence of integers or of booleans is packed
@@ -33,6 +41,66 @@ pub enum SeqValue {
     },
 }
 
+/// A value of a declared type: the index of its case, from 0 in the order
+/// declared, and the case's fields. It does not change once it is made.
+pub struct Node {
+    name: Arc<str>,
+    case: u32,
+    fields: Vec<Value>,
+}
+
+impl Node {
+    /// `name` is the canonical name of the type. The declarations say whether
+    /// the case and the fields are right, and are not known here: an image or
+    /// a stack with a wrong node in it is refused.
+    pub fn new(name: impl Into<Arc<str>>, case: u32, fields: Vec<Value>) -> Self {
+        Self {
+            name: name.into(),
+            case,
+            fields,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn case(&self) -> u32 {
+        self.case
+    }
+
+    pub fn fields(&self) -> &[Value] {
+        &self.fields
+    }
+}
+
+impl PartialEq for Node {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.case == other.case && same_data(&self.fields, &other.fields)
+    }
+}
+
+impl Eq for Node {}
+
+/// The number of the fields and not the fields, since a node may be deep.
+impl core::fmt::Debug for Node {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            out,
+            "Node({} case {}, {} fields)",
+            self.name,
+            self.case,
+            self.fields.len()
+        )
+    }
+}
+
+impl Drop for Node {
+    fn drop(&mut self) {
+        drop_data(core::mem::take(&mut self.fields));
+    }
+}
+
 /// `SeqValue` with its items shared.
 #[derive(Debug, Clone)]
 enum ProdSeq {
@@ -44,13 +112,30 @@ enum ProdSeq {
     },
 }
 
-/// Whether every type `data_type` names is known. No type can be declared
-/// yet, so one that names another is not (`todo.first-class-data`).
-fn type_declared(mut data_type: &DataType) -> bool {
-    while let DataType::Seq(element) = data_type {
-        data_type = element;
+/// `Node` with its fields shared.
+#[derive(Clone)]
+struct ProdNode {
+    name: Arc<str>,
+    case: u32,
+    fields: Vec<ProdSlot>,
+}
+
+impl core::fmt::Debug for ProdNode {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            out,
+            "ProdNode({} case {}, {} fields)",
+            self.name,
+            self.case,
+            self.fields.len()
+        )
     }
-    !matches!(data_type, DataType::Named(_))
+}
+
+impl Drop for ProdNode {
+    fn drop(&mut self) {
+        drop_data(core::mem::take(&mut self.fields));
+    }
 }
 
 impl SeqValue {
@@ -74,91 +159,485 @@ impl SeqValue {
             Self::Items { element, .. } => element,
         }
     }
-
-    /// Whether the sequence is a value of the language: in its one form, at a
-    /// known type that nests within the bound, with every item of that type.
-    /// The decoders make no other; a caller of this library can.
-    fn well_formed(&self) -> bool {
-        let Self::Items { element, .. } = self else {
-            return true;
-        };
-        element.nesting() < MAX_VALUE_TYPE_NESTING
-            && type_declared(element)
-            && self.items_well_formed()
-    }
-
-    fn items_well_formed(&self) -> bool {
-        let Self::Items { element, items } = self else {
-            return true;
-        };
-        !matches!(element, DataType::Int | DataType::Bool)
-            && items.iter().all(|item| {
-                item.has_type(element)
-                    && match item {
-                        Value::Seq(inner) => inner.items_well_formed(),
-                        _ => true,
-                    }
-            })
-    }
 }
 
-impl Value {
+/// One level of a data value, taken apart. `T` is what holds the values
+/// inside it.
+enum Level<T> {
+    Leaf(Leaf),
+    Items(DataType, Vec<T>),
+    Node(Arc<str>, u32, Vec<T>),
+}
+
+/// A data value with no other inside it.
+enum Leaf {
+    Int(i64),
+    Bool(bool),
+    Unit,
+    Text(Vec<u8>),
+    Ints(Vec<i64>),
+    Bools(Vec<bool>),
+}
+
+/// `Level`, looked at.
+enum View<'a, T> {
+    Int(i64),
+    Bool(bool),
+    Unit,
+    Text(&'a [u8]),
+    Ints(&'a [i64]),
+    Bools(&'a [bool]),
+    Items(&'a DataType, &'a [T]),
+    Node(&'a Arc<str>, u32, &'a [T]),
+    /// Not a data value.
+    Other,
+}
+
+/// What `Value` and `ProdSlot` have in common.
+trait Data: Sized + Clone {
+    fn view(&self) -> View<'_, Self>;
+
+    /// Takes a data value apart. What is held elsewhere too is copied, one
+    /// level deep. `None` for a value that is not data.
+    fn open(self) -> Option<Level<Self>>;
+
+    fn close(level: Level<Self>) -> Self;
+
+    /// Where the value is, if it is held by a reference, and whether it is
+    /// held elsewhere too.
+    fn place(&self) -> Option<(usize, bool)>;
+
+    /// Moves the values inside this one to `pending`, if it held them alone,
+    /// so that dropping it is not recursive.
+    fn empty_into(self, pending: &mut Vec<Self>);
+
+    /// The equality of two values that are not data.
+    fn same_other(&self, _other: &Self) -> bool {
+        false
+    }
+
+    /// The values inside this one.
+    fn inside(&self) -> &[Self] {
+        match self.view() {
+            View::Items(_, inside) | View::Node(_, _, inside) => inside,
+            _ => &[],
+        }
+    }
+
     /// Whether this is a data value of `data_type`, going by what a sequence
-    /// says of itself.
+    /// or a node says of itself.
     fn has_type(&self, data_type: &DataType) -> bool {
-        match (self, data_type) {
-            (Self::Int(_), DataType::Int)
-            | (Self::Bool(_), DataType::Bool)
-            | (Self::Unit, DataType::Unit)
-            | (Self::Text(_), DataType::Text) => true,
-            (Self::Seq(sequence), DataType::Seq(element)) => sequence.element() == &**element,
+        match (self.view(), data_type) {
+            (View::Int(_), DataType::Int)
+            | (View::Bool(_), DataType::Bool)
+            | (View::Unit, DataType::Unit)
+            | (View::Text(_), DataType::Text) => true,
+            (View::Ints(_), DataType::Seq(element)) => **element == DataType::Int,
+            (View::Bools(_), DataType::Seq(element)) => **element == DataType::Bool,
+            (View::Items(own, _), DataType::Seq(element)) => *own == **element,
+            (View::Node(own, _, _), DataType::Named(name)) => own == name,
             _ => false,
         }
     }
+}
+
+impl Data for Value {
+    fn view(&self) -> View<'_, Self> {
+        match self {
+            Self::Int(value) => View::Int(*value),
+            Self::Bool(value) => View::Bool(*value),
+            Self::Unit => View::Unit,
+            Self::Text(bytes) => View::Text(bytes),
+            Self::Seq(SeqValue::Ints(items)) => View::Ints(items),
+            Self::Seq(SeqValue::Bools(items)) => View::Bools(items),
+            Self::Seq(SeqValue::Items { element, items }) => View::Items(element, items),
+            Self::Node(node) => View::Node(&node.name, node.case, &node.fields),
+            Self::Bytes(_) | Self::Quotation(_) | Self::PrimitiveValue { .. } | Self::World => {
+                View::Other
+            }
+        }
+    }
+
+    fn open(self) -> Option<Level<Self>> {
+        Some(match self {
+            Self::Int(value) => Level::Leaf(Leaf::Int(value)),
+            Self::Bool(value) => Level::Leaf(Leaf::Bool(value)),
+            Self::Unit => Level::Leaf(Leaf::Unit),
+            Self::Text(bytes) => Level::Leaf(Leaf::Text(bytes)),
+            Self::Seq(SeqValue::Ints(items)) => Level::Leaf(Leaf::Ints(items)),
+            Self::Seq(SeqValue::Bools(items)) => Level::Leaf(Leaf::Bools(items)),
+            Self::Seq(SeqValue::Items { element, items }) => Level::Items(element, items),
+            Self::Node(mut node) => {
+                let fields = match Arc::get_mut(&mut node) {
+                    Some(node) => core::mem::take(&mut node.fields),
+                    None => node.fields.clone(),
+                };
+                Level::Node(Arc::clone(&node.name), node.case, fields)
+            }
+            Self::Bytes(_) | Self::Quotation(_) | Self::PrimitiveValue { .. } | Self::World => {
+                return None;
+            }
+        })
+    }
+
+    fn close(level: Level<Self>) -> Self {
+        match level {
+            Level::Leaf(Leaf::Int(value)) => Self::Int(value),
+            Level::Leaf(Leaf::Bool(value)) => Self::Bool(value),
+            Level::Leaf(Leaf::Unit) => Self::Unit,
+            Level::Leaf(Leaf::Text(bytes)) => Self::Text(bytes),
+            Level::Leaf(Leaf::Ints(items)) => Self::Seq(SeqValue::Ints(items)),
+            Level::Leaf(Leaf::Bools(items)) => Self::Seq(SeqValue::Bools(items)),
+            Level::Items(element, items) => Self::Seq(SeqValue::Items { element, items }),
+            Level::Node(name, case, fields) => Self::Node(Arc::new(Node { name, case, fields })),
+        }
+    }
+
+    fn place(&self) -> Option<(usize, bool)> {
+        match self {
+            Self::Node(node) => Some((
+                Arc::as_ptr(node).cast::<()>() as usize,
+                Arc::strong_count(node) > 1,
+            )),
+            _ => None,
+        }
+    }
+
+    fn empty_into(self, pending: &mut Vec<Self>) {
+        match self {
+            Self::Node(node) => {
+                if let Some(mut node) = Arc::into_inner(node) {
+                    pending.append(&mut node.fields);
+                }
+            }
+            Self::Seq(SeqValue::Items { mut items, .. }) => pending.append(&mut items),
+            _ => {}
+        }
+    }
+
+    fn same_other(&self, other: &Self) -> bool {
+        self == other
+    }
+}
+
+impl Data for ProdSlot {
+    fn view(&self) -> View<'_, Self> {
+        match self {
+            Self::Int(value) => View::Int(*value),
+            Self::Bool(value) => View::Bool(*value),
+            Self::Unit => View::Unit,
+            Self::Text(bytes) => View::Text(bytes),
+            Self::Seq(items) => match &**items {
+                ProdSeq::Ints(items) => View::Ints(items),
+                ProdSeq::Bools(items) => View::Bools(items),
+                ProdSeq::Items { element, items } => View::Items(element, items),
+            },
+            Self::Node(node) => View::Node(&node.name, node.case, &node.fields),
+            Self::Bytes(_)
+            | Self::Prim(_)
+            | Self::Quote(_)
+            | Self::Dyn(_)
+            | Self::World
+            | Self::Taken => View::Other,
+        }
+    }
+
+    fn open(self) -> Option<Level<Self>> {
+        Some(match self {
+            Self::Int(value) => Level::Leaf(Leaf::Int(value)),
+            Self::Bool(value) => Level::Leaf(Leaf::Bool(value)),
+            Self::Unit => Level::Leaf(Leaf::Unit),
+            Self::Text(bytes) => Level::Leaf(Leaf::Text(Rc::unwrap_or_clone(bytes))),
+            Self::Seq(items) => match Rc::unwrap_or_clone(items) {
+                ProdSeq::Ints(items) => Level::Leaf(Leaf::Ints(items)),
+                ProdSeq::Bools(items) => Level::Leaf(Leaf::Bools(items)),
+                ProdSeq::Items { element, items } => Level::Items(element, items),
+            },
+            Self::Node(mut node) => {
+                let fields = match Rc::get_mut(&mut node) {
+                    Some(node) => core::mem::take(&mut node.fields),
+                    None => node.fields.clone(),
+                };
+                Level::Node(Arc::clone(&node.name), node.case, fields)
+            }
+            Self::Bytes(_)
+            | Self::Prim(_)
+            | Self::Quote(_)
+            | Self::Dyn(_)
+            | Self::World
+            | Self::Taken => return None,
+        })
+    }
+
+    fn close(level: Level<Self>) -> Self {
+        let sequence = |items| Self::Seq(Rc::new(items));
+        match level {
+            Level::Leaf(Leaf::Int(value)) => Self::Int(value),
+            Level::Leaf(Leaf::Bool(value)) => Self::Bool(value),
+            Level::Leaf(Leaf::Unit) => Self::Unit,
+            Level::Leaf(Leaf::Text(bytes)) => Self::Text(Rc::new(bytes)),
+            Level::Leaf(Leaf::Ints(items)) => sequence(ProdSeq::Ints(items)),
+            Level::Leaf(Leaf::Bools(items)) => sequence(ProdSeq::Bools(items)),
+            Level::Items(element, items) => sequence(ProdSeq::Items { element, items }),
+            Level::Node(name, case, fields) => Self::Node(Rc::new(ProdNode { name, case, fields })),
+        }
+    }
+
+    fn place(&self) -> Option<(usize, bool)> {
+        match self {
+            Self::Text(bytes) => Some((
+                Rc::as_ptr(bytes).cast::<()>() as usize,
+                Rc::strong_count(bytes) > 1,
+            )),
+            Self::Seq(items) => Some((
+                Rc::as_ptr(items).cast::<()>() as usize,
+                Rc::strong_count(items) > 1,
+            )),
+            Self::Node(node) => Some((
+                Rc::as_ptr(node).cast::<()>() as usize,
+                Rc::strong_count(node) > 1,
+            )),
+            _ => None,
+        }
+    }
+
+    fn empty_into(self, pending: &mut Vec<Self>) {
+        match self {
+            Self::Node(node) => {
+                if let Some(mut node) = Rc::into_inner(node) {
+                    pending.append(&mut node.fields);
+                }
+            }
+            Self::Seq(items) => {
+                if let Some(ProdSeq::Items { mut items, .. }) = Rc::into_inner(items) {
+                    pending.append(&mut items);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Drops values however deep they nest.
+fn drop_data<T: Data>(mut pending: Vec<T>) {
+    if pending.iter().all(|value| value.inside().is_empty()) {
+        return;
+    }
+    while let Some(value) = pending.pop() {
+        value.empty_into(&mut pending);
+    }
+}
+
+/// Whether two lists of values are equal, one for one. Two references to one
+/// value are, without reading it, and no pair of places is compared twice, so
+/// a value that holds one part many times takes no longer than it is large.
+fn same_data<T: Data>(left: &[T], right: &[T]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut compared = alloc::collections::BTreeSet::new();
+    let mut pending = vec![left.iter().zip(right)];
+    while let Some(top) = pending.last_mut() {
+        let Some((left, right)) = top.next() else {
+            pending.pop();
+            continue;
+        };
+        // What is finished goes first, so that a long list takes no room.
+        if top.len() == 0 {
+            pending.pop();
+        }
+        if let (Some((left, left_shared)), Some((right, right_shared))) =
+            (left.place(), right.place())
+            && (left == right || (left_shared || right_shared) && !compared.insert((left, right)))
+        {
+            continue;
+        }
+        let inside = match (left.view(), right.view()) {
+            (View::Int(left), View::Int(right)) if left == right => continue,
+            (View::Bool(left), View::Bool(right)) if left == right => continue,
+            (View::Unit, View::Unit) => continue,
+            (View::Text(left), View::Text(right)) if left == right => continue,
+            (View::Ints(left), View::Ints(right)) if left == right => continue,
+            (View::Bools(left), View::Bools(right)) if left == right => continue,
+            (View::Other, View::Other) if left.same_other(right) => continue,
+            (View::Items(left, inside), View::Items(right, others)) if left == right => {
+                (inside, others)
+            }
+            (View::Node(left, case, inside), View::Node(right, other, others))
+                if left == right && case == other =>
+            {
+                (inside, others)
+            }
+            _ => return false,
+        };
+        if inside.0.len() != inside.1.len() {
+            return false;
+        }
+        pending.push(inside.0.iter().zip(inside.1));
+    }
+    true
+}
+
+/// Calls `visit` on a value and on everything inside it, a value before what
+/// is inside it and in order.
+fn walk<'a, T: Data, E>(
+    value: &'a T,
+    mut visit: impl FnMut(&'a T) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut pending = vec![core::slice::from_ref(value).iter()];
+    while let Some(top) = pending.last_mut() {
+        let Some(value) = top.next() else {
+            pending.pop();
+            continue;
+        };
+        if top.len() == 0 {
+            pending.pop();
+        }
+        visit(value)?;
+        if !value.inside().is_empty() {
+            pending.push(value.inside().iter());
+        }
+    }
+    Ok(())
+}
+
+/// What a value being built will be, once the values inside it are there.
+enum Shape {
+    Items(DataType),
+    Node(Arc<str>, u32),
+}
+
+impl Shape {
+    fn close<T: Data>(self, inside: Vec<T>) -> T {
+        T::close(match self {
+            Self::Items(element) => Level::Items(element, inside),
+            Self::Node(name, case) => Level::Node(name, case, inside),
+        })
+    }
+}
+
+/// The same data value in the other form. A node held in several places in
+/// `value` is one node held in as many places in the result, so the result is
+/// no larger. `None` for a value that is not data.
+fn convert<A: Data, B: Data>(mut value: A) -> Option<B> {
+    struct Open<A, B> {
+        shape: Shape,
+        /// Where the value was, if it is held elsewhere too.
+        shared: Option<usize>,
+        rest: vec::IntoIter<A>,
+        done: Vec<B>,
+    }
+    impl<A, B> Open<A, B> {
+        fn new(shape: Shape, shared: Option<usize>, inside: Vec<A>) -> Self {
+            Self {
+                shape,
+                shared,
+                done: Vec::with_capacity(inside.len()),
+                rest: inside.into_iter(),
+            }
+        }
+    }
+    let mut converted: alloc::collections::BTreeMap<usize, B> = alloc::collections::BTreeMap::new();
+    let mut open: Vec<Open<A, B>> = Vec::new();
+    loop {
+        let place = match value.view() {
+            View::Node(..) => value.place(),
+            _ => None,
+        };
+        let mut done = match place.and_then(|(place, _)| converted.get(&place)) {
+            Some(known) => Some(known.clone()),
+            None => match value.open()? {
+                Level::Leaf(leaf) => Some(B::close(Level::Leaf(leaf))),
+                Level::Items(element, items) => {
+                    open.push(Open::new(Shape::Items(element), None, items));
+                    None
+                }
+                Level::Node(name, case, fields) => {
+                    let shared = place.and_then(|(place, shared)| shared.then_some(place));
+                    open.push(Open::new(Shape::Node(name, case), shared, fields));
+                    None
+                }
+            },
+        };
+        // Puts what is done where it belongs, and ends each value that is
+        // complete with it.
+        value = loop {
+            if let Some(done) = done.take() {
+                match open.last_mut() {
+                    Some(top) => top.done.push(done),
+                    None => return Some(done),
+                }
+            }
+            if let Some(next) = open.last_mut()?.rest.next() {
+                break next;
+            }
+            let complete = open.pop()?;
+            let closed: B = complete.shape.close(complete.done);
+            if let Some(place) = complete.shared {
+                converted.insert(place, closed.clone());
+            }
+            done = Some(closed);
+        };
+    }
+}
+
+/// The production form of a data value. `None` for a value that is not data.
+fn share_data(value: Value) -> Option<ProdSlot> {
+    convert(value)
+}
+
+/// The value a data slot stands for: every text and sequence written out
+/// whole, and every node held in as many places as it was. `None` for a slot
+/// that is not data.
+fn unshare_data(slot: ProdSlot) -> Option<Value> {
+    convert(slot)
 }
 
 impl ProdSlot {
-    /// `Value::has_type` for a production slot.
-    fn has_type(&self, data_type: &DataType) -> bool {
-        match (self, data_type) {
-            (Self::Int(_), DataType::Int)
-            | (Self::Bool(_), DataType::Bool)
-            | (Self::Unit, DataType::Unit)
-            | (Self::Text(_), DataType::Text) => true,
-            (Self::Seq(sequence), DataType::Seq(element)) => sequence.has_element(element),
-            _ => false,
-        }
-    }
-
-    /// Whether another holder shares this value's bytes or items.
+    /// Whether another holder shares this value's bytes, items or fields.
     fn is_shared(&self) -> bool {
-        match self {
-            Self::Text(bytes) => Rc::strong_count(bytes) > 1,
-            Self::Seq(items) => Rc::strong_count(items) > 1,
-            _ => false,
-        }
+        self.place().is_some_and(|(_, shared)| shared)
     }
 
-    /// The bytes `unshare_data` copies: those of every text and sequence in
-    /// the value that is held elsewhere too, `kept` for one inside such a
-    /// sequence.
-    fn shared_bytes(&self, kept: bool) -> u64 {
-        let kept = kept || self.is_shared();
-        let own = match self {
-            Self::Text(bytes) if kept => bytes.len(),
-            Self::Seq(items) if kept => items.len() * items.width(),
-            _ => 0,
-        };
-        let inside = match self {
-            Self::Seq(items) => match &**items {
-                ProdSeq::Items { items, .. } => {
-                    items.iter().map(|item| item.shared_bytes(kept)).sum()
-                }
-                _ => 0,
-            },
-            _ => 0,
-        };
-        own as u64 + inside
+    /// The bytes `unshare_data` copies: those of every text, sequence and
+    /// node in the value that is held elsewhere too, or that is inside one
+    /// that is.
+    fn shared_bytes(&self) -> u64 {
+        let mut bytes = 0_u64;
+        let mut seen = alloc::collections::BTreeSet::new();
+        let mut pending = vec![(core::slice::from_ref(self).iter(), false)];
+        while let Some((top, kept)) = pending.last_mut() {
+            let Some(slot) = top.next() else {
+                pending.pop();
+                continue;
+            };
+            let place = slot.place();
+            let kept = *kept || place.is_some_and(|(_, shared)| shared);
+            if top.len() == 0 {
+                pending.pop();
+            }
+            // A node is written out once, wherever it is held.
+            if let (View::Node(..), Some((place, true))) = (slot.view(), place)
+                && !seen.insert(place)
+            {
+                continue;
+            }
+            if kept {
+                bytes = bytes.saturating_add(match slot.view() {
+                    View::Text(bytes) => bytes.len(),
+                    View::Ints(items) => items.len().saturating_mul(8),
+                    View::Bools(items) => items.len(),
+                    View::Items(_, inside) | View::Node(_, _, inside) => {
+                        inside.len().saturating_mul(ITEM_BYTES)
+                    }
+                    _ => 0,
+                } as u64);
+            }
+            if !slot.inside().is_empty() {
+                pending.push((slot.inside().iter(), kept));
+            }
+        }
+        bytes
     }
 
     /// The length of a text or a sequence.
@@ -180,79 +659,10 @@ impl ProdSlot {
         }
     }
 
-    /// Whether two data values are equal. Two references to one value are,
-    /// without reading it.
+    /// Whether two data values are equal.
     fn data_eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Int(left), Self::Int(right)) => left == right,
-            (Self::Bool(left), Self::Bool(right)) => left == right,
-            (Self::Unit, Self::Unit) => true,
-            (Self::Text(left), Self::Text(right)) => Rc::ptr_eq(left, right) || left == right,
-            (Self::Seq(left), Self::Seq(right)) => {
-                Rc::ptr_eq(left, right)
-                    || match (&**left, &**right) {
-                        (ProdSeq::Ints(left), ProdSeq::Ints(right)) => left == right,
-                        (ProdSeq::Bools(left), ProdSeq::Bools(right)) => left == right,
-                        (
-                            ProdSeq::Items { element, items },
-                            ProdSeq::Items {
-                                element: other,
-                                items: others,
-                            },
-                        ) => {
-                            element == other
-                                && items.len() == others.len()
-                                && items
-                                    .iter()
-                                    .zip(others)
-                                    .all(|(left, right)| left.data_eq(right))
-                        }
-                        _ => false,
-                    }
-            }
-            _ => false,
-        }
+        same_data(core::slice::from_ref(self), core::slice::from_ref(other))
     }
-}
-
-/// The production form of a data value, held once at every level. `None` for
-/// a value that is not data.
-fn share_data(value: Value) -> Option<ProdSlot> {
-    Some(match value {
-        Value::Int(value) => ProdSlot::Int(value),
-        Value::Bool(value) => ProdSlot::Bool(value),
-        Value::Unit => ProdSlot::Unit,
-        Value::Text(bytes) => ProdSlot::Text(Rc::new(bytes)),
-        Value::Seq(sequence) => ProdSlot::Seq(Rc::new(match sequence {
-            SeqValue::Ints(items) => ProdSeq::Ints(items),
-            SeqValue::Bools(items) => ProdSeq::Bools(items),
-            SeqValue::Items { element, items } => ProdSeq::Items {
-                element,
-                items: items.into_iter().map(share_data).collect::<Option<_>>()?,
-            },
-        })),
-        _ => return None,
-    })
-}
-
-/// The value a data slot stands for, written out whole. `None` for a slot
-/// that is not data.
-fn unshare_data(slot: ProdSlot) -> Option<Value> {
-    Some(match slot {
-        ProdSlot::Int(value) => Value::Int(value),
-        ProdSlot::Bool(value) => Value::Bool(value),
-        ProdSlot::Unit => Value::Unit,
-        ProdSlot::Text(bytes) => Value::Text(Rc::unwrap_or_clone(bytes)),
-        ProdSlot::Seq(items) => Value::Seq(match Rc::unwrap_or_clone(items) {
-            ProdSeq::Ints(items) => SeqValue::Ints(items),
-            ProdSeq::Bools(items) => SeqValue::Bools(items),
-            ProdSeq::Items { element, items } => SeqValue::Items {
-                element,
-                items: items.into_iter().map(unshare_data).collect::<Option<_>>()?,
-            },
-        }),
-        _ => return None,
-    })
 }
 
 /// What a text and a sequence have in common: a run of units that can be
@@ -410,14 +820,6 @@ impl ProdSeq {
         }
     }
 
-    fn has_element(&self, element: &DataType) -> bool {
-        match self {
-            Self::Ints(_) => *element == DataType::Int,
-            Self::Bools(_) => *element == DataType::Bool,
-            Self::Items { element: own, .. } => own == element,
-        }
-    }
-
     /// The item at `index`, shared.
     fn get(&self, index: usize) -> Option<ProdSlot> {
         match self {
@@ -457,64 +859,75 @@ impl ProdSeq {
 }
 
 // The canonical encoding (`target-spec.md` §7): the type, then the value at
-// that type, which repeats no type of an item.
+// that type, which repeats no type of what is inside it.
 
-fn put_data_type(bytes: &mut Vec<u8>, data_type: &DataType) {
+fn put_data_type(bytes: &mut Vec<u8>, mut data_type: &DataType) {
+    while let DataType::Seq(element) = data_type {
+        bytes.push(4);
+        data_type = element;
+    }
     match data_type {
         DataType::Int => bytes.push(0),
         DataType::Bool => bytes.push(1),
         DataType::Unit => bytes.push(2),
         DataType::Text => bytes.push(3),
-        DataType::Seq(element) => {
-            bytes.push(4);
-            put_data_type(bytes, element);
-        }
         DataType::Named(name) => {
             bytes.push(5);
             put_string(bytes, name);
         }
+        DataType::Seq(_) => {}
     }
 }
 
-/// Appends the type and the value of a unit, a text or a sequence.
-fn put_typed_data(bytes: &mut Vec<u8>, value: &Value) {
-    match value {
-        Value::Unit => put_data_type(bytes, &DataType::Unit),
-        Value::Text(_) => put_data_type(bytes, &DataType::Text),
-        Value::Seq(sequence) => {
+/// Appends the type and the value of a unit, a text, a sequence or a node.
+/// It stops, and gives `false`, once there are more than `limit` bytes: a
+/// value that a program made can hold one part so many times that its
+/// encoding is larger than any memory. One from outside has been measured.
+fn put_typed_data(bytes: &mut Vec<u8>, value: &Value, limit: usize) -> bool {
+    match value.view() {
+        View::Unit => bytes.push(2),
+        View::Text(_) => bytes.push(3),
+        View::Ints(_) => bytes.extend([4, 0]),
+        View::Bools(_) => bytes.extend([4, 1]),
+        View::Items(element, _) => {
             bytes.push(4);
-            put_data_type(bytes, sequence.element());
+            put_data_type(bytes, element);
         }
-        _ => return,
+        View::Node(name, ..) => {
+            bytes.push(5);
+            put_string(bytes, name);
+        }
+        View::Int(_) | View::Bool(_) | View::Other => return true,
     }
-    put_data(bytes, value);
+    walk(value, |value| {
+        match value.view() {
+            View::Int(value) => put_signed(bytes, value),
+            View::Bool(value) => bytes.push(u8::from(value)),
+            View::Unit => bytes.push(0),
+            View::Text(text) => put_string_bytes(bytes, text),
+            View::Ints(items) => {
+                put_unsigned(bytes, items.len() as u64);
+                items.iter().for_each(|item| put_signed(bytes, *item));
+            }
+            View::Bools(items) => {
+                put_unsigned(bytes, items.len() as u64);
+                bytes.extend(items.iter().map(|item| u8::from(*item)));
+            }
+            View::Items(_, items) => put_unsigned(bytes, items.len() as u64),
+            View::Node(_, case, _) => put_unsigned(bytes, u64::from(case)),
+            // In no value that is well formed (`check_data`).
+            View::Other => {}
+        }
+        if bytes.len() > limit { Err(()) } else { Ok(()) }
+    })
+    .is_ok()
 }
 
 fn put_signed(bytes: &mut Vec<u8>, value: i64) {
     put_unsigned(bytes, ((value as u64) << 1) ^ ((value >> 63) as u64));
 }
 
-fn put_data(bytes: &mut Vec<u8>, value: &Value) {
-    match value {
-        Value::Int(value) => put_signed(bytes, *value),
-        Value::Bool(value) => bytes.push(u8::from(*value)),
-        Value::Unit => bytes.push(0),
-        Value::Text(text) => put_string_bytes(bytes, text),
-        Value::Seq(sequence) => {
-            put_unsigned(bytes, sequence.len() as u64);
-            match sequence {
-                SeqValue::Ints(items) => items.iter().for_each(|item| put_signed(bytes, *item)),
-                SeqValue::Bools(items) => bytes.extend(items.iter().map(|item| u8::from(*item))),
-                SeqValue::Items { items, .. } => {
-                    items.iter().for_each(|item| put_data(bytes, item));
-                }
-            }
-        }
-        // Not data, so in no well-formed sequence (`SeqValue::well_formed`).
-        Value::Bytes(_) | Value::Quotation(_) | Value::PrimitiveValue { .. } | Value::World => {}
-    }
-}
-
+/// Reads a type. Whether the types it names are declared is not checked.
 fn read_data_type(reader: &mut Reader<'_>) -> Result<DataType, VmError> {
     let mut nesting = 0;
     let mut data_type = loop {
@@ -524,7 +937,7 @@ fn read_data_type(reader: &mut Reader<'_>) -> Result<DataType, VmError> {
             2 => break DataType::Unit,
             3 => break DataType::Text,
             4 => nesting += 1,
-            // 5 names a declared type, and no type can be declared yet.
+            5 => break DataType::Named(Arc::from(reader.string()?)),
             _ => return Err(VmError::InvalidLiteralEncoding),
         }
         if nesting > MAX_VALUE_TYPE_NESTING {
@@ -539,12 +952,12 @@ fn read_data_type(reader: &mut Reader<'_>) -> Result<DataType, VmError> {
 
 /// Reads a type and a value of it. An integer or a boolean is refused here:
 /// it has a value tag of its own.
-fn read_typed_data(reader: &mut Reader<'_>) -> Result<Value, VmError> {
+fn read_typed_data(reader: &mut Reader<'_>, types: &Declarations) -> Result<Value, VmError> {
     let data_type = read_data_type(reader)?;
-    if matches!(data_type, DataType::Int | DataType::Bool) {
+    if matches!(data_type, DataType::Int | DataType::Bool) || !types.covers(&data_type) {
         return Err(VmError::InvalidLiteralEncoding);
     }
-    read_data(reader, &data_type)
+    read_data(reader, &data_type, types)
 }
 
 fn read_bool(reader: &mut Reader<'_>) -> Result<bool, VmError> {
@@ -555,61 +968,232 @@ fn read_bool(reader: &mut Reader<'_>) -> Result<bool, VmError> {
     }
 }
 
-fn read_data(reader: &mut Reader<'_>, data_type: &DataType) -> Result<Value, VmError> {
-    // The vector grows as items are read, so a false count reserves nothing.
-    fn items<T>(
-        reader: &mut Reader<'_>,
-        mut read: impl FnMut(&mut Reader<'_>) -> Result<T, VmError>,
-    ) -> Result<Vec<T>, VmError> {
-        let count = reader.unsigned()?;
-        // Every item takes at least a byte.
-        if count > reader.remaining().len() as u64 {
-            return Err(VmError::Truncated);
+/// The types of the values inside one that is being read or checked.
+enum Expected<'a> {
+    Items(&'a DataType, usize),
+    Fields(core::slice::Iter<'a, (String, DataType)>),
+}
+
+impl<'a> Iterator for Expected<'a> {
+    type Item = &'a DataType;
+
+    fn next(&mut self) -> Option<&'a DataType> {
+        match self {
+            Self::Items(element, left) => {
+                *left = left.checked_sub(1)?;
+                Some(*element)
+            }
+            Self::Fields(fields) => fields.next().map(|(_, data_type)| data_type),
         }
-        let mut items = Vec::new();
-        for _ in 0..count {
-            items.push(read(reader)?);
-        }
-        Ok(items)
-    }
-    match data_type {
-        DataType::Int => reader.signed().map(Value::Int),
-        DataType::Bool => read_bool(reader).map(Value::Bool),
-        DataType::Unit => match reader.byte()? {
-            0 => Ok(Value::Unit),
-            _ => Err(VmError::InvalidLiteralEncoding),
-        },
-        DataType::Text => Ok(Value::Text(reader.bytes()?.to_vec())),
-        DataType::Seq(element) => Ok(Value::Seq(match &**element {
-            DataType::Int => SeqValue::Ints(items(reader, |reader| reader.signed())?),
-            DataType::Bool => SeqValue::Bools(items(reader, read_bool)?),
-            element => SeqValue::Items {
-                element: element.clone(),
-                items: items(reader, |reader| read_data(reader, element))?,
-            },
-        })),
-        DataType::Named(_) => Err(VmError::InvalidLiteralEncoding),
     }
 }
 
-/// Adds the encoded size of a well-formed data value, without its type.
-fn measure_data(value: &Value, size: &mut usize) -> Result<(), VmError> {
+/// How many levels of `MAX_VALUE_NESTING` a value adds.
+fn levels(value: &DataType) -> usize {
     match value {
-        Value::Int(value) => measure_signed(*value, size),
-        Value::Text(bytes) => measure_bytes(bytes.len(), size),
-        Value::Seq(sequence) => {
-            measure_add(size, unsigned_size(sequence.len() as u64))?;
-            match sequence {
-                SeqValue::Ints(items) => items
-                    .iter()
-                    .try_for_each(|item| measure_signed(*item, size)),
-                SeqValue::Bools(items) => measure_add(size, items.len()),
-                SeqValue::Items { items, .. } => {
-                    items.iter().try_for_each(|item| measure_data(item, size))
+        DataType::Named(_) => 2,
+        DataType::Seq(_) => 1,
+        _ => 0,
+    }
+}
+
+/// Reads a value of `data_type`, whose types are declared. A vector grows as
+/// what it holds is read, so a false count reserves nothing.
+fn read_data(
+    reader: &mut Reader<'_>,
+    data_type: &DataType,
+    types: &Declarations,
+) -> Result<Value, VmError> {
+    struct Open<'a> {
+        shape: Shape,
+        expected: Expected<'a>,
+        levels: usize,
+        done: Vec<Value>,
+    }
+    let mut open: Vec<Open<'_>> = Vec::new();
+    let mut nesting = 0;
+    let mut data_type = data_type;
+    loop {
+        nesting += levels(data_type);
+        if nesting > MAX_VALUE_NESTING {
+            return Err(VmError::NestingLimit);
+        }
+        let mut done = match data_type {
+            DataType::Int => Some(Value::Int(reader.signed()?)),
+            DataType::Bool => Some(Value::Bool(read_bool(reader)?)),
+            DataType::Unit => match reader.byte()? {
+                0 => Some(Value::Unit),
+                _ => return Err(VmError::InvalidLiteralEncoding),
+            },
+            DataType::Text => Some(Value::Text(reader.bytes()?.to_vec())),
+            DataType::Seq(element) => match &**element {
+                DataType::Int => {
+                    let items = reader.counted(|reader| reader.signed())?;
+                    Some(Value::Seq(SeqValue::Ints(items)))
+                }
+                DataType::Bool => {
+                    let items = reader.counted(read_bool)?;
+                    Some(Value::Seq(SeqValue::Bools(items)))
+                }
+                element => {
+                    open.push(Open {
+                        shape: Shape::Items(element.clone()),
+                        expected: Expected::Items(element, reader.item_count()?),
+                        levels: 1,
+                        done: Vec::new(),
+                    });
+                    None
+                }
+            },
+            DataType::Named(name) => {
+                let case = u32::try_from(reader.unsigned()?)
+                    .map_err(|_| VmError::InvalidLiteralEncoding)?;
+                let fields = types
+                    .fields(name, case)
+                    .ok_or(VmError::InvalidLiteralEncoding)?;
+                open.push(Open {
+                    shape: Shape::Node(Arc::clone(name), case),
+                    expected: Expected::Fields(fields.iter()),
+                    levels: 2,
+                    done: Vec::new(),
+                });
+                None
+            }
+        };
+        if done.is_some() {
+            nesting -= levels(data_type);
+        }
+        data_type = loop {
+            if let Some(done) = done.take() {
+                match open.last_mut() {
+                    Some(top) => top.done.push(done),
+                    None => return Ok(done),
                 }
             }
+            let top = open.last_mut().ok_or(VmError::InvalidLiteralEncoding)?;
+            if let Some(next) = top.expected.next() {
+                break next;
+            }
+            if let Some(complete) = open.pop() {
+                nesting -= complete.levels;
+                done = Some(complete.shape.close(complete.done));
+            }
+        };
+    }
+}
+
+/// Checks that a data value is one of the language under `types`: a sequence
+/// in its one form, at a known type that nests within the bound, with every
+/// item of that type, and a node of a case that is declared, with fields of
+/// the types declared there. The decoders make no other; a caller of this
+/// library can.
+///
+/// With a `size`, the value comes from outside: its encoded size without its
+/// type is added, and it may nest `MAX_VALUE_NESTING` levels.
+fn check_data(
+    value: &Value,
+    types: &Declarations,
+    mut size: Option<&mut usize>,
+) -> Result<(), VmError> {
+    const INVALID: VmError = VmError::InvalidLiteralEncoding;
+    let known = match value.view() {
+        View::Items(element, _) => {
+            element.nesting() < MAX_VALUE_TYPE_NESTING && types.covers(element)
         }
-        _ => measure_add(size, 1),
+        View::Other => false,
+        _ => true,
+    };
+    if !known {
+        return Err(INVALID);
+    }
+    let mut seen = alloc::collections::BTreeSet::new();
+    let mut pending = vec![(core::slice::from_ref(value).iter(), None, 0)];
+    while let Some((top, expected, nesting)) = pending.last_mut() {
+        let Some(value) = top.next() else {
+            pending.pop();
+            continue;
+        };
+        if let Some(expected) = expected {
+            let expected: Option<&DataType> = Expected::next(expected);
+            if !expected.is_some_and(|expected| value.has_type(expected)) {
+                return Err(INVALID);
+            }
+        }
+        let mut nesting = *nesting;
+        if top.len() == 0 {
+            pending.pop();
+        }
+        let expected = match value.view() {
+            View::Items(element, items) => {
+                if matches!(element, DataType::Int | DataType::Bool) {
+                    return Err(INVALID);
+                }
+                nesting += 1;
+                Some(Expected::Items(element, items.len()))
+            }
+            View::Node(name, case, inside) => {
+                let fields = types.fields(name, case).ok_or(INVALID)?;
+                if fields.len() != inside.len() {
+                    return Err(INVALID);
+                }
+                nesting += 2;
+                Some(Expected::Fields(fields.iter()))
+            }
+            View::Ints(_) | View::Bools(_) => {
+                nesting += 1;
+                None
+            }
+            _ => None,
+        };
+        if let Some(size) = &mut size {
+            if nesting > MAX_VALUE_NESTING {
+                return Err(VmError::NestingLimit);
+            }
+            measure_level(value, size)?;
+        } else if let Some((place, true)) = value.place()
+            && !seen.insert(place)
+        {
+            // Checked where it was seen first. (Its size counts each time.)
+            continue;
+        }
+        if !value.inside().is_empty() {
+            pending.push((value.inside().iter(), expected, nesting));
+        }
+    }
+    Ok(())
+}
+
+/// Adds the encoded size of a data value without its type and without the
+/// values inside it.
+fn measure_level(value: &Value, size: &mut usize) -> Result<(), VmError> {
+    match value.view() {
+        View::Int(value) => measure_signed(value, size),
+        View::Text(bytes) => measure_bytes(bytes.len(), size),
+        View::Ints(items) => {
+            measure_add(size, unsigned_size(items.len() as u64))?;
+            items
+                .iter()
+                .try_for_each(|item| measure_signed(*item, size))
+        }
+        View::Bools(items) => {
+            measure_add(size, unsigned_size(items.len() as u64))?;
+            measure_add(size, items.len())
+        }
+        View::Items(_, items) => measure_add(size, unsigned_size(items.len() as u64)),
+        View::Node(_, case, _) => measure_add(size, unsigned_size(u64::from(case))),
+        View::Bool(_) | View::Unit | View::Other => measure_add(size, 1),
+    }
+}
+
+fn measure_data_type(mut data_type: &DataType, size: &mut usize) -> Result<(), VmError> {
+    while let DataType::Seq(element) = data_type {
+        measure_add(size, 1)?;
+        data_type = element;
+    }
+    measure_add(size, 1)?;
+    match data_type {
+        DataType::Named(name) => measure_bytes(name.len(), size),
+        _ => Ok(()),
     }
 }
 

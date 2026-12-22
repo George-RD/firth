@@ -14,7 +14,7 @@ pub enum DataType {
     /// with it a `Value`, may move between threads.
     Seq(Arc<DataType>),
     /// A declared type by its canonical name, `Request` or `Pair(Int,Text)`.
-    Named(String),
+    Named(Arc<str>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,8 +126,8 @@ const SEQ_KEYS: &[(&str, SeqOp)] = &[
     ("seq.concat", SeqOp::Concat),
 ];
 
-/// How deep the parentheses of a spelling may nest. `KeyReader::data_type`
-/// recurses once for each, and an image may be hostile.
+/// How deep the parentheses of a spelling may nest. `KeyReader` recurses once
+/// for each, and an image may be hostile.
 const MAX_TYPE_NESTING: usize = MAX_NESTING;
 
 /// The names no declared type can have: those of the built-in types, `World`
@@ -205,19 +205,8 @@ impl PrimKey {
         if let Some((_, key)) = PLAIN_KEYS.iter().find(|(plain, _)| *plain == spelling) {
             return Some(key.clone());
         }
-        let mut depth = 0_usize;
-        for byte in spelling.bytes() {
-            match byte {
-                b'(' => depth += 1,
-                b')' => depth = depth.saturating_sub(1),
-                _ => {}
-            }
-            if depth > MAX_TYPE_NESTING {
-                return None;
-            }
-        }
         let (head, arguments) = spelling.split_once('[')?;
-        let mut reader = KeyReader { rest: arguments };
+        let mut reader = KeyReader::new(arguments);
         let key = match head {
             "eq" => Self::Eq(reader.data_type()?),
             "node.case" => Self::CaseOf(reader.type_name()?),
@@ -245,12 +234,36 @@ impl PrimKey {
     }
 }
 
-/// Reads the arguments of a key from the text after its `[`.
+/// Reads the arguments of a key from the text after its `[`, or a type from
+/// the text of a word type.
 struct KeyReader<'a> {
     rest: &'a str,
+    /// The parentheses open at `rest`.
+    depth: usize,
 }
 
 impl<'a> KeyReader<'a> {
+    fn new(rest: &'a str) -> Self {
+        Self { rest, depth: 0 }
+    }
+
+    /// Whether `text` is the canonical name of a declared type.
+    fn is_type_name(text: &str) -> bool {
+        let mut reader = KeyReader::new(text);
+        reader.type_name().is_some() && reader.rest.is_empty()
+    }
+
+    fn open(&mut self) -> Option<()> {
+        self.eat('(')?;
+        self.depth += 1;
+        (self.depth <= MAX_TYPE_NESTING).then_some(())
+    }
+
+    fn close(&mut self) -> Option<()> {
+        self.depth -= 1;
+        self.eat(')')
+    }
+
     fn eat(&mut self, expected: char) -> Option<()> {
         self.rest = self.rest.strip_prefix(expected)?;
         Some(())
@@ -271,7 +284,9 @@ impl<'a> KeyReader<'a> {
 
     fn data_type(&mut self) -> Option<DataType> {
         if self.eat('@').is_some() {
-            return self.type_name().map(DataType::Named);
+            return self
+                .type_name()
+                .map(|name| DataType::Named(Arc::from(name)));
         }
         match self.name()? {
             "Int" => Some(DataType::Int),
@@ -279,9 +294,9 @@ impl<'a> KeyReader<'a> {
             "Unit" => Some(DataType::Unit),
             "Text" => Some(DataType::Text),
             "Seq" => {
-                self.eat('(')?;
+                self.open()?;
                 let element = self.data_type()?;
-                self.eat(')')?;
+                self.close()?;
                 Some(DataType::Seq(Arc::new(element)))
             }
             _ => None,
@@ -294,12 +309,13 @@ impl<'a> KeyReader<'a> {
         if RESERVED_TYPE_NAMES.contains(&self.name()?) {
             return None;
         }
-        if self.eat('(').is_some() {
+        if self.rest.starts_with('(') {
+            self.open()?;
             self.data_type()?;
             while self.eat(',').is_some() {
                 self.data_type()?;
             }
-            self.eat(')')?;
+            self.close()?;
         }
         Some(String::from(&start[..start.len() - self.rest.len()]))
     }

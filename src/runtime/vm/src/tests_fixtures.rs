@@ -91,6 +91,7 @@ fn encoded_call_image(word_name: &str, call_name: &str) -> Vec<u8> {
     put_unsigned(&mut bytes, u64::from(FORMAT_VERSION));
     put_unsigned(&mut bytes, 1);
     put_unsigned(&mut bytes, GAMMA_VERSION);
+    put_unsigned(&mut bytes, 0);
     put_unsigned(&mut bytes, 1);
     put_string(&mut bytes, word_name);
     put_string(&mut bytes, "(--)");
@@ -126,6 +127,7 @@ fn encoded_call_image(word_name: &str, call_name: &str) -> Vec<u8> {
         FORMAT_VERSION,
         1,
         GAMMA_VERSION,
+        &NO_TYPES,
         &dictionary_digest,
     )));
     bytes
@@ -147,7 +149,8 @@ fn push_literal_accepts_only_scalars_and_canonical_sequences() {
     assert_eq!(execute(&image), Err(VmError::InvalidLiteralEncoding));
 
     let mut bytes = smoke_image();
-    let literal_tag = bytes
+    // After the three versions and the number of types, which is 0 too.
+    let literal_tag = 4 + bytes[4..]
         .iter()
         .position(|byte| *byte == 0)
         .expect("literal opcode");
@@ -189,7 +192,7 @@ fn push_literal_accepts_only_scalars_and_canonical_sequences() {
             items: vec![Value::Int(1)],
         }),
         Value::Seq(SeqValue::Items {
-            element: DataType::Named(String::from("Request")),
+            element: DataType::Named(Arc::from("Request")),
             items: vec![],
         }),
         // The inner sequence says it holds booleans, the outer integers.

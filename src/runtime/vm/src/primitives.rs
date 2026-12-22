@@ -127,7 +127,7 @@ fn only<T>(value: &mut Rc<T>) -> Result<&mut T, VmError> {
 
 /// The empty sequence of the element type its key names.
 fn seq_empty(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let PrimKey::Seq(_, element) = context.key else {
+    let PrimKey::Seq(_, element) = &context.definition.key else {
         return Err(VmError::PrimitiveFault);
     };
     let empty = ProdSeq::empty(element);
@@ -169,6 +169,41 @@ fn data_eq(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let right = context.pop_slot()?;
     let left = context.pop_slot()?;
     context.push_bool(left.data_eq(&right))
+}
+
+/// `node.make[N,c]`: the value of case `c` of `N` with its operands as the
+/// fields, the last on top.
+fn node_make(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let definition = context.definition;
+    let (PrimKey::Node(_, _, case), [PrimitiveType::Data(DataType::Named(name))]) =
+        (&definition.key, definition.output.as_slice())
+    else {
+        return Err(VmError::PrimitiveFault);
+    };
+    context.make_node(Arc::clone(name), *case, definition.input.len())
+}
+
+/// `node.case[N]`: the index of the case, from 0 in the order declared.
+fn node_case(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    context.push_case()
+}
+
+/// `node.get[N,c,i]`: field `i` of a value of case `c`. A value of another
+/// case is a primitive fault.
+fn node_get(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let PrimKey::Node(NodeOp::Get(field), _, case) = context.definition.key else {
+        return Err(VmError::PrimitiveFault);
+    };
+    context.push_field(case, field as usize)
+}
+
+/// `node.put[N,c,i]`: a value of case `c` with field `i` replaced. A value of
+/// another case is a primitive fault.
+fn node_put(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let PrimKey::Node(NodeOp::Put(field), _, case) = context.definition.key else {
+        return Err(VmError::PrimitiveFault);
+    };
+    context.put_field(case, field as usize)
 }
 
 /// The byte at an index, from 0 to 255. An index that is negative or past the
@@ -228,15 +263,47 @@ fn definition(
     }
 }
 
-/// The primitives that exist at every known type: `eq[T]`, and the seven
-/// operations of a sequence of `T`.
-fn data_family(key: &PrimKey) -> Option<PrimitiveDefinition> {
-    const INT: PrimitiveType = PrimitiveType::Data(DataType::Int);
-    let (PrimKey::Eq(data_type) | PrimKey::Seq(_, data_type)) = key else {
+/// The operations on a value of a declared type, for the cases and the fields
+/// it has.
+fn node_family(key: &PrimKey, types: &Declarations) -> Option<PrimitiveDefinition> {
+    let (PrimKey::Node(_, name, _) | PrimKey::CaseOf(name)) = key else {
         return None;
     };
+    let node = PrimitiveType::Data(DataType::Named(Arc::from(name.as_str())));
+    let pure = |handler: PrimitiveHandler, input: &[PrimitiveType], output: PrimitiveType| {
+        definition(key.clone(), PrimitiveBody::Pure(handler), input, &[output])
+    };
+    let PrimKey::Node(op, _, case) = key else {
+        types.cases(name)?;
+        return Some(pure(node_case, &[node], PrimitiveType::Data(DataType::Int)));
+    };
+    let fields = types.fields(name, *case)?;
+    let field = |index: u32| {
+        let (_, data_type) = fields.get(index as usize)?;
+        Some(PrimitiveType::Data(data_type.clone()))
+    };
+    Some(match op {
+        NodeOp::Make => {
+            let input: Vec<_> = fields
+                .iter()
+                .map(|(_, data_type)| PrimitiveType::Data(data_type.clone()))
+                .collect();
+            pure(node_make, &input, node)
+        }
+        NodeOp::Get(index) => pure(node_get, &[node], field(*index)?),
+        NodeOp::Put(index) => pure(node_put, &[node.clone(), field(*index)?], node),
+    })
+}
+
+/// The primitives that exist at every known type: `eq[T]`, the seven
+/// operations of a sequence of `T`, and those of a declared type.
+fn data_family(key: &PrimKey, types: &Declarations) -> Option<PrimitiveDefinition> {
+    const INT: PrimitiveType = PrimitiveType::Data(DataType::Int);
+    let (PrimKey::Eq(data_type) | PrimKey::Seq(_, data_type)) = key else {
+        return node_family(key, types);
+    };
     // The same bound as a key read from its spelling has.
-    if !type_declared(data_type) || data_type.nesting() > MAX_TYPE_NESTING {
+    if !types.covers(data_type) || data_type.nesting() > MAX_TYPE_NESTING {
         return None;
     }
     let item = PrimitiveType::Data(data_type.clone());
@@ -331,7 +398,8 @@ pub fn decode(bytes: &[u8]) -> Result<Image, VmError> {
     if gamma_version != GAMMA_VERSION {
         return Err(VmError::UnsupportedGamma(gamma_version));
     }
-    let words = reader.vector(|reader| decode_word(reader))?;
+    let types = Declarations::decode(&mut reader)?;
+    let words = reader.vector(|reader| decode_word(reader, &types))?;
     for pair in words.windows(2) {
         if pair[0].name.as_bytes() >= pair[1].name.as_bytes() {
             return Err(if pair[0].name == pair[1].name {
@@ -349,6 +417,7 @@ pub fn decode(bytes: &[u8]) -> Result<Image, VmError> {
                 format_version,
                 image_version,
                 gamma_version,
+                &types,
                 &dictionary_digest,
             ))
     {
@@ -361,6 +430,7 @@ pub fn decode(bytes: &[u8]) -> Result<Image, VmError> {
         format_version,
         image_version,
         gamma_version,
+        types,
         words,
         dictionary_digest,
         image_digest,

@@ -139,7 +139,7 @@ fn fixture_value(encoded: &str) -> Result<Value, VmError> {
         "data" => {
             let bytes = fixture_hex(rest)?;
             let mut reader = Reader::new(&bytes);
-            let value = read_typed_data(&mut reader)?;
+            let value = read_typed_data(&mut reader, &Declarations::default())?;
             if matches!(value, Value::Text(_)) || !reader.remaining().is_empty() {
                 return Err(VmError::InvalidLiteralEncoding);
             }

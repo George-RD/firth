@@ -100,6 +100,7 @@ impl ImageStore {
             image.format_version,
             image.image_version,
             image.gamma_version,
+            &image.types,
             &image.dictionary_digest,
         ))
         .to_vec();

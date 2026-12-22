@@ -41,6 +41,7 @@ fn canonical_operands_and_metadata_are_preserved() {
     put_unsigned(&mut bytes, 1);
     put_unsigned(&mut bytes, u64::MAX);
     put_unsigned(&mut bytes, GAMMA_VERSION);
+    put_unsigned(&mut bytes, 0);
     put_unsigned(&mut bytes, 2);
     put_string(&mut bytes, "main");
     put_string(&mut bytes, "(--)");
@@ -136,6 +137,7 @@ fn canonical_operands_and_metadata_are_preserved() {
         1,
         u64::MAX,
         GAMMA_VERSION,
+        &NO_TYPES,
         &dictionary_digest,
     )));
 
@@ -229,6 +231,7 @@ fn input_instruction_nesting_and_size_limits_are_bounded() {
     put_unsigned(&mut overlong, 1);
     put_unsigned(&mut overlong, 1);
     put_unsigned(&mut overlong, GAMMA_VERSION);
+    put_unsigned(&mut overlong, 0);
     put_unsigned(&mut overlong, MAX_INSTRUCTIONS + 1);
     assert_eq!(decode(&overlong), Err(VmError::InstructionLimit));
 
@@ -243,6 +246,7 @@ fn input_instruction_nesting_and_size_limits_are_bounded() {
     put_unsigned(&mut image, 1);
     put_unsigned(&mut image, 1);
     put_unsigned(&mut image, GAMMA_VERSION);
+    put_unsigned(&mut image, 0);
     put_unsigned(&mut image, 1);
     put_string(&mut image, "main");
     put_string(&mut image, "(--)");
@@ -269,9 +273,15 @@ fn signed_integer_boundaries_round_trip() {
         encoded.push(0);
         put_unsigned(&mut encoded, ((value as u64) << 1) ^ ((value >> 63) as u64));
         let mut reader = Reader::new(&encoded);
-        assert_eq!(decode_value(&mut reader, 0), Ok(Value::Int(value)));
+        assert_eq!(
+            decode_value(&mut reader, &NO_TYPES, 0),
+            Ok(Value::Int(value))
+        );
     }
 }
+
+/// What a program declares that declares nothing.
+static NO_TYPES: Declarations = Declarations(Vec::new());
 
 fn seq_int(values: &[i64]) -> Value {
     Value::Seq(SeqValue::Ints(values.to_vec()))
@@ -328,9 +338,11 @@ fn test_image(words: Vec<WordEntry>) -> Image {
             FORMAT_VERSION,
             1,
             GAMMA_VERSION,
+            &NO_TYPES,
             &dictionary_digest,
         ))
         .to_vec(),
+        types: NO_TYPES.clone(),
         dictionary_digest,
         words,
     }

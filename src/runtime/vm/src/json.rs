@@ -26,6 +26,9 @@ pub enum Json {
     Array(Vec<Json>),
     /// An object, in document order, with no repeated member name.
     Object(Vec<(String, Json)>),
+    /// A document that is rendered already, for a value too deep to build as
+    /// one of these. The reader never gives one.
+    Raw(String),
 }
 
 /// Why a document was refused. Every case is a refusal, never a repair.
@@ -346,6 +349,7 @@ fn write_json(out: &mut String, value: &Json) {
         Json::Bool(false) => out.push_str("false"),
         Json::Int(number) => out.push_str(&number.to_string()),
         Json::Str(text) => write_json_string(out, text),
+        Json::Raw(text) => out.push_str(text),
         Json::Array(items) => {
             out.push('[');
             for (index, item) in items.iter().enumerate() {

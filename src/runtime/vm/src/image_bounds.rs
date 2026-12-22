@@ -1,4 +1,7 @@
-fn validate_patch_resource_bounds(patch: &WordPatch) -> Result<(), ImageError> {
+fn validate_patch_resource_bounds(
+    patch: &WordPatch,
+    types: &Declarations,
+) -> Result<(), ImageError> {
     let mut size = 0;
     measure_add(&mut size, unsigned_size(patch.expected_image_version))
         .map_err(ImageError::InvalidImage)?;
@@ -12,7 +15,7 @@ fn validate_patch_resource_bounds(patch: &WordPatch) -> Result<(), ImageError> {
     ] {
         measure_bytes(length, &mut size).map_err(ImageError::InvalidImage)?;
     }
-    measure_code(&patch.code, 0, &mut size).map_err(ImageError::InvalidImage)
+    measure_code(&patch.code, types, 0, &mut size).map_err(ImageError::InvalidImage)
 }
 
 fn validate_candidate_image_bounds(
@@ -28,6 +31,9 @@ fn validate_candidate_image_bounds(
     measure_add(&mut size, unsigned_size(base.gamma_version)).map_err(ImageError::InvalidImage)?;
     measure_add(&mut size, unsigned_size(base.words.len() as u64))
         .map_err(ImageError::InvalidImage)?;
+    base.types
+        .measure(&mut size)
+        .map_err(ImageError::InvalidImage)?;
     for (index, word) in base.words.iter().enumerate() {
         measure_word(
             if index == replacement_index {
@@ -35,6 +41,7 @@ fn validate_candidate_image_bounds(
             } else {
                 word
             },
+            &base.types,
             &mut size,
         )
         .map_err(ImageError::InvalidImage)?;

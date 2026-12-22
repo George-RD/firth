@@ -592,7 +592,7 @@ fn step<'x>(
     let primitive_cost = primitive_key.map_or(1, |key| {
         environment
             .registry
-            .find(key)
+            .find(key, &image.types)
             .map_or(1, |definition| definition.cost)
     });
     charge(
@@ -612,6 +612,7 @@ fn step<'x>(
         captures,
         consumed,
         environment.registry,
+        &image.types,
         current_word,
         pc,
     ) {
@@ -641,7 +642,7 @@ fn step<'x>(
             Op::Quote => step_quote(machine),
             Op::If => step_if(image, environment, machine, current_word),
             Op::CallWord => step_call_word(instruction, environment, machine),
-            Op::Prim => step_prim(instruction, environment, machine),
+            Op::Prim => step_prim(instruction, image, environment, machine),
         }
         .map(|()| None),
     }

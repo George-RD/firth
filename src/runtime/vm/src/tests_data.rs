@@ -330,11 +330,11 @@ fn data_values_have_the_specified_encoding() {
     ] {
         assert_eq!(encoded(&value), bytes, "{value:?}");
         let mut size = 0;
-        measure_value(&value, 0, &mut size).expect("small");
+        measure_value(&value, &NO_TYPES, 0, &mut size).expect("small");
         assert_eq!(size, bytes.len(), "{value:?}");
         for decode in [
-            |reader: &mut Reader<'_>| decode_literal(reader),
-            |reader: &mut Reader<'_>| decode_value(reader, 0),
+            |reader: &mut Reader<'_>| decode_literal(reader, &NO_TYPES),
+            |reader: &mut Reader<'_>| decode_value(reader, &NO_TYPES, 0),
         ] {
             let mut reader = Reader::new(&bytes);
             assert_eq!(decode(&mut reader), Ok(value.clone()));
@@ -370,14 +370,14 @@ fn malformed_data_is_refused() {
         (nested(1 << 20), VmError::NestingLimit),
     ] {
         assert_eq!(
-            decode_literal(&mut Reader::new(&bytes)),
+            decode_literal(&mut Reader::new(&bytes), &NO_TYPES),
             Err(error),
             "{:?}",
             &bytes[..6.min(bytes.len())]
         );
     }
     let deepest = nested(MAX_VALUE_TYPE_NESTING);
-    assert!(decode_literal(&mut Reader::new(&deepest)).is_ok());
+    assert!(decode_literal(&mut Reader::new(&deepest), &NO_TYPES).is_ok());
 }
 
 /// The deepest type a key can name makes a value one deeper, which every form
@@ -396,14 +396,31 @@ fn the_deepest_type_goes_through_every_form() {
         Ok(vec![Value::Int(0)])
     );
     let bytes = encoded(value);
-    assert_eq!(decode_literal(&mut Reader::new(&bytes)), Ok(value.clone()));
-    let json = value_json(value, &default_registry());
+    assert_eq!(
+        decode_literal(&mut Reader::new(&bytes), &NO_TYPES),
+        Ok(value.clone())
+    );
+    let json = rendered_value(value, &NO_TYPES);
     let literal = json.member("literal").expect("a literal");
-    assert_eq!(adapter_literal(literal, "value").ok(), Some(value.clone()));
+    assert_eq!(
+        adapter_literal(literal, &NO_TYPES, "value").ok(),
+        Some(value.clone())
+    );
     assert_eq!(
         PrimKey::parse(&format!("seq.empty[{}]", element(MAX_NESTING + 1))),
         None
     );
+}
+
+/// The JSON of a stack value, which that of an operand equals.
+fn rendered_value(value: &Value, types: &Declarations) -> Json {
+    let registry = default_registry();
+    let rendering = Rendering::new(&registry, types);
+    let text = render_json(&value_json(value, &rendering));
+    if !matches!(value, Value::Int(_) | Value::Bool(_)) {
+        assert_eq!(render_json(&operand_value_json(value, &rendering)), text);
+    }
+    parse_json(&text).expect("JSON")
 }
 
 #[test]
@@ -431,15 +448,17 @@ fn the_json_form_goes_both_ways() {
     ] {
         let parsed = parse_json(json).expect("JSON");
         assert_eq!(
-            adapter_literal(&parsed, "value").ok(),
+            adapter_literal(&parsed, &NO_TYPES, "value").ok(),
             Some(value.clone()),
             "{json}"
         );
         let whole = format!(r#"{{"kind":"literal","literal":{json}}}"#);
         let whole = parse_json(&whole).expect("JSON");
-        assert_eq!(value_json(&value, &default_registry()), whole);
-        assert_eq!(operand_value_json(&value), whole);
-        assert_eq!(adapter_operand_value(&whole, "value").ok(), Some(value));
+        assert_eq!(rendered_value(&value, &NO_TYPES), whole);
+        assert_eq!(
+            adapter_operand_value(&whole, &NO_TYPES, "value").ok(),
+            Some(value)
+        );
     }
 }
 
@@ -462,7 +481,7 @@ fn malformed_json_data_is_refused() {
         r#"{"type":"seq-bool","value":[1]}"#,
     ] {
         let parsed = parse_json(json).expect("JSON");
-        let error = adapter_literal(&parsed, "value").expect_err(json);
+        let error = adapter_literal(&parsed, &NO_TYPES, "value").expect_err(json);
         assert_eq!(error.code, "invalid-request", "{json}");
     }
 }

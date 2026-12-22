@@ -33,6 +33,9 @@ pub enum Value {
     Text(Vec<u8>),
     /// A sequence of data values.
     Seq(SeqValue),
+    /// A value of a declared type. It is held by a reference, so copying one
+    /// takes constant time, and two values can hold one node.
+    Node(Arc<Node>),
     /// An opaque registry value. No primitive takes or makes one.
     PrimitiveValue {
         tag: u64,
@@ -71,7 +74,8 @@ impl Value {
             | Self::Bytes(_)
             | Self::Unit
             | Self::Text(_)
-            | Self::Seq(_) => Usage::Many,
+            | Self::Seq(_)
+            | Self::Node(_) => Usage::Many,
         }
     }
 }
@@ -128,6 +132,9 @@ pub struct Image {
     pub format_version: u16,
     pub image_version: u64,
     pub gamma_version: u64,
+    /// The types the program declares. A word that names another type is
+    /// refused.
+    pub types: Declarations,
     pub words: Vec<WordEntry>,
     pub dictionary_digest: Vec<u8>,
     pub image_digest: Vec<u8>,
@@ -169,6 +176,8 @@ pub enum VmError {
     InvalidPrimitiveTag,
     /// A `PRIM` operand that is not the spelling of a key.
     InvalidPrimitiveKey,
+    /// The declared types of an image break this rule.
+    InvalidDeclarations(DeclarationFault),
     InvalidOpcode(u8),
     InvalidDigestLength,
     InvalidDigest,
@@ -205,6 +214,12 @@ impl From<HostError> for VmError {
     }
 }
 
+impl From<DeclarationFault> for VmError {
+    fn from(fault: DeclarationFault) -> Self {
+        Self::InvalidDeclarations(fault)
+    }
+}
+
 impl VmError {
     pub fn stable_code(&self) -> &'static str {
         match self {
@@ -225,6 +240,7 @@ impl VmError {
             | Self::InvalidBoolean(_)
             | Self::InvalidPrimitiveTag
             | Self::InvalidPrimitiveKey
+            | Self::InvalidDeclarations(_)
             | Self::InvalidOpcode(_)
             | Self::InvalidDigestLength
             | Self::InvalidDigest
@@ -406,7 +422,8 @@ pub const VM_ADMISSION: AdmissionLabel = AdmissionLabel {
 /// the stacks of both executors.
 pub struct PrimitiveContext<'a> {
     /// The primitive that is running: a family's handler reads its type here.
-    key: &'a PrimKey,
+    definition: &'a PrimitiveDefinition,
+    types: &'a Declarations,
     stack: ContextStack<'a>,
 }
 
@@ -462,16 +479,14 @@ impl PrimitiveContext<'_> {
         let slot = self.pop_slot()?;
         let fault = wrong_operand(&slot);
         if let ContextStack::Production { copied, .. } = &mut self.stack {
-            **copied = copied.saturating_add(slot.shared_bytes(false));
+            **copied = copied.saturating_add(slot.shared_bytes());
         }
         unshare_data(slot).ok_or(fault)
     }
 
     /// Pushes a data value. Anything else is a type fault.
     pub fn push_value(&mut self, value: Value) -> Result<(), VmError> {
-        if matches!(&value, Value::Seq(sequence) if !sequence.well_formed()) {
-            return Err(VmError::TypeFault);
-        }
+        check_data(&value, self.types, None).map_err(|_| VmError::TypeFault)?;
         self.push_slot(share_data(value).ok_or(VmError::TypeFault)?)
     }
 
@@ -530,6 +545,131 @@ impl PrimitiveContext<'_> {
         Ok(Rc::new(copy))
     }
 
+    /// Pops the fields of a node, `count` of them with the last on top, and
+    /// pushes the node.
+    fn make_node(&mut self, name: Arc<str>, case: u32, count: usize) -> Result<(), VmError> {
+        match &mut self.stack {
+            ContextStack::Conformance(stack) => {
+                let base = stack.len().checked_sub(count).ok_or(VmError::StackFault)?;
+                let fields = stack
+                    .drain(base..)
+                    .map(|slot| match slot {
+                        Slot::Value(value) => Ok(value),
+                        Slot::WorldMarker => Err(VmError::ResourceFault),
+                    })
+                    .collect::<Result<_, _>>()?;
+                let node = Node::new(name, case, fields);
+                push_reserved(stack, Slot::Value(Value::Node(Arc::new(node))))
+            }
+            ContextStack::Production { stack, floor, .. } => {
+                let base = stack.len().checked_sub(count).ok_or(VmError::StackFault)?;
+                if base < *floor {
+                    return Err(VmError::StackFault);
+                }
+                let mut fields = Vec::new();
+                reserve(&mut fields, count)?;
+                fields.extend(stack.drain(base..));
+                let node = ProdNode { name, case, fields };
+                push_reserved(stack, ProdSlot::Node(Rc::new(node)))
+            }
+        }
+    }
+
+    /// Pops a node and pushes the index of its case.
+    fn push_case(&mut self) -> Result<(), VmError> {
+        let case = match self.pop_node()? {
+            PoppedNode::Conformance(node) => node.case,
+            PoppedNode::Production(node) => node.case,
+        };
+        self.push_int(i64::from(case))
+    }
+
+    /// Pops a node of `case`, or a primitive fault, and pushes a field of it,
+    /// shared with it.
+    fn push_field(&mut self, case: u32, field: usize) -> Result<(), VmError> {
+        fn field_of<T: Clone>(right: bool, fields: &[T], field: usize) -> Result<T, VmError> {
+            fields
+                .get(field)
+                .filter(|_| right)
+                .cloned()
+                .ok_or(VmError::PrimitiveFault)
+        }
+        match (self.pop_node()?, &mut self.stack) {
+            (PoppedNode::Conformance(node), ContextStack::Conformance(stack)) => {
+                let value = field_of(node.case == case, &node.fields, field)?;
+                push_reserved(stack, Slot::Value(value))
+            }
+            (PoppedNode::Production(node), ContextStack::Production { stack, .. }) => {
+                let value = field_of(node.case == case, &node.fields, field)?;
+                // The node goes first, so that a field of one held once is
+                // held once.
+                drop(node);
+                push_reserved(stack, value)
+            }
+            _ => Err(VmError::TypeFault),
+        }
+    }
+
+    /// Pops a value and a node of `case`, or a primitive fault, and pushes the
+    /// node with that value as a field. A node held elsewhere too is copied.
+    fn put_field(&mut self, case: u32, field: usize) -> Result<(), VmError> {
+        if let ContextStack::Conformance(stack) = &mut self.stack {
+            let (Some(Slot::Value(value)), Some(Slot::Value(Value::Node(node)))) =
+                (stack.pop(), stack.pop())
+            else {
+                return Err(VmError::TypeFault);
+            };
+            let mut fields = node.fields.clone();
+            *fields
+                .get_mut(field)
+                .filter(|_| node.case == case)
+                .ok_or(VmError::PrimitiveFault)? = value;
+            let node = Node::new(Arc::clone(&node.name), case, fields);
+            return push_reserved(stack, Slot::Value(Value::Node(Arc::new(node))));
+        }
+        let value = self.pop_slot()?;
+        let PoppedNode::Production(mut node) = self.pop_node()? else {
+            return Err(VmError::TypeFault);
+        };
+        if node.case != case || field >= node.fields.len() {
+            return Err(VmError::PrimitiveFault);
+        }
+        if let Some(node) = Rc::get_mut(&mut node) {
+            node.fields[field] = value;
+        } else {
+            let length = node.fields.len();
+            let mut fields = Vec::new();
+            reserve(&mut fields, length)?;
+            fields.extend_from_slice(&node.fields);
+            fields[field] = value;
+            if let ContextStack::Production { copied, .. } = &mut self.stack {
+                let bytes = length.saturating_mul(ITEM_BYTES);
+                **copied = copied.saturating_add(bytes as u64);
+            }
+            node = Rc::new(ProdNode {
+                name: Arc::clone(&node.name),
+                case,
+                fields,
+            });
+        }
+        self.push_slot(ProdSlot::Node(node))
+    }
+
+    /// Pops a node as it is held, without converting it.
+    fn pop_node(&mut self) -> Result<PoppedNode, VmError> {
+        match &mut self.stack {
+            ContextStack::Conformance(stack) => match stack.pop().ok_or(VmError::StackFault)? {
+                Slot::Value(Value::Node(node)) => Ok(PoppedNode::Conformance(node)),
+                Slot::Value(_) => Err(VmError::TypeFault),
+                Slot::WorldMarker => Err(VmError::ResourceFault),
+            },
+            ContextStack::Production { .. } => match self.pop_slot()? {
+                ProdSlot::Node(node) => Ok(PoppedNode::Production(node)),
+                slot => Err(wrong_operand(&slot)),
+            },
+        }
+    }
+
     /// Pops one of the handler's own operands. The conformance executor's
     /// becomes a value held once at every level.
     fn pop_slot(&mut self) -> Result<ProdSlot, VmError> {
@@ -555,6 +695,11 @@ impl PrimitiveContext<'_> {
             ContextStack::Production { stack, .. } => push_reserved(stack, slot),
         }
     }
+}
+
+enum PoppedNode {
+    Conformance(Arc<Node>),
+    Production(Rc<ProdNode>),
 }
 
 /// The fault of a handler that finds `slot` where it expects another type.
@@ -605,21 +750,23 @@ pub struct PrimitiveRegistry {
     pub version: u64,
     pub definitions: Vec<PrimitiveDefinition>,
     /// The primitives that exist at every type: the definition of a key that
-    /// `definitions` does not have, or `None` for an unknown primitive.
-    pub family: fn(&PrimKey) -> Option<PrimitiveDefinition>,
+    /// `definitions` does not have, given the declared types of the image, or
+    /// `None` for an unknown primitive.
+    pub family: fn(&PrimKey, &Declarations) -> Option<PrimitiveDefinition>,
     /// The usage of a registry value, by its tag. A tag that is not here is
     /// linear.
     pub value_tags: &'static [(u64, Usage)],
 }
 
 impl PrimitiveRegistry {
-    /// The definition of `key`. One in `definitions` stands before a family's.
-    fn find(&self, key: &PrimKey) -> Option<PrimitiveDefinition> {
+    /// The definition of `key` in an image that declares `types`. One in
+    /// `definitions` stands before a family's.
+    fn find(&self, key: &PrimKey, types: &Declarations) -> Option<PrimitiveDefinition> {
         self.definitions
             .iter()
             .find(|definition| definition.key == *key)
             .cloned()
-            .or_else(|| (self.family)(key))
+            .or_else(|| (self.family)(key, types))
     }
 
     fn value_usage(&self, tag: u64) -> Option<Usage> {

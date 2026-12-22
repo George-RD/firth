@@ -36,7 +36,7 @@ fn adapter_code_of(code: &str) -> Vec<Instruction> {
     };
     let mut instructions = Vec::new();
     for item in items {
-        instructions.push(adapter_instruction(item, "test").expect("test instruction"));
+        instructions.push(adapter_instruction(item, &node_types(), "test").expect("test instruction"));
     }
     instructions
 }
