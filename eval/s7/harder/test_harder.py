@@ -23,10 +23,11 @@
 6. The audit refuses options that widen an author's tools, scoring refuses
    a link named as the answer directory, and the scan run before scoring
    Python finds planted copies of this tier's hidden files.
-7. A Firth answer runs beside a copy of `stdlib/` (`tier.stage`): an import
-   of `stdlib/core.firth` works, an unexported word is refused, and the
-   Firth prompt shows the library and how to import it. Every task's input
-   and output names are valid in both Firth and Python.
+7. A Firth answer imports the standard library by its `std:` names: an
+   import of `std:core.firth` works, an unexported word and the path of a
+   copy are refused, and the Firth prompt shows the library and how to
+   import it. Every task's input and output names are valid in both Firth
+   and Python.
 
     python3 eval/s7/harder/test_harder.py            # everything (needs the toolchain)
     python3 eval/s7/harder/test_harder.py --no-firth # 1, 2, the Python part of 4, 5 and 6
@@ -1745,42 +1746,63 @@ def messageless_diagnostics() -> None:
           "planted: a compact that keeps every code is caught")
 
 
-STDLIB_USE = STDLIB_IMPORT.replace("../../stdlib/core.firth", "stdlib/core.firth")
+STDLIB_USE = STDLIB_IMPORT.replace("../../stdlib/core.firth", "std:core.firth")
+STDLIB_COPY = STDLIB_IMPORT.replace("../../stdlib/core.firth", "stdlib/core.firth")
 
 
 def stdlib_problems(run) -> list[str]:
-    """What is wrong if RUN (`tier.run_firth`'s shape) does not stage the
-    standard library beside an answer: an answer that imports
-    `stdlib/core.firth` and calls one of its exported words must run, and
-    one that calls a word the library does not export must be refused."""
+    """What is wrong if RUN (`tier.run_firth`'s shape) does not give an answer
+    the standard library as the documents in its prompt say: an answer that
+    imports `std:core.firth` and calls one of its exported words must run, one
+    that calls a word the library does not export must be refused, and so must
+    one that imports a copy at `stdlib/core.firth`, which is not there."""
     out = []
     got = run(STDLIB_USE, (3,))
     if not (got.get("ok") and got.get("stack") == [3]):
-        out.append(f"an answer importing stdlib/core.firth did not run: {str(got)[:200]}")
+        out.append(f"an answer importing std:core.firth did not run: {str(got)[:200]}")
     got = run(STDLIB_USE.replace("core.identity", "core.missing"), (3,))
     if got.get("ok") or "code: firth.name.unresolved" not in got.get("error", ""):
         out.append(f"an answer calling a word stdlib does not export was not refused as unresolved: "
                    f"{str(got)[:200]}")
+    got = run(STDLIB_COPY, (3,))
+    if got.get("ok") or "code: firth.name.import-not-found" not in got.get("error", ""):
+        out.append(f"an answer importing stdlib/core.firth found a copy: {str(got)[:200]}")
     return out
+
+
+def staged_copy(source: str, root: Path) -> Path:
+    """What `tier.stage` was before `std:` names: a copy of the library beside
+    the answer."""
+    for f in tier.STDLIB_FILES:
+        dst = root / f.relative_to(tier.STDLIB.parent)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(f.read_bytes())
+    path = root / "answer.firth"
+    path.write_text(source)
+    return path
 
 
 def stdlib_staged() -> None:
     """Pins `todo.s7-stage-stdlib`: a scored Firth answer can import the
-    standard library, a word it does not export is refused, an import that
-    climbs out of the source root is still refused, and the library's files
-    are hashed with the scorer. Planted: `tier.run_firth` with nothing
-    staged (the scored run of 11 October's runner), a runner that accepts
-    every answer, and hashes without the library are each caught."""
+    standard library by its `std:` name and only so, a word it does not
+    export is refused, an import that climbs out of the source root is still
+    refused, and the library's files are hashed with the scorer. Planted:
+    `tier.run_firth` with a copy of the library staged beside the answer, one
+    that cannot read a `std:` name, a runner that accepts every answer, and
+    hashes without the library are each caught."""
     check(stdlib_problems(tier.run_firth) == [],
-          "a scored answer that imports stdlib/core.firth runs, and an unexported word is refused")
+          "a scored answer that imports std:core.firth runs; an unexported word and a copy's path are refused")
     check(import_problems(tier.run_firth) == [],
           "an import that climbs out of the answer's source root is refused with firth.name.import-path")
-    saved = tier.STDLIB_FILES
-    tier.STDLIB_FILES = ()
+    saved = tier.stage
+    tier.stage = staged_copy
     try:
-        check(stdlib_problems(tier.run_firth) != [], "planted: run_firth with nothing staged is caught")
+        check([p.split(" found")[0] for p in stdlib_problems(tier.run_firth)] ==
+              ["an answer importing stdlib/core.firth"], "planted: run_firth with a copy staged is caught")
     finally:
-        tier.STDLIB_FILES = saved
+        tier.stage = saved
+    check(stdlib_problems(lambda src, args: tier.run_firth(src.replace("std:", "none:"), args)) != [],
+          "planted: a runner that cannot read a std: name is caught")
     check(stdlib_problems(lambda src, args: {"ok": True, "stack": [3]}) != [],
           "planted: a runner that accepts every answer is caught")
     check(stdlib_hash_problems(tier.HASHED) == [], "every stdlib file is hashed with the scorer")
@@ -1790,10 +1812,10 @@ def stdlib_staged() -> None:
 
 def stdlib_hash_problems(hashed: dict) -> list[str]:
     """What is missing from HASHED (`tier.HASHED`'s shape): every file under
-    `stdlib/` that `tier.stage` copies."""
+    `stdlib/`, which an answer can import."""
     root = harness.ROOT / "stdlib"
     want = {str(f.relative_to(root.parent)) for f in root.rglob("*.firth")}
-    return [f"{n} is staged but not hashed" for n in sorted(want - set(hashed))] if want else ["stdlib is empty"]
+    return [f"{n} can be imported but is not hashed" for n in sorted(want - set(hashed))] if want else ["stdlib is empty"]
 
 
 def stdlib_note_problems(firth: str, python: str) -> list[str]:
@@ -1809,28 +1831,33 @@ def stdlib_note_problems(firth: str, python: str) -> list[str]:
         if f.read_text() not in firth:
             out.append(f"the Firth prompt lacks {rel}")
     out += missing_imports(firth)
-    if "stdlib/" in python:
-        out.append("the Python prompt mentions stdlib/")
+    if "std:" in python:
+        out.append("the Python prompt mentions a std: file")
     return out
 
 
 def missing_imports(text: str) -> list[str]:
-    """Each staged library file whose import line TEXT does not give."""
-    return [f"no import line for {f.relative_to(tier.STDLIB.parent)}" for f in tier.STDLIB_FILES
-            if f'`import "{f.relative_to(tier.STDLIB.parent)}";`' not in text]
+    """Each library file whose import line TEXT does not give, and a line for
+    a copy of the library, which the documents in the prompt rule out."""
+    names = [f.relative_to(tier.STDLIB).as_posix() for f in tier.STDLIB_FILES]
+    return ([f"no import line for std:{n}" for n in names if f'`import "std:{n}";`' not in text]
+            + [f"an import line for stdlib/{n}" for n in names if f'import "stdlib/{n}"' in text])
 
 
 def stdlib_prompt() -> None:
-    """The Firth prompt says how to import the staged library and shows it;
-    the Python prompt does not. Planted: a Firth prompt without the note,
-    and a Python prompt with it, are each caught."""
+    """The Firth prompt says how to import the library and shows it; the
+    Python prompt does not. Planted: a Firth prompt without the note, one
+    that also gives the path of a copy, and a Python prompt with the note are
+    each caught."""
     tasks = list(SETS["scored"])
     firth, python = tier.prompt(tasks, "firth"), tier.prompt(tasks, "python")
-    check(stdlib_note_problems(firth, python) == [], "the Firth prompt shows the staged stdlib once; Python's does not")
+    check(stdlib_note_problems(firth, python) == [], "the Firth prompt shows the stdlib once; Python's does not")
     check(stdlib_note_problems(firth.replace(tier.stdlib_note(), ""), python) != [],
           "planted: a Firth prompt without the stdlib note is caught")
     check(stdlib_note_problems(firth, python + tier.stdlib_note()) != [],
           "planted: a Python prompt with the stdlib note is caught")
+    check(stdlib_note_problems(firth + 'Or write `import "stdlib/core.firth";`.\n', python)
+          == ["an import line for stdlib/core.firth"], "planted: a Firth prompt with two rules for an import is caught")
     # Planted (Codex on #249): a second library file must get its own import
     # line, not only core.firth's.
     import tempfile
@@ -1844,11 +1871,11 @@ def stdlib_prompt() -> None:
         tier.STDLIB, tier.STDLIB_FILES = lib, tuple(sorted(lib.rglob("*.firth")))
         try:
             two = tier.stdlib_note()
-            check('`import "stdlib/more.firth";`' in two and '`import "stdlib/core.firth";`' in two,
+            check('`import "std:more.firth";`' in two and '`import "std:core.firth";`' in two,
                   "with a second library file, the note gives an import line for each")
             check(missing_imports(two) == [], "with a second library file, no import line is missing")
-            check(missing_imports(two.replace('`import "stdlib/more.firth";`', "")) == ["no import line for stdlib/more.firth"],
-                  "planted: a note naming only core.firth's import, with a second file staged, is caught")
+            check(missing_imports(two.replace('`import "std:more.firth";`', "")) == ["no import line for std:more.firth"],
+                  "planted: a note without the import of a second file is caught")
         finally:
             tier.STDLIB, tier.STDLIB_FILES = saved
 

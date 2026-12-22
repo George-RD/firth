@@ -17,6 +17,7 @@ namespace Firth.Cli
 open Lean
 open Firth.Cli.Compare
 open Firth.Cli.Pipeline
+open Firth.Agent.Sources (checkout)
 
 def version : String := "0.1.0"
 
@@ -40,10 +41,12 @@ def exitStdoutClosed : UInt32 := 141
 def helpText : String := "firth " ++ version ++ ": check, run and test Firth programs
 
 Usage:
-  firth check <file> [--root <dir>] [--json]
-  firth run <file> [--entry <word>] [--fuel <n>] [--root <dir>] [--vm <path>] [-- <arg>...]
-  firth run <file> --entry <word> [--stack <json>] [--fuel <n>] [--root <dir>] [--vm <path>]
-  firth test <case-file> [--root <dir>] [--vm <path>]
+  firth check <file> [--root <dir>] [--stdlib <dir>] [--json]
+  firth run <file> [--entry <word>] [--fuel <n>] [--root <dir>] [--stdlib <dir>]
+            [--vm <path>] [-- <arg>...]
+  firth run <file> --entry <word> [--stack <json>] [--fuel <n>] [--root <dir>]
+            [--stdlib <dir>] [--vm <path>]
+  firth test <case-file> [--root <dir>] [--stdlib <dir>] [--vm <path>]
   firth help | --help | -h
   firth --version
 
@@ -54,7 +57,8 @@ check   Checks the program and every file it imports, then compiles every
         message, hint and diagnostic code, and its word, expected and actual
         stack where it has them. A compiler refusal has no position yet: it
         names the file and word, the message and the code. Warnings do not
-        fail the check. A generic word (one with type variables, or a
+        fail the check. Those of imported files are counted in one line,
+        which says how to see them; --json has them all. A generic word (one with type variables, or a
         `^linear` quotation parameter) is checked once, for whatever type
         or quotation usage a caller may choose, and compiled for each choice
         the program makes.
@@ -128,6 +132,9 @@ Options:
   --root <dir>   source root that imports resolve under (default: the
                  directory of the source file, or for test the case file's
                  `root`)
+  --stdlib <dir> the standard library, whose files a program imports as
+                 `std:<file>.firth` (default: the stdlib directory of the
+                 checkout this command was built in)
   --vm <path>    the firth-vm binary; else $FIRTH_VM; else the release build,
                  then the debug build, under this checkout's src/runtime/vm
 
@@ -141,7 +148,8 @@ Exit status:
       fault, an invalid case such as an unknown entry or a stack of the wrong
       type for it, or the fuel ran out, which is inconclusive)
   67  test: the executors disagreed on a case
-  69  tool failure: a file or case file could not be read, the VM is missing,
+  69  tool failure: a file or case file could not be read, there is no
+      standard library for a program that imports from it, the VM is missing,
       cannot run programs (an older build), failed, ran past 60 seconds or gave an answer or error output over 64
       MiB, no temporary directory could be made, an executor's answer was
       malformed, a run the comparison cannot judge, or an internal
@@ -163,6 +171,7 @@ For test, when several apply the highest of 69, 67 and 66 is returned.
 structure Options where
   positional : List String := []
   root : Option String := none
+  stdlib : Option String := none
   entry : Option String := none
   stack : Option String := none
   fuel : Option String := none
@@ -171,7 +180,7 @@ structure Options where
   /-- What follows `--`, for the program; `none` without a `--`. -/
   args : Option (List String) := none
 
-private def valued : List String := ["--root", "--entry", "--stack", "--fuel", "--vm"]
+private def valued : List String := ["--root", "--stdlib", "--entry", "--stack", "--fuel", "--vm"]
 
 def parseOptions (allowed : List String) : List String → Options → Except String Options
   | [], options => pure { options with positional := options.positional.reverse }
@@ -187,7 +196,7 @@ def parseOptions (allowed : List String) : List String → Options → Except St
       if valued.contains flag then
         if !allowed.contains flag then .error s!"unknown option {flag}" else
         let given := match flag with
-          | "--root" => options.root | "--entry" => options.entry | "--stack" => options.stack
+          | "--root" => options.root | "--stdlib" => options.stdlib | "--entry" => options.entry | "--stack" => options.stack
           | "--fuel" => options.fuel | _ => options.vm
         if given.isSome then .error s!"{flag} is given twice" else
         match rest with
@@ -195,6 +204,7 @@ def parseOptions (allowed : List String) : List String → Options → Except St
             if value == "--json" || value == "--" || valued.contains value then .error s!"{flag} needs a value" else
             let options := match flag with
               | "--root" => { options with root := some value }
+              | "--stdlib" => { options with stdlib := some value }
               | "--entry" => { options with entry := some value }
               | "--stack" => { options with stack := some value }
               | "--fuel" => { options with fuel := some value }
@@ -241,12 +251,6 @@ def parseFuel (text : Option String) : CliM Nat :=
     | none => stop exitUsage s!"--fuel: expected an integer from 0 to {maxFuel}"
 
 /-! ## Finding the VM -/
-
-/-- The checkout this `firth` was built in: the executable is
-`<checkout>/.lake/build/bin/firth`. -/
-def checkout : IO (Option System.FilePath) := do
-  let app ← IO.appPath
-  pure (app.parent >>= (·.parent) >>= (·.parent) >>= (·.parent))
 
 /-- How to build the `firth-vm` that fits this `firth`, for a message. -/
 def vmBuildCommand : IO String := do
@@ -301,6 +305,29 @@ private def diagnostics (elaboration : Json) : List Json :=
 private def warnings (elaboration : Json) : List Json :=
   ((member elaboration "warnings").bind asArray?).getD []
 
+/-- The warnings a person is shown, and how many each imported file has, in the
+files' load order: the root file's are its author's to act on, and those of
+the files it imports are counted. -/
+private def warningsByFile (loaded : Loaded) (elaboration : Json) : List Json × List (String × Nat) :=
+  let pathOf (item : Json) : String := ((member item "source_path").bind asStr?).getD loaded.main.path
+  let (own, imported) := (warnings elaboration).partition (pathOf · == loaded.main.path)
+  (own, (imported.map pathOf).eraseDups.map fun path =>
+    (path, (imported.filter (pathOf · == path)).length))
+
+/-- The warnings as text: those of the root file in full, and one line for
+those of imported files. -/
+private def warningTexts (loaded : Loaded) (elaboration : Json) : List String :=
+  let (own, imported) := warningsByFile loaded elaboration
+  let total := (imported.map (·.2)).foldl (· + ·) 0
+  own.map (Render.warning loaded.display loaded.text?) ++
+    match imported with
+    | [] => []
+    | [(path, _)] =>
+        [s!"{Render.count total "warning"} in an imported file, {loaded.display path}; to see {if total == 1 then "it" else "them"}: {loaded.checkCommand path}"]
+    | (path, _) :: _ =>
+        let files := ", ".intercalate (imported.map fun (path, count) => s!"{loaded.display path} ({count})")
+        [s!"{total} warnings in imported files: {files}; to see a file's, check it: {loaded.checkCommand path}"]
+
 /-- The rendered refusal of a program: every diagnostic, then a summary. -/
 def refusalText (loaded : Loaded) (elaboration : Json) (compiled : Option Json) : String :=
   let display := loaded.display
@@ -308,7 +335,7 @@ def refusalText (loaded : Loaded) (elaboration : Json) (compiled : Option Json) 
   let parts := match compiled with
     | none => (diagnostics elaboration).map (Render.diagnostic display text?)
     | some compiled =>
-        (warnings elaboration).map (Render.warning display text?) ++
+        warningTexts loaded elaboration ++
           [Render.compileError display (fileOfWord elaboration)
             ((member compiled "compile_error").getD .null)]
   let errors := match compiled with
@@ -320,7 +347,7 @@ def refusalText (loaded : Loaded) (elaboration : Json) (compiled : Option Json) 
 /-- `firth check`. -/
 def check (options : Options) : CliM UInt32 := do
   let [file] := options.positional | stop exitUsage "check takes one source file"
-  let loaded ← tool (load file options.root)
+  let loaded ← tool (load file options.root options.stdlib)
   let elaboration ← tool (elaborate loaded "check")
   if member elaboration "status" == some (.str "failure") then
     say (if options.json then elaboration.compress else refusalText loaded elaboration none)
@@ -339,13 +366,16 @@ def check (options : Options) : CliM UInt32 := do
       ("words", .arr ((words ++ generic).map Json.str).toArray),
       ("warnings", .arr (warnings elaboration).toArray)]).compress
   else
-    for item in warnings elaboration do
-      say (Render.warning loaded.display loaded.text? item ++ "\n")
+    for text in warningTexts loaded elaboration do
+      say (text ++ "\n")
+    let (own, imported) := warningsByFile loaded elaboration
+    let warned := Render.count own.length "warning" ++
+      (if imported.isEmpty then "" else s!", {(imported.map (·.2)).foldl (· + ·) 0} in imported files")
     let compiled := s!"{Render.count words.length "word"} checked and compiled"
     let instances := (wordNames elaboration).length - words.length
     let checked := if generic.isEmpty then compiled
       else s!"{if words.isEmpty then "" else compiled ++ ", "}{Render.count generic.length "generic word"} checked{if instances == 0 then "" else s!" and compiled as {Render.count instances "instance"}"}"
-    say s!"{loaded.display loaded.main.path}: ok ({checked}, {Render.count (warnings elaboration).length "warning"})"
+    say s!"{loaded.display loaded.main.path}: ok ({checked}, {warned})"
   return exitOk
 
 /-! ## run -/
@@ -396,7 +426,7 @@ def run (options : Options) : CliM UInt32 := do
   if let .error error := initialValues early then
     stop exitUsage s!"--stack: {error}"
   if let .error error := checkStartingCount early "--stack" then stop exitUsage error
-  let loaded ← tool (load file options.root)
+  let loaded ← tool (load file options.root options.stdlib)
   let elaboration ← tool (elaborate loaded "run")
   if member elaboration "status" == some (.str "failure") then
     warn (refusalText loaded elaboration none)
@@ -618,7 +648,7 @@ private def attempt {α : Type} (step : IO α) : StateT Cache IO (Except String 
   | .error error => pure (.error (toString error))
 
 /-- Runs one case on the three executors. -/
-def runCase (vm root : String) (case : Cases.Case) : StateT Cache IO Outcome := do
+def runCase (vm root : String) (stdlib : Option String) (case : Cases.Case) : StateT Cache IO Outcome := do
   let cache ← get
   -- A step that throws is a tool failure of this case. The steps before it
   -- that succeeded stay cached, so a later case runs the same text of the
@@ -626,7 +656,7 @@ def runCase (vm root : String) (case : Cases.Case) : StateT Cache IO Outcome := 
   let loaded ← match cache.loaded.lookup case.source with
     | some loaded => pure loaded
     | none =>
-        match ← attempt (load case.source (some root)) with
+        match ← attempt (load case.source (some root) stdlib) with
         | .error error => return .toolFailure error
         | .ok loaded =>
             modify fun c => { c with loaded := c.loaded ++ [(case.source, loaded)] }
@@ -727,7 +757,7 @@ def test (options : Options) : CliM UInt32 := do
   let mut disagreed := 0
   let mut tools := 0
   for case in suite.cases do
-    let (outcome, next) ← match ← ((runCase vm root case).run cache).toBaseIO with
+    let (outcome, next) ← match ← ((runCase vm root options.stdlib case).run cache).toBaseIO with
       | .ok result => pure result
       | .error error => pure (Outcome.toolFailure (toString error), cache)
     cache := next
@@ -758,9 +788,9 @@ def dispatch : List String → CliM UInt32
       return exitOk
   | command :: rest => do
       let allowed := match command with
-        | "check" => ["--root", "--json"]
-        | "run" => ["--root", "--entry", "--stack", "--fuel", "--vm", "--"]
-        | "test" => ["--root", "--vm"]
+        | "check" => ["--root", "--stdlib", "--json"]
+        | "run" => ["--root", "--stdlib", "--entry", "--stack", "--fuel", "--vm", "--"]
+        | "test" => ["--root", "--stdlib", "--vm"]
         | _ => []
       if allowed.isEmpty then stop exitUsage s!"unknown command `{command}`; see `firth help`"
       let options ← match parseOptions allowed rest {} with

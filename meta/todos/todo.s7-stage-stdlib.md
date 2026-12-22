@@ -25,18 +25,26 @@ authors had Python's builtins (`eval/s7/harder/runs/2026-10-11-scored/results.md
 
 ## Progress
 
-The first two criteria are met in `eval/s7/harder/tier.py`:
-- `stage` copies `stdlib/` beside every Firth answer.
-- The Firth prompt shows the library's files and how to import them.
+The first two criteria are met in `eval/s7/harder/tier.py`. At first each
+answer ran beside a copy of `stdlib/`. Since `dec.standard-library-imports`
+an answer imports the library by its `std:` names from any directory, so
+nothing is staged, and the prompt gives one rule, the one in the documents
+it shows:
+- The Firth prompt shows the library's files under their `std:` names and
+  the import line of each.
 - `test_harder.py` (`stdlib_staged`, `stdlib_prompt`) shows that an import of
-  `stdlib/core.firth` runs and that a word the library does not export is
-  refused. Its plants are a runner with nothing staged, a runner that
-  accepts everything, and prompts with the note missing or misplaced.
+  `std:core.firth` runs, and that a word the library does not export and the
+  path of a copy are refused. Its plants are a runner with a copy staged, one
+  that cannot read a `std:` name, one that accepts everything, and prompts
+  with the note missing, misplaced or beside a second rule.
 
 Scored results record each stdlib file's hash in `eval_sha256`. The third
 criterion stays open until the next run's notes say which version its
-authors saw.
+authors saw. That run needs a new calibration pin: the prompts in
+`eval/s7/harder/runs/2026-10-12-calibration4/` were built before the `std:`
+names and give the path of a copy.
 
-The library holds only `stdlib/core.firth`, whose five exported words are
-stack shuffles, so staging it does not yet give a Firth author anything
-like Python's builtins.
+The library holds `core.firth`, whose exported words are stack shuffles and
+the smaller and larger of two `Int`s, and `decimal.firth`, which turns decimal text into an
+`Int` and back. So a Firth author still has little of what Python's builtins
+give.

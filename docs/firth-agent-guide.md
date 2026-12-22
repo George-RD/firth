@@ -78,6 +78,15 @@ words are visible as described above. Across files only words listed in
 `export` are visible, and only from files you import directly: imports are not
 transitive.
 
+A path that starts with `std:` names a file of the standard library, which comes
+with the toolchain: `import "std:decimal.firth";` works from any directory, with
+no option. `std:decimal.firth` has `decimal.show ( n:Int -- t:Text )` and
+`decimal.parse ( t:Text -- value:Int number:Bool fits:Bool )`; `number` is false
+for a text that is no number, and `fits` for a number no `Int` can hold.
+`std:core.firth` has `core.min-int` and `core.max-int`, each
+`( Int Int -- Int )`. A wrong name after `std:` is reported with the files there
+are.
+
 ```text
 \ lib/math.firth
 export twice;
@@ -575,7 +584,8 @@ branch itself quotes it.
 `firth run` gives a program its real standard input, output, arguments and
 files, and `firth test` gives it scripted ones (`docs/getting-started.md`,
 "Programs with input and output"). `examples/io/` has complete programs, and
-`examples/io/decimal.firth` turns an `Int` into `Text` and back.
+`import "std:decimal.firth";` gives the words that turn an `Int` into `Text` and
+back.
 
 ## 9. Authoring checklist
 
