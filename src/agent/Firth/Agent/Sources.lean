@@ -184,7 +184,7 @@ def load (sourceRoot sourcePath : String) (libraryRoot : Option String := none) 
           absent := absent ++ [path]
           reached := reached ++ [(path, name)]
       | .absent => absent := absent ++ [path]
-  let loaded := loadProgram main files
+  let loaded := loadProgram main files { reached }
   -- A wrong name of a library file is reported with the names there are.
   let misnamed := (loaded.flatMap (·.errors)).any fun error =>
     (error.code == "firth.name.import-not-found" && error.files.head?.any inLibrary) ||
