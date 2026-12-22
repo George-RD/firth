@@ -1,0 +1,73 @@
+\ The tokens of a line.
+\
+\ Each word here keeps `line` on the stack, below what it takes and leaves.
+\ The line must end with a newline byte, which stops every scan, so no index
+\ is compared with the length.
+import "lib/bytes.firth";
+export token.scan token.number token.name token.end token.bad token.or-equal;
+
+vocab token {
+  \ The kind of a token is an integer. A symbol of one byte is its own kind,
+  \ and `or-equal` gives the kind of a symbol with `=` as its second byte.
+  : number (forall ρ; ρ -- ρ kind:Int) '0';
+  : name (forall ρ; ρ -- ρ kind:Int) 'a';
+  : end (forall ρ; ρ -- ρ kind:Int) 10;
+  : bad (forall ρ; ρ -- ρ kind:Int) 0;
+  : or-equal (forall ρ; ρ symbol:Int -- ρ kind:Int) 256 prim +;
+
+  \ The first token at or after `from`: its kind, where it starts and where it
+  \ stops. `from` must be where the token before stopped, since the end of the
+  \ line is placed there, before any white space or comment.
+  : scan
+    (forall ρ; ρ line:Text from:Int
+      -- ρ line:Text kind:Int start:Int stop:Int)
+    locals { from }
+    { from ' ' skip locals { start }
+      { start byte-at kind-of locals { kind }
+        { kind end prim =
+          [ end from from ]
+          [ start kind finish locals { full stop } { full start stop } ] if } } };
+
+  : byte-at
+    (forall ρ; ρ line:Text i:Int -- ρ line:Text b:Int)
+    locals { line i } { line line i prim text.at };
+
+  \ The kind of token that a byte starts, as far as that byte tells.
+  : kind-of
+    (forall ρ; ρ b:Int -- ρ kind:Int)
+    locals { b }
+    { b number in-run? [ number ]
+      [ b name in-run? [ name ]
+        [ b end prim = b '#' prim = prim or [ end ]
+          [ b "+-*/%()<>=!" bytes.one-of? [ b ] [ bad ] if ] if ] if ] if };
+
+  \ Where the token that starts at `start` stops, and its kind in full.
+  : finish
+    (forall ρ; ρ line:Text start:Int kind:Int -- ρ line:Text kind:Int stop:Int)
+    locals { start kind }
+    { kind number prim = kind name prim = prim or
+      [ start kind skip locals { stop } { kind stop } ]
+      [ start 1 prim + kind finish-symbol ] if };
+
+  : finish-symbol
+    (forall ρ; ρ line:Text next:Int kind:Int -- ρ line:Text kind:Int stop:Int)
+    locals { next kind }
+    { next byte-at '=' prim = kind "=!<>" bytes.one-of? prim and
+      [ kind or-equal next 1 prim + ]
+      [ kind '!' prim = [ bad ] [ kind ] if next ] if };
+
+  \ The first place from `i` on whose byte is not in a run of this kind.
+  : skip
+    (forall ρ; ρ line:Text i:Int kind:Int -- ρ line:Text i:Int)
+    locals { i kind }
+    { i byte-at kind in-run? [ i 1 prim + kind skip ] [ i ] if };
+
+  \ Whether `b` can be in a number, in a name, or else in white space.
+  : in-run?
+    (forall ρ; ρ b:Int kind:Int -- ρ r:Bool)
+    locals { b kind }
+    { kind number prim = [ b bytes.digit? ]
+      [ kind name prim =
+        [ b bytes.letter? b bytes.digit? prim or b '_' prim = prim or ]
+        [ b bytes.blank? ] if ] if };
+}
