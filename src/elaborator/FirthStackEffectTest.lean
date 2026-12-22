@@ -20,9 +20,9 @@ private def stack (tail : AStack) (values : List AType) : AStack :=
   values.foldl AStack.snoc tail
 
 private def rigid (name : String := "ρ") : AStack := .row (.rigid name)
-private def intType : AType := .base "Int" .many
-private def boolType : AType := .base "Bool" .many
-private def handleType : AType := .base "Handle" .linear
+private def intType : AType := .con "Int" [] .many
+private def boolType : AType := .con "Bool" [] .many
+private def handleType : AType := .con "Handle" [] .linear
 
 private def scheme (input output : List AType) : Scheme :=
   { rowVariables := ["ρ"], input := stack rigid input, output := stack rigid output }
@@ -35,7 +35,7 @@ private def primitives : String → Option Scheme
   | "not" => some (scheme [boolType] [boolType])
   | "open" => some (scheme [] [handleType])
   | "close" => some (scheme [handleType] [])
-  | "consumeWorld" => some (scheme [.base "World" .linear] [])
+  | "consumeWorld" => some (scheme [.con "World" [] .linear] [])
   | _ => none
 
 private def env : Env := { literal := defaultLiteralType, primitive := primitives }
@@ -43,7 +43,8 @@ private def env : Env := { literal := defaultLiteralType, primitive := primitive
 private def expectEq [BEq α] [Repr α] (actual expected : α) (message : String) : IO Unit :=
   if actual == expected then pure () else fail s!"{message}\nactual: {repr actual}\nexpected: {repr expected}"
 
-private def expectEffect (name : String) (program : KernelProgram) (expected : Effect) : IO Unit :=
+private def expectEffect (name : String) (program : KernelProgram) (expected : Effect)
+    (env : Env := env) : IO Unit :=
   match infer env program with
   | .ok actual => expectEq actual expected name
   | .error diagnostic => fail s!"{name}: unexpected diagnostic {repr diagnostic}"
@@ -93,6 +94,140 @@ private def erased (effects : EffectEnv) (word : WordDefinition) : IO KernelProg
 private def declaration (source : String) (effects : EffectEnv) : IO Definition := do
   let word ← parserWord source
   pure { name := word.name, declared := word.effect, program := ← erased effects word, span := word.span }
+
+private def seqInt : AType := .con "Seq" [.con "Int" [] .many] .many
+private def seqBool : AType := .con "Seq" [.con "Bool" [] .many] .many
+
+/-- What `unknownType` reports for a one-word source under `table`: the
+subject, the reason and the byte offsets of the report, or `none`. -/
+private def unknownReport (table : String → Option TypeInfo) (source : String) :
+    IO (Option (String × UnknownReason × Nat × Nat)) := do
+  let word ← parserWord source
+  pure ((unknownType { typeInfo := some table } word.effect).map fun diagnostic =>
+    (diagnostic.subject.getD "", diagnostic.unknownReason.getD .unknownName,
+      diagnostic.primary.start.offset, diagnostic.primary.stop.offset))
+
+/-- Types are trees (`todo.type-expression-trees`). Every expected value
+here is written out by hand. -/
+private def runTypeTreeTests : IO Unit := do
+  -- `Seq Int` and `Seq Bool` mean what they meant as names: each is its own
+  -- type, and one is not the other.
+  expectCheckSuccess "Seq Int is Seq Int" (exactScheme [seqInt] [seqInt]) []
+  expectCheckSuccess "Seq Bool is Seq Bool" (exactScheme [seqBool] [seqBool]) []
+  match check env (exactScheme [seqInt] [seqBool]) [] (span 60 61) with
+  | .error diagnostic => do
+      expectEq diagnostic.code "firth.type.declared-effect-mismatch" "Seq Int is not Seq Bool: code"
+      expectEq diagnostic.expected (some (stack .empty [seqBool])) "Seq Int is not Seq Bool: expected"
+      expectEq diagnostic.actual (some (stack .empty [seqInt])) "Seq Int is not Seq Bool: actual"
+  | .ok _ => fail "Seq Int is not Seq Bool: accepted"
+  -- When the arguments and the usage both differ, the arguments are
+  -- reported, as when `Seq Int^linear` and `Seq Bool` were names that
+  -- differed: the type, not its usage.
+  let linearSeqInt : AType := .con "Seq" [intType] .linear
+  match check env (exactScheme [linearSeqInt] [seqBool]) [] (span 60 61) with
+  | .error diagnostic => do
+      expectEq diagnostic.code "firth.type.declared-effect-mismatch" "Seq Int^linear is not Seq Bool: code"
+      expectEq diagnostic.expected (some (stack .empty [seqBool])) "Seq Int^linear is not Seq Bool: expected"
+      expectEq diagnostic.actual (some (stack .empty [linearSeqInt])) "Seq Int^linear is not Seq Bool: actual"
+  | .ok _ => fail "Seq Int^linear is not Seq Bool: accepted"
+  -- A `Seq` with no argument is not `Seq Int`: the arities differ.
+  match check env (exactScheme [.con "Seq" [] .many] [seqInt]) [] (span 60 61) with
+  | .error diagnostic =>
+      expectEq diagnostic.code "firth.type.declared-effect-mismatch" "Seq is not Seq Int: code"
+  | .ok _ => fail "Seq is not Seq Int: accepted"
+  let seqEnv : Env := {
+    literal := defaultLiteralType
+    primitive := fun
+      | "sumInts" => some (scheme [seqInt] [intType])
+      | "sumBools" => some (scheme [seqBool] [intType])
+      | _ => none }
+  let summed : Effect := { input := .row (.mvar 0), output := stack (.row (.mvar 0)) [intType] }
+  expectEffect "a Seq Int literal handed to a Seq Int primitive"
+    [located 0 (.lit (.intSeq [1, 2])), located 2 (.prim "sumInts")] summed seqEnv
+  expectFailure "a Seq Bool literal handed to a Seq Int primitive" "firth.type.primitive-input-mismatch" 2
+    (infer seqEnv [located 0 (.lit (.boolSeq [true])), located 2 (.prim "sumInts")])
+  -- An argument that disagrees is reported as the whole types disagreeing.
+  match infer seqEnv [located 0 (.quotation (.cons (.lit (.intSeq [1])) .empty)) [span 1 2],
+      located 4 (.quotation (.cons (.prim "sumBools") .empty)) [span 5 6], located 8 .compose] with
+  | .error diagnostic => do
+      expectEq diagnostic.code "firth.type.quotation-compose-mismatch" "an argument mismatch: code"
+      expectEq diagnostic.expected (some (stack .empty [seqInt])) "an argument mismatch: expected"
+      expectEq diagnostic.actual (some (stack .empty [seqBool])) "an argument mismatch: actual"
+  | .ok _ => fail "an argument mismatch: accepted"
+  -- The whole value's usage is still compared once the arguments agree.
+  expectFailure "a linear Seq Int dropped" "firth.linearity.usage-mismatch" 3
+    (check env (exactScheme [.con "Seq" [intType] .linear] []) [located 3 .drop] (span 60 61))
+
+  -- The representation holds `Seq (Seq Int)`: with no table, the effect
+  -- converts to the nested tree.
+  let nested ← parserWord ": w ( x:Seq (Seq Int)^linear -- ) drop ;"
+  match schemeOfEffect nested.effect with
+  | .ok scheme =>
+      expectEq scheme.input
+        (stack .empty [.con "Seq" [.con "Seq" [.con "Int" [] .many] .many] .linear])
+        "Seq (Seq Int) as a tree"
+  | .error diagnostic => fail s!"Seq (Seq Int) as a tree: {repr diagnostic}"
+
+  -- The table of source types refuses a type the language does not have
+  -- yet, at the whole type, with the existing code and a reason.
+  let expectUnknown (source : String) (expected : Option (String × UnknownReason × Nat × Nat))
+      (table : String → Option TypeInfo := sourceTypeTable) : IO Unit := do
+    let got ← unknownReport table source
+    unless got == expected do
+      fail s!"unknown type in {source}: got {repr got}, expected {repr expected}"
+  expectUnknown ": w ( x:Seq (Seq Int) -- ) drop ;" (some ("Seq (Seq Int)", .notAdmitted, 8, 21))
+  expectUnknown ": w ( x:Seq Text -- ) drop ;" (some ("Seq Text", .notAdmitted, 8, 16))
+  expectUnknown ": w ( x:Seq Foo{true} -- ) drop ;" (some ("Seq Foo", .notAdmitted, 8, 21))
+  expectUnknown ": w ( x:Option Int -- ) drop ;" (some ("Option Int", .unknownName, 8, 18))
+  expectUnknown ": w ( x:Unit -- ) drop ;" (some ("Unit", .unknownName, 8, 12))
+  expectUnknown ": w ( x:Seq^many -- ) drop ;" (some ("Seq", .bareSeq, 8, 16))
+  expectUnknown ": w ( x:Seq Int Bool -- ) drop ;" (some ("Seq Int Bool", .wrongArity, 8, 20))
+  expectUnknown ": w ( -- y:Seq (Seq Int) ) ;" (some ("Seq (Seq Int)", .notAdmitted, 11, 24))
+  expectUnknown ": w ( a:Seq Int b:Seq Bool c:Text d:World^linear e:Handle^linear f:Bytes^linear -- ) ;" none
+  -- A part below the whole type is reported at its own span: under a table
+  -- whose `Seq` takes any one argument, the unknown argument is the subject.
+  let anySeq : String → Option TypeInfo := fun name =>
+    if name == "Seq" then some { arity := 1 } else sourceTypeTable name
+  expectUnknown ": w ( x:Seq Foo -- ) drop ;" (some ("Foo", .unknownName, 12, 15)) anySeq
+  expectUnknown ": w ( x:Seq (Seq Foo) -- ) drop ;" (some ("Foo", .unknownName, 17, 20)) anySeq
+  expectUnknown ": w ( x:Seq (Seq Int) -- ) drop ;" none anySeq
+
+  -- The legacy names the compile request carries, both ways.
+  expectEq (AType.ofLegacy "Seq Int" .linear) (.con "Seq" [.con "Int" [] .many] .linear) "Seq Int from its name"
+  expectEq (AType.ofLegacy "World" .linear) (.con "World" [] .linear) "World from its name"
+  expectEq seqBool.legacyName? (some "Seq Bool") "the name of Seq Bool"
+  expectEq handleType.legacyName? (some "Handle") "the name of Handle"
+  expectEq (AType.con "Seq" [seqInt] .many).legacyName? none "Seq (Seq Int) has no name"
+  expectEq (AType.con "Seq Int" [] .many).legacyName? none "a name with a space is no type's name"
+  expectEq (AType.quotation .empty .empty .many).legacyName? none "a quotation has no name"
+  for name in sourceTypeNames do
+    expectEq (AType.ofLegacy name .many).legacyName? (some name) s!"{name} round trip"
+  expectEq (renderType seqInt) "Seq Int" "Seq Int rendered"
+  expectEq (renderType (.con "Seq" [seqBool] .linear)) "Seq (Seq Bool)^linear" "Seq (Seq Bool) rendered"
+
+  -- `lean_repr`, the text S7 authors see, prints a type with a legacy name
+  -- as the old `base` constructor did, line breaks included. Written out
+  -- from what main printed before trees (a diagnostic's `lean_repr`).
+  let legacy : AStack := stack (.row (.rigid "ρ")) [seqInt, boolType, .con "World" [] .linear]
+  expectEq s!"{repr legacy}"
+    ("Firth.Elaborator.StackEffect.AStack.snoc\n" ++
+     "  (Firth.Elaborator.StackEffect.AStack.snoc\n" ++
+     "    (Firth.Elaborator.StackEffect.AStack.snoc\n" ++
+     "      (Firth.Elaborator.StackEffect.AStack.row (Firth.Elaborator.StackEffect.Row.rigid \"ρ\"))\n" ++
+     "      (Firth.Elaborator.StackEffect.AType.base \"Seq Int\" (Firth.Elaborator.StackEffect.AUsage.many)))\n" ++
+     "    (Firth.Elaborator.StackEffect.AType.base \"Bool\" (Firth.Elaborator.StackEffect.AUsage.many)))\n" ++
+     "  (Firth.Elaborator.StackEffect.AType.base \"World\" (Firth.Elaborator.StackEffect.AUsage.linear))")
+    "lean_repr of legacy types"
+  expectEq s!"{repr (stack .empty [seqInt])}"
+    ("Firth.Elaborator.StackEffect.AStack.snoc\n" ++
+     "  (Firth.Elaborator.StackEffect.AStack.empty)\n" ++
+     "  (Firth.Elaborator.StackEffect.AType.base \"Seq Int\" (Firth.Elaborator.StackEffect.AUsage.many))")
+    "lean_repr of an empty stack below Seq Int"
+  -- A type with no legacy name prints as the tree it is.
+  let treeRepr := s!"{repr (stack .empty [.con "Seq" [seqInt] .many])}"
+  unless (treeRepr.splitOn "Firth.Elaborator.StackEffect.AType.con").length == 2 &&
+      (treeRepr.splitOn "AType.base \"Seq Int\"").length == 2 do
+    fail s!"lean_repr of Seq (Seq Int): {treeRepr}"
 
 def runStackEffectTests : IO Unit := do
   expectEffect "literal golden" [located 0 (.lit (.int 7))]
@@ -331,6 +466,7 @@ def runStackEffectTests : IO Unit := do
         badLoop.declared.span.start.offset (checkDictionary env [badLoop])
   | _ => fail "recursive mismatch fixture did not erase to two atoms"
 
+  runTypeTreeTests
   IO.println "stack-effect tests passed"
 
 def main : IO Unit := runStackEffectTests

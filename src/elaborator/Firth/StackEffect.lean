@@ -1,35 +1,10 @@
 import elaborator.Firth.Erasure
+import elaborator.Firth.Types
 
 namespace Firth.Elaborator.StackEffect
 
 open Firth.Interpreter
 open Firth.Elaborator
-
-inductive Row where
-  | rigid (name : String)
-  | mvar (id : Nat)
-  deriving Repr, BEq, DecidableEq
-
-inductive AUsage where
-  | many
-  | linear
-  | mvar (id : Nat)
-  | meet (left right : AUsage)
-  deriving Repr, BEq, Nonempty
-
-mutual
-  inductive AType where
-    | base (name : String) (usage : AUsage)
-    | quotation (input output : AStack) (usage : AUsage)
-    | mvar (id : Nat) (usage : AUsage)
-    deriving Repr, BEq, Nonempty
-
-  inductive AStack where
-    | empty
-    | row (tail : Row)
-    | snoc (rest : AStack) (value : AType)
-    deriving Repr, BEq, Nonempty
-end
 
 structure Effect where
   input : AStack
@@ -42,13 +17,19 @@ structure Scheme where
   output : AStack
   deriving Repr, BEq
 
+/-- What a stack effect may write with a type constructor's name: how many
+arguments it takes, and which arguments it admits. -/
+structure TypeInfo where
+  arity : Nat
+  admits : List AType → Bool := fun _ => true
+
 structure Env where
   literal : Firth.Interpreter.Literal → Option AType := fun _ => none
   word : String → Option Scheme := fun _ => none
   primitive : String → Option Scheme := fun _ => none
-  /-- The base type names a stack effect may declare, when the environment
-  restricts them; `none` accepts any name. -/
-  types : Option (List String) := none
+  /-- The type constructors a stack effect may declare, by name, when the
+  environment restricts them; `none` accepts any type. -/
+  typeInfo : Option (String → Option TypeInfo) := none
 
 /-- A call refused because the word's effect has no row, so it takes the
 whole stack, while there is more on the stack below its inputs. Found by
@@ -68,6 +49,20 @@ structure ClosedCall where
   /-- The diagnostic's `primary` when this was found. A later pass that moves
   the report to another operation leaves it behind, so a reader compares. -/
   reported : Span
+  deriving Repr, BEq
+
+/-- Why a declared type is not one the environment knows
+(`firth.type.unknown-type`). -/
+inductive UnknownReason where
+  /-- No type constructor has this name. -/
+  | unknownName
+  /-- The constructor takes a different number of arguments. -/
+  | wrongArity
+  /-- The constructor does not take these arguments, as `Seq` takes only
+  `Int` and `Bool`. -/
+  | notAdmitted
+  /-- `Seq` with no element type. -/
+  | bareSeq
   deriving Repr, BEq
 
 structure Diagnostic where
@@ -102,6 +97,8 @@ structure Diagnostic where
   /-- For a word-input mismatch, or an `if` branch that cannot run on the
   stack below it, caused by a call to a word whose effect has no row. -/
   closedCall : Option ClosedCall := none
+  /-- For `firth.type.unknown-type`: why the type is not known. -/
+  unknownReason : Option UnknownReason := none
   deriving Repr, BEq, Nonempty
 
 structure TypedHole where
@@ -149,7 +146,7 @@ mutual
         | left, right => if left == right then left else .meet left right
 
   private partial def resolveType (state : InferState) : AType → AType
-    | .base name usage => .base name (resolveUsage state usage)
+    | .con name args usage => .con name (args.map (resolveType state)) (resolveUsage state usage)
     | .quotation input output usage =>
         .quotation (resolveStack state input) (resolveStack state output)
           (resolveUsage state usage)
@@ -170,7 +167,7 @@ mutual
   private partial def rowOccursInUsage (_id : Nat) (_usage : AUsage) : Bool := false
 
   private partial def rowOccursInType (id : Nat) : AType → Bool
-    | .base _ usage => rowOccursInUsage id usage
+    | .con _ args usage => args.any (rowOccursInType id) || rowOccursInUsage id usage
     | .quotation input output usage =>
         rowOccursInStack id input || rowOccursInStack id output || rowOccursInUsage id usage
     | .mvar _ usage => rowOccursInUsage id usage
@@ -184,7 +181,7 @@ end
 
 mutual
   private partial def typeOccursInType (id : Nat) : AType → Bool
-    | .base _ _ => false
+    | .con _ args _ => args.any (typeOccursInType id)
     | .quotation input output _ => typeOccursInStack id input || typeOccursInStack id output
     | .mvar other _ => id == other
 
@@ -263,14 +260,21 @@ mutual
           failAt "firth.type.occurs-check" span current
             (some (.snoc .empty expected)) (some (.snoc .empty actual))
         else do
-          let targetUsage := match type with
-            | .base _ valueUsage | .quotation _ _ valueUsage | .mvar _ valueUsage => valueUsage
-          unifyUsage span current usage targetUsage
+          unifyUsage span current usage type.usage
           let updated ← get
           set { updated with types := (id, type) :: updated.types }
-    | .base expectedName expectedUsage, .base actualName actualUsage =>
-        if expectedName == actualName then unifyUsage span current expectedUsage actualUsage
-        else failAt code span current (some (.snoc .empty expected)) (some (.snoc .empty actual))
+    | .con expectedName expectedArgs expectedUsage, .con actualName actualArgs actualUsage =>
+        -- Two applications of one constructor agree argument by argument. A
+        -- disagreement in an argument is reported as one between the whole
+        -- types, in the state before the arguments were compared, so the
+        -- report reads `Seq Int` against `Seq Bool`, not `Int` against `Bool`.
+        let whole : InferM Unit :=
+          failAt code span current (some (.snoc .empty expected)) (some (.snoc .empty actual))
+        if expectedName != actualName || expectedArgs.length != actualArgs.length then whole
+        else do
+          tryCatch ((expectedArgs.zip actualArgs).forM fun (expectedArg, actualArg) =>
+            unifyType code span current expectedArg actualArg) fun _ => whole
+          unifyUsage span current expectedUsage actualUsage
     | .quotation expectedInput expectedOutput expectedUsage,
         .quotation actualInput actualOutput actualUsage => do
         unifyUsage span current expectedUsage actualUsage
@@ -300,11 +304,8 @@ mutual
     | _, _ => failAt code span current (some expected) (some actual)
 end
 
-private def usageOf : AType → AUsage
-  | .base _ usage | .quotation _ _ usage | .mvar _ usage => usage
-
 private def requireMany (span : Span) (current : AStack) (type : AType) : InferM Unit :=
-  unifyUsage span current (usageOf type) .many
+  unifyUsage span current type.usage .many
 
 private def push (stack : AStack) (type : AType) : AStack := .snoc stack type
 
@@ -378,19 +379,21 @@ def atomName : Atom → String
   | .word name => name
   | .prim name => surfacePrimitiveName name
 
-private def replaceRigid (rows : List (String × AStack)) : AStack → AStack
-  | .empty => .empty
-  | .row (.mvar id) => .row (.mvar id)
-  | .row (.rigid name) => match rows.find? (fun row => row.1 == name) with
-    | some (_, stack) => stack
-    | none => .row (.rigid name)
-  | .snoc rest value => .snoc (replaceRigid rows rest) (replaceRigidType rows value)
-where
-  replaceRigidType (rows : List (String × AStack)) : AType → AType
-    | .base name usage => .base name usage
+mutual
+  private partial def replaceRigid (rows : List (String × AStack)) : AStack → AStack
+    | .empty => .empty
+    | .row (.mvar id) => .row (.mvar id)
+    | .row (.rigid name) => match rows.find? (fun row => row.1 == name) with
+      | some (_, stack) => stack
+      | none => .row (.rigid name)
+    | .snoc rest value => .snoc (replaceRigid rows rest) (replaceRigidType rows value)
+
+  private partial def replaceRigidType (rows : List (String × AStack)) : AType → AType
+    | .con name args usage => .con name (args.map (replaceRigidType rows)) usage
     | .quotation input output usage =>
         .quotation (replaceRigid rows input) (replaceRigid rows output) usage
     | .mvar id usage => .mvar id usage
+end
 
 private def allocateRows : List String → InferM (List (String × AStack))
   | [] => pure []
@@ -404,12 +407,12 @@ private def instantiate (scheme : Scheme) : InferM Effect := do
   pure { input := replaceRigid rows scheme.input, output := replaceRigid rows scheme.output }
 
 def defaultLiteralType : Firth.Interpreter.Literal → Option AType
-  | .int _ => some (.base "Int" .many)
-  | .bool _ => some (.base "Bool" .many)
-  | .unit => some (.base "Unit" .many)
-  | .intSeq _ => some (.base "Seq Int" .many)
-  | .boolSeq _ => some (.base "Seq Bool" .many)
-  | .text _ => some (.base "Text" .many)
+  | .int _ => some .int
+  | .bool _ => some .bool
+  | .unit => some (.con "Unit" [] .many)
+  | .intSeq _ => some (.seq .int)
+  | .boolSeq _ => some (.seq .bool)
+  | .text _ => some .text
 
 private def algorithmicUsage : Firth.Interpreter.Usage → AUsage
   | .many => .many
@@ -420,7 +423,7 @@ private def literalType (env : Env) (span : Span) (current : AStack)
   match env.literal literal with
   | none => failAt "firth.type.unknown-literal" span current
   | some type => match type with
-      | .base _ .many => pure type
+      | .con _ _ .many => pure type
       | _ => failAt "firth.linearity.literal-not-many" span current
 
 private def programAtoms : Program → List Atom
@@ -443,7 +446,7 @@ private partial def valueType (env : Env) (span : Span) (current : AStack)
     (value : Value) : InferM AType :=
   match value with
   | .literal literal => literalType env span current literal
-  | .world _ => pure (.base "World" .linear)
+  | .world _ => pure (.con "World" [] .linear)
   | .quotation body usage => do
       let effect ← inferSequence env (locateProgram span [] body) (← freshRow)
       let stored := algorithmicUsage usage
@@ -531,12 +534,12 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
   | .quote =>
       let (rest, value) ← pop "firth.type.stack-underflow" span diagnosticState current
       let row ← freshRow
-      pure (push rest (.quotation row (push row value) (usageOf value)))
+      pure (push rest (.quotation row (push row value) value.usage))
   | .ifThenElse =>
       let (rest, falseBranch) ← pop "firth.type.stack-underflow" span diagnosticState current
       let (rest, trueBranch) ← pop "firth.type.stack-underflow" span diagnosticState rest
       let (rest, condition) ← pop "firth.type.stack-underflow" span diagnosticState rest
-      unifyType "firth.type.expected-bool" span current (.base "Bool" .many) condition
+      unifyType "firth.type.expected-bool" span current .bool condition
       -- Each branch runs on the stack below the condition. What each leaves
       -- is found first and compared afterwards, so a mismatch can report both.
       -- A branch that cannot run on that stack is reported with what it
@@ -702,6 +705,14 @@ def check (env : Env) (scheme : Scheme) (program : KernelProgram)
   (checkOnce env scheme program boundary).mapError fun diagnostic =>
     { diagnostic with closedCall := closedCallFor env scheme program boundary diagnostic }
 
+/-- The checker's type for a type the source writes, with `usage` for the
+whole value. An argument's usage is `many`: a usage is written only after the
+whole type of a stack item. -/
+partial def typeOfTree (tree : TypeTree) (usage : AUsage) : AType :=
+  match tree with
+  | .name written _ => .con written [] usage
+  | .app head _ args _ => .con head (args.map (typeOfTree · .many)) usage
+
 private def stackFromItems (bound : List String)
     (items : List StackItem) : Except Diagnostic AStack :=
   let fail span := .error {
@@ -713,7 +724,7 @@ private def stackFromItems (bound : List String)
     | .row _ span :: _ => fail span
     | .value _ type _ :: rest =>
         let usage := match type.usage with | .many => AUsage.many | .linear => AUsage.linear
-        values (.snoc stack (.base type.name usage)) rest
+        values (.snoc stack (typeOfTree type.tree usage)) rest
   let rec misplacedRow : List StackItem → Option Span
     | [] => none
     | .row _ span :: _ => some span
@@ -735,25 +746,60 @@ def schemeOfEffect (effect : StackEffect) : Except Diagnostic Scheme := do
     let output ← stackFromItems names effect.output
     pure { rowVariables := names, input, output }
 
-/-- The base types a source stack effect may declare (`dec.source-type-names`):
-`Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, which literals and primitives give,
-and `World`, `Handle` and `Bytes`, which the world primitives thread. The
-default pipeline restricts to these; the agent's `sourceTypes` derives the
-same list from the primitives' schemes, and its tests check the two agree. -/
+/-- The types a source stack effect may declare (`dec.source-type-names`),
+written as the source writes them: `Int`, `Bool`, `Seq Int`, `Seq Bool` and
+`Text`, which literals and primitives give, and `World`, `Handle` and
+`Bytes`, which the world primitives thread. For display; `sourceTypeTable`
+is what the checker reads. The agent's `sourceTypes` derives the same list
+from the primitives' schemes, and its tests check that both this list and
+the table agree with it. -/
 def sourceTypeNames : List String :=
   ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "World", "Handle", "Bytes"]
 
+/-- The type constructors a source stack effect may write, which give
+exactly the types `sourceTypeNames` lists: `Int`, `Bool`, `Text`, `World`,
+`Handle` and `Bytes`, which take no arguments, and `Seq`, which takes one,
+`Int` or `Bool`. The kernel's `Unit` is not one (`dec.source-type-names`). -/
+def sourceTypeTable : String → Option TypeInfo
+  | "Int" | "Bool" | "Text" | "World" | "Handle" | "Bytes" => some { arity := 0 }
+  | "Seq" => some {
+      arity := 1
+      admits := fun
+        | [.con "Int" [] _] | [.con "Bool" [] _] => true
+        | _ => false }
+  | _ => none
+
+/-- The first part of `tree` that `table` does not know, and why. A part is
+checked before its arguments, so `Seq Foo` is refused as a whole, since `Seq`
+does not take `Foo`. `none` when every part is known. -/
+partial def unknownPart (table : String → Option TypeInfo) (tree : TypeTree) :
+    Option (TypeTree × UnknownReason) :=
+  let args := match tree with
+    | .name _ _ => []
+    | .app _ _ args _ => args
+  match table tree.head with
+  | none => some (tree, .unknownName)
+  | some info =>
+      if args.length != info.arity then
+        some (tree, if args.isEmpty && tree.head == "Seq" then .bareSeq else .wrongArity)
+      else if !info.admits (args.map (typeOfTree · .many)) then some (tree, .notAdmitted)
+      else args.findSome? (unknownPart table)
+
 /-- The first declared type in `effect` that `env` does not know, as a
-`firth.type.unknown-type` diagnostic at that type, its name the subject. -/
+`firth.type.unknown-type` diagnostic at the part of it that is not known,
+written as the source writes it as the subject. When that part is the whole
+type, the report covers the usage and refinement written after it too. -/
 def unknownType (env : Env) (effect : StackEffect) : Option Diagnostic :=
-  match env.types with
+  match env.typeInfo with
   | none => none
-  | some known => (effect.input ++ effect.output).findSome? fun item =>
+  | some table => (effect.input ++ effect.output).findSome? fun item =>
       match item with
-      | .value _ type _ =>
-          if known.contains type.name then none
-          else some { code := "firth.type.unknown-type", primary := type.span, state := .empty,
-                      subject := some type.name }
+      | .value _ type _ => (unknownPart table type.tree).map fun (part, reason) =>
+          { code := "firth.type.unknown-type"
+            primary := if part == type.tree then type.span else part.span
+            state := .empty
+            subject := some part.render
+            unknownReason := some reason }
       | .row _ _ => none
 
 /-- `schemeOfEffect`, once every type the effect declares is one `env`
@@ -763,6 +809,30 @@ def schemeIn (env : Env) (effect : StackEffect) : Except Diagnostic Scheme :=
   | some diagnostic => .error diagnostic
   | none => schemeOfEffect effect
 
+private def usageCeiling : AUsage → Nat
+  | .many | .linear => 0
+  | .mvar id => id + 1
+  | .meet left right => max (usageCeiling left) (usageCeiling right)
+
+private def maxCeilings (left right : Nat × Nat × Nat) : Nat × Nat × Nat :=
+  (max left.1 right.1, max left.2.1 right.2.1, max left.2.2 right.2.2)
+
+mutual
+  /-- One more than the highest row, type and usage variable in a type. -/
+  private partial def typeCeilings : AType → Nat × Nat × Nat
+    | .con _ args usage => args.foldl (fun found arg => maxCeilings found (typeCeilings arg))
+        (0, 0, usageCeiling usage)
+    | .mvar id usage => (0, id + 1, usageCeiling usage)
+    | .quotation input output usage =>
+        maxCeilings (maxCeilings (stackCeilings input) (stackCeilings output))
+          (0, 0, usageCeiling usage)
+
+  private partial def stackCeilings : AStack → Nat × Nat × Nat
+    | .empty | .row (.rigid _) => (0, 0, 0)
+    | .row (.mvar id) => (id + 1, 0, 0)
+    | .snoc rest value => maxCeilings (stackCeilings rest) (typeCeilings value)
+end
+
 def typedHole (env : Env) (input : AStack) (programPrefix : KernelProgram)
     (span : Span) : Except Diagnostic TypedHole := do
   let (hole, state) ← (do
@@ -771,25 +841,6 @@ def typedHole (env : Env) (input : AStack) (programPrefix : KernelProgram)
   pure { span, state := resolveStack state hole }
 
 where
-  usageCeiling : AUsage → Nat
-    | .many | .linear => 0
-    | .mvar id => id + 1
-    | .meet left right => max (usageCeiling left) (usageCeiling right)
-  typeCeilings : AType → Nat × Nat × Nat
-    | .base _ usage => (0, 0, usageCeiling usage)
-    | .mvar id usage => (0, id + 1, usageCeiling usage)
-    | .quotation input output usage =>
-        let left := stackCeilings input
-        let right := stackCeilings output
-        (max left.1 right.1, max left.2.1 right.2.1,
-          max (max left.2.2 right.2.2) (usageCeiling usage))
-  stackCeilings : AStack → Nat × Nat × Nat
-    | .empty | .row (.rigid _) => (0, 0, 0)
-    | .row (.mvar id) => (id + 1, 0, 0)
-    | .snoc rest value =>
-        let left := stackCeilings rest
-        let right := typeCeilings value
-        (max left.1 right.1, max left.2.1 right.2.1, max left.2.2 right.2.2)
   freshStateFor (input : AStack) : InferState :=
     let ceilings := stackCeilings input
     { nextRow := ceilings.1, nextType := ceilings.2.1, nextUsage := ceilings.2.2 }
@@ -817,7 +868,7 @@ def checkDictionary (gamma : Env) (definitions : List Definition) :
       | some entry => some entry.2
       | none => gamma.word name
     primitive := gamma.primitive
-    types := gamma.types }
+    typeInfo := gamma.typeInfo }
   let rec checkAll : List Definition → Except Diagnostic (List CheckedDefinition)
     | [] => .ok []
     | definition :: rest => do
@@ -830,30 +881,6 @@ def checkDictionary (gamma : Env) (definitions : List Definition) :
             let tail ← checkAll rest
             pure ({ name := definition.name, effect := declared } :: tail)
   checkAll definitions
-
-private def renderUsage : AUsage → String
-  | .linear => "^linear"
-  | _ => ""
-
-private def renderRow : Row → String
-  | .rigid name => name
-  | .mvar _ => ".."
-
-mutual
-  /-- Render a type in source notation, such as `Int` or `[ ρ Int -- ρ Bool ]`. -/
-  partial def renderType : AType → String
-    | .base name usage => name ++ renderUsage usage
-    | .quotation input output usage =>
-        s!"[ {renderStack input} -- {renderStack output} ]{renderUsage usage}"
-    | .mvar id usage => s!"?t{id}{renderUsage usage}"
-
-  /-- Render a stack bottom to top in source notation, such as `ρ Int Bool`. -/
-  partial def renderStack : AStack → String
-    | .empty => "(empty)"
-    | .row row => renderRow row
-    | .snoc .empty value => renderType value
-    | .snoc rest value => renderStack rest ++ " " ++ renderType value
-end
 
 /-- The values above a stack's row variable, bottom first, and whether the
 stack bottoms out in a row variable (the caller's untouched stack). -/
