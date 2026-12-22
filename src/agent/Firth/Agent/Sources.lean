@@ -100,7 +100,8 @@ private def readLibrary (library path : String) : IO Found := do
 /-- Reads the file at `path`, relative to the source root whose real path is
 `root`. `library` is the real path of the standard library. -/
 private def readSource (library : Option String) (root path : String) : IO Found := do
-  let full := System.FilePath.mk root / path
+  -- Not `root / path`, which is `path` alone when that is absolute.
+  let full : System.FilePath := (if root.endsWith "/" then root else root ++ "/") ++ path
   if !(← full.pathExists) then return .absent
   let real ← IO.FS.realPath full
   if let some inside := library.bind (under? · real.toString) then

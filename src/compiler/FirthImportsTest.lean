@@ -492,6 +492,9 @@ def main : IO Unit := do
       catch _ => pure true
     if !(← refuses "via-dir.firth") then
       fail "loader: read a file through a linked directory out of the source root"
+    -- An absolute path is no path under the root, even of a file that is there.
+    if !(← refuses ((← IO.FS.realPath scratch) / "lib.firth").toString) then
+      fail "loader: read a root file by an absolute path"
     if !(← refuses "elsewhere/secret.firth") then
       fail "loader: read a root file through a link out of the source root"
     -- A source root of `/` reads the same files as their own directory.

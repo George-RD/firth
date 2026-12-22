@@ -104,8 +104,9 @@ private def decodeLibrary (values : List (String × Json)) : Except String Libra
 
 /-- Decodes the optional `files` member of a source envelope: an array of
 `{source_path, source_text}`, each path normalised relative to the source
-root or that of a standard library file (`std:`), none repeated and none the root file's own `rootPath`. When it names
-any file, `rootPath` must be normalised too, since imports resolve against it. -/
+root or that of a standard library file (`std:`), none repeated and none the
+root file's own `rootPath`. When it names any file, `rootPath` must be
+normalised too, since imports resolve against it. -/
 def decodeFiles (context rootPath : String) (values : List (String × Json)) :
     Except String (List Source) := do
   match field "files" values with
