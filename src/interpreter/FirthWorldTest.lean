@@ -132,10 +132,10 @@ private def failing (delta : Prim → Stack → Option Stack) : List Prim :=
 #guard (registered (.io .arg) [text "0", .world world]).isNone
 #guard (registered (.io .readLine) [text "a", .world world]).isNone
 
--- No primitive makes or discards a `World`, and none has a source name yet.
+-- No primitive makes or discards a `World`, and each has a source name.
 #guard (standardGamma.primitive (.named "makeWorld")).isNone
 #guard (standardGamma.primitive (.named "consumeWorld")).isNone
-#guard ioNames.all fun name => !(surfacePrimitives.any (·.2 == name))
+#guard ioNames.all fun name => surfacePrimitives.any (·.2 == name)
 
 /-! ### Planted bugs -/
 

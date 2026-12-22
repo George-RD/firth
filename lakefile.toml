@@ -1,6 +1,6 @@
 name = "firth"
 version = "0.1.0"
-defaultTargets = ["Firth", "FirthProofs", "FirthProofTests", "firthProofRecords", "firthAxiomAudit", "firthTest", "firthParserTest", "firthCompilerTest", "firthElaborateTest", "firthErasureTest", "firthStackEffectTest", "firthAgentDiagnosticTest", "firthPipelineTest", "firthNamesTest", "firthImportsTest", "firthReferenceRunTest", "firthExportsTest", "firthExportLean", "firthSources", "firth", "inventoryHost", "firthAllTest"]
+defaultTargets = ["Firth", "FirthProofs", "FirthProofTests", "firthProofRecords", "firthAxiomAudit", "firthTest", "firthParserTest", "firthCompilerTest", "firthElaborateTest", "firthErasureTest", "firthStackEffectTest", "firthAgentDiagnosticTest", "firthPipelineTest", "firthQuotationTest", "firthGenericTest", "firthNamesTest", "firthImportsTest", "firthReferenceRunTest", "firthExportsTest", "firthExportLean", "firthSources", "firth", "inventoryHost", "firthAllTest"]
 testDriver = "firthAllTest"
 
 [[lean_lib]]
@@ -11,7 +11,7 @@ roots = ["Firth", "Firth.SpecTyping", "FirthReferenceRun", "FirthLogicTest", "Fi
 [[lean_lib]]
 name = "FirthElaborator"
 srcDir = "src"
-roots = ["elaborator.Firth.TypeSyntax", "elaborator.Firth.Types", "elaborator.Firth.Parser", "elaborator.Firth.Names", "elaborator.Firth.Erasure", "elaborator.Firth.StackEffect", "elaborator.Firth.Account", "elaborator.Firth.Pipeline", "elaborator.Firth.Imports", "elaborator.FirthElaborator"]
+roots = ["elaborator.Firth.TypeSyntax", "elaborator.Firth.Types", "elaborator.Firth.Parser", "elaborator.Firth.Names", "elaborator.Firth.Erasure", "elaborator.Firth.ErasureMoves", "elaborator.Firth.StackEffect", "elaborator.Firth.Account", "elaborator.Firth.Pipeline", "elaborator.Firth.Imports", "elaborator.Firth.Monomorphise", "elaborator.FirthElaborator"]
 
 [[lean_lib]]
 name = "FirthCompiler"
@@ -36,7 +36,7 @@ globs = ["prooftests.+"]
 [[lean_lib]]
 name = "FirthAgent"
 srcDir = "src"
-roots = ["agent.Firth.Agent.DiagnosticEnvelope", "agent.Firth.Agent.JsonMembers", "agent.Firth.Agent.WorldJson", "agent.Firth.Agent.Validation", "agent.Firth.Agent.WorldPrimitives", "agent.Firth.Agent.ElaboratorDiagnostics", "agent.Firth.Agent.ElaborateAdapter", "agent.Firth.Agent.Sources"]
+roots = ["agent.Firth.Agent.DiagnosticEnvelope", "agent.Firth.Agent.JsonMembers", "agent.Firth.Agent.WorldJson", "agent.Firth.Agent.Validation", "agent.Firth.Agent.ElaboratorDiagnostics", "agent.Firth.Agent.ElaborateAdapter", "agent.Firth.Agent.Sources"]
 
 [[lean_lib]]
 name = "FirthAgentTests"
@@ -76,6 +76,16 @@ srcDir = "src"
 [[lean_exe]]
 name = "firthPipelineTest"
 root = "elaborator.FirthPipelineTest"
+srcDir = "src"
+
+[[lean_exe]]
+name = "firthQuotationTest"
+root = "elaborator.FirthQuotationTest"
+srcDir = "src"
+
+[[lean_exe]]
+name = "firthGenericTest"
+root = "elaborator.FirthGenericTest"
 srcDir = "src"
 
 [[lean_exe]]

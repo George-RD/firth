@@ -1,6 +1,6 @@
 ---
 node: firth.runtime.vm
-status: open
+status: done
 created: 2026-12-15
 ---
 
@@ -77,3 +77,34 @@ A program can read an element or the length of a sequence it keeps in
 constant time, shown by a deterministic per-size count (copied bytes) and a
 timing at several sizes, and the compiled `sort` and `sieve` examples no
 longer copy their sequence per element.
+
+## Done
+
+22 December 2026, branch `claude/shared-values`. The second candidate: the
+production executor shares sequences, texts and quotations by a reference
+count (`src/runtime/vm/target-spec.md`, "Production executor"). It is a
+change of representation only. The `if` capture needed no change to the
+lowering: `IF` drops the branch it does not run before it enters the other,
+so the one that runs holds what both captured alone.
+
+- A read of a kept sequence or text copies 0 bytes at 1e3, 1e4 and 1e5
+  elements (`reads_of_a_kept_value_copy_nothing` in
+  `src/tests_production_sharing.rs`), and so do `set` and `push` loops through
+  an `if` (`writes_through_an_if_copy_nothing`).
+- The compiled `sort` and `sieve` copy 0 bytes at every size measured
+  (`compiled_sieve_and_sort_copy_nothing`, and `examples/production_bench` on
+  the compiler's own output). At 784dc69 the same compiled programs copied
+  16,079,200, 128,318,400 and 1,025,276,800 bytes (`sort` of 100, 200 and 400
+  reversed elements) and 5,467,500, 377,484,000 and 63,754,950,000 bytes
+  (`prime-count` of 1,000, 8,000 and 100,000).
+- Timings (development container, shared, load average 14 to 22, so
+  indicative): a loop turn that reads a kept sequence took 733, 740, 883 and
+  663 ns at 1e3, 1e4, 1e5 and 1e6 elements. `examples/io/wc.firth`
+  took 0.5, 6.0 and 19 s of processor time on 80 KB, 1 MB and 3 MB, against 1.9 s on
+  80 KB and 337 s on 1 MB at 784dc69.
+- Planted defects: a `DUP` and `PICK` that copy bytes, and an `IF` that keeps
+  the branch it does not run, each fail these counts; a write that reaches the
+  other copies of a value fails the agreement corpus and the seeded fuzzer.
+
+What is left of the time of `wc` is the number of steps, about 112 a byte,
+most of which build closures: `todo.if-closure-cost`.

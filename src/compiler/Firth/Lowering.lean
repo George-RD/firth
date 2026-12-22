@@ -49,8 +49,6 @@ inductive CompileError where
   | unknownWord (word : String) (name : String)
   /-- A primitive outside the language registry. -/
   | unknownPrimitive (word : String) (name : String)
-  /-- A declared primitive with no target implementation yet. -/
-  | unsupportedPrimitive (word : String) (name : String)
   /-- A source name that cannot be mangled into a target name. -/
   | invalidName (word : String) (detail : String)
   /-- Two words that mangle to the same target name. -/
@@ -69,7 +67,6 @@ def CompileError.code : CompileError → String
   | .unsupportedValue .. => "firth.compile.unsupported-value"
   | .unknownWord .. => "firth.compile.unknown-word"
   | .unknownPrimitive .. => "firth.compile.unknown-primitive"
-  | .unsupportedPrimitive .. => "firth.compile.unsupported-primitive"
   | .invalidName .. => "firth.compile.invalid-name"
   | .collidingName .. => "firth.compile.colliding-name"
   | .invalidWordType .. => "firth.compile.invalid-word-type"
@@ -80,7 +77,7 @@ def CompileError.code : CompileError → String
 def CompileError.word : CompileError → String
   | .unsupportedLiteral word _ | .unsupportedValue word _
   | .unknownWord word _ | .unknownPrimitive word _
-  | .unsupportedPrimitive word _ | .invalidName word _
+  | .invalidName word _
   | .collidingName word _ | .invalidWordType word _
   | .checkingFailed word _ | .targetBoundExceeded word _ => word
 
@@ -90,7 +87,6 @@ def CompileError.message : CompileError → String
   | .unsupportedValue _ detail => s!"value has no v0.1 target representation: {detail}"
   | .unknownWord _ name => s!"unknown dictionary word: {name}"
   | .unknownPrimitive _ name => s!"unknown primitive: {name}"
-  | .unsupportedPrimitive _ name => s!"primitive has no v0.1 target implementation: {name}"
   | .invalidName _ detail => s!"name cannot be mangled into a target name: {detail}"
   | .collidingName _ name => s!"two source words mangle to the same target name: {name}"
   | .invalidWordType _ detail => s!"erased word type is not canonical: {detail}"
@@ -168,17 +164,11 @@ def lowerLiteral (context : Context) : Literal → Except CompileError Target.Va
       -- A text is the registry's primitive value `text`: its bytes.
       .ok (.primitiveValue Target.textTag (Target.textBytes bytes))
 
-/-- The target runs every primitive of `standardGamma`, under the same key.
-`compileWords` accepts fewer: it rechecks types in the elaborator's
-environment, which has only the primitives with a source name, so it refuses
-the I/O keys until `todo.world-io` (IO-4) names them. The `worldPrimitives` (`send`)
-are declared by the language registry but have no implementation, so they are
-refused here rather than lowered to something that would run. -/
+/-- The target runs every primitive of `standardGamma`, under the same key, so
+the compiler and the reference accept exactly the same primitives. -/
 def lowerPrimitive (context : Context) (key : PrimKey) :
     Except CompileError (List Target.Instruction) :=
   if (standardGamma.primitive key).isSome then .ok [.prim key]
-  else if Firth.Agent.worldPrimitives.contains key.surfaceName then
-    .error (.unsupportedPrimitive context.word key.surfaceName)
   else .error (.unknownPrimitive context.word key.surfaceName)
 
 mutual

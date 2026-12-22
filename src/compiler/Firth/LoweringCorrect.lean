@@ -254,7 +254,7 @@ theorem lowerPrimitive_rel {context : Context} {key : Firth.Interpreter.PrimKey}
   unfold lowerPrimitive at h
   split at h
   · rename_i found; cases h; exact ⟨found, rfl⟩
-  · split at h <;> cases h
+  · cases h
 
 mutual
 theorem lowerProgram_rel {W : Bool} {M : List (String × String)} {context : Context} (hM : context.words = M) :

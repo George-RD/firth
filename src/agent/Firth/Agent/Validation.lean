@@ -184,7 +184,7 @@ private def validateCode (code : String) : ValidateM Unit :=
   match code.splitOn "." with
   | ["firth", namespaceName, condition] =>
       let namespaces := ["type", "linearity", "refinement", "elaboration",
-        "syntax", "name", "search", "protocol"]
+        "syntax", "name", "search", "protocol", "internal"]
       if namespaces.contains namespaceName && validCodeAtom condition then pure ()
       else invalid "firth.protocol.invalid-code" "body.code"
   | _ => invalid "firth.protocol.invalid-code" "body.code"

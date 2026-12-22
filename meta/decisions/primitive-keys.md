@@ -63,8 +63,8 @@ second with checked integers and the one every run and recorded proof uses.
    `World` (`IoPrim`). Preservation, totality, the linear tag lift and the
    compiler's agreement are proved once for each shape.
 8. **Source names stay.** `surfacePrimitives` maps each to its key. No source
-   program changes. The I/O primitives have keys and no source name yet
-   (`todo.world-io`, IO-4).
+   program changes. The I/O primitives have the source names `dec.io-from-source`
+   gives them.
 
 No atom, reduction rule, typing rule or cost changed, and no primitive's
 result. The metatheory is re-proved for the new `Γ` in the same PR.
@@ -72,7 +72,7 @@ result. The metatheory is re-proved for the new `Γ` in the same PR.
 ## Consequences
 
 - The body digest of a word whose own body names a primitive changes once,
-  because the spelling is part of an image: 62 of the 88 exported words. A
+  because the spelling is part of an image: 64 of the 96 exported words. A
   body that only calls other words keeps its digest. The ten proof records
   change with their statements or the words they cover. The ten claims and
   `contracts.json` are the same. Four recorded preconditions (`sum-to`, `abs`,

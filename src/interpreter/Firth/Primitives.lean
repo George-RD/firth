@@ -405,8 +405,7 @@ def standardGamma : Gamma where
 /-! ## Source names -/
 
 /-- The source name of each primitive a program can write. The elaborator,
-the compiler and the reference runner all read this one table. The I/O
-primitives have no source name yet (`todo.world-io`). -/
+the compiler and the reference runner all read this one table. -/
 def surfacePrimitives : List (String × Prim) :=
   [("+", .int .add), ("-", .int .sub), ("*", .int .mul), ("<", .cmp .lt), ("=", .eq .int),
    ("<=", .cmp .le), (">", .cmp .gt), (">=", .cmp .ge),
@@ -420,7 +419,11 @@ def surfacePrimitives : List (String × Prim) :=
    ("seq-bool.set", .seq .set .bool),
    ("text.len", .text .len), ("text.at", .text .at), ("text.slice", .text .slice),
    ("text.concat", .text .concat), ("text.eq", .eq .text), ("text.lt", .text .lt),
-   ("text.to-bytes", .text .toBytes), ("text.from-bytes", .text .fromBytes)]
+   ("text.to-bytes", .text .toBytes), ("text.from-bytes", .text .fromBytes),
+   ("io.read-line", .io .readLine), ("io.read-all", .io .readAll),
+   ("io.write-out", .io .writeOut), ("io.write-err", .io .writeErr),
+   ("io.arg-count", .io .argCount), ("io.arg", .io .arg),
+   ("io.read-file", .io .readFile), ("io.write-file", .io .writeFile)]
 
 /-- The key a source name stands for, or `named` for a name that is not in the
 table, which no registry has. -/

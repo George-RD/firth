@@ -20,8 +20,8 @@ those two no instrumented step exists for a primitive:
   under those two no trace they range over has a primitive step.
 
 The reference runner executes under `int64Gamma`, so S1's linearity claim does
-not yet reach the runs people make. The same will hold for the I/O primitives
-once they have surface names (`todo.world-io`, IO-4).
+not yet reach the runs people make. The same holds for the I/O primitives, whose
+surface names are `io.read-line` and so on.
 
 ## Acceptance criteria
 

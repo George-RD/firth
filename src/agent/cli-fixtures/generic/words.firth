@@ -1,0 +1,4 @@
+export both keep;
+: both (forall ρ T; ρ a:T -- ρ a:T b:T) dup ;
+: keep (forall ρ T; ρ a:T -- ρ a:T) ;
+: helper (forall ρ T; ρ a:T -- ρ) drop ;

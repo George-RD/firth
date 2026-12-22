@@ -1,0 +1,48 @@
+\ Words written once for sequences of any element type. `T` and `U` stand
+\ for types: a call reads them from the values it is given, and the word is
+\ compiled for each choice of them that a program uses.
+\ No primitive works on every sequence yet, so a caller also passes the ones
+\ for its element type: `len`, `at` and `push`.
+
+export fold map filter apply;
+
+\ f(... f(f(acc, x0), x1) ..., xn).
+: fold (forall ρ T U;
+    ρ xs:Seq T acc:U
+      len:[ xs:Seq T -- n:Int ] at:[ xs:Seq T i:Int -- x:T ]
+      f:[ acc:U x:T -- acc:U ] -- ρ r:U)
+  locals { xs acc len at f } { xs 0 acc len at f fold-from };
+
+: fold-from (forall ρ T U;
+    ρ xs:Seq T i:Int acc:U
+      len:[ xs:Seq T -- n:Int ] at:[ xs:Seq T i:Int -- x:T ]
+      f:[ acc:U x:T -- acc:U ] -- ρ r:U)
+  locals { xs i acc len at f } {
+    i xs len call prim <
+    [ xs i 1 prim +  acc xs i at call f call  len at f fold-from ]
+    [ acc ] if
+  };
+
+\ f(x) for each x in xs, pushed onto ys.
+: map (forall ρ T U;
+    ρ xs:Seq T ys:Seq U
+      len:[ xs:Seq T -- n:Int ] at:[ xs:Seq T i:Int -- x:T ]
+      push:[ ys:Seq U y:U -- ys:Seq U ]
+      f:[ x:T -- y:U ] -- ρ zs:Seq U)
+  locals { xs ys len at push f } { xs ys len at [ f call push call ] fold };
+
+\ The elements of xs for which keep leaves true, pushed onto ys.
+: filter (forall ρ T;
+    ρ xs:Seq T ys:Seq T
+      len:[ xs:Seq T -- n:Int ] at:[ xs:Seq T i:Int -- x:T ]
+      push:[ ys:Seq T y:T -- ys:Seq T ]
+      keep:[ x:T -- b:Bool ] -- ρ zs:Seq T)
+  locals { xs ys len at push keep } {
+    xs ys len at
+    [ locals { ys x } { x keep call [ ys x push call ] [ ys ] if } ] fold
+  };
+
+\ Runs f once. `^linear` promises that, so f may be a quotation that
+\ captured a value that must be used exactly once, or any other.
+: apply (forall ρ T U; ρ x:T f:[ x:T -- y:U ]^linear -- ρ y:U)
+  call;

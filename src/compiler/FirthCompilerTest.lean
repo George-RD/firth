@@ -162,6 +162,26 @@ private def admissionWitnesses : IO Unit := do
   expectBool "33 nested captured quotations exceed the bound" true
     (Target.boundViolation [.pushLiteral (captured 33)]).isSome
 
+/-- The bounds on a whole program, through the adapter: `count` words that
+each leave a literal, the first of them given. -/
+private def imageBounds : IO Unit := do
+  let programOf (count : Nat) (first : String) : String :=
+    let names := (List.range count).map fun index => s!"w{index}"
+    let words := names.zipIdx.map fun (name, index) =>
+      "{\"name\":\"" ++ name ++ "\",\"checking_state\":\"checked\",\"proof_state\":\"available\",\"program\":["
+        ++ (if index == 0 then first ++ ",{\"kind\":\"drop\"}," else "") ++ literal 1 ++ "]}"
+    let types := names.map fun name => "{\"word\":\"" ++ name ++ "\",\"type\":" ++ scheme intOutput ++ "}"
+    "{\"request_id\":\"r1\",\"checked_words\":[" ++ ",".intercalate words ++ "],\"erased_word_types\":["
+      ++ ",".intercalate types ++ "],\"entry\":\"w0\",\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"
+  let text (length : Nat) := "{\"kind\":\"lit\",\"value\":{\"type\":\"text\",\"value\":\"" ++ "".pushn 'a' length ++ "\"}}"
+  expectContains "4097 words are refused" (programOf 4097 (literal 1))
+    "the program has 4097 words once compiled, and an image holds at most 4096"
+  -- The image holds a text's own bytes, so 1,000,000 of them fit in the
+  -- 1,048,576, and a text of 1,048,576 leaves no room for the program.
+  expectContains "a program of just under 1 MiB is compiled" (programOf 1 (text 1000000)) "\"status\":\"success\""
+  expectContains "a text of 1 MiB leaves no room for the program" (programOf 1 (text 1048576))
+    "and the VM loads at most 1048576"
+
 private def mangleWitnesses : IO Unit := do
   let check (name expected : String) : IO Unit :=
     match Lowering.mangle name with
@@ -325,10 +345,8 @@ private def directAdmissionTests : IO Unit := do
   match Lowering.compileWords [valid] with
   | .ok [_] => pure ()
   | _ => fail "a valid direct kernel did not compile"
-  -- A well-typed program that names an I/O key lowers, and is refused at the
-  -- recheck, which knows a primitive by its source name. IO-4 of
-  -- `todo.world-io` gives these keys names and changes this. The same program
-  -- with a primitive that has a name compiles.
+  -- An I/O key compiles where its types are right, and is refused where the
+  -- `World` it needs is not there.
   let naming (key : Firth.Interpreter.PrimKey)
       (input output : List WordType.ValueType) : Lowering.CheckedWord :=
     { name := "keyed"
@@ -336,17 +354,12 @@ private def directAdmissionTests : IO Unit := do
       program := .cons (.prim key) .empty }
   let world : WordType.ValueType := .base "World" .linear
   let text : WordType.ValueType := .base "Text" .many
-  let writeOut := naming (.io .writeOut) [world, text] [world]
-  match Lowering.lowerProgram { word := "keyed", words := [] } writeOut.program with
-  | .ok [.prim (.io .writeOut)] => pure ()
-  | _ => fail "an I/O key did not lower to itself"
-  match Lowering.compileWords [writeOut] with
-  | .error (.checkingFailed "keyed" "firth.name.unknown-primitive") => pure ()
-  | .error error => fail s!"wrong refusal of an I/O key: {repr error}"
-  | .ok _ => fail "compileWords accepted an I/O key: update todo.world-io"
-  match Lowering.compileWords [naming (.eq .text) [text, text] [.base "Bool" .many]] with
-  | .ok [_] => pure ()
-  | _ => fail "a primitive with a source name did not compile"
+  match Lowering.compileWords [naming (.io .writeOut) [world, text] [world]] with
+  | .ok [{ code := [.prim (.io .writeOut)], .. }] => pure ()
+  | _ => fail "an I/O key did not compile to itself"
+  match Lowering.compileWords [naming (.io .writeOut) [text] [world]] with
+  | .error (.checkingFailed "keyed" _) => pure ()
+  | _ => fail "an I/O key without its World compiled"
 
 /-- Debug metadata reaches every nesting level, and source spans travel with
 it only when a source is bound. -/
@@ -402,12 +415,20 @@ private def targetBoundTests : IO Unit := do
   expectContains "32 nested quotations compile" (request "deep" (nested 32)) "\"status\":\"success\""
   expectContains "33 nested quotations exceed the nesting bound" (request "deep" (nested 33))
     "firth.compile.target-bound-exceeded"
+  -- The bounds of the whole image. `firthCliTest` finds the largest image by
+  -- running it on the VM; the word count is checked here.
+  let words (count : Nat) : List Target.WordEntry := (List.range count).map fun index =>
+    { name := s!"w{index}", erasedWordType := "(--)", code := [],
+      kernelEvidenceDigest := ByteArray.empty, refinementEvidenceDigest := ByteArray.empty, generation := 0 }
+  expectBool "4096 words fit an image" true (Target.imageViolation (words 4096)).isNone
+  expectBool "4097 words do not" true (Target.imageViolation (words 4097)).isSome
   expectMissing "a bound refusal carries no target program" (request "deep" (nested 33))
     "\"target_program\""
 
 def main : IO Unit := do
   encodingWitnesses
   admissionWitnesses
+  imageBounds
   mangleWitnesses
   wordTypeWitnesses
   entrySelectionTests
@@ -454,9 +475,9 @@ def main : IO Unit := do
   expectContains "unknown primitive"
     (request "p" "[{\"kind\":\"prim\",\"name\":\"missing\"}]")
     "firth.compile.unknown-primitive"
-  expectContains "declared primitive without a target implementation"
+  expectContains "the removed primitive `send`"
     (request "s" "[{\"kind\":\"prim\",\"name\":\"send\"}]")
-    "firth.compile.unsupported-primitive"
+    "firth.compile.unknown-primitive"
   expectContains "a target primitive name is not a language primitive"
     (request "p" "[{\"kind\":\"prim\",\"name\":\"addInt\"}]")
     "firth.compile.unknown-primitive"

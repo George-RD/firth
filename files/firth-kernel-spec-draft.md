@@ -149,7 +149,8 @@ No byte is decoded or translated: `\r` is an ordinary byte. No primitive of
 the reference `Γ` makes or discards a `World`; a run of a well-typed program
 has the one its caller put on the starting stack, and no other
 (`dec.world-primitives`). These are the kernel's
-keys. No source program can write them yet (`todo.world-io`).
+keys, and a source program writes `prim io.read-line` and so on
+(`dec.io-from-source`).
 
 Rows are rest-of-stack rows. Quantification is prenex only: row variables are
 bound at word signatures, never inside types. Higher-rank stack polymorphism,

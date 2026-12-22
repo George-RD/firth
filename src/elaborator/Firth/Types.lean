@@ -1,3 +1,4 @@
+import Firth.Data
 import elaborator.Firth.TypeSyntax
 
 /-!
@@ -5,7 +6,8 @@ import elaborator.Firth.TypeSyntax
 
 The stack-effect checker's types are trees (`todo.type-expression-trees`): a
 type constructor applied to its arguments (`Int`, `Seq Int`), a quotation
-type, or a variable the checker solves. They are built from the source's
+type, a type variable a word binds (`dec.generic-words`), or a type the
+checker has still to solve. They are built from the source's
 `TypeTree`s by `typeOfTree`.
 
 Two encodings keep the bytes other components see as they were when every
@@ -32,6 +34,14 @@ inductive AUsage where
   | linear
   | mvar (id : Nat)
   | meet (left right : AUsage)
+  /-- The usage of the type a type variable stands for: `many`, or `linear`
+  at the world. A word that copies or drops such a value needs it to be
+  `many` (`Need`). -/
+  | typeVar (name : String)
+  /-- The usage of a `^linear` quotation parameter, which each call chooses
+  (`dec.linear-quotation-parameters`). The body may use it only as it may a
+  linear value. -/
+  | param (name : String)
   deriving Repr, BEq, Nonempty
 
 mutual
@@ -42,6 +52,9 @@ mutual
     | con (name : String) (args : List AType) (usage : AUsage)
     | quotation (input output : AStack) (usage : AUsage)
     | mvar (id : Nat) (usage : AUsage)
+    /-- A type variable the word being checked binds, or, in the scheme of a
+    word it calls, one that word binds. Its usage is `AUsage.typeVar`. -/
+    | var (name : String)
     deriving BEq, Nonempty
 
   inductive AStack where
@@ -61,12 +74,15 @@ def seq (element : AType) (usage : AUsage := .many) : AType := .con "Seq" [eleme
 /-- The usage of the whole value. -/
 def usage : AType → AUsage
   | .con _ _ usage | .quotation _ _ usage | .mvar _ usage => usage
+  | .var name => .typeVar name
 
-/-- The type with the whole value's usage replaced. -/
+/-- The type with the whole value's usage replaced. A variable's usage is
+that of the type it stands for, so it keeps it. -/
 def withUsage : AType → AUsage → AType
   | .con name args _, usage => .con name args usage
   | .quotation input output _, usage => .quotation input output usage
   | .mvar id _, usage => .mvar id usage
+  | .var name, _ => .var name
 
 /-- The name a type had when every type was a name: a constructor with no
 arguments is its name, and a sequence of such a type, with no usage of its
@@ -89,9 +105,18 @@ def ofLegacy (name : String) (usage : AUsage) : AType :=
   | _ => .con name [] usage
 
 /-- Whether the type is a constructor applied to its arguments, so what it is
-is known: not a type the checker has still to solve, nor a quotation. -/
-def isConcrete : AType → Bool
-  | .con .. => true
+is known: not a type the checker has still to solve, nor a quotation, nor one
+a type variable is part of. -/
+partial def isConcrete : AType → Bool
+  | .con _ args _ => args.all isConcrete
+  | _ => false
+
+/-- Whether the type is known where it is met: concrete, or with type
+variables the word there binds, which are types of their own in its body. Not
+a quotation's. -/
+partial def isKnown : AType → Bool
+  | .con _ args _ => args.all isKnown
+  | .var _ => true
   | _ => false
 
 /-- Whether the type is a sequence, whatever its elements. -/
@@ -99,10 +124,66 @@ def isSeq : AType → Bool
   | .con "Seq" _ _ => true
   | _ => false
 
+mutual
+  /-- Whether a condition holds of some part of a type that is a variable:
+  one a word binds, or one the checker has still to solve. -/
+  partial def anyVariable (holds : AType → Bool) : AType → Bool
+    | type@(.var _) | type@(.mvar ..) => holds type
+    | .con _ args _ => args.any (anyVariable holds)
+    | .quotation input output _ => anyInStack holds input || anyInStack holds output
+
+  private partial def anyInStack (holds : AType → Bool) : AStack → Bool
+    | .empty | .row _ => false
+    | .snoc rest value => anyInStack holds rest || anyVariable holds value
+end
+
+/-- Whether a type variable a word binds is part of the type. -/
+def hasVariable (type : AType) : Bool :=
+  type.anyVariable fun | .var _ => true | _ => false
+
+/-- Whether the type has a part the checker has not solved. -/
+def isUnsolved (type : AType) : Bool :=
+  type.anyVariable fun | .mvar .. => true | _ => false
+
 end AType
 
+/-- What stands for the rows, type variables and usage parameters of a word's
+scheme. A name it does not list stays as it is. -/
+structure Substitution where
+  rows : List (String × AStack) := []
+  types : List (String × AType) := []
+  usages : List (String × AUsage) := []
+
+namespace Substitution
+
+partial def usage (into : Substitution) : AUsage → AUsage
+  | .typeVar name => ((into.types.lookup name).map (·.usage)).getD (.typeVar name)
+  | .param name => (into.usages.lookup name).getD (.param name)
+  | .meet left right => match into.usage left, into.usage right with
+      | .many, other | other, .many => other
+      | .linear, _ | _, .linear => .linear
+      | left, right => .meet left right
+  | other => other
+
+mutual
+  partial def type (into : Substitution) : AType → AType
+    | .con name args usage => .con name (args.map into.type) (into.usage usage)
+    | .quotation input output usage =>
+        .quotation (into.stack input) (into.stack output) (into.usage usage)
+    | .mvar id usage => .mvar id (into.usage usage)
+    | .var name => (into.types.lookup name).getD (.var name)
+
+  partial def stack (into : Substitution) : AStack → AStack
+    | .row (.rigid name) => (into.rows.lookup name).getD (.row (.rigid name))
+    | .snoc rest value => .snoc (into.stack rest) (into.type value)
+    | other => other
+end
+
+end Substitution
+
+/-- A `^linear` quotation parameter reads as it is declared. -/
 private def renderUsage : AUsage → String
-  | .linear => "^linear"
+  | .linear | .param _ => "^linear"
   | _ => ""
 
 private def renderRow : Row → String
@@ -118,12 +199,14 @@ mutual
     | .quotation input output usage =>
         s!"[ {renderStack input} -- {renderStack output} ]{renderUsage usage}"
     | .mvar id usage => s!"?t{id}{renderUsage usage}"
+    | .var name => name
 
   private partial def renderArgument (argument : AType) : String :=
     match argument with
     | .con _ [] usage | .mvar _ usage =>
         if renderUsage usage == "" then " " ++ renderType argument
         else " (" ++ renderType argument ++ ")"
+    | .var name => " " ++ name
     | _ => " (" ++ renderType argument ++ ")"
 
   /-- Render a stack bottom to top in source notation, such as `ρ Int Bool`. -/
@@ -137,7 +220,7 @@ end
 /-- Whether a reader sees two usages as one: `linear` is written, and
 `many`, like a usage not solved yet, is not. -/
 private def AUsage.sameShown (left right : AUsage) : Bool :=
-  (left == .linear) == (right == .linear)
+  renderUsage left == renderUsage right
 
 mutual
   /-- Whether two types read the same in a report: equal as trees, except
@@ -154,6 +237,7 @@ mutual
           leftUsage.sameShown rightUsage
     | .mvar left leftUsage, .mvar right rightUsage =>
         left == right && leftUsage.sameShown rightUsage
+    | .var left, .var right => left == right
     | _, _ => false
 
   /-- `AType.sameShown` for stacks. Rows not solved yet all read `..`. -/
@@ -193,6 +277,7 @@ mutual
           [reprAStack input max_prec, reprAStack output max_prec, reprArg usage] prec
     | none, .mvar id usage =>
         reprConstructor "Firth.Elaborator.StackEffect.AType.mvar" [reprArg id, reprArg usage] prec
+    | none, .var name => reprConstructor "Firth.Elaborator.StackEffect.AType.var" [reprArg name] prec
 
   /-- `Repr` for `AStack`, as derived. -/
   private partial def reprAStack (stack : AStack) (prec : Nat) : Format :=
@@ -209,11 +294,66 @@ instance : Repr AStack := ⟨reprAStack⟩
 
 /-- The checker's type for a type the source writes, with `usage` for the
 whole value. An argument's usage is `many`: a usage is written only after the
-whole type of a stack item. -/
+whole type of an item. -/
 partial def typeOfTree (tree : TypeTree) (usage : AUsage) : AType :=
+  let side (items : List TypeItem) : AStack := items.foldl (init := .empty) fun
+    | _, .row name _ _ => .row (.rigid name)
+    | rest, .value _ type usage _ =>
+        .snoc rest (typeOfTree type (match usage with | .many => .many | .linear => .linear))
   match tree with
-  | .name written _ => .con written [] usage
+  | .quotation input output _ => .quotation (side input) (side output) usage
+  | .name written _ => if isTypeVariable written then .var written else .con written [] usage
   | .app head _ args _ => .con head (args.map (typeOfTree · .many)) usage
+
+export Firth.Interpreter (reservedTypeNames isDeclaredTypeName)
+
+/-- The usage a type's values have unless a stack effect says otherwise: the
+world must be used exactly once, and data may be copied. -/
+def ownUsage (name : String) : AUsage :=
+  if name == "World" then .linear else .many
+
+/-- The kernel's type for a type of data: `none` for `World`, for a quotation
+and for a type with a variable. -/
+partial def dataType? : AType → Option Firth.Interpreter.DataType
+  | .con name args _ => do
+      let args ← args.mapM dataType?
+      match name, args with
+      | "Int", [] => some .int
+      | "Bool", [] => some .bool
+      | "Unit", [] => some .unit
+      | "Text", [] => some .text
+      | "Seq", [element] => some (.seq element)
+      | name, args => if reservedTypeNames.contains name then none else some (.declared name args)
+  | _ => none
+
+/-- The spelling of a type in the name of an instance of a generic word
+(`dec.generic-words`): the kernel's, as in the key of a primitive (`Int`,
+`Seq(Int)`, and `@Request` or `@Pair(Int,Text)` for a declared type, with no
+spaces), and `World`. The usage is not written: a type variable stands only for
+types with their own usage (`argumentFault`). `none` for a type that has no
+spelling: a quotation's, or one with a variable. -/
+def canonicalType : AType → Option String
+  | .con "World" [] _ => some "World"
+  | type => (dataType? type).map (·.render)
+
+/-- The spelling of a usage in the name of an instance of a word with
+`^linear` quotation parameters. -/
+def canonicalUsage : AUsage → Option String
+  | .many => some "^many"
+  | .linear => some "^linear"
+  | _ => none
+
+/-- The name of an instance: the word's canonical key, then its type
+arguments and its usage arguments, as in `map[Int,Seq(Int)]` and
+`apply[Int,^many]`. No word in a source can have such a name, since a word's
+name has no `[`. The key of a primitive at given types is written the same
+way (`seq.at[Int]`). `none` when an argument is not known. -/
+def instanceName (word : String) (types : List AType) (usages : List AUsage) : Option String := do
+  let arguments := (← types.mapM canonicalType) ++ (← usages.mapM canonicalUsage)
+  some (word ++ "[" ++ ",".intercalate arguments ++ "]")
+
+/-- The word a dictionary key is an instance of, or the key itself. -/
+def sourceWordOf (key : String) : String := (key.splitOn "[").headD key
 
 /-- The checker's type for a stack item's type, with its own usage. -/
 def typeOfExpr (type : TypeExpr) : AType :=

@@ -8,8 +8,9 @@ use std::process::{Command, Stdio};
 
 use firth_vm::{
     ExecutionOutcome, Image, MAX_FUEL, ProductionLimit, ProductionLimits, ProductionProgram,
-    ProductionReport, ProductionStatus, Value, VmError, decode_fixture_line, default_registry,
-    execute_diagnostic_with_stack, execute_production,
+    ProductionReport, ProductionStatus, ScriptedHost, Value, VmError, decode_fixture_line,
+    default_registry, execute_diagnostic_with_stack, execute_production,
+    execute_production_program,
 };
 
 #[allow(dead_code)]
@@ -188,24 +189,24 @@ fn copies_nothing(body: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `set` and `push` on a sequence held once copy none of it, at 1e3, 1e4 and
-/// 1e5 elements. A read that keeps its sequence (`pick`, then `seq.at[Int]`,
-/// which consumes what it reads) copies the whole sequence each time, so the
-/// same check rejects it: that is the known-bad input showing the check can
-/// fail.
+/// `set` and `push` on a sequence held once, and a read of a sequence that is
+/// kept, copy none of it, at 1e3, 1e4 and 1e5 elements. A `set` on a copy of a
+/// sequence that is kept must copy the whole sequence each time, so the same
+/// check rejects it: that is the known-bad input showing the check can fail.
 #[test]
-fn element_updates_copy_nothing_at_any_size() {
+fn element_operations_copy_nothing_at_any_size() {
     copies_nothing(programs::SET_BODY).expect("set copies nothing");
     copies_nothing(programs::PUSH_BODY).expect("push copies nothing");
-    assert!(copies_nothing(programs::READ_BODY).is_err());
-    let read = ProductionProgram::load(
-        &image(&programs::sequence_operation(programs::READ_BODY)),
+    copies_nothing(programs::READ_BODY).expect("a read copies nothing");
+    assert!(copies_nothing(programs::SET_COPY_BODY).is_err());
+    let set_copy = ProductionProgram::load(
+        &image(&programs::sequence_operation(programs::SET_COPY_BODY)),
         &default_registry(),
     )
     .expect("loads");
     for size in [1_000, 10_000] {
         assert_eq!(
-            copied_by(&read, size, 100, programs::READ_BODY),
+            copied_by(&set_copy, size, 100, programs::SET_COPY_BODY),
             100 * 8 * size as u64
         );
     }
@@ -262,13 +263,11 @@ fn text_of(size: usize) -> Value {
     }
 }
 
-/// The guarded text primitives (`text.at`, `text.slice`, `text.concat`, and the
-/// infallible `text.len`, `eq[Text]`, `text.lt`) copy none of a text they take,
-/// at any size. `text.to-bytes` and `text.from-bytes` copy their input for undo:
-/// that is the known-bad input showing the count can fail, and its size is
-/// what each handler reads anyway.
+/// The text primitives copy none of a text held once, at any size. On a text
+/// the program keeps (`dup` first), a slice copies the slice and a concat the
+/// lower text, and the rest still copy nothing.
 #[test]
-fn guarded_text_primitives_copy_nothing_at_any_size() {
+fn text_primitives_copy_only_what_they_must() {
     for size in [1_000, 100_000] {
         let int = |value: i64| Value::Int(value);
         for (code, stack, expected) in [
@@ -297,21 +296,107 @@ fn guarded_text_primitives_copy_nothing_at_any_size() {
         ] {
             assert_eq!(text_copies(code, stack), (0, expected), "{code} at {size}");
         }
-        let (copied, _) = text_copies("prim:text.to-bytes", vec![text_of(size)]);
-        assert_eq!(copied, size as u64, "text.to-bytes copies its input");
-        // A `Seq Int` of `size` elements holding 97 is 8 bytes an element;
-        // `text.from-bytes` copies all of it and gives `size` bytes of `a`.
+        // A `Seq Int` of `size` elements holding 97 is 8 bytes an element.
         let sequence = Value::PrimitiveValue {
             tag: 2,
             bytes: (0..size).flat_map(|_| 97_i64.to_le_bytes()).collect(),
         };
-        let (copied, stack) = text_copies("prim:text.from-bytes", vec![sequence]);
-        assert_eq!(copied, 8 * size as u64, "text.from-bytes copies its input");
-        assert!(
-            stack == vec![text_of(size)],
-            "text.from-bytes gives {size} bytes of a"
-        );
+        let kept = |result: Value| vec![text_of(size), result];
+        for (code, stack, expected) in [
+            (
+                "prim:text.to-bytes",
+                vec![text_of(size)],
+                (0, vec![sequence.clone()]),
+            ),
+            (
+                "prim:text.from-bytes",
+                vec![sequence.clone()],
+                (0, vec![text_of(size)]),
+            ),
+            (
+                "dup prim:text.len",
+                vec![text_of(size)],
+                (0, kept(int(size as i64))),
+            ),
+            (
+                "dup pushi:1 prim:text.at",
+                vec![text_of(size)],
+                (0, kept(int(97))),
+            ),
+            (
+                "dup prim:text.to-bytes",
+                vec![text_of(size)],
+                (0, kept(sequence.clone())),
+            ),
+            // The conversion lets go of the text, which is then held once.
+            (
+                "dup prim:text.to-bytes drop pushv:primitive:4:61 prim:text.concat",
+                vec![text_of(size)],
+                (0, vec![text_of(size + 1)]),
+            ),
+            (
+                "dup pushi:1 pushi:3 prim:text.slice",
+                vec![text_of(size)],
+                (2, kept(text_of(2))),
+            ),
+            (
+                "dup pushv:primitive:4:61 prim:text.concat",
+                vec![text_of(size)],
+                (size as u64, kept(text_of(size + 1))),
+            ),
+        ] {
+            assert!(text_copies(code, stack) == expected, "{code} at {size}");
+        }
     }
+}
+
+/// Quotations nested 100,000 deep are built, shared and dropped on a 128 KiB
+/// native stack.
+#[test]
+fn deeply_nested_quotations_drop_without_the_native_stack() {
+    let words = [
+        ("main", "pushi:1 pushi:100000 word:nest dup drop drop"),
+        (
+            "nest",
+            "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+             pushq:[ pushi:1 prim:int.sub swap quote swap word:nest ] if",
+        ),
+    ];
+    let report =
+        on_small_stack(move || run(&image(&words), Vec::new(), ProductionLimits::default()));
+    assert_eq!(report.status, ProductionStatus::Complete);
+    assert_eq!(report.stack, Vec::new());
+}
+
+/// Copies of one sequence share its bytes, so a stack of a million copies of
+/// 8,000 bytes (8 GB written out) reaches the stack limit; and the run of a
+/// program reports that limit without writing the stack out.
+#[test]
+fn a_stack_of_shared_copies_reaches_the_stack_limit() {
+    let words = [
+        (
+            "main",
+            "prim:seq.empty[Int] pushi:1000 word:fill word:copies",
+        ),
+        programs::FILL,
+        ("copies", "dup word:copies"),
+    ];
+    let report = execute_production_program(
+        &image(&words),
+        "main",
+        &default_registry(),
+        ProductionLimits {
+            max_stack: 1_000_000,
+            ..ProductionLimits::default()
+        },
+        &mut ScriptedHost::default(),
+    );
+    assert_eq!(
+        report.status,
+        ProductionStatus::Limit(ProductionLimit::Stack)
+    );
+    assert_eq!(report.copied_bytes, 0);
+    assert_eq!(report.stack, Vec::new());
 }
 
 #[test]

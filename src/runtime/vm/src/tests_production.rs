@@ -993,6 +993,7 @@ fn production_corpus() -> Vec<ProductionCase> {
     // Fuel: the conformance executor runs out of fuel, the production
     // executor reaches its step limit at the same point.
     cases.push(case("fuel", bench::SUM_TO, vec![Value::Int(100_000)], None));
+    cases.extend(sharing_corpus());
     cases
 }
 
@@ -1089,7 +1090,7 @@ fn the_production_executor_agrees_with_the_conformance_executor_on_the_corpus() 
     // `deep 200` and the 2000-element sum are inside the conformance
     // executor's bounds; nothing in the corpus is compared one-sidedly.
     assert!(one_sided.is_empty(), "{one_sided:?}");
-    assert_eq!(corpus.len(), 129);
+    assert_eq!(corpus.len(), 154);
 }
 
 #[test]
@@ -1142,7 +1143,7 @@ fn the_corpus_covers_faults_fuel_and_quotation_results() {
     }
 }
 
-const MUTANTS: [ProductionMutant; 13] = [
+const MUTANTS: [ProductionMutant; 18] = [
     ProductionMutant::ShallowRoll,
     ProductionMutant::ChargedCapture,
     ProductionMutant::AlwaysMove,
@@ -1156,6 +1157,11 @@ const MUTANTS: [ProductionMutant; 13] = [
     ProductionMutant::SkippedLinearDrop,
     ProductionMutant::SelectedBranchOnly,
     ProductionMutant::UnguardedText,
+    ProductionMutant::WriteThrough(CopySite::Stack),
+    ProductionMutant::WriteThrough(CopySite::Dips),
+    ProductionMutant::WriteThrough(CopySite::Captures),
+    ProductionMutant::WriteThrough(CopySite::Literals),
+    ProductionMutant::ShallowLiteral,
 ];
 
 /// Planted defects (AGENTS.md rule 9): with any one, the corpus
@@ -1401,46 +1407,4 @@ fn production_responses_carry_the_documented_members() {
     );
     assert_eq!(member_str(&frames, "limit"), "frame-limit");
     assert_eq!(frames.member("stack"), Some(&Json::Array(Vec::new())));
-}
-
-/// `copied_bytes` counts each copy of sequence bytes the design makes,
-/// written from the design: pushing a 10-element sequence literal copies
-/// its 80 bytes out of the image, and `DUP` copies them again (160 in
-/// all); pushing a quotation literal whose capture is that sequence
-/// copies it out of the image (80), and a body reading that capture twice
-/// copies it on the first read (80) and moves it on the last (0).
-#[test]
-fn copied_bytes_counts_dup_and_capture_copies() {
-    let sequence = Value::PrimitiveValue {
-        tag: SEQ_INT_TAG,
-        bytes: (0..10_i64).flat_map(|value| value.to_le_bytes()).collect(),
-    };
-    let run = |image: Image| {
-        let report = execute_production(
-            &image,
-            "main",
-            Vec::new(),
-            &default_registry(),
-            ProductionLimits::default(),
-        );
-        assert_eq!(report.status, ProductionStatus::Complete);
-        report.copied_bytes
-    };
-    let dup = main_image(vec![
-        instruction(Op::PushLiteral, Some(Operand::Literal(sequence.clone()))),
-        instruction(Op::Dup, None),
-    ]);
-    assert_eq!(run(dup), 160);
-    let twice = main_image(vec![
-        instruction(
-            Op::PushQuote,
-            Some(Operand::Quote(Quotation {
-                code: vec![push_capture(0), push_capture(0)],
-                captures: vec![sequence],
-                consumed: vec![false],
-            })),
-        ),
-        instruction(Op::Call, None),
-    ]);
-    assert_eq!(run(twice), 160);
 }

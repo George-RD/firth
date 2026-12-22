@@ -73,9 +73,6 @@ The work lands in five stages; this todo stays open until the last.
   scripted and a real host, `firth-vm exec` and its exit statuses
   (`dec.vm-host-interface`, `target-spec.md`). The `io-*` rows of `kernel.tsv`
   compare the VM with the reference on scripted worlds. Left open by it:
-  - Nothing writes an image file from source, so `firth-vm exec` runs only an
-    image a Rust caller encoded. IO-4 needs that writer for `firth run` and
-    `firth build`.
   - A `vm-run` request is at most 1 MiB, so a scripted world is too.
   - The real host reads a whole file, and the real standard input, into memory
     with no limit of its own; `/dev/zero` ends in a host error or a kill.
@@ -93,41 +90,32 @@ The work lands in five stages; this todo stays open until the last.
   `World`, except one that quotes it (`todo.compiler-linear-captures`) or, in
   a program the kernel does not type, copies or discards it
   (`typed_no_world_copy`).
-  `prim_agree` covers them with the rest, and so do the theorems about lowered
-  code. `compileWords` still refuses a program that names an `io.*` key: it
-  rechecks the types in the elaborator's environment, which finds a primitive
-  by its source name, and these have none. So `compileWords_correct` says
-  nothing of such a program yet. `directAdmissionTests`
-  (`FirthCompilerTest.lean`) pins the refusal, and IO-4 changes it. IO-4 adds
-  their source names to `surfacePrimitives`, and a planted I/O miscompile of a whole image
-  (standard error for standard output); today's planted case is one
-  primitive.
-- IO-4, open: source names, `send`, `Handle` and `Bytes`, the entry
-  convention of `firth run` and `firth test`, and the examples. Until then no
-  source program can name an I/O primitive; a reference-runner request can, by
-  its key. IO-4 must also fix the order of usages in `gammaErasure`
-  (`ElaborateAdapter.lean`). `stackUsages` and `schemeUsages` list a
-  primitive's usages bottom first, but erasure (`applySignature`) and the
-  signatures of words read them top first. No primitive a source program can
-  name today mixes linear and `many` values, so nothing shows it yet. Every
-  I/O primitive with an argument or a result beside the `World` does: after
-  `prim io.read-line` erasure would take the flag for the linear value and
-  the `World` for a `many` one. The type checker reads the order correctly.
-  The test: a program that uses `io.read-line`'s flag and passes its `World`
-  on is accepted, and fails with the order as it is now.
-  `docs/firth-agent-guide.md` must then say that a reported stack shows
-  `World` as `world` (it says the token is not an observable value) and list
-  `host-error` among the traps.
-- IO-5, open: the differential comparison on scripted worlds. It should
+  `prim_agree` covers them with the rest. IO-3 left to IO-4 a planted
+  miscompile of a whole image (standard error for standard output).
+- IO-4, from source: the primitives are `prim io.read-line`, `io.read-all`,
+  `io.write-out`, `io.write-err`, `io.arg-count`, `io.arg`, `io.read-file` and
+  `io.write-file`; `send`, `Handle` and `Bytes` are gone (`dec.io-from-source`).
+  `firth run` runs a program on the real host, and `firth test` runs `world`
+  cases on the VM, the Lean target semantics and the reference, which must
+  leave the same state byte for byte. `LoweringSimulationMutants.lean` plants the
+  miscompile above.
+  Examples with hand-written cases are in `examples/io/` (echo, a line counter,
+  a file copy, `wc`, decimal numbers). Left open by it:
+  - A case is run through one `vm-run` request of at most 1 MiB, program and
+    input together. There is no form for a larger input or for one kept in a
+    file beside the case file.
+  - `firth build`, which would write the image `firth run` makes, is in
+    `todo.firth-command`.
+  - `todo.program-fault-location`, `todo.library-search-path`.
+- IO-5, open: the differential comparison on scripted worlds, and the
+  production executor, which `firth run` uses, against the conformance executor
+  on the `examples/io/` cases (`check_vm_executor_agreement.py` does not read
+  them). The differential comparison should
   generate typed programs only: on an ill-typed one that copies, drops or
   hides a `World`, the reference carries on and the VM traps. For `[drop]` on
   a `World` the reference runner answers `success` with no world left, and the
   VM `resource-fault` with the `World` still there. Tests pin both
   (`FirthReferenceRunTest.lean`, `world-drop` in `tests_production.rs`).
-  The Lean target runner and the VM differ in one known case: when `if` faults
-  because a branch captured the `World`, the VM's `world_observation` holds the
-  state and the Lean runner's is empty. Only an ill-typed image reaches it. The
-  comparison either excludes it by name or the Lean fault keeps the branches.
 
 - The reference's cost with a large `World` is `todo.reference-world-cost`.
 

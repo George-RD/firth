@@ -77,9 +77,9 @@ same change.
   refuses one inside a starting quotation. A request states a quotation's
   usage, so one stated `many` would let `dup` make a second `World`. The VM and
   the target semantics take no starting quotation.
-- Until the VM has the I/O primitives (`todo.world-io`), a `World` on its
-  stack can be moved and quoted and nothing else, and its `kernel.tsv` corpus
-  has no `World` row.
+- The VM got the I/O primitives after this change (`dec.vm-host-interface`),
+  and its `kernel.tsv` corpus has the `io-*` rows. Until then a `World` on its
+  stack could be moved and quoted and nothing else.
 - VM value tag 1 was registered by `makeWorld`'s definition. It stays
   registered, as an opaque linear value that no primitive makes or takes, so
   the images and starting stacks the VM accepts do not change on its account.

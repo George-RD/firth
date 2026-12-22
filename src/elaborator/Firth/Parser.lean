@@ -107,11 +107,23 @@ inductive StackItem where
 
 structure StackEffect where
   rowBinders : List LocatedName
+  /-- The type variables the effect binds, after its rows or among them
+  (`dec.generic-words`). -/
+  typeBinders : List LocatedName := []
   rows : List String
   input : List StackItem
   output : List StackItem
   span : Span
+  /-- The rows the parser gave to outputs that are quotations and name no
+  row, one each: bound like `rowBinders`, and not written
+  (`dec.quotation-parameter-rows`). -/
+  implicitRows : List String := []
   deriving Repr, BEq
+
+/-- The row a side of a stack effect starts with. -/
+def rowOfItems : List StackItem → Option String
+  | .row name _ :: _ => some name
+  | _ => none
 
 inductive Item where
   | literal (literal : Located Literal) (span : Span)
@@ -427,47 +439,56 @@ private def parseRefinement (p : Parser) (opening : Token) : Except ParseError (
       if badComma then .error (err "firth.syntax.invalid-refinement" (eofSpan stop) .validation)
       else .ok ({ span := mkSpan opening.span.start stop, tokens }, q)
 
-/-- The types that take no arguments. A capitalised name after one of them
+/-- The types that take no arguments; a type variable takes none either. A capitalised name after one of them
 is the next stack item, so `( a:Int Bool -- )` is still an unnamed `Bool`. -/
 private def nullaryTypes : List String :=
-  ["Int", "Bool", "Unit", "Text", "World", "Handle", "Bytes"]
+  ["Int", "Bool", "Unit", "Text", "World"]
 
-/-- Whether the token at `p` starts a type argument: a `(`, or a capitalised
-name not followed by `:`, which would make it the next item's label. Any
+/-- Whether the token at `p` starts a type argument: a `(`, a `[`, which
+starts a quotation type, or a capitalised name not followed by `:`, which would make it the next item's label. Any
 capitalised name is read as an argument, so that `Seq Foo` is refused as a
 type rather than as stray text. -/
 private def startsTypeArgument (p : Parser) : Bool :=
   match current p with
   | some t => match t.kind with
     | .identifier name => name.front.isUpper && !(current (bump p)).any (isSymbol ":")
-    | .symbol "(" => true
+    | .symbol "(" | .symbol "[" => true
     | _ => false
   | none => false
+
+/-- The type variable a type is, when it is one and nothing else. -/
+private def bareVariable : TypeTree → Option (String × Span)
+  | .name written span => if isTypeVariable written then some (written, span) else none
+  | _ => none
+
+/-- A type written with no label, and the item to write instead. -/
+private def unnamedType (tree : TypeTree) : ParseError :=
+  { err "firth.syntax.unnamed-stack-item" tree.span .validation
+      (some s!"name:{tree.render}") (some tree.render) with unnamedType := some tree }
 
 mutual
   /-- A type whose head `head`, at `headSpan`, has been read: the head and
   the arguments after it, if it takes any. -/
-  private partial def parseTypeApp (head : String) (headSpan : Span) (p : Parser) :
-      Except ParseError (TypeTree × Parser) :=
-    parseTypeArgs head p [] >>= fun (args, q) =>
+  private partial def parseTypeApp (bound : List String) (head : String) (headSpan : Span)
+      (p : Parser) : Except ParseError (TypeTree × Parser) :=
+    parseTypeArgs bound head p [] >>= fun (args, q) =>
       if args.isEmpty then .ok (.name head headSpan, q)
       else .ok (.app head headSpan args (mkSpan headSpan.start (lastStop q headSpan.stop)), q)
 
   /-- The arguments of `head`, as long as the next token starts one. -/
-  private partial def parseTypeArgs (head : String) (p : Parser) (acc : List TypeTree) :
-      Except ParseError (List TypeTree × Parser) :=
-    if nullaryTypes.contains head || !startsTypeArgument p then .ok (acc.reverse, p)
-    else parseTypeArg p >>= fun (arg, q) => parseTypeArgs head q (arg :: acc)
+  private partial def parseTypeArgs (bound : List String) (head : String) (p : Parser)
+      (acc : List TypeTree) : Except ParseError (List TypeTree × Parser) :=
+    if nullaryTypes.contains head || isTypeVariable head || !startsTypeArgument p then .ok (acc.reverse, p)
+    else parseTypeArg bound p >>= fun (arg, q) => parseTypeArgs bound head q (arg :: acc)
 
-  /-- One argument: a name, or a type in parentheses, which may have
-  arguments of its own. A usage belongs to the whole stack item, so a `^`
+  /-- One argument: a name, a quotation type, or a type in parentheses,
+  which may have arguments of its own. A usage belongs to the whole stack item, so a `^`
   inside the parentheses is refused. -/
-  private partial def parseTypeArg (p : Parser) : Except ParseError (TypeTree × Parser) :=
+  private partial def parseTypeArg (bound : List String) (p : Parser) : Except ParseError (TypeTree × Parser) :=
     match current p with
     | some { kind := .identifier name, span } => .ok (.name name span, bump p)
     | some { kind := .symbol "(", .. } =>
-        parseName (bump p) true >>= fun (head, headSpan, q) =>
-          parseTypeApp head headSpan q >>= fun (tree, r) =>
+        parseWholeType bound (bump p) >>= fun (tree, r) =>
             match current r with
             | some caret =>
                 if isSymbol "^" caret then
@@ -478,29 +499,120 @@ mutual
                     .validation none (some text))
                 else takeSymbol r ")" |>.map (tree, ·)
             | none => takeSymbol r ")" |>.map (tree, ·)
+    | some token =>
+        if isSymbol "[" token then parseQuotationType bound token (bump p) else expected p "type"
     | _ => expected p "type"
-end
 
-/-- The type of a stack item, after its `:`: the type, read as a tree from
-its head `name₀` at `nameSpan₀`, then its usage and refinement, which apply
-to the whole type. -/
-private def parseType (p₀ : Parser) (name₀ : String) (nameSpan₀ : Span) : Except ParseError (TypeExpr × Parser) :=
-  match parseTypeApp name₀ nameSpan₀ p₀ with
-  | .error e => .error e
-  | .ok (tree, p) =>
-  let nameSpan := tree.span
-  let parseUsage (q : Parser) : Except ParseError (Usage × Parser × Position) :=
+  /-- A whole type, with no usage: a quotation type, or a head and its
+  arguments. -/
+  private partial def parseWholeType (bound : List String) (p : Parser) :
+      Except ParseError (TypeTree × Parser) :=
+    match current p with
+    | some token =>
+        if isSymbol "[" token then parseQuotationType bound token (bump p)
+        else parseName p true >>= fun (head, headSpan, q) => parseTypeApp bound head headSpan q
+    | none => parseName p true >>= fun (head, headSpan, q) => parseTypeApp bound head headSpan q
+
+  /-- A quotation type after its `[`: what the quotation takes, `--`, what
+  it leaves, and `]`. A row comes first on its side, and is on both sides or
+  on neither. -/
+  private partial def parseQuotationType (bound : List String) (opening : Token) (p : Parser) :
+      Except ParseError (TypeTree × Parser) :=
+    parseTypeItems bound opening "--" p [] >>= fun (input, q) =>
+      parseTypeItems bound opening "]" q [] >>= fun (output, r) =>
+        let span := mkSpan opening.span.start (lastStop r opening.span.stop)
+        match TypeTree.rowOf input, TypeTree.rowOf output with
+        | some (row, _), none | none, some (row, _) =>
+            .error (err "firth.syntax.one-sided-quotation-row" span .validation none (some row))
+        | _, _ => .ok (.quotation input output span, r)
+
+  /-- The items of one side of a quotation type, up to `close`. -/
+  private partial def parseTypeItems (bound : List String) (opening : Token) (close : String)
+      (p : Parser) (acc : List TypeItem) : Except ParseError (List TypeItem × Parser) :=
+    let unterminated : Except ParseError (List TypeItem × Parser) :=
+      .error (err "firth.syntax.unterminated-quotation-type" opening.span .delimiter (some close))
+    match current p with
+    | none => unterminated
+    | some token =>
+        if isSymbol close token then .ok (acc.reverse, bump p)
+        else if isSymbol "--" token || isSymbol "]" token then unterminated
+        else match token.kind with
+          | .identifier name =>
+              if isRowName name then
+                if !bound.contains name then
+                  .error (err "firth.syntax.unbound-row" token.span .validation (some "bound row") (some name))
+                else if !acc.isEmpty then
+                  .error (err "firth.syntax.misplaced-quotation-row" token.span .validation none (some name))
+                else parseTypeItems bound opening close (bump p) [.row name token.span true]
+              else parseLabel p >>= fun (label, labelSpan, q) =>
+                parseWholeType bound q >>= fun (type, r) =>
+                  parseUsage type r type.span.stop >>= fun (usage, s, stop) =>
+                    match current s with
+                    | some brace =>
+                        if isSymbol "{" brace then
+                          .error (err "firth.syntax.refinement-in-quotation-type" brace.span .validation)
+                        else parseTypeItems bound opening close s
+                          (.value label type usage (mkSpan labelSpan.start stop) :: acc)
+                    | none => unterminated
+          | _ => if isSymbol "[" token then
+              unnamedQuotationType bound token p >>= fun _ => expected p "name"
+            else expected p "name"
+
+  /-- The label of an item and its `:`. A type written with no label is
+  reported as one, `Seq` with its element type. -/
+  private partial def parseLabel (p : Parser) : Except ParseError (String × Span × Parser) :=
+    takeIdent p >>= fun (name, span, q) =>
+      if !validWordName name then
+        .error (err "firth.syntax.invalid-stack-name" span .validation (some "stack item") (some name))
+      else match takeSymbol q ":" with
+        | .ok after => .ok (name, span, after)
+        | .error e =>
+            if ["Int", "Bool", "Seq", "Text", "World"].contains name || isTypeVariable name then
+              let tree : TypeTree := match name, current q with
+                | "Seq", some t => match t.kind with
+                  | .identifier elem =>
+                      if (current (bump q)).any (isSymbol ":") then .name name span
+                      else .app name span [.name elem t.span] (mkSpan span.start t.span.stop)
+                  | _ => .name name span
+                | _, _ => .name name span
+              .error (unnamedType tree)
+            else .error e
+
+  /-- A quotation type where an item's label belongs, as in
+  `( [ x:Int -- ] -- )`. -/
+  private partial def unnamedQuotationType (bound : List String) (opening : Token)
+      (p : Parser) : Except ParseError Unit :=
+    parseQuotationType bound opening (bump p) >>= fun (tree, _) => .error (unnamedType tree)
+
+  /-- The usage at `q`, if one is written, after the type `tree`, which ends
+  at `stop`, and where the usage ends. A type variable takes none: the type
+  it stands for has one. -/
+  private partial def parseUsage (tree : TypeTree) (q : Parser) (stop : Position) :
+      Except ParseError (Usage × Parser × Position) :=
     match current q with
     | some caret => if isSymbol "^" caret then
+        if let some (written, at_) := bareVariable tree then
+          let stop := ((current (bump q)).map (·.span.stop)).getD caret.span.stop
+          .error (err "firth.syntax.usage-on-type-variable" (mkSpan at_.start stop) .validation none (some written))
+        else
         match current (bump q) with
         | some t => match t.kind with
           | .identifier "many" => .ok (.many, bump (bump q), t.span.stop)
           | .identifier "linear" => .ok (.linear, bump (bump q), t.span.stop)
           | _ => .error (err "firth.syntax.invalid-usage" t.span .validation (some "many or linear") (some (kindText t.kind)))
         | none => expected (bump q) "many or linear"
-      else .ok (.many, q, nameSpan.stop)
-    | none => .ok (.many, q, nameSpan.stop)
-  match parseUsage p with
+      else .ok (.many, q, stop)
+    | none => .ok (.many, q, stop)
+end
+
+/-- The type of a stack item, after its `:`: the type, read as a tree, then
+its usage and refinement, which apply to the whole type. -/
+private def parseType (bound : List String) (p₀ : Parser) : Except ParseError (TypeExpr × Parser) :=
+  match parseWholeType bound p₀ with
+  | .error e => .error e
+  | .ok (tree, p) =>
+  let nameSpan := tree.span
+  match parseUsage tree p nameSpan.stop with
   | .error e => .error e
   | .ok (usage, q, usageStop) =>
       match current q with
@@ -515,32 +627,58 @@ private def parseType (p₀ : Parser) (name₀ : String) (nameSpan₀ : Span) : 
       | none => .ok ({ tree, usage, refinements := [], span := mkSpan nameSpan.start usageStop }, q)
 
 private def parseStackItem (p : Parser) (bound : List String) : Except ParseError (StackItem × Parser) :=
+  match current p with
+  | some { kind := .symbol "[", span } =>
+      unnamedQuotationType bound { kind := .symbol "[", span } p >>= fun _ => expected p "name"
+  | _ =>
   match takeIdent p with
   | .error e => .error e
   | .ok (n, ns, q) =>
       if isRowName n then
         if bound.contains n then .ok ((.row n ns), q)
         else .error (err "firth.syntax.unbound-row" ns .validation (some "bound row") (some n))
-      else if !validWordName n then .error (err "firth.syntax.invalid-stack-name" ns .validation (some "stack item") (some n))
-      else match takeSymbol q ":" with
-        | .error e =>
-            -- A type with no name before it, as in `-- Bool )`: every item
-            -- is written `name:Type`. `Seq` takes its element type with it.
-            if ["Int", "Bool", "Seq", "Text", "World", "Handle", "Bytes"].contains n then
-              let tree : TypeTree := match n, current q with
-                | "Seq", some t => match t.kind with
-                  | .identifier elem =>
-                      if (current (bump q)).any (isSymbol ":") then .name n ns
-                      else .app n ns [.name elem t.span] (mkSpan ns.start t.span.stop)
-                  | _ => .name n ns
-                | _, _ => .name n ns
-              .error { err "firth.syntax.unnamed-stack-item" tree.span .validation
-                         (some s!"name:{tree.render}") (some tree.render) with unnamedType := some tree }
-            else .error e
-        | .ok afterColon =>
-            match parseName afterColon true with
-            | .error e => .error e
-            | .ok (typeName, typeSpan, afterType) => parseType afterType typeName typeSpan |>.map (fun (ty, r) => (.value n ty (mkSpan ns.start ty.span.stop), r))
+      else parseLabel p >>= fun (label, labelSpan, afterColon) =>
+        parseType bound afterColon |>.map fun (type, r) =>
+          (.value label type (mkSpan labelSpan.start type.span.stop), r)
+
+/-- `effect` with a row in every quotation type that names none
+(`dec.quotation-parameter-rows`): in an input the word's row, and in an
+output a row of its own, bound at the word. With no input row, the word runs
+on the whole stack and so does a quotation it takes. -/
+private def fillQuotationRows (effect : StackEffect) : StackEffect :=
+  let wordRow := rowOfItems effect.input
+  let bound := effect.rowBinders.map (·.name)
+  let isQuotationWithoutRow : TypeTree → Bool
+    | .quotation input _ _ => (TypeTree.rowOf input).isNone
+    | _ => false
+  let fresh (used : List String) : String :=
+    let candidates := (List.range (used.length + 1)).map fun index => s!"ρ{index + 1}"
+    (candidates.find? (!used.contains ·)).getD "ρ"
+  let fill (row : Option String) : StackItem → StackItem
+    | .value name type span => .value name { type with tree := type.tree.withRow row } span
+    | item => item
+  let (output, implicitRows) := effect.output.foldl (init := (([] : List StackItem), ([] : List String)))
+    fun (items, rows) item => match item with
+      | .value _ type _ =>
+          if isQuotationWithoutRow type.tree then
+            let row := fresh (bound ++ rows)
+            (items ++ [fill (some row) item], rows ++ [row])
+          else (items ++ [fill none item], rows)
+      | item => (items ++ [item], rows)
+  { effect with input := effect.input.map (fill wordRow), output, implicitRows }
+
+/-- A quotation type in an input that names no row, where the word binds two
+or more: it would run on the word's own row, and the author may have meant
+another. -/
+private def ambiguousRow (effect : StackEffect) : Option ParseError :=
+  if effect.rowBinders.length < 2 then none else
+  effect.input.findSome? fun
+    | .value name { tree := .quotation input output span, .. } _ =>
+        if (TypeTree.rowOf input).isSome then none else
+        some (err "firth.syntax.ambiguous-quotation-row" span .validation
+          (some s!"{name}:{(TypeTree.quotation input output span).render}")
+          (some (" ".intercalate (effect.rowBinders.map (·.name)))))
+    | _ => none
 
 private def parseStackEffect (p : Parser) : Except ParseError (StackEffect × Parser) :=
   match current p with
@@ -580,8 +718,9 @@ private def parseStackEffect (p : Parser) : Except ParseError (StackEffect × Pa
               let sub : Parser := { tokens := ts.toArray, index := 0, eofPosition := p.eofPosition, closing := if truncated then none else some closing }
               let parseBinderName (q : Parser) (acc : List LocatedName) : Except ParseError (LocatedName × Parser) :=
                 takeIdent q >>= fun (n, s, next) =>
-                  if !isRowName n then .error (err "firth.syntax.invalid-row" s .validation)
-                  else if acc.any (fun binder => binder.name == n) then .error (err "firth.syntax.duplicate-row" s .validation)
+                  if acc.any (fun binder => binder.name == n) then
+                    .error (err (if isRowName n then "firth.syntax.duplicate-row" else "firth.syntax.duplicate-type-variable")
+                      s .validation none (some n))
                   else .ok ({ name := n, span := s }, next)
               let parseForall (q : Parser) : Except ParseError (List LocatedName × Parser) :=
                 let rec more (fuel : Nat) (r : Parser) (acc : List LocatedName) : Except ParseError (List LocatedName × Parser) :=
@@ -592,8 +731,16 @@ private def parseStackEffect (p : Parser) : Except ParseError (StackEffect × Pa
                         else .ok (acc.reverse, bump r)
                       else if t.kind == .identifier "forall" then
                         .error (err "firth.syntax.repeated-forall" t.span .validation)
-                      else if t.kind == .identifier (kindText t.kind) && isRowName (kindText t.kind) then
+                      else if t.kind == .identifier (kindText t.kind) &&
+                          (isRowName (kindText t.kind) || isTypeVariable (kindText t.kind)) &&
+                          !(current (bump r)).any (isSymbol ":") then
                         parseBinderName r acc >>= fun (binder, next) => more (fuel - 1) next (binder :: acc)
+                      -- A name that is neither, with only names after it up
+                      -- to a `;`: it was meant as a binder.
+                      else if t.kind == .identifier (kindText t.kind) &&
+                          (((r.tokens.toList.drop (r.index + 1)).dropWhile
+                            (fun next => next.kind matches .identifier _)).head?).any (isSymbol ";") then
+                        .error (err "firth.syntax.invalid-type-binder" t.span .validation none (some (kindText t.kind)))
                       else .error (err "firth.syntax.missing-forall-separator" t.span .delimiter (some ";") none)
                     | none => expected r ";"
                 more (ts.length + 1) q []
@@ -609,7 +756,8 @@ private def parseStackEffect (p : Parser) : Except ParseError (StackEffect × Pa
                 | none => .ok ([], sub)
               match bindersResult with
               | .error e => .error e
-              | .ok (binders, q1) =>
+              | .ok (allBinders, q1) =>
+                    let (binders, typeBinders) := allBinders.partition (isRowName ·.name)
                     let rec items (fuel : Nat) (q : Parser) (bound : List String) (acc : List StackItem) : Except ParseError (List StackItem × Parser) :=
                       if fuel = 0 then .error (err "firth.syntax.invalid-stack-effect" (eofSpan opening.span.stop) .validation) else
                       match current q with
@@ -618,14 +766,23 @@ private def parseStackEffect (p : Parser) : Except ParseError (StackEffect × Pa
                     match items (ts.length + 1) q1 (binders.map (fun binder => binder.name)) [] with
                     | .error e => .error e
                     | .ok (input, q2) =>
-                        let sepCount := ts.countP (fun t => isSymbol "--" t)
-                        if sepCount = 0 then .error (err "firth.syntax.missing-separator" opening.span .validation (some "--") none)
-                        else if sepCount > 1 then .error (err "firth.syntax.multiple-separators" (ts.find? (isSymbol "--") |>.get!).span .validation)
-                        else
+                        -- A quotation type has a `--` of its own.
+                        let separators := (ts.foldl (init := ((0, []) : Nat × List Token)) fun (depth, found) t =>
+                          if isSymbol "[" t then (depth + 1, found)
+                          else if isSymbol "]" t then (depth - 1, found)
+                          else (depth, if depth == 0 && isSymbol "--" t then t :: found else found)).2.reverse
+                        match separators with
+                        | [] => .error (err "firth.syntax.missing-separator" opening.span .validation (some "--") none)
+                        | first :: _ :: _ => .error (err "firth.syntax.multiple-separators" first.span .validation)
+                        | [_] =>
                           match items (ts.length + 1) q2 (binders.map (fun binder => binder.name)) [] with
                           | .error e => .error e
                           | .ok (output, q3) => if (current q3).isSome then .error (err "firth.syntax.invalid-stack-effect" (current q3 |>.get!).span .validation)
-                            else .ok ({ rowBinders := binders, rows := (input ++ output).filterMap (fun x => match x with | StackItem.row n _ => some n | _ => none), input, output, span := mkSpan opening.span.start closing.span.stop }, after)
+                            else
+                              let effect : StackEffect := { rowBinders := binders, typeBinders, rows := (input ++ output).filterMap (fun x => match x with | StackItem.row n _ => some n | _ => none), input, output, span := mkSpan opening.span.start closing.span.stop }
+                              match ambiguousRow effect with
+                              | some e => .error e
+                              | none => .ok (fillQuotationRows effect, after)
           if !truncated then validated else
           let atCut : Except ParseError (StackEffect × Parser) :=
             expected { p with index := p.tokens.size, closing := none } ")"

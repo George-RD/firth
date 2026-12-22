@@ -32,9 +32,9 @@ role = "elaborator-to-envelope-adapters"
 [gamma]
 version = "0.13"
 portable = true
-primitives = ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "send"]
-values = ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "Handle", "Bytes", "World"]
-predicates = ["positive", "nonzero", "is-open"]
+primitives = ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "io.read-line", "io.read-all", "io.write-out", "io.write-err", "io.arg-count", "io.arg", "io.read-file", "io.write-file"]
+values = ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "World"]
+predicates = ["positive", "nonzero"]
 
 [gamma.primitive."+"]
 effect = "Int^many Int^many -- Int^many"
@@ -191,9 +191,44 @@ effect = "Seq Int^many -- Text^many"
 transition = "deterministic-byte-sequence-to-text-faulting-outside-0-255"
 observation = "pure"
 
-[gamma.primitive.send]
-effect = "World^linear Handle^linear Bytes^linear -- World^linear"
-transition = "deterministic-world-send"
+[gamma.primitive."io.read-line"]
+effect = "World^linear -- World^linear Text^many Bool^many"
+transition = "deterministic-read-line-false-at-end-of-input"
+observation = "world-threaded"
+
+[gamma.primitive."io.read-all"]
+effect = "World^linear -- World^linear Text^many"
+transition = "deterministic-read-rest-of-input"
+observation = "world-threaded"
+
+[gamma.primitive."io.write-out"]
+effect = "World^linear Text^many -- World^linear"
+transition = "deterministic-append-to-standard-output"
+observation = "world-threaded"
+
+[gamma.primitive."io.write-err"]
+effect = "World^linear Text^many -- World^linear"
+transition = "deterministic-append-to-standard-error"
+observation = "world-threaded"
+
+[gamma.primitive."io.arg-count"]
+effect = "World^linear -- World^linear Int^many"
+transition = "deterministic-argument-count"
+observation = "world-threaded"
+
+[gamma.primitive."io.arg"]
+effect = "World^linear Int^many -- World^linear Text^many Bool^many"
+transition = "deterministic-argument-false-out-of-range"
+observation = "world-threaded"
+
+[gamma.primitive."io.read-file"]
+effect = "World^linear Text^many -- World^linear Text^many Bool^many"
+transition = "deterministic-read-file-false-when-unreadable"
+observation = "world-threaded"
+
+[gamma.primitive."io.write-file"]
+effect = "World^linear Text^many Text^many -- World^linear Bool^many"
+transition = "deterministic-write-file-false-when-unwritable"
 observation = "world-threaded"
 
 [gamma.predicate.positive]
@@ -203,11 +238,6 @@ totality = "required"
 
 [gamma.predicate.nonzero]
 effect = "Int^many -- Bool^many"
-purity = "pure"
-totality = "required"
-
-[gamma.predicate."is-open"]
-effect = "Handle^many -- Bool^many"
 purity = "pure"
 totality = "required"
 
@@ -228,6 +258,7 @@ diagnostic_code_namespaces = [
   "name",
   "search",
   "protocol",
+  "internal",
 ]
 
 # These versioned adapters are exercised by the executable gate.
@@ -236,12 +267,12 @@ diagnostic_code_namespaces = [
 [schema."firth.source.v1"]
 version = "1.0"
 encoding = "utf-8"
-fields = ["request_id:string", "source_path:string", "source_text:string", "files:array (optional; the files the root imports)", "language_version:string", "gamma_version:string"]
+fields = ["request_id:string", "source_path:string", "source_text:string", "files:array (optional; the files the root imports)", "instances:array (optional; instances of generic words to return besides those the program uses)", "language_version:string", "gamma_version:string"]
 
 [schema."firth.elaboration.v1"]
 version = "1.0"
 encoding = "json"
-fields = ["request_id:string", "status:success|failure", "checked_words:array", "erased_word_types:array", "kernel_programs:array", "warnings:array", "sources:array", "diagnostics:array"]
+fields = ["request_id:string", "status:success|failure", "checked_words:array", "erased_word_types:array", "kernel_programs:array", "warnings:array", "sources:array", "generic_words:array (optional; present when the program has generic words)", "diagnostics:array"]
 
 [schema."firth.checked-kernel.v1"]
 version = "1.0"
@@ -279,7 +310,7 @@ response_schema = "firth.elaboration.v1"
 
 [entry_point.elaborate.request]
 required = ["request_id", "source_path", "source_text", "language_version", "gamma_version"]
-optional = ["files"]
+optional = ["files", "instances"]
 source_encoding = "utf-8"
 
 [entry_point.elaborate.response]

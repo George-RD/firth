@@ -141,6 +141,75 @@ theorem writeOut_agrees {M} : PrimAgree true M (.io .writeOut) [.literal (.text 
     [.primitiveValue Target.textTag (Target.textBytes [98]), .world worldBefore] :=
   io_agree (.cons .text (.cons (.world rfl) .nil))
 
+/-! The same miscompile of a whole image. The source word is
+`: inc "b" prim io.write-out ;`, under the name the image already has. -/
+
+def sayProgram : Firth.Interpreter.Program :=
+  .cons (.lit (.text [98])) (.cons (.prim (.io .writeOut)) .empty)
+
+def sayDictionary : Firth.Interpreter.Dictionary := fun name =>
+  if name == "inc" then
+    some { type := { rowVariables := [], input := .row "ρ", output := .row "ρ" }, body := sayProgram }
+  else none
+
+def sayCode (primitive : Firth.Interpreter.PrimKey) : List Target.Instruction :=
+  [.pushLiteral (.primitiveValue Target.textTag (Target.textBytes [98])), .prim primitive]
+
+-- The real lowering, and the control below: its image stands for the source.
+theorem say_lowers : lowerProgram { word := "inc", words := names } sayProgram =
+    .ok (sayCode (.io .writeOut)) := rfl
+
+theorem say_image : ImageRel names sayDictionary [entryOf (sayCode (.io .writeOut))] := by
+  intro name entry h
+  have hn : name = "inc" := by
+    simp only [names, List.find?_cons, List.find?_nil] at h
+    split at h
+    · rename_i hb; exact (beq_iff_eq.mp hb).symm
+    · cases h
+  subst hn
+  simp only [names, List.find?_cons, List.find?_nil] at h
+  cases h
+  refine ⟨_, entryOf (sayCode (.io .writeOut)), rfl, rfl, ?_⟩
+  exact lowerProgram_rel (context := { word := "inc", words := names }) rfl sayProgram _ say_lowers []
+
+/-- The interpreter's run from `worldBefore` writes to standard output, and
+quotes nothing on the way. -/
+theorem say_run {c : Firth.Interpreter.Config} {n k : Nat}
+    (h : Firth.Logic.Reaches Firth.Logic.int64Gamma sayDictionary Firth.Interpreter.defaultCosts
+      ⟨[.world worldBefore], sayProgram⟩ c n k) :
+    ¬ WorldCaptureAt c ∧
+      (c.program = .empty → c.stack = [.world (worldBefore.writeOut [98])]) := by
+  obtain ⟨trace, _, _⟩ := h
+  cases trace with
+  | nil => exact ⟨(by rintro ⟨_, _, _, _, hp⟩; simp [sayProgram] at hp), (by intro hp; simp [sayProgram] at hp)⟩
+  | cons _ first trace =>
+    cases first
+    cases trace with
+    | nil => exact ⟨(by rintro ⟨_, _, _, _, hp⟩; simp at hp), (by intro hp; simp at hp)⟩
+    | cons _ second trace =>
+      cases second
+      cases trace with
+      | nil => exact ⟨(by rintro ⟨_, _, _, _, hp⟩; simp at hp), fun _ => rfl⟩
+      | cons _ third _ => cases third
+
+/-- The image with `io.write-err` for `io.write-out` runs to its end and does not
+stand for the source. -/
+theorem writeErr_image_rejected :
+    ¬ ImageRel names sayDictionary [entryOf (sayCode (.io .writeErr))] := by
+  intro hI
+  obtain ⟨m, hrun⟩ : ∃ m, execute [entryOf (sayCode (.io .writeErr))] "inc" [.world worldBefore] 10 =
+      .halted [.world { worldBefore with stderr := [98] }] m := ⟨_, rfl⟩
+  obtain ⟨e, w, he, hw, hcode⟩ := hI "inc" ("inc", "inc") rfl
+  simp [sayDictionary] at he
+  subst he
+  have hS : ListRel (ValRel true names) [.world worldBefore] [.world worldBefore] :=
+    .cons (.world rfl) .nil
+  rcases execute_halted hI hw hcode hS hrun with ⟨S', n, hreach, hrel⟩ | ⟨_, cfg, n, k, hreach, hquote⟩
+  · obtain rfl := (say_run hreach).2 rfl
+    cases hrel with
+    | cons hv _ => exact changedState_rejected (by decide) hv
+  · exact (say_run hreach).1 hquote
+
 /-- A write that drops the text already written is refused. -/
 theorem lostOutput_rejected {M} :
     ¬ ValRel true M (.world (worldBefore.writeOut [98]))
