@@ -579,6 +579,15 @@ private def runSizeTests : IO Unit := do
     let swapped := (params.take 2).reverse ++ params.drop 2
     each s!"a variant with {count} parameters that go round" (lines
       [s!"variant Pm {" ".intercalate params} \{ stop swp:Pm {" ".intercalate swapped} rot:Pm {" ".intercalate turned} }", f]) []
+  -- Here `Pm` has a value only when all its arguments do, seven of fifteen do
+  -- not, and there are C(15, 7) = 6435 places for them.
+  let params := (List.range 15).map fun i => s!"A{i}"
+  let around (names : List String) := " ".intercalate (names.drop 1 ++ names.take 1)
+  let swap (names : List String) := " ".intercalate ((names.take 2).reverse ++ names.drop 2)
+  each "too many questions about which types have a value" (lines
+    [s!"record Al {" ".intercalate params} \{ {" ".intercalate (params.map fun name => s!"f{name}:{name}")} }",
+      s!"record Lp \{ p:Pm {" ".intercalate (List.replicate 7 "Lp" ++ List.replicate 8 "Int")} }",
+      s!"variant Pm {" ".intercalate params} \{ stop:Al {" ".intercalate params} swp:Pm {swap params} rot:Pm {around params} }", f]) ["firth.type.recursion-limit"]
   for order in [id, List.reverse] do
     each "a chain of 200 records" (lines (order ((List.range 200).map fun i =>
       s!"record Rx{i} \{ x:{if i == 0 then "Int" else s!"Rx{i - 1}"} }") ++ [f])) []
@@ -602,6 +611,9 @@ private def runSizeTests : IO Unit := do
       (if names.isEmpty then on else s!"locals \{ {" ".intercalate names} op } \{ op {on} }") ++ " ;"
   each "a match on 100 cases" (matched 100 []) []
   each "a match on 100 cases with 4 locals" (matched 100 ["va", "vb", "vc", "vd"]) []
+  -- Finding which arm is wrong checks each of them.
+  each "a match on 100 cases with a wrong arm" ((matched 100 ["va", "vb", "vc", "vd"]).replace "prim + 70 prim +" "prim + 70 prim <")
+    ["firth.type.match-arm-mismatch"]
   -- Nothing inside a match may be deeper than the compiler takes it.
   expectEq maxQuotationNesting Firth.Compiler.Target.maxNesting "the deepest nesting"
   let inside (depth : Nat) : String :=
