@@ -258,6 +258,7 @@ diagnostic_code_namespaces = [
   "name",
   "search",
   "protocol",
+  "internal",
 ]
 
 # These versioned adapters are exercised by the executable gate.
@@ -266,12 +267,12 @@ diagnostic_code_namespaces = [
 [schema."firth.source.v1"]
 version = "1.0"
 encoding = "utf-8"
-fields = ["request_id:string", "source_path:string", "source_text:string", "files:array (optional; the files the root imports)", "language_version:string", "gamma_version:string"]
+fields = ["request_id:string", "source_path:string", "source_text:string", "files:array (optional; the files the root imports)", "instances:array (optional; instances of generic words to return besides those the program uses)", "language_version:string", "gamma_version:string"]
 
 [schema."firth.elaboration.v1"]
 version = "1.0"
 encoding = "json"
-fields = ["request_id:string", "status:success|failure", "checked_words:array", "erased_word_types:array", "kernel_programs:array", "warnings:array", "sources:array", "diagnostics:array"]
+fields = ["request_id:string", "status:success|failure", "checked_words:array", "erased_word_types:array", "kernel_programs:array", "warnings:array", "sources:array", "generic_words:array (optional; present when the program has generic words)", "diagnostics:array"]
 
 [schema."firth.checked-kernel.v1"]
 version = "1.0"
@@ -309,7 +310,7 @@ response_schema = "firth.elaboration.v1"
 
 [entry_point.elaborate.request]
 required = ["request_id", "source_path", "source_text", "language_version", "gamma_version"]
-optional = ["files"]
+optional = ["files", "instances"]
 source_encoding = "utf-8"
 
 [entry_point.elaborate.response]

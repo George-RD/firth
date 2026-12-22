@@ -20,8 +20,8 @@ A case file is JSON, written by hand and kept beside the program it tests:
      "stack": [7, 0], "expect_trap": "primitive-fault"},
     {"source": "refused/drop-world.firth", "world": {},
      "expect_error": "firth.linearity.unconsumed-resource"},
-    {"source": "wc.firth", "world": {"stdin": "a b\\nc"},
-     "expect_world": {"stdout": "1 3 5\\n", "stdin_rest": ""}}
+    {"source": "wc.firth", "world": {"stdin": "a b\nc"},
+     "expect_world": {"stdout": "1 3 5\n", "stdin_rest": ""}}
   ]
 }
 ```
@@ -65,6 +65,7 @@ for bytes that are not UTF-8. The outcome is one of:
   input unread. So leaving one out never weakens the check.
 * `expect_trap`, as above, with an optional `expect_world` for what the
   program had done by then (without a `status`, which a fault has none of).
+  Without one, that is not checked, and the case's `ok` line shows it.
 * `expect_error`, as above.
 
 Unknown and duplicate members are refused, as is a case with no expected

@@ -39,7 +39,9 @@ the reference interpreter, and the I/O primitives apply the same functions of
 `Firth/World.lean` to it. In the VM the value is a marker and the state is the
 host's. The two forms of the state differ in where it lives, not in what a
 program can see, as long as a run has one `World`: nothing here makes one, and
-`DUP`, `DROP` and `PICK` refuse to copy or discard one.
+`DUP`, `DROP` and `PICK` refuse to copy or discard one, whatever the program's
+type. The reference's `drop` does not refuse, so that a run keeps its `World`
+there is a fact about well-typed programs only (`dec.world-primitives`).
 
 Two things the VM does are outside this file, and an image or run that
 reaches them is refused or reported as `unsupported` rather than given a
@@ -52,8 +54,8 @@ meaning here:
   quotation it lowers has no captures.
 
 A host that fails has no counterpart here: these runs are over a stated
-world. Allocation failure, traces, residual frame rendering and image replacement are
-host concerns of the VM and are not modelled.
+world. Allocation failure, traces, residual frame rendering and image
+replacement are host concerns of the VM and are not modelled.
 
 Stacks are top-first, as in the reference interpreter.
 -/
@@ -388,7 +390,10 @@ def enter (word : String) (code : List Instruction) (captures : List Value)
   { word, code, captures, consumed, exit, allowTail := !linearValues captures }
 
 /-- What an instruction did once charged: the next stack, frames and cost, or
-a trap with the state it left. -/
+a trap with the state it left. An instruction that took operands off the stack
+for a frame it is then refused leaves that frame among the trap's frames, so
+that a `World` it was to own or restore is not lost (`machineWorlds`). The
+frame never ran, and no report shows a trap's frames. -/
 inductive Effect where
   | ok (stack : List Value) (frames : List Frame) (cost : Cost)
   | fault (trap : Trap) (stack : List Value) (frames : List Frame) (cost : Cost)
@@ -400,10 +405,10 @@ def exec (decls : Firth.Interpreter.Decls) (image : List WordEntry) (frame : Fra
     (cost : Cost) : Effect :=
   let here := { frame with code := rest }
   let tail := frame.allowTail && rest.isEmpty
-  -- A nested frame, refused past the depth bound.
+  -- A nested frame, refused past the depth bound. The trap keeps it.
   let nest (stack : List Value) (callee : Frame) (cost : Cost) : Effect :=
     if maxCallDepth ≤ (here :: callers).length then
-      .fault .callDepthExceeded stack (here :: callers) cost
+      .fault .callDepthExceeded stack (callee :: here :: callers) cost
     else .ok stack (callee :: here :: callers) cost
   -- A tail transfer: the callee takes the finished frame's place and exit.
   let replace (stack : List Value) (callee : Frame) (cost : Cost) : Effect :=
@@ -467,7 +472,9 @@ def exec (decls : Firth.Interpreter.Decls) (image : List WordEntry) (frame : Fra
       | .quotation falseCode falseCaptures falseFlags
           :: .quotation trueCode trueCaptures trueFlags :: .bool condition :: others =>
           if linearValues trueCaptures || linearValues falseCaptures then
-            .fault .resourceFault others (here :: callers) cost
+            .fault .resourceFault others
+              (enter frame.word falseCode falseCaptures falseFlags .plain ::
+                enter frame.word trueCode trueCaptures trueFlags .plain :: here :: callers) cost
           else
             let callee := if condition
               then enter frame.word trueCode trueCaptures trueFlags .plain
@@ -559,17 +566,138 @@ def stackWorlds : List Value → List Firth.World.State
   | value :: rest => valueWorlds value ++ stackWorlds rest
 end
 
+/-- The state of every `World` a frame holds, in a capture or saved by a
+`DIP`. -/
+def frameWorlds (frame : Frame) : List Firth.World.State :=
+  stackWorlds frame.captures ++ match frame.exit with
+    | .dip saved => valueWorlds saved
+    | .halt | .plain | .checked => []
+
 /-- The state of every `World` a machine still holds: on its stack, in a
 frame's captures, or saved by a `DIP`. A run that starts with one `World` and
-stops on a trap may hold it in any of the three. There is one exception: an
-`IF` that faults because a branch captured the `World` has already taken both
-branches off the stack, so the state is not found here, while the VM still
-reports it. Only an image no typed program compiles to does this. -/
+stops on a trap may hold it in any of the three. A frame the trap refused
+counts too (`Effect`). -/
 def machineWorlds (machine : Machine) : List Firth.World.State :=
-  stackWorlds machine.stack ++ machine.frames.flatMap fun frame =>
-    stackWorlds frame.captures ++ match frame.exit with
-      | .dip saved => valueWorlds saved
-      | .halt | .plain | .checked => []
+  stackWorlds machine.stack ++ machine.frames.flatMap frameWorlds
+
+/-! ### A trap loses no world -/
+
+mutual
+theorem valueWorlds_of_many : ∀ {value : Value}, linearValue value = false → valueWorlds value = []
+  | .int _, _ | .bool _, _ | .bytes _, _ | .primitiveValue .., _ | .data _, _ => by simp [valueWorlds]
+  | .world _, h => by simp [linearValue] at h
+  | .quotation _ captures _, h => by
+      simp only [linearValue] at h
+      simp only [valueWorlds]
+      exact stackWorlds_of_many h
+
+theorem stackWorlds_of_many : ∀ {values : List Value}, linearValues values = false →
+    stackWorlds values = []
+  | [], _ => by simp [stackWorlds]
+  | value :: rest, h => by
+      simp only [linearValues, Bool.or_eq_false_iff] at h
+      simp [stackWorlds, valueWorlds_of_many h.1, stackWorlds_of_many h.2]
+end
+
+/-- A frame that ends without a trap has no `World` left in its captures. It
+holds of the frames `exec` makes from the images the runner decodes: a frame
+with a linear capture has a `checked` or `dip` exit, which traps while the
+capture is owed, and `PUSH_CAPTURE` clears the slot it moves. That is an
+argument and not a theorem, so it is a premise of `step_trapped_worlds`. -/
+def FrameKeeps (frame : Frame) : Prop :=
+  frame.code = [] →
+    (match frame.exit with
+      | .halt | .plain => True
+      | .checked | .dip _ => owesCapture frame.captures frame.consumed = false) →
+    stackWorlds frame.captures = []
+
+/-- Every `World` of a stack and the frames under it is in another such pair. -/
+def KeepsWorlds (stack : List Value) (frames : List Frame) (stack' : List Value)
+    (frames' : List Frame) : Prop :=
+  ∀ state, state ∈ stackWorlds stack ++ frames.flatMap frameWorlds →
+    state ∈ stackWorlds stack' ++ frames'.flatMap frameWorlds
+
+theorem unwind_worlds : ∀ {frames : List Frame} {stack : List Value},
+    (∀ frame ∈ frames, FrameKeeps frame) →
+      match unwind stack frames with
+      | .ok (stack', frames') | .error (stack', frames') => KeepsWorlds stack frames stack' frames'
+  | [], stack, _ => by simp [unwind, KeepsWorlds]
+  | frame :: callers, stack, keeps => by
+      have rest := fun frame h => keeps frame (List.mem_cons_of_mem _ h)
+      unfold unwind
+      by_cases hcode : frame.code = []
+      · have here := keeps frame List.mem_cons_self hcode
+        simp only [hcode, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, if_false]
+        cases hexit : frame.exit with
+        | halt | plain =>
+            have none := here (by simp [hexit])
+            have := unwind_worlds (stack := stack) rest
+            simpa [KeepsWorlds, frameWorlds, none, hexit] using this
+        | checked =>
+            cases howes : owesCapture frame.captures frame.consumed with
+            | true => simp [KeepsWorlds]
+            | false =>
+                have none := here (by simp [hexit, howes])
+                have := unwind_worlds (stack := stack) rest
+                simpa [KeepsWorlds, frameWorlds, none, hexit] using this
+        | dip saved =>
+            cases howes : owesCapture frame.captures frame.consumed with
+            | true => simp [KeepsWorlds]
+            | false =>
+                have none := here (by simp [hexit, howes])
+                have := unwind_worlds (stack := saved :: stack) rest
+                simp only [Bool.false_eq_true, if_false]
+                split at this <;> intro state h <;>
+                  refine this state ?_ <;>
+                  simp only [frameWorlds, none, hexit, stackWorlds, List.flatMap_cons,
+                    List.nil_append, List.mem_append] at h ⊢ <;> grind
+      · have : frame.code.isEmpty = false := by simpa using hcode
+        simp [this, KeepsWorlds]
+
+theorem exec_fault_worlds {decls : Firth.Interpreter.Decls} {image : List WordEntry} {frame : Frame} {callers frames : List Frame}
+    {instruction : Instruction} {rest : List Instruction} {stack stack' : List Value}
+    {cost cost' : Cost} {trap : Trap}
+    (h : exec decls image frame callers instruction rest stack cost = .fault trap stack' frames cost') :
+    KeepsWorlds stack (frame :: callers) stack' frames := by
+  intro state hstate
+  unfold exec at h
+  cases instruction <;> simp only at h <;> repeat' split at h
+  all_goals first
+    | cases h
+      done
+    | (cases h
+       simp only [frameWorlds, enter, stackWorlds, valueWorlds, List.flatMap_cons,
+         List.mem_append] at hstate ⊢
+       grind [stackWorlds_of_many])
+
+/-- Every `World` the machine held before a step that traps is in the trapped
+machine, for a machine whose frames keep theirs (`FrameKeeps`). -/
+theorem step_trapped_worlds {decls : Firth.Interpreter.Decls} {image : List WordEntry} {machine trapped : Machine} {trap : Trap}
+    (keeps : ∀ frame ∈ machine.frames, FrameKeeps frame)
+    (h : step decls image machine = .trapped trap trapped) :
+    ∀ state ∈ machineWorlds machine, state ∈ machineWorlds trapped := by
+  have unwound := unwind_worlds (stack := machine.stack) keeps
+  unfold step at h
+  unfold machineWorlds
+  split at h <;> rename_i heq <;> rw [heq] at unwound <;> simp only at unwound
+  · cases h
+    exact unwound
+  · split at h <;> cases h
+    exact unwound
+  · split at h
+    · cases h
+      exact unwound
+    · split at h
+      · cases h
+        exact unwound
+      · split at h
+        · cases h
+          exact unwound
+        · split at h
+          · cases h
+          · rename_i hfault
+            cases h
+            exact fun state hstate => exec_fault_worlds hfault state (unwound state hstate)
 
 /-! ## Fuel bounds every run -/
 

@@ -1,0 +1,323 @@
+import Std.Data.HashMap
+import elaborator.Firth.Imports
+
+/-!
+# One dictionary word for each use of a generic word
+
+A generic word binds type variables, or takes a `^linear` quotation, whose
+usage each call chooses (`dec.generic-words`). It is checked once, for every
+type, with its file. The kernel has no such words: its word types quantify
+rows only. So once every file of a program is checked, `monomorphise` makes
+one word of the dictionary, an instance, for each choice of types and usages
+the program reaches, and names it in each call: `map[Int,Bool]`.
+
+The checker found what each call chooses (`Site`). This module puts those
+names in the programs (`resolveCalls`) and makes the instances. It then checks
+two things of every word it wrote: that it is the source's word with nothing
+changed but calls of `f` made calls of an instance of `f` (`onlyNamed`), and
+that the ordinary checker accepts it against the instances' types.
+
+A primitive with a type parameter is resolved the same way, by the key the
+environment gives it at those types (`prim seq.at` at `seq.at[Int]`). No
+primitive has one yet.
+-/
+
+namespace Firth.Elaborator
+
+open Firth.Interpreter (Atom Program Value)
+open Firth.Elaborator.StackEffect
+
+/-! ## Naming what a call chose -/
+
+namespace StackEffect.Site
+
+/-- The dictionary key of what the call runs: `none` while a type of the
+caller's own is still in it. -/
+def key? (site : Site) : Option String :=
+  instanceName site.callee (site.types.map (·.2)) (site.usages.map (·.2))
+
+/-- The call as it is in the instance of its word that `into` gives. -/
+def subst (into : Substitution) (site : Site) : Site :=
+  { site with
+    types := site.types.map fun (name, type) => (name, into.type type)
+    usages := site.usages.map fun (name, usage) => (name, into.usage usage) }
+
+end StackEffect.Site
+
+/-- The name `names` gives the next `word` or `prim` atom, if any. -/
+private def nextName (names : List (Nat × String)) : StateM Nat (Option String) := do
+  pure (names.lookup (← getModify (· + 1)))
+
+mutual
+  private partial def renameAtom (names : List (Nat × String)) : Atom → StateM Nat Atom
+    | .word name => return .word ((← nextName names).getD name)
+    | .prim key => return .prim (match ← nextName names with
+        | some name => (Firth.Interpreter.PrimKey.parse name).getD (.named name)
+        | none => key)
+    | .quotation body => .quotation <$> renameProgram names body
+    | .push (.quotation body usage) => do pure (.push (.quotation (← renameProgram names body) usage))
+    | atom => pure atom
+
+  private partial def renameProgram (names : List (Nat × String)) : Program → StateM Nat Program
+    | .empty => pure .empty
+    | .cons atom rest => do
+        let atom ← renameAtom names atom
+        pure (.cons atom (← renameProgram names rest))
+end
+
+/-- A quotation's located atoms and its body say the same thing twice, and the
+checker refuses the program unless they agree. -/
+private partial def renameLocated (names : List (Nat × String)) (program : KernelProgram) :
+    StateM Nat KernelProgram :=
+  program.mapM fun item => do
+    if item.children.isEmpty then pure { item with atom := ← renameAtom names item.atom } else
+    match item.atom with
+    | .quotation _ =>
+        let children ← renameLocated names item.children
+        pure { item with children, atom := .quotation (toProgram children) }
+    | _ => pure { item with atom := ← renameAtom names item.atom }
+
+/-- `program` with the key of each call in `sites` whose types are known in
+place of the name the source gives it. Atoms are counted in the order the
+checker counted them (`Site.index`). -/
+def resolveCalls (sites : List Site) (program : KernelProgram) : KernelProgram :=
+  ((renameLocated (sites.filterMap fun site => site.key?.map (site.index, ·)) program).run 0).1
+
+mutual
+  /-- Whether `after` is `before` with nothing changed but the names of
+  called words and primitives, each into the name of an instance of the same
+  one. It is written apart from `resolveCalls`, which it checks. -/
+  private partial def onlyNamedAtom : Atom → Atom → Bool
+    | .word before, .word after => after == before || sourceWordOf after == before
+    | .prim before, .prim after => after == before || sourceWordOf after.render == before.render
+    | .quotation before, .quotation after => onlyNamedProgram before after
+    | .push (.quotation before usage), .push (.quotation after usage') =>
+        usage == usage' && onlyNamedProgram before after
+    | before, after => before == after
+
+  private partial def onlyNamedProgram : Program → Program → Bool
+    | .empty, .empty => true
+    | .cons before rest, .cons after rest' => onlyNamedAtom before after && onlyNamedProgram rest rest'
+    | _, _ => false
+end
+
+/-- `onlyNamedAtom` for a word's located program, its quotations' located
+atoms included. -/
+partial def onlyNamed (before after : KernelProgram) : Bool :=
+  before.length == after.length && (before.zip after).all fun (before, after) =>
+    before.span == after.span && before.childSpans == after.childSpans &&
+      onlyNamedAtom before.atom after.atom && onlyNamed before.children after.children
+
+/-! ## Asking for an instance by name -/
+
+private partial def splitArguments (text : String) : List String :=
+  let (_, last, parts) := text.toList.foldl (init := ((0 : Int), "", ([] : List String)))
+    fun (depth, current, parts) c =>
+      if c == ',' && depth == 0 then (depth, "", parts ++ [current])
+      else (depth + (if c == '(' then 1 else if c == ')' then -1 else 0), current.push c, parts)
+  parts ++ [last]
+
+/-- The type `canonicalType` writes as `text`. It need not refuse every other
+spelling: `readInstanceName` compares what it reads with its spelling. -/
+partial def readCanonicalType (text : String) : Option AType := do
+  let name := (text.splitOn "(").headD ""
+  let args ← if name.length == text.length then some [] else
+    if !text.endsWith ")" then none else
+    (splitArguments ((text.drop (name.length + 1)).dropEnd 1).toString).mapM readCanonicalType
+  if name.startsWith "@" then
+    let declared := (name.drop 1).toString
+    if isDeclaredTypeName declared then some (.con declared args .many) else none
+  else if reservedTypeNames.contains name then some (.con name args (ownUsage name)) else none
+
+/-- The word, types and usages an instance's name gives. -/
+def readInstanceName (name : String) : Option (String × List AType × List AUsage) := do
+  let word := sourceWordOf name
+  if word.isEmpty || word == name || !name.endsWith "]" then none else
+  let arguments := splitArguments ((name.drop (word.length + 1)).dropEnd 1).toString
+  let (types, usages) := arguments.partition (!·.startsWith "^")
+  let types ← types.mapM readCanonicalType
+  let usages ← usages.mapM fun
+    | "^many" => some AUsage.many
+    | "^linear" => some AUsage.linear
+    | _ => none
+  -- Only the one spelling is a name.
+  if instanceName word types usages == some name then some (word, types, usages) else none
+
+/-! ## The pass -/
+
+/-- The most instances one program may need. -/
+def maxInstances : Nat := 4096
+
+/-- Where in the source an instance was first asked for: the call, outside
+every generic word, that leads to it. -/
+private structure Root where
+  file : Nat
+  word : String
+  span : Span
+
+/-- An instance the program needs. `via` are the generic words between the
+root's call and this one, outermost first. -/
+private structure Request where
+  callee : String
+  types : List (String × AType)
+  usages : List (String × AUsage)
+  root : Root
+  via : List String := []
+
+/-- Where a generic word, or one it calls with its own variable, needs a type
+to be one whose values may be copied. -/
+private structure Origin where
+  word : String
+  path : String
+  span : Span
+
+private abbrev Needs := Std.HashMap String (List (String × Origin))
+
+/-- Every generic word's needs, those of the words it hands its variables to
+included. -/
+private partial def allNeeds (words : List (String × CheckedWord)) : Needs :=
+  let start : Needs := words.foldl (init := {}) fun found (path, word) =>
+    found.insert word.name (word.needs.foldl (init := []) fun needs need =>
+      if needs.any (·.1 == need.typeVariable) then needs
+      else needs ++ [(need.typeVariable, { word := word.name, path, span := need.span })])
+  let rec settle (needs : Needs) : Needs :=
+    let (next, changed) := words.foldl (init := (needs, false)) fun (needs, changed) (_, word) =>
+      word.sites.foldl (init := (needs, changed)) fun (needs, changed) site =>
+        ((needs.get? site.callee).getD []).foldl (init := (needs, changed)) fun (needs, changed) (name, origin) =>
+          match site.types.lookup name with
+          | some (.var own) =>
+              let mine := (needs.get? word.name).getD []
+              if mine.any (·.1 == own) then (needs, changed)
+              else (needs.insert word.name (mine ++ [(own, origin)]), true)
+          | _ => (needs, changed)
+    if changed then settle next else next
+  settle start
+
+/-- The calls in `word` of a generic word at the world, or another linear
+type, that copies or drops a value of that type. -/
+private def copiedArguments (needs : Needs) (word : CheckedWord) : List PipelineDiagnostic :=
+  word.sites.filterMap fun site => do
+    let (name, origin) ← ((needs.get? site.callee).getD []).find? fun (name, _) =>
+      (site.types.lookup name).any (·.usage == .linear)
+    let reason : TypeArgumentReason := .copied origin.word origin.path origin.span
+    some (.stackEffect {
+      code := reason.code, primary := site.span, state := .empty, subject := some site.callee
+      word := some word.name
+      typeArgument := some { callee := site.callee, typeVariable := name, type := site.types.lookup name, reason } })
+
+/-- The program with one word for each instance it reaches, and every call of
+a generic word naming one. `files` are its files in load order, each checked
+(`elaborateWith`), and `env` the environment they were checked in, without
+their words. `wanted` names instances to make whether or not the program
+reaches them (`readInstanceName`), for a library that calls none itself; one
+that names no generic word, not all its arguments, or a type the word cannot
+be used at, is passed over.
+Refused with reports, each in one of the files, when a call chooses a type its
+callee cannot be used at, or when there are more than `limit`. -/
+def monomorphise (env : Env) (files : List (Source × CheckedProgram))
+    (wanted : List (String × List AType × List AUsage) := []) (limit : Nat := maxInstances) :
+    Except (List (Source × PipelineDiagnostic)) (List (Source × CheckedProgram)) := do
+  let all : List (Nat × Source × CheckedWord) := files.zipIdx.flatMap fun ((source, program), file) =>
+    program.words.map fun word => (file, source, word)
+  if !all.any (fun (_, _, word) => word.scheme.isGeneric || !word.sites.isEmpty) then return files
+  let templates : Std.HashMap String (Nat × CheckedWord) := all.foldl (init := {}) fun found (file, _, word) =>
+    if word.scheme.isGeneric then found.insert word.name (file, word) else found
+  let needs := allNeeds ((all.filter fun (_, _, word) => word.scheme.isGeneric).map
+    fun (_, source, word) => (source.path, word))
+  match all.flatMap fun (_, source, word) => (copiedArguments needs word).map (source, ·) with
+  | faults@(_ :: _) => throw faults
+  | [] =>
+  let refusal (root : Root) (diagnostic : StackEffect.Diagnostic) : List (Source × PipelineDiagnostic) :=
+    ((files[root.file]?.map fun (source, _) =>
+      (source, PipelineDiagnostic.stackEffect { diagnostic with
+        primary := root.span, word := some root.word })).toList)
+  let callsOf (word : CheckedWord) (root : Site → Root) (via : List String) : List Request :=
+    word.sites.filterMap fun site =>
+      if site.primitive || !templates.contains site.callee then none
+      else some { callee := site.callee, types := site.types, usages := site.usages, root := root site, via }
+  let resolved (word : CheckedWord) : CheckedWord :=
+    if word.sites.isEmpty then word else { word with program := resolveCalls word.sites word.program }
+  let mut queue : List Request := all.flatMap fun (file, _, word) =>
+    if word.scheme.isGeneric then [] else
+      callsOf word (fun site => { file, word := word.name, span := site.span }) []
+  for (callee, types, usages) in wanted do
+    if let some (file, word) := templates.get? callee then
+      -- One with another number of arguments names no instance.
+      if types.length != word.scheme.typeVariables.length ||
+          usages.length != word.scheme.usageParams.length then continue
+      let types := word.scheme.typeVariables.zip types
+      if (argumentFault env callee word.scheme types).isSome ||
+          ((needs.get? callee).getD []).any fun (name, _) => (types.lookup name).any (·.usage == .linear) then continue
+      queue := queue ++ [{
+        callee, types, usages := word.scheme.usageParams.zip usages
+        root := { file, word := callee, span := word.boundary } }]
+  -- The instances made so far, by key, and for each generic word its own in
+  -- the order they were asked for.
+  let mut made : Std.HashMap String Unit := {}
+  let mut instances : List (String × Root × CheckedWord) := []
+  let mut pending : List Request := []
+  repeat
+    if queue.isEmpty then
+      if pending.isEmpty then break
+      queue := pending.reverse
+      pending := []
+    let request :: rest := queue | break
+    queue := rest
+    let some (_, template) := templates.get? request.callee | continue
+    -- Before its name: a type that is no data type, `Seq World`, has none.
+    if let some fault := argumentFault env request.callee template.scheme request.types then
+      throw <| refusal request.root {
+          code := fault.reason.code, primary := request.root.span, state := .empty
+          subject := some ((request.via ++ [request.callee]).headD request.callee)
+          typeArgument := some { fault with via := request.via } }
+    let some key := instanceName request.callee (request.types.map (·.2)) (request.usages.map (·.2))
+      | throw <| refusal request.root {
+          code := "firth.internal.instance-recheck", primary := request.root.span, state := .empty
+          subject := some request.callee, instanceFailure := some (request.callee, "an argument is not known") }
+    if made.contains key then continue
+    if made.size ≥ limit then
+      throw <| refusal request.root {
+          code := "firth.type.instance-limit", primary := request.root.span, state := .empty
+          subject := some ((request.via ++ [request.callee]).headD request.callee) }
+    made := made.insert key ()
+    let into : Substitution := { types := request.types, usages := request.usages }
+    let word : CheckedWord := { template with
+      name := key
+      scheme := { template.scheme with
+        input := into.stack template.scheme.input, output := into.stack template.scheme.output
+        typeVariables := [], usageParams := [] }
+      sites := template.sites.map (·.subst into)
+      warnings := [], needs := [] }
+    instances := (request.callee, request.root, resolved word) :: instances
+    pending := (callsOf word (fun _ => request.root)
+      (if request.via.contains request.callee then request.via else request.via ++ [request.callee])).reverse ++ pending
+  let ordered := instances.reverse
+  let words : List (Nat × List (Root × CheckedWord)) := files.zipIdx.map fun ((_, program), file) =>
+    (file, program.words.flatMap fun word =>
+      if word.scheme.isGeneric then
+        ordered.filterMap fun (callee, root, made) => if callee == word.name then some (root, made) else none
+      else [({ file, word := word.name, span := word.boundary }, resolved word)])
+  -- What the result rests on: every word the pass wrote is the source's word
+  -- with its calls named, and is accepted against the instances' types.
+  let written : Std.HashMap String KernelProgram := all.foldl (init := {}) fun found (_, _, word) =>
+    found.insert word.name word.program
+  let schemes : Std.HashMap String Scheme := words.foldl (init := {}) fun found (_, words) =>
+    words.foldl (init := found) fun found (_, word) => found.insert word.name word.scheme
+  let final : Env := { env with word := fun name => (schemes.get? name).orElse fun _ => env.word name }
+  for (_, words) in words do
+    for (root, word) in words do
+      let rewritten := made.contains word.name || !word.sites.isEmpty
+      if rewritten then
+        let failed (reason : String) := refusal root {
+          code := "firth.internal.instance-recheck", primary := root.span, state := .empty
+          subject := some (sourceWordOf word.name)
+          instanceFailure := some (word.name, reason) }
+        if !(written.get? (sourceWordOf word.name)).any (onlyNamed · word.program) then
+          throw <| failed "its program is not the one written"
+        if let .error failure := check final word.scheme word.program word.boundary then
+          throw <| failed failure.code
+  pure ((files.zip words).map fun ((source, program), (_, words)) =>
+    (source, { program with
+      words := words.map (·.2), generic := program.words.filter (·.scheme.isGeneric) }))
+
+end Firth.Elaborator

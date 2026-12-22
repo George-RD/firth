@@ -74,6 +74,10 @@ structure Request where
   sourcePath : String
   sourceText : String
   files : List Source := []
+  /-- Instances of the program's generic words to check and return whether or
+  not a word calls them (`dec.generic-words`), as `map[Int,Bool]`: how the
+  exporter reaches a library's. -/
+  instances : List String := []
 
 /-- Decodes the optional `files` member of a source envelope: an array of
 `{source_path, source_text}`, each path normalised relative to the source
@@ -102,7 +106,7 @@ def decodeFiles (context rootPath : String) (values : List (String × Json)) :
 def decodeRequest (value : Json) : Except String Request := do
   let values ← fields "request" value
   let required := ["request_id", "source_path", "source_text", "language_version", "gamma_version"]
-  if values.any (fun (key, _) => !(required ++ ["files"]).contains key) then
+  if values.any (fun (key, _) => !(required ++ ["files", "instances"]).contains key) then
     err "request: unknown member"
   if required.any (fun key => (field key values).isNone) then
     err "request: missing member"
@@ -114,7 +118,13 @@ def decodeRequest (value : Json) : Except String Request := do
   pure { requestId := ← nonempty "request.request_id" =<< reqStr "request" "request_id" values
          sourcePath
          sourceText := ← reqStr "request" "source_text" values
-         files := ← decodeFiles "request" sourcePath values }
+         files := ← decodeFiles "request" sourcePath values
+         instances := ← match field "instances" values with
+           | none => pure []
+           | some (.arr items) => items.toList.mapM fun
+               | .str name => pure name
+               | _ => err "request.instances: expected strings"
+           | some _ => err "request.instances: expected array" }
 
 private def surfaceUsage : Firth.Interpreter.Usage → AUsage
   | .many => .many
@@ -286,7 +296,7 @@ private def kernelProgram (program : KernelProgram) : Firth.Interpreter.Program 
 private def usageJson : AUsage → Except String String
   | .many => pure (quote "many")
   | .linear => pure (quote "linear")
-  | .mvar _ => err "unresolved usage variable"
+  | .mvar _ | .typeVar _ | .param _ => err "unresolved usage variable"
   | .meet left right => do
       -- `usageMeet` is linear unless both sides are many, so a meet is
       -- resolvable exactly when neither side is still a variable.
@@ -305,7 +315,7 @@ mutual
     | .quotation input output usage => do
         pure (obj [("kind", quote "quotation"), ("input", ← stackJson input),
                    ("output", ← stackJson output), ("usage", ← usageJson usage)])
-    | .mvar _ _ => err "unresolved type variable"
+    | .mvar _ _ | .var _ => err "unresolved type variable"
 
   /-- Flattens the `snoc` spine into bottom-to-top order, which is the order
   the canonical target grammar writes stack items in. -/
@@ -353,8 +363,11 @@ private def spansJson (program : KernelProgram) : String :=
 warning names that file's path, as a diagnostic does. -/
 private def warningsJson (source : Source) (word : CheckedWord) : List String :=
   word.warnings.map fun warning =>
-    obj [("word", quote word.name), ("code", quote warning.code),
-         ("source_path", quote source.path), ("range", spanJson warning.span)]
+    obj <| [("word", quote word.name), ("code", quote warning.code),
+         ("source_path", quote source.path), ("range", spanJson warning.span)] ++
+      -- For a local that hides a word: the word, and where it is defined.
+      (warning.hides.map fun hides => ("hides", obj [("local", quote hides.localName), ("word", quote hides.word),
+        ("source_path", quote (hides.source.getD source.path)), ("line", toString hides.line)])).toList
 
 /-- Renders a successful elaboration.
 
@@ -364,7 +377,12 @@ The compiler independently rechecks them; source-backed callers also pass the
 original source envelope to bind these entries by fresh re-elaboration. Each
 entry also carries `spans`, the source span of every atom, so the compiler can
 attribute its debug metadata to source positions. Each `warnings` entry
-carries `word`, `code`, `source_path` (the word's own file) and `range`. -/
+carries `word`, `code`, `source_path` (the word's own file) and `range`.
+
+A generic word is not in `checked_words`: its instances are, under names such
+as `map[Int,Bool]`. When the program has generic words, `generic_words` lists
+them, each with its file and its instances' names, and their warnings are in
+`warnings`. -/
 def successJson (request : Request) (programs : List (Source × CheckedProgram)) :
     Except String String := do
   let mut checked : List String := []
@@ -379,16 +397,23 @@ def successJson (request : Request) (programs : List (Source × CheckedProgram))
     erased := erased ++ [obj [("word", quote word.name), ("type", ← schemeJson word.scheme)]]
     kernels := kernels ++ [obj [("word", quote word.name), ("program", programJson body)]]
     warnings := warnings ++ warningsJson source word
+  let generic := programs.flatMap fun (source, program) => program.generic.map fun word =>
+    (source, word, (program.words.filter (sourceWordOf ·.name == word.name)).map (·.name))
+  for (source, word, _) in generic do
+    warnings := warnings ++ warningsJson source word
   -- Each file of the program in load order, the root last, with the words
   -- it defines: the compile adapter attributes debug locations to them.
   let sources := programs.map fun (source, program) =>
     obj [("source_path", quote source.path),
          ("source_sha256", quote (Firth.Compiler.Digest.hexOfString source.text)),
          ("words", arr (program.words.map (quote ·.name)))]
-  pure (obj [("request_id", quote request.requestId), ("status", quote "success"),
+  pure (obj ([("request_id", quote request.requestId), ("status", quote "success"),
              ("checked_words", arr checked), ("erased_word_types", arr erased),
              ("kernel_programs", arr kernels), ("warnings", arr warnings),
-             ("sources", arr sources)])
+             ("sources", arr sources)] ++
+    if generic.isEmpty then [] else [("generic_words", arr (generic.map fun (source, word, instances) =>
+      obj [("word", quote word.name), ("source_path", quote source.path),
+           ("instances", arr (instances.map quote))]))]))
 
 private def failureJson (request : Request) (diagnostics : List Envelope) : String :=
   obj [("request_id", quote request.requestId), ("status", quote "failure"),
@@ -416,9 +441,18 @@ def runRequest (input : String) : Except String String := do
       typingEnv := gammaTyping
       requestId := request.requestId
       sourcePath := request.sourcePath }
+  let instances ← request.instances.mapM fun name => match readInstanceName name with
+    | some wanted => pure wanted
+    | none => err s!"request.instances: {name} is not the name of an instance"
   match elaborateSources context { path := request.sourcePath, text := request.sourceText }
-      request.files config with
-  | .ok programs => successJson request programs
+      request.files config instances with
+  | .ok programs =>
+      -- One that names no generic word, not all its arguments, or a type the
+      -- word cannot be used at (`monomorphise` passes these over).
+      for name in request.instances do
+        if !programs.any (·.2.words.any (·.name == name)) then
+          err s!"request.instances: no generic word has the instance {name}: check the word's name, and that it can be used at each type"
+      successJson request programs
   | .error diagnostics => pure (failureJson request diagnostics)
 
 /-- Renders a refusal in the same shape the other adapters use. -/

@@ -141,8 +141,8 @@ no atom, reduction rule or typing rule changed, and the metatheory below is
 re-proved for the new `Γ`. The keys likewise changed only how `Γ` names and
 states its primitives; progress, preservation and the linearity theorems are
 proved for it once, for each of the two shapes of primitive, over data values
-and over the `World` (`Primitives.lean`, `PrimitiveSafety.lean`). The sequences of
-any type changed `Γ` alone in the same way.
+and over the `World` (`Primitives.lean`, `PrimitiveSafety.lean`,
+`Linearity.lean`). The sequences of any type changed `Γ` alone in the same way.
 
 A `World` value carries the state of the outside it stands for: the standard
 input not yet read, the program's arguments, the files, and every byte
@@ -169,7 +169,8 @@ No byte is decoded or translated: `\r` is an ordinary byte. No primitive of
 the reference `Γ` makes or discards a `World`; a run of a well-typed program
 has the one its caller put on the starting stack, and no other
 (`dec.world-primitives`). These are the kernel's
-keys. No source program can write them yet (`todo.world-io`).
+keys, and a source program writes `prim io.read-line` and so on
+(`dec.io-from-source`).
 
 Rows are rest-of-stack rows. Quantification is prenex only: row variables are
 bound at word signatures, never inside types. Higher-rank stack polymorphism,

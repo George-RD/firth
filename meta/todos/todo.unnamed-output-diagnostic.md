@@ -46,7 +46,7 @@ but the error is elsewhere.
 ## Done
 
 A type where a stack item's name should be (`Int`, `Bool`, `Seq`, `Seq Int`,
-`World`, `Handle`, `Bytes`) is refused with `firth.syntax.unnamed-stack-item`
+`World`) is refused with `firth.syntax.unnamed-stack-item`
 at that type: "`Int` here is a type with no name: every item in a stack
 effect is written `name:Type`." Any other missing `:` inside a stack effect
 is reported at the `)` that closes it, not at the end of the input. The

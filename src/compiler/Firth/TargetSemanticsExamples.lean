@@ -277,6 +277,37 @@ def runOver (code : List Instruction) (world : Firth.World.State := outside) (fu
 #guard runOver [.quote, .dup] == ("resource-fault [quotation] 1/1", [outside])
 -- Any other linear value left at the end is a resource fault.
 #guard runOver [.quote] == ("resource-fault [quotation] 1/1", [outside])
+-- An `if` whose branch captured it faults with both branches taken, and the
+-- machine still holds it: `true swap quote [] if`, then the other branch.
+#guard runOver [.pushLiteral (.bool true), .swap, .quote, .pushQuote [] [] [], .ifThenElse] ==
+  ("resource-fault [] 5/5", [outside])
+#guard runOver [.pushLiteral (.bool true), .swap, .quote, .pushQuote [] [] [], .swap,
+    .ifThenElse] == ("resource-fault [] 6/6", [outside])
+
+/-- Writes `a`, then goes `levels` calls deep, none of them last, and runs
+`bottom` there on the `World` alone. The machine is in `levels + 1` frames. -/
+def runDeep (bottom : List Instruction) (levels : Int) : String × List Firth.World.State :=
+  let sink := word "sink" [.dup, .pushLiteral (.int 0), .prim (.eq .int),
+    .pushQuote (.drop :: bottom) [] [],
+    .pushQuote [.pushLiteral (.int 1), .prim (.int .sub), .callWord "sink",
+      .pushLiteral (.int 0), .drop] [] [], .ifThenElse]
+  let main := word "main" [.pushLiteral (txt [97]), .prim (.io .writeOut),
+    .pushLiteral (.int levels), .callWord "sink"]
+  let outcome := execute [main, sink] "main" [.world outside] 100000
+  (summary outcome, stateAfter outcome)
+
+-- `[] dip` over the `World`. `main` costs 5/4 with its entry, each level
+-- 10/9 and the bottom 9/9, and a level that returns 2/2 more. At 254 levels
+-- the quotation gets the last frame, 256: 5 + 2540 + 9 + 508 in total.
+#guard runDeep [.pushQuote [] [] [], .dip] 254 ==
+  ("halted [world] 3062/2807", [{ outside with stdout := [97] }])
+-- At 255 it is refused one. The `World` `dip` took is on no stack, and the
+-- machine still holds it, with what was written: 5 + 2550 + 9.
+#guard runDeep [.pushQuote [] [] [], .dip] 255 ==
+  ("resource-fault/call-depth-exceeded [] 2564/2308", [{ outside with stdout := [97] }])
+-- The same where `call` took a quotation that captured it.
+#guard runDeep [.quote, .call] 255 ==
+  ("resource-fault/call-depth-exceeded [] 2564/2308", [{ outside with stdout := [97] }])
 
 /-- `down ( n -- )`: `dup 0 = [drop] [1 - down] if`. Both the `if` and the
 recursive call are last in their code, so they are tail transfers. -/

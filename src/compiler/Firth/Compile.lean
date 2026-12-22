@@ -249,8 +249,9 @@ private def pairWords (words : List RequestWord) (types : List (String × WordTy
         spans := spans ++ [word.spans]
   pure (checked, spans)
 
-/-- Decodes a `firth.checked-kernel.v1` request. -/
-def decodeRequest (value : Json) : Except String Request := do
+/-- The members of a request and its id, once the envelope is right: the member
+names, the id and the versions. -/
+private def decodeEnvelope (value : Json) : Except String (List (String × Json) × String) := do
   let values ← object "request" value
     ["request_id", "checked_words", "erased_word_types", "gamma_version", "target_version"]
     ["entry", "source", "types"]
@@ -259,6 +260,11 @@ def decodeRequest (value : Json) : Except String Request := do
     err "request: unsupported gamma version"
   if (← reqStr "request" "target_version" values) != targetVersion then
     err "request: unsupported target version"
+  pure (values, requestId)
+
+/-- Decodes a `firth.checked-kernel.v1` request. -/
+def decodeRequest (value : Json) : Except String Request := do
+  let (values, requestId) ← decodeEnvelope value
   let decls ← Firth.Agent.decodeTypesOf "request" (field "types" values)
   let rec decodeWords : List Json → Except String (List RequestWord)
     | [] => pure []
@@ -284,13 +290,18 @@ def decodeRequest (value : Json) : Except String Request := do
   let source : Option Firth.Agent.Elaborate.Request ← match field "source" values with
     | none => pure none
     | some value =>
-        let members ← object "source" value ["source_path", "source_text", "language_version"] ["files"]
+        let members ← object "source" value ["source_path", "source_text", "language_version"] ["files", "instances"]
         if (← reqStr "source" "language_version" members) != Firth.Agent.Elaborate.languageVersion then
           err "source: unsupported language version"
         let sourcePath ← nonempty "source.source_path" =<< reqStr "source" "source_path" members
         let sourceText ← reqStr "source" "source_text" members
         let files ← Firth.Agent.Elaborate.decodeFiles "source" sourcePath members
-        pure (some { requestId, sourcePath, sourceText, files })
+        -- The instances the elaboration was asked for by name, without which
+        -- the source would elaborate to other words.
+        let instances ← match field "instances" members with
+          | none => pure []
+          | some values => (← array "source.instances" values).mapM (str "source.instances")
+        pure (some { requestId, sourcePath, sourceText, files, instances })
   pure { requestId, entry, words := checked, spans, decls, source }
 
 private def quote (value : String) : String := (Json.str value).compress
@@ -472,7 +483,7 @@ private def verifySource (request : Request) : Except String (List (List SpanTre
         obj [("source_path", quote file.path), ("source_text", quote file.text)])
       let input := obj [("request_id", quote request.requestId),
         ("source_path", quote source.sourcePath), ("source_text", quote source.sourceText),
-        ("files", files),
+        ("files", files), ("instances", arr (source.instances.map quote)),
         ("language_version", quote Firth.Agent.Elaborate.languageVersion),
         ("gamma_version", quote gammaVersion)]
       let response ← Firth.Agent.Elaborate.runRequest input
@@ -548,11 +559,11 @@ def compileRequest (request : Request) : Except String String := do
           correspond word.program entry.code entry.name
         match (request.words.zip entries).find? (fun pair => pair.1.name == request.entry) with
         | none => err s!"request.entry: unknown word {request.entry}"
-        | some (word, entry) =>
+        | some (_, entry) =>
             -- A bound on the whole program names the entry, having no one
             -- word to name.
             if let some detail := Target.imageViolation entries request.decls then
-              return failureJson request.requestId (.targetBoundExceeded word.name detail)
+              return failureJson request.requestId (.targetBoundExceeded request.entry detail)
             pure (successJson request.requestId request.decls.sorted entry
               ((request.words.map (·.name)).zip spans) entries request.source bound)
 
@@ -571,10 +582,9 @@ private partial def tooDeepType? (json : Json) : Option String :=
   let spelled (json : Json) (name : String) (tooDeep : String → Bool) : Option String := do
     let .str spelling ← member json name | none
     if tooDeep spelling then some spelling else none
-  let nested (spelling : String) : Bool :=
-    Firth.Interpreter.maxTypeNesting < Firth.Interpreter.spellingNesting spelling
+  let nested := Firth.Interpreter.DataType.tooDeep
   -- The type a literal states. What it holds is data, and may say anything.
-  let literal (json : Json) := (spelled json "element" nested).or (spelled json "name" nested)
+  let literal (json : Json) := (spelled json "element" nested).or (spelled json "name" (nested s!"@{·}"))
   match json with
   | .arr atoms => atoms.findSome? tooDeepType?
   | json => match member json "kind" with
@@ -585,10 +595,9 @@ private partial def tooDeepType? (json : Json) : Option String :=
     | some (.str "quotation") => (member json "body").bind tooDeepType?
     | _ => none
 
-/-- `firth.compile.type-too-deep` for a request that is otherwise read this
-far, with the word that holds the type. -/
-private def tooDeepRequest? (json : Json) : Option String := do
-  let .str requestId ← (json.getObjVal? "request_id").toOption | none
+/-- `firth.compile.type-too-deep` for a request whose envelope is right, with
+the word that holds the type. -/
+private def tooDeepRequest? (json : Json) (requestId : String) : Option String := do
   let .arr words ← (json.getObjVal? "checked_words").toOption | none
   words.findSome? fun word => do
     let .str name ← (word.getObjVal? "name").toOption | none
@@ -601,7 +610,8 @@ def runRequest (input : String) : Except String String := do
   let json ← match Json.parse input with
     | .ok value => pure value
     | .error error => err s!"malformed JSON: {error}"
-  match tooDeepRequest? json with
+  let (_, requestId) ← decodeEnvelope json
+  match tooDeepRequest? json requestId with
   | some response => pure response
   | none => compileRequest (← decodeRequest json)
 

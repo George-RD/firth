@@ -253,11 +253,14 @@ private def noteMisread (after : Walk) (taken : List Entry) (types : List AType)
 private def pushTyped (walk : Walk) (values : List (String × Option AType)) : Walk :=
   { walk with stack := values.reverse.map (fun (label, type) => { label, type }) ++ walk.stack }
 
-/-- The type of an integer or truth-value literal, the ones the walk names. -/
+/-- The type of a literal. -/
 def literalType : Firth.Elaborator.Literal → Option AType
   | .integer _ => some .int
   | .boolean _ => some .bool
-  | _ => none
+  | .string _ => some .text
+  | .character _ => some .int
+  | .integers _ => some (.seq .int)
+  | .booleans _ => some (.seq .bool)
 
 /-- A label for each result of an operation. One of several is told apart by
 its name, or by its type where the operation gives it none: no primitive
@@ -287,11 +290,53 @@ private def pushResults (context : Context) (walk : Walk) (operation : String)
   { walk with stack := values.reverse.map (fun (label, type) =>
       { label, type, origin, made := made type, resultOf := some resultOf }) ++ walk.stack }
 
-/-- Whether values `taken` (top first) have a known concrete type, at some
-position, other than the one `types` (bottom to top) declares there. -/
+/-- What a value of type `given` makes the type variables of a word called,
+where it declares `declared`, beyond those in `chosen`. `none` when no choice
+fits. -/
+private partial def choose (chosen : List (String × AType)) : AType → AType → Option (List (String × AType))
+  | .var name, given => match chosen.lookup name with
+      | some type => if type == given then some chosen else none
+      | none => some ((name, given) :: chosen)
+  | .con name args usage, .con givenName givenArgs givenUsage =>
+      if name == givenName && args.length == givenArgs.length && usage == givenUsage then
+        (args.zip givenArgs).foldlM (init := chosen) fun chosen (declared, given) => choose chosen declared given
+      else none
+  | _, _ => none
+
+/-- What a value of type `given` adds to `chosen` where the word called
+declares `declared`, and whether the two cannot fit. A quotation the word was
+given has a type too, and its values are compared from the top, since the row
+below them may stand for more. What is not known yet fits. -/
+private partial def fit (chosen : List (String × AType)) : AType → AType → List (String × AType) × Bool
+  | .quotation input output _, .quotation givenInput givenOutput _ =>
+      let side (declared given : AStack) := (stackValues declared).1.reverse.zip (stackValues given).1.reverse
+      (side input givenInput ++ side output givenOutput).foldl (init := (chosen, false))
+        fun (chosen, misfed) (declared, given) =>
+          let (chosen, misfit) := fit chosen declared given
+          (chosen, misfed || misfit)
+  | .quotation .., .con .. => (chosen, true)
+  | .con .., .quotation .. => (chosen, true)
+  | declared, given =>
+      if !declared.isKnown || !given.isKnown then (chosen, false) else
+      match choose chosen declared given with
+      | some chosen => (chosen, false)
+      | none => (chosen, true)
+
+/-- The types the values `taken` (top first) choose for the type variables of
+a word that declares `types` (bottom to top), and whether some value whose
+type is known does not fit. -/
+private def chosenBy (taken : List Entry) (types : List AType) : List (String × AType) × Bool :=
+  (taken.reverse.zip types).foldl (init := ([], false)) fun (chosen, misfed) (entry, declared) =>
+    match entry.type with
+    | none => (chosen, misfed)
+    | some type =>
+        let (chosen, misfit) := fit chosen declared type
+        (chosen, misfed || misfit)
+
+/-- Whether values `taken` (top first) have a known type, at some position,
+other than the one `types` (bottom to top) declares there. -/
 private def misfedAt (taken : List Entry) (types : List AType) : Bool :=
-  (taken.reverse.zip types).any fun (entry, declared) =>
-    entry.type.any fun type => type.isConcrete && declared.isConcrete && type != declared
+  (chosenBy taken types).2
 
 /-- The values the operation at the context's target is handed, when every
 one of them is there. -/
@@ -351,7 +396,12 @@ mutual
               .called (called context walk s!"`{name}`" described inputs.length span) else
             let (taken, after) := take walk s!"`{name}`" described inputs.length (some span)
             let walk := noteMisread after taken (inputs.map (·.2))
-            .next (pushResults context walk s!"`{name}`" ((resultLabels s!"`{name}`" (outputs.map fun output => (output.1, some output.2))).zip (outputs.map (some ·.2))) taken span)
+            -- An output whose type variables no value decided has no known type.
+            let chosen := (chosenBy taken (inputs.map (·.2))).1
+            let result (type : AType) : Option AType :=
+              if type.anyVariable fun | .var name => (chosen.lookup name).isNone | _ => false then none
+              else some (({ types := chosen } : Substitution).type type)
+            .next (pushResults context walk s!"`{name}`" ((resultLabels s!"`{name}`" (outputs.map fun (label, type) => (label, result type))).zip (outputs.map fun (_, type) => result type)) taken span)
         | none => match context.external name with
           | some (inputs, outputs) =>
               if span.start.offset == context.target then
@@ -620,6 +670,39 @@ def firstMisfed (context : Context) (word : WordDefinition) : Option CallAccount
   match walkItems context (pushTyped { stack := [] } inputs) word.body with
   | .called account => if account.values.isEmpty && account.missing == 0 then none else some account
   | _ => none
+
+/-- The quotation a call was given that cannot fit its input, when the other
+values do, as the checker finds it at a call outside a branch
+(`StackEffect.callbackFault`): the lowest one, since those above it may take
+their types from it. -/
+def quotationFault (account : CallAccount) : Option CallbackFault := do
+  let given := (account.inputs.zip account.types).zipIdx.map fun ((input, type), index) =>
+    (input, type, account.inputs.length - 1 - index)
+  let isQuotation (input : DeclaredValue) : Bool := input.type matches .quotation ..
+  let (chosen, misfed) := chosenBy
+    ((given.filter fun (input, _, _) => !isQuotation input).reverse.map fun (_, type, _) => { label := "", type })
+    ((given.map (·.1)).filter (!isQuotation ·) |>.map (·.type))
+  if misfed then none else
+  let rec first (chosen : List (String × AType)) :
+      List (DeclaredValue × Option AType × Nat) → Option CallbackFault
+    | [] => none
+    | (input, type, position) :: rest =>
+        let (after, misfit) := (type.map (fit chosen input.type)).getD (chosen, false)
+        if !misfit then first after rest else
+        match input.type, type with
+        | .quotation takes leaves _, some (.quotation givenTakes givenLeaves _) =>
+            let values (stack : AStack) := (stackValues stack).1
+            -- A type that no other value decided may be any.
+            let known (stack : AStack) := (values stack).map fun
+              | .var name => (chosen.lookup name).getD (.mvar 0 .many)
+              | type => ({ types := chosen } : Substitution).type type
+            let declared := (known takes, known leaves)
+            let given := (values givenTakes, values givenLeaves)
+            some { position, parameter := input.name, declared, given
+                   reason := if declared.1.length + given.2.length != declared.2.length + given.1.length
+                     then .arity else .types }
+        | _, _ => none
+  first chosen (given.filter fun (input, _, _) => isQuotation input)
 
 /-- A primitive's input and output types, bottom to top, from its scheme,
 when the scheme keeps the stack below its inputs as it is. -/

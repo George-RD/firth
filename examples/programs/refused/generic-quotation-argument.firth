@@ -1,0 +1,4 @@
+\ A type variable stands for data or the world, not for a quotation.
+: same (forall ρ T; ρ a:T -- ρ a:T) ;
+
+: main (forall ρ; ρ -- ρ r:Int) 1 [ 1 prim + ] same call;

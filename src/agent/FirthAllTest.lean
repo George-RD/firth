@@ -10,6 +10,8 @@ def main : IO Unit := do
   runSuite "firthStackEffectTest"
   runSuite "firthAgentDiagnosticTest"
   runSuite "firthPipelineTest"
+  runSuite "firthQuotationTest"
+  runSuite "firthGenericTest"
   runSuite "firthNamesTest"
   runSuite "firthImportsTest"
   runSuite "firthReferenceRunTest"

@@ -66,7 +66,9 @@ stack) that keeps its place, so `swap`, `dip` and `quote` treat it as any
 other linear value. A reported stack shows it as `world`. A run has at most
 one, which it is given at the start: an image or a caller's initial stack that
 holds one is refused as a `malformed-instruction`, since neither can say what
-state it stands for.
+state it stands for. The Lean model of this target
+(`src/compiler/Firth/TargetSemantics.lean`) has no host, so there the value
+carries the state; its canonical encoding is the marker's.
 
 A quotation is immutable `Code[]` plus an ordered vector of owned capture
 slots. `PUSH_CAPTURE i` moves slot `i` onto the value stack exactly once. A

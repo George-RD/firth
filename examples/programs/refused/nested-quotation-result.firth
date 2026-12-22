@@ -1,4 +1,5 @@
-\ Calling a quotation returned by `if` runs a value whose effect is not known.
+\ The branches leave quotations of different effects, so the effect of the one
+\ the `if` chooses is not known, and `a` cannot be located after its `call`.
 : nested-quotation-result
   (forall ρ; ρ a:Int^many b:Int^many -- ρ r:Int^many)
-  locals { a b } { a b prim < [ [ a ] ] [ [ b ] ] if call a prim + };
+  locals { a b } { b a b prim < [ [ a ] ] [ [ dup ] ] if call prim + a prim + };

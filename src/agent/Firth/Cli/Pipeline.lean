@@ -52,9 +52,33 @@ structure Loaded where
   /-- The files it imports, in load order. -/
   files : List Source
 
+/-- Text as printed on one line of output, with the characters that some
+readers take as a line break or that do not show (U+007F to U+009F, U+2028
+and U+2029) written as `\uXXXX`. Lean's JSON printer escapes only those
+below U+0020, so a Text value could otherwise break a result line or forge
+one. Inside a JSON string the escape means the same character. -/
+def printable (text : String) : String :=
+  text.foldl (fun out c =>
+    let n := c.toNat
+    if (0x7F ≤ n && n ≤ 0x9F) || n == 0x2028 || n == 0x2029 then
+      let hex := (Nat.toDigits 16 n).asString
+      out ++ "\\u" ++ String.ofList (List.replicate (4 - hex.length) '0') ++ hex
+    else out.push c) ""
+
+/-- `printable`, and the other control characters too, line feed and carriage
+return among them: for a name or a detail that must stay on its own line of
+the result record, such as a case name built from a directory whose name holds
+a line feed. -/
+def printableLine (text : String) : String :=
+  printable (text.foldl (fun out c =>
+    if c.toNat < 0x20 then out ++ "\\u00" ++ (if c.toNat < 16 then "0" else "1") ++
+      String.singleton ((Nat.toDigits 16 (c.toNat % 16)).head!)
+    else out.push c) "")
+
 /-- A path relative to the root, as a person would type it from where they
-ran the command. -/
+ran the command, on one line whatever the names hold. For printing only. -/
 def Loaded.display (loaded : Loaded) (path : String) : String :=
+  printableLine <|
   if loaded.rootShown.isEmpty || loaded.rootShown == "." then path
   else if loaded.rootShown.endsWith "/" then loaded.rootShown ++ path
   else loaded.rootShown ++ "/" ++ path
@@ -122,6 +146,12 @@ private def sourceMembers (loaded : Loaded) : List (String × Json) :=
       [("files", .arr (loaded.files.map fun file =>
         Json.mkObj [("source_path", .str file.path), ("source_text", .str file.text)]).toArray)])
 
+/-- The generic words of an accepted elaboration. They are checked, but are
+no words of the image: their instances are (`dec.generic-words`). -/
+def genericWords (elaboration : Json) : List String :=
+  (((member elaboration "generic_words").bind asArray?).getD []).filterMap fun word =>
+    (member word "word").bind asStr?
+
 /-- The `firth.elaborate.v1` response for the program: `status` is `success`
 or `failure` (with `diagnostics`). -/
 def elaborate (loaded : Loaded) (requestId : String) : IO Json := do
@@ -133,6 +163,8 @@ def elaborate (loaded : Loaded) (requestId : String) : IO Json := do
       for key in ["checked_words", "erased_word_types", "kernel_programs"] do
         match (member response key).bind asArray? with
         | some (_ :: _) => pure ()
+        -- A library of generic words alone has no program to run.
+        | some [] => if (genericWords response).isEmpty then toolError s!"elaborate: {key} is empty"
         | _ => toolError s!"elaborate: {key} is empty"
       pure response
   | some (.str "failure") => pure response
@@ -142,6 +174,13 @@ def elaborate (loaded : Loaded) (requestId : String) : IO Json := do
 def wordNames (elaboration : Json) : List String :=
   (((member elaboration "checked_words").bind asArray?).getD []).filterMap fun word =>
     (member word "name").bind asStr?
+
+/-- The words of an accepted elaboration as the source has them: its words,
+without the instances of generic words, and then the generic words. -/
+def sourceWords (elaboration : Json) : List String × List String :=
+  let generic := genericWords elaboration
+  ((wordNames elaboration).filter fun name =>
+    !(name.contains '[' && generic.contains (Firth.Elaborator.StackEffect.sourceWordOf name)), generic)
 
 /-- Port of `checked_dictionary`: every checked word with its markers and
 body, as the reference interpreter's `dictionary` member. -/
@@ -204,29 +243,6 @@ def checkStartingCount (values : Json) (label : String) : Except String Unit :=
         .error s!"{label}: {items.size} values, but the VM accepts a starting stack of at most {maxStartingValues} values"
       else pure ()
   | _ => pure ()
-
-/-- Text as printed on one line of output, with the characters that some
-readers take as a line break or that do not show (U+007F to U+009F, U+2028
-and U+2029) written as `\uXXXX`. Lean's JSON printer escapes only those
-below U+0020, so a Text value could otherwise break a result line or forge
-one. Inside a JSON string the escape means the same character. -/
-def printable (text : String) : String :=
-  text.foldl (fun out c =>
-    let n := c.toNat
-    if (0x7F ≤ n && n ≤ 0x9F) || n == 0x2028 || n == 0x2029 then
-      let hex := (Nat.toDigits 16 n).asString
-      out ++ "\\u" ++ String.ofList (List.replicate (4 - hex.length) '0') ++ hex
-    else out.push c) ""
-
-/-- `printable`, and the other control characters too, line feed and carriage
-return among them: for a name or a detail that must stay on its own line of
-the result record, such as a case name built from a directory whose name holds
-a line feed. -/
-def printableLine (text : String) : String :=
-  printable (text.foldl (fun out c =>
-    if c.toNat < 0x20 then out ++ "\\u00" ++ (if c.toNat < 16 then "0" else "1") ++
-      String.singleton ((Nat.toDigits 16 (c.toNat % 16)).head!)
-    else out.push c) "")
 
 private def useValues : String :=
   "use booleans, signed 64-bit integers, strings, {\"bytes\": [...]} with bytes " ++
@@ -375,49 +391,81 @@ def programType (elaboration : Json) (entry : String) : Except String ProgramTyp
   else .error s!"`{entry}` takes a World but is not a program, which has the type `( World^linear -- World^linear )` or, to return an exit status, `( World^linear -- World^linear Int )`"
 
 /-- The shell script that runs a program: `$1` is the temporary directory,
-which holds the image, `$2` the VM and the rest the VM's arguments. The image
-is opened and the directory removed before the VM starts, so nothing is left
-behind however the run ends. The VM then takes the shell's place, with
-`firth`'s own standard input, output and error. 125 says the image could not
-be opened; a program's own status is at most 63.
+which holds the image and a FIFO, `$2` the VM and the rest the VM's
+arguments. The image is opened and the directory removed before the VM starts,
+so nothing is left behind however the run ends. The VM then takes the shell's
+place, with `firth`'s own standard input, output and error. 125 says the image
+could not be opened, and 124 that the VM has no `exec` command (without
+arguments, `exec` is a usage error, 64; a VM older than the command gives 2,
+which a program could return). A program's own status is at most 63.
+
+A watcher holds none of the streams and reads the FIFO, which only `firth` has
+open for writing. When the program ends, `firth` writes a line there and the
+watcher stops. When `firth` is killed first, the FIFO closes, and the watcher
+kills the VM. It ignores the signals a terminal or a group is sent, so that it
+outlives `firth`.
 
 A closed standard output is replaced by a pipe that nobody reads: Rust's
 start-up would open `/dev/null` there, and the program's output would be lost
 with status 0. A write to the pipe fails, so the VM ends with 141, and a
 program that writes nothing keeps its status. (The test copies the stream to
-another number, since `dash` lets `>&1` pass when 1 is closed.) -/
+another number, since `dash` lets `>&1` pass when 1 is closed. `command` keeps
+a failed `exec` from ending the shell with status 2.) -/
 def programScript : String :=
-  "exec 3<\"$1/image\" || exit 125\n" ++
   "if ! (: 4>&1) 2>/dev/null; then\n" ++
-  "  mkfifo -- \"$1/closed\" && exec 4<>\"$1/closed\" 1>\"$1/closed\" 4>&- || exit 125\nfi\n" ++
-  "rm -rf -- \"$1\"\nvm=$2\nshift 2\nexec \"$vm\" \"$@\"\n"
+  "  mkfifo -- \"$1/closed\" && command exec 4<>\"$1/closed\" 1>\"$1/closed\" 4>&- || exit 125\nfi\n" ++
+  "command exec 3<\"$1/image\" 4<>\"$1/alive\" 5<\"$1/alive\" 4>&- || exit 125\n" ++
+  "rm -rf -- \"$1\"\nvm=$2\nshift 2\n" ++
+  "\"$vm\" exec </dev/null >/dev/null 2>&1 3<&- 5<&-\n" ++
+  "case $? in 64) ;; 126|127) exit 126 ;; *) exit 124 ;; esac\n" ++
+  "{ trap '' HUP INT QUIT TERM; read _ <&5 || kill -KILL $$; } </dev/null >/dev/null 2>&1 3<&- &\n" ++
+  "exec \"$vm\" \"$@\" 5<&-\n"
 
 /-- Runs a compiled program with `firth-vm exec` on the process's own streams
 and returns its exit status. Nothing limits it but `--fuel`: a program may
-wait for its input as long as it likes. -/
-def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List String) :
-    IO UInt32 := do
+wait for its input as long as it likes. If `firth` is killed, the VM is too.
+`rebuild` says how to build a VM that fits this compiler. -/
+def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List String)
+    (rebuild : String) : IO UInt32 := do
   let program := (member compiled "target_program").getD .null
   let image ← match Firth.Compiler.TargetRun.programImage program with
     | .ok image => pure image
     | .error error => toolError s!"the compiled program cannot be written as an image: {error}"
   let some entry := (member program "entry").bind asStr? | toolError "compile: malformed target program"
   let dir ← makeTempDir
-  let child ← try
+  let (alive, child) ← try
       IO.FS.writeBinFile (dir / "image") image
-      IO.Process.spawn { cmd := "/bin/sh", args :=
+      let made ← IO.Process.output { cmd := "mkfifo", args := #["--", (dir / "alive").toString] }
+      if made.exitCode != 0 then throw <| IO.userError s!"mkfifo: {made.stderr.trimAscii}"
+      -- Open for reading too, so that this waits for nobody. The VM does not
+      -- inherit it: Lean opens files close-on-exec.
+      let alive ← IO.FS.Handle.mk (dir / "alive") .readWrite
+      let child ← IO.Process.spawn { cmd := "/bin/sh", args :=
         #["-c", programScript, "firth-vm", dir.toString, vm, "exec", "/dev/fd/3", "--entry", entry] ++
           (match fuel with | some n => #["--fuel", toString n] | none => #[]) ++ #["--"] ++ args.toArray }
+      pure (alive, child)
     catch error =>
       try IO.FS.removeDirAll dir catch _ => pure ()
       toolError s!"firth-vm: cannot start the program: {error}"
   let status ← child.wait
+  try
+    alive.putStr "\n"
+    alive.flush
+  catch _ => pure ()
   match status with
   -- `firth` has already checked what these two report, so they mean that this
   -- VM does not fit this compiler. The VM has said what it refused.
-  | 64 | 65 => toolError s!"firth-vm ({vm}) refused the image `firth` made for it; it may be an older build"
-  | 125 => toolError "firth-vm: the image could not be opened"
+  | 64 | 65 => toolError s!"firth-vm ({vm}) refused the image `firth` made for it; it may be an older build. Build it with {rebuild}"
+  | 124 => toolError s!"firth-vm ({vm}) cannot run programs: it has no `exec` command, so it is an older build or not a firth-vm. Build it with {rebuild}"
+  | 125 =>
+      try IO.FS.removeDirAll dir catch _ => pure ()
+      toolError "firth-vm: the image could not be opened"
   | 126 | 127 => toolError s!"firth-vm: {vm} could not be started"
+  -- What Lean's child process exits with when it cannot start the shell, as
+  -- when the arguments and the environment are too long together.
+  | 255 =>
+      try IO.FS.removeDirAll dir catch _ => pure ()
+      toolError "firth-vm: /bin/sh could not be started to run the program; its arguments may be too long"
   | _ => pure status
 
 /-- The largest request the VM reads (`MAX_INPUT_BYTES`). -/
@@ -591,6 +639,9 @@ killed, it leaves the directory behind, since `firth` installs no signal
 handler. -/
 def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeoutMs)
     (outputLimit : Nat := vmOutputLimit) : IO Json := do
+  -- The compiler bounds the image alone, since it does not know the stack.
+  if request.utf8ByteSize > maxRequestBytes then
+    toolError s!"firth-vm reads at most {maxRequestBytes} bytes, and the request takes {request.utf8ByteSize}; it holds the program and its starting stack"
   let dir ← makeTempDir
   try
     let input := dir / "request.json"

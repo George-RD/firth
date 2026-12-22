@@ -166,12 +166,36 @@ fn step_dip(
     machine: &mut Machine,
     current_word: &str,
 ) -> Result<(), VmError> {
+    let mut dip = enter_dip(machine)?;
+    run_code(
+        &dip.quotation.code,
+        &mut dip.quotation.captures,
+        &mut dip.quotation.consumed,
+        image,
+        environment,
+        machine,
+        current_word,
+    )?;
+    leave_dip(dip, environment, machine)
+}
+
+/// What a `DIP` keeps while its quotation runs.
+struct Dip {
+    quotation: Quotation,
+    protected: Slot,
+    /// The frame's own continuation, to restore once the dipped quotation has
+    /// run. The root frame is `Halt`, so resetting to `Return` unconditionally
+    /// would publish a residual configuration that cannot be resumed.
+    restored: Continuation,
+}
+
+// It is boxed, and both ends of a `DIP` are functions of their own, so that
+// `step_dip` keeps a pointer on the native stack at each level, not a value.
+#[inline(never)]
+fn enter_dip(machine: &mut Machine) -> Result<Box<Dip>, VmError> {
     reserve_stack(machine, 1)?;
-    let mut quotation = pop_quotation(machine)?;
+    let quotation = pop_quotation(machine)?;
     let protected = machine.stack.pop().ok_or(VmError::StackFault)?;
-    // The frame's own continuation, to restore once the dipped quotation has
-    // run. The root frame is `Halt`, so resetting to `Return` unconditionally
-    // would publish a residual configuration that cannot be resumed.
     let restored = machine
         .frames
         .last()
@@ -182,15 +206,25 @@ fn step_dip(
         reserve(&mut frame.saved, 1)?;
         frame.saved.push(slot_value(protected.clone()));
     }
-    run_code(
-        &quotation.code,
-        &mut quotation.captures,
-        &mut quotation.consumed,
-        image,
-        environment,
-        machine,
-        current_word,
-    )?;
+    Ok(Box::new(Dip {
+        quotation,
+        protected,
+        restored,
+    }))
+}
+
+#[inline(never)]
+#[allow(clippy::boxed_local)]
+fn leave_dip(
+    dip: Box<Dip>,
+    environment: &ExecutionEnvironment<'_>,
+    machine: &mut Machine,
+) -> Result<(), VmError> {
+    let Dip {
+        quotation,
+        protected,
+        restored,
+    } = *dip;
     ensure_captures_consumed(&quotation, environment.registry)?;
     if let Some(frame) = machine.frames.last_mut() {
         frame.saved.clear();

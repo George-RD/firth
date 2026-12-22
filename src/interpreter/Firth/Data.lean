@@ -473,8 +473,7 @@ inductive PrimKey where
   | caseOf (type : String)
   | io (op : IoOp)
   /-- A name that is no key: what the elaborator gives a primitive name it
-  does not know, so that the checker can report it, and what it calls the
-  primitives only its environment has (`send`). `standardGamma` never has one,
+  does not know, so that the checker can report it. `standardGamma` never has one,
   the compiler refuses it, and it has no spelling: `parse` never gives one. -/
   | named (name : String)
   deriving DecidableEq, Repr
@@ -573,6 +572,17 @@ def reservedTypeNames : List String := ["Int", "Bool", "Unit", "Text", "Seq", "W
 /-- The name of a declared type, before its arguments. -/
 private def readDeclaredName (chars : List Char) : Option (String × List Char) :=
   (readName chars).filter fun (name, _) => !reservedTypeNames.contains name
+
+/-- Whether a type may be declared with this name. -/
+def isDeclaredTypeName (name : String) : Bool :=
+  match readDeclaredName name.toList with
+  | some (_, []) => true
+  | _ => false
+
+/-- The declared type `name`, at its arguments. -/
+def DataType.application (name : String) : List DataType → DataType
+  | [] => .named name
+  | arguments => .named (name ++ "(" ++ ",".intercalate (arguments.map DataType.render) ++ ")")
 
 mutual
   private def readType : Nat → List Char → Option (DataType × List Char)
@@ -694,15 +704,49 @@ theorem PrimKey.render_of_parse {spelling : String} {key : PrimKey}
       · simpa using (Option.filter_eq_some_iff.mp h).2
       · cases h
 
-/-- Whether a spelling names a type for a data primitive that nests past
-`maxTypeNesting`, which is why `parse` refuses it. It reads no further than the
-parentheses, so a hostile spelling costs no recursion. -/
+/-- The rest of the characters after one type, however deep it nests. It keeps
+its own list of the parentheses still open, `true` for a declared type's (which
+take more than one argument), so a hostile spelling costs no recursion. -/
+private def skipType : Nat → List Bool → List Char → Option (List Char)
+  | 0, _, _ => none
+  | fuel + 1, enclosing, chars =>
+      let after (rest : List Char) : Option (List Char) := closeTypes fuel enclosing rest
+      match chars with
+      | '@' :: rest => match readDeclaredName rest with
+          | some (_, '(' :: rest) => skipType fuel (true :: enclosing) rest
+          | some (_, rest) => after rest
+          | none => none
+      | chars => match readName chars with
+          | some ("Seq", '(' :: rest) => skipType fuel (false :: enclosing) rest
+          | some (name, rest) =>
+              if ["Int", "Bool", "Unit", "Text"].contains name then after rest else none
+          | none => none
+where
+  /-- After a type: the parentheses that close, or the next argument. -/
+  closeTypes : Nat → List Bool → List Char → Option (List Char)
+    | _, [], rest => some rest
+    | fuel + 1, _ :: enclosing, ')' :: rest => closeTypes fuel enclosing rest
+    | fuel + 1, true :: enclosing, ',' :: rest => skipType fuel (true :: enclosing) rest
+    | _, _, _ => none
+
+/-- Whether a spelling is that of a type but for nesting past `maxTypeNesting`. -/
+def DataType.tooDeep (spelling : String) : Bool :=
+  maxTypeNesting < spellingNesting spelling &&
+    skipType (2 * spelling.length + 2) [] spelling.toList == some []
+
+/-- Whether a spelling is that of a key but for a type that nests past
+`maxTypeNesting`, which is then the only reason `parse` refuses it: with a type
+that does not nest in its place, `parse` takes it. -/
 def PrimKey.tooDeep (spelling : String) : Bool :=
   maxTypeNesting < spellingNesting spelling &&
     match spelling.toList.span (· != '[') with
-    | (head, '[' :: _) =>
-        let head := String.ofList head
-        head == "eq" || head.startsWith "seq." || head.startsWith "node."
+    | (head, '[' :: arguments) =>
+        let named := (String.ofList head).startsWith "node."
+        let arguments := if named then '@' :: arguments else arguments
+        match skipType (2 * spelling.length + 2) [] arguments with
+        | some rest =>
+            (PrimKey.parse (String.ofList head ++ (if named then "[T" else "[Int") ++ String.ofList rest)).isSome
+        | none => false
     | _ => false
 
 /-- The key a kernel program's JSON names, keeping a name that is no key as
@@ -721,6 +765,23 @@ def PrimKey.ofSpelling (spelling : String) : PrimKey :=
 #guard PrimKey.parse "node.put[Request,2,10]" == some (.node (.put 10) "Request" 2)
 #guard PrimKey.parse "node.make[Outcome,1]" == some (.node .make "Outcome" 1)
 #guard PrimKey.parse "node.case[Outcome]" == some (.caseOf "Outcome")
+-- Only a spelling that depth alone makes wrong is too deep, at any depth.
+#guard [33, 5000].all fun depth =>
+  let deep (inside : String) := "".pushn '(' depth |>.replace "(" "Seq(" |> (· ++ inside ++ "".pushn ')' depth)
+  let pair := "".pushn '(' depth |>.replace "(" "Pair(Int," |> (· ++ "Text" ++ "".pushn ')' depth)
+  let pairs := "".pushn '(' depth |>.replace "(" "@Pair(Int," |> (· ++ "Text" ++ "".pushn ')' depth)
+  ["eq[" ++ deep "Int" ++ "]", "seq.at[" ++ deep "@Request" ++ "]", "seq.empty[" ++ pairs ++ "]",
+      "node.make[Pair(Int," ++ pairs ++ "),0]", "node.get[Pair(" ++ deep "Text" ++ ",Bool),1,2]",
+      "node.case[Box(" ++ deep "Text" ++ ")]"].all (fun key =>
+    PrimKey.tooDeep key && (PrimKey.parse key).isNone) &&
+  ["seq.zap[" ++ deep "Int" ++ "]", "zap[" ++ deep "Int" ++ "]", "eq[" ++ "".pushn '(' depth ++ "]",
+      "eq[" ++ deep "Int", "eq[" ++ deep "Int" ++ "]]", "eq[" ++ deep "Zap" ++ "]", "eq[" ++ deep "@Int" ++ "]",
+      "eq[" ++ deep "Int,Int" ++ "]", "eq[" ++ deep "Int" ++ ")]", "eq[" ++ deep "" ++ "]",
+      "eq[" ++ pair ++ "]", "eq[ " ++ deep "Int" ++ "]", "node.make[" ++ deep "Int" ++ ",0]",
+      "node.make[Box(" ++ deep "Int" ++ ")]", "node.make[Box(" ++ deep "Int" ++ "),00]",
+      "node.zap[Box(" ++ deep "Int" ++ "),0]", "int.add[" ++ deep "Int" ++ "]"].all
+    fun key => !PrimKey.tooDeep key
+#guard !PrimKey.tooDeep "eq[Seq(Int)]" && !DataType.tooDeep "Seq(Int)"
 -- A name that begins with a reserved one is another name.
 #guard PrimKey.parse "eq[@Integer]" == some (.eq (.named "Integer"))
 #guard PrimKey.parse "eq[@inv.Int]" == some (.eq (.named "inv.Int"))

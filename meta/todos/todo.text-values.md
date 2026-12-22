@@ -70,8 +70,10 @@ Carries the first acceptance item of `todo.language-text-values` (2 October
   (one per primitive) and the portable JSON form. Target `Γ` version 9
   (adapter "0.9").
 - Production executor: `Text` slots, and the eight primitives guarded so
-  that `text.at`, `text.slice`, `text.concat`, `text.len`, `eq[Text]` and
-  `text.lt` copy no text; `text.to-bytes` and `text.from-bytes` copy their input for undo.
+  that no text is copied for undo. `text.slice` and `text.concat` write in
+  place, or copy a first input that another value also holds
+  (`todo.seq-read-without-copy`). `text.to-bytes` and `text.from-bytes` build a
+  new value.
   Its corpus has a success case for each primitive and every text fault with
   a hand-written trap and location, and `check_vm_executor_agreement.py` runs
   every text example on both executors.

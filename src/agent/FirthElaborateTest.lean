@@ -1,3 +1,4 @@
+import compiler.Firth.Compile
 import agent.Firth.Agent.ElaborateAdapter
 
 namespace Firth.ElaborateTest
@@ -89,6 +90,72 @@ def main : IO Unit := do
   expectContains "an unknown primitive is a diagnostic, not an acceptance"
     (request ": bad\n  ( -- result:Int^many )\n  prim nope;\n") "\"status\":\"failure\""
   expectContains "a parse error is a diagnostic" (request ": unterminated\n") "\"status\":\"failure\""
+
+  -- Generic words: the instances are checked words, and the words themselves
+  -- are listed apart. A program with none has no such member.
+  let generic := ": id\n  (forall ρ T; ρ a:T -- ρ b:T)\n  ;\n: main\n  ( -- n:Int )\n  1 id;\n"
+  expectContains "an instance is a checked word" (request generic) "\"word\":\"id[Int]\""
+  expectContains "a generic word is listed with its instances" (request generic)
+    "\"generic_words\":[{\"word\":\"id\",\"source_path\":"
+  expectContains "the instances of a generic word" (request generic) "\"instances\":[\"id[Int]\"]"
+  expectMissing "no generic words, no list of them" (request increment) "\"generic_words\""
+  let asking (instances : String) : String :=
+    "{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\": id (forall ρ T; ρ a:T -- ρ b:T) ;\"," ++
+      "\"language_version\":\"0.1\",\"gamma_version\":\"0.14\",\"instances\":" ++ instances ++ "}"
+  expectContains "an instance asked for by name" (asking "[\"id[Text]\"]") "\"word\":\"id[Text]\""
+  -- Spelt otherwise, of no generic word, or with too many types.
+  for bad in ["[\"id[ Text]\"]", "[\"no[Text]\"]", "[\"id[Text,Int]\"]", "[\"id\"]", "[1]", "{}",
+      -- Types that are none, spelt as one is or not.
+      "[\"id[Foo]\"]", "[\"id[@Foo]\"]", "[\"id[Seq]\"]", "[\"id[Seq(Text)]\"]", "[\"id[SeqInt]\"]", "[\"id[Int(Int)]\"]",
+      "[\"id[Seq(World)]\"]", "[\"id[Handle]\"]"] do
+    expectError s!"instances {bad}" (asking bad)
+
+  -- The world, of a word that copies its value itself or through another.
+  let copying (instances : String) : String := (asking instances).replace ": id (forall ρ T; ρ a:T -- ρ b:T) ;"
+    ": dbl (forall ρ T; ρ a:T -- ρ b:T c:T) dup ; : via (forall ρ T; ρ a:T -- ρ b:T c:T) dbl ;"
+  expectContains "a copying word at a type of data" (copying "[\"via[Int]\"]") "\"word\":\"dbl[Int]\""
+  for bad in ["[\"dbl[World]\"]", "[\"via[World]\"]"] do expectError s!"instances {bad}" (copying bad)
+  -- `id[Int]` is `id` at a value that may be copied, whatever a word of the
+  -- source would use it at.
+  expectContains "a wanted instance cannot be made at `Int^linear`"
+    ((asking "[\"id[Int]\"]").replace ": id (forall ρ T; ρ a:T -- ρ b:T) ;"
+      ": id (forall ρ T; ρ a:T -- ρ b:T) ; : f (forall ρ; ρ a:Int^linear -- ρ b:Int^linear) id ;")
+    "firth.linearity.type-argument-usage"
+
+  -- Compiling an instance asked for by name, bound to its source: the source
+  -- names it too, or the words are refused as not its own.
+  let kernel := "{\"request_id\":\"a\",\"entry\":\"id[Int]\",\"checked_words\":[{\"name\":\"id[Int]\"," ++
+    "\"checking_state\":\"checked\",\"proof_state\":\"available\",\"program\":[]}],\"erased_word_types\":[{\"word\":\"id[Int]\",\"type\":" ++
+    "{\"row_variables\":[\"ρ\"],\"input\":{\"row\":\"ρ\",\"items\":[{\"kind\":\"base\",\"name\":\"Int\",\"usage\":\"many\"}]}," ++
+    "\"output\":{\"row\":\"ρ\",\"items\":[{\"kind\":\"base\",\"name\":\"Int\",\"usage\":\"many\"}]}}}]," ++
+    "\"gamma_version\":\"0.14\",\"target_version\":\"0.1\",\"source\":{\"source_path\":\"t\"," ++
+    "\"source_text\":\": id (forall ρ T; ρ a:T -- ρ b:T) ;\",\"language_version\":\"0.1\""
+  match Firth.Compiler.Compile.runRequest (kernel ++ ",\"instances\":[\"id[Int]\"]}}") with
+  | .ok output => if !output.contains "\"status\":\"success\"" then fail s!"an instance was not compiled: {output}"
+  | .error error => fail s!"an instance its source names was refused: {error}"
+  for source in ["}}", ",\"instances\":[\"id[Text]\"]}}", ",\"instances\":[1]}}"] do
+    if (Firth.Compiler.Compile.runRequest (kernel ++ source)) matches .ok _ then
+      fail s!"an instance its source does not name was compiled: {source}"
+
+  -- A local with the name of a word: the word and its line, in a vocabulary
+  -- and by `use` too, and none for a name that would call nothing.
+  let asked (source : String) : String :=
+    "{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":" ++ (Lean.Json.str source).compress ++
+      ",\"language_version\":\"0.1\",\"gamma_version\":\"0.14\"}"
+  let kind := ": kind ( -- r:Int ) 1;\n"
+  let binds := ": a (forall ρ; ρ x:Int -- ρ r:Int) locals { kind } { kind };"
+  let hides (word : String) := "\"hides\":{\"local\":\"kind\",\"word\":\"" ++ word ++ "\",\"source_path\":\"t\",\"line\":1}"
+  expectContains "a local that hides a word" (asked (kind ++ binds)) (hides "kind")
+  expectContains "in a quotation" (asked (kind ++ ": a (forall ρ; ρ x:Int -- ρ r:Int) [ locals { kind } { kind } ] call;")) (hides "kind")
+  -- An outer local already has the name, so the inner one hides no word.
+  let nested := kind ++ ": a (forall ρ; ρ x:Int -- ρ r:Int) locals { kind } { [ kind locals { kind } { kind } ] call };"
+  match Firth.Agent.Elaborate.runRequest (asked nested) with
+  | .ok output => if (output.splitOn "\"hides\"").length != 2 then fail s!"one warning for nested locals: {output}"
+  | .error error => fail s!"nested locals: {error}"
+  expectContains "a top-level word, in a vocabulary" (asked (kind ++ "vocab v { " ++ binds ++ " }")) (hides "kind")
+  expectContains "a word a `use` brings in" (asked ("vocab v { " ++ kind ++ " } use v;\n" ++ binds)) (hides "v.kind")
+  expectMissing "a word only its qualified name calls" (asked ("vocab v { " ++ kind ++ " }\n" ++ binds)) "\"hides\""
+  expectMissing "a local with a name of its own" (asked (kind ++ binds.replace "kind" "other")) "\"hides\""
 
   -- Malformed and stale requests fail closed before elaboration.
   expectError "malformed JSON" "{"
