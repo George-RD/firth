@@ -176,20 +176,19 @@ target `i64` values:
 | `prim text.to-bytes` | `PRIM textToBytes` | `Text -- Seq Int`; the bytes, each from 0 to 255. |
 | `prim text.from-bytes` | `PRIM textFromBytes` | `Seq Int -- Text`; the text with these bytes. An element outside 0 to 255 is a `primitive-fault`. |
 
-The I/O primitives have no source name yet (`todo.world-io`, stage IO-4). Each
-takes the `World` from below its arguments and gives it back below its
+Each I/O primitive takes the `World` from below its arguments and gives it back below its
 results, calls the host once and costs 1:
 
-| Target | Effect |
-| --- | --- |
-| `PRIM ioReadLine` | `World -- World Text Bool`; the next line of standard input with its `\n`, and `true`. A last line without a `\n` is still a line. At the end of input, the empty text and `false`. |
-| `PRIM ioReadAll` | `World -- World Text`; all the standard input that is left. |
-| `PRIM ioWriteOut` | `World Text -- World`; writes the bytes to standard output. |
-| `PRIM ioWriteErr` | `World Text -- World`; writes the bytes to standard error. |
-| `PRIM ioArgCount` | `World -- World Int`; the number of the program's arguments, without its own name. A count not below 2^63 is a `primitive-fault`. |
-| `PRIM ioArg` | `World Int -- World Text Bool`; the argument at an index from 0, and `true`. A negative index, or one at or past the count, gives the empty text and `false`. |
-| `PRIM ioReadFile` | `World Text -- World Text Bool`; the whole contents of the file with this name, and `true`. The empty text and `false` when the name is empty or has a zero byte, or the file does not exist or cannot be read. |
-| `PRIM ioWriteFile` | `World Text Text -- World Bool`; for a name and contents, replaces the whole file, or creates it, and gives `true`. `false`, with nothing changed, when the name is not valid or the file cannot be written. |
+| Source | Target | Effect |
+| --- | --- | --- |
+| `prim io.read-line` | `PRIM ioReadLine` | `World -- World Text Bool`; the next line of standard input with its `\n`, and `true`. A last line without a `\n` is still a line. At the end of input, the empty text and `false`. |
+| `prim io.read-all` | `PRIM ioReadAll` | `World -- World Text`; all the standard input that is left. |
+| `prim io.write-out` | `PRIM ioWriteOut` | `World Text -- World`; writes the bytes to standard output. |
+| `prim io.write-err` | `PRIM ioWriteErr` | `World Text -- World`; writes the bytes to standard error. |
+| `prim io.arg-count` | `PRIM ioArgCount` | `World -- World Int`; the number of the program's arguments, without its own name. A count not below 2^63 is a `primitive-fault`. |
+| `prim io.arg` | `PRIM ioArg` | `World Int -- World Text Bool`; the argument at an index from 0, and `true`. A negative index, or one at or past the count, gives the empty text and `false`. |
+| `prim io.read-file` | `PRIM ioReadFile` | `World Text -- World Text Bool`; the whole contents of the file with this name, and `true`. The empty text and `false` when the name is empty or has a zero byte, or the file does not exist or cannot be read. |
+| `prim io.write-file` | `PRIM ioWriteFile` | `World Text Text -- World Bool`; for a name and contents, replaces the whole file, or creates it, and gives `true`. `false`, with nothing changed, when the name is not valid or the file cannot be written. |
 
 Texts are bytes throughout: nothing is decoded, and `\r` is an ordinary byte.
 

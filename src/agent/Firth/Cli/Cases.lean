@@ -100,7 +100,7 @@ structure Case where
   entry : String
   stack : Json
   /-- The world the entry is run over; `none` for a case with a stack. -/
-  world : Option Firth.World.State := none
+  world : Option Firth.World.State
   fuel : Nat
   expect : Expectation
   deriving Inhabited
@@ -173,10 +173,10 @@ private def decodeExpectedWorld (label : String) (start : Firth.World.State) (wi
     (["stdout", "stderr", "files", "stdin_rest"] ++ if withStatus then ["status"] else [])
   let status ← match member value "status" with
     | none => pure 0
-    | some given => match asInt? given with
-      | some n => if 0 ≤ n && n ≤ 63 then pure n.toNat
-          else fail s!"{label}.status: expected an integer from 0 to 63"
-      | none => fail s!"{label}.status: expected an integer from 0 to 63"
+    | some given =>
+        let n := (asInt? given).getD (-1)
+        if 0 ≤ n && n ≤ 63 then pure n.toNat
+        else fail s!"{label}.status: expected an integer from 0 to 63"
   let text (key : String) (default : List UInt8) : Except String (List UInt8) :=
     match member value key with
     | none => pure default
@@ -187,8 +187,10 @@ private def decodeExpectedWorld (label : String) (start : Firth.World.State) (wi
         let state ← Firth.Agent.decodeWorldJson label
           ((Firth.Agent.worldJson noWorld).setObjVal! "files" files)
         pure state.files
-  pure ({ start with stdout := ← text "stdout" [], stderr := ← text "stderr" [], files,
-          stdin := ← text "stdin_rest" start.stdin }, status)
+  let stdout ← text "stdout" []
+  let stderr ← text "stderr" []
+  let stdin ← text "stdin_rest" start.stdin
+  pure ({ start with stdin := stdin, files := files, stdout := stdout, stderr := stderr }, status)
 
 /-- Decodes one case. -/
 private def decodeCase (dir : String) (defaultSource : Option String) (legacy : Bool)
@@ -268,7 +270,7 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
   let (name, generated) ← match ← str s!"{label}.name" (member value "name") with
     | some name => pure (name, false)
     | none => pure (s!"{source.take 256} {entry.take 256} {(Firth.Cli.Pipeline.printable shown.compress).take 256}", true)
-  pure ({ name, source, entry, stack, fuel, expect }, generated)
+  pure ({ name, source, entry, stack, world, fuel, expect }, generated)
 
 /-- Decodes a case file's text. `dir` is the case file's directory, as a path
 from the current directory. -/

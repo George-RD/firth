@@ -3377,12 +3377,26 @@ def runElaboratorDiagnosticTests : IO Unit := do
   match elaboratePipeline pipelineContext mixedUsages agentConfig with
   | .success _ => pure ()
   | .failure envelopes => fail s!"mixed usages: refused: {envelopes.map encode}"
-  let bottomFirst : Firth.Elaborator.EffectEnv := { primitive := fun name =>
+  let reversed (name : String) :=
     (Elaborate.gammaErasure.primitive name).map fun signature =>
-      { signature with input := signature.input.reverse, output := signature.output.reverse } }
+      { signature with input := signature.input.reverse, output := signature.output.reverse }
+  let bottomFirst : Firth.Elaborator.EffectEnv := { primitive := reversed }
   match elaboratePipeline pipelineContext mixedUsages { agentConfig with erasureEnv := bottomFirst } with
   | .success _ => fail "mixed usages: the planted signatures, bottom first, were not caught"
   | .failure _ => pure ()
+  -- What the checker says about the likeliest mistakes: a branch that leaves
+  -- the text of an unfinished read, and operands above the `World` in the
+  -- wrong place. Every output of `prim io.read-line` is told apart by type.
+  for (body, message) in [
+      ("prim io.read-line [ prim io.write-out ] [ ] if",
+        "The true branch takes the Text output of `prim io.read-line` and the World^linear output of `prim io.read-line` from below the `if` and leaves the result of `prim io.write-out`; the false branch leaves nothing."),
+      ("prim io.read-line [ \"x\" prim io.write-out prim io.write-out ] [ drop ] if",
+        "`io.write-out` gets a linear value for an input that takes a `^many` one.")] do
+    match elaboratePipeline pipelineContext s!": g ( w:World^linear -- w:World^linear ) {body} ;" agentConfig with
+    | .success _ => fail s!"{body}: accepted"
+    | .failure envelopes =>
+        unless envelopes.any (fun envelope => ((encode envelope).splitOn message).length > 1) do
+          fail s!"{body}: expected {message}, got {envelopes.map encode}"
   let listsEvery (label emitted : String) : IO Unit := do
     for name in everyPrimitive do
       unless emitted.contains s!"`prim {name}`" do

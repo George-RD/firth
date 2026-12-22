@@ -259,10 +259,17 @@ def literalType : Firth.Elaborator.Literal → Option AType
   | .boolean _ => some .bool
   | _ => none
 
-private def resultLabels (operation : String) (names : List String) : List String :=
-  match names with
+/-- A label for each result of an operation. One of several is told apart by
+its name, or by its type where the operation gives it none: no primitive
+leaves two values of one type. -/
+private def resultLabels (operation : String) (values : List (String × Option AType)) :
+    List String :=
+  match values with
   | [_] => [s!"the result of {operation}"]
-  | _ => names.map (s!"the output `{·}` of {operation}")
+  | _ => values.map fun (name, type) => match name, type with
+    | "", some type => s!"the {renderType type} output of {operation}"
+    | "", none => s!"an output of {operation}"
+    | _, _ => s!"the output `{name}` of {operation}"
 
 private def ownValues (walk : Walk) : List String :=
   (walk.stack.takeWhile (·.own)).reverse.map (·.label)
@@ -344,13 +351,13 @@ mutual
               .called (called context walk s!"`{name}`" described inputs.length span) else
             let (taken, after) := take walk s!"`{name}`" described inputs.length (some span)
             let walk := noteMisread after taken (inputs.map (·.2))
-            .next (pushResults context walk s!"`{name}`" ((resultLabels s!"`{name}`" (outputs.map (·.1))).zip (outputs.map (some ·.2))) taken span)
+            .next (pushResults context walk s!"`{name}`" ((resultLabels s!"`{name}`" (outputs.map fun output => (output.1, some output.2))).zip (outputs.map (some ·.2))) taken span)
         | none => match context.external name with
           | some (inputs, outputs) =>
               if span.start.offset == context.target then
                 .called (called context walk s!"`{name}`" [] inputs span) else
               let (taken, walk) := take walk s!"`{name}`" [] inputs
-              .next (pushResults context walk s!"`{name}`" ((resultLabels s!"`{name}`" (List.replicate outputs "")).map (·, none)) taken span)
+              .next (pushResults context walk s!"`{name}`" ((resultLabels s!"`{name}`" (List.replicate outputs ("", none))).map (·, none)) taken span)
           | none => .lost
     | .primitive name span => match context.primitive name with
         | some (inputs, outputs) =>
@@ -362,7 +369,7 @@ mutual
               .called (called context walk operation described inputs.length span) else
             let (taken, after) := take walk operation described inputs.length (some span)
             let walk := noteMisread after taken inputs
-            .next (pushResults context walk operation ((resultLabels operation (List.replicate outputs.length "")).zip (outputs.map some)) taken span)
+            .next (pushResults context walk operation ((resultLabels operation (outputs.map fun output => ("", some output))).zip (outputs.map some)) taken span)
         | none => .lost
     | .locals names body _ =>
         let (taken, inner) := take walk "`locals`" [] names.length

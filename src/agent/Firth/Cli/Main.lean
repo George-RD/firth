@@ -538,13 +538,14 @@ structure Cache where
 
 /-- Runs the three executors on one case that compiled, and judges it. -/
 def runExecutors (vm : String) (compiled elaboration : Json) (case : Cases.Case) : IO Outcome := do
-  if case.world.isSome then
-    if !takesWorld elaboration case.entry then
-      return .failed s!"invalid case: `{case.entry}` does not take the World, so the case needs a `stack`, not a `world`"
-    if let .error error := programType elaboration case.entry then
-      return .failed s!"invalid case: {error}"
-  else if takesWorld elaboration case.entry then
-    return .failed s!"invalid case: `{case.entry}` takes the World, so the case needs a `world`, not a `stack`"
+  let invalid : Option String := match case.world, takesWorld elaboration case.entry with
+    | some _, false => some s!"`{case.entry}` does not take the World, so the case needs a `stack`, not a `world`"
+    | none, true => some s!"`{case.entry}` takes the World, so the case needs a `world`, not a `stack`"
+    | none, false => none
+    | some _, true => match programType elaboration case.entry with
+      | .ok _ => none
+      | .error error => some error
+  if let some error := invalid then return .failed s!"invalid case: {error}"
   let stack ← if case.world.isSome then pure [] else
     match initialValues case.stack >>= validateInitialStack elaboration case.entry with
     | .ok stack => pure stack

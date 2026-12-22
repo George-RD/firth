@@ -753,6 +753,9 @@ private def erasureExplanation (code name : String) (params : Json) : String × 
         "Use the local before running that quotation, or pass the value through the stack explicitly. Quotations written inline with a fixed effect, like `[ 1 prim + ] call`, are fine.")
   | "firth.name.unresolved-effect" =>
       (s!"`prim {name}` is not a primitive.", availablePrimitives)
+  | "firth.linearity.usage-mismatch" =>
+      (s!"`{name}` gets a linear value for an input that takes a `^many` one.",
+        "The value is one that must be used exactly once, usually the `World`, in the place of another. Check the order of the values before it: an `io` primitive takes the `World` from below its other inputs.")
   | "firth.linearity.copy" =>
       let first := match (params.getObjValAs? Nat "first_line").toOption,
           (params.getObjValAs? Nat "first_column").toOption with

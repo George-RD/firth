@@ -369,9 +369,18 @@ which holds the image, `$2` the VM and the rest the VM's arguments. The image
 is opened and the directory removed before the VM starts, so nothing is left
 behind however the run ends. The VM then takes the shell's place, with
 `firth`'s own standard input, output and error. 125 says the image could not
-be opened; a program's own status is at most 63. -/
+be opened; a program's own status is at most 63.
+
+A closed standard output is replaced by a pipe that nobody reads: Rust's
+start-up would open `/dev/null` there, and the program's output would be lost
+with status 0. A write to the pipe fails, so the VM ends with 141, and a
+program that writes nothing keeps its status. (The test copies the stream to
+another number, since `dash` lets `>&1` pass when 1 is closed.) -/
 def programScript : String :=
-  "exec 3<\"$1/image\" || exit 125\nrm -rf -- \"$1\"\nvm=$2\nshift 2\nexec \"$vm\" \"$@\"\n"
+  "exec 3<\"$1/image\" || exit 125\n" ++
+  "if ! (: 4>&1) 2>/dev/null; then\n" ++
+  "  mkfifo -- \"$1/closed\" && exec 4<>\"$1/closed\" 1>\"$1/closed\" 4>&- || exit 125\nfi\n" ++
+  "rm -rf -- \"$1\"\nvm=$2\nshift 2\nexec \"$vm\" \"$@\"\n"
 
 /-- Runs a compiled program with `firth-vm exec` on the process's own streams
 and returns its exit status. Nothing limits it but `--fuel`: a program may

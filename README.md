@@ -124,8 +124,8 @@ eval README.
   Programs of several files work through `import` and `export`
   (`dec.multi-file-imports`), and `stdlib/core.firth` is not loaded
   automatically.
-- No text, characters, file or network I/O, or `send` on the executable
-  path. Source refinement annotations are rejected rather than checked.
+- Input and output is standard streams, arguments and whole files; there is no
+  network. Source refinement annotations are rejected rather than checked.
 - Non-tail recursion deeper than 256 frames traps on the VM.
 - No package manager, general standard library or language server.
 - Goals S2 (sustained differential fuzzing), S3 (live patching), S4 (a
