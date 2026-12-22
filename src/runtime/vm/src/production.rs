@@ -31,7 +31,7 @@ pub const DEFAULT_PRODUCTION_MAX_FRAMES: usize = 1 << 20;
 /// slots at their final size, not counting the bytes of sequences or
 /// composed quotations, which are bounded only by the allocator. A larger
 /// stack stops with `ProductionLimit::Stack`. A run measured to that stop
-/// peaked at about 100 MB resident, and at about 400 MB when its report
+/// peaked at about 68 MB resident, and at about 360 MB when its report
 /// writes the final stack out as `Value`s.
 pub const DEFAULT_PRODUCTION_MAX_STACK: usize = 1 << 22;
 
@@ -120,8 +120,8 @@ pub struct ProductionReport {
     /// the whole value when a primitive writes to one that is held elsewhere
     /// too (`set`, `push`, the lower operand of `concat`), and the slice when
     /// `slice` cuts such a value. An item that is itself a text, a sequence or
-    /// a unit counts as 16 bytes, the size of the reference that is copied. Copying or reading a
-    /// value (`DUP`, `PICK`, a literal, a capture) shares it and adds zero,
+    /// a unit counts as 16 bytes, the size of the reference that is copied.
+    /// Copying or reading a value (`DUP`, `PICK`, a literal, a capture) shares it and adds zero,
     /// and so does writing to a value held once. Not counted: the bytes a
     /// primitive reads or writes to build its result, the lists of captures
     /// and code ranges that `COMPOSE` copies when it extends a shared

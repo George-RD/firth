@@ -1309,12 +1309,12 @@ fn vm_run_refuses_mixed_or_unknown_executor_members() {
     assert_eq!(member_str(&trap, "trap"), "stack-fault");
 }
 
-/// The documented default budgets (32 MiB of frames, 160 MiB of slots at
+/// The documented default budgets (32 MiB of frames, 64 MiB of slots at
 /// their final size) rest on these sizes.
 #[test]
 fn production_frames_and_slots_have_the_documented_sizes() {
     assert!(core::mem::size_of::<ProdFrame>() <= 32);
-    assert!(core::mem::size_of::<ProdSlot>() <= 40);
+    assert!(core::mem::size_of::<ProdSlot>() <= 16);
 }
 
 const VERIFICATION: &str = "{\"schema\":\"firth.vm-verification.v1\",\
