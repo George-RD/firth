@@ -84,7 +84,8 @@ The work lands in five stages; this todo stays open until the last.
     "Real host"). Telling needs code that runs before Rust's runtime, which
     the crate's `forbid(unsafe_code)` rules out.
   - `ioWriteFile` does not `fsync`, loses access control lists and extended
-    attributes, and a killed run can leave `.firth-<process>-<n>.tmp`.
+    attributes, gives the old group's permissions to the new file's group
+    where the two differ, and a killed run can leave `.firth-<process>-<n>.tmp`.
 - IO-3, the compiler proof: `Target.Value.world` carries the state in the Lean
   target semantics (its image bytes stay the one marker byte), which now has
   the eight primitives. `ValRel` relates a `World` to one with the same state,
