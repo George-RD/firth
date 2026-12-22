@@ -135,6 +135,8 @@ private def refusals : List Refusal :=
     ⟨g "Option match { some { x } { x 1 prim + } none [ 0 ] }", "firth.syntax.arm-body", "{", ["`{` does not start"]⟩,
     ⟨g "Option match { some { drop } none [ 0 ] }", "firth.syntax.arm-body", "{", ["`some [ ... ]`"]⟩,
     ⟨g "Option match { some { _ } [ 1 ] none [ 0 ] }", "firth.syntax.arm-binder-names", "{ _ }", ["`_`", "does not use is dropped"]⟩,
+    ⟨g "Option match { some { drop } [ 1 ] none [ 0 ] }", "firth.syntax.arm-binder-names", "{ drop }", ["`drop`", "no word of the language"]⟩,
+    ⟨g "Option match { some { true } [ 1 ] none [ 0 ] }", "firth.syntax.arm-binder-names", "{ true }", ["`true`"]⟩,
     ⟨g "Option match { some { 5 } [ 1 ] none [ 0 ] }", "firth.syntax.arm-binder-names", "{ 5 }", ["`5`"]⟩,
     ⟨c "Color match { red [ 1 ]; green [ 2 ]; blue [ 3 ] }", "firth.syntax.arm-separator", ";", ["Leave it out"]⟩,
     ⟨g "Option match { some { x } [ x ]; none [ 0 ] }", "firth.syntax.arm-separator", ";", ["Leave it out"]⟩,
@@ -233,7 +235,7 @@ private def refusals : List Refusal :=
     ⟨option ++ ": f (forall ρ; ρ o:Option World -- ρ) drop ;", "firth.type.unknown-type", "Option World", ["not data"]⟩,
     ⟨"record Pair A B { a:A b:B } : f (forall ρ; ρ p:Pair Int -- ρ) drop ;", "firth.type.unknown-type", "Pair Int", ["`Pair` takes 2 arguments"]⟩,
     ⟨option ++ ": f (forall ρ; ρ o:Seq Option Int -- ρ) drop ;", "firth.type.unknown-type", "Seq Option Int", ["`Seq (Option Int)`"]⟩,
-    ⟨": f (forall ρ; ρ o:Seq Text -- ρ) drop ;", "firth.type.unknown-type", "Seq Text", ["a type this program declares with `record` or `variant`"]⟩,
+    ⟨": f (forall ρ; ρ o:Seq World -- ρ) drop ;", "firth.type.unknown-type", "Seq World", ["a sequence holds data"]⟩,
     -- Types next to each other in a report.
     ⟨"record Pair A B { a:A b:B } : f (forall ρ; ρ p:Pair Int Text -- ρ p:Pair Int Text) dup ;", "firth.type.declared-effect-mismatch", "(forall ρ; ρ p:Pair Int Text -- ρ p:Pair Int Text)",
       ["leaves ρ Pair Int Text but its body leaves ρ (Pair Int Text) (Pair Int Text)."]⟩,
@@ -258,7 +260,6 @@ private def refusals : List Refusal :=
     ⟨g "Option match { some { } none { 0 } }", "firth.syntax.empty-arm-binder", "{ }", ["`some [ ... ]`"]⟩,
     ⟨g "Option match { some { x y } [ x ] none [ 0 ] }", "firth.syntax.arm-binder-names", "{ x y }", ["one value at most", "unpack it in the body"]⟩,
     ⟨g "Option match { some { x:Int } [ x ] none [ 0 ] }", "firth.syntax.arm-binder-names", "{ x:Int }", ["no type"]⟩,
-    ⟨g "Option match { some { drop } [ 0 ] none [ 0 ] }", "firth.syntax.invalid-name", "drop", ["`drop`"]⟩,
     ⟨g "Option match { some [ ] none { x } [ 0 ] }", "firth.type.match-no-payload", "{ x }", ["`none` holds no value", "`none [ ... ]`"]⟩,
     -- A body in braces.
     ⟨g "Option match { some { 1 prim + } none { 0 } }", "firth.syntax.arm-body", "{", ["`some [ ... ]`"]⟩,
@@ -378,6 +379,21 @@ private def refusals : List Refusal :=
     ⟨option ++ s!": deep (forall ρ T; ρ v:T -- ρ) {somes 32} Option.some drop ;", "firth.type.type-size", "Option.some", ["`Option.some` in `deep`"]⟩,
     ⟨option ++ s!": deep (forall ρ T; ρ v:T -- ρ) {somes 20} drop ;\n: f (forall ρ; ρ -- ρ) 1 {somes 20} deep ;", "firth.type.type-size", "deep",
       ["The call of `deep` in `f` leads to `Option.some` in `deep`"]⟩,
+    -- 32 deep is allowed and is what `deep` is called at: what it makes is not.
+    ⟨option ++ s!": deep (forall ρ T; ρ v:T -- ρ) Option.some drop ;\n: f (forall ρ; ρ -- ρ) 1 {somes 32} deep ;", "firth.type.type-size", "deep",
+      ["The call of `deep` in `f` leads to `Option.some` in `deep`"]⟩,
+    -- The primitives that take any type of data.
+    ⟨": f (forall ρ; ρ -- ρ) prim seq.empty drop ;", "firth.type.undetermined-type-argument", "prim seq.empty", ["the `T` of `prim seq.empty` in `f`"]⟩,
+    ⟨": f (forall ρ; ρ xs:Seq Text -- ρ ys:Seq Text) 1 prim seq.push ;", "firth.type.primitive-input-mismatch", "prim seq.push", ["`1` (Int)", "takes there (Text)"]⟩,
+    ⟨": f (forall ρ; ρ xs:Seq Text -- ρ y:Int) 0 prim seq.at ;", "firth.type.declared-effect-mismatch", "(forall ρ; ρ xs:Seq Text -- ρ y:Int)", ["leaves ρ Text"]⟩,
+    ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ b:Bool) 1 prim = ;", "firth.type.primitive-input-mismatch", "prim =", ["takes Item, Item"]⟩,
+    ⟨option ++ ": f (forall ρ; ρ a:Option Int b:Option Text -- ρ b:Bool) prim = ;", "firth.type.primitive-input-mismatch", "prim =", ["(Option Text)", "takes there (Option Int)"]⟩,
+    ⟨": f (forall ρ; ρ x:Int b:Bool -- ρ r:Bool) prim = ;", "firth.type.primitive-input-mismatch", "prim =", ["takes Int, Int"]⟩,
+    ⟨": f (forall ρ; ρ q:[ -- ] -- ρ b:Bool) dup prim = ;", "firth.type.quotation-type-argument", "prim =", ["This primitive takes only data"]⟩,
+    ⟨": f (forall ρ; ρ v:World^linear w:World^linear -- ρ b:Bool) prim = ;", "firth.linearity.usage-mismatch", "prim =", []⟩,
+    ⟨": same (forall ρ T; ρ a:T b:T -- ρ b:Bool) prim = ;\n: f (forall ρ; ρ v:World^linear w:World^linear -- ρ b:Bool) same ;", "firth.type.non-data-type-argument", "same", ["a primitive that takes only data (main.firth:1:"]⟩,
+    ⟨": one (forall ρ T; ρ a:T -- ρ b:Seq T) prim seq.empty swap prim seq.push ;\n: f (forall ρ; ρ w:World^linear -- ρ n:Int) one prim seq.len ;", "firth.type.non-data-type-argument", "one", ["`Seq (World^linear)`"]⟩,
+    ⟨": f (forall ρ T; ρ a:T b:T -- ρ b:Bool) prim < ;", "firth.type.primitive-input-mismatch", "prim <", ["`T` stands for whatever type a caller chooses"]⟩,
     ⟨option ++ s!": g (forall ρ T; ρ o:{optionsOf 33 "T"} -- ρ) drop ;", "firth.type.type-size", optionsOf 33 "T", ["The type of `o` in the stack effect of `g` is too large"]⟩,
     ⟨option ++ s!": g (forall ρ T; ρ f:[ ρ x:T -- ρ o:{optionsOf 33 "T"} ] v:T -- ρ) drop drop ;", "firth.type.type-size", s!"[ ρ x:T -- ρ o:{optionsOf 33 "T"} ]", ["The type of `f`"]⟩,
     ⟨pairs ++ s!": f (forall ρ; ρ -- ρ) 1 {packs 9} [ {packs 1} drop ] call ;", "firth.type.type-size", "Pair.pack", ["`Pair.pack` in `f`"]⟩,
@@ -538,6 +554,24 @@ private def runLoweringTests : IO Unit := do
   -- and no arm follows them.
   expectEq (← programsOf (option ++ ": match (forall ρ; ρ -- ρ) ; : record (forall ρ; ρ -- ρ) ; : f (forall ρ; ρ a:Int o:Option Int -- ρ n:Int) record match swap swap Option match { some [ prim + ] none [ ] } ;")).getLast?
     (some ("f", "record match swap swap dup prim:node.case[Option(Int)] 1 prim:< [ prim:node.get[Option(Int),0,0] prim:+ ] [ drop ] if")) "words named `match` and `record`"
+  -- The primitives that take any type of data, at the type each is used at.
+  one ": f (forall ρ; ρ a:Int b:Int -- ρ b:Bool) prim = ;" "prim:="
+  one ": f (forall ρ; ρ a:Bool b:Bool -- ρ b:Bool) prim = ;" "prim:eq[Bool]"
+  one ": f (forall ρ; ρ a:Text b:Text -- ρ b:Bool) prim = ;" "prim:text.eq"
+  one (item ++ ": f (forall ρ; ρ a:Item b:Item -- ρ b:Bool) prim = ;") "prim:eq[@Item]"
+  one (option ++ ": f (forall ρ; ρ a:Option Int b:Option Int -- ρ b:Bool) prim = ;") "prim:eq[@Option(Int)]"
+  one (item ++ ": f (forall ρ; ρ a:Seq Item b:Seq Item -- ρ b:Bool) prim = ;") "prim:eq[Seq(@Item)]"
+  one ": f (forall ρ; ρ xs:Seq Int i:Int -- ρ x:Int) prim seq.at ;" "prim:seq-int.at"
+  one ": f (forall ρ; ρ xs:Seq Bool -- ρ n:Int) prim seq.len ;" "prim:seq-bool.len"
+  one (item ++ ": f (forall ρ; ρ i:Item -- ρ xs:Seq Item) prim seq.empty swap prim seq.push ;")
+    "prim:seq.empty[@Item] swap prim:seq.push[@Item]"
+  one ": f (forall ρ; ρ xs:Seq (Seq Int) i:Int x:Seq Int -- ρ ys:Seq (Seq Int)) prim seq.set ;" "prim:seq.set[Seq(Int)]"
+  one ": f (forall ρ; ρ xs:Seq Text -- ρ ys:Seq Text) 0 1 prim seq.slice ;" "0 1 prim:seq.slice[Text]"
+  one ": f (forall ρ; ρ xs:Seq Text ys:Seq Text -- ρ zs:Seq Text) prim seq.concat ;" "prim:seq.concat[Text]"
+  -- In a quotation, and in each instance of a generic word.
+  one ": f (forall ρ; ρ a:Text b:Text -- ρ b:Bool) [ prim = ] call ;" "[ prim:text.eq ] call"
+  expectEq (← programsOf (item ++ ": same (forall ρ T; ρ a:T b:T -- ρ b:Bool) prim = ;\n: f (forall ρ; ρ i:Item -- ρ b:Bool c:Bool) dup same 1 2 same ;"))
+    [("same[@Item]", "prim:eq[@Item]"), ("same[Int]", "prim:="), ("f", "dup same[@Item] 1 2 same[Int]")] "an equality in a generic word"
   -- `V.is-c` takes the value and compares its case.
   one (color ++ ": f (forall ρ; ρ c:Color -- ρ b:Bool) Color.is-red ;") "prim:node.case[Color] 0 prim:="
   one (color ++ ": f (forall ρ; ρ c:Color -- ρ b:Bool) Color.is-blue ;") "prim:node.case[Color] 2 prim:="
@@ -587,26 +621,42 @@ private def runLoweringTests : IO Unit := do
   -- A file with only types is a library.
   expectEq (← programsOf item) [] "a file of types"
 
-/-- The instances of the types a program uses, in its files. -/
-private def instancesOf (files : List (String × String)) : IO (List (String × List TypeInstance)) :=
+/-- A declaration of the kernel: its name, and its cases with their fields and
+the spelling of each field's type. -/
+private abbrev Declared := String × List (String × List (String × String))
+
+private def declared (decls : Firth.Interpreter.Decls) : List Declared :=
+  decls.map fun type => (type.name, type.cases.map fun «case» =>
+    («case».name, «case».fields.map fun (name, held) => (name, held.render)))
+
+/-- The instances of the types a program uses, in its files, which the kernel
+finds well formed together. -/
+private def instancesOf (files : List (String × String)) : IO (List (String × List Declared)) :=
   match built files with
-  | .ok programs => pure (programs.map fun (source, program) => (source.path, program.instances))
+  | .ok programs => do
+      expectEq (Firth.Interpreter.Decls.fault? (programs.flatMap (·.2.instances))) none "the declarations a program carries"
+      pure (programs.map fun (source, program) => (source.path, declared program.instances))
   | .error reports => fail s!"refused: {repr reports}"
 
 private def runInstanceTests : IO Unit := do
-  let one (text : String) (expected : List TypeInstance) : IO Unit := do
+  let one (text : String) (expected : List Declared) : IO Unit := do
     expectEq (← instancesOf [("main.firth", text)]) [("main.firth", expected)] text
-  let optionOf (name held : String) : TypeInstance := ⟨s!"Option({name})", [("some", [("value", held)]), ("none", [])]⟩
+  let optionOf (name held : String) : Declared := (s!"Option({name})", [("some", [("value", held)]), ("none", [])])
   -- The declaration in `dec.declared-data`, with what it holds.
   one ("variant Tree T { leaf:T node:Seq (Tree T) } : f (forall ρ; ρ t:Tree Int -- ρ) drop ;")
-    [⟨"Tree(Int)", [("leaf", [("value", "Int")]), ("node", [("value", "Seq(@Tree(Int))")])]⟩]
+    [("Tree(Int)", [("leaf", [("value", "Int")]), ("node", [("value", "Seq(@Tree(Int))")])])]
   -- A generic word's types are those of its instances, and no more.
   one (option ++ ": wrap (forall ρ T; ρ x:T -- ρ o:Option T) Option.some ; : f (forall ρ; ρ -- ρ) 1 wrap drop \"a\" wrap wrap drop ;")
     [optionOf "Int" "Int", optionOf "Text" "Text", optionOf "@Option(Text)" "@Option(Text)"]
   one (option ++ ": wrap (forall ρ T; ρ x:T -- ρ o:Option T) Option.some ;") []
   one "variant Sw A B { stop:A turn:Sw B A } : f (forall ρ; ρ s:Sw Int Bool -- ρ) drop ;"
-    [⟨"Sw(Int,Bool)", [("stop", [("value", "Int")]), ("turn", [("value", "@Sw(Bool,Int)")])]⟩,
-     ⟨"Sw(Bool,Int)", [("stop", [("value", "Bool")]), ("turn", [("value", "@Sw(Int,Bool)")])]⟩]
+    [("Sw(Int,Bool)", [("stop", [("value", "Int")]), ("turn", [("value", "@Sw(Bool,Int)")])]),
+     ("Sw(Bool,Int)", [("stop", [("value", "Bool")]), ("turn", [("value", "@Sw(Int,Bool)")])])]
+  -- A field of a generic word's parameter that is a sequence of any data.
+  let stack (at_ : String) := "record Stack T { items:Seq T } : clear (forall ρ T; ρ s:Stack T -- ρ) Stack.items drop ;" ++
+    s!" : f (forall ρ; ρ s:Stack {at_} -- ρ) clear ;"
+  one (stack "Text") [("Stack(Text)", [("pack", [("items", "Seq(Text)")])])]
+  one (stack "(Seq Int)") [("Stack(Seq(Int))", [("pack", [("items", "Seq(Seq(Int))")])])]
   -- 32 deep is allowed and 33 is not, as the kernel has it.
   let deep (depth : Nat) : String :=
     let type := (List.range (depth - 1)).foldl (fun type _ => s!"Option ({type})") "Option Int"
@@ -665,12 +715,20 @@ private def runSizeTests : IO Unit := do
       s!"variant Pm {" ".intercalate params} \{ stop:Al {" ".intercalate params} swp:Pm {swap params} rot:Pm {around params} }", f]) ["firth.type.recursion-limit"]
   -- The declaration that takes the steps is named, not the first of the file.
   let turning := (List.range 12).map fun i => s!"A{i}"
-  match built [("main.firth", lines ["record Inn { f:Int }",
-      s!"record Rec \{ go:Cy {" ".intercalate (List.replicate 6 "Rec" ++ List.replicate 6 "Int")} }",
-      s!"variant Cy {" ".intercalate turning} \{ stop:Al {" ".intercalate turning} swp:Cy {swap turning} rot:Cy {around turning} mix:Cy {" ".intercalate ("A0" :: "A0" :: turning.drop 2)} }",
-      s!"record Al {" ".intercalate turning} \{ {" ".intercalate (turning.map fun name => s!"f{name}:{name}")} }", f])] with
-  | .error reports => expectEq (reports.map fun report => (report.code, report.text)) [("firth.type.recursion-limit", "Cy")] "the costly declaration"
-  | .ok _ => fail "a costly declaration was accepted"
+  let asks := s!"record Rec \{ go:Cy {" ".intercalate (List.replicate 6 "Rec" ++ List.replicate 6 "Int")} }"
+  let costly := [s!"variant Cy {" ".intercalate turning} \{ stop:Al {" ".intercalate turning} swp:Cy {swap turning} rot:Cy {around turning} mix:Cy {" ".intercalate ("A0" :: "A0" :: turning.drop 2)} }",
+      s!"record Al {" ".intercalate turning} \{ {" ".intercalate (turning.map fun name => s!"f{name}:{name}")} }"]
+  let blamed (files : List (String × String)) (name : String) : IO Unit := do
+    match built files with
+    | .error reports =>
+        let found := reports.map fun report => (report.file, report.code, report.text)
+        expectEq found [("main.firth", "firth.type.recursion-limit", name)] "the costly declaration"
+    | .ok _ => fail "a costly declaration was accepted"
+  blamed [("main.firth", lines (["record Inn { f:Int }", asks] ++ costly ++ [f]))] "Cy"
+  -- An imported one, through the declaration of this file that leads to it.
+  let library := lines (["export Cy Al;"] ++ costly)
+  expectEq (built [("lib.firth", library)]).isOk true "the costly declaration alone"
+  blamed [("main.firth", lines ["import \"lib.firth\";", "record Inn { f:Int }", asks, f]), ("lib.firth", library)] "Rec"
   for order in [id, List.reverse] do
     each "a chain of 200 records" (lines (order ((List.range 200).map fun i =>
       s!"record Rx{i} \{ x:{if i == 0 then "Int" else s!"Rx{i - 1}"} }") ++ [f])) []
@@ -764,9 +822,9 @@ private def runImportTests : IO Unit := do
   match built [c, a, b] with
   | .error reports => fail s!"three files were refused: {repr reports}"
   | .ok programs =>
-      expectEq ((programs.map fun (source, program) => (source.path, program.instances)))
-        [("a.firth", [⟨"Item", [("pack", [("qty", "Int")])]⟩]),
-         ("b.firth", [⟨"Batch", [("pack", [("items", "Seq(@Item)"), ("last", "@Item")])]⟩]),
+      expectEq ((programs.map fun (source, program) => (source.path, declared program.instances)))
+        [("a.firth", [("Item", [("pack", [("qty", "Int")])])]),
+         ("b.firth", [("Batch", [("pack", [("items", "Seq(@Item)"), ("last", "@Item")])])]),
          ("main.firth", [])] "instances of three files"
       expectEq (((programs.map (·.2)).flatMap (·.words)).filterMap fun word =>
           if word.name == "f" then some (programText (toProgram word.program)) else none)
@@ -831,8 +889,8 @@ private def runImportTests : IO Unit := do
   -- A match on an imported generic variant, at a type of this file.
   let library := ("lib.firth", "export Option;\n" ++ option)
   expectEq (← instancesOf [("main.firth", "import \"lib.firth\";\nrecord Mine { x:Int }\n: f (forall ρ; ρ o:Option Mine -- ρ n:Int) Option match { some [ Mine.x ] none [ 0 ] } ;\n"), library])
-    [("lib.firth", [⟨"Option(@Mine)", [("some", [("value", "@Mine")]), ("none", [])]⟩]),
-     ("main.firth", [⟨"Mine", [("pack", [("x", "Int")])]⟩])] "a library type at a type of its importer"
+    [("lib.firth", [("Option(@Mine)", [("some", [("value", "@Mine")]), ("none", [])])]),
+     ("main.firth", [("Mine", [("pack", [("x", "Int")])])])] "a library type at a type of its importer"
 
 /-! ## The last check -/
 
@@ -880,9 +938,8 @@ private def runRecheckTests : IO Unit := do
     match built [("main.firth", text)] with
     | .ok [(_, program)] =>
         let some word := program.words.head? | fail "no word"
-        let keys := keySchemes program.instances
         let env : Env := { Elaborate.gammaTyping with
-          primitive := fun name => (keys.get? name).orElse fun _ => Elaborate.gammaTyping.primitive name }
+          primitive := fun name => (keyScheme? program.instances name).orElse fun _ => Elaborate.gammaTyping.primitive name }
         pure (check env word.scheme (change word.program) word.boundary).isOk
     | _ => fail s!"refused: {text}"
   let field := item ++ ": f (forall ρ; ρ i:Item -- ρ n:Int) Item.id ;"

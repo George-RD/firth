@@ -25,14 +25,6 @@ structure CheckedWord where
   boundary : Span := emptySpan
   deriving Repr, BEq
 
-/-- A declared type at the types a program uses it at: a `TypeDecl` of the
-kernel (`dec.declared-data`). `name` is its canonical name, `Tree(Int)`, and
-each field has the spelling of its type, `Seq(@Tree(Int))`. -/
-structure TypeInstance where
-  name : String
-  cases : List (String × List (String × String))
-  deriving Repr, BEq
-
 /-- The checked words of a file. As `elaborateWith` leaves it, `words` holds
 the generic words too, each checked once for every type; `monomorphise` moves
 those to `generic` and puts their instances in their place. `types` are the
@@ -42,7 +34,7 @@ structure CheckedProgram where
   words : List CheckedWord
   generic : List CheckedWord := []
   types : List DeclaredType := []
-  instances : List TypeInstance := []
+  instances : Firth.Interpreter.Decls := []
   deriving Repr, BEq
 
 inductive PipelineDiagnostic where

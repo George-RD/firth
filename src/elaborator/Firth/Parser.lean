@@ -1157,8 +1157,7 @@ private partial def parseArms (p : Parser) (type : LocatedName) (keyword : Span)
                         .error (err "firth.syntax.arm-binder-names" braces .validation none (some name))
                       else match parseName (bump (bump p)) false with
                         | .ok (bound, span, _) => body opening after (some ({ name := bound, span }, braces))
-                        | .error error => .error <| if error.code == "firth.syntax.invalid-name" then error else
-                            { err "firth.syntax.arm-binder-names" braces .validation none (some name) with
+                        | .error _ => .error { err "firth.syntax.arm-binder-names" braces .validation none (some name) with
                             listed := inside.map (kindText ·.kind) }
           -- `some(v) => ...` and `some v -> ...`, as other languages bind a
           -- payload, and `some => ...`.

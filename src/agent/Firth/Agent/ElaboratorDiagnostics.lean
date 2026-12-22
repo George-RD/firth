@@ -3,6 +3,7 @@ import agent.Firth.Agent.DiagnosticEnvelope
 import elaborator.Firth.Parser
 import elaborator.Firth.Erasure
 import elaborator.Firth.StackEffect
+import elaborator.Firth.KernelTypes
 import elaborator.Firth.Pipeline
 import elaborator.Firth.Monomorphise
 
@@ -75,21 +76,21 @@ private def parseCauseData (error : Firth.Elaborator.ParseError) : Json :=
 private def definitionShape : String :=
   "A definition looks like `: name (forall ρ; ρ n:Int^many -- ρ r:Int^many) body;`."
 
-/-- The base types a source stack effect may declare: the five a literal or a
-pure primitive gives (`Int`, `Bool`, `Seq Int`, `Seq Bool`, `Text`), and
+/-- The language's own types, by constructor: those a literal or a pure
+primitive gives (`Int`, `Bool`, `Text`, and `Seq` of a type of data), and
 `World`, which the I/O primitives take and give back. The kernel's `Unit` is
 not one: no literal or primitive a program can write gives a `Unit` value
 (`dec.source-type-names`). -/
-def sourceTypes : List String :=
-  let types : List Firth.Elaborator.StackEffect.AType :=
-    [.int, .bool, .seq .int, .seq .bool, .text, .con "World" [] .many]
-  types.map Firth.Elaborator.StackEffect.renderType
+def sourceTypes : List String := ["Int", "Bool", "Text", "Seq", "World"]
 
 /-- Every primitive a program can write: the kernel's `surfacePrimitives`,
-the one table the elaborator, the reference and the compiler share. Hints
-list these, so they cannot fall behind the language. -/
+the one table the elaborator, the reference and the compiler share, and the
+families' names (`genericPrimitives`). Hints list these, so they cannot fall
+behind the language. -/
 def languagePrimitives : List String :=
-  Firth.Interpreter.surfacePrimitives.map (·.1)
+  Firth.Interpreter.surfacePrimitives.map (·.1) ++
+    (Firth.Elaborator.genericPrimitives.map (·.1)).filter
+      fun name => !(Firth.Interpreter.surfacePrimitives.map (·.1)).contains name
 
 /-- `languagePrimitives` as a program writes them. -/
 def primitiveList : String :=
@@ -596,9 +597,10 @@ primitive's inputs have no names. `xs i v seq-int.set` is `xs` with element
 `i` replaced by `v`. Only for telling the author; it never decides the
 order. The diagnostic tests check that every such primitive is listed. -/
 def primitiveRoles : String → Option (List String)
-  | "seq-int.set" | "seq-bool.set" => some ["the sequence", "the index", "the new value"]
-  | "seq-int.at" | "seq-bool.at" => some ["the sequence", "the index"]
-  | "seq-int.push" | "seq-bool.push" => some ["the sequence", "the value pushed"]
+  | "seq.set" | "seq-int.set" | "seq-bool.set" => some ["the sequence", "the index", "the new value"]
+  | "seq.at" | "seq-int.at" | "seq-bool.at" => some ["the sequence", "the index"]
+  | "seq.push" | "seq-int.push" | "seq-bool.push" => some ["the sequence", "the value pushed"]
+  | "seq.slice" => some ["the sequence", "the start", "the end"]
   | "text.slice" => some ["the text", "the start", "the end"]
   | "io.write-file" => some ["the World", "the path", "the contents"]
   | _ => none
@@ -1391,6 +1393,10 @@ private def typeArgumentExplanation (inWord : String) (fault : TypeArgumentFault
       if let [type, "case"] := fault.callee.splitOn "#" then
         (s!"Nothing here says which type the {name} of `{type}` in `{type} match`{inWord} is.",
           s!"It is read from the value the match is on. Put the match in a word whose stack effect declares that value, as in `(forall ρ; ρ x:{type} ... -- ...)`, with each argument written out.") else
+      -- Of the primitives only `seq.empty` takes no value that would say.
+      if fault.callee.startsWith "prim " then
+        (s!"Nothing here says which type the {name} of {callee}{inWord} is.",
+          s!"It is read from the values around the call. Make the sequence in a word whose stack effect declares its type, as in `: empty-texts (forall ρ; ρ -- ρ xs:Seq Text) prim seq.empty;`, or give it to a word that declares the type.") else
       -- An operation of a declared type, as `Option.none`.
       if !owner.isEmpty && ((owner.splitOn ".").getLastD "").front.isUpper then
         (s!"Nothing here says which type the {name} of {callee}{inWord} is.",
@@ -1405,10 +1411,14 @@ private def typeArgumentExplanation (inWord : String) (fault : TypeArgumentFault
       (s!"{callee}{inWord} is used with {type} for its {name}, but `{word}` copies or drops a value of that type ({file}:{place.start.line}:{place.start.column}), and a {type} value must be used exactly once.",
         s!"Use a word that passes the value on exactly once on every path, or keep the {type} value on the stack and let a quotation work on it there.")
   | .held word file place holder =>
+      if holder matches .con _ [] _ | .var _ then
+        (s!"{callee}{inWord} is used with {type} for its {name}, but `{word}` gives a value of that type to a primitive that takes only data ({file}:{place.start.line}:{place.start.column}), and a {type} value must be used exactly once.",
+          s!"Keep the {type} value on the stack below the ones the word takes.") else
       (s!"{callee}{inWord} is used with {type} for its {name}, but `{word}` makes or uses `{renderType holder}` ({file}:{place.start.line}:{place.start.column}), and what a type holds is data: a {type} value must be used exactly once, so none can be held.",
         s!"Use a word that passes the value on without putting it in a sequence, a record or a variant, or keep the {type} value on the stack beside them.")
   | .quotation =>
       (s!"{callee}{inWord} would have the quotation type {type} for its {name}.{path}",
+        if fault.callee.startsWith "prim " then "This primitive takes only data: `Int`, `Bool`, `Text`, a sequence, a record or a variant. Run the quotation with `call` and give it the results." else
         s!"A type variable stands for a type of data or for `World`, not for a quotation's type. Declare the input as a quotation, as in `f:[ x:Int -- y:Int ]`, in a word of its own.")
   | .usage =>
       let own := match fault.type with
@@ -1419,10 +1429,11 @@ private def typeArgumentExplanation (inWord : String) (fault : TypeArgumentFault
   | .notData used =>
       if fault.type == some used then
         (s!"{callee}{inWord} would have {type} for its {name}.{path}",
+          if fault.callee.startsWith "prim " then "This primitive takes only data: `Int`, `Bool`, `Text`, a sequence, a record or a variant. Keep the value on the stack below the ones it takes." else
           "A type variable stands for a type of data or for `World`. Write a word that declares this type instead.")
       else
         (s!"{callee}{inWord} would have {type} for its {name}, which makes `{renderType used}`, and that is not a type.{path}",
-          "The argument of a type is data: `Int`, `Bool`, `Text`, a sequence, a record or a variant. A sequence holds `Int`, `Bool`, a record or a variant.")
+          "The argument of a type is data: `Int`, `Bool`, `Text`, a sequence, a record or a variant.")
   | .growing =>
       (s!"{callee}{inWord} is called with {type} for its {name}, on a path that leads back to the same word, so each turn would need the word at a larger type, without end.",
         s!"When a generic word calls itself, directly or through others, each type it passes on must be one of its own type variables alone or a type without any.")
@@ -1501,13 +1512,13 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"`if`{inWord} needs a Bool condition under its two quotations, but the stack before it is {before}.",
         "Write `condition [ then-branch ] [ else-branch ] if`, where the condition is Bool, for example from `prim <` or `prim =`.")
   | "firth.type.unknown-type", _, _ =>
-      let types := s!"The types a stack effect can declare are {listing ((sourceTypes.take 5).map (s!"`{·}`"))}, and `World`, written `World^linear`, for input and output. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`. A word for any type binds a type variable, one capital letter with digits after it if any, as in `(forall ρ T; ρ x:T -- ρ y:T)`, and may declare `Seq T`. A `record` or `variant` that this file declares, or that a file it imports exports, is a type by its name."
+      let types := s!"The types a stack effect can declare are `Int`, `Bool`, `Text`, a sequence of any type of data, as `Seq Int`, `Seq Text` or `Seq (Seq Int)`, and `World`, written `World^linear`, for input and output. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`. A word for any type binds a type variable, one capital letter with digits after it if any, as in `(forall ρ T; ρ x:T -- ρ y:T)`. A `record` or `variant` that this file declares, or that a file it imports exports, is a type by its name."
       let place := match diagnostic.word with
         | some word => s!" in the stack effect of `{word}`"
         | none => ""
       match diagnostic.unknownReason with
       | some .bareSeq =>
-          (s!"`{at_}`{place} needs its element type.", s!"Write `Seq Int` or `Seq Bool`. {types}")
+          (s!"`{at_}`{place} needs its element type.", s!"Write the type of its elements after it, as in `Seq Int`. {types}")
       -- `Seq` is the one constructor that takes an argument.
       | some reason@(.notAdmitted) | some reason@(.wrongArity _) =>
           if !at_.startsWith "Seq" then
@@ -1520,10 +1531,11 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
           let argument := (at_.drop 4).toString
           if reason matches .wrongArity _ then
             (s!"`{at_}`{place} is not a type: `Seq` takes one argument.",
-              if ["Int", "Bool"].contains ((argument.splitOn " ").headD "") then "Write the one type of its elements, as in `Seq Int`."
+              if ["Int", "Bool", "Text"].contains ((argument.splitOn " ").headD "") then "Write the one type of its elements, as in `Seq Int`."
               else s!"An argument that has arguments goes in parentheses: write `Seq ({argument})` if that is the element type.")
           else
-          (s!"`{at_}`{place} is not a type: a sequence holds `Int`, `Bool`, or a type this program declares with `record` or `variant`.", types)
+          (s!"`{at_}`{place} is not a type: a sequence holds data, and the world and quotations are not.",
+            "Pass them on the stack beside the sequence.")
       | some .unknownName | none => (s!"`{at_}`{place} is not a type.", types)
   | "firth.type.unbound-type-variable", _, _ =>
       (s!"`{at_}` in the stack effect{(diagnostic.word.map (s!" of `{·}`")).getD ""} is a type variable that its `forall` does not bind.",

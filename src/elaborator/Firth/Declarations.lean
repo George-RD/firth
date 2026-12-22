@@ -31,10 +31,9 @@ a declared type may not have one. -/
 def effectTypes : List String := ["World"]
 
 /-- `base` with the declared types, each taking as many arguments as its
-declaration has parameters, all of them data, and with `Seq` of one. -/
+declaration has parameters, all of them data. -/
 def typeTable (base : String → Option TypeInfo) (types : List DeclaredType) :
     String → Option TypeInfo := fun name =>
-  let isDeclared (name : String) := types.any (·.key == name)
   match types.find? (·.key == name) with
   | some type => some {
       arity := type.params.length
@@ -42,12 +41,7 @@ def typeTable (base : String → Option TypeInfo) (types : List DeclaredType) :
         | .con head _ _ => !effectTypes.contains head
         | .quotation .. => false
         | .var _ | .mvar .. => true }
-  | none => (base name).map fun info =>
-      if name != "Seq" then info else
-        { info with admits := fun arguments => info.admits arguments ||
-            match arguments with
-            | [.con head _ _] => isDeclared head
-            | _ => false }
+  | none => base name
 
 /-- Whether a declared type is part of `tree`, outside a quotation's type. -/
 private partial def namesDeclared (types : List DeclaredType) : TypeTree → Bool
@@ -323,7 +317,10 @@ def checkTypes (table : String → Option TypeInfo) (types own : List DeclaredTy
       else none
   if !growing.isEmpty then growing else
   match inhabitedTypes types with
-  | .error costly => (((own.find? (·.key == costly)).orElse fun _ => own.head?).map fun type =>
+  | .error costly =>
+      -- An imported one is asked about for a type of this file that leads to it.
+      let leading := (leadingTo types (types.filter (·.key == costly))).headD {}
+      (((own.find? (·.key == costly)).orElse fun _ => (own.find? (leading.contains ·.key)).orElse fun _ => own.head?).map fun type =>
       report "firth.type.recursion-limit" type.name.span type.name.name).toList
   | .ok inhabited => own.filterMap fun type =>
       if inhabited.contains type.key then none

@@ -167,11 +167,11 @@ private def runRefusalTests : IO Unit := do
         "firth.linearity.type-argument-usage", "i"),
       (": i (forall ρ T; ρ a:T -- ρ a:T) ;\n: m (forall ρ; ρ w:World -- ρ w:World) i ;",
         "firth.linearity.type-argument-usage", "i"),
-      -- `T` is `Text`, which makes `Seq Text`.
-      (": n (forall ρ T; ρ a:T f:[ s:Seq T -- ] -- ρ) drop drop ;\n: m (forall ρ; ρ -- ρ) \"a\" [ drop ] n ;",
+      -- `T` is `World`, which makes `Seq World`.
+      (": n (forall ρ T; ρ a:T f:[ s:Seq T -- ] -- ρ a:T) drop ;\n: m (forall ρ; ρ w:World^linear -- ρ w:World^linear) [ drop ] n ;",
         "firth.type.non-data-type-argument", "n"),
       -- The same, one generic word further in: at the call outside both.
-      (": n (forall ρ T; ρ a:T f:[ s:Seq T -- ] -- ρ) drop drop ;\n: o (forall ρ T; ρ a:T -- ρ) [ drop ] n ;\n: m (forall ρ; ρ -- ρ) \"a\" o ;",
+      (": n (forall ρ T; ρ a:T f:[ s:Seq T -- ] -- ρ a:T) drop ;\n: o (forall ρ T; ρ a:T -- ρ a:T) [ drop ] n ;\n: m (forall ρ; ρ w:World^linear -- ρ w:World^linear) o ;",
         "firth.type.non-data-type-argument", "o"),
       -- `T` is itself a `Seq World`, which has no canonical name either: it is
       -- refused as no data type, not as an instance that could not be named.

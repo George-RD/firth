@@ -1986,13 +1986,11 @@ private def runPrimitiveRolesTests : IO Unit := do
           fail s!"primitive roles: `{surface}` repeats an input type beside another but has no roles"
 
 mutual
-  /-- A type as a stack effect writes it, `Seq Int` for a sequence: written
-  out here, not read from the elaborator, so that the comparison with
-  `sourceTypes` does not rest on the code it checks. -/
+  /-- The constructors of a type, `Seq` and `Int` for `Seq Int`: found here,
+  not by the elaborator, so that the comparison with `sourceTypes` does not
+  rest on the code it checks. -/
   private partial def typeBaseNames : Firth.Elaborator.StackEffect.AType → List String
-    | .con name [] _ => [name]
-    | .con name args _ => [name ++ String.join (args.map fun arg =>
-        " " ++ " ".intercalate (typeBaseNames arg))]
+    | .con name args _ => name :: args.flatMap typeBaseNames
     | .quotation input output _ => stackBaseNamesDeep input ++ stackBaseNamesDeep output
     | .mvar _ _ | .var _ => []
   private partial def stackBaseNamesDeep : Firth.Elaborator.StackEffect.AStack → List String
@@ -2015,6 +2013,10 @@ private def writableTypes : List String :=
 program can make. -/
 private def typeListGaps (types : List String) : List String × List String :=
   (writableTypes.filter (!types.contains ·), types.filter (!writableTypes.contains ·))
+
+/-- Types made of `sourceTypes`. -/
+private def acceptedTypes : List String :=
+  ["Int", "Bool", "Text", "Seq Int", "Seq Bool", "Seq Text", "Seq (Seq Int)", "Seq (Seq (Seq Bool))", "World"]
 
 /-- A stack effect may declare exactly the types a program can make a value
 of (`dec.source-type-names`), and the three reports S7 authors got wrong
@@ -2230,49 +2232,43 @@ private def runSourceTypeTests : IO Unit := do
     "`a_b` is not a name: a name cannot contain `_`." "" 1 24
   -- `todo.unknown-base-type`'s program and its three planted types, and
   -- the target spelling `SeqInt`.
-  let typeHint := "The types a stack effect can declare are `Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, and `World`, written `World^linear`, for input and output. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`."
+  let typeHint := "The types a stack effect can declare are `Int`, `Bool`, `Text`, a sequence of any type of data, as `Seq Int`, `Seq Text` or `Seq (Seq Int)`, and `World`, written `World^linear`, for input and output. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`."
   expectReport "a made-up type" ": main\n  (forall ρ; ρ s:Foo^many -- ρ n:Int^many)\n  drop 0 ;"
     "firth.type.unknown-type" "`Foo` in the stack effect of `main` is not a type." typeHint 2 18
   expectReport "Seq alone" ": main\n  (forall ρ; ρ cells:Seq^many -- ρ n:Int^many)\n  drop 0 ;"
     "firth.type.unknown-type" "`Seq` in the stack effect of `main` needs its element type."
-    s!"Write `Seq Int` or `Seq Bool`. {typeHint}" 2 22
+    s!"Write the type of its elements after it, as in `Seq Int`. {typeHint}" 2 22
   expectReport "a sequence of a made-up type" ": main ( s:Seq Foo -- n:Int ) drop 0 ;"
     "firth.type.unknown-type"
-    "`Seq Foo` in the stack effect of `main` is not a type: a sequence holds `Int`, `Bool`, or a type this program declares with `record` or `variant`."
-    typeHint 1 12
+    "`Foo` in the stack effect of `main` is not a type." typeHint 1 16
   expectReport "the target spelling" ": main ( s:SeqInt -- n:Int ) drop 0 ;"
     "firth.type.unknown-type" "`SeqInt` in the stack effect of `main` is not a type." typeHint 1 12
-  -- Every type in the list is accepted.
-  for type in sourceTypes do
+  -- Every type in the list is accepted, `Seq` of any data.
+  for type in acceptedTypes do
     let source := s!": keep ( x:{type}^linear -- x:{type}^linear ) ;"
     let (code, message, _, _, _) := report source
     unless code == "accepted" do
       fail s!"source types: `{type}` was refused: {code} {message}"
   -- Types as trees (`todo.type-expression-trees`): a type application is
-  -- read whole, so a sequence of sequences and a made-up type applied to a
-  -- known one reach the type check and get its report, at the type.
-  expectReport "a sequence of sequences" ": main ( s:Seq (Seq Int) -- n:Int ) drop 0 ;"
+  -- read whole, so a sequence of what is no data and a made-up type applied
+  -- to a known one reach the type check and get its report, at the type.
+  expectReport "a sequence of worlds" ": main ( s:Seq (Seq World) -- n:Int ) drop 0 ;"
     "firth.type.unknown-type"
-    "`Seq (Seq Int)` in the stack effect of `main` is not a type: a sequence holds `Int`, `Bool`, or a type this program declares with `record` or `variant`."
-    typeHint 1 12
-  expectReport "a sequence of text" ": main ( s:Seq Text -- n:Int ) drop 0 ;"
-    "firth.type.unknown-type"
-    "`Seq Text` in the stack effect of `main` is not a type: a sequence holds `Int`, `Bool`, or a type this program declares with `record` or `variant`."
-    typeHint 1 12
+    "`Seq World` in the stack effect of `main` is not a type: a sequence holds data, and the world and quotations are not."
+    "Pass them on the stack beside the sequence." 1 17
   expectReport "a made-up type applied to a known one" ": main ( s:Option Int -- n:Int ) drop 0 ;"
     "firth.type.unknown-type" "`Option Int` in the stack effect of `main` is not a type." typeHint 1 12
   expectReport "a sequence with two element types" ": main ( s:Seq Int Bool -- n:Int ) drop 0 ;"
     "firth.type.unknown-type"
     "`Seq Int Bool` in the stack effect of `main` is not a type: `Seq` takes one argument."
     "Write the one type of its elements, as in `Seq Int`." 1 12
-  -- Planted: the report main gave for the sequence of sequences (at
-  -- 62d0b44), at the inner `(`, fails the check.
+  -- Planted: a report at the inner `(` fails the check.
   if (mismatch ("firth.syntax.expected-name", "Unexpected `(`, expected `name`.",
       "A definition looks like `: name (forall ρ; ρ n:Int^many -- ρ r:Int^many) body;`.", 1, 16)
       "firth.type.unknown-type"
-      "`Seq (Seq Int)` in the stack effect of `main` is not a type: a sequence holds `Int`, `Bool`, or a type this program declares with `record` or `variant`."
-      typeHint 1 12).isNone then
-    fail "source types: the old report for `Seq (Seq Int)` passes the check"
+      "`Seq World` in the stack effect of `main` is not a type: a sequence holds data, and the world and quotations are not."
+      "Pass them on the stack beside the sequence." 1 17).isNone then
+    fail "source types: a report at the `(` passes the check"
   -- A grouped element is the element: `Seq (Int)` is `Seq Int`.
   for (grouped, plain) in [("Seq (Int)", "Seq Int"), ("Seq ( Bool )", "Seq Bool")] do
     let (code, message, _, _, _) := report s!": main ( s:{grouped} -- t:{plain} ) ;"
@@ -2295,8 +2291,8 @@ private def runSourceTypeTests : IO Unit := do
   -- pipeline accepts each listed type and refuses each candidate outside
   -- the list. Planted tables, one with `Unit`, one without `World` and one
   -- whose `Seq` holds anything, are each caught.
-  let refusedCandidates := ["Unit", "Foo", "Seq", "Seq Text", "Seq World",
-    "Handle", "Bytes", "Seq Unit", "Seq (Seq Int)", "Seq (Seq Bool)", "Option Int", "Seq Int Bool", "SeqInt"]
+  let refusedCandidates := ["Unit", "Foo", "Seq", "Seq World", "Seq [ -- ]",
+    "Handle", "Bytes", "Seq Unit", "Seq (Seq World)", "Option Int", "Seq Int Bool", "SeqInt"]
   let acceptedUnder (table : String → Option Firth.Elaborator.StackEffect.TypeInfo) (type : String) : Bool :=
     let config : Firth.Elaborator.PipelineConfig :=
       { erasureEnv := Elaborate.gammaErasure,
@@ -2307,13 +2303,13 @@ private def runSourceTypeTests : IO Unit := do
   -- What a table gets wrong: listed types it refuses, then candidates it
   -- accepts.
   let tableGaps (table : String → Option Firth.Elaborator.StackEffect.TypeInfo) : List String × List String :=
-    (sourceTypes.filter (!acceptedUnder table ·), refusedCandidates.filter (acceptedUnder table ·))
+    (acceptedTypes.filter (!acceptedUnder table ·), refusedCandidates.filter (acceptedUnder table ·))
   let tableGapsFound := tableGaps Firth.Elaborator.StackEffect.sourceTypeTable
   unless tableGapsFound.1.isEmpty && tableGapsFound.2.isEmpty do
     fail s!"source types: the type table refuses {tableGapsFound.1} and accepts {tableGapsFound.2}"
   let withUnit : String → Option Firth.Elaborator.StackEffect.TypeInfo := fun name =>
     if name == "Unit" then some { arity := 0 } else Firth.Elaborator.StackEffect.sourceTypeTable name
-  unless (tableGaps withUnit).2 == ["Unit"] do
+  unless (tableGaps withUnit).2 == ["Unit", "Seq Unit"] do
     fail "source types: a table with `Unit` was not caught"
   let withoutWorld : String → Option Firth.Elaborator.StackEffect.TypeInfo := fun name =>
     if name == "World" then none else Firth.Elaborator.StackEffect.sourceTypeTable name
@@ -2321,8 +2317,7 @@ private def runSourceTypeTests : IO Unit := do
     fail "source types: a table without `World` was not caught"
   let anySeq : String → Option Firth.Elaborator.StackEffect.TypeInfo := fun name =>
     if name == "Seq" then some { arity := 1 } else Firth.Elaborator.StackEffect.sourceTypeTable name
-  unless (tableGaps anySeq).2 == ["Seq Text", "Seq World",
-      "Seq (Seq Int)", "Seq (Seq Bool)"] do
+  unless (tableGaps anySeq).2 == ["Seq World", "Seq [ -- ]", "Seq (Seq World)"] do
     fail s!"source types: a table whose `Seq` holds anything was not caught: {(tableGaps anySeq).2}"
 
 /-- `locals` blocks bound out of order: what the report says, and the edits
@@ -3748,6 +3743,7 @@ def runElaboratorDiagnosticTests : IO Unit := do
   let everyPrimitive := ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not",
     "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set",
     "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set",
+    "seq.empty", "seq.len", "seq.at", "seq.push", "seq.set", "seq.slice", "seq.concat",
     "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes",
     "text.from-bytes", "io.read-line", "io.read-all", "io.write-out", "io.write-err",
     "io.arg-count", "io.arg", "io.read-file", "io.write-file"]

@@ -423,14 +423,20 @@ mutual
     | .primitive name span => match context.primitive name with
         | some (inputs, outputs) =>
             let operation := s!"`prim {name}`"
-            let described : List DeclaredValue := inputs.map fun type => { type }
+            -- At the types its values choose, where they do.
+            let chosen := (chosenBy (walk.stack.take inputs.length) inputs).1
+            let decided (type : AType) : AType := ({ types := chosen } : Substitution).type type
+            let result (type : AType) : Option AType :=
+              if type.anyVariable fun | .var name => (chosen.lookup name).isNone | _ => false then none
+              else some (decided type) |>.filter (·.fits)
+            let described : List DeclaredValue := inputs.map fun type => { type := decided type }
             if span.start.offset == context.target ||
                 (context.misfed && (misfedAt (walk.stack.take inputs.length) inputs ||
                   walk.stack.length < inputs.length)) then
               .called (called context walk operation described inputs.length span) else
             let (taken, after) := take walk operation described inputs.length (some span)
             let walk := noteMisread after taken inputs
-            .next (pushResults context walk operation ((resultLabels operation (outputs.map fun output => ("", some output))).zip (outputs.map some)) taken span)
+            .next (pushResults context walk operation ((resultLabels operation (outputs.map fun output => ("", result output))).zip (outputs.map result)) taken span)
         | none => .lost
     | .locals names body _ =>
         let (taken, inner) := take walk "`locals`" [] names.length

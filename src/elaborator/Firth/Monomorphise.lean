@@ -22,9 +22,8 @@ at the closed types the program reaches (`DataLowering.lean`), and each word
 that has one is checked again, against the types those declarations give the
 primitives.
 
-A primitive with a type parameter is resolved the same way, by the key the
-environment gives it at those types (`prim seq.at` at `seq.at[Int]`). No
-primitive has one yet.
+A primitive with a type parameter is resolved the same way, to its key at
+those types (`prim seq.at` to `seq.at[Int]`).
 -/
 
 namespace Firth.Elaborator
@@ -39,7 +38,10 @@ namespace StackEffect.Site
 /-- The dictionary key of what the call runs: `none` while a type of the
 caller's own is still in it. -/
 def key? (site : Site) : Option String :=
-  instanceName site.callee (site.types.map (·.2)) (site.usages.map (·.2))
+  let member := if !site.primitive then none else match site.types with
+    | [(_, type)] => genericKey? site.callee type
+    | _ => none
+  (member.map (·.render)).orElse fun _ => instanceName site.callee (site.types.map (·.2)) (site.usages.map (·.2))
 
 /-- The call as it is in the instance of its word that `into` gives. -/
 def subst (into : Substitution) (site : Site) : Site :=
@@ -94,7 +96,8 @@ mutual
   one. It is written apart from `resolveCalls`, which it checks. -/
   private partial def onlyNamedAtom : Atom → Atom → Bool
     | .word before, .word after => after == before || sourceWordOf after == before
-    | .prim before, .prim after => after == before || sourceWordOf after.render == before.render
+    | .prim before, .prim after => after == before || sourceWordOf after.render == before.render ||
+        inFamily before.surfaceName after
     | .quotation before, .quotation after => onlyNamedProgram before after
     | .push (.quotation before usage), .push (.quotation after usage') =>
         usage == usage' && onlyNamedProgram before after
@@ -291,7 +294,7 @@ def monomorphise (env : Env) (files : List (Source × CheckedProgram))
       let types := (site.subst into).types
       if callTooLarge scheme types then throw <| tooLarge (some (request.callee, site.callee))
       if templates.contains site.callee then continue
-      if let some fault := argumentFault env site.callee scheme types then
+      if let some fault := argumentFault env site.callee scheme types site.primitive then
         throw <| refusal request.root {
           code := "firth.internal.instance-recheck", primary := request.root.span, state := .empty
           subject := some request.callee, instanceFailure := some (key, fault.reason.code) }
@@ -317,7 +320,9 @@ def monomorphise (env : Env) (files : List (Source × CheckedProgram))
     found.insert word.name word.program
   let schemes : Std.HashMap String Scheme := words.foldl (init := {}) fun found (_, words) =>
     words.foldl (init := found) fun found (_, word) => found.insert word.name word.scheme
-  let final : Env := { env with word := fun name => (schemes.get? name).orElse fun _ => env.word name }
+  let final : Env := { env with
+    word := fun name => (schemes.get? name).orElse fun _ => env.word name
+    primitive := fun name => (memberScheme? name).orElse fun _ => env.primitive name }
   for (_, words) in words do
     for (root, word) in words do
       let rewritten := made.contains word.name || !word.sites.isEmpty
@@ -359,17 +364,17 @@ def monomorphise (env : Env) (files : List (Source × CheckedProgram))
             code := "firth.type.instance-limit", primary := root.span, state := .empty, subject := some type.key }
         instanceOf := instanceOf.insert name ()
         reached := (type, arguments) :: reached
-  let inFile (program : CheckedProgram) : List TypeInstance :=
-    (typeInstances (reached.reverse.filter fun (type, _) => program.types.any (·.key == type.key))).filterMap id
-  let keys := keySchemes (files.flatMap fun (_, program) => inFile program)
+  let inFile (program : CheckedProgram) : Firth.Interpreter.Decls :=
+    typeInstances (reached.reverse.filter fun (type, _) => program.types.any (·.key == type.key))
+  let decls := files.flatMap fun (_, program) => inFile program
   let lowered : Env := { final with
     -- No operation is a word any longer.
     word := fun name => (schemes.get? name).orElse fun _ =>
       if operations.contains (sourceWordOf name) then none else env.word name
-    primitive := fun name => (keys.get? name).orElse fun _ => env.primitive name }
+    primitive := fun name => (keyScheme? decls name).orElse fun _ => env.primitive name }
   let words ← words.mapM fun (file, words) => do
     let words ← words.mapM fun (root, word) => do
-      if (usedTypes operations word.program).isEmpty then pure (root, word) else
+      if (usedTypes operations word.program).isEmpty && !word.sites.any (·.primitive) then pure (root, word) else
       let word := { word with program := lowerOperations operations word.program, sites := [] }
       if let .error failure := check lowered word.scheme word.program word.boundary then
         throw <| refusal root {

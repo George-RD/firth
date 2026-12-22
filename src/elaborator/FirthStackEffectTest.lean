@@ -168,30 +168,30 @@ private def runTypeTreeTests : IO Unit := do
         "Seq (Seq Int) as a tree"
   | .error diagnostic => fail s!"Seq (Seq Int) as a tree: {repr diagnostic}"
 
-  -- The table of source types refuses a type the language does not have
-  -- yet, at the whole type, with the existing code and a reason.
+  -- The table of source types refuses what is no type, at the innermost part
+  -- that is none, with a reason. A sequence holds any type of data.
   let expectUnknown (source : String) (expected : Option (String × UnknownReason × Nat × Nat))
       (table : String → Option TypeInfo := sourceTypeTable) : IO Unit := do
     let got ← unknownReport table source
     unless got == expected do
       fail s!"unknown type in {source}: got {repr got}, expected {repr expected}"
-  expectUnknown ": w ( x:Seq (Seq Int) -- ) drop ;" (some ("Seq (Seq Int)", .notAdmitted, 8, 21))
-  expectUnknown ": w ( x:Seq Text -- ) drop ;" (some ("Seq Text", .notAdmitted, 8, 16))
-  expectUnknown ": w ( x:Seq Foo{true} -- ) drop ;" (some ("Seq Foo", .notAdmitted, 8, 21))
+  expectUnknown ": w ( x:Seq (Seq Int) -- ) drop ;" none
+  expectUnknown ": w ( x:Seq Text -- ) drop ;" none
+  expectUnknown ": w ( x:Seq Foo{true} -- ) drop ;" (some ("Foo", .unknownName, 12, 15))
   expectUnknown ": w ( x:Option Int -- ) drop ;" (some ("Option Int", .unknownName, 8, 18))
   expectUnknown ": w ( x:Unit -- ) drop ;" (some ("Unit", .unknownName, 8, 12))
   expectUnknown ": w ( x:Seq^many -- ) drop ;" (some ("Seq", .bareSeq, 8, 16))
   expectUnknown ": w ( x:Seq Int Bool -- ) drop ;" (some ("Seq Int Bool", .wrongArity 1, 8, 20))
-  expectUnknown ": w ( -- y:Seq (Seq Int) ) ;" (some ("Seq (Seq Int)", .notAdmitted, 11, 24))
+  expectUnknown ": w ( -- y:Seq (Seq World) ) ;" (some ("Seq World", .notAdmitted, 16, 25))
+  expectUnknown ": w ( x:Seq [ y:Int -- ] -- ) drop ;" (some ("Seq [ y:Int -- ]", .notAdmitted, 8, 24))
   expectUnknown ": w ( a:Seq Int b:Seq Bool c:Text d:World^linear -- ) ;" none
   expectUnknown ": w ( h:Handle^linear -- ) drop ;" (some ("Handle", .unknownName, 8, 21))
-  -- A part below the whole type is reported at its own span: under a table
-  -- whose `Seq` takes any one argument, the unknown argument is the subject.
+  -- The same under a table whose `Seq` takes anything, but for `World`.
   let anySeq : String → Option TypeInfo := fun name =>
     if name == "Seq" then some { arity := 1 } else sourceTypeTable name
   expectUnknown ": w ( x:Seq Foo -- ) drop ;" (some ("Foo", .unknownName, 12, 15)) anySeq
   expectUnknown ": w ( x:Seq (Seq Foo) -- ) drop ;" (some ("Foo", .unknownName, 17, 20)) anySeq
-  expectUnknown ": w ( x:Seq (Seq Int) -- ) drop ;" none anySeq
+  expectUnknown ": w ( x:Seq World -- ) drop ;" none anySeq
 
   -- The spelling a word type and a request have for a type.
   expectEq (canonicalType seqInt) (some "Seq(Int)") "the spelling of Seq Int"

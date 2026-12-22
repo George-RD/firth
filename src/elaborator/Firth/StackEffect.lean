@@ -160,8 +160,8 @@ inductive UnknownReason where
   | unknownName
   /-- The constructor takes a different number of arguments. -/
   | wrongArity (takes : Nat)
-  /-- The constructor does not take these arguments, as `Seq` takes only
-  `Int` and `Bool`. -/
+  /-- The constructor does not take these arguments, as `Seq` takes no
+  `World`. -/
   | notAdmitted
   /-- `Seq` with no element type. -/
   | bareSeq
@@ -981,7 +981,13 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
       | some (name, scheme) => do
           let (effect, into) ← instantiate scheme
           recordSite name true scheme into span
-          unifyWhole "firth.type.primitive-input-mismatch" span current effect.input current
+          let before ← get
+          tryCatch (unifyWhole "firth.type.primitive-input-mismatch" span current effect.input current)
+            fun diagnostic =>
+              if diagnostic.code == "firth.type.type-size" || scheme.typeVariables.isEmpty then throw diagnostic else
+              match (describedInput span scheme into effect.input (resolveStack before current)).run before with
+              | .ok (input, _) => throw { diagnostic with expected := some input }
+              | .error _ => throw diagnostic
           let state ← get
           pure (resolveStack state effect.output)
 
@@ -1102,9 +1108,11 @@ partial def admittedType (table : String → Option TypeInfo) : AType → Bool
 `types`, before anything is known of its body. `none` when nothing is, or
 nothing yet, since a type still has a variable of the caller's. A type may be
 one of data or the world, with the usage such values have by themselves; a
-quotation is refused (`dec.generic-words`). -/
-def argumentFault (env : Env) (callee : String) (scheme : Scheme) (types : List (String × AType)) :
-    Option TypeArgumentFault :=
+quotation is refused (`dec.generic-words`), and so is the world where a
+primitive is called, whose type parameter is data. -/
+def argumentFault (env : Env) (callee : String) (scheme : Scheme) (types : List (String × AType))
+    (primitive : Bool := false) : Option TypeArgumentFault :=
+  let callee := if primitive then s!"prim {callee}" else callee
   let own := types.findSome? fun (name, type) =>
     let fault (reason : TypeArgumentReason) (type : Option AType := some type) :=
       some { callee, typeVariable := name, type, reason : TypeArgumentFault }
@@ -1112,7 +1120,7 @@ def argumentFault (env : Env) (callee : String) (scheme : Scheme) (types : List 
     | .quotation .. => fault .quotation
     | .con name _ usage =>
         if type.isUnsolved then fault .undetermined none
-        else if env.typeInfo.any (!admittedType · type) then
+        else if (primitive && name == "World") || env.typeInfo.any (!admittedType · type) then
           fault (.notData type)
         else if (usage == .many || usage == .linear) && usage != ownUsage name then fault .usage
         else none
@@ -1169,15 +1177,15 @@ private partial def heldVariables : AType → List (String × AType)
 
 /-- What a call of a word or primitive with this scheme at `types` needs of
 the caller's own variables: a type variable that is an argument of a type,
-in the scheme or in what the call chooses, stands for data. One rule serves
-the operations of declared types and every primitive that has type
-parameters (`Seq T`). -/
+in the scheme or in what the call chooses, stands for data, and so does every
+type parameter of a primitive (`prim =`), where the variable is its own
+holder. One rule serves the operations of declared types and all primitives. -/
 private def heldAt (scheme : Scheme) (site : Site) : List Need :=
   let inScheme := (stackValues scheme.input).1 ++ (stackValues scheme.output).1
   let holders := inScheme.flatMap heldVariables
   site.types.flatMap fun (name, type) =>
     let own := match type with
-      | .var own => (holders.lookup name).toList.map fun holder =>
+      | .var own => ((holders.lookup name).orElse fun _ => if site.primitive then some (.var name) else none).toList.map fun holder =>
           (own, ({ types := site.types } : Substitution).type holder)
       | _ => []
     (heldVariables type ++ own).map fun (name, holder) => { typeVariable := name, span := site.span, holder := some holder }
@@ -1212,7 +1220,7 @@ private def checkOnce (env : Env) (scheme : Scheme) (program : KernelProgram)
     for found in (callee.map (heldAt · site)).getD [] do
       if !needs.any (fun need => need.typeVariable == found.typeVariable && need.holder.isSome) then
         needs := needs ++ [found]
-    if let some fault := callee.bind (argumentFault env site.callee · site.types) then
+    if let some fault := callee.bind (argumentFault env site.callee · site.types site.primitive) then
       throw { code := fault.reason.code, primary := site.span, state := resolveStack state actual
               subject := some (atomName (if site.primitive then .prim (.ofSurface site.callee) else .word site.callee))
               typeArgument := some fault }
@@ -1322,27 +1330,27 @@ where
     go names.reverse input
 
 /-- The types a source stack effect may declare (`dec.source-type-names`),
-written as the source writes them: `Int`, `Bool`, `Seq Int`, `Seq Bool` and
-`Text`, which literals and primitives give, and `World`, which the I/O
+by the names of their constructors: `Int`, `Bool` and `Text`, which literals
+and primitives give, `Seq` of a type of data, and `World`, which the I/O
 primitives take and give back. For display; `sourceTypeTable`
 is what the checker reads. The agent's `sourceTypes` is the same list,
 and its tests check that this list, the table and the primitives' types agree
 with it. -/
 def sourceTypeNames : List String :=
-  ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "World"]
+  ["Int", "Bool", "Text", "Seq", "World"]
 
 /-- The type constructors a source stack effect may write, which give
 exactly the types `sourceTypeNames` lists: `Int`, `Bool`, `Text` and
-`World`, which take no arguments, and `Seq`, which takes one,
-`Int`, `Bool` or a type variable, which a call then holds to those two
-(`argumentFault`). The kernel's `Unit` is not one (`dec.source-type-names`). -/
+`World`, which take no arguments, and `Seq`, which takes one, any type of
+data (`dec.generic-sequences`). A type variable there stands for data too
+(`heldAt`). The kernel's `Unit` is not one (`dec.source-type-names`). -/
 def sourceTypeTable : String → Option TypeInfo
   | "Int" | "Bool" | "Text" | "World" => some { arity := 0 }
   | "Seq" => some {
       arity := 1
       admits := fun
-        | [.con "Int" [] _] | [.con "Bool" [] _] | [.var _] => true
-        | _ => false }
+        | [.con "World" _ _] | [.quotation ..] => false
+        | _ => true }
   | _ => none
 
 /-- The first part of `tree` that `table` does not know, and why. A part is
