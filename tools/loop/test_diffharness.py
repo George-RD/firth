@@ -80,7 +80,7 @@ class GenerationTests(unittest.TestCase):
     def test_invalid_recipes_are_refused(self):
         recipe = h.generate(0, 0).payload()
         mutations = ({"extra": "x"}, {"flag": 1}, {"value": False}, {"unused": 1},
-                     {"prefix": [2**63]}, {"prefix": [None]}, {"prefix": [1] * 5},
+                     {"prefix": [2**63]}, {"prefix": [[1, True]]}, {"prefix": [1] * 5},
                      {"steps": {}}, {"steps": [{"op": "eval", "a": 0, "b": 0, "flag": False}]},
                      {"steps": [{"op": [], "a": 0, "b": 0, "flag": False}]},
                      {"steps": [{"op": "add", "a": True, "b": 0, "flag": False}]},

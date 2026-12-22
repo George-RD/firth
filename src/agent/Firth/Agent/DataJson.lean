@@ -115,8 +115,83 @@ def decodeLiteral (context : String) (json : Json) : Except String Literal := do
         | .error s!"{context}.element: not the spelling of a type"
       if element == .int || element == .bool then
         .error s!"{context}: a sequence of {element.render} is written seq-{element.render.toLower}"
-      if !element.declared then .error s!"{context}.element: unknown type {element.render}"
       read (.seq element)
   | kind => .error s!"{context}: unsupported literal type {kind}"
+
+/-! ## Values a person writes
+
+A case file and `--stack` give plain JSON with no type beside it. A value has
+the type its position declares; where nothing does, the type is read off the
+value itself. -/
+
+/-- A type as a stack effect writes it: `Seq Int`, `Seq (Seq Text)`. -/
+def sourceDataName : DataType → String
+  | .int => "Int"
+  | .bool => "Bool"
+  | .unit => "Unit"
+  | .text => "Text"
+  | .seq (.seq element) => "Seq (" ++ sourceDataName (.seq element) ++ ")"
+  | .seq element => "Seq " ++ sourceDataName element
+  | .named name => name
+
+/-- The data type a stack effect writes so, or nothing for any other text. -/
+def parseSourceDataName (text : String) : Option DataType :=
+  (go text.length text).filter (sourceDataName · == text)
+where
+  go : Nat → String → Option DataType
+    | _, "Int" => some .int
+    | _, "Bool" => some .bool
+    | _, "Unit" => some .unit
+    | _, "Text" => some .text
+    | fuel + 1, text => do
+        let element := (← text.dropPrefix? "Seq ").toString
+        let inner := match element.dropPrefix? "(" with
+          | some rest => (rest.dropEnd 1).toString
+          | none => element
+        .seq <$> go fuel inner
+    | 0, _ => none
+
+/-- The element type of an empty array, which is still to be found. -/
+private def openType : DataType := .named ""
+
+/-- The type both are, with an open part of one taken from the other. -/
+private def joinTypes : DataType → DataType → Option DataType
+  | .named "", other | other, .named "" => some other
+  | .seq left, .seq right => .seq <$> joinTypes left right
+  | left, right => if left == right then some left else none
+
+/-- An open part becomes `Int`. -/
+private def closeType : DataType → DataType
+  | .named "" => .int
+  | .seq element => .seq (closeType element)
+  | type => type
+
+private partial def openTypeOf (json : Json) : Option DataType :=
+  match json with
+  | .num _ => some .int
+  | .bool _ => some .bool
+  | .str _ | .obj _ => some .text
+  | .arr items => .seq <$> items.foldlM (init := openType) fun type item => do
+      joinTypes type (← openTypeOf item)
+  | .null => some .unit
+
+/-- Reads a value a person wrote. It is of type `declared` when that is given
+and the value has the form of one; otherwise its own form says the type, and an
+array with no item to say it holds integers. An array of values of two types,
+a number that is no 64-bit integer and a type nested too deep for a program to
+hold are refused. -/
+def readPlainData (context : String) (json : Json) (declared : Option DataType := none) :
+    Except String Literal := do
+  let accept (type : DataType) : Except String Literal := do
+    if maxTypeNesting + 1 < type.nesting then
+      .error s!"{context}: arrays nest deeper than {maxTypeNesting + 1}"
+    let value ← decodeData context type json
+    if value.inRange then pure value
+    else .error s!"{context}: an integer is outside the signed 64-bit range"
+  match declared.map accept with
+  | some (.ok value) => pure value
+  | _ =>
+      let some type := openTypeOf json | .error s!"{context}: no value has this form"
+      accept (closeType type)
 
 end Firth.Agent
