@@ -164,16 +164,26 @@ def whole_world(world: dict[str, Any]) -> dict[str, Any]:
 
 def check_world(case: dict[str, Any], production: dict[str, Any]) -> str:
     """The state and the exit status that `expect_world` gives. A member left
-    out is what a program that does nothing leaves."""
+    out is what a program that does nothing leaves. With `expect_trap`, the
+    fault, and the state it left if the case gives one."""
+    trap = case.get("expect_trap")
+    if trap is not None:
+        if (production["status"], production["trap"]) != ("trap", trap):
+            raise Mismatch(f"expected trap {trap}, production ended "
+                           f"{production['status']} {production['trap']}")
+        if "expect_world" not in case:
+            return f"trap {trap}"
     expected = dict(case["expect_world"])
     status = expected.pop("status", 0)
     if "stdin_rest" in expected:
         expected["stdin"] = expected.pop("stdin_rest")
     want = {"states": [{**whole_world(case["world"]), **expected}]}
-    if production["status"] != "success":
+    if trap is None and production["status"] != "success":
         raise Mismatch(f"expected status {status}, production ended {production['status']}")
     if gate._canonical(production["world_observation"]) != gate._canonical(want):
         raise Mismatch(f"expected world {want}, production left {production['world_observation']}")
+    if trap is not None:
+        return f"trap {trap} and the written world"
     world, *rest = production["stack"] or [None]
     # A program that returns no status has status 0.
     if world != {"kind": "world"} or gate._canonical(rest) not in (
@@ -315,6 +325,18 @@ def self_test() -> None:
             planted.append(True)
             continue
         raise SystemExit("self-test: a wrong world or status was accepted")
+    trap_case = {"world": {}, "expect_trap": "primitive-fault", "expect_world": {"stdout": "b"}}
+    trap_run = {**io_run, "status": "trap", "trap": "primitive-fault", "stack": []}
+    check_expected(trap_case, trap_run)
+    check_expected({"world": {}, "expect_trap": "primitive-fault"}, trap_run)
+    for wrong_case, run in ((trap_case, io_run), ({**trap_case, "expect_trap": "stack-fault"}, trap_run),
+                            ({**trap_case, "expect_world": {}}, trap_run)):
+        try:
+            check_expected(wrong_case, run)
+        except Mismatch:
+            planted.append(True)
+            continue
+        raise SystemExit("self-test: a wrong trap, or world at one, was accepted")
     double = next(program for program in MVP_PROGRAMS if program[0] == "double.firth")
     try:
         check_expected({"expect": double[3]}, production)

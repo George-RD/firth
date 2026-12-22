@@ -31,6 +31,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import stat
 import subprocess
 import sys
@@ -737,7 +738,8 @@ PLANTS: dict[str, tuple[tuple[str, ...], Callable[[str], str]]] = {
 
 def plain_name(name: bytes) -> bool:
     """A name that means one file of the directory a program runs in: not a
-    path, and not a name that the system reads in its own way."""
+    path, and not a name that the system reads in its own way. (The oracle
+    knows that an invalid name is no file, so a program may use one.)"""
     return b"/" not in name and name not in (b".", b"..") and len(name) < 200
 
 
@@ -751,8 +753,10 @@ def runs_on_the_real_host(case: Case) -> bool:
     kept = all(file.contents is not None or expected.world.files[name] == file
                for name, file in case.world.files.items())
     # `firth run` passes arguments as UTF-8 (docs/getting-started.md).
-    utf8 = all(type(gate.text_json(arg)) is str for arg in case.world.args)
-    return case.status and plain and kept and utf8 and all(map(plain_name, expected.world.names))
+    passed = all(type(gate.text_json(arg)) is str and 0 not in arg for arg in case.world.args)
+    # The names of the files too: a saved case may name one it never uses.
+    names = expected.world.names | set(case.world.files)
+    return case.status and plain and kept and passed and all(map(plain_name, names))
 
 
 class Executor:
@@ -829,6 +833,11 @@ class Executor:
                 return h.Result("adapter-schema-error", stage, str(error), records)
 
 
+# What `firth run` adds to standard error at a fault (target-spec, "Running a
+# program"), after all that the program wrote.
+FAULT_REPORT = re.compile(rb"firth: primitive-fault(/[a-z-]+)? at \S+@[0-9]+\n")
+
+
 def real_run(case: Case, workspace: Path) -> str | None:
     """`firth run` in a new directory that holds the files of the world. What
     is wrong with it, by the oracle."""
@@ -840,9 +849,9 @@ def real_run(case: Case, workspace: Path) -> str | None:
         with open(path, "wb") as stream:
             stream.write(file.contents or b"")
         os.chmod(path, (0o444 if file.contents is not None else 0) | (0o200 if file.writable else 0))
-    ran = subprocess.run([str(gate.LEAN_BIN / "firth"), "run", str(workspace / "case.firth"), "--",
-                          *case.world.args], cwd=place, input=case.world.stdin, capture_output=True,
-                         timeout=60, check=False)
+    ran = subprocess.run([str(gate.LEAN_BIN / "firth"), "run", "--vm", str(gate.VM_BINARY),
+                          str(workspace / "case.firth"), "--", *case.world.args], cwd=place,
+                         input=case.world.stdin, capture_output=True, timeout=60, check=False)
     files: dict[bytes, File] = {}
     for name in os.listdir(os.fsencode(place)):
         path = os.fsencode(place) + b"/" + name
@@ -850,12 +859,12 @@ def real_run(case: Case, workspace: Path) -> str | None:
         readable, writable = bool(mode & 0o400), bool(mode & 0o200)
         with open(path, "rb") if readable else open(os.devnull, "rb") as stream:
             files[name] = File(stream.read() if readable else None, writable)
-    # A trap adds its report to standard error, after what the program wrote.
-    code = expected.stack[0] if expected.status == "success" else 70
-    if expected.status == "trap" and ran.stderr.startswith(expected.world.stderr):
-        stderr = expected.world.stderr
-    else:
-        stderr = ran.stderr
+    code, stderr = expected.stack[0] if expected.status == "success" else 70, ran.stderr
+    if expected.status == "trap":
+        written = len(expected.world.stderr)
+        if not FAULT_REPORT.fullmatch(stderr[written:]):
+            return f"real host: stderr: expected {expected.world.stderr!r} and a fault report, observed {stderr!r}"
+        stderr = stderr[:written]
     for name, got, want in (("exit status", ran.returncode, code), ("stdout", ran.stdout, expected.world.stdout),
                             ("stderr", stderr, expected.world.stderr), ("files", files, expected.world.files)):
         if got != want:
@@ -869,7 +878,14 @@ def profile(plant: str | None = None) -> h.Profile:
     return h.Profile(Case, generate, lambda: Executor(plant),
                      "bounded campaign of programs over scripted worlds; not a proof", FUEL,
                      {"worlds": Path(__file__), "executor-agreement": Path(executors.__file__),
-                      "target-semantics": gate.LEAN_BIN / "firthTargetRun", "firth": gate.LEAN_BIN / "firth"})
+                      "firth": gate.LEAN_BIN / "firth"}, build)
+
+
+def build() -> None:
+    """The gate's toolchain, and `firth` for the real host."""
+    gate.build_toolchain()
+    gate.run([gate.shutil.which("lake") or "lake", "build", "firth"], cwd=h.ROOT, stdin=None,
+             timeout=gate.BUILD_TIMEOUT_SECONDS)
 
 
 def plant(argv: list[str]) -> int:
@@ -882,7 +898,7 @@ def plant(argv: list[str]) -> int:
     cli.add_argument("--cases", type=int, default=24)
     cli.add_argument("--shrink-steps", type=int, default=32)
     args = cli.parse_args(argv)
-    gate.build_toolchain()
+    build()
     want = "oracle-mismatch" if PLANTS[args.name][0] == EVERY else "production-mismatch"
     execute = Executor(args.name)
     counts: dict[str, int] = {}

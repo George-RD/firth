@@ -186,7 +186,7 @@ detail of each names the executors that the oracle finds wrong.
 **The real host.** Every second program returns an exit status. When a new
 directory can hold its world, `firth run` runs it there, and the exit status,
 both streams and every file are compared with the oracle (feature `real-host`
-in the summary). Left out are programs that use a path or `.` as a name, ones
+in the summary). Left out are cases with a path or `.` as a file name, ones
 with an argument that is not UTF-8, which `firth run` changes
 (`docs/getting-started.md`), and ones that write an unreadable file, which the
 real host leaves unreadable (`target-spec.md`, "Real host"). As root, for whom

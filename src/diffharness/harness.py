@@ -765,6 +765,7 @@ class Profile:
     fuel: int = 4096
     # Other files whose digests identify the campaign.
     files: dict[str, Path] = dataclasses.field(default_factory=dict)
+    build: Callable[[], None] = lambda: gate.build_toolchain()
 
 
 PURE = Profile(Case, generate, lambda: Executor(),
@@ -803,7 +804,9 @@ def main(argv: list[str] | None = None, profile: Profile = PURE) -> int:
         else:
             saved, case = load_failure(args.artifact, profile.case)
             cases = [case]
-        gate.build_toolchain()
+            if saved["result"]["stage"] == "real-host" and "real-host" not in case.features:
+                raise HarnessError("the saved failure is one of the real host, and this user or system cannot repeat it")
+        profile.build()
         toolchain = identities(profile)
         drift = saved is not None and saved["toolchain"] != toolchain
         if drift and not args.allow_toolchain_drift:

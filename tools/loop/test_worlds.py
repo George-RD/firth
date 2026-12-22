@@ -168,6 +168,9 @@ class GenerationTests(unittest.TestCase):
             self.assertFalse(w.runs_on_the_real_host(case(S("read-file", s=b"/etc/passwd"), status=True)))
             self.assertFalse(w.runs_on_the_real_host(case(S("write-file", s=b".."), status=True)))
             self.assertFalse(w.runs_on_the_real_host(case(S("out"), status=True, args=(b"\xff",))))
+            self.assertFalse(w.runs_on_the_real_host(case(S("out"), status=True, args=(b"a\x00",))))
+            # A file that the program never uses is written too.
+            self.assertFalse(w.runs_on_the_real_host(case(S("out"), status=True, files={b"../a": w.File(b"")})))
         with patch.object(w.os, "geteuid", return_value=0):
             self.assertFalse(w.runs_on_the_real_host(case(S("out"), status=True)))
             self.assertTrue(w.runs_on_the_real_host(case(S("out"), status=True, files=plain)))
@@ -316,6 +319,29 @@ class PlantedBugTests(unittest.TestCase):
                     self.assertIsNone(found)
                 else:
                     self.assertTrue((found or "").startswith(f"real host: {wrong}: "), found)
+
+    def test_a_fault_on_the_real_host_is_reported_after_the_output(self):
+        made = case(S("suffix", s=b"x"), S("err"), S("div", 0), status=True, files={})
+        for text, right in (("xfirth: primitive-fault at main@4\n", True), ("x", False), ("xy", False),
+                            ("firth: primitive-fault at main@4\n", False),
+                            ("xyfirth: primitive-fault at main@4\n", False),
+                            ("xfirth: stack-fault at main@4\n", False)):
+            with self.subTest(text), tempfile.TemporaryDirectory() as directory:
+                script = Path(directory) / "firth"
+                script.write_text(f"#!{sys.executable}\nimport sys\nsys.stderr.write({text!r})\nsys.exit(70)\n",
+                                  encoding="utf-8")
+                script.chmod(0o755)
+                with patch.object(w.gate, "LEAN_BIN", Path(directory)):
+                    self.assertEqual(w.real_run(made, Path(directory)) is None, right)
+
+    def test_a_real_host_failure_is_not_replayed_where_it_cannot_run(self):
+        made = case(S("out"), status=True)  # it has files whose modes matter
+        record = h.failure_record(made, h.Result("real-host-mismatch", "real-host"), {"sha256": {}})
+        with tempfile.TemporaryDirectory() as directory, patch("sys.stderr"), \
+                patch.object(w.os, "geteuid", return_value=0), \
+                patch.object(w, "build", side_effect=AssertionError("must not build")):
+            path = h.save_failure(Path(directory), "original", record)
+            self.assertEqual(w.main(["replay", str(path)]), 2)
 
     def test_the_real_plants_change_the_programs(self):
         for name, (sides, change) in w.PLANTS.items():
