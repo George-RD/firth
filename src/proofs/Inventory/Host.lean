@@ -364,28 +364,29 @@ structure HostArgs where
   qs : List Int
 
 /-- `allocate-batch`'s contract on what the host decodes. The precondition is
-the spec's ID syntax and one ID per quantity; the IDs reach the program through
-`encodeIds`, and the answer is `hostSpec`, so code 2 means two requests share an
-ID string. -/
+the spec's ID syntax, one ID per quantity and fewer than 2^63 quantities, so
+that their count is an i64 (`dec.int64-arithmetic`); the IDs reach the program
+through `encodeIds`, and the answer is `hostSpec`, so code 2 means two requests
+share an ID string. -/
 def allocateBatchHostContract : WordContract where
   Args := HostArgs
-  pre a := a.ids.length = a.qs.length ∧ ∀ s ∈ a.ids, ValidId s
+  pre a := a.ids.length = a.qs.length ∧ (∀ s ∈ a.ids, ValidId s) ∧ a.qs.length < 2 ^ 63
   input a := batchIn a.available a.whole (encodeIds a.ids) a.qs []
   output a := batchOut (hostSpec a.available a.whole a.ids a.qs).1
     (hostSpec a.available a.whole a.ids a.qs).2.1 (hostSpec a.available a.whole a.ids a.qs).2.2.1
     (hostSpec a.available a.whole a.ids a.qs).2.2.2 []
   steps a := batchSteps a.qs.length
   cost a := batchCost a.qs.length
-  witness := ⟨⟨0, false, [], []⟩, rfl, fun _ h => nomatch h⟩
+  witness := ⟨⟨0, false, [], []⟩, rfl, (fun _ h => nomatch h), by decide⟩
 
 /-- The recorded contract of `allocate-batch` on ID strings, under the i64
 registry. -/
 theorem allocate_batch_host_contract :
     allocateBatchHostContract.Holds int64Gamma dictionary defaultCosts «allocate-batch».body := by
   intro a tail hPre
-  have e := batchSpec_encodeIds (available := a.available) (whole := a.whole) hPre.1 hPre.2
+  have e := batchSpec_encodeIds (available := a.available) (whole := a.whole) hPre.1 hPre.2.1
   have hRun := allocate_batch a.available a.whole (encodeIds a.ids) a.qs tail
-    (by rw [encodeIds_length, hPre.1]) (encodeIds_idParts hPre.2)
+    (by rw [encodeIds_length, hPre.1]) (encodeIds_idParts hPre.2.1) hPre.2.2
   rw [e] at hRun
   exact hRun
 

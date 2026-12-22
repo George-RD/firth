@@ -20,9 +20,8 @@ theorem sumTo : Firth.Proofs.Programs.SumTo.sumToContract.Holds int64Gamma
 /-- `sumTo` carried to the target semantics. Its record names the image of
 both `sum-to` and `sum-acc`, with `sum-to` published as `sum_hto`. -/
 theorem sumToTarget : Firth.Compiler.ContractTarget.TargetHolds
-    Firth.Proofs.Programs.SumTo.sumToContract Firth.Exports.Programs.SumTo.dictionary
-    (Firth.Compiler.ContractTarget.exportPrograms Firth.Exports.Programs.SumTo.words) "sum-to"
-    Firth.Exports.Programs.SumTo.«sum-to».body := by
+    Firth.Proofs.Programs.SumTo.sumToContract
+    (Firth.Compiler.ContractTarget.exportPrograms Firth.Exports.Programs.SumTo.words) "sum-to" := by
   refine Firth.Compiler.ContractTarget.targetHolds_of_holds
     Firth.Proofs.Programs.SumTo.sum_to_contract ?_ (by simp [Firth.Compiler.ContractTarget.exportPrograms,
       Firth.Exports.Programs.SumTo.words])

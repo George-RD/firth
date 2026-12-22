@@ -15,16 +15,20 @@ run on the target from a stack that stands for the interpreter stack `S`,
   kernel cost is exactly the cost the interpreter charges;
 * when the interpreter runs the body from `S` to a terminal configuration in
   `N` steps charging `k`, the target given at least `N` fuel halts with a
-  related stack and kernel cost `k`, except in two stated cases: the target
-  exceeds its 256-frame call-depth bound, or the body takes the length of a
-  sequence with 2^63 or more elements, which the interpreter returns and the
-  target faults on (`LenOverflowAt`).
+  related stack and kernel cost `k`, except in one stated case: the target
+  exceeds its 256-frame call-depth bound, a VM resource limit the
+  interpreter does not model.
+
+The interpreter runs under `int64Gamma`, the reference runner's registry,
+which faults wherever the target traps on an integer result outside i64, the
+length of a sequence of 2^63 or more elements included (`dec.int64-arithmetic`),
+so no length needs an exception.
 
 `execute_of_stuck` and `execute_trapped` relate faults: when the interpreter
 gets stuck after `n` steps, the target given more than `n` fuel traps, and not
 for want of fuel; and a target trap other than the depth bound and fuel
-exhaustion means the interpreter gets stuck or meets the same length overflow.
-The kernel cost spent before a fault is not related.
+exhaustion means the interpreter gets stuck. The kernel cost spent before a
+fault is not related.
 
 The one hypothesis is that the interpreter's dictionary gives each source word
 its checked body. Typing is not assumed. The compiler refuses a body holding
@@ -153,11 +157,6 @@ theorem unwind_sim {M} {frames : List Frame} {P : SProgram} (hF : FramesRel M fr
 def Stuck (D : Firth.Interpreter.Dictionary) (cfg : Config) : Prop :=
   ∃ c, Firth.Interpreter.step Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts cfg = .stuck c
 
-/-- The interpreter is about to take the length of a sequence too long for an
-`i64` length, which the target refuses. -/
-def LenOverflowAt (cfg : Config) : Prop :=
-  ∃ name rest, cfg.program = .cons (.prim name) rest ∧ LenOverflow name cfg.stack
-
 /-- The image publishes, under each name the map gives a source word, code that
 stands for that word's body. -/
 def ImageRel (M : List (String × String)) (D : Firth.Interpreter.Dictionary)
@@ -172,7 +171,7 @@ def InstrOk (M : List (String × String)) (D : Firth.Interpreter.Dictionary) (cf
   | .ok stack frames cost' => ∃ S' P' n k,
       Firth.Logic.Reaches Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts cfg ⟨S', P'⟩ (n + 1) k ∧
       cost'.kernel = cost.kernel + k ∧ ListRel (ValRel M) S' stack ∧ FramesRel M frames P'
-  | .fault trap _ _ _ => trap = .callDepthExceeded ∨ Stuck D cfg ∨ LenOverflowAt cfg
+  | .fault trap _ _ _ => trap = .callDepthExceeded ∨ Stuck D cfg
 
 theorem listRel_length {α β} {R : α → β → Prop} : ∀ {a b}, ListRel R a b → a.length = b.length
   | _, _, .nil => rfl
@@ -267,8 +266,7 @@ theorem instr_sim {M image} (hI : ImageRel M D image) {f : Frame} {callers : Lis
     (hcode : CodeRel M f.captures (i :: rest) P0) (hcons : f.consumed = fresh f.captures)
     (hmany : linearValues f.captures = false) (htail : f.allowTail = true)
     (he : ExitRel M f.exit q q') (hc : FramesRel M callers q) (hS : ListRel (ValRel M) S s) :
-    (∀ t, validate i s f.captures f.consumed = some t →
-      Stuck D ⟨S, P0.append q'⟩ ∨ LenOverflowAt ⟨S, P0.append q'⟩) ∧
+    (∀ t, validate i s f.captures f.consumed = some t → Stuck D ⟨S, P0.append q'⟩) ∧
     (validate i s f.captures f.consumed = none →
       InstrOk M D ⟨S, P0.append q'⟩ c (exec image f callers i rest s (charge c i))) := by
   have here : ∀ {pr}, CodeRel M f.captures rest pr →
@@ -288,21 +286,21 @@ theorem instr_sim {M image} (hI : ImageRel M D image) {f : Frame} {callers : Lis
   | dup hr =>
       cases hS with
       | nil =>
-          refine ⟨fun _ _ => .inl ⟨_, rfl⟩, fun h => by simp [validate] at h⟩
+          refine ⟨fun _ _ => ⟨_, rfl⟩, fun h => by simp [validate] at h⟩
       | cons hv hS' =>
           refine ⟨fun t ht => by simp [validate, hv.not_linear] at ht, fun _ => ?_⟩
           refine ⟨_, _, 0, 1, reach1 rfl, by simp [charge], .cons hv (.cons hv hS'), here hr⟩
   | drop hr =>
       cases hS with
       | nil =>
-          refine ⟨fun _ _ => .inl ⟨_, rfl⟩, fun h => by simp [validate] at h⟩
+          refine ⟨fun _ _ => ⟨_, rfl⟩, fun h => by simp [validate] at h⟩
       | cons hv hS' =>
           refine ⟨fun t ht => by simp [validate, hv.not_linear] at ht, fun _ => ?_⟩
           refine ⟨_, _, 0, 1, reach1 rfl, by simp [charge], hS', here hr⟩
   | swap hr =>
       rcases hS with _ | ⟨hv, _ | ⟨hw, hS'⟩⟩
-      · exact ⟨fun _ _ => .inl ⟨_, rfl⟩, fun h => by simp [validate] at h⟩
-      · exact ⟨fun _ _ => .inl ⟨_, rfl⟩, fun h => by simp [validate] at h⟩
+      · exact ⟨fun _ _ => ⟨_, rfl⟩, fun h => by simp [validate] at h⟩
+      · exact ⟨fun _ _ => ⟨_, rfl⟩, fun h => by simp [validate] at h⟩
       · refine ⟨fun t ht => by simp [validate] at ht; omega, fun _ => ?_⟩
         exact ⟨_, _, 0, 1, reach1 rfl, by simp [charge], .cons hw (.cons hv hS'), here hr⟩
   | capture hi hv hr =>
@@ -315,7 +313,7 @@ theorem instr_sim {M image} (hI : ImageRel M D image) {f : Frame} {callers : Lis
   | pick hr =>
       rename_i n _
       rcases listRel_getElem? hS n with ⟨h1, h2⟩ | ⟨x, y, h1, h2, hxy⟩
-      · exact ⟨fun _ _ => .inl (stuck_self (by simp [Firth.Interpreter.step, program_cons_append, h1])),
+      · exact ⟨fun _ _ => stuck_self (by simp [Firth.Interpreter.step, program_cons_append, h1]),
           fun h => by simp [validate, h2] at h⟩
       · refine ⟨fun t ht => by simp [validate, h2, hxy.not_linear] at ht, fun _ => ?_⟩
         simp only [exec, h2]
@@ -324,7 +322,7 @@ theorem instr_sim {M image} (hI : ImageRel M D image) {f : Frame} {callers : Lis
   | roll hr =>
       rename_i n _
       rcases listRel_rollOut hS n with ⟨h1, h2⟩ | ⟨x, y, S', s', h1, h2, hxy, hr'⟩
-      · refine ⟨fun _ _ => .inl (stuck_self (by simp [Firth.Interpreter.step, program_cons_append, h1])), fun h => ?_⟩
+      · refine ⟨fun _ _ => stuck_self (by simp [Firth.Interpreter.step, program_cons_append, h1]), fun h => ?_⟩
         · simp only [validate] at h
           rw [if_pos ((rollOut_none_iff s n).mp h2)] at h
           cases h
@@ -337,7 +335,7 @@ theorem instr_sim {M image} (hI : ImageRel M D image) {f : Frame} {callers : Lis
           simp [Firth.Interpreter.step, program_cons_append, h1]
   | quote hr =>
       cases hS with
-      | nil => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
+      | nil => exact ⟨fun _ _ => stuck_self rfl, fun h => by simp [validate] at h⟩
       | cons hv hS' =>
           refine ⟨fun t ht => by simp [validate] at ht, fun _ => ?_⟩
           refine ⟨_, _, 0, 1, reach1 ?_, by simp [charge],
@@ -350,11 +348,10 @@ theorem instr_sim {M image} (hI : ImageRel M D image) {f : Frame} {callers : Lis
       rw [validate_prim]
       refine ⟨fun t ht => ?_, fun hv => ?_⟩
       · cases hsp : sprim name S with
-        | none => exact .inl (stuck_self (by rw [program_cons_append, istep_prim, hsp]))
+        | none => exact stuck_self (by rw [program_cons_append, istep_prim, hsp])
         | some r =>
-            rcases hag.1 r hsp with ⟨r', ht', _⟩ | ⟨_, hlen⟩
-            · simp [tprim, ht] at ht'
-            · exact .inr ⟨name, _, by rw [program_cons_append], hlen⟩
+            obtain ⟨r', ht', _⟩ := hag.1 r hsp
+            simp [tprim, ht] at ht'
       · have htp := tprim_of_validate hv
         simp only [exec]
         cases hpd : primitiveDelta k s with
@@ -362,29 +359,27 @@ theorem instr_sim {M image} (hI : ImageRel M D image) {f : Frame} {callers : Lis
             cases hsp : sprim name S with
             | none => have := hag.2 hsp; rw [htp, hpd] at this; cases this
             | some r =>
-                rcases hag.1 r hsp with ⟨r'', h1, h2⟩ | ⟨h1, _⟩
-                · rw [htp, hpd] at h1
-                  cases h1
-                  refine ⟨_, _, 0, 1, reach1 ?_, by simp [charge, primitiveCost], h2, here hr⟩
-                  rw [program_cons_append, istep_prim, hsp]
-                · rw [htp, hpd] at h1; cases h1
+                obtain ⟨r'', h1, h2⟩ := hag.1 r hsp
+                rw [htp, hpd] at h1
+                cases h1
+                refine ⟨_, _, 0, 1, reach1 ?_, by simp [charge, primitiveCost], h2, here hr⟩
+                rw [program_cons_append, istep_prim, hsp]
         | none =>
-            show _ ∨ _ ∨ _
+            show _ ∨ _
             cases hsp : sprim name S with
-            | none => exact .inr (.inl (stuck_self (by rw [program_cons_append, istep_prim, hsp])))
+            | none => exact .inr (stuck_self (by rw [program_cons_append, istep_prim, hsp]))
             | some r =>
-                rcases hag.1 r hsp with ⟨r'', h1, _⟩ | ⟨_, hlen⟩
-                · rw [htp, hpd] at h1; cases h1
-                · exact .inr (.inr ⟨name, _, by rw [program_cons_append], hlen⟩)
+                obtain ⟨r'', h1, _⟩ := hag.1 r hsp
+                rw [htp, hpd] at h1; cases h1
   | call hr =>
       rcases hS with _ | ⟨hv, hS'⟩
-      · exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
+      · exact ⟨fun _ _ => stuck_self rfl, fun h => by simp [validate] at h⟩
       · cases hv with
-        | int _ => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
-        | bool => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
-        | intSeq _ => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
-        | boolSeq => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
-        | text => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
+        | int _ => exact ⟨fun _ _ => stuck_self rfl, fun h => by simp [validate] at h⟩
+        | bool => exact ⟨fun _ _ => stuck_self rfl, fun h => by simp [validate] at h⟩
+        | intSeq _ => exact ⟨fun _ _ => stuck_self rfl, fun h => by simp [validate] at h⟩
+        | boolSeq => exact ⟨fun _ _ => stuck_self rfl, fun h => by simp [validate] at h⟩
+        | text => exact ⟨fun _ _ => stuck_self rfl, fun h => by simp [validate] at h⟩
         | quotation hq hlin =>
             rename_i body code caps
             refine ⟨fun t ht => by simp [validate] at ht, fun _ => ?_⟩
@@ -405,14 +400,14 @@ theorem instr_sim {M image} (hI : ImageRel M D image) {f : Frame} {callers : Lis
                     ⟨hq, rfl, hlin, by simp [enter, hlin]⟩ .checked (here hr)
   | dip hr =>
       rcases hS with _ | ⟨hv, _ | ⟨hw, hS'⟩⟩
-      · exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
-      · exact ⟨fun _ _ => .inl (stuck_self (by cases hv <;> rfl)), fun h => by simp [validate] at h⟩
+      · exact ⟨fun _ _ => stuck_self rfl, fun h => by simp [validate] at h⟩
+      · exact ⟨fun _ _ => stuck_self (by cases hv <;> rfl), fun h => by simp [validate] at h⟩
       · cases hv with
-        | int _ => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
-        | bool => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
-        | intSeq _ => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
-        | boolSeq => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
-        | text => exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
+        | int _ => exact ⟨fun _ _ => stuck_self rfl, fun h => by simp [validate] at h⟩
+        | bool => exact ⟨fun _ _ => stuck_self rfl, fun h => by simp [validate] at h⟩
+        | intSeq _ => exact ⟨fun _ _ => stuck_self rfl, fun h => by simp [validate] at h⟩
+        | boolSeq => exact ⟨fun _ _ => stuck_self rfl, fun h => by simp [validate] at h⟩
+        | text => exact ⟨fun _ _ => stuck_self rfl, fun h => by simp [validate] at h⟩
         | quotation hq hlin =>
             rename_i body code caps
             refine ⟨fun t ht => by simp [validate] at ht, fun _ => ?_⟩
@@ -424,11 +419,11 @@ theorem instr_sim {M image} (hI : ImageRel M D image) {f : Frame} {callers : Lis
                 ⟨hq, rfl, hlin, by simp [enter, hlin]⟩ (.dip hw) (here hr)
   | compose hr =>
       rcases hS with _ | ⟨hv, _ | ⟨hw, hS'⟩⟩
-      · exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
-      · exact ⟨fun _ _ => .inl (stuck_self (by cases hv <;> rfl)), fun h => by simp [validate] at h⟩
+      · exact ⟨fun _ _ => stuck_self rfl, fun h => by simp [validate] at h⟩
+      · exact ⟨fun _ _ => stuck_self (by cases hv <;> rfl), fun h => by simp [validate] at h⟩
       · cases hv <;> cases hw <;>
           first
-          | exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate, isQuotation] at h⟩
+          | exact ⟨fun _ _ => stuck_self rfl, fun h => by simp [validate, isQuotation] at h⟩
           | skip
         rename_i rbody rcode rcaps hrq hrl lbody lcode lcaps hlq hll
         refine ⟨fun t ht => by simp [validate, isQuotation] at ht, fun _ => ?_⟩
@@ -441,13 +436,13 @@ theorem instr_sim {M image} (hI : ImageRel M D image) {f : Frame} {callers : Lis
         refine ⟨_, _, 0, 1, reach1 rfl, by simp [charge], .cons hrel hS', here hr⟩
   | ifThenElse hr =>
       rcases hS with _ | ⟨hv, _ | ⟨hw, _ | ⟨hx, hS'⟩⟩⟩
-      · exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate] at h⟩
-      · exact ⟨fun _ _ => .inl (stuck_self (by cases hv <;> rfl)), fun h => by simp [validate] at h⟩
-      · exact ⟨fun _ _ => .inl (stuck_self (by cases hv <;> cases hw <;> rfl)),
+      · exact ⟨fun _ _ => stuck_self rfl, fun h => by simp [validate] at h⟩
+      · exact ⟨fun _ _ => stuck_self (by cases hv <;> rfl), fun h => by simp [validate] at h⟩
+      · exact ⟨fun _ _ => stuck_self (by cases hv <;> cases hw <;> rfl),
           fun h => by simp [validate] at h⟩
       · cases hv <;> cases hw <;> cases hx <;>
           first
-          | exact ⟨fun _ _ => .inl (stuck_self rfl), fun h => by simp [validate, isQuotation] at h⟩
+          | exact ⟨fun _ _ => stuck_self rfl, fun h => by simp [validate, isQuotation] at h⟩
           | skip
         rename_i fbody fcode fcaps hfq hfl tbody tcode tcaps htq htl b
         refine ⟨fun t ht => by simp [validate, isQuotation] at ht, fun _ => ?_⟩
@@ -529,7 +524,7 @@ def StepOk (M : List (String × String)) (D : Firth.Interpreter.Dictionary) (cfg
         cfg'.program ≠ .empty) ∨
       t ≠ .fuelExhausted ∧ ∃ cfg' n k,
         Firth.Logic.Reaches Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts cfg cfg' n k ∧
-        (Stuck D cfg' ∨ LenOverflowAt cfg')
+        Stuck D cfg'
 
 theorem terminalStack_rel {M} : ∀ {S : List SValue} {s : List TValue}, ListRel (ValRel M) S s →
     terminalStack s = some s
@@ -576,10 +571,9 @@ theorem step_sim {M image} (hI : ImageRel M D image) {m : Machine} {P : SProgram
                     simpa [Nat.add_assoc] using this
                 | fault t s2 fr2 c2 =>
                     rw [hex] at hx
-                    rcases hx with h | h | h
+                    rcases hx with h | h
                     · exact .inl h
-                    · exact .inr (.inr ⟨by rintro rfl; exact exec_ne_fuel hex, _, n, 0, hr, .inl h⟩)
-                    · exact .inr (.inr ⟨by rintro rfl; exact exec_ne_fuel hex, _, n, 0, hr, .inr h⟩)
+                    · exact .inr (.inr ⟨by rintro rfl; exact exec_ne_fuel hex, _, n, 0, hr, h⟩)
 /-! ## The interpreter is deterministic -/
 
 theorem reaches_split {a b c : Config} {n k n' k' : Nat} (h1 : Reach a b n k) (h2 : Reach a c n' k')
@@ -675,7 +669,7 @@ def RunOk (M : List (String × String)) (D : Firth.Interpreter.Dictionary) (cfg 
         m.fuel ≤ n ∧ cfg'.program ≠ .empty) ∨
       t ≠ .fuelExhausted ∧ ∃ cfg' n k,
         Firth.Logic.Reaches Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts cfg cfg' n k ∧
-        (Stuck D cfg' ∨ LenOverflowAt cfg')
+        Stuck D cfg'
   | .outOfBound _ => True
 
 theorem RunOk.prepend {M} {cfg cfg' : Config} {m m' : Machine} {n k : Nat} {o : Outcome}
@@ -750,16 +744,14 @@ theorem execute_halted {M image} (hI : ImageRel M D image) {entry : String} {w :
 /-- Completeness: when the interpreter runs the body to a terminal
 configuration in `N` steps charging `k`, the target given at least `N` fuel
 halts with a related stack and kernel cost `k`, unless it runs out of frames
-(`call-depth-exceeded`) or the run takes the length of a sequence of 2^63 or
-more elements. -/
+(`call-depth-exceeded`). -/
 theorem execute_of_reaches {M image} (hI : ImageRel M D image) {entry : String} {w : Target.WordEntry}
     {body : SProgram} (hentry : image.find? (·.name == entry) = some w) (hbody : CodeRel M [] w.code body)
     {S S' : List SValue} {stack : List TValue} (hS : ListRel (ValRel M) S stack) {N k fuel : Nat}
     (hrun : Reach ⟨S, body⟩ ⟨S', .empty⟩ N k) (hfuel : N ≤ fuel) :
     (∃ s m', execute image entry stack fuel = .halted s m' ∧ ListRel (ValRel M) S' s ∧
         m'.cost.kernel = k) ∨
-      (∃ m', execute image entry stack fuel = .trapped .callDepthExceeded m') ∨
-      (∃ cfg n k', Reach ⟨S, body⟩ cfg n k' ∧ LenOverflowAt cfg) := by
+      (∃ m', execute image entry stack fuel = .trapped .callDepthExceeded m') := by
   have hsim := execute_sim hI hentry hbody hS fuel
   cases ho : execute image entry stack fuel with
   | halted s m' =>
@@ -768,21 +760,20 @@ theorem execute_of_reaches {M image} (hI : ImageRel M D image) {entry : String} 
       exact .inl ⟨s, m', rfl, h2, hk⟩
   | trapped t m' =>
       rw [ho] at hsim
-      rcases hsim with rfl | ⟨_, c, n, k', h1, h2, h3⟩ | ⟨_, c, n, k', h1, h2 | h2⟩
-      · exact .inr (.inl ⟨m', rfl⟩)
+      rcases hsim with rfl | ⟨_, c, n, k', h1, h2, h3⟩ | ⟨_, c, n, k', h1, h2⟩
+      · exact .inr ⟨m', rfl⟩
       · exfalso
         obtain ⟨_, h, _⟩ := reaches_split hrun h1 (by simp [start] at h2; omega)
         obtain ⟨_, rfl⟩ := reaches_from_terminal h
         exact h3 rfl
       · exact (not_stuck_of_terminal hrun h1 h2).elim
-      · exact .inr (.inr ⟨c, n, k', h1, h2⟩)
   | outOfBound last => exact absurd ho (execute_within_bound last)
 
 /-- Faults: when the interpreter gets stuck (a type or stack fault, or a
 primitive fault) on the body after `n` steps, the target given more than `n`
 fuel traps, and not for want of fuel. With `execute_trapped`, the trap is the
-depth bound, the interpreter's own fault, or an earlier length overflow. The
-kernel cost spent before a fault is not related. -/
+depth bound or the interpreter's own fault. The kernel cost spent before a
+fault is not related. -/
 theorem execute_of_stuck {M image} (hI : ImageRel M D image) {entry : String} {w : Target.WordEntry}
     {body : SProgram} (hentry : image.find? (·.name == entry) = some w) (hbody : CodeRel M [] w.code body)
     {S : List SValue} {stack : List TValue} (hS : ListRel (ValRel M) S stack) {c : Config} {n k : Nat}
@@ -808,14 +799,13 @@ theorem execute_of_stuck {M image} (hI : ImageRel M D image) {entry : String} {w
 
 /-- And the converse: a target trap other than the depth bound and running
 out of fuel means the interpreter, from the related start, reaches a
-configuration where it is stuck, or where it takes the length of a sequence
-too long for an `i64`. -/
+configuration where it is stuck. -/
 theorem execute_trapped {M image} (hI : ImageRel M D image) {entry : String} {w : Target.WordEntry}
     {body : SProgram} (hentry : image.find? (·.name == entry) = some w) (hbody : CodeRel M [] w.code body)
     {S : List SValue} {stack : List TValue} (hS : ListRel (ValRel M) S stack) {fuel : Nat}
     {t : Trap} {m' : Machine} (h : execute image entry stack fuel = .trapped t m')
     (hdepth : t ≠ .callDepthExceeded) (hfuel : t ≠ .fuelExhausted) :
-    ∃ cfg n k, Reach ⟨S, body⟩ cfg n k ∧ (Stuck D cfg ∨ LenOverflowAt cfg) := by
+    ∃ cfg n k, Reach ⟨S, body⟩ cfg n k ∧ Stuck D cfg := by
   have := execute_sim hI hentry hbody hS fuel
   rw [h] at this
   rcases this with h1 | ⟨h1, _⟩ | h1
@@ -922,8 +912,7 @@ word's published entry on the target from a stack that stands for `S`:
   target's kernel cost;
 * when the interpreter runs the body from `S` to a terminal configuration in
   `N` steps charging `k`, the target given at least `N` fuel halts with a
-  related stack and kernel cost `k`, unless it exceeds its call-depth bound
-  or the body takes the length of a sequence too long for `Int` on the way. -/
+  related stack and kernel cost `k`, unless it exceeds its call-depth bound. -/
 theorem compileWords_correct {words : List CheckedWord} {image : List Target.WordEntry}
     (hc : compileWords words = .ok image)
     (hD : ∀ word ∈ words, ∃ e, D word.name = some e ∧ e.body = word.program)
@@ -937,8 +926,7 @@ theorem compileWords_correct {words : List CheckedWord} {image : List Target.Wor
         Reach ⟨S, word.program⟩ ⟨S', .empty⟩ N k → N ≤ fuel →
         (∃ s m', execute image target stack fuel = .halted s m' ∧ ListRel (ValRel M) S' s ∧
             m'.cost.kernel = k) ∨
-          (∃ m', execute image target stack fuel = .trapped .callDepthExceeded m') ∨
-          (∃ cfg n k', Reach ⟨S, word.program⟩ cfg n k' ∧ LenOverflowAt cfg)) := by
+          (∃ m', execute image target stack fuel = .trapped .callDepthExceeded m')) := by
   obtain ⟨M, target, w, hM, hI, hfind, hw, hcode⟩ := compileWords_entry hc hD hword
   exact ⟨M, target, hM, hfind, fun hS h => execute_halted hI hw hcode hS h,
     fun hS hrun hfuel => execute_of_reaches hI hw hcode hS hrun hfuel⟩

@@ -31,7 +31,8 @@ p prim not    \ Bool -- Bool
 flag [ then-branch ] [ else-branch ] if
 ```
 
-A result that does not fit a signed 64-bit integer traps on the VM.
+A result that does not fit a signed 64-bit integer traps with
+`primitive-fault` on both hosts, the reference interpreter and the VM.
 
 `<=` differs from `<`, and `>=` from `>`, only at equal values, so check
 that case: `3 3 prim <=` and `3 3 prim >=` give `true`, `3 3 prim <` and

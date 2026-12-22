@@ -23,8 +23,7 @@ two in what is compared:
   with the target semantics and stops as the reference does) is reported as
   unsupported rather than as a disagreement, since no executor is shown wrong.
 * Fuel exhaustion is inconclusive, as in the gate, when every executor ran
-  out, or when only the VM and the target semantics did because the budget
-  ends exactly at the step where the reference faults (`fuelEndsAtFault`).
+  out.
   Unlike the gate, it is also inconclusive when only the reference ran out,
   having spent the whole budget and charged no more than the VM's kernel
   cost, while the VM and the target semantics agree
@@ -422,20 +421,6 @@ inductive Verdict where
 private def exhaustedRun (observation : Json) : Bool :=
   statusOf observation == some (.str "trap") && trapOf observation == .str "fuel-exhausted"
 
-/-- Whether a partial exhaustion is the designed charging asymmetry at a
-faulting step: the VM and the target semantics charge an instruction before
-running it, so with a budget that ends exactly at a faulting step both run out
-of fuel, while the reference interpreter, which needs no fuel to find that a
-step has no successor, reaches the fault having spent the whole budget. The
-reference spends one unit of fuel per step, a zero-charge administrative push
-included, so what it spent is its step count (`cost.steps`), not its charged
-cost (`cost.total`), which a zero-charge step leaves below the budget. -/
-def fuelEndsAtFault (vm target reference : Json) (fuel : Nat) : Bool :=
-  exhaustedRun vm && exhaustedRun target &&
-    statusOf reference == some (.str "trap") && !exhaustedRun reference &&
-    (match trapOf reference with | .str _ => true | _ => false) &&
-    (((member reference "cost").bind (member · "steps")).bind asInt? == some (Int.ofNat fuel))
-
 /-- Whether only the reference interpreter ran out of fuel, while the VM and
 the target semantics both stopped without running out. The units differ: the
 reference spends one unit of fuel on every step, zero-charge administrative
@@ -457,9 +442,7 @@ The bound is necessary for the asymmetry, not sufficient: a reference that
 went wrong while charging less than the VM's kernel cost is still called
 inconclusive. On a VM trap the VM's kernel cost includes the faulting
 instruction, which the reference never charges, so a tighter bound (less
-that instruction's kernel charge) is also sound there; it is not applied.
-For example, `qovf.firth` at fuel 4 is inconclusive, where at the default
-fuel it is a disagreement. -/
+that instruction's kernel charge) is also sound there; it is not applied. -/
 def referenceAloneExhausted (vm target reference : Json) (fuel : Nat) : Bool :=
   exhaustedRun reference && !exhaustedRun vm && !exhaustedRun target &&
     (((member reference "cost").bind (member · "steps")).bind asInt? == some (Int.ofNat fuel)) &&
@@ -482,9 +465,7 @@ def faultingEventMatches (vm : Json) : Bool :=
 `firth.observation.v1` responses, `target` the target semantics response.
 
 In order: a target semantics answer of `unsupported` cannot be compared. A run
-in which every executor ran out of fuel, or in which only the VM and the
-target semantics did because the budget ends exactly at the step where the
-reference faults (`fuelEndsAtFault`), is inconclusive. So is a run in which
+in which every executor ran out of fuel is inconclusive. So is a run in which
 only the reference ran out (`referenceAloneExhausted`: it spent the whole
 budget, having charged no more than the VM's kernel cost) while the VM and the
 target semantics agree with each other; if they do not, it is a
@@ -503,8 +484,6 @@ def classify (vm target reference : Json) (name : String) (fuel : Nat) : Verdict
     .unsupported s!"{name}: the Lean target semantics does not support this run (trap {canonical (trapOf target)})"
   else if [vm, target, reference].all exhaustedRun then
     .exhausted s!"every executor ran out of fuel ({fuel} steps), which is inconclusive; raise the case's `fuel`"
-  else if fuelEndsAtFault vm target reference fuel then
-    .exhausted s!"the fuel ({fuel} steps) ran out at the faulting step: the VM and the target semantics charge that step before running it and stop with fuel-exhausted, the reference stops with {(asStr? (trapOf reference)).getD "?"}; this is inconclusive, so raise the case's `fuel`"
   else if referenceAloneExhausted vm target reference fuel then
     match compareTargetSemantics vm target name with
     | .error message => .disagreed message

@@ -8,7 +8,11 @@ to compute the spec's rule (`Spec.lean`) within a stated cost.
 
 `allocate_batch` covers every input the host can hand the word: any stock, any
 policy, any quantities and IDs in the host's encoding (four parts per request,
-each in `[0, 65^8)`). It returns code 1 when the input is outside the spec's
+each in `[0, 65^8)`), with fewer than 2^63 quantities. That bound is the one
+assumption about the quantities: `in-range` takes the length of the quantity
+sequence before it checks the count, and under `int64Gamma` that length faults
+on a sequence of 2^63 or more elements, as the VM's does (`dec.int64-arithmetic`).
+The spec's batch limit is 64, which the program checks itself. It returns code 1 when the input is outside the spec's
 bounds, code 2 when two IDs are equal, and otherwise code 0 with exactly
 `Spec.allocateAll`'s final stock, allocations and reasons, so the properties
 proved of `allocateAll` in `Spec.lean` hold of the program's output. The body,
@@ -22,14 +26,13 @@ The words it calls are proved first: `allocate-one` (one request),
 `allocate-from` (the loop over requests), `quantities-in-range-from` and
 `in-range` (the bounds), and `has-repeat` in `DupScan.lean`.
 
-Every fact is proved under `int64Gamma`, where arithmetic faults outside i64 as
-the VM's does, so no value overflows on such input; `allocate_batch_reference`
-states the result under the reference registry. `Target.lean` carries the
-contract to the target semantics the compiled image runs under, for the kernel
-cost only and except where the target exceeds its call-depth bound or the
-reference run takes the length of a sequence too long for an i64; the Rust VM
-is tested against that semantics, not proved, and the host's JSON handling and
-input checks are tested, not proved. The ID encoding,
+Every fact is proved under `int64Gamma`, the registry the reference runner
+executes under, where arithmetic and lengths fault outside i64 as the VM's do,
+so no value overflows on such input. `Target.lean` carries the contract to the
+target semantics the compiled image runs under, for the kernel cost only and
+except where the target exceeds its call-depth bound; the Rust VM is tested
+against that semantics, not proved, and the host's JSON handling and input
+checks are tested, not proved. The ID encoding,
 whose injectivity the repeated-ID result relies on, is proved in `Host.lean`,
 which restates this contract on ID strings. `allocate_batch_contract` is the recorded
 form: `src/proofs/records.json` binds it to the digests of `allocate-batch` and
@@ -127,15 +130,15 @@ abbrev saved (qs : List Int) (whole : Bool) (i : Int) (taken reasons : List Int)
   .literal (.intSeq reasons) :: .literal (.intSeq taken) :: .literal (.bool whole) ::
     .literal (.int i) :: .literal (.intSeq qs) :: tail
 
-theorem from_done (hCond : decide (i < qs.length) = false) :
+theorem from_done (hShort : qs.length < 2 ^ 63) (hCond : decide (i < qs.length) = false) :
     R (.cons (.word "allocate-from") .empty) (fromIn qs whole remaining i taken reasons tail)
       (fromOut remaining taken reasons tail) 41 38 := by
   word_chain
 
 theorem from_step {q left amount reason : Int} {s₁ c₁ s₂ c₂ : Nat} {left' : Int}
     {allocated codes : List Int}
-    (hCond : decide (i < qs.length) = true) (hi : 0 ≤ i) (hiBig : i < 1000)
-    (hq : qs[i.toNat]? = some q)
+    (hShort : qs.length < 2 ^ 63) (hCond : decide (i < qs.length) = true) (hi : 0 ≤ i)
+    (hiBig : i < 1000) (hq : qs[i.toNat]? = some q)
     (hOne : R (.cons (.word "allocate-one") .empty) (oneIn remaining q whole (saved qs whole i taken reasons tail))
       (oneOut left amount reason (saved qs whole i taken reasons tail)) s₁ c₁)
     (hRec : R (.cons (.word "allocate-from") .empty)
@@ -177,7 +180,7 @@ theorem allocate_from (qs : List Int) (whole : Bool) (hLen : qs.length ≤ 64)
     have hDrop : qs.drop i = [] := List.drop_eq_nil_of_le (by omega)
     rw [hDrop]
     have hDone := from_done (qs := qs) (whole := whole) (remaining := remaining) (i := (i : Int))
-      (taken := taken) (reasons := reasons) (tail := tail) (decide_eq_false (by omega))
+      (taken := taken) (reasons := reasons) (tail := tail) (by omega) (decide_eq_false (by omega))
     simp only [allocateAll, List.append_nil]
     exact hDone.within.weaken (by omega) (by omega)
   | succ n ih =>
@@ -196,7 +199,7 @@ theorem allocate_from (qs : List Int) (whole : Bool) (hLen : qs.length ≤ 64)
       tail (by omega) (by omega) (by omega)
     have hAt : qs[((i : Int)).toNat]? = some (qs.getD i 0) := by
       rwa [show ((i : Int)).toNat = i by omega]
-    have hRun := from_step (decide_eq_true (by omega)) (by omega) (by omega) hAt hOne
+    have hRun := from_step (by omega) (decide_eq_true (by omega)) (by omega) (by omega) hAt hOne
       (hRec.congr_stacks (by simp) rfl)
     refine ⟨_, _, hRun.congr_stacks rfl ?_, by omega, by omega⟩
     rw [hDrop]
@@ -222,24 +225,25 @@ macro "at_chain" : tactic => `(tactic| (
 section Range
 variable {qs : List Int} {i q : Int} {tail : Stack}
 
-theorem qr_done (hCond : decide (i < qs.length) = false) :
+theorem qr_done (hShort : qs.length < 2 ^ 63) (hCond : decide (i < qs.length) = false) :
     R (.cons (.word "quantities-in-range-from") .empty)
       (.literal (.int i) :: .literal (.intSeq qs) :: tail) (.literal (.bool true) :: tail) 15 15 := by
   word_chain
 
-theorem qr_low (hCond : decide (i < qs.length) = true) (hi : 0 ≤ i) (hAt : qs[i.toNat]? = some q)
+theorem qr_low (hShort : qs.length < 2 ^ 63) (hCond : decide (i < qs.length) = true) (hi : 0 ≤ i) (hAt : qs[i.toNat]? = some q)
     (hCond2 : decide (0 < q) = false) :
     R (.cons (.word "quantities-in-range-from") .empty)
       (.literal (.int i) :: .literal (.intSeq qs) :: tail) (.literal (.bool false) :: tail) 31 29 := by
   at_chain
 
-theorem qr_high (hCond : decide (i < qs.length) = true) (hi : 0 ≤ i) (hAt : qs[i.toNat]? = some q)
+theorem qr_high (hShort : qs.length < 2 ^ 63) (hCond : decide (i < qs.length) = true) (hi : 0 ≤ i) (hAt : qs[i.toNat]? = some q)
     (hCond2 : decide (0 < q) = true) (hCond3 : decide (q < 1000001) = false) :
     R (.cons (.word "quantities-in-range-from") .empty)
       (.literal (.int i) :: .literal (.intSeq qs) :: tail) (.literal (.bool false) :: tail) 47 43 := by
   at_chain
 
-theorem qr_next {ok : Bool} {s₁ c₁ : Nat} (hCond : decide (i < qs.length) = true) (hi : 0 ≤ i)
+theorem qr_next {ok : Bool} {s₁ c₁ : Nat} (hShort : qs.length < 2 ^ 63)
+    (hCond : decide (i < qs.length) = true) (hi : 0 ≤ i)
     (hiBig : i < 1000) (hAt : qs[i.toNat]? = some q)
     (hCond2 : decide (0 < q) = true) (hCond3 : decide (q < 1000001) = true)
     (hRec : R (.cons (.word "quantities-in-range-from") .empty)
@@ -261,7 +265,7 @@ theorem quantities_in_range_from (qs : List Int) (hLen : qs.length ≤ 64) (m : 
   induction m with
   | zero =>
     intro i tail hm
-    refine ⟨true, (qr_done (qs := qs) (i := i) (tail := tail)
+    refine ⟨true, (qr_done (qs := qs) (i := i) (tail := tail) (by omega)
       (decide_eq_false (by omega))).within.weaken (by omega) (by omega), ?_⟩
     simp only [true_iff]
     intro j hij hj; omega
@@ -275,7 +279,7 @@ theorem quantities_in_range_from (qs : List Int) (hLen : qs.length ≤ 64) (m : 
     by_cases h0 : 0 < qs.getD i 0
     · by_cases h1 : qs.getD i 0 < 1000001
       · obtain ⟨ok, ⟨s₁, c₁, hRec, hs, hc⟩, hIff⟩ := ih (i + 1) tail (by omega)
-        refine ⟨ok, ⟨_, _, qr_next hC (by omega) (by omega) hAt (decide_eq_true h0)
+        refine ⟨ok, ⟨_, _, qr_next (by omega) hC (by omega) (by omega) hAt (decide_eq_true h0)
           (decide_eq_true h1) (hRec.congr_stacks (by simp) rfl), by omega, by omega⟩, ?_⟩
         rw [hIff]
         constructor
@@ -284,11 +288,11 @@ theorem quantities_in_range_from (qs : List Int) (hLen : qs.length ≤ 64) (m : 
           · subst hji; omega
           · exact h j (by omega) hj
         · intro h j hij hj; exact h j (by omega) hj
-      · refine ⟨false, (qr_high hC (by omega) hAt (decide_eq_true h0)
+      · refine ⟨false, (qr_high (by omega) hC (by omega) hAt (decide_eq_true h0)
           (decide_eq_false h1)).within.weaken (by omega) (by omega), ?_⟩
         simp only [Bool.false_eq_true, false_iff]
         intro h; have := h i (by omega) hiL; omega
-    · refine ⟨false, (qr_low hC (by omega) hAt (decide_eq_false h0)).within.weaken
+    · refine ⟨false, (qr_low (by omega) hC (by omega) hAt (decide_eq_false h0)).within.weaken
         (by omega) (by omega), ?_⟩
       simp only [Bool.false_eq_true, false_iff]
       intro h; have := h i (by omega) hiL; omega
@@ -310,13 +314,14 @@ theorem ir_large (hCond : decide (-1 < available) = true)
       (.literal (.bool false) :: tail) 25 23 := by
   word_chain
 
-theorem ir_long (hCond : decide (-1 < available) = true)
+theorem ir_long (hShort : qs.length < 2 ^ 63) (hCond : decide (-1 < available) = true)
     (hCond2 : decide (available < 1000001) = true) (hCond3 : decide ((qs.length : Int) < 65) = false) :
     R (.cons (.word "in-range") .empty) (rangeIn available qs tail)
       (.literal (.bool false) :: tail) 36 33 := by
   word_chain
 
-theorem ir_scan {ok : Bool} {s₁ c₁ : Nat} (hCond : decide (-1 < available) = true)
+theorem ir_scan {ok : Bool} {s₁ c₁ : Nat} (hShort : qs.length < 2 ^ 63)
+    (hCond : decide (-1 < available) = true)
     (hCond2 : decide (available < 1000001) = true) (hCond3 : decide ((qs.length : Int) < 65) = true)
     (hScan : R (.cons (.word "quantities-in-range-from") .empty)
       (.literal (.int 0) :: .literal (.intSeq qs) :: tail) (.literal (.bool ok) :: tail) s₁ c₁) :
@@ -336,8 +341,9 @@ theorem quantitiesFrom_zero (qs : List Int) :
     exact h _ (List.getElem_mem hj)
 
 /-- `in-range` decides the spec's bounds (`Spec.InRange`). The scan over the
-quantities runs only when the count is at most 64, so the bound is in the count. -/
-theorem in_range (available : Int) (qs : List Int) (tail : Stack) :
+quantities runs only when the count is at most 64, so the bound is in the count.
+It takes the count of any quantity sequence shorter than 2^63. -/
+theorem in_range (available : Int) (qs : List Int) (hShort : qs.length < 2 ^ 63) (tail : Stack) :
     ∃ ok, RW (.cons (.word "in-range") .empty) (rangeIn available qs tail)
       (.literal (.bool ok) :: tail) (52 + 52 * qs.length) (48 + 46 * qs.length) ∧
       (ok = true ↔ Spec.InRange available qs) := by
@@ -346,14 +352,14 @@ theorem in_range (available : Int) (qs : List Int) (tail : Stack) :
     · by_cases h2 : (qs.length : Int) < 65
       · obtain ⟨ok, ⟨s₁, c₁, hRun, hs, hc⟩, hIff⟩ :=
           quantities_in_range_from qs (by omega) qs.length 0 tail (by simp)
-        refine ⟨ok, ⟨_, _, ir_scan (decide_eq_true h0) (decide_eq_true h1) (decide_eq_true h2)
+        refine ⟨ok, ⟨_, _, ir_scan hShort (decide_eq_true h0) (decide_eq_true h1) (decide_eq_true h2)
           (hRun.congr_stacks (by simp) rfl), by omega, by omega⟩, ?_⟩
         rw [hIff, quantitiesFrom_zero]
         simp only [Spec.InRange]
         constructor
         · intro h; exact ⟨by omega, by omega, by omega, h⟩
         · intro h; exact h.2.2.2
-      · refine ⟨false, (ir_long (qs := qs) (tail := tail) (decide_eq_true h0) (decide_eq_true h1)
+      · refine ⟨false, (ir_long (qs := qs) (tail := tail) hShort (decide_eq_true h0) (decide_eq_true h1)
           (decide_eq_false h2)).within.weaken (by omega) (by omega), ?_⟩
         simp only [Bool.false_eq_true, false_iff, Spec.InRange]; omega
     · refine ⟨false, (ir_large (qs := qs) (tail := tail) (decide_eq_true h0)
@@ -448,15 +454,16 @@ def batchCost (n : Nat) : Nat := 165 + 202 * n + 163 * tri n
 
 /-- `allocate-batch`'s body, run as the reference runner runs the entry word,
 returns `batchSpec` within `batchSteps` steps and `batchCost` cost. The IDs are
-the host's encoding: four parts per request, each part in range. -/
+the host's encoding: four parts per request, each part in range, and there are
+fewer than 2^63 quantities. -/
 theorem allocate_batch (available : Int) (whole : Bool) (ids qs : List Int) (tail : Stack)
-    (hn : ids.length = 4 * qs.length) (hIds : IdParts ids) :
+    (hn : ids.length = 4 * qs.length) (hIds : IdParts ids) (hShort : qs.length < 2 ^ 63) :
     RW «allocate-batch».body (batchIn available whole ids qs tail)
       (batchOut (batchSpec available whole ids qs).1 (batchSpec available whole ids qs).2.1
         (batchSpec available whole ids qs).2.2.1 (batchSpec available whole ids qs).2.2.2 tail)
       (batchSteps qs.length) (batchCost qs.length) := by
   obtain ⟨ok, ⟨s₁, c₁, hRange, hs₁, hc₁⟩, hOk⟩ :=
-    in_range available qs (batchIn available whole ids qs tail)
+    in_range available qs hShort (batchIn available whole ids qs tail)
   unfold batchSteps batchCost
   cases ok with
   | false =>
@@ -491,26 +498,14 @@ theorem allocate_batch (available : Int) (whole : Bool) (ids qs : List Int) (tai
           (.literal (.int 0) :: tail)) (by simp) (by simp)
       exact ⟨_, _, batch_allocate hRange hRepeat hFrom', by omega, by omega⟩
 
-/-- `allocate_batch` under the reference interpreter's registry, the one the
-host runs the entry word with. -/
-theorem allocate_batch_reference (available : Int) (whole : Bool) (ids qs : List Int)
-    (tail : Stack) (hn : ids.length = 4 * qs.length) (hIds : IdParts ids) :
-    RunsWithin adapterGamma dictionary defaultCosts «allocate-batch».body
-      (batchIn available whole ids qs tail)
-      (batchOut (batchSpec available whole ids qs).1 (batchSpec available whole ids qs).2.1
-        (batchSpec available whole ids qs).2.2.1 (batchSpec available whole ids qs).2.2.2 tail)
-      (batchSteps qs.length) (batchCost qs.length) := by
-  obtain ⟨s, c, h, hs, hc⟩ := allocate_batch available whole ids qs tail hn hIds
-  exact ⟨s, c, h.of_int64, hs, hc⟩
-
 /-- A call to `allocate-batch` costs one unfold more than its body. -/
 theorem allocate_batch_call (available : Int) (whole : Bool) (ids qs : List Int) (tail : Stack)
-    (hn : ids.length = 4 * qs.length) (hIds : IdParts ids) :
+    (hn : ids.length = 4 * qs.length) (hIds : IdParts ids) (hShort : qs.length < 2 ^ 63) :
     RW (.cons (.word "allocate-batch") .empty) (batchIn available whole ids qs tail)
       (batchOut (batchSpec available whole ids qs).1 (batchSpec available whole ids qs).2.1
         (batchSpec available whole ids qs).2.2.1 (batchSpec available whole ids qs).2.2.2 tail)
       (batchSteps qs.length + 1) (batchCost qs.length + 1) := by
-  obtain ⟨s, c, h, hs, hc⟩ := allocate_batch available whole ids qs tail hn hIds
+  obtain ⟨s, c, h, hs, hc⟩ := allocate_batch available whole ids qs tail hn hIds hShort
   exact ⟨_, _, runs_word «allocate-batch».entry h, by omega, by simp only [defaultCosts_unfold]; omega⟩
 
 theorem tri_eq (n : Nat) : 2 * tri n = n * (n - 1) := by
@@ -540,25 +535,26 @@ structure BatchArgs where
   ids : List Int
   qs : List Int
 
-/-- `allocate-batch`'s contract. The precondition is the host's ID encoding:
-four parts per request, each in `[0, 65^8)`. Nothing else is assumed: stock and
-quantities outside the spec's bounds are answered with code 1 inside the
-contract. -/
+/-- `allocate-batch`'s contract. The precondition is the host's ID encoding,
+four parts per request, each in `[0, 65^8)`, and fewer than 2^63 quantities, so
+that their count is an i64 (`dec.int64-arithmetic`). Nothing else is assumed:
+stock and quantities outside the spec's bounds, a batch of more than 64
+requests among them, are answered with code 1 inside the contract. -/
 def allocateBatchContract : WordContract where
   Args := BatchArgs
-  pre a := a.ids.length = 4 * a.qs.length ∧ IdParts a.ids
+  pre a := a.ids.length = 4 * a.qs.length ∧ IdParts a.ids ∧ a.qs.length < 2 ^ 63
   input a := batchIn a.available a.whole a.ids a.qs []
   output a := batchOut (batchSpec a.available a.whole a.ids a.qs).1
     (batchSpec a.available a.whole a.ids a.qs).2.1 (batchSpec a.available a.whole a.ids a.qs).2.2.1
     (batchSpec a.available a.whole a.ids a.qs).2.2.2 []
   steps a := batchSteps a.qs.length
   cost a := batchCost a.qs.length
-  witness := ⟨⟨0, false, [], []⟩, rfl, fun _ h => nomatch h⟩
+  witness := ⟨⟨0, false, [], []⟩, rfl, (fun _ h => nomatch h), by decide⟩
 
 /-- The recorded contract of `allocate-batch`, under the i64 registry. -/
 theorem allocate_batch_contract :
     allocateBatchContract.Holds int64Gamma dictionary defaultCosts «allocate-batch».body :=
-  fun a tail hPre => allocate_batch a.available a.whole a.ids a.qs tail hPre.1 hPre.2
+  fun a tail hPre => allocate_batch a.available a.whole a.ids a.qs tail hPre.1 hPre.2.1 hPre.2.2
 
 end Batch
 

@@ -259,10 +259,8 @@ per case and a summary, and reports three kinds of failure apart:
 - `FAIL`: the executors agree, but not with the case (a wrong stack, fault or
   refusal code), or the case itself is invalid, or the fuel ran out, which is
   inconclusive. The executors count fuel differently, so the fuel has run
-  out, and nothing can be concluded, in three cases. Every executor ran out.
-  The budget ends exactly at a step that faults: the VM and the target model
-  charge a step before running it and run out, while the reference
-  interpreter reaches the fault. Or only the reference interpreter ran out,
+  out, and nothing can be concluded, in two cases. Every executor ran out, a
+  budget that ends just before a faulting step included. Or only the reference interpreter ran out,
   having spent the whole budget and charged no more than the VM's whole run
   (its kernel cost), while the VM and the target model, which agree with
   each other, did not: the reference also spends fuel on administrative
@@ -371,17 +369,17 @@ VM fuel; a zero kernel charge does not make a VM instruction free to execute.
 
 Integers are signed: `-3` is a literal and `3 5 prim -` is `-2`. `prim +`,
 `prim -` and `prim *` must stay within the signed 64-bit range
-(`-9223372036854775808..9223372036854775807`) for portable execution; overflow
-fails instead of wrapping. `prim <`, `prim <=`, `prim >`, `prim >=` and
+(`-9223372036854775808..9223372036854775807`); a result outside it traps with
+`primitive-fault` on both hosts instead of wrapping, so `9223372036854775807 1
+prim +` traps. `prim <`, `prim <=`, `prim >`, `prim >=` and
 `prim =` take two integers and push a Boolean for `if`: `a b prim <=` is
 whether `a` is at most `b`, so `3 3 prim <=` is `true` and `3 3 prim <` is
 `false`. `prim and`, `prim or` and `prim not` combine Booleans.
 `prim div` and `prim mod` are Euclidean: `a b prim div` is the quotient `q`
 and `a b prim mod` the remainder `r` with `a = b*q + r` and `0 <= r < |b|`, so
 `-7 2 prim div` is `-4` and `-7 2 prim mod` is `1`. A zero divisor traps with
-`primitive-fault` on both hosts, and `-9223372036854775808 -1 prim div`
-overflows on the VM like `prim *`. The reference interpreter's integers are unbounded; the
-finite VM's refusal is not evidence of agreement.
+`primitive-fault` on both hosts, and so does `-9223372036854775808 -1 prim
+div`, which overflows like `prim *`.
 
 The comparison in `firth test` validates every returned scalar before comparing stacks.
 It rejects malformed values, Boolean/integer payload coercions, and unsupported
@@ -395,7 +393,7 @@ execution-trace equivalence.
 | --- | --- | --- |
 | External inputs and final results | Signed 64-bit integers, Booleans, and sequences of either as JSON arrays (`[1, 2]` is a `Seq Int`, `[true]` a `Seq Bool`; `[]` takes its type from the word's signature); a `Text` as a JSON string (its UTF-8 bytes), or as `{"bytes": [255, 0]}` for any bytes, which is required when they are not UTF-8. A `Text` result prints as a string when its bytes are UTF-8 and as `{"bytes": [...]}` otherwise | `sequences.firth` cases, including `[[]]` for `sum` and `count`; `text.firth` cases (`slice`, `from-bytes` and `reverse` give `{"bytes": ...}` results); `test_firth_run.py` (`test_only_exact_portable_values_are_allowed_in_both_stacks`, `test_sequences_are_arrays_of_one_element_type`, `test_text_inputs_take_one_portable_form`, `test_text_results_print_as_strings_or_byte_lists`); `tests_text.rs` (`portable_text_is_a_string_when_utf8_and_a_byte_list_otherwise`); `test_mvp_agent_gate.py` (`test_input_values_distinguish_booleans_from_integers`, `test_input_integers_cover_the_signed_64_bit_range`) |
 | Source type name for integers | `Int`, signed; literals may be negative (`-3`) | `signed.firth` and `division.firth` cases |
-| Primitive operations | `prim +`, `prim -`, `prim *`, `prim div`, `prim mod` : `Int Int -- Int` (`div` and `mod` trap on a zero divisor); `prim <`, `prim <=`, `prim >`, `prim >=`, `prim =` : `Int Int -- Bool`; `prim and`, `prim or` : `Bool Bool -- Bool`; `prim not` : `Bool -- Bool`; `prim seq-int.empty`, `.len`, `.at`, `.push`, `.set` and the same for `seq-bool`; `prim text.len`, `.at`, `.slice`, `.concat`, `.eq`, `.lt`, `.to-bytes`, `.from-bytes` (see `examples/programs/README.md`) | `division.firth`, `comparisons.firth`, `booleans.firth`, `sequences.firth`, `sort.firth` (`seq-int.set`) and `sieve.firth` (`seq-bool.empty`, `seq-bool.set`) cases, with `refused/bool-plus.firth`; `tail_calls.rs` (`a_zero_divisor_faults` for `div` and `mod`, `comparisons_order_every_pair_of_edge_integers`, `boolean_primitives_match_the_reference_definitions`); overflow cases in `check_language_examples.py` |
+| Primitive operations | `prim +`, `prim -`, `prim *`, `prim div`, `prim mod` : `Int Int -- Int` (`div` and `mod` trap on a zero divisor); `prim <`, `prim <=`, `prim >`, `prim >=`, `prim =` : `Int Int -- Bool`; `prim and`, `prim or` : `Bool Bool -- Bool`; `prim not` : `Bool -- Bool`; `prim seq-int.empty`, `.len`, `.at`, `.push`, `.set` and the same for `seq-bool` (a length of 2^63 or more would trap, as an overflow does); `prim text.len`, `.at`, `.slice`, `.concat`, `.eq`, `.lt`, `.to-bytes`, `.from-bytes` (see `examples/programs/README.md`) | `division.firth`, `comparisons.firth`, `booleans.firth`, `sequences.firth`, `sort.firth` (`seq-int.set`) and `sieve.firth` (`seq-bool.empty`, `seq-bool.set`) cases, with `refused/bool-plus.firth`; `tail_calls.rs` (`a_zero_divisor_faults` for `div` and `mod`, `comparisons_order_every_pair_of_edge_integers`, `boolean_primitives_match_the_reference_definitions`); overflow cases in `check_language_examples.py`, and the overflow trap cases of `factorial.firth` (`fact` of 21), `signed.firth` and `division.firth`, whose stacks at the trap `FirthCliTest.lean` states by hand |
 | Sequences | `Seq Int` and `Seq Bool`, written `{ 1 2 3 }` or `{ true false }`; a negative or out-of-range `at` or `set` index traps with `primitive-fault` on both hosts | `sequences.firth` trap cases (`element` and `third` for `Seq Int`, `flag` and `clear-flag` for `Seq Bool`), `signed.firth` trap cases, `sort.firth` `replace` trap cases; `tests_fixtures.rs` (`sequence_indexes_past_the_end_fault_at_every_magnitude`, `set_outside_the_sequence_faults_at_every_magnitude`) |
 | Definitions | Explicit stack effects, multiple words, qualified vocabulary names, recursion with finite fuel | `factorial.firth` and `fib.firth` cases; `qualified-call.firth` in `check_language_examples.py`; `refused/if-branch-shape.firth`, `refused/reserved-type-name.firth`; the `fuel-exhausted` case in `check_language_examples.py` |
 | Composition | Core stack operations, quotations, `call`, `if`, named locals (a block takes its values off the stack; a local may be used any number of times, inside `if` branches, inside quotations and inside nested blocks. A local can't be used after running a quotation whose stack effect is unknown there, such as one passed in as a value; that is refused with `firth.elaboration.untracked-local`); matching checked effects are required | `locals.firth`, `quotations.firth` and `nested-loop.firth` cases; `refused/call-unknown-effect.firth`, `refused/dip-unknown-effect.firth`, `refused/nested-quotation-result.firth` |

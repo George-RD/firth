@@ -66,7 +66,7 @@ private def checkDigestSeesEdits : IO Unit := do
 private def checkRuns : IO Unit := do
   let config : Config :=
     { stack := [.literal (.int 20)], program := .cons (.word "fib") .empty }
-  match run Firth.ReferenceRun.adapterGamma Firth.Exports.Programs.Fib.dictionary defaultCosts
+  match run Firth.Logic.int64Gamma Firth.Exports.Programs.Fib.dictionary defaultCosts
       100000 config with
   | .terminal final _ _ =>
       if final.stack != [.literal (.int 6765)] then

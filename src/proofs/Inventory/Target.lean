@@ -11,14 +11,13 @@ running `allocate-batch`'s target name from a stack that stands for the
 contract's input, given at least the contract's step bound as fuel, the target
 halts with a stack that stands for the contract's output at a kernel cost
 within the contract's cost bound, unless it exceeds its 256-frame call-depth
-bound or takes the length of a sequence of 2^63 or more elements. The step
-bound grows with the number of requests and the contract does not cap it; the
-spec's limit of 64 requests is checked by the host. Up to 64 requests the step
-bound is at most 361,269, inside the 1,000,000 fuel the inventory cases run
-with, so on the target semantics no batch the host admits runs out of fuel
-outside those two exceptions. When the reference run reaches a length overflow
-the theorem says nothing about the target; that this cannot happen on admitted
-input is inferred, not proved.
+bound. The contracts assume fewer than 2^63 quantities, so every length the run
+takes is an i64; no other exception is needed (`dec.int64-arithmetic`). The
+step bound grows with the number of requests and the contract does not cap it;
+the spec's limit of 64 requests is checked by the host. Up to 64 requests the
+step bound is at most 361,269, inside the 1,000,000 fuel the inventory cases
+run with, so on the target semantics no batch the host admits runs out of fuel
+outside that exception.
 
 These are facts about the target semantics, a Lean model of `target-spec.md`.
 The Rust VM is tested against it, not proved; `examples/inventory/run_cases.py`
@@ -42,13 +41,11 @@ theorem allocate_batch_member : ("allocate-batch", «allocate-batch».body) ∈ 
   simp [exportPrograms, words]
 
 theorem allocate_batch_target :
-    TargetHolds Allocate.allocateBatchContract dictionary (exportPrograms words) "allocate-batch"
-      «allocate-batch».body :=
+    TargetHolds Allocate.allocateBatchContract (exportPrograms words) "allocate-batch" :=
   targetHolds_of_holds Allocate.allocate_batch_contract dictionary_bodies allocate_batch_member
 
 theorem allocate_batch_host_target :
-    TargetHolds Host.allocateBatchHostContract dictionary (exportPrograms words) "allocate-batch"
-      «allocate-batch».body :=
+    TargetHolds Host.allocateBatchHostContract (exportPrograms words) "allocate-batch" :=
   targetHolds_of_holds Host.allocate_batch_host_contract dictionary_bodies allocate_batch_member
 
 end Firth.Proofs.Inventory.Target

@@ -21,7 +21,7 @@ fn adapter_request(entry: &str, code: &str, fuel: u64) -> String {
     request.push_str("\",\"refinement_evidence_digest\":\"");
     request.push_str(&evidence);
     request.push_str("\",\"generation\":0}]},\"initial_stack\":[],\"image\":{\"image_version\":1,");
-    request.push_str("\"gamma_version\":9},\"gamma_version\":\"0.9\",\"fuel\":");
+    request.push_str("\"gamma_version\":10},\"gamma_version\":\"0.10\",\"fuel\":");
     request.push_str(&fuel.to_string());
     request.push('}');
     request
@@ -232,21 +232,22 @@ fn a_request_outside_the_schema_is_refused_rather_than_repaired() {
         64,
     );
     assert_eq!(
-        vm_run(&base.replace("\"gamma_version\":\"0.9\"", "\"gamma_version\":\"0.10\""))
+        vm_run(&base.replace("\"gamma_version\":\"0.10\"", "\"gamma_version\":\"0.11\""))
             .expect_err("gamma version")
             .code,
         "unsupported-gamma"
     );
     // A downgrade is what the version bump guards against: the registry
-    // before text, adapter "0.8" and image version 8, is refused too.
+    // before the reference ran checked 64-bit integers, adapter "0.9" and
+    // image version 9, is refused too.
     assert_eq!(
-        vm_run(&base.replace("\"gamma_version\":\"0.9\"", "\"gamma_version\":\"0.8\""))
+        vm_run(&base.replace("\"gamma_version\":\"0.10\"", "\"gamma_version\":\"0.9\""))
             .expect_err("old gamma version")
             .code,
         "unsupported-gamma"
     );
     assert_eq!(
-        vm_run(&base.replace("\"gamma_version\":9}", "\"gamma_version\":8}"))
+        vm_run(&base.replace("\"gamma_version\":10}", "\"gamma_version\":9}"))
             .expect_err("old image gamma version")
             .code,
         "unsupported-gamma"

@@ -16,9 +16,9 @@ equal, within `172·n(n−1)/2 + 49n + 44` transitions and a kernel cost of
 agree and every other part takes the negating branch of `distance`, and
 `repeat-from` adds 43.
 
-Every fact is proved under `int64Gamma`, where `+`, `-` and `*` fault outside
-i64 as the VM's do, so the scan never overflows on such input; `Runs.of_int64`
-gives the same facts under the reference registry. `Target.lean` carries the
+Every fact is proved under `int64Gamma`, the registry the reference runner
+executes under, where `+`, `-`, `*` and `seq-int.len` fault outside i64 as the
+VM's do, so the scan never overflows on such input. `Target.lean` carries the
 allocator's contract, and so this scan, to the target semantics; the Rust VM is
 tested against that semantics, not proved. `Host.lean` proves the host's ID encoding injective, so
 equal blocks there are equal ID strings.
@@ -316,7 +316,7 @@ abbrev args (ids : List Int) (p q : Int) (tail : Stack) : Stack :=
 /-! Each branch of `repeat-from`, with its calls given. -/
 
 /-- `q` is inside the sequence and the IDs at `p` and `q` are equal. -/
-theorem repeat_from_same (hCond : decide (q < ids.length) = true)
+theorem repeat_from_same (hShort : ids.length < 2 ^ 63) (hCond : decide (q < ids.length) = true)
     (hSame : R (.cons (.word "same-id") .empty)
       (args ids p q (args ids p q tail)) (.literal (.bool true) :: args ids p q tail) s₁ c₁) :
     R (.cons (.word "repeat-from") .empty)
@@ -325,7 +325,7 @@ theorem repeat_from_same (hCond : decide (q < ids.length) = true)
   word_chain
 
 /-- `q` is inside the sequence and the IDs differ: go on with `q + 4`. -/
-theorem repeat_from_next (hCond : decide (q < ids.length) = true)
+theorem repeat_from_next (hShort : ids.length < 2 ^ 63) (hCond : decide (q < ids.length) = true)
     (hq0 : 0 ≤ q) (hqBig : q < 4611686018427387904)
     (hSame : R (.cons (.word "same-id") .empty)
       (args ids p q (args ids p q tail)) (.literal (.bool false) :: args ids p q tail) s₁ c₁)
@@ -338,7 +338,7 @@ theorem repeat_from_next (hCond : decide (q < ids.length) = true)
   word_chain
 
 /-- `q` is past the end and another row remains: go on with `(p + 4, p + 8)`. -/
-theorem repeat_from_row (hCond : decide (q < ids.length) = false)
+theorem repeat_from_row (hShort : ids.length < 2 ^ 63) (hCond : decide (q < ids.length) = false)
     (hCond2 : decide (p + 8 < ids.length) = true)
     (hp0 : 0 ≤ p) (hpBig : p < 4611686018427387904)
     (hRec : R (.cons (.word "repeat-from") .empty)
@@ -350,7 +350,7 @@ theorem repeat_from_row (hCond : decide (q < ids.length) = false)
   word_chain
 
 /-- No pair remains. -/
-theorem repeat_from_done (hCond : decide (q < ids.length) = false)
+theorem repeat_from_done (hShort : ids.length < 2 ^ 63) (hCond : decide (q < ids.length) = false)
     (hCond2 : decide (p + 8 < ids.length) = false) (hp0 : 0 ≤ p)
     (hpBig : p < 4611686018427387904) :
     R (.cons (.word "repeat-from") .empty)
@@ -408,7 +408,7 @@ theorem repeat_from {ids : List Int} (hIds : IdParts ids) (hLen : ids.length < i
     have hc₁' : c₁ ≤ 120 := by split at hc₁ <;> omega
     cases same with
     | true =>
-      refine ⟨true, ⟨_, _, repeat_from_same hCond hSame, ?_, ?_⟩, ?_⟩
+      refine ⟨true, ⟨_, _, repeat_from_same (by omega) hCond hSame, ?_, ?_⟩, ?_⟩
       · simp only [scanBound]; omega
       · simp only [scanBound]; omega
       · simp only [true_iff]
@@ -419,7 +419,7 @@ theorem repeat_from {ids : List Int} (hIds : IdParts ids) (hLen : ids.length < i
       have hRest' : R (.cons (.word "repeat-from") .empty)
           (.literal (.int ((q : Int) + 4)) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
           (.literal (.bool found) :: tail) s₂ c₂ := hRest.congr_stacks (by simp) rfl
-      refine ⟨found, ⟨_, _, repeat_from_next hCond (by omega) (by omega) hSame hRest', ?_, ?_⟩, ?_⟩
+      refine ⟨found, ⟨_, _, repeat_from_next (by omega) hCond (by omega) (by omega) hSame hRest', ?_, ?_⟩, ?_⟩
       · simp only [scanBound] at hs₂ ⊢; omega
       · simp only [scanBound] at hc₂ ⊢; omega
       · rw [hRestIff]
@@ -445,7 +445,7 @@ theorem repeat_from {ids : List Int} (hIds : IdParts ids) (hLen : ids.length < i
           (.literal (.int ((p : Int) + 8)) :: .literal (.int ((p : Int) + 4)) ::
             .literal (.intSeq ids) :: tail)
           (.literal (.bool found) :: tail) s₂ c₂ := hRest.congr_stacks (by simp) rfl
-      refine ⟨found, ⟨_, _, repeat_from_row hCond hCond2 (by omega) (by omega) hRest', ?_, ?_⟩, ?_⟩
+      refine ⟨found, ⟨_, _, repeat_from_row (by omega) hCond hCond2 (by omega) (by omega) hRest', ?_, ?_⟩, ?_⟩
       · simp only [scanBound] at hs₂ ⊢; omega
       · simp only [scanBound] at hc₂ ⊢; omega
       · rw [hRestIff]
@@ -455,7 +455,7 @@ theorem repeat_from {ids : List Int} (hIds : IdParts ids) (hLen : ids.length < i
         · rintro ⟨i, j, hi, hj, hij, hjL, hpos, hm⟩
           exact ⟨i, j, hi, hj, hij, hjL, by omega, hm⟩
     · have hCond2 : decide ((p : Int) + 8 < ids.length) = false := decide_eq_false (by omega)
-      refine ⟨false, ⟨_, _, repeat_from_done hCond hCond2 (by omega) (by omega), ?_, ?_⟩, ?_⟩
+      refine ⟨false, ⟨_, _, repeat_from_done (by omega) hCond hCond2 (by omega) (by omega), ?_, ?_⟩, ?_⟩
       · simp only [scanBound]; omega
       · simp only [scanBound]; omega
       · simp only [Bool.false_eq_true, false_iff]
@@ -516,15 +516,5 @@ theorem has_repeat (ids : List Int) (n : Nat) (hn : ids.length = 4 * n) (hIds : 
     rwa [show 4 * (i / 4) = i by omega, show 4 * (j / 4) = j by omega]
   · rintro ⟨i, j, hij, hjn, hm⟩
     exact ⟨4 * i, 4 * j, by omega, by omega, by omega, by omega, by omega, hm⟩
-
-/-- The same under the reference interpreter's registry. -/
-theorem has_repeat_reference (ids : List Int) (n : Nat) (hn : ids.length = 4 * n)
-    (hIds : IdParts ids) (hSize : n < 2 ^ 32) (tail : Stack) :
-    ∃ found, RunsWithin adapterGamma dictionary defaultCosts (.cons (.word "has-repeat") .empty)
-      (.literal (.intSeq ids) :: tail) (.literal (.bool found) :: tail)
-      (172 * tri n + 49 * n + 44) (163 * tri n + 45 * n + 42) ∧
-      (found = true ↔ HasRepeat ids n) := by
-  obtain ⟨found, ⟨steps, cost, hRun, hs, hc⟩, hIff⟩ := has_repeat ids n hn hIds hSize tail
-  exact ⟨found, ⟨steps, cost, hRun.of_int64, hs, hc⟩, hIff⟩
 
 end Firth.Proofs.Inventory.DupScan
