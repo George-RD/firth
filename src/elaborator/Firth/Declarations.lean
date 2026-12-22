@@ -162,8 +162,9 @@ for each type. -/
 private def maxAsked : Nat := 4096
 
 /-- The declarations that have a value when all their parameters do, or
-`none` when finding out takes more than `maxAsked` questions. -/
-private def inhabitedTypes (types : List DeclaredType) : Option (Std.HashMap String Unit) := Id.run do
+the one most of the questions were about when finding out takes more than
+`maxAsked` of them. -/
+private def inhabitedTypes (types : List DeclaredType) : Except String (Std.HashMap String Unit) := Id.run do
   let arity : Std.HashMap String Nat := types.foldl (init := {}) fun table type =>
     table.insertIfNew type.key type.params.length
   let table : Std.HashMap String DeclaredType :=
@@ -182,7 +183,7 @@ private def inhabitedTypes (types : List DeclaredType) : Option (Std.HashMap Str
       let ofSettled (asked : Asked) : Bool := settled.contains asked.1 && asked.2.all id
       if (holds type (type.params.map fun _ => true) ofSettled).1 then settled := settled.insert type.key ()
     left := left.filter fun type => !settled.contains type.key
-    if left.isEmpty then return some settled
+    if left.isEmpty then return .ok settled
     if left.length == before then break
   -- The others: the least answer to the questions they lead to.
   let mut answers : Std.HashMap Asked Bool := {}
@@ -196,7 +197,11 @@ private def inhabitedTypes (types : List DeclaredType) : Option (Std.HashMap Str
         order := asked :: order
         changed := true
     fresh := []
-    if order.length > maxAsked then return none
+    if order.length > maxAsked then
+      let count (key : String) := (order.filter (·.1 == key)).length
+      return .error (types.foldl (init := ("", 0)) fun most type =>
+        let found := count type.key
+        if found > most.2 then (type.key, found) else most).1
     for asked in order do
       if (answers.get? asked).getD false then continue
       let some type := table.get? asked.1 | continue
@@ -208,7 +213,7 @@ private def inhabitedTypes (types : List DeclaredType) : Option (Std.HashMap Str
       for asked in met do
         if !answers.contains asked then fresh := asked :: fresh
     if !changed && fresh.isEmpty then break
-  return some <| types.foldl (init := {}) fun found type =>
+  return .ok <| types.foldl (init := {}) fun found type =>
     if settled.contains type.key || (answers.get? (type.key, type.params.map fun _ => true)).getD false
     then found.insert type.key () else found
 
@@ -238,7 +243,7 @@ private partial def treeParts : TypeTree → List TypeTree
   | tree => [tree]
 
 /-- What is wrong with the type of a field or payload, if anything. -/
-private def fieldFault (table : String → Option TypeInfo) (types : List DeclaredType) (type : DeclaredType)
+private def fieldFault (table : String → Option TypeInfo) (type : DeclaredType)
     (field : LocatedName) (written : TypeExpr) : Option ParseError :=
   let kind := type.kind.keyword
   let report (code : String) (primary : Span) (tree : TypeTree) (listed : List String := []) : ParseError :=
@@ -254,9 +259,9 @@ private def fieldFault (table : String → Option TypeInfo) (types : List Declar
     else some (report "firth.type.non-data-type-argument" part.span part) else
   if written.usage == .linear then
     some (report "firth.type.linear-field" written.span written.tree [field.name]) else
-  -- As in a stack effect (`declaredSuffix`).
-  if namesDeclared types written.tree && written.span.stop != written.tree.span.stop then
-    some (report "firth.type.composite-usage" { start := written.tree.span.stop, stop := written.span.stop } written.tree) else
+  -- What a field holds is always `many`, so no usage is written on it.
+  if written.span.stop != written.tree.span.stop then
+    some (report "firth.type.composite-usage" { start := written.tree.span.stop, stop := written.span.stop } written.tree [field.name]) else
   if let some part := parts.find? fun
       | .name name _ => isTypeVariable name && !type.params.contains name
       | _ => false then
@@ -304,7 +309,7 @@ def checkTypes (table : String → Option TypeInfo) (types own : List DeclaredTy
             else "firth.type.duplicate-case") name.span name.name (some type.key)])
         else (name.name :: seen, errors)).2
     let fields := type.cases.flatMap fun «case» => case.fields.filterMap fun (name, written) =>
-      fieldFault table types type (if type.kind == .record then name else case.name) written
+      fieldFault table type (if type.kind == .record then name else case.name) written
     size ++ names ++ fields
   if !single.isEmpty then single else
   -- What a type holds is only followed once every declaration is one.
@@ -318,8 +323,9 @@ def checkTypes (table : String → Option TypeInfo) (types own : List DeclaredTy
       else none
   if !growing.isEmpty then growing else
   match inhabitedTypes types with
-  | none => (own.head?.map fun type => report "firth.type.recursion-limit" type.name.span type.name.name).toList
-  | some inhabited => own.filterMap fun type =>
+  | .error costly => (((own.find? (·.key == costly)).orElse fun _ => own.head?).map fun type =>
+      report "firth.type.recursion-limit" type.name.span type.name.name).toList
+  | .ok inhabited => own.filterMap fun type =>
       if inhabited.contains type.key then none
       else some (report "firth.type.uninhabited-type" type.name.span type.name.name (some type.kind.keyword)
         (type.members))
@@ -487,7 +493,8 @@ partial def writeMatches (types : List DeclaredType) :
             pure (matchItems type (written.map (·.2)) keyword span,
               { type := type.key, keyword, span
                 arms := written.map fun («case», arm, _) => (case.name.name, arm.span)
-                bodies := written.map fun (_, _, items) => items } :: found)
+                bodies := written.map fun (_, _, items) => items
+                bodySpans := written.map fun (_, arm, _) => arm.bodySpan } :: found)
         | other => pure ([other], [])
       let (rest, others) ← writeMatches types rest
       pure (written ++ rest, found ++ others)
@@ -508,11 +515,15 @@ inductive MatchReason where
   stack below the match is not known. Each stack has the match's value on
   top. -/
   | takes (others : List String) (this that : AStack)
-  /-- The operation `operation` of an arm finds no value on the stack. -/
+  /-- The operation `operation` of an arm finds no value at all on the
+  stack. -/
   | short (operation : String)
   /-- An arm uses a value that must be used exactly once and that it can only
   have from a local or a parameter: `name`, when it is known. -/
   | captures (name : Option String)
+  /-- An arm copies or drops a value on the stack that must be used exactly
+  once and that the arms `others` use once, or they do and it does not. -/
+  | spends (others : List String)
   /-- The arms do not agree, and nothing more is known. -/
   | unlike
   /-- The match has too many quotations inside each other. -/
@@ -533,6 +544,7 @@ def MatchFault.code (fault : MatchFault) : String :=
   | .leaves .. | .depth .. | .unlike => "firth.type.match-arm-mismatch"
   | .takes .. | .short _ => "firth.type.match-arm-input"
   | .captures _ => "firth.linearity.match-arm-capture"
+  | .spends _ => "firth.linearity.match-arm-usage"
   | .nesting => "firth.type.match-nesting"
 
 def Span.contains (outer inner : Span) : Bool :=
@@ -549,9 +561,10 @@ partial def replaceMatch (info : MatchInfo) (new : List Item) : List Item → Li
         | .locals names items span => .locals names (replaceMatch info new items) span
         | item => item) :: replaceMatch info new rest
 
-/-- The match with an `if` at `span`. -/
+/-- The match with an `if` at `span`, or an arm whose body is there: a body
+that uses a local is joined to it at that place. -/
 def matchAt (matches_ : List MatchInfo) (span : Span) : Option MatchInfo :=
-  matches_.find? fun info => info.span == span || info.arms.any (·.2 == span)
+  matches_.find? fun info => info.span == span || info.arms.any (·.2 == span) || info.bodySpans.contains span
 
 /-- Where the payload is counted, an arm with one leaves it to its body. -/
 private def armDepth (effect : Nat × Nat) : Int := (effect.2 : Int) - (effect.1 : Int) + 1
@@ -586,8 +599,9 @@ def matchValueTypeFault (matches_ : List MatchInfo) (diagnostic : StackEffect.Di
     | _ => none
 
 /-- How the two arms of an `if` that stands for a match disagree: the true
-one against `others`, by the erasure error or the checker's at that `if`. -/
-def armsReason (others : List String) : ErasureError ⊕ StackEffect.Diagnostic → MatchReason
+one against `others`, by the erasure error or the checker's at that `if`.
+`captures` tells whether an arm uses a linear local. -/
+def armsReason (others : List String) (captures : Bool) : ErasureError ⊕ StackEffect.Diagnostic → MatchReason
   | .inl (.branchShape _ onTrue onFalse ..) => .depth others (armDepth onTrue) (armDepth onFalse)
   | .inl _ => .unlike
   | .inr diagnostic => match diagnostic.branchOutputs, diagnostic.branchInput with
@@ -596,7 +610,8 @@ def armsReason (others : List String) : ErasureError ⊕ StackEffect.Diagnostic 
       | none, some (onTrue, takes) =>
           if onTrue then .takes others takes diagnostic.state else .takes others diagnostic.state takes
       | none, none =>
-          if diagnostic.code == "firth.linearity.usage-mismatch" then .captures diagnostic.linearQuotations.head?
+          if diagnostic.code == "firth.linearity.usage-mismatch" then
+            if captures then .captures diagnostic.linearQuotations.head? else .spends others
           else .unlike
 
 end Firth.Elaborator

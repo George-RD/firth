@@ -15,7 +15,7 @@ The front end is written on `claude/data-and-match`: the parser, names,
 imports and exports, the checks of declarations, the types of operations and
 matches, instances of generic types, and the lowering to the primitives of
 `dec.declared-data`, with a report for every refusal
-(`src/elaborator/FirthDataTest.lean`). `dec.data-and-match-syntax` (proposed)
+(`src/elaborator/FirthDataTest.lean`). `dec.data-and-match-syntax`
 has the syntax, and adds the operation `V.is-c`. Programs that use a declared type are checked and do not run
 yet. What is left needs the kernel's side (`todo.first-class-data`):
 
@@ -41,6 +41,14 @@ For the run, also check these, which the review of the front end found
 - The kernel's check of a declaration (`Decls.fault?`) bounds how deep a type's
   name nests and not how long it is, while the front end refuses a type of more
   than 1024 parts.
+
+Checking a file takes time quadratic in the number of declarations that lead to
+each other: a chain of 1000 records takes about a second and one of 3000 about
+25 s. `leadingTo` walks the declarations again for each type, `inhabitedTypes`
+settles one type a round when they are written in that order, and
+`reachableTypes` walks all a type holds again for each word that names a new
+one. Finding the strongly connected components once would do for the first
+two.
 
 Reports that could still say more:
 

@@ -121,7 +121,37 @@ private def refusals : List Refusal :=
   let f := " : f (forall ρ; ρ -- ρ) ;"
   let g (body : String) := option ++ s!": g (forall ρ; ρ o:Option Int -- ρ n:Int) {body} ;"
   let c (body : String) := color ++ s!": g (forall ρ; ρ c:Color -- ρ n:Int) {body} ;"
-  [ -- Declarations.
+  [ -- A generic word is no operation of a type.
+    ⟨": ignore (forall ρ T; ρ f:[ x:T -- ] -- ρ) drop; : main (forall ρ; ρ -- ρ) [ drop ] ignore;", "firth.type.undetermined-type-argument", "ignore",
+      ["`ignore` in `main` is generic", "pass `[ ignore ]`"]⟩,
+    -- As other languages write a case, its payload or a type's arguments.
+    ⟨"variant Option T { Some(T), None }" ++ f, "firth.syntax.malformed-payload", "Some(", ["`Some:T`"]⟩,
+    ⟨"variant Shape { Circle { r:Int } Empty }" ++ f, "firth.syntax.malformed-payload", "Circle {", ["`Circle:Int`"]⟩,
+    ⟨"variant Shape { Box(Seq Int) Empty }" ++ f, "firth.syntax.malformed-payload", "Box(", ["`Box:Seq Int`"]⟩,
+    ⟨option ++ ": f (forall ρ; ρ o:Option[Int] -- ρ n:Int) drop 1 ;", "firth.syntax.expected-name", "[", ["`[` does not start the arguments", "`o:Option Int`"]⟩,
+    ⟨option ++ "record Pt { x:Option[Int] }" ++ f, "firth.syntax.expected-name", "[", ["`[` does not start the arguments", "`o:Option Int`"]⟩,
+    ⟨option ++ "record Pt { x:Seq[Option[Int]] }" ++ f, "firth.syntax.expected-name", "[", ["`[` does not start the arguments"]⟩,
+    ⟨g "Option match { some { x } => [ x ] none [ 0 ] }", "firth.syntax.arm-body", "=", ["`=` does not start the body of the arm `some`"]⟩,
+    ⟨g "Option match { some { x } { x 1 prim + } none [ 0 ] }", "firth.syntax.arm-body", "{", ["`{` does not start"]⟩,
+    ⟨g "Option match { some { drop } none [ 0 ] }", "firth.syntax.arm-body", "{", ["`some [ ... ]`"]⟩,
+    ⟨g "Option match { some { _ } [ 1 ] none [ 0 ] }", "firth.syntax.arm-binder-names", "{ _ }", ["`_`", "does not use is dropped"]⟩,
+    ⟨g "Option match { some { 5 } [ 1 ] none [ 0 ] }", "firth.syntax.arm-binder-names", "{ 5 }", ["`5`"]⟩,
+    ⟨c "Color match { red [ 1 ]; green [ 2 ]; blue [ 3 ] }", "firth.syntax.arm-separator", ";", ["Leave it out"]⟩,
+    ⟨g "Option match { some { x } [ x ]; none [ 0 ] }", "firth.syntax.arm-separator", ";", ["Leave it out"]⟩,
+    ⟨"record Pt { x:Int\nexport Pt;" ++ f, "firth.syntax.type-not-closed", "Pt {", ["`}`"]⟩,
+    ⟨"record Pt { x:Int\nvocab g { : h (forall ρ; ρ -- ρ) ; }" ++ f, "firth.syntax.type-not-closed", "Pt {", ["`}`"]⟩,
+    ⟨"variant Vt { a b\nuse g as h;" ++ f, "firth.syntax.type-not-closed", "Vt {", ["`}`"]⟩,
+    ⟨"variant Vt { a b\nimport \"x.firth\";" ++ f, "firth.syntax.type-not-closed", "Vt {", ["`}`"]⟩,
+    ⟨"variant Tok { import token }" ++ f, "firth.type.reserved-field-name", "import", ["`import`"]⟩,
+    ⟨"variant Res T E { ok:T bad:E } record Pt { r:Res Unit Text }" ++ f, "firth.type.unknown-type", "Unit", ["without a payload", "`Unit`"]⟩,
+    ⟨"record Pt { b:Int^many }" ++ f, "firth.type.composite-usage", "^many", ["`b`", "Leave it out"]⟩,
+    ⟨"record Pt { b:Seq Int^many }" ++ f, "firth.type.composite-usage", "^many", ["`b`", "Leave it out"]⟩,
+    -- An operation without its type.
+    ⟨color ++ ": f (forall ρ; ρ c:Color -- ρ b:Bool) is-red ;", "firth.name.unresolved", "is-red", ["`Color.is-red`"]⟩,
+    ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ i:Item) 3 set-id ;", "firth.name.unresolved", "set-id", ["`Item.set-id`"]⟩,
+    ⟨item ++ ": f (forall ρ; ρ -- ρ i:Item) 1 \"a\" pack ;", "firth.name.unresolved", "pack", ["`Item.pack`"]⟩,
+    ⟨item ++ ": f (forall ρ; ρ -- ρ i:Item) 1 \"a\" item.pack ;", "firth.name.unresolved", "item.pack", ["`Item.pack`"]⟩,
+    -- Declarations.
     ⟨"record point { x:Int }" ++ f, "firth.type.type-name-case", "point", ["`Point`"]⟩,
     ⟨"record T { x:Int }" ++ f, "firth.type.reserved-type-name", "T", ["type variable"]⟩,
     ⟨"variant A1 { a b }" ++ f, "firth.type.reserved-type-name", "A1", ["type variable"]⟩,
@@ -273,7 +303,7 @@ private def refusals : List Refusal :=
     ⟨c "Color match { red [ drop 1 ] green [ drop 2 ] blue [ drop 3 ] }",
       "firth.type.match-arm-input", "drop", ["`drop` in the arm `red`", "already taken its value off"]⟩,
     ⟨option ++ ": g ( o:Option Int -- n:Int ) Option match { some [ prim + ] none [ drop 0 ] } ;",
-      "firth.type.match-arm-input", "prim +", ["in the arm `some`"]⟩,
+      "firth.type.stack-underflow", "prim +", ["2 values", "1 value", "the payload of `some`"]⟩,
     -- A value that must be used once lies on top of the one to match.
     ⟨color ++ ": g (forall ρ; ρ w:World^linear c:Color -- ρ w:World^linear n:Int) swap Color match { red [ 1 ] green [ 2 ] blue [ 3 ] } ;",
       "firth.type.match-not-variant", "Color match", ["must be used exactly once", "with `swap`"]⟩,
@@ -310,6 +340,12 @@ private def refusals : List Refusal :=
     ⟨"record Item { a:[Int] }" ++ f, "firth.syntax.bracketed-type", "a:[Int]", ["`a:Seq Int`"]⟩,
     ⟨"record Item { a:Option<Int> }" ++ f, "firth.syntax.malformed-type-declaration", "<", ["`o:Option Int`"]⟩,
     ⟨": g (forall ρ; ρ t:Pair Int, Int -- ρ) drop ;", "firth.syntax.expected-name", ",", ["separated by spaces"]⟩,
+    -- A match in a quotation that is given another value.
+    ⟨"variant Vt { a b c d } : f (forall ρ; ρ v:Vt k:Int -- ρ n:Int) [ Vt match { a [ 1 ] b [ 1 ] c [ 1 ] d [ 1 ] } ] call ;",
+      "firth.type.match-not-variant", "Vt match", ["`Int`, not `Vt`"]⟩,
+    -- An arm that has values, but too few.
+    ⟨option ++ ": mapo (forall ρ T U; ρ o:Option T f:[ x:T -- y:U ]^linear -- ρ r:Option U) swap Option match { some [ swap call Option.some ] none [ swap Option.some ] } ;",
+      "firth.type.stack-underflow", "swap", ["needs 2 values", "`f` is a `^linear`"]⟩,
     -- A match on something else than a variant, or without braces.
     ⟨": g (forall ρ; ρ o:Bool -- ρ n:Int) Bool match { true [ 1 ] false [ 2 ] } ;", "firth.syntax.literal-arm", "true", ["`true` is a literal", "`condition [ when-true ] [ when-false ] if`"]⟩,
     ⟨g "Option match { 0 [ 1 ] none [ 2 ] }", "firth.syntax.literal-arm", "0", ["`prim =`"]⟩,
@@ -348,6 +384,18 @@ private def refusals : List Refusal :=
     ⟨pairs ++ s!": f (forall ρ T; ρ v:T -- ρ) {packs 9} [ {packs 1} drop ] call ;", "firth.type.type-size", "Pair.pack", ["`Pair.pack` in `f`"]⟩,
     -- An error inside an arm is reported there.
     ⟨g "Option match { some [ true prim + ] none [ 0 ] }", "firth.type.primitive-input-mismatch", "prim +", ["the payload of `some`"]⟩,
+    ⟨option ++ ": f (forall ρ; ρ w:World^linear o:Option Int -- ρ w:World^linear n:Int) Option match { some [ ] none [ drop 1 1 ] } ;",
+      "firth.linearity.copy", "drop", ["`drop`"]⟩,
+    ⟨option ++ ": f (forall ρ; ρ w:World^linear o:Option Int -- ρ w:World^linear n:Int) Option match { some [ ] none [ prim text.len 1 ] } ;",
+      "firth.linearity.usage-mismatch", "prim text.len", ["exactly once"]⟩,
+    -- Whichever arm comes first, the one that differs is named.
+    ⟨"variant Vt { a b c d } : f (forall ρ; ρ v:Vt k:Int -- ρ n:Int) [ locals { v k } { v Vt match { b [ k 1 prim + ] c [ k 2 prim + ] d [ k 3 prim + ] a [ k prim text.len ] } } ] call ;",
+      "firth.type.primitive-input-mismatch", "prim text.len", ["`k`"]⟩,
+    ⟨"variant Vt { a b c d } : f (forall ρ; ρ v:Vt k:Int -- ρ n:Int) [ locals { v k } { v Vt match { a [ k prim text.len ] b [ k 1 prim + ] c [ k 2 prim + ] d [ k 3 prim + ] } } ] call ;",
+      "firth.type.primitive-input-mismatch", "prim text.len", ["`k`"]⟩,
+    -- No local is in this one.
+    ⟨"variant Vt { a b c d } : sink (forall ρ; ρ w:World^linear -- ρ) sink ; : f (forall ρ; ρ w:World^linear v:Vt -- ρ) [ Vt match { a [ sink ] b [ sink ] c [ sink ] d [ drop ] } ] call ;",
+      "firth.linearity.match-arm-usage", "d [ drop ]", ["the arm `d`", "copies or drops"]⟩,
     ⟨g "Option match { some [ missing ] none [ 0 ] }", "firth.name.unresolved", "missing", ["`missing`"]⟩ ]
 
 private def runRefusalTests : IO Unit := do
@@ -588,8 +636,9 @@ private def within (limit : Nat) (name source : String) : IO (List String) := do
 private def runSizeTests : IO Unit := do
   let f := ": f (forall ρ; ρ -- ρ) ;"
   let lines := "\n".intercalate
-  let each (name source : String) (expected : List String) : IO Unit := do
-    expectEq (← within 5000 name source) expected name
+  let within_ (limit : Nat) (name source : String) (expected : List String) : IO Unit := do
+    expectEq (← within limit name source) expected name
+  let each := within_ 5000
   -- Each holds the one before at a pair of its own parameter, so following
   -- them doubles the type each time.
   let doubling (count : Nat) (last : String) : String := lines <|
@@ -611,9 +660,17 @@ private def runSizeTests : IO Unit := do
   let around (names : List String) := " ".intercalate (names.drop 1 ++ names.take 1)
   let swap (names : List String) := " ".intercalate ((names.take 2).reverse ++ names.drop 2)
   each "too many questions about which types have a value" (lines
-    [s!"record Al {" ".intercalate params} \{ {" ".intercalate (params.map fun name => s!"f{name}:{name}")} }",
+    ["record Inn { f:Int }", s!"record Al {" ".intercalate params} \{ {" ".intercalate (params.map fun name => s!"f{name}:{name}")} }",
       s!"record Lp \{ p:Pm {" ".intercalate (List.replicate 7 "Lp" ++ List.replicate 8 "Int")} }",
       s!"variant Pm {" ".intercalate params} \{ stop:Al {" ".intercalate params} swp:Pm {swap params} rot:Pm {around params} }", f]) ["firth.type.recursion-limit"]
+  -- The declaration that takes the steps is named, not the first of the file.
+  let turning := (List.range 12).map fun i => s!"A{i}"
+  match built [("main.firth", lines ["record Inn { f:Int }",
+      s!"record Rec \{ go:Cy {" ".intercalate (List.replicate 6 "Rec" ++ List.replicate 6 "Int")} }",
+      s!"variant Cy {" ".intercalate turning} \{ stop:Al {" ".intercalate turning} swp:Cy {swap turning} rot:Cy {around turning} mix:Cy {" ".intercalate ("A0" :: "A0" :: turning.drop 2)} }",
+      s!"record Al {" ".intercalate turning} \{ {" ".intercalate (turning.map fun name => s!"f{name}:{name}")} }", f])] with
+  | .error reports => expectEq (reports.map fun report => (report.code, report.text)) [("firth.type.recursion-limit", "Cy")] "the costly declaration"
+  | .ok _ => fail "a costly declaration was accepted"
   for order in [id, List.reverse] do
     each "a chain of 200 records" (lines (order ((List.range 200).map fun i =>
       s!"record Rx{i} \{ x:{if i == 0 then "Int" else s!"Rx{i - 1}"} }") ++ [f])) []
@@ -644,6 +701,28 @@ private def runSizeTests : IO Unit := do
     let on := s!"Op match \{ {arms} }"
     s!"variant Op \{ {" ".intercalate ((List.range count).map (s!"c{·}"))} }\n: f (forall ρ; ρ {" ".intercalate (names.map (s!"{·}:Int"))} op:Op -- ρ n:Int) " ++
       (if names.isEmpty then on else s!"locals \{ {" ".intercalate names} op } \{ op {on} }") ++ " ;"
+  -- A body that takes values from the stack is erased with more and more of
+  -- them until it has enough, and each match and quotation is inside others.
+  let takes (count values : Nat) : String :=
+    let arms := " ".intercalate ((List.range count).map fun index =>
+      s!"c{index} [ {" ".intercalate (List.replicate (values - 1) "prim +")} {index} prim + ]")
+    s!"variant Op \{ {" ".intercalate ((List.range count).map (s!"c{·}"))} }\n" ++
+      s!": f (forall ρ; ρ {" ".intercalate ((List.range values).map (s!"n{·}:Int"))} op:Op -- ρ n:Int) Op match \{ {arms} } ;"
+  within_ 2000 "a match on 64 cases whose arms take 4 values" (takes 64 4) []
+  let eight := " ".intercalate ((List.range 8).map (s!"c{·}"))
+  let inEachOther (levels : Nat) : String :=
+    let body := (List.range levels).foldl (init := "") fun body level =>
+      let arms := " ".intercalate ((List.range 8).map fun index =>
+        s!"c{index} [ {if index == 3 && level > 0 then body else String.join (List.replicate level "drop ") ++ toString index} ]")
+      s!"Op match \{ {arms} }"
+    s!"variant Op \{ {eight} }\n: f (forall ρ; ρ {" ".intercalate ((List.range levels).map (s!"o{·}:Op"))} -- ρ n:Int) {body} ;"
+  within_ 2000 "four matches on 8 cases inside each other" (inEachOther 4) []
+  let around (levels : Nat) (body : String) : String := (List.range levels).foldl (fun body _ => s!"[ {body} ] call") body
+  let chosen := "Option match { some { x } [ x ] none [ 0 ] }"
+  within_ 2000 "a match under 31 quotations" (option ++ s!": f (forall ρ; ρ o:Option Int -- ρ n:Int) {around 31 chosen} ;") []
+  within_ 2000 "a match under 32 quotations" (option ++ s!": f (forall ρ; ρ o:Option Int -- ρ n:Int) {around 32 chosen} ;") ["firth.type.match-nesting"]
+  within_ 2000 "a drop under 60 quotations" s!": f (forall ρ; ρ o:Int -- ρ n:Int) {around 60 "drop 1"} ;" []
+  within_ 2000 "a word that takes too much under 60 quotations" s!": f (forall ρ; ρ o:Int -- ρ n:Int) {around 60 "drop drop 1"} ;" ["firth.type.quotation-input-mismatch"]
   each "a match on 100 cases" (matched 100 []) []
   each "a match on 100 cases with 4 locals" (matched 100 ["va", "vb", "vc", "vd"]) []
   -- Finding which arm is wrong checks each of them.
@@ -700,6 +779,14 @@ private def runImportTests : IO Unit := do
         if !contains (report.message ++ report.hint) says then fail s!"does not say {says}: {report.message} {report.hint}"
     | .error reports => fail s!"several reports: {repr reports}"
     | .ok _ => fail s!"accepted: {repr files}"
+  -- A file that does no more than pass a type on.
+  let passed := ("b.firth", "import \"a.firth\";\nexport Item;\n")
+  match built [("main.firth", "import \"b.firth\";\n: f (forall ρ; ρ i:Item -- ρ n:Int) Item.qty ;\n"), a, passed] with
+  | .ok _ => pure ()
+  | .error reports => fail s!"a file that only passes a type on was refused: {repr reports}"
+  match built [("main.firth", "import \"a.firth\";\n"), a] with
+  | .error [report] => expectEq report.code "firth.elaboration.empty-program" "a file with one import"
+  | _ => fail "a file that says nothing was accepted"
   -- `b` without the second export: `c` can hold an `Item` but not name it.
   let closed := ("b.firth", b.2.replace "Batch Item batch" "Batch batch")
   match built [("main.firth", "import \"b.firth\";\n: f (forall ρ; ρ b:Batch -- ρ b:Batch) Batch.unpack Batch.pack ;\n"), a, closed] with

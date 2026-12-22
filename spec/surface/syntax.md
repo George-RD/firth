@@ -140,8 +140,8 @@ below.
 | `firth.name.duplicate-canonical` | two declarations produce one canonical key, in one file or in two files of one program |
 | `firth.name.duplicate-alias` | an alias repeats or collides with a visible canonical vocabulary prefix |
 | `firth.name.ambiguous-use` | an unqualified reference has multiple candidates |
-| `firth.name.unresolved` | a use target, qualified or unqualified reference, or `export` name has no candidate (an `export` name must be a word the file defines) |
-| `firth.name.not-exported` | a reference names a word that a directly imported file defines but does not export; the message names the file |
+| `firth.name.unresolved` | a use target, qualified or unqualified reference, or `export` name has no candidate (section 2.0 says what an `export` may name) |
+| `firth.name.not-exported` | a reference names a word or type that a directly imported file has but does not export; the message names the file |
 | `firth.name.duplicate-export` | an `export` lists one name twice |
 | `firth.name.import-path` | an import path is absolute, has an empty segment or a character outside the allowed set, does not end in `.firth`, or climbs above the source root |
 | `firth.name.import-not-found` | an import names a file that was not supplied |
@@ -199,19 +199,24 @@ Importing adds no prefix. The whole program is one dictionary, so two files
 that define one key cannot be in one program, even when neither exports it. A
 library avoids collisions by putting its words in a vocabulary.
 
-`export a b.c;` lists words the file offers to its importers, by canonical key.
-A file may have several `export` declarations. Each name must be a word the
-file defines, and may be listed once. Exports matter only to importers: a file
+`export a b.c T;` lists the words and types the file offers to its importers,
+by canonical key. A file may have several `export` declarations. Each name must
+be a word the file defines, a type it declares, or a type that a file it
+imports directly exports, and may be listed once. A type is exported with its
+operations. Exporting an imported type again gives it no new name: it is the
+same type under the same key. A file that only imports and exports types is a
+program too, for its importers to use. Exports matter only to importers: a file
 with no `export` is still a complete program.
 
-An importing file sees the exported words of the files it imports directly, and
-nothing else from them. They join its own words as resolution candidates under
+An importing file sees the exported words and types of the files it imports
+directly, and nothing else from them. They join its own words as resolution candidates under
 the rules above: a qualified reference names a key exactly, and an unqualified
 reference considers the current vocabulary, active `use` declarations and the
 top-level words. A
 `use` may name a vocabulary of a directly imported file only if that vocabulary
-exports at least one word. Imports are not transitive: to use a word of a file
-that an imported file imports, import that file too.
+exports at least one word or type. Imports are not transitive: to use a word of
+a file that an imported file imports, import that file too. A type can be used
+where it is imported from any file that exports it.
 
 Each file is checked once, in load order, against the declared stack effects of
 the words it imports. Diagnostics carry the path of the file they belong to.
@@ -437,12 +442,12 @@ through others, if a finite value of it exists.
 | `firth.syntax.malformed-type-declaration` | what stands there or among the members cannot be read as either |
 | `firth.syntax.member-separator` | `,`, `;` or `|` between fields or cases |
 | `firth.syntax.field-without-type` | a field has no `:` and type |
-| `firth.syntax.malformed-payload` | a payload is written without its `:`, or a case has two; a case may not have the name of a type the file can use |
+| `firth.syntax.malformed-payload` | a payload is written without its `:`, or a case has two; a case without a payload may not have the name of a type the file can use |
 | `firth.syntax.type-without-field` | a type stands where a field's name should, as in `Int a` |
 | `firth.syntax.bracketed-type` | the type of a field or payload is in brackets, as in `rect:(Int Int)` |
-| `firth.syntax.type-not-closed` | another declaration starts before the `}` |
+| `firth.syntax.type-not-closed` | another declaration starts before the `}`, an `export`, `use`, `vocab` or `import` included |
 | `firth.syntax.definition-not-ended` | a `record` or `variant` starts before the `;` of the word before it |
-| `firth.type.composite-usage` | a usage is written on a declared type, or on a sequence of one |
+| `firth.type.composite-usage` | a usage is written on the type of a field or payload, or on a declared type or a sequence of one in a stack effect |
 | `firth.type.type-size` | the type of a field has more than 1024 parts, or arguments nested more than 32 deep |
 | `firth.type.recursion-limit` | telling which types have a value takes too long, which only types with many parameters that go round in a cycle bring about |
 | `firth.syntax.refinement-in-type` | a refinement on a field, a payload, or a declared type in a stack effect |
@@ -636,10 +641,10 @@ it.
 | `firth.syntax.match-before-value` | `match x { ... }`, as other languages write it |
 | `firth.syntax.wildcard-arm` | an arm `_` |
 | `firth.syntax.qualified-case` | an arm names its case with its type, as in `Option.some [ ... ]` |
-| `firth.syntax.arm-separator` | `,` or `|` between arms |
+| `firth.syntax.arm-separator` | `,`, `;` or `|` between arms |
 | `firth.syntax.arm-binding` | a payload is named with no braces, as in `some(x)` or `some x` |
 | `firth.syntax.empty-arm-binder` | an arm's braces are empty |
-| `firth.syntax.arm-binder-names` | an arm's braces hold more than one name |
+| `firth.syntax.arm-binder-names` | an arm's braces hold more than one name, or something that is no name, as `_` |
 | `firth.syntax.arm-body` | no body in brackets follows the case, or the name in braces |
 | `firth.syntax.literal-arm` | a literal stands where an arm's case should, as in `Bool match { true [ ... ] ... }` |
 | `firth.syntax.malformed-match` | something else that is no name starts an arm |

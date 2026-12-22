@@ -89,6 +89,8 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
   | "firth.syntax.expected-name" =>
       if written == "<" then
         some_ "`<` does not start the arguments of a type here." typeArguments
+      else if written == "[" && wanted == "type argument" then
+        some_ "`[` does not start the arguments of a type here: brackets in a type hold a quotation's, which has a `--`." typeArguments
       else if written == "," then
         some_ "A `,` cannot stand here." s!"Leave it out: the values of a stack effect, and the arguments of a type, are separated by spaces. {typeArguments}"
       else none
@@ -121,6 +123,9 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
       some_ s!"The braces of the arm {actual} are empty."
         s!"They hold a name for the payload, as in `{written} \{ x } [ ... ]`. To give it none, leave them out. The body of an arm is in brackets: `{written} [ ... ]`."
   | "firth.syntax.arm-binder-names" =>
+      if let [token] := error.listed then
+        some_ s!"`{token}` in the braces of the arm {actual} is not a name for its payload."
+          s!"Write any name that is no literal and no word of the language, as in `{written} \{ x } [ ... ]`: one that the body does not use is dropped at its end." else
       some_ s!"The braces of the arm {actual} hold more than one name."
         s!"A case holds one value at most, so write one name and no type, as in `{written} \{ x } [ ... ]`. For the fields of a record `R` that a case holds, unpack it in the body: `{written} [ R.unpack locals \{ a b } \{ ... } ]`."
   | "firth.type.match-no-payload" =>
@@ -152,7 +157,7 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
         some_ s!"The case `{case_}` already holds `{type}`, and {actual} is a second value for it."
           s!"A case holds one value at most. For more, declare a record with a field for each and make it the payload, as a list does: `record Cell T \{ head:T tail:List T }` and `variant List T \{ nil cons:Cell T }`."
       else
-      let shown := s!"`{error.expected.getD (if written.front.isUpper then s!"circle:{written}" else s!"{written}:Int")}`"
+      let shown := s!"`{error.expected.getD s!"circle:{written}"}`"
       some_ s!"{actual} here is not a case, or a case with its payload."
         s!"Write the payload's type after a `:`, as in {shown}. A case holds one value at most: for more, declare a record and make it the payload."
   | "firth.syntax.type-without-field" =>
@@ -241,6 +246,9 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
           if usual == head then some_ s!"{actual} is not a type." s!"A `{head}` does not take that argument. {fieldTypes}"
           else some_ s!"{actual} is not a type." s!"Its name here is `{usual}`. {fieldTypes}"
       | none =>
+          if head == "Unit" then
+            some_ "`Unit` cannot be the type of a field or payload, or an argument of one: no program can make a value of it."
+              "A case that holds nothing is written without a payload, as `none` in `variant Option T { some:T none }`. For a result with no value, declare a variant with such a case." else
           some_ s!"{actual} is not a type." s!"Declare it with `record` or `variant` in this file, or import a file that exports it. {fieldTypes}"
   | "firth.type.non-regular-recursive-type" =>
       some_ s!"`{wanted}` holds itself at {actual}, a type larger than its own, which would hold a larger one again, without end."
@@ -253,6 +261,8 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
         some_ s!"No value of {actual} can be made: each of its cases ({names error.listed}) would have to hold another one first."
           "Add a case that holds none, or hold the inner one in a `Seq`, which may be empty."
   | "firth.type.composite-usage" =>
+      if let [field] := error.listed then
+        some_ s!"The type of `{field}`, {actual}, is written with a usage." s!"Leave it out: what a {wanted} holds may always be copied and dropped." else
       some_ s!"A usage cannot be written on {actual}." "Leave it out: records, variants and sequences of them may always be copied and dropped."
   | "firth.name.unknown-field" =>
       some_ s!"The record `{wanted}` has no field {actual}."
@@ -373,6 +383,9 @@ def matchExplanation (word : String) (fault : MatchFault) : String × String :=
   | .nesting =>
       (s!"`{type} match`{inWord} has quotations nested more than {Firth.Elaborator.maxQuotationNesting} deep around or inside it, which is the most a compiled word can have.",
         "Each `[ ... ]` is one level, `locals` and a match add some, and an arm that itself matches adds its own. Move the body of an arm, or the code around the match, to a word of its own.")
+  | .spends others =>
+      (s!"The arms of `{type} match`{inWord} do not all use a value on the stack alike: between {armList [arm]} and {armList others}, one side uses it exactly once, as it must be, and the other copies or drops it.",
+        "Pass the value on, or to a word that takes it, exactly once in every arm.")
   | .captures name =>
       let value := (name.map (s!"`{·}`")).getD "a value"
       (s!"The arms of `{type} match`{inWord} cannot take {value} from a local: it must be used exactly once.",

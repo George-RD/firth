@@ -1,13 +1,13 @@
 ---
 id: dec.data-and-match-syntax
 nodes: [firth.language.surface, firth.language.types, firth.toolchain.elaborator]
-status: proposed
+status: accepted
 related: [dec.typed-records-and-variants, dec.declared-data, dec.generic-words, dec.real-software-direction, dec.agent-development-rules]
 date: 2026-12-22
 ---
 # How a program writes records, variants and `match`
 
-Proposed for the coordinator's decision under the delegation in
+Approved by the coordinator under the delegation in
 `dec.real-software-direction`. It completes the declaration syntax of
 `dec.typed-records-and-variants` and amends it at the points listed below.
 
@@ -83,6 +83,11 @@ of data has at most 1024 parts and arguments at most 32 deep
 (`firth.type.type-size`), since a chain of calls can double a type at each step.
 The kernel's own check of a declaration bounds only the depth.
 
+A type holds data, so a generic word that puts a value of its variable `T` in
+one cannot be called at `World`. The need is recorded where the body has `T` as
+a type's argument, and carried to the callers as the need to copy is
+(`dec.generic-words`), so the call is refused with the place that needs it.
+
 ### Four points
 
 1. **Nested update has no operation yet.** Setting the field `f` of a record
@@ -125,7 +130,7 @@ The codes that `dec.typed-records-and-variants` and
 `firth.name.field-of-local` and `firth.name.export-operation`. For matches:
 `firth.type.match-not-type`, `firth.type.match-no-payload`,
 `firth.type.match-arm-input`, `firth.type.match-nesting`,
-`firth.linearity.match-arm-capture`, and
+`firth.linearity.match-arm-capture`, `firth.linearity.match-arm-usage`, and
 `firth.syntax.match-without-type`, `match-before-value`, `wildcard-arm`,
 `arm-separator`, `qualified-case`, `arm-binding`, `empty-arm-binder`,
 `arm-binder-names`, `arm-body`, `literal-arm` and `malformed-match`. Each has a
@@ -140,6 +145,13 @@ existing tests fix it.
 
 - `V.is-c` joins the generated operations, with its name reserved as theirs are.
 - A field `set-f` beside a field `f` is reported with the new code.
+- A type can be exported again. `export` may name a type that a directly
+  imported file exports, as well as one the file declares, and importers then
+  see the same type under the same key. That record adds no re-export. Without
+  it, a file whose record holds an imported type could not give its importers
+  the name of what they hold. Words are not exported again. A file that only
+  imports and exports types is accepted: it is a program for its importers.
+- `use` may name a vocabulary that exports a type and no word.
 - An exported type may contain a type that is imported or not exported. The
   importer can hold the inner value and cannot name its type until it imports
   a file that exports it. So `firth.name.export-incomplete` and

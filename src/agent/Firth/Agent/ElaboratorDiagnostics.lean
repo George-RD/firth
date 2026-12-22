@@ -1395,7 +1395,7 @@ private def typeArgumentExplanation (inWord : String) (fault : TypeArgumentFault
         (s!"Nothing here says which type the {name} of `{type}` in `{type} match`{inWord} is.",
           s!"It is read from the value the match is on. Put the match in a word whose stack effect declares that value, as in `(forall ρ; ρ x:{type} ... -- ...)`, with each argument written out.") else
       -- An operation of a declared type, as `Option.none`.
-      if ((owner.splitOn ".").getLastD "").front.isUpper then
+      if !owner.isEmpty && ((owner.splitOn ".").getLastD "").front.isUpper then
         (s!"Nothing here says which type the {name} of {callee}{inWord} is.",
           s!"It is read from the values around the call. Make the value in a word whose stack effect declares its type, as in `(forall ρ; ρ -- ρ x:{owner} ...)`, with each argument written out.") else
       (s!"{callee}{inWord} is generic, and nothing here says which type its {name} is.",

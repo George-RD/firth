@@ -67,6 +67,15 @@ def DeclaredType.operations (type : DeclaredType) : List String :=
       let cases := type.cases.map (·.name.name)
       (cases ++ cases.map ("is-" ++ ·)).eraseDups
 
+/-- Whether `operation` is one of `operations`, without the list. -/
+def DeclaredType.hasOperation (type : DeclaredType) (operation : String) : Bool :=
+  let field (name : String) := type.cases.any (·.fields.any (·.1.name == name))
+  let «case» (name : String) := type.cases.any (·.name.name == name)
+  match type.kind with
+  | .record => operation == "pack" || operation == "unpack" || field operation ||
+      (operation.startsWith "set-" && field (operation.drop 4).toString)
+  | .variant => «case» operation || (operation.startsWith "is-" && «case» (operation.drop 3).toString)
+
 /-- The names an author chose: a record's fields or a variant's cases. -/
 def DeclaredType.members (type : DeclaredType) : List String :=
   match type.kind with
@@ -256,21 +265,22 @@ private def resolveOperation (scope : TypeScope) (scopeName : String) (uses : Li
   let operation := segments.getLastD name
   let some type ← resolveTypeName scope scopeName uses (".".intercalate segments.dropLast) span
     | return none
-  if type.operations.contains operation then return some (type.key ++ "." ++ operation)
+  if type.hasOperation operation then return some (type.key ++ "." ++ operation)
   throw { nameError (match type.kind with
       | .record => "firth.name.unknown-field"
       | .variant => "firth.name.unknown-case") operation span with
     expected := some type.key, listed := type.members }
 
-/-- An error of a name that is a case or field, whatever its capitals, lists
-the operations it was likely meant for: `Option.some` for `some`, and
-`Item.id` for `item.id`. -/
+/-- An error of a name that is an operation without its type, whatever its
+capitals, lists the operations it was likely meant for: `Option.some` for
+`some`, `Pt.set-x` for `set-x`, and `Item.id` for `item.id`. Every record has
+a `pack`, so there may be many. -/
 private def withOperations (types : List DeclaredType) (name : String) (error : ParseError) : ParseError :=
   if error.code != "firth.name.unresolved" then error else
   let lower := name.toLower
-  { error with listed := types.flatMap fun type => type.members.filterMap fun member =>
-      let key := type.key ++ "." ++ member
-      if member.toLower == lower || key.toLower == lower then some key else none }
+  { error with listed := (types.flatMap fun type => type.operations.filterMap fun operation =>
+      let key := type.key ++ "." ++ operation
+      if operation.toLower == lower || key.toLower == lower then some key else none).take 6 }
 
 /-- Resolves one word reference to its canonical dictionary key.
 
@@ -293,7 +303,7 @@ private def resolveWord (keys : List String) (hidden : List ImportedName) (types
       if let .ok (some type) := resolveTypeName types scopeName uses (".".intercalate parts.dropLast) span then
         let operation := parts.getLastD name
         let key := type.key ++ "." ++ operation
-        if key != canonical && type.operations.contains operation then
+        if key != canonical && type.hasOperation operation then
           throw { nameError "firth.name.ambiguous-use" name span with listed := [canonical, key] }
       return canonical
     if let some operation ← resolveOperation types scopeName uses name span then return operation
@@ -622,7 +632,7 @@ def checkExports (declarations : List Declaration) (importedTypes : List Importe
     (importedTypes.filter (·.exported)).map (·.type)
   let words := (collectWords declarations).map (·.name) ++ types.map (·.key)
   let operationOf (name : String) := types.find? fun type =>
-    type.operations.any (type.key ++ "." ++ · == name)
+    name.startsWith (type.key ++ ".") && type.hasOperation (name.drop (type.key.length + 1)).toString
   let (_, errors) := (exportedNames declarations).foldl (init := (([] : List String), ([] : List ParseError)))
     fun (seen, errors) name =>
       if let some type := operationOf name.name then

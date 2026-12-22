@@ -1371,7 +1371,7 @@ checked from the inside out. So each arm is checked in the match's place, in
 the order of the source, and the first that fails by itself is at fault. When
 none does, the arms are compared, and the first that is not like most of them
 is. -/
-private partial def matchError (config : PipelineConfig) (words : List WordDefinition)
+private partial def matchError (config : PipelineConfig) (source : String) (words : List WordDefinition)
     (word : WordDefinition) (error : ErasureError ⊕ StackEffect.Diagnostic) :
     Option (MatchFault ⊕ (ErasureError ⊕ StackEffect.Diagnostic)) :=
   let value := match error with
@@ -1387,21 +1387,41 @@ private partial def matchError (config : PipelineConfig) (words : List WordDefin
       | some (.erasure _ error) => some (.inl error)
       | some (.stackEffect diagnostic) => some (.inr diagnostic)
       | _ => none)
-  let own := arms.findSome? fun (name, span, items) => match checked items with
+  let results := arms.map fun (name, span, items) => (name, span, checked items)
+  let own := results.findSome? fun (name, span, result) => match result with
     | (alone, some inside) =>
         let at_ := placeOf inside
-        if !span.contains at_ || at_ == span then none else
-        some <| (matchError config words alone inside).getD <| match underflow? inside with
+        if !span.contains at_ || at_ == span || info.bodySpans.contains at_ then none else
+        some <| (matchError config source words alone inside).getD <| match underflow? inside with
           | some operation => .inl { type := info.type, arm := some name, primary := at_, reason := .short operation }
           | none => .inr inside
     | _ => none
   if let some found := own then some found else
+  -- In a quotation the types of what an arm is given may be known only where
+  -- the quotation runs, and an arm that is wrong for them fails there. It is
+  -- at fault when another arm does not.
+  let later := if results.all (·.2.2.2.isSome) then none else results.findSome? fun (_, span, result) =>
+    match result with
+    | (alone, some (.inr diagnostic)) =>
+        let moved := withFirstMisfed config source (alone :: words.filter (·.name != alone.name))
+          { diagnostic with word := some alone.name }
+        if span.contains moved.primary && moved.primary != span && !info.bodySpans.contains moved.primary &&
+            !word.matches_.any (·.keyword == moved.primary) then some moved else none
+    | _ => none
+  if let some found := later then some (.inr (.inr found)) else
   let compared (one other : String × Span × List Item) : Option (ErasureError ⊕ StackEffect.Diagnostic) :=
     let span := one.2.1
     match checked [.literal { span, value := .boolean true } span, .quotation one.2.2 span,
         .quotation other.2.2 other.2.1, .atom "if" info.span] with
-    | (_, some error) => if placeOf error == info.span then some error else none
+    | (_, some error) =>
+        -- The second place is where a body is joined to a local it uses.
+        if placeOf error == info.span || placeOf error == span || placeOf error == other.2.1 then some error else none
     | _ => none
+  -- Such an arm is a quotation that cannot be dropped.
+  let capturing (arm : String × Span × List Item) : Bool :=
+    match checked [.quotation arm.2.2 arm.2.1, .atom "drop" info.span] with
+    | (_, some error) => placeOf error == info.span
+    | _ => false
   -- The arms in groups that agree, each with its first arm.
   let groups := arms.foldl (init := ([] : List (List (String × Span × List Item)))) fun groups arm =>
     match groups.findIdx? fun group => group.head?.any fun first => (compared arm first).isNone with
@@ -1411,16 +1431,19 @@ private partial def matchError (config : PipelineConfig) (words : List WordDefin
   let odd := arms.find? fun (name, _) => !most.any (·.1 == name)
   match odd, most.head? with
   | some arm, some first => (compared arm first).map fun error => .inl {
-      type := info.type, arm := some arm.1, primary := arm.2.1, reason := armsReason (most.map (·.1)) error }
+      type := info.type, arm := some arm.1, primary := arm.2.1, reason := armsReason (most.map (·.1)) (arms.any capturing) error }
   | _, _ => some (.inl { type := info.type, primary := info.keyword, reason := .unlike })
 where
   placeOf : ErasureError ⊕ StackEffect.Diagnostic → Span
     | .inl error => erasureSpan error
     | .inr diagnostic => diagnostic.primary
-  /-- The operation of an error that says it has no value to take. -/
+  /-- The operation of an error that says it has no value to take, when there
+  is none at all where it is. -/
   underflow? : ErasureError ⊕ StackEffect.Diagnostic → Option String
-    | .inl (.effectUnderflow name ..) => some name
-    | .inr diagnostic => if diagnostic.code == "firth.type.stack-underflow" then diagnostic.subject else none
+    | .inl (.effectUnderflow name _ _ (some short)) => if short.present == short.hidden then some name else none
+    | .inr diagnostic =>
+        if diagnostic.code == "firth.type.stack-underflow" && (stackValues diagnostic.state).1.isEmpty then
+          diagnostic.subject else none
     | _ => none
 
 /-- How deep quotations may nest in a compiled word: `Target.maxNesting`,
@@ -1503,12 +1526,11 @@ private def checkWord (config : PipelineConfig) (source : String)
   | none, _ =>
   match erase env word.effect word.body with
   | .error error =>
-      match matchError config words word (.inl error) with
+      match matchError config source words word (.inl error) with
       | some (.inl fault) => .refused [.matched word.name fault]
       | some (.inr (.inr diagnostic)) => mistyped diagnostic
       | some (.inr (.inl error)) | none =>
-          .refused [withShortCall config source words word
-            (withBranchEdit config source (withAccount config source words (.erasure word.name error)))]
+          uncounted error
   | .ok erased =>
   match schemeIn typing word.effect with
   | .error diagnostic => .refused [.stackEffect (namedUnknownType word diagnostic)]
@@ -1516,10 +1538,11 @@ private def checkWord (config : PipelineConfig) (source : String)
   match checkSites typing declared erased.program word.effect.span with
   | .error diagnostic =>
       let diagnostic := { diagnostic with word := some word.name }
-      match matchError config words word (.inr diagnostic) with
+      match matchError config source words word (.inr diagnostic) with
       | some (.inl fault) => .refused [.matched word.name fault]
       | some (.inr (.inr diagnostic)) => mistyped diagnostic
-      | _ => mistyped diagnostic
+      | some (.inr (.inl error)) => uncounted error
+      | none => mistyped diagnostic
   | .ok found =>
       if let some fault := matchTooDeep word.matches_ erased.program then .refused [.matched word.name fault] else
       .checked
@@ -1531,8 +1554,13 @@ private def checkWord (config : PipelineConfig) (source : String)
           needs := found.needs
           boundary := word.effect.span }
 where
+  uncounted (error : ErasureError) : WordOutcome :=
+    .refused [withShortCall config source words word
+      (withBranchEdit config source (withAccount config source words (.erasure word.name error)))]
   mistyped (diagnostic : StackEffect.Diagnostic) : WordOutcome :=
     let diagnostic := withFirstMisfed config source words { diagnostic with word := some word.name }
+    -- The first operation given a wrong value may be the test of a match.
+    if let some fault := matchValueTypeFault word.matches_ diagnostic then .refused [.matched word.name fault] else
     .refused [withShortCall config source words word (withConditionEdit config source words word (withExtraValue config source word (withCallAccount config source words
       (withBranchEdit config source (withAccount config source words (.stackEffect diagnostic))))))]
 
@@ -1721,7 +1749,8 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
           let tail := growing ++ (stop.map PipelineDiagnostic.parse).toList ++
             (checkExports file.declarations config.imported.types).map PipelineDiagnostic.parse
           if !(errors ++ tail).isEmpty then .failure (errors ++ tail)
-          else if words.isEmpty && own.isEmpty then
+          -- A file may do no more than export the types it imports.
+          else if words.isEmpty && own.isEmpty && !file.declarations.any (· matches .export ..) then
             .failure [.parse { code := "firth.elaboration.empty-program"
                                primary := file.span, cause := .validation }]
           else
