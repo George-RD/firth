@@ -38,7 +38,7 @@ open Firth.Elaborator.StackEffect
 def languageVersion : String := "0.1"
 
 /-- The `Gamma` version this adapter speaks. -/
-def gammaVersion : String := "0.12"
+def gammaVersion : String := "0.13"
 
 private def err (message : String) : Except String α := .error message
 
@@ -122,14 +122,17 @@ private def surfaceUsage : Firth.Interpreter.Usage → AUsage
   | .many => .many
   | .linear => .linear
 
-private def surfaceBase (usage : AUsage) : Firth.Interpreter.BaseType → AType
+private def surfaceData (usage : AUsage) : Firth.Interpreter.DataType → AType
   | .int => .con "Int" [] usage
   | .bool => .con "Bool" [] usage
   | .unit => .con "Unit" [] usage
-  | .world => .con "World" [] usage
-  | .intSeq => .seq .int usage
-  | .boolSeq => .seq .bool usage
   | .text => .con "Text" [] usage
+  | .seq element => .seq (surfaceData .many element) usage
+  | .named name => .con name [] usage
+
+private def surfaceBase (usage : AUsage) : Firth.Interpreter.BaseType → AType
+  | .data type => surfaceData usage type
+  | .world => .con "World" [] usage
 
 mutual
   /-- A kernel stack type in surface terms. -/
@@ -152,10 +155,10 @@ private def stackUsages : Firth.Interpreter.StackType → List Usage
   | .snoc rest (.base _ usage) | .snoc rest (.quotation _ _ usage) =>
       stackUsages rest ++ [erasureUsage usage]
 
-/-- The kernel primitive a surface primitive names, as `defaultGamma` defines
+/-- The kernel primitive a surface primitive names, as `standardGamma` defines
 it. `surfacePrimitives` is the one table all hosts read. -/
 private def kernelSpec (name : String) : Option Firth.Interpreter.PrimitiveSpec :=
-  (Firth.Interpreter.kernelPrimitive name).bind Firth.Interpreter.defaultGamma.primitive
+  Firth.Interpreter.standardGamma.primitive (.ofSurface name)
 
 /-- The scheme `worldPrimitiveSchemes` gives a primitive outside the kernel. -/
 private def worldScheme (name : String) : Option Scheme :=
@@ -194,7 +197,7 @@ def gammaErasure : EffectEnv :=
           pure { input := ← schemeUsages scheme.input, output := ← schemeUsages scheme.output
                  rowPreserving := schemeRow scheme.input == schemeRow scheme.output } }
 
-/-- The same table as a typing scheme, read from `defaultGamma` for every
+/-- The same table as a typing scheme, read from `standardGamma` for every
 surface primitive and from `worldPrimitiveSchemes` for the rest. A stack
 effect may declare only the types `sourceTypeTable` gives, which the tests
 check are exactly the `sourceTypes`. -/
@@ -214,17 +217,17 @@ private theorem find?_key_isSome {β : Type} (table : List (String × β)) (name
   rw [Bool.eq_iff_iff]
   simp [List.find?_isSome]
 
-/-- Every surface primitive's kernel name has a `defaultGamma` entry. -/
+/-- Every surface primitive's key has a `standardGamma` entry. -/
 private theorem surface_primitives_specified :
     ∀ entry ∈ Firth.Interpreter.surfacePrimitives,
-      (Firth.Interpreter.defaultGamma.primitive entry.2).isSome = true := by
+      (Firth.Interpreter.standardGamma.primitive entry.2).isSome = true := by
   decide
 
 private theorem kernelSpec_isSome (name : String) :
     (kernelSpec name).isSome =
       (Firth.Interpreter.surfacePrimitives.map (·.1)).contains name := by
   rw [← find?_key_isSome]
-  unfold kernelSpec Firth.Interpreter.kernelPrimitive
+  unfold kernelSpec Firth.Interpreter.PrimKey.ofSurface
   cases found : Firth.Interpreter.surfacePrimitives.find? (·.1 == name) with
   | none => rfl
   | some entry =>
@@ -311,7 +314,7 @@ mutual
     | .quote => obj [("kind", quote "quote")]
     | .ifThenElse => obj [("kind", quote "if")]
     | .word name => obj [("kind", quote "word"), ("name", quote name)]
-    | .prim name => obj [("kind", quote "prim"), ("name", quote name)]
+    | .prim key => obj [("kind", quote "prim"), ("name", quote key.render)]
 
   private def literalJson : Firth.Interpreter.Literal → String
     | .int value => obj [("type", quote "int"), ("value", toString value)]

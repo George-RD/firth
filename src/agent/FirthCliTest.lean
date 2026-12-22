@@ -947,7 +947,7 @@ private def commands (counter : IO.Ref Nat) : IO Unit := do
       fun text => (help.stdout.splitOn text).length > 1) help.stdout
   let _ ← expectRun counter "--help" ["--help"] 0
   let _ ← expectRun counter "--version" ["--version"] 0
-    (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.12, target 0.1)\n")
+    (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.13, target 0.1)\n")
   let _ ← expectRun counter "no command" [] 64 (stdout := some "")
   let _ ← expectRun counter "unknown command" ["build", "x.firth"] 64 (stdout := some "")
   let _ ← expectRun counter "unknown option" ["check", "--stack", "[]", "x.firth"] 64 (stdout := some "")

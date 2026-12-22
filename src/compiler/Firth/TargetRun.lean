@@ -42,10 +42,10 @@ open Firth.Compiler.Target
 open Firth.Compiler.TargetSemantics
 
 /-- The `gamma_version` the request states, as the VM's adapter checks it. -/
-def gammaVersion : String := "0.12"
+def gammaVersion : String := "0.13"
 
 /-- The target registry version (`GAMMA_VERSION` in the VM). -/
-def targetGammaVersion : Nat := 12
+def targetGammaVersion : Nat := 13
 
 /-- The frozen target image format version. -/
 def formatVersion : Nat := 1
@@ -215,7 +215,8 @@ mutual
         pure (.callWord (← nonemptyStr s!"{context}.name" (← required context "name" values)))
     | "prim" =>
         let values ← object context value ["op", "primitive"]
-        pure (.prim (← nonemptyStr s!"{context}.primitive" (← required context "primitive" values)))
+        pure (.prim (.ofSpelling
+          (← nonemptyStr s!"{context}.primitive" (← required context "primitive" values))))
     | bare =>
         let _ ← object context value ["op"]
         match bare with
@@ -385,7 +386,7 @@ mutual
     | .pick depth => jsonObject [("op", "pick"), ("depth", jsonNat depth)]
     | .roll depth => jsonObject [("op", "roll"), ("depth", jsonNat depth)]
     | .callWord name => jsonObject [("op", "call-word"), ("name", name)]
-    | .prim name => jsonObject [("op", "prim"), ("primitive", name)]
+    | .prim key => jsonObject [("op", "prim"), ("primitive", key.render)]
     | .dup => jsonObject [("op", "dup")]
     | .drop => jsonObject [("op", "drop")]
     | .swap => jsonObject [("op", "swap")]

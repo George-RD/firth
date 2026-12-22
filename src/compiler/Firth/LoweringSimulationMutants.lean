@@ -19,7 +19,7 @@ open Firth.Compiler Firth.Compiler.Lowering Firth.Compiler.TargetSemantics
 open Firth.Compiler.LoweringCorrect
 
 def incProgram : Firth.Interpreter.Program :=
-  .cons (.lit (.int 1)) (.cons (.prim "+") .empty)
+  .cons (.lit (.int 1)) (.cons (.prim (.int .add)) .empty)
 
 def dictionary : Firth.Interpreter.Dictionary := fun name =>
   if name == "inc" then
@@ -37,12 +37,12 @@ def realCode : List Target.Instruction :=
   | .ok code => code
   | .error _ => []
 
-def wrongPrimitive : List Target.Instruction := [.pushLiteral (.int 1), .prim "subInt"]
-def wrongLiteral : List Target.Instruction := [.pushLiteral (.int 2), .prim "addInt"]
+def wrongPrimitive : List Target.Instruction := [.pushLiteral (.int 1), .prim (.int .sub)]
+def wrongLiteral : List Target.Instruction := [.pushLiteral (.int 2), .prim (.int .add)]
 
 -- The real lowering is the target-spec table's `PUSH_LITERAL 1; PRIM addInt`.
 #guard realCode.length == 2
-example : realCode = [.pushLiteral (.int 1), .prim "addInt"] := rfl
+example : realCode = [.pushLiteral (.int 1), .prim (.int .add)] := rfl
 
 theorem real_image : ImageRel names dictionary [entryOf realCode] := by
   intro name entry h
@@ -117,15 +117,17 @@ theorem changedState_rejected {M} {a b : Firth.World.State} (h : a ≠ b) :
   cases hv
   exact h rfl
 
-/-- `ioWriteOut` compiled to `ioWriteErr` is refused: the text `b` (byte 98)
-goes to the wrong stream. -/
-theorem writeOut_as_writeErr_rejected {M} : ¬ DeltaAgree true M Firth.Interpreter.ioWriteOutDelta
-    "ioWriteErr" [.literal (.text [98]), .world worldBefore]
-    [.primitiveValue Target.textTag (Target.textBytes [98]), .world worldBefore] := by
-  intro ⟨hsome, _⟩
-  obtain ⟨r, hr, hrel⟩ := hsome _ rfl
+/-- `io.write-out` compiled to `io.write-err` is refused: on related stacks
+the text `b` (byte 98) goes to the wrong stream, so the two do not end in
+related stacks. -/
+theorem writeOut_as_writeErr_rejected {M} : ¬ ∃ r after,
+    sprim (.io .writeOut) [.literal (.text [98]), .world worldBefore] = some r ∧
+    tprim (.io .writeErr) [.primitiveValue Target.textTag (Target.textBytes [98]),
+      .world worldBefore] = some after ∧ ListRel (ValRel true M) r after := by
+  intro ⟨_, r, ran, hr, hrel⟩
+  cases ran
   have hr' : r = [.world { worldBefore with stderr := [98] }] := by
-    have : tprim "ioWriteErr" [.primitiveValue Target.textTag (Target.textBytes [98]),
+    have : tprim (.io .writeErr) [.primitiveValue Target.textTag (Target.textBytes [98]),
         .world worldBefore] = some [.world { worldBefore with stderr := [98] }] := rfl
     rw [this] at hr
     cases hr
@@ -134,11 +136,10 @@ theorem writeOut_as_writeErr_rejected {M} : ¬ DeltaAgree true M Firth.Interpret
   cases hrel with
   | cons hv _ => exact changedState_rejected (by decide) hv
 
-/-- The control: the right name agrees on the same stacks. -/
-theorem writeOut_agrees {M} : DeltaAgree true M Firth.Interpreter.ioWriteOutDelta
-    "ioWriteOut" [.literal (.text [98]), .world worldBefore]
+/-- The control: the right key agrees on the same stacks. -/
+theorem writeOut_agrees {M} : PrimAgree true M (.io .writeOut) [.literal (.text [98]), .world worldBefore]
     [.primitiveValue Target.textTag (Target.textBytes [98]), .world worldBefore] :=
-  agree_ioWriteOut (.cons .text (.cons (.world rfl) .nil))
+  io_agree (.cons .text (.cons (.world rfl) .nil))
 
 /-- A write that drops the text already written is refused. -/
 theorem lostOutput_rejected {M} :

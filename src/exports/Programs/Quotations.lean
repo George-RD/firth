@@ -10,7 +10,7 @@ compiler accepted, and `bodyDigest` is the `body_digest` of that program in the
 VM image. `FirthExportsTest` lowers every `body` again and fails unless it
 hashes to `bodyDigest`.
 
-`dictionary`, `Firth.Logic.int64Gamma` and `defaultCosts` are exactly what the
+`dictionary`, `standardGamma` and `defaultCosts` are exactly what the
 reference runner executes these words with.
 -/
 
@@ -28,16 +28,16 @@ def body : Program :=
   .cons .swap <|
   .cons (.quotation (
     .cons (.lit (.int 1)) <|
-    .cons (.prim "+") <|
+    .cons (.prim (.int .add)) <|
     .empty)) <|
   .cons .call <|
   .cons .swap <|
-  .cons (.prim "-") <|
+  .cons (.prim (.int .sub)) <|
   .empty
 
 /-- The image's `body_digest` for `call-then-local`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "b9ec2932cf70feccbd34237c008d87d2db48c2ba9ba2438662fd4328533c1e44"
+def bodyDigest : String := "3544eab6ea38c2f16729068b087af7e3f8a9c58d8e53cb407e524d3b528bb68d"
 
 /-- The erased word type the image records for `call-then-local`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many,v1:Int^many)"
@@ -51,18 +51,18 @@ def body : Program :=
   .cons .swap <|
   .cons (.quotation (
     .cons (.lit (.int 1)) <|
-    .cons (.prim "+") <|
+    .cons (.prim (.int .add)) <|
     .empty)) <|
   .cons (.quotation (.empty)) <|
   .cons .compose <|
   .cons .call <|
   .cons .swap <|
-  .cons (.prim "-") <|
+  .cons (.prim (.int .sub)) <|
   .empty
 
 /-- The image's `body_digest` for `compose-then-local`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "c7ec33cdd786ce2af5f12f240bddc0eff0fc869836ea622ef55c0033ec925e28"
+def bodyDigest : String := "d848c90f97bcf46e45ada82e0edf1e2b3152f259cc98c356bd9342525b449569"
 
 /-- The erased word type the image records for `compose-then-local`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many,v1:Int^many)"
@@ -79,7 +79,7 @@ def body : Program :=
   .cons (.quotation (
     .cons .swap <|
     .cons .swap <|
-    .cons (.prim "+") <|
+    .cons (.prim (.int .add)) <|
     .empty)) <|
   .cons .compose <|
   .cons .dup <|
@@ -89,7 +89,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `add-step-twice`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "2bc9aa78ec2775ef96b43ca09ceee6fbf00bd7c45e75e0aee9030d7aa23a8dbf"
+def bodyDigest : String := "521af632decccdf05c3f9a412f5fcbafc2f47165caf753e476f70381314b93f9"
 
 /-- The erased word type the image records for `add-step-twice`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"
@@ -105,19 +105,19 @@ def body : Program :=
   .cons (.quotation (
     .cons .dup <|
     .cons (.quotation (
-      .cons (.prim "+") <|
+      .cons (.prim (.int .add)) <|
       .empty)) <|
     .cons .dip <|
     .cons .drop <|
     .empty)) <|
   .cons .call <|
   .cons .swap <|
-  .cons (.prim "-") <|
+  .cons (.prim (.int .sub)) <|
   .empty
 
 /-- The image's `body_digest` for `dup-dip-then-local`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "52ead388d013ec17bcd8fdfcd7db7a5c501b6caae3df760e9cb2c3a3becbc021"
+def bodyDigest : String := "34cf6ec2493df8e1152397f2c44a33f155c91cd9902127685301081fa2640d4b"
 
 /-- The erased word type the image records for `dup-dip-then-local`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many,v1:Int^many)"

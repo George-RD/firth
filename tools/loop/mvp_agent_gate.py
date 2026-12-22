@@ -68,7 +68,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "tools" / "loop" / "mvp_agent_manifest.toml"
 
 LANGUAGE_VERSION = "0.1"
-GAMMA_VERSION = "0.12"
+GAMMA_VERSION = "0.13"
 TARGET_VERSION = "0.1"
 IMAGE_FORMAT_VERSION = 1
 TARGET_GAMMA_VERSION = 12

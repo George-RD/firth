@@ -243,12 +243,12 @@ def main : IO Unit := do
 
   -- Fixed kernel goldens transcribed from the normative focus, demand, cleanup,
   -- and quotation rules. None of these expected programs is produced by `erase`.
-  expectKernelAtoms add [.swap, .swap, .prim "+"]
+  expectKernelAtoms add [.swap, .swap, .prim (.int .add)]
   expectKernelAtoms deepFocus [.roll 2, .swap, .drop, .swap, .drop]
   expectKernelAtoms repeated [.dup, .pick 1, .roll 2]
   expectKernelAtoms shadow [.lit (.int 1), .drop, .swap, .swap, .drop]
   expectKernelAtoms inferred
-    [.quotation (atomProgram [.lit (.int 1), .lit (.int 2), .prim "+"])]
+    [.quotation (atomProgram [.lit (.int 1), .lit (.int 2), .prim (.int .add)])]
 
   -- Nested quotations may use a local: it is lifted out innermost first.
   let nested ← parsed ": nested ( a:Int^many -- q:Quote^many ) locals { a } { [ [ a ] ] } ;"

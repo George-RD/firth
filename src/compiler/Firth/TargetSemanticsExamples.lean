@@ -41,10 +41,10 @@ def runMain (code : List Instruction) (stack : List Value := []) (fuel : Nat := 
   summary (execute (word "main" code :: words) "main" stack.reverse fuel)
 
 -- `2 3 +`: three instructions.
-#guard runMain [.pushLiteral (.int 2), .pushLiteral (.int 3), .prim "addInt"] == "halted [5] 3/3"
+#guard runMain [.pushLiteral (.int 2), .pushLiteral (.int 3), .prim (.int .add)] == "halted [5] 3/3"
 
 -- Out of fuel before the third instruction: it is not charged.
-#guard runMain [.pushLiteral (.int 2), .pushLiteral (.int 3), .prim "addInt"] (fuel := 2) ==
+#guard runMain [.pushLiteral (.int 2), .pushLiteral (.int 3), .prim (.int .add)] (fuel := 2) ==
   "fuel-exhausted [2, 3] 2/2"
 
 -- A failed validation is not charged.
@@ -52,19 +52,19 @@ def runMain (code : List Instruction) (stack : List Value := []) (fuel : Nat := 
 #guard runMain [.pushLiteral (.int 1), .call] == "type-fault [1] 1/1"
 
 -- A primitive fault after validation keeps its charge and leaves the operands.
-#guard runMain [.pushLiteral (.int (2 ^ 62)), .dup, .prim "addInt"] ==
+#guard runMain [.pushLiteral (.int (2 ^ 62)), .dup, .prim (.int .add)] ==
   "primitive-fault [4611686018427387904, 4611686018427387904] 3/3"
-#guard runMain [.pushLiteral (.int 7), .pushLiteral (.int 0), .prim "divInt"] ==
+#guard runMain [.pushLiteral (.int 7), .pushLiteral (.int 0), .prim (.int .div)] ==
   "primitive-fault [7, 0] 3/3"
 
-#guard runMain [.prim "noSuchPrimitive"] == "unknown-primitive [] 0/0"
+#guard runMain [.prim (.named "noSuchPrimitive")] == "unknown-primitive [] 0/0"
 
 -- An unknown word is charged as an instruction but not as an entry.
 #guard runMain [.callWord "absent"] == "unknown-word [] 1/1"
 
 -- `1 2 [10 +] dip`: the quotation runs below the protected 2.
 #guard runMain [.pushLiteral (.int 1), .pushLiteral (.int 2),
-    .pushQuote [.pushLiteral (.int 10), .prim "addInt"] [] [], .dip] == "halted [11, 2] 6/6"
+    .pushQuote [.pushLiteral (.int 10), .prim (.int .add)] [] [], .dip] == "halted [11, 2] 6/6"
 
 -- `7 quote call`: the capture is pushed back at kernel cost 0.
 #guard runMain [.pushLiteral (.int 7), .quote, .call] == "halted [7] 4/3"
@@ -80,54 +80,54 @@ def runMain (code : List Instruction) (stack : List Value := []) (fuel : Nat := 
     .pushQuote [.pushLiteral (.int 2)] [] [], .ifThenElse] == "halted [2] 5/5"
 
 -- Sequences: `seq-int.empty 5 push 0 at`, and an index past the end.
-#guard runMain [.prim "intSeqEmpty", .pushLiteral (.int 5), .prim "intSeqPush",
-    .pushLiteral (.int 0), .prim "intSeqAt"] == "halted [5] 5/5"
-#guard runMain [.prim "intSeqEmpty", .pushLiteral (.int 0), .prim "intSeqAt"] ==
+#guard runMain [.prim (.seq .empty .int), .pushLiteral (.int 5), .prim (.seq .push .int),
+    .pushLiteral (.int 0), .prim (.seq .at .int)] == "halted [5] 5/5"
+#guard runMain [.prim (.seq .empty .int), .pushLiteral (.int 0), .prim (.seq .at .int)] ==
   "primitive-fault [primitive2:0, 0] 3/3"
 
 -- Texts (tag 4). `héllo` is the six UTF-8 bytes 104 195 169 108 108 111.
 -- Each text primitive costs one unit, whatever the length.
-#guard runMain [.pushLiteral (txt [104, 195, 169, 108, 108, 111]), .prim "textLen"] ==
+#guard runMain [.pushLiteral (txt [104, 195, 169, 108, 108, 111]), .prim (.text .len)] ==
   "halted [6] 2/2"
-#guard runMain [.pushLiteral (txt [104, 195, 169]), .pushLiteral (.int 2), .prim "textAt"] ==
+#guard runMain [.pushLiteral (txt [104, 195, 169]), .pushLiteral (.int 2), .prim (.text .at)] ==
   "halted [169] 3/3"
-#guard runMain [.pushLiteral (txt [104, 195, 169]), .pushLiteral (.int 3), .prim "textAt"] ==
+#guard runMain [.pushLiteral (txt [104, 195, 169]), .pushLiteral (.int 3), .prim (.text .at)] ==
   "primitive-fault [text[104, 195, 169], 3] 3/3"
-#guard runMain [.pushLiteral (txt [104, 195, 169]), .pushLiteral (.int (-1)), .prim "textAt"] ==
+#guard runMain [.pushLiteral (txt [104, 195, 169]), .pushLiteral (.int (-1)), .prim (.text .at)] ==
   "primitive-fault [text[104, 195, 169], -1] 3/3"
 #guard runMain [.pushLiteral (txt [104, 195, 169, 108]), .pushLiteral (.int 1),
-    .pushLiteral (.int 3), .prim "textSlice"] == "halted [text[195, 169]] 4/4"
+    .pushLiteral (.int 3), .prim (.text .slice)] == "halted [text[195, 169]] 4/4"
 #guard runMain [.pushLiteral (txt [104, 195]), .pushLiteral (.int 2),
-    .pushLiteral (.int 2), .prim "textSlice"] == "halted [text[]] 4/4"
+    .pushLiteral (.int 2), .prim (.text .slice)] == "halted [text[]] 4/4"
 #guard runMain [.pushLiteral (txt [104, 195]), .pushLiteral (.int 2),
-    .pushLiteral (.int 1), .prim "textSlice"] == "primitive-fault [text[104, 195], 2, 1] 4/4"
+    .pushLiteral (.int 1), .prim (.text .slice)] == "primitive-fault [text[104, 195], 2, 1] 4/4"
 #guard runMain [.pushLiteral (txt [104, 195]), .pushLiteral (.int 0),
-    .pushLiteral (.int 3), .prim "textSlice"] == "primitive-fault [text[104, 195], 0, 3] 4/4"
-#guard runMain [.pushLiteral (txt [104, 105]), .pushLiteral (txt [33]), .prim "textConcat"] ==
+    .pushLiteral (.int 3), .prim (.text .slice)] == "primitive-fault [text[104, 195], 0, 3] 4/4"
+#guard runMain [.pushLiteral (txt [104, 105]), .pushLiteral (txt [33]), .prim (.text .concat)] ==
   "halted [text[104, 105, 33]] 3/3"
-#guard runMain [.pushLiteral (txt [97]), .pushLiteral (txt [97]), .prim "textEq"] ==
+#guard runMain [.pushLiteral (txt [97]), .pushLiteral (txt [97]), .prim (.eq .text)] ==
   "halted [true] 3/3"
-#guard runMain [.pushLiteral (txt [97]), .pushLiteral (txt [97, 0]), .prim "textEq"] ==
+#guard runMain [.pushLiteral (txt [97]), .pushLiteral (txt [97, 0]), .prim (.eq .text)] ==
   "halted [false] 3/3"
 -- 127 comes before 128 (bytes are unsigned), and a proper prefix comes first.
-#guard runMain [.pushLiteral (txt [127]), .pushLiteral (txt [128]), .prim "textLt"] ==
+#guard runMain [.pushLiteral (txt [127]), .pushLiteral (txt [128]), .prim (.text .lt)] ==
   "halted [true] 3/3"
-#guard runMain [.pushLiteral (txt [128]), .pushLiteral (txt [127]), .prim "textLt"] ==
+#guard runMain [.pushLiteral (txt [128]), .pushLiteral (txt [127]), .prim (.text .lt)] ==
   "halted [false] 3/3"
-#guard runMain [.pushLiteral (txt [97]), .pushLiteral (txt [97, 0]), .prim "textLt"] ==
+#guard runMain [.pushLiteral (txt [97]), .pushLiteral (txt [97, 0]), .prim (.text .lt)] ==
   "halted [true] 3/3"
-#guard runMain [.pushLiteral (txt [97, 0]), .pushLiteral (txt [97]), .prim "textLt"] ==
+#guard runMain [.pushLiteral (txt [97, 0]), .pushLiteral (txt [97]), .prim (.text .lt)] ==
   "halted [false] 3/3"
 -- `to-bytes` gives a `Seq Int` of 8-byte elements; `from-bytes` faults on 256.
-#guard runMain [.pushLiteral (txt [0, 255]), .prim "textToBytes"] == "halted [primitive2:16] 2/2"
-#guard runMain [.pushLiteral (txt [0, 255]), .prim "textToBytes", .prim "textFromBytes"] ==
+#guard runMain [.pushLiteral (txt [0, 255]), .prim (.text .toBytes)] == "halted [primitive2:16] 2/2"
+#guard runMain [.pushLiteral (txt [0, 255]), .prim (.text .toBytes), .prim (.text .fromBytes)] ==
   "halted [text[0, 255]] 3/3"
-#guard runMain [.prim "intSeqEmpty", .pushLiteral (.int 256), .prim "intSeqPush",
-    .prim "textFromBytes"] == "primitive-fault [primitive2:8] 4/4"
-#guard runMain [.prim "intSeqEmpty", .pushLiteral (.int (-1)), .prim "intSeqPush",
-    .prim "textFromBytes"] == "primitive-fault [primitive2:8] 4/4"
+#guard runMain [.prim (.seq .empty .int), .pushLiteral (.int 256), .prim (.seq .push .int),
+    .prim (.text .fromBytes)] == "primitive-fault [primitive2:8] 4/4"
+#guard runMain [.prim (.seq .empty .int), .pushLiteral (.int (-1)), .prim (.seq .push .int),
+    .prim (.text .fromBytes)] == "primitive-fault [primitive2:8] 4/4"
 -- A text primitive given another kind of value is a type fault, not charged.
-#guard runMain [.pushLiteral (.int 1), .prim "textLen"] == "type-fault [1] 1/1"
+#guard runMain [.pushLiteral (.int 1), .prim (.text .len)] == "type-fault [1] 1/1"
 
 /-! ### The outside world
 
@@ -155,74 +155,74 @@ def runOver (code : List Instruction) (world : Firth.World.State := outside) (fu
   (summary outcome, stateAfter outcome)
 
 -- One line, its newline kept, and what is left unread.
-#guard runOver [.prim "ioReadLine"] ==
+#guard runOver [.prim (.io .readLine)] ==
   ("halted [world, text[97, 10], true] 1/1", [{ outside with stdin := [98, 13, 10, 99] }])
 -- `\r` is an ordinary byte, and the last line needs no newline. Reading on at
 -- the end of input gives the empty text and `false`, and faults nothing.
-#guard runOver [.prim "ioReadLine"] { outside with stdin := [98, 13, 10, 99] } ==
+#guard runOver [.prim (.io .readLine)] { outside with stdin := [98, 13, 10, 99] } ==
   ("halted [world, text[98, 13, 10], true] 1/1", [{ outside with stdin := [99] }])
-#guard runOver [.prim "ioReadLine"] { outside with stdin := [99] } ==
+#guard runOver [.prim (.io .readLine)] { outside with stdin := [99] } ==
   ("halted [world, text[99], true] 1/1", [{ outside with stdin := [] }])
-#guard runOver [.prim "ioReadLine"] { outside with stdin := [] } ==
+#guard runOver [.prim (.io .readLine)] { outside with stdin := [] } ==
   ("halted [world, text[], false] 1/1", [{ outside with stdin := [] }])
-#guard runOver [.prim "ioReadLine"] { outside with stdin := [10] } ==
+#guard runOver [.prim (.io .readLine)] { outside with stdin := [10] } ==
   ("halted [world, text[10], true] 1/1", [{ outside with stdin := [] }])
-#guard runOver [.prim "ioReadAll"] ==
+#guard runOver [.prim (.io .readAll)] ==
   ("halted [world, text[97, 10, 98, 13, 10, 99]] 1/1", [{ outside with stdin := [] }])
 
 -- Writes append, each to its own stream.
-#guard runOver [.pushLiteral (txt [97]), .prim "ioWriteOut", .pushLiteral (txt [98]),
-    .prim "ioWriteErr", .pushLiteral (txt [99]), .prim "ioWriteOut"] ==
+#guard runOver [.pushLiteral (txt [97]), .prim (.io .writeOut), .pushLiteral (txt [98]),
+    .prim (.io .writeErr), .pushLiteral (txt [99]), .prim (.io .writeOut)] ==
   ("halted [world] 6/6", [{ outside with stdout := [97, 99], stderr := [98] }])
 
 -- Two arguments; an index outside 0 and 1 gives `false`, not a fault.
-#guard runOver [.prim "ioArgCount"] == ("halted [world, 2] 1/1", [outside])
-#guard runOver [.pushLiteral (.int 0), .prim "ioArg"] ==
+#guard runOver [.prim (.io .argCount)] == ("halted [world, 2] 1/1", [outside])
+#guard runOver [.pushLiteral (.int 0), .prim (.io .arg)] ==
   ("halted [world, text[120], true] 2/2", [outside])
-#guard runOver [.pushLiteral (.int 1), .prim "ioArg"] ==
+#guard runOver [.pushLiteral (.int 1), .prim (.io .arg)] ==
   ("halted [world, text[], true] 2/2", [outside])
-#guard runOver [.pushLiteral (.int 2), .prim "ioArg"] ==
+#guard runOver [.pushLiteral (.int 2), .prim (.io .arg)] ==
   ("halted [world, text[], false] 2/2", [outside])
-#guard runOver [.pushLiteral (.int (-1)), .prim "ioArg"] ==
+#guard runOver [.pushLiteral (.int (-1)), .prim (.io .arg)] ==
   ("halted [world, text[], false] 2/2", [outside])
 
 -- Reading a file: there, unreadable, absent, and a name with a zero byte.
-#guard runOver [.pushLiteral (txt [97]), .prim "ioReadFile"] ==
+#guard runOver [.pushLiteral (txt [97]), .prim (.io .readFile)] ==
   ("halted [world, text[104, 105], true] 2/2", [outside])
-#guard runOver [.pushLiteral (txt [100]), .prim "ioReadFile"] ==
+#guard runOver [.pushLiteral (txt [100]), .prim (.io .readFile)] ==
   ("halted [world, text[], false] 2/2", [outside])
-#guard runOver [.pushLiteral (txt [101]), .prim "ioReadFile"] ==
+#guard runOver [.pushLiteral (txt [101]), .prim (.io .readFile)] ==
   ("halted [world, text[], false] 2/2", [outside])
-#guard runOver [.pushLiteral (txt [97, 0]), .prim "ioReadFile"] ==
+#guard runOver [.pushLiteral (txt [97, 0]), .prim (.io .readFile)] ==
   ("halted [world, text[], false] 2/2", [outside])
 
 -- Writing a file takes the name, then the contents. It creates `c` between `b`
 -- and `d`; a read-only file and an empty name change nothing.
-#guard runOver [.pushLiteral (txt [99]), .pushLiteral (txt [33]), .prim "ioWriteFile"] ==
+#guard runOver [.pushLiteral (txt [99]), .pushLiteral (txt [33]), .prim (.io .writeFile)] ==
   ("halted [world, true] 3/3", [{ outside with
     files := [([97], { contents := some [104, 105], writable := true }),
       ([98], { contents := some [111], writable := false }),
       ([99], { contents := some [33], writable := true }),
       ([100], { contents := none, writable := true })] }])
-#guard runOver [.pushLiteral (txt [98]), .pushLiteral (txt [33]), .prim "ioWriteFile"] ==
+#guard runOver [.pushLiteral (txt [98]), .pushLiteral (txt [33]), .prim (.io .writeFile)] ==
   ("halted [world, false] 3/3", [outside])
-#guard runOver [.pushLiteral (txt []), .pushLiteral (txt [33]), .prim "ioWriteFile"] ==
+#guard runOver [.pushLiteral (txt []), .pushLiteral (txt [33]), .prim (.io .writeFile)] ==
   ("halted [world, false] 3/3", [outside])
 
 -- An operand of another kind, or in the `World`'s place, is a type fault, not
 -- charged. The effects before a fault stay.
-#guard runOver [.pushLiteral (.int 1), .prim "ioWriteOut"] ==
+#guard runOver [.pushLiteral (.int 1), .prim (.io .writeOut)] ==
   ("type-fault [world, 1] 1/1", [outside])
-#guard runOver [.pushLiteral (txt [97]), .prim "ioWriteOut", .drop] ==
+#guard runOver [.pushLiteral (txt [97]), .prim (.io .writeOut), .drop] ==
   ("resource-fault [world] 2/2", [{ outside with stdout := [97] }])
-#guard runMain [.prim "ioReadLine"] == "stack-fault [] 0/0"
-#guard runMain [.pushLiteral (.int 1), .prim "ioReadLine"] == "type-fault [1] 1/1"
+#guard runMain [.prim (.io .readLine)] == "stack-fault [] 0/0"
+#guard runMain [.pushLiteral (.int 1), .prim (.io .readLine)] == "type-fault [1] 1/1"
 
 -- `[…] dip` runs above a protected `World`, and gives it back.
-#guard runOver [.pushLiteral (.int 5), .swap, .pushQuote [.pushLiteral (.int 1), .prim "addInt"] [] [],
+#guard runOver [.pushLiteral (.int 5), .swap, .pushQuote [.pushLiteral (.int 1), .prim (.int .add)] [] [],
     .dip] == ("halted [6, world] 6/6", [outside])
 -- A run that stops inside the `dip` still holds it: `[0 div] dip` over 7 faults.
-#guard runOver [.pushLiteral (.int 7), .swap, .pushQuote [.pushLiteral (.int 0), .prim "divInt"] [] [],
+#guard runOver [.pushLiteral (.int 7), .swap, .pushQuote [.pushLiteral (.int 0), .prim (.int .div)] [] [],
     .dip] == ("primitive-fault [7, 0] 6/6", [outside])
 
 -- A `World` is neither copied nor discarded, not even by `pick`.
@@ -241,8 +241,8 @@ def runOver (code : List Instruction) (world : Firth.World.State := outside) (fu
 /-- `down ( n -- )`: `dup 0 = [drop] [1 - down] if`. Both the `if` and the
 recursive call are last in their code, so they are tail transfers. -/
 def down : WordEntry :=
-  word "down" [.dup, .pushLiteral (.int 0), .prim "eqInt", .pushQuote [.drop] [] [],
-    .pushQuote [.pushLiteral (.int 1), .prim "subInt", .callWord "down"] [] [], .ifThenElse]
+  word "down" [.dup, .pushLiteral (.int 0), .prim (.eq .int), .pushQuote [.drop] [] [],
+    .pushQuote [.pushLiteral (.int 1), .prim (.int .sub), .callWord "down"] [] [], .ifThenElse]
 
 -- Each of 1000 rounds runs 6 + 3 instructions and one entry (10/9), the last
 -- runs 6 + 1 (7/7), and the frame stack never grows, so the depth bound of
@@ -255,10 +255,10 @@ def down : WordEntry :=
 /-- `deep ( n -- n )`: `dup 0 = [drop 0] [1 - deep 1 +] if`. The recursive
 call is not last, so every level keeps a frame. -/
 def deep : WordEntry :=
-  word "deep" [.dup, .pushLiteral (.int 0), .prim "eqInt",
+  word "deep" [.dup, .pushLiteral (.int 0), .prim (.eq .int),
     .pushQuote [.drop, .pushLiteral (.int 0)] [] [],
-    .pushQuote [.pushLiteral (.int 1), .prim "subInt", .callWord "deep",
-      .pushLiteral (.int 1), .prim "addInt"] [] [], .ifThenElse]
+    .pushQuote [.pushLiteral (.int 1), .prim (.int .sub), .callWord "deep",
+      .pushLiteral (.int 1), .prim (.int .add)] [] [], .ifThenElse]
 
 -- Level k runs with k + 1 frames live and enters another only while n - k > 0,
 -- so the bound of 256 frames admits n = 255 and refuses n = 256. A level that

@@ -148,8 +148,8 @@ def main() -> int:
         gamma = data.get("gamma")
         if not isinstance(gamma, dict):
             fail("gamma: expected a table")
-        if gamma.get("version") != "0.12" or gamma.get("portable") is not True:
-            fail("gamma: expected portable version 0.12")
+        if gamma.get("version") != "0.13" or gamma.get("portable") is not True:
+            fail("gamma: expected portable version 0.13")
         if gamma.get("primitives") != ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "send"]:
             fail("gamma.primitives: unexpected profile")
         if gamma.get("values") != ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "Handle", "Bytes", "World"]:

@@ -290,7 +290,7 @@ theorem rollOut_none_iff : ∀ (s : List TValue) (n : Nat), TargetSemantics.roll
   | _ :: s, 0 => by simp [TargetSemantics.rollOut]
   | _ :: s, n + 1 => by simp [TargetSemantics.rollOut, rollOut_none_iff s n]
 
-theorem istep_prim (name : String) (S : List SValue) (P : SProgram) :
+theorem istep_prim (name : Firth.Interpreter.PrimKey) (S : List SValue) (P : SProgram) :
     istep ⟨S, .cons (.prim name) P⟩ =
       match sprim name S with
       | some r => .stepped ⟨r, P⟩ 1
@@ -302,10 +302,10 @@ theorem istep_prim (name : String) (S : List SValue) (P : SProgram) :
       simp only [Option.bind_some]
       cases spec.delta S <;> rfl
 
-theorem validate_prim (k : String) (s : List TValue) (caps : List TValue) (cons : List Bool) :
+theorem validate_prim (k : Firth.Interpreter.PrimKey) (s : List TValue) (caps : List TValue) (cons : List Bool) :
     validate (.prim k) s caps cons = validate (.prim k) s [] [] := rfl
 
-theorem tprim_of_validate {k : String} {s : List TValue} (h : validate (.prim k) s [] [] = none) :
+theorem tprim_of_validate {k : Firth.Interpreter.PrimKey} {s : List TValue} (h : validate (.prim k) s [] [] = none) :
     tprim k s = primitiveDelta k s := by simp [tprim, h]
 
 theorem instr_sim {W M image} (hI : ImageRel M D image) {f : Frame} {callers : List Frame}
@@ -419,11 +419,11 @@ theorem instr_sim {W M image} (hI : ImageRel M D image) {f : Frame} {callers : L
           · exact .inr ⟨hW, ⟨state, _, _, rfl, rfl⟩, by simp [validate]⟩
   | prim hk hr =>
       left
-      rename_i name k _
+      rename_i k _
       have hag := prim_agree hk hS
       rw [validate_prim]
       refine ⟨fun t ht => ?_, fun hv => ?_⟩
-      · cases hsp : sprim name S with
+      · cases hsp : sprim k S with
         | none => exact refused_self (by rw [program_cons_append, istep_prim, hsp])
         | some r =>
             obtain ⟨r', ht', _⟩ := hag.1 r hsp
@@ -432,7 +432,7 @@ theorem instr_sim {W M image} (hI : ImageRel M D image) {f : Frame} {callers : L
         simp only [exec]
         cases hpd : primitiveDelta k s with
         | some r' =>
-            cases hsp : sprim name S with
+            cases hsp : sprim k S with
             | none => have := hag.2 hsp; rw [htp, hpd] at this; cases this
             | some r =>
                 obtain ⟨r'', h1, h2⟩ := hag.1 r hsp
@@ -442,7 +442,7 @@ theorem instr_sim {W M image} (hI : ImageRel M D image) {f : Frame} {callers : L
                 rw [program_cons_append, istep_prim, hsp]
         | none =>
             show _ ∨ _
-            cases hsp : sprim name S with
+            cases hsp : sprim k S with
             | none => exact .inr (stuck_self (by rw [program_cons_append, istep_prim, hsp]))
             | some r =>
                 obtain ⟨r'', h1, _⟩ := hag.1 r hsp

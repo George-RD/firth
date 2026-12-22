@@ -101,7 +101,7 @@ def runPipelineTests : IO Unit := do
       -- The locals lower to stack shuffles; the two words differ only in
       -- which local the true branch reads.
       let keep (first second : Atom) : List Atom :=
-        [.pick 1, .pick 1, .prim "<", first, .quote, .quotation .empty, .compose,
+        [.pick 1, .pick 1, .prim (.cmp .lt), first, .quote, .quotation .empty, .compose,
           second, .quote, .quotation .empty, .compose, .ifThenElse]
       expectEq (minInt.program.map (·.atom)) (keep (.roll 2) (.roll 2))
         "core min-int lowers to a comparison and a choice between its locals"
@@ -164,7 +164,7 @@ def runPipelineTests : IO Unit := do
   match elaborateWith linearUsageConfig
       ": single-use ( h:Handle^linear -- ) locals { h } { h prim consumeLinear } ;" with
   | .success { words := [word] } =>
-      expectEq (word.program.map (·.atom)) [.prim "consumeLinear"]
+      expectEq (word.program.map (·.atom)) [.prim (.named "consumeLinear")]
         "a linear value consumed exactly once elaborates successfully"
   | result => fail s!"single-use linear value failed: {repr result}"
 

@@ -76,8 +76,8 @@ inductive CodeRel (W : Bool) (M : List (String × String)) : List TValue → TCo
       CodeRel W M caps (.ifThenElse :: c) (.cons .ifThenElse p)
   | word {caps name entry c p} : M.find? (fun e => e.1 == name) = some entry →
       CodeRel W M caps c p → CodeRel W M caps (.callWord entry.2 :: c) (.cons (.word name) p)
-  | prim {caps name kernel c p} : Firth.Interpreter.kernelPrimitive name = some kernel →
-      CodeRel W M caps c p → CodeRel W M caps (.prim kernel :: c) (.cons (.prim name) p)
+  | prim {caps key c p} : (Firth.Interpreter.standardGamma.primitive key).isSome →
+      CodeRel W M caps c p → CodeRel W M caps (.prim key :: c) (.cons (.prim key) p)
 end
 
 /-! ## Structural facts -/
@@ -248,14 +248,12 @@ theorem resolveWord_rel {context : Context} {name target : String}
     exact ⟨entry, hentry, rfl⟩
   · cases h
 
-theorem targetPrimitive_rel {name target : String}
-    (h : targetPrimitive name = some (some target)) :
-    Firth.Interpreter.kernelPrimitive name = some target := by
-  unfold targetPrimitive at h
+theorem lowerPrimitive_rel {context : Context} {key : Firth.Interpreter.PrimKey} {is : TCode}
+    (h : lowerPrimitive context key = .ok is) :
+    (Firth.Interpreter.standardGamma.primitive key).isSome ∧ is = [.prim key] := by
+  unfold lowerPrimitive at h
   split at h
-  · rename_i kernel hkernel
-    cases h
-    exact hkernel
+  · rename_i found; cases h; exact ⟨found, rfl⟩
   · split at h <;> cases h
 
 mutual
@@ -321,14 +319,10 @@ theorem lowerAtom_rel {W : Bool} {M : List (String × String)} {context : Contex
         obtain ⟨entry, hfind, rfl⟩ := resolveWord_rel htarget
         rw [hM] at hfind
         exact .word hfind hc
-  | .prim name, is, h, caps, c, p, hc => by
+  | .prim key, is, h, caps, c, p, hc => by
       simp only [lowerAtom] at h
-      split at h
-      · cases h
-      · cases h
-      · rename_i target htarget
-        cases h
-        exact .prim (targetPrimitive_rel htarget) hc
+      obtain ⟨found, rfl⟩ := lowerPrimitive_rel h
+      exact .prim found hc
 end
 
 /-! ## Sequence bytes
@@ -398,16 +392,5 @@ theorem decodeSeqBool_encode (bs : List Bool) : decodeSeqBool (Target.seqBoolByt
   cases b <;> rfl
 
 end Bytes
-
-theorem kernelPrimitive_mem {name kernel : String}
-    (h : Firth.Interpreter.kernelPrimitive name = some kernel) :
-    (name, kernel) ∈ Firth.Interpreter.surfacePrimitives := by
-  unfold Firth.Interpreter.kernelPrimitive at h
-  obtain ⟨e, he, rfl⟩ := Option.map_eq_some_iff.mp h
-  have hname := List.find?_some he
-  have hm := List.mem_of_find?_eq_some he
-  simp only [beq_iff_eq] at hname
-  subst hname
-  exact hm
 
 end Firth.Compiler.LoweringCorrect

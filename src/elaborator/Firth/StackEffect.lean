@@ -336,11 +336,6 @@ private def unifyWhole (code : String) (span : Span) (current expected actual : 
       expected := some (resolveStack before expected)
       actual := some (resolveStack before actual) }
 
-private def surfacePrimitiveName (name : String) : String :=
-  match surfacePrimitives.find? (·.2 == name) with
-  | some (surface, _) => s!"prim {surface}"
-  | none => s!"prim {name}"
-
 /-- A text with `\\`, `\"`, newline, carriage return and tab written as the
 escapes `spec/surface/syntax.md` defines, so it reads as the literal it came
 from. -/
@@ -377,7 +372,7 @@ def atomName : Atom → String
   | .quote => "quote"
   | .ifThenElse => "if"
   | .word name => name
-  | .prim name => surfacePrimitiveName name
+  | .prim key => s!"prim {key.surfaceName}"
 
 mutual
   private partial def replaceRigid (rows : List (String × AStack)) : AStack → AStack
@@ -590,7 +585,7 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
           unifyWhole "firth.type.word-input-mismatch" span current effect.input current
           let state ← get
           pure (resolveStack state effect.output)
-  | .prim name => match env.primitive name with
+  | .prim key => match env.primitive key.surfaceName with
       | none => failAt "firth.name.unknown-primitive" span current
       | some scheme => do
           let effect ← instantiate scheme

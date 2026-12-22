@@ -833,7 +833,7 @@ private def runCallAccountTests : IO Unit := do
     let rec steps : Nat → Firth.Interpreter.Config → Option Firth.Interpreter.Stack
       | 0, _ => none
       | fuel + 1, config =>
-          match Firth.Interpreter.step Firth.ReferenceRun.adapterGamma dictionary Firth.Interpreter.defaultCosts config with
+          match Firth.Interpreter.step Firth.Interpreter.standardGamma dictionary Firth.Interpreter.defaultCosts config with
           | .terminal final => some final.stack
           | .stuck _ => none
           | .stepped next _ => steps fuel next
@@ -2109,7 +2109,7 @@ private def runLocalsOrderTests : IO Unit := do
     let rec go : Nat → Firth.Interpreter.Config → Option Firth.Interpreter.Stack
       | 0, _ => none
       | fuel + 1, config =>
-          match Firth.Interpreter.step Firth.ReferenceRun.adapterGamma dictionary Firth.Interpreter.defaultCosts config with
+          match Firth.Interpreter.step Firth.Interpreter.standardGamma dictionary Firth.Interpreter.defaultCosts config with
           | .terminal final => some final.stack
           | .stuck _ => none
           | .stepped next _ => go fuel next
@@ -2467,7 +2467,7 @@ def runElaboratorDiagnosticTests : IO Unit := do
 
   let seed : Firth.Elaborator.LocatedKernel := {
     span := span 6 1 5
-    atom := .prim "seed" }
+    atom := .prim (.named "seed") }
   let missing : Firth.Elaborator.LocatedKernel := {
     span := span 6 6 13
     atom := .word "missing" }
@@ -3342,9 +3342,9 @@ def runElaboratorDiagnosticTests : IO Unit := do
   for name in everyPrimitive do
     if (Elaborate.gammaTyping.primitive name).isNone || (Elaborate.gammaErasure.primitive name).isNone then
       fail s!"`prim {name}` is listed but the agent Gamma has no signature for it"
-  if (Elaborate.gammaTyping.primitive "nope").isSome then
+  if (Elaborate.gammaTyping.primitive (.named "nope")).isSome then
     fail "the agent Gamma gave `prim nope` a signature"
-  if (Elaborate.gammaErasure.primitive "nope").isSome then
+  if (Elaborate.gammaErasure.primitive (.named "nope")).isSome then
     fail "the agent erasure Gamma gave `prim nope` a signature"
   -- The World primitives come from `worldPrimitiveSchemes` alone. Their
   -- signatures are written out here, not read from that table, so a scheme
@@ -3352,12 +3352,12 @@ def runElaboratorDiagnosticTests : IO Unit := do
   -- fails.
   expectEqual "world primitives" worldPrimitives ["send"]
   let row : Firth.Elaborator.StackEffect.AStack := .row (.rigid "ρ")
-  expectEqual "send typing" (Elaborate.gammaTyping.primitive "send")
+  expectEqual "send typing" (Elaborate.gammaTyping.primitive (.named "send"))
     (some { rowVariables := ["ρ"]
             input := .snoc (.snoc (.snoc row (.con "World" [] .linear))
               (.con "Handle" [] .linear)) (.con "Bytes" [] .linear)
             output := .snoc row (.con "World" [] .linear) })
-  expectEqual "send erasure" (Elaborate.gammaErasure.primitive "send")
+  expectEqual "send erasure" (Elaborate.gammaErasure.primitive (.named "send"))
     (some { input := [.linear, .linear, .linear], output := [.linear] })
   let listsEvery (label emitted : String) : IO Unit := do
     for name in everyPrimitive do

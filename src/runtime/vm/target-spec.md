@@ -120,7 +120,7 @@ sequence.
 | `w` | `CALL_WORD name(w)` | Resolves and runs the current definition of `w`. |
 | `prim π` | `PRIM id(π)` | Applies deterministic `delta_pi` from `Gamma`, or calls the host once for an I/O primitive. |
 
-The default registry is target Gamma version 12 (adapter `gamma_version` "0.12").
+The default registry is target Gamma version 13 (adapter `gamma_version` "0.13").
 Version 1 (adapter "0.1") had `addInt` as its only pure primitive, version 2
 ("0.2") added the other arithmetic and comparison primitives, version 3
 ("0.3") added sequences, version 4 made kernel integers signed, version 5

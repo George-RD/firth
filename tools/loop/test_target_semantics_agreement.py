@@ -213,8 +213,8 @@ class LiveAgreement(unittest.TestCase):
 
     def test_the_runner_refuses_a_digest_it_cannot_reproduce(self) -> None:
         import subprocess
-        request = {"request_id": "p", "gamma_version": "0.12", "fuel": 10, "initial_stack": [],
-                   "image": {"image_version": 1, "gamma_version": 12},
+        request = {"request_id": "p", "gamma_version": "0.13", "fuel": 10, "initial_stack": [],
+                   "image": {"image_version": 1, "gamma_version": 13},
                    "target_program": {"format_version": 1, "entry": "w", "words": [{
                        "name": "w", "erased_word_type": "(--)", "code": [],
                        "body_digest": "00" * 32, "kernel_evidence_digest": "00" * 32,

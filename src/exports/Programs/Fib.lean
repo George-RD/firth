@@ -10,7 +10,7 @@ compiler accepted, and `bodyDigest` is the `body_digest` of that program in the
 VM image. `FirthExportsTest` lowers every `body` again and fails unless it
 hashes to `bodyDigest`.
 
-`dictionary`, `Firth.Logic.int64Gamma` and `defaultCosts` are exactly what the
+`dictionary`, `standardGamma` and `defaultCosts` are exactly what the
 reference runner executes these words with.
 -/
 
@@ -47,18 +47,18 @@ namespace «fib-loop»
 def body : Program :=
   .cons .dup <|
   .cons (.lit (.int 0)) <|
-  .cons (.prim "=") <|
+  .cons (.prim (.eq .int)) <|
   .cons (.quotation (
     .cons .drop <|
     .cons .drop <|
     .empty)) <|
   .cons (.quotation (
     .cons (.lit (.int 1)) <|
-    .cons (.prim "-") <|
+    .cons (.prim (.int .sub)) <|
     .cons (.quotation (
       .cons .dup <|
       .cons (.quotation (
-        .cons (.prim "+") <|
+        .cons (.prim (.int .add)) <|
         .empty)) <|
       .cons .dip <|
       .cons .swap <|
@@ -71,7 +71,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `fib-loop`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "1a19664bb3ff19b82a203367ae9004f063d8ba79a0d1a1047f4a22cbc4d21eb4"
+def bodyDigest : String := "8a554648bc6c311630b4d3c6c6d857eb5088b5595501c53443f1c5e442910f11"
 
 /-- The erased word type the image records for `fib-loop`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)"

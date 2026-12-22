@@ -57,6 +57,34 @@ private def usageTerm : Usage → String
   | .many => ".many"
   | .linear => ".linear"
 
+/-- The last part of an enumeration constructor's name. -/
+private def constructor [Repr α] (value : α) : String :=
+  "." ++ (reprStr value |>.splitOn ".").getLastD ""
+
+private def dataTypeTerm : DataType → String
+  | .seq element => s!"(.seq {dataTypeTerm element})"
+  | .named name => s!"(.named {quote name})"
+  | base => constructor base
+
+private def nodeOpTerm : NodeOp → String
+  | .make => ".make"
+  | .get field => s!"(.get {field})"
+  | .put field => s!"(.put {field})"
+
+/-- The key itself, not its spelling, so that a proof about an export needs no
+parser. -/
+private def keyTerm : PrimKey → String
+  | .int op => s!"(.int {constructor op})"
+  | .cmp op => s!"(.cmp {constructor op})"
+  | .bool op => s!"(.bool {constructor op})"
+  | .eq type => s!"(.eq {dataTypeTerm type})"
+  | .seq op element => s!"(.seq {constructor op} {dataTypeTerm element})"
+  | .text op => s!"(.text {constructor op})"
+  | .node op type case => s!"(.node {nodeOpTerm op} {quote type} {case})"
+  | .caseOf type => s!"(.caseOf {quote type})"
+  | .io op => s!"(.io {constructor op})"
+  | .named name => s!"(.named {quote name})"
+
 private def atomsOf : Program → List Atom
   | .empty => []
   | .cons head tail => head :: atomsOf tail
@@ -97,7 +125,7 @@ mutual
     | .pick depth => pure s!"(.pick {depth})"
     | .roll depth => pure s!"(.roll {depth})"
     | .word name => pure s!"(.word {quote name})"
-    | .prim name => pure s!"(.prim {quote name})"
+    | .prim key => pure s!"(.prim {keyTerm key})"
 end
 
 /-- A word name as one Lean identifier component. Surface names such as
@@ -215,7 +243,7 @@ compiler accepted, and `bodyDigest` is the `body_digest` of that program in the
 VM image. `FirthExportsTest` lowers every `body` again and fails unless it
 hashes to `bodyDigest`.
 
-`dictionary`, `Firth.Logic.int64Gamma` and `defaultCosts` are exactly what the
+`dictionary`, `standardGamma` and `defaultCosts` are exactly what the
 reference runner executes these words with.
 -/
 

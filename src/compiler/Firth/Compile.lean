@@ -42,7 +42,7 @@ open Lean
 open Firth.Compiler
 
 /-- The language `Gamma` version this adapter speaks. -/
-def gammaVersion : String := "0.12"
+def gammaVersion : String := "0.13"
 
 /-- The target contract version this adapter compiles to. -/
 def targetVersion : String := "0.1"
@@ -341,7 +341,7 @@ mutual
     | .quote => obj [("op", quote "quote")]
     | .ifThenElse => obj [("op", quote "if")]
     | .callWord name => obj [("op", quote "call-word"), ("name", quote name)]
-    | .prim name => obj [("op", quote "prim"), ("primitive", quote name)]
+    | .prim key => obj [("op", quote "prim"), ("primitive", quote key.render)]
 
   private partial def instructionsJson : List Target.Instruction → List String
     | [] => []

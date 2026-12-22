@@ -1,3 +1,4 @@
+import Firth.Primitives
 import compiler.Firth.Target
 
 /-!
@@ -125,244 +126,112 @@ def isLiteral : Value → Bool
 
 /-! ## Primitives
 
-The registry the compiler can target: the pure primitives of the target Gamma
-and the eight I/O primitives. Each entry lists its operand kinds bottom-first
-and acts on the top-first stack. Every primitive costs one unit, the text and
-I/O primitives included, whatever number of bytes they move. -/
+The registry the compiler can target is `standardGamma`, by key. A primitive
+is a function on data (`DataPrim`, `IoPrim`); the target reads its operands
+from their encodings, applies the function the reference interpreter applies,
+and writes the results back. So what this file says of a primitive is the
+encoding, the order in which operands are checked and the class of each trap.
+What it computes is stated once, and tested against results written by hand
+here (`TargetSemanticsExamples.lean`), in the interpreter
+(`FirthPrimitivesTest.lean`) and in the VM, which has its own code for every
+primitive.
 
-inductive Kind where
-  | int
-  | bool
-  | intSeq
-  | boolSeq
-  | text
-  | world
-  deriving BEq, DecidableEq, Repr
+Every primitive costs one unit, whatever number of bytes it moves
+(`todo.bulk-primitive-cost`). -/
 
-def hasKind : Kind → Value → Bool
-  | .int, .int _ => true
-  | .bool, .bool _ => true
-  | .intSeq, .primitiveValue tag _ => tag == seqIntTag
-  | .boolSeq, .primitiveValue tag _ => tag == seqBoolTag
-  | .text, .primitiveValue tag _ => tag == textTag
-  | .world, .world _ => true
-  | _, _ => false
+open Firth.Interpreter (DataType Literal PrimKey dataPrim ioPrim)
 
-/-- An `i64` result, or a primitive fault. -/
-def int64Result (value : Int) (rest : List Value) : Option (List Value) :=
-  if isInt64 value then some (.int value :: rest) else none
+/-- The data a target value stands for. A quotation, a `World` and a value the
+registry does not know stand for none. -/
+def readLiteral : Value → Option Literal
+  | .int value => some (.int value)
+  | .bool value => some (.bool value)
+  | .primitiveValue tag bytes =>
+      if tag == seqIntTag then some (.intSeq (decodeSeqInt bytes))
+      else if tag == seqBoolTag then some (.boolSeq (decodeSeqBool bytes))
+      else if tag == textTag then some (.text (decodeText bytes))
+      else none
+  | _ => none
 
-def intSeqValue (values : List Int) : Value := .primitiveValue seqIntTag (seqIntBytes values)
-def boolSeqValue (values : List Bool) : Value := .primitiveValue seqBoolTag (seqBoolBytes values)
-def textValue (bytes : List UInt8) : Value := .primitiveValue textTag (textBytes bytes)
+/-- The target value of a primitive's result. `unit` has none (§2), and no
+primitive gives one. -/
+def writeLiteral : Literal → Option Value
+  | .int value => some (.int value)
+  | .bool value => some (.bool value)
+  | .unit => none
+  | .intSeq values => some (.primitiveValue seqIntTag (seqIntBytes values))
+  | .boolSeq values => some (.primitiveValue seqBoolTag (seqBoolBytes values))
+  | .text bytes => some (.primitiveValue textTag (textBytes bytes))
 
-/-- The bytes from `start` up to but not including `stop`, or nothing unless
-`0 ≤ start ≤ stop ≤ length`. -/
-def sliceRange {α : Type} (values : List α) (start stop : Int) : Option (List α) :=
-  if start < 0 || stop < start || (values.length : Int) < stop then none
-  else some ((values.drop start.toNat).take (stop.toNat - start.toNat))
-
-/-- Bytewise lexicographic order, as the VM's comparison of byte slices: the
-first differing byte decides, and a proper prefix comes first. -/
-def bytesLess : List UInt8 → List UInt8 → Bool
-  | [], [] => false
-  | [], _ :: _ => true
-  | _ :: _, [] => false
-  | left :: lefts, right :: rights =>
-      if left.toNat < right.toNat then true
-      else if right.toNat < left.toNat then false
-      else bytesLess lefts rights
-
-/-- Each integer as a byte, or nothing if one is outside 0 to 255. -/
-def bytesOfIntegers : List Int → Option (List UInt8)
+def readLiterals : List Value → Option (List Literal)
   | [] => some []
   | value :: values =>
-      if 0 ≤ value && value < 256 then
-        (bytesOfIntegers values).map fun bytes => UInt8.ofNat value.toNat :: bytes
-      else none
+      match readLiteral value, readLiterals values with
+      | some literal, some literals => some (literal :: literals)
+      | _, _ => none
 
-/-- The element at a signed index, or nothing for a negative index or one at
-or past the end. -/
-def elementAt {α : Type} (values : List α) (index : Int) : Option α :=
-  if index < 0 then none else values[index.toNat]?
+def writeLiterals : List Literal → Option (List Value)
+  | [] => some []
+  | literal :: literals =>
+      match writeLiteral literal, writeLiterals literals with
+      | some value, some values => some (value :: values)
+      | _, _ => none
 
-/-- The list with the element at a signed index replaced, or nothing where
-`elementAt` has nothing. -/
-def replaceAt {α : Type} (values : List α) (index : Int) (value : α) : Option (List α) :=
-  if index < 0 || values.length ≤ index.toNat then none else some (values.set index.toNat value)
+/-- Data above one `World`, the operands of an I/O primitive. -/
+def readOnWorld : List Value → Option (List Literal × Firth.World.State)
+  | [] => none
+  | .world state :: values => if values.isEmpty then some ([], state) else none
+  | value :: values =>
+      match readLiteral value, readOnWorld values with
+      | some literal, some (literals, state) => some (literal :: literals, state)
+      | _, _ => none
 
-/-! Each primitive reads its operands, top first, with one of these shapes;
-anything else is a primitive fault. -/
+/-- What the VM requires of an operand. -/
+inductive Kind where
+  | data (type : DataType)
+  | world
+  deriving DecidableEq, Repr
 
-def intOp (f : Int → Int → List Value → Option (List Value)) : List Value → Option (List Value)
-  | .int right :: .int left :: rest => f left right rest
-  | _ => none
+def hasKind : Kind → Value → Bool
+  | .data type, value =>
+      match readLiteral value with
+      | some literal => literal.dataType == type
+      | none => false
+  | .world, .world _ => true
+  | .world, _ => false
 
-def boolOp (f : Bool → Bool → List Value → Option (List Value)) : List Value → Option (List Value)
-  | .bool right :: .bool left :: rest => f left right rest
-  | _ => none
-
-def boolOp1 (f : Bool → List Value → Option (List Value)) : List Value → Option (List Value)
-  | .bool value :: rest => f value rest
-  | _ => none
-
-def seqOp (f : ByteArray → List Value → Option (List Value)) : List Value → Option (List Value)
-  | .primitiveValue _ bytes :: rest => f bytes rest
-  | _ => none
-
-def seqIntOp (f : ByteArray → Int → List Value → Option (List Value)) :
-    List Value → Option (List Value)
-  | .int value :: .primitiveValue _ bytes :: rest => f bytes value rest
-  | _ => none
-
-def seqBoolOp (f : ByteArray → Bool → List Value → Option (List Value)) :
-    List Value → Option (List Value)
-  | .bool value :: .primitiveValue _ bytes :: rest => f bytes value rest
-  | _ => none
-
-def seqSetIntOp (f : ByteArray → Int → Int → List Value → Option (List Value)) :
-    List Value → Option (List Value)
-  | .int value :: .int index :: .primitiveValue _ bytes :: rest => f bytes index value rest
-  | _ => none
-
-def seqSetBoolOp (f : ByteArray → Int → Bool → List Value → Option (List Value)) :
-    List Value → Option (List Value)
-  | .bool value :: .int index :: .primitiveValue _ bytes :: rest => f bytes index value rest
-  | _ => none
-
-def seqRangeOp (f : ByteArray → Int → Int → List Value → Option (List Value)) :
-    List Value → Option (List Value)
-  | .int stop :: .int start :: .primitiveValue _ bytes :: rest => f bytes start stop rest
-  | _ => none
-
-def seqPairOp (f : ByteArray → ByteArray → List Value → Option (List Value)) :
-    List Value → Option (List Value)
-  | .primitiveValue _ right :: .primitiveValue _ left :: rest => f left right rest
-  | _ => none
-
-/-! The `World` lies under an I/O primitive's arguments. -/
-
-def worldOp (f : Firth.World.State → List Value → Option (List Value)) :
-    List Value → Option (List Value)
-  | .world world :: rest => f world rest
-  | _ => none
-
-def worldIntOp (f : Firth.World.State → Int → List Value → Option (List Value)) :
-    List Value → Option (List Value)
-  | .int value :: .world world :: rest => f world value rest
-  | _ => none
-
-def worldTextOp (f : Firth.World.State → ByteArray → List Value → Option (List Value)) :
-    List Value → Option (List Value)
-  | .primitiveValue _ bytes :: .world world :: rest => f world bytes rest
-  | _ => none
-
-def worldTextPairOp
-    (f : Firth.World.State → ByteArray → ByteArray → List Value → Option (List Value)) :
-    List Value → Option (List Value)
-  | .primitiveValue _ upper :: .primitiveValue _ lower :: .world world :: rest =>
-      f world lower upper rest
-  | _ => none
+/-- The operand kinds of each registry primitive, top first. -/
+def primitiveInputs : PrimKey → Option (List Kind)
+  | .io op => some ((ioPrim op).inputs.map .data ++ [.world])
+  | key => (dataPrim key).map (·.inputs.map .data)
 
 /-- One primitive's transition on an already validated stack, or `none` for a
 primitive fault. -/
-def primitiveDelta : String → List Value → Option (List Value)
-  | "addInt" => intOp fun left right rest => int64Result (left + right) rest
-  | "subInt" => intOp fun left right rest => int64Result (left - right) rest
-  | "mulInt" => intOp fun left right rest => int64Result (left * right) rest
-  | "divInt" => intOp fun left right rest =>
-      if right = 0 then none else int64Result (left / right) rest
-  | "modInt" => intOp fun left right rest =>
-      if right = 0 then none else int64Result (left % right) rest
-  | "ltInt" => intOp fun left right rest => some (.bool (decide (left < right)) :: rest)
-  | "eqInt" => intOp fun left right rest => some (.bool (decide (left = right)) :: rest)
-  | "leInt" => intOp fun left right rest => some (.bool (decide (left ≤ right)) :: rest)
-  | "gtInt" => intOp fun left right rest => some (.bool (decide (right < left)) :: rest)
-  | "geInt" => intOp fun left right rest => some (.bool (decide (right ≤ left)) :: rest)
-  | "andBool" => boolOp fun left right rest => some (.bool (left && right) :: rest)
-  | "orBool" => boolOp fun left right rest => some (.bool (left || right) :: rest)
-  | "notBool" => boolOp1 fun value rest => some (.bool (!value) :: rest)
-  | "intSeqEmpty" => fun rest => some (intSeqValue [] :: rest)
-  | "intSeqLen" => seqOp fun bytes rest => int64Result (decodeSeqInt bytes).length rest
-  | "intSeqAt" => seqIntOp fun bytes index rest =>
-      (elementAt (decodeSeqInt bytes) index).map fun value => .int value :: rest
-  | "intSeqPush" => seqIntOp fun bytes value rest =>
-      some (intSeqValue (decodeSeqInt bytes ++ [value]) :: rest)
-  | "intSeqSet" => seqSetIntOp fun bytes index value rest =>
-      (replaceAt (decodeSeqInt bytes) index value).map fun values => intSeqValue values :: rest
-  | "boolSeqEmpty" => fun rest => some (boolSeqValue [] :: rest)
-  | "boolSeqLen" => seqOp fun bytes rest => int64Result (decodeSeqBool bytes).length rest
-  | "boolSeqAt" => seqIntOp fun bytes index rest =>
-      (elementAt (decodeSeqBool bytes) index).map fun value => .bool value :: rest
-  | "boolSeqPush" => seqBoolOp fun bytes value rest =>
-      some (boolSeqValue (decodeSeqBool bytes ++ [value]) :: rest)
-  | "boolSeqSet" => seqSetBoolOp fun bytes index value rest =>
-      (replaceAt (decodeSeqBool bytes) index value).map fun values => boolSeqValue values :: rest
-  | "textLen" => seqOp fun bytes rest => int64Result (decodeText bytes).length rest
-  | "textAt" => seqIntOp fun bytes index rest =>
-      (elementAt (decodeText bytes) index).map fun byte => .int byte.toNat :: rest
-  | "textSlice" => seqRangeOp fun bytes start stop rest =>
-      (sliceRange (decodeText bytes) start stop).map fun bytes => textValue bytes :: rest
-  | "textConcat" => seqPairOp fun left right rest =>
-      some (textValue (decodeText left ++ decodeText right) :: rest)
-  | "textEq" => seqPairOp fun left right rest =>
-      some (.bool (decide (decodeText left = decodeText right)) :: rest)
-  | "textLt" => seqPairOp fun left right rest =>
-      some (.bool (bytesLess (decodeText left) (decodeText right)) :: rest)
-  | "textToBytes" => seqOp fun bytes rest =>
-      some (intSeqValue ((decodeText bytes).map fun byte => (byte.toNat : Int)) :: rest)
-  | "textFromBytes" => seqOp fun bytes rest =>
-      (bytesOfIntegers (decodeSeqInt bytes)).map fun bytes => textValue bytes :: rest
-  | "ioReadLine" => worldOp fun world rest =>
-      let (world, line, ok) := world.readLine
-      some (.bool ok :: textValue line :: .world world :: rest)
-  | "ioReadAll" => worldOp fun world rest =>
-      let (world, text) := world.readAll
-      some (textValue text :: .world world :: rest)
-  | "ioWriteOut" => worldTextOp fun world text rest =>
-      some (.world (world.writeOut (decodeText text)) :: rest)
-  | "ioWriteErr" => worldTextOp fun world text rest =>
-      some (.world (world.writeErr (decodeText text)) :: rest)
-  | "ioArgCount" => worldOp fun world rest =>
-      world.argCount.map fun count => .int count :: .world world :: rest
-  | "ioArg" => worldIntOp fun world index rest =>
-      let (argument, ok) := world.arg index
-      some (.bool ok :: textValue argument :: .world world :: rest)
-  | "ioReadFile" => worldTextOp fun world name rest =>
-      let (contents, ok) := world.readFile (decodeText name)
-      some (.bool ok :: textValue contents :: .world world :: rest)
-  | "ioWriteFile" => worldTextPairOp fun world name contents rest =>
-      let (world, ok) := world.writeFile (decodeText name) (decodeText contents)
-      some (.bool ok :: .world world :: rest)
-  | _ => fun _ => none
-
-/-- The operand kinds of each registry primitive, bottom-first. -/
-def primitiveInputs : String → Option (List Kind)
-  | "addInt" | "subInt" | "mulInt" | "divInt" | "modInt"
-  | "ltInt" | "eqInt" | "leInt" | "gtInt" | "geInt" => some [.int, .int]
-  | "andBool" | "orBool" => some [.bool, .bool]
-  | "notBool" => some [.bool]
-  | "intSeqEmpty" | "boolSeqEmpty" => some []
-  | "intSeqLen" => some [.intSeq]
-  | "intSeqAt" | "intSeqPush" => some [.intSeq, .int]
-  | "intSeqSet" => some [.intSeq, .int, .int]
-  | "boolSeqLen" => some [.boolSeq]
-  | "boolSeqAt" => some [.boolSeq, .int]
-  | "boolSeqPush" => some [.boolSeq, .bool]
-  | "boolSeqSet" => some [.boolSeq, .int, .bool]
-  | "textLen" | "textToBytes" => some [.text]
-  | "textAt" => some [.text, .int]
-  | "textSlice" => some [.text, .int, .int]
-  | "textConcat" | "textEq" | "textLt" => some [.text, .text]
-  | "textFromBytes" => some [.intSeq]
-  | "ioReadLine" | "ioReadAll" | "ioArgCount" => some [.world]
-  | "ioWriteOut" | "ioWriteErr" | "ioReadFile" => some [.world, .text]
-  | "ioArg" => some [.world, .int]
-  | "ioWriteFile" => some [.world, .text, .text]
-  | _ => none
+def primitiveDelta (key : PrimKey) (stack : List Value) : Option (List Value) :=
+  match key with
+  | .io op =>
+      let count := (ioPrim op).inputs.length + 1
+      match readOnWorld (stack.take count) with
+      | none => none
+      | some (arguments, state) =>
+          match (ioPrim op).eval state arguments with
+          | none => none
+          | some (state, results) =>
+              (writeLiterals results).map (· ++ .world state :: stack.drop count)
+  | key =>
+      match dataPrim key with
+      | none => none
+      | some primitive =>
+          let count := primitive.inputs.length
+          match readLiterals (stack.take count) with
+          | none => none
+          | some arguments =>
+              match primitive.eval arguments with
+              | none => none
+              | some results => (writeLiterals results).map (· ++ stack.drop count)
 
 /-- The registry cost of a primitive (`kappa_vm`, §5). -/
-def primitiveCost (_name : String) : Nat := 1
+def primitiveCost (_key : PrimKey) : Nat := 1
 
 /-! ## Machine state -/
 
@@ -499,20 +368,20 @@ def validate (instruction : Instruction) (stack : List Value) (captures : List V
           | _ => some .typeFault
       | _ => some .stackFault
   | .callWord _ => none
-  | .prim name =>
-      match primitiveInputs name with
+  | .prim key =>
+      match primitiveInputs key with
       | none => some .unknownPrimitive
       | some kinds =>
           if stack.length < kinds.length then some .stackFault
-          else if (List.zipWith hasKind kinds (stack.take kinds.length).reverse).all id then none
+          else if (List.zipWith hasKind kinds stack).all id then none
           else some .typeFault
 
 /-- The cost of one instruction, charged before it runs. -/
 def charge (cost : Cost) (instruction : Instruction) : Cost :=
   match instruction with
-  | .prim name =>
-      { cost with total := cost.total + primitiveCost name
-                  kernel := cost.kernel + primitiveCost name
+  | .prim key =>
+      { cost with total := cost.total + primitiveCost key
+                  kernel := cost.kernel + primitiveCost key
                   instructions := cost.instructions + 1
                   primitives := cost.primitives + 1 }
   | .pushCapture _ =>
@@ -662,8 +531,8 @@ def exec (image : List WordEntry) (frame : Frame) (callers : List Frame)
           else if maxCallDepth ≤ (here :: callers).length then
             .fault .callDepthExceeded stack (here :: callers) cost
           else .ok stack (callee :: here :: callers) (chargeEntry cost)
-  | .prim name =>
-      match primitiveDelta name stack with
+  | .prim key =>
+      match primitiveDelta key stack with
       | some result => .ok result (here :: callers) cost
       | none => .fault .primitiveFault stack (here :: callers) cost
 
