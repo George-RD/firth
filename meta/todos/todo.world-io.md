@@ -107,11 +107,23 @@ The work lands in five stages; this todo stays open until the last.
   - `firth build`, which would write the image `firth run` makes, is in
     `todo.firth-command`.
   - `todo.program-fault-location`.
-- IO-5, open: the differential comparison on scripted worlds, and the
-  production executor, which `firth run` uses, against the conformance executor
-  on the `examples/io/` cases (`check_vm_executor_agreement.py` does not read
-  them). The differential comparison should
-  generate typed programs only: on an ill-typed one that copies, drops or
+- IO-5, the differential comparison: `src/diffharness/worlds.py` generates
+  programs that use the `World`, runs each over a scripted world on the
+  reference, both VM executors and the Lean target semantics, and compares the
+  whole state with an oracle in Python written from the specification. Some
+  also run with `firth run` in a new directory. Planted bugs, shared and of one
+  executor, are found. `check_vm_executor_agreement.py` runs the `examples/io/`
+  cases on both VM executors. Left open by it:
+  - The specification does not say that a file a program added can be written
+    again. Every executor lets it. A sentence in the kernel specification needs
+    a decision.
+  - `firth run` turns a byte of an argument that is not UTF-8 into U+FFFD
+    (`docs/getting-started.md`), so such an argument does not reach the program
+    as `io.arg` specifies. `firth-vm exec` passes it on unchanged.
+  - The real host is compared on what a new directory can hold: no links,
+    pipes, devices or full disks, which `tests_host_real.rs` covers in part.
+
+  Only typed programs are generated: on an ill-typed one that copies, drops or
   hides a `World`, the reference carries on and the VM traps. For `[drop]` on
   a `World` the reference runner answers `success` with no world left, and the
   VM `resource-fault` with the `World` still there. Tests pin both

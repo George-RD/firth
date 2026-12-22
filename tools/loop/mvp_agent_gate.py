@@ -459,16 +459,21 @@ def expect_status(response: dict[str, Any], expected: str, label: str) -> None:
         fail(f"{label}: status {response.get('status')!r}, expected {expected!r}: {detail}")
 
 
-def validate_portable_stack(stack: Any, label: str) -> None:
+def validate_portable_stack(stack: Any, label: str, worlds: bool = False) -> None:
     """Validate complete result values before Python's coercive equality.
 
     Quotations are usable *inside* a program, but the two adapters do not
     expose a shared body/capture representation for returned quotations.
     Reject them rather than comparing incomplete transport metadata.
+
+    With `worlds`, a run over a world, a `World` may stand on the stack, as the
+    marker `{"kind": "world"}` without its state (`validate_worlds`).
     """
     if not isinstance(stack, list):
         fail(f"{label}: stack is not an array")
     for index, value in enumerate(stack):
+        if worlds and value == {"kind": "world"}:
+            continue
         field = f"{label} stack[{index}]"
         if not isinstance(value, dict) or "kind" not in value:
             fail(f"{field}: malformed result value")
@@ -514,6 +519,26 @@ def validate_pure_world(reference: Any, target: Any, name: str) -> None:
         fail(f"{name}: effectful or malformed world observations are not supported by the portable comparison")
 
 
+class WorldMismatch(GateError):
+    """Two hosts that were given one world left it in different states."""
+
+
+def validate_worlds(reference: Any, target: Any, name: str) -> None:
+    """Each host lists the one world it was given, and in the same state: the
+    unread input, the arguments, the files and both outputs, whole."""
+    for side, world in (("reference", reference), ("target", target)):
+        if not isinstance(world, dict) or set(world) != {"states"} \
+                or not isinstance(world["states"], list) or len(world["states"]) != 1 \
+                or not isinstance(world["states"][0], dict):
+            fail(f"{name}: {side} does not list exactly one world state")
+    left, right = reference["states"][0], target["states"][0]
+    for key in sorted(set(left) | set(right)):
+        # Serialised, so that `true` never equals 1.
+        if _canonical(left.get(key)) != _canonical(right.get(key)):
+            raise WorldMismatch(f"{name}: world {key} {_canonical(left.get(key))} against "
+                                f"{_canonical(right.get(key))}")
+
+
 REFERENCE_EVENT_FIELDS = frozenset({"index", "stack", "cost"})
 TARGET_EVENT_FIELDS = frozenset(
     {"index", "word", "pc", "stack", "cost", "kernel_cost", "image_version", "frames"})
@@ -544,7 +569,8 @@ def validate_trace(trace: Any, fields: frozenset[str], charges: tuple[str, ...],
             fail(f"{field}: kernel charge exceeds the target charge")
 
 
-def compare_traces(reference: dict[str, Any], target: dict[str, Any], name: str) -> str:
+def compare_traces(reference: dict[str, Any], target: dict[str, Any], name: str,
+                   worlds: bool = False) -> str:
     """Compare the two execution traces event by event.
 
     Both traces record the stack before each step. The reference charges every
@@ -608,8 +634,8 @@ def compare_traces(reference: dict[str, Any], target: dict[str, Any], name: str)
     if any(holds_quotation(event["stack"]) for event in projected_reference + projected_target):
         return TRACE_UNSUPPORTED
     for index, (left, right) in enumerate(zip(projected_reference, projected_target)):
-        validate_portable_stack(left["stack"], f"{name}: reference trace[{index}]")
-        validate_portable_stack(right["stack"], f"{name}: target trace[{index}]")
+        validate_portable_stack(left["stack"], f"{name}: reference trace[{index}]", worlds)
+        validate_portable_stack(right["stack"], f"{name}: target trace[{index}]", worlds)
         if left["stack"] != right["stack"]:
             raise TraceMismatch(
                 f"{name}: trace event {index} stack {json.dumps(left['stack'])} against "
@@ -649,15 +675,15 @@ def without_faulting_step(target: dict[str, Any], name: str) -> dict[str, Any]:
 
 def compare(reference: dict[str, Any], target: dict[str, Any], name: str,
             fuel: int = FUEL, contract: dict[str, Any] = COMPARISON_CONTRACT,
-            expected_trap: str | None = None) -> str:
+            expected_trap: str | None = None, worlds: bool = False) -> str:
     """Compare terminal results, kernel costs, bounded traces and world purity.
 
     `contract` is the manifest's `[comparison]` table; only the table this
     module implements is accepted, so no flag can weaken the comparison. The
     traces are compared event by event by `compare_traces`, whose label
     (`TRACE_AGREED`, `TRACE_PREFIX_AGREED` or `TRACE_UNSUPPORTED`) is
-    returned. Effectful equivalence is not asserted: the portable adapter
-    currently runs pure programs.
+    returned. Without `worlds` both hosts must report no world. With it, both
+    were given one, and must leave it in the same state (`validate_worlds`).
 
     With `expected_trap`, both hosts must stop with that trap instead of
     terminating. The stacks at the trap, costs and traces are then compared
@@ -689,7 +715,7 @@ def compare(reference: dict[str, Any], target: dict[str, Any], name: str,
                      f"{observation['status']} {observation['trap']}")
         elif observation["status"] != "success" or observation["trap"] is not None:
             fail(f"{name}: {side} did not terminate successfully: {observation['trap']}")
-        validate_portable_stack(observation["stack"], f"{name}: {side}")
+        validate_portable_stack(observation["stack"], f"{name}: {side}", worlds)
     if reference.get("status") != target.get("status"):
         fail(f"{name}: status {reference.get('status')!r} against {target.get('status')!r}")
     if reference.get("trap") != target.get("trap"):
@@ -724,8 +750,9 @@ def compare(reference: dict[str, Any], target: dict[str, Any], name: str,
             f"{name}: cost {reference_cost.get('total')!r} against "
             f"{target_cost.get('kernel')!r} (target kernel cost)"
         )
-    validate_pure_world(reference["world_observation"], target["world_observation"], name)
-    return compare_traces(reference, target, name)
+    (validate_worlds if worlds else validate_pure_world)(
+        reference["world_observation"], target["world_observation"], name)
+    return compare_traces(reference, target, name, worlds)
 
 
 def text_bytes(value: Any) -> bytes | None:

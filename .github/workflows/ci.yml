@@ -178,6 +178,13 @@ jobs:
           done
       - name: Execute the seeded differential source campaign
         run: python3 src/diffharness/harness.py run --seed 0 --seed 1 --seed 20260909 --cases 24 --artifacts /tmp/firth-differential 2>&1 | tee /tmp/language-differential.log
+      - name: Execute the seeded campaign of programs over scripted worlds
+        run: python3 src/diffharness/worlds.py run --seed 0 --seed 1 --seed 20260909 --cases 24 --artifacts /tmp/firth-differential/worlds 2>&1 | tee /tmp/language-worlds.log
+      - name: Check that the campaign over worlds reports planted bugs
+        run: |
+          for bug in read-drops-newline write-to-other-stream production-write-to-other-stream; do
+            python3 src/diffharness/worlds.py plant "$bug" --shrink-steps 4
+          done
       - name: Replay and shrink a real explicitly exhausted case
         run: python3 src/diffharness/check_failure_roundtrip.py --artifacts /tmp/firth-differential/roundtrip 2>&1 | tee /tmp/language-differential-roundtrip.log
       - name: Check that an S7 author cannot read the hidden tests
