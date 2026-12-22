@@ -316,7 +316,7 @@ mutual
     | .primitiveValue tag value =>
         obj [("kind", quote "primitive"), ("tag", number tag),
              ("bytes", quote (Digest.toHex value))]
-    | .world => obj [("kind", quote "world")]
+    | .world _ => obj [("kind", quote "world")]
 
   private partial def valuesJson : List Target.Value → List String
     | [] => []

@@ -162,7 +162,10 @@ contract (`compileWords_correct` in
 `src/compiler/Firth/LoweringSimulation.lean`), and a proof record can name a
 target theorem that carries its contract to the compiled image
 (`src/compiler/Firth/ContractTarget.lean`), for the kernel cost only and
-except where the target exceeds its 256-frame call-depth bound. The Rust VM is
+except where the target exceeds its 256-frame call-depth bound. A run that
+holds the `World` is covered too, unless it quotes the `World`: a branch or
+loop body that closes over it is not covered yet
+(`todo.compiler-linear-captures`). The Rust VM is
 not proved: it is tested against the target semantics and the reference
 interpreter, and `specs/tcb-boundary.toml` lists the parts that stay trusted.
 

@@ -4,9 +4,8 @@ import compiler.Firth.LoweringCorrect
 Every surface primitive the compiler lowers does on the target what it does in
 the reference interpreter under `int64Gamma`.
 
-`io_agree` says the same of the eight I/O primitives, which have no surface
-name yet. `prim_agree` covers the 31 primitives of
-`Interpreter.surfacePrimitives`. On
+`prim_agree` covers the 31 primitives of `Interpreter.surfacePrimitives`, and
+`io_agree` the eight I/O primitives, which have no surface name yet. On
 related stacks, a primitive the interpreter runs to a result runs on the target
 to a related result, and one the interpreter faults on faults on the target
 (by a failed operand check or a primitive fault), with no exception:

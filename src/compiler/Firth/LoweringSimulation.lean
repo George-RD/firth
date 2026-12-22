@@ -15,9 +15,21 @@ run on the target from a stack that stands for the interpreter stack `S`,
   kernel cost is exactly the cost the interpreter charges;
 * when the interpreter runs the body from `S` to a terminal configuration in
   `N` steps charging `k`, the target given at least `N` fuel halts with a
-  related stack and kernel cost `k`, except in one stated case: the target
-  exceeds its 256-frame call-depth bound, a VM resource limit the
-  interpreter does not model.
+  related stack and kernel cost `k`, unless the target exceeds its 256-frame
+  call-depth bound, a VM resource limit the interpreter does not model.
+
+A `World` stands for a `World` with the same state, so related final stacks
+mean the same bytes written, the same input left and the same files. Where `S`
+holds a `World` there are two more exceptions, both about what the
+interpreter's run does with it (`WorldRun`; false of any `S` without one):
+
+* `WorldCopyAt`: it copies or discards the `World`, which its untyped rules
+  allow and the target refuses. This excepts the second part only, and no
+  typed program does it (`typed_no_world_copy` in `LoweringWorlds.lean`).
+* `WorldCaptureAt`: it quotes the `World`. The quotation is linear, and
+  `ValRel` relates `many` quotations only, so both parts except it. Typed
+  programs do this whenever a branch or a loop body closes over the `World`,
+  so this is a real gap: `todo.compiler-linear-captures`.
 
 The interpreter runs under `int64Gamma`, the reference runner's registry,
 which faults wherever the target traps on an integer result outside i64, the
@@ -27,7 +39,8 @@ so no length needs an exception.
 `execute_of_stuck` and `execute_trapped` relate faults: when the interpreter
 gets stuck after `n` steps, the target given more than `n` fuel traps, and not
 for want of fuel; and a target trap other than the depth bound and fuel
-exhaustion means the interpreter gets stuck. The kernel cost spent before a
+exhaustion means the interpreter gets stuck, with the same exceptions for a
+`World`. The kernel cost spent before a
 fault is not related.
 
 The one hypothesis is that the interpreter's dictionary gives each source word
