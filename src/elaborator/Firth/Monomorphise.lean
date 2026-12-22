@@ -135,11 +135,12 @@ private structure Request where
   via : List String := []
 
 /-- Where a generic word, or one it calls with its own variable, needs a type
-to be one whose values may be copied. -/
+to be data: one whose values may be copied, or held in the type `holder`. -/
 private structure Origin where
   word : String
   path : String
   span : Span
+  holder : Option AType
 
 private abbrev Needs := Std.HashMap String (List (String × Origin))
 
@@ -149,7 +150,7 @@ private partial def allNeeds (words : List (String × CheckedWord)) : Needs :=
   let start : Needs := words.foldl (init := {}) fun found (path, word) =>
     found.insert word.name (word.needs.foldl (init := []) fun needs need =>
       if needs.any (·.1 == need.typeVariable) then needs
-      else needs ++ [(need.typeVariable, { word := word.name, path, span := need.span })])
+      else needs ++ [(need.typeVariable, { word := word.name, path, span := need.span, holder := need.holder })])
   let rec settle (needs : Needs) : Needs :=
     let (next, changed) := words.foldl (init := (needs, false)) fun (needs, changed) (_, word) =>
       word.sites.foldl (init := (needs, changed)) fun (needs, changed) site =>
@@ -164,12 +165,14 @@ private partial def allNeeds (words : List (String × CheckedWord)) : Needs :=
   settle start
 
 /-- The calls in `word` of a generic word at the world, or another linear
-type, that copies or drops a value of that type. -/
+type, that copies or drops a value of that type or holds it in another. -/
 private def copiedArguments (needs : Needs) (word : CheckedWord) : List PipelineDiagnostic :=
   word.sites.filterMap fun site => do
     let (name, origin) ← ((needs.get? site.callee).getD []).find? fun (name, _) =>
       (site.types.lookup name).any (·.usage == .linear)
-    let reason : TypeArgumentReason := .copied origin.word origin.path origin.span
+    let reason : TypeArgumentReason := match origin.holder with
+      | none => .copied origin.word origin.path origin.span
+      | some holder => .held origin.word origin.path origin.span holder
     some (.stackEffect {
       code := reason.code, primary := site.span, state := .empty, subject := some site.callee
       word := some word.name
@@ -254,10 +257,10 @@ def monomorphise (env : Env) (files : List (Source × CheckedProgram))
     let request :: rest := queue | break
     queue := rest
     let some (_, template) := templates.get? request.callee | continue
-    if (request.types.any fun (_, type) => !type.fits) then
-      throw <| refusal request.root {
-          code := "firth.type.type-size", primary := request.root.span, state := .empty
-          subject := some ((request.via ++ [request.callee]).headD request.callee) }
+    let tooLarge (maker : Option (String × String)) := refusal request.root {
+      code := "firth.type.type-size", primary := request.root.span, state := .empty
+      subject := some ((request.via ++ [request.callee]).headD request.callee), typeMaker := maker }
+    if callTooLarge template.scheme request.types then throw <| tooLarge none
     let some key := instanceName request.callee (request.types.map (·.2)) (request.usages.map (·.2))
       | throw <| refusal request.root {
           code := "firth.internal.instance-recheck", primary := request.root.span, state := .empty
@@ -274,6 +277,23 @@ def monomorphise (env : Env) (files : List (Source × CheckedProgram))
           subject := some ((request.via ++ [request.callee]).headD request.callee) }
     made := made.insert key ()
     let into : Substitution := { types := request.types, usages := request.usages }
+    -- What the word's own calls are at these types: each type is sized before
+    -- it is built, and held to its callee as the source's calls were, though
+    -- the needs found above leave nothing for that to refuse.
+    let sizes := request.types.map fun (name, type) => (name, type.measure)
+    for site in template.sites do
+      if site.types.any (!·.2.fits fun name => (sizes.lookup name).getD (1, 0)) then
+        throw <| tooLarge (some (request.callee, site.callee))
+      let scheme? := if site.primitive then env.primitive site.callee else
+        ((templates.get? site.callee).map (·.2.scheme)).orElse fun _ => operationSchemes.get? site.callee
+      let some scheme := scheme? | continue
+      let types := (site.subst into).types
+      if callTooLarge scheme types then throw <| tooLarge (some (request.callee, site.callee))
+      if templates.contains site.callee then continue
+      if let some fault := argumentFault env site.callee scheme types then
+        throw <| refusal request.root {
+          code := "firth.internal.instance-recheck", primary := request.root.span, state := .empty
+          subject := some request.callee, instanceFailure := some (key, fault.reason.code) }
     let word : CheckedWord := { template with
       name := key
       scheme := { template.scheme with

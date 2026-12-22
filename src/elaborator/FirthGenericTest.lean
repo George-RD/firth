@@ -376,11 +376,14 @@ private def runPrimitiveTests : IO Unit := do
     | "seq.at[Int]" => some (at_ int)
     | "seq.at[Bool]" => some (at_ boolean)
     | "seq.empty" => some { empty (.var "T") with typeVariables := ["T"] }
+    | "seq.one" => some { rowVariables := ["ρ"], typeVariables := ["T"], input := .snoc (.row (.rigid "ρ")) (.var "T")
+                          output := .snoc (.row (.rigid "ρ")) (seq (.var "T")) }
     | "seq.empty[Int]" => some (empty int)
     | name => typing.primitive name }
   let erasure : EffectEnv := { Elaborate.gammaErasure with primitive := fun
     | "seq.at" => some { input := [.many, .many], output := [.many], rowPreserving := true }
     | "seq.empty" => some { input := [], output := [.many], rowPreserving := true }
+    | "seq.one" => some { input := [.many], output := [.many], rowPreserving := true }
     | name => Elaborate.gammaErasure.primitive name }
   let primitives (program : KernelProgram) := program.filterMap fun item => match item.atom with
     | .prim name => some name
@@ -398,7 +401,13 @@ private def runPrimitiveTests : IO Unit := do
   | .error [report] =>
       expectEq report
         ("main.firth", "firth.type.undetermined-type-argument", "prim seq.empty") "an element type nothing says"
-  | _ => fail "a sequence of unknown elements was accepted"
+  | result => fail s!"an element type nothing says was accepted: {repr (result.toOption.map (·.length))}"
+  -- What a primitive holds is data, as what a declared type holds is.
+  match built (main? (": lose (forall ρ T; ρ x:T -- ρ) prim seq.one drop ;\n: via (forall ρ U; ρ x:U -- ρ) lose ;\n" ++
+      ": m (forall ρ; ρ w:World^linear -- ρ) via ;")) env erasure with
+  | .error [report] =>
+      expectEq report ("main.firth", "firth.type.non-data-type-argument", "via") "the world in a sequence"
+  | result => fail s!"the world in a sequence: {repr (result.toOption.map (·.length))}"
 
 /-! ## Running -/
 

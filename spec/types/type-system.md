@@ -356,6 +356,16 @@ usage: `linear` for `World` and `many` for data. `Int^linear`, and `World`
 declared `many`, are refused. Where the word called needs `T` to be `many`, itself or through a word it hands `T` to,
 `World` is refused.
 
+What a type holds is data, so an argument of a type constructor is never
+`World`. A variable `T` of the calling word is therefore recorded as having to
+be data when a call in its body has `T` as an argument of a type: in the
+effect of the word or primitive called (`Seq T`, `Option T`) or in what the
+call chooses for a variable of it. A call that has `World` for such a `T`,
+directly or through other words, is refused at the call
+(`firth.type.non-data-type-argument`), with the place that needs it. This one
+rule serves the operations of declared types and every primitive with a type
+parameter.
+
 After every file of a program is checked, each choice of types and usages that
 the words without variables reach becomes a dictionary word, named as in
 `apply[Int,Bool,^many]`, whose type quantifies rows only. Every word that names
@@ -388,8 +398,11 @@ fixpoint, and so does not depend on how many instances the type leads to.
 
 A type of data has at most 1024 parts, itself and each argument counted each
 time it is held, and arguments at most 32 deep. A call that would make a larger
-one is refused (`firth.type.type-size`), and so is a declaration with a field
-that has one.
+one is refused (`firth.type.type-size`), inside a quotation too, and so are a
+stack effect and a declaration that name one. A generic word is refused itself
+when a type in it is too large whatever its variables stand for. When it is so
+only at the types of a call, the call is refused, and the report names the word
+and the operation that make the type.
 
 (MATCH) `V T₁ … Tₘ match { … }`, for a variant with cases `c₀ … cₙ`:
 
@@ -473,7 +486,7 @@ signature-provenance diagnostics are delegated to their own contracts.
 | `firth.type.undetermined-type-argument` | nothing at a call says what a type variable of the word called, or of a primitive, is |
 | `firth.type.conflicting-type-argument` | two inputs of a call need different types for one type variable |
 | `firth.type.quotation-type-argument` | a call would have a quotation's type for a type variable |
-| `firth.type.non-data-type-argument` | a call would have `Handle` or `Bytes` for a type variable, or a type that makes one of the callee's no type |
+| `firth.type.non-data-type-argument` | a call would have `Handle` or `Bytes` for a type variable, or a type that makes one of the callee's no type, or `World` where the callee, itself or through another word, holds the value in a type |
 | `firth.linearity.type-argument-usage` | a call would have a type for a type variable with a usage that is not its own, as `Int^linear` or a `World` that is not `linear` |
 | `firth.linearity.type-argument-copied` | a call has `World` for a type variable of a word that copies or drops the value, itself or through another word |
 | `firth.type.polymorphic-recursion` | a generic word reaches itself again at a type that grows |
@@ -482,8 +495,9 @@ signature-provenance diagnostics are delegated to their own contracts.
 | `firth.type.branch-mismatch` | `if` branch effects differ |
 | `firth.type.match-not-variant` | the value a match is on is not of its variant, or is linear, or there is none |
 | `firth.type.match-arm-mismatch` | the arms of a match leave different stacks |
-| `firth.type.match-arm-input` | an operation of an arm finds the stack empty, or arms in a quotation take different values |
+| `firth.type.match-arm-input` | an operation of an arm needs a value where the stack has none at all, or arms in a quotation take different values |
 | `firth.linearity.match-arm-capture` | an arm uses a linear local from around the match |
+| `firth.linearity.match-arm-usage` | one arm copies or drops a linear value on the stack that another uses once |
 | `firth.type.composite-usage` | a usage is written on a declared type or a sequence of one |
 | `firth.type.match-nesting` | quotations around and inside a match nest deeper than a word may have them |
 | `firth.type.type-size` | a type of data has more than 1024 parts or arguments more than 32 deep |

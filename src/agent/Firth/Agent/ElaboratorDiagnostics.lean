@@ -1407,6 +1407,9 @@ private def typeArgumentExplanation (inWord : String) (fault : TypeArgumentFault
   | .copied word file place =>
       (s!"{callee}{inWord} is used with {type} for its {name}, but `{word}` copies or drops a value of that type ({file}:{place.start.line}:{place.start.column}), and a {type} value must be used exactly once.",
         s!"Use a word that passes the value on exactly once on every path, or keep the {type} value on the stack and let a quotation work on it there.")
+  | .held word file place holder =>
+      (s!"{callee}{inWord} is used with {type} for its {name}, but `{word}` makes or uses `{renderType holder}` ({file}:{place.start.line}:{place.start.column}), and what a type holds is data: a {type} value must be used exactly once, so none can be held.",
+        s!"Use a word that passes the value on without putting it in a sequence, a record or a variant, or keep the {type} value on the stack beside them.")
   | .quotation =>
       (s!"{callee}{inWord} would have the quotation type {type} for its {name}.{path}",
         s!"A type variable stands for a type of data or for `World`, not for a quotation's type. Declare the input as a quotation, as in `f:[ x:Int -- y:Int ]`, in a word of its own.")
@@ -1536,8 +1539,14 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
         "Each choice of types, and of a `^linear` quotation or not, is an instance. Use fewer different types, or fewer `^linear` parameters in one word.")
   | "firth.type.type-size", _, _ =>
       let limits := s!"the most is {maxTypeSize} names, counting each argument every time it is held, and arguments {maxTypeNesting} deep"
+      let at_ := (at_.splitOn "#").headD at_
       ((match diagnostic.typePlace with
-        | some place => s!"What `{place}` of `{at_}` holds{inWord} has a type that is too large: {limits}."
+        | some "" => s!"A type in the stack effect{(diagnostic.word.map (s!" of `{·}`")).getD ""} is too large: {limits}."
+        | some place => if diagnostic.subject.isNone then
+            s!"The type of `{place}` in the stack effect{(diagnostic.word.map (s!" of `{·}`")).getD ""} is too large: {limits}." else
+            s!"What `{place}` of `{at_}` holds{inWord} has a type that is too large: {limits}."
+        | none => match diagnostic.typeMaker with
+        | some (word, call) => s!"The call of `{at_}`{inWord} leads to `{(call.splitOn "#").headD call}` in `{word}`, which makes or uses a type that is too large at these types: {limits}."
         | none => s!"`{at_}`{inWord} makes or uses a type that is too large: {limits}."),
         "Declare a record or variant for an inner part of the type, which counts as one name.")
   | "firth.type.expected-quotation", _, _ =>

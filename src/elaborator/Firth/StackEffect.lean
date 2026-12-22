@@ -60,12 +60,15 @@ structure Site where
   span : Span
   deriving Repr, BEq
 
-/-- A place in a generic word that copies or drops a value of type
-`typeVariable`, or leaves it where a value that may be copied is declared: the
-word can be used only at a type whose values may be. -/
+/-- A place in a generic word that cannot be used at `World`: it copies or
+drops a value of type `typeVariable`, leaves it where a value that may be
+copied is declared, or makes or uses a type that holds one. -/
 structure Need where
   typeVariable : String
   span : Span
+  /-- The type that has the variable as an argument, or as part of one, when
+  that is the reason: `Seq T`, `Option T`. What it holds is data. -/
+  holder : Option AType := none
   deriving Repr, BEq
 
 /-- What is wrong with a type a call chooses for a type variable. -/
@@ -78,6 +81,9 @@ inductive TypeArgumentReason where
   /-- It is linear, and the word at `place` copies or drops values of that
   type. `place` is in `word`, which `callee` calls when they differ. -/
   | copied (word path : String) (place : Span)
+  /-- It is linear, and the word at `place` makes or uses `holder`, whose
+  argument is data. `place` is in `word`, as for `copied`. -/
+  | held (word path : String) (place : Span) (holder : AType)
   /-- It is a quotation's type. -/
   | quotation
   /-- Its usage is not the type's own: `Int^linear`, or `World` written
@@ -110,7 +116,7 @@ def TypeArgumentReason.code : TypeArgumentReason → String
   | .copied .. => "firth.linearity.type-argument-copied"
   | .quotation => "firth.type.quotation-type-argument"
   | .usage => "firth.linearity.type-argument-usage"
-  | .notData _ => "firth.type.non-data-type-argument"
+  | .held .. | .notData _ => "firth.type.non-data-type-argument"
   | .growing => "firth.type.polymorphic-recursion"
 
 /-- What a stack effect may write with a type constructor's name: how many
@@ -252,6 +258,9 @@ structure Diagnostic where
   /-- For a type that is too large: the field or case of `subject` that would
   hold it, or none when it is `subject` itself. -/
   typePlace : Option String := none
+  /-- For a type that is too large at a call of a generic word: the word that
+  makes it, and the call in that word. -/
+  typeMaker : Option (String × String) := none
   deriving Repr, BEq, Nonempty
 
 structure TypedHole where
@@ -303,15 +312,31 @@ mutual
         | .many, .param name | .param name, .many => .param name
         | left, right => if left == right then left else .meet left right
 
-  private partial def resolveType (state : InferState) : AType → AType
-    | .con name args usage => .con name (args.map (resolveType state)) (resolveUsage state usage)
-    | .quotation input output usage =>
-        .quotation (resolveStack state input) (resolveStack state output)
-          (resolveUsage state usage)
+  /-- The type with what is known of its parts in place, or
+  `AType.tooLarge`: a few unknown types can stand for a type of any size, so
+  the parts are counted while it is built. -/
+  private partial def resolveType (state : InferState) (type : AType) : AType :=
+    ((resolveWithin state maxTypeNesting maxTypeSize type).map (·.1)).getD .tooLarge
+
+  /-- `resolveType` for a type that may nest `depth` deep and have `budget`
+  parts, and what is left of the budget. -/
+  private partial def resolveWithin (state : InferState) (depth budget : Nat) :
+      AType → Option (AType × Nat)
     | .mvar id usage => match state.types[id]? with
-      | none => .mvar id (resolveUsage state usage)
-      | some type => resolveType state type
-    | .var name => .var name
+      | none => if budget == 0 then none else some (.mvar id (resolveUsage state usage), budget - 1)
+      | some type => resolveWithin state depth budget type
+    | type => if budget == 0 then none else match type with
+      | .con name [] usage => some (.con name [] (resolveUsage state usage), budget - 1)
+      | .con name args usage =>
+          if depth == 0 then none else do
+          let (args, budget) ← args.foldlM (init := ([], budget - 1)) fun (args, budget) arg => do
+            let (arg, budget) ← resolveWithin state (depth - 1) budget arg
+            some (arg :: args, budget)
+          some (.con name args.reverse (resolveUsage state usage), budget)
+      | .quotation input output usage =>
+          some (.quotation (resolveStack state input) (resolveStack state output)
+            (resolveUsage state usage), budget - 1)
+      | other => some (other, budget - 1)
 
   private partial def resolveStack (state : InferState) : AStack → AStack
     | .empty => .empty
@@ -359,6 +384,11 @@ private def failAt (code : String) (span : Span) (current : AStack)
     state := resolveStack state current
     expected := expected.map (resolveStack state)
     actual := actual.map (resolveStack state) }
+
+/-- Refuses the operation at `span`, which would make a type of data that is
+too large. -/
+private def refuseSize (span : Span) : InferM α :=
+  throw { code := "firth.type.type-size", primary := span, state := .empty }
 
 private def freshRow : InferM AStack := do
   let state ← get
@@ -434,6 +464,7 @@ mutual
     let state ← get
     let expected := resolveType state expected
     let actual := resolveType state actual
+    if expected == .tooLarge || actual == .tooLarge then refuseSize span else
     match expected, actual with
     | .mvar left leftUsage, .mvar right rightUsage =>
         if left == right then unifyUsage span current leftUsage rightUsage
@@ -459,7 +490,8 @@ mutual
         if expectedName != actualName || expectedArgs.length != actualArgs.length then whole
         else do
           tryCatch ((expectedArgs.zip actualArgs).forM fun (expectedArg, actualArg) =>
-            unifyType code span current expectedArg actualArg) fun _ => whole
+            unifyType code span current expectedArg actualArg) fun diagnostic =>
+              if diagnostic.code == "firth.type.type-size" then throw diagnostic else whole
           unifyUsage span current expectedUsage actualUsage
     | .quotation expectedInput expectedOutput expectedUsage,
         .quotation actualInput actualOutput actualUsage => do
@@ -864,6 +896,8 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
       -- is found first and compared afterwards, so a mismatch can report both.
       -- A branch that cannot run on that stack is reported with what it
       -- takes, beside what is there.
+      let asItIs (error : Diagnostic) : Bool :=
+        ["firth.linearity.usage-mismatch", "firth.type.type-size"].contains error.code
       let runsOn (onTrueBranch : Bool) (branch : AType) (output : AStack) : InferM Unit := do
         let before ← get
         match (unifyType "firth.type.branch-mismatch" span current
@@ -871,9 +905,9 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
         | .ok ((), after) => set after
         | .error error => match resolveType before branch with
           | .quotation input _ _ =>
-              -- A linearity error stays as it is; any other failure here (including
+              -- A linearity error or a type too large stays as it is; any other failure here (including
               -- an occurs check on the shared row) means the stacks differ.
-              if error.code == "firth.linearity.usage-mismatch" then throw error else
+              if asItIs error then throw error else
               throw {
                 code := "firth.type.branch-mismatch"
                 primary := span
@@ -892,10 +926,10 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
           set after
           pure (resolveStack after onTrue)
       | .error error =>
-          -- As above: only a linearity error is reported as it is. Branches
+          -- As above: any other error is reported as a mismatch. Branches
           -- that leave different depths over the same row fail the occurs
           -- check, and that is a branch mismatch too.
-          if error.code == "firth.linearity.usage-mismatch" then throw error else
+          if asItIs error then throw error else
           throw {
             code := "firth.type.branch-mismatch"
             primary := span
@@ -912,6 +946,7 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
           let given := resolveStack before current
           tryCatch (unifyWhole "firth.type.word-input-mismatch" span current effect.input current)
             fun diagnostic =>
+              if diagnostic.code == "firth.type.type-size" then throw diagnostic else
               let diagnostic := if scheme.typeVariables.isEmpty then diagnostic else
                 match (describedInput span scheme into effect.input given).run before with
                 | .ok (input, _) => { diagnostic with expected := some input }
@@ -951,7 +986,7 @@ private partial def inferSequence (env : Env) : KernelProgram → AStack → Inf
             let next ← tryCatch (inferAtom env item input) fun diagnostic =>
               throw (if diagnostic.subject.isSome then diagnostic
                 else { diagnostic with subject := some (atomName item.atom) })
-            if grows item.atom && !next.sizesFit then
+            if grows item.atom && next.hasTooLarge then
               throw { code := "firth.type.type-size", primary := item.span, state := .empty
                       subject := some (atomName item.atom) }
             pure (next, rest)
@@ -1100,6 +1135,39 @@ where
     | .snoc rest value => partsIn rest ++ parts value
     | _ => []
 
+/-- Whether a call of a word with this scheme at `types` has a type that is
+too large, in what it takes or leaves. -/
+def callTooLarge (scheme : Scheme) (types : List (String × AType)) : Bool :=
+  let sizes := types.map fun (name, type) => (name, type.measure)
+  let sizeOf (name : String) := (sizes.lookup name).getD (1, 0)
+  types.any (fun (_, type) => type == .tooLarge || !type.fits) ||
+    (scheme.input.oversized? sizeOf).isSome || (scheme.output.oversized? sizeOf).isSome
+
+/-- The variables among a type's arguments, each with the innermost type that
+has it as one: what that type holds is data, so each stands for data. -/
+private partial def heldVariables : AType → List (String × AType)
+  | type@(.con _ args _) => args.flatMap fun
+      | .var name => [(name, type)]
+      | arg => heldVariables arg
+  | .quotation input output _ =>
+      ((stackValues input).1 ++ (stackValues output).1).flatMap heldVariables
+  | _ => []
+
+/-- What a call of a word or primitive with this scheme at `types` needs of
+the caller's own variables: a type variable that is an argument of a type,
+in the scheme or in what the call chooses, stands for data. One rule serves
+the operations of declared types and every primitive that has type
+parameters (`Seq T`). -/
+private def heldAt (scheme : Scheme) (site : Site) : List Need :=
+  let inScheme := (stackValues scheme.input).1 ++ (stackValues scheme.output).1
+  let holders := inScheme.flatMap heldVariables
+  site.types.flatMap fun (name, type) =>
+    let own := match type with
+      | .var own => (holders.lookup name).toList.map fun holder =>
+          (own, ({ types := site.types } : Substitution).type holder)
+      | _ => []
+    (heldVariables type ++ own).map fun (name, holder) => { typeVariable := name, span := site.span, holder := some holder }
+
 /-- `usage` with each part nothing decides taken to be `many`. -/
 private def settled : AUsage → AUsage
   | .mvar _ => .many
@@ -1121,15 +1189,22 @@ private def checkOnce (env : Env) (scheme : Scheme) (program : KernelProgram)
     { site with
       types := site.types.map fun (name, type) => (name, resolveType state type)
       usages := site.usages.map fun (name, usage) => (name, settled (resolveUsage state usage)) }
+  let mut needs := state.needs
   for site in sites do
     let callee := if site.primitive then env.primitive site.callee else env.word site.callee
+    if callee.any (callTooLarge · site.types) then
+      throw { code := "firth.type.type-size", primary := site.span, state := .empty
+              subject := some (atomName (if site.primitive then .prim site.callee else .word site.callee)) }
+    for found in (callee.map (heldAt · site)).getD [] do
+      if !needs.any (fun need => need.typeVariable == found.typeVariable && need.holder.isSome) then
+        needs := needs ++ [found]
     if let some fault := callee.bind (argumentFault env site.callee · site.types) then
       throw { code := fault.reason.code, primary := site.span, state := resolveStack state actual
               subject := some (atomName (if site.primitive then .prim site.callee else .word site.callee))
               typeArgument := some fault }
   pure {
     effect := { input := resolveStack state scheme.input, output := resolveStack state scheme.output }
-    sites, needs := state.needs }
+    sites, needs }
 
 /-- The word whose effect has no row and whose call `diagnostic` refuses:
 checking `program` again with that word given a row, and only that word, no
@@ -1304,12 +1379,16 @@ def unknownType (env : Env) (effect : StackEffect) : Option Diagnostic :=
   | none => none
   | some table => (effect.input ++ effect.output).findSome? fun item =>
       match item with
-      | .value _ type _ => (unknownPart table type.tree).map fun (part, reason) =>
-          { code := "firth.type.unknown-type"
-            primary := if part == type.tree then type.span else part.span
-            state := .empty
-            subject := some part.render
-            unknownReason := some reason }
+      | .value name type _ => match unknownPart table type.tree with
+          | some (part, reason) => some {
+              code := "firth.type.unknown-type"
+              primary := if part == type.tree then type.span else part.span
+              state := .empty
+              subject := some part.render
+              unknownReason := some reason }
+          | none => (AStack.oversized? (.snoc .empty (typeOfTree type.tree .many))).map fun _ => {
+              code := "firth.type.type-size", primary := type.span, state := .empty
+              typePlace := some name }
       | .row _ _ => none
 
 /-- `schemeOfEffect`, once every type the effect declares is one `env`

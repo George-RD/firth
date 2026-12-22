@@ -107,6 +107,16 @@ private structure Refusal where
   text : String
   says : List String
 
+private def somes (count : Nat) : String := " ".intercalate (List.replicate count "Option.some")
+/-- `Option` around `type`, `depth` times. -/
+private def optionsOf (depth : Nat) (type : String) : String :=
+  (List.range (depth - 1)).foldl (fun type _ => s!"Option ({type})") s!"Option {type}"
+private def pairs : String := "record Pair A B { first:A second:B }\n"
+private def packs (count : Nat) : String := " ".intercalate (List.replicate count "dup Pair.pack")
+private def holds : String := "record Ho T { v:T }\n"
+private def two : String := ": two (forall ρ T; ρ v:T -- ρ a:T b:T) Ho.pack dup Ho.v swap Ho.v ;\n"
+private def atWorld (word leaves : String) : String := s!": f (forall ρ; ρ w:World^linear -- ρ {leaves}) {word} ;"
+
 private def refusals : List Refusal :=
   let f := " : f (forall ρ; ρ -- ρ) ;"
   let g (body : String) := option ++ s!": g (forall ρ; ρ o:Option Int -- ρ n:Int) {body} ;"
@@ -320,6 +330,22 @@ private def refusals : List Refusal :=
       "firth.linearity.match-arm-capture", "none [ 2 ]", ["`h` from a local"]⟩,
     ⟨option ++ ": g (forall ρ; ρ w:World^linear o:Option Int -- ρ w:World^linear n:Int) locals { w o } { o Option match { some { x } [ w x ] none [ w 2 ] } } ;",
       "firth.linearity.match-arm-capture", "some { x } [ w x ]", ["`w` from a local"]⟩,
+    -- What a type holds is data, also where only the body of a generic word
+    -- puts a value of its variable in one: `World` is refused at the call.
+    ⟨holds ++ two ++ atWorld "two" "a:World^linear b:World^linear", "firth.type.non-data-type-argument", "two", ["`two` makes or uses `Ho T`", "main.firth:2:40", "`World^linear`"]⟩,
+    ⟨holds ++ ": lose (forall ρ T; ρ v:T -- ρ) Ho.pack drop ;\n" ++ atWorld "lose" "", "firth.type.non-data-type-argument", "lose", ["`lose` makes or uses `Ho T`"]⟩,
+    ⟨holds ++ two ++ ": mid (forall ρ U; ρ v:U -- ρ a:U b:U) two ;\n: out (forall ρ V; ρ v:V -- ρ a:V b:V) mid ;\n" ++ atWorld "out" "a:World^linear b:World^linear",
+      "firth.type.non-data-type-argument", "out", ["`two` makes or uses `Ho T`", "main.firth:2:40"]⟩,
+    ⟨option ++ ": lose (forall ρ T; ρ v:T -- ρ) [ Option.some drop ] call ;\n" ++ atWorld "lose" "", "firth.type.non-data-type-argument", "lose", ["`Option T`"]⟩,
+    -- A type that is too large, where a generic word makes it: in the word
+    -- when it is so at any type, else at the call that leads there.
+    ⟨option ++ s!": deep (forall ρ T; ρ v:T -- ρ) {somes 32} Option.some drop ;", "firth.type.type-size", "Option.some", ["`Option.some` in `deep`"]⟩,
+    ⟨option ++ s!": deep (forall ρ T; ρ v:T -- ρ) {somes 20} drop ;\n: f (forall ρ; ρ -- ρ) 1 {somes 20} deep ;", "firth.type.type-size", "deep",
+      ["The call of `deep` in `f` leads to `Option.some` in `deep`"]⟩,
+    ⟨option ++ s!": g (forall ρ T; ρ o:{optionsOf 33 "T"} -- ρ) drop ;", "firth.type.type-size", optionsOf 33 "T", ["The type of `o` in the stack effect of `g` is too large"]⟩,
+    ⟨option ++ s!": g (forall ρ T; ρ f:[ ρ x:T -- ρ o:{optionsOf 33 "T"} ] v:T -- ρ) drop drop ;", "firth.type.type-size", s!"[ ρ x:T -- ρ o:{optionsOf 33 "T"} ]", ["The type of `f`"]⟩,
+    ⟨pairs ++ s!": f (forall ρ; ρ -- ρ) 1 {packs 9} [ {packs 1} drop ] call ;", "firth.type.type-size", "Pair.pack", ["`Pair.pack` in `f`"]⟩,
+    ⟨pairs ++ s!": f (forall ρ T; ρ v:T -- ρ) {packs 9} [ {packs 1} drop ] call ;", "firth.type.type-size", "Pair.pack", ["`Pair.pack` in `f`"]⟩,
     -- An error inside an arm is reported there.
     ⟨g "Option match { some [ true prim + ] none [ 0 ] }", "firth.type.primitive-input-mismatch", "prim +", ["the payload of `some`"]⟩,
     ⟨g "Option match { some [ missing ] none [ 0 ] }", "firth.name.unresolved", "missing", ["`missing`"]⟩ ]
@@ -598,6 +624,15 @@ private def runSizeTests : IO Unit := do
       s!": g (forall ρ; ρ -- ρ) 1 {" ".intercalate (List.replicate count "p")} drop ;"]
   each "eight doubling calls" (calls 8) []
   each "forty doubling calls" (calls 40) ["firth.type.type-size"]
+  -- Each quotation multiplies the size of what it is given by 128, and only
+  -- the call says what that is.
+  let inside (levels packed : Nat) (effect : String) : String :=
+    let body := (List.range (levels - 1)).foldl (fun body _ => s!"{packs packed} dup [ {body} ] call drop") s!"{packs packed} drop"
+    pairs ++ s!": f ({effect}) {body} ;"
+  each "types that grow in one quotation" (inside 2 4 "forall ρ; ρ n:Int -- ρ") []
+  for (levels, packed) in [(3, 7), (4, 7), (5, 4), (12, 7)] do
+    each s!"types that grow in {levels} quotations" (inside levels packed "forall ρ; ρ n:Int -- ρ") ["firth.type.type-size"]
+    each s!"types that grow in {levels} quotations of a generic word" (inside levels packed "forall ρ T; ρ n:T -- ρ") ["firth.type.type-size"]
   let nested (depth : Nat) : String :=
     let type := (List.range (depth - 1)).foldl (fun type _ => s!"Option ({type})") "Option Int"
     option ++ s!"record Dp \{ x:{type} y:Int }\n{f}"
@@ -728,6 +763,27 @@ private partial def swappedArms : KernelProgram → KernelProgram
       else first :: swappedArms (second :: last :: rest)
   | program => program
 
+/-- The program of `text` made again from its checked words, without what they
+say they need of their variables: the code it is refused with, if it is. -/
+private def withoutNeeds (text : String) : IO (Option String) :=
+  match elaborateWith config text with
+  | .failure errors => fail s!"refused before its instances: {repr errors}"
+  | .success program =>
+      let program := { program with words := program.words.map fun word => { word with needs := [] } }
+      match monomorphise config.typingEnv [({ path := "main.firth", text }, program)] with
+      | .ok _ => pure none
+      | .error reports => pure (reports.head?.map fun (_, report) => match report with
+          | .stackEffect diagnostic => diagnostic.code
+          | _ => "?")
+
+/-- An instance is held to what its own calls may be given even when nothing
+was recorded for its callers. -/
+private def runBackstopTests : IO Unit := do
+  for text in [holds ++ two ++ atWorld "two" "a:World^linear b:World^linear",
+      holds ++ two ++ ": out (forall ρ V; ρ v:V -- ρ a:V b:V) two ;\n" ++ atWorld "out" "a:World^linear b:World^linear"] do
+    expectEq (← withoutNeeds text) (some "firth.internal.instance-recheck") s!"the world in a record: {text}"
+  expectEq (← withoutNeeds (holds ++ two ++ ": f (forall ρ; ρ -- ρ a:Int b:Int) 1 two ;")) none "an integer in a record"
+
 /-- The check `monomorphise` makes of a lowered word, on planted lowerings: a
 field index, arms and a type argument that are wrong. -/
 private def runRecheckTests : IO Unit := do
@@ -760,5 +816,5 @@ private def runRecheckTests : IO Unit := do
 
 def main : IO Unit := do
   forEach [runRefusalTests, runEditTests, runLoweringTests, runInstanceTests, runSizeTests,
-    runInhabitedTests, runImportTests, runRecheckTests] id
+    runInhabitedTests, runImportTests, runRecheckTests, runBackstopTests] id
   IO.println "record, variant and match tests passed"

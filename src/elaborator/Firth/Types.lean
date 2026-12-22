@@ -193,36 +193,46 @@ def maxTypeSize : Nat := 1024
 /-- How deep a type's arguments may nest, as in the kernel's names. -/
 def maxTypeNesting : Nat := 32
 
-mutual
-  /-- What is left of `budget` after each part of a type of data took one,
-  or `none` when it is not enough. It looks at no more parts than that. -/
-  private partial def AType.spend (budget : Nat) : AType → Option Nat
-    | .con _ args _ => if budget == 0 then none else spendAll (budget - 1) args
-    | _ => if budget == 0 then none else some (budget - 1)
-
-  private partial def spendAll (budget : Nat) : List AType → Option Nat
-    | [] => some budget
-    | type :: rest => match type.spend budget with
-        | none => none
-        | some budget => spendAll budget rest
-end
-
-private partial def AType.nesting : AType → Nat
-  | .con _ (arg :: args) _ => 1 + ((arg :: args).map AType.nesting).foldl max 0
-  | _ => 0
+/-- How many parts a type of data has and how deep its arguments nest, where
+`sizeOf` gives the two for the type each type variable stands for. The
+numbers are found without building that type. -/
+partial def AType.measure (type : AType) (sizeOf : String → Nat × Nat := fun _ => (1, 0)) : Nat × Nat :=
+  match type with
+  | .con _ args _ =>
+      let (parts, nesting) := args.foldl (init := (1, 0)) fun (parts, nesting) arg =>
+        let (more, deeper) := arg.measure sizeOf
+        (parts + more, max nesting (deeper + 1))
+      (parts, nesting)
+  | .var name => sizeOf name
+  | _ => (1, 0)
 
 /-- Whether a type of data is small enough: in its parts and in how deep
 they nest. -/
-def AType.fits (type : AType) : Bool :=
-  (type.spend maxTypeSize).isSome && type.nesting ≤ maxTypeNesting
+def AType.fits (type : AType) (sizeOf : String → Nat × Nat := fun _ => (1, 0)) : Bool :=
+  let (parts, nesting) := type.measure sizeOf
+  parts ≤ maxTypeSize && nesting ≤ maxTypeNesting
 
-/-- Whether every type of data in a stack has at most `maxTypeSize` parts,
-in the types of its quotations too. -/
-partial def AStack.sizesFit : AStack → Bool
+/-- The first type of data in a stack, in the types of its quotations too,
+that is too large. -/
+partial def AStack.oversized? (stack : AStack) (sizeOf : String → Nat × Nat := fun _ => (1, 0)) :
+    Option AType :=
+  match stack with
+  | .snoc rest value => (rest.oversized? sizeOf).orElse fun _ => match value with
+      | .quotation input output _ => (input.oversized? sizeOf).orElse fun _ => output.oversized? sizeOf
+      | value => if value.fits sizeOf then none else some value
+  | _ => none
+
+/-- What the checker puts in place of a type of data that does not fit, so
+that none is ever built. No source type has this name, and a stack that has
+it is refused with `firth.type.type-size`. -/
+def AType.tooLarge : AType := .con "…" [] .many
+
+/-- Whether a type the checker left out is in a stack. -/
+partial def AStack.hasTooLarge : AStack → Bool
   | .snoc rest value => (match value with
-      | .quotation input output _ => input.sizesFit && output.sizesFit
-      | value => (value.spend maxTypeSize).isSome) && rest.sizesFit
-  | _ => true
+      | .quotation input output _ => input.hasTooLarge || output.hasTooLarge
+      | value => value == .tooLarge) || rest.hasTooLarge
+  | _ => false
 
 /-- A `^linear` quotation parameter reads as it is declared. -/
 private def renderUsage : AUsage → String

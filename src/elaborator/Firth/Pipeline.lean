@@ -1457,7 +1457,7 @@ say whose effect it is in. Other refusals of the effect are left as they are. -/
 private def namedUnknownType (word : WordDefinition) (diagnostic : StackEffect.Diagnostic) :
     StackEffect.Diagnostic :=
   if ["firth.type.unknown-type", "firth.type.unbound-type-variable",
-      "firth.type.undetermined-type-variable"].contains diagnostic.code then { diagnostic with word := some word.name }
+      "firth.type.undetermined-type-variable", "firth.type.type-size"].contains diagnostic.code then { diagnostic with word := some word.name }
   else diagnostic
 
 /-- One word, stage by stage, as the whole-program pipeline would check it:
