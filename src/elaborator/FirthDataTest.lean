@@ -277,7 +277,41 @@ private def refusals : List Refusal :=
     ⟨option ++ ": g ( -- n:Int ) Option match { some [ ] none [ 0 ] } ;", "firth.type.match-not-variant", "Option match", ["the stack is empty"]⟩,
     ⟨c "Color match { }", "firth.type.match-non-exhaustive", "Color match", ["`red`, `green` and `blue`"]⟩,
     ⟨g "Option.match { some [ ] none [ 0 ] }", "firth.syntax.match-without-type", "Option.match", ["`Option match { ... }`"]⟩,
-    ⟨"variant Sh { circle:Int rect:Int Int }" ++ f, "firth.syntax.malformed-payload", "Int", ["for more, declare a record"]⟩,
+    ⟨"variant Sh { circle:Int rect:Int Int }" ++ f, "firth.syntax.malformed-payload", "Int", ["The case `rect` already holds `Int`", "For more, declare a record"]⟩,
+    -- Declarations that run on.
+    ⟨": f (forall ρ; ρ -- ρ) 1 drop\nvariant Option T { some:T none }", "firth.syntax.definition-not-ended", "drop", ["The word before `variant Option`", "Write `;` after `drop`"]⟩,
+    ⟨": f (forall ρ; ρ -- ρ) [ 1 drop\nrecord Item { id:Int }", "firth.syntax.definition-not-ended", "drop", ["Write `] ;` after `drop`"]⟩,
+    ⟨"record Item { id:Int\n: f (forall ρ; ρ -- ρ) ;", "firth.syntax.type-not-closed", "Item {", ["Write `}` after its last field"]⟩,
+    ⟨"variant Vt { a b\n: f (forall ρ; ρ -- ρ) ;", "firth.syntax.type-not-closed", "Vt {", ["Write `}` after its last case"]⟩,
+    ⟨"record Item { id:Int\nvariant Vt { a b }", "firth.syntax.type-not-closed", "Item {", ["the record `Item`"]⟩,
+    ⟨"record Item { id:Int };" ++ f, "firth.syntax.invalid-declaration", ";", ["Leave it out"]⟩,
+    ⟨"Record Item { id:Int }" ++ f, "firth.syntax.invalid-declaration", "Record", ["`record`"]⟩,
+    -- Types where a member should be, and in brackets.
+    ⟨item ++ "variant Sh { circle Item dot }" ++ f, "firth.syntax.malformed-payload", "Item", ["`circle:Item`"]⟩,
+    ⟨item ++ "variant Sh { circle:Int Item dot }" ++ f, "firth.syntax.malformed-payload", "Item", ["The case `circle` already holds `Int`"]⟩,
+    ⟨"variant Sh { circle Seq Int dot }" ++ f, "firth.syntax.malformed-payload", "Seq", ["`circle:Seq Int`"]⟩,
+    ⟨option ++ "variant Sh { circle Option Int dot }" ++ f, "firth.syntax.malformed-payload", "Int", ["`circle:Option Int`"]⟩,
+    ⟨"variant List T { nil cons:T List T }" ++ f, "firth.syntax.malformed-payload", "T", ["The case `cons` already holds `T`", "`record Cell T { head:T tail:List T }`"]⟩,
+    ⟨"record It { Int a }" ++ f, "firth.syntax.type-without-field", "Int", ["`a:Int`"]⟩,
+    ⟨"record It { Seq Int a b:Int }" ++ f, "firth.syntax.type-without-field", "Seq", ["`a:Seq Int`"]⟩,
+    ⟨"record It T { a:T Int }" ++ f, "firth.syntax.type-without-field", "Int", ["`a:Int`"]⟩,
+    ⟨"variant Sh { rect:(Int Int) dot }" ++ f, "firth.syntax.bracketed-type", "rect:(Int Int)", ["`rect:Int`", "one value at most"]⟩,
+    ⟨"variant Sh { rect:{ w:Int h:Int } dot }" ++ f, "firth.syntax.bracketed-type", "rect:{ w:Int h:Int }", ["declare a record"]⟩,
+    ⟨"record Item { a:[Int] }" ++ f, "firth.syntax.bracketed-type", "a:[Int]", ["`a:Seq Int`"]⟩,
+    ⟨"record Item { a:Option<Int> }" ++ f, "firth.syntax.malformed-type-declaration", "<", ["`o:Option Int`"]⟩,
+    ⟨": g (forall ρ; ρ t:Pair Int, Int -- ρ) drop ;", "firth.syntax.expected-name", ",", ["separated by spaces"]⟩,
+    -- A match on something else than a variant, or without braces.
+    ⟨": g (forall ρ; ρ o:Bool -- ρ n:Int) Bool match { true [ 1 ] false [ 2 ] } ;", "firth.syntax.literal-arm", "true", ["`true` is a literal", "`condition [ when-true ] [ when-false ] if`"]⟩,
+    ⟨g "Option match { 0 [ 1 ] none [ 2 ] }", "firth.syntax.literal-arm", "0", ["`prim =`"]⟩,
+    ⟨g "Option match { \"some\" [ ] none [ 0 ] }", "firth.syntax.literal-arm", "\"some\"", ["the name of a case"]⟩,
+    ⟨g "Option match { some [ ] [ 0 ] }", "firth.syntax.malformed-match", "[", ["`[` cannot start an arm"]⟩,
+    ⟨g "Option match [ some [ ] none [ 0 ] ]", "firth.name.type-as-word", "Option", ["`Option match { ... }`"]⟩,
+    ⟨g "Option Int match { some [ ] none [ 0 ] }", "firth.name.type-as-word", "Option", ["without its arguments"]⟩,
+    ⟨item ++ ": f (forall ρ; ρ -- ρ i:Item) Item { 1 \"nut\" } ;", "firth.syntax.record-literal", "Item {", ["`Item.pack`"]⟩,
+    -- A case or field without its type's name.
+    ⟨option ++ ": f (forall ρ; ρ -- ρ o:Option Int) 1 some ;", "firth.name.unresolved", "some", ["`Option.some`"]⟩,
+    ⟨option ++ ": f (forall ρ; ρ -- ρ o:Option Int) 1 Some ;", "firth.name.unresolved", "Some", ["`Option.some`"]⟩,
+    ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ n:Int) item.id ;", "firth.name.unresolved", "item.id", ["`Item.id`"]⟩,
     ⟨option ++ ": g (forall ρ; ρ o:Option<Int> -- ρ) drop ;", "firth.syntax.expected-name", "<", ["`o:Option Int`"]⟩,
     -- A value that must be used once cannot be a local the arms share.
     ⟨option ++ ": g (forall ρ; ρ w:World^linear o:Option Int -- ρ w:World^linear n:Int) locals { w o } { o Option match { some [ w swap ] none [ w 2 ] } } ;",
@@ -340,6 +374,25 @@ private def edits : List (String × String × String × String) :=
     ("record Pt { pack:Int }", "pack", "pack-field", "`pack-field`"),
     (item ++ ": g (forall ρ; ρ i:Item -- ρ n:Int) locals { i } { i.id } ;", "i.id", "i Item.id", "`i Item.id`"),
     ("record point { x:Int }", "point", "Point", "`Point`"),
+    (": g (forall ρ; ρ -- ρ) 1 drop\nrecord Item { id:Int }", "drop", "drop ;", "Write `;` after `drop`"),
+    (": g (forall ρ; ρ -- ρ) [ 1 drop\nrecord Item { id:Int }", "drop\n", "drop ] call ;\n", "Write `] ;` after `drop`"),
+    ("record Item { id:Int\n: g (forall ρ; ρ -- ρ) ;", "id:Int", "id:Int }", "Write `}` after its last field"),
+    (item ++ "variant Sh { circle Item dot }", "circle Item", "circle:Item", "`circle:Item`"),
+    ("variant Sh { circle Seq Int dot }", "circle Seq Int", "circle:Seq Int", "`circle:Seq Int`"),
+    (option ++ "variant Sh { circle Option Int dot }", "circle Option Int", "circle:Option Int", "`circle:Option Int`"),
+    ("variant List T { nil cons:T List T }", "variant List T { nil cons:T List T }",
+      "record Cell T { head:T tail:List T } variant List T { nil cons:Cell T }", "`record Cell T { head:T tail:List T }` and `variant List T { nil cons:Cell T }`"),
+    ("record It { Seq Int a b:Int }", "Seq Int a", "a:Seq Int", "`a:Seq Int`"),
+    ("record Item { a:[Int] }", "[Int]", "Seq Int", "`a:Seq Int`"),
+    ("record Item { id:Int };", ";", "", "Leave it out"),
+    (option ++ ": g (forall ρ; ρ -- ρ o:Option Int) 1 some ;", "1 some", "1 Option.some", "`Option.some`"),
+    (option ++ ": g (forall ρ; ρ o:Seq Option Int -- ρ) drop ;", "Seq Option Int", "Seq (Option Int)", "`Seq (Option Int)`"),
+    (color ++ ": g (forall ρ; ρ w:World^linear c:Color -- ρ w:World^linear n:Int) swap Color match { red [ 1 ] green [ 2 ] blue [ 3 ] } ;",
+      ") swap", ")", "Every arm then starts with the other one"),
+    (color ++ ": g ( c:Color -- n:Int ) Color match { red [ drop 1 ] green [ drop 2 ] blue [ drop 3 ] } ;", "[ drop", "[", "an arm does not `drop` it"),
+    -- The row that a caller below its inputs needs, and nothing else.
+    (item ++ ": outer ( i:Item -- i:Item j:Int ) dup Item.id ; : g ( -- n:Int k:Item j:Int ) 1 1 \"a\" Item.pack outer ;",
+      "( i:Item -- i:Item j:Int )", "(forall ρ; ρ i:Item -- ρ i:Item j:Int^many)", "(forall ρ; ρ i:Item -- ρ i:Item j:Int^many)"),
     ("record Pt { x }", "x", "x:Int", "`x:Int`"),
     ("record Pt { a:T }", "Pt", "Pt T", "`Pt T { ... }`"),
     (option ++ ": g (forall ρ; ρ o:Option<Int> -- ρ) drop ;", "Option<Int>", "Option Int", "`o:Option Int`"),
@@ -407,6 +460,10 @@ private def runLoweringTests : IO Unit := do
     for order in [cases, cases.reverse, cases.drop 2 ++ cases.take 2, cases.filter (· % 2 == 1) ++ cases.filter (· % 2 == 0)] do
       let arms := " ".intercalate (order.map fun index => s!"c{index} [ 1{index} ]")
       one s!"variant Vt \{ {" ".intercalate (cases.map (s!"c{·}"))} } : f (forall ρ; ρ v:Vt -- ρ n:Int) Vt match \{ {arms} } ;" tree
+  -- `match`, `record` and `variant` are ordinary names where no declaration
+  -- and no arm follows them.
+  expectEq (← programsOf (option ++ ": match (forall ρ; ρ -- ρ) ; : record (forall ρ; ρ -- ρ) ; : f (forall ρ; ρ a:Int o:Option Int -- ρ n:Int) record match swap swap Option match { some [ prim + ] none [ ] } ;")).getLast?
+    (some ("f", "record match swap swap dup prim:node.case[Option(Int)] 1 prim:< [ prim:node.get[Option(Int),0,0] prim:+ ] [ drop ] if")) "words named `match` and `record`"
   -- `V.is-c` takes the value and compares its case.
   one (color ++ ": f (forall ρ; ρ c:Color -- ρ b:Bool) Color.is-red ;") "prim:node.case[Color] 0 prim:="
   one (color ++ ": f (forall ρ; ρ c:Color -- ρ b:Bool) Color.is-blue ;") "prim:node.case[Color] 2 prim:="

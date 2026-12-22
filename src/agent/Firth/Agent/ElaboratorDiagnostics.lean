@@ -158,17 +158,22 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
   let written := error.actual.getD "name"
   let generatedNote := if (written.splitOn ".").any (·.front.isUpper) then
       "A record `R` declares `R` and the words `R.pack`, `R.unpack`, and `R.f` and `R.set-f` for each field `f`; a variant `V` declares `V`, and `V.c` and `V.is-c` for each case `c`. " else ""
+  let undefined (actual : String) : String × String :=
+    (s!"{actual} is not a defined word, primitive or local.",
+      "Define it (definitions may appear in any order), fix the spelling, or bind it as a local with `locals { name } { ... }`. Primitives are written with `prim`: " ++
+        primitiveList ++ ". " ++ definitionShape)
   let (message, hint) := if let some explanation := declarationExplanation error then explanation else
     match error.code with
     | "firth.name.unresolved" =>
         match error.actual, error.effectInputs ++ error.effectOutputs with
+        -- A case or a field by its name alone.
+        | some _, [] => if error.listed.isEmpty then undefined actual else
+            (s!"{actual} is not a defined word, primitive or local.",
+              s!"The operation of a declared type is written with the type's name: {" or ".intercalate (error.listed.map (s!"`{·}`"))}.")
         | some name, _ :: _ =>
             (s!"{actual} is not a defined word, primitive or local.",
               effectNameHint name error.effectInputs)
-        | _, _ =>
-            (s!"{actual} is not a defined word, primitive or local.",
-              "Define it (definitions may appear in any order), fix the spelling, or bind it as a local with `locals { name } { ... }`. Primitives are written with `prim`: " ++
-                primitiveList ++ ". " ++ definitionShape)
+        | none, _ => undefined actual
     | "firth.name.locals-order" =>
         let names (list : List String) : String := s!"`locals \{ {" ".intercalate list} }`"
         let received (pairs : List (String × String × Firth.Elaborator.StackEffect.AType)) : String :=

@@ -29,6 +29,10 @@ private def recordShape : String :=
 private def variantShape : String :=
   "A variant is written `variant Shape { circle:Int empty }`: a name that starts with a capital letter, then each case, with `:` and a type after it when it holds a value, and with spaces between them."
 
+/-- How a type's arguments are written. -/
+private def typeArguments : String :=
+  "A type's arguments come after its name with spaces and no brackets or commas, as in `o:Option Int` or `p:Pair Int (Seq Int)`."
+
 private def shapeOf (keyword : String) : String :=
   if keyword == "variant" then variantShape else recordShape
 
@@ -61,8 +65,19 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
     | none => ""
   let everyCase := "Every case needs an arm of its own, so that a case added later is an error at each match that does not handle it."
   match error.code with
+  | "firth.syntax.definition-not-ended" =>
+      let (keyword, type) := match error.listed with
+        | [keyword, type] => (keyword, type)
+        | _ => ("record", "")
+      some_ s!"The word before `{keyword} {type}` does not end: there is no `{wanted}` after {actual}."
+        s!"Write `{wanted}` after {actual}. A word's definition runs until its `;`, and a type is declared outside of words."
+  | "firth.syntax.type-not-closed" =>
+      some_ s!"The declaration of the {wanted} {actual} does not end: its `\{` is not closed before the next declaration."
+        s!"Write `}` after its last {if wanted == "record" then "field" else "case"}. {shapeOf wanted}"
   | "firth.syntax.invalid-declaration" => error.actual.map fun written =>
-      if ["fn", "def", "let"].contains written then
+      if written == ";" then
+        ("A `;` cannot stand here.", "Leave it out: a `record`, a `variant` and a `vocab` end at their `}`. Only words and `use`, `import` and `export` end in `;`.")
+      else if ["fn", "def", "let"].contains written then
         (s!"`{written}` does not start a declaration.",
           "A word is defined with `:`, its name, its stack effect and its body, as in `: twice (forall ρ; ρ n:Int -- ρ m:Int) 2 prim * ;`.")
       else (s!"`{written}` does not start a declaration.",
@@ -73,14 +88,26 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
       some_ "This `match` does not say which variant it is on." s!"Write the variant's name before `match`. {matchShape}"
   | "firth.syntax.expected-name" =>
       if written == "<" then
-        some_ "`<` does not start the arguments of a type here." "Write them after the type's name with spaces and no brackets, as in `o:Option Int` or `p:Pair Int (Seq Int)`."
+        some_ "`<` does not start the arguments of a type here." typeArguments
+      else if written == "," then
+        some_ "A `,` cannot stand here." s!"Leave it out: the values of a stack effect, and the arguments of a type, are separated by spaces. {typeArguments}"
       else none
+  | "firth.syntax.bracketed-type" =>
+      some_ s!"The type of {actual} is written in brackets."
+        (s!"Write one type without them, as in `{written}:Int` or `{written}:Seq Int`. " ++ (if wanted == "variant" then
+          "A case holds one value at most: for more, declare a record and make it the payload." else
+          "Only a type's argument that has arguments of its own is in parentheses, as in `Option (Seq Int)`."))
   | "firth.syntax.match-before-value" =>
       some_ "`match` comes after the value here, not before it." matchShape
   | "firth.syntax.record-literal" =>
       let type := written
       some_ s!"`{type} \{ ... }` is not how a value of a type is made."
         s!"Push the fields in the order the record declares them and call `{type}.pack`, as in `1 \"nut\" {type}.pack`. To take a variant's value apart, write `{type} match \{ ... }`."
+  | "firth.syntax.literal-arm" =>
+      some_ s!"An arm starts with the name of a case, and {actual} is a literal."
+        (if ["true", "false"].contains written then
+          "A match is on a declared variant. For a `Bool`, write `condition [ when-true ] [ when-false ] if`."
+        else "A match is on a declared variant. For an `Int`, compare with `prim =` or `prim <` and write `condition [ then ] [ else ] if`.")
   | "firth.syntax.wildcard-arm" =>
       some_ s!"A match has no `_` arm." s!"Write an arm for each case of `{written}` that is left. {everyCase}{oneCase}"
   | "firth.syntax.arm-separator" =>
@@ -113,6 +140,7 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
       if wanted == "{" then
         some_ s!"{actual} cannot come between a type's name and its `\{`."
           "Only type parameters do, written with spaces, as in `variant Pair A B { ... }`: there are no angle brackets, `=` or `:=`."
+      else if written == "<" then some_ s!"{actual} does not start the arguments of a type here." typeArguments
       else some_ s!"{actual} is not {wanted}." s!"{recordShape} {variantShape}"
   | "firth.syntax.member-separator" =>
       let one := if wanted == "record" then "fields" else "cases"
@@ -120,11 +148,15 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
   | "firth.syntax.field-without-type" =>
       some_ s!"The field {actual} has no type." s!"Write `:` and its type straight after its name, as in `{written}:Int`. {recordShape}"
   | "firth.syntax.malformed-payload" =>
-      let shown := match error.expected with
-        | some before => s!"`{before}:{written}`"
-        | none => if written.front.isUpper then "`circle:Int`" else s!"`{written}:Int`"
+      if let [case_, type] := error.listed then
+        some_ s!"The case `{case_}` already holds `{type}`, and {actual} is a second value for it."
+          s!"A case holds one value at most. For more, declare a record with a field for each and make it the payload, as a list does: `record Cell T \{ head:T tail:List T }` and `variant List T \{ nil cons:Cell T }`."
+      else
+      let shown := s!"`{error.expected.getD (if written.front.isUpper then s!"circle:{written}" else s!"{written}:Int")}`"
       some_ s!"{actual} here is not a case, or a case with its payload."
         s!"Write the payload's type after a `:`, as in {shown}. A case holds one value at most: for more, declare a record and make it the payload."
+  | "firth.syntax.type-without-field" =>
+      some_ s!"{actual} is a type, and a field starts with its name." s!"Write the name first, then `:` and the type, as in `{wanted}`. {recordShape}"
   | "firth.type.type-name-case" =>
       some_ s!"The type name {actual} does not start with a capital letter." s!"Name it `{wanted}`, here and wherever it is used."
   | "firth.type.reserved-type-name" =>
@@ -243,6 +275,8 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
       if wanted == "use" then
         some_ s!"{actual} is a type, and `use` takes a vocabulary."
           s!"Leave the `use` out: the type and its operations have their names already. They are {names error.listed}." else
+      if wanted == "match" then
+        some_ s!"This is not how a match on {actual} is written." s!"Write the variant's name alone, without its arguments, then `match` and the arms in braces: `{written} match \{ ... }`. {matchShape}" else
       some_ s!"{actual} is a type, not a word." s!"Its operations are {names error.listed}."
   | "firth.name.duplicate-alias" =>
       some_ s!"{actual} cannot be the alias of a vocabulary here: another alias, a vocabulary, a word or a type already has that name."

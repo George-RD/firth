@@ -202,6 +202,17 @@ private partial def resolveTree (uses : List UseDecl) (resolve : String → Span
         | row => pure row
       pure (.quotation (← side input) (← side output) span)
 
+/-- The report of a case whose name is that of a type the file can use, after
+the cases `before`. -/
+private def strayPayload (before : List MemberDecl) (name : LocatedName) : ParseError :=
+  { nameError "firth.syntax.malformed-payload" name.name name.span with
+    expected := match before.getLast? with
+      | some { name := «case», type := none } => some s!"{case.name}:{name.name}"
+      | _ => none
+    listed := match before.getLast? with
+      | some { name := «case», type := some type } => [case.name, type.name]
+      | _ => [] }
+
 /-- The types a file declares, with the types their fields name resolved, and
 the first name in each that a file may not use or that means two types. -/
 def resolveTypes (declarations : List Declaration) (imported : List ImportedType := []) :
@@ -216,7 +227,11 @@ def resolveTypes (declarations : List Declaration) (imported : List ImportedType
     let (members, found) := entry.decl.members.foldl
       (init := (([] : List MemberDecl), ([] : List ParseError))) fun (members, found) member =>
         match member.type with
-        | none => (members ++ [member], found)
+        -- `variant Shape { circle Item }`, for `circle:Item`.
+        | none => (members ++ [member], found ++ match resolve member.name.name member.name.span with
+            | .ok (some _) => if entry.decl.kind == .record then [] else
+                [strayPayload (entry.decl.members.takeWhile (·.name.span != member.name.span)) member.name]
+            | _ => [])
         | some type => match resolveTree entry.uses resolve type.tree with
             | .ok tree => (members ++ [{ member with type := some { type with tree } }], found)
             | .error error => (members ++ [member], found ++ [error])
@@ -246,6 +261,16 @@ private def resolveOperation (scope : TypeScope) (scopeName : String) (uses : Li
       | .record => "firth.name.unknown-field"
       | .variant => "firth.name.unknown-case") operation span with
     expected := some type.key, listed := type.members }
+
+/-- An error of a name that is a case or field, whatever its capitals, lists
+the operations it was likely meant for: `Option.some` for `some`, and
+`Item.id` for `item.id`. -/
+private def withOperations (types : List DeclaredType) (name : String) (error : ParseError) : ParseError :=
+  if error.code != "firth.name.unresolved" then error else
+  let lower := name.toLower
+  { error with listed := types.flatMap fun type => type.members.filterMap fun member =>
+      let key := type.key ++ "." ++ member
+      if member.toLower == lower || key.toLower == lower then some key else none }
 
 /-- Resolves one word reference to its canonical dictionary key.
 
@@ -279,7 +304,7 @@ private def resolveWord (keys : List String) (hidden : List ImportedName) (types
           expected := some field
           listed := types.types.filterMap fun type =>
             if type.kind == .record && type.members.contains field then some type.key else none }
-    throw (missingName hidden [canonical] name span)
+    throw (withOperations types.types name (missingName hidden [canonical] name span))
   let imported : List String := uses.map (fun (declaration : UseDecl) => qualified declaration.name name)
   -- A word declared outside any vocabulary has no qualified spelling, so
   -- inside a vocabulary its key is a candidate too (`dec.top-level-words-in-vocabularies`).
@@ -294,7 +319,7 @@ private def resolveWord (keys : List String) (hidden : List ImportedName) (types
         throw { nameError "firth.name.type-as-word" name span with
           expected := some type.kind.keyword
           listed := type.operations.map (type.key ++ "." ++ ·) }
-      throw (missingName hidden visible name span)
+      throw (withOperations types.types name (missingName hidden visible name span))
   | _ => throw { nameError "firth.name.ambiguous-use" name span with listed := candidates }
 
 private partial def resolveItems (keys : List String) (hidden : List ImportedName) (types : TypeScope)
@@ -304,8 +329,12 @@ private partial def resolveItems (keys : List String) (hidden : List ImportedNam
   | item :: rest => do
       let resolved : Item ← match item with
         | .word name span => do
-            let canonical ← resolveWord keys hidden types external scopeName uses locals name span
-            pure (Item.word canonical span)
+            match resolveWord keys hidden types external scopeName uses locals name span, rest with
+            | .ok canonical, _ => pure (Item.word canonical span)
+            -- `Option match [ ... ]` and `Option Int match { ... }`.
+            | .error error, .word "match" _ :: _ | .error error, .matchOn .. :: _ =>
+                throw (if error.code == "firth.name.type-as-word" then { error with expected := some "match" } else error)
+            | .error error, _ => throw error
         | .quotation body span => do
             let body ← resolveItems keys hidden types external scopeName uses locals body
             pure (Item.quotation body span)

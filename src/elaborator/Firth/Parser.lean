@@ -905,6 +905,23 @@ private def parseStackEffect (p : Parser) : Except ParseError (StackEffect × Pa
               if e.primary.start.offset < closer.span.start.offset then .error e else attempt nested
           | _, _ => attempt nested
 
+/-- Whether a `record` or `variant` declaration starts at token `i`. Both are
+ordinary names in a body, so what follows has to be a type's name with its
+parameters, a brace and the start of a member. No body reads so. -/
+private def startsTypeDeclaration (tokens : Array Token) (i : Nat) : Bool :=
+  let kind (i : Nat) : Option TokenKind := tokens[i]?.map (·.kind)
+  let rec afterParams (fuel i : Nat) : Nat := match fuel, kind i with
+    | fuel + 1, some (.identifier name) => if isTypeVariable name then afterParams fuel (i + 1) else i
+    | _, _ => i
+  let brace := afterParams tokens.size (i + 2)
+  (kind (i + 1) matches some (.identifier _)) && kind brace == some (.symbol "{") &&
+    (kind (brace + 1) matches some (.identifier _)) &&
+    match kind i with
+    | some (.identifier "record") => kind (brace + 2) == some (.symbol ":")
+    | some (.identifier "variant") =>
+        (kind (brace + 2) matches some (.symbol ":") | some (.symbol "}") | some (.identifier _))
+    | _ => false
+
 /-- The bracket, after token `start`, that closes the last of `pending` (closers,
 innermost first), when the brackets that follow close all of them in order
 before any `;`. Brackets opened after `start` must close first. The fix says
@@ -912,17 +929,12 @@ whether a `;` then ends the word before the next declaration or the end of
 the input, whether nothing follows that bracket, or whether the body goes on. -/
 private def closesAll (tokens : Array Token) (start : Nat) (pending : List String) :
     Option (String × Span × EarlyEndFix) :=
-  -- A declaration's keyword. `record` and `variant` are ordinary names in a
-  -- body, so they count only with a type's name and a brace after them.
+  -- A declaration's keyword.
   let startsDeclaration (i : Nat) : Bool :=
     match (tokens[i]?.map (·.kind) : Option TokenKind) with
     | some (.symbol ":") => true
     | some (.identifier name) =>
-        ["use", "vocab", "import", "export"].contains name ||
-          (["record", "variant"].contains name &&
-            match (((tokens.toList.drop (i + 1)).dropWhile (·.kind matches .identifier _)).map (·.kind) : List TokenKind) with
-            | .symbol "{" :: .identifier _ :: _ => tokens[i + 1]?.any (·.kind matches .identifier _)
-            | _ => false)
+        ["use", "vocab", "import", "export"].contains name || startsTypeDeclaration tokens i
     | _ => false
   let atDeclarationEnd (i : Nat) : Bool :=
     match tokens[i]? with
@@ -966,21 +978,22 @@ private def closesAll (tokens : Array Token) (start : Nat) (pending : List Strin
   go (tokens.size - start) start [] pending
 
 /-- Whether the tokens from `p` are `{` and something no sequence literal
-starts with: where `match` comes before it, the arms of a match. -/
+starts with: where `match` comes before it, the arms of a match. A literal
+with a `[` after it is an arm as other languages write one. -/
 private def opensArms (p : Parser) : Bool :=
   (current p).any (isSymbol "{") && match current (bump p) with
-    | some t => !isSymbol "}" t && (literalOf t.kind).isNone
+    | some t => !isSymbol "}" t && ((literalOf t.kind).isNone || (current (bump (bump p))).any (isSymbol "["))
     | none => false
 
 /-- Whether what follows a `match` that names no type is a match as other
 languages write it, `match x { ... }` or `match x with | ...`, and not the
 call of a word named `match`: names, literals and parentheses, and then arms
-or a symbol no item starts with. -/
+or a symbol no item starts with. The arms after another `match` are its own. -/
 private partial def matchBeforeValue (p : Parser) (first : Bool := true) : Bool :=
   match current p with
   | some t => match t.kind with
     | .identifier name =>
-        !(["locals", "prim"].contains name) && matchBeforeValue (bump p) false
+        !(["locals", "prim", "match"].contains name) && matchBeforeValue (bump p) false
     | .integer _ | .string _ | .character _ | .symbol "(" | .symbol ")" => matchBeforeValue (bump p) false
     | .symbol "{" => !first && opensArms p
     | .symbol "|" | .symbol "=" => true
@@ -997,6 +1010,12 @@ private partial def bracedTokens (p : Parser) : Option (List Token × Parser × 
     | .symbol "{" | .symbol "[" | .symbol "]" | .symbol ";" => none
     | _ => go (bump q) (t :: acc)
   if (current p).any (isSymbol "{") then go (bump p) [] else none
+
+/-- Whether the tokens from `p` are braces round a literal that no sequence
+literal holds, as in `{ 1 "nut" }`. -/
+private def holdsNoSequence (p : Parser) : Bool :=
+  (bracedTokens p).any fun (inside, _) => inside.any fun token =>
+    !(literalOf token.kind matches some (.integer _) | some (.boolean _))
 
 mutual
 /-- `outer` lists the closers of the brackets around this one, innermost
@@ -1028,7 +1047,14 @@ private partial def parseItem (p : Parser) (outer : List String := []) : Except 
           else if matchBeforeValue (bump p) then .error (err "firth.syntax.match-before-value" t.span .grammar)
           else .ok (.word "match" t.span, bump p)
       | .symbol "{" => parseSequence p t
-      | .identifier name => if name ∈ ["dup", "drop", "swap", "dip", "call", "compose", "quote", "if"] then .ok ((.atom name t.span), bump p) else
+      | .identifier name => if startsTypeDeclaration p.tokens p.index then
+          -- The word before the declaration has no `;`.
+          let before := (p.tokens[p.index - 1]?).getD t
+          let type := (current (bump p)).map (kindText ·.kind)
+          .error { err "firth.syntax.definition-not-ended" before.span .delimiter
+            (some (" ".intercalate outer)) (some (kindText before.kind)) with
+              listed := [name, type.getD ""] }
+        else if name ∈ ["dup", "drop", "swap", "dip", "call", "compose", "quote", "if"] then .ok ((.atom name t.span), bump p) else
           parseName p true >>= fun (n, s, after) => match current after with
             | some next =>
                 if next.kind == .identifier "match" && (opensArms (bump after) ||
@@ -1038,7 +1064,7 @@ private partial def parseItem (p : Parser) (outer : List String := []) : Except 
                   parseArms (bump (bump after)) { name := n, span := s } (mkSpan s.start next.span.stop) outer []
                 else if n.endsWith ".match" && opensArms after then
                   .error (err "firth.syntax.match-without-type" s .grammar none (some ((n.dropEnd 6).toString)))
-                else if capitalised n && opensArms after then
+                else if capitalised n && (opensArms after || holdsNoSequence after) then
                   .error (err "firth.syntax.record-literal" (mkSpan s.start next.span.stop) .grammar none (some n))
                 else .ok (.word n s, after)
             | none => .ok (.word n s, after)
@@ -1063,6 +1089,8 @@ private partial def parseArms (p : Parser) (type : LocatedName) (keyword : Span)
     | .symbol "," | .symbol "|" =>
         .error (err "firth.syntax.arm-separator" t.span .grammar none (some (kindText t.kind)))
     | .identifier name =>
+        if (literalOf t.kind).isSome then
+          .error (err "firth.syntax.literal-arm" t.span .validation (some type.name) (some name)) else
         let arm : LocatedName := { name, span := t.span }
         if name.contains '.' then
           .error (err "firth.syntax.qualified-case" t.span .validation
@@ -1109,6 +1137,8 @@ private partial def parseArms (p : Parser) (type : LocatedName) (keyword : Span)
           | _ => .error (err "firth.syntax.arm-body" next.span .grammar none (some (kindText next.kind)) |>
               fun e => { e with listed := [name] })
         | none => expected (bump p) "["
+    | .integer _ | .string _ | .character _ =>
+        .error (err "firth.syntax.literal-arm" t.span .validation (some type.name) (some (kindText t.kind)))
     | other => .error (err "firth.syntax.malformed-match" t.span .grammar (some "case [ body ]") (some (kindText other)))
 
 /-- `{ 1 2 3 }` or `{ true false }`: every element a literal of one type. An
@@ -1183,17 +1213,52 @@ it as its payload. -/
 private def builtInTypes : List String :=
   ["Int", "Bool", "Seq", "Unit", "Text", "World", "Handle", "Bytes"]
 
-/-- The members of a type declaration, up to its `}`. -/
-private partial def parseMembers (p : Parser) (kind : TypeKind) (type : LocatedName)
+/-- The names straight after `p` that a type written there would take, the
+first token being the type `name`: the argument of a `Seq`. -/
+private def typeWith (p : Parser) (name : String) : String × Parser :=
+  match name, ((current (bump p)).map (·.kind) : Option TokenKind) with
+  | "Seq", some (.identifier element) => (s!"Seq {element}", bump (bump p))
+  | _, _ => (name, bump p)
+
+/-- The report of the type `name` at `p`, where a member of `kind` should
+start. `acc` are the members before it, the last first. A capitalised case
+without a payload just before it is likely part of the type too. -/
+private def strayType (p : Parser) (span : Span) (kind : TypeKind) (acc : List MemberDecl) (name : String) :
+    ParseError :=
+  let (written, after) := typeWith p name
+  if kind == .record then
+    -- `Int a`, as in C.
+    let field := match ((current after).map (·.kind) : Option TokenKind) with
+      | some (.identifier field) => if capitalised field || (current (bump after)).any (isSymbol ":") then none else some field
+      | _ => none
+    err "firth.syntax.type-without-field" span .grammar (some s!"{field.getD "a"}:{written}") (some written)
+  else
+    let isType (member : MemberDecl) := member.type.isNone && capitalised member.name.name
+    let heads := (acc.takeWhile isType).reverse.map (·.name.name)
+    let written := " ".intercalate (heads ++ [written])
+    match acc.dropWhile isType with
+    | { name := «case», type := some type } :: _ =>
+        { err "firth.syntax.malformed-payload" span .grammar none (some name) with listed := [case.name, type.name] }
+    | { name := «case», type := none } :: _ =>
+        err "firth.syntax.malformed-payload" span .grammar (some s!"{case.name}:{written}") (some name)
+    | [] => err "firth.syntax.malformed-payload" span .grammar none (some name)
+
+/-- The members of a type declaration, up to its `}`; `opening` is its `{`. -/
+private partial def parseMembers (p : Parser) (opening : Span) (kind : TypeKind) (type : LocatedName)
     (params : List String) (acc : List MemberDecl) : Except ParseError (List MemberDecl × Parser × Span) :=
   let separator (t : Token) (text : String) : Except ParseError (List MemberDecl × Parser × Span) :=
     .error (err "firth.syntax.member-separator" t.span .grammar (some kind.keyword) (some text))
+  let unclosed : Except ParseError (List MemberDecl × Parser × Span) :=
+    .error (err "firth.syntax.type-not-closed" (mkSpan type.span.start opening.stop) .delimiter (some kind.keyword) (some type.name))
   match current p with
   | none => expected p "}"
   | some t => match t.kind with
     | .symbol "}" => .ok (acc.reverse, bump p, t.span)
     | .symbol "," | .symbol ";" | .symbol "|" => separator t (kindText t.kind)
+    -- A word's definition: this `:`, or the one of a name and `( `.
+    | .symbol ":" => unclosed
     | .identifier name =>
+        if startsTypeDeclaration p.tokens p.index then unclosed else
         if !isWordName name then
           .error (err "firth.syntax.invalid-name" t.span .validation (some (if kind == .record then "field name" else "case name")) (some name))
         else
@@ -1201,20 +1266,41 @@ private partial def parseMembers (p : Parser) (kind : TypeKind) (type : LocatedN
         match current (bump p) with
         | some colon =>
             if isSymbol ":" colon then
-              parseType [] (bump (bump p)) >>= fun (written, after) =>
-                parseMembers after kind type params (member (some written) :: acc)
+              let typeAt := bump (bump p)
+              if (current typeAt).any (·.kind matches .identifier _) &&
+                  (current (bump typeAt)).any (isSymbol "(") && !acc.isEmpty &&
+                  !(current typeAt).any (capitalised <| kindText ·.kind) then unclosed else
+              match bracketed typeAt with
+              | some close =>
+                  .error (err "firth.syntax.bracketed-type" (mkSpan t.span.start close.stop) .grammar (some kind.keyword) (some name))
+              | none =>
+              parseType [] typeAt >>= fun (written, after) =>
+                parseMembers after opening kind type params (member (some written) :: acc)
             else if kind == .record then
-              .error (err "firth.syntax.field-without-type" t.span .grammar none (some name))
+              if builtInTypes.contains name || params.contains name || capitalised name then
+                .error (strayType p t.span kind acc name)
+              else .error (err "firth.syntax.field-without-type" t.span .grammar none (some name))
             else if isSymbol "(" colon || isSymbol "{" colon || isSymbol "[" colon then
               .error (err "firth.syntax.malformed-payload" (mkSpan t.span.start colon.span.stop) .grammar none (some name))
             else if builtInTypes.contains name || params.contains name then
-              .error (err "firth.syntax.malformed-payload" t.span .grammar
-                ((acc.head?.filter (·.type.isNone)).map (·.name.name)) (some name))
-            else parseMembers (bump p) kind type params (member none :: acc)
+              .error (strayType p t.span kind acc name)
+            else parseMembers (bump p) opening kind type params (member none :: acc)
         | none => expected (bump p) "}"
     | other => .error (err "firth.syntax.malformed-type-declaration" t.span .grammar
         (some (if kind == .record then "a field, as in `id:Int`" else "a case, as in `some:Int` or `none`"))
         (some (kindText other)))
+where
+  /-- The bracket that closes the one at `p`, when a type is written in
+  brackets and is no quotation's. -/
+  bracketed (p : Parser) : Option Span :=
+    match ((current p).map (·.kind) : Option TokenKind) with
+    | some (.symbol "(") => closing (bump p) ")"
+    | some (.symbol "{") => closing (bump p) "}"
+    | some (.symbol "[") => closing (bump p) "]"
+    | _ => none
+  closing (p : Parser) (closer : String) : Option Span :=
+    let rest := (p.tokens.toList.drop p.index).takeWhile fun token => token.kind != .symbol closer
+    if rest.any (isSymbol "--") then none else (p.tokens[p.index + rest.length]?).map (·.span)
 
 /-- A `record` or `variant` declaration from its keyword, at `t`. -/
 private def parseTypeDecl (p : Parser) (t : Token) (kind : TypeKind) : Except ParseError (TypeDecl × Parser) :=
@@ -1229,7 +1315,7 @@ private def parseTypeDecl (p : Parser) (t : Token) (kind : TypeKind) : Except Pa
     else
       let type : LocatedName := { name, span }
       parseTypeParams q type [] >>= fun (params, r) =>
-        parseMembers r kind type (params.map (·.name)) [] |>.map fun (members, after, close) =>
+        parseMembers r ((p.tokens[r.index - 1]?).getD t).span kind type (params.map (·.name)) [] |>.map fun (members, after, close) =>
           ({ kind, name := type, params, members, span := mkSpan t.span.start close.stop }, after)
 
 /-- `importsOpen` is whether an `import` may still come here: only at the top
@@ -1262,7 +1348,10 @@ private partial def parseDeclarations (p : Parser) (closing : Option String) (im
     | .identifier "variant" => parseTypeDecl p t .variant >>= fun (decl, p1) =>
         parseDeclarations p1 closing |>.map fun (ds, r, close) => (.type decl :: ds, r, close)
     | .identifier name => .error (err "firth.syntax.invalid-declaration" t.span .grammar none
-        (if ["struct", "type", "enum", "data", "union", "fn", "def", "let"].contains name then some name else none))
+        (if ["struct", "type", "enum", "data", "union", "fn", "def", "let", "Record", "Variant"].contains name then some name else none))
+    -- `record Item { ... };`
+    | .symbol ";" => .error (err "firth.syntax.invalid-declaration" t.span .grammar none
+        (if p.index > 0 && (p.tokens[p.index - 1]?).any (isSymbol "}") then some ";" else none))
     | _ => .error (err "firth.syntax.invalid-declaration" t.span .grammar)
 
 /-- The first name written with a `_` touching it, as in `white_took` or
