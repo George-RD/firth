@@ -116,11 +116,10 @@ private def runRefusalTests : IO Unit := do
         (": a (forall ρ; ρ b:Bool xs:Seq Int -- ρ r:Int) [ drop drop 1 ] each ;",
           ("firth.type.callback-changes-stack", some "f", [])),
         -- A quotation that captured a linear value, where one that may be
-        -- used many times is declared, and the reverse.
+        -- used many times is declared. (The reverse is accepted:
+        -- `FirthGenericTest`.)
         (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { g } { 1 [ g call ] apply } ;",
           ("firth.linearity.callback-captures-linear", some "f", ["g"])),
-        (": a (forall ρ; ρ x:Int -- ρ r:Int) [ 1 prim + ] once ;",
-          ("firth.linearity.callback-not-linear", some "f", [])),
         -- The word's own linear quotation, given for such an input.
         (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ r:Int) apply ;",
           ("firth.linearity.callback-captures-linear", some "f", ["g"])),
@@ -154,6 +153,12 @@ private def runRefusalTests : IO Unit := do
           ("firth.type.callback-mismatch", some "f", [])),
         -- Branches that leave quotations of different effects.
         (": a (forall ρ; ρ x:Int b:Bool -- ρ r:Int) locals { x b } { 1 b [ [ 2 ] ] [ [ dup ] ] if call prim + x prim + } ;",
+          ("erasure untracked", some "x", [])),
+        -- One of them was on the stack below the `if` and passes through.
+        (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ] c:Bool -- ρ r:Int) locals { x g c } { [ 5 ] c [ 1 g call drop ] [ drop [ drop ] ] if call x prim + } ;",
+          ("erasure untracked", some "x", [])),
+        -- They differ only in the quotation that the ones left leave.
+        (": a (forall ρ; ρ x:Int c:Bool f:[ x:Int -- y:Int ] -- ρ r:Int) locals { x c f } { 7 x c [ [ f ] ] [ [ [ drop ] ] ] if call call prim - x prim + } ;",
           ("erasure untracked", some "x", [])) ] do
     expectEq (← refusal source) expected s!"refusal of {source}"
   -- The same `if`, with the linear quotation used once in each branch.
@@ -316,6 +321,7 @@ private def runLeftTests : IO Unit := do
   let one := "ρ x:Int f:[ x:Int -- y:Int ] -- ρ y:Int"
   let maker := "ρ f:[ -- g:[ x:Int -- y:Int ] ] -- ρ r:Int"
   let linear := "ρ f:[ -- g:[ x:Int -- y:Int ]^linear ] -- ρ r:Int"
+  let passed := "ρ x:Int g:[ x:Int -- y:Int ] c:Bool -- ρ r:Int"
   let choice := "ρ x:Int c:Bool f:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ] -- ρ r:Int"
   for (effect, body, stack, expected) in
       -- A closure over `f`, made by a quotation given to `with`:
@@ -339,6 +345,44 @@ private def runLeftTests : IO Unit := do
         -- One branch leaves a quotation written there: 7 - (5 - 1).
         (choice, "locals { x c f g } { 7 x c [ f ] [ [ 1 prim - ] ] if call prim - }",
           [int 9, int 5, .literal (.bool false), double, increment], [int 9, int 3]),
+        -- One on the stack below the `if` passes through the branch that runs
+        -- `g` and is replaced in the other: 5 + 7 and 6 + 7.
+        (passed, "locals { x g c } { [ 5 ] c [ 1 g call drop ] [ drop [ 6 ] ] if call x prim + }",
+          [int 9, int 7, double, .literal (.bool true)], [int 9, int 12]),
+        (passed, "locals { x g c } { [ 5 ] c [ 1 g call drop ] [ drop [ 6 ] ] if call x prim + }",
+          [int 9, int 7, double, .literal (.bool false)], [int 9, int 13]),
+        -- Two of different effects, and one below what the branch leaves:
+        -- 5 - (3 + 1) + 7 and 5 - (4 + 2) + 7.
+        (passed, "locals { x g c } { 5 [ 1 prim + ] [ 3 ] c [ 1 g call drop ] [ drop drop [ 2 prim + ] [ 4 ] ] if call swap call prim - x prim + }",
+          [int 9, int 7, double, .literal (.bool true)], [int 9, int 8]),
+        (passed, "locals { x g c } { 5 [ 1 prim + ] [ 3 ] c [ 1 g call drop ] [ drop drop [ 2 prim + ] [ 4 ] ] if call swap call prim - x prim + }",
+          [int 9, int 7, double, .literal (.bool false)], [int 9, int 6]),
+        (passed, "locals { x g c } { 5 [ 1 prim + ] c [ 1 g call drop [ 3 ] ] [ drop [ 2 prim + ] [ 4 ] ] if call swap call prim - x prim + }",
+          [int 9, int 7, double, .literal (.bool true)], [int 9, int 8]),
+        (passed, "locals { x g c } { 5 [ 1 prim + ] c [ 1 g call drop [ 3 ] ] [ drop [ 2 prim + ] [ 4 ] ] if call swap call prim - x prim + }",
+          [int 9, int 7, double, .literal (.bool false)], [int 9, int 6]),
+        -- One below a value that branch does take.
+        (passed, "locals { x g c } { [ 5 ] 4 c [ drop 1 g call drop ] [ drop drop [ 6 ] ] if call x prim + }",
+          [int 9, int 7, double, .literal (.bool true)], [int 9, int 12]),
+        (passed, "locals { x g c } { [ 5 ] 4 c [ drop 1 g call drop ] [ drop drop [ 6 ] ] if call x prim + }",
+          [int 9, int 7, double, .literal (.bool false)], [int 9, int 13]),
+        -- A quotation that leaves one, chosen by an `if`, where only the inner
+        -- one says which stack it runs on: 7 - 5 * 2 and 7 - (5 + 1).
+        (passed, "locals { x g c } { 7 x c [ [ g ] ] [ [ [ 1 prim + ] ] ] if call call prim - }",
+          [int 9, int 5, double, .literal (.bool true)], [int 9, int (-3)]),
+        (passed, "locals { x g c } { 7 x c [ [ g ] ] [ [ [ 1 prim + ] ] ] if call call prim - }",
+          [int 9, int 5, double, .literal (.bool false)], [int 9, int 1]),
+        -- One level more, and a local used after: 7 - 5 * 2 + 5 and
+        -- 7 - (5 + 1) + 5.
+        (passed, "locals { x g c } { 7 x c [ [ [ g ] ] ] [ [ [ [ 1 prim + ] ] ] ] if call call call prim - x prim + }",
+          [int 9, int 5, double, .literal (.bool true)], [int 9, int 2]),
+        (passed, "locals { x g c } { 7 x c [ [ [ g ] ] ] [ [ [ [ 1 prim + ] ] ] ] if call call call prim - x prim + }",
+          [int 9, int 5, double, .literal (.bool false)], [int 9, int 6]),
+        -- Two left, of different effects: 5 - (7 * 2 + 1) and 5 - (7 + 1 + 2).
+        (passed, "locals { x g c } { x 7 c [ [ [ 1 prim + ] g ] ] [ [ [ 2 prim + ] [ 1 prim + ] ] ] if call swap locals { q } { call q call prim - } }",
+          [int 9, int 5, double, .literal (.bool true)], [int 9, int (-10)]),
+        (passed, "locals { x g c } { x 7 c [ [ [ 1 prim + ] g ] ] [ [ [ 2 prim + ] [ 1 prim + ] ] ] if call swap locals { q } { call q call prim - } }",
+          [int 9, int 5, double, .literal (.bool false)], [int 9, int (-5)]),
         -- Given to a word with a quotation that runs what it is given:
         -- 7 - 5 * 2.
         (one, "locals { x f } { 7 x f [ call ] hof prim - }", [int 9, int 5, double], [int 9, int (-3)]),

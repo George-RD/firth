@@ -274,6 +274,25 @@
     {"source": "refused/callback-arity.firth", "entry": "arity", "stack": [1, 2], "expect_error": "firth.type.callback-mismatch"},
     {"source": "refused/callback-stack-below.firth", "entry": "below", "stack": [true, 1], "expect_error": "firth.type.callback-changes-stack"},
     {"source": "refused/callback-linear-twice.firth", "entry": "twice", "stack": [1], "expect_error": "firth.linearity.copy"},
-    {"source": "refused/callback-row-not-written.firth", "entry": "run", "stack": [1], "expect_error": "firth.type.declared-effect-mismatch"}
+    {"source": "refused/callback-row-not-written.firth", "entry": "run", "stack": [1], "expect_error": "firth.type.declared-effect-mismatch"},
+    {"source": "generic.firth", "entry": "total", "stack": [[3, -1, 4]], "expect": [6]},
+    {"source": "generic.firth", "entry": "total", "stack": [99, []], "expect": [99, 0]},
+    {"source": "generic.firth", "entry": "count-true", "stack": [[true, false, true, true]], "expect": [3]},
+    {"source": "generic.firth", "entry": "squares", "stack": [[3, -1, 4]], "expect": [[9, 1, 16]]},
+    {"source": "generic.firth", "entry": "over-limit", "stack": [[5, 1, 9, 5], 4], "expect": [[true, false, true, true]]},
+    {"source": "generic.firth", "entry": "evens", "stack": [[3, 4, -6, 7, 0]], "expect": [[4, -6, 0]]},
+    {"source": "generic.firth", "entry": "only-true", "stack": [[true, false, true]], "expect": [[true, true]]},
+    {"source": "generic.firth", "entry": "twice-length", "stack": ["héllo"], "expect": [12]},
+    {"source": "generic.firth", "entry": "rotated", "stack": [7, true, "ab"], "expect": [true, "ab", 7]},
+    {"source": "refused/generic-undetermined.firth", "entry": "main", "stack": [], "expect_error": "firth.type.undetermined-type-argument"},
+    {"source": "refused/generic-conflict.firth", "entry": "main", "stack": [], "expect_error": "firth.type.conflicting-type-argument"},
+    {"source": "refused/generic-copies-world.firth", "entry": "main", "stack": [], "expect_error": "firth.linearity.type-argument-copied"},
+    {"source": "refused/generic-unbound.firth", "entry": "same", "stack": [], "expect_error": "firth.type.unbound-type-variable"},
+    {"source": "refused/generic-no-input.firth", "entry": "nothing", "stack": [], "expect_error": "firth.type.undetermined-type-variable"},
+    {"source": "refused/generic-usage.firth", "entry": "same", "stack": [], "expect_error": "firth.syntax.usage-on-type-variable"},
+    {"source": "refused/generic-quotation-argument.firth", "entry": "main", "stack": [], "expect_error": "firth.type.quotation-type-argument"},
+    {"source": "refused/generic-not-a-sequence.firth", "entry": "main", "stack": [], "expect_error": "firth.type.non-data-type-argument"},
+    {"source": "refused/generic-growing.firth", "entry": "deeper", "stack": [], "expect_error": "firth.type.polymorphic-recursion"},
+    {"source": "refused/generic-uses-int.firth", "entry": "next", "stack": [], "expect_error": "firth.type.primitive-input-mismatch"}
   ]
 }

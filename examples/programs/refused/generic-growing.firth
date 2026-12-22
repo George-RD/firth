@@ -1,0 +1,4 @@
+\ `deeper` calls itself at `Seq T`, then at `Seq (Seq T)`, without end.
+: over (forall ρ T; ρ f:[ x:T -- ] -- ρ g:[ xs:Seq T -- ]) drop [ drop ];
+
+: deeper (forall ρ T; ρ f:[ x:T -- ] -- ρ) over deeper;

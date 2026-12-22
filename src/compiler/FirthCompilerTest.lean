@@ -162,6 +162,26 @@ private def admissionWitnesses : IO Unit := do
   expectBool "33 nested captured quotations exceed the bound" true
     (Target.boundViolation [.pushLiteral (captured 33)]).isSome
 
+/-- The bounds on a whole program, through the adapter: `count` words that
+each leave a literal, the first of them given. -/
+private def imageBounds : IO Unit := do
+  let programOf (count : Nat) (first : String) : String :=
+    let names := (List.range count).map fun index => s!"w{index}"
+    let words := names.zipIdx.map fun (name, index) =>
+      "{\"name\":\"" ++ name ++ "\",\"checking_state\":\"checked\",\"proof_state\":\"available\",\"program\":["
+        ++ (if index == 0 then first ++ ",{\"kind\":\"drop\"}," else "") ++ literal 1 ++ "]}"
+    let types := names.map fun name => "{\"word\":\"" ++ name ++ "\",\"type\":" ++ scheme intOutput ++ "}"
+    "{\"request_id\":\"r1\",\"checked_words\":[" ++ ",".intercalate words ++ "],\"erased_word_types\":["
+      ++ ",".intercalate types ++ "],\"entry\":\"w0\",\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}"
+  let text (length : Nat) := "{\"kind\":\"lit\",\"value\":{\"type\":\"text\",\"value\":\"" ++ "".pushn 'a' length ++ "\"}}"
+  expectContains "4097 words are refused" (programOf 4097 (literal 1))
+    "the program has 4097 words once compiled, and an image holds at most 4096"
+  -- The image holds a text's own bytes, so 1,000,000 of them fit in the
+  -- 1,048,576, and a text of 1,048,576 leaves no room for the program.
+  expectContains "a program of just under 1 MiB is compiled" (programOf 1 (text 1000000)) "\"status\":\"success\""
+  expectContains "a text of 1 MiB leaves no room for the program" (programOf 1 (text 1048576))
+    "and the VM loads at most 1048576"
+
 private def mangleWitnesses : IO Unit := do
   let check (name expected : String) : IO Unit :=
     match Lowering.mangle name with
@@ -393,6 +413,7 @@ private def targetBoundTests : IO Unit := do
 def main : IO Unit := do
   encodingWitnesses
   admissionWitnesses
+  imageBounds
   mangleWitnesses
   wordTypeWitnesses
   entrySelectionTests

@@ -58,7 +58,9 @@ What works, and where to check it:
   that opens a word must bind its inputs in stack-effect order.
   A word can take or return a quotation, declared in its stack effect
   (`f:[ x:Int -- y:Int ]`), so `each`, `fold` and `map-int` are ordinary
-  words (`examples/programs/callbacks.firth`).
+  words (`examples/programs/callbacks.firth`). A word can bind type variables
+  (`forall ρ T;`) and be used at every type its body allows
+  (`examples/programs/generic-seqs.firth`).
 - **Diagnostics.** The checker reports the first error in each word it
   checks, not just the first in the program, and names the word. Where it
   can, a hint states an edit the checker has applied and rechecked. A

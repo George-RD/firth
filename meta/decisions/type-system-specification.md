@@ -34,6 +34,11 @@ and a quotation is monomorphic at each use, so this adds no higher-rank
 polymorphism. `dec.linear-quotation-parameters` says what `^linear` means on
 such a parameter.
 
+Amended by `dec.generic-words`: a word may also bind type variables in its
+`forall`. They are quantified at the word only, like rows, and each use
+becomes an ordinary word whose scheme quantifies rows alone, so what this
+decision says of dictionary word schemes holds of every word the kernel sees.
+
 Optional refinements attach only after erased effects are inferred. They use the
 accepted typed predicate registry and specification-predicate contract, produce
 logical obligations, and erase to no kernel instruction. Unsupported evidence

@@ -1,0 +1,2 @@
+import "words.firth";
+: main (forall ρ; ρ w:World^linear -- ρ w:World^linear v:World^linear) both ;

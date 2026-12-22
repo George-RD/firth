@@ -16,6 +16,11 @@ A program declares records and variants and takes them apart with `match`
   types (a tree, a list), a record in a sequence, a sequence in a record and
   a record in a quotation. The parser, name reservation and declaration
   checks of closed PRs #261 and #263 are reused where they fit.
+- A declared type may not have the form of a type variable, one capital
+  letter with only digits after it (`dec.generic-words` point 1): `record T
+  { ... }` and `variant A1 { ... }` are refused with
+  `firth.type.reserved-type-name`, each with a planted case, and `record Tx
+  { ... }` is accepted.
 - The generated operations `R.pack`, `R.unpack`, `R.f`, `R.set-f` and `V.c`
   lower to the data primitives of `todo.first-class-data`. A record value is
   one stack slot and can be bound to a local.

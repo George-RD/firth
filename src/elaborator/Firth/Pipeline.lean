@@ -13,10 +13,22 @@ structure CheckedWord where
   scheme : Scheme
   program : KernelProgram
   warnings : List LintWarning := []
+  /-- The calls of generic words and primitives in `program`, which still
+  names them as the source does until `monomorphise` names their instances. -/
+  sites : List Site := []
+  /-- For a generic word, its type variables that must stand for types whose
+  values may be copied, and where it copies or drops one. -/
+  needs : List Need := []
+  /-- The word's stack effect in the source. -/
+  boundary : Span := emptySpan
   deriving Repr, BEq
 
+/-- The checked words of a file. As `elaborateWith` leaves it, `words` holds
+the generic words too, each checked once for every type; `monomorphise` moves
+those to `generic` and puts their instances in their place. -/
 structure CheckedProgram where
   words : List CheckedWord
+  generic : List CheckedWord := []
   deriving Repr, BEq
 
 inductive PipelineDiagnostic where
@@ -81,10 +93,17 @@ private def signatureOfEffect (effect : StackEffect) : Signature :=
   let shapes (items : List StackItem) := (items.filter fun
     | .value .. => true
     | .row .. => false).reverse.map (shapeOfItem (rowOfItems effect.input))
+  let variables (items : List StackItem) := items.reverse.filterMap fun
+    | .value _ { tree := .name written _, .. } _ =>
+        some (if isTypeVariable written then some written else none)
+    | .value .. => some none
+    | .row .. => none
   { input := signatureUsages effect.input.reverse
     output := signatureUsages effect.output.reverse
     inputShapes := shapes effect.input
     outputShapes := shapes effect.output
+    inputVariables := variables effect.input
+    outputVariables := variables effect.output
     rowPreserving := signatureRows effect.input == signatureRows effect.output
     closed := (signatureRows effect.input).isEmpty }
 
@@ -283,8 +302,8 @@ private def withFirstMisfed (config : PipelineConfig) (source : String)
              ifAccount := none } else
     let primitive := account.operation.startsWith "`prim "
     let wanted := account.inputs.map (·.type)
-    let got ← account.types.mapM fun (type : Option AType) => type.filter (·.isConcrete)
-    if !wanted.all (·.isConcrete) then none else
+    let got ← account.types.mapM fun (type : Option AType) => type.filter (·.isKnown)
+    if !wanted.all (·.isKnown) then none else
     let stack (types : List AType) : AStack := types.foldl AStack.snoc (.row (.mvar 0))
     pure { diagnostic with
       code := if primitive then "firth.type.primitive-input-mismatch" else "firth.type.word-input-mismatch"
@@ -450,7 +469,7 @@ all plain types or do not fit. -/
 private def reordering (wanted got : List AType) (names labels texts : List String) :
     Option (List Nat × List (List String)) :=
   do
-    if !(wanted ++ got).all (·.isConcrete) then none else
+    if !(wanted ++ got).all (·.isKnown) then none else
     let sameType (value input : Nat) : Bool :=
       match got[value]?, wanted[input]? with
       | some value, some input => value.sameShown input
@@ -517,7 +536,7 @@ private def withCallAccount (config : PipelineConfig) (source : String)
         -- (`?t27`) where the walk does, from the local or input it is.
         let got := (present.drop (present.length - wanted.length)).zip account.types |>.map fun
           | (type, walked) =>
-              if type.isConcrete then type else (walked.filter (·.isConcrete)).getD type
+              if type.isKnown then type else (walked.filter (·.isKnown)).getD type
         let names := account.inputs.map fun input => input.name.getD ""
         reordering wanted got names account.values (ranges.map fun (a, b) => collapse (bytesText source a b))
       let edit : Option CallEdit := do
@@ -1352,7 +1371,8 @@ private inductive WordOutcome where
 say whose effect it is in. Other refusals of the effect are left as they are. -/
 private def namedUnknownType (word : WordDefinition) (diagnostic : StackEffect.Diagnostic) :
     StackEffect.Diagnostic :=
-  if diagnostic.code == "firth.type.unknown-type" then { diagnostic with word := some word.name }
+  if ["firth.type.unknown-type", "firth.type.unbound-type-variable",
+      "firth.type.undetermined-type-variable"].contains diagnostic.code then { diagnostic with word := some word.name }
   else diagnostic
 
 /-- One word, stage by stage, as the whole-program pipeline would check it:
@@ -1398,15 +1418,44 @@ private def checkWord (config : PipelineConfig) (source : String)
   match schemeIn typing word.effect with
   | .error diagnostic => .refused [.stackEffect (namedUnknownType word diagnostic)]
   | .ok declared =>
-  match check typing declared erased.program word.effect.span with
+  match checkSites typing declared erased.program word.effect.span with
   | .error diagnostic =>
       explained (.stackEffect (withFirstMisfed config source words { diagnostic with word := some word.name }))
-  | .ok _ =>
+  | .ok found =>
       .checked
         { name := word.name
           scheme := declared
           program := erased.program
-          warnings := erased.warnings }
+          warnings := erased.warnings
+          sites := found.sites
+          needs := found.needs
+          boundary := word.effect.span }
+
+/-- The generic words of a file that call themselves, directly or through
+others, at a type that grows each time: a report at each call on such a path
+that passes on neither a type variable as it is nor a type with none. Every
+other path comes back to a finite number of instances. All a generic word's
+callers are in its own file or in files that import it, and imports have no
+cycles, so each file can be checked alone. -/
+private def growingCalls (words : List CheckedWord) : List PipelineDiagnostic :=
+  let generic := words.filter (·.scheme.isGeneric)
+  let calls (name : String) : List String :=
+    ((generic.find? (·.name == name)).map fun word =>
+      (word.sites.map (·.callee)).eraseDups.filter fun callee => generic.any (·.name == callee)).getD []
+  let rec reach (fuel : Nat) (seen frontier : List String) : List String :=
+    match fuel, frontier with
+    | 0, _ | _, [] => seen
+    | fuel + 1, _ =>
+        let next := (frontier.flatMap calls).eraseDups.filter (!seen.contains ·)
+        reach fuel (seen ++ next) next
+  generic.flatMap fun word => word.sites.filterMap fun site => do
+    let (name, type) ← site.types.find? fun (_, type) => type.hasVariable && !(type matches .var _)
+    if !(site.callee == word.name ||
+        (reach generic.length [] [site.callee]).contains word.name) then none else
+    some (.stackEffect { code := TypeArgumentReason.growing.code, primary := site.span, state := .empty
+                         subject := some site.callee, word := some word.name
+                         typeArgument := some { callee := site.callee, typeVariable := name, type := some type
+                                                reason := .growing } })
 
 /-- The environments the words are checked in: each word's declared effect,
 for erasure and for typing, and the words whose effect is no type scheme. -/
@@ -1555,7 +1604,10 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
                     else .assumes word.name named edits diagnostic
               | .skipped callee span => [.unchecked word.name callee span]
               | .checked _ => []
-          let tail := (stop.map PipelineDiagnostic.parse).toList ++
+          let growing := growingCalls (outcomes.filterMap fun
+            | .checked word => some word
+            | _ => none)
+          let tail := growing ++ (stop.map PipelineDiagnostic.parse).toList ++
             (checkExports file.declarations).map PipelineDiagnostic.parse
           if !(errors ++ tail).isEmpty then .failure (errors ++ tail)
           else if words.isEmpty then

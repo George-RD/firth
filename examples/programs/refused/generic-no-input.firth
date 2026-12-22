@@ -1,0 +1,2 @@
+\ No input mentions `T`, so no call could say what it is.
+: nothing (forall ρ T; ρ -- ρ f:[ x:T -- ]) [ drop ];

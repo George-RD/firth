@@ -1,0 +1,4 @@
+\ Both inputs of `first` have the type `T`, and here they differ.
+: first (forall ρ T; ρ a:T b:T -- ρ a:T) drop;
+
+: main (forall ρ; ρ -- ρ a:Int) 1 true first;

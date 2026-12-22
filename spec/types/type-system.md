@@ -26,7 +26,8 @@ operation.
 ### 1.1 Kinds and usage
 
 Firth has declared nominal value sorts and a distinct kind for stack-row
-variables. Value sorts are not word-level type variables in v0.1. Usage is
+variables. A word may also bind type variables, which the elaborator replaces
+by types before the kernel sees the word (section 3.3). Usage is
 not a coercion or a subtyping relation.
 
 ```text
@@ -68,11 +69,12 @@ anchors while retaining the bottom-to-top order of the kernel stack. The right
 side is the top of the stack.
 
 ```text
-stack-effect ::= "(" [ "forall" row-name { row-name } ";" ]
+stack-effect ::= "(" [ "forall" binder { binder } ";" ]
                  stack-items "--" stack-items ")"
+binder       ::= row-name | type-variable
 stack-items  ::= [ stack-item { stack-item } ]
 stack-item   ::= row-name | ( word-name ":" type-expression )
-type-expression ::= ( type-name | quotation-type ) [ usage ] [ refinement-set ]
+type-expression ::= ( type-name | type-variable | quotation-type ) [ usage ] [ refinement-set ]
 quotation-type ::= "[" quotation-items "--" quotation-items "]"
 usage        ::= "^many" | "^linear"
 ```
@@ -87,8 +89,8 @@ type around it when nested (`dec.quotation-parameter-rows`).
 
 Every row variable occurring in a source effect must be bound by its `forall`
 clause, and the surface parser enforces row-tail position and rejects
-`firth.type.invalid-signature` for a misplaced row. The `forall` clause is
-omitted only when no row variable occurs. Internally every word has an explicit
+`firth.type.invalid-signature` for a misplaced row. The `forall` clause may be
+omitted only when neither a row variable nor a type variable occurs. Internally every word has an explicit
 prenex scheme. Row variables are quantified only at word or primitive scheme
 boundaries, never inside a quotation type. A local quotation is checked at one
 monomorphic instantiation.
@@ -331,6 +333,38 @@ in its stack effect. A local callback quotation is not
 re-generalised for each invocation. These restrictions preserve decidable
 inference and avoid higher-rank quotation polymorphism.
 
+### 3.3 Words with type variables
+
+A word may bind type variables with its rows (`dec.generic-words`):
+
+```text
+apply : forall ρ T U; ρ T [ρ T -> ρ U]^linear -- ρ U
+```
+
+The kernel has no such words. The elaborator checks the word once with each
+variable `T` rigid: it unifies only with itself, and so does its usage, except
+that a `T` may be used where a `many` value is needed (it is copied, dropped,
+captured by a branch of an `if`, or by a quotation declared `many`). Then `T`
+is recorded as having to be `many`. The usage of each `^linear` quotation
+input is rigid too, and is `linear` for every rule of section 3
+(`dec.linear-quotation-parameters`).
+
+A call instantiates the variables afresh, like the rows, and unification with
+the stack decides them. Once the calling word is checked, each must be a type
+of data, `World`, or a type over the calling word's own variables, with its own
+usage: `linear` for `World` and `many` for data. `Int^linear`, and `World`
+declared `many`, are refused. Where the word called needs `T` to be `many`, itself or through a word it hands `T` to,
+`World` is refused.
+
+After every file of a program is checked, each choice of types and usages that
+the words without variables reach becomes a dictionary word, named as in
+`apply[Int,Bool,^many]`, whose type quantifies rows only. Every word that names
+one is compared with its source, from which only the names of called words and
+primitives may differ, and is checked again by the rules above. On a path by which a word reaches
+itself, each type passed on must be a variable of the caller or have none, so
+the number of instances is finite. Whether a word is accepted does not depend
+on the words that call it.
+
 ## 4. Refinement checking and compatibility
 
 Refinement checking runs after the erased stack effect has been inferred and
@@ -390,7 +424,17 @@ own contracts.
 | `firth.type.callback-mismatch` | a word is given a quotation that takes or leaves other values than the word declares for that parameter |
 | `firth.type.callback-changes-stack` | a word is given a quotation that changes the stack below the values the word gives it |
 | `firth.linearity.callback-captures-linear` | a word that declares a `many` quotation is given one that captured a linear value |
-| `firth.linearity.callback-not-linear` | a word that declares a `^linear` quotation is given a `many` one (until words have usage instances) |
+| `firth.type.unbound-type-variable` | a stack effect uses a type variable its `forall` does not bind |
+| `firth.type.undetermined-type-variable` | a type variable is in none of the word's inputs |
+| `firth.type.undetermined-type-argument` | nothing at a call says what a type variable of the word called, or of a primitive, is |
+| `firth.type.conflicting-type-argument` | two inputs of a call need different types for one type variable |
+| `firth.type.quotation-type-argument` | a call would have a quotation's type for a type variable |
+| `firth.type.non-data-type-argument` | a call would have for a type variable a type that makes one of the callee's no type, as `Text` in `Seq T` |
+| `firth.linearity.type-argument-usage` | a call would have a type for a type variable with a usage that is not its own, as `Int^linear` or a `World` that is not `linear` |
+| `firth.linearity.type-argument-copied` | a call has `World` for a type variable of a word that copies or drops the value, itself or through another word |
+| `firth.type.polymorphic-recursion` | a generic word reaches itself again at a type that grows |
+| `firth.type.instance-limit` | a program needs more than 4096 instances |
+| `firth.internal.instance-recheck` | an instance, or a word that calls one, was refused although the word in the source was accepted: a defect of the elaborator |
 | `firth.type.branch-mismatch` | `if` branch effects differ |
 | `firth.type.stack-underflow` | an atom lacks a required stack entry |
 | `firth.type.unknown-literal` | a literal has no declaration in `Γ` |

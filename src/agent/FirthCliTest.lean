@@ -197,6 +197,48 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "check --json success" ["check", "--json", "examples/mvp/double.firth"] 0
     (stdout := some "{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"main\"]}\n")
 
+/-- Generic words of an imported file (`dec.generic-words`): what `check` and
+`run` say names the word the source has, never an instance alone. -/
+private def generics (counter : IO.Ref Nat) : IO Unit := do
+  let dir := "src/agent/cli-fixtures/generic/"
+  let _ ← expectRun counter "check a library of generic words alone" ["check", dir ++ "words.firth"] 0
+    (stdout := some (dir ++ "words.firth: ok (3 generic words checked, 0 warnings)\n"))
+  -- `both` is used at `Bool` and `keep` at `Int`; `helper` is not used.
+  let _ ← expectRun counter "an unknown entry of a library of generic words" ["run", dir ++ "words.firth", "--entry", "nope"] 64
+    (stdout := some "") (stderr := some "firth: unknown entry word `nope`; every word the program defines is generic, and one is compiled only where another word calls it\nRun `firth help` for usage.\n")
+  let _ ← expectRun counter "check a program that imports generic words" ["check", dir ++ "main.firth"] 0
+    (stdout := some (dir ++ "main.firth: ok (1 word checked and compiled, 3 generic words checked and compiled as 2 instances, 0 warnings)\n"))
+  let _ ← expectRun counter "check --json lists generic words by name" ["check", "--json", dir ++ "main.firth"] 0
+    (stdout := some "{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"main\",\"both\",\"keep\",\"helper\"]}\n")
+  let _ ← expectRun counter "run a program that imports generic words" ["run", dir ++ "main.firth",
+    "--entry", "main", "--stack", "[7, true]"] 0 (stdout := some "[true, true, 7]\n")
+  let _ ← expectRun counter "run a generic word" ["run", dir ++ "main.firth", "--entry", "keep", "--stack", "[7]"] 64
+    (stdout := some "") (stderr := some "firth: `keep` is generic: it is compiled for the types a word calls it with, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... keep ... ;`\nRun `firth help` for usage.\n")
+  let _ ← expectRun counter "run an unknown entry beside generic words" ["run", dir ++ "main.firth", "--entry", "nope"] 64
+    (stdout := some "") (stderr := some "firth: unknown entry word `nope`; the program defines `main`\nRun `firth help` for usage.\n")
+  -- `both` is characters 72 to 75; `dup` is character 41 of line 2.
+  let _ ← expectRun counter "check a world given to an imported word that copies it" ["check", dir ++ "copies.firth"] 65
+    (stdout := some (lines [
+      dir ++ "copies.firth:2:72: error: `both` in `main` is used with `World^linear` for its `T`, but `both` copies or drops a value of that type (words.firth:2:41), and a `World^linear` value must be used exactly once.",
+      " 2 | : main (forall ρ; ρ w:World^linear -- ρ w:World^linear v:World^linear) both ;",
+      "   |                                                                        ^^^^",
+      "  word: main",
+      "  hint: Use a word that passes the value on exactly once on every path, or keep the `World^linear` value on the stack and let a quotation work on it there.",
+      "  code: firth.linearity.type-argument-copied",
+      "",
+      dir ++ "copies.firth: refused (1 error)"]))
+  let _ ← expectRun counter "check a generic word the compiler refuses" ["check", dir ++ "deep.firth"] 65
+    (stdout := some (lines [
+      dir ++ "deep.firth: error: the compiler refused `deep`, compiled as `deep[Int]`: target admission bound exceeded: quotation nesting depth 33 exceeds the target bound of 32",
+      "  word: deep",
+      "  code: firth.compile.target-bound-exceeded",
+      "",
+      dir ++ "deep.firth: refused (1 error)"]))
+  -- Planted: a generic word no word calls, wrong for every type but `Int`.
+  let unused ← expectRun counter "check an unused generic word with an error" ["check", dir ++ "unused.firth"] 65
+  expectThat counter "the error is in the generic word"
+    (unused.stdout.startsWith (dir ++ "unused.firth:1:39: error: `prim +` in `next` takes Int, Int")) unused.stdout
+
 /-- `firth run`. -/
 private def runs (counter : IO.Ref Nat) : IO Unit := do
   let root ← checkoutRoot
@@ -1083,7 +1125,7 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "program: one byte more is refused by the compiler"
     (ran.status == 65 && ran.stdout == "0\nimage is 1048577 bytes\n") s!"{ran.status} {ran.stdout}"
   -- Scripted worlds.
-  for name in ["echo", "line-count", "copy", "wc", "decimal", "cat-list"] do
+  for name in ["echo", "line-count", "copy", "wc", "decimal", "cat-list", "underline"] do
     let _ ← expectRun counter s!"test examples/io/{name}" ["test", s!"examples/io/{name}.firth"] 0
   let planted ← expectRun counter "test planted worlds" ["test", "src/agent/cli-fixtures/world-planted.cases.json"] 66
   for line in [
@@ -1619,6 +1661,7 @@ private def excerpts (counter : IO.Ref Nat) : IO Unit := do
 def main : IO UInt32 := do
   let counter ← failures
   diagnosticTexts counter
+  generics counter
   runs counter
   tests counter
   vmProcesses counter
