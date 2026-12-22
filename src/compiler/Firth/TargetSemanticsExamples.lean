@@ -17,6 +17,7 @@ partial def renderData : Firth.Interpreter.Literal → String
   | .unit => "unit"
   | .text bytes => s!"text{bytes}"
   | .seq element items => s!"{element.render}{items.map renderData}"
+  | .node type case fields => s!"{type}.{case}[{", ".intercalate (fields.map renderData)}]"
 
 def render : Value → String
   | .int value => toString value

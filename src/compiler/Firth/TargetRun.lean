@@ -133,7 +133,7 @@ private def hexBytes (context : String) (text : String) : Except String ByteArra
 /-- A data value in its portable form, as a target value. Its integers must be
 `i64`. -/
 private def decodeLiteral (context : String) (json : Json) : Except String Value := do
-  let literal ← Firth.Agent.decodeLiteral context json
+  let literal ← Firth.Agent.decodeLiteral [] context json
   if !literal.inRange then err s!"{context}: integer outside the signed 64-bit range"
   pure (writeLiteral literal)
 
@@ -351,7 +351,7 @@ private def jsonInt (value : Int) : Json := Json.num (JsonNumber.fromInt value)
 private def jsonNat (value : Nat) : Json := jsonInt value
 
 private def literalJson (literal : Firth.Interpreter.Literal) : Json :=
-  Json.mkObj [("kind", "literal"), ("literal", Firth.Agent.literalJson literal)]
+  Json.mkObj [("kind", "literal"), ("literal", Firth.Agent.literalJson [] literal)]
 
 private def jsonObject (members : List (String × Json)) : Json := Json.mkObj members
 

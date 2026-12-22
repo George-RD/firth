@@ -165,60 +165,60 @@ private def nestedCases : List Case := [
 private def failingNested (gamma : Gamma) : List Prim :=
   ((nestedCases.filter fun test => !test.holds gamma).map (·.key)).eraseDups
 
-#guard failingNested standardGamma == []
+#guard failingNested (standardGamma []) == []
 
 /-- The keys whose cases do not all hold. -/
 private def failing (gamma : Gamma) : List Prim :=
   (surfacePrimitives.map (·.2)).filter fun key =>
     !(cases.filter (·.key == key)).all (·.holds gamma)
 
-#guard failing standardGamma == []
+#guard failing (standardGamma []) == []
 
 -- Every data primitive a program can name has a case, and every case is of one.
 #guard surfacePrimitives.all fun (_, key) => key matches .io _ || cases.any (·.key == key)
 #guard cases.all fun test => surfacePrimitives.any (·.2 == test.key)
 
 -- Too few arguments, or one of another type, is no input.
-#guard surfacePrimitives.all fun (_, key) => (standardGamma.primitive key).any fun specification =>
+#guard surfacePrimitives.all fun (_, key) => ((standardGamma []).primitive key).any fun specification =>
   specification.inputs.isEmpty || (specification.delta []).isNone
-#guard ((standardGamma.primitive (.int .add)).bind (·.delta [int 1, bool true])).isNone
-#guard ((standardGamma.primitive (.seq .len .int)).bind (·.delta [bools [true]])).isNone
+#guard (((standardGamma []).primitive (.int .add)).bind (·.delta [int 1, bool true])).isNone
+#guard (((standardGamma []).primitive (.seq .len .int)).bind (·.delta [bools [true]])).isNone
 
-#guard ((standardGamma.primitive (.seq .len .int)).bind (·.delta [texts []])).isNone
-#guard ((standardGamma.primitive (.seq .push .text)).bind (·.delta [int 1, texts []])).isNone
+#guard (((standardGamma []).primitive (.seq .len .int)).bind (·.delta [texts []])).isNone
+#guard (((standardGamma []).primitive (.seq .push .text)).bind (·.delta [int 1, texts []])).isNone
 
-/- The grammar has more keys than `Γ`: the operations on declared types, which
-`todo.first-class-data` still has to give a meaning, a family at such a type,
-and names that are no key. -/
+/- Without its declaration a type has no operation, a family has none at it,
+and `Γ` has no primitive for a name that is no key
+(`FirthDeclaredDataTest.lean` has the declared types). -/
 #guard [PrimKey.node .make "Request" 0, .node (.get 0) "Request" 0,
   .node (.put 0) "Request" 0, .caseOf "Request", .seq .at (.named "Request"),
   .seq .empty (.seq (.named "Request")), .eq (.named "Request"), .named "+", .named "int.add"].all
-    fun key => (standardGamma.primitive key).isNone
+    fun key => ((standardGamma []).primitive key).isNone
 
 /-! ### Planted bugs -/
 
 /-- `standardGamma` with `key` answered by `found`. -/
 private def planted (key : Prim) (found : Option PrimitiveSpec) : Gamma :=
-  { standardGamma with
-    primitive := fun other => if other = key then found else standardGamma.primitive other }
+  { standardGamma [] with
+    primitive := fun other => if other = key then found else (standardGamma []).primitive other }
 
 /-- A primitive that takes its two arguments the wrong way round. -/
 private def swapped (key : Prim) : Option PrimitiveSpec :=
-  (standardGamma.primitive key).map fun specification =>
+  ((standardGamma []).primitive key).map fun specification =>
     { specification with run := fun arguments => specification.run arguments.reverse }
 
 #guard [PrimKey.int .sub, .int .div, .int .mod, .cmp .lt, .cmp .le, .cmp .gt, .cmp .ge,
   .text .concat, .text .lt].all fun key => failing (planted key (swapped key)) == [key]
 
 -- One operation of a family under the key of another.
-#guard failing (planted (.int .div) (standardGamma.primitive (.int .mod))) == [.int .div]
-#guard failing (planted (.cmp .ge) (standardGamma.primitive (.cmp .gt))) == [.cmp .ge]
-#guard failing (planted (.bool .or) (standardGamma.primitive (.bool .and))) == [.bool .or]
+#guard failing (planted (.int .div) ((standardGamma []).primitive (.int .mod))) == [.int .div]
+#guard failing (planted (.cmp .ge) ((standardGamma []).primitive (.cmp .gt))) == [.cmp .ge]
+#guard failing (planted (.bool .or) ((standardGamma []).primitive (.bool .and))) == [.bool .or]
 
 -- The same for the families at nested types.
 #guard [PrimKey.seq .concat .text, .seq .concat .bool].all fun key =>
   failingNested (planted key (swapped key)) == [key]
-#guard failingNested (planted (.seq .at .text) (standardGamma.primitive (.seq .at .int))) ==
+#guard failingNested (planted (.seq .at .text) ((standardGamma []).primitive (.seq .at .int))) ==
   [.seq .at .text]
 
 /- A registry that takes a sequence at its word types one with an item of
@@ -226,23 +226,23 @@ another type, and its programs go wrong: `prim seq.at[Text]` on a `Seq Text`
 that holds an integer finds no text. `standardGamma` gives such a sequence no
 type. -/
 private def shallowGamma : Gamma :=
-  { standardGamma with literalType := fun literal => some (.data literal.dataType) }
+  { standardGamma [] with literalType := fun literal => some (.data literal.dataType) }
 
 private def mixed : Literal := .seq .text [.text [97], .int 1]
 
 #guard shallowGamma.literalType mixed == some (.data (.seq .text))
-#guard ((standardGamma.primitive (.seq .at .text)).bind (·.delta [int 1, .literal mixed])) ==
+#guard (((standardGamma []).primitive (.seq .at .text)).bind (·.delta [int 1, .literal mixed])) ==
   some [int 1]
-#guard standardGamma.literalType mixed == none
-#guard standardGamma.literalType (.seq (.seq .text) [mixed]) == none
-#guard standardGamma.literalType (.seq (.seq .int) [.boolSeq []]) == none
-#guard standardGamma.literalType (.seq (.named "Request") []) == none
-#guard standardGamma.literalType (.seq (.seq .int) [.intSeq []]) == some (.data (.seq (.seq .int)))
+#guard (standardGamma []).literalType mixed == none
+#guard (standardGamma []).literalType (.seq (.seq .text) [mixed]) == none
+#guard (standardGamma []).literalType (.seq (.seq .int) [.boolSeq []]) == none
+#guard (standardGamma []).literalType (.seq (.named "Request") []) == none
+#guard (standardGamma []).literalType (.seq (.seq .int) [.intSeq []]) == some (.data (.seq (.seq .int)))
 
 /-! ### Runs -/
 
 private def runs (program : Program) : Option Stack :=
-  match run standardGamma emptyDictionary defaultCosts 8 { stack := [], program } with
+  match run (standardGamma []) emptyDictionary defaultCosts 8 { stack := [], program } with
   | .terminal { stack, program := .empty } _ _ => some stack
   | _ => none
 
@@ -253,7 +253,7 @@ private def runs (program : Program) : Option Stack :=
   (.cons (.prim (.seq .push .bool)) (.cons (.prim (.seq .len .bool)) .empty)))) == some [int 1]
 
 /- A fault is a stuck configuration at the primitive, not fuel running out. -/
-#guard match run standardGamma emptyDictionary defaultCosts 8
+#guard match run (standardGamma []) emptyDictionary defaultCosts 8
     { stack := [], program :=
         .cons (.lit (.int 7)) (.cons (.lit (.int 0)) (.cons (.prim (.int .div)) .empty)) } with
   | .stuck { stack := [.literal (.int 0), .literal (.int 7)], program := .cons (.prim (.int .div)) .empty } _ _ => true

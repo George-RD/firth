@@ -30,7 +30,7 @@ theorem isInt64_iff (n : Int) : Target.isInt64 n = true ↔ InInt64 n := by
   omega
 
 def sprim (key : PrimKey) (s : List SValue) : Option (List SValue) :=
-  (standardGamma.primitive key).bind fun spec => spec.delta s
+  ((standardGamma []).primitive key).bind fun spec => spec.delta s
 
 def tprim (key : PrimKey) (s : List TValue) : Option (List TValue) :=
   match validate (.prim key) s [] [] with
@@ -49,14 +49,14 @@ def PrimAgree (W : Bool) (M : List (String × String)) (key : PrimKey) (s : List
 /-- A literal and the value that stands for it: the target reads the literal
 back, and it is well typed and in range. -/
 theorem readLiteral_rel {W M literal value} (h : ValRel W M (.literal literal) value) :
-    readLiteral value = some literal ∧ literal.WellTyped ∧ literal.InRange := by
+    readLiteral value = some literal ∧ literal.WellTyped [] ∧ literal.InRange := by
   cases h with
   | int range => exact ⟨rfl, by simp, Literal.inRange_int.mpr ((isInt64_iff _).mp range)⟩
   | bool => exact ⟨rfl, by simp, by simp⟩
   | data _ typed range => exact ⟨rfl, typed, range⟩
 
 /-- A well-typed literal in range has a target value, which stands for it. -/
-theorem writeLiteral_rel {W M} {literal : Literal} (typed : literal.WellTyped)
+theorem writeLiteral_rel {W M} {literal : Literal} (typed : literal.WellTyped [])
     (range : literal.InRange) : ValRel W M (.literal literal) (writeLiteral literal) := by
   cases literal with
   | int => exact .int ((isInt64_iff _).mpr (Literal.inRange_int.mp range))
@@ -64,7 +64,7 @@ theorem writeLiteral_rel {W M} {literal : Literal} (typed : literal.WellTyped)
   | _ => exact .data rfl typed range
 
 theorem writeLiterals_rel {W M} : ∀ {literals : List Literal},
-    (∀ literal ∈ literals, literal.WellTyped) → (∀ literal ∈ literals, literal.InRange) →
+    (∀ literal ∈ literals, literal.WellTyped []) → (∀ literal ∈ literals, literal.InRange) →
     ListRel (ValRel W M) (literals.map .literal) (literals.map writeLiteral)
   | [], _, _ => .nil
   | literal :: _, typed, range =>
@@ -75,7 +75,7 @@ theorem writeLiterals_rel {W M} : ∀ {literals : List Literal},
 theorem readLiterals_rel {W M a a'} (h : ListRel (ValRel W M) a a') :
     readLiterals a' = literals? a ∧
       ∀ literals, literals? a = some literals →
-        ∀ literal ∈ literals, literal.WellTyped ∧ literal.InRange := by
+        ∀ literal ∈ literals, literal.WellTyped [] ∧ literal.InRange := by
   induction h with
   | nil => exact ⟨rfl, by rintro _ ⟨⟩ _ ⟨⟩⟩
   | @cons value value' values values' head _ ih =>
@@ -205,7 +205,7 @@ theorem tprim_short {key : PrimKey} {kinds : List Kind} {s : List TValue}
 
 /-! ## Agreement -/
 
-theorem data_agree {W M key primitive s s'} (found : dataPrim key = some primitive)
+theorem data_agree {W M key primitive s s'} (found : dataPrim [] key = some primitive)
     (hs : ListRel (ValRel W M) s s') : PrimAgree W M key s s' := by
   have sound := Firth.Interpreter.dataPrim_sound found
   have hs1 : sprim key s = primitive.toSpec.delta s := by
@@ -265,7 +265,7 @@ theorem data_agree {W M key primitive s s'} (found : dataPrim key = some primiti
             simp only [tprim, checked, run, computed]
 
 theorem io_agree {W M op s s'} (hs : ListRel (ValRel W M) s s') : PrimAgree W M (.io op) s s' := by
-  have sound := Firth.Interpreter.ioPrim_sound op
+  have sound := Firth.Interpreter.ioPrim_sound (decls := []) op
   have hs1 : sprim (.io op) s = (ioPrim op).toSpec.delta s := rfl
   have known : primitiveInputs (.io op) = some ((ioPrim op).inputs.map .data ++ [.world]) := rfl
   have run : primitiveDelta (.io op) s' =
@@ -319,7 +319,7 @@ theorem io_agree {W M op s s'} (hs : ListRel (ValRel W M) s s') : PrimAgree W M 
             · simp only [List.append_assoc, List.singleton_append]
               exact listRel_append related (.cons (.world (allowed _ _ literals)) relRest)
 
-theorem prim_agree {W M key s s'} (known : (standardGamma.primitive key).isSome)
+theorem prim_agree {W M key s s'} (known : ((standardGamma []).primitive key).isSome)
     (hs : ListRel (ValRel W M) s s') : PrimAgree W M key s s' := by
   simp only [standardGamma, Firth.Interpreter.standardPrimitive] at known
   split at known

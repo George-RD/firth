@@ -53,7 +53,7 @@ private def usage : Json → Except String Usage
   | .str "many" => pure .many | .str "linear" => pure .linear | _ => err "invalid usage"
 
 private def literal (value : Json) : Except String Literal :=
-  Firth.Agent.decodeLiteral "literal" value
+  Firth.Agent.decodeLiteral [] "literal" value
 
 mutual
   /-- Decodes the canonical JSON encoding of a kernel program.
@@ -275,7 +275,7 @@ mutual
   private def atomsJson (states : Bool) : Program → List String
     | .empty => [] | .cons head tail => atomJson states head :: atomsJson states tail
   private def atomJson (states : Bool) : Atom → String
-    | .lit value => obj [("kind", quote "lit"), ("value", (Firth.Agent.literalJson value).compress)]
+    | .lit value => obj [("kind", quote "lit"), ("value", (Firth.Agent.literalJson [] value).compress)]
     | .push value => obj [("kind", quote "push"), ("value", valueJson states value)]
     | .quotation body => obj [("kind", quote "quotation"), ("body", programJson states body)]
     | .dup => obj [("kind", quote "dup")] | .drop => obj [("kind", quote "drop")] | .swap => obj [("kind", quote "swap")]
@@ -286,7 +286,7 @@ mutual
     | .word name => obj [("kind", quote "word"), ("name", quote name)]
     | .prim key => obj [("kind", quote "prim"), ("name", quote key.render)]
   private def valueJson (states : Bool) : Value → String
-    | .literal value => obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson value).compress)]
+    | .literal value => obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson [] value).compress)]
     | .quotation body usage => obj [("kind", quote "quotation"), ("body", programJson states body),
         ("usage", quote (match usage with | .many => "many" | .linear => "linear"))]
     | .world state => obj (("kind", quote "world") ::

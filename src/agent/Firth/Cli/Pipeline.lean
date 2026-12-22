@@ -180,7 +180,7 @@ def compile (loaded : Loaded) (elaboration : Json) (entry requestId : String) : 
 
 /-- A data value on a portable stack. -/
 private def portable (value : Interpreter.Literal) : Json :=
-  Json.mkObj [("kind", .str "literal"), ("literal", Firth.Agent.literalJson value)]
+  Json.mkObj [("kind", .str "literal"), ("literal", Firth.Agent.literalJson [] value)]
 
 /-- The most values a starting stack may hold: the VM refuses more than 4096
 initial values before the run (`target-spec.md`, its 4096-value limit) and
@@ -238,14 +238,14 @@ def initialValues (values : Json) (types : List (Option Interpreter.DataType) :=
   let types := types.toArray
   let mut encoded : Array Json := #[]
   for (value, index) in items.zipIdx do
-    match Firth.Agent.readPlainData label value (types[index]?.join) with
+    match Firth.Agent.readPlainData [] label value (types[index]?.join) with
     | .ok literal => encoded := encoded.push (portable literal)
     | .error _ => .error s!"{label}: {useValues}"
   pure encoded.toList
 
 /-- The data value an encoded stack holds at one position. -/
 private def dataAt (value : Json) : Option Interpreter.Literal :=
-  (member value "literal").bind fun literal => (Firth.Agent.decodeLiteral "" literal).toOption
+  (member value "literal").bind fun literal => (Firth.Agent.decodeLiteral [] "" literal).toOption
 
 /-- The data type at each position of an encoded stack (`literal_types`). -/
 def literalTypes (stack : List Json) : List (Option Interpreter.DataType) :=
@@ -286,7 +286,7 @@ def validateInitialStack (elaboration : Json) (entry : String) (stack : List Jso
     let declared := match member expected "name", member expected "usage" with
       | some (.str name), some (.str "many") => Firth.Agent.parseSourceDataName name
       | _, _ => none
-    let read := (Firth.Agent.readPlainData "" (Firth.Agent.dataJson given) declared).toOption.getD given
+    let read := (Firth.Agent.readPlainData [] "" (Firth.Agent.dataJson [] given) declared).toOption.getD given
     if some read.dataType != declared then
       .error s!"entry {entry}: initial stack type mismatch; the input is declared as `{firthType expected}`, but the case gives `{Firth.Agent.sourceDataName given.dataType}`"
     result := result.push (portable read)

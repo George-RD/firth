@@ -100,7 +100,7 @@ example (tag : Tag) :
   rfl
 
 example (tag : Tag) :
-    ∃ step : InstrumentedStep standardPolicy standardGamma emptyDictionary defaultCosts
+    ∃ step : InstrumentedStep standardPolicy (standardGamma []) emptyDictionary defaultCosts
         { stack := [.literal tag (.int 7)], program := .cons .dup .empty, nextTag := tag + 1 }
         { stack := [.literal tag (.int 7), .literal tag (.int 7)], program := .empty,
           nextTag := tag + 1 }, True := by
@@ -116,7 +116,7 @@ example (tag : Tag) :
   intro h
   cases h
 
-example : InstrumentedStep standardPolicy standardGamma emptyDictionary defaultCosts
+example : InstrumentedStep standardPolicy (standardGamma []) emptyDictionary defaultCosts
     { stack := [.quotation 10 .empty .many, .quotation 11 .empty .many,
         .literal 12 (.bool true)],
       program := .cons .ifThenElse .empty, nextTag := 13 }
@@ -135,11 +135,11 @@ def greetWorld : Firth.World.State :=
 
 def greetedWorld : Firth.World.State := { greetWorld with stdin := [] }
 
-example : ∃ step : InstrumentedStep standardPolicy standardGamma emptyDictionary defaultCosts
+example : ∃ step : InstrumentedStep standardPolicy (standardGamma []) emptyDictionary defaultCosts
     { stack := [.world 0 greetWorld], program := .cons (.prim (.io .readAll)) .empty, nextTag := 2 }
     { stack := [.literal 2 (.text [104, 105, 10]), .world 0 greetedWorld],
       program := .empty, nextTag := 3 }, True := by
-  have contract : PrimitiveTagContract standardPolicy standardGamma (.io .readAll)
+  have contract : PrimitiveTagContract standardPolicy (standardGamma []) (.io .readAll)
       [.world 0 greetWorld] [.literal 2 (.text [104, 105, 10]), .world 0 greetedWorld] .empty
       (ioPrim .readAll).toSpec [.world greetWorld]
       [.literal (.text [104, 105, 10]), .world greetedWorld] [] [0] [] [] 2 3 :=
@@ -212,12 +212,12 @@ example : traceConsumed (quoteCallStart :: quoteCallTrace) = [1] ∧
         tag ∈ traceConsumed (quoteCallStart :: quoteCallTrace)) ∧
       0 ∉ traceConsumed (quoteCallStart :: quoteCallTrace) := by
   refine ⟨rfl, ?_⟩
-  exact exact_once_of_terminating_world_residue (policy := standardPolicy) (gamma := standardGamma)
+  exact exact_once_of_terminating_world_residue (policy := standardPolicy) (gamma := standardGamma [])
     (start := quoteCallStart) (configs := quoteCallTrace) (dictionary := emptyDictionary) (costs := defaultCosts)
     (terminal := { stack := [.world 0 (testWorld 7)], program := .empty, nextTag := 2 })
     (by simp [InstrumentedWellFormedAt, FrontierInvariant, quoteCallStart, taggedLinearTags,
       taggedLinearTagsValue, taggedLinearTagsProgram, taggedLinearTagsAtom])
-    (show InstrumentedTrace standardPolicy standardGamma emptyDictionary defaultCosts
+    (show InstrumentedTrace standardPolicy (standardGamma []) emptyDictionary defaultCosts
       quoteCallStart quoteCallTrace from ⟨.quote, .call, .push, trivial⟩)
     (.cons (.cons .single)) rfl
 
@@ -251,12 +251,12 @@ def quoteAfter : AConfig :=
   { stack := [.quotation 1 (.cons (.push (.world 0 (testWorld 7))) .empty) .linear],
     program := .empty, nextTag := 2 }
 
-example : InstrumentedTrace standardPolicy standardGamma emptyDictionary defaultCosts
+example : InstrumentedTrace standardPolicy (standardGamma []) emptyDictionary defaultCosts
     quoteBefore [quoteAfter] ∧ taggedLinearTags quoteBefore = [0] ∧
       taggedLinearTags quoteAfter = [1, 0] := by
   refine ⟨⟨.quote, trivial⟩, rfl, rfl⟩
 
-example : InstrumentedTrace standardPolicy standardGamma emptyDictionary defaultCosts
+example : InstrumentedTrace standardPolicy (standardGamma []) emptyDictionary defaultCosts
     { stack := [.quotation 1 (.cons (.push (.world 0 (testWorld 7))) .empty) .linear],
       program := .cons .call .empty, nextTag := 2 }
     [{ stack := [], program := .cons (.push (.world 0 (testWorld 7))) .empty, nextTag := 2 },
@@ -267,7 +267,7 @@ example : InstrumentedTrace standardPolicy standardGamma emptyDictionary default
         { stack := [], program := .cons (.push (.world 0 (testWorld 7))) .empty, nextTag := 2 } = [1] := by
   refine ⟨⟨.call, ⟨.push, trivial⟩⟩, rfl⟩
 
-example : InstrumentedTrace standardPolicy standardGamma emptyDictionary defaultCosts
+example : InstrumentedTrace standardPolicy (standardGamma []) emptyDictionary defaultCosts
     { stack := [.quotation 2 .empty .many, .world 0 (testWorld 7)],
       program := .cons .dip .empty, nextTag := 3 }
     [{ stack := [], program := .cons (.push (.world 0 (testWorld 7))) .empty, nextTag := 3 },
@@ -279,7 +279,7 @@ example : InstrumentedTrace standardPolicy standardGamma emptyDictionary default
         { stack := [], program := .cons (.push (.world 0 (testWorld 7))) .empty, nextTag := 3 } = [0] := by
   refine ⟨⟨.dip, ⟨.push, trivial⟩⟩, rfl, rfl⟩
 
-example : InstrumentedTrace standardPolicy standardGamma emptyDictionary defaultCosts
+example : InstrumentedTrace standardPolicy (standardGamma []) emptyDictionary defaultCosts
     { stack := [.quotation 11 .empty .linear, .quotation 10 .empty .linear],
       program := .cons .compose .empty, nextTag := 12 }
     [{ stack := [.quotation 12 .empty .linear], program := .empty, nextTag := 13 }] ∧
@@ -291,7 +291,7 @@ example : InstrumentedTrace standardPolicy standardGamma emptyDictionary default
   refine ⟨⟨.compose, trivial⟩, rfl, rfl⟩
 
 example : ∃ (dictionary : Dictionary) (run : Nat → AConfig),
-    InfiniteInstrumentedTrace standardPolicy standardGamma dictionary defaultCosts run := by
+    InfiniteInstrumentedTrace standardPolicy (standardGamma []) dictionary defaultCosts run := by
   let entry : WordEntry :=
     { type := { rowVariables := ["ρ"], input := .row "ρ", output := .row "ρ" },
       body := .cons (.word "loop") .empty }
@@ -319,7 +319,7 @@ for one, under every ownership policy. -/
 
 /-- A registry with one primitive, which copies the `World` it takes. -/
 def copyingGamma : Gamma :=
-  { standardGamma with
+  { standardGamma [] with
     primitive := fun
       | .named "copyWorld" => some
           { inputs := [.base .world .linear]
@@ -366,7 +366,7 @@ theorem copyWorld_has_no_lift (policy : PrimitiveOwnershipPolicy) :
 
 theorem example_backward_adequacy_primitive_step :
     ∃ annotatedAfter,
-      InstrumentedStep standardPolicy standardGamma emptyDictionary defaultCosts
+      InstrumentedStep standardPolicy (standardGamma []) emptyDictionary defaultCosts
         { stack := [.literal 0 (.int 3), .literal 1 (.int 4)],
           program := .cons (.prim (.int .add)) .empty, nextTag := 2 }
         annotatedAfter ∧
@@ -389,7 +389,7 @@ theorem example_backward_adequacy_primitive_step :
     exact ⟨List.nodup_nil, fun _ htag => (List.not_mem_nil htag).elim⟩
   have herases : eraseAConfig annotatedBefore = before := by
     rfl
-  have htyped : TypedConfig standardGamma emptyDictionary before := by
+  have htyped : TypedConfig (standardGamma []) emptyDictionary before := by
     refine ⟨
       .snoc (.snoc (.row "ρ") (.base .int .many)) (.base .int .many),
       .snoc (.row "ρ") (.base .int .many), ?_, ?_⟩
@@ -397,15 +397,15 @@ theorem example_backward_adequacy_primitive_step :
     · exact ProgramTyping.cons
         (AtomTyping.prim (name := .int .add) ⟨_, StackType.row, rfl, rfl, rfl⟩)
         ProgramTyping.empty
-  have hstep : HasSuccessor standardGamma emptyDictionary defaultCosts before after := by
+  have hstep : HasSuccessor (standardGamma []) emptyDictionary defaultCosts before after := by
     exact ⟨defaultCosts.primitive (.int .add), rfl⟩
   change ∃ annotatedAfter,
-    InstrumentedStep standardPolicy standardGamma emptyDictionary defaultCosts
+    InstrumentedStep standardPolicy (standardGamma []) emptyDictionary defaultCosts
       annotatedBefore annotatedAfter ∧
     eraseAConfig annotatedAfter = after ∧
     InstrumentedWellFormed annotatedAfter
   exact backward_adequacy (dictionary := emptyDictionary)
-      (policy := standardPolicy) (gamma := standardGamma)
+      (policy := standardPolicy) (gamma := standardGamma [])
       (costs := defaultCosts) (fun _ => none) hdictionary
       standardGamma_primitiveTagLift hwellformed herases htyped hstep
 
@@ -440,31 +440,31 @@ def r11RecursiveDictionary : Dictionary := fun name =>
   else none
 
 example :
-    resolveKernelProgramDependencies standardGamma r11Dictionary
+    resolveKernelProgramDependencies (standardGamma []) r11Dictionary
       (.cons (.word "one") .empty) =
       some [.word "one" r11WordType] := by
   simp [resolveKernelProgramDependencies, resolveKernelAtomDependencies,
     r11Dictionary, r11WordEntry, r11WordType]
 
 example :
-    resolveKernelProgramDependencies standardGamma r11Dictionary
+    resolveKernelProgramDependencies (standardGamma []) r11Dictionary
       (.cons (.push (.quotation (.cons (.word "one") .empty) .many)) .empty) =
       some [.word "one" r11WordType] := by
   simp [resolveKernelProgramDependencies, resolveKernelAtomDependencies,
     resolveKernelValueDependencies, r11Dictionary, r11WordEntry, r11WordType]
 
 example :
-    resolveKernelProgramDependencies standardGamma r11RecursiveDictionary
+    resolveKernelProgramDependencies (standardGamma []) r11RecursiveDictionary
       (.cons (.word "loop") .empty) =
       some [.word "loop" r11WordType] := by
   simp [resolveKernelProgramDependencies, resolveKernelAtomDependencies,
     r11RecursiveDictionary, r11WordType]
 
 def r11NoPrimitiveGamma : Gamma :=
-  { standardGamma with primitive := fun _ => none }
+  { standardGamma [] with primitive := fun _ => none }
 
 example :
-    resolveKernelProgramDependencies standardGamma emptyDictionary
+    resolveKernelProgramDependencies (standardGamma []) emptyDictionary
       (.cons (.prim (.io .readAll)) .empty) =
       some [.primitive (.io .readAll) (.snoc (.row "ρ") (.base .world .linear))
         (.snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .text .many))] := by
@@ -509,16 +509,16 @@ def reqR9Dictionary : Dictionary
   | _ => none
 
 def reqR9TypingA :
-    ProgramTyping standardGamma reqR9Dictionary reqR9EntryA.body
+    ProgramTyping (standardGamma []) reqR9Dictionary reqR9EntryA.body
       reqR9EntryA.type.input reqR9EntryA.type.output := by
   exact ProgramTyping.cons (AtomTyping.lit rfl) ProgramTyping.empty
 def reqR9TypingD :
-    ProgramTyping standardGamma reqR9Dictionary reqR9EntryD.body
+    ProgramTyping (standardGamma []) reqR9Dictionary reqR9EntryD.body
       reqR9EntryD.type.input reqR9EntryD.type.output := by
   simpa [reqR9EntryD] using reqR9TypingA
 
 def reqR9TypingB :
-    ProgramTyping standardGamma reqR9Dictionary reqR9EntryB.body
+    ProgramTyping (standardGamma []) reqR9Dictionary reqR9EntryB.body
       reqR9EntryB.type.input reqR9EntryB.type.output := by
   apply ProgramTyping.cons
   · apply AtomTyping.word
@@ -526,35 +526,35 @@ def reqR9TypingB :
   · exact ProgramTyping.empty
 
 def reqR9TypingC :
-    ProgramTyping standardGamma reqR9Dictionary reqR9EntryC.body
+    ProgramTyping (standardGamma []) reqR9Dictionary reqR9EntryC.body
       reqR9EntryC.type.input reqR9EntryC.type.output := by
   apply ProgramTyping.cons
   · apply AtomTyping.word
     exact ⟨reqR9EntryB, StackType.row, by rfl, rfl, rfl⟩
   · exact ProgramTyping.empty
 
-def reqR9BoundaryA : KernelEffectBoundary standardGamma reqR9Dictionary
+def reqR9BoundaryA : KernelEffectBoundary (standardGamma []) reqR9Dictionary
     reqR9EntryA.body reqR9EntryA.type.input reqR9EntryA.type.output :=
   { dependencies := []
     resolved := by simp [reqR9EntryA, resolveKernelProgramDependencies,
       resolveKernelAtomDependencies]
     typing := reqR9TypingA }
 
-def reqR9BoundaryB : KernelEffectBoundary standardGamma reqR9Dictionary
+def reqR9BoundaryB : KernelEffectBoundary (standardGamma []) reqR9Dictionary
     reqR9EntryB.body reqR9EntryB.type.input reqR9EntryB.type.output :=
   { dependencies := [.word "a" reqR9Type]
     resolved := by simp [reqR9EntryB, reqR9EntryA, reqR9Type, reqR9Dictionary,
       resolveKernelProgramDependencies, resolveKernelAtomDependencies]
     typing := reqR9TypingB }
 
-def reqR9BoundaryC : KernelEffectBoundary standardGamma reqR9Dictionary
+def reqR9BoundaryC : KernelEffectBoundary (standardGamma []) reqR9Dictionary
     reqR9EntryC.body reqR9EntryC.type.input reqR9EntryC.type.output :=
   { dependencies := [.word "b" reqR9Type]
     resolved := by simp [reqR9EntryC, reqR9EntryB, reqR9EntryA, reqR9Type,
       reqR9Dictionary, resolveKernelProgramDependencies,
       resolveKernelAtomDependencies]
     typing := reqR9TypingC }
-def reqR9BoundaryD : KernelEffectBoundary standardGamma reqR9Dictionary
+def reqR9BoundaryD : KernelEffectBoundary (standardGamma []) reqR9Dictionary
     reqR9EntryD.body reqR9EntryD.type.input reqR9EntryD.type.output :=
   reqR9BoundaryA
 
@@ -586,7 +586,7 @@ example :
 def main : IO Unit := do
   let parserResult ← IO.Process.output { cmd := "lake", args := #["exe", "firthParserTest"] }
   if parserResult.exitCode != 0 then throw <| IO.userError parserResult.stderr
-  let gamma := standardGamma
+  let gamma := standardGamma []
   let d := emptyDictionary
   let c := defaultCosts
   let lit value := Value.literal (.int value)

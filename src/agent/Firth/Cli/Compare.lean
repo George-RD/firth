@@ -135,10 +135,10 @@ def validatePortableStack (stack : Json) (label : String) (ranges : Bool := true
     if literalType == "unit" || literalType == "seq" then
       -- The one form of `Firth.Agent.literalJson`, so equal values compare
       -- equal as JSON.
-      match Firth.Agent.decodeLiteral field literal with
+      match Firth.Agent.decodeLiteral [] field literal with
       | .error error => fail s!"{field}: malformed result literal ({error})"
       | .ok value =>
-          if Firth.Agent.literalJson value != literal then
+          if Firth.Agent.literalJson [] value != literal then
             fail s!"{field}: a result literal is not in its one portable form"
           if ranges && !value.inRange then
             fail s!"{field}: a result literal holds an integer outside the signed 64-bit range"

@@ -259,13 +259,13 @@ def executableCostChecks : List Bool :=
 example : executableCostChecks.all id = true := by decide
 
 def executableTraceCostChecks : List Bool :=
-  [ match run standardGamma emptyDictionary defaultCosts 10
+  [ match run (standardGamma []) emptyDictionary defaultCosts 10
       { stack := [],
         program := .cons (.quotation (.cons (.lit (.int 1)) .empty))
           (.cons .call .empty) } with
     | .terminal _ _ cost => cost == 3
     | _ => false,
-    match run standardGamma emptyDictionary
+    match run (standardGamma []) emptyDictionary
       { defaultCosts with atom := fun _ => 99 } 10
       { stack := [], program := .cons (.push (.literal (.int 1))) .empty } with
     | .terminal _ _ cost => cost == 0
@@ -528,7 +528,7 @@ def executableCostClaimChecks : List Bool :=
     !costClaimSupported .peakMemoryBytes,
     !costClaimSupported (.named "unregistered") ]
 
-def literalCostTrace : Trace standardGamma emptyDictionary defaultCosts
+def literalCostTrace : Trace (standardGamma []) emptyDictionary defaultCosts
     { stack := [], program := .cons (.lit (.int 1)) .empty }
     { stack := [.literal (.int 1)], program := .empty } :=
   .cons 1 (by rfl) (.nil _)

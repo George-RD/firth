@@ -259,7 +259,7 @@ theorem isLiteral_of {W M l v} (h : ValRel W M (.literal l) v) : isLiteral v = t
   | int h => exact h
   | bool => rfl
   | data boxed typed range =>
-      have typed : l.wellTyped = true := typed
+      have typed : l.wellTyped [] = true := typed
       have range : l.inRange = true := range
       simp [isLiteral, boxed, typed, range]
 
@@ -331,7 +331,7 @@ theorem instr_sim {W M image} (hI : ImageRel M D image) {f : Frame} {callers : L
       apply reach1
       cases hv with
       | data _ typed _ =>
-          have typed : Firth.Interpreter.Literal.wellTyped _ = true := typed
+          have typed : Firth.Interpreter.Literal.wellTyped [] _ = true := typed
           simp [Firth.Interpreter.step, Firth.Interpreter.Program.append,
             Firth.Interpreter.standardGamma, typed]
       | _ => rfl

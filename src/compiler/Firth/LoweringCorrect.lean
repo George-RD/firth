@@ -44,7 +44,7 @@ mutual
 inductive ValRel (W : Bool) (M : List (String × String)) : SValue → TValue → Prop
   | int {n : Int} : Target.isInt64 n = true → ValRel W M (.literal (.int n)) (.int n)
   | bool {b : Bool} : ValRel W M (.literal (.bool b)) (.bool b)
-  | data {l : Firth.Interpreter.Literal} : Target.isBoxed l = true → l.WellTyped → l.InRange →
+  | data {l : Firth.Interpreter.Literal} : Target.isBoxed l = true → l.WellTyped [] → l.InRange →
       ValRel W M (.literal l) (.data l)
   | quotation {body : SProgram} {code : TCode} {caps : List TValue} :
       CodeRel W M caps code body → linearValues caps = false →
@@ -72,7 +72,7 @@ inductive CodeRel (W : Bool) (M : List (String × String)) : List TValue → TCo
       CodeRel W M caps (.ifThenElse :: c) (.cons .ifThenElse p)
   | word {caps name entry c p} : M.find? (fun e => e.1 == name) = some entry →
       CodeRel W M caps c p → CodeRel W M caps (.callWord entry.2 :: c) (.cons (.word name) p)
-  | prim {caps key c p} : (Firth.Interpreter.standardGamma.primitive key).isSome →
+  | prim {caps key c p} : ((Firth.Interpreter.standardGamma []).primitive key).isSome →
       CodeRel W M caps c p → CodeRel W M caps (.prim key :: c) (.cons (.prim key) p)
 end
 
@@ -213,7 +213,7 @@ theorem lowerLiteral_rel {W : Bool} {M : List (String × String)} {context : Con
   have boxed (hb : Target.isBoxed l = true)
       (h : (if Firth.Interpreter.maxTypeNesting + 1 < l.dataType.nesting then
           .error (.typeTooDeep context.word l.dataType.render)
-        else if !l.wellTyped then .error (.unsupportedLiteral context.word
+        else if !l.wellTyped [] then .error (.unsupportedLiteral context.word
           s!"a sequence holds a value that is not of its element type: {l.dataType.render}")
         else if l.inRange then .ok (.data l)
         else .error (.unsupportedLiteral context.word
@@ -237,6 +237,7 @@ theorem lowerLiteral_rel {W : Bool} {M : List (String × String)} {context : Con
   | unit => exact boxed rfl h
   | text bytes => exact boxed rfl h
   | seq element items => exact boxed rfl h
+  | node type case fields => exact boxed rfl h
 
 theorem resolveWord_rel {context : Context} {name target : String}
     (h : resolveWord context name = .ok target) :
@@ -250,7 +251,7 @@ theorem resolveWord_rel {context : Context} {name target : String}
 
 theorem lowerPrimitive_rel {context : Context} {key : Firth.Interpreter.PrimKey} {is : TCode}
     (h : lowerPrimitive context key = .ok is) :
-    (Firth.Interpreter.standardGamma.primitive key).isSome ∧ is = [.prim key] := by
+    ((Firth.Interpreter.standardGamma []).primitive key).isSome ∧ is = [.prim key] := by
   unfold lowerPrimitive at h
   split at h
   · cases h

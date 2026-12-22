@@ -60,7 +60,7 @@ theorem vacuousPrecondition : ∀ (n : Nat) (tail : Stack), (n : Int) < 0 →
 /-- `standardGamma` with an addition on unbounded integers, which never
 faults (`dec.int64-arithmetic` says it must). -/
 def uncheckedGamma : Gamma :=
-  { standardGamma with
+  { standardGamma [] with
     primitive := fun key =>
       if key = .int .add then some
         { inputs := (intPrim .add).toSpec.inputs
@@ -69,12 +69,12 @@ def uncheckedGamma : Gamma :=
             | [.literal (.int right), .literal (.int left)] =>
                 some [.literal (.int (left + right))]
             | _ => none }
-      else standardGamma.primitive key }
+      else (standardGamma []).primitive key }
 
 /-- Every step under `standardGamma` is one under `uncheckedGamma`, so what is
 proved of a run that never overflows carries over. -/
 theorem step_unchecked {dictionary : Dictionary} {costs : CostTable} {config next : Config}
-    {cost : Nat} (h : step standardGamma dictionary costs config = .stepped next cost) :
+    {cost : Nat} (h : step (standardGamma []) dictionary costs config = .stepped next cost) :
     step uncheckedGamma dictionary costs config = .stepped next cost := by
   obtain ⟨stack, program⟩ := config
   cases program with
@@ -86,7 +86,7 @@ theorem step_unchecked {dictionary : Dictionary} {costs : CostTable} {config nex
           · subst add
             match stack with
             | .literal (.int right) :: .literal (.int left) :: stack =>
-                have unfolded : step standardGamma dictionary costs
+                have unfolded : step (standardGamma []) dictionary costs
                     ⟨.literal (.int right) :: .literal (.int left) :: stack,
                       .cons (.prim (.int .add)) rest⟩ =
                     match (checkedInt (left + right)).map (fun value => [Literal.int value]) with
@@ -107,12 +107,13 @@ theorem step_unchecked {dictionary : Dictionary} {costs : CostTable} {config nex
                     rw [← h, ← (checkedInt_eq_some.mp computed).2]
                     rfl
             | .literal (.bool _) :: second :: _ | .literal .unit :: second :: _
-            | .literal (.seq _ _) :: second :: _
+            | .literal (.seq _ _) :: second :: _ | .literal (.node ..) :: second :: _
             | .literal (.text _) :: second :: _ =>
                 cases second with
                 | literal literal => cases literal <;> cases h
                 | _ => cases h
             | [] | [_] | .quotation .. :: _ :: _ | .world _ :: _ :: _
+            | .literal (.int _) :: .literal (.node ..) :: _
             | .literal (.int _) :: .literal (.bool _) :: _ | .literal (.int _) :: .literal .unit :: _
             | .literal (.int _) :: .literal (.seq _ _) :: _
             | .literal (.int _) :: .literal (.text _) :: _
@@ -121,7 +122,7 @@ theorem step_unchecked {dictionary : Dictionary} {costs : CostTable} {config nex
       | _ => exact h
 
 theorem reaches_unchecked {dictionary : Dictionary} {costs : CostTable} {start finish : Config}
-    {steps cost : Nat} (h : Reaches standardGamma dictionary costs start finish steps cost) :
+    {steps cost : Nat} (h : Reaches (standardGamma []) dictionary costs start finish steps cost) :
     Reaches uncheckedGamma dictionary costs start finish steps cost := by
   rcases h with ⟨trace, hLength, hCost⟩
   subst hLength hCost

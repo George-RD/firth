@@ -317,7 +317,7 @@ mutual
         obj [("kind", quote "primitive"), ("tag", number tag),
              ("bytes", quote (Digest.toHex value))]
     | .data literal =>
-        obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson literal).compress)]
+        obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson [] literal).compress)]
     | .world _ => obj [("kind", quote "world")]
 
   private partial def valuesJson : List Target.Value → List String

@@ -227,13 +227,16 @@ def putType (out : ByteArray) : Firth.Interpreter.DataType → ByteArray
 mutual
   /-- A data value whose type the reader knows. A sequence is its length and
   its items, each written the same way at the element type, so an encoding
-  cannot say that an item has another type. -/
+  cannot say that an item has another type. A value of a declared type is the
+  index of its case and the case's fields: the reader has the declarations,
+  and so their number and their types. -/
   def putData (out : ByteArray) : Firth.Interpreter.Literal → ByteArray
     | .int value => out ++ putUnsigned (zigzag value)
     | .bool value => out.push (if value then 1 else 0)
     | .unit => out.push 0
     | .text bytes => out ++ putBytes ⟨bytes.toArray⟩
     | .seq _ items => putItems (out ++ putUnsigned items.length) items
+    | .node _ case fields => putItems (out ++ putUnsigned case) fields
 
   def putItems (out : ByteArray) : List Firth.Interpreter.Literal → ByteArray
     | [] => out

@@ -357,6 +357,7 @@ partial def literalName : Firth.Interpreter.Literal → String
       | some text => "\"" ++ escapeText text ++ "\""
       | none => s!"a text of {bytes.length} bytes"
   | .seq _ items => "{ " ++ String.intercalate " " (items.map literalName) ++ " }"
+  | .node type _ _ => s!"a value of {type}"
 
 /-- The surface spelling of a kernel atom, for diagnostics. -/
 def atomName : Atom → String
@@ -413,7 +414,7 @@ def dataAType : Firth.Interpreter.DataType → AType
   | .named name => .con name [] .many
 
 def defaultLiteralType (literal : Firth.Interpreter.Literal) : Option AType :=
-  if literal.wellTyped then some (dataAType literal.dataType) else none
+  if literal.wellTyped [] then some (dataAType literal.dataType) else none
 
 private def algorithmicUsage : Firth.Interpreter.Usage → AUsage
   | .many => .many

@@ -88,7 +88,7 @@ inside and whose integers are all `i64`. -/
 def isLiteral : Value → Bool
   | .int value => isInt64 value
   | .bool _ | .bytes _ => true
-  | .data literal => isBoxed literal && literal.wellTyped && literal.inRange
+  | .data literal => isBoxed literal && literal.wellTyped [] && literal.inRange
   | _ => false
 
 /-! ## Primitives
@@ -155,7 +155,7 @@ def hasKind : Kind → Value → Bool
 /-- The operand kinds of each registry primitive, top first. -/
 def primitiveInputs : PrimKey → Option (List Kind)
   | .io op => some ((ioPrim op).inputs.map .data ++ [.world])
-  | key => (dataPrim key).map (·.inputs.map .data)
+  | key => (dataPrim [] key).map (·.inputs.map .data)
 
 /-- One primitive's transition on an already validated stack, or `none` for a
 primitive fault. -/
@@ -171,7 +171,7 @@ def primitiveDelta (key : PrimKey) (stack : List Value) : Option (List Value) :=
           | some (state, results) =>
               some (results.map writeLiteral ++ .world state :: stack.drop count)
   | key =>
-      match dataPrim key with
+      match dataPrim [] key with
       | none => none
       | some primitive =>
           let count := primitive.inputs.length

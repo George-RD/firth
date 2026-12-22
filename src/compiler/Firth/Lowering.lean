@@ -161,7 +161,7 @@ def lowerLiteral (context : Context) : Literal → Except CompileError Target.Va
       -- Any other data value is one target value, whole (§2).
       if maxTypeNesting + 1 < literal.dataType.nesting then
         .error (.typeTooDeep context.word literal.dataType.render)
-      else if !literal.wellTyped then .error (.unsupportedLiteral context.word
+      else if !literal.wellTyped [] then .error (.unsupportedLiteral context.word
         s!"a sequence holds a value that is not of its element type: {literal.dataType.render}")
       else if literal.inRange then .ok (.data literal)
       else .error (.unsupportedLiteral context.word
@@ -173,7 +173,7 @@ may: the VM would not read it back. -/
 def lowerPrimitive (context : Context) (key : PrimKey) :
     Except CompileError (List Target.Instruction) :=
   if maxTypeNesting < key.nesting then .error (.typeTooDeep context.word key.render)
-  else if (standardGamma.primitive key).isSome then .ok [.prim key]
+  else if ((standardGamma []).primitive key).isSome then .ok [.prim key]
   else .error (.unknownPrimitive context.word key.surfaceName)
 
 mutual

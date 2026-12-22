@@ -1550,10 +1550,10 @@ private def dataValues (counter : IO.Ref Nat) : IO Unit := do
        ("rows of texts", .seq (.seq .text) [.seq .text [hi], .seq .text []],
         "{\"type\":\"seq\",\"element\":\"Seq(Text)\",\"value\":[[\"hi\"],[]]}")] do
     let json ← parsed text
-    expectThat counter s!"data JSON: {name} is written so" (Firth.Agent.literalJson value == json)
-      (Firth.Agent.literalJson value).compress
+    expectThat counter s!"data JSON: {name} is written so" (Firth.Agent.literalJson [] value == json)
+      (Firth.Agent.literalJson [] value).compress
     expectThat counter s!"data JSON: {name} is read back"
-      (match Firth.Agent.decodeLiteral "v" json with | .ok read => read == value | .error _ => false)
+      (match Firth.Agent.decodeLiteral [] "v" json with | .ok read => read == value | .error _ => false)
   for (name, text, error) in
       [("an item of another type", "{\"type\":\"seq\",\"element\":\"Text\",\"value\":[\"a\",1]}",
         "v.value[]: expected a string or an object with exactly the member bytes"),
@@ -1573,7 +1573,7 @@ private def dataValues (counter : IO.Ref Nat) : IO Unit := do
        ("unit with a value", "{\"type\":\"unit\",\"value\":null}", "v: unit has value"),
        ("an unknown field", "{\"type\":\"seq-int\",\"element\":\"Int\",\"value\":[1]}", "v: unknown field"),
        ("an unknown type", "{\"type\":\"row\",\"value\":[]}", "v: unsupported literal type row")] do
-    let read := Firth.Agent.decodeLiteral "v" (← parsed text)
+    let read := Firth.Agent.decodeLiteral [] "v" (← parsed text)
     expectThat counter s!"data JSON: {name} is refused"
       (match read with | .error found => found == error | .ok _ => false)
       (match read with | .error found => found | .ok _ => "it was read")
@@ -1598,13 +1598,13 @@ private def dataValues (counter : IO.Ref Nat) : IO Unit := do
        ("33 arrays, the deepest value", none, "".pushn '[' 33 |>.pushn ']' 33,
         some ((List.range 32).foldl (fun inner _ => .seq inner.dataType [inner]) (intRow []))),
        ("34 arrays", none, "".pushn '[' 34 |>.pushn ']' 34, none)] do
-    let read := Firth.Agent.readPlainData "v" (← parsed text) declared
+    let read := Firth.Agent.readPlainData [] "v" (← parsed text) declared
     expectThat counter s!"plain data: {name}"
       (match read, value with | .ok read, some value => read == value | .error _, none => true | _, _ => false)
-      (match read with | .error error => error | .ok read => (Firth.Agent.literalJson read).compress)
+      (match read with | .error error => error | .ok read => (Firth.Agent.literalJson [] read).compress)
   let planted (json : Json) : Bool :=
     match json with
-    | .arr items => items.all fun item => (Firth.Agent.readPlainData "v" item).toOption.isSome
+    | .arr items => items.all fun item => (Firth.Agent.readPlainData [] "v" item).toOption.isSome
     | _ => false
   expectThat counter "plain data: a reader that types each item alone takes rows of two types"
     (planted (← parsed "[[1],[\"a\"]]"))

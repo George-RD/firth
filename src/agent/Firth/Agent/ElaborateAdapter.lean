@@ -158,7 +158,7 @@ private def stackUsages : Firth.Interpreter.StackType → List Usage
 /-- The kernel primitive a surface primitive names, as `standardGamma` defines
 it. `surfacePrimitives` is the one table all hosts read. -/
 private def kernelSpec (name : String) : Option Firth.Interpreter.PrimitiveSpec :=
-  Firth.Interpreter.standardGamma.primitive (.ofSurface name)
+  (Firth.Interpreter.standardGamma []).primitive (.ofSurface name)
 
 /-- The row a kernel stack type sits on. -/
 private def stackRow : Firth.Interpreter.StackType → String
@@ -192,7 +192,7 @@ def kernelTyping : Env :=
   { gammaTyping with
     primitive := fun name => (gammaTyping.primitive name).orElse fun _ =>
       ((Firth.Interpreter.PrimKey.parse name).bind
-        Firth.Interpreter.standardGamma.primitive).map specScheme }
+        (Firth.Interpreter.standardGamma []).primitive).map specScheme }
 
 /-- A `find?` by key succeeds exactly when the key is listed. -/
 private theorem find?_key_isSome {β : Type} (table : List (String × β)) (name : String) :
@@ -203,7 +203,7 @@ private theorem find?_key_isSome {β : Type} (table : List (String × β)) (name
 /-- Every surface primitive's key has a `standardGamma` entry. -/
 private theorem surface_primitives_specified :
     ∀ entry ∈ Firth.Interpreter.surfacePrimitives,
-      (Firth.Interpreter.standardGamma.primitive entry.2).isSome = true := by
+      ((Firth.Interpreter.standardGamma []).primitive entry.2).isSome = true := by
   decide
 
 private theorem kernelSpec_isSome (name : String) :
@@ -251,7 +251,7 @@ mutual
     | .cons head tail => atomJson head :: atomsJson tail
 
   private def atomJson : Firth.Interpreter.Atom → String
-    | .lit value => obj [("kind", quote "lit"), ("value", (Firth.Agent.literalJson value).compress)]
+    | .lit value => obj [("kind", quote "lit"), ("value", (Firth.Agent.literalJson [] value).compress)]
     | .push value => obj [("kind", quote "push"), ("value", valueJson value)]
     | .quotation body => obj [("kind", quote "quotation"), ("body", programJson body)]
     | .dup => obj [("kind", quote "dup")]
@@ -268,7 +268,7 @@ mutual
     | .prim key => obj [("kind", quote "prim"), ("name", quote key.render)]
 
   private def valueJson : Firth.Interpreter.Value → String
-    | .literal value => obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson value).compress)]
+    | .literal value => obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson [] value).compress)]
     | .quotation body usage =>
         obj [("kind", quote "quotation"), ("body", programJson body),
              ("usage", quote (match usage with | .many => "many" | .linear => "linear"))]
