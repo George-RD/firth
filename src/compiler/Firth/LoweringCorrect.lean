@@ -10,13 +10,21 @@ Part of step 3 of `todo.compiler-vm-agreement-proof`; the simulation theorems ar
 
 ## Relations
 
-`ValRel M v t` relates a reference value `v` to the target value `t` that
-represents it, and `CodeRel M caps code p` relates target code `code`, running
+`ValRel W M v t` relates a reference value `v` to the target value `t` that
+represents it, and `CodeRel W M caps code p` relates target code `code`, running
 with capture slots `caps`, to the reference program `p` it stands for. `M` is
 the dictionary's name map. Both follow the lowering table of
 `target-spec.md` §3 and are defined independently of `Lowering.lean`: that
 `lowerProgram` emits related code is a theorem below, so a lowering rule that
 departs from the table breaks the build.
+
+`W` says whether a `World` may be related. `ValRel false M` relates no value
+that is or holds one, so on a stack it relates every value is `many`, and the
+simulation over it has no exception for a `World`. `ValRel true M` also relates
+a `World` to a `World` with the same state. It does not relate a quotation that
+has captured one (`todo.compiler-linear-captures`). The two agree on every
+value that is not a `World` (`ValRel.cast`), so a statement about
+`ValRel true M` covers both.
 -/
 
 namespace Firth.Compiler.LoweringCorrect
@@ -33,48 +41,104 @@ abbrev TCode := List Firth.Compiler.Target.Instruction
 def fresh (captures : List TValue) : List Bool := captures.map fun _ => false
 
 mutual
-inductive ValRel (M : List (String × String)) : SValue → TValue → Prop
-  | int {n : Int} : Target.isInt64 n = true → ValRel M (.literal (.int n)) (.int n)
-  | bool {b : Bool} : ValRel M (.literal (.bool b)) (.bool b)
+inductive ValRel (W : Bool) (M : List (String × String)) : SValue → TValue → Prop
+  | int {n : Int} : Target.isInt64 n = true → ValRel W M (.literal (.int n)) (.int n)
+  | bool {b : Bool} : ValRel W M (.literal (.bool b)) (.bool b)
   | intSeq {xs : List Int} : xs.all Target.isInt64 = true →
-      ValRel M (.literal (.intSeq xs)) (.primitiveValue Target.seqIntTag (Target.seqIntBytes xs))
+      ValRel W M (.literal (.intSeq xs)) (.primitiveValue Target.seqIntTag (Target.seqIntBytes xs))
   | boolSeq {bs : List Bool} :
-      ValRel M (.literal (.boolSeq bs)) (.primitiveValue Target.seqBoolTag (Target.seqBoolBytes bs))
+      ValRel W M (.literal (.boolSeq bs)) (.primitiveValue Target.seqBoolTag (Target.seqBoolBytes bs))
   | text {bytes : List UInt8} :
-      ValRel M (.literal (.text bytes)) (.primitiveValue Target.textTag (Target.textBytes bytes))
+      ValRel W M (.literal (.text bytes)) (.primitiveValue Target.textTag (Target.textBytes bytes))
   | quotation {body : SProgram} {code : TCode} {caps : List TValue} :
-      CodeRel M caps code body → linearValues caps = false →
-      ValRel M (.quotation body .many) (.quotation code caps (fresh caps))
+      CodeRel W M caps code body → linearValues caps = false →
+      ValRel W M (.quotation body .many) (.quotation code caps (fresh caps))
+  | world {state : Firth.World.State} : W = true → ValRel W M (.world state) (.world state)
 
-inductive CodeRel (M : List (String × String)) : List TValue → TCode → SProgram → Prop
-  | nil {caps} : CodeRel M caps [] .empty
-  | lit {caps l v c p} : ValRel M (.literal l) v → CodeRel M caps c p →
-      CodeRel M caps (.pushLiteral v :: c) (.cons (.lit l) p)
-  | quotation {caps qc body c p} : CodeRel M [] qc body → CodeRel M caps c p →
-      CodeRel M caps (.pushQuote qc [] [] :: c) (.cons (.quotation body) p)
-  | capture {caps i t v c p} : caps[i]? = some t → ValRel M v t → CodeRel M caps c p →
-      CodeRel M caps (.pushCapture i :: c) (.cons (.push v) p)
-  | dup {caps c p} : CodeRel M caps c p → CodeRel M caps (.dup :: c) (.cons .dup p)
-  | drop {caps c p} : CodeRel M caps c p → CodeRel M caps (.drop :: c) (.cons .drop p)
-  | swap {caps c p} : CodeRel M caps c p → CodeRel M caps (.swap :: c) (.cons .swap p)
-  | pick {caps n c p} : CodeRel M caps c p → CodeRel M caps (.pick n :: c) (.cons (.pick n) p)
-  | roll {caps n c p} : CodeRel M caps c p → CodeRel M caps (.roll n :: c) (.cons (.roll n) p)
-  | dip {caps c p} : CodeRel M caps c p → CodeRel M caps (.dip :: c) (.cons .dip p)
-  | call {caps c p} : CodeRel M caps c p → CodeRel M caps (.call :: c) (.cons .call p)
-  | compose {caps c p} : CodeRel M caps c p → CodeRel M caps (.compose :: c) (.cons .compose p)
-  | quote {caps c p} : CodeRel M caps c p → CodeRel M caps (.quote :: c) (.cons .quote p)
-  | ifThenElse {caps c p} : CodeRel M caps c p →
-      CodeRel M caps (.ifThenElse :: c) (.cons .ifThenElse p)
+inductive CodeRel (W : Bool) (M : List (String × String)) : List TValue → TCode → SProgram → Prop
+  | nil {caps} : CodeRel W M caps [] .empty
+  | lit {caps l v c p} : ValRel W M (.literal l) v → CodeRel W M caps c p →
+      CodeRel W M caps (.pushLiteral v :: c) (.cons (.lit l) p)
+  | quotation {caps qc body c p} : CodeRel W M [] qc body → CodeRel W M caps c p →
+      CodeRel W M caps (.pushQuote qc [] [] :: c) (.cons (.quotation body) p)
+  | capture {caps i t v c p} : caps[i]? = some t → ValRel W M v t → CodeRel W M caps c p →
+      CodeRel W M caps (.pushCapture i :: c) (.cons (.push v) p)
+  | dup {caps c p} : CodeRel W M caps c p → CodeRel W M caps (.dup :: c) (.cons .dup p)
+  | drop {caps c p} : CodeRel W M caps c p → CodeRel W M caps (.drop :: c) (.cons .drop p)
+  | swap {caps c p} : CodeRel W M caps c p → CodeRel W M caps (.swap :: c) (.cons .swap p)
+  | pick {caps n c p} : CodeRel W M caps c p → CodeRel W M caps (.pick n :: c) (.cons (.pick n) p)
+  | roll {caps n c p} : CodeRel W M caps c p → CodeRel W M caps (.roll n :: c) (.cons (.roll n) p)
+  | dip {caps c p} : CodeRel W M caps c p → CodeRel W M caps (.dip :: c) (.cons .dip p)
+  | call {caps c p} : CodeRel W M caps c p → CodeRel W M caps (.call :: c) (.cons .call p)
+  | compose {caps c p} : CodeRel W M caps c p → CodeRel W M caps (.compose :: c) (.cons .compose p)
+  | quote {caps c p} : CodeRel W M caps c p → CodeRel W M caps (.quote :: c) (.cons .quote p)
+  | ifThenElse {caps c p} : CodeRel W M caps c p →
+      CodeRel W M caps (.ifThenElse :: c) (.cons .ifThenElse p)
   | word {caps name entry c p} : M.find? (fun e => e.1 == name) = some entry →
-      CodeRel M caps c p → CodeRel M caps (.callWord entry.2 :: c) (.cons (.word name) p)
+      CodeRel W M caps c p → CodeRel W M caps (.callWord entry.2 :: c) (.cons (.word name) p)
   | prim {caps name kernel c p} : Firth.Interpreter.kernelPrimitive name = some kernel →
-      CodeRel M caps c p → CodeRel M caps (.prim kernel :: c) (.cons (.prim name) p)
+      CodeRel W M caps c p → CodeRel W M caps (.prim kernel :: c) (.cons (.prim name) p)
 end
 
 /-! ## Structural facts -/
 
-theorem ValRel.not_linear {M} {v : SValue} {t : TValue} (h : ValRel M v t) : linearValue t = false := by
+/-- The one linear value the relation admits is a `World`, and it stands for a
+`World` with the same state. -/
+theorem ValRel.linear_iff {W M} {v : SValue} {t : TValue} (h : ValRel W M v t) :
+    linearValue t = true ↔ W = true ∧ ∃ state, v = .world state ∧ t = .world state := by
   cases h <;> simp_all [linearValue, Target.seqIntTag, Target.seqBoolTag, Target.textTag]
+
+/-- A related value is `many`, or it is a `World` on both sides. -/
+theorem ValRel.many_or_world {W M} {v : SValue} {t : TValue} (h : ValRel W M v t) :
+    linearValue t = false ∨ W = true ∧ ∃ state, v = .world state ∧ t = .world state := by
+  cases hl : linearValue t with
+  | false => exact .inl rfl
+  | true => exact .inr (h.linear_iff.mp hl)
+
+theorem not_linear_of_get {caps : List TValue} {i : Nat} {t : TValue}
+    (hcaps : linearValues caps = false) (hi : caps[i]? = some t) : linearValue t = false := by
+  induction caps generalizing i with
+  | nil => simp at hi
+  | cons c caps ih =>
+      simp only [linearValues, Bool.or_eq_false_iff] at hcaps
+      cases i with
+      | zero => simp only [List.getElem?_cons_zero, Option.some.injEq] at hi; exact hi ▸ hcaps.1
+      | succ i => exact ih hcaps.2 (by simpa using hi)
+
+mutual
+/-- A value that is no `World` is related whether or not a `World` may be. -/
+theorem ValRel.cast {W W' M} : ∀ {v t}, ValRel W M v t → linearValue t = false → ValRel W' M v t
+  | _, _, .int h, _ => .int h
+  | _, _, .bool, _ => .bool
+  | _, _, .intSeq h, _ => .intSeq h
+  | _, _, .boolSeq, _ => .boolSeq
+  | _, _, .text, _ => .text
+  | _, _, .quotation hq hl, _ => .quotation (hq.cast hl) hl
+  | _, _, .world _, h => by simp [linearValue] at h
+
+/-- Code whose capture slots hold no `World` stands for the same program
+whether or not a `World` may be related. -/
+theorem CodeRel.cast {W W' M caps} :
+    ∀ {c p}, CodeRel W M caps c p → linearValues caps = false → CodeRel W' M caps c p
+  | _, _, .nil, _ => .nil
+  | _, _, .lit hv h, hl => .lit (hv.cast (by
+      cases hv <;> simp [linearValue, Target.seqIntTag, Target.seqBoolTag, Target.textTag]))
+        (h.cast hl)
+  | _, _, .quotation hq h, hl => .quotation (hq.cast rfl) (h.cast hl)
+  | _, _, .capture hi hv h, hl => .capture hi (hv.cast (not_linear_of_get hl hi)) (h.cast hl)
+  | _, _, .dup h, hl => .dup (h.cast hl)
+  | _, _, .drop h, hl => .drop (h.cast hl)
+  | _, _, .swap h, hl => .swap (h.cast hl)
+  | _, _, .pick h, hl => .pick (h.cast hl)
+  | _, _, .roll h, hl => .roll (h.cast hl)
+  | _, _, .dip h, hl => .dip (h.cast hl)
+  | _, _, .call h, hl => .call (h.cast hl)
+  | _, _, .compose h, hl => .compose (h.cast hl)
+  | _, _, .quote h, hl => .quote (h.cast hl)
+  | _, _, .ifThenElse h, hl => .ifThenElse (h.cast hl)
+  | _, _, .word hf h, hl => .word hf (h.cast hl)
+  | _, _, .prim hk h, hl => .prim hk (h.cast hl)
+end
 
 theorem linearValues_append {a b : List TValue} :
     linearValues (a ++ b) = (linearValues a || linearValues b) := by
@@ -82,9 +146,9 @@ theorem linearValues_append {a b : List TValue} :
   | nil => simp [linearValues]
   | cons x xs ih => simp [linearValues, ih, Bool.or_assoc]
 
-theorem CodeRel.append {M caps} :
-    ∀ {c₁ p₁ c₂ p₂}, CodeRel M caps c₁ p₁ → CodeRel M caps c₂ p₂ →
-      CodeRel M caps (c₁ ++ c₂) (p₁.append p₂)
+theorem CodeRel.append {W M caps} :
+    ∀ {c₁ p₁ c₂ p₂}, CodeRel W M caps c₁ p₁ → CodeRel W M caps c₂ p₂ →
+      CodeRel W M caps (c₁ ++ c₂) (p₁.append p₂)
   | _, _, _, _, .nil, h₂ => h₂
   | _, _, _, _, .lit hv h, h₂ => .lit hv (h.append h₂)
   | _, _, _, _, .quotation hq h, h₂ => .quotation hq (h.append h₂)
@@ -103,8 +167,8 @@ theorem CodeRel.append {M caps} :
   | _, _, _, _, .prim hk h, h₂ => .prim hk (h.append h₂)
 
 /-- Code keeps its meaning when more capture slots follow its own. -/
-theorem CodeRel.extend {M caps more} :
-    ∀ {c p}, CodeRel M caps c p → CodeRel M (caps ++ more) c p
+theorem CodeRel.extend {W M caps more} :
+    ∀ {c p}, CodeRel W M caps c p → CodeRel W M (caps ++ more) c p
   | _, _, .nil => .nil
   | _, _, .lit hv h => .lit hv h.extend
   | _, _, .quotation hq h => .quotation hq h.extend
@@ -124,9 +188,9 @@ theorem CodeRel.extend {M caps more} :
 
 /-- Code keeps its meaning when its capture slots move after `before`, if its
 capture indices move with them, as `COMPOSE` moves its right half. -/
-theorem CodeRel.rebase {M caps before} :
-    ∀ {c p}, CodeRel M caps c p →
-      CodeRel M (before ++ caps) (TargetSemantics.rebase before.length c) p
+theorem CodeRel.rebase {W M caps before} :
+    ∀ {c p}, CodeRel W M caps c p →
+      CodeRel W M (before ++ caps) (TargetSemantics.rebase before.length c) p
   | _, _, .nil => .nil
   | _, _, .lit hv h => .lit hv h.rebase
   | _, _, .quotation hq h => .quotation hq h.rebase
@@ -149,9 +213,9 @@ theorem CodeRel.rebase {M caps before} :
 
 /-! ## The lowering emits related code -/
 
-theorem lowerLiteral_rel {M : List (String × String)} {context : Context}
+theorem lowerLiteral_rel {W : Bool} {M : List (String × String)} {context : Context}
     {l : Firth.Interpreter.Literal} {v : TValue}
-    (h : lowerLiteral context l = .ok v) : ValRel M (.literal l) v := by
+    (h : lowerLiteral context l = .ok v) : ValRel W M (.literal l) v := by
   cases l with
   | int n =>
       simp only [lowerLiteral] at h
@@ -185,19 +249,13 @@ theorem resolveWord_rel {context : Context} {name target : String}
   · cases h
 
 theorem targetPrimitive_rel {name target : String}
-    (h : targetPrimitive name = some (some target)) :
-    Firth.Interpreter.kernelPrimitive name = some target := by
-  unfold targetPrimitive at h
-  split at h
-  · rename_i kernel hkernel
-    cases h
-    exact hkernel
-  · split at h <;> cases h
+    (h : targetPrimitive name = some target) :
+    Firth.Interpreter.kernelPrimitive name = some target := h
 
 mutual
-theorem lowerProgram_rel {M : List (String × String)} {context : Context} (hM : context.words = M) :
+theorem lowerProgram_rel {W : Bool} {M : List (String × String)} {context : Context} (hM : context.words = M) :
     ∀ (p : SProgram) (c : TCode), lowerProgram context p = .ok c →
-      ∀ caps, CodeRel M caps c p
+      ∀ caps, CodeRel W M caps c p
   | .empty, c, h, _ => by
       simp only [lowerProgram, Except.ok.injEq] at h
       subst h
@@ -215,9 +273,9 @@ theorem lowerProgram_rel {M : List (String × String)} {context : Context} (hM :
           exact lowerAtom_rel hM atom first hfirst caps tail rest
             (lowerProgram_rel hM rest tail htail caps)
 
-theorem lowerAtom_rel {M : List (String × String)} {context : Context} (hM : context.words = M) :
+theorem lowerAtom_rel {W : Bool} {M : List (String × String)} {context : Context} (hM : context.words = M) :
     ∀ (atom : Firth.Interpreter.Atom) (is : TCode), lowerAtom context atom = .ok is →
-      ∀ caps c p, CodeRel M caps c p → CodeRel M caps (is ++ c) (.cons atom p)
+      ∀ caps c p, CodeRel W M caps c p → CodeRel W M caps (is ++ c) (.cons atom p)
   | .lit l, is, h, caps, c, p, hc => by
       simp only [lowerAtom, bind, Except.bind] at h
       split at h
@@ -260,7 +318,6 @@ theorem lowerAtom_rel {M : List (String × String)} {context : Context} (hM : co
   | .prim name, is, h, caps, c, p, hc => by
       simp only [lowerAtom] at h
       split at h
-      · cases h
       · cases h
       · rename_i target htarget
         cases h

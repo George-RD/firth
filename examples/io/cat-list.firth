@@ -1,0 +1,32 @@
+\ Prints the files whose names are the lines of standard input:
+\   ls *.txt | firth run cat-list.firth
+\ A name that cannot be read is reported on standard error, and the rest are
+\ still printed.
+
+: main
+  (w:World^linear -- w:World^linear)
+  [ without-newline print-file ] each-line;
+
+\ Runs f on each line of standard input, in order. The `World` is an input and
+\ an output of f, so f may run any `prim io` primitive.
+: each-line
+  (forall ρ; ρ w:World^linear f:[ w:World^linear line:Text -- w:World^linear ]
+    -- ρ w:World^linear)
+  locals { f }
+  { prim io.read-line [ f call f each-line ] [ drop ] if };
+
+: print-file
+  (forall ρ; ρ w:World^linear name:Text -- ρ w:World^linear)
+  locals { name }
+  { name prim io.read-file
+    [ prim io.write-out ]
+    [ drop "cannot read " name prim text.concat "\n" prim text.concat
+      prim io.write-err ] if };
+
+\ A line that was read has at least one byte. The last may have no newline.
+: without-newline
+  (forall ρ; ρ line:Text -- ρ name:Text)
+  dup prim text.len 1 prim - locals { line last }
+  { line last prim text.at 10 prim =
+    [ line 0 last prim text.slice ]
+    [ line ] if };

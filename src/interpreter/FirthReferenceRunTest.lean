@@ -25,8 +25,8 @@ private def expectRefused (name input needle : String) : IO Unit := do
       if error.contains needle then pure () else fail s!"{name}: refused for another reason: {error}"
 
 private def request (program stack : String) (fuel : Nat := 8) : String :=
-  "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.11\",\"program\":"
-    ++ program ++ "},\"initial_stack\":" ++ stack ++ ",\"dictionary\":{},\"gamma_version\":\"0.11\",\"fuel\":"
+  "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.12\",\"program\":"
+    ++ program ++ "},\"initial_stack\":" ++ stack ++ ",\"dictionary\":{},\"gamma_version\":\"0.12\",\"fuel\":"
     ++ toString fuel ++ "}"
 
 private def validRequest (program : String) (fuel : Nat := 8) : String :=
@@ -155,11 +155,12 @@ def main : IO Unit := do
   expectContains "a finished program needs no fuel" (validRequest "[]" 0) "\"status\":\"success\""
   expectError "malformed JSON" "{"
   expectError "unchecked kernel"
-    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.11\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.11\",\"fuel\":1}"
+    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.12\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.12\",\"fuel\":1}"
   -- Gamma 0.9 ran on unbounded integers; a request for it is refused rather
-  -- than run under the checked registry (`dec.int64-arithmetic`).
-  -- Gamma 0.10 had `makeWorld` and `consumeWorld` (`dec.world-primitives`).
-  for version in ["0.9", "0.10", "0.12"] do
+  -- than run under the checked registry (`dec.int64-arithmetic`). So is one for
+  -- any other registry than this one: 0.10 had `makeWorld` and `consumeWorld`
+  -- (`dec.world-primitives`), and under 0.11 the VM had no I/O.
+  for version in ["0.9", "0.10", "0.11", "0.13"] do
     expectRefused s!"unsupported Gamma {version}"
       ("{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"" ++
         version ++ "\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"" ++
@@ -287,6 +288,11 @@ def main : IO Unit := do
   expectRefused "a World in the program"
     (request ("[{\"kind\":\"push\",\"value\":" ++ world empty ++ "}]") "[]")
     "on the starting stack only"
+  -- The runner does not type-check, and `drop` removes any value: only a
+  -- well-typed program is sure to keep its World (`dec.world-primitives`).
+  expectContains "an ill-typed drop loses the World"
+    (request "[{\"kind\":\"drop\"}]" ("[" ++ world empty ++ "]"))
+    "\"cost\":{\"steps\":1,\"total\":1},\"trap\":null,\"world_observation\":{\"states\":[]}}"
   -- A starting quotation states its own usage. Were one that holds a World
   -- accepted as `many`, `dup` would leave the run with two Worlds. It is
   -- refused at any depth, and as `linear` too: the VM and the target semantics

@@ -9,6 +9,9 @@ created: 2026-12-16
 The compiler admits a program whose image the VM cannot load. The two sides
 measure different things.
 
+The "Progress" section says what is done. The text below describes the state
+before that.
+
 - The VM's admission (`validate_image_resource_bounds` in
   `src/runtime/vm/src/resource_bounds.rs`, called by `validate_image`)
   bounds the number of words in the image to `MAX_INSTRUCTIONS`, 4096
@@ -73,6 +76,21 @@ ingress checks together.
   change together). A test compiles a 4096-word program, which loads, and
   a 4097-word one, which the compiler refuses. A planted bug (the check
   removed) fails the 4097-word case.
+
+## Progress
+
+The compiler refuses an image over 1 MiB and one of more than 4096 words
+(`Target.imageViolation`, `firth.compile.target-bound-exceeded`), since `firth
+run` hands the VM a whole image (`todo.world-io`, IO-4). `firthCliTest` runs
+the largest image that fits, with a `Text` literal, and has one byte more
+refused; `FirthCompilerTest` checks 4096 and 4097 words against the bound, and
+that the compiler refuses the second.
+Still open: the same with a `Seq Int` literal, a 4096-word program that is
+loaded by the VM, and (b). A 4096-word program cannot pass through `vm-run`: a
+word that holds one literal takes about 400 bytes of the request's JSON, so
+2,500 such words run and 2,600 are refused as `input-too-large`, and 4,096
+take 1,711,062 bytes. `firth run` hands over the image, which has no such
+bound.
 
 ## Traceability
 

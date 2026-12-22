@@ -8,15 +8,16 @@ created: 2026-12-22
 
 The reference interpreter runs programs that read real files and print
 thousands of lines (`todo.real-programs`) in reasonable time and with an answer
-of reasonable size. Two costs stand in the way. No source program can name an
-I/O primitive before stage IO-4 of `todo.world-io`, so neither bites yet.
+of reasonable size. Two costs stood in the way. Both are gone (see Outcome); what
+follows describes them as they were.
 
-- **Every write copies all the output so far.** `State.writeOut` and
-  `State.writeErr` (`src/interpreter/Firth/World.lean`) are `stdout ++ text` on
-  a list of bytes, so many small writes take quadratic time.
-- **Every trace entry holds the whole `World`.** `traceJson`
-  (`src/interpreter/FirthReferenceRun.lean`) renders the stack of each of up to
-  4096 entries, and a `World` on it is its full state. The same trace repeats
+- **Every write copied all the output so far.** `State.writeOut` and
+  `State.writeErr` (`src/interpreter/Firth/World.lean`) were `stdout ++ text` on
+  a list of bytes, so many small writes took quadratic time.
+- **Every trace entry held the whole `World`.** Since stage IO-4 the trace shows
+  a `World` without its state (`src/interpreter/FirthReferenceRun.lean`), and
+  the final stack and `world_observation` give it whole. The second table below
+  was measured before that. The same trace still repeated
   the residual program and the stack (`todo.reference-trace-residual-program`).
 
 Measured on 22 December 2026 on a 4-core container that other work kept busy,
@@ -73,6 +74,11 @@ Found by the automated review of PR #280. `todo.world-io`,
 - A trace event shows a `World` as `{"kind":"world"}` and a quotation as
   `{"kind":"quotation"}`, and has no `program`. That is also the reference half of
   `todo.reference-trace-residual-program`.
+- A program that copies its input with one write a line
+  (`src/agent/cli-fixtures/many-writes.firth`), run by `firth test` as a `world`
+  case on 10,000 lines of 20 bytes with an expectation made without Firth, takes
+  0.9 s. On main at ba250d8 it took 69.8 s with the same VM and container (load 9
+  to 14).
 - Tests: `outputCost` in `src/interpreter/FirthReferenceRunTest.lean` and
   `longRuns` in `src/agent/FirthCliTest.lean`.
 - The digests in `src/proofs/records.json` moved, since the registry they bind

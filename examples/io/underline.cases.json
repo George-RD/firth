@@ -1,0 +1,13 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Written by hand. The line is as long as the argument in bytes, so `é`, two bytes, has two `=`.",
+  "source": "underline.firth",
+  "cases": [
+    {"name": "two arguments", "world": {"args": ["Notes", "To do"]},
+     "expect_world": {"stdout": "Notes\n=====\nTo do\n=====\n"}},
+    {"name": "no arguments", "world": {"args": []},
+     "expect_world": {"stdout": ""}},
+    {"name": "an empty argument, and one of two bytes", "world": {"args": ["", "é"]},
+     "expect_world": {"stdout": "\n\né\n==\n"}}
+  ]
+}

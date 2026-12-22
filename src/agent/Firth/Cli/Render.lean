@@ -1,6 +1,6 @@
 import Lean.Data.Json
 import agent.Firth.Agent.ElaboratorDiagnostics
-import agent.Firth.Cli.Compare
+import agent.Firth.Cli.Pipeline
 
 /-!
 Readable text for the checker's and the compiler's answers.
@@ -24,6 +24,8 @@ scalar values (characters), not bytes, so the caret sits under the right
 character after `ρ` or `é`. A tab before the caret is copied, so the caret
 lines up however the terminal shows tabs. Characters that a terminal draws
 two cells wide are not measured; the caret is placed by character count.
+Control characters, U+2028 and U+2029, which some readers take as a line
+break, are written as `\uXXXX` in every line, and the caret allows for it.
 
 Every field comes from the diagnostic envelope (`dec.agent-diagnostic-envelope`)
 or, for a lint warning, from `Firth.Agent.warningExplanation`. Nothing is
@@ -34,6 +36,7 @@ namespace Firth.Cli.Render
 
 open Lean
 open Firth.Cli.Compare
+open Firth.Cli.Pipeline (printableLine)
 
 /-- Renders a value of `message_params` (or of a nested object) if it is a
 string, as the eval harness's `readable` view reads them. -/
@@ -58,8 +61,9 @@ def excerpt (text : String) (start : Nat × Nat) (stop : Option (Nat × Nat)) : 
   | some line =>
       let line := if line.endsWith "\r" then (line.dropEnd 1).toString else line
       let chars := line.toList
+      let shown (c : Char) : String := if c == '\t' then "\t" else printableLine (String.singleton c)
       let before := chars.take (start.2 - 1)
-      let pad := String.ofList (before.map fun c => if c == '\t' then '\t' else ' ')
+      let pad := String.join (before.map fun c => if c == '\t' then "\t" else "".pushn ' ' (shown c).length)
       let pad := pad ++ "".pushn ' ' ((start.2 - 1) - before.length)
       let available := chars.length - (start.2 - 1)
       let width := match stop with
@@ -67,10 +71,13 @@ def excerpt (text : String) (start : Nat × Nat) (stop : Option (Nat × Nat)) : 
             if stopLine == start.1 && stopColumn > start.2 then stopColumn - start.2
             else available
         | none => 1
+      -- Each escaped character under the caret is as wide as its escape.
+      let width := width + ((chars.drop (start.2 - 1)).take width).foldl
+        (fun more c => more + ((shown c).length - 1)) 0
       let width := max 1 width
       let number := toString start.1
       let gutter := "".pushn ' ' number.length
-      [s!" {number} | {line}", s!" {gutter} | {pad}{"".pushn '^' width}"]
+      [s!" {number} | {String.join (chars.map shown)}", s!" {gutter} | {pad}{"".pushn '^' width}"]
 
 /-- One located message: header, excerpt and the labelled fields. -/
 def located (shownPath : String) (text : Option String) (severity : String)
@@ -79,11 +86,11 @@ def located (shownPath : String) (text : Option String) (severity : String)
   let place := match start with
     | some (line, column) => s!"{shownPath}:{line}:{column}"
     | none => shownPath
-  let header := s!"{place}: {severity}: {message}"
+  let header := s!"{place}: {severity}: {printableLine message}"
   let body := match start, text with
     | some start, some text => excerpt text start stop
     | _, _ => []
-  "\n".intercalate (header :: body ++ fields.map fun (key, value) => s!"  {key}: {value}")
+  "\n".intercalate (header :: body ++ fields.map fun (key, value) => s!"  {key}: {printableLine value}")
 
 /-- Renders one diagnostic envelope. `display` maps the envelope's path to the
 path to print, and `text?` finds a file's text by that same path. -/
@@ -125,9 +132,13 @@ def compileError (display : String → String) (fileOf : String → Option Strin
   let code := ((member error "code").bind asStr?).getD "?"
   let word := ((member error "word").bind asStr?).getD ""
   let message := ((member error "message").bind asStr?).getD ""
+  -- An instance of a generic word is said as the source has it.
+  let source := Firth.Elaborator.StackEffect.sourceWordOf word
+  let named := if source == word then s!"`{word}`"
+    else s!"`{source}`, compiled as `{word}`"
   let file := ((fileOf word).map display).getD "<unknown file>"
-  located file none "error" none none s!"the compiler refused `{word}`: {message}"
-    [("word", word), ("code", code)]
+  located file none "error" none none s!"the compiler refused {named}: {message}"
+    [("word", source), ("code", code)]
 
 /-- "1 error", "2 warnings". -/
 def count (n : Nat) (noun : String) : String :=

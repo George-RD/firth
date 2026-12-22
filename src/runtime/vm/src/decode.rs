@@ -253,45 +253,11 @@ fn execute_report_resolved(
         return Err(VmError::UnsupportedGamma(registry.version));
     }
     validate_initial_stack(&initial_stack)?;
-    if initial_stack
-        .iter()
-        .any(|value| !matches!(value, Value::World) && value_contains_world(value))
-    {
-        return Err(VmError::WorldFault);
+    if initial_stack.iter().any(value_contains_world) {
+        return Err(VmError::WorldValue);
     }
-    if world_count(&initial_stack)? > 1 {
-        return Err(VmError::WorldFault);
-    }
-    let world_active = world_count(&initial_stack)? != 0;
-    let mut state = Machine {
-        stack: initial_stack
-            .into_iter()
-            .map(|value| {
-                if matches!(value, Value::World) {
-                    Slot::WorldMarker
-                } else {
-                    Slot::Value(value)
-                }
-            })
-            .collect(),
-        world: WorldState {
-            observation: vec![0],
-            active: world_active,
-        },
-        fuel,
-        cost: CostReport {
-            total: 0,
-            instructions: 0,
-            word_entries: 0,
-            primitives: 0,
-            steps: Vec::new(),
-        },
-        trace: Vec::new(),
-        location: None,
-        linear_quotes: Vec::new(),
-        frames: Vec::new(),
-        allocation_budget: None,
-    };
+    let mut host = ScriptedHost::default();
+    let mut state = new_machine(initial_stack, fuel, None, &mut host);
     let environment = ExecutionEnvironment { resolver, registry };
     run_code(
         &word.code,
@@ -306,7 +272,7 @@ fn execute_report_resolved(
         stack: terminal_stack(state.stack, registry)?,
         cost: state.cost,
         trace: state.trace,
-        world: state.world,
+        io_ops: state.io_ops,
         frames: Vec::new(),
     })
 }
@@ -368,6 +334,7 @@ pub fn execute_diagnostic_entry(
         fuel,
         registry,
         allocation_budget,
+        None,
     );
     // Every unit test that runs an image through the conformance executor
     // also runs it through the production executor and requires agreement.
@@ -384,6 +351,31 @@ pub fn execute_diagnostic_entry(
     outcome
 }
 
+/// Runs a program: `entry` starts with the `World` alone on the stack, and
+/// every I/O primitive it runs is an effect of `host`. It should give the
+/// `World` back, alone or below an exit status; the caller checks that, and
+/// calls `Host::finish`.
+pub fn execute_world(
+    image: &Image,
+    entry: &str,
+    fuel: u64,
+    registry: &PrimitiveRegistry,
+    host: &mut dyn Host,
+) -> ExecutionOutcome {
+    conformance_diagnostic_entry(
+        image,
+        entry,
+        vec![Value::World],
+        fuel,
+        registry,
+        None,
+        Some(host),
+    )
+}
+
+/// With a host, `initial_stack` may hold the `World`; without one it may not,
+/// and then no I/O primitive can pass validation.
+#[allow(clippy::too_many_arguments)]
 fn conformance_diagnostic_entry(
     image: &Image,
     entry: &str,
@@ -391,58 +383,31 @@ fn conformance_diagnostic_entry(
     fuel: u64,
     registry: &PrimitiveRegistry,
     allocation_budget: Option<usize>,
+    host: Option<&mut dyn Host>,
 ) -> ExecutionOutcome {
     if let Err(error) = validate_image(image) {
-        return diagnostic_trap(error, empty_machine());
+        return refused_trap(error);
     }
     if registry.version != image.gamma_version {
-        return diagnostic_trap(VmError::UnsupportedGamma(registry.version), empty_machine());
+        return refused_trap(VmError::UnsupportedGamma(registry.version));
     }
     let resolver = StaticWordResolver { image };
     let Ok(resolved) = resolver.resolve(entry) else {
-        return diagnostic_trap(VmError::UnknownWord(String::from(entry)), empty_machine());
+        return refused_trap(VmError::UnknownWord(String::from(entry)));
     };
     let (_, word) = resolved.parts();
     if let Err(error) = validate_initial_stack(&initial_stack) {
-        return diagnostic_trap(error, empty_machine());
+        return refused_trap(error);
     }
-    if initial_stack
-        .iter()
-        .any(|value| !matches!(value, Value::World) && value_contains_world(value))
-    {
-        return diagnostic_trap(VmError::WorldFault, empty_machine());
-    }
-    match world_count(&initial_stack) {
-        Ok(_) => {}
-        Err(error) => return diagnostic_trap(error, empty_machine()),
-    }
-    let world_active = match world_count(&initial_stack) {
-        Ok(count) => count != 0,
-        Err(error) => return diagnostic_trap(error, empty_machine()),
+    let mut no_world = ScriptedHost::default();
+    let host = match host {
+        Some(host) => host,
+        None if initial_stack.iter().any(value_contains_world) => {
+            return refused_trap(VmError::WorldValue);
+        }
+        None => &mut no_world,
     };
-    let mut state = Machine {
-        stack: initial_stack
-            .into_iter()
-            .map(|value| {
-                if matches!(value, Value::World) {
-                    Slot::WorldMarker
-                } else {
-                    Slot::Value(value)
-                }
-            })
-            .collect(),
-        world: WorldState {
-            observation: vec![0],
-            active: world_active,
-        },
-        fuel,
-        cost: empty_cost(),
-        trace: Vec::new(),
-        location: None,
-        linear_quotes: Vec::new(),
-        frames: Vec::new(),
-        allocation_budget,
-    };
+    let mut state = new_machine(initial_stack, fuel, allocation_budget, host);
     let environment = ExecutionEnvironment {
         resolver: &resolver,
         registry,
@@ -461,7 +426,7 @@ fn conformance_diagnostic_entry(
                 stack,
                 cost: state.cost,
                 trace: state.trace,
-                world: state.world,
+                io_ops: state.io_ops,
                 frames: state.frames,
             }),
             Err(error) => diagnostic_trap(error, state),

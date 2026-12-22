@@ -44,7 +44,7 @@ def word(name: str, program: list[dict]) -> dict:
 
 
 def request(program: list[dict], declared: dict | None = None) -> dict:
-    return {"request_id": "compiler-admission", "entry": "main", "gamma_version": "0.11",
+    return {"request_id": "compiler-admission", "entry": "main", "gamma_version": "0.12",
             "target_version": "0.1", "checked_words": [word("main", program)],
             "erased_word_types": [{"word": "main", "type": scheme() if declared is None else declared}]}
 
@@ -69,12 +69,12 @@ def corpus() -> list[tuple[str, dict, str]]:
     add("kernel: unequal branch types", request([literal(True), quotation([literal(2)]), quotation([literal(False)]), {"kind": "if"}]))
     add("kernel: called quotation type", request([quotation([literal(False)]), {"kind": "call"}]))
     add("kernel: duplicate linear input", request([{"kind": "dup"}],
-        scheme(stack(base("Handle", "linear")), stack(base("Handle", "linear"), base("Handle", "linear")))))
+        scheme(stack(base("World", "linear")), stack(base("World", "linear"), base("World", "linear")))))
     add("kernel: discard linear input", request([{"kind": "drop"}],
-        scheme(stack(base("Handle", "linear")), stack())))
+        scheme(stack(base("World", "linear")), stack())))
     add("kernel: manufacture linear output", request([literal(42)], scheme(outputs=stack(base("Int", "linear")))))
     add("kernel: linear quote duplication", request([{"kind": "quote"}, {"kind": "dup"}, {"kind": "call"}, {"kind": "drop"}],
-        scheme(stack(base("Handle", "linear")), stack())))
+        scheme(stack(base("World", "linear")), stack())))
     bad_helper = request([{"kind": "word", "name": "helper"}])
     bad_helper["checked_words"].append(word("helper", [literal(True)]))
     bad_helper["erased_word_types"].append({"word": "helper", "type": scheme()})
@@ -202,7 +202,7 @@ def evaluate(expected: str, rc: int, result: dict, payload: dict) -> bool:
     return verification == {
         "schema": "firth.compiler-verification.v1", "method": "kernel-type-and-linearity-recheck",
         "source_bound": source_bound, "source_sha256": digest,
-        "imported_sha256": [] if source_bound else None, "gamma_version": "0.11",
+        "imported_sha256": [] if source_bound else None, "gamma_version": "0.12",
         "target_version": "0.1", "refinements": "not-checked",
         "image_evidence": "legacy-content-identifiers-not-authenticated-proofs"}
 

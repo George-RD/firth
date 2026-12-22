@@ -138,9 +138,11 @@ arguments and returns it beneath its results:
 | `ioWriteFile` | `World Text Text → World Bool` | Given a name and then contents, replaces the whole contents, or adds the file. When the name is not valid or the file cannot be written, the flag is `false` and the `World` is unchanged. |
 
 No byte is decoded or translated: `\r` is an ordinary byte. No primitive of
-the reference `Γ` makes or discards a `World`; a run has the one its caller
-put on the starting stack (`dec.world-primitives`). These are the kernel's
-names. No source program can write them yet (`todo.world-io`).
+the reference `Γ` makes or discards a `World`; a run of a well-typed program
+has the one its caller put on the starting stack, and no other
+(`dec.world-primitives`). These are the kernel's
+names; a source program writes `prim io.read-line` and so on
+(`dec.io-from-source`).
 
 Rows are rest-of-stack rows. Quantification is prenex only: row variables are
 bound at word signatures, never inside types. Higher-rank stack polymorphism,

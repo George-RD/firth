@@ -21,6 +21,9 @@ date: 2026-10-13
 > declaration rule changes: `^linear` on a record field, which this record
 > allows on a base type, is refused while a data value holds no linear
 > value (`dec.real-software-direction` section 2).
+> `dec.generic-words` amends the naming rules: a declared type may not have
+> the form of a type variable, one capital letter with only digits after it
+> (`T`, `A1`), and is refused with `firth.type.reserved-type-name`.
 
 ## Context
 

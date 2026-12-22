@@ -1,0 +1,13 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Written by hand. The program must leave every byte of standard input unread, which a case checks without saying so.",
+  "source": "echo.firth",
+  "cases": [
+    {"name": "no arguments", "world": {}, "expect_world": {"stdout": "\n"}},
+    {"name": "two arguments", "world": {"args": ["hello", "world"]}, "expect_world": {"stdout": "hello world\n"}},
+    {"name": "empty and spaced arguments", "world": {"args": ["", "a  b", ""]}, "expect_world": {"stdout": " a  b \n"}},
+    {"name": "bytes that are not UTF-8", "world": {"args": [{"bytes": [255, 0]}, "é"]},
+     "expect_world": {"stdout": {"bytes": [255, 0, 32, 195, 169, 10]}}},
+    {"name": "input is left alone", "world": {"stdin": "unread\n", "args": ["x"]}, "expect_world": {"stdout": "x\n"}}
+  ]
+}

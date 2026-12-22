@@ -163,6 +163,12 @@ private partial def treeShape : TypeTree → String
   | .name written at_ => s!"{written}@{at_.start.offset}-{at_.stop.offset}"
   | .app head headSpan args at_ =>
       s!"{head}@{headSpan.start.offset}-{headSpan.stop.offset}[{",".intercalate (args.map treeShape)}]@{at_.start.offset}-{at_.stop.offset}"
+  | .quotation input output at_ =>
+      let side (items : List TypeItem) := " ".intercalate (items.map fun
+        | .row name _ written => if written then name else s!"({name})"
+        | .value name type usage span =>
+            s!"{name}:{treeShape type}{if usage == .linear then "^linear" else ""}@{span.start.offset}-{span.stop.offset}")
+      s!"[{side input} -- {side output}]@{at_.start.offset}-{at_.stop.offset}"
 
 /-- The types of a one-word source's stack effect, input then output, each
 as `treeShape`, its usage, and its whole span. -/
@@ -215,7 +221,7 @@ private def runTypeTreeTests : IO Unit := do
   expectSpanFailure ": f ( a:Int Bool -- ) drop ;" "firth.syntax.unnamed-stack-item" 12 16
   -- Every type that takes no arguments takes none: a type after it is an
   -- item with no name, at that type.
-  for nullary in ["Int", "Bool", "Unit", "Text", "World", "Handle", "Bytes"] do
+  for nullary in ["Int", "Bool", "Unit", "Text", "World"] do
     expectSpanFailure s!": f ( a:{nullary} Int -- ) drop ;" "firth.syntax.unnamed-stack-item"
       (9 + nullary.length) (12 + nullary.length)
   -- A row name after a type is not an argument: the parse ends the type
@@ -359,7 +365,7 @@ def runParserTests : IO Unit := do
   let workedInc := ": inc ( forall ρ; ρ n:Int^many -- ρ n:Int^many ) 1 prim + ;"
   let workedChoose := ": choose-inc ( forall ρ; ρ n:Int^many b:Bool^many -- ρ n:Int^many )\n  [ 1 prim + ] [ ] if ;"
   let workedLocals := ": add-top-two ( forall ρ; ρ a:Int^many b:Int^many -- ρ r:Int^many )\n  locals { a b } { a b prim + } ;"
-  let workedLinear := ": send-once ( forall ρ; ρ h:Handle^linear b:Bytes^linear -- ρ )\n  locals { h b } { h b prim send } ;"
+  let workedLinear := ": write-once ( forall ρ; ρ w:World^linear t:Text^many -- ρ w:World^linear )\n  locals { w t } { w t prim io.write-out } ;"
   let _ ← success workedInc
   let _ ← success workedChoose
   let _ ← success workedLocals
@@ -367,11 +373,11 @@ def runParserTests : IO Unit := do
   expectWordBoundary workedInc 2 2
   expectWordBoundary workedChoose 3 2
   expectWordBoundary workedLocals 3 2
-  expectWordBoundary workedLinear 3 1
+  expectWordBoundary workedLinear 3 2
   expectEffectShape workedInc ["ρ", "ρ"] ["row:ρ", "n:Int^many"] ["row:ρ", "n:Int^many"]
   expectEffectShape workedChoose ["ρ", "ρ"] ["row:ρ", "n:Int^many", "b:Bool^many"] ["row:ρ", "n:Int^many"]
   expectEffectShape workedLocals ["ρ", "ρ"] ["row:ρ", "a:Int^many", "b:Int^many"] ["row:ρ", "r:Int^many"]
-  expectEffectShape workedLinear ["ρ", "ρ"] ["row:ρ", "h:Handle^linear", "b:Bytes^linear"] ["row:ρ"]
+  expectEffectShape workedLinear ["ρ", "ρ"] ["row:ρ", "w:World^linear", "t:Text^many"] ["row:ρ", "w:World^linear"]
   let qualifiedReference ← success ": ref ( -- ) arith.inc ;"
   match qualifiedReference.declarations with
   | [.word { body := [.word "arith.inc" _], .. }] => pure ()
@@ -426,8 +432,8 @@ def runParserTests : IO Unit := do
   | .success { declarations := [.word { body := [.locals [{ name := "a", span := _ }, { name := "b", span := _ }] [.word "a" _, .word "b" _, .primitive "+" _] _], .. }], .. } => pure ()
   | _ => fail "add-top-two worked example AST shape"
   match parse workedLinear with
-  | .success { declarations := [.word { body := [.locals [{ name := "h", span := _ }, { name := "b", span := _ }] [.word "h" _, .word "b" _, .primitive "send" _] _], .. }], .. } => pure ()
-  | _ => fail "send-once worked example AST shape"
+  | .success { declarations := [.word { body := [.locals [{ name := "w", span := _ }, { name := "t", span := _ }] [.word "w" _, .word "t" _, .primitive "io.write-out" _] _], .. }], .. } => pure ()
+  | _ => fail "write-once worked example AST shape"
 
   let qualifiedBody ← success ": qualified ( -- ) foo.bar.baz ;"
   match qualifiedBody.declarations with

@@ -24,6 +24,13 @@ private def expectError (name input : String) : IO Unit := do
   | .ok output => fail s!"{name}: accepted an invalid request\n{output}"
   | .error _ => pure ()
 
+/-- A refusal for the stated reason, so that another fault in the request
+cannot stand in for the one the test plants. -/
+private def expectRefused (name input reason : String) : IO Unit := do
+  match Compile.runRequest input with
+  | .ok output => fail s!"{name}: accepted an invalid request\n{output}"
+  | .error error => if error == reason then pure () else fail s!"{name}: refused for {error}"
+
 private def expectEqual (name expected actual : String) : IO Unit :=
   if expected == actual then pure () else fail s!"{name}: expected {expected}, got {actual}"
 
@@ -40,13 +47,13 @@ private def request (name program : String) (type : String := scheme intOutput) 
   "{\"request_id\":\"r1\",\"checked_words\":[{\"name\":\"" ++ name
     ++ "\",\"checking_state\":\"checked\",\"proof_state\":\"available\",\"program\":" ++ program
     ++ "}],\"erased_word_types\":[{\"word\":\"" ++ name ++ "\",\"type\":" ++ type
-    ++ "}],\"gamma_version\":\"0.11\",\"target_version\":\"0.1\"}"
+    ++ "}],\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}"
 
 /-- A source-bound request for a single word named `main`, whose kernel body
 and type must match the re-elaboration of `source`. -/
 private def sourceRequest (source program : String) (type : String := scheme intOutput) : String :=
-  (request "main" program type).replace "\"gamma_version\":\"0.11\",\"target_version\":\"0.1\"}"
-    ("\"gamma_version\":\"0.11\",\"target_version\":\"0.1\",\"source\":{\"source_path\":\"test.firth\","
+  (request "main" program type).replace "\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}"
+    ("\"gamma_version\":\"0.12\",\"target_version\":\"0.1\",\"source\":{\"source_path\":\"test.firth\","
       ++ "\"source_text\":" ++ (Lean.Json.str source).compress ++ ",\"language_version\":\"0.1\"}}")
 
 /-- Inserts a `spans` member into the single checked word of a request. -/
@@ -99,7 +106,10 @@ private def encodingWitnesses : IO Unit := do
   expectEqual "i64 max zig-zag" "00feffffffffffffffff01"
     (Digest.toHex (Target.canonicalValue (.int 9223372036854775807)))
   expectEqual "boolean tag" "0101" (Digest.toHex (Target.canonicalValue (.bool true)))
-  expectEqual "world tag" "05" (Digest.toHex (Target.canonicalValue .world))
+  -- The state is the model's; the image format has the marker alone.
+  expectEqual "world tag" "05" (Digest.toHex (Target.canonicalValue (.world default)))
+  expectEqual "world tag, whatever the state" "05" (Digest.toHex (Target.canonicalValue
+    (.world { stdin := [104], args := [[97]], files := [], stdout := .ofBytes [98], stderr := .ofBytes [99] })))
   expectEqual "quotation then call" "0201010000120006"
     (Digest.toHex (Target.canonicalCode [.pushQuote [.pushLiteral (.int 9)] [] [], .call]))
   -- §7 order: code, capture count, consumed bitmap, then each capture.
@@ -151,6 +161,26 @@ private def admissionWitnesses : IO Unit := do
     (Target.boundViolation [.pushLiteral (captured 32)]).isNone
   expectBool "33 nested captured quotations exceed the bound" true
     (Target.boundViolation [.pushLiteral (captured 33)]).isSome
+
+/-- The bounds on a whole program, through the adapter: `count` words that
+each leave a literal, the first of them given. -/
+private def imageBounds : IO Unit := do
+  let programOf (count : Nat) (first : String) : String :=
+    let names := (List.range count).map fun index => s!"w{index}"
+    let words := names.zipIdx.map fun (name, index) =>
+      "{\"name\":\"" ++ name ++ "\",\"checking_state\":\"checked\",\"proof_state\":\"available\",\"program\":["
+        ++ (if index == 0 then first ++ ",{\"kind\":\"drop\"}," else "") ++ literal 1 ++ "]}"
+    let types := names.map fun name => "{\"word\":\"" ++ name ++ "\",\"type\":" ++ scheme intOutput ++ "}"
+    "{\"request_id\":\"r1\",\"checked_words\":[" ++ ",".intercalate words ++ "],\"erased_word_types\":["
+      ++ ",".intercalate types ++ "],\"entry\":\"w0\",\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}"
+  let text (length : Nat) := "{\"kind\":\"lit\",\"value\":{\"type\":\"text\",\"value\":\"" ++ "".pushn 'a' length ++ "\"}}"
+  expectContains "4097 words are refused" (programOf 4097 (literal 1))
+    "the program has 4097 words once compiled, and an image holds at most 4096"
+  -- The image holds a text's own bytes, so 1,000,000 of them fit in the
+  -- 1,048,576, and a text of 1,048,576 leaves no room for the program.
+  expectContains "a program of just under 1 MiB is compiled" (programOf 1 (text 1000000)) "\"status\":\"success\""
+  expectContains "a text of 1 MiB leaves no room for the program" (programOf 1 (text 1048576))
+    "and the VM loads at most 1048576"
 
 private def mangleWitnesses : IO Unit := do
   let check (name expected : String) : IO Unit :=
@@ -276,7 +306,7 @@ private def entrySelectionTests : IO Unit := do
     (if reverse then helperWord ++ "," ++ mainWord else mainWord ++ "," ++ helperWord) ++
     "],\"erased_word_types\":[{\"word\":\"main\",\"type\":" ++ scheme intOutput ++
     "},{\"word\":\"helper-word\",\"type\":" ++ scheme intOutput ++
-    "}],\"gamma_version\":\"0.11\",\"target_version\":\"0.1\"}"
+    "}],\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}"
   for reverse in [false, true] do
     expectContains "explicit entry is independent of source order" (multi reverse)
       "\"entry\":\"main\""
@@ -370,12 +400,20 @@ private def targetBoundTests : IO Unit := do
   expectContains "32 nested quotations compile" (request "deep" (nested 32)) "\"status\":\"success\""
   expectContains "33 nested quotations exceed the nesting bound" (request "deep" (nested 33))
     "firth.compile.target-bound-exceeded"
+  -- The bounds of the whole image. `firthCliTest` finds the largest image by
+  -- running it on the VM; the word count is checked here.
+  let words (count : Nat) : List Target.WordEntry := (List.range count).map fun index =>
+    { name := s!"w{index}", erasedWordType := "(--)", code := [],
+      kernelEvidenceDigest := ByteArray.empty, refinementEvidenceDigest := ByteArray.empty, generation := 0 }
+  expectBool "4096 words fit an image" true (Target.imageViolation (words 4096)).isNone
+  expectBool "4097 words do not" true (Target.imageViolation (words 4097)).isSome
   expectMissing "a bound refusal carries no target program" (request "deep" (nested 33))
     "\"target_program\""
 
 def main : IO Unit := do
   encodingWitnesses
   admissionWitnesses
+  imageBounds
   mangleWitnesses
   wordTypeWitnesses
   entrySelectionTests
@@ -422,9 +460,9 @@ def main : IO Unit := do
   expectContains "unknown primitive"
     (request "p" "[{\"kind\":\"prim\",\"name\":\"missing\"}]")
     "firth.compile.unknown-primitive"
-  expectContains "declared primitive without a target implementation"
+  expectContains "the removed primitive `send`"
     (request "s" "[{\"kind\":\"prim\",\"name\":\"send\"}]")
-    "firth.compile.unsupported-primitive"
+    "firth.compile.unknown-primitive"
   expectContains "a target primitive name is not a language primitive"
     (request "p" "[{\"kind\":\"prim\",\"name\":\"addInt\"}]")
     "firth.compile.unknown-primitive"
@@ -436,32 +474,34 @@ def main : IO Unit := do
   expectError "malformed JSON" "{"
   expectError "duplicate JSON member"
     "{\"request_id\":\"r1\",\"request_id\":\"r2\",\"checked_words\":[],\"erased_word_types\":[],\
-      \"gamma_version\":\"0.11\",\"target_version\":\"0.1\"}"
+      \"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}"
   expectError "unchecked word"
     ("{\"request_id\":\"r1\",\"checked_words\":[{\"name\":\"w\",\"checking_state\":\"unchecked\",\
       \"proof_state\":\"available\",\"program\":[]}],\"erased_word_types\":[{\"word\":\"w\",\"type\":"
       ++ scheme "{\"row\":null,\"items\":[]}"
-      ++ "}],\"gamma_version\":\"0.11\",\"target_version\":\"0.1\"}")
+      ++ "}],\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}")
   expectError "unavailable proof"
     ("{\"request_id\":\"r1\",\"checked_words\":[{\"name\":\"w\",\"checking_state\":\"checked\",\
       \"proof_state\":\"deferred\",\"program\":[]}],\"erased_word_types\":[{\"word\":\"w\",\"type\":"
       ++ scheme "{\"row\":null,\"items\":[]}"
-      ++ "}],\"gamma_version\":\"0.11\",\"target_version\":\"0.1\"}")
-  for version in ["0.10", "0.12"] do
-    expectError "unsupported gamma version"
-      ("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],"
-        ++ "\"gamma_version\":\"" ++ version ++ "\",\"target_version\":\"0.1\"}")
-  expectError "unsupported target version"
+      ++ "}],\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}")
+  for version in ["0.10", "0.11", "0.13"] do
+    expectRefused s!"unsupported gamma version {version}"
+      ("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],\"gamma_version\":\""
+        ++ version ++ "\",\"target_version\":\"0.1\"}")
+      "request: unsupported gamma version"
+  expectRefused "unsupported target version"
     (("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],"
-      ++ "\"gamma_version\":\"0.11\",\"target_version\":\"0.2\"}"))
+      ++ "\"gamma_version\":\"0.12\",\"target_version\":\"0.2\"}"))
+    "request: unsupported target version"
   expectError "empty request id"
     ((request "w" "[]" (scheme "{\"row\":null,\"items\":[]}")).replace "\"r1\"" "\"\"")
   expectError "unknown request member"
     ((request "w" "[]" (scheme "{\"row\":null,\"items\":[]}")).replace
-      "\"gamma_version\":\"0.11\"" "\"extra\":1,\"gamma_version\":\"0.11\"")
+      "\"gamma_version\":\"0.12\"" "\"extra\":1,\"gamma_version\":\"0.12\"")
   expectError "no checked words"
     "{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],\
-      \"gamma_version\":\"0.11\",\"target_version\":\"0.1\"}"
+      \"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}"
   expectError "erased word type missing for a checked word"
     ((request "w" "[]" (scheme "{\"row\":null,\"items\":[]}")).replace "\"word\":\"w\"" "\"word\":\"other\"")
   expectError "unknown atom kind"

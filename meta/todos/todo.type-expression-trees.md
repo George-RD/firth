@@ -60,8 +60,8 @@ The work is in two pull requests (the elaborator design, row A1 then A2).
   `unifyType`'s last arm (`| _, _ => failAt`, so `var a` against `var a`
   would be refused) and `literalType` (`StackEffect.lean`); `legacyName?`,
   `renderUsage` and `renderArgument` (`Types.lean`); `TypeTree.render`
-  (`TypeSyntax.lean`); and `reordering`'s `plain` and `withCallAccount`
-  (`Pipeline.lean`).
+  (`TypeSyntax.lean`); `isConcrete` and `sameShown` (`Types.lean`); and
+  `withCallAccount` (`Pipeline.lean`).
 - A2, no string comparisons (branch `claude/type-trees-no-strings`): the
   walk over a word's body (`Account.lean`), erasure's branch reports
   (`Erasure.lean`), the pipeline's edits (`Pipeline.lean`), the `locals`

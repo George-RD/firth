@@ -29,8 +29,7 @@ pub const FILL: (&str, &str) = (
 
 /// Insertion sort of `n-1, ..., 0` (reversed input, the worst case): `n -- xs`.
 /// Reading an element needs a copy of the sequence (`PICK`), because
-/// `intSeqAt` consumes the sequence it reads; this is the language's cost,
-/// not the executor's.
+/// `intSeqAt` consumes the sequence it reads.
 pub const SORT: &[(&str, &str)] = &[
     (
         "main",
@@ -95,8 +94,88 @@ pub const SIEVE: &[(&str, &str)] = &[
     ),
 ];
 
-/// The sum of a sequence of n elements (`n-1, ..., 0`): `n -- sum`. Each
-/// read copies the sequence, as in `SORT`.
+/// `examples/programs/sort.firth` exactly as `firthCompile` lowers it, with
+/// `sort` as `main`: `xs -- xs'`. Each `if` captures the sequence in both of
+/// its branches.
+pub const COMPILED_SORT: &[(&str, &str)] = &[
+    ("main", "pushi:1 word:sort_hfrom"),
+    (
+        "sort_hfrom",
+        "dup pick:2 prim:intSeqLen prim:ltInt pick:2 quote roll:2 quote compose \
+         pushq:[ swap pick:1 word:sink swap pushi:1 prim:addInt word:sort_hfrom ] compose \
+         roll:2 quote pushq:[ ] compose if",
+    ),
+    (
+        "sink",
+        "pushi:0 pick:1 prim:ltInt pick:2 quote roll:2 quote compose \
+         pushq:[ pick:1 pick:1 pick:3 pick:3 pushi:1 prim:subInt prim:intSeqAt \
+                 roll:4 roll:4 prim:intSeqAt word:sink_hpair ] compose \
+         roll:2 quote pushq:[ ] compose if",
+    ),
+    (
+        "sink_hpair",
+        "dup pick:2 prim:ltInt \
+         pick:4 quote roll:4 quote compose roll:2 quote compose roll:2 quote compose \
+         pushq:[ roll:3 pick:3 pushi:1 prim:subInt roll:3 prim:intSeqSet \
+                 pick:2 roll:2 prim:intSeqSet swap pushi:1 prim:subInt word:sink ] compose \
+         roll:2 quote pushq:[ ] compose if",
+    ),
+];
+
+/// `examples/programs/sieve.firth` exactly as `firthCompile` lowers it, with
+/// `prime-count` as `main`: `n -- count`.
+pub const COMPILED_SIEVE: &[(&str, &str)] = &[
+    ("main", "word:sieve pushi:0 pushi:0 word:count_hfrom"),
+    (
+        "sieve",
+        "pushq:[ prim:boolSeqEmpty ] dip pushi:0 swap word:trues_hfrom \
+         pushi:0 word:clear_hif_hinside pushi:1 word:clear_hif_hinside \
+         pushi:2 word:sieve_hfrom",
+    ),
+    (
+        "trues_hfrom",
+        "pick:1 pick:1 prim:ltInt pick:3 quote roll:3 quote compose roll:2 quote compose \
+         pushq:[ roll:2 pushb:true prim:boolSeqPush roll:2 pushi:1 prim:addInt roll:2 \
+                 word:trues_hfrom ] compose \
+         roll:2 quote pushq:[ ] compose if",
+    ),
+    (
+        "clear_hif_hinside",
+        "dup pick:2 prim:boolSeqLen prim:ltInt pick:2 quote roll:2 quote compose \
+         pushq:[ swap swap pushb:false prim:boolSeqSet ] compose \
+         roll:2 quote pushq:[ ] compose if",
+    ),
+    (
+        "cross_hfrom",
+        "pick:1 pick:3 prim:boolSeqLen prim:ltInt \
+         pick:3 quote roll:3 quote compose roll:2 quote compose \
+         pushq:[ roll:2 pick:2 pushb:false prim:boolSeqSet roll:2 pick:2 prim:addInt roll:2 \
+                 word:cross_hfrom ] compose \
+         roll:2 quote pushq:[ ] compose if",
+    ),
+    (
+        "sieve_hfrom",
+        "dup pick:1 prim:mulInt pick:2 prim:boolSeqLen prim:ltInt \
+         pick:2 quote roll:2 quote compose \
+         pushq:[ pick:1 pick:1 prim:boolSeqAt pick:2 quote pick:2 quote compose \
+                 pushq:[ swap pick:1 pick:2 prim:mulInt roll:2 word:cross_hfrom ] compose \
+                 roll:3 quote pushq:[ ] compose if \
+                 swap pushi:1 prim:addInt word:sieve_hfrom ] compose \
+         roll:2 quote pushq:[ ] compose if",
+    ),
+    (
+        "count_hfrom",
+        "dup pick:3 prim:boolSeqLen prim:ltInt \
+         roll:3 quote roll:2 quote compose pick:2 quote compose \
+         pushq:[ pick:2 roll:3 pick:3 prim:boolSeqAt \
+                 pick:2 quote pushq:[ pushi:1 prim:addInt ] compose \
+                 roll:3 quote pushq:[ ] compose if \
+                 roll:2 pushi:1 prim:addInt word:count_hfrom ] compose \
+         roll:2 quote pushq:[ ] compose if",
+    ),
+];
+
+/// The sum of a sequence of n elements (`n-1, ..., 0`): `n -- sum`.
 pub const SEQ_SUM: &[(&str, &str)] = &[
     (
         "main",
@@ -135,8 +214,11 @@ pub fn sequence_operation(body: &str) -> Vec<(&'static str, String)> {
 pub const SET_BODY: &str = "swap pushi:0 pick:2 prim:intSeqSet swap";
 /// `xs k -- xs' k`: appends k.
 pub const PUSH_BODY: &str = "swap pick:1 prim:intSeqPush swap";
-/// `xs k -- xs k`: reads element 0 of a copy (`intSeqAt` consumes its input).
+/// `xs k -- xs k`: reads element 0 of a sequence it keeps.
 pub const READ_BODY: &str = "pick:1 pushi:0 prim:intSeqAt drop";
+/// `xs k -- xs k`: replaces element 0 of a copy, so that the bytes of a
+/// sequence it keeps have to be copied.
+pub const SET_COPY_BODY: &str = "pick:1 pushi:0 pick:2 prim:intSeqSet drop";
 
 /// Non-tail recursion n deep: `n -- n`, one frame per level.
 pub const DEEP: &[(&str, &str)] = &[(

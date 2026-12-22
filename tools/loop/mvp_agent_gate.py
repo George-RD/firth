@@ -68,10 +68,10 @@ ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "tools" / "loop" / "mvp_agent_manifest.toml"
 
 LANGUAGE_VERSION = "0.1"
-GAMMA_VERSION = "0.11"
+GAMMA_VERSION = "0.12"
 TARGET_VERSION = "0.1"
 IMAGE_FORMAT_VERSION = 1
-TARGET_GAMMA_VERSION = 11
+TARGET_GAMMA_VERSION = 12
 # The VM adapter refuses a larger budget (`firth_vm::MAX_FUEL`), so every
 # caller of this module shares one bound. `FUEL` is the default budget.
 MAX_FUEL = 1_000_000
@@ -98,7 +98,7 @@ ADAPTER_CONTRACT = {
     "compile": ("firth.compile.v1", "firth.checked-kernel.v1", "firth.target-program.v1"),
     "reference_run": ("firth.reference-run.v1", "firth.reference-execution.v1",
                       "firth.observation.v1"),
-    "vm_run": ("firth.vm-run.v1", "firth.vm-execution.v1", "firth.observation.v1"),
+    "vm_run": ("firth.vm-run.v2", "firth.vm-execution.v1", "firth.observation.v1"),
 }
 
 # The comparison `compare` implements, keyed as the manifest's `[comparison]`
@@ -129,7 +129,7 @@ ADAPTER_TIMEOUT_SECONDS = 60
 LEAN_ADAPTERS = ("firthElaborate", "firthCompile", "firthReferenceRun", "firthTargetRun", "firthSources")
 # The primitives the portable elaborator, compiler and VM all execute
 # (`surfacePrimitives` in src/interpreter/Firth/Interpreter.lean).
-PORTABLE_PRIMITIVES = ("+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes")
+PORTABLE_PRIMITIVES = ("+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "io.read-line", "io.read-all", "io.write-out", "io.write-err", "io.arg-count", "io.arg", "io.read-file", "io.write-file")
 VM_BINARY = ROOT / "src" / "runtime" / "vm" / "target" / "debug" / "firth-vm"
 LEAN_BIN = ROOT / ".lake" / "build" / "bin"
 
@@ -503,17 +503,12 @@ def validate_portable_stack(stack: Any, label: str) -> None:
 
 
 def validate_pure_world(reference: Any, target: Any, name: str) -> None:
-    """Check pure-world schemas without equating False or 0.0 with byte 0."""
-    reference_is_pure = (
-        isinstance(reference, dict) and set(reference) == {"states"}
-        and isinstance(reference["states"], list) and not reference["states"]
-    )
-    target_is_pure = (
-        isinstance(target, dict) and set(target) == {"bytes"}
-        and isinstance(target["bytes"], list) and len(target["bytes"]) == 1
-        and type(target["bytes"][0]) is int and target["bytes"][0] == 0
-    )
-    if not reference_is_pure or not target_is_pure:
+    """Both runs had no world: each host lists no world state."""
+    def is_pure(world: Any) -> bool:
+        return (isinstance(world, dict) and set(world) == {"states"}
+                and isinstance(world["states"], list) and not world["states"])
+
+    if not is_pure(reference) or not is_pure(target):
         fail(f"{name}: effectful or malformed world observations are not supported by the portable comparison")
 
 
@@ -812,6 +807,15 @@ def checked_dictionary(elaboration: dict[str, Any]) -> dict[str, dict[str, Any]]
     return dictionary
 
 
+def generic_words(elaboration: dict[str, Any]) -> list[str]:
+    """The generic words of an accepted program. `checked_words` has their
+    instances, named as `map[Int,Bool]`, and not the words themselves."""
+    words = elaboration.get("generic_words", [])
+    if not isinstance(words, list) or not all(isinstance(word, dict) and isinstance(word.get("word"), str) for word in words):
+        fail("elaborate: malformed generic words")
+    return [word["word"] for word in words]
+
+
 def firth_type(item: dict[str, Any]) -> str:
     """An erased boundary item as a stack effect writes its type."""
     if item.get("kind") == "base" and isinstance(item.get("name"), str):
@@ -984,6 +988,9 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
         f"{name} elaborate",
     )
     expect_status(elaboration, "success", f"{name} elaborate")
+    if entry_word in generic_words(elaboration):
+        fail(f"entry: `{entry_word}` is generic, so it is compiled only for the types a word calls it with; "
+             "name a word that calls it")
     for key in ("checked_words", "erased_word_types", "kernel_programs"):
         if not isinstance(elaboration.get(key), list) or not elaboration[key]:
             fail(f"{name} elaborate: {key} is empty")

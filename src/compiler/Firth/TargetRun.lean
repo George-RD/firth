@@ -1,9 +1,10 @@
 import Lean.Data.Json
 import agent.Firth.Agent.JsonMembers
+import agent.Firth.Agent.WorldJson
 import compiler.Firth.TargetSemantics
 
 /-!
-The Lean target runner: a `firth.vm-run.v1` request in, the fields of the
+The Lean target runner: a `firth.vm-run.v2` request in, the fields of the
 VM's `firth.observation.v1` response that the two hosts are compared on out,
 computed by `TargetSemantics.execute` instead of by the Rust VM.
 
@@ -13,7 +14,15 @@ The request is the one `firth-vm vm-run` reads (`adapter_request.rs`): the
 strictness: an unknown or missing member, a wrong type, an integer outside
 `i64`, a malformed or non-lowercase hex string, a body digest that is not the
 canonical one, a quotation breaking the target bounds, a duplicate word name
-and a missing entry word are refused with an error, never guessed at.
+and a missing entry word are refused with an error, never guessed at. The
+optional member `executor`, which chooses between the VM's own executors, is
+refused as unknown too.
+
+An optional member `world` states the outside in the reference runner's form
+(`Firth.Agent.worldJson`). The `initial_stack` must then be empty, and the
+entry starts with that `World` alone. The response member `world_observation`
+holds the state of every `World` the run left, none for a run without one
+(`machineWorlds` on a trap). A `World` on a reported stack shows as `{"kind":"world"}`, without its state.
 
 The response keeps the VM's member names and value shapes for `request_id`,
 `status`, `stack`, `cost`, `trap` and `trap_subcode`. The VM's `cost` reports
@@ -35,10 +44,10 @@ open Firth.Compiler.Target
 open Firth.Compiler.TargetSemantics
 
 /-- The `gamma_version` the request states, as the VM's adapter checks it. -/
-def gammaVersion : String := "0.11"
+def gammaVersion : String := "0.12"
 
 /-- The target registry version (`GAMMA_VERSION` in the VM). -/
-def targetGammaVersion : Nat := 11
+def targetGammaVersion : Nat := Target.registryVersion
 
 /-- The frozen target image format version. -/
 def formatVersion : Nat := 1
@@ -250,6 +259,15 @@ private def decodeWord (value : Json) : Except String WordEntry := do
   pure { name, erasedWordType, code, kernelEvidenceDigest := kernel,
          refinementEvidenceDigest := refinement, generation }
 
+/-- The words of a compile response's `target_program`, in its order. -/
+def decodeProgramWords (program : List (String × Json)) : Except String (List WordEntry) := do
+  decodeList decodeWord (← array "target_program.words" (← required "target_program" "words" program))
+
+/-- The image file of a compile response's `target_program`. -/
+def programImage (program : Json) : Except String ByteArray := do
+  let program ← object "target_program" program ["format_version", "entry", "words"]
+  pure (encodeImage (← decodeProgramWords program))
+
 /-- A portable initial-stack value (`adapter_reference_value`). Sequences are
 the primitive values of §2 with their canonical bytes. -/
 private def decodeInitial (value : Json) : Except String Value := do
@@ -286,7 +304,7 @@ private def decodeInitial (value : Json) : Except String Value := do
       | _ => err s!"{context}: unknown literal type"
   | "quotation" =>
       err s!"{context}: a kernel quotation must be lowered by the compiler before execution"
-  | "world" => err s!"{context}: World is administrative and is never supplied as an initial value"
+  | "world" => err s!"{context}: a world is supplied in the request's world member, not on the stack"
   | _ => err s!"{context}: unknown value kind"
 
 /-- A decoded request: the admitted image, the entry word, the initial stack
@@ -298,10 +316,12 @@ structure Request where
   stack : List Value
   fuel : Nat
 
-/-- Decodes a `firth.vm-run.v1` request as the VM's adapter does. -/
+/-- Decodes a `firth.vm-run.v2` request as the VM's adapter does. -/
 def decodeRequest (json : Json) : Except String Request := do
+  let world := field "world" (← fields "request" json)
   let values ← object "request" json
-    ["request_id", "target_program", "initial_stack", "image", "gamma_version", "fuel"]
+    (["request_id", "target_program", "initial_stack", "image", "gamma_version", "fuel"] ++
+      if world.isSome then ["world"] else [])
   let requestId ← nonemptyStr "request.request_id" (← required "request" "request_id" values)
   if (← str "request.gamma_version" (← required "request" "gamma_version" values)) != gammaVersion then
     err "request.gamma_version: unsupported gamma version"
@@ -313,8 +333,7 @@ def decodeRequest (json : Json) : Except String Request := do
       != formatVersion then
     err "target_program.format_version: unsupported target format version"
   let entry ← nonemptyStr "target_program.entry" (← required "target_program" "entry" program)
-  let words ← decodeList decodeWord
-    (← array "target_program.words" (← required "target_program" "words" program))
+  let words ← decodeProgramWords program
   let names := words.map (·.name)
   if names.eraseDups.length != names.length then err "target_program.words: duplicate word name"
   if !names.any (· == entry) then err "target_program.entry: the entry word is not in the target program"
@@ -324,7 +343,13 @@ def decodeRequest (json : Json) : Except String Request := do
     err "image.gamma_version: unsupported target registry version"
   let initial ← decodeList decodeInitial
     (← array "request.initial_stack" (← required "request" "initial_stack" values))
-  pure { requestId, image := words, entry, stack := initial.reverse, fuel }
+  let stack ← match world with
+    | none => pure initial.reverse
+    | some state =>
+        if !initial.isEmpty then
+          err "request.initial_stack: a run over a world starts with the World alone"
+        pure [.world (← Firth.Agent.decodeWorldJson "request.world" state)]
+  pure { requestId, image := words, entry, stack, fuel }
 
 /-! ## Rendering in the VM's observation grammar -/
 
@@ -346,7 +371,7 @@ mutual
     | .quotation code captures consumed => quotationJson code captures consumed
     | .primitiveValue tag value =>
         jsonObject [("kind", "primitive"), ("tag", jsonNat tag), ("bytes", hex value)]
-    | .world => jsonObject [("kind", "world")]
+    | .world _ => jsonObject [("kind", "world")]
 
   /-- The quotation members that follow the value envelope: body, capture
   slots (a consumed slot is `{"kind":"consumed"}`) and the consumed flags. -/
@@ -408,7 +433,7 @@ private def stackValueJson : Value → Json
         [("kind", "quotation"), ("usage", if linearValues captures then "linear" else "many"),
          ("body_digest", hex (bodyDigest code))]
       jsonObject (header ++ quotationMembers code captures consumed)
-  | .world => jsonObject [("kind", "world")]
+  | .world _ => jsonObject [("kind", "world")]
 
 /-- The cost report: the VM's `steps`, `total` and `kernel`, then the split
 by kind the semantics keeps. -/
@@ -419,21 +444,24 @@ private def costJson (cost : Cost) : Json :=
 
 /-- The observation of one run. `unsupported` is its own status. -/
 private def observation (requestId status : String) (stack : List Value) (cost : Cost)
-    (trap subcode : Json) : String :=
+    (trap subcode : Json) (worlds : List Firth.World.State) : String :=
   (jsonObject [("request_id", requestId), ("status", status),
     ("stack", Json.arr ((stack.reverse.map stackValueJson).toArray)),
-    ("cost", costJson cost), ("trap", trap), ("trap_subcode", subcode)]).compress
+    ("cost", costJson cost), ("trap", trap), ("trap_subcode", subcode),
+    ("world_observation",
+      jsonObject [("states", Json.arr (worlds.map Firth.Agent.worldJson).toArray)])]).compress
 
 /-- Runs one decoded request and renders its observation. The semantics keeps
 the stack top first; the response lists it bottom to top, as the VM does. -/
 def runDecoded (request : Request) : Except String String :=
   match execute request.image request.entry request.stack request.fuel with
   | .halted stack machine =>
-      pure (observation request.requestId "success" stack machine.cost Json.null Json.null)
+      pure (observation request.requestId "success" stack machine.cost Json.null Json.null
+        (stackWorlds stack))
   | .trapped trap machine =>
       let status := if trap == .unsupported then "unsupported" else "trap"
       pure (observation request.requestId status machine.stack machine.cost
-        (Json.str trap.code) (Json.str trap.subcode))
+        (Json.str trap.code) (Json.str trap.subcode) (machineWorlds machine))
   | .outOfBound _ => err "internal: the run exceeded its proved step bound"
 
 private def validateJsonMembers (input : String) : Except String Unit :=

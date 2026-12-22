@@ -78,7 +78,7 @@ private def elaborateRequest (root : Source) (files : List Source) : String :=
   "{\"request_id\":\"r1\",\"source_path\":" ++ (Lean.Json.str root.path).compress
     ++ ",\"source_text\":" ++ (Lean.Json.str root.text).compress
     ++ ",\"files\":[" ++ ",".intercalate (files.map file) ++ "]"
-    ++ ",\"language_version\":\"0.1\",\"gamma_version\":\"0.11\"}"
+    ++ ",\"language_version\":\"0.1\",\"gamma_version\":\"0.12\"}"
 
 private def elaborateJson (root : Source) (files : List Source) : IO (List (String × Lean.Json)) := do
   match Firth.Agent.Elaborate.runRequest (elaborateRequest root files) with
@@ -103,7 +103,7 @@ private def compileWith (root : Source) (files boundFiles : List Source) (entry 
   let request := "{\"request_id\":\"r1\",\"entry\":" ++ (Lean.Json.str entry).compress
     ++ ",\"checked_words\":" ++ (← member elaboration "checked_words").compress
     ++ ",\"erased_word_types\":" ++ (← member elaboration "erased_word_types").compress
-    ++ ",\"gamma_version\":\"0.11\",\"target_version\":\"0.1\",\"source\":{\"source_path\":"
+    ++ ",\"gamma_version\":\"0.12\",\"target_version\":\"0.1\",\"source\":{\"source_path\":"
     ++ (Lean.Json.str root.path).compress ++ ",\"source_text\":" ++ (Lean.Json.str root.text).compress
     ++ ",\"files\":[" ++ ",".intercalate (boundFiles.map file) ++ "],\"language_version\":\"0.1\"}}"
   match Firth.Compiler.Compile.runRequest request with
@@ -258,13 +258,14 @@ def main : IO Unit := do
     fail s!"adapter: sources {sources}"
   -- A warning's range is in its word's own file, so the warning names that file.
   let deep (name : String) : String :=
-    s!": {name} ( a:Int^many b:Int^many c:Int^many d:Int^many e:Int^many -- ) locals \{ a b c d e } \{ } ;"
+    s!": {name} ( a:Int^many b:Int^many c:Int^many d:Int^many e:Int^many -- ) locals \{ a b c d e } \{ a b swap swap swap swap swap drop drop } ;"
   let warned := src "warned.firth" (deep "lib-deep" ++ "\nexport lib-deep;")
   let warnedMain := src "main.firth" ("import \"warned.firth\";\n" ++ deep "main-deep")
   let warnings ← match (← member (← elaborateJson warnedMain [warned]) "warnings").getArr? with
     | .ok values => pure values.toList
     | .error error => fail s!"adapter: warnings {error}"; pure []
-  -- Five locals give each word one `LOCAL_DEPTH` and one `STACK_JUGGLE`.
+  -- Five locals give each word one `LOCAL_DEPTH`, and five `swap`s written in
+  -- a row one `STACK_JUGGLE`.
   let warningPaths (warnings : List Lean.Json) :=
     warnings.map fun warning =>
       ((warning.getObjValAs? String "word").toOption, (warning.getObjValAs? String "code").toOption,

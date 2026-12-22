@@ -178,7 +178,10 @@ each exported word under the target name `nameMapOf` gives it, as the code
 `lowerProgram` lowers its body to, running the word from a stack that stands
 for the contract's input, with at least the step bound as fuel, halts with a
 stack that stands for its output at a kernel cost within the cost bound,
-unless the target exceeds its call-depth bound. `targetHolds_of_holds`
+unless the target exceeds its call-depth bound. For a contract whose stack
+holds a `World` it says nothing of a run that copies, discards or quotes that
+`World` (`typed_no_world_copy` rules out the first two for a typed body, and
+`todo.compiler-linear-captures` is the third). `targetHolds_of_holds`
 proves it from the contract and a proof that the export's dictionary gives
 each word its body.
 The record then lists that image: each word, its target name and its body

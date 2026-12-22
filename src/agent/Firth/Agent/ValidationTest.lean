@@ -40,6 +40,10 @@ def runValidationTests : IO Unit := do
     "{\"schema_version\":\"1.0\",\"payload_kind\":\"future\",\"payload_id\":\"p1\",\"request_id\":\"r1\",\"body\":{}}"
   expectInvalid "invalid code namespace" "firth.protocol.invalid-code"
     "{\"schema_version\":\"1.0\",\"payload_kind\":\"diagnostic\",\"payload_id\":\"d1\",\"request_id\":\"r1\",\"body\":{\"code\":\"firth.unknown.failure\",\"severity\":\"error\",\"message_key\":\"x\",\"message_params\":{},\"location\":{\"path\":\"x\",\"range\":{\"start\":{\"line\":1,\"column\":1},\"end\":{\"line\":1,\"column\":2}}},\"cause\":{\"kind\":\"x\",\"data\":{}},\"expected_stack\":null,\"actual_stack\":null,\"obligations\":[]}}"
+  let internal := "{\"schema_version\":\"1.0\",\"payload_kind\":\"diagnostic\",\"payload_id\":\"d1\",\"request_id\":\"r1\",\"body\":{\"code\":\"firth.internal.instance-recheck\",\"severity\":\"error\",\"message_key\":\"x\",\"message_params\":{},\"location\":{\"path\":\"x\",\"range\":{\"start\":{\"line\":1,\"column\":1},\"end\":{\"line\":1,\"column\":2}}},\"cause\":{\"kind\":\"x\",\"data\":{}},\"expected_stack\":null,\"actual_stack\":null,\"obligations\":[]}}"
+  match validate internal with
+  | .ok _ => pure ()
+  | .error error => fail s!"an internal code was refused: {error.code}"
   expectInvalid "zero location" "firth.protocol.invalid-location"
     "{\"schema_version\":\"1.0\",\"payload_kind\":\"typed_hole\",\"payload_id\":\"h1\",\"request_id\":\"r1\",\"body\":{\"hole_id\":\"h\",\"location\":{\"path\":\"x\",\"range\":{\"start\":{\"line\":0,\"column\":1},\"end\":{\"line\":1,\"column\":2}}},\"inferred_stack_state\":{\"encoding\":\"opaque\",\"value\":{}},\"obligations\":[]}}"
   expectInvalid "reversed location" "firth.protocol.invalid-location"

@@ -54,6 +54,15 @@ elements or whose quotations nest deeper than 32 levels
 bounds"). The compiler applies the same limits after lowering and reports
 `firth.compile.target-bound-exceeded` instead of returning a target program
 the VM would refuse to load; a program exactly at either bound compiles.
+It also refuses, with the same code, a program of more than 4096 words once
+compiled, which one that uses generic words at many types can reach, and one
+whose image takes more than 1 MiB (1,048,576 bytes), which is the VM's own
+bound on it. A `vm-run` request, which `firth run --entry` and `firth test`
+use, is bounded at 1 MiB too, and is larger than the image: it is JSON, and
+also holds the entry's name, the fuel and the initial stack. So the VM can
+refuse a compiled program there as `input-too-large`
+(`todo.compiled-image-size-bound`). `firth run` of a program that takes the
+`World` hands over the image and has no such request.
 Separately, the `vm-run` JSON transport bounds request nesting at `3 * 32 + 8`
 levels, chosen so that it admits every structure the decoder admits. A
 quotation nested beyond the decoder's 32 levels is therefore refused by
@@ -74,7 +83,7 @@ The target v1 fields `kernel_evidence_digest` and
 compiler they hash canonical code and erased type respectively. They are
 content identifiers, not Lean proofs, solver evidence or authorisation tokens.
 The VM bootstrap loader cannot authenticate the compiler invocation from those
-bytes, and it now says so on every observation surface: `firth.vm-run.v1`
+bytes, and it now says so on every observation surface: `firth.vm-run.v2`
 responses carry a `verification` member with schema
 `firth.vm-verification.v1` stating `admission: structural-digest-recheck`,
 `image_evidence: legacy-content-identifiers-not-authenticated-proofs`,

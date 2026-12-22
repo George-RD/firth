@@ -13,10 +13,22 @@ structure CheckedWord where
   scheme : Scheme
   program : KernelProgram
   warnings : List LintWarning := []
+  /-- The calls of generic words and primitives in `program`, which still
+  names them as the source does until `monomorphise` names their instances. -/
+  sites : List Site := []
+  /-- For a generic word, its type variables that must stand for types whose
+  values may be copied, and where it copies or drops one. -/
+  needs : List Need := []
+  /-- The word's stack effect in the source. -/
+  boundary : Span := emptySpan
   deriving Repr, BEq
 
+/-- The checked words of a file. As `elaborateWith` leaves it, `words` holds
+the generic words too, each checked once for every type; `monomorphise` moves
+those to `generic` and puts their instances in their place. -/
 structure CheckedProgram where
   words : List CheckedWord
+  generic : List CheckedWord := []
   deriving Repr, BEq
 
 inductive PipelineDiagnostic where
@@ -78,8 +90,20 @@ private def signatureRows : List StackItem → List String
 
 private def signatureOfEffect (effect : StackEffect) : Signature :=
   -- Surface effects are bottom-to-top; erasure states and signatures are top-first.
+  let shapes (items : List StackItem) := (items.filter fun
+    | .value .. => true
+    | .row .. => false).reverse.map (shapeOfItem (rowOfItems effect.input))
+  let variables (items : List StackItem) := items.reverse.filterMap fun
+    | .value _ { tree := .name written _, .. } _ =>
+        some (if isTypeVariable written then some written else none)
+    | .value .. => some none
+    | .row .. => none
   { input := signatureUsages effect.input.reverse
     output := signatureUsages effect.output.reverse
+    inputShapes := shapes effect.input
+    outputShapes := shapes effect.output
+    inputVariables := variables effect.input
+    outputVariables := variables effect.output
     rowPreserving := signatureRows effect.input == signatureRows effect.output
     closed := (signatureRows effect.input).isEmpty }
 
@@ -163,7 +187,7 @@ private def withAccount (config : PipelineConfig) (source : String)
 /-- Where in the source an erasure report is. -/
 def erasureSpan : ErasureError → Span
   | .duplicateLocal _ span | .unboundLocal _ span | .unsupportedCapture _ span
-  | .missingStackValue span _ | .linearCopy _ span _ | .linearUnused _ span
+  | .missingStackValue span _ | .linearCopy _ span .. | .linearUnused _ span ..
   | .unresolvedEffect _ span | .effectUnderflow _ span _ _ | .usageMismatch _ span
   | .unsupportedLiteral span | .unsupportedAtom _ span | .untrackedStack _ span _
   | .branchShape span .. | .hiddenLocal _ span => span
@@ -204,7 +228,7 @@ private def PipelineDiagnostic.reached (word : WordDefinition) : PipelineDiagnos
   | .stackEffect diagnostic =>
       if diagnostic.code == "firth.type.declared-effect-mismatch" then word.span.stop.offset
       else diagnostic.primary.stop.offset
-  | .erasure _ (.linearUnused _ span) | .erasure _ (.untrackedStack _ span _) =>
+  | .erasure _ (.linearUnused _ span ..) | .erasure _ (.untrackedStack _ span _) =>
       (bindingBlockEnd span word.body).getD span.stop.offset
   | .assumes _ _ _ inner => inner.reached word
   | other => (other.span?.map (·.stop.offset)).getD 0
@@ -278,8 +302,8 @@ private def withFirstMisfed (config : PipelineConfig) (source : String)
              ifAccount := none } else
     let primitive := account.operation.startsWith "`prim "
     let wanted := account.inputs.map (·.type)
-    let got ← account.types.mapM fun (type : Option AType) => type.filter (·.isConcrete)
-    if !wanted.all (·.isConcrete) then none else
+    let got ← account.types.mapM fun (type : Option AType) => type.filter (·.isKnown)
+    if !wanted.all (·.isKnown) then none else
     let stack (types : List AType) : AStack := types.foldl AStack.snoc (.row (.mvar 0))
     pure { diagnostic with
       code := if primitive then "firth.type.primitive-input-mismatch" else "firth.type.word-input-mismatch"
@@ -292,6 +316,22 @@ private def withFirstMisfed (config : PipelineConfig) (source : String)
       branchInput := none
       ifAccount := none }
   found.getD diagnostic
+
+/-- An erasure report as the author should see it. Erasure knows a value's
+usage and not its type, so it accepts a Text where the `World` is wanted, takes
+the result for the `World`, and refuses a later call that is right, as the
+second write in `prim io.read-all dup prim io.write-out prim io.write-out`.
+Such a report is placed at the first call handed a value it does not take
+(`withFirstMisfed`), as the checker reports the same mistake with an `Int`. -/
+private def fromErasure (config : PipelineConfig) (source : String)
+    (words : List WordDefinition) (word : WordDefinition) (error : ErasureError) : PipelineDiagnostic :=
+  match error with
+  | .usageMismatch name span =>
+      let code := "firth.linearity.usage-mismatch"
+      let found := withFirstMisfed config source words
+        { code, primary := span, state := .row (.mvar 0), subject := some name, word := some word.name }
+      if found.code == code then .erasure word.name error else .stackEffect found
+  | _ => .erasure word.name error
 
 /-- The dictionary words a body calls, where, outside the `locals` that
 shadow them. -/
@@ -336,6 +376,9 @@ private def outcomeAlone (config : PipelineConfig) (source : String) (words : Li
   (firstErrorAlone config words word).map fun
     | .stackEffect diagnostic =>
         (withFirstMisfed config source (word :: words.filter (·.name != word.name)) diagnostic).primary.start.offset
+    | .erasure _ error =>
+        ((fromErasure config source (word :: words.filter (·.name != word.name)) word error).span?.map
+          (·.start.offset)).getD 0
     | other => (other.span?.map (·.start.offset)).getD 0
 
 /-- The words whose declared effects checking `word` among `words` read.
@@ -364,8 +407,39 @@ private def lineColumn (source : String) (offset : Nat) : Nat × Nat :=
   (bytesText source 0 offset).foldl (fun (line, column) c =>
     if c == '\n' then (line + 1, 1) else (line, column + 1)) (1, 1)
 
-private def collapseSpace (text : String) : String :=
-  " ".intercalate (((text.map fun c => if c.isWhitespace then ' ' else c).splitOn " ").filter (!·.isEmpty))
+/-- What a piece of source text is inside of, for `collapsed`. -/
+private inductive Within where
+  | code | string | line | block
+
+/-- `text` with each run of white space as one space, and whether it holds a
+`\` comment. A string or character literal is kept as it is written, since
+the spaces in it are its value. The literals and comments are the lexer's
+(`Parser.lex`). -/
+private def collapsed (text : String) : String × Bool :=
+  let put (c : Char) (out : List Char) (gap : Bool) : List Char :=
+    if gap && !out.isEmpty then c :: ' ' :: out else c :: out
+  let rec go : Within → List Char → List Char → Bool → Bool → List Char × Bool
+    | _, [], out, _, line => (out, line)
+    | .string, '\\' :: c :: rest, out, _, line => go .string rest (c :: '\\' :: out) false line
+    | .string, c :: rest, out, _, line => go (if c == '"' then .code else .string) rest (c :: out) false line
+    | .code, '\'' :: c :: '\'' :: rest, out, gap, line =>
+        go .code rest ('\'' :: c :: put '\'' out gap) false line
+    | .code, '(' :: '*' :: rest, out, gap, line => go .block rest ('*' :: put '(' out gap) false line
+    | .code, '"' :: rest, out, gap, line => go .string rest (put '"' out gap) false line
+    | .code, '\\' :: rest, out, gap, _ => go .line rest (put '\\' out gap) false true
+    | .block, '*' :: ')' :: rest, out, gap, line => go .code rest (')' :: put '*' out gap) false line
+    | .line, '\n' :: rest, out, _, line => go .code rest out true line
+    | within, c :: rest, out, gap, line =>
+        if c.isWhitespace then go within rest out true line
+        else go within rest (put c out gap) false line
+  let (out, line) := go .code text.toList [] false false
+  (String.ofList out.reverse, line)
+
+private def collapseSpace (text : String) : String := (collapsed text).1
+
+/-- Whether an edit's text can stand on one line. After a `\` comment the
+rest of the line would be part of the comment. -/
+private def oneLine (replacement : String) : Bool := !(collapsed replacement).2
 
 /-- Where an edit from byte `start` to byte `stop` of `source` is, for a hint
 that says "in place of `written` on line L": the line, and the column too
@@ -395,7 +469,7 @@ all plain types or do not fit. -/
 private def reordering (wanted got : List AType) (names labels texts : List String) :
     Option (List Nat × List (List String)) :=
   do
-    if !(wanted ++ got).all (·.isConcrete) then none else
+    if !(wanted ++ got).all (·.isKnown) then none else
     let sameType (value input : Nat) : Bool :=
       match got[value]?, wanted[input]? with
       | some value, some input => value.sameShown input
@@ -462,7 +536,7 @@ private def withCallAccount (config : PipelineConfig) (source : String)
         -- (`?t27`) where the walk does, from the local or input it is.
         let got := (present.drop (present.length - wanted.length)).zip account.types |>.map fun
           | (type, walked) =>
-              if type.isConcrete then type else (walked.filter (·.isConcrete)).getD type
+              if type.isKnown then type else (walked.filter (·.isKnown)).getD type
         let names := account.inputs.map fun input => input.name.getD ""
         reordering wanted got names account.values (ranges.map fun (a, b) => collapse (bytesText source a b))
       let edit : Option CallEdit := do
@@ -537,6 +611,7 @@ only when `word` then checks, or is refused only later in the source than
 the operation, and saying which. -/
 private def checkCallEdit (config : PipelineConfig) (source : String) (word : WordDefinition)
     (start stop : Nat) (replacement : String) (operationAt : Nat) : Option CallEdit := do
+  if !oneLine replacement then none else
   let edited := bytesText source 0 start ++ replacement ++ bytesText source stop source.utf8ByteSize
   let file ← match parse edited with
     | .success file => some file
@@ -689,8 +764,7 @@ private def extraValueEdit (config : PipelineConfig) (source : String) (word : W
         let last := (run.map (·.stop.offset)).foldl max span.stop.offset
         -- Written out in place, as for a reordering, only when that text is
         -- exactly those items with one space between them: no line break,
-        -- comment or wider space, inside a literal too, so both texts in the
-        -- hint are as written. Otherwise the value alone.
+        -- comment or wider space, so both texts in the hint are as written. Otherwise the value alone.
         let text := bytesText source start last
         let alone := collapseSpace text != text ||
           text != " ".intercalate (run.map fun item => bytesText source item.start.offset item.stop.offset)
@@ -756,7 +830,9 @@ private def shortEdit (config : PipelineConfig) (source : String) (word : WordDe
   let stop := last.stop.offset
   let movedText := collapseSpace (bytesText source (← spans.head?).start.offset stop)
   let operationText := collapseSpace (bytesText source start account.span.stop.offset)
-  checkCallEdit config source word start stop (movedText ++ " " ++ operationText) (movedText.utf8ByteSize + 1)
+  let values := spans.map fun at_ => collapseSpace (bytesText source at_.start.offset at_.stop.offset)
+  (checkCallEdit config source word start stop (movedText ++ " " ++ operationText)
+    (movedText.utf8ByteSize + 1)).map ({ · with movedValues := values })
 
 /-- For a word handed fewer values than it takes, where no value written
 after it is for the inputs missing (`shortEdit`): the edit that writes, for
@@ -920,6 +996,7 @@ through. Also the words whose effects the check read. -/
 private def checkBranchEdit (config : PipelineConfig) (source wordName : String) (byErasure : Bool)
     (ifStart start stop : Nat) (replacement : String) :
     Option (Option (Nat × Nat) × List String) := do
+  if !oneLine replacement then none else
   let edited := bytesText source 0 start ++ replacement ++ bytesText source stop source.utf8ByteSize
   let shift : Int := (replacement.utf8ByteSize : Int) - ((stop - start : Nat) : Int)
   let file ← match parse edited with
@@ -1206,6 +1283,7 @@ private def conditionEdit (config : PipelineConfig) (source : String) (words : L
       collapseSpace (bytesText source start quotationsStop))
   let (start, stop, conditionText, quotations) ← found
   let replacement := s!"{conditionText} {quotations} if"
+  if !oneLine replacement then none else
   let edited := bytesText source 0 start ++ replacement ++ bytesText source stop source.utf8ByteSize
   let file ← match parse edited with
     | .success file => some file
@@ -1293,7 +1371,8 @@ private inductive WordOutcome where
 say whose effect it is in. Other refusals of the effect are left as they are. -/
 private def namedUnknownType (word : WordDefinition) (diagnostic : StackEffect.Diagnostic) :
     StackEffect.Diagnostic :=
-  if diagnostic.code == "firth.type.unknown-type" then { diagnostic with word := some word.name }
+  if ["firth.type.unknown-type", "firth.type.unbound-type-variable",
+      "firth.type.undetermined-type-variable"].contains diagnostic.code then { diagnostic with word := some word.name }
   else diagnostic
 
 /-- One word, stage by stage, as the whole-program pipeline would check it:
@@ -1313,6 +1392,10 @@ private def checkWord (config : PipelineConfig) (source : String)
   match unknownType typing word.effect with
   | some diagnostic => .refused [.stackEffect (namedUnknownType word diagnostic)]
   | none =>
+  let explained (diagnostic : PipelineDiagnostic) : WordOutcome :=
+    .refused [withShortCall config source words word (withConditionEdit config source words word
+      (withExtraValue config source word (withCallAccount config source words
+        (withBranchEdit config source (withAccount config source words diagnostic)))))]
   match resolution with
   | some error => .refused [.parse error]
   | none =>
@@ -1330,23 +1413,49 @@ private def checkWord (config : PipelineConfig) (source : String)
   | some (callee, span), .ok _ => .skipped callee span
   | none, _ =>
   match erase env word.effect word.body with
-  | .error error => .refused [withShortCall config source words word
-      (withBranchEdit config source (withAccount config source words (.erasure word.name error)))]
+  | .error error => explained (fromErasure config source words word error)
   | .ok erased =>
   match schemeIn typing word.effect with
   | .error diagnostic => .refused [.stackEffect (namedUnknownType word diagnostic)]
   | .ok declared =>
-  match check typing declared erased.program word.effect.span with
+  match checkSites typing declared erased.program word.effect.span with
   | .error diagnostic =>
-      let diagnostic := withFirstMisfed config source words { diagnostic with word := some word.name }
-      .refused [withShortCall config source words word (withConditionEdit config source words word (withExtraValue config source word (withCallAccount config source words
-        (withBranchEdit config source (withAccount config source words (.stackEffect diagnostic))))))]
-  | .ok _ =>
+      explained (.stackEffect (withFirstMisfed config source words { diagnostic with word := some word.name }))
+  | .ok found =>
       .checked
         { name := word.name
           scheme := declared
           program := erased.program
-          warnings := erased.warnings }
+          warnings := erased.warnings
+          sites := found.sites
+          needs := found.needs
+          boundary := word.effect.span }
+
+/-- The generic words of a file that call themselves, directly or through
+others, at a type that grows each time: a report at each call on such a path
+that passes on neither a type variable as it is nor a type with none. Every
+other path comes back to a finite number of instances. All a generic word's
+callers are in its own file or in files that import it, and imports have no
+cycles, so each file can be checked alone. -/
+private def growingCalls (words : List CheckedWord) : List PipelineDiagnostic :=
+  let generic := words.filter (·.scheme.isGeneric)
+  let calls (name : String) : List String :=
+    ((generic.find? (·.name == name)).map fun word =>
+      (word.sites.map (·.callee)).eraseDups.filter fun callee => generic.any (·.name == callee)).getD []
+  let rec reach (fuel : Nat) (seen frontier : List String) : List String :=
+    match fuel, frontier with
+    | 0, _ | _, [] => seen
+    | fuel + 1, _ =>
+        let next := (frontier.flatMap calls).eraseDups.filter (!seen.contains ·)
+        reach fuel (seen ++ next) next
+  generic.flatMap fun word => word.sites.filterMap fun site => do
+    let (name, type) ← site.types.find? fun (_, type) => type.hasVariable && !(type matches .var _)
+    if !(site.callee == word.name ||
+        (reach generic.length [] [site.callee]).contains word.name) then none else
+    some (.stackEffect { code := TypeArgumentReason.growing.code, primary := site.span, state := .empty
+                         subject := some site.callee, word := some word.name
+                         typeArgument := some { callee := site.callee, typeVariable := name, type := some type
+                                                reason := .growing } })
 
 /-- The environments the words are checked in: each word's declared effect,
 for erasure and for typing, and the words whose effect is no type scheme. -/
@@ -1495,7 +1604,10 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
                     else .assumes word.name named edits diagnostic
               | .skipped callee span => [.unchecked word.name callee span]
               | .checked _ => []
-          let tail := (stop.map PipelineDiagnostic.parse).toList ++
+          let growing := growingCalls (outcomes.filterMap fun
+            | .checked word => some word
+            | _ => none)
+          let tail := growing ++ (stop.map PipelineDiagnostic.parse).toList ++
             (checkExports file.declarations).map PipelineDiagnostic.parse
           if !(errors ++ tail).isEmpty then .failure (errors ++ tail)
           else if words.isEmpty then

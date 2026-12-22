@@ -1,0 +1,8 @@
+\ The quotation returned runs f and g, which run on the caller's stack only,
+\ so its type has to name the row: `h:[ ρ x:Int -- ρ y:Int ]`.
+: then (forall ρ;
+    ρ f:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ] -- ρ h:[ x:Int -- y:Int ])
+  compose;
+
+: run (forall ρ; ρ x:Int -- ρ y:Int)
+  [ 1 prim + ] [ 2 prim * ] then call;

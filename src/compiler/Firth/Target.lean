@@ -1,3 +1,4 @@
+import Firth.World
 import compiler.Firth.Digest
 
 /-!
@@ -20,8 +21,8 @@ namespace Firth.Compiler.Target
 /-!
 The target value and instruction algebras of §2. They are mutually recursive
 because a quotation is a value carrying code, and `PUSH_QUOTE` carries a
-quotation. `World` is administrative and never appears in a compiled program;
-it is present so the encoding is total over the frozen algebra.
+quotation. `World` never appears in a compiled program: a run is given one on
+its starting stack. It is present so the encoding is total over the frozen algebra.
 -/
 mutual
   inductive Value where
@@ -37,7 +38,10 @@ mutual
     `InvalidCaptureBitmap` refusal. -/
     | quotation (code : List Instruction) (captures : List Value) (consumed : List Bool)
     | primitiveValue (tag : Nat) (value : ByteArray)
-    | world
+    /-- The one `World` of a run. Its state exists in this model only: in the
+    VM the value is a marker and the state is the host's, so the encoding
+    below writes the tag alone (§2). -/
+    | world (state : Firth.World.State)
 
   inductive Instruction where
     | pushLiteral (value : Value)
@@ -57,7 +61,7 @@ mutual
     | roll (depth : Nat)
 end
 
-instance : Inhabited Value := ⟨.world⟩
+instance : Inhabited Value := ⟨.int 0⟩
 instance : Inhabited Instruction := ⟨.dup⟩
 
 /-- The signed 64-bit range of a target integer (§2). -/
@@ -290,7 +294,7 @@ partial def canonicalValue : Value → ByteArray
       (ByteArray.empty.push 3) ++ canonicalQuotation code captures consumed
   | .primitiveValue tag value =>
       ((ByteArray.empty.push 4) ++ putUnsigned tag) ++ putBytes value
-  | .world => ByteArray.empty.push 5
+  | .world _ => ByteArray.empty.push 5
 
 end
 
@@ -312,5 +316,37 @@ def canonicalDictionary (words : List WordEntry) : ByteArray := Id.run do
     out := out ++ word.refinementEvidenceDigest
     out := out ++ putUnsigned word.generation
   return out
+
+/-- The version of the image format, of an image as the compiler emits it, and
+of the target primitive registry (`GAMMA_VERSION` in the VM). -/
+def formatVersion : Nat := 1
+def imageVersion : Nat := 1
+def registryVersion : Nat := 12
+
+/-- An image file, as `encode_image` in the VM writes it (§7): the versions,
+the words sorted by name with their count, and the digests of the dictionary
+and of the image. The VM's decoder checks every part of it. -/
+def encodeImage (words : List WordEntry) : ByteArray :=
+  let versions := putUnsigned formatVersion ++ putUnsigned imageVersion ++ putUnsigned registryVersion
+  -- Target names are ASCII (`Lowering.mangle`), so this is the order of their bytes.
+  let dictionary := canonicalDictionary (words.mergeSort fun left right => left.name ≤ right.name)
+  let dictionaryDigest := Digest.sha256 dictionary
+  versions ++ dictionary ++ dictionaryDigest ++ Digest.sha256 (versions ++ dictionaryDigest)
+
+/-- The largest image the VM loads, in bytes (`MAX_BYTES`). -/
+def maxImageBytes : Nat := 1024 * 1024
+
+/-- The first bound a whole image breaks, or `none`: the VM loads at most
+`maxInstructions` words, and at most `maxImageBytes` bytes. The bounds of each
+word's own code are `boundViolation`'s. A program that uses its generic words
+at many types can pass either. -/
+def imageViolation (words : List WordEntry) : Option String :=
+  if words.length > maxInstructions then
+    some s!"the program has {words.length} words once compiled, and an image holds at most {maxInstructions}"
+  else
+    let size := (encodeImage words).size
+    if size > maxImageBytes then
+      some s!"the program's image is {size} bytes, and the VM loads at most {maxImageBytes}"
+    else none
 
 end Firth.Compiler.Target
