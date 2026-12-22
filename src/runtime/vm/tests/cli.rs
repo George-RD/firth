@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 const USAGE: &[u8] =
     b"usage: firth-vm --smoke | firth-vm run <image-path> [--fuel <n>] | firth-vm vm-run | \
-      firth-vm exec <image-path> [--entry <word>] [--fuel <n>] [-- <arg>...]\n";
+      firth-vm exec <image-path> [--entry <word>] [--fuel <n>] \
+      [--args-file <path> | -- <arg>...]\n";
 
 const ADMISSION: &str = "admission: admission=structural-digest-recheck \
      image-evidence=legacy-content-identifiers-not-authenticated-proofs \

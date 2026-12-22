@@ -4,7 +4,7 @@
 
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 
 use firth_vm::{
     Host, HostError, ProductionLimits, ProductionReport, ProductionStatus, ProgramType, RealHost,
@@ -13,7 +13,8 @@ use firth_vm::{
 
 use crate::{EXIT_OUTPUT_CLOSED, EXIT_TOOL_FAILURE, read_bounded};
 
-const USAGE: &str = "usage: firth-vm exec <image-path> [--entry <word>] [--fuel <n>] [-- <arg>...]";
+const USAGE: &str = "usage: firth-vm exec <image-path> [--entry <word>] [--fuel <n>] \
+     [--args-file <path> | -- <arg>...]";
 
 // The statuses it shares with the `firth` command; 0 to 63 are the program's.
 const EXIT_USAGE: u8 = 64;
@@ -29,7 +30,42 @@ struct Request {
     image: OsString,
     entry: String,
     limits: ProductionLimits,
-    args: Vec<Vec<u8>>,
+    args: Args,
+}
+
+/// The most a file of arguments may hold. Linux passes a process at most 6 MiB
+/// of them, whatever its limits, so no command line there is too long for this.
+const MAX_ARGS_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The program's arguments, or the file that holds them.
+enum Args {
+    Given(Vec<Vec<u8>>),
+    File(OsString),
+}
+
+/// The arguments a file holds: each one's bytes and then a zero byte, the form
+/// of `/proc/<pid>/cmdline`. `None` when the last has no zero byte after it.
+fn split_args(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let Some((last, rest)) = bytes.split_last() else {
+        return Some(Vec::new());
+    };
+    (*last == 0).then(|| rest.split(|byte| *byte == 0).map(<[u8]>::to_vec).collect())
+}
+
+/// The arguments in the file at `path`, or what is wrong with it.
+fn read_args(path: &OsString) -> Result<Vec<Vec<u8>>, String> {
+    let shown = path.to_string_lossy();
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(MAX_ARGS_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|error| format!("cannot read the arguments {shown}: {error}"))?;
+    if bytes.len() as u64 > MAX_ARGS_BYTES {
+        return Err(format!(
+            "{shown} holds more than {MAX_ARGS_BYTES} bytes of arguments"
+        ));
+    }
+    split_args(&bytes)
+        .ok_or_else(|| format!("{shown} does not end its last argument with a zero byte"))
 }
 
 /// Says why the run ended, on one line whatever the names in `message` hold.
@@ -56,6 +92,16 @@ pub fn exec(args: &[OsString]) -> u8 {
     let Some(request) = parse(args) else {
         let _ = writeln!(std::io::stderr().lock(), "{USAGE}");
         return EXIT_USAGE;
+    };
+    let args = match request.args {
+        Args::Given(args) => args,
+        Args::File(path) => match read_args(&path) {
+            Ok(args) => args,
+            Err(message) => {
+                say(&message);
+                return EXIT_USAGE;
+            }
+        },
     };
     let shown = request.image.to_string_lossy();
     let bytes = match File::open(&request.image).and_then(read_bounded) {
@@ -85,7 +131,7 @@ pub fn exec(args: &[OsString]) -> u8 {
         ));
         return EXIT_USAGE;
     };
-    let mut host = match RealHost::stdio(request.args) {
+    let mut host = match RealHost::stdio(args) {
         Ok(host) => host,
         Err(error) => {
             say(&format!("host-error on the standard streams: {error}"));
@@ -185,9 +231,15 @@ fn parse(args: &[OsString]) -> Option<Request> {
     }
     let mut entry = None;
     let mut fuel = None;
+    let mut file = None;
     let mut options = options.iter();
     while let Some(option) = options.next() {
-        let value = options.next()?.to_str()?;
+        let value = options.next()?;
+        if option == "--args-file" && file.is_none() && split.is_none() {
+            file = Some(value.clone());
+            continue;
+        }
+        let value = value.to_str()?;
         match option.to_str()? {
             "--entry" if entry.is_none() => entry = Some(String::from(value)),
             "--fuel" if fuel.is_none() => fuel = Some(value.parse().ok()?),
@@ -201,7 +253,10 @@ fn parse(args: &[OsString]) -> Option<Request> {
             max_steps: fuel,
             ..ProductionLimits::default()
         },
-        args: program.iter().map(argument_bytes).collect::<Option<_>>()?,
+        args: match file {
+            Some(path) => Args::File(path),
+            None => Args::Given(program.iter().map(argument_bytes).collect::<Option<_>>()?),
+        },
     })
 }
 
