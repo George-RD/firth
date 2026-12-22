@@ -1,0 +1,30 @@
+\ A local that must be used exactly once, as a `^linear` quotation or the
+\ `World`, is used once on every path: in both branches of an `if` and in every
+\ arm of a `match`, or in none of them and then after.
+import "options.firth";
+
+\ `f` on the larger of `a` and `b`.
+: on-larger (forall ρ; ρ a:Int b:Int f:[ x:Int -- y:Int ]^linear -- ρ y:Int)
+  locals { a b f } { a b prim < [ b f call ] [ a f call ] if };
+
+: larger-plus-1 (forall ρ; ρ a:Int b:Int -- ρ y:Int) [ 1 prim + ] on-larger;
+
+\ `f` on what the option holds, or on `other`; then `n` is added.
+: on-value (forall ρ;
+    ρ o:Option Int other:Int n:Int f:[ x:Int -- y:Int ]^linear -- ρ y:Int)
+  locals { o other n f } {
+    o Option match {
+      some { x } [ x 0 prim < [ 0 f call ] [ x f call ] if ]
+      none [ other f call ]
+    } n prim +
+  };
+
+: doubled-value (forall ρ; ρ o:Option Int other:Int n:Int -- ρ y:Int)
+  [ 2 prim * ] on-value;
+
+\ `f` is used by neither branch, and then after them.
+: on-choice (forall ρ; ρ c:Bool a:Int f:[ x:Int -- y:Int ]^linear -- ρ y:Int)
+  locals { c a f } { c [ a ] [ 0 a prim - ] if f call };
+
+: choice-scaled (forall ρ; ρ c:Bool a:Int -- ρ y:Int) [ 3 prim * 1 prim + ] on-choice;
+

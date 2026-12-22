@@ -228,7 +228,7 @@ def erasureSpan : ErasureError → Span
   | .missingStackValue span _ | .linearCopy _ span .. | .linearUnused _ span ..
   | .unresolvedEffect _ span | .effectUnderflow _ span _ _ | .usageMismatch _ span
   | .unsupportedLiteral span | .unsupportedAtom _ span | .untrackedStack _ span _
-  | .branchShape span .. | .hiddenLocal _ span => span
+  | .branchShape span .. | .hiddenLocal _ span | .linearBranch _ span .. => span
 
 /-- Where in the source a report is. -/
 def PipelineDiagnostic.span? : PipelineDiagnostic → Option Span
@@ -1473,14 +1473,9 @@ private partial def matchError (config : PipelineConfig) (source : String) (word
     match checked [.literal { span, value := .boolean true } span, .quotation one.2.2 span,
         .quotation other.2.2 other.2.1, .atom "if" info.span] with
     | (_, some error) =>
-        -- The second place is where a body is joined to a local it uses.
+        -- The other places are the arms, where one does not use a local.
         if placeOf error == info.span || placeOf error == span || placeOf error == other.2.1 then some error else none
     | _ => none
-  -- Such an arm is a quotation that cannot be dropped.
-  let capturing (arm : String × Span × List Item) : Bool :=
-    match checked [.quotation arm.2.2 arm.2.1, .atom "drop" info.span] with
-    | (_, some error) => placeOf error == info.span
-    | _ => false
   -- The arms in groups that agree, each with its first arm.
   let groups := arms.foldl (init := ([] : List (List (String × Span × List Item)))) fun groups arm =>
     match groups.findIdx? fun group => group.head?.any fun first => (compared arm first).isNone with
@@ -1490,7 +1485,7 @@ private partial def matchError (config : PipelineConfig) (source : String) (word
   let odd := arms.find? fun (name, _) => !most.any (·.1 == name)
   match odd, most.head? with
   | some arm, some first => (compared arm first).map fun error => .inl {
-      type := info.type, arm := some arm.1, primary := arm.2.1, reason := armsReason (most.map (·.1)) (arms.any capturing) error }
+      type := info.type, arm := some arm.1, primary := arm.2.1, reason := armsReason (most.map (·.1)) error }
   | _, _ => some (.inl { type := info.type, primary := info.keyword, reason := .unlike })
 where
   placeOf : ErasureError ⊕ StackEffect.Diagnostic → Span

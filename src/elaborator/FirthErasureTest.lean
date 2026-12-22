@@ -97,13 +97,11 @@ mutual
     | _ :: rest => tailCallsOnly name rest
 
   /-- What follows the quotation makes it the false branch of a final `if`:
-  only `compose`, which erasure writes to close a branch over locals and
-  which keeps the quotation on top, then the `if`. A quotation that is
+  only the `if`. A quotation that is
   dropped, moved below the top or never reaches an `if` is not accepted, and
   neither is a call in the true branch, which this test does not need. -/
   partial def branchesThenIf : List Atom → Bool
     | [.ifThenElse] => true
-    | .compose :: rest => branchesThenIf rest
     | _ => false
 end
 
@@ -124,7 +122,8 @@ private def expectErrorAt (word : WordDefinition) (expected : ErasureError → B
           | .missingStackValue actual _ | .linearCopy _ actual .. | .linearUnused _ actual ..
           | .unresolvedEffect _ actual | .effectUnderflow _ actual _ _ | .unsupportedLiteral actual
           | .unsupportedAtom _ actual | .usageMismatch _ actual
-          | .untrackedStack _ actual _ | .hiddenLocal _ actual | .branchShape actual _ _ _ _ => actual
+          | .untrackedStack _ actual _ | .hiddenLocal _ actual | .branchShape actual _ _ _ _
+          | .linearBranch _ actual .. => actual
         if actual == span then pure () else fail s!"span mismatch for {repr error}: {repr actual} != {repr span}"
       else fail s!"wrong error: {repr error}"
   | .ok _ => fail "expected erasure failure"
@@ -403,6 +402,61 @@ def main : IO Unit := do
       if tailCallsOnly "count-kept" (result.program.map (·.atom)) then
         fail s!"a self-call followed by `n drop` was taken as a tail call: {repr (shapes result.program)}"
   | .error error => fail s!"non-tail loop erasure failed: {repr error}"
+  -- Both branches of a literal `if` run where they are written
+  -- (`dec.if-in-place`), so each expected body below has no `quote` or
+  -- `compose`. They are worked out by hand; the comment gives the stack, top
+  -- first, that is left once the condition is taken.
+  for (source, expected) in [
+      -- `b a`. The true branch has no use for `b` and the false one none for
+      -- `a`: each drops it and leaves the other.
+      (": one ( a:Int b:Int c:Bool -- r:Int ) locals { a b c } { c [ a ] [ b ] if } ;",
+        ["[drop]", "[swap,drop]", "if"]),
+      -- `b a`, both used again: `a` stays where it is and is copied.
+      (": later ( a:Int b:Int c:Bool -- r:Int ) locals { a b c } { c [ a ] [ 0 ] if b prim + a prim + } ;",
+        ["[pick1]", "[lit]", "if", "swap", "prim:int.add", "swap", "prim:int.add"]),
+      -- `a v`, where `v` is no local. The true branch takes `v` from under
+      -- `a`, and `a` is back on top of what it leaves.
+      (": under ( v:Int a:Int c:Bool -- r:Int ) locals { a c } { c [ 1 prim + ] [ ] if a prim + } ;",
+        ["[lit,swap,[prim:int.add],dip]", "[]", "if", "prim:int.add"]),
+      -- `a v` again. The true branch leaves its result under `a` and the
+      -- false one the 5 above it, so the false one ends by moving `a` up.
+      (": join ( v:Int a:Int c:Bool -- r:Int ) locals { a c } { c [ 1 prim + ] [ drop 5 ] if a prim + } ;",
+        ["[lit,swap,[prim:int.add],dip]", "[[drop],dip,lit,swap]", "if", "prim:int.add"]),
+      -- A condition written under a local is brought above it.
+      (": low ( c:Bool a:Int -- r:Int ) locals { a } { [ a ] [ 0 ] if } ;",
+        ["swap", "[]", "[drop,lit]", "if"])] do
+    let word ← parsed source
+    match erase arithmetic word.effect word.body with
+    | .ok result =>
+        let found := shapes result.program
+        if found != expected then fail s!"{source}: {repr found} != {repr expected}"
+    | .error error => fail s!"{source}: {repr error}"
+
+  -- A linear local is used once on every path: in both branches, or in
+  -- neither and then after. One used in one branch alone is refused at the
+  -- branch without it, naming where the other uses it.
+  for source in [": both ( h:Handle^linear c:Bool -- h:Handle^linear ) locals { h c } { c [ h ] [ h ] if } ;",
+      ": after ( h:Handle^linear c:Bool -- h:Handle^linear n:Int ) locals { h c } { h c [ 1 ] [ 2 ] if } ;",
+      ": inner ( h:Handle^linear c:Bool d:Bool -- h:Handle^linear ) locals { h c d } { c [ d [ h ] [ h ] if ] [ h ] if } ;"] do
+    let word ← parsed source
+    match erase arithmetic word.effect word.body with
+    | .ok _ => pure ()
+    | .error error => fail s!"{source}: {repr error}"
+  for (source, inTrue) in [
+      (": first ( h:Handle^linear c:Bool -- ) locals { h c } { c [ h ] [ ] if } ;", false),
+      (": second ( h:Handle^linear c:Bool -- ) locals { h c } { c [ ] [ h ] if } ;", true)] do
+    let word ← parsed source
+    let (onTrue, onFalse) := match word.body with
+      | [.locals _ [_, .quotation _ one, .quotation _ other, _] _] => (one, other)
+      | _ => panic! "one-branch fixture changed"
+    expectErrorAt word (fun error => match error with
+      | .linearBranch name _ onTrue used _ => name == "h" && onTrue == inTrue && used.start.line == 1
+      | _ => false) (if inTrue then onTrue else onFalse)
+  let twice ← parsed ": twice ( h:Handle^linear c:Bool -- ) locals { h c } { c [ h ] [ h ] if h } ;"
+  match erase arithmetic twice.effect twice.body with
+  | .error (.linearCopy "h" _ (some _) _) => pure ()
+  | other => fail s!"a linear local used in a branch and after the `if`: {repr (other.toOption.map (shapes ·.program))}"
+
   -- The check ties the call to the branch the `if` runs (cubic on #213): a
   -- quotation holding the call that is dropped before the `if` is not one.
   let dropped : List Atom :=

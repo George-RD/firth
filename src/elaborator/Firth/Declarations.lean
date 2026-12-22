@@ -515,12 +515,11 @@ inductive MatchReason where
   /-- The operation `operation` of an arm finds no value at all on the
   stack. -/
   | short (operation : String)
-  /-- An arm uses a value that must be used exactly once and that it can only
-  have from a local or a parameter: `name`, when it is known. -/
-  | captures (name : Option String)
   /-- An arm copies or drops a value on the stack that must be used exactly
-  once and that the arms `others` use once, or they do and it does not. -/
-  | spends (others : List String)
+  once and that the arms `others` use once, or they do and it does not.
+  `unused` names the value when it is a local that one side does not use, and
+  tells whether that is this arm. -/
+  | spends (others : List String) (unused : Option (String × Bool) := none)
   /-- The arms do not agree, and nothing more is known. -/
   | unlike
   /-- The match has too many quotations inside each other. -/
@@ -540,8 +539,7 @@ def MatchFault.code (fault : MatchFault) : String :=
   | .notVariant _ | .onLinear => "firth.type.match-not-variant"
   | .leaves .. | .depth .. | .unlike => "firth.type.match-arm-mismatch"
   | .takes .. | .short _ => "firth.type.match-arm-input"
-  | .captures _ => "firth.linearity.match-arm-capture"
-  | .spends _ => "firth.linearity.match-arm-usage"
+  | .spends .. => "firth.linearity.match-arm-usage"
   | .nesting => "firth.type.match-nesting"
 
 def Span.contains (outer inner : Span) : Bool :=
@@ -566,8 +564,7 @@ def matchAt (matches_ : List MatchInfo) (span : Span) : Option MatchInfo :=
 /-- Where the payload is counted, an arm with one leaves it to its body. -/
 private def armDepth (effect : Nat × Nat) : Int := (effect.2 : Int) - (effect.1 : Int) + 1
 
-/-- An erasure error at the value of a match, or at a local that two of its
-arms share. -/
+/-- An erasure error at the value of a match. -/
 def matchValueFault (matches_ : List MatchInfo) : ErasureError → Option MatchFault
   | .effectUnderflow _ span .. | .missingStackValue span _ | .hiddenLocal _ span => do
       let info ← matches_.find? (·.keyword == span)
@@ -575,14 +572,6 @@ def matchValueFault (matches_ : List MatchInfo) : ErasureError → Option MatchF
   | .linearCopy _ span none _ => do
       let info ← matches_.find? (·.keyword == span)
       some { type := info.type, primary := span, reason := .onLinear }
-  -- A linear local used once in each of two arms of one match.
-  | .linearCopy name span (some first) _ => matches_.findSome? fun info => do
-      let (one, at_) ← info.arms.find? fun (_, arm) => arm.contains first
-      let (other, otherAt) ← info.arms.find? fun (_, arm) => arm.contains span
-      if one == other then none
-      else some { type := info.type, reason := .captures (some name)
-                  arm := some (if at_.start.offset < otherAt.start.offset then one else other)
-                  primary := if at_.start.offset < otherAt.start.offset then at_ else otherAt }
   | _ => none
 
 /-- A checker error at the value of a match. -/
@@ -596,10 +585,10 @@ def matchValueTypeFault (matches_ : List MatchInfo) (diagnostic : StackEffect.Di
     | _ => none
 
 /-- How the two arms of an `if` that stands for a match disagree: the true
-one against `others`, by the erasure error or the checker's at that `if`.
-`captures` tells whether an arm uses a linear local. -/
-def armsReason (others : List String) (captures : Bool) : ErasureError ⊕ StackEffect.Diagnostic → MatchReason
+one against `others`, by the erasure error or the checker's at that `if`. -/
+def armsReason (others : List String) : ErasureError ⊕ StackEffect.Diagnostic → MatchReason
   | .inl (.branchShape _ onTrue onFalse ..) => .depth others (armDepth onTrue) (armDepth onFalse)
+  | .inl (.linearBranch name _ onTrue ..) => .spends others (some (name, onTrue))
   | .inl _ => .unlike
   | .inr diagnostic => match diagnostic.branchOutputs, diagnostic.branchInput with
       | some (this, that), _ => .leaves others this that
@@ -607,8 +596,7 @@ def armsReason (others : List String) (captures : Bool) : ErasureError ⊕ Stack
       | none, some (onTrue, takes) =>
           if onTrue then .takes others takes diagnostic.state else .takes others diagnostic.state takes
       | none, none =>
-          if diagnostic.code == "firth.linearity.usage-mismatch" then
-            if captures then .captures diagnostic.linearQuotations.head? else .spends others
+          if diagnostic.code == "firth.linearity.usage-mismatch" then .spends others
           else .unlike
 
 end Firth.Elaborator

@@ -274,6 +274,7 @@
     {"source": "refused/callback-arity.firth", "entry": "arity", "stack": [1, 2], "expect_error": "firth.type.callback-mismatch"},
     {"source": "refused/callback-stack-below.firth", "entry": "below", "stack": [true, 1], "expect_error": "firth.type.callback-changes-stack"},
     {"source": "refused/callback-linear-twice.firth", "entry": "twice", "stack": [1], "expect_error": "firth.linearity.copy"},
+    {"source": "refused/linear-one-branch.firth", "entry": "apply-if", "stack": [1, true], "expect_error": "firth.linearity.branch-usage"},
     {"source": "refused/callback-row-not-written.firth", "entry": "run", "stack": [1], "expect_error": "firth.type.declared-effect-mismatch"},
     {"source": "generic.firth", "entry": "total", "stack": [[3, -1, 4]], "expect": [6]},
     {"source": "generic.firth", "entry": "total", "stack": [99, []], "expect": [99, 0]},

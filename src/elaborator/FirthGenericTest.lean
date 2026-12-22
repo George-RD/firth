@@ -153,8 +153,8 @@ private def runRefusalTests : IO Unit := do
         "firth.linearity.type-argument-copied", "d"),
       (": d (forall ρ T; ρ a:T -- ρ) drop ;\n: e (forall ρ U; ρ a:U -- ρ) d ;\n: m (forall ρ; ρ w:World^linear -- ρ) e ;",
         "firth.linearity.type-argument-copied", "e"),
-      -- As a local an `if` branch captures, which the kernel copies.
-      (": d (forall ρ T; ρ a:T b:Bool -- ρ a:T) locals { a b } { b [ a ] [ a ] if } ;\n: m (forall ρ; ρ w:World^linear -- ρ w:World^linear) true d ;",
+      -- As a local one branch of an `if` uses and the other drops.
+      (": d (forall ρ T; ρ a:T c:T b:Bool -- ρ a:T) locals { a c b } { b [ a ] [ c ] if } ;\n: m (forall ρ; ρ v:World^linear w:World^linear -- ρ w:World^linear) true d ;",
         "firth.linearity.type-argument-copied", "d"),
       -- Types that are none a variable may stand for.
       (": i (forall ρ T; ρ a:T -- ρ a:T) ;\n: m (forall ρ; ρ -- ρ f:[ x:Int -- y:Int ]) [ 1 prim + ] i ;",
@@ -224,6 +224,11 @@ private def runInstanceTests : IO Unit := do
       "  locals { a b n } { n 0 prim = [ ] [ b a n 1 prim - turn ] if } ;\n" ++
       ": m (forall ρ; ρ -- ρ x:Int) 7 3 loop 1 true 5 turn ;")))
     [("main.firth", ["loop[Int]", "turn[Int,Bool]", "turn[Bool,Int]", "m"])] "recursion"
+  -- A local that both branches of an `if` use once is moved, never copied,
+  -- so it may be of a type that must be used once.
+  expectEq (← namesOf (main? (": d (forall ρ T; ρ a:T b:Bool -- ρ a:T) locals { a b } { b [ a ] [ a ] if } ;\n" ++
+      ": m (forall ρ; ρ w:World^linear -- ρ w:World^linear) true d ;")))
+    [("main.firth", ["d[World]", "m"])] "a linear local in both branches"
   -- A `^linear` quotation parameter takes a quotation that may be used many
   -- times and one that captured the world, by an instance for each.
   expectEq (← namesOf (main? (": once (forall ρ T; ρ x:T f:[ x:T -- y:T ]^linear -- ρ y:T) call ;\n" ++

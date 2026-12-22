@@ -383,13 +383,13 @@ def matchExplanation (word : String) (fault : MatchFault) : String × String :=
   | .nesting =>
       (s!"`{type} match`{inWord} has quotations nested more than {Firth.Elaborator.maxQuotationNesting} deep around or inside it, which is the most a compiled word can have.",
         "Each `[ ... ]` is one level, `locals` and a match add some, and an arm that itself matches adds its own. Move the body of an arm, or the code around the match, to a word of its own.")
-  | .spends others =>
+  | .spends others (some (name, here)) =>
+      let (using_, without) := if here then (armList others, armList [arm]) else (armList [arm], armList others)
+      (s!"The arms of `{type} match`{inWord} do not all use the linear local `{name}`: {using_} uses it, and {without} does not.",
+        s!"It must be used exactly once whatever the case. Use `{name}` once in every arm, or after the match and in none.")
+  | .spends others none =>
       (s!"The arms of `{type} match`{inWord} do not all use a value on the stack alike: between {armList [arm]} and {armList others}, one side uses it exactly once, as it must be, and the other copies or drops it.",
         "Pass the value on, or to a word that takes it, exactly once in every arm.")
-  | .captures name =>
-      let value := (name.map (s!"`{·}`")).getD "a value"
-      (s!"The arms of `{type} match`{inWord} cannot take {value} from a local: it must be used exactly once.",
-        "Leave it on the stack under the matched value and out of the `locals` around the match. Every arm then starts with it there, under the payload, and uses it once.")
 where
   beneath (others : List String) (this that verb : String) : String × String :=
     let inWord := if word.isEmpty then "" else s!" in `{word}`"

@@ -823,11 +823,16 @@ private def erasureDiagnostic (word : String) : Firth.Elaborator.ErasureError �
       { code := "firth.elaboration.untracked-local", cause := "elaboration", params, span }
   | .hiddenLocal name span =>
       { code := "firth.elaboration.hidden-local", cause := "elaboration", params := namedParams name, span }
+  | .linearBranch name span onTrue used quotation =>
+      { code := "firth.linearity.branch-usage", cause := "linearity"
+        params := withQuotation quotation (.mkObj [("name", .str name),
+          ("unused_in", .str (if onTrue then "true" else "false")),
+          ("used_line", .num used.start.line), ("used_column", .num used.start.column)]), span }
 
 /-- What a report about a `^linear` quotation parameter ends with. -/
 private def linearQuotationsHint (names : List String) : String :=
   let one := names.length == 1
-  s!"{listing (names.map (s!"`{·}`"))} {if one then "is a `^linear` quotation parameter" else "are `^linear` quotation parameters"}: use {if one then "it" else "each"} exactly once on every path, by `call`, `dip` or `compose` or by passing it to a word. A branch of an `if` cannot capture it as a local: leave it on the stack under the condition, and use it in both branches."
+  s!"{listing (names.map (s!"`{·}`"))} {if one then "is a `^linear` quotation parameter" else "are `^linear` quotation parameters"}: use {if one then "it" else "each"} exactly once on every path, by `call`, `dip` or `compose` or by passing it to a word. When a branch of an `if` uses it, the other branch has to use it once too."
 
 private def erasureExplanation (code name : String) (params : Json) : String × String :=
   let onceHint := "A linear value must be used exactly once." ++
@@ -885,6 +890,15 @@ private def erasureExplanation (code name : String) (params : Json) : String × 
       if (params.getObjValAs? Bool "dropped").toOption == some true then
         (s!"`drop` would discard `{name}`, which is linear.", onceHint) else
       (s!"The linear local `{name}` is never used.", onceHint)
+  | "firth.linearity.branch-usage" =>
+      let unused := (params.getObjValAs? String "unused_in").toOption.getD "other"
+      let using_ := if unused == "true" then "false" else "true"
+      let place := match (params.getObjValAs? Nat "used_line").toOption,
+          (params.getObjValAs? Nat "used_column").toOption with
+        | some line, some column => s!" at line {line}, column {column}"
+        | _, _ => ""
+      (s!"The {using_} branch of this `if` uses the linear local `{name}`{place}, and the {unused} branch does not use it.",
+        s!"A linear value must be used exactly once on every path. Use `{name}` once in the {unused} branch too, or use it after the `if` and in neither branch.")
   | "firth.linearity.usage-mismatch" =>
       let inWord := match (params.getObjValAs? String "word").toOption with
         | some word => s!" in `{word}`"
