@@ -1,0 +1,18 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Written by hand from the comments in ../option.firth.",
+  "source": "option.firth",
+  "root": "..",
+  "cases": [
+    {"entry": "or-else-text", "stack": [{"some": {"value": "pen"}}, "none"], "expect": ["pen"]},
+    {"entry": "or-else-text", "stack": [{"none": {}}, "none"], "expect": ["none"]},
+    {"entry": "length-of", "stack": [{"some": {"value": "pen"}}], "expect": [{"some": {"value": 3}}]},
+    {"entry": "length-of", "stack": [{"none": {}}], "expect": [{"none": {}}]},
+    {"entry": "first-byte-of", "stack": [{"some": {"value": "a"}}], "expect": [{"some": {"value": 97}}]},
+    {"entry": "first-byte-of", "stack": [{"some": {"value": ""}}], "expect": [{"none": {}}]},
+    {"entry": "first-byte-of", "stack": [{"none": {}}], "expect": [{"none": {}}]},
+    {"entry": "or-numbers", "stack": [{"some": {"value": 1}}, {"some": {"value": 2}}], "expect": [{"some": {"value": 1}}]},
+    {"entry": "or-numbers", "stack": [{"none": {}}, {"some": {"value": 2}}], "expect": [{"some": {"value": 2}}]},
+    {"entry": "or-numbers", "stack": [{"none": {}}, {"none": {}}], "expect": [{"none": {}}]}
+  ]
+}
