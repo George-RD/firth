@@ -47,13 +47,13 @@ private def request (name program : String) (type : String := scheme intOutput) 
   "{\"request_id\":\"r1\",\"checked_words\":[{\"name\":\"" ++ name
     ++ "\",\"checking_state\":\"checked\",\"proof_state\":\"available\",\"program\":" ++ program
     ++ "}],\"erased_word_types\":[{\"word\":\"" ++ name ++ "\",\"type\":" ++ type
-    ++ "}],\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"
+    ++ "}],\"gamma_version\":\"0.14\",\"target_version\":\"0.1\"}"
 
 /-- A source-bound request for a single word named `main`, whose kernel body
 and type must match the re-elaboration of `source`. -/
 private def sourceRequest (source program : String) (type : String := scheme intOutput) : String :=
-  (request "main" program type).replace "\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"
-    ("\"gamma_version\":\"0.13\",\"target_version\":\"0.1\",\"source\":{\"source_path\":\"test.firth\","
+  (request "main" program type).replace "\"gamma_version\":\"0.14\",\"target_version\":\"0.1\"}"
+    ("\"gamma_version\":\"0.14\",\"target_version\":\"0.1\",\"source\":{\"source_path\":\"test.firth\","
       ++ "\"source_text\":" ++ (Lean.Json.str source).compress ++ ",\"language_version\":\"0.1\"}}")
 
 /-- Inserts a `spans` member into the single checked word of a request. -/
@@ -286,7 +286,7 @@ private def entrySelectionTests : IO Unit := do
     (if reverse then helperWord ++ "," ++ mainWord else mainWord ++ "," ++ helperWord) ++
     "],\"erased_word_types\":[{\"word\":\"main\",\"type\":" ++ scheme intOutput ++
     "},{\"word\":\"helper-word\",\"type\":" ++ scheme intOutput ++
-    "}],\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"
+    "}],\"gamma_version\":\"0.14\",\"target_version\":\"0.1\"}"
   for reverse in [false, true] do
     expectContains "explicit entry is independent of source order" (multi reverse)
       "\"entry\":\"main\""
@@ -325,6 +325,57 @@ private def directAdmissionTests : IO Unit := do
   match Lowering.compileWords [valid] with
   | .ok [_] => pure ()
   | _ => fail "a valid direct kernel did not compile"
+  -- A well-typed program that names an I/O key compiles.
+  let naming (key : Firth.Interpreter.PrimKey)
+      (input output : List WordType.ValueType) : Lowering.CheckedWord :=
+    { name := "keyed"
+      scheme := { rowVariables := [], input := .mk none input, output := .mk none output }
+      program := .cons (.prim key) .empty }
+  let world : WordType.ValueType := .base "World" .linear
+  let text : WordType.ValueType := .base "Text" .many
+  let writeOut := naming (.io .writeOut) [world, text] [world]
+  match Lowering.lowerProgram { word := "keyed", words := [] } writeOut.program with
+  | .ok [.prim (.io .writeOut)] => pure ()
+  | _ => fail "an I/O key did not lower to itself"
+  match Lowering.compileWords [writeOut] with
+  | .ok [_] => pure ()
+  | .error error => fail s!"an I/O key did not compile: {repr error}"
+  | .ok _ => fail "an I/O key did not compile to one word"
+  match Lowering.compileWords [naming (.eq .text) [text, text] [.base "Bool" .many]] with
+  | .ok [_] => pure ()
+  | _ => fail "a primitive with a source name did not compile"
+  -- So does one of a family at a type no source name covers.
+  let int : WordType.ValueType := .base "Int" .many
+  match Lowering.compileWords [naming (.seq .at .text) [.base "Seq Text" .many, int] [text]] with
+  | .error (.invalidWordType "keyed" _) => pure ()  -- `PR-7` gives word types these names
+  | _ => fail "a word type that holds a Seq Text has a target spelling: test the compile here"
+  let rows : Firth.Interpreter.Literal := .seq (.seq .int) [.intSeq [1, 2], .intSeq [3]]
+  let inside (atoms : List Firth.Interpreter.Atom) (output : WordType.ValueType) : Lowering.CheckedWord :=
+    { name := "inside", scheme := { rowVariables := [], input := .mk none [], output := .mk none [output] }
+      program := atoms.foldr .cons .empty }
+  let row : List Firth.Interpreter.Atom := [.lit rows, .lit (.int 1), .prim (.seq .at (.seq .int))]
+  match Lowering.compileWords [inside row (.base "Seq Int" .many)] with
+  | .ok [_] => pure ()
+  | .error error => fail s!"a nested sequence did not compile: {repr error}"
+  | .ok _ => fail "a nested sequence did not compile to one word"
+  -- The recheck knows the element type: a row is no text and no integer.
+  for wrong in [text, int] do
+    match Lowering.compileWords [inside row wrong] with
+    | .error (.checkingFailed "inside" _) => pure ()
+    | _ => fail "the recheck took a row for another type"
+  -- A type the VM could not read back is refused by name, at the first depth
+  -- past its bound: 32 for a primitive's, 33 for a literal's.
+  let nested (depth : Nat) : Firth.Interpreter.DataType :=
+    (List.replicate depth ()).foldl (fun type _ => .seq type) .int
+  let depthOf (atom : Firth.Interpreter.Atom) := match Lowering.compileWords [inside [atom, .drop, .lit (.int 0)] int] with
+    | .ok _ => "ok"
+    | .error error => error.code
+  for (atom, expected) in [
+      (Firth.Interpreter.Atom.prim (.seq .empty (nested 32)), "ok"),
+      (.prim (.seq .empty (nested 33)), "firth.compile.type-too-deep"),
+      (.lit (.seq (nested 32) []), "ok"),
+      (.lit (.seq (nested 33) []), "firth.compile.type-too-deep")] do
+    if depthOf atom != expected then fail s!"expected {expected}, got {depthOf atom}"
 
 /-- Debug metadata reaches every nesting level, and source spans travel with
 it only when a source is bound. -/
@@ -453,34 +504,34 @@ def main : IO Unit := do
   expectError "malformed JSON" "{"
   expectError "duplicate JSON member"
     "{\"request_id\":\"r1\",\"request_id\":\"r2\",\"checked_words\":[],\"erased_word_types\":[],\
-      \"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"
+      \"gamma_version\":\"0.14\",\"target_version\":\"0.1\"}"
   expectError "unchecked word"
     ("{\"request_id\":\"r1\",\"checked_words\":[{\"name\":\"w\",\"checking_state\":\"unchecked\",\
       \"proof_state\":\"available\",\"program\":[]}],\"erased_word_types\":[{\"word\":\"w\",\"type\":"
       ++ scheme "{\"row\":null,\"items\":[]}"
-      ++ "}],\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}")
+      ++ "}],\"gamma_version\":\"0.14\",\"target_version\":\"0.1\"}")
   expectError "unavailable proof"
     ("{\"request_id\":\"r1\",\"checked_words\":[{\"name\":\"w\",\"checking_state\":\"checked\",\
       \"proof_state\":\"deferred\",\"program\":[]}],\"erased_word_types\":[{\"word\":\"w\",\"type\":"
       ++ scheme "{\"row\":null,\"items\":[]}"
-      ++ "}],\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}")
-  for version in ["0.10", "0.11", "0.12", "0.14"] do
+      ++ "}],\"gamma_version\":\"0.14\",\"target_version\":\"0.1\"}")
+  for version in ["0.10", "0.11", "0.12", "0.13", "0.15"] do
     expectRefused s!"unsupported gamma version {version}"
       ("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],\"gamma_version\":\""
         ++ version ++ "\",\"target_version\":\"0.1\"}")
       "request: unsupported gamma version"
   expectRefused "unsupported target version"
     (("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],"
-      ++ "\"gamma_version\":\"0.13\",\"target_version\":\"0.2\"}"))
+      ++ "\"gamma_version\":\"0.14\",\"target_version\":\"0.2\"}"))
     "request: unsupported target version"
   expectError "empty request id"
     ((request "w" "[]" (scheme "{\"row\":null,\"items\":[]}")).replace "\"r1\"" "\"\"")
   expectError "unknown request member"
     ((request "w" "[]" (scheme "{\"row\":null,\"items\":[]}")).replace
-      "\"gamma_version\":\"0.13\"" "\"extra\":1,\"gamma_version\":\"0.13\"")
+      "\"gamma_version\":\"0.14\"" "\"extra\":1,\"gamma_version\":\"0.14\"")
   expectError "no checked words"
     "{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],\
-      \"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"
+      \"gamma_version\":\"0.14\",\"target_version\":\"0.1\"}"
   expectError "erased word type missing for a checked word"
     ((request "w" "[]" (scheme "{\"row\":null,\"items\":[]}")).replace "\"word\":\"w\"" "\"word\":\"other\"")
   expectError "unknown atom kind"

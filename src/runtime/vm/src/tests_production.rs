@@ -329,6 +329,19 @@ fn production_corpus() -> Vec<ProductionCase> {
         )
         .traps("unknown-primitive"),
     );
+    // Names are looked up when their instruction runs, not at admission.
+    cases.push(case(
+        "unknown-names-not-reached",
+        &[
+            (
+                "main",
+                "pushb:false pushq:[ prim:node.case[Nothing] ] pushq:[ pushi:7 ] if",
+            ),
+            ("unused", "prim:node.case[Nothing] word:missing"),
+        ],
+        vec![],
+        Some(vec![Value::Int(7)]),
+    ));
     cases.push(case("type-fault", &[("main", "pushi:1 call")], vec![], None).traps("type-fault"));
     cases.push(
         case(
@@ -371,6 +384,14 @@ fn production_corpus() -> Vec<ProductionCase> {
             .traps("resource-fault")
             .at("main", 0)
             .leaving(vec![Value::Int(1), Value::World])
+            .leaves(input()),
+    );
+    cases.push(
+        case("world-drop", &[("main", "drop")], vec![], None)
+            .over(input())
+            .traps("resource-fault")
+            .at("main", 0)
+            .leaving(vec![Value::World])
             .leaves(input()),
     );
     cases.push(
@@ -1059,7 +1080,7 @@ fn the_production_executor_agrees_with_the_conformance_executor_on_the_corpus() 
     // `deep 200` and the 2000-element sum are inside the conformance
     // executor's bounds; nothing in the corpus is compared one-sidedly.
     assert!(one_sided.is_empty(), "{one_sided:?}");
-    assert_eq!(corpus.len(), 189);
+    assert_eq!(corpus.len(), 192);
 }
 
 #[test]

@@ -453,6 +453,59 @@ fn a_rolled_back_call_reports_the_effect_it_cannot_undo() {
     assert!(seen > 0, "no budget failed between the two writes");
 }
 
+/// Operands are checked before the host is called or the call counted, also
+/// under a definition whose declared shape is not the primitive's own.
+#[test]
+fn an_operand_of_another_type_never_reaches_the_host() {
+    let int = || Slot::Value(Value::Int(0));
+    let words = || Slot::Value(text(b"f"));
+    for (op, operands) in [
+        (IoOp::WriteOut, vec![int()]),
+        (IoOp::WriteErr, vec![int()]),
+        (IoOp::Arg, vec![words()]),
+        (IoOp::ReadFile, vec![int()]),
+        (IoOp::WriteFile, vec![int(), words()]),
+        (IoOp::WriteFile, vec![words(), int()]),
+    ] {
+        let mut stack = vec![Slot::WorldMarker];
+        stack.extend(operands);
+        let mut host = ScriptedHost::default();
+        let mut io_ops = 0;
+        let result = run_io(op, &mut stack, None, &mut host, &mut io_ops);
+        assert_eq!(result, Err(VmError::TypeFault), "{op:?}");
+        assert_eq!(io_ops, 0, "{op:?}");
+        assert_eq!(host.into_state(), WorldState::default(), "{op:?}");
+    }
+}
+
+/// An effect asks for no more stack than its results take beyond its
+/// operands: with exactly that much free, the stack does not move.
+#[test]
+fn an_effect_reserves_only_what_it_adds() {
+    let words = || Slot::Value(text(b"f"));
+    for (op, operands, results) in [
+        (IoOp::ReadLine, vec![], 2),
+        (IoOp::ReadAll, vec![], 1),
+        (IoOp::WriteOut, vec![words()], 0),
+        (IoOp::WriteErr, vec![words()], 0),
+        (IoOp::ArgCount, vec![], 1),
+        (IoOp::Arg, vec![Slot::Value(Value::Int(0))], 2),
+        (IoOp::ReadFile, vec![words()], 2),
+        (IoOp::WriteFile, vec![words(), words()], 1),
+    ] {
+        let before = 1 + operands.len();
+        let after = 1 + results;
+        let mut stack = Vec::with_capacity(before.max(after));
+        stack.push(Slot::WorldMarker);
+        stack.extend(operands);
+        let capacity = stack.capacity();
+        let mut host = ScriptedHost::default();
+        run_io(op, &mut stack, None, &mut host, &mut 0).expect("the effect");
+        assert_eq!(stack.len(), after, "{op:?}");
+        assert_eq!(stack.capacity(), capacity, "{op:?}");
+    }
+}
+
 /// Memory that runs out while the host copies bytes is the host's failure,
 /// for every primitive that copies: the host was called.
 #[test]
@@ -626,6 +679,11 @@ fn a_program_type_takes_the_world_alone_and_gives_it_back() {
             Some(ProgramType::WithStatus),
         ),
         ("(w:World^linear--w:World^linear)", Some(ProgramType::Plain)),
+        (
+            "(w:World^linear--w:World^linear,s:Int)",
+            Some(ProgramType::WithStatus),
+        ),
+        ("(w:World^linear--w:World^linear,s:Int^linear)", None),
         ("(--)", None),
         ("(forallρ;ρ--ρ)", None),
         ("(forallρ;ρ,v0:World^linear--ρ)", None),

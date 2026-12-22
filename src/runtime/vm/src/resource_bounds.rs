@@ -1,6 +1,7 @@
 // Shared resource admission for images, patches and initial value stacks.
 // Measure before canonical encoding/hashing: caller-created values need not
-// have passed the bounded wire decoder. No allocations are made by this pass.
+// have passed the bounded wire decoder. This pass allocates only the spelling
+// of each primitive key, once the depth of its type is known to be bounded.
 
 fn validate_image_resource_bounds(image: &Image) -> Result<(), VmError> {
     if image.words.len() as u64 > MAX_INSTRUCTIONS {
@@ -54,7 +55,10 @@ fn measure_code(code: &[Instruction], depth: usize, size: &mut usize) -> Result<
                 measure_add(size, unsigned_size(*index))?
             }
             Some(Operand::Word(name)) => measure_bytes(name.len(), size)?,
-            Some(Operand::Primitive(key)) => measure_bytes(key.to_string().len(), size)?,
+            Some(Operand::Primitive(key)) => {
+                let spelling = key.spelling().ok_or(VmError::InvalidPrimitiveKey)?;
+                measure_bytes(spelling.len(), size)?;
+            }
             None => {}
         }
     }
@@ -108,7 +112,7 @@ fn measure_value(value: &Value, depth: usize, size: &mut usize) -> Result<(), Vm
         Value::Seq(sequence) => {
             // The codes of the type: one for each `Seq`, one for what is
             // inside.
-            measure_add(size, type_nesting(sequence.element()) + 2)?;
+            measure_add(size, sequence.element().nesting() + 2)?;
             measure_data(value, size)
         }
         Value::Unit | Value::Text(_) => {

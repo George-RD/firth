@@ -44,16 +44,6 @@ enum ProdSeq {
     },
 }
 
-/// How deep a type nests: the number of `Seq` around its innermost type.
-fn type_nesting(mut data_type: &DataType) -> usize {
-    let mut depth = 0;
-    while let DataType::Seq(element) = data_type {
-        depth += 1;
-        data_type = element;
-    }
-    depth
-}
-
 /// Whether every type `data_type` names is known. No type can be declared
 /// yet, so one that names another is not (`todo.first-class-data`).
 fn type_declared(mut data_type: &DataType) -> bool {
@@ -92,7 +82,7 @@ impl SeqValue {
         let Self::Items { element, .. } = self else {
             return true;
         };
-        type_nesting(element) < MAX_VALUE_TYPE_NESTING
+        element.nesting() < MAX_VALUE_TYPE_NESTING
             && type_declared(element)
             && self.items_well_formed()
     }

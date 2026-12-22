@@ -240,7 +240,7 @@ fn data_family(key: &PrimKey) -> Option<PrimitiveDefinition> {
         return None;
     };
     // The same bound as a key read from its spelling has.
-    if !type_declared(data_type) || type_nesting(data_type) > MAX_TYPE_NESTING {
+    if !type_declared(data_type) || data_type.nesting() > MAX_TYPE_NESTING {
         return None;
     }
     let item = PrimitiveType::Data(data_type.clone());

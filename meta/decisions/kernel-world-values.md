@@ -27,11 +27,6 @@ The mechanised definitions do not have the gap: `Value.world`
 PR that adds this record found the difference. §13 calls such a mismatch a
 governed erratum.
 
-> **Amended on 21 December 2026** by `dec.world-primitives`: `world n` is now
-> `world s`, with `s` the state of the outside, still typed at `World^linear`
-> for every `s`. `makeWorld` has left the reference `Γ`, so the planted case
-> runs at a registry that adds a primitive yielding a World.
-
 ## Decision
 
 1. **Syntax.** §2's Value grammar gains `world n`, `n` a natural number. No
@@ -39,6 +34,13 @@ governed erratum.
    returns it.
 2. **Value typing.** `Γ;D ⊢ᵥ world n : World^linear`, for every `n`, as
    `ValueTyping.world` has it.
+
+   > **Items 1 and 2 amended on 21 December 2026** by `dec.world-primitives`:
+   > `world n` is now `world s`, with `s` the state of the outside, still typed
+   > at `World^linear` for every `s`. `makeWorld` has left the reference `Γ`, so
+   > the planted case under Evidence runs at a registry that adds a primitive
+   > yielding a World.
+
 3. **Usage.** §3 states `usage(v)` for the three forms of value: `many` for a
    constant, the stored usage for a quotation value, `linear` for a World
    value. This is `quotationUsage` on values in the Lean.

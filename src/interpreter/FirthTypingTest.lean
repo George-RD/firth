@@ -453,8 +453,7 @@ theorem coreDictionary_wellTyped :
     exact .cons (.lit rfl) (.cons (.word ⟨_, on _, rfl, rfl, rfl⟩)
       (.cons (.word ⟨_, on _, rfl, rfl, rfl⟩) (.cons (.word ⟨_, on _, rfl, rfl, rfl⟩) .empty)))
   · exact minInt
-  · rcases with rfl | rfl <;>
-    exact .cons (.pick rfl rfl) (.cons (.pick rfl rfl)
+  · exact .cons (.pick rfl rfl) (.cons (.pick rfl rfl)
       (.cons (.prim ⟨_, on (.snoc (.snoc ρ I) I), rfl, rfl, rfl⟩)
       (.cons .swap (.cons .quote (.cons (.quotation .empty) (.cons .compose
       (.cons (.roll rfl) (.cons .quote (.cons (.quotation .empty) (.cons .compose

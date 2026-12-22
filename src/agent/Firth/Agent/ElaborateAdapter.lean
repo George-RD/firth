@@ -172,16 +172,27 @@ def gammaErasure : EffectEnv :=
       { input := stackUsages spec.input, output := stackUsages spec.output
         rowPreserving := stackRow spec.input == stackRow spec.output } }
 
+private def specScheme (spec : Firth.Interpreter.PrimitiveSpec) : Scheme :=
+  { rowVariables := ["ρ"]
+    input := surfaceStack spec.input
+    output := surfaceStack spec.output }
+
 /-- The same table as a typing scheme, read from `standardGamma` for every
 surface primitive. A stack effect may declare only the types `sourceTypeTable`
 gives, which the tests check are exactly the `sourceTypes`. -/
 def gammaTyping : Env :=
   { typeInfo := some sourceTypeTable
     literal := defaultLiteralType
-    primitive := fun name => (kernelSpec name).map fun spec =>
-      { rowVariables := ["ρ"]
-        input := surfaceStack spec.input
-        output := surfaceStack spec.output } }
+    primitive := fun name => (kernelSpec name).map specScheme }
+
+/-- `gammaTyping` for a kernel program, which may also name a key no source
+name stands for, by its spelling (`seq.at[Text]`). The compiler rechecks
+kernel programs with it, so it types every key of `standardGamma`. -/
+def kernelTyping : Env :=
+  { gammaTyping with
+    primitive := fun name => (gammaTyping.primitive name).orElse fun _ =>
+      ((Firth.Interpreter.PrimKey.parse name).bind
+        Firth.Interpreter.standardGamma.primitive).map specScheme }
 
 /-- A `find?` by key succeeds exactly when the key is listed. -/
 private theorem find?_key_isSome {β : Type} (table : List (String × β)) (name : String) :

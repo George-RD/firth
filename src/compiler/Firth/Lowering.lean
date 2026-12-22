@@ -59,6 +59,10 @@ inductive CompileError where
   | checkingFailed (word : String) (detail : String)
   /-- The lowered code exceeds an admission bound of the VM. -/
   | targetBoundExceeded (word : String) (detail : String)
+  /-- A primitive or a literal at a data type nested deeper than
+  `maxTypeNesting` lets the name of a primitive, or the element type of a
+  sequence value, be. -/
+  | typeTooDeep (word : String) (type : String)
   deriving Repr, BEq
 
 /-- The stable code a refusal reports on the wire. -/
@@ -72,6 +76,7 @@ def CompileError.code : CompileError → String
   | .invalidWordType .. => "firth.compile.invalid-word-type"
   | .checkingFailed .. => "firth.compile.typecheck-failed"
   | .targetBoundExceeded .. => "firth.compile.target-bound-exceeded"
+  | .typeTooDeep .. => "firth.compile.type-too-deep"
 
 /-- The word a refusal came from. -/
 def CompileError.word : CompileError → String
@@ -79,7 +84,7 @@ def CompileError.word : CompileError → String
   | .unknownWord word _ | .unknownPrimitive word _
   | .invalidName word _
   | .collidingName word _ | .invalidWordType word _
-  | .checkingFailed word _ | .targetBoundExceeded word _ => word
+  | .checkingFailed word _ | .targetBoundExceeded word _ | .typeTooDeep word _ => word
 
 /-- A deterministic message naming what was refused. -/
 def CompileError.message : CompileError → String
@@ -92,6 +97,7 @@ def CompileError.message : CompileError → String
   | .invalidWordType _ detail => s!"erased word type is not canonical: {detail}"
   | .checkingFailed _ detail => s!"kernel recheck failed: {detail}"
   | .targetBoundExceeded _ detail => s!"target admission bound exceeded: {detail}"
+  | .typeTooDeep _ type => s!"a data type nests too deep for the VM to read: {type}"
 
 private def hexDigits : Array Char :=
   #['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
@@ -153,17 +159,21 @@ def lowerLiteral (context : Context) : Literal → Except CompileError Target.Va
   | .bool value => .ok (.bool value)
   | literal =>
       -- Any other data value is one target value, whole (§2).
-      if !literal.wellTyped then .error (.unsupportedLiteral context.word
+      if maxTypeNesting + 1 < literal.dataType.nesting then
+        .error (.typeTooDeep context.word literal.dataType.render)
+      else if !literal.wellTyped then .error (.unsupportedLiteral context.word
         s!"a sequence holds a value that is not of its element type: {literal.dataType.render}")
       else if literal.inRange then .ok (.data literal)
       else .error (.unsupportedLiteral context.word
         s!"sequence element exceeds the target integer: {literal.firstOutOfRange.getD 0}")
 
-/-- The target runs every primitive of `standardGamma`, under the same key, so
-the two hosts accept exactly the same programs. Any other key is refused. -/
+/-- The target runs every primitive of `standardGamma`, under the same key. Any
+other key is refused, and so is one whose type nests deeper than a spelling
+may: the VM would not read it back. -/
 def lowerPrimitive (context : Context) (key : PrimKey) :
     Except CompileError (List Target.Instruction) :=
-  if (standardGamma.primitive key).isSome then .ok [.prim key]
+  if maxTypeNesting < key.nesting then .error (.typeTooDeep context.word key.render)
+  else if (standardGamma.primitive key).isSome then .ok [.prim key]
   else .error (.unknownPrimitive context.word key.surfaceName)
 
 mutual
@@ -270,7 +280,7 @@ All types have been rendered first, which refuses duplicate/unbound rows and
 unrepresentable quotation nesting before conversion to the real checker. -/
 private def recheckWords (words : List CheckedWord) : Except CompileError Unit := do
   let env : Firth.Elaborator.StackEffect.Env :=
-    { Firth.Agent.Elaborate.gammaTyping with
+    { Firth.Agent.Elaborate.kernelTyping with
       word := fun name => (words.find? (·.name == name)).map (fun word => checkingScheme word.scheme) }
   for word in words do
     match Firth.Elaborator.StackEffect.check env (checkingScheme word.scheme)

@@ -373,7 +373,8 @@ fn validate_code_structure(code: &[Instruction], depth: usize) -> Result<(), VmE
                 _ => return Err(VmError::InvalidIdentifier),
             },
             Op::Prim => match instruction.operand.as_ref() {
-                Some(Operand::Primitive(_)) => {}
+                Some(Operand::Primitive(key)) if key.spelling().is_some() => {}
+                Some(Operand::Primitive(_)) => return Err(VmError::InvalidPrimitiveKey),
                 _ => return Err(VmError::InvalidPrimitiveTag),
             },
             Op::Dup

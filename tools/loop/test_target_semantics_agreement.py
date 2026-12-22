@@ -213,8 +213,8 @@ class LiveAgreement(unittest.TestCase):
 
     def test_the_runner_refuses_a_digest_it_cannot_reproduce(self) -> None:
         import subprocess
-        request = {"request_id": "p", "gamma_version": "0.13", "fuel": 10, "initial_stack": [],
-                   "image": {"image_version": 1, "gamma_version": 13},
+        request = {"request_id": "p", "gamma_version": "0.14", "fuel": 10, "initial_stack": [],
+                   "image": {"image_version": 1, "gamma_version": 14},
                    "target_program": {"format_version": 1, "entry": "w", "words": [{
                        "name": "w", "erased_word_type": "(--)", "code": [],
                        "body_digest": "00" * 32, "kernel_evidence_digest": "00" * 32,
@@ -225,6 +225,46 @@ class LiveAgreement(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertEqual(done.stdout, "")
         self.assertIn("body_digest", done.stderr)
+
+    def test_neither_host_runs_a_program_with_a_primitive_that_is_not_a_key(self) -> None:
+        """The primitive is in a quotation the program drops, so only a check
+        before the run can refuse it. The digests are right, encoded by hand
+        from the target specification, so nothing else can."""
+        import hashlib
+        import subprocess
+
+        def request(name: str) -> dict:
+            # push-quote [ prim NAME ] ; drop ; push-literal 7
+            code = (bytes([3, 1, 1, 12, len(name)]) + name.encode() + bytes([0])
+                    + bytes([4]) + bytes([0, 0, 14]))
+            digest = hashlib.sha256(code).hexdigest()
+            quotation = {"kind": "quotation", "code": [{"op": "prim", "primitive": name}],
+                         "captures": [], "consumed": []}
+            return {"request_id": "p", "gamma_version": gate.GAMMA_VERSION, "fuel": 10,
+                    "initial_stack": [],
+                    "image": {"image_version": 1, "gamma_version": gate.TARGET_GAMMA_VERSION},
+                    "target_program": {"format_version": 1, "entry": "w", "words": [{
+                        "name": "w", "erased_word_type": "(--)",
+                        "code": [{"op": "push-quote", "quotation": quotation}, {"op": "drop"},
+                                 {"op": "push-literal", "literal": {"kind": "int", "value": 7}}],
+                        "body_digest": digest, "kernel_evidence_digest": digest,
+                        "refinement_evidence_digest": digest, "generation": 0}]}}
+
+        def run(command: list[str], name: str) -> subprocess.CompletedProcess:
+            return subprocess.run(command, input=json.dumps(request(name)), text=True,
+                                  capture_output=True, check=False,
+                                  timeout=gate.ADAPTER_TIMEOUT_SECONDS)
+
+        for command in ([str(BINARIES[0])], [str(gate.VM_BINARY), "vm-run"]):
+            with self.subTest(command=command[0], name="int.add"):
+                done = run(command, "int.add")
+                self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+                self.assertEqual(json.loads(done.stdout)["stack"], [literal(7)])
+            for name in ("addInt", "+", "seq.at[ Int]", "eq[@Int]"):
+                with self.subTest(command=command[0], name=name):
+                    done = run(command, name)
+                    self.assertEqual(done.returncode, 1)
+                    self.assertIn("not a primitive key", done.stderr + done.stdout)
 
     def test_the_runner_refuses_every_other_registry(self) -> None:
         import subprocess
@@ -246,8 +286,8 @@ class LiveAgreement(unittest.TestCase):
         # The request is good but for the version planted in it below.
         self.assertEqual(run(sent[0]).returncode, 0)
         for field, versions, reason in (
-                ("request", ("0.10", "0.11", "0.12", "0.14"), "unsupported gamma version"),
-                ("image", (10, 11, 12, 14), "unsupported target registry version")):
+                ("request", ("0.9", "0.10", "0.11", "0.12", "0.13", "0.15"), "unsupported gamma version"),
+                ("image", (9, 10, 11, 12, 13, 15), "unsupported target registry version")):
             for version in versions:
                 request = json.loads(json.dumps(sent[0]))
                 (request if field == "request" else request["image"])["gamma_version"] = version

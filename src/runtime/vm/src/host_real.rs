@@ -320,7 +320,8 @@ fn write_and_rename(
         Some(_) => std::path::Path::new("."),
         None => return Err(std::io::ErrorKind::IsADirectory.into()),
     };
-    let (mut file, temporary) = temporary_file(directory)?;
+    let (mut file, temporary) = temporary_file(directory, old.is_some())?;
+    // The final mode comes before the first byte.
     let written = old
         .map_or(Ok(()), |old| keep_mode(&file, old))
         .and_then(|()| file.write_all(contents))
@@ -359,19 +360,26 @@ fn replaced_mode(old: u32, same_owner_and_group: bool) -> u32 {
     }
 }
 
-/// A new file in `directory` under a name nothing had.
+/// A new file in `directory` under a name nothing had. One that is to replace
+/// a file is its owner's alone from the start: whoever opened it before
+/// `keep_mode` narrowed its mode could read all that is written later.
 fn temporary_file(
     directory: &std::path::Path,
+    replaces: bool,
 ) -> std::io::Result<(std::fs::File, std::path::PathBuf)> {
     let process = std::process::id();
     let mut attempt = 0_u32;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if replaces {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = replaces;
     loop {
         let path = directory.join(alloc::format!(".firth-{process}-{attempt}.tmp"));
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
+        match options.open(&path) {
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && attempt < 1000 => {
                 attempt += 1;
             }

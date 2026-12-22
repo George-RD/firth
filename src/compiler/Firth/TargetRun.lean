@@ -14,8 +14,10 @@ The request is the one `firth-vm vm-run` reads (`adapter_request.rs`): the
 (bottom to top), an `image` and a `fuel`. The runner decodes it with the same
 strictness: an unknown or missing member, a wrong type, an integer outside
 `i64`, a malformed or non-lowercase hex string, a body digest that is not the
-canonical one, a quotation breaking the target bounds, a duplicate word name
-and a missing entry word are refused with an error, never guessed at.
+canonical one, a primitive that is not a key, a quotation breaking the target
+bounds, a duplicate word name and a missing entry word are refused with an
+error, never guessed at. The optional member `executor`, which chooses between
+the VM's own executors, is refused as unknown too.
 
 An optional member `world` states the outside in the reference runner's form
 (`Firth.Agent.worldJson`). The `initial_stack` must then be empty, and the
@@ -230,8 +232,10 @@ mutual
         pure (.callWord (← nonemptyStr s!"{context}.name" (← required context "name" values)))
     | "prim" =>
         let values ← object context value ["op", "primitive"]
-        pure (.prim (.ofSpelling
-          (← nonemptyStr s!"{context}.primitive" (← required context "primitive" values))))
+        let spelling ← nonemptyStr s!"{context}.primitive" (← required context "primitive" values)
+        match Firth.Interpreter.PrimKey.parse spelling with
+        | some key => pure (.prim key)
+        | none => err s!"{context}: not a primitive key"
     | bare =>
         let _ ← object context value ["op"]
         match bare with

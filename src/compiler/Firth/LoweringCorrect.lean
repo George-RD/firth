@@ -211,7 +211,9 @@ theorem lowerLiteral_rel {W : Bool} {M : List (String × String)} {context : Con
     {l : Firth.Interpreter.Literal} {v : TValue}
     (h : lowerLiteral context l = .ok v) : ValRel W M (.literal l) v := by
   have boxed (hb : Target.isBoxed l = true)
-      (h : (if !l.wellTyped then .error (.unsupportedLiteral context.word
+      (h : (if Firth.Interpreter.maxTypeNesting + 1 < l.dataType.nesting then
+          .error (.typeTooDeep context.word l.dataType.render)
+        else if !l.wellTyped then .error (.unsupportedLiteral context.word
           s!"a sequence holds a value that is not of its element type: {l.dataType.render}")
         else if l.inRange then .ok (.data l)
         else .error (.unsupportedLiteral context.word
@@ -219,10 +221,12 @@ theorem lowerLiteral_rel {W : Bool} {M : List (String × String)} {context : Con
         : Except CompileError TValue) = .ok v) : ValRel W M (.literal l) v := by
     split at h
     · cases h
-    · rename_i typed
-      split at h
-      · rename_i range; cases h; exact .data hb (by simpa using typed) range
+    · split at h
       · cases h
+      · rename_i typed
+        split at h
+        · rename_i range; cases h; exact .data hb (by simpa using typed) range
+        · cases h
   cases l with
   | int n =>
       simp only [lowerLiteral] at h
@@ -249,8 +253,10 @@ theorem lowerPrimitive_rel {context : Context} {key : Firth.Interpreter.PrimKey}
     (Firth.Interpreter.standardGamma.primitive key).isSome ∧ is = [.prim key] := by
   unfold lowerPrimitive at h
   split at h
-  · rename_i found; cases h; exact ⟨found, rfl⟩
   · cases h
+  · split at h
+    · rename_i found; cases h; exact ⟨found, rfl⟩
+    · cases h
 
 mutual
 theorem lowerProgram_rel {W : Bool} {M : List (String × String)} {context : Context} (hM : context.words = M) :
