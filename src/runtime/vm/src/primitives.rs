@@ -111,13 +111,13 @@ fn int_seq_empty(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 }
 
 fn int_seq_len(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let bytes = context.pop_primitive(SEQ_INT_TAG)?;
+    let bytes = context.take_payload(SEQ_INT_TAG)?;
     context.push_int(i64::try_from(bytes.len() / 8).map_err(|_| VmError::PrimitiveFault)?)
 }
 
 fn int_seq_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let index = context.pop_int()?;
-    let bytes = context.pop_primitive(SEQ_INT_TAG)?;
+    let bytes = context.take_payload(SEQ_INT_TAG)?;
     let mut word = [0u8; 8];
     word.copy_from_slice(element(&bytes, index, 8)?);
     context.push_int(i64::from_le_bytes(word))
@@ -125,10 +125,11 @@ fn int_seq_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 
 fn int_seq_push(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let value = context.pop_int()?;
-    let mut bytes = context.pop_primitive(SEQ_INT_TAG)?;
-    reserve(&mut bytes, 8)?;
-    bytes.extend_from_slice(&value.to_le_bytes());
-    context.push_primitive(SEQ_INT_TAG, bytes)
+    let mut bytes = context.take_payload(SEQ_INT_TAG)?;
+    context
+        .writable(&mut bytes, 8)?
+        .extend_from_slice(&value.to_le_bytes());
+    context.push_payload(SEQ_INT_TAG, bytes)
 }
 
 /// Replaces the element at an index, keeping the length. An index that is
@@ -136,9 +137,10 @@ fn int_seq_push(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 fn int_seq_set(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let value = context.pop_int()?;
     let index = context.pop_int()?;
-    let mut bytes = context.pop_primitive(SEQ_INT_TAG)?;
-    element_mut(&mut bytes, index, 8)?.copy_from_slice(&value.to_le_bytes());
-    context.push_primitive(SEQ_INT_TAG, bytes)
+    let mut bytes = context.take_payload(SEQ_INT_TAG)?;
+    element_mut(context.writable(&mut bytes, 0)?, index, 8)?
+        .copy_from_slice(&value.to_le_bytes());
+    context.push_payload(SEQ_INT_TAG, bytes)
 }
 
 fn bool_seq_empty(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
@@ -146,37 +148,36 @@ fn bool_seq_empty(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 }
 
 fn bool_seq_len(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let bytes = context.pop_primitive(SEQ_BOOL_TAG)?;
+    let bytes = context.take_payload(SEQ_BOOL_TAG)?;
     context.push_int(i64::try_from(bytes.len()).map_err(|_| VmError::PrimitiveFault)?)
 }
 
 fn bool_seq_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let index = context.pop_int()?;
-    let bytes = context.pop_primitive(SEQ_BOOL_TAG)?;
+    let bytes = context.take_payload(SEQ_BOOL_TAG)?;
     let byte = element(&bytes, index, 1)?[0];
     context.push_bool(byte == 1)
 }
 
 fn bool_seq_push(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let value = context.pop_bool()?;
-    let mut bytes = context.pop_primitive(SEQ_BOOL_TAG)?;
-    reserve(&mut bytes, 1)?;
-    bytes.push(u8::from(value));
-    context.push_primitive(SEQ_BOOL_TAG, bytes)
+    let mut bytes = context.take_payload(SEQ_BOOL_TAG)?;
+    context.writable(&mut bytes, 1)?.push(u8::from(value));
+    context.push_payload(SEQ_BOOL_TAG, bytes)
 }
 
 fn bool_seq_set(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let value = context.pop_bool()?;
     let index = context.pop_int()?;
-    let mut bytes = context.pop_primitive(SEQ_BOOL_TAG)?;
-    element_mut(&mut bytes, index, 1)?[0] = u8::from(value);
-    context.push_primitive(SEQ_BOOL_TAG, bytes)
+    let mut bytes = context.take_payload(SEQ_BOOL_TAG)?;
+    element_mut(context.writable(&mut bytes, 0)?, index, 1)?[0] = u8::from(value);
+    context.push_payload(SEQ_BOOL_TAG, bytes)
 }
 
 /// The number of bytes in a text. A length past `i64` is a primitive fault,
 /// as the reference's checked `text.len` is; no text the VM can hold has one.
 fn text_len(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let bytes = context.pop_primitive(TEXT_TAG)?;
+    let bytes = context.take_payload(TEXT_TAG)?;
     context.push_int(i64::try_from(bytes.len()).map_err(|_| VmError::PrimitiveFault)?)
 }
 
@@ -184,7 +185,7 @@ fn text_len(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 /// end is a primitive fault, like `intSeqAt`.
 fn text_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let index = context.pop_int()?;
-    let bytes = context.pop_primitive(TEXT_TAG)?;
+    let bytes = context.take_payload(TEXT_TAG)?;
     let byte = element(&bytes, index, 1)?[0];
     context.push_int(i64::from(byte))
 }
@@ -194,54 +195,54 @@ fn text_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 fn text_slice(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let end = context.pop_int()?;
     let start = context.pop_int()?;
-    let mut bytes = context.pop_primitive(TEXT_TAG)?;
+    let bytes = context.take_payload(TEXT_TAG)?;
     let start = usize::try_from(start).map_err(|_| VmError::PrimitiveFault)?;
     let end = usize::try_from(end).map_err(|_| VmError::PrimitiveFault)?;
     if start > end || end > bytes.len() {
         return Err(VmError::PrimitiveFault);
     }
-    bytes.truncate(end);
-    bytes.drain(..start);
-    context.push_primitive(TEXT_TAG, bytes)
+    let bytes = context.slice(bytes, start, end)?;
+    context.push_payload(TEXT_TAG, bytes)
 }
 
 /// Pops two texts, `left` below `right`.
-fn pop_text_pair(context: &mut PrimitiveContext<'_>) -> Result<(Vec<u8>, Vec<u8>), VmError> {
-    let right = context.pop_primitive(TEXT_TAG)?;
-    let left = context.pop_primitive(TEXT_TAG)?;
+fn pop_text_pair(context: &mut PrimitiveContext<'_>) -> Result<(Payload, Payload), VmError> {
+    let right = context.take_payload(TEXT_TAG)?;
+    let left = context.take_payload(TEXT_TAG)?;
     Ok((left, right))
 }
 
 fn text_concat(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let (mut left, right) = pop_text_pair(context)?;
-    reserve(&mut left, right.len())?;
-    left.extend_from_slice(&right);
-    context.push_primitive(TEXT_TAG, left)
+    context
+        .writable(&mut left, right.len())?
+        .extend_from_slice(&right);
+    context.push_payload(TEXT_TAG, left)
 }
 
 fn text_eq(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let (left, right) = pop_text_pair(context)?;
-    context.push_bool(left == right)
+    context.push_bool(*left == *right)
 }
 
 /// Bytewise lexicographic order: `[u8]` compares bytes as unsigned values and
 /// puts a proper prefix first.
 fn text_lt(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let (left, right) = pop_text_pair(context)?;
-    context.push_bool(left.as_slice() < right.as_slice())
+    context.push_bool(*left < *right)
 }
 
 /// The bytes of a text as a `Seq Int`, each from 0 to 255.
 fn text_to_bytes(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let bytes = context.pop_primitive(TEXT_TAG)?;
+    let bytes = context.take_payload(TEXT_TAG)?;
     let size = bytes
         .len()
         .checked_mul(8)
         .ok_or(VmError::AllocationFailure)?;
     let mut sequence = Vec::new();
     reserve(&mut sequence, size)?;
-    for byte in bytes {
-        sequence.extend_from_slice(&i64::from(byte).to_le_bytes());
+    for byte in bytes.iter() {
+        sequence.extend_from_slice(&i64::from(*byte).to_le_bytes());
     }
     context.push_primitive(SEQ_INT_TAG, sequence)
 }
@@ -249,7 +250,7 @@ fn text_to_bytes(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 /// The text whose bytes are the elements of a `Seq Int`. An element outside
 /// 0 to 255 is a primitive fault.
 fn text_from_bytes(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let sequence = context.pop_primitive(SEQ_INT_TAG)?;
+    let sequence = context.take_payload(SEQ_INT_TAG)?;
     let mut bytes = Vec::new();
     reserve(&mut bytes, sequence.len() / 8)?;
     for chunk in sequence.chunks_exact(8) {

@@ -326,7 +326,7 @@ impl IoSlot for ProdSlot {
     fn of_text(bytes: Vec<u8>) -> Self {
         ProdSlot::Prim {
             tag: TEXT_TAG,
-            bytes,
+            bytes: Rc::new(bytes),
         }
     }
 }
