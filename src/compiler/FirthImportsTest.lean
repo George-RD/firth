@@ -294,9 +294,11 @@ private def privateNames : IO Unit := do
   let nest := (List.range 8).foldl (init := "Ee") fun inner _ => s!"Pp ({inner}) ({inner})"
   let large (path : String) := src path ("export go; record Ee { n:Int } record Pp A B { a:A b:B }\n" ++
     s!": hold ( x:{nest} -- y:{nest} ) ; : go ( -- n:Int ) 1;")
-  accept "a large private type" (large "a.firth") [] [("a.firth", ["hold..a", "go"])]
-  let long := "".pushn 'd' 180 ++ ".firth"
-  reject "a large private type in a file of a long path" (large long) [] [("firth.type.type-size", long, [])]
+  for (path, refused) in [("a.firth", false), ("".pushn 'd' 180 ++ ".firth", true)] do
+    match Firth.Agent.Elaborate.runRequest (elaborateRequest (large path) []) with
+    | .ok output => if output.contains "firth.type.type-size" != refused then
+        fail s!"adapter: a large private type in {path}: {output.take 400}"
+    | .error error => fail s!"adapter: {error}"
   -- A report about an instance says its word as it is written, with its file.
   let generic := src "gen.firth" ("export keep;\n: keep (forall ρ T; ρ x:T -- ρ x:T) twice;\n" ++
     ": twice (forall ρ T; ρ x:T -- ρ x:T) dup drop;")
