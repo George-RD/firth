@@ -316,8 +316,8 @@ class LiveAgreement(unittest.TestCase):
             return op("push-quote", quotation={
                 "kind": "quotation", "code": list(code), "captures": [], "consumed": []})
 
-        write = [op("push-literal", literal={"kind": "primitive", "tag": 4,
-                                             "bytes": b"written".hex()}),
+        write = [op("push-literal", literal={
+                    "kind": "literal", "literal": {"type": "text", "value": "written"}}),
                  op("prim", primitive="io.write-out")]
         deep = [*write, lit("int", 255), op("call-word", name="sink")]
 
@@ -329,7 +329,7 @@ class LiveAgreement(unittest.TestCase):
                           op("call-word", name="sink"), lit("int", 0), op("drop")),
                     op("if")]
 
-        deep_digest = "b4d8a640fcef1cf21f5f3dd89931b5746fba8563c4553748f161be78647b6132"
+        deep_digest = "619c1788cb98c82e845906e94d4b5ccc0a9e731c531265b8d94e71b333aed933"
         cases = {
             "dip": ("call-depth-exceeded", [
                 ("main", deep, deep_digest),
@@ -341,7 +341,7 @@ class LiveAgreement(unittest.TestCase):
                  "b9293fa2af42ab300e4f5572726c416f6e04c99d68262d83733172a06c2ee1e2")]),
             "if": ("", [
                 ("main", [*write, lit("bool", True), op("swap"), op("quote"), quote(), op("if")],
-                 "d0fea679022195a570ae32ea62c0283abe095be2cda339701d4649ba85d0705e")]),
+                 "e1dc95aceef1cd4d14237dabfa79e781bcbfef473177d7fe164f4b2b5269b6ef")]),
         }
         world = {"stdin": "", "args": [], "files": [], "stdout": "", "stderr": ""}
         kept = {"states": [{**world, "stdout": "written"}]}
