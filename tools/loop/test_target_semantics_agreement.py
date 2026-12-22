@@ -286,8 +286,8 @@ class LiveAgreement(unittest.TestCase):
         # The request is good but for the version planted in it below.
         self.assertEqual(run(sent[0]).returncode, 0)
         for field, versions, reason in (
-                ("request", ("0.10", "0.11", "0.12", "0.14"), "unsupported gamma version"),
-                ("image", (10, 11, 12, 14), "unsupported target registry version")):
+                ("request", ("0.9", "0.10", "0.11", "0.12", "0.14"), "unsupported gamma version"),
+                ("image", (9, 10, 11, 12, 14), "unsupported target registry version")):
             for version in versions:
                 request = json.loads(json.dumps(sent[0]))
                 (request if field == "request" else request["image"])["gamma_version"] = version

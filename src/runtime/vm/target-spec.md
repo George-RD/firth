@@ -92,6 +92,13 @@ uses them at decode, as an unknown opcode, rather than running it.
 quotation construction. `PUSH_CAPTURE` is the one additional instruction
 needed to make `quote` executable without cloning linear values. `CALL_WORD` resolves a dictionary name at execution
 time. `PRIM` dispatches through the versioned deterministic `Gamma` registry.
+A primitive's name is looked up when its instruction runs, as a word's is.
+Image validation checks only that a word's name is canonical and that a
+primitive's is a key. A name or key that is not there traps with `unknown-primitive` or `unknown-word` at that instruction, so
+an image whose unused word or untaken branch names one still runs. (The
+production executor looks names up at load and keeps the trap for the run. A
+patch is stricter: hook 3 of section 6 refuses a body that names a word or
+primitive which is not there.)
 There are no arithmetic, branch, load/store, return, or host-I/O instructions:
 those are primitives or higher-level words, which keeps the trusted decoding
 and dispatch surface auditable.
@@ -713,6 +720,10 @@ the reference has no answer, it does this:
   and renames it into place, so a failure leaves the old contents and no
   reader sees half of the new ones. A symbolic link is followed; one that
   leads nowhere gives `false`. A file without write permission gives `false`.
+  On Unix a temporary file that replaces a file is created with mode 0600 and
+  has its final mode before the contents are written, so nobody can open it
+  early and read what the old file's mode keeps from them. A file that is new
+  gets the usual mode under the umask.
 - That replacement has costs. The new file belongs to whoever runs the
   program; where that changes the owner or the group, the set-user-ID and
   set-group-ID bits are dropped. (The system may drop them in other cases too,
@@ -727,7 +738,9 @@ the reference has no answer, it does this:
   standard error is open on, by any name (`/dev/stdout`, or the file the
   caller sent the stream to). Those bytes go to the stream, after what the
   program has written to it, and nothing the program or the file had there is
-  lost; the file then holds more than the contents given.
+  lost; the file then holds more than the contents given. (A caller who opens
+  one file twice for the two streams, without appending, has each overwrite
+  the other, as with any program. `2>&1` shares one position.)
 - Writing a file that can be written but not read keeps its mode, so it still
   cannot be read. In the reference it can be read afterwards.
 - File names and arguments are the system's bytes on Unix. Elsewhere they must
@@ -756,7 +769,8 @@ World^linear Int^many` over one row; the `Int` is the exit status. Without
 | 141 | Nobody reads standard output any more (a closed pipe). Nothing is said about it. |
 
 For 64 to 74 one line on standard error says why; for a trap it is `firth:
-<code>[/<subcode>] at <word>@<pc>`. A control character in a name is escaped.
+<code>[/<subcode>] at <word>@<pc>`. A control character in a name is escaped,
+and so are U+2028 and U+2029.
 The line comes after everything the program wrote. The buffered output is
 handed over before the status is chosen, and failing to do so gives 141 or 74
 whatever else happened; if the run had failed already, 74 has a second line,

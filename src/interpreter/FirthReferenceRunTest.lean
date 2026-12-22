@@ -262,13 +262,36 @@ def main : IO Unit := do
     "[{\"contents\":\"\",\"name\":\"a\",\"mode\":7}]") "unknown member mode"
   refuse "a missing member" "{\"args\":[],\"files\":[],\"stderr\":\"\",\"stdin\":\"\"}"
     "missing member stdout"
-  expectError "the old World form is refused" (request "[]" "[{\"kind\":\"world\",\"id\":0}]")
+  expectRefused "the old World form is refused" (request "[]" "[{\"kind\":\"world\",\"id\":0}]")
+    "value: unknown field"
   let empty := state "[]" "[]"
   expectRefused "two Worlds" (request "[]" ("[" ++ world empty ++ "," ++ world empty ++ "]"))
     "at most one World"
   expectRefused "a World in the program"
     (request ("[{\"kind\":\"push\",\"value\":" ++ world empty ++ "}]") "[]")
     "on the starting stack only"
+  -- The runner does not type-check, and `drop` removes any value: only a
+  -- well-typed program is sure to keep its World (`dec.world-primitives`).
+  expectContains "an ill-typed drop loses the World"
+    (request "[{\"kind\":\"drop\"}]" ("[" ++ world empty ++ "]"))
+    "\"cost\":{\"steps\":1,\"total\":1},\"trap\":null,\"world_observation\":{\"states\":[]}}"
+  -- A starting quotation states its own usage. Were one that holds a World
+  -- accepted as `many`, `dup` would leave the run with two Worlds. It is
+  -- refused at any depth, and as `linear` too: the VM and the target semantics
+  -- take no starting quotation at all.
+  let push (value : String) := "{\"kind\":\"push\",\"value\":" ++ value ++ "}"
+  let starting (usage atom : String) :=
+    "{\"kind\":\"quotation\",\"body\":[" ++ atom ++ "],\"usage\":\"" ++ usage ++ "\"}"
+  for usage in ["many", "linear"] do
+    for (place, atom) in [("", push (world empty)),
+        (" in an inner quotation", "{\"kind\":\"quotation\",\"body\":[" ++ push (world empty) ++ "]}"),
+        (" in a pushed quotation", push (starting usage (push (world empty))))] do
+      expectRefused s!"a World{place} in a starting quotation stated {usage}"
+        (request "[{\"kind\":\"dup\"}]" ("[" ++ starting usage atom ++ "]"))
+        "inside a starting quotation"
+  expectContains "a starting quotation without a World is accepted"
+    (request "[{\"kind\":\"call\"}]" ("[" ++ starting "many" (lit "7") ++ "]"))
+    ("\"status\":\"success\",\"stack\":[" ++ int "7" ++ "]")
 
 end Firth.ReferenceRunTest
 

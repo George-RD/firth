@@ -2086,11 +2086,16 @@ theorem terminal_tag_not_consumed
         | single => cases hlater
         | cons hlast => exact ih hnext htrace.2 hlast hlater
 
-/-- Exact-once for a run that hands a linear value back. The entry of a
-program that does I/O returns the `World` it was given, so
-`exact_once_of_terminating_empty_residue` does not apply to its runs. Here one
-tag `world` is left at the end. Every other linear value the run ever held was
-consumed exactly once, and the value left was not consumed at all.
+/-- Exact-once for a trace that ends with exactly one linear tag live, `world`.
+Every other linear value it ever held was consumed exactly once, and that one
+was not consumed at all. The use is a run that hands its `World` back on the
+stack, to which `exact_once_of_terminating_empty_residue` does not apply.
+
+Despite its name it does not assume that the run has terminated: `terminal` is
+the last configuration of the trace, whatever program it has left. The name is
+that of the case it is for. It does not cover a trace that ends with the
+`World` inside a linear quotation, as `quote` leaves it. The quotation has a
+tag of its own, so two are live there (`taggedLinearTagsValue`).
 
 It holds for any `gamma`. The reference runner's is `standardGamma`, and
 `standardGamma_trace_backward_adequacy` gives every run under it a trace. -/

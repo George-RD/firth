@@ -80,11 +80,12 @@ The work lands in five stages; this todo stays open until the last.
   - The real host reads a whole file, and the real standard input, into memory
     with no limit of its own; `/dev/zero` ends in a host error or a kill.
   - A standard stream closed before the start is the null device, so what is
-    written to it is lost and the status is 0 (`target-spec.md`, "Real host").
-    Telling needs code that runs before Rust's runtime, which the crate's
-    `forbid(unsafe_code)` rules out.
+    written to it is lost and the status does not show it (`target-spec.md`,
+    "Real host"). Telling needs code that runs before Rust's runtime, which
+    the crate's `forbid(unsafe_code)` rules out.
   - `io.write-file` does not `fsync`, loses access control lists and extended
-    attributes, and a killed run can leave `.firth-<process>-<n>.tmp`.
+    attributes, gives the old group's permissions to the new file's group
+    where the two differ, and a killed run can leave `.firth-<process>-<n>.tmp`.
 - IO-3, the compiler proof: `Target.Value.world` carries the state in the Lean
   target semantics (its image bytes stay the one marker byte), which now has
   the eight primitives. `ValRel` relates a `World` to one with the same state,
@@ -119,11 +120,16 @@ The work lands in five stages; this todo stays open until the last.
   `host-error` among the traps.
 - IO-5, open: the differential comparison on scripted worlds. It should
   generate typed programs only: on an ill-typed one that copies, drops or
-  hides a `World`, the reference carries on and the VM traps. The Lean target
-  runner and the VM differ in one known case: when `if` faults because a branch
-  captured the `World`, the VM's `world_observation` holds the state and the
-  Lean runner's is empty. Only an ill-typed image reaches it. The comparison
-  either excludes it by name or the Lean fault keeps the branches.
+  hides a `World`, the reference carries on and the VM traps. For `[drop]` on
+  a `World` the reference runner answers `success` with no world left, and the
+  VM `resource-fault` with the `World` still there. Tests pin both
+  (`FirthReferenceRunTest.lean`, `world-drop` in `tests_production.rs`).
+  The Lean target runner and the VM differ in one known case: when `if` faults
+  because a branch captured the `World`, the VM's `world_observation` holds the
+  state and the Lean runner's is empty. Only an ill-typed image reaches it. The
+  comparison either excludes it by name or the Lean fault keeps the branches.
+
+- The reference's cost with a large `World` is `todo.reference-world-cost`.
 
 ## Traceability
 
