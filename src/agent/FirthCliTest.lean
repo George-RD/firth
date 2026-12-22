@@ -1608,17 +1608,16 @@ private def dataValues (counter : IO.Ref Nat) : IO Unit := do
     | _ => false
   expectThat counter "plain data: a reader that types each item alone takes rows of two types"
     (planted (← parsed "[[1],[\"a\"]]"))
-  for (name, type) in [("Unit", some (.unit : Interpreter.DataType)), ("Seq Bool", some (.seq .bool)),
-      ("Seq (Seq (Seq Text))", some (.seq (.seq (.seq .text)))), ("Seq (Int)", none),
-      ("Seq Seq Int", none), ("Seq (Seq Int", none), ("SeqInt", none), ("World", none)] do
-    expectThat counter s!"data types: `{name}` is {if type.isSome then "a data type" else "none"}"
-      (Firth.Agent.parseSourceDataName name == type)
+  for (type, name) in [((.unit : Interpreter.DataType), "Unit"), (.seq .bool, "Seq Bool"),
+      (.seq (.seq (.seq .text)), "Seq (Seq (Seq Text))")] do
+    expectThat counter s!"data types: `{name}` is how source writes it"
+      (Firth.Agent.sourceDataName type == name)
   -- The entry's declared input decides what an array with no item holds, and
   -- a value of another type is refused in the source's own spelling.
   let elaboration ← parsed ("{\"erased_word_types\":[{\"word\":\"w\",\"type\":{\"input\":{\"row\":null,\"items\":" ++
-    "[{\"kind\":\"base\",\"name\":\"Seq (Seq Text)\",\"usage\":\"many\"}]}}}]}")
+    "[{\"kind\":\"base\",\"name\":\"Seq(Seq(Text))\",\"usage\":\"many\"}]}}}]}")
   let start (text : String) : IO (Except String (List Json)) := do
-    return Pipeline.initialValues (← parsed text) >>= Pipeline.validateInitialStack elaboration "w"
+    return Pipeline.startingValues elaboration "w" (← parsed text)
   let given ← start "[[[]]]"
   expectThat counter "starting stack: an array with no item takes the declared type"
     (match given with
@@ -1664,7 +1663,7 @@ private def kernelExamples (counter : IO.Ref Nat) : IO Unit := do
           (((member case "expect_trap").bind asStr?).map Cases.Expectation.trap)
         | throw <| IO.userError s!"{name}: no expected result"
       let compiled ← compile program entry
-      let stack ← IO.ofExcept (Pipeline.initialValues given >>= Pipeline.validateInitialStack program entry)
+      let stack ← IO.ofExcept (Pipeline.startingValues program entry given)
       let request := Pipeline.vmRequest compiled stack defaultFuel "unit"
       let vmRun ← Pipeline.runVm vm request "unit"
       let target ← Pipeline.runTarget request "unit"

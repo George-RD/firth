@@ -340,15 +340,29 @@ def formatVersion : Nat := 1
 def imageVersion : Nat := 1
 def registryVersion : Nat := 14
 
+/-- The declarations of an image (§7), sorted by name: how many, then each type's
+name and cases, each case's name and fields, and each field's name and type.
+Every count comes before what it counts. -/
+def canonicalTypes (decls : Firth.Interpreter.Decls) : ByteArray := Id.run do
+  let mut out := putUnsigned decls.length
+  for decl in decls.sorted do
+    out := out ++ putString decl.name ++ putUnsigned decl.cases.length
+    for case in decl.cases do
+      out := out ++ putString case.name ++ putUnsigned case.fields.length
+      for (name, type) in case.fields do
+        out := putType (out ++ putString name) type
+  return out
+
 /-- An image file, as `encode_image` in the VM writes it (§7): the versions,
-the words sorted by name with their count, and the digests of the dictionary
-and of the image. The VM's decoder checks every part of it. -/
-def encodeImage (words : List WordEntry) : ByteArray :=
-  let versions := putUnsigned formatVersion ++ putUnsigned imageVersion ++ putUnsigned registryVersion
+the declared types, the words sorted by name with their count, and the digests of the dictionary
+and of the image, which covers the types too. The VM's decoder checks every part of it. -/
+def encodeImage (words : List WordEntry) (decls : Firth.Interpreter.Decls := []) : ByteArray :=
+  let head := putUnsigned formatVersion ++ putUnsigned imageVersion ++ putUnsigned registryVersion ++
+    canonicalTypes decls
   -- Target names are ASCII (`Lowering.mangle`), so this is the order of their bytes.
   let dictionary := canonicalDictionary (words.mergeSort fun left right => left.name ≤ right.name)
   let dictionaryDigest := Digest.sha256 dictionary
-  versions ++ dictionary ++ dictionaryDigest ++ Digest.sha256 (versions ++ dictionaryDigest)
+  head ++ dictionary ++ dictionaryDigest ++ Digest.sha256 (head ++ dictionaryDigest)
 
 /-- The largest image the VM loads, in bytes (`MAX_BYTES`). -/
 def maxImageBytes : Nat := 1024 * 1024
@@ -356,11 +370,11 @@ def maxImageBytes : Nat := 1024 * 1024
 /-- The first bound a whole image breaks, or `none`: the VM loads at most
 `maxInstructions` words, and at most `maxImageBytes` bytes. The bounds of each
 word's own code are `boundViolation`'s. -/
-def imageViolation (words : List WordEntry) : Option String :=
+def imageViolation (words : List WordEntry) (decls : Firth.Interpreter.Decls := []) : Option String :=
   if words.length > maxInstructions then
     some s!"the program has {words.length} words, and an image holds at most {maxInstructions}"
   else
-    let size := (encodeImage words).size
+    let size := (encodeImage words decls).size
     if size > maxImageBytes then
       some s!"the program's image is {size} bytes, and the VM loads at most {maxImageBytes}"
     else none

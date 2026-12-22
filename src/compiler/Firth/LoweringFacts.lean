@@ -134,7 +134,7 @@ theorem prepareWord_ok {decls : Firth.Interpreter.Decls} {mapping : List (String
   | error e => simp [hc, bind, Except.bind] at h
   | ok code =>
       cases hw : Target.wellFormedCode code <;> cases hb : Target.boundViolation code <;>
-        cases hr : WordType.render word.scheme <;>
+        cases hr : WordType.render word.scheme decls <;>
         simp_all [bind, Except.bind, pure, Except.pure]
       all_goals (subst h; exact ⟨rfl, rfl⟩)
 

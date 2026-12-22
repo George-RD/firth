@@ -252,7 +252,12 @@ private def checkingUsage : WordType.Usage → Firth.Elaborator.StackEffect.AUsa
 
 mutual
   private partial def checkingType : WordType.ValueType → Firth.Elaborator.StackEffect.AType
-    | .base name usage => .ofLegacy name (checkingUsage usage)
+    | .base "World" usage => Firth.Agent.Elaborate.surfaceBase (checkingUsage usage) .world
+    | .base name usage =>
+        match DataType.parse name with
+        | some type => Firth.Agent.Elaborate.surfaceBase (checkingUsage usage) (.data type)
+        -- `WordType.render` has refused such a name before.
+        | none => .con name [] (checkingUsage usage)
     | .quotation input output usage =>
         .quotation (checkingStack input) (checkingStack output) (checkingUsage usage)
 
@@ -311,7 +316,7 @@ def prepareWord (decls : Decls) (mapping : List (String × String)) (word : Chec
   if let some detail := Target.boundViolation code then
     throw (.targetBoundExceeded word.name detail)
   let erased ←
-    match WordType.render word.scheme with
+    match WordType.render word.scheme decls with
     | .error detail => throw (.invalidWordType word.name detail)
     | .ok rendered => pure rendered
   pure (word, erased, code)

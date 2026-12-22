@@ -212,28 +212,26 @@ private def wordTypeWitnesses : IO Unit := do
       { rowVariables := [], input := .mk (some "ρ") [], output := .mk none [] } with
   | .ok rendered => fail s!"an unbound row rendered: {rendered}"
   | .error _ => pure ()
-  match WordType.render
-      { rowVariables := [], input := .mk none [.base "my-type" .many], output := .mk none [] } with
-  | .ok rendered => fail s!"a non-canonical type name rendered: {rendered}"
-  | .error _ => pure ()
-  -- The checker now refuses a source type outside `Int`, `Bool`, `Seq Int`,
-  -- `Seq Bool`, `Text` and the effect types (`dec.source-type-names`), so `SeqInt`
-  -- never reaches here from source; the compiler keeps its own guard for a
-  -- word type built some other way. `SeqInt` is a canonical identifier, so
-  -- only the guard refuses it: without it, it would render as the target's
-  -- `Seq Int`.
-  expectBool "SeqInt passes every check but the guard" true
-    (WordType.isCanonicalIdentifier (WordType.targetTypeName "SeqInt"))
-  for reserved in ["SeqInt", "SeqBool"] do
-    match WordType.render
-        { rowVariables := [], input := .mk none [.base reserved .many], output := .mk none [] } with
-    | .ok rendered => fail s!"the reserved source type {reserved} rendered: {rendered}"
-    | .error message =>
-        expectEqual s!"the reserved-name guard refuses {reserved}" message
-          s!"type name {reserved} is reserved for the target spelling of a sequence type"
+  let base (name : String) : WordType.Scheme :=
+    { rowVariables := [], input := .mk none [.base name .many], output := .mk none [] }
+  -- A type has one spelling, and a declared type is one the program declares.
+  let declared : Firth.Interpreter.Decls :=
+    [{ name := "Pair(Int,Text)", cases := [{ name := "pack", fields := [] }] }]
+  for name in ["Seq(Seq(Text))", "@Pair(Int,Text)", "Seq(@Pair(Int,Text))", "World", "Unit"] do
+    match WordType.render (base name) declared with
+    | .ok rendered => expectEqual s!"the word type of {name}" rendered s!"(v0:{name}^many--)"
+    | .error message => fail s!"{name} did not render: {message}"
+  for (name, message) in [("SeqInt", "not the spelling of a type: SeqInt"),
+      ("Seq Int", "not the spelling of a type: Seq Int"), ("my-type", "not the spelling of a type: my-type"),
+      ("Handle", "not the spelling of a type: Handle"), ("Seq(World)", "not the spelling of a type: Seq(World)"),
+      ("@Pair(Int,Int)", "@Pair(Int,Int) has a type that is not declared"),
+      ("Seq(@Row)", "Seq(@Row) has a type that is not declared")] do
+    match WordType.render (base name) declared with
+    | .ok rendered => fail s!"{name} rendered: {rendered}"
+    | .error found => expectEqual s!"the type name {name} is refused" found message
   render "a source sequence type renders as the target's"
-    { rowVariables := [], input := .mk none [.base "Seq Int" .many], output := .mk none [] }
-    "(v0:SeqInt^many--)"
+    { rowVariables := [], input := .mk none [.base "Seq(Int)" .many], output := .mk none [] }
+    "(v0:Seq(Int)^many--)"
   match WordType.render
       { rowVariables := ["ρ", "ρ"], input := .mk none [], output := .mk none [] } with
   | .ok rendered => fail s!"duplicate binders rendered: {rendered}"
@@ -346,15 +344,16 @@ private def directAdmissionTests : IO Unit := do
   | _ => fail "a primitive with a source name did not compile"
   -- So does one of a family at a type no source name covers.
   let int : WordType.ValueType := .base "Int" .many
-  match Lowering.compileWords [naming (.seq .at .text) [.base "Seq Text" .many, int] [text]] with
-  | .error (.invalidWordType "keyed" _) => pure ()  -- `PR-7` gives word types these names
-  | _ => fail "a word type that holds a Seq Text has a target spelling: test the compile here"
+  match Lowering.compileWords [naming (.seq .at .text) [.base "Seq(Text)" .many, int] [text]] with
+  | .ok [entry] =>
+      expectEqual "the word type of `seq.at[Text]`" entry.erasedWordType "(v0:Seq(Text)^many,v1:Int^many--v0:Text^many)"
+  | _ => fail "a primitive at Seq Text did not compile"
   let rows : Firth.Interpreter.Literal := .seq (.seq .int) [.intSeq [1, 2], .intSeq [3]]
   let inside (atoms : List Firth.Interpreter.Atom) (output : WordType.ValueType) : Lowering.CheckedWord :=
     { name := "inside", scheme := { rowVariables := [], input := .mk none [], output := .mk none [output] }
       program := atoms.foldr .cons .empty }
   let row : List Firth.Interpreter.Atom := [.lit rows, .lit (.int 1), .prim (.seq .at (.seq .int))]
-  match Lowering.compileWords [inside row (.base "Seq Int" .many)] with
+  match Lowering.compileWords [inside row (.base "Seq(Int)" .many)] with
   | .ok [_] => pure ()
   | .error error => fail s!"a nested sequence did not compile: {repr error}"
   | .ok _ => fail "a nested sequence did not compile to one word"

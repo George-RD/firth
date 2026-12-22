@@ -149,6 +149,11 @@ abbrev Decls := List TypeDecl
 be named. -/
 def keyNumberBound : Nat := 2 ^ 32
 
+/-- The declarations in the one order an image has them: by name. Names are
+ASCII, so this is the order of their bytes. -/
+def Decls.sorted (decls : Decls) : Decls :=
+  decls.mergeSort fun left right => left.name ≤ right.name
+
 def Decls.find (decls : Decls) (type : String) : Option TypeDecl :=
   decls.find? (·.name == type)
 
@@ -176,6 +181,12 @@ theorem Decls.fields?_some {decls : Decls} {type : String} {case : Nat} {types :
     rw [Decls.caseCount, found]
     exact (List.getElem?_eq_some_iff.mp present).1
   · cases h
+
+/-- Whether a type is a declared one or a sequence of them. -/
+def DataType.namesType : DataType → Bool
+  | .seq element => element.namesType
+  | .named _ => true
+  | _ => false
 
 /-- Whether every named type in `type` is declared. -/
 def DataType.declared (decls : Decls) : DataType → Bool
@@ -733,6 +744,16 @@ private def nestedSpelling (depth : Nat) : String :=
     (List.replicate 33 ()).foldl (fun type _ => .seq type) .int].all fun type =>
   type.nesting == spellingNesting type.render &&
     (PrimKey.parse (PrimKey.eq type).render).isSome == decide ((PrimKey.eq type).nesting ≤ maxTypeNesting)
+
+/-- The data type with this spelling, `T` of the grammar. -/
+def DataType.parse (spelling : String) : Option DataType :=
+  match PrimKey.parse s!"eq[{spelling}]" with
+  | some (.eq type) => some type
+  | _ => none
+
+#guard DataType.parse "Seq(@Pair(Int,Text))" == some (.seq (.named "Pair(Int,Text)"))
+#guard ["", "World", "Row", "Seq Int", "SeqInt", "Int]", "Int],eq[Int"].all fun spelling =>
+  DataType.parse spelling == none
 
 #guard PrimKey.refusedSpellings.all fun spelling => PrimKey.parse spelling == none
 

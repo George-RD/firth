@@ -81,12 +81,6 @@ def literalJson (decls : Decls) (literal : Literal) : Json :=
   | .seq element _ => typed "seq" [("element", .str element.render), value]
   | .node type _ _ => typed "node" [("name", .str type), value]
 
-/-- The type with this canonical spelling. -/
-def parseDataType (text : String) : Option DataType :=
-  match PrimKey.parse s!"eq[{text}]" with
-  | some (.eq type) => some type
-  | _ => none
-
 /-- Reads a value of `type` in the form of `dataJson`. -/
 partial def decodeData (decls : Decls) (context : String) :
     DataType → Json → Except String Literal
@@ -158,8 +152,10 @@ def decodeLiteral (decls : Decls) (context : String) (json : Json) : Except Stri
   | "seq" =>
       let some element := members.get? "element" | .error s!"{context}: missing element"
       let .str element := element | .error s!"{context}.element: expected string"
-      let some element := parseDataType element
+      let some element := DataType.parse element
         | .error s!"{context}.element: not the spelling of a type"
+      unless element.declared decls do
+        .error s!"{context}.element: {element.render} has a type that is not declared"
       if element == .int || element == .bool then
         .error s!"{context}: a sequence of {element.render} is written seq-{element.render.toLower}"
       read (.seq element)
@@ -169,13 +165,74 @@ def decodeLiteral (decls : Decls) (context : String) (json : Json) : Except Stri
       read (.named name)
   | kind => .error s!"{context}: unsupported literal type {kind}"
 
+/-! ## Declarations
+
+The types a program declares travel with it as one array (`dec.declared-data`
+section 1), which every host copies without change:
+
+```json
+[{"name": "Row", "cases": [
+   {"name": "pack", "fields": [{"name": "cells", "type": "Seq(Int)"}]}]}]
+```
+-/
+
+/-- The declarations as the array `types`. -/
+def typesJson (decls : Decls) : Json :=
+  let named (name : String) (more : String × Json) := Json.mkObj [("name", .str name), more]
+  .arr (decls.map fun decl => named decl.name ("cases", .arr (decl.cases.map fun case =>
+    named case.name ("fields", .arr (case.fields.map fun (name, type) =>
+      named name ("type", .str type.render)).toArray)).toArray)).toArray
+
+/-- The member `types` of a request or an answer: none for a program that
+declares nothing. -/
+def typesMember (decls : Decls) : List (String × Json) :=
+  if decls.isEmpty then [] else [("types", typesJson decls)]
+
+/-- Reads the array `types`. Declarations that are not well formed
+(`Decls.fault?`) are refused, and so is an empty array: a program that declares
+nothing has no member `types`. -/
+def decodeTypes (context : String) (json : Json) : Except String Decls := do
+  let items (context : String) : Json → Except String (List Json)
+    | .arr items => .ok items.toList
+    | _ => .error s!"{context}: expected array"
+  -- The name and the other member of an object with exactly these two.
+  let named (context other : String) (json : Json) : Except String (String × Json) := do
+    let .obj members := json | .error s!"{context}: expected object"
+    if members.toList.any fun (name, _) => name != "name" && name != other then
+      .error s!"{context}: unknown member"
+    let some (.str name) := members.get? "name" | .error s!"{context}.name: expected string"
+    let some value := members.get? other | .error s!"{context}: missing {other}"
+    .ok (name, value)
+  let decls : Decls ← (← items context json).mapM fun json => do
+    let (name, cases) ← named context "cases" json
+    let cases ← (← items s!"{context}.cases" cases).mapM fun json => do
+      let (name, fields) ← named s!"{context}.cases" "fields" json
+      let fields ← (← items s!"{context}.fields" fields).mapM fun json => do
+        let (name, type) ← named s!"{context}.fields" "type" json
+        let .str type := type | .error s!"{context}.fields.type: expected string"
+        let some type := DataType.parse type
+          | .error s!"{context}.fields.type: {type} is not the spelling of a type"
+        .ok (name, type)
+      .ok { name, fields : CaseDecl }
+    .ok { name, cases : TypeDecl }
+  if decls.isEmpty then .error s!"{context}: empty array"
+  if let some fault := decls.fault? then .error s!"{context}: {fault}"
+  .ok decls
+
+/-- The declarations an object states by its member `types`. -/
+def decodeTypesOf (context : String) (types : Option Json) : Except String Decls :=
+  match types with
+  | none => .ok []
+  | some types => decodeTypes s!"{context}.types" types
+
 /-! ## Values a person writes
 
 A case file and `--stack` give plain JSON with no type beside it. A value has
 the type its position declares; where nothing does, the type is read off the
 value itself. -/
 
-/-- A type as a stack effect writes it: `Seq Int`, `Seq (Seq Text)`. -/
+/-- A type as a stack effect writes it: `Seq Int`, `Seq (Seq Text)`. A declared
+type has its canonical name. -/
 def sourceDataName : DataType → String
   | .int => "Int"
   | .bool => "Bool"
@@ -184,23 +241,6 @@ def sourceDataName : DataType → String
   | .seq (.seq element) => "Seq (" ++ sourceDataName (.seq element) ++ ")"
   | .seq element => "Seq " ++ sourceDataName element
   | .named name => name
-
-/-- The data type a stack effect writes so, or nothing for any other text. -/
-def parseSourceDataName (text : String) : Option DataType :=
-  (go text.length text).filter (sourceDataName · == text)
-where
-  go : Nat → String → Option DataType
-    | _, "Int" => some .int
-    | _, "Bool" => some .bool
-    | _, "Unit" => some .unit
-    | _, "Text" => some .text
-    | fuel + 1, text => do
-        let element := (← text.dropPrefix? "Seq ").toString
-        let inner := match element.dropPrefix? "(" with
-          | some rest => (rest.dropEnd 1).toString
-          | none => element
-        .seq <$> go fuel inner
-    | 0, _ => none
 
 /-- The element type of an empty array, which is still to be found. -/
 private def openType : DataType := .named ""
@@ -228,7 +268,8 @@ private partial def openTypeOf (json : Json) : Option DataType :=
 
 /-- Reads a value a person wrote. It is of type `declared` when that is given
 and the value has the form of one; otherwise its own form says the type, and an
-array with no item to say it holds integers. An array of values of two types,
+array with no item to say it holds integers. A value of a declared type has no
+form of its own, so where one is declared the value must be one. An array of values of two types,
 a number that is no 64-bit integer and a type nested too deep for a program to
 hold are refused. -/
 def readPlainData (decls : Decls) (context : String) (json : Json) (declared : Option DataType := none) :
@@ -239,9 +280,12 @@ def readPlainData (decls : Decls) (context : String) (json : Json) (declared : O
     let value ← decodeData decls context type json
     if value.inRange then pure value
     else .error s!"{context}: an integer is outside the signed 64-bit range"
-  match declared.map accept with
-  | some (.ok value) => pure value
-  | _ =>
+  match declared, declared.map accept with
+  | _, some (.ok value) => pure value
+  | some type, some (.error error) => if type.namesType then .error error else own accept
+  | _, _ => own accept
+where
+  own (accept : DataType → Except String Literal) : Except String Literal := do
       let some type := openTypeOf json | .error s!"{context}: no value has this form"
       accept (closeType type)
 

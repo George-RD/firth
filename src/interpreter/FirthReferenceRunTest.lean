@@ -213,7 +213,7 @@ def main : IO Unit := do
       (validRequest ("[{\"kind\":\"push\",\"value\":" ++ int value ++ "}]")) outside
     -- The decoder the compiler shares is not the runner's check: it must leave
     -- the literal for `firth.compile.unsupported-literal` to report.
-    match Lean.Json.parse ("[" ++ lit value ++ "," ++ quoted seq ++ "]") >>= decodeProgram with
+    match Lean.Json.parse ("[" ++ lit value ++ "," ++ quoted seq ++ "]") >>= decodeProgram [] with
     | .ok _ => pure ()
     | .error error => fail s!"decodeProgram refuses {value}: {error}"
   expectContains "an in-range dictionary body is accepted"

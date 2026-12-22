@@ -110,14 +110,15 @@ private def nonNegative? (value : Option Json) : Option Nat :=
   | none => none
 
 /-- Port of `validate_portable_stack`: every value is a literal of type int,
-bool, unit, seq-int, seq-bool, text or seq with a well-formed payload. A text payload
+bool, unit, seq-int, seq-bool, text, seq or node with a well-formed payload.
+`decls` are the types the program declares. A text payload
 must be in its one portable form (`Firth.Agent.textJson`): a string, or
 `{"bytes": [...]}` only for bytes that are not UTF-8, so equal texts compare
 equal as JSON. With `worlds`, for a run over a world, a `World` is accepted
 too, in the form without its state: the states are compared apart
 (`compareWorlds`). -/
 def validatePortableStack (stack : Json) (label : String) (ranges : Bool := true)
-    (worlds : Bool := false) : Except String Unit := do
+    (worlds : Bool := false) (decls : Interpreter.Decls := []) : Except String Unit := do
   let some items := asArray? stack | fail s!"{label}: stack is not an array"
   for (value, index) in items.zipIdx do
     let field := s!"{label} stack[{index}]"
@@ -132,13 +133,13 @@ def validatePortableStack (stack : Json) (label : String) (ranges : Bool := true
     if !hasExactly value ["kind", "literal"] then fail s!"{field}: malformed result value envelope"
     let some literal := member value "literal" | fail s!"{field}: malformed result literal"
     let some (.str literalType) := member literal "type" | fail s!"{field}: malformed result literal"
-    if literalType == "unit" || literalType == "seq" then
+    if ["unit", "seq", "node"].contains literalType then
       -- The one form of `Firth.Agent.literalJson`, so equal values compare
       -- equal as JSON.
-      match Firth.Agent.decodeLiteral [] field literal with
+      match Firth.Agent.decodeLiteral decls field literal with
       | .error error => fail s!"{field}: malformed result literal ({error})"
       | .ok value =>
-          if Firth.Agent.literalJson [] value != literal then
+          if Firth.Agent.literalJson decls value != literal then
             fail s!"{field}: a result literal is not in its one portable form"
           if ranges && !value.inRange then
             fail s!"{field}: a result literal holds an integer outside the signed 64-bit range"
@@ -178,13 +179,13 @@ the comparison decides what to do with it. An integer outside the portable range
 is well-formed here: an executor that computes one disagrees with the others,
 and the comparison reports that. A malformed value is for the caller
 to report as a tool failure, not for the comparison to call a disagreement. -/
-def validateTerminalStack (stack : Json) (label : String) (worlds : Bool := false) :
-    Except String Unit := do
+def validateTerminalStack (stack : Json) (label : String) (worlds : Bool := false)
+    (decls : Interpreter.Decls := []) : Except String Unit := do
   let some items := asArray? stack | fail s!"{label}: stack is not an array"
   for (value, index) in items.zipIdx do
     if member value "kind" != some (.str "quotation") then
       validatePortableStack (.arr #[value]) s!"{label} (terminal stack value {index})" (ranges := false)
-        (worlds := worlds)
+        (worlds := worlds) (decls := decls)
 
 /-- Port of `validate_pure_world`: neither host lists a world state. -/
 def validatePureWorld (reference target : Json) (name : String) : Except String Unit := do
@@ -278,7 +279,8 @@ steps must have the same length (or, when either reached the trace limit, are
 cut to their common length), the same per-event charges, and, when no
 projected stack holds a quotation, equal stacks. Returns the trace label. -/
 def compareTraces (reference target : Json) (name : String)
-    (referenceCut targetCut : Bool) (worlds : Bool := false) : Except String String := do
+    (referenceCut targetCut : Bool) (worlds : Bool := false)
+    (decls : Interpreter.Decls := []) : Except String String := do
   let referenceTrace ← validateTrace (member reference "trace") referenceEventFields ["cost"]
     s!"{name}: reference"
   let targetTrace ← validateTrace (member target "trace") targetEventFields ["cost", "kernel_cost"]
@@ -302,8 +304,8 @@ def compareTraces (reference target : Json) (name : String)
   for ((l, r), index) in (left.zip right).zipIdx do
     let ls := (member l "stack").getD .null
     let rs := (member r "stack").getD .null
-    validatePortableStack ls s!"{name}: reference trace[{index}]" (worlds := worlds)
-    validatePortableStack rs s!"{name}: target trace[{index}]" (worlds := worlds)
+    validatePortableStack ls s!"{name}: reference trace[{index}]" (worlds := worlds) (decls := decls)
+    validatePortableStack rs s!"{name}: target trace[{index}]" (worlds := worlds) (decls := decls)
     if ls != rs then
       fail s!"{name}: trace event {index} stack {canonical ls} against {canonical rs} at {place r}"
   pure (if truncated then tracePrefixAgreed else traceAgreed)
@@ -339,7 +341,8 @@ private def trapOf (observation : Json) : Json := (member observation "trap").ge
 and the bounded traces of the reference against the VM. With
 `expectedTrap`, both must have trapped with it. Returns the trace label. -/
 def compare (reference target : Json) (name : String) (fuel : Nat)
-    (expectedTrap : Option String := none) (worlds : Bool := false) : Except String String := do
+    (expectedTrap : Option String := none) (worlds : Bool := false)
+    (decls : Interpreter.Decls := []) : Except String String := do
   if let some trap := expectedTrap then
     if trap.isEmpty || trap == "fuel-exhausted" then
       fail s!"{name}: {trap} cannot be an expected trap"
@@ -361,7 +364,7 @@ def compare (reference target : Json) (name : String) (fuel : Nat)
     | none =>
         if statusOf observation != some (.str "success") || trapOf observation != .null then
           fail s!"{name}: {side} did not terminate successfully: {canonical (trapOf observation)}"
-    validatePortableStack ((member observation "stack").getD .null) s!"{name}: {side}" (worlds := worlds)
+    validatePortableStack ((member observation "stack").getD .null) s!"{name}: {side}" (worlds := worlds) (decls := decls)
   if statusOf reference != statusOf target then
     fail s!"{name}: status {canonical ((statusOf reference).getD .null)} against {canonical ((statusOf target).getD .null)}"
   if trapOf reference != trapOf target then
@@ -397,7 +400,7 @@ def compare (reference target : Json) (name : String) (fuel : Nat)
   if !worlds then
     validatePureWorld ((member reference "world_observation").getD .null)
       ((member target "world_observation").getD .null) name
-  compareTraces reference target name referenceCut targetCut worlds
+  compareTraces reference target name referenceCut targetCut worlds decls
 
 /-- Port of `compare_target_semantics`: the VM and the Lean target semantics
 must agree exactly on status, stack, cost (`steps`, `total`, `kernel`), the
@@ -542,7 +545,7 @@ is a disagreement. Otherwise `compare` decides.
 in the same state (`compareWorlds`), whatever the run ended with; that is
 checked as soon as they stopped the same way. -/
 def classify (vm target reference : Json) (name : String) (fuel : Nat)
-    (worlds : Bool := false) : Verdict :=
+    (worlds : Bool := false) (decls : Interpreter.Decls := []) : Verdict :=
   if statusOf target == some (.str "unsupported") then
     .unsupported s!"{name}: the Lean target semantics does not support this run (trap {canonical (trapOf target)})"
   else if [vm, target, reference].all exhaustedRun then
@@ -569,8 +572,8 @@ def classify (vm target reference : Json) (name : String) (fuel : Nat)
           -- The costs cannot be compared, but the stacks at the fault can.
           let vmStack := (member vm "stack").getD .null
           let referenceStack := (member reference "stack").getD .null
-          (match validatePortableStack vmStack s!"{name}: VM" (worlds := worlds),
-              validatePortableStack referenceStack s!"{name}: reference" (worlds := worlds) with
+          (match validatePortableStack vmStack s!"{name}: VM" (worlds := worlds) (decls := decls),
+              validatePortableStack referenceStack s!"{name}: reference" (worlds := worlds) (decls := decls) with
           | .error message, _ | _, .error message => .disagreed message
           | .ok (), .ok () =>
               if vmStack != referenceStack then
@@ -580,7 +583,7 @@ def classify (vm target reference : Json) (name : String) (fuel : Nat)
           .disagreed s!"{name}: the VM's faulting trace event holds a different stack from its final stack"
         else
           let trap := asStr? (trapOf vm)
-          match compare reference vm name fuel trap worlds with
+          match compare reference vm name fuel trap worlds decls with
           | .error message => .disagreed message
           | .ok label =>
               let cost := (member vm "cost").getD .null

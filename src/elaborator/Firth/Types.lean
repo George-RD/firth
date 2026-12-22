@@ -1,4 +1,5 @@
 import elaborator.Firth.TypeSyntax
+import Firth.Data
 
 /-!
 # The checker's types
@@ -8,11 +9,9 @@ type constructor applied to its arguments (`Int`, `Seq Int`), a quotation
 type, or a variable the checker solves. They are built from the source's
 `TypeTree`s by `typeOfTree`.
 
-Two encodings keep the bytes other components see as they were when every
+One encoding keeps the bytes other components see as they were when every
 type was a name:
 
-- `AType.legacyName?` and `AType.ofLegacy` translate to and from the names
-  (`Int`, `Seq Int`) the compile request carries.
 - The `Repr` instances print a type that has a legacy name as the old
   constructor did, `Firth.Elaborator.StackEffect.AType.base "Seq Int" …`.
   The `lean_repr` field of a diagnostic envelope is this text, and S7
@@ -74,19 +73,13 @@ own, is `Seq` and the element's name, as the parser once wrote `Seq Int`.
 Any other type has none, and so does a constructor whose name has a space,
 which no source type has. The name leaves out the type's own usage, as the
 old names did (the usage was a separate field), so two types that have a
-legacy name share it only when they differ in nothing but that usage. -/
+legacy name share it only when they differ in nothing but that usage. Only
+`Repr` uses it. -/
 def legacyName? : AType → Option String
   | .con name [] _ => if name.contains ' ' then none else some name
   | .con "Seq" [.con element [] .many] _ =>
       if element.contains ' ' then none else some ("Seq " ++ element)
   | _ => none
-
-/-- The type a legacy name stands for, with `usage`: the inverse of
-`legacyName?`. -/
-def ofLegacy (name : String) (usage : AUsage) : AType :=
-  match name.splitOn " " with
-  | ["Seq", element] => .seq (.con element [] .many) usage
-  | _ => .con name [] usage
 
 /-- Whether the type is a constructor applied to its arguments, so what it is
 is known: not a type the checker has still to solve, nor a quotation. -/
@@ -233,5 +226,23 @@ def DeclaredValue.render (value : DeclaredValue) : String :=
   match value.name with
   | some name => s!"{name}:{renderType value.type}"
   | none => renderType value.type
+
+/-- The spelling of a type in the name of an instance of a generic word, in
+the key of a primitive and in a word type (`dec.generic-words`,
+`dec.declared-data`): `Int`, `Seq(Int)`, `World`, and `@Request` or
+`@Pair(Int,Text)` for a declared type, with no spaces. The usage is not
+written. `none` for a type that has no spelling: a quotation's, or one with a
+variable. -/
+partial def canonicalType : AType → Option String
+  | .con name args _ => do
+      let args ← args.mapM canonicalType
+      match name, args with
+      | "Seq", [element] => some s!"Seq({element})"
+      | "Seq", _ => none
+      | name, [] => some (if Firth.Interpreter.reservedTypeNames.contains name then name else "@" ++ name)
+      | name, args =>
+          if Firth.Interpreter.reservedTypeNames.contains name then none
+          else some s!"@{name}({",".intercalate args})"
+  | _ => none
 
 end Firth.Elaborator.StackEffect

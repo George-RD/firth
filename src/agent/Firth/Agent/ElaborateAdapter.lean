@@ -120,7 +120,7 @@ private def surfaceUsage : Firth.Interpreter.Usage → AUsage
   | .many => .many
   | .linear => .linear
 
-private def surfaceData (usage : AUsage) : Firth.Interpreter.DataType → AType
+def surfaceData (usage : AUsage) : Firth.Interpreter.DataType → AType
   | .int => .con "Int" [] usage
   | .bool => .con "Bool" [] usage
   | .unit => .con "Unit" [] usage
@@ -128,7 +128,9 @@ private def surfaceData (usage : AUsage) : Firth.Interpreter.DataType → AType
   | .seq element => .seq (surfaceData .many element) usage
   | .named name => .con name [] usage
 
-private def surfaceBase (usage : AUsage) : Firth.Interpreter.BaseType → AType
+/-- The checker's type for a base type of the kernel. A declared type has its
+canonical name, its arguments being part of it. -/
+def surfaceBase (usage : AUsage) : Firth.Interpreter.BaseType → AType
   | .data type => surfaceData usage type
   | .world => .con "World" [] usage
 
@@ -293,11 +295,11 @@ private def usageJson : AUsage → Except String String
 
 mutual
 
-  /-- A type with a legacy name is written as a `base` type of that name
-  (`AType.legacyName?`), which is what the compile request carries for it. -/
+  /-- A type constructor is written as a `base` type with its canonical spelling,
+  which every word type has for it (`dec.declared-data` section 3). -/
   private partial def typeJson : AType → Except String String
     | type@(.con _ _ usage) => do
-        let some name := type.legacyName?
+        let some name := canonicalType type
           | err s!"no target type for {renderType type}"
         pure (obj [("kind", quote "base"), ("name", quote name), ("usage", ← usageJson usage)])
     | .quotation input output usage => do
