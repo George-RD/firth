@@ -372,6 +372,9 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
     (stdout := some (lines [
       "ERROR fault after the trace limit: tool failure: fault after the trace limit: the run faulted after the VM's trace reached its 4096-event limit, so the faulting instruction's charges cannot be taken off the VM's cost and the costs cannot be compared",
       "1 case: 0 passed, 0 failed, 0 disagreed, 1 tool failure"]))
+  let _ ← expectRun counter "test a run that finishes on the 4096th step" ["test", "src/agent/cli-fixtures/edge-complete.cases.json"] 0
+    (stdout := some (lines ["ok    finish on the 4096th step: [7] (kernel cost 4096, trace agreed)",
+      "1 case: 1 passed, 0 failed, 0 disagreed, 0 tool failures"]))
   -- A fault on exactly the 4096th step is the last event the VM keeps: the
   -- trace is whole and the run is compared.
   let _ ← expectRun counter "test a fault on the 4096th step" ["test", "src/agent/cli-fixtures/edge-trap.cases.json"] 0
@@ -1218,9 +1221,24 @@ private def followups (counter : IO.Ref Nat) : IO Unit := do
   -- A generated case label holds at most 256 characters of the source path.
   let long := String.ofList (List.replicate 2000 'a')
   IO.FS.writeFile (work / "long.cases.json") (oneCase "" (long ++ ".firth"))
-  let longRan ← expectRun counter "test with a very long default source" ["test", (work / "long.cases.json").toString] 69
+  let rel : System.FilePath := ".lake" / "build" / "firth-cli-test-followups"
+  let longRan ← expectRun counter "test with a very long default source" ["test", (rel / "long.cases.json").toString] 69
   expectThat counter "test with a very long default source: the generated name is cut, the reason keeps the path"
     ((longRan.stdout.splitOn long).length == 2) s!"{longRan.stdout.length} characters"
+  -- The case file is named from the checkout, so the path in the name does not
+  -- depend on how long the checkout's own path is.
+  let cut := ((rel / (long ++ ".firth")).toString).take 256
+  expectThat counter "test with a very long default source: the name holds 256 characters of it"
+    (longRan.stdout.startsWith s!"ERROR {cut} main [21]: tool failure") (longRan.stdout.take 400).toString
+  -- The entry is bounded too, the printed stack as well.
+  let entry := String.ofList (List.replicate 2000 'e')
+  IO.FS.writeFile (work / "entry.cases.json")
+    ("{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"" ++ entry ++ "\",\"stack\":[" ++
+      String.intercalate "," (List.replicate 300 "21") ++ "],\"expect\":[42]}]}")
+  let entryRan ← expectRun counter "test with a very long entry and stack" ["test", (rel / "entry.cases.json").toString] 69
+  expectThat counter "test with a very long entry and stack: the name is bounded"
+    (entryRan.stdout.startsWith s!"ERROR {(rel / "p.firth").toString.take 256} {entry.take 256} [21,21,21" &&
+      (entryRan.stdout.splitOn "\n").head!.length < 256 * 3 + 100) (entryRan.stdout.take 900).toString
   -- A suite reached through a symlink resolves its source from where the
   -- suite really is, as `firth_run.py` does.
   sh "mkdir -p suites programs aliases/deep"
@@ -1250,10 +1268,12 @@ private def followups (counter : IO.Ref Nat) : IO Unit := do
       "ok    second: [42] (kernel cost 2, trace agreed)",
       "2 cases: 1 passed, 0 failed, 0 disagreed, 1 tool failure"]))
   -- A line feed in a directory name stays inside its record.
-  let newline := work / "nl\ndir"
-  IO.FS.createDirAll newline
-  IO.FS.writeFile (newline / "p.firth") double
-  IO.FS.writeFile (newline / "p.cases.json") (oneCase "" "p.firth")
+  -- Named from the checkout, so the generated name does not depend on how
+  -- long the checkout's own path is.
+  let newline : System.FilePath := ".lake" / "build" / "firth-cli-test-followups" / "nl\ndir"
+  IO.FS.createDirAll (root / newline)
+  IO.FS.writeFile (root / newline / "p.firth") double
+  IO.FS.writeFile (root / newline / "p.cases.json") (oneCase "" "p.firth")
   let nl ← expectRun counter "test in a directory whose name holds a line feed" ["test",
     (newline / "p.cases.json").toString] 0
   expectThat counter "test in a directory whose name holds a line feed: one result line, one summary"

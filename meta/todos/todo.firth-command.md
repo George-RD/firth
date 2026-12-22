@@ -191,12 +191,17 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   `trap_subcode` on a trap, junk quotation envelopes on a trap stack, and a
   trap named `fuel-exhausted` from the production executor. A VM trace
   event's `word`, `pc`, `image_version` and `frames` are not type-checked,
-  and a malformed value in a trace stack (as opposed to the final stack,
-  which `expectRun` validates since the #267 follow-ups) gives a
-  disagreement (67) rather than a tool failure (69). The production
+  and a malformed non-quotation value in a trace stack (as opposed to the
+  final stack, which `expectRun` validates since the #267 follow-ups) gives
+  a disagreement (67) rather than a tool failure (69); a trace holding a
+  quotation is not compared, so a junk quotation envelope there is never
+  examined. The production
   `verification` must be an object with the `firth.vm-verification.v1`
-  schema; its other members are not checked. An out-of-range integer on a
-  final stack is left to the comparison, which reports a disagreement.
+  schema; its other members are not checked. Under `firth test`, an
+  out-of-range integer on a final stack is left to the comparison, which
+  reports a disagreement; `firth run` refuses it (69). The Python MVP gate
+  still judges a truncated trace by 4096 events alone, so it labels a run of
+  exactly 4096 steps as a prefix where `firth test` compares it in full.
 - Open: the VM has no memory limit (`target-spec.md`), so a run that builds
   ever larger values ends with the system's out-of-memory kill rather than a
   status. `firth` could cap the VM's address space in `vmScript` (`ulimit
