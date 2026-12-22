@@ -34,6 +34,8 @@ then the text of R7 and any such claim states the gap.
   captures and their consumed flags. `FrameOk` states which captures of a live
   frame have been consumed, and the frame-exit check for an unconsumed linear
   capture is proved never to fire where the interpreter goes on.
+  The same invariant proves `FrameKeeps` of every frame a run reaches, today a
+  premise of `step_trapped_worlds`.
 - A `World` captured, carried through `compose`, run by `call` or `dip`, and
   pushed back once is covered by both parts of `compileWords_correct`.
 - An `if` over a linear branch, where the untyped interpreter goes on and the

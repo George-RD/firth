@@ -485,7 +485,8 @@ unless the run goes past the target's 256-frame call depth or quotes the
 `World`: a `World` named as a local and used inside a
 quotation run by `call` or `dip`, or an explicit `quote`
 (`todo.compiler-linear-captures`). An `if` branch, and so the body of a
-recursive loop, takes the `World` from the stack and is covered.
+recursive loop, takes the `World` from the stack and is covered, unless the
+branch itself quotes it.
 
 `firth run` gives a program its real standard input, output, arguments and
 files, and `firth test` gives it scripted ones (`docs/getting-started.md`,

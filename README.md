@@ -162,12 +162,11 @@ contract (`compileWords_correct` in
 `src/compiler/Firth/LoweringSimulation.lean`), and a proof record can name a
 target theorem that carries its contract to the compiled image
 (`src/compiler/Firth/ContractTarget.lean`), for the kernel cost only and
-except where the target exceeds its 256-frame call-depth bound. A run that
-holds the `World` is covered too, unless it quotes the `World`
-(`todo.compiler-linear-captures`). In source that is a `World` named as a
-local and used inside a quotation run by `call` or `dip`, or an explicit
-`quote`. An `if` branch, and so the body of a recursive loop, cannot capture
-the `World`: it takes it from the stack, which is covered. The Rust VM is
+except where the target exceeds its 256-frame call-depth bound. For a
+well-typed program, a run that holds the `World` is covered too, unless it
+quotes the `World` (`todo.compiler-linear-captures`): in source, a `World`
+named as a local and used inside a quotation run by `call` or `dip`, or an
+explicit `quote`, inside an `if` branch as anywhere else. The Rust VM is
 not proved: it is tested against the target semantics and the reference
 interpreter, and `specs/tcb-boundary.toml` lists the parts that stay trusted.
 
