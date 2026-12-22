@@ -28,8 +28,8 @@ What is left:
 
 - `tools/loop/firth_run.py` neither reads nor prints a value of a declared type
   (`todo.first-class-data`). The `firth` command does both.
-- A nested update names the record twice
-  (`todo.nested-record-update`).
+- An update of an element of a sequence copies the element
+  (`todo.sequence-element-update`).
 - The type of a quotation has no bound on its size
   (`todo.quotation-type-size`).
 - The points below.

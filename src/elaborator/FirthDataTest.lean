@@ -206,6 +206,11 @@ private def refusals : List Refusal :=
     ⟨option ++ "variant Ne T { one:T more:Mo (Option T) } record Mo T { m:Ne T }" ++ f, "firth.type.non-regular-recursive-type", "Mo (Option T)", ["without end"]⟩,
     -- Names.
     ⟨item ++ "record Item { x:Int }" ++ f, "firth.name.duplicate-canonical", "Item", ["Rename"]⟩,
+    ⟨"record Pt { a:Int update-a:Int }" ++ f, "firth.type.operation-clash", "update-a", ["`a` and `update-a`", "`Pt.update-a`", "changes `a`"]⟩,
+    ⟨"record Pt { update-a:Int a:Int }" ++ f, "firth.type.operation-clash", "update-a", ["`a` and `update-a`"]⟩,
+    ⟨item ++ "vocab Item { : update-id (forall ρ; ρ -- ρ n:Int) 1 ; }", "firth.name.duplicate-canonical", "id", ["`R.update-f`"]⟩,
+    -- The quotation of `R.update-f` takes the field and leaves one of its type.
+    ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ i:Item) [ 1 prim + ] Item.update-name ;", "firth.type.callback-mismatch", "Item.update-name", ["takes Text and leaves Text"]⟩,
     ⟨item ++ "vocab Item { : id (forall ρ; ρ -- ρ n:Int) 1 ; }", "firth.name.duplicate-canonical", "id", ["`R.set-f`"]⟩,
     ⟨option ++ "vocab Option { : is-none (forall ρ; ρ -- ρ n:Int) 1 ; }", "firth.name.duplicate-canonical", "none", ["`V.is-c`"]⟩,
     ⟨"vocab inv { record Item { x:Int } } use inv as Item;" ++ f, "firth.name.duplicate-alias", "use inv as Item;", ["another name"]⟩,
@@ -533,6 +538,17 @@ private def runLoweringTests : IO Unit := do
   one (itemWord "i:Item -- ρ n:Int" "Item.id") "prim:node.get[Item,0,0]"
   one (itemWord "i:Item -- ρ n:Text" "Item.name") "prim:node.get[Item,0,1]"
   one (itemWord "i:Item n:Text -- ρ i:Item" "Item.set-name") "prim:node.put[Item,0,1]"
+  -- An update, by hand: of the only field, the first, the last and one between.
+  one "record One { a:Int } : f (forall ρ; ρ t:One -- ρ t:One) [ 1 prim + ] One.update-a ;"
+    "[ 1 prim:+ ] swap prim:node.get[One,0,0] swap call prim:node.make[One,0]"
+  one (itemWord "i:Item -- ρ i:Item" "[ 1 prim + ] Item.update-id")
+    "[ 1 prim:+ ] swap dup prim:node.get[Item,0,1] quote swap prim:node.get[Item,0,0] swap [ swap call ] dip call prim:node.make[Item,0]"
+  one (itemWord "i:Item -- ρ i:Item" "[ drop \"\" ] Item.update-name")
+    "[ drop text:0 ] swap dup prim:node.get[Item,0,0] quote swap prim:node.get[Item,0,1] swap [ swap call ] dip dip prim:node.make[Item,0]"
+  one "record Four { a:Int b:Text c:Bool d:Int } : f (forall ρ; ρ t:Four -- ρ t:Four) [ prim not ] Four.update-c ;"
+    ("[ prim:not ] swap dup prim:node.get[Four,0,0] quote swap dup prim:node.get[Four,0,1] quote swap [ compose ] dip " ++
+      "dup prim:node.get[Four,0,3] quote swap prim:node.get[Four,0,2] " ++
+      "swap [ swap [ swap call ] dip dip ] dip call prim:node.make[Four,0]")
   one (itemWord "i:Item -- ρ id:Int name:Text" "Item.unpack")
     "dup prim:node.get[Item,0,0] swap prim:node.get[Item,0,1]"
   one "record Tri { a:Int b:Text c:Bool } : f (forall ρ; ρ t:Tri -- ρ a:Int b:Text c:Bool) Tri.unpack ;"

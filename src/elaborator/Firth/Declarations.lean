@@ -291,8 +291,8 @@ def checkTypes (table : String → Option TypeInfo) (types own : List DeclaredTy
       fun (seen, errors) name =>
         -- The operation it would share with another member: `V.is-c` is what
         -- asks for the case `c`, and what makes the case `is-c`.
-        let derived := if type.kind == .record then "set-" else "is-"
-        if let some other := members.find? (derived ++ ·.name == name.name) then
+        let derived := if type.kind == .record then ["set-", "update-"] else ["is-"]
+        if let some other := members.find? fun other => derived.any (· ++ other.name == name.name) then
           (seen, errors ++ [report "firth.type.operation-clash" name.span name.name (some type.key) [other.name, kind]])
         else if ["pack", "unpack", "seq"].contains name.name || reservedWord name.name ||
             (type.kind == .record && name.name.startsWith "set-") then
@@ -337,6 +337,9 @@ inductive TypeOperation where
   | get («case» field : Nat)
   /-- `R.set-f`: the value with a field replaced. -/
   | put («case» field : Nat)
+  /-- `R.update-f`: the record with a field changed by a quotation, which has
+  the only copy of the field while it runs. -/
+  | update (field : Nat)
   /-- `R.unpack`: every field of a record, in order. -/
   | unpack
   /-- What a `match` tests: which case a value is. -/
@@ -358,7 +361,8 @@ def DeclaredType.generated (type : DeclaredType) : List (String × TypeOperation
   | .record =>
       (type.key ++ ".pack", .make 0) :: (type.key ++ ".unpack", .unpack) ::
         type.fields.zipIdx.flatMap fun ((name, _), field) =>
-          [(s!"{type.key}.{name.name}", .get 0 field), (s!"{type.key}.set-{name.name}", .put 0 field)]
+          [(s!"{type.key}.{name.name}", .get 0 field), (s!"{type.key}.set-{name.name}", .put 0 field),
+            (s!"{type.key}.update-{name.name}", .update field)]
   | .variant =>
       (caseWord type.key, .caseOf) :: type.cases.zipIdx.flatMap fun («case», index) =>
         (s!"{type.key}.{case.name.name}", .make index) ::
@@ -384,6 +388,11 @@ def generatedWords (type : DeclaredType) : List WordDefinition :=
       | .make index => (fields index, [self])
       | .get index field => ([self], (fields index)[field]?.toList)
       | .put index field => (self :: (fields index)[field]?.toList, [self])
+      -- The quotation runs on the stack of the call, so that it can use what is below.
+      | .update field =>
+          let sides : List TypeItem := (type.fields[field]?.map fun (name, written) =>
+            [.row "ρ" span true, .value name.name written.tree .many span]).getD []
+          ([self, value "change" (.quotation sides sides span)], [self])
       | .unpack => ([self], fields 0)
       | .caseOf => ([self], [value "case" (.name "Int" span)])
       | .isCase _ => ([self], [value "result" (.name "Bool" span)])

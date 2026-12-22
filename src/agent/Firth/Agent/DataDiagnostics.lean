@@ -209,7 +209,7 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
         else rename)
   | "firth.type.operation-clash" =>
       let other := error.listed.head?.getD "?"
-      let (one, does, makes) := if error.listed.contains "record" then ("field", "replaces", "reads") else ("case", "asks for", "makes a value of")
+      let (one, does, makes) := if error.listed.contains "record" then ("field", if written.startsWith "update-" then "changes" else "replaces", "reads") else ("case", "asks for", "makes a value of")
       some_ s!"The {one}s `{other}` and {actual} of `{wanted}` would both give it an operation `{wanted}.{written}`: the one that {does} `{other}` and the one that {makes} {actual}."
         s!"Rename one of the two {one}s."
   | "firth.syntax.refinement-in-type" =>
@@ -277,7 +277,7 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
       some_ s!"A usage cannot be written on {actual}." "Leave it out: records, variants and sequences of them may always be copied and dropped."
   | "firth.name.unknown-field" =>
       some_ s!"The record `{wanted}` has no field {actual}."
-        s!"Its fields are {names error.listed}. `{wanted}.f` reads the field `f`, `{wanted}.set-f` replaces it, `{wanted}.pack` makes a record and `{wanted}.unpack` leaves every field on the stack."
+        s!"Its fields are {names error.listed}. `{wanted}.f` reads the field `f`, `{wanted}.set-f` replaces it, `{wanted}.update-f` changes it with a quotation, `{wanted}.pack` makes a record and `{wanted}.unpack` leaves every field on the stack."
   | "firth.name.unknown-case" =>
       some_ s!"The variant `{wanted}` has no case {actual}."
         s!"Its cases are {names error.listed}. `{wanted}.c` makes a value of the case `c`, `{wanted}.is-c` takes a value and tells whether it is of that case, and `{wanted} match \{ ... }` takes one apart."

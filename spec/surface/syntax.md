@@ -419,10 +419,16 @@ one, cannot name that type (`firth.name.not-exported`).
 | `R.unpack` | `r:R --` the fields in order | takes a record apart |
 | `R.f` | `r:R -- v:F` | reads the field `f` |
 | `R.set-f` | `r:R v:F -- r:R` | gives the record with `f` replaced |
+| `R.update-f` | `r:R change:[ ρ v:F -- ρ v:F ] -- r:R` | gives the record with `f` as `change` leaves it |
 | `V.c` | the payload, if any `-- v:V` | makes a value of the case `c` |
 | `V.is-c` | `v:V -- b:Bool` | tells whether the value is of the case `c` |
 
 Each consumes its inputs: `dup` a value first to keep it, `V.is-c` included.
+`R.update-f` runs its quotation on the stack below the record, which it may use
+and change if it leaves the same types there. The record no longer holds the
+field while it runs: a primitive that writes to a value held once writes in
+place, so a sequence in a field grows with no copy of it, where
+`r r R.f x prim seq.push R.set-f` copies it each time.
 The operations are exported with their type. A word, a vocabulary or a type
 may not have the key of an operation (`firth.name.duplicate-canonical`).
 
@@ -430,7 +436,7 @@ A field or case is named like a word, and may not be a keyword or kernel atom,
 `true` and `false` included, nor `pack`, `unpack` or `seq`, and a field may not
 start with `set-` (`firth.type.reserved-field-name`). Two members that would
 give the type one operation twice are refused, both named: a case `c` beside a
-case `is-c`, and a field `f` beside a field `set-f`
+case `is-c`, and a field `f` beside a field `set-f` or `update-f`
 (`firth.type.operation-clash`).
 
 **Fields.** A field or payload is data: `Int`, `Bool`, `Text`, a declared type

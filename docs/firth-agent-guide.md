@@ -372,12 +372,18 @@ record Two { left:Expr right:Expr }
 | `Line.unpack` | a `Line`, and leaves the fields in order |
 | `Line.item` | a `Line`, and leaves the field |
 | `Line.set-item` | a `Line` and a new value, and leaves the changed `Line` |
+| `Line.update-item` | a `Line` and a quotation from the old value to the new, and leaves the changed `Line` |
 | `Option.some`, `Option.none` | the payload if the case has one, and leaves the variant |
 | `Option.is-some` | an `Option T`, and leaves a `Bool` |
 
 - Each of these takes its record or variant off the stack. Name it with
-  `locals`, or `dup` it, to use it again: `l l Line.quantity 1 prim +
-  Line.set-quantity`.
+  `locals`, or `dup` it, to use it again: `l Line.quantity l Line.item`.
+- Change a field from its old value with `update-`: `l [ 1 prim + ]
+  Line.update-quantity`, or `o [ x prim seq.push ] Order.update-lines` for a
+  local `x`. The record does not hold the field meanwhile, so the push is made
+  in place; `o o Order.lines x prim seq.push Order.set-lines` copies the whole
+  sequence at every push. In a record inside a record, nest them:
+  `[ [ 1 prim + ] Item.update-id ] Shelf.update-item`.
 - A type's name starts with a capital letter, and a type parameter is one
   capital letter. An argument follows with a space: `o:Option Int`,
   `r:Result (Seq Int) Text`. There are no built-in `Option` or `Result`:
@@ -395,7 +401,7 @@ record Two { left:Expr right:Expr }
   `{"item": "pen", "quantity": 3}`, and a variant as an object of its case,
   `{"some": {"value": 7}}` or `{"none": {}}`.
 
-`examples/programs/` has more: `orders.firth`, `expression.firth`,
+`examples/programs/` has more: `updates.firth`, `orders.firth`, `expression.firth`,
 `trees.firth`, `sheet.firth` and `results.firth`.
 
 ## 5. Refinements and proof obligations

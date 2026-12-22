@@ -32,8 +32,9 @@ record Order { id:Int paid:Bool lines:Seq Line }
 \ Puts a line at the end of the order at place i.
 : add-line (forall ρ; ρ orders:Seq Order i:Int l:Line -- ρ orders:Seq Order)
   locals { orders i l } {
-    orders i prim seq.at
-    locals { o } { orders i o o Order.lines l prim seq.push Order.set-lines prim seq.set }
+    orders i
+    orders i prim seq.at [ l prim seq.push ] Order.update-lines
+    prim seq.set
   };
 
 : line-counts (forall ρ; ρ orders:Seq Order -- ρ ns:Seq Int)
