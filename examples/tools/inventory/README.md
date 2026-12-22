@@ -45,7 +45,7 @@ takes each ID as four integers. This program does not call it.
 
 `SPEC.md`, "The v1 contract, kept", asks for those contracts to be carried over
 to the word that takes ID strings. That word is `batch.allocate`, and the work
-is open. Its largest measured kernel cost is 65,550, for 64 valid orders; the
+is open. Its largest measured kernel cost is 66,382, for 64 valid orders; the
 bound `SPEC.md` sets for the proof allows 341,701. That is a measurement of the
 cases in `batch.cases.json`, not a bound.
 
