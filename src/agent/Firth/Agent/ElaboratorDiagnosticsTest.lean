@@ -980,7 +980,7 @@ private def runMovedLiteralTests : IO Unit := do
   -- A `\` comment between the values moved would swallow what the edit
   -- writes after it on that line.
   callReport "a line comment between the values after the call" "firth.type.stack-underflow"
-    ": g (forall ρ; ρ n:Int c:Int d:Int -- ρ n:Int) drop drop ;\n: f (forall ρ; ρ -- ρ n:Int) 3 g 1 \\ one\n  2 ;\n"
+    ": g (forall ρ; ρ n:Int c:Int d:Int -- ρ n:Int m:Int) drop ;\n: f (forall ρ; ρ -- ρ n:Int m:Int) 3 g 1 \\ one\n  2\n;\n"
     ["`g` in `f` takes 3 values"] ["in place of"]
   callReport "a Seq Bool literal for a Seq Int" "firth.type.stack-underflow"
     ": g (forall ρ; ρ n:Int xs:Seq Int -- ρ n:Int) drop ;\n: f (forall ρ; ρ -- ρ n:Int) 3 g { true } ;\n"
