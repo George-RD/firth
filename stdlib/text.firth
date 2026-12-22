@@ -11,8 +11,8 @@ import "option.firth";
 import "sequence.firth";
 import "bytes.firth";
 export text.join text.split text.lines text.words text.trim
-  text.starts-with? text.ends-with? text.find text.find-byte text.has-byte?
-  text.byte-from text.place-where text.byte-or;
+  text.starts-with? text.ends-with? text.holds-at? text.find
+  text.find-byte text.has-byte? text.byte-from text.place-where text.byte-or;
 
 vocab text {
   \ The parts with `separator` between them:  `names ", " text.join`
@@ -87,13 +87,14 @@ vocab text {
     (forall ρ; ρ t:Text end:Text -- ρ r:Bool)
     locals { t end } { t end t prim text.len end prim text.len prim - holds-at? };
 
-  \ Whether `wanted` is in `t` at place `i`, which may be outside `t`.
+  \ Whether the bytes of `t` from place `i` on start with `wanted`. A negative
+  \ place, or one with too few bytes after it, gives false and is no error.
   : holds-at?
     (forall ρ; ρ t:Text wanted:Text i:Int -- ρ r:Bool)
     locals { t wanted i }
-    { i wanted prim text.len prim + locals { stop }
-      { i 0 prim >= stop t prim text.len prim <= prim and
-        [ t i stop prim text.slice wanted prim text.eq ] [ false ] if } };
+    { i 0 prim >= i t prim text.len wanted prim text.len prim - prim <= prim and
+      [ t i i wanted prim text.len prim + prim text.slice wanted prim text.eq ]
+      [ false ] if };
 
   \ Where `wanted` first is in `t`. The time is at worst the product of the
   \ two lengths.
