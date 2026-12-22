@@ -19,6 +19,9 @@ record Layout { width:Int group:Int value:Int }
 \ What the program needs of a row, and the place after it.
 record Row { group:Text value:Int next:Int }
 
+\ The groups with one more row in them, and the place after it.
+record Step { groups:Map Text Totals next:Int }
+
 vocab totals {
   \ The totals of each group in the table `input`.
   : by-group
@@ -71,22 +74,20 @@ vocab totals {
 
   \ ---- The rows
 
-  \ Adds the rows from `at` on. The groups stay on the stack and in no local,
-  \ so that nothing else holds them when they change.
+  \ Adds the rows from `at` on.
   : add-rows
     (forall ρ; ρ groups:Map Text Totals input:Text at:Int layout:Layout
       -- ρ r:Result (Map Text Totals) Problem)
-    locals { input at layout }
+    locals { groups input at layout }
     { input at reader.skip-empty-lines locals { start }
       { start input prim text.len prim =
-        [ Result.ok ]
-        [ input start layout read-row Result match {
-            ok { row }
-              [ row add-row Result match {
-                  ok [ input row Row.next layout add-rows ]
-                  error { error } [ input start error fail ]
-                } ]
-            error { error } [ drop input start error fail ]
+        [ groups Result.ok ]
+        [ input start layout read-row
+          [ locals { row }
+            { groups row add-row [ row Row.next Step.pack ] result.map } ]
+          result.and-then Result match {
+            ok { step } [ step Step.groups input step Step.next layout add-rows ]
+            error { error } [ input start error fail ]
           } ] if } };
 
   : read-row

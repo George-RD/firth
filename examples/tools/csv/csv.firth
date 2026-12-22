@@ -20,14 +20,13 @@ import "writer.firth";
 
 : run
   (forall ρ; ρ w:World^linear -- ρ w:World^linear status:Int)
-  0 argument locals { group-column }
-  { 1 argument locals { value-column }
-    { read-input
-      [ group-column value-column totals.by-group ] result.and-then
-      Result match {
-        ok { groups } [ group-column groups table prim io.write-out 0 ]
-        error [ fail ]
-      } } };
+  0 argument [ 1 argument ] dip locals { value-column group-column }
+  { read-input
+    [ group-column value-column totals.by-group ] result.and-then
+    Result match {
+      ok { groups } [ group-column groups table prim io.write-out 0 ]
+      error [ fail ]
+    } };
 
 : fail
   (forall ρ; ρ w:World^linear problem:Problem -- ρ w:World^linear status:Int)
