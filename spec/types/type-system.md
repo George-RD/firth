@@ -517,6 +517,7 @@ signature-provenance diagnostics are delegated to their own contracts.
 | `firth.linearity.type-argument-copied` | a call has `World` for a type variable of a word that copies or drops the value, itself or through another word |
 | `firth.type.polymorphic-recursion` | a generic word reaches itself again at a type that grows |
 | `firth.type.instance-limit` | a program needs more than 4096 instances |
+| `firth.internal.private-name` | two files of an accepted program define one name, or one calls a word another does not export, after private names have their marks: a defect of the elaborator |
 | `firth.internal.instance-recheck` | an instance, or a word that calls one, was refused although the word in the source was accepted: a defect of the elaborator |
 | `firth.type.branch-mismatch` | `if` branch effects differ |
 | `firth.type.match-not-variant` | the value a match is on is not of its variant, or is linear, or there is none |
