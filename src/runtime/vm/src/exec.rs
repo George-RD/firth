@@ -7,8 +7,8 @@ use std::fs::File;
 use std::io::Write;
 
 use firth_vm::{
-    HostError, ProductionLimits, ProductionReport, ProductionStatus, ProgramType, RealHost, Value,
-    VmError, decode, default_registry, execute_production_world, program_type,
+    Host, HostError, ProductionLimits, ProductionReport, ProductionStatus, ProgramType, RealHost,
+    Value, VmError, decode, default_registry, execute_production_world, program_type,
 };
 
 use crate::{EXIT_OUTPUT_CLOSED, EXIT_TOOL_FAILURE, read_bounded};
@@ -32,10 +32,24 @@ struct Request {
     args: Vec<Vec<u8>>,
 }
 
-/// Says why the run ended. Standard error may be closed, and then there is
-/// nobody to tell.
+/// Says why the run ended, on one line whatever the names in `message` hold.
+/// Standard error may be closed, and then there is nobody to tell.
 fn say(message: &str) {
-    let _ = writeln!(std::io::stderr().lock(), "firth: {message}");
+    let mut line = String::from("firth: ");
+    for character in message.chars() {
+        if character.is_control() {
+            line.extend(character.escape_default());
+        } else {
+            line.push(character);
+        }
+    }
+    let _ = writeln!(std::io::stderr().lock(), "{line}");
+}
+
+/// The system's account of the last thing the host failed at.
+fn reason<I: std::io::Read, O: Write, E: Write>(host: &RealHost<I, O, E>) -> String {
+    host.failure()
+        .map_or_else(|| String::from("the host failed"), ToString::to_string)
 }
 
 pub fn exec(args: &[OsString]) -> u8 {
@@ -71,7 +85,13 @@ pub fn exec(args: &[OsString]) -> u8 {
         ));
         return EXIT_USAGE;
     };
-    let mut host = RealHost::stdio(request.args);
+    let mut host = match RealHost::stdio(request.args) {
+        Ok(host) => host,
+        Err(error) => {
+            say(&format!("host-error on the standard streams: {error}"));
+            return EXIT_HOST_ERROR;
+        }
+    };
     let report = execute_production_world(
         &image,
         entry,
@@ -79,14 +99,16 @@ pub fn exec(args: &[OsString]) -> u8 {
         request.limits,
         &mut host,
     );
+    let (status, mut message) = outcome(&report, program);
+    if status == EXIT_HOST_ERROR
+        && let Some(message) = &mut message
+    {
+        message.push_str(": ");
+        message.push_str(&reason(&host));
+    }
     // The program's bytes go out before anything is said about how it ended,
     // and losing them outranks how it ended.
-    let finished = firth_vm::Host::finish(&mut host);
-    let (status, message) = outcome(&report, program);
-    let reason = || {
-        host.failure()
-            .map_or_else(|| String::from("the host failed"), ToString::to_string)
-    };
+    let finished = host.finish();
     if let Err(error) = finished
         && status != EXIT_OUTPUT_CLOSED
     {
@@ -97,14 +119,12 @@ pub fn exec(args: &[OsString]) -> u8 {
             if let Some(message) = message {
                 say(&message);
             }
-            say(&format!("host-error on standard output: {}", reason()));
+            say(&format!("host-error on standard output: {}", reason(&host)));
             return EXIT_HOST_ERROR;
         }
     }
-    match message {
-        Some(message) if status == EXIT_HOST_ERROR => say(&format!("{message}: {}", reason())),
-        Some(message) => say(&message),
-        None => {}
+    if let Some(message) = message {
+        say(&message);
     }
     status
 }

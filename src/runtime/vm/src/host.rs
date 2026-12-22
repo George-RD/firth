@@ -55,7 +55,9 @@ pub trait Host {
 
     /// Replaces the whole contents of a file, creating it if it does not
     /// exist. `Ok(false)` when the name is not a valid one or the file cannot
-    /// be written, and then no file has changed.
+    /// be written, and then no file has changed; only the real host, writing to
+    /// something that is not replaced (a device, a pipe, its own standard
+    /// output), may have written some of the bytes.
     fn write_file(&mut self, name: &[u8], contents: &[u8]) -> Result<bool, HostError>;
 
     /// Hands every byte written so far to its reader. The executors do not
@@ -96,6 +98,10 @@ pub fn valid_file_name(name: &[u8]) -> bool {
 
 /// Appends `bytes`, reserving first, so a failure appends nothing.
 fn append_bytes(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), HostError> {
+    #[cfg(all(test, feature = "std"))]
+    if NO_MEMORY.with(core::cell::Cell::get) {
+        return Err(HostError::Allocation);
+    }
     out.try_reserve(bytes.len())
         .map_err(|_| HostError::Allocation)?;
     out.extend_from_slice(bytes);
@@ -435,7 +441,7 @@ fn io_effect<S: IoSlot>(
                 .ok_or(VmError::TypeFault)?;
             let argument = u64::try_from(index).ok().and_then(|index| host.arg(index));
             if let Some(argument) = argument {
-                append_bytes(&mut bytes, argument).map_err(|_| VmError::AllocationFailure)?;
+                append_bytes(&mut bytes, argument)?;
             }
             let ok = argument.is_some();
             (Some(S::of_text(bytes)), Some(ok))
@@ -475,6 +481,8 @@ enum IoMutant {
 
 #[cfg(all(test, feature = "std"))]
 std::thread_local! {
+    /// Every `append_bytes` fails, as when memory has run out.
+    static NO_MEMORY: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
     static IO_MUTANT: core::cell::Cell<Option<IoMutant>> = const { core::cell::Cell::new(None) };
 }
 

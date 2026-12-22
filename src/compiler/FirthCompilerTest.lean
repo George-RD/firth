@@ -24,6 +24,13 @@ private def expectError (name input : String) : IO Unit := do
   | .ok output => fail s!"{name}: accepted an invalid request\n{output}"
   | .error _ => pure ()
 
+/-- A refusal for the stated reason, so that another fault in the request
+cannot stand in for the one the test plants. -/
+private def expectRefused (name input reason : String) : IO Unit := do
+  match Compile.runRequest input with
+  | .ok output => fail s!"{name}: accepted an invalid request\n{output}"
+  | .error error => if error == reason then pure () else fail s!"{name}: refused for {error}"
+
 private def expectEqual (name expected actual : String) : IO Unit :=
   if expected == actual then pure () else fail s!"{name}: expected {expected}, got {actual}"
 
@@ -457,20 +464,14 @@ def main : IO Unit := do
       \"proof_state\":\"deferred\",\"program\":[]}],\"erased_word_types\":[{\"word\":\"w\",\"type\":"
       ++ scheme "{\"row\":null,\"items\":[]}"
       ++ "}],\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}")
-  -- An accepted request with only a version changed, and refused for it.
-  let versioned := request "w" "[]" (scheme "{\"row\":null,\"items\":[]}")
-  match Compile.runRequest versioned with
-  | .ok _ => pure ()
-  | .error message => fail s!"supported versions: refused\n{message}"
-  for (member, current, other, expected) in [
-      ("gamma_version", "0.12", "0.13", "request: unsupported gamma version"),
-      ("target_version", "0.1", "0.2", "request: unsupported target version")] do
-    let changed := versioned.replace s!"\"{member}\":\"{current}\"" s!"\"{member}\":\"{other}\""
-    match Compile.runRequest changed with
-    | .ok _ => fail s!"{member} {other}: accepted"
-    | .error message =>
-        unless (message.splitOn expected).length > 1 do
-          fail s!"{member} {other}: refused for another reason\n{message}"
+  expectRefused "unsupported gamma version"
+    (("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],"
+      ++ "\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"))
+    "request: unsupported gamma version"
+  expectRefused "unsupported target version"
+    (("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],"
+      ++ "\"gamma_version\":\"0.12\",\"target_version\":\"0.2\"}"))
+    "request: unsupported target version"
   expectError "empty request id"
     ((request "w" "[]" (scheme "{\"row\":null,\"items\":[]}")).replace "\"r1\"" "\"\"")
   expectError "unknown request member"

@@ -17,23 +17,76 @@ pub struct RealHost<I, O: std::io::Write, E> {
     error: E,
     args: Vec<Vec<u8>>,
     failure: Option<std::io::Error>,
+    /// What standard output and standard error are open on, where known: a
+    /// file name that leads to the same place is written through them.
+    streams: [Option<FileId>; 2],
 }
 
-impl
-    RealHost<
-        std::io::StdinLock<'static>,
-        std::io::StdoutLock<'static>,
-        std::io::StderrLock<'static>,
-    >
-{
+/// Tells one file, pipe or device from another: its device and inode.
+type FileId = (u64, u64);
+
+#[cfg(unix)]
+#[allow(clippy::unnecessary_wraps)]
+fn file_id(metadata: &std::fs::Metadata) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_id(_: &std::fs::Metadata) -> Option<FileId> {
+    None
+}
+
+/// The process's standard output or standard error, as itself: the handles
+/// of `std::io` report success for a descriptor that cannot be written, and
+/// the bytes are gone.
+#[cfg(unix)]
+pub fn standard_stream(stream: Stream) -> std::io::Result<std::fs::File> {
+    use std::os::fd::AsFd;
+    let descriptor = match stream {
+        Stream::Out => std::io::stdout().as_fd().try_clone_to_owned(),
+        Stream::Err => std::io::stderr().as_fd().try_clone_to_owned(),
+    };
+    descriptor.map(std::fs::File::from)
+}
+
+#[cfg(unix)]
+impl RealHost<std::fs::File, std::fs::File, std::fs::File> {
     /// The process's standard streams, with the program's arguments.
-    pub fn stdio(args: Vec<Vec<u8>>) -> Self {
-        Self::new(
-            std::io::stdin().lock(),
-            std::io::stdout().lock(),
-            std::io::stderr().lock(),
+    pub fn stdio(args: Vec<Vec<u8>>) -> std::io::Result<Self> {
+        use std::os::fd::AsFd;
+        // As in `standard_stream`: `std::io::stdin` reports the end of input
+        // for a descriptor that cannot be read.
+        let input = std::fs::File::from(std::io::stdin().as_fd().try_clone_to_owned()?);
+        let output = standard_stream(Stream::Out)?;
+        let error = standard_stream(Stream::Err)?;
+        let streams = [file_id(&output.metadata()?), file_id(&error.metadata()?)];
+        let mut host = Self::new(input, output, error, args);
+        host.streams = streams;
+        Ok(host)
+    }
+}
+
+/// Off Unix, the handles of the standard library.
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps)]
+pub fn standard_stream(stream: Stream) -> std::io::Result<Box<dyn std::io::Write>> {
+    Ok(match stream {
+        Stream::Out => Box::new(std::io::stdout()),
+        Stream::Err => Box::new(std::io::stderr()),
+    })
+}
+
+#[cfg(not(unix))]
+impl RealHost<std::io::Stdin, Box<dyn std::io::Write>, Box<dyn std::io::Write>> {
+    /// The process's standard streams, with the program's arguments.
+    pub fn stdio(args: Vec<Vec<u8>>) -> std::io::Result<Self> {
+        Ok(Self::new(
+            std::io::stdin(),
+            standard_stream(Stream::Out)?,
+            standard_stream(Stream::Err)?,
             args,
-        )
+        ))
     }
 }
 
@@ -46,6 +99,7 @@ impl<I: std::io::Read, O: std::io::Write, E: std::io::Write> RealHost<I, O, E> {
             error,
             args,
             failure: None,
+            streams: [None, None],
         }
     }
 
@@ -69,6 +123,15 @@ impl<I: std::io::Read, O: std::io::Write, E: std::io::Write> RealHost<I, O, E> {
 
     fn flush_output(&mut self) -> Result<(), HostError> {
         std::io::Write::flush(&mut self.output).map_err(|error| self.fail(Some(Stream::Out), error))
+    }
+
+    /// The stream that is open on what `path` leads to, if either is.
+    fn stream_at(&self, path: &std::path::Path) -> Option<Stream> {
+        let file = file_id(&std::fs::metadata(path).ok()?)?;
+        [Stream::Out, Stream::Err]
+            .into_iter()
+            .zip(self.streams)
+            .find_map(|(stream, open)| (open == Some(file)).then_some(stream))
     }
 
     /// Appends input to `out` up to the end of input or, for a line, up to
@@ -151,6 +214,8 @@ impl<I: std::io::Read, O: std::io::Write, E: std::io::Write> Host for RealHost<I
         let Some(path) = file_path(name) else {
             return Ok(false);
         };
+        // A named pipe or a terminal waits for somebody, as in `read_input`.
+        self.flush_output()?;
         let start = out.len();
         match std::fs::File::open(path)
             .and_then(|mut file| std::io::Read::read_to_end(&mut file, out))
@@ -170,7 +235,16 @@ impl<I: std::io::Read, O: std::io::Write, E: std::io::Write> Host for RealHost<I
         let Some(path) = file_path(name) else {
             return Ok(false);
         };
-        match replace_file(path, contents) {
+        self.flush_output()?;
+        // Putting a new file where a stream's file was would lose what the
+        // program has written to the stream and what it writes after this.
+        // Past the buffer, so that bytes reported as not written stay so.
+        let written = match self.stream_at(path) {
+            Some(Stream::Out) => self.output.get_mut().write_all(contents),
+            Some(Stream::Err) => self.error.write_all(contents),
+            None => replace_file(path, contents),
+        };
+        match written {
             Ok(()) => Ok(true),
             Err(error) if error.kind() == std::io::ErrorKind::OutOfMemory => {
                 Err(self.fail(None, error))
@@ -215,7 +289,7 @@ fn replace_file(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> 
         return Err(std::io::ErrorKind::IsADirectory.into());
     }
     let resolved;
-    let (target, permissions) = match std::fs::symlink_metadata(path) {
+    let (target, old) = match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => (path, None),
         Err(error) => return Err(error),
         Ok(_) => {
@@ -227,17 +301,17 @@ fn replace_file(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> 
                 return file.write_all(contents);
             }
             resolved = std::fs::canonicalize(path)?;
-            (resolved.as_path(), Some(metadata.permissions()))
+            (resolved.as_path(), Some(metadata))
         }
     };
-    write_and_rename(target, permissions, contents)
+    write_and_rename(target, old.as_ref(), contents)
 }
 
-/// Gives `target` these contents and this mode by way of a temporary file,
-/// which is gone afterwards whatever happened.
+/// Gives `target` these contents, and the mode of the file it replaces, by way
+/// of a temporary file, which is gone afterwards whatever happened.
 fn write_and_rename(
     target: &std::path::Path,
-    permissions: Option<std::fs::Permissions>,
+    old: Option<&std::fs::Metadata>,
     contents: &[u8],
 ) -> std::io::Result<()> {
     use std::io::Write;
@@ -247,8 +321,8 @@ fn write_and_rename(
         None => return Err(std::io::ErrorKind::IsADirectory.into()),
     };
     let (mut file, temporary) = temporary_file(directory)?;
-    let written = permissions
-        .map_or(Ok(()), |permissions| file.set_permissions(permissions))
+    let written = old
+        .map_or(Ok(()), |old| keep_mode(&file, old))
         .and_then(|()| file.write_all(contents))
         .and_then(|()| std::fs::rename(&temporary, target));
     if written.is_err() {
@@ -256,6 +330,33 @@ fn write_and_rename(
         let _ = std::fs::remove_file(&temporary);
     }
     written
+}
+
+/// Gives a new file the mode of the one it replaces.
+fn keep_mode(file: &std::fs::File, old: &std::fs::Metadata) -> std::io::Result<()> {
+    let permissions = old.permissions();
+    #[cfg(unix)]
+    let permissions = {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let new = file.metadata()?;
+        std::fs::Permissions::from_mode(replaced_mode(
+            permissions.mode(),
+            (old.uid(), old.gid()) == (new.uid(), new.gid()),
+        ))
+    };
+    file.set_permissions(permissions)
+}
+
+/// The mode a file takes over from the one it replaces. A set-user-ID or
+/// set-group-ID bit let everybody run the old file as its owner or group; on
+/// a file of another owner or group it would lend them someone else's rights.
+#[cfg(unix)]
+fn replaced_mode(old: u32, same_owner_and_group: bool) -> u32 {
+    if same_owner_and_group {
+        old
+    } else {
+        old & !0o6000
+    }
 }
 
 /// A new file in `directory` under a name nothing had.

@@ -188,7 +188,7 @@ results, calls the host once and costs 1:
 | `prim io.arg-count` | `PRIM ioArgCount` | `World -- World Int`; the number of the program's arguments, without its own name. A count not below 2^63 is a `primitive-fault`. |
 | `prim io.arg` | `PRIM ioArg` | `World Int -- World Text Bool`; the argument at an index from 0, and `true`. A negative index, or one at or past the count, gives the empty text and `false`. |
 | `prim io.read-file` | `PRIM ioReadFile` | `World Text -- World Text Bool`; the whole contents of the file with this name, and `true`. The empty text and `false` when the name is empty or has a zero byte, or the file does not exist or cannot be read. |
-| `prim io.write-file` | `PRIM ioWriteFile` | `World Text Text -- World Bool`; for a name and contents, replaces the whole file, or creates it, and gives `true`. `false`, with nothing changed, when the name is not valid or the file cannot be written. |
+| `prim io.write-file` | `PRIM ioWriteFile` | `World Text Text -- World Bool`; for a name and contents, replaces the whole file, or creates it, and gives `true`. `false` when the name is not valid or the file cannot be written; no file has then changed, except as "Real host" says of what is not replaced. |
 
 Texts are bytes throughout: nothing is decoded, and `\r` is an ordinary byte.
 
@@ -620,11 +620,14 @@ refuses an initial `World`, so no I/O primitive passes validation there.
 **Order.** An effect cannot be undone, so an I/O primitive runs in a fixed
 order: its operands are validated, room for its results is reserved, the host
 is called once, and the results are pushed into the reserved room, which
-cannot fail. A `stack-fault`, a `type-fault` or a failure to reserve room
-therefore means that the host was not called. Rolling back an instruction
-restores the stack and never the outside: when an allocation failure inside a
-called quotation is rolled back to the call, the reported stack is the one
-before the call and what the quotation wrote stays written.
+cannot fail. A `stack-fault`, a `type-fault` or an `allocation-failure` of the
+I/O instruction itself therefore means that the host was not called for it.
+Rolling back an instruction restores the stack and never the outside. So there
+is one case where the reported stack is older than an effect: when the
+conformance executor rolls an allocation failure inside a called quotation
+back to the call, the stack is the one before the call and what the quotation
+wrote stays written. `io_ops` (below) tells: it counts the effects before the
+failure too.
 
 **Failure.** A host that cannot carry out an effect ends the run with the trap
 `host-error`. Its subcode is `output-closed` when nobody reads standard output
@@ -661,19 +664,41 @@ the reference has no answer, it does this:
 
 - The end of input is final: once the system reports it, nothing is read
   again, so a terminal is not asked again after Ctrl-D.
+- On Unix the streams are the descriptors 0, 1 and 2 themselves. One that is
+  open in the wrong mode, or that the system refuses to read or write, is a
+  `host-error`. **One that was closed before the start is not noticed**: Rust's
+  runtime opens the null device in its place before `firth-vm` runs, so
+  standard input is at its end, and what is written is lost without a word,
+  as if the caller had chosen `/dev/null`. Elsewhere the streams are those of
+  Rust's standard library, which hides a missing one in the same way.
 - Standard output is buffered. It is written out before the host waits for
-  input, before anything goes to standard error, and by `finish`.
+  input, before it opens a file to read or write (which can wait for the other
+  end of a named pipe), before anything goes to standard error, and by
+  `finish`. Failing at that is a `host-error`, whichever primitive it was for.
+  Standard error is not buffered.
 - `ioReadFile` gives `false` for whatever the system refuses to open or read.
   Only running out of memory is a `host-error`.
 - `ioWriteFile` writes the new contents to a temporary file in the same
   directory (`.firth-<process>-<n>.tmp`), gives it the mode of the old file
   and renames it into place, so a failure leaves the old contents and no
-  reader sees half of the new ones. Other hard links to the old file keep the
-  old contents, and the file belongs to whoever runs the program. A symbolic
-  link is followed; one that leads nowhere gives `false`. A file without write
-  permission gives `false`. Something that is not a regular file (a terminal,
-  a device, a named pipe) is written to directly, so there a failure may come
-  after some of the bytes.
+  reader sees half of the new ones. A symbolic link is followed; one that
+  leads nowhere gives `false`. A file without write permission gives `false`.
+- That replacement has costs. The new file belongs to whoever runs the
+  program; where that changes the owner or the group, the set-user-ID and
+  set-group-ID bits are dropped. Other hard links to the old file keep the old
+  contents. Access control lists and extended attributes are lost. A file that
+  may be written in a directory that may not gives `false`. Nothing is forced
+  to the disk (`fsync`), so a crash of the system can lose the new contents. A
+  run that is killed can leave its temporary file.
+- Two things are written to directly, not replaced, and there `false` may come
+  after some of the bytes. One is what is not a regular file: a terminal, a
+  device, a named pipe. The other, on Unix, is whatever standard output or
+  standard error is open on, by any name (`/dev/stdout`, or the file the
+  caller sent the stream to). Those bytes go to the stream, after what the
+  program has written to it, and nothing the program or the file had there is
+  lost; the file then holds more than the contents given.
+- Writing a file that can be written but not read keeps its mode, so it still
+  cannot be read. In the reference it can be read afterwards.
 - File names and arguments are the system's bytes on Unix. Elsewhere they must
   be UTF-8.
 - Two names can stand for one file (`f` and `./f`, a link, another case on
@@ -697,13 +722,15 @@ World^linear Int^many` over one row; the `Int` is the exit status. Without
 | 69 | A tool failure: a panic in the VM, or an entry that did not leave the stack its type states. |
 | 70 | The program trapped, reached a limit, or returned a status outside 0 to 63. |
 | 74 | `host-error`, other than a closed standard output. |
-| 141 | Standard output was closed. Nothing is said about it. |
+| 141 | Nobody reads standard output any more (a closed pipe). Nothing is said about it. |
 
 For 64 to 74 one line on standard error says why; for a trap it is `firth:
-<code>[/<subcode>] at <word>@<pc>`. It comes after everything the program
-wrote. The buffered output is handed over before the status is chosen, and
-failing to do so gives 141 or 74 whatever else happened, so output is never
-lost silently. The other commands (`run`, `vm-run`, `--smoke`) keep 1 for a
+<code>[/<subcode>] at <word>@<pc>`. A control character in a name is escaped.
+The line comes after everything the program wrote. The buffered output is
+handed over before the status is chosen, and failing to do so gives 141 or 74
+whatever else happened; if the run had failed already, 74 has a second line,
+with the first failure first. Output is lost in silence only to a stream that
+was closed before the start ("Real host"). The other commands (`run`, `vm-run`, `--smoke`) keep 1 for a
 failure and 2 for usage, and share 69 for a panic or output that could not be
 written and 141 for a closed standard output.
 

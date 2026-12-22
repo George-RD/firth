@@ -1003,6 +1003,11 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   expect "standard input closed is the end of input" "\"$1\" run examples/io/line-count.firth <&-" 0 "0\n" ""
   expect "a host error" "\"$1\" run examples/io/line-count.firth < /" 74 ""
     "firth: host-error/io at count_hlines@0: Is a directory (os error 21)\n"
+  expect "standard output open only for reading" "\"$1\" run examples/io/echo.firth -- a 1</dev/null" 74 ""
+    "firth: host-error on standard output: Bad file descriptor (os error 9)\n"
+  expect "the file standard output is open on is not replaced"
+    "printf 'x\\n' > \"$2/from\"; { echo before; \"$1\" run examples/io/copy.firth -- \"$2/from\" \"$2/both\"; echo after; } > \"$2/both\"; cat \"$2/both\"" 0
+    "before\nx\nafter\n" ""
   expect "a killed VM" "printf '#!/bin/sh\\nkill -KILL $$\\n' > \"$2/killed\"; chmod +x \"$2/killed\"; \"$1\" run examples/io/echo.firth --vm \"$2/killed\"" 137 "" ""
   let ran ← shell scratch "printf '#!/bin/sh\\nexit 65\\n' > \"$2/old\"; chmod +x \"$2/old\"; \"$1\" run examples/io/echo.firth --vm \"$2/old\""
   expectThat counter "program: a VM that refuses the image is a tool failure" (ran.status == 69) s!"{ran.status} {ran.stderr}"

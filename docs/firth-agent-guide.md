@@ -400,14 +400,17 @@ Fuel exhaustion is not divergence proof and must be classified as
 `bounded-fuel-inconclusive` unless both sides meet the comparison contract.
 Target traps include `malformed-instruction`, `unknown-word`,
 `unknown-primitive`, `stack-fault`, `type-fault`, `resource-fault`,
-`primitive-fault`, `fuel-exhausted`, and `patch-fault`.
+`primitive-fault`, `host-error`, `fuel-exhausted`, and `patch-fault`.
+`host-error` means that the system failed under an I/O primitive, for example
+on a write to a full disk through standard output; the reference has no such
+fault.
 
 The VM instruction vocabulary is `PUSH_LITERAL`, `PUSH_QUOTE`, `PUSH_CAPTURE`,
 `DUP`, `DROP`, `SWAP`, `CALL`, `DIP`, `COMPOSE`, `QUOTE`, `IF`, `CALL_WORD`,
 and `PRIM`. `CALL_WORD` resolves the current dictionary entry at call time.
 Compilation must not inline it when doing so would change word redefinition
-behaviour. A primitive threads the hidden linear `World` token and state; the
-World token is not an observable value.
+behaviour. A `World` in the VM's reported stack is shown as `world`, without its
+state, which the observation holds.
 
 ## 8. Worked applications
 
