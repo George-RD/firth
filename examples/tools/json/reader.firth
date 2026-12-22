@@ -3,8 +3,8 @@
 \
 \ A part takes the source and the place of its first byte. It leaves a
 \ `Result (Read T) Fault`.
-export Read Fault reader.byte-at reader.end reader.fault
-  reader.between? reader.digit? reader.continuation?;
+import "std:text.firth";
+export Read Fault reader.byte-at reader.end reader.fault;
 
 \ A value, and the place of the first byte after it.
 record Read T { value:T next:Int }
@@ -19,22 +19,12 @@ vocab reader {
 
   : byte-at
     (forall ρ; ρ source:Text at:Int -- ρ b:Int)
-    locals { source at }
-    { at source prim text.len prim < [ source at prim text.at ] [ end ] if };
+    end text.byte-or;
 
-  \ `reason` says what is wrong with the byte there, if there is one.
+  \ The error at `at`, for `reason` unless the input ends there.
   : fault
     (forall ρ; ρ source:Text at:Int reason:Text -- ρ fault:Fault)
     locals { source at reason }
     { at source at byte-at end prim =
       [ "unexpected end of input" ] [ reason ] if Fault.pack };
-
-  : between?
-    (forall ρ; ρ b:Int low:Int high:Int -- ρ r:Bool)
-    locals { b low high } { b low prim >= b high prim <= prim and };
-
-  : digit? (forall ρ; ρ b:Int -- ρ r:Bool) '0' '9' between?;
-
-  \ Whether `b` is a later byte of a character of UTF-8.
-  : continuation? (forall ρ; ρ b:Int -- ρ r:Bool) 128 191 between?;
 }

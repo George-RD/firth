@@ -1,5 +1,7 @@
 \ Reads a JSON number and leaves it as the text it was written with.
+import "std:bytes.firth";
 import "std:result.firth";
+import "std:text.firth";
 import "reader.firth";
 export number.read;
 
@@ -8,7 +10,7 @@ vocab number {
   : read
     (forall ρ; ρ source:Text start:Int -- ρ number:Result (Read Text) Fault)
     locals { source start }
-    { source source start skip-minus whole
+    { source source start "-" skip-one whole
       [ source swap fraction ] result.and-then
       [ source swap exponent ] result.and-then
       [ locals { stop } { source start stop prim text.slice stop Read.pack } ]
@@ -16,10 +18,12 @@ vocab number {
 
   \ Each word below leaves the place after its part of the number.
 
-  : skip-minus
-    (forall ρ; ρ source:Text at:Int -- ρ at:Int)
-    locals { source at }
-    { source at reader.byte-at '-' prim = [ at 1 prim + ] [ at ] if };
+  \ Goes past the byte at `at` if it is one of `choices`.
+  : skip-one
+    (forall ρ; ρ source:Text at:Int choices:Text -- ρ at:Int)
+    locals { source at choices }
+    { choices source at reader.byte-at text.has-byte?
+      [ at 1 prim + ] [ at ] if };
 
   \ A leading zero stands alone.
   : whole
@@ -37,27 +41,16 @@ vocab number {
   : exponent
     (forall ρ; ρ source:Text at:Int -- ρ stop:Result Int Fault)
     locals { source at }
-    { source at reader.byte-at locals { b }
-      { b 'e' prim = b 'E' prim = prim or
-        [ source source at 1 prim + skip-sign digits ] [ at Result.ok ] if } };
-
-  : skip-sign
-    (forall ρ; ρ source:Text at:Int -- ρ at:Int)
-    locals { source at }
-    { source at reader.byte-at locals { b }
-      { b '+' prim = b '-' prim = prim or [ at 1 prim + ] [ at ] if } };
+    { source at "eE" skip-one locals { next }
+      { next at prim =
+        [ at Result.ok ]
+        [ source source next "+-" skip-one digits ] if } };
 
   \ One digit or more.
   : digits
     (forall ρ; ρ source:Text at:Int -- ρ stop:Result Int Fault)
     locals { source at }
-    { source at reader.byte-at reader.digit?
-      [ source at 1 prim + skip-digits Result.ok ]
+    { source at reader.byte-at bytes.digit?
+      [ source at [ bytes.digit? prim not ] text.place-where Result.ok ]
       [ source at "expected a digit" reader.fault Result.error ] if };
-
-  : skip-digits
-    (forall ρ; ρ source:Text at:Int -- ρ at:Int)
-    locals { source at }
-    { source at reader.byte-at reader.digit?
-      [ source at 1 prim + skip-digits ] [ at ] if };
 }

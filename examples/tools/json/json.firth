@@ -11,6 +11,7 @@ import "parser.firth";
 import "path.firth";
 import "printer.firth";
 import "reader.firth";
+import "utf8.firth";
 import "value.firth";
 
 \ A place in the input. Both count from 1, and columns count characters.
@@ -109,7 +110,7 @@ record Position { line:Int column:Int }
   locals { position b }
   { b 10 prim =
     [ position Position.line 1 prim + 1 Position.pack ]
-    [ b reader.continuation?
+    [ b utf8.later-byte?
       [ position ]
       [ position position Position.column 1 prim + Position.set-column ] if ]
     if };

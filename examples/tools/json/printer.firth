@@ -2,8 +2,8 @@
 \
 \ Like the parser, it keeps what is still to be written in a value, `Rest`,
 \ and does not call itself for a value inside another.
+import "std:text.firth";
 import "escape.firth";
-import "reader.firth";
 import "value.firth";
 export Layout printer.write;
 
@@ -129,22 +129,15 @@ vocab printer {
     locals { text }
     { "\"" prim io.write-out text 0 write-from "\"" prim io.write-out };
 
-  \ Writes the bytes from `at` on: those that need no escape in one piece, then
-  \ one escape, and so on.
+  \ Writes the bytes from `at` on: those before the next that needs an escape in
+  \ one piece, then the escape, and so on.
   : write-from
     (forall ρ; ρ w:World^linear text:Text at:Int -- ρ w:World^linear)
     locals { text at }
-    { text at plain-end locals { stop }
+    { text at [ escape.needed? ] text.place-where locals { stop }
       { text at stop prim text.slice prim io.write-out
         stop text prim text.len prim <
         [ text stop prim text.at escape.write prim io.write-out
           text stop 1 prim + write-from ]
         [ ] if } };
-
-  \ The first place from `at` on whose byte needs an escape, or the end.
-  : plain-end
-    (forall ρ; ρ text:Text at:Int -- ρ stop:Int)
-    locals { text at }
-    { text at reader.byte-at escape.needed?
-      [ at ] [ text at 1 prim + plain-end ] if };
 }

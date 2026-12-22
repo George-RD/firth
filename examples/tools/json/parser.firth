@@ -3,7 +3,9 @@
 \ The parser does not call itself for a value inside another: it keeps what is
 \ still open in a value of its own, `Open`, so nesting uses no call depth. Every
 \ word that takes the rest of the document ends by calling the next one.
+import "std:bytes.firth";
 import "std:result.firth";
+import "std:text.firth";
 import "number.firth";
 import "reader.firth";
 import "string.firth";
@@ -33,12 +35,10 @@ vocab parser {
     { source 0 { 239 187 191 } prim text.from-bytes starts?
       [ 3 ] [ 0 ] if };
 
+  \ The white space of JSON is that of `bytes.space?`.
   : skip-space
     (forall ρ; ρ source:Text at:Int -- ρ at:Int)
-    locals { source at }
-    { source at reader.byte-at locals { b }
-      { b ' ' prim = b 10 prim = prim or b 13 prim = prim or b 9 prim = prim or
-        [ source at 1 prim + skip-space ] [ at ] if } };
+    [ bytes.space? prim not ] text.place-where;
 
   \ Whether `word` is in the source at `at`.
   : starts?
@@ -79,7 +79,7 @@ vocab parser {
     locals { source start b expected }
     { b '"' prim =
       [ source start string.read [ [ Json.string ] read-map ] result.map ]
-      [ b reader.digit? b '-' prim = prim or
+      [ b bytes.digit? b '-' prim = prim or
         [ source start number.read [ [ Json.number ] read-map ] result.map ]
         [ source start expected read-constant ] if ] if };
 

@@ -1,6 +1,7 @@
 \ UTF-8, as table 3-7 of the Unicode Standard defines it.
+import "std:bytes.firth";
 import "reader.firth";
-export utf8.length-at utf8.encode;
+export utf8.length-at utf8.later-byte? utf8.encode;
 
 vocab utf8 {
   \ How many bytes the character at `at` has, or 0 if none that is valid
@@ -9,7 +10,7 @@ vocab utf8 {
     (forall ρ; ρ source:Text at:Int -- ρ length:Int)
     locals { source at }
     { source at reader.byte-at locals { first }
-      { first 0 127 reader.between? [ 1 ]
+      { first 0 127 bytes.between? [ 1 ]
         [ first length-from locals { length }
           { source at 1 prim + reader.byte-at first second-byte?
             source at 2 prim + at length prim + continues? prim and
@@ -19,9 +20,9 @@ vocab utf8 {
   : length-from
     (forall ρ; ρ first:Int -- ρ length:Int)
     locals { first }
-    { first 194 223 reader.between? [ 2 ]
-      [ first 224 239 reader.between? [ 3 ]
-        [ first 240 244 reader.between? [ 4 ] [ 0 ] if ] if ] if };
+    { first 194 223 bytes.between? [ 2 ]
+      [ first 224 239 bytes.between? [ 3 ]
+        [ first 240 244 bytes.between? [ 4 ] [ 0 ] if ] if ] if };
 
   \ After some first bytes, part of the range would be an overlong form
   \ (224, 240), a surrogate (237) or above U+10FFFF (244).
@@ -31,14 +32,17 @@ vocab utf8 {
     { b
       first 224 prim = [ 160 ] [ first 240 prim = [ 144 ] [ 128 ] if ] if
       first 237 prim = [ 159 ] [ first 244 prim = [ 143 ] [ 191 ] if ] if
-      reader.between? };
+      bytes.between? };
+
+  \ Whether `b` is a byte of a character after its first.
+  : later-byte? (forall ρ; ρ b:Int -- ρ r:Bool) 128 191 bytes.between?;
 
   \ Whether every byte from `at` up to `stop` is a later byte of a character.
   : continues?
     (forall ρ; ρ source:Text at:Int stop:Int -- ρ r:Bool)
     locals { source at stop }
     { at stop prim <
-      [ source at reader.byte-at reader.continuation?
+      [ source at reader.byte-at later-byte?
         [ source at 1 prim + stop continues? ] [ false ] if ]
       [ true ] if };
 
