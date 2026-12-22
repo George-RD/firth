@@ -1385,6 +1385,10 @@ private def typeArgumentExplanation (inWord : String) (fault : TypeArgumentFault
   | .undetermined =>
       let segments := fault.callee.splitOn "."
       let owner := ".".intercalate segments.dropLast
+      -- What a match tests (`caseWord`), never shown to an author.
+      if let [type, "case"] := fault.callee.splitOn "#" then
+        (s!"Nothing here says which type the {name} of `{type}` in `{type} match`{inWord} is.",
+          s!"It is read from the value the match is on. Put the match in a word whose stack effect declares that value, as in `(forall ρ; ρ x:{type} ... -- ...)`, with each argument written out.") else
       -- An operation of a declared type, as `Option.none`.
       if ((owner.splitOn ".").getLastD "").front.isUpper then
         (s!"Nothing here says which type the {name} of {callee}{inWord} is.",

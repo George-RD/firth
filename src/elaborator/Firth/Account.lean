@@ -267,10 +267,10 @@ private def resultLabels (operation : String) (names : List String) : List Strin
     else [s!"the result of {operation}"]
   | _ => names.map (s!"the output `{·}` of {operation}")
 
-/-- What the `if` at `span` leaves: a match is `if`s by now, each at one of
-its arms. -/
+/-- What the `if` at `span` leaves: a match is `if`s by now, the first at the
+match and each other at one of its arms. -/
 private def resultOfIf (context : Context) (span : Span) : String :=
-  match context.words.findSome? fun word => word.matches_.find? fun info => info.arms.any (·.2 == span) with
+  match context.words.findSome? fun word => word.matches_.find? fun info => info.span == span || info.arms.any (·.2 == span) with
   | some info => s!"the result of `{info.type} match`"
   | none => "the result of an `if`"
 

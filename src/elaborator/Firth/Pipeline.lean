@@ -1362,6 +1362,87 @@ private def checkLocalsEdits (config : PipelineConfig) (source : String) (words 
               (consultedWords config words edited ++ consultedWords config words word).eraseDups }
       | none => block }
 
+/-- What a report about `error` in `word` is at, when `error` is at the `if`s
+that a `match` of `word` was written as: a fault of the match, or an error
+inside one of its arms, which the arm has on the stack the match gives it.
+
+Where such an error is found says little of whose it is, since the `if`s are
+checked from the inside out. So each arm is checked in the match's place, in
+the order of the source, and the first that fails by itself is at fault. When
+none does, the arms are compared, and the first that is not like most of them
+is. -/
+private partial def matchError (config : PipelineConfig) (words : List WordDefinition)
+    (word : WordDefinition) (error : ErasureError ⊕ StackEffect.Diagnostic) :
+    Option (MatchFault ⊕ (ErasureError ⊕ StackEffect.Diagnostic)) :=
+  let value := match error with
+    | .inl error => matchValueFault word.matches_ error
+    | .inr diagnostic => matchValueTypeFault word.matches_ diagnostic
+  if let some fault := value then some (.inl fault) else do
+  let info ← matchAt word.matches_ (placeOf error)
+  let arms := ((info.arms.zip info.bodies).map fun ((name, span), items) => (name, span, items)).mergeSort
+    fun (_, left, _) (_, right, _) => left.start.offset ≤ right.start.offset
+  let checked (items : List Item) : WordDefinition × Option (ErasureError ⊕ StackEffect.Diagnostic) :=
+    let word := { word with body := replaceMatch info items word.body }
+    (word, match firstErrorAlone config words word with
+      | some (.erasure _ error) => some (.inl error)
+      | some (.stackEffect diagnostic) => some (.inr diagnostic)
+      | _ => none)
+  let own := arms.findSome? fun (name, span, items) => match checked items with
+    | (alone, some inside) =>
+        let at_ := placeOf inside
+        if !span.contains at_ || at_ == span then none else
+        some <| (matchError config words alone inside).getD <| match underflow? inside with
+          | some operation => .inl { type := info.type, arm := some name, primary := at_, reason := .short operation }
+          | none => .inr inside
+    | _ => none
+  if let some found := own then some found else
+  let compared (one other : String × Span × List Item) : Option (ErasureError ⊕ StackEffect.Diagnostic) :=
+    let span := one.2.1
+    match checked [.literal { span, value := .boolean true } span, .quotation one.2.2 span,
+        .quotation other.2.2 other.2.1, .atom "if" info.span] with
+    | (_, some error) => if placeOf error == info.span then some error else none
+    | _ => none
+  -- The arms in groups that agree, each with its first arm.
+  let groups := arms.foldl (init := ([] : List (List (String × Span × List Item)))) fun groups arm =>
+    match groups.findIdx? fun group => group.head?.any fun first => (compared arm first).isNone with
+    | some index => groups.modify index (· ++ [arm])
+    | none => groups ++ [[arm]]
+  let most := groups.foldl (init := []) fun most group => if group.length > most.length then group else most
+  let odd := arms.find? fun (name, _) => !most.any (·.1 == name)
+  match odd, most.head? with
+  | some arm, some first => (compared arm first).map fun error => .inl {
+      type := info.type, arm := some arm.1, primary := arm.2.1, reason := armsReason (most.map (·.1)) error }
+  | _, _ => some (.inl { type := info.type, primary := info.keyword, reason := .unlike })
+where
+  placeOf : ErasureError ⊕ StackEffect.Diagnostic → Span
+    | .inl error => erasureSpan error
+    | .inr diagnostic => diagnostic.primary
+  /-- The operation of an error that says it has no value to take. -/
+  underflow? : ErasureError ⊕ StackEffect.Diagnostic → Option String
+    | .inl (.effectUnderflow name ..) => some name
+    | .inr diagnostic => if diagnostic.code == "firth.type.stack-underflow" then diagnostic.subject else none
+    | _ => none
+
+/-- How deep quotations may nest in a compiled word: `Target.maxNesting`,
+which the compiler checks and `FirthDataTest` holds this to. -/
+def maxQuotationNesting : Nat := 32
+
+/-- The innermost match around the first quotation of `program` that is
+nested deeper than that. -/
+private def matchTooDeep (matches_ : List MatchInfo) (program : KernelProgram) : Option MatchFault := do
+  let rec tooDeep (left : Nat) (program : KernelProgram) : Option Span := program.findSome? fun item =>
+    match item.atom, left with
+    | .quotation _, 0 => some item.span
+    | .quotation _, left + 1 => tooDeep left item.children
+    | _, _ => none
+  if matches_.isEmpty then none else
+  let span ← tooDeep maxQuotationNesting program
+  let around := matches_.filter (·.span.contains span)
+  let info ← around.foldl (init := none) fun inner info => match inner with
+    | some inner => if inner.span.contains info.span then some info else some inner
+    | none => some info
+  some { type := info.type, primary := info.keyword, reason := .nesting }
+
 /-- What checking one word came to. -/
 private inductive WordOutcome where
   | checked (word : CheckedWord)
@@ -1422,20 +1503,25 @@ private def checkWord (config : PipelineConfig) (source : String)
   | none, _ =>
   match erase env word.effect word.body with
   | .error error =>
-      if let some fault := matchErasureFault word.matches_ error then .refused [.matched word.name fault] else
-      .refused [withShortCall config source words word
-      (withBranchEdit config source (withAccount config source words (.erasure word.name error)))]
+      match matchError config words word (.inl error) with
+      | some (.inl fault) => .refused [.matched word.name fault]
+      | some (.inr (.inr diagnostic)) => mistyped diagnostic
+      | some (.inr (.inl error)) | none =>
+          .refused [withShortCall config source words word
+            (withBranchEdit config source (withAccount config source words (.erasure word.name error)))]
   | .ok erased =>
   match schemeIn typing word.effect with
   | .error diagnostic => .refused [.stackEffect (namedUnknownType word diagnostic)]
   | .ok declared =>
   match checkSites typing declared erased.program word.effect.span with
   | .error diagnostic =>
-      let diagnostic := withFirstMisfed config source words { diagnostic with word := some word.name }
-      if let some fault := matchTypeFault word.matches_ diagnostic then .refused [.matched word.name fault] else
-      .refused [withShortCall config source words word (withConditionEdit config source words word (withExtraValue config source word (withCallAccount config source words
-        (withBranchEdit config source (withAccount config source words (.stackEffect diagnostic))))))]
+      let diagnostic := { diagnostic with word := some word.name }
+      match matchError config words word (.inr diagnostic) with
+      | some (.inl fault) => .refused [.matched word.name fault]
+      | some (.inr (.inr diagnostic)) => mistyped diagnostic
+      | _ => mistyped diagnostic
   | .ok found =>
+      if let some fault := matchTooDeep word.matches_ erased.program then .refused [.matched word.name fault] else
       .checked
         { name := word.name
           scheme := declared
@@ -1444,6 +1530,11 @@ private def checkWord (config : PipelineConfig) (source : String)
           sites := found.sites
           needs := found.needs
           boundary := word.effect.span }
+where
+  mistyped (diagnostic : StackEffect.Diagnostic) : WordOutcome :=
+    let diagnostic := withFirstMisfed config source words { diagnostic with word := some word.name }
+    .refused [withShortCall config source words word (withConditionEdit config source words word (withExtraValue config source word (withCallAccount config source words
+      (withBranchEdit config source (withAccount config source words (.stackEffect diagnostic))))))]
 
 /-- The generic words of a file that call themselves, directly or through
 others, at a type that grows each time: a report at each call on such a path

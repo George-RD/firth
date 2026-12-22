@@ -1,5 +1,6 @@
 import elaborator.Firth.Monomorphise
 import agent.Firth.Agent.ElaborateAdapter
+import compiler.Firth.Target
 
 /-! Records, variants and `match` (`dec.typed-records-and-variants`,
 `dec.declared-data`): which declarations, operations and matches are refused,
@@ -235,13 +236,42 @@ private def refusals : List Refusal :=
     ⟨c "Color match { red [ 1 ] }", "firth.type.match-non-exhaustive", "Color match", ["no arm for `green` and `blue`", "`Color.is-red`"]⟩,
     ⟨c "Color match { red [ 1 ] geen [ 2 ] blue [ 3 ] }", "firth.type.match-unknown-case", "geen", ["`green`"]⟩,
     ⟨c "Color match { red [ 1 ] green [ 2 ] blue [ 3 ] red [ 4 ] }", "firth.type.match-duplicate-case", "red", ["second arm"]⟩,
-    ⟨c "Color match { red [ 1 ] green [ true ] blue [ 3 ] }", "firth.type.match-arm-mismatch", "green [ true ]", ["`green` leaves", "`red` leaves"]⟩,
-    ⟨c "Color match { red [ 1 ] green [ 2 ] blue [ 3 4 ] }", "firth.type.match-arm-mismatch", "blue [ 3 4 ]", ["`blue` ends with 2 values more", "`red` and `green`"]⟩,
+    ⟨c "Color match { red [ 1 ] green [ true ] blue [ 3 ] }", "firth.type.match-arm-mismatch", "green [ true ]", ["the arm `green` leaves `ρ Bool`, and the arms `red` and `blue` leave `ρ Int`"]⟩,
+    ⟨c "Color match { red [ 1 ] green [ 2 ] blue [ 3 4 ] }", "firth.type.match-arm-mismatch", "blue [ 3 4 ]", ["the arm `blue` ends with 2 values more than it started with, and the arms `red` and `green` with 1 value more than it started with"]⟩,
     ⟨g "Option match { some [ 1 ] none [ 0 ] }", "firth.type.match-arm-mismatch", "none [ 0 ]", ["must `drop` it"]⟩,
     ⟨option ++ ": g (forall ρ; ρ o:Option Text -- ρ n:Int) Option match { some [ 1 prim + ] none [ 0 ] } ;",
-      "firth.type.match-arm-input", "none [ 0 ]", ["the payload as if the value were `Option Int`, but it is `Option Text`"]⟩,
+      "firth.type.primitive-input-mismatch", "prim +", ["the payload of `some`"]⟩,
     ⟨option ++ ": g (forall ρ; ρ t:Text o:Option Int -- ρ n:Int) Option match { some [ prim + ] none [ prim text.len ] } ;",
-      "firth.type.match-arm-input", "none [ prim text.len ]", ["`some`", "`Int` from below", "`Text`"]⟩,
+      "firth.type.primitive-input-mismatch", "prim +", ["`t`", "the payload of `some`"]⟩,
+    -- The arm that is wrong is the one reported, wherever it is.
+    ⟨color ++ ": g (forall ρ; ρ t:Text c:Color -- ρ n:Int) Color match { red [ prim text.len ] green [ 1 prim + ] blue [ prim text.len ] } ;",
+      "firth.type.primitive-input-mismatch", "prim +", ["`t` (Text)"]⟩,
+    ⟨color ++ ": g (forall ρ; ρ t:Text c:Color -- ρ n:Int) locals { t c } { t c Color match { blue [ 1 prim + ] red [ prim text.len ] green [ prim text.len ] } } ;",
+      "firth.type.primitive-input-mismatch", "prim +", ["`t` (Text)"]⟩,
+    ⟨"variant Dir { up down left right } : g (forall ρ; ρ d:Dir -- ρ n:Int) Dir match { up [ 1 ] down [ 2 ] left [ true ] right [ 4 ] } ;",
+      "firth.type.match-arm-mismatch", "left [ true ]", ["the arm `left` leaves `ρ Bool`, and the arms `up`, `down` and `right` leave `ρ Int`"]⟩,
+    ⟨"variant Dir { up down left right } : g (forall ρ; ρ d:Dir -- ρ n:Int) Dir match { up [ 1 1 ] down [ 2 ] left [ 3 ] right [ 4 ] } ;",
+      "firth.type.match-arm-mismatch", "up [ 1 1 ]", ["`down`, `left` and `right`"]⟩,
+    -- In a quotation that nothing runs, the stack below is not known.
+    ⟨option ++ ": g (forall ρ; ρ -- ρ) [ Option match { some [ prim + ] none [ prim text.len ] } ] drop ;",
+      "firth.type.match-arm-input", "none [ prim text.len ]", ["`none` takes `Text`, and the arm `some` takes `Int`"]⟩,
+    ⟨option ++ ": g (forall ρ; ρ -- ρ) [ Option match { some [ drop 1 ] none [ 0 ] } ] drop ;",
+      "firth.type.undetermined-type-argument", "Option match", ["which type the `T` of `Option` in `Option match`"]⟩,
+    -- An arm that takes the matched value off, which the match has done.
+    ⟨color ++ ": g ( c:Color -- n:Int ) Color match { red [ drop 1 ] green [ drop 2 ] blue [ drop 3 ] } ;",
+      "firth.type.match-arm-input", "drop", ["`drop` in the arm `red`", "already taken its value off"]⟩,
+    ⟨c "Color match { red [ drop 1 ] green [ drop 2 ] blue [ drop 3 ] }",
+      "firth.type.match-arm-input", "drop", ["`drop` in the arm `red`", "already taken its value off"]⟩,
+    ⟨option ++ ": g ( o:Option Int -- n:Int ) Option match { some [ prim + ] none [ drop 0 ] } ;",
+      "firth.type.match-arm-input", "prim +", ["in the arm `some`"]⟩,
+    -- A value that must be used once lies on top of the one to match.
+    ⟨color ++ ": g (forall ρ; ρ w:World^linear c:Color -- ρ w:World^linear n:Int) swap Color match { red [ 1 ] green [ 2 ] blue [ 3 ] } ;",
+      "firth.type.match-not-variant", "Color match", ["must be used exactly once", "with `swap`"]⟩,
+    ⟨color ++ ": g (forall ρ; ρ c:Color h:[ ρ n:Int -- ρ n:Int ]^linear -- ρ n:Int) Color match { red [ 1 ] green [ 2 ] blue [ 3 ] } ;",
+      "firth.type.match-not-variant", "Color match", ["must be used exactly once"]⟩,
+    -- A match in an arm.
+    ⟨color ++ option ++ ": g (forall ρ; ρ c:Color o:Option Color -- ρ n:Int) Option match { some [ swap drop Color match { red [ 1 ] green [ true ] blue [ 3 ] } ] none [ drop 0 ] } ;",
+      "firth.type.match-arm-mismatch", "green [ true ]", ["the arm `green` leaves"]⟩,
     ⟨item ++ option ++ ": g (forall ρ; ρ i:Item -- ρ n:Int) Option match { some [ ] none [ 0 ] } ;",
       "firth.type.match-not-variant", "Option match", ["type `Item`, not `Option`"]⟩,
     ⟨option ++ ": g ( -- n:Int ) Option match { some [ ] none [ 0 ] } ;", "firth.type.match-not-variant", "Option match", ["the stack is empty"]⟩,
@@ -271,7 +301,7 @@ private def runRefusalTests : IO Unit := do
             if !contains (report.message ++ " " ++ report.hint) part then
               fail s!"the report on {refusal.source}\ndoes not say {part}: {report.message}\n{report.hint}"
           -- A name only the compiler writes must not reach an author.
-          if contains (report.message ++ report.hint) "#" || contains (report.message ++ report.hint) "node." then
+          if contains (report.message ++ report.hint) "#" || contains (report.message ++ report.hint) "?t" || contains (report.message ++ report.hint) "node." then
             fail s!"an internal name in the report on {refusal.source}: {report.message}\n{report.hint}"
       | _ => fail s!"{reports.length} reports on {refusal.source}: {repr reports}"
   -- Every fault of the declarations is reported at once, in source order, and no word is
@@ -337,10 +367,13 @@ private def runEditTests : IO Unit := do
     | .ok _ => pure ()
     | .error reports => fail s!"the edit a hint shows is refused: {edited}\n{repr reports}"
 
-/-- The match of `Color` in the kernel: the last case is tested first and the
-first is what is left. -/
+/-- One test of a match in the kernel: whether the case comes before `middle`. -/
+private def halved (type : String) (middle : Nat) (before others : String) : String :=
+  s!"dup prim:node.case[{type}] {middle} prim:< [ {before} ] [ {others} ] if"
+
+/-- The match of `Color` in the kernel, by hand. -/
 private def colorMatch (red green blue : String) : String :=
-  s!"dup prim:node.case[Color] 2 prim:= [ drop {blue} ] [ dup prim:node.case[Color] 1 prim:= [ drop {green} ] [ drop {red} ] if ] if"
+  s!"dup prim:node.case[Color] 1 prim:< [ drop {red} ] [ dup prim:node.case[Color] 2 prim:< [ drop {green} ] [ drop {blue} ] if ] if"
 
 private def runLoweringTests : IO Unit := do
   let one (text : String) (expected : String) : IO Unit := do
@@ -361,7 +394,19 @@ private def runLoweringTests : IO Unit := do
   for arms in ["red [ 10 ] green [ 20 ] blue [ 30 ]", "blue [ 30 ] red [ 10 ] green [ 20 ]"] do
     one (color ++ s!": f (forall ρ; ρ c:Color -- ρ n:Int) Color match \{ {arms} } ;") (colorMatch "10" "20" "30")
   one (option ++ ": f (forall ρ; ρ o:Option Int -- ρ n:Int) Option match { none [ 0 ] some [ 1 prim + ] } ;")
-    "dup prim:node.case[Option(Int)] 1 prim:= [ drop 0 ] [ prim:node.get[Option(Int),0,0] 1 prim:+ ] if"
+    "dup prim:node.case[Option(Int)] 1 prim:< [ prim:node.get[Option(Int),0,0] 1 prim:+ ] [ drop 0 ] if"
+  -- The trees of 4, 5 and 7 cases, by hand: each half, and then each half of
+  -- that. The arm of case `ci` leaves `1i`, whatever order the arms are in.
+  let a (index : Nat) := s!"drop 1{index}"
+  for (count, tree) in [
+      (4, halved "Vt" 2 (halved "Vt" 1 (a 0) (a 1)) (halved "Vt" 3 (a 2) (a 3))),
+      (5, halved "Vt" 2 (halved "Vt" 1 (a 0) (a 1)) (halved "Vt" 3 (a 2) (halved "Vt" 4 (a 3) (a 4)))),
+      (7, halved "Vt" 3 (halved "Vt" 1 (a 0) (halved "Vt" 2 (a 1) (a 2)))
+        (halved "Vt" 5 (halved "Vt" 4 (a 3) (a 4)) (halved "Vt" 6 (a 5) (a 6))))] do
+    let cases := List.range count
+    for order in [cases, cases.reverse, cases.drop 2 ++ cases.take 2, cases.filter (· % 2 == 1) ++ cases.filter (· % 2 == 0)] do
+      let arms := " ".intercalate (order.map fun index => s!"c{index} [ 1{index} ]")
+      one s!"variant Vt \{ {" ".intercalate (cases.map (s!"c{·}"))} } : f (forall ρ; ρ v:Vt -- ρ n:Int) Vt match \{ {arms} } ;" tree
   -- `V.is-c` takes the value and compares its case.
   one (color ++ ": f (forall ρ; ρ c:Color -- ρ b:Bool) Color.is-red ;") "prim:node.case[Color] 0 prim:="
   one (color ++ ": f (forall ρ; ρ c:Color -- ρ b:Bool) Color.is-blue ;") "prim:node.case[Color] 2 prim:="
@@ -369,7 +414,7 @@ private def runLoweringTests : IO Unit := do
   -- A name in braces, by hand once (its last use is brought up with `swap`, as
   -- `spec/surface/syntax.md` section 5.1 has it) and then beside the `locals` it means.
   one (option ++ ": f (forall ρ; ρ o:Option Int -- ρ n:Int) Option match { some { x } [ x x prim * ] none [ 0 ] } ;")
-    "dup prim:node.case[Option(Int)] 1 prim:= [ drop 0 ] [ prim:node.get[Option(Int),0,0] dup swap prim:* ] if"
+    "dup prim:node.case[Option(Int)] 1 prim:< [ prim:node.get[Option(Int),0,0] dup swap prim:* ] [ drop 0 ] if"
   for (body, effect) in
       [ ("x x prim *", "o:Option Int -- ρ n:Int"), ("", "o:Option Int -- ρ"), ("k x prim -", "k:Int o:Option Int -- ρ n:Int"),
         ("[ x k prim + ] call", "k:Int o:Option Int -- ρ n:Int") ] do
@@ -384,10 +429,10 @@ private def runLoweringTests : IO Unit := do
   one (option ++ ": f (forall ρ; ρ -- ρ o:Option (Seq Int)) Option.none ;") "prim:node.make[Option(Seq(Int)),1]"
   -- A match in a quotation and in an arm, and one below which the world lies.
   one (option ++ ": f (forall ρ; ρ o:Option (Option Int) -- ρ n:Int) [ Option match { some [ Option match { some [ ] none [ 1 ] } ] none [ 2 ] } ] call ;")
-    ("[ dup prim:node.case[Option(@Option(Int))] 1 prim:= [ drop 2 ] [ prim:node.get[Option(@Option(Int)),0,0] " ++
-      "dup prim:node.case[Option(Int)] 1 prim:= [ drop 1 ] [ prim:node.get[Option(Int),0,0] ] if ] if ] call")
+    ("[ dup prim:node.case[Option(@Option(Int))] 1 prim:< [ prim:node.get[Option(@Option(Int)),0,0] " ++
+      "dup prim:node.case[Option(Int)] 1 prim:< [ prim:node.get[Option(Int),0,0] ] [ drop 1 ] if ] [ drop 2 ] if ] call")
   one (option ++ ": f (forall ρ; ρ w:World^linear o:Option Int -- ρ w:World^linear) Option match { some [ drop ] none [ ] } ;")
-    "dup prim:node.case[Option(Int)] 1 prim:= [ drop ] [ prim:node.get[Option(Int),0,0] drop ] if"
+    "dup prim:node.case[Option(Int)] 1 prim:< [ prim:node.get[Option(Int),0,0] drop ] [ drop ] if"
   -- An arm sees the locals around the match. What erasure makes of them is
   -- its own matter, so the words need only be accepted.
   for text in
@@ -490,6 +535,23 @@ private def runSizeTests : IO Unit := do
   let nested (depth : Nat) : String :=
     let type := (List.range (depth - 1)).foldl (fun type _ => s!"Option ({type})") "Option Int"
     option ++ s!"record Dp \{ x:{type} y:Int }\n{f}"
+  -- A match halves its cases, so its depth and what `locals` capture at each
+  -- level grow with the logarithm of their number.
+  let matched (count : Nat) (names : List String) : String :=
+    let arms := " ".intercalate ((List.range count).map fun index =>
+      s!"c{index} [ {" ".intercalate names} {" ".intercalate (names.drop 1 |>.map fun _ => "prim +")} {index}{if names.isEmpty then "" else " prim +"} ]")
+    let on := s!"Op match \{ {arms} }"
+    s!"variant Op \{ {" ".intercalate ((List.range count).map (s!"c{·}"))} }\n: f (forall ρ; ρ {" ".intercalate (names.map (s!"{·}:Int"))} op:Op -- ρ n:Int) " ++
+      (if names.isEmpty then on else s!"locals \{ {" ".intercalate names} op } \{ op {on} }") ++ " ;"
+  each "a match on 100 cases" (matched 100 []) []
+  each "a match on 100 cases with 4 locals" (matched 100 ["va", "vb", "vc", "vd"]) []
+  -- Nothing inside a match may be deeper than the compiler takes it.
+  expectEq maxQuotationNesting Firth.Compiler.Target.maxNesting "the deepest nesting"
+  let inside (depth : Nat) : String :=
+    let body := (List.range (depth - 1)).foldl (fun body _ => s!"[ {body} ] call") "1"
+    option ++ s!": f (forall ρ; ρ o:Option Int -- ρ n:Int) Option match \{ some [ drop {body} ] none [ 0 ] } ;"
+  each "quotations 32 deep in a match" (inside 32) []
+  each "quotations 33 deep in a match" (inside 33) ["firth.type.match-nesting"]
   each "a field nested 32 deep" (nested 32) []
   each "a field nested 33 deep" (nested 33) ["firth.type.type-size"]
 

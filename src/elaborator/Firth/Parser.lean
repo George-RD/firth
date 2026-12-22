@@ -171,12 +171,14 @@ structure ImportDecl where
 
 /-- A `match` in a body that has been written as `if`s: its type, where
 `V match` is written, and each arm's case and place, in the order the type
-declares its cases. For reports. -/
+declares its cases. `bodies` are what the arms run on the matched value, in
+the same order. For reports. -/
 structure MatchInfo where
   type : String
   keyword : Span
   span : Span
   arms : List (String × Span)
+  bodies : List (List Item) := []
   deriving Repr, BEq
 
 structure WordDefinition where

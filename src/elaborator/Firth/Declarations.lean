@@ -427,32 +427,38 @@ private def armsFault (type : DeclaredType) (written : LocatedName)
         | [only] => some s!"{written.name}.is-{only.name}"
         | _ => none } else none
 
-/-- The `if`s a `match` means (`dec.declared-data`): the last case declared
-is tested first and the first case is what is left. Each arm runs on the
-value, and takes the payload out of it or drops it.
+/-- What an arm runs on the matched value: it takes the payload out of it or
+drops it, and then its body. -/
+private def armItems (type : DeclaredType) («case» : DeclaredCase) (arm : MatchArm (List Item)) : List Item :=
+  (if case.fields.isEmpty then .atom "drop" arm.span
+    else .word (payloadWord type.key case.name.name) arm.span) :: arm.body
 
-    dup V#case n prim = [ ARMₙ ] [ dup V#case n-1 prim = … [ ARM₀ ] if ] if
+/-- The `if`s a `match` means (`dec.data-and-match-syntax`): a tree that halves
+the cases, in the order the type declares them, until one is left. With the
+cases from `first` on, and `middle` the first of the later half:
 
-An `if` has the span of the arm that it runs when its test holds, and the
-quotation of the tests after it the span of the next arm; the first test has
-the span of `V match`. So an error at any of them is told apart from the
-others, and from the author's own words. -/
-private def matchItems (type : DeclaredType) (arms : List (DeclaredCase × MatchArm (List Item)))
-    (keyword : Span) : List Item :=
-  let enter («case» : DeclaredCase) (span : Span) : Item :=
-    if case.fields.isEmpty then .atom "drop" span else .word (payloadWord type.key case.name.name) span
-  match arms.zipIdx with
+    dup V#case middle prim < [ the cases before it ] [ the others ] if
+
+So a match on n cases nests, and tests, about log₂ n deep. The first test has
+the span of `V match` and its `if` the span of the whole match; every other
+test and `if` has the span of its `middle` arm, which is the middle of no
+other. An error at any of them is so told apart from the author's own words. -/
+private partial def matchItems (type : DeclaredType) (arms : List (MatchArm (List Item) × List Item))
+    (test whole : Span) (first : Nat := 0) : List Item :=
+  match arms with
   | [] => []
-  | ((first, firstArm), _) :: rest =>
-      let (items, _) := rest.foldl (init := (enter first firstArm.span :: firstArm.body, firstArm.span))
-        fun (others, othersSpan) ((«case», arm), index) =>
-          let span := arm.span
-          let test := if index + 1 == arms.length then keyword else span
-          ([.atom "dup" test, .word (caseWord type.key) test,
-            .literal { span := test, value := .integer index } test, .primitive "=" test,
-            .quotation (enter case span :: arm.body) arm.bodySpan, .quotation others othersSpan, .atom "if" span],
-           span)
-      items
+  | [(_, items)] => items
+  | _ =>
+      let half := arms.length / 2
+      let side (arms : List (MatchArm (List Item) × List Item)) (first : Nat) : Item :=
+        match arms with
+        | [(arm, items)] => .quotation items arm.bodySpan
+        | _ =>
+            let at_ := ((arms[arms.length / 2]?).map (·.1.span)).getD whole
+            .quotation (matchItems type arms at_ at_ first) at_
+      [.atom "dup" test, .word (caseWord type.key) test,
+        .literal { span := test, value := .integer (first + half) } test, .primitive "<" test,
+        side (arms.take half) first, side (arms.drop half) (first + half), .atom "if" whole]
 
 /-- `items` with every `match` written as `if`s, and what each was. -/
 partial def writeMatches (types : List DeclaredType) :
@@ -472,15 +478,16 @@ partial def writeMatches (types : List DeclaredType) :
                         actual := some name.name, cause := .validation }
             if let some error := armsFault type name arms keyword then throw error
             let mut found : List MatchInfo := []
-            let mut bodies : List (DeclaredCase × MatchArm (List Item)) := []
+            let mut written : List (DeclaredCase × MatchArm (List Item) × List Item) := []
             for «case» in type.cases do
               if let some arm := arms.find? (·.caseName.name == case.name.name) then
                 let (body, inside) ← writeMatches types arm.body
                 found := found ++ inside
-                bodies := bodies ++ [(case, { arm with body })]
-            pure (matchItems type bodies keyword,
+                written := written ++ [(case, arm, armItems type «case» { arm with body })]
+            pure (matchItems type (written.map (·.2)) keyword span,
               { type := type.key, keyword, span
-                arms := bodies.map fun («case», arm) => (case.name.name, arm.span) } :: found)
+                arms := written.map fun («case», arm, _) => (case.name.name, arm.span)
+                bodies := written.map fun (_, _, items) => items } :: found)
         | other => pure ([other], [])
       let (rest, others) ← writeMatches types rest
       pure (written ++ rest, found ++ others)
@@ -489,18 +496,27 @@ partial def writeMatches (types : List DeclaredType) :
 inductive MatchReason where
   /-- The value is not of the match's type. `none` when there is none. -/
   | notVariant (actual : Option AType)
+  /-- The value on top is one that must be used exactly once. -/
+  | onLinear
   /-- One arm leaves another stack than the arms `others`, which agree. -/
   | leaves (others : List String) (this that : AStack)
   /-- One arm changes the depth of the stack by another number of values than
   the arms `others` do. The payload is not counted: what each changes is
   what its body leaves less what it takes from below it. -/
   | depth (others : List String) (this that : Int)
-  /-- The arms `arms` take a stack that is not there. Each stack has the
-  match's value on top. -/
-  | takes (arms : List String) (needed present : AStack)
+  /-- One arm takes other values than the arms `others`, in a place where the
+  stack below the match is not known. Each stack has the match's value on
+  top. -/
+  | takes (others : List String) (this that : AStack)
+  /-- The operation `operation` of an arm finds no value on the stack. -/
+  | short (operation : String)
   /-- An arm uses a value that must be used exactly once and that it can only
   have from a local or a parameter: `name`, when it is known. -/
   | captures (name : Option String)
+  /-- The arms do not agree, and nothing more is known. -/
+  | unlike
+  /-- The match has too many quotations inside each other. -/
+  | nesting
   deriving Repr, BEq
 
 structure MatchFault where
@@ -513,59 +529,74 @@ structure MatchFault where
 
 def MatchFault.code (fault : MatchFault) : String :=
   match fault.reason with
-  | .notVariant _ => "firth.type.match-not-variant"
-  | .leaves .. | .depth .. => "firth.type.match-arm-mismatch"
-  | .takes .. => "firth.type.match-arm-input"
+  | .notVariant _ | .onLinear => "firth.type.match-not-variant"
+  | .leaves .. | .depth .. | .unlike => "firth.type.match-arm-mismatch"
+  | .takes .. | .short _ => "firth.type.match-arm-input"
   | .captures _ => "firth.linearity.match-arm-capture"
+  | .nesting => "firth.type.match-nesting"
 
-/-- The arm whose `if` is at `span`, with its match and the names of the arms
-that `if` runs when its test fails. -/
-private def armAt (matches_ : List MatchInfo) (span : Span) : Option (MatchInfo × String × List String) :=
-  matches_.findSome? fun info => info.arms.zipIdx.findSome? fun ((name, at_), index) =>
-    if at_ == span then some (info, name, (info.arms.take index).map (·.1)) else none
+def Span.contains (outer inner : Span) : Bool :=
+  outer.start.offset ≤ inner.start.offset && inner.stop.offset ≤ outer.stop.offset
+
+/-- `items` with the `if`s of the match `info`, where they are, replaced by
+`new`. -/
+partial def replaceMatch (info : MatchInfo) (new : List Item) : List Item → List Item
+  | [] => []
+  | item :: rest =>
+      if rest.length ≥ 6 && (rest[5]?.any fun last => last == .atom "if" info.span) then new ++ rest.drop 6 else
+      (match item with
+        | .quotation items span => .quotation (replaceMatch info new items) span
+        | .locals names items span => .locals names (replaceMatch info new items) span
+        | item => item) :: replaceMatch info new rest
+
+/-- The match with an `if` at `span`. -/
+def matchAt (matches_ : List MatchInfo) (span : Span) : Option MatchInfo :=
+  matches_.find? fun info => info.span == span || info.arms.any (·.2 == span)
 
 /-- Where the payload is counted, an arm with one leaves it to its body. -/
 private def armDepth (effect : Nat × Nat) : Int := (effect.2 : Int) - (effect.1 : Int) + 1
 
-/-- An erasure error at a part of a `match` the author did not write. -/
-def matchErasureFault (matches_ : List MatchInfo) : ErasureError → Option MatchFault
-  | .branchShape span onTrue onFalse .. => do
-      let (info, arm, others) ← armAt matches_ span
-      some { type := info.type, arm := some arm, primary := span
-             reason := .depth others (armDepth onTrue) (armDepth onFalse) }
+/-- An erasure error at the value of a match, or at a local that two of its
+arms share. -/
+def matchValueFault (matches_ : List MatchInfo) : ErasureError → Option MatchFault
   | .effectUnderflow _ span .. | .missingStackValue span _ | .hiddenLocal _ span => do
       let info ← matches_.find? (·.keyword == span)
       some { type := info.type, primary := span, reason := .notVariant none }
+  | .linearCopy _ span none _ => do
+      let info ← matches_.find? (·.keyword == span)
+      some { type := info.type, primary := span, reason := .onLinear }
   -- A linear local used once in each of two arms of one match.
   | .linearCopy name span (some first) _ => matches_.findSome? fun info => do
-      let within (at_ : Span) := info.arms.find? fun (_, arm) =>
-        arm.start.offset ≤ at_.start.offset && at_.stop.offset ≤ arm.stop.offset
-      let (one, _) ← within first
-      let (other, _) ← within span
+      let (one, at_) ← info.arms.find? fun (_, arm) => arm.contains first
+      let (other, otherAt) ← info.arms.find? fun (_, arm) => arm.contains span
       if one == other then none
-      else some { type := info.type, arm := some other, primary := span, reason := .captures (some name) }
+      else some { type := info.type, reason := .captures (some name)
+                  arm := some (if at_.start.offset < otherAt.start.offset then one else other)
+                  primary := if at_.start.offset < otherAt.start.offset then at_ else otherAt }
   | _ => none
 
-/-- A checker error at a part of a `match` the author did not write. -/
-def matchTypeFault (matches_ : List MatchInfo) (diagnostic : StackEffect.Diagnostic) : Option MatchFault :=
-  match matches_.find? (·.keyword == diagnostic.primary) with
-  | some info =>
-      let actual := (diagnostic.actual.getD diagnostic.state)
-      let top := match actual with
-        | .snoc _ value => some value
-        | _ => none
-      some { type := info.type, primary := diagnostic.primary, reason := .notVariant top }
-  | none => do
-      let (info, arm, others) ← armAt matches_ diagnostic.primary
-      let fault (reason : MatchReason) : MatchFault :=
-        { type := info.type, arm := some arm, primary := diagnostic.primary, reason }
-      match diagnostic.branchOutputs, diagnostic.branchInput with
-      | some (this, that), _ => some (fault (.leaves others this that))
+/-- A checker error at the value of a match. -/
+def matchValueTypeFault (matches_ : List MatchInfo) (diagnostic : StackEffect.Diagnostic) : Option MatchFault := do
+  let info ← matches_.find? (·.keyword == diagnostic.primary)
+  let fault (reason : MatchReason) : MatchFault := { type := info.type, primary := diagnostic.primary, reason }
+  if diagnostic.typeArgument.isSome then none
+  else if diagnostic.code.startsWith "firth.linearity." then some (fault .onLinear)
+  else some <| fault <| .notVariant <| match diagnostic.actual.getD diagnostic.state with
+    | .snoc _ value => some value
+    | _ => none
+
+/-- How the two arms of an `if` that stands for a match disagree: the true
+one against `others`, by the erasure error or the checker's at that `if`. -/
+def armsReason (others : List String) : ErasureError ⊕ StackEffect.Diagnostic → MatchReason
+  | .inl (.branchShape _ onTrue onFalse ..) => .depth others (armDepth onTrue) (armDepth onFalse)
+  | .inl _ => .unlike
+  | .inr diagnostic => match diagnostic.branchOutputs, diagnostic.branchInput with
+      | some (this, that), _ => .leaves others this that
+      -- `state` is the stack one branch takes, for want of another.
       | none, some (onTrue, takes) =>
-          some (fault (.takes (if onTrue then [arm] else others) takes diagnostic.state))
+          if onTrue then .takes others takes diagnostic.state else .takes others diagnostic.state takes
       | none, none =>
-          if diagnostic.code == "firth.linearity.usage-mismatch" then
-            some (fault (.captures diagnostic.linearQuotations.head?))
-          else none
+          if diagnostic.code == "firth.linearity.usage-mismatch" then .captures diagnostic.linearQuotations.head?
+          else .unlike
 
 end Firth.Elaborator

@@ -1,4 +1,5 @@
 import elaborator.Firth.Declarations
+import elaborator.Firth.Pipeline
 
 /-!
 What an author reads about `record`, `variant` and `match`
@@ -10,7 +11,7 @@ a form another language uses, such as `match x { ... }`.
 namespace Firth.Agent
 
 open Firth.Elaborator (ParseError MatchFault)
-open Firth.Elaborator.StackEffect (AType AStack renderType renderStack stackValues)
+open Firth.Elaborator.StackEffect (AType AStack renderType renderTypes renderStack stackValues)
 
 /-- Names in backticks, as a reader would list them. -/
 private def names (list : List String) : String :=
@@ -293,7 +294,6 @@ def matchExplanation (word : String) (fault : MatchFault) : String × String :=
   let inWord := if word.isEmpty then "" else s!" in `{word}`"
   let type := fault.type
   let arm := fault.arm.getD "?"
-  let sentence (text : String) : String := text.capitalize
   let same := "Every arm must leave the same number of values, of the same types, whatever the case."
   let leaves (arms : List String) : String := if arms.length == 1 then "leaves" else "leave"
   match fault.reason with
@@ -316,25 +316,37 @@ def matchExplanation (word : String) (fault : MatchFault) : String × String :=
         else s!"{values (-count).toNat} fewer than it started with"
       (s!"The arms of `{type} match`{inWord} leave different numbers of values: {armList [arm]} ends with {change this}, and {armList others} with {change that}.",
         s!"{same} The count starts when the matched value has been taken off the stack, before the payload is put on it, so an arm that does not use its payload must `drop` it, unless it names it in braces: an unused name is dropped at the end of the body.")
-  | .takes arms needed present =>
+  | .takes others this that =>
       let top (stack : AStack) : Option AType := (stackValues stack).1.getLast?
       let below (stack : AStack) : List AType := (stackValues stack).1.dropLast
-      let text (values : List AType) := if values.isEmpty then "nothing" else s!"`{" ".intercalate (values.map renderType)}`"
-      match top needed, top present with
+      let text (values : List AType) := if values.isEmpty then "nothing" else s!"`{renderTypes values}`"
+      let verb (one several : String) := if others.length == 1 then one else several
+      match top this, top that with
       | some (.con one takes _), some (.con other has _) =>
           if one == other && takes != has && takes.length == has.length then
-            (s!"{sentence (armList arms)} of `{type} match`{inWord} {if arms.length == 1 then "uses" else "use"} the payload as if the value were `{renderType (.con one takes .many)}`, but it is `{renderType (.con other has .many)}`.",
-              "Check what the body does with the payload, which is on top of the stack when it starts.")
-          else beneath arms (text (below needed)) (text (below present))
-      | _, _ => beneath arms (text (below needed)) (text (below present))
+            (s!"The arms of `{type} match`{inWord} take different payloads: {armList [arm]} uses the value as `{renderType (.con one takes .many)}`, and {armList others} {verb "uses" "use"} it as `{renderType (.con other has .many)}`.",
+              "The payload is on top of the stack when a body starts. Every arm has to use the value at one type.")
+          else beneath others (text (below this)) (text (below that)) (verb "takes" "take")
+      | _, _ => beneath others (text (below this)) (text (below that)) (verb "takes" "take")
+  | .short operation =>
+      (s!"`{operation}` in {armList [arm]} of `{type} match`{inWord} has no value to take: the stack is empty there.",
+        s!"The match has already taken its value off the stack, so an arm does not `drop` it. An arm starts with the stack that was below the value, and with the payload on top when its case holds one.")
+  | .unlike =>
+      (s!"The arms of `{type} match`{inWord} do not all take the same values from the stack and leave the same ones.", same)
+  | .onLinear =>
+      (s!"`{type} match`{inWord} is not on a value of `{type}`: the value on top of the stack is one that must be used exactly once, such as the world.",
+        s!"`{type} match` takes a value of the variant `{type}` from the top of the stack. Put that value above the other one, for example with `swap`. Every arm then starts with the other one on the stack.")
+  | .nesting =>
+      (s!"`{type} match`{inWord} has quotations nested more than {Firth.Elaborator.maxQuotationNesting} deep around or inside it, which is the most a compiled word can have.",
+        "Each `[ ... ]` is one level, `locals` and a match add some, and an arm that itself matches adds its own. Move the body of an arm, or the code around the match, to a word of its own.")
   | .captures name =>
       let value := (name.map (s!"`{·}`")).getD "a value"
       (s!"The arms of `{type} match`{inWord} cannot take {value} from a local: it must be used exactly once.",
         "Leave it on the stack under the matched value and out of the `locals` around the match. Every arm then starts with it there, under the payload, and uses it once.")
 where
-  beneath (arms : List String) (needed present : String) : String × String :=
+  beneath (others : List String) (this that verb : String) : String × String :=
     let inWord := if word.isEmpty then "" else s!" in `{word}`"
-    (s!"{(armList arms).capitalize} of `{fault.type} match`{inWord} {if arms.length == 1 then "takes" else "take"} {needed} from below the matched value, where the stack holds {present}.",
-      "Every arm starts with the stack that was below the matched value, with the case's payload on top. Check what the body takes against that, and its order.")
+    (s!"The arms of `{fault.type} match`{inWord} take different values from below the matched value: {armList [fault.arm.getD "?"]} takes {this}, and {armList others} {verb} {that}.",
+      "Every arm starts with the stack that was below the matched value, with the case's payload on top. Check what each body takes against that, and its order.")
 
 end Firth.Agent
