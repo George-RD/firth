@@ -72,10 +72,10 @@ a program"; this record says what was chosen and why.
 
 ## Consequences
 
-- The Lean target semantics does not have the primitives and still leaves
-  `World` out of the final stack. No compiled program reaches either
-  difference until source can name `World` (stage IO-4), and stage IO-3 closes
-  both (`todo.world-io`).
+- The Lean target semantics has the same primitives and keeps the `World` in
+  the final stack (stage IO-3 of `todo.world-io`). Its `World` carries the
+  state, where the VM's is a marker for the host's. A failing host has no
+  counterpart there.
 - Agreement with the reference is claimed for a scripted host. The real one is
   trusted (`specs/tcb-boundary.toml`, part `rust-vm-real-host`).
 

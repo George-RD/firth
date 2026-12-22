@@ -13,7 +13,7 @@ open Firth.Compiler.Target Firth.Compiler.TargetSemantics
 def render : Value → String
   | .int value => toString value
   | .bool value => toString value
-  | .world => "world"
+  | .world _ => "world"
   | .quotation .. => "quotation"
   | .primitiveValue 4 bytes => s!"text{bytes.data.toList}"
   | .primitiveValue tag bytes => s!"primitive{tag}:{bytes.size}"
@@ -57,8 +57,6 @@ def runMain (code : List Instruction) (stack : List Value := []) (fuel : Nat := 
 #guard runMain [.pushLiteral (.int 7), .pushLiteral (.int 0), .prim "divInt"] ==
   "primitive-fault [7, 0] 3/3"
 
--- The I/O primitives are not in the target's registry yet (`todo.world-io`).
-#guard runMain [.prim "ioReadLine"] (stack := [.world]) == "unknown-primitive [world] 0/0"
 #guard runMain [.prim "noSuchPrimitive"] == "unknown-primitive [] 0/0"
 
 -- An unknown word is charged as an instruction but not as an entry.
@@ -131,13 +129,145 @@ def runMain (code : List Instruction) (stack : List Value := []) (fuel : Nat := 
 -- A text primitive given another kind of value is a type fault, not charged.
 #guard runMain [.pushLiteral (.int 1), .prim "textLen"] == "type-fault [1] 1/1"
 
--- A `World` threaded through `quote call` is moved, not copied, and is
--- removed from the reported stack.
-#guard runMain [.quote, .call] (stack := [.world]) == "halted [] 3/2"
+/-! ### The outside world
+
+Text in these is ASCII: `a` is 97, `b` 98, `c` 99, newline 10, `\r` 13. -/
+
+/-- Input `a\n`, `b\r\n`, `c` with no newline; arguments `x` and the empty
+text; a file `a` holding `hi`, a read-only file `b`, an unreadable `d`. -/
+def outside : Firth.World.State :=
+  { stdin := [97, 10, 98, 13, 10, 99]
+    args := [[120], []]
+    files := [([97], { contents := some [104, 105], writable := true }),
+      ([98], { contents := some [111], writable := false }),
+      ([100], { contents := none, writable := true })]
+    stdout := [], stderr := [] }
+
+def stateAfter : Outcome → List Firth.World.State
+  | .halted stack _ => stackWorlds stack
+  | .trapped _ machine => machineWorlds machine
+  | .outOfBound _ => []
+
+/-- Runs `code` over `world`, and states the summary and every state left. -/
+def runOver (code : List Instruction) (world : Firth.World.State := outside) (fuel : Nat := 1000) :
+    String × List Firth.World.State :=
+  let outcome := execute [word "main" code] "main" [.world world] fuel
+  (summary outcome, stateAfter outcome)
+
+-- One line, its newline kept, and what is left unread.
+#guard runOver [.prim "ioReadLine"] ==
+  ("halted [world, text[97, 10], true] 1/1", [{ outside with stdin := [98, 13, 10, 99] }])
+-- `\r` is an ordinary byte, and the last line needs no newline. Reading on at
+-- the end of input gives the empty text and `false`, and faults nothing.
+#guard runOver [.prim "ioReadLine"] { outside with stdin := [98, 13, 10, 99] } ==
+  ("halted [world, text[98, 13, 10], true] 1/1", [{ outside with stdin := [99] }])
+#guard runOver [.prim "ioReadLine"] { outside with stdin := [99] } ==
+  ("halted [world, text[99], true] 1/1", [{ outside with stdin := [] }])
+#guard runOver [.prim "ioReadLine"] { outside with stdin := [] } ==
+  ("halted [world, text[], false] 1/1", [{ outside with stdin := [] }])
+#guard runOver [.prim "ioReadLine"] { outside with stdin := [10] } ==
+  ("halted [world, text[10], true] 1/1", [{ outside with stdin := [] }])
+#guard runOver [.prim "ioReadAll"] ==
+  ("halted [world, text[97, 10, 98, 13, 10, 99]] 1/1", [{ outside with stdin := [] }])
+
+-- Writes append, each to its own stream.
+#guard runOver [.pushLiteral (txt [97]), .prim "ioWriteOut", .pushLiteral (txt [98]),
+    .prim "ioWriteErr", .pushLiteral (txt [99]), .prim "ioWriteOut"] ==
+  ("halted [world] 6/6", [{ outside with stdout := [97, 99], stderr := [98] }])
+
+-- Two arguments; an index outside 0 and 1 gives `false`, not a fault.
+#guard runOver [.prim "ioArgCount"] == ("halted [world, 2] 1/1", [outside])
+#guard runOver [.pushLiteral (.int 0), .prim "ioArg"] ==
+  ("halted [world, text[120], true] 2/2", [outside])
+#guard runOver [.pushLiteral (.int 1), .prim "ioArg"] ==
+  ("halted [world, text[], true] 2/2", [outside])
+#guard runOver [.pushLiteral (.int 2), .prim "ioArg"] ==
+  ("halted [world, text[], false] 2/2", [outside])
+#guard runOver [.pushLiteral (.int (-1)), .prim "ioArg"] ==
+  ("halted [world, text[], false] 2/2", [outside])
+
+-- Reading a file: there, unreadable, absent, and a name with a zero byte.
+#guard runOver [.pushLiteral (txt [97]), .prim "ioReadFile"] ==
+  ("halted [world, text[104, 105], true] 2/2", [outside])
+#guard runOver [.pushLiteral (txt [100]), .prim "ioReadFile"] ==
+  ("halted [world, text[], false] 2/2", [outside])
+#guard runOver [.pushLiteral (txt [101]), .prim "ioReadFile"] ==
+  ("halted [world, text[], false] 2/2", [outside])
+#guard runOver [.pushLiteral (txt [97, 0]), .prim "ioReadFile"] ==
+  ("halted [world, text[], false] 2/2", [outside])
+
+-- Writing a file takes the name, then the contents. It creates `c` between `b`
+-- and `d`; a read-only file and an empty name change nothing.
+#guard runOver [.pushLiteral (txt [99]), .pushLiteral (txt [33]), .prim "ioWriteFile"] ==
+  ("halted [world, true] 3/3", [{ outside with
+    files := [([97], { contents := some [104, 105], writable := true }),
+      ([98], { contents := some [111], writable := false }),
+      ([99], { contents := some [33], writable := true }),
+      ([100], { contents := none, writable := true })] }])
+#guard runOver [.pushLiteral (txt [98]), .pushLiteral (txt [33]), .prim "ioWriteFile"] ==
+  ("halted [world, false] 3/3", [outside])
+#guard runOver [.pushLiteral (txt []), .pushLiteral (txt [33]), .prim "ioWriteFile"] ==
+  ("halted [world, false] 3/3", [outside])
+
+-- An operand of another kind, or in the `World`'s place, is a type fault, not
+-- charged. The effects before a fault stay.
+#guard runOver [.pushLiteral (.int 1), .prim "ioWriteOut"] ==
+  ("type-fault [world, 1] 1/1", [outside])
+#guard runOver [.pushLiteral (txt [97]), .prim "ioWriteOut", .drop] ==
+  ("resource-fault [world] 2/2", [{ outside with stdout := [97] }])
+#guard runMain [.prim "ioReadLine"] == "stack-fault [] 0/0"
+#guard runMain [.pushLiteral (.int 1), .prim "ioReadLine"] == "type-fault [1] 1/1"
+
+-- `[…] dip` runs above a protected `World`, and gives it back.
+#guard runOver [.pushLiteral (.int 5), .swap, .pushQuote [.pushLiteral (.int 1), .prim "addInt"] [] [],
+    .dip] == ("halted [6, world] 6/6", [outside])
+-- A run that stops inside the `dip` still holds it: `[0 div] dip` over 7 faults.
+#guard runOver [.pushLiteral (.int 7), .swap, .pushQuote [.pushLiteral (.int 0), .prim "divInt"] [] [],
+    .dip] == ("primitive-fault [7, 0] 6/6", [outside])
+
+-- A `World` is neither copied nor discarded, not even by `pick`.
+#guard runOver [.dup] == ("resource-fault [world] 0/0", [outside])
+#guard runOver [.drop] == ("resource-fault [world] 0/0", [outside])
+#guard runOver [.pick 0] == ("resource-fault [world] 0/0", [outside])
+
+-- A `World` threaded through `quote call` is moved, not copied, and handed
+-- back on the final stack.
+#guard runOver [.quote, .call] == ("halted [world] 3/2", [outside])
 -- Duplicating the quotation that owns it is a resource fault, not charged.
-#guard runMain [.quote, .dup] (stack := [.world]) == "resource-fault [quotation] 1/1"
--- A linear value left at the end is a resource fault.
-#guard runMain [.quote] (stack := [.world]) == "resource-fault [quotation] 1/1"
+#guard runOver [.quote, .dup] == ("resource-fault [quotation] 1/1", [outside])
+-- Any other linear value left at the end is a resource fault.
+#guard runOver [.quote] == ("resource-fault [quotation] 1/1", [outside])
+-- An `if` whose branch captured it faults with both branches taken, and the
+-- machine still holds it: `true swap quote [] if`, then the other branch.
+#guard runOver [.pushLiteral (.bool true), .swap, .quote, .pushQuote [] [] [], .ifThenElse] ==
+  ("resource-fault [] 5/5", [outside])
+#guard runOver [.pushLiteral (.bool true), .swap, .quote, .pushQuote [] [] [], .swap,
+    .ifThenElse] == ("resource-fault [] 6/6", [outside])
+
+/-- Writes `a`, then goes `levels` calls deep, none of them last, and runs
+`bottom` there on the `World` alone. The machine is in `levels + 1` frames. -/
+def runDeep (bottom : List Instruction) (levels : Int) : String × List Firth.World.State :=
+  let sink := word "sink" [.dup, .pushLiteral (.int 0), .prim "eqInt",
+    .pushQuote (.drop :: bottom) [] [],
+    .pushQuote [.pushLiteral (.int 1), .prim "subInt", .callWord "sink",
+      .pushLiteral (.int 0), .drop] [] [], .ifThenElse]
+  let main := word "main" [.pushLiteral (txt [97]), .prim "ioWriteOut",
+    .pushLiteral (.int levels), .callWord "sink"]
+  let outcome := execute [main, sink] "main" [.world outside] 100000
+  (summary outcome, stateAfter outcome)
+
+-- `[] dip` over the `World`. `main` costs 5/4 with its entry, each level
+-- 10/9 and the bottom 9/9, and a level that returns 2/2 more. At 254 levels
+-- the quotation gets the last frame, 256: 5 + 2540 + 9 + 508 in total.
+#guard runDeep [.pushQuote [] [] [], .dip] 254 ==
+  ("halted [world] 3062/2807", [{ outside with stdout := [97] }])
+-- At 255 it is refused one. The `World` `dip` took is on no stack, and the
+-- machine still holds it, with what was written: 5 + 2550 + 9.
+#guard runDeep [.pushQuote [] [] [], .dip] 255 ==
+  ("resource-fault/call-depth-exceeded [] 2564/2308", [{ outside with stdout := [97] }])
+-- The same where `call` took a quotation that captured it.
+#guard runDeep [.quote, .call] 255 ==
+  ("resource-fault/call-depth-exceeded [] 2564/2308", [{ outside with stdout := [97] }])
 
 /-- `down ( n -- )`: `dup 0 = [drop] [1 - down] if`. Both the `if` and the
 recursive call are last in their code, so they are tail transfers. -/
