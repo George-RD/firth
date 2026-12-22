@@ -132,9 +132,12 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   much, `--fuel 1_000`, and closed standard output and standard error.
 - Met: `docs/getting-started.md` uses `firth check`, `firth run` and
   `firth test`.
-- Open: `firth build <file> -o <image>`. It needs a `firth-vm` change (an
-  image written from Lean, or the VM writing one from a compiled program),
-  which the VM work owns.
+- Met: `firth build <file> [--entry <word>] [-o <image>]` writes a program file
+  (`target-spec.md`, "Program file"): the image `firth run` makes, after two
+  lines that name the form and the entry. `firth run <image>` and `firth-vm
+  exec <image>` run it. It is for programs, words that take the `World`; a word
+  that runs on a stack is refused (64). Planted bad files and outputs that must
+  not be replaced are in `firthCliTest` (`builds`).
 - Met for `run`: `firth run` sends `"executor": "production"` with
   `--fuel` as `limits.steps` (default 100,000, so a run is bounded in
   steps), checks the production answer's shape (exactly the spec's members,
