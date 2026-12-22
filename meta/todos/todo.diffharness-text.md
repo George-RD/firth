@@ -9,8 +9,14 @@ created: 2026-12-15
 The differential harness (`src/diffharness/harness.py`) generates programs
 over integers and Booleans only. Its oracle threads one integer through each
 fragment, so it generates no `Seq Int`, `Seq Bool` or `Text` value, and no
-text or sequence primitive is ever run on generated inputs. The VM's seeded
-production-executor fuzzer generates no text values either.
+text or sequence primitive is ever run on generated inputs.
+
+The VM's seeded production-executor fuzzer (`tests_production_fuzz.rs`) does
+generate texts and sequences, and rejects the planted `UnguardedText` defect.
+It runs `.at`, `.slice`, `.concat`, `.lt`, `.to-bytes` and `.from-bytes` on
+texts, with indices and ranges that fault. It does not run `.len` or `.eq`, a
+slice other than 1 to 2, a `.from-bytes` that faults, or bytes above 127. It
+compares the two executors and has no oracle of its own.
 
 ## Acceptance criteria
 
@@ -24,7 +30,8 @@ production-executor fuzzer generates no text values either.
 - The VM's seeded production-executor fuzzer (`tests_production_fuzz.rs`)
   generates `Text` values and runs each text primitive on them, including
   the inputs that fault, and rejects the planted `UnguardedText` defect,
-  which is then no longer excluded from its planted-defect test.
+  which is then no longer excluded from its planted-defect test. (The defect
+  is rejected. The primitives and inputs named above are still missing.)
 - The oracle states each fragment's result from the documented meaning of
   the primitives, not from either host, and planted shared bugs (an
   off-by-one slice, a signed byte order, a wrapping `text.from-bytes`) are

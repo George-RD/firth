@@ -118,10 +118,19 @@ impl ProdMachine<'_, '_> {
         pc
     }
 
-    /// Counts the sequence and byte payload a copy of `slot` duplicated
-    /// (`ProductionReport::copied_bytes`).
-    fn copied(&mut self, slot: &ProdSlot) {
-        self.copied_bytes = self.copied_bytes.saturating_add(payload_bytes(slot));
+    /// A copy of the value at `index`, which shares its bytes and captures.
+    fn copy(&mut self, index: usize) -> ProdSlot {
+        #[cfg(test)]
+        if self.mutant == Some(ProductionMutant::CopiedBytes)
+            && let ProdSlot::Prim { tag, bytes } = &self.stack[index]
+        {
+            self.copied_bytes += bytes.len() as u64;
+            return ProdSlot::Prim {
+                tag: *tag,
+                bytes: Rc::new((**bytes).clone()),
+            };
+        }
+        self.stack[index].clone()
     }
 
     fn trap(&self, error: VmError) -> Halt {
@@ -246,7 +255,6 @@ impl ProdMachine<'_, '_> {
                     return Err(self.trap(VmError::InvalidLiteralEncoding));
                 };
                 let value = value.clone();
-                self.copied(&value);
                 self.room(1)?;
                 self.charge(1, true);
                 self.stack.push(value);
@@ -258,8 +266,7 @@ impl ProdMachine<'_, '_> {
                 self.ensure_many(top)?;
                 self.room(1)?;
                 self.charge(1, true);
-                let copy = self.stack[top].clone();
-                self.copied(&copy);
+                let copy = self.copy(top);
                 self.stack.push(copy);
             }
             ProdInstr::Drop => {
@@ -284,8 +291,7 @@ impl ProdMachine<'_, '_> {
                 self.ensure_many(index)?;
                 self.room(1)?;
                 self.charge(1, true);
-                let copy = self.stack[index].clone();
-                self.copied(&copy);
+                let copy = self.copy(index);
                 self.stack.push(copy);
             }
             ProdInstr::Roll(depth) => {
@@ -339,12 +345,12 @@ impl ProdMachine<'_, '_> {
                 self.charge(1, true);
                 let value = self.pop();
                 let linear = self.usage(&value) == Usage::Linear;
-                self.stack.push(ProdSlot::Dyn(Box::new(DynQuote {
-                    segments: vec![Segment {
+                self.stack.push(ProdSlot::Dyn(Rc::new(DynQuote {
+                    segments: with_room(Segment {
                         range: QUOTE_RANGE,
                         base: 0,
-                    }],
-                    captures: vec![value],
+                    }),
+                    captures: with_room(value),
                     linear,
                 })));
             }
@@ -409,7 +415,6 @@ impl ProdMachine<'_, '_> {
         }
         self.charge(1, true);
         let slot = self.code.push_quote(id);
-        self.copied(&slot);
         self.stack.push(slot);
         Ok(())
     }
@@ -447,7 +452,19 @@ impl ProdMachine<'_, '_> {
         }
         #[cfg(test)]
         let last = last || self.mutant == Some(ProductionMutant::AlwaysMove);
-        let moved = last || matches!(slot, ProdSlot::World) || self.usage(slot) == Usage::Linear;
+        let linear = matches!(slot, ProdSlot::World) || self.usage(slot) == Usage::Linear;
+        let moved = last || linear;
+        // A linear value is never copied. A quotation that owns one is held
+        // once always, so this is a bug in the executor if it is reached, and
+        // the run stops rather than go on with two.
+        if linear
+            && frame
+                .quote
+                .as_ref()
+                .is_some_and(|quote| Rc::strong_count(quote) > 1)
+        {
+            return Err(self.trap(VmError::ResourceFault));
+        }
         self.room(1)?;
         #[cfg(test)]
         let kernel = self.mutant == Some(ProductionMutant::ChargedCapture);
@@ -457,15 +474,18 @@ impl ProdMachine<'_, '_> {
         let Some(quote) = self.current.quote.as_mut() else {
             return Err(Halt::Trap(VmError::StackFault, None));
         };
-        let slot = &mut quote.captures[absolute as usize];
-        let value = if moved {
-            core::mem::replace(slot, ProdSlot::Taken)
-        } else {
-            slot.clone()
-        };
-        if !moved {
-            self.copied(&value);
+        // A capture leaves its quotation only if nothing else holds the
+        // quotation, as for every linear one (above).
+        #[cfg(test)]
+        if self.mutant == Some(ProductionMutant::AlwaysMove) {
+            Rc::make_mut(quote);
         }
+        let value = match Rc::get_mut(quote) {
+            Some(quote) if moved => {
+                core::mem::replace(&mut quote.captures[absolute as usize], ProdSlot::Taken)
+            }
+            _ => quote.captures[absolute as usize].clone(),
+        };
         self.stack.push(value);
         Ok(())
     }
@@ -512,7 +532,19 @@ impl ProdMachine<'_, '_> {
             }
             return Err(self.trap(VmError::ResourceFault));
         }
-        let branch = if condition { true_branch } else { false_branch };
+        let (branch, other) = if condition {
+            (true_branch, false_branch)
+        } else {
+            (false_branch, true_branch)
+        };
+        // Both branches usually capture the same locals. The other one goes
+        // first, so that the branch that runs holds them alone and can write
+        // to them in place.
+        #[cfg(test)]
+        if self.mutant == Some(ProductionMutant::KeptBranch) {
+            self.kept.push(other.clone());
+        }
+        drop(other);
         self.enter_quote(branch, tail, 0);
         Ok(())
     }
@@ -593,30 +625,34 @@ impl ProdMachine<'_, '_> {
     /// `COMPOSE`: the right quotation's captures follow the left one's, and
     /// its segments read them from there on.
     fn compose(&mut self, left: ProdSlot, right: ProdSlot) -> ProdSlot {
-        let (mut left, right) = (self.as_dyn(left), self.as_dyn(right));
+        let (mut composed, mut right) = (self.as_dyn(left), self.as_dyn(right));
+        let left = Rc::make_mut(&mut composed);
         let offset = left.captures.len() as u32;
         left.segments
             .extend(right.segments.iter().map(|segment| Segment {
                 range: segment.range,
                 base: segment.base + offset,
             }));
-        left.captures.extend(right.captures);
         left.linear |= right.linear;
-        ProdSlot::Dyn(left)
+        match Rc::get_mut(&mut right) {
+            Some(right) => left.captures.append(&mut right.captures),
+            None => left.captures.extend(right.captures.iter().cloned()),
+        }
+        ProdSlot::Dyn(composed)
     }
 
-    fn as_dyn(&self, slot: ProdSlot) -> Box<DynQuote> {
+    fn as_dyn(&self, slot: ProdSlot) -> Rc<DynQuote> {
         match slot {
             ProdSlot::Dyn(quote) => quote,
             ProdSlot::Quote(id) => {
                 let quote = &self.code.quotes[id as usize];
-                Box::new(DynQuote {
+                Rc::new(DynQuote {
                     segments: self.code.segments_of(quote.range, 0),
                     captures: Vec::new(),
                     linear: quote.linear,
                 })
             }
-            _ => Box::new(DynQuote {
+            _ => Rc::new(DynQuote {
                 segments: Vec::new(),
                 captures: Vec::new(),
                 linear: false,
@@ -626,10 +662,9 @@ impl ProdMachine<'_, '_> {
 
     /// `PRIM`: inputs are validated against the definition, the handler runs
     /// on them, and its outputs are validated, as in `run_primitive` in
-    /// `validation.rs`. Instead of copying the whole stack, a failing handler
-    /// is undone from a copy of its scalar inputs, or prevented by the
-    /// definition's guard; only an unknown handler, or `textToBytes` and
-    /// `textFromBytes`, with non-scalar inputs has those inputs copied.
+    /// `validation.rs`. Instead of copying the whole stack, a handler that
+    /// fails is undone from the inputs kept for it, each a reference count,
+    /// or ruled out by the definition's guard (`PrimGuard`).
     fn run_primitive(&mut self, index: u32) -> Result<(), Halt> {
         let prim = self.program.prims[index as usize];
         let definition = prim.definition;
@@ -639,7 +674,6 @@ impl ProdMachine<'_, '_> {
             return Err(self.trap(VmError::StackFault));
         }
         let base = self.stack.len() - inputs;
-        let mut scalars = true;
         for (offset, usage) in definition.input.iter().enumerate() {
             let slot = &self.stack[base + offset];
             match slot {
@@ -648,8 +682,7 @@ impl ProdMachine<'_, '_> {
                 }
                 ProdSlot::World => {}
                 slot if self.usage(slot) != *usage => return Err(self.trap(VmError::TypeFault)),
-                ProdSlot::Int(_) | ProdSlot::Bool(_) => {}
-                _ => scalars = false,
+                _ => {}
             }
         }
         for (slot, kind) in self.stack[base..].iter().zip(prim.signature.input) {
@@ -669,38 +702,39 @@ impl ProdMachine<'_, '_> {
                     .map_err(|error| self.primitive_trap(error, definition.cost));
             }
         };
-        let guarded = !scalars && prim.guard != PrimGuard::CopyInputs;
         #[cfg(test)]
         let unguarded = self.mutant == Some(ProductionMutant::UnguardedText)
             && definition.name.starts_with("text");
         #[cfg(not(test))]
         let unguarded = false;
-        let guarded = guarded || unguarded;
-        if guarded && !unguarded {
+        let shared = matches!(
+            self.stack.get(base),
+            Some(ProdSlot::Prim { bytes, .. }) if Rc::strong_count(bytes) > 1
+        );
+        if !unguarded {
             self.guard(&prim, base)?;
         }
         self.charge(definition.cost, true);
         self.cost.primitives += 1;
-        self.undo.clear();
-        if !guarded {
-            // Scalars copy in constant time; anything else is an unknown
-            // handler's input, or the input of a text conversion, and is
-            // copied in full.
+        let keep = prim.guard == PrimGuard::KeepInputs || prim.guard.writes() && shared;
+        #[cfg(test)]
+        let keep =
+            keep && !(self.mutant == Some(ProductionMutant::LostInputs) && prim.guard.writes());
+        if !unguarded && keep {
             self.undo.extend(self.stack[base..].iter().cloned());
-            for index in 0..self.undo.len() {
-                let bytes = payload_bytes(&self.undo[index]);
-                self.copied_bytes = self.copied_bytes.saturating_add(bytes);
-            }
         }
-        self.scratch.clear();
-        let mut taken = core::mem::take(&mut self.scratch);
-        for slot in self.stack.drain(base..) {
-            taken.push(match slot {
-                ProdSlot::World => Slot::WorldMarker,
-                slot => Slot::Value(self.code.export(slot)),
-            });
-        }
-        let mut context = PrimitiveContext { stack: &mut taken };
+        #[cfg(test)]
+        let written = (matches!(self.mutant, Some(ProductionMutant::WriteThrough(_)))
+            && prim.guard.writes()
+            && shared)
+            .then(|| self.stack[base].clone());
+        let mut context = PrimitiveContext {
+            stack: ContextStack::Production {
+                stack: &mut self.stack,
+                floor: base,
+                copied: &mut self.copied_bytes,
+            },
+        };
         let result = handler(&mut context).map_err(|error| match error {
             VmError::StackFault
             | VmError::TypeFault
@@ -709,29 +743,94 @@ impl ProdMachine<'_, '_> {
             _ => VmError::PrimitiveFault,
         });
         let result = result.and_then(|()| {
-            if prim_outputs_valid(self.program, &taken, &prim) {
+            if self.outputs_valid(&prim, base) {
                 Ok(())
             } else {
                 Err(VmError::PrimitiveFault)
             }
         });
         if let Err(error) = result {
+            self.stack.truncate(base);
             self.stack.append(&mut self.undo);
-            taken.clear();
-            self.scratch = taken;
             return Err(self.primitive_trap(error, definition.cost));
         }
-        for slot in taken.drain(..) {
-            let slot = match slot {
-                Slot::WorldMarker => ProdSlot::World,
-                Slot::Value(value) => self.code.import(value, self.program),
-            };
-            self.stack.push(slot);
-        }
-        self.scratch = taken;
-        // A copied input of an unknown handler is not kept past its call.
+        // An input is not kept past its call: the count would make the next
+        // write to it copy.
         self.undo.clear();
+        #[cfg(test)]
+        if let Some(ProductionMutant::WriteThrough(site)) = self.mutant
+            && let Some(written) = written
+        {
+            self.write_through(site, &written);
+        }
         Ok(())
+    }
+
+    /// `validate_primitive_outputs`: the handler left exactly its outputs
+    /// above `base`.
+    fn outputs_valid(&self, prim: &ProdPrim, base: usize) -> bool {
+        let definition = &prim.definition;
+        let outputs = &self.stack[base..];
+        outputs.len() == definition.output.len()
+            && outputs
+                .iter()
+                .zip(definition.output)
+                .all(|(slot, usage)| self.usage(slot) == *usage)
+            && outputs
+                .iter()
+                .zip(prim.signature.output)
+                .all(|(slot, kind)| prod_slot_matches_type(slot, *kind))
+    }
+
+    /// `ProductionMutant::WriteThrough`: the value just written also
+    /// replaces the copies at `site` of the value it was made from.
+    #[cfg(test)]
+    fn write_through(&mut self, site: CopySite, written: &ProdSlot) {
+        fn replace(slot: &mut ProdSlot, old: &Rc<Vec<u8>>, new: &ProdSlot) {
+            match slot {
+                ProdSlot::Prim { bytes, .. } if Rc::ptr_eq(bytes, old) => *slot = new.clone(),
+                ProdSlot::Dyn(quote) => {
+                    for slot in &mut Rc::make_mut(quote).captures {
+                        replace(slot, old, new);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let (ProdSlot::Prim { bytes: old, .. }, Some(new)) = (written, self.stack.last().cloned())
+        else {
+            return;
+        };
+        match site {
+            CopySite::Stack => self
+                .stack
+                .iter_mut()
+                .for_each(|slot| replace(slot, old, &new)),
+            CopySite::Dips => self
+                .dips
+                .iter_mut()
+                .for_each(|slot| replace(slot, old, &new)),
+            CopySite::Captures => {
+                let frames = self.frames.iter_mut().chain([&mut self.current]);
+                for quote in frames.filter_map(|frame| frame.quote.as_mut()) {
+                    for slot in &mut Rc::make_mut(quote).captures {
+                        replace(slot, old, &new);
+                    }
+                }
+            }
+            CopySite::Literals => {
+                for slot in &mut self.code.consts {
+                    replace(slot, old, &new);
+                }
+                for quote in &mut self.code.quotes {
+                    if let Some(captured) = &mut quote.captured {
+                        for slot in &mut Rc::make_mut(captured).captures {
+                            replace(slot, old, &new);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The trap of a primitive that was charged `cost` and has left its
@@ -751,10 +850,11 @@ impl ProdMachine<'_, '_> {
     /// The precondition under which a default sequence or text handler
     /// cannot fail after taking its inputs. A failed index or range check is
     /// the handler's own fault, charged, with the stack as it was; a failed
-    /// reservation is an allocation failure, not charged.
+    /// reservation is an allocation failure, not charged. When the first input
+    /// is shared, a writing handler makes room in its own copy instead.
     fn guard(&mut self, prim: &ProdPrim, base: usize) -> Result<(), Halt> {
         match prim.guard {
-            PrimGuard::Index { width } => {
+            PrimGuard::Index { width, .. } => {
                 let length = match &self.stack[base] {
                     ProdSlot::Prim { bytes, .. } => bytes.len() / width,
                     _ => 0,
@@ -777,6 +877,7 @@ impl ProdMachine<'_, '_> {
             }
             PrimGuard::Reserve { bytes } => {
                 if let ProdSlot::Prim { bytes: data, .. } = &mut self.stack[base]
+                    && let Some(data) = Rc::get_mut(data)
                     && data.try_reserve(bytes).is_err()
                 {
                     return Err(self.trap(VmError::AllocationFailure));
@@ -813,12 +914,13 @@ impl ProdMachine<'_, '_> {
                     _ => 0,
                 };
                 if let ProdSlot::Prim { bytes: data, .. } = &mut self.stack[base]
+                    && let Some(data) = Rc::get_mut(data)
                     && data.try_reserve(upper).is_err()
                 {
                     return Err(self.trap(VmError::AllocationFailure));
                 }
             }
-            PrimGuard::Infallible | PrimGuard::CopyInputs => {}
+            PrimGuard::Infallible | PrimGuard::KeepInputs => {}
         }
         Ok(())
     }
@@ -867,54 +969,10 @@ fn prod_slot_matches_type(slot: &ProdSlot, kind: PrimitiveType) -> bool {
     }
 }
 
-/// `validate_primitive_outputs` over the handler's own outputs.
-fn prim_outputs_valid(program: &ProductionProgram, outputs: &[Slot], prim: &ProdPrim) -> bool {
-    let definition = &prim.definition;
-    if outputs.len() != definition.output.len() {
-        return false;
-    }
-    for (slot, usage) in outputs.iter().zip(definition.output) {
-        match (slot, usage) {
-            (Slot::WorldMarker, Usage::Linear) => {}
-            (Slot::Value(value), expected) if program.value_usage(value) == *expected => {}
-            _ => return false,
-        }
-    }
-    outputs
-        .iter()
-        .zip(prim.signature.output)
-        .all(|(slot, kind)| slot_matches_type(slot, *kind))
-}
-
-/// The bytes of sequence and byte-string payload in `slot`, captures of a
-/// quotation included. Iterative, so a deeply nested quotation is counted
-/// without native recursion.
-fn payload_bytes(slot: &ProdSlot) -> u64 {
-    // Only a composed quotation needs a work list; every other slot is a
-    // leaf, so the hot copy instructions (`DUP`, `PICK`) allocate nothing.
-    let quote = match slot {
-        ProdSlot::Bytes(bytes) | ProdSlot::Prim { bytes, .. } => return bytes.len() as u64,
-        ProdSlot::Dyn(quote) => quote,
-        ProdSlot::Int(_)
-        | ProdSlot::Bool(_)
-        | ProdSlot::Quote(_)
-        | ProdSlot::World
-        | ProdSlot::Taken => return 0,
-    };
-    let mut total = 0_u64;
-    let mut pending: Vec<&ProdSlot> = quote.captures.iter().collect();
-    while let Some(slot) = pending.pop() {
-        match slot {
-            ProdSlot::Bytes(bytes) | ProdSlot::Prim { bytes, .. } => {
-                total = total.saturating_add(bytes.len() as u64);
-            }
-            ProdSlot::Dyn(quote) => pending.extend(quote.captures.iter()),
-            ProdSlot::Int(_)
-            | ProdSlot::Bool(_)
-            | ProdSlot::Quote(_)
-            | ProdSlot::World
-            | ProdSlot::Taken => {}
-        }
-    }
-    total
+/// `value` alone, with room for the three more that the first growth of a
+/// vector would give: a quotation built by `QUOTE` is usually composed next.
+fn with_room<T>(value: T) -> Vec<T> {
+    let mut values = Vec::with_capacity(4);
+    values.push(value);
+    values
 }

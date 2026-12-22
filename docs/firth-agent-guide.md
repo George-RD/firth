@@ -526,6 +526,11 @@ with `locals`, and the primitives find it below. A local that holds the
 as both do here. Both branches start with the same values (the `World` and
 the text), so the second one drops the empty text.
 
+A word can take a quotation that uses the `World`, when the quotation's type
+has it as an input and an output: `f:[ w:World^linear line:Text -- w:World^linear ]`
+is what `each-line` in `examples/io/cat-list.firth` runs on every line. Such a
+quotation captures no `World`, so it is `many` and may run any number of times.
+
 There is a second reason not to name it. The theorem that compiled code
 behaves as the reference interpreter does covers a run that holds the `World`,
 unless the run goes past the target's 256-frame call depth or quotes the
