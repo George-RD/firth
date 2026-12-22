@@ -330,11 +330,12 @@ private def directAdmissionTests : IO Unit := do
   -- `todo.world-io` gives these keys names and changes this. The same program
   -- with a primitive that has a name compiles.
   let naming (key : Firth.Interpreter.PrimKey)
-      (input output : List Firth.Elaborator.StackEffect.AType) : Lowering.CheckedWord :=
-    { name := "keyed", scheme := { rowVariables := [], input := .mk none input, output := .mk none output }
+      (input output : List WordType.ValueType) : Lowering.CheckedWord :=
+    { name := "keyed"
+      scheme := { rowVariables := [], input := .mk none input, output := .mk none output }
       program := .cons (.prim key) .empty }
-  let world : Firth.Elaborator.StackEffect.AType := .base "World" .linear
-  let text : Firth.Elaborator.StackEffect.AType := .base "Text" .many
+  let world : WordType.ValueType := .base "World" .linear
+  let text : WordType.ValueType := .base "Text" .many
   let writeOut := naming (.io .writeOut) [world, text] [world]
   match Lowering.lowerProgram { word := "keyed", words := [] } writeOut.program with
   | .ok [.prim (.io .writeOut)] => pure ()

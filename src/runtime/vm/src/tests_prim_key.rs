@@ -227,14 +227,23 @@ fn an_image_built_with_a_key_that_has_no_spelling_is_refused() {
         PrimKey::Eq(named("Int")),
         PrimKey::Seq(SeqOp::At, named("Pair(Int),Text")),
         PrimKey::Eq(nested(33)),
-        PrimKey::Seq(SeqOp::Len, nested(2_000)),
     ] {
         let image = image_of(key);
         assert_eq!(validate_image(&image), Err(VmError::InvalidPrimitiveKey));
         assert!(ImageStore::new(image.clone()).is_err());
+        // Each of the two passes refuses it alone: the first to run is the one
+        // that would render it.
+        assert_eq!(
+            validate_image_resource_bounds(&image),
+            Err(VmError::InvalidPrimitiveKey)
+        );
         assert_eq!(
             validate_code_structure(&image.words[0].code, 0),
             Err(VmError::InvalidPrimitiveKey)
         );
     }
+    // Deep enough to exhaust the native stack if it were rendered first. The
+    // key is leaked, because dropping it recurses too.
+    let deep = core::mem::ManuallyDrop::new(PrimKey::Seq(SeqOp::Len, nested(200_000)));
+    assert_eq!(deep.spelling(), None);
 }
