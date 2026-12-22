@@ -21,7 +21,7 @@ fn fuel_precedes_instruction_validation() {
 #[test]
 fn lean_reference_fixture_vectors_agree_through_the_conformance_boundary() {
     // The corpus is frozen apart from the eight text rows, one per text
-    // primitive, and the rows of programs over a world. Every row but one fixes its stack and frames completely and
+    // primitive, the rows of sequences and equality, and the rows of programs over a world. Every row but one fixes its stack and frames completely and
     // must agree exactly. Row `quote` states its result only as `quotation-many`, a usage projection that fixes no
     // body or capture, so the comparison is unsupported: asserting
     // agreement on it would be exactly the false agreement being closed.
@@ -57,7 +57,7 @@ fn lean_reference_fixture_vectors_agree_through_the_conformance_boundary() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 45, "the frozen corpus lost or gained a row");
+    assert_eq!(rows, 99, "the frozen corpus lost or gained a row");
     assert_eq!(unsupported_rows, vec![String::from("quote")]);
 }
 
@@ -154,192 +154,161 @@ fn push_literal_accepts_only_scalars_and_canonical_sequences() {
     bytes[literal_tag + 1] = 3;
     assert_eq!(decode(&bytes), Err(VmError::InvalidLiteralEncoding));
 
-    // Of the primitive values only sequences, in their canonical
-    // encoding, and texts (any bytes) are literals.
-    for (tag, bytes, accepted) in [
-        (SEQ_INT_TAG, 7_i64.to_le_bytes().to_vec(), true),
-        (SEQ_BOOL_TAG, vec![0, 1], true),
-        (SEQ_INT_TAG, (-1_i64).to_le_bytes().to_vec(), true),
-        (SEQ_INT_TAG, vec![7], false),
-        (SEQ_BOOL_TAG, vec![2], false),
-        (TEXT_TAG, vec![0xff, 0x00], true),
-        (99, vec![], false),
-    ] {
-        let image = test_image(vec![word(
-            "main",
-            vec![instruction(
-                Op::PushLiteral,
-                Some(Operand::Literal(Value::PrimitiveValue { tag, bytes })),
-            )],
-        )]);
-        let result = execute(&image);
-        if accepted {
-            assert!(result.is_ok(), "{tag}: {result:?}");
-        } else {
-            assert_eq!(result, Err(VmError::InvalidLiteralEncoding), "{tag}");
-        }
+    // A unit, a text (any bytes) and a sequence are literals, and a primitive
+    // value is not.
+    let texts = |items| SeqValue::Items {
+        element: DataType::Text,
+        items,
+    };
+    let accepted = [
+        Value::Unit,
+        Value::Text(vec![0xff, 0x00]),
+        Value::Seq(SeqValue::Ints(vec![7, -1])),
+        Value::Seq(SeqValue::Bools(vec![false, true])),
+        Value::Seq(texts(vec![Value::Text(vec![0xff])])),
+    ];
+    for value in accepted {
+        let result = execute(&one_word(vec![push(value.clone())]));
+        assert_eq!(result, Ok(vec![value]));
+    }
+    // Not a value of the language: a sequence with an item of another type,
+    // one with a second form, and one at a type nobody declared.
+    let refused = [
+        Value::PrimitiveValue {
+            tag: 99,
+            bytes: vec![],
+        },
+        Value::PrimitiveValue {
+            tag: LINEAR_TAG,
+            bytes: vec![],
+        },
+        Value::Seq(texts(vec![Value::Text(vec![]), Value::Int(1)])),
+        Value::Seq(texts(vec![Value::Unit])),
+        Value::Seq(SeqValue::Items {
+            element: DataType::Int,
+            items: vec![Value::Int(1)],
+        }),
+        Value::Seq(SeqValue::Items {
+            element: DataType::Named(String::from("Request")),
+            items: vec![],
+        }),
+        // The inner sequence says it holds booleans, the outer integers.
+        Value::Seq(SeqValue::Items {
+            element: DataType::Seq(Arc::new(DataType::Int)),
+            items: vec![Value::Seq(SeqValue::Bools(vec![]))],
+        }),
+    ];
+    for value in refused {
+        // Its digests are of an encoding that cannot say what is wrong.
+        let result = execute(&one_word(vec![push(value.clone())]));
+        assert_eq!(result, Err(VmError::InvalidLiteralEncoding), "{value:?}");
     }
 }
 
-fn run_sequence_primitive(
-    tag: u64,
-    bytes: Vec<u8>,
-    operand: Value,
-    name: &str,
-) -> Result<Vec<Value>, VmError> {
-    execute(&test_image(vec![word(
-        "main",
-        vec![
-            instruction(
-                Op::PushLiteral,
-                Some(Operand::Literal(Value::PrimitiveValue { tag, bytes })),
-            ),
-            instruction(Op::PushLiteral, Some(Operand::Literal(operand))),
-            instruction(Op::Prim, Some(Operand::Primitive(key(name)))),
-        ],
-    )]))
+/// An image of the one word `main`.
+fn one_word(code: Vec<Instruction>) -> Image {
+    test_image(vec![word("main", code)])
+}
+
+fn push(value: Value) -> Instruction {
+    instruction(Op::PushLiteral, Some(Operand::Literal(value)))
+}
+
+/// Pushes `operands` as literals, then runs one primitive.
+fn run_data_primitive(operands: Vec<Value>, name: &str) -> Result<Vec<Value>, VmError> {
+    let mut code: Vec<Instruction> = operands.into_iter().map(push).collect();
+    code.push(instruction(Op::Prim, Some(Operand::Primitive(key(name)))));
+    execute(&one_word(code))
 }
 
 #[test]
 fn sequence_indexes_past_the_end_fault_at_every_magnitude() {
-    let ints: Vec<u8> = [7_i64, 8, 9].iter().flat_map(|v| v.to_le_bytes()).collect();
-    assert_eq!(
-        run_sequence_primitive(SEQ_INT_TAG, ints.clone(), Value::Int(2), "seq.at[Int]"),
-        Ok(vec![Value::Int(9)])
-    );
-    // 2^61 - 1 is the largest index whose byte offset fits a usize but
-    // whose end does not; it once overflowed and panicked.
+    let at = |sequence: Value, index: i64, name: &str| {
+        run_data_primitive(vec![sequence, Value::Int(index)], name)
+    };
+    let ints = seq_int(&[7, 8, 9]);
+    assert_eq!(at(ints.clone(), 2, "seq.at[Int]"), Ok(vec![Value::Int(9)]));
+    // 2^61 is the first index whose byte offset is past a usize.
     for index in [3, (1_i64 << 61) - 1, 1_i64 << 61, i64::MAX, -1] {
-        assert_eq!(
-            run_sequence_primitive(SEQ_INT_TAG, ints.clone(), Value::Int(index), "seq.at[Int]"),
-            Err(VmError::PrimitiveFault),
-            "Seq Int at {index}"
-        );
-        assert_eq!(
-            run_sequence_primitive(SEQ_BOOL_TAG, vec![1, 0], Value::Int(index), "seq.at[Bool]"),
-            Err(VmError::PrimitiveFault),
-            "Seq Bool at {index}"
-        );
+        for (sequence, name) in [
+            (ints.clone(), "seq.at[Int]"),
+            (seq_bool(&[true, false]), "seq.at[Bool]"),
+            (seq_text(&[b"a", b"b"]), "seq.at[Text]"),
+        ] {
+            assert_eq!(
+                at(sequence, index, name),
+                Err(VmError::PrimitiveFault),
+                "{name} at {index}"
+            );
+        }
     }
-}
-
-fn run_set(
-    tag: u64,
-    bytes: Vec<u8>,
-    index: i64,
-    value: Value,
-    name: &str,
-) -> Result<Vec<Value>, VmError> {
-    execute(&test_image(vec![word(
-        "main",
-        vec![
-            instruction(
-                Op::PushLiteral,
-                Some(Operand::Literal(Value::PrimitiveValue { tag, bytes })),
-            ),
-            instruction(Op::PushLiteral, Some(Operand::Literal(Value::Int(index)))),
-            instruction(Op::PushLiteral, Some(Operand::Literal(value))),
-            instruction(Op::Prim, Some(Operand::Primitive(key(name)))),
-        ],
-    )]))
-}
-
-fn ints(values: &[i64]) -> Vec<u8> {
-    values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
 #[test]
 fn set_replaces_one_element_and_keeps_the_length() {
+    let set = |sequence: Value, index: i64, item: Value, name: &str| {
+        run_data_primitive(vec![sequence, Value::Int(index), item], name)
+    };
     // Hand-written: element 1 of [7, 8, 9] becomes i64::MIN; the rest stay.
     assert_eq!(
-        run_set(
-            SEQ_INT_TAG,
-            ints(&[7, 8, 9]),
-            1,
-            Value::Int(i64::MIN),
-            "seq.set[Int]"
-        ),
-        Ok(vec![Value::PrimitiveValue {
-            tag: SEQ_INT_TAG,
-            bytes: ints(&[7, i64::MIN, 9])
-        }])
+        set(seq_int(&[7, 8, 9]), 1, Value::Int(i64::MIN), "seq.set[Int]"),
+        Ok(vec![seq_int(&[7, i64::MIN, 9])])
     );
     assert_eq!(
-        run_set(
-            SEQ_INT_TAG,
-            ints(&[7, 8, 9]),
-            2,
-            Value::Int(-1),
-            "seq.set[Int]"
-        ),
-        Ok(vec![Value::PrimitiveValue {
-            tag: SEQ_INT_TAG,
-            bytes: ints(&[7, 8, -1])
-        }])
+        set(seq_int(&[7, 8, 9]), 2, Value::Int(-1), "seq.set[Int]"),
+        Ok(vec![seq_int(&[7, 8, -1])])
     );
     assert_eq!(
-        run_set(
-            SEQ_BOOL_TAG,
-            vec![1, 1, 0],
+        set(
+            seq_bool(&[true, true, false]),
             1,
             Value::Bool(false),
             "seq.set[Bool]"
         ),
-        Ok(vec![Value::PrimitiveValue {
-            tag: SEQ_BOOL_TAG,
-            bytes: vec![1, 0, 0]
-        }])
+        Ok(vec![seq_bool(&[true, false, false])])
     );
     assert_eq!(
-        run_set(SEQ_BOOL_TAG, vec![0], 0, Value::Bool(true), "seq.set[Bool]"),
-        Ok(vec![Value::PrimitiveValue {
-            tag: SEQ_BOOL_TAG,
-            bytes: vec![1]
-        }])
+        set(seq_text(&[b"a", b"b"]), 0, text(b"xyz"), "seq.set[Text]"),
+        Ok(vec![seq_text(&[b"xyz", b"b"])])
     );
 }
 
 #[test]
 fn set_outside_the_sequence_faults_at_every_magnitude() {
     for index in [3, (1_i64 << 61) - 1, 1_i64 << 61, i64::MAX, -1, i64::MIN] {
-        assert_eq!(
-            run_set(
-                SEQ_INT_TAG,
-                ints(&[7, 8, 9]),
-                index,
-                Value::Int(0),
-                "seq.set[Int]"
-            ),
-            Err(VmError::PrimitiveFault),
-            "Seq Int set {index}"
-        );
-        assert_eq!(
-            run_set(
-                SEQ_BOOL_TAG,
-                vec![1, 0, 1],
-                index,
+        for (sequence, item, name) in [
+            (seq_int(&[7, 8, 9]), Value::Int(0), "seq.set[Int]"),
+            (
+                seq_bool(&[true, false, true]),
                 Value::Bool(true),
-                "seq.set[Bool]"
+                "seq.set[Bool]",
             ),
-            Err(VmError::PrimitiveFault),
-            "Seq Bool set {index}"
-        );
+            (seq_text(&[b"a", b"b", b"c"]), text(b"d"), "seq.set[Text]"),
+            (seq_int(&[]), Value::Int(0), "seq.set[Int]"),
+        ] {
+            assert_eq!(
+                run_data_primitive(vec![sequence, Value::Int(index), item], name),
+                Err(VmError::PrimitiveFault),
+                "{name} {index}"
+            );
+        }
     }
     assert_eq!(
-        run_set(SEQ_INT_TAG, vec![], 0, Value::Int(0), "seq.set[Int]"),
+        run_data_primitive(
+            vec![seq_int(&[]), Value::Int(0), Value::Int(0)],
+            "seq.set[Int]"
+        ),
         Err(VmError::PrimitiveFault)
     );
 }
 
 #[test]
 fn negative_integers_push_onto_and_read_back_from_a_sequence() {
-    let pushed = run_sequence_primitive(SEQ_INT_TAG, vec![], Value::Int(i64::MIN), "seq.push[Int]")
+    let pushed = run_data_primitive(vec![seq_int(&[]), Value::Int(i64::MIN)], "seq.push[Int]")
         .expect("push a negative element");
-    let [Value::PrimitiveValue { tag, bytes }] = pushed.as_slice() else {
-        panic!("push leaves one sequence: {pushed:?}")
-    };
+    assert_eq!(pushed, vec![seq_int(&[i64::MIN])]);
     assert_eq!(
-        run_sequence_primitive(*tag, bytes.clone(), Value::Int(0), "seq.at[Int]"),
+        run_data_primitive(vec![pushed[0].clone(), Value::Int(0)], "seq.at[Int]"),
         Ok(vec![Value::Int(i64::MIN)])
     );
 }

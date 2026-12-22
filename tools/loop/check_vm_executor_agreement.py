@@ -242,7 +242,7 @@ def check_expected(case: dict[str, Any], production: dict[str, Any]) -> str:
         raise Mismatch("no expected result is written for this case")
     if production["status"] != "success":
         raise Mismatch(f"expected {expected}, production ended {production['status']}")
-    stack = [value["literal"]["value"] for value in production["stack"]]
+    stack = gate.plain_values(production["stack"])
     if [gate._canonical(value) for value in stack] != [gate._canonical(value) for value in expected]:
         raise Mismatch(f"expected {expected}, production gave {stack}")
     return f"{stack}"
@@ -253,7 +253,7 @@ def check_inventory(case: dict[str, Any], production: dict[str, Any]) -> str:
     corpus's expected output (`run_cases.run_case`)."""
     if production["status"] != "success":
         raise Mismatch(f"production ended {production['status']} {production.get('trap')}")
-    stack = [value["literal"]["value"] for value in production["stack"]]
+    stack = gate.plain_values(production["stack"])
     answer = case["inventory"].host_encode(case["input"]["requests"], stack)
     if answer != case["expected"]:
         raise Mismatch(f"expected {case['expected']}, the host answered {answer}")

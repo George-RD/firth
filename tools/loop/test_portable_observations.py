@@ -86,7 +86,7 @@ class PortableObservationTests(unittest.TestCase):
         for value in ({"kind": "world"}, {"kind": "bytes", "value": "00"},
                       {"kind": "primitive", "tag": 1, "value": "00"},
                       {"kind": "unknown"}, {"kind": []},
-                      literal("nat", 1), {"kind": "literal", "literal": {"type": "unit"}},
+                      literal("nat", 1), {"kind": "literal", "literal": {"type": "row", "value": []}},
                       literal("unknown", 1), literal([], 1)):
             self.assert_invalid_value(value, "unsupported.*value|unsupported.*literal")
 

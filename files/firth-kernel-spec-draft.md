@@ -91,8 +91,27 @@ the source's: `text.eq` is the key `eq[Text]`, and `seq-int.len` is
 function from the one to the other; the stack below its operands is not its
 concern and is returned unchanged (`PrimitiveSpec`).
 
-`Γ` declares the many base types `Int`, `Bool`, `Unit`, `Seq Int`, `Seq Bool` and `Text`, and the linear
-`World`. A `Text` value is a sequence of bytes, each from 0 to 255; it need
+`Γ` declares the many base types that are data types, and the linear
+`World`. The data types are `Int`, `Bool`, `Unit`, `Text` and `Seq T` for any
+data type `T` (`dec.generic-sequences`). A data value is a finite tree: an
+integer, a boolean, the unit, a text, or a sequence, which is a type `T` and
+the items it holds. The sequence has the type `Seq T` when every item has the
+type `T`, and otherwise it has none (`Literal.wellTyped`); it says its `T`
+itself, so the empty sequences of two types are two values. A literal is `lit
+c` for any data value `c` that has a type.
+
+For every data type `T` there are these primitives. `eq[T] : T T → Bool` is
+whether the two are the same value. `seq.empty[T] : → Seq T`, `seq.len[T] :
+Seq T → Int`, `seq.at[T] : Seq T Int → T`, `seq.set[T] : Seq T Int T → Seq
+T`, `seq.push[T] : Seq T T → Seq T`, `seq.slice[T] : Seq T Int Int → Seq T`
+and `seq.concat[T] : Seq T Seq T → Seq T`. `xs i seq.at[T]` is the item at
+index `i`, from 0, and `xs i v seq.set[T]` is `xs` with `v` in its place;
+neither has a successor unless `0 ≤ i < length xs`. `xs v seq.push[T]` is
+`xs` followed by `v`. `xs s e seq.slice[T]` has the items from index `s` up to
+but not including `e`, and no successor unless `0 ≤ s ≤ e ≤ length xs`. `xs
+ys seq.concat[T]` has the items of `xs` followed by those of `ys`.
+
+A `Text` value is a sequence of bytes, each from 0 to 255; it need
 not be UTF-8, and it is always `many`. Its literals are `lit c` for any byte
 sequence `c`. Its primitives are `text.len : Text → Int`, `text.at : Text Int
 → Int` (a byte), `text.slice : Text Int Int → Text`, `text.concat : Text Text
@@ -113,17 +132,19 @@ byte as an `Int` from 0 to 255, and `xs text.from-bytes` has no successor if
 any element of `xs` is outside 0 to 255.
 The registry is checked (`dec.int64-arithmetic`):
 `+`, `-`, `*` and `div` fault where the result leaves the signed 64-bit
-range (for `div`, only `-2^63 div -1`) and `text.len`, `seq-int.len` and
-`seq-bool.len` fault on a length that is not below 2^63, as the VM's do.
+range (for `div`, only `-2^63 div -1`) and `text.len` and every
+`seq.len[T]` fault on a length that is not below 2^63, as the VM's do.
 The reference runner refuses a request holding an integer outside that range
 anywhere: in the program, the starting stack or a dictionary body, at any
-quotation depth, and as an element of a sequence. Adding `Text` changed `Γ` only, under `dec.real-software-direction`:
+quotation depth, and at any depth in a sequence. Adding `Text` changed `Γ` only, under `dec.real-software-direction`:
 no atom, reduction rule or typing rule changed, and the metatheory below is
 re-proved for the new `Γ`. The keys likewise changed only how `Γ` names and
 states its primitives; progress, preservation and the linearity theorems are
 proved for it once, for each of the two shapes of primitive, over data values
 and over the `World` (`Primitives.lean`, `PrimitiveSafety.lean`,
-`Linearity.lean`).
+`Linearity.lean`). The sequences of any type changed `Γ` alone in the
+same way: its data values, their types and its primitives. The target's
+encoding of a data value changed with them.
 
 A `World` value carries the state of the outside it stands for: the standard
 input not yet read, the program's arguments, the files, and every byte

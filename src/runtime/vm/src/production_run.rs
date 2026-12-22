@@ -122,13 +122,18 @@ impl ProdMachine<'_, '_> {
     fn copy(&mut self, index: usize) -> ProdSlot {
         #[cfg(test)]
         if self.mutant == Some(ProductionMutant::CopiedBytes)
-            && let ProdSlot::Prim { tag, bytes } = &self.stack[index]
+            && let Some(length) = self.stack[index].data_len()
         {
-            self.copied_bytes += bytes.len() as u64;
-            return ProdSlot::Prim {
-                tag: *tag,
-                bytes: Rc::new((**bytes).clone()),
+            let (copy, width) = match &self.stack[index] {
+                ProdSlot::Text(bytes) => (ProdSlot::Text(Rc::new((**bytes).clone())), 1),
+                ProdSlot::Seq(items) => {
+                    let width = items.width();
+                    (ProdSlot::Seq(Rc::new((**items).clone())), width)
+                }
+                slot => (slot.clone(), 0),
             };
+            self.copied_bytes += (length * width) as u64;
+            return copy;
         }
         self.stack[index].clone()
     }
@@ -669,8 +674,8 @@ impl ProdMachine<'_, '_> {
     /// fails is undone from the inputs kept for it, each a reference count,
     /// or ruled out by the definition's guard (`PrimGuard`).
     fn run_primitive(&mut self, index: u32) -> Result<(), Halt> {
-        let program = self.program;
-        let prim = &program.prims[index as usize];
+        let prim = Rc::clone(&self.code.prims[index as usize]);
+        let prim = &*prim;
         let definition = &prim.definition;
         let inputs = definition.input.len();
         let outputs = definition.output.len();
@@ -678,8 +683,8 @@ impl ProdMachine<'_, '_> {
             return Err(self.trap(VmError::StackFault));
         }
         let base = self.stack.len() - inputs;
-        for (slot, kind) in self.stack[base..].iter().zip(definition.input) {
-            if !prod_slot_matches_type(slot, *kind) {
+        for (slot, kind) in self.stack[base..].iter().zip(&definition.input) {
+            if !prod_slot_matches_type(slot, kind) {
                 return Err(self.trap(VmError::TypeFault));
             }
         }
@@ -703,10 +708,7 @@ impl ProdMachine<'_, '_> {
             );
         #[cfg(not(test))]
         let unguarded = false;
-        let shared = matches!(
-            self.stack.get(base),
-            Some(ProdSlot::Prim { bytes, .. }) if Rc::strong_count(bytes) > 1
-        );
+        let shared = self.stack.get(base).is_some_and(ProdSlot::is_shared);
         if !unguarded {
             self.guard(prim, base)?;
         }
@@ -725,6 +727,7 @@ impl ProdMachine<'_, '_> {
             && shared)
             .then(|| self.stack[base].clone());
         let mut context = PrimitiveContext {
+            key: &definition.key,
             stack: ContextStack::Production {
                 stack: &mut self.stack,
                 floor: base,
@@ -765,22 +768,40 @@ impl ProdMachine<'_, '_> {
     /// `validate_primitive_outputs`: the handler left exactly its outputs
     /// above `base`.
     fn outputs_valid(&self, prim: &ProdPrim, base: usize) -> bool {
-        let expected = prim.definition.output;
+        let definition = &prim.definition;
         let outputs = &self.stack[base..];
-        outputs.len() == expected.len()
+        outputs.len() == definition.output.len()
             && outputs
                 .iter()
-                .zip(expected)
-                .all(|(slot, kind)| prod_slot_matches_type(slot, *kind))
+                .zip(&definition.output)
+                .all(|(slot, kind)| prod_slot_matches_type(slot, kind))
     }
 
     /// `ProductionMutant::WriteThrough`: the value just written also
-    /// replaces the copies at `site` of the value it was made from.
+    /// replaces the copies at `site` of the value it was made from, on their
+    /// own, in a sequence or in a quotation's captures.
     #[cfg(test)]
     fn write_through(&mut self, site: CopySite, written: &ProdSlot) {
-        fn replace(slot: &mut ProdSlot, old: &Rc<Vec<u8>>, new: &ProdSlot) {
+        fn same(left: &ProdSlot, right: &ProdSlot) -> bool {
+            match (left, right) {
+                (ProdSlot::Text(left), ProdSlot::Text(right)) => Rc::ptr_eq(left, right),
+                (ProdSlot::Seq(left), ProdSlot::Seq(right)) => Rc::ptr_eq(left, right),
+                _ => false,
+            }
+        }
+        fn replace(slot: &mut ProdSlot, old: &ProdSlot, new: &ProdSlot) {
+            if same(slot, old) {
+                *slot = new.clone();
+                return;
+            }
             match slot {
-                ProdSlot::Prim { bytes, .. } if Rc::ptr_eq(bytes, old) => *slot = new.clone(),
+                ProdSlot::Seq(items) => {
+                    if let ProdSeq::Items { items, .. } = Rc::make_mut(items) {
+                        for item in items {
+                            replace(item, old, new);
+                        }
+                    }
+                }
                 ProdSlot::Dyn(quote) => {
                     for slot in &mut Rc::make_mut(quote).captures {
                         replace(slot, old, new);
@@ -789,35 +810,34 @@ impl ProdMachine<'_, '_> {
                 _ => {}
             }
         }
-        let (ProdSlot::Prim { bytes: old, .. }, Some(new)) = (written, self.stack.last().cloned())
-        else {
+        let Some(new) = self.stack.last().cloned() else {
             return;
         };
         match site {
             CopySite::Stack => self
                 .stack
                 .iter_mut()
-                .for_each(|slot| replace(slot, old, &new)),
+                .for_each(|slot| replace(slot, written, &new)),
             CopySite::Dips => self
                 .dips
                 .iter_mut()
-                .for_each(|slot| replace(slot, old, &new)),
+                .for_each(|slot| replace(slot, written, &new)),
             CopySite::Captures => {
                 let frames = self.frames.iter_mut().chain([&mut self.current]);
                 for quote in frames.filter_map(|frame| frame.quote.as_mut()) {
                     for slot in &mut Rc::make_mut(quote).captures {
-                        replace(slot, old, &new);
+                        replace(slot, written, &new);
                     }
                 }
             }
             CopySite::Literals => {
                 for slot in &mut self.code.consts {
-                    replace(slot, old, &new);
+                    replace(slot, written, &new);
                 }
                 for quote in &mut self.code.quotes {
                     if let Some(captured) = &mut quote.captured {
                         for slot in &mut Rc::make_mut(captured).captures {
-                            replace(slot, old, &new);
+                            replace(slot, written, &new);
                         }
                     }
                 }
@@ -846,11 +866,8 @@ impl ProdMachine<'_, '_> {
     /// is shared, a writing handler makes room in its own copy instead.
     fn guard(&mut self, prim: &ProdPrim, base: usize) -> Result<(), Halt> {
         match prim.guard {
-            PrimGuard::Index { width, .. } => {
-                let length = match &self.stack[base] {
-                    ProdSlot::Prim { bytes, .. } => bytes.len() / width,
-                    _ => 0,
-                };
+            PrimGuard::Index { .. } => {
+                let length = self.stack[base].data_len().unwrap_or(0);
                 let inside = match self.stack.get(base + 1) {
                     Some(ProdSlot::Int(index)) => {
                         usize::try_from(*index).is_ok_and(|index| index < length)
@@ -867,19 +884,13 @@ impl ProdMachine<'_, '_> {
                     return Err(self.trap(VmError::PrimitiveFault));
                 }
             }
-            PrimGuard::Reserve { bytes } => {
-                if let ProdSlot::Prim { bytes: data, .. } = &mut self.stack[base]
-                    && let Some(data) = Rc::get_mut(data)
-                    && data.try_reserve(bytes).is_err()
-                {
+            PrimGuard::Reserve => {
+                if self.stack[base].grow(1).is_err() {
                     return Err(self.trap(VmError::AllocationFailure));
                 }
             }
             PrimGuard::Range => {
-                let length = match &self.stack[base] {
-                    ProdSlot::Prim { bytes, .. } => bytes.len(),
-                    _ => 0,
-                };
+                let length = self.stack[base].data_len().unwrap_or(0);
                 let bound = |slot: Option<&ProdSlot>| match slot {
                     Some(ProdSlot::Int(value)) => usize::try_from(*value).ok(),
                     _ => None,
@@ -901,14 +912,12 @@ impl ProdMachine<'_, '_> {
                 }
             }
             PrimGuard::Append => {
-                let upper = match self.stack.get(base + 1) {
-                    Some(ProdSlot::Prim { bytes, .. }) => bytes.len(),
-                    _ => 0,
-                };
-                if let ProdSlot::Prim { bytes: data, .. } = &mut self.stack[base]
-                    && let Some(data) = Rc::get_mut(data)
-                    && data.try_reserve(upper).is_err()
-                {
+                let upper = self
+                    .stack
+                    .get(base + 1)
+                    .and_then(ProdSlot::data_len)
+                    .unwrap_or(0);
+                if self.stack[base].grow(upper).is_err() {
                     return Err(self.trap(VmError::AllocationFailure));
                 }
             }
@@ -935,25 +944,9 @@ impl ProdMachine<'_, '_> {
     }
 }
 
-fn prod_slot_matches_type(slot: &ProdSlot, kind: PrimitiveType) -> bool {
+fn prod_slot_matches_type(slot: &ProdSlot, kind: &PrimitiveType) -> bool {
     match kind {
-        PrimitiveType::Int => matches!(slot, ProdSlot::Int(_)),
-        PrimitiveType::Bool => matches!(slot, ProdSlot::Bool(_)),
-        PrimitiveType::IntSeq => matches!(
-            slot,
-            ProdSlot::Prim {
-                tag: SEQ_INT_TAG,
-                ..
-            }
-        ),
-        PrimitiveType::BoolSeq => matches!(
-            slot,
-            ProdSlot::Prim {
-                tag: SEQ_BOOL_TAG,
-                ..
-            }
-        ),
-        PrimitiveType::Text => matches!(slot, ProdSlot::Prim { tag: TEXT_TAG, .. }),
+        PrimitiveType::Data(data_type) => slot.has_type(data_type),
         PrimitiveType::World => matches!(slot, ProdSlot::World),
     }
 }

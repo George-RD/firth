@@ -12,7 +12,7 @@ The reference runs a program of 1,000,000 steps (the limit of `firth test`) in
 seconds when it works over a text of hundreds of kilobytes. A `Text` is a list
 of bytes, so `text.len` walks all of it, `text.at` and `text.slice` walk to the
 position, and `text.concat` copies its left operand. A trace event also still
-shows each text on the stack whole, and each `Seq Int` and `Seq Bool`.
+shows each text on the stack whole, and each sequence with its items.
 
 This does not stop the cases of `todo.real-programs` on branch
 `claude/r6-programs`: the largest case is under 4 kB in all, and the specified
@@ -44,10 +44,10 @@ from about 10 kB the text primitives are nearly all of it.
   `docs/getting-started.md`. The meaning of `Text` and the theorems about it stay
   as they are, with no `sorry`.
 - A trace of 4096 events with a text of 100,000 bytes on the stack does not
-  repeat it in every event, nor one with a `Seq Int` or a `Seq Bool` of 10,000
-  elements, and the comparison with the VM's trace is no
-  weaker. The VM's conformance trace repeats it too (`firth test` reads at most
-  64 MiB from the VM), so both change together.
+  repeat it in every event, nor one with a sequence of 10,000 elements, and the
+  comparison with the VM's trace is no weaker. The VM's conformance trace
+  repeats it too (`firth test` reads at most 64 MiB from the VM), so both change
+  together.
 - A test bounds each, and fails on the code as it is now.
 
 ## Traceability

@@ -1,22 +1,9 @@
-// The text primitives (`Text`, tag 4) and the portable text form. Every
+// The text primitives (`Text`) and the portable text form. Every
 // expected value is written out by hand: `héllo` is the six UTF-8 bytes
 // 68 c3 a9 6c 6c 6f, so its length is 6 and its byte 2 is 0xa9 = 169.
 
 fn text(bytes: &[u8]) -> Value {
-    Value::PrimitiveValue {
-        tag: TEXT_TAG,
-        bytes: bytes.to_vec(),
-    }
-}
-
-fn int_seq(values: &[i64]) -> Value {
-    Value::PrimitiveValue {
-        tag: SEQ_INT_TAG,
-        bytes: values
-            .iter()
-            .flat_map(|value| value.to_le_bytes())
-            .collect(),
-    }
+    Value::Text(bytes.to_vec())
 }
 
 /// Pushes `operands` as literals, then runs one primitive.
@@ -152,23 +139,23 @@ fn text_eq_and_lt_compare_bytes_as_unsigned_values() {
 fn text_round_trips_through_its_bytes_and_wrong_bytes_fault() {
     assert_eq!(
         run_text_primitive(&[text(&[0, 255])], "text.to-bytes"),
-        Ok(vec![int_seq(&[0, 255])])
+        Ok(vec![seq_int(&[0, 255])])
     );
     assert_eq!(
         run_text_primitive(&[text(HELLO)], "text.to-bytes"),
-        Ok(vec![int_seq(&[104, 195, 169, 108, 108, 111])])
+        Ok(vec![seq_int(&[104, 195, 169, 108, 108, 111])])
     );
     assert_eq!(
-        run_text_primitive(&[int_seq(&[104, 105])], "text.from-bytes"),
+        run_text_primitive(&[seq_int(&[104, 105])], "text.from-bytes"),
         Ok(vec![text(b"hi")])
     );
     assert_eq!(
-        run_text_primitive(&[int_seq(&[])], "text.from-bytes"),
+        run_text_primitive(&[seq_int(&[])], "text.from-bytes"),
         Ok(vec![text(b"")])
     );
     for bad in [256, -1, i64::MIN, i64::MAX] {
         assert_eq!(
-            run_text_primitive(&[int_seq(&[104, bad])], "text.from-bytes"),
+            run_text_primitive(&[seq_int(&[104, bad])], "text.from-bytes"),
             Err(VmError::PrimitiveFault),
             "byte {bad}"
         );
@@ -178,7 +165,7 @@ fn text_round_trips_through_its_bytes_and_wrong_bytes_fault() {
 #[test]
 fn a_text_primitive_refuses_an_operand_of_another_kind() {
     assert_eq!(
-        run_text_primitive(&[int_seq(&[1])], "text.len"),
+        run_text_primitive(&[seq_int(&[1])], "text.len"),
         Err(VmError::TypeFault)
     );
     assert_eq!(

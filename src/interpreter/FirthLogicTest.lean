@@ -249,8 +249,8 @@ private def signedLt : List UInt8 → List UInt8 → Bool
       else signedLt lefts rights
 
 private def wrappingFromBytes : Stack → Option Stack
-  | .literal (.intSeq values) :: rest =>
-      some (.literal (.text (values.map fun value => UInt8.ofNat (value % 256).toNat)) :: rest)
+  | .literal (.seq .int items) :: rest => (ints? items).map fun values =>
+      .literal (.text (values.map fun value => UInt8.ofNat (value % 256).toNat)) :: rest
   | _ => none
 
 example : sliceOneEarly [i 3, i 1, t hello] = some [t [104, 195, 169]] := rfl
@@ -310,15 +310,15 @@ private theorem lengthOf_long {α : Type} {values : List α}
 example (values : List Int) (hLong : 9223372036854775808 ≤ values.length) :
     step int64Gamma (fun _ => none) defaultCosts (lenOf (.seq .len .int) (.literal (.intSeq values))) =
       .stuck (lenOf (.seq .len .int) (.literal (.intSeq values))) := by
-  have : lengthOf values = none := lengthOf_long hLong
-  simp [step, lenOf, standardGamma, standardPrimitive, dataPrim, intSeqPrim, DataPrim.toSpec,
+  have : lengthOf (values.map Literal.int) = none := lengthOf_long (by simpa using hLong)
+  simp [step, lenOf, standardGamma, standardPrimitive, dataPrim, seqPrim, DataType.declared, Literal.intSeq, DataPrim.toSpec,
     PrimitiveSpec.delta, splitTop, literals?, this]
 
 example (values : List Bool) (hLong : 9223372036854775808 ≤ values.length) :
     step int64Gamma (fun _ => none) defaultCosts (lenOf (.seq .len .bool) (.literal (.boolSeq values))) =
       .stuck (lenOf (.seq .len .bool) (.literal (.boolSeq values))) := by
-  have : lengthOf values = none := lengthOf_long hLong
-  simp [step, lenOf, standardGamma, standardPrimitive, dataPrim, boolSeqPrim, DataPrim.toSpec,
+  have : lengthOf (values.map Literal.bool) = none := lengthOf_long (by simpa using hLong)
+  simp [step, lenOf, standardGamma, standardPrimitive, dataPrim, seqPrim, DataType.declared, Literal.boolSeq, DataPrim.toSpec,
     PrimitiveSpec.delta, splitTop, literals?, this]
 
 /- `runs_atom` steps through a checked `seq-int.len`, leaving its `InInt64`

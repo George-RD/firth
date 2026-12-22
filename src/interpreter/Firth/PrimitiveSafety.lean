@@ -15,14 +15,16 @@ namespace Firth.Interpreter
 
 /-! ## Facts about data -/
 
-/-- What a data primitive must satisfy: it computes only on arguments of its
-input types, its results have its output types and are in range if the
-arguments are, and it is total unless it says it faults. -/
+/-- What a data primitive must satisfy: it computes only on arguments that say
+they are of its input types; its results have its output types and are well
+typed inside if the arguments are, and are in range if the arguments are; and
+it is total unless it says it faults. -/
 structure DataPrim.Sound (primitive : DataPrim) : Prop where
   inputs : ∀ {arguments results}, primitive.eval arguments = some results →
     arguments.map Literal.dataType = primitive.inputs
   outputs : ∀ {arguments results}, primitive.eval arguments = some results →
-    results.map Literal.dataType = primitive.outputs
+    (∀ argument ∈ arguments, argument.WellTyped) →
+    results.map Literal.dataType = primitive.outputs ∧ ∀ result ∈ results, result.WellTyped
   total : primitive.faults = false → ∀ {arguments},
     arguments.map Literal.dataType = primitive.inputs →
     ∃ results, primitive.eval arguments = some results
@@ -34,7 +36,7 @@ structure IoPrim.Sound (primitive : IoPrim) : Prop where
   inputs : ∀ {world arguments result}, primitive.eval world arguments = some result →
     arguments.map Literal.dataType = primitive.inputs
   outputs : ∀ {world arguments result}, primitive.eval world arguments = some result →
-    result.2.map Literal.dataType = primitive.outputs
+    result.2.map Literal.dataType = primitive.outputs ∧ ∀ value ∈ result.2, value.WellTyped
   total : primitive.faults = false → ∀ {world arguments},
     arguments.map Literal.dataType = primitive.inputs →
     ∃ result, primitive.eval world arguments = some result
@@ -53,12 +55,8 @@ theorem Literal.dataType_eq_text {literal : Literal} :
     literal.dataType = .text ↔ ∃ bytes, literal = .text bytes := by
   cases literal <;> simp [Literal.dataType]
 
-theorem Literal.dataType_eq_intSeq {literal : Literal} :
-    literal.dataType = .seq .int ↔ ∃ values, literal = .intSeq values := by
-  cases literal <;> simp [Literal.dataType]
-
-theorem Literal.dataType_eq_boolSeq {literal : Literal} :
-    literal.dataType = .seq .bool ↔ ∃ values, literal = .boolSeq values := by
+theorem Literal.dataType_eq_seq {literal : Literal} {element : DataType} :
+    literal.dataType = .seq element ↔ ∃ items, literal = .seq element items := by
   cases literal <;> simp [Literal.dataType]
 
 theorem checkedInt_eq_some {value result : Int} :
@@ -81,6 +79,14 @@ theorem replaceAt?_mem {α : Type} {values result : List α} {index : Int} {valu
       · cases h; exact List.mem_or_eq_of_mem_set member
       · cases h
   | negSucc _ => cases h
+
+theorem sliceAt?_mem {α : Type} {values result : List α} {start stop : Int}
+    (h : sliceAt? values start stop = some result) {element : α} (member : element ∈ result) :
+    element ∈ values := by
+  unfold sliceAt? at h
+  split at h
+  · cases h; exact List.mem_of_mem_drop (List.mem_of_mem_take member)
+  · cases h
 
 theorem byte_inRange (byte : UInt8) : InInt64 byte.toNat := by
   have := byte.toNat_lt; unfold InInt64; omega
@@ -118,8 +124,7 @@ set_option hygiene false in
 /-- Reads the literals off a list of arguments with known types. -/
 local macro "invert_types " h:ident : tactic =>
   `(tactic| (simp only [List.map_eq_cons_iff, List.map_eq_nil_iff, Literal.dataType_eq_int,
-        Literal.dataType_eq_bool, Literal.dataType_eq_text, Literal.dataType_eq_intSeq,
-        Literal.dataType_eq_boolSeq] at $h:ident <;>
+        Literal.dataType_eq_bool, Literal.dataType_eq_text] at $h:ident <;>
      repeat' (first
        | subst $h
        | (obtain ⟨_, _, rfl, ⟨_, rfl⟩, $h:ident⟩ := $h))))
@@ -128,7 +133,7 @@ set_option hygiene false in
 /-- All but the range of the results, which each family shows for itself. -/
 local macro "data_sound" : tactic =>
   `(tactic| refine ⟨by intro _ _ h; dsimp only at h; invert_eval h <;> rfl,
-      by intro _ _ h; dsimp only at h; invert_eval h <;> rfl,
+      by intro _ _ h _; dsimp only at h; invert_eval h <;> exact ⟨rfl, by simp⟩,
       by first
         | (intro faults; cases faults; done)
         | (intro _ _ h; dsimp only at h ⊢; invert_types h; exact ⟨_, rfl⟩), ?_⟩)
@@ -137,22 +142,22 @@ theorem intPrim_sound (op : IntOp) : (intPrim op).Sound := by
   unfold intPrim; data_sound
   intro _ _ h range; dsimp only at h; invert_eval h
   rename_i computed
-  have right := range (.int _) (.head _)
+  have right := Literal.inRange_int.mp (range (.int _) (.head _))
   simp only [List.mem_singleton, forall_eq]
-  exact IntOp.eval_inRange computed right
+  exact Literal.inRange_int.mpr (IntOp.eval_inRange computed right)
 
 theorem cmpPrim_sound (op : CmpOp) : (cmpPrim op).Sound := by
   unfold cmpPrim; data_sound
   intro _ _ h range; dsimp only at h; invert_eval h
-  simp [Literal.InRange]
+  simp
 
 theorem boolPrim_sound (op : BoolOp) : (boolPrim op).Sound := by
   cases op <;> unfold boolPrim <;> dsimp only <;> data_sound <;>
-  (intro _ _ h range; dsimp only at h; invert_eval h; simp [Literal.InRange])
+  (intro _ _ h range; dsimp only at h; invert_eval h; simp)
 
 theorem lengthOf_inRange {α : Type} {values : List α} {length : Int}
     (h : checkedInt values.length = some length) : (Literal.int length).InRange :=
-  (checkedInt_eq_some.mp h).2 ▸ (checkedInt_eq_some.mp h).1
+  Literal.inRange_int.mpr ((checkedInt_eq_some.mp h).2 ▸ (checkedInt_eq_some.mp h).1)
 
 set_option hygiene false in
 /-- Leaves the range of each result to show, given that of the arguments. -/
@@ -160,54 +165,166 @@ local macro "data_range" : tactic =>
   `(tactic| (intro _ _ h range; dsimp only at h; invert_eval h <;>
       simp only [List.mem_singleton, forall_eq]))
 
-theorem intSeqPrim_sound {op : SeqOp} {primitive : DataPrim}
-    (h : intSeqPrim op = some primitive) : primitive.Sound := by
-  cases op <;> simp only [intSeqPrim, Option.some.injEq, reduceCtorEq] at h <;> subst h <;>
-    data_sound
-  case empty => data_range; simp [Literal.InRange]
-  case len => data_range; exact lengthOf_inRange (by assumption)
-  case «at» =>
-    data_range
-    rename_i found
-    exact range (.intSeq _) (by simp) _ (elementAt?_mem found)
-  case set =>
-    data_range
-    rename_i found
-    intro element member
-    rcases replaceAt?_mem found member with member | rfl
-    · exact range (.intSeq _) (by simp) _ member
-    · exact range (.int _) (.head _)
-  case push =>
-    data_range
-    intro element member
-    rcases List.mem_append.mp member with member | member
-    · exact range (.intSeq _) (by simp) _ member
-    · rw [List.mem_singleton] at member; subst member
-      exact range (.int _) (.head _)
+set_option hygiene false in
+/-- Splits `(seqPrim element op).eval arguments = some results` into the
+arguments it computes on and what it gives. -/
+local macro "invert_seq" : tactic =>
+  `(tactic| (intro _ _ h; dsimp only [seqPrim] at h; split at h <;>
+      simp only [lengthOf, Option.ite_none_right_eq_some, Option.map_eq_some_iff,
+        Option.some.injEq, reduceCtorEq] at h))
 
-theorem boolSeqPrim_sound {op : SeqOp} {primitive : DataPrim}
-    (h : boolSeqPrim op = some primitive) : primitive.Sound := by
-  cases op <;> simp only [boolSeqPrim, Option.some.injEq, reduceCtorEq] at h <;> subst h <;>
-    data_sound
-  case len => data_range; exact lengthOf_inRange (by assumption)
-  all_goals data_range; trivial
+/-- The sequence operations at `element` are sound, whatever its type: what
+goes into a sequence is what was in one or an argument of the element type. -/
+theorem seqPrim_sound {element : DataType} (known : element.declared = true) (op : SeqOp) :
+    (seqPrim element op).Sound := by
+  -- A sequence made of items that are all of `element` and well typed.
+  have made {items : List Literal}
+      (h : ∀ item ∈ items, item.dataType = element ∧ item.WellTyped) :
+      [Literal.seq element items].map Literal.dataType = [.seq element] ∧
+        ∀ result ∈ [Literal.seq element items], result.WellTyped :=
+    ⟨rfl, by simpa [Literal.wellTyped_seq, known] using h⟩
+  have items {type : DataType} {items : List Literal}
+      (h : (Literal.seq type items).WellTyped) := (Literal.wellTyped_seq.mp h).2
+  cases op <;> constructor
+  case empty.inputs => invert_seq; rfl
+  case empty.outputs => invert_seq; subst h; exact fun _ => made (by simp)
+  case empty.inRange => invert_seq; subst h; simp [Literal.inRange_seq]
+  case empty.total =>
+    intro _ arguments h
+    simp only [seqPrim, List.map_eq_nil_iff] at h
+    subst h; exact ⟨_, rfl⟩
+  case len.inputs => invert_seq; obtain ⟨rfl, _⟩ := h; rfl
+  case len.outputs =>
+    invert_seq
+    obtain ⟨rfl, _, _, rfl⟩ := h
+    exact fun _ => ⟨rfl, by simp⟩
+  case len.inRange =>
+    invert_seq
+    obtain ⟨rfl, _, counted, rfl⟩ := h
+    intro _; simpa using lengthOf_inRange counted
+  case «at».inputs => invert_seq; obtain ⟨rfl, _⟩ := h; rfl
+  case «at».outputs =>
+    invert_seq
+    obtain ⟨rfl, _, found, rfl⟩ := h
+    intro typed
+    have := items (typed _ (.tail _ (.head _))) _ (elementAt?_mem found)
+    exact ⟨congrArg (fun type => [type]) this.1, by simpa using this.2⟩
+  case «at».inRange =>
+    invert_seq
+    obtain ⟨rfl, _, found, rfl⟩ := h
+    intro range
+    simpa using Literal.inRange_seq.mp (range _ (.tail _ (.head _))) _ (elementAt?_mem found)
+  case set.inputs => invert_seq; obtain ⟨⟨rfl, same⟩, _⟩ := h; simp only [seqPrim, List.map_cons, List.map_nil, same]; rfl
+  case set.outputs =>
+    invert_seq
+    obtain ⟨⟨rfl, same⟩, _, found, rfl⟩ := h
+    refine fun typed => made fun item member => ?_
+    rcases replaceAt?_mem found member with member | rfl
+    · exact items (typed _ (.tail _ (.tail _ (.head _)))) _ member
+    · exact ⟨same, typed _ (by simp)⟩
+  case set.inRange =>
+    invert_seq
+    obtain ⟨⟨rfl, same⟩, _, found, rfl⟩ := h
+    intro range
+    simp only [List.mem_singleton, forall_eq, Literal.inRange_seq]
+    intro item member
+    rcases replaceAt?_mem found member with member | rfl
+    · exact Literal.inRange_seq.mp (range _ (.tail _ (.tail _ (.head _)))) _ member
+    · exact range _ (by simp)
+  case push.inputs => invert_seq; obtain ⟨⟨rfl, same⟩, _⟩ := h; simp only [seqPrim, List.map_cons, List.map_nil, same]; rfl
+  case push.outputs =>
+    invert_seq
+    obtain ⟨⟨rfl, same⟩, rfl⟩ := h
+    refine fun typed => made fun item member => ?_
+    rcases List.mem_append.mp member with member | member
+    · exact items (typed _ (.tail _ (.head _))) _ member
+    · rw [List.mem_singleton] at member; subst member
+      exact ⟨same, typed _ (by simp)⟩
+  case push.inRange =>
+    invert_seq
+    obtain ⟨⟨rfl, same⟩, rfl⟩ := h
+    intro range
+    simp only [List.mem_singleton, forall_eq, Literal.inRange_seq]
+    intro item member
+    rcases List.mem_append.mp member with member | member
+    · exact Literal.inRange_seq.mp (range _ (.tail _ (.head _))) _ member
+    · rw [List.mem_singleton] at member; subst member
+      exact range _ (by simp)
+  case push.total =>
+    intro _ arguments h
+    simp only [seqPrim, List.map_eq_cons_iff, List.map_eq_nil_iff, Literal.dataType_eq_seq] at h
+    obtain ⟨_, _, rfl, same, _, _, rfl, ⟨_, rfl⟩, rfl⟩ := h
+    exact ⟨_, by simp only [seqPrim, same, and_self, if_true]; rfl⟩
+  case slice.inputs => invert_seq; obtain ⟨rfl, _⟩ := h; rfl
+  case slice.outputs =>
+    invert_seq
+    obtain ⟨rfl, _, found, rfl⟩ := h
+    exact fun typed => made fun item member =>
+      items (typed _ (.tail _ (.tail _ (.head _)))) _ (sliceAt?_mem found member)
+  case slice.inRange =>
+    invert_seq
+    obtain ⟨rfl, _, found, rfl⟩ := h
+    intro range
+    simp only [List.mem_singleton, forall_eq, Literal.inRange_seq]
+    exact fun item member =>
+      Literal.inRange_seq.mp (range _ (.tail _ (.tail _ (.head _)))) _ (sliceAt?_mem found member)
+  case concat.inputs => invert_seq; obtain ⟨⟨rfl, rfl⟩, _⟩ := h; rfl
+  case concat.outputs =>
+    invert_seq
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h
+    refine fun typed => made fun item member => ?_
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at typed
+    rcases List.mem_append.mp member with member | member
+    · exact items typed.2 _ member
+    · exact items typed.1 _ member
+  case concat.inRange =>
+    invert_seq
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h
+    intro range
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,
+      Literal.inRange_seq] at range ⊢
+    intro item member
+    rcases List.mem_append.mp member with member | member
+    · exact range.2 _ member
+    · exact range.1 _ member
+  case concat.total =>
+    intro _ arguments h
+    simp only [seqPrim, List.map_eq_cons_iff, List.map_eq_nil_iff, Literal.dataType_eq_seq] at h
+    obtain ⟨_, _, rfl, ⟨_, rfl⟩, _, _, rfl, ⟨_, rfl⟩, rfl⟩ := h
+    exact ⟨_, by simp only [seqPrim, and_self, if_true]; rfl⟩
+
+  all_goals intro faults; cases faults
 
 theorem textPrim_sound (op : TextOp) : (textPrim op).Sound := by
   cases op <;> unfold textPrim <;> dsimp only <;> data_sound
   case len => data_range; exact lengthOf_inRange (by assumption)
-  case «at» => data_range; exact byte_inRange _
+  case «at» => data_range; exact Literal.inRange_int.mpr (byte_inRange _)
   case toBytes =>
     data_range
-    intro value member
+    refine Literal.inRange_intSeq.mpr fun value member => ?_
     obtain ⟨byte, -, rfl⟩ := List.mem_map.mp member
     exact byte_inRange byte
   all_goals data_range; trivial
 
-theorem eqPrim_sound {type : DataType} {primitive : DataPrim}
-    (h : eqPrim type = some primitive) : primitive.Sound := by
-  cases type <;> simp only [eqPrim, Option.some.injEq, reduceCtorEq] at h <;> subst h <;>
-    data_sound <;> intro _ _ h range <;> dsimp only at h <;> invert_eval h <;>
-    simp [Literal.InRange]
+theorem eqPrim_sound (type : DataType) : (eqPrim type).Sound := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro _ _ h; dsimp only [eqPrim] at h; split at h
+    · simp only [Option.ite_none_right_eq_some] at h; simp [eqPrim, h.1.1, h.1.2]
+    · cases h
+  · intro _ _ h _; dsimp only [eqPrim] at h; split at h
+    · simp only [Option.ite_none_right_eq_some, Option.some.injEq] at h
+      obtain ⟨_, rfl⟩ := h
+      exact ⟨rfl, by simp⟩
+    · cases h
+  · intro _ _ h
+    simp only [eqPrim, List.map_eq_cons_iff, List.map_eq_nil_iff] at h
+    obtain ⟨_, _, rfl, right, _, _, rfl, left, rfl⟩ := h
+    exact ⟨_, by simp only [eqPrim, left, right, and_self, if_true]; rfl⟩
+  · intro _ _ h _; dsimp only [eqPrim] at h; split at h
+    · simp only [Option.ite_none_right_eq_some, Option.some.injEq] at h
+      obtain ⟨_, rfl⟩ := h
+      simp
+    · cases h
 
 theorem dataPrim_sound {key : PrimKey} {primitive : DataPrim}
     (h : dataPrim key = some primitive) : primitive.Sound := by
@@ -216,9 +333,12 @@ theorem dataPrim_sound {key : PrimKey} {primitive : DataPrim}
   · cases h; exact intPrim_sound _
   · cases h; exact cmpPrim_sound _
   · cases h; exact boolPrim_sound _
-  · exact eqPrim_sound h
-  · exact intSeqPrim_sound h
-  · exact boolSeqPrim_sound h
+  · split at h
+    · cases h; exact eqPrim_sound _
+    · cases h
+  · split at h
+    · rename_i known; cases h; exact seqPrim_sound known _
+    · cases h
   · cases h; exact textPrim_sound _
   · cases h
 
@@ -226,14 +346,15 @@ theorem ioPrim_sound (op : IoOp) : (ioPrim op).Sound := by
   cases op <;> unfold ioPrim <;> dsimp only <;> refine ⟨?_, ?_, ?_, ?_⟩
   all_goals first
     | (intro _ _ _ h; dsimp only at h; invert_eval h <;> rfl)
+    | (intro _ _ _ h; dsimp only at h; invert_eval h <;> exact ⟨rfl, by simp⟩)
     | (intro faults; cases faults; done)
     | (intro _ _ _ h; dsimp only at h ⊢; invert_types h; exact ⟨_, rfl⟩)
-    | (intro _ _ _ h; dsimp only at h; invert_eval h <;> simp [Literal.InRange]; done)
+    | (intro _ _ _ h; dsimp only at h; invert_eval h <;> simp; done)
     | skip
   case argCount.refine_4 =>
     intro world _ _ h; dsimp only at h; invert_eval h
     rename_i counted
-    simp only [List.mem_singleton, forall_eq, Literal.InRange]
+    simp only [List.mem_singleton, forall_eq, Literal.inRange_int]
     unfold Firth.World.State.argCount at counted
     split at counted
     · cases counted; unfold InInt64; omega
@@ -244,43 +365,53 @@ theorem ioPrim_sound (op : IoOp) : (ioPrim op).Sound := by
 section
 
 variable {gamma : Gamma} {dictionary : Dictionary}
-  (literalTypes : ∀ literal, gamma.literalType literal = some (.data literal.dataType))
+  (literalTypes : ∀ literal, gamma.literalType literal =
+    if literal.wellTyped then some (.data literal.dataType) else none)
 include literalTypes
 
-theorem literal_typing (literal : Literal) :
+theorem literal_typing {literal : Literal} (typed : literal.WellTyped) :
     ValueTyping gamma dictionary (.literal literal) literal.dataType.value :=
-  .literal (literalTypes literal)
+  .literal ((literalTypes literal).trans (if_pos typed))
 
 theorem valueTyping_data {value : Value} {type : DataType}
     (typing : ValueTyping gamma dictionary value type.value) :
-    ∃ literal, value = .literal literal ∧ literal.dataType = type := by
+    ∃ literal, value = .literal literal ∧ literal.dataType = type ∧ literal.WellTyped := by
   cases typing with
   | literal h =>
-      rw [literalTypes, Option.some.injEq, BaseType.data.injEq] at h
-      exact ⟨_, rfl, h⟩
+      rw [literalTypes, Option.ite_none_right_eq_some, Option.some.injEq,
+        BaseType.data.injEq] at h
+      exact ⟨_, rfl, h.2, h.1⟩
 
-theorem valuesTyping_literals (literals : List Literal) :
+theorem valuesTyping_literals {literals : List Literal}
+    (typed : ∀ literal ∈ literals, literal.WellTyped) :
     ValuesTyping gamma dictionary (literals.map .literal)
       (literals.map fun literal => literal.dataType.value) := by
   induction literals with
   | nil => exact .nil
-  | cons literal _ ih => exact .cons (literal_typing literalTypes literal) ih
+  | cons literal _ ih =>
+      exact .cons (literal_typing literalTypes (typed _ (.head _)))
+        (ih fun _ member => typed _ (.tail _ member))
 
-theorem valuesTyping_append_world (literals : List Literal) (state : Firth.World.State) :
+theorem valuesTyping_append_world {literals : List Literal}
+    (typed : ∀ literal ∈ literals, literal.WellTyped) (state : Firth.World.State) :
     ValuesTyping gamma dictionary (literals.map .literal ++ [.world state])
       (literals.map (fun literal => literal.dataType.value) ++ [.base .world .linear]) := by
   induction literals with
   | nil => exact .cons .world .nil
-  | cons literal _ ih => exact .cons (literal_typing literalTypes literal) ih
+  | cons literal _ ih =>
+      exact .cons (literal_typing literalTypes (typed _ (.head _)))
+        (ih fun _ member => typed _ (.tail _ member))
 
 theorem literals?_of_typing : ∀ {types : List DataType} {arguments : List Value},
     ValuesTyping gamma dictionary arguments (types.map DataType.value) →
-    ∃ literals, literals? arguments = some literals ∧ literals.map Literal.dataType = types
-  | [], _, .nil => ⟨[], rfl, rfl⟩
+    ∃ literals, literals? arguments = some literals ∧ literals.map Literal.dataType = types ∧
+      ∀ literal ∈ literals, literal.WellTyped
+  | [], _, .nil => ⟨[], rfl, rfl, by simp⟩
   | _ :: _, _, .cons head tail => by
-      obtain ⟨literal, rfl, rfl⟩ := valueTyping_data literalTypes head
-      obtain ⟨literals, read, rfl⟩ := literals?_of_typing tail
-      exact ⟨literal :: literals, by simp [literals?, read], rfl⟩
+      obtain ⟨literal, rfl, rfl, typed⟩ := valueTyping_data literalTypes head
+      obtain ⟨literals, read, rfl, rest⟩ := literals?_of_typing tail
+      exact ⟨literal :: literals, by simp [literals?, read], rfl,
+        List.forall_mem_cons.mpr ⟨typed, rest⟩⟩
 
 theorem literalsOnWorld?_of_typing : ∀ {types : List DataType} {arguments : List Value},
     ValuesTyping gamma dictionary arguments
@@ -289,7 +420,7 @@ theorem literalsOnWorld?_of_typing : ∀ {types : List DataType} {arguments : Li
       literals.map Literal.dataType = types
   | [], _, .cons head .nil => by cases head; exact ⟨[], _, rfl, rfl⟩
   | _ :: _, _, .cons head tail => by
-      obtain ⟨literal, rfl, rfl⟩ := valueTyping_data literalTypes head
+      obtain ⟨literal, rfl, rfl, _⟩ := valueTyping_data literalTypes head
       obtain ⟨literals, state, read, rfl⟩ := literalsOnWorld?_of_typing tail
       exact ⟨literal :: literals, state, by simp [literalsOnWorld?, read], rfl⟩
 
@@ -300,12 +431,13 @@ theorem DataPrim.Sound.toSpec {primitive : DataPrim} (sound : primitive.Sound) :
       (types.map DataType.value).map (·.subst σ) = types.map DataType.value := by
     simp [Function.comp_def, DataType.value, ValueType.subst]
   simp only [DataPrim.toSpec, closed] at typing ⊢
-  obtain ⟨literals, read, types⟩ := literals?_of_typing literalTypes typing
+  obtain ⟨literals, read, types, typed⟩ := literals?_of_typing literalTypes typing
   simp only [read, Option.map_eq_some_iff]
   constructor
   · rintro _ ⟨results, computed, rfl⟩
-    rw [← sound.outputs computed, List.map_map]
-    exact valuesTyping_literals literalTypes results
+    have outputs := sound.outputs computed typed
+    rw [← outputs.1, List.map_map]
+    exact valuesTyping_literals literalTypes outputs.2
   · intro faults
     obtain ⟨results, computed⟩ := sound.total faults types
     exact ⟨_, results, computed, rfl⟩
@@ -322,8 +454,9 @@ theorem IoPrim.Sound.toSpec {primitive : IoPrim} (sound : primitive.Sound) :
   simp only [read, Option.map_eq_some_iff]
   constructor
   · rintro _ ⟨⟨next, results⟩, computed, rfl⟩
-    rw [← sound.outputs computed, List.map_map]
-    exact valuesTyping_append_world literalTypes results next
+    have outputs := sound.outputs computed
+    rw [← outputs.1, List.map_map]
+    exact valuesTyping_append_world literalTypes outputs.2 next
   · intro faults
     obtain ⟨result, computed⟩ := sound.total faults types
     exact ⟨_, result, computed, rfl⟩
@@ -393,7 +526,9 @@ theorem IoPrim.toSpec_delta {primitive : IoPrim} (sound : primitive.Sound)
 
 theorem standardGamma_literalTypingSound : LiteralTypingSound standardGamma := by
   intro literal h
-  simpa [standardGamma, Literal.dataType_eq_bool] using h
+  simp only [standardGamma, Option.ite_none_right_eq_some, Option.some.injEq,
+    BaseType.data.injEq] at h
+  exact Literal.dataType_eq_bool.mp h.2
 
 /-- `standardGamma` satisfies both premises of progress and preservation:
 every primitive preserves every instance of its declared stack, and every
@@ -430,14 +565,14 @@ theorem standardGamma_typeSafety (dictionary : Dictionary) (costs : CostTable)
   · exact .inr fault
 
 /-- The primitives that may fault: integer arithmetic (a result outside `i64`
-or a zero divisor); a length of 2^63 or more; an index, a text slice or a byte
-out of range; and 2^63 or more arguments. No other I/O primitive faults: a
+or a zero divisor); a length of 2^63 or more; an index, a slice or a byte out of
+range; and 2^63 or more arguments. No other I/O primitive faults: a
 file that cannot be read or written and the end of input are results. -/
 theorem standardGamma_faults_iff {key : Prim} {specification : PrimitiveSpec}
     (h : standardGamma.primitive key = some specification) :
     specification.faults = true ↔
       (∃ op, key = .int op) ∨ (∃ type, key = .seq .len type ∨ key = .seq .at type ∨
-        key = .seq .set type) ∨ key = .text .len ∨ key = .text .at ∨ key = .text .slice ∨
+        key = .seq .set type ∨ key = .seq .slice type) ∨ key = .text .len ∨ key = .text .at ∨ key = .text .slice ∨
         key = .text .fromBytes ∨ key = .io .argCount := by
   simp only [standardGamma, standardPrimitive] at h
   split at h
@@ -448,9 +583,9 @@ theorem standardGamma_faults_iff {key : Prim} {specification : PrimitiveSpec}
     · cases found; simp [DataPrim.toSpec, intPrim]
     · cases found; simp [DataPrim.toSpec, cmpPrim]
     · rename_i op _; cases found; cases op <;> simp [DataPrim.toSpec, boolPrim]
-    · unfold eqPrim at found; split at found <;> cases found <;> simp [DataPrim.toSpec]
-    · unfold intSeqPrim at found; split at found <;> cases found <;> simp [DataPrim.toSpec]
-    · unfold boolSeqPrim at found; split at found <;> cases found <;> simp [DataPrim.toSpec]
+    · split at found <;> cases found; simp [DataPrim.toSpec, eqPrim]
+    · rename_i op _ _; split at found <;> cases found
+      cases op <;> simp [DataPrim.toSpec, seqPrim]
     · rename_i op _; cases found; cases op <;> simp [DataPrim.toSpec, textPrim]
     · cases found
 
@@ -479,15 +614,19 @@ theorem unflagged_add_not_total : ¬ PrimitivesTotal (unflagged (.int .add)) emp
 theorem unflagged_len_not_total :
     ¬ PrimitivesTotal (unflagged (.seq .len .int)) emptyDictionary := by
   intro total
+  obtain ⟨values, long⟩ : ∃ values : List Int, ¬ InInt64 (values.length : Int) :=
+    ⟨List.replicate 9223372036854775808 0, by
+      rw [List.length_replicate]; unfold InInt64; omega⟩
   obtain ⟨result, computed⟩ := total (.seq .len .int) _ StackType.row
-    [.literal (.intSeq (List.replicate 9223372036854775808 0))] rfl rfl
-    (.cons (.literal rfl) .empty)
-  have long : lengthOf (List.replicate 9223372036854775808 (0 : Int)) = none := by
-    have : ¬ InInt64 ((List.replicate 9223372036854775808 (0 : Int)).length : Int) := by
-      rw [List.length_replicate]; unfold InInt64; omega
-    simp only [lengthOf, checkedInt, if_neg this, Option.map_none]
-  simp only [if_pos, PrimitiveSpec.delta, DataPrim.toSpec, List.map_cons, List.map_nil,
-    List.length_cons, List.length_nil, splitTop, literals?, long, Option.map_none,
-    reduceCtorEq] at computed
+    [.literal (.intSeq values)] rfl rfl
+    (.cons (.literal (if_pos (Literal.intSeq_wellTyped values))) .empty)
+  have fault : lengthOf (values.map Literal.int) = none := by
+    simp only [lengthOf, checkedInt, List.length_map, if_neg long, Option.map_none]
+  have ran : (seqPrim .int .len).eval [.intSeq values] = lengthOf (values.map Literal.int) := rfl
+  have stuck : PrimitiveSpec.delta { (seqPrim .int .len).toSpec with faults := false }
+      [.literal (.intSeq values)] = none := by
+    show ((((seqPrim .int .len).eval [.intSeq values]).map (·.map Value.literal)).map (· ++ [])) = _
+    rw [ran, fault]; rfl
+  cases stuck.symm.trans computed
 
 end Firth.Interpreter

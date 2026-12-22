@@ -1,30 +1,9 @@
 pub const FORMAT_VERSION: u16 = 1;
-pub const GAMMA_VERSION: u64 = 13;
+pub const GAMMA_VERSION: u64 = 14;
 /// The registry tag of an opaque linear value. No primitive takes or makes
 /// one: it is the value the rules for linear values other than the `World`
 /// are stated and tested with.
 pub const LINEAR_TAG: u64 = 1;
-/// The registry tag of a `Seq Int` value: each element as eight little-endian
-/// bytes of a two's-complement 64-bit integer.
-pub const SEQ_INT_TAG: u64 = 2;
-/// The registry tag of a `Seq Bool` value: one byte, 0 or 1, per element.
-pub const SEQ_BOOL_TAG: u64 = 3;
-/// The registry tag of a `Text` value: the text's bytes, one byte each. Every
-/// byte string is a canonical text.
-pub const TEXT_TAG: u64 = 4;
-
-/// Whether `bytes` is the canonical encoding of a registry value with `tag`.
-/// Values with other known tags carry no byte-level invariant here.
-pub fn canonical_primitive_bytes(tag: u64, bytes: &[u8]) -> bool {
-    match tag {
-        // Each element is a little-endian two's-complement i64.
-        SEQ_INT_TAG => bytes.len().is_multiple_of(8),
-        SEQ_BOOL_TAG => bytes.iter().all(|byte| *byte <= 1),
-        // Any bytes are a text, and so are the values of unknown tags here.
-        _ => true,
-    }
-}
-
 /// The ownership class assigned by the kernel type system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Usage {
@@ -48,6 +27,13 @@ pub enum Value {
     Bool(bool),
     Bytes(Vec<u8>),
     Quotation(Quotation),
+    /// The one value of `Unit`.
+    Unit,
+    /// A `Text`: any bytes.
+    Text(Vec<u8>),
+    /// A sequence of data values.
+    Seq(SeqValue),
+    /// An opaque registry value. No primitive takes or makes one.
     PrimitiveValue {
         tag: u64,
         bytes: Vec<u8>,
@@ -80,7 +66,12 @@ impl Value {
             Self::Quotation(quotation) => quotation.usage(registry),
             Self::PrimitiveValue { tag, .. } => registry.value_usage(*tag).unwrap_or(Usage::Linear),
             Self::World => Usage::Linear,
-            Self::Int(_) | Self::Bool(_) | Self::Bytes(_) => Usage::Many,
+            Self::Int(_)
+            | Self::Bool(_)
+            | Self::Bytes(_)
+            | Self::Unit
+            | Self::Text(_)
+            | Self::Seq(_) => Usage::Many,
         }
     }
 }
@@ -414,6 +405,8 @@ pub const VM_ADMISSION: AdmissionLabel = AdmissionLabel {
 /// The operands of a primitive, for its handler: the same handlers run on
 /// the stacks of both executors.
 pub struct PrimitiveContext<'a> {
+    /// The primitive that is running: a family's handler reads its type here.
+    key: &'a PrimKey,
     stack: ContextStack<'a>,
 }
 
@@ -430,33 +423,11 @@ enum ContextStack<'a> {
     },
 }
 
-/// The bytes of a registry value, as a handler takes them: the conformance
-/// executor's own copy, or the production executor's shared ones. Reading
-/// them copies nothing; `PrimitiveContext::writable` gives them to be changed.
-enum Payload {
-    Owned(Vec<u8>),
-    Shared(Rc<Vec<u8>>),
-}
-
-impl core::ops::Deref for Payload {
-    type Target = [u8];
-
-    fn deref(&self) -> &[u8] {
-        match self {
-            Self::Owned(bytes) => bytes,
-            Self::Shared(bytes) => bytes,
-        }
-    }
-}
-
 impl PrimitiveContext<'_> {
     pub fn pop_int(&mut self) -> Result<i64, VmError> {
-        match &mut self.stack {
-            ContextStack::Conformance(stack) => pop_int_from(stack),
-            ContextStack::Production { .. } => match self.pop_shared()? {
-                ProdSlot::Int(value) => Ok(value),
-                slot => Err(wrong_operand(&slot)),
-            },
+        match self.pop_slot()? {
+            ProdSlot::Int(value) => Ok(value),
+            slot => Err(wrong_operand(&slot)),
         }
     }
 
@@ -479,135 +450,109 @@ impl PrimitiveContext<'_> {
     }
 
     pub fn pop_bool(&mut self) -> Result<bool, VmError> {
-        match &mut self.stack {
-            ContextStack::Conformance(stack) => match stack.pop().ok_or(VmError::StackFault)? {
-                Slot::Value(Value::Bool(value)) => Ok(value),
-                Slot::Value(_) => Err(VmError::TypeFault),
-                Slot::WorldMarker => Err(VmError::ResourceFault),
-            },
-            ContextStack::Production { .. } => match self.pop_shared()? {
-                ProdSlot::Bool(value) => Ok(value),
-                slot => Err(wrong_operand(&slot)),
-            },
+        match self.pop_slot()? {
+            ProdSlot::Bool(value) => Ok(value),
+            slot => Err(wrong_operand(&slot)),
         }
     }
 
-    /// Pops a registry value with `tag`, returning its canonical bytes. On
-    /// the production executor this copies them if the value is shared.
-    pub fn pop_primitive(&mut self, tag: u64) -> Result<Vec<u8>, VmError> {
-        let mut payload = self.take_payload(tag)?;
-        Ok(core::mem::take(self.writable(&mut payload, 0)?))
-    }
-
-    pub fn push_primitive(&mut self, tag: u64, bytes: Vec<u8>) -> Result<(), VmError> {
-        self.push_payload(tag, Payload::Owned(bytes))
-    }
-
-    /// Pops a registry value with `tag` without copying its bytes.
-    fn take_payload(&mut self, tag: u64) -> Result<Payload, VmError> {
-        match &mut self.stack {
-            ContextStack::Conformance(stack) => match stack.pop().ok_or(VmError::StackFault)? {
-                Slot::Value(Value::PrimitiveValue { tag: found, bytes }) if found == tag => {
-                    Ok(Payload::Owned(bytes))
-                }
-                Slot::Value(_) => Err(VmError::TypeFault),
-                Slot::WorldMarker => Err(VmError::ResourceFault),
-            },
-            ContextStack::Production { .. } => match self.pop_shared()? {
-                ProdSlot::Prim { tag: found, bytes } if found == tag => Ok(Payload::Shared(bytes)),
-                slot => Err(wrong_operand(&slot)),
-            },
+    /// Pops a data value, written out whole: on the production executor this
+    /// copies what the value shares.
+    pub fn pop_value(&mut self) -> Result<Value, VmError> {
+        let slot = self.pop_slot()?;
+        let fault = wrong_operand(&slot);
+        if let ContextStack::Production { copied, .. } = &mut self.stack {
+            **copied = copied.saturating_add(slot.shared_bytes(false));
         }
+        unshare_data(slot).ok_or(fault)
     }
 
-    fn push_payload(&mut self, tag: u64, payload: Payload) -> Result<(), VmError> {
-        match &mut self.stack {
-            ContextStack::Conformance(stack) => {
-                let bytes = match payload {
-                    Payload::Owned(bytes) => bytes,
-                    Payload::Shared(bytes) => Rc::unwrap_or_clone(bytes),
-                };
-                push_reserved(stack, Slot::Value(Value::PrimitiveValue { tag, bytes }))
-            }
-            ContextStack::Production { stack, .. } => {
-                let bytes = match payload {
-                    Payload::Owned(bytes) => Rc::new(bytes),
-                    Payload::Shared(bytes) => bytes,
-                };
-                push_reserved(stack, ProdSlot::Prim { tag, bytes })
-            }
+    /// Pushes a data value. Anything else is a type fault.
+    pub fn push_value(&mut self, value: Value) -> Result<(), VmError> {
+        if matches!(&value, Value::Seq(sequence) if !sequence.well_formed()) {
+            return Err(VmError::TypeFault);
         }
+        self.push_slot(share_data(value).ok_or(VmError::TypeFault)?)
     }
 
-    /// The bytes of `payload`, to be changed, with room for `additional`
-    /// more. Bytes that another value holds too are copied first, so that
-    /// value does not change.
-    fn writable<'p>(
+    /// Pops a text or a sequence.
+    fn pop_run<T: Run>(&mut self) -> Result<Rc<T>, VmError> {
+        T::of_slot(self.pop_slot()?).map_err(|slot| wrong_operand(&slot))
+    }
+
+    /// `value`, held by nothing else and with room for `additional` more
+    /// units, to be changed. One that another value holds too is copied
+    /// first, so that value does not change.
+    fn held_once<T: Run>(&mut self, mut value: Rc<T>, additional: usize) -> Result<Rc<T>, VmError> {
+        if let Some(own) = Rc::get_mut(&mut value) {
+            own.grow(additional)?;
+            return Ok(value);
+        }
+        let length = value.len();
+        let capacity = length
+            .checked_add(additional)
+            .ok_or(VmError::AllocationFailure)?;
+        self.copy_of(&value, 0, length, capacity)
+    }
+
+    /// The units of `value` from `start` to `end`, which are inside it: cut
+    /// down in place, or copied out of a value held elsewhere too.
+    fn slice<T: Run>(
         &mut self,
-        payload: &'p mut Payload,
-        additional: usize,
-    ) -> Result<&'p mut Vec<u8>, VmError> {
-        let bytes = match payload {
-            Payload::Owned(bytes) => bytes,
-            Payload::Shared(shared) => {
-                if Rc::get_mut(shared).is_none() {
-                    let size = shared
-                        .len()
-                        .checked_add(additional)
-                        .ok_or(VmError::AllocationFailure)?;
-                    *shared = Rc::new(self.copy_of(shared, size)?);
-                }
-                // Held once now, so this copies nothing.
-                Rc::make_mut(shared)
-            }
-        };
-        reserve(bytes, additional)?;
-        Ok(bytes)
-    }
-
-    /// The bytes of `payload` from `start` to `end`, which are inside it:
-    /// cut down in place, or copied out of bytes another value holds too.
-    fn slice(
-        &mut self,
-        mut payload: Payload,
+        mut value: Rc<T>,
         start: usize,
         end: usize,
-    ) -> Result<Payload, VmError> {
-        if let Payload::Shared(shared) = &mut payload
-            && Rc::get_mut(shared).is_none()
-        {
-            return Ok(Payload::Owned(
-                self.copy_of(&shared[start..end], end - start)?,
-            ));
+    ) -> Result<Rc<T>, VmError> {
+        if let Some(own) = Rc::get_mut(&mut value) {
+            own.cut(start, end);
+            return Ok(value);
         }
-        let bytes = self.writable(&mut payload, 0)?;
-        bytes.truncate(end);
-        bytes.drain(..start);
-        Ok(payload)
+        self.copy_of(&value, start, end, end - start)
     }
 
-    /// A counted copy of `bytes`, with room for `capacity`.
-    fn copy_of(&mut self, bytes: &[u8], capacity: usize) -> Result<Vec<u8>, VmError> {
+    /// A counted copy of part of `value`, with room for `capacity`.
+    fn copy_of<T: Run>(
+        &mut self,
+        value: &T,
+        start: usize,
+        end: usize,
+        capacity: usize,
+    ) -> Result<Rc<T>, VmError> {
         #[cfg(all(test, feature = "std"))]
         if NO_MEMORY.with(core::cell::Cell::get) {
             return Err(VmError::AllocationFailure);
         }
-        let mut copy = Vec::new();
-        reserve(&mut copy, capacity)?;
-        copy.extend_from_slice(bytes);
+        let copy = value.copy_range(start, end, capacity)?;
         if let ContextStack::Production { copied, .. } = &mut self.stack {
-            **copied = copied.saturating_add(bytes.len() as u64);
+            let bytes = (end - start).saturating_mul(value.width());
+            **copied = copied.saturating_add(bytes as u64);
         }
-        Ok(copy)
+        Ok(Rc::new(copy))
     }
 
-    /// Pops one of the handler's own operands off the production stack.
-    fn pop_shared(&mut self) -> Result<ProdSlot, VmError> {
+    /// Pops one of the handler's own operands. The conformance executor's
+    /// becomes a value held once at every level.
+    fn pop_slot(&mut self) -> Result<ProdSlot, VmError> {
         match &mut self.stack {
+            ContextStack::Conformance(stack) => match stack.pop().ok_or(VmError::StackFault)? {
+                Slot::Value(value) => share_data(value).ok_or(VmError::TypeFault),
+                Slot::WorldMarker => Err(VmError::ResourceFault),
+            },
             ContextStack::Production { stack, floor, .. } if stack.len() > *floor => {
                 stack.pop().ok_or(VmError::StackFault)
             }
-            _ => Err(VmError::StackFault),
+            ContextStack::Production { .. } => Err(VmError::StackFault),
+        }
+    }
+
+    /// Pushes a data value.
+    fn push_slot(&mut self, slot: ProdSlot) -> Result<(), VmError> {
+        match &mut self.stack {
+            ContextStack::Conformance(stack) => {
+                let value = unshare_data(slot).ok_or(VmError::TypeFault)?;
+                push_reserved(stack, Slot::Value(value))
+            }
+            ContextStack::Production { stack, .. } => push_reserved(stack, slot),
         }
     }
 }
@@ -630,51 +575,51 @@ pub type PrimitiveHandler = for<'a> fn(&mut PrimitiveContext<'a>) -> Result<(), 
 
 /// How a primitive runs: a function on its operands alone, or one call of
 /// the host (`run_io`). A handler has no way to reach the host.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub enum PrimitiveBody {
     Pure(PrimitiveHandler),
     Io(IoOp),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a primitive takes or gives: a data value of a type, or the `World`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrimitiveType {
-    Int,
-    Bool,
-    /// `PrimitiveValue` with `SEQ_INT_TAG`.
-    IntSeq,
-    /// `PrimitiveValue` with `SEQ_BOOL_TAG`.
-    BoolSeq,
-    /// `PrimitiveValue` with `TEXT_TAG`.
-    Text,
+    Data(DataType),
     World,
 }
 
 /// One primitive of a registry. The stack below its operands is not its
 /// concern: an executor hands it exactly `input`, the last on top, and checks
 /// that it left exactly `output`.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct PrimitiveDefinition {
     pub key: PrimKey,
     pub cost: u64,
     pub body: PrimitiveBody,
-    pub input: &'static [PrimitiveType],
-    pub output: &'static [PrimitiveType],
+    pub input: Vec<PrimitiveType>,
+    pub output: Vec<PrimitiveType>,
 }
 
 #[derive(Clone)]
 pub struct PrimitiveRegistry {
     pub version: u64,
     pub definitions: Vec<PrimitiveDefinition>,
+    /// The primitives that exist at every type: the definition of a key that
+    /// `definitions` does not have, or `None` for an unknown primitive.
+    pub family: fn(&PrimKey) -> Option<PrimitiveDefinition>,
     /// The usage of a registry value, by its tag. A tag that is not here is
     /// linear.
     pub value_tags: &'static [(u64, Usage)],
 }
 
 impl PrimitiveRegistry {
-    fn find(&self, key: &PrimKey) -> Option<&PrimitiveDefinition> {
+    /// The definition of `key`. One in `definitions` stands before a family's.
+    fn find(&self, key: &PrimKey) -> Option<PrimitiveDefinition> {
         self.definitions
             .iter()
             .find(|definition| definition.key == *key)
+            .cloned()
+            .or_else(|| (self.family)(key))
     }
 
     fn value_usage(&self, tag: u64) -> Option<Usage> {

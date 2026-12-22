@@ -142,11 +142,7 @@ fn validate_capture_value_indices(value: &Value) -> Result<(), VmError> {
 fn decode_value(reader: &mut Reader<'_>, depth: usize) -> Result<Value, VmError> {
     match reader.byte()? {
         0 => Ok(Value::Int(reader.signed()?)),
-        1 => match reader.byte()? {
-            0 => Ok(Value::Bool(false)),
-            1 => Ok(Value::Bool(true)),
-            value => Err(VmError::InvalidBoolean(value)),
-        },
+        1 => read_bool(reader).map(Value::Bool),
         2 => Ok(Value::Bytes(reader.bytes()?.to_vec())),
         3 => Ok(Value::Quotation(decode_quotation(reader, depth + 1)?)),
         4 => Ok(Value::PrimitiveValue {
@@ -154,6 +150,7 @@ fn decode_value(reader: &mut Reader<'_>, depth: usize) -> Result<Value, VmError>
             bytes: reader.bytes()?.to_vec(),
         }),
         5 => Ok(Value::World),
+        6 => read_typed_data(reader),
         tag => Err(VmError::InvalidValueTag(tag)),
     }
 }
@@ -161,26 +158,10 @@ fn decode_value(reader: &mut Reader<'_>, depth: usize) -> Result<Value, VmError>
 fn decode_literal(reader: &mut Reader<'_>) -> Result<Value, VmError> {
     match reader.byte()? {
         0 => Ok(Value::Int(reader.signed()?)),
-        1 => match reader.byte()? {
-            0 => Ok(Value::Bool(false)),
-            1 => Ok(Value::Bool(true)),
-            value => Err(VmError::InvalidBoolean(value)),
-        },
+        1 => read_bool(reader).map(Value::Bool),
         2 => Ok(Value::Bytes(reader.bytes()?.to_vec())),
-        // Sequence literals (`{ 1 2 3 }`) are the only primitive values an
-        // image may carry as literals; see `is_literal`.
-        4 => {
-            let tag = reader.unsigned()?;
-            let value = Value::PrimitiveValue {
-                tag,
-                bytes: reader.bytes()?.to_vec(),
-            };
-            if !is_literal(&value) {
-                return Err(VmError::InvalidLiteralEncoding);
-            }
-            Ok(value)
-        }
-        3 => Err(VmError::InvalidLiteralEncoding),
+        6 => read_typed_data(reader),
+        3 | 4 => Err(VmError::InvalidLiteralEncoding),
         tag => Err(VmError::InvalidValueTag(tag)),
     }
 }

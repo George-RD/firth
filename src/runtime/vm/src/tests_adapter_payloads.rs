@@ -28,8 +28,8 @@ fn nested_push_quote_request(depth: usize, innermost: &str) -> String {
          \"words\":[{{\"name\":\"main\",\"erased_word_type\":\"(--)\",\"code\":{code},\
          \"body_digest\":\"{digest}\",\"kernel_evidence_digest\":\"{evidence}\",\
          \"refinement_evidence_digest\":\"{evidence}\",\"generation\":0}}]}},\
-         \"initial_stack\":[],\"image\":{{\"image_version\":1,\"gamma_version\":13}},\
-         \"gamma_version\":\"0.13\",\"fuel\":0}}"
+         \"initial_stack\":[],\"image\":{{\"image_version\":1,\"gamma_version\":14}},\
+         \"gamma_version\":\"0.14\",\"fuel\":0}}"
     )
 }
 
@@ -411,12 +411,40 @@ fn a_max_nesting_quotation_passes_transport_and_depth_33_is_refused_by_the_decod
         error.message
     );
     assert!(!error.message.contains("depth-limit"));
-    // Carrying a literal operand adds JSON depth the decoder does not count,
-    // so past 32 the transport reaches its own bound first and refuses with
-    // `depth-limit`. Either refusal is correct; admitting the program is not.
+    // The same with a literal operand. A quotation nested far deeper reaches
+    // the transport's own bound first. Either refusal is correct; admitting
+    // the program is not.
     let error = vm_run(&nested_push_quote_request(MAX_NESTING + 1, literal))
         .expect_err("depth 33 with a literal operand is refused");
+    assert_eq!(error.code, "invalid-image");
+    let error = vm_run(&nested_push_quote_request(2 * MAX_NESTING, literal))
+        .expect_err("depth 64 is refused");
     assert_eq!(error.code, "depth-limit");
+}
+
+/// The deepest literal inside the deepest quotation passes the transport too,
+/// and so does the deepest form of an item: a text that is not UTF-8 is an
+/// object with an array.
+#[test]
+fn the_deepest_literal_in_the_deepest_quotation_is_admitted() {
+    for (name, item) in [("Unit", "null"), ("Text", "{\"bytes\":[255]}")] {
+        let element = alloc::format!(
+            "{}{name}{}",
+            "Seq(".repeat(MAX_NESTING),
+            ")".repeat(MAX_NESTING)
+        );
+        let value = alloc::format!(
+            "{}{item}{}",
+            "[".repeat(MAX_VALUE_TYPE_NESTING),
+            "]".repeat(MAX_VALUE_TYPE_NESTING)
+        );
+        let literal = alloc::format!(
+            "[{{\"op\":\"push-literal\",\"literal\":{{\"kind\":\"literal\",\"literal\":\
+             {{\"type\":\"seq\",\"element\":\"{element}\",\"value\":{value}}}}}}}]"
+        );
+        let error = vm_run(&nested_push_quote_request(MAX_NESTING, &literal)).err();
+        assert_eq!(error, None, "{name}");
+    }
 }
 
 #[test]
