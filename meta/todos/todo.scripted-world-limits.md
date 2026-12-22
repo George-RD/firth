@@ -22,9 +22,9 @@ The run is bounded too, however small the world:
   its lines and writes them in reverse by plain recursion is a `DIFF` at 300
   lines under `firth test`, and `firth run` finishes it.
 - Neither takes more than 1,000,000 steps, and `firth test` gives every executor
-  that budget at most. A longer run is inconclusive (`FAIL`), not a `DIFF`.
-- The answer of an executor holds the stack of every step. So ordinary
-  recursion 40 levels deep over nested data passes 64 MiB and is a tool failure
+  that budget at most. A longer run within 256 frames is inconclusive (`FAIL`).
+- The answer of an executor holds the stack at each of the first 4,096 steps.
+  So ordinary recursion 40 levels deep over nested data passes 64 MiB and is a tool failure
   (69) under `firth test`, where `firth run` does 128 levels (reported by the
   author of the JSON tool, not measured again here).
 

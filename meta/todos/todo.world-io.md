@@ -1,6 +1,6 @@
 ---
 node: firth.language.kernel
-status: done
+status: open
 created: 2026-12-15
 ---
 
@@ -60,7 +60,10 @@ was refused by the compiler, and `World` could not be reached from source.
 
 ## Progress
 
-The work landed in five stages. What they left open is now in
+The work landed in five stages. One criterion is not met, and this todo stays
+open for it: the VM and the reference agree on scripted worlds. The conformance
+executor stops at 256 frames where the reference goes on
+(`todo.scripted-world-limits`). What else the stages left open is now in
 `todo.real-host-limits`, `todo.scripted-world-limits`,
 `todo.compiler-linear-captures`, `todo.firth-command` and
 `todo.program-fault-location`.
