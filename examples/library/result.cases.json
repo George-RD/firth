@@ -1,8 +1,7 @@
 {
   "schema": "firth.cases.v1",
-  "comment": "Written by hand from the comments in ../result.firth.",
+  "comment": "Written by hand from the comments in stdlib/result.firth.",
   "source": "result.firth",
-  "root": "..",
   "cases": [
     {"entry": "or-else-zero", "stack": [{"ok": {"value": 5}}], "expect": [5]},
     {"entry": "or-else-zero", "stack": [{"error": {"value": "bad"}}], "expect": [0]},
