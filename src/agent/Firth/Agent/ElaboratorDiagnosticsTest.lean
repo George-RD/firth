@@ -260,6 +260,12 @@ private def runQuotationMessageTests : IO Unit := do
       "firth.type.branch-mismatch",
       "The two branches of `if` in `a` leave different stacks. Below the condition and the two quotations the stack is ρ [ ρ Int -- ρ Int ]^linear; the true branch leaves ρ Int and the false branch leaves ρ [ ρ Int -- ρ Int ]^linear Int.",
       linearUse),
+    -- A linear quotation that a parameter returns, and one that an `if`
+    -- chooses between: erasure keeps the usage, so the report names the local.
+    (": a (forall ρ; ρ f:[ -- q:[ x:Int -- y:Int ]^linear ] -- ρ y:Int) locals { f } { f call locals { q } { 1 q call q call } } ;",
+      "firth.linearity.copy", "The linear local `q` is used more than once: first at line 3, column 106, and again here.", "A linear value must be used exactly once."),
+    (": a (forall ρ; ρ f:[ -- q:[ x:Int -- y:Int ]^linear ] g:[ x:Int -- y:Int ] c:Bool -- ρ) locals { f g c } { c [ f call ] [ g ] if locals { q } { } } ;",
+      "firth.linearity.unconsumed-resource", "The linear local `q` is never used.", "A linear value must be used exactly once."),
     -- No `drop` is offered for a linear value.
     (": a (forall ρ; ρ g:[ x:Int -- ]^linear c:Bool -- ρ) [ 5 swap call ] [ ] if ;",
       "firth.type.branch-mismatch", "", "Either use it up in the false branch, or push"),
