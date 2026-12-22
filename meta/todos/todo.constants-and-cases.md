@@ -19,6 +19,12 @@ so nothing stops a kind being used as a fault, or tells the author that a new
 fault has no message. Choosing by one of them is a chain of `if`s, each inside
 the last: `message` closes six at its end and `compare` five.
 
+`json` has its kinds as variants and still nests, because it chooses by a byte or
+by a test: `length-from` in `examples/tools/json/utf8.firth` and `digit-value` in
+`escape.firth` go through three ranges, `read-constant` in `parser.firth` through
+three words, and `parse-from` in `options.firth` through the end and three
+arguments. An exhaustive `match` does not help there.
+
 ## Acceptance criteria
 
 - The kinds and faults of `calc` are variants without payloads, taken apart
@@ -31,4 +37,4 @@ the last: `message` closes six at its end and `compare` five.
 
 ## Traceability
 
-Found while writing `calc` (`todo.real-programs`).
+Found while writing `calc`, and again in `json` (`todo.real-programs`).

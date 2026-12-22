@@ -77,11 +77,10 @@ of the program, which scanned with loops of its own in place of
 - **A sequence in a record is easily copied.** `a a OpenArray.elements x prim
   seq.push OpenArray.set-elements` copies all the elements for each one added,
   because the record still holds them during the push. `after-value` unpacks the
-  record and packs it again, which copies nothing. Nothing warns of the first.
+  record and packs it again, which copies nothing. Nothing warns of the first
+  (`todo.record-field-push-copies`).
 - **Choices are nested.** `if` has no form for several conditions in a row, so a
-  choice between four things ends in `] if ] if ] if`.
-- **A `match` needs an arm for every case.** `string-in` in `json.firth` wants
-  one case of six and has to name the other five.
+  choice between four things ends in `] if ] if ] if` (`todo.constants-and-cases`).
 - **A text cannot be written with every byte.** There is no escape for a
   backspace, a form feed or a byte by number, so `escape.firth` and the byte
-  order mark go through a sequence of integers.
+  order mark go through a sequence of integers (`todo.text-literal-bytes`).
