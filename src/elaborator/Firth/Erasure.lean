@@ -859,15 +859,7 @@ private def focusAtoms (id : Nat) (span : Span) (stack : List StackEntry) :
     Except ErasureError (Nat × List StackEntry) :=
   focusAtomsWithProof id span stack |>.map (fun run => (run.depth, run.focused))
 
-private def literalAtom : Firth.Elaborator.Literal → Option Firth.Interpreter.Literal
-  | .integer value => some (.int value)
-  | .boolean value => some (.bool value)
-  | .integers values => some (.intSeq values)
-  | .booleans values => some (.boolSeq values)
-  -- A text literal is its UTF-8 bytes; a character literal is the `Int` of
-  -- its Unicode code point (`spec/surface/syntax.md`).
-  | .string value => some (.text value.toUTF8.data.toList)
-  | .character value => some (.int value.toNat)
+private def literalAtom : Firth.Elaborator.Literal → Option Firth.Interpreter.Literal := dataLiteral
 
 /-- The effect of a quotation given for an input of `shape`, when it is known
 and changes the depth of the stack as `shape` declares. The type checker

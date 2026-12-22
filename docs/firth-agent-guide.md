@@ -332,9 +332,10 @@ xs ys prim seq.concat \ Seq T Seq T -- Seq T
 a b prim =            \ T T -- Bool              (any type of data)
 ```
 
-An index out of range is a `primitive-fault`. The literal `{ 1 2 }` holds only
-integers or Booleans, so make any other sequence with `prim seq.empty` and
-`prim seq.push`. `prim seq.empty` needs its type from what it is pushed with,
+An index out of range is a `primitive-fault`. A literal holds literals of one
+type: `{ 1 2 }`, `{ "a" "b" }`, `{ { 1 2 } { } }`. Make a sequence of any other
+values, records and variants among them, with `prim seq.empty` and
+`prim seq.push`; `{ }` alone is refused. `prim seq.empty` needs its type from what it is pushed with,
 passed to or returned as; when nothing says it, the report is
 `firth.type.undetermined-type-argument`.
 

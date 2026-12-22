@@ -1,0 +1,10 @@
+\ A literal holds values of any one type, sequences among them.
+: colours (forall ρ; ρ -- ρ names:Seq Text) { "red" "green" "blue" };
+
+: colour (forall ρ; ρ i:Int -- ρ name:Text)
+  locals { i } { colours i prim seq.at };
+
+\ The first row and the last are empty: the one between says what they hold.
+: board (forall ρ; ρ -- ρ rows:Seq (Seq Int)) { { } { 1 2 } { } };
+
+: vowels (forall ρ; ρ -- ρ codes:Seq Int) { 'a' 'e' 'i' 'o' 'u' };

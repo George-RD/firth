@@ -45,16 +45,17 @@ literals inside quotations are checked recursively. A linear resource can enter
 a program only from an input, dictionary word, or primitive result, never from
 a replayable literal.
 
-A sequence literal `{ 1 2 3 }` or `{ true false }` elaborates to one `lit c`
-whose value is the whole sequence, of type `Seq Int` or `Seq Bool`. Its
-elements must all be integers or all Booleans (`firth.syntax.mixed-sequence`),
-and each must be a literal token, not an item to run
-(`firth.syntax.invalid-sequence-element`). `{ }` is refused
-(`firth.syntax.empty-sequence`) because it has no element type; an empty
-sequence is `prim seq.empty`, whose type comes from the values around it. A
-sequence of any other type of data is made from that one with `prim seq.push`
-(`todo.sequence-literals`). Elements may be
-negative, as integer literals may.
+A sequence literal, such as `{ 1 2 3 }`, `{ "a" "b" }` or `{ { 1 } { 2 3 } }`,
+elaborates to one `lit c` whose value is the whole sequence. Its type is `Seq T`,
+where every element is a literal of type `T`: an integer or a character (`Int`),
+a Boolean, a string (`Text`) or a sequence literal. An element that is no literal
+is refused (`firth.syntax.invalid-sequence-element`), and so is the first of
+another type than those before it (`firth.syntax.mixed-sequence`). A record or a
+variant has no literal. `{ }` within another literal takes its type from the
+elements beside it, as in `{ { 1 } { } }`. One that nothing says the type of is
+refused (`firth.syntax.empty-sequence`), as `{ }` alone is: an empty sequence is
+`prim seq.empty`, whose type comes from the values around it. Literals nest at
+most 32 deep (`firth.syntax.sequence-nesting`). Integers may be negative.
 
 A string literal `"..."` elaborates to one `lit c` of type `Text`, whose value
 is the UTF-8 bytes of the characters between the quotes, after the escapes

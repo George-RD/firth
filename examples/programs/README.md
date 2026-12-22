@@ -204,8 +204,9 @@ xs ys prim seq.concat      \ Seq T Seq T -- Seq T
 `primitive-fault` on both hosts; `at` never returns a default and `set`
 never grows the sequence. A case with `expect_trap` checks that: both hosts
 must stop with that trap at the same stack and kernel cost. `{ }` is refused
-because it has no element type; write `prim seq.empty`. A sequence of texts,
-records or sequences has no literal: push its elements. On the command
+because it has no element type; write `prim seq.empty`. A literal holds literals
+of one type, as in `{ "red" "green" }` and `{ { 1 2 } { } }`; push the elements
+of any other sequence. On the command
 line and in `cases.json` a sequence is a JSON array, and `[]` takes its type
 from the word's signature:
 

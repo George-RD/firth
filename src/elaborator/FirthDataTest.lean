@@ -382,6 +382,12 @@ private def refusals : List Refusal :=
     -- 32 deep is allowed and is what `deep` is called at: what it makes is not.
     ⟨option ++ s!": deep (forall ρ T; ρ v:T -- ρ) Option.some drop ;\n: f (forall ρ; ρ -- ρ) 1 {somes 32} deep ;", "firth.type.type-size", "deep",
       ["The call of `deep` in `f` leads to `Option.some` in `deep`"]⟩,
+    -- Sequence literals.
+    ⟨": f (forall ρ; ρ -- ρ xs:Seq Text) { } ;", "firth.syntax.empty-sequence", "{ }", ["`prim seq.empty`"]⟩,
+    ⟨": f (forall ρ; ρ -- ρ) { { 1 } { { true } } } drop ;", "firth.syntax.mixed-sequence", "{ { true } }", ["is of type `Seq (Seq Bool)`", "are of type `Seq Int`"]⟩,
+    ⟨": f (forall ρ; ρ x:Int -- ρ) locals { x } { { 1 x } drop } ;", "firth.syntax.invalid-sequence-element", "x", ["`x` cannot be an element", "`prim seq.push`"]⟩,
+    ⟨": f (forall ρ; ρ -- ρ n:Int) { \"a\" } prim seq-int.len ;", "firth.type.primitive-input-mismatch", "prim seq-int.len", ["Seq Text"]⟩,
+    ⟨item ++ ": f (forall ρ; ρ -- ρ i:Item) Item { 1 \"nut\" } ;", "firth.syntax.record-literal", "Item {", ["`Item.pack`"]⟩,
     -- The primitives that take any type of data.
     ⟨": f (forall ρ; ρ -- ρ) prim seq.empty drop ;", "firth.type.undetermined-type-argument", "prim seq.empty", ["the `T` of `prim seq.empty` in `f`"]⟩,
     ⟨": f (forall ρ; ρ xs:Seq Text -- ρ ys:Seq Text) 1 prim seq.push ;", "firth.type.primitive-input-mismatch", "prim seq.push", ["`1` (Int)", "takes there (Text)"]⟩,

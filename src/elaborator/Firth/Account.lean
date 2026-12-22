@@ -254,13 +254,8 @@ private def pushTyped (walk : Walk) (values : List (String × Option AType)) : W
   { walk with stack := values.reverse.map (fun (label, type) => { label, type }) ++ walk.stack }
 
 /-- The type of a literal. -/
-def literalType : Firth.Elaborator.Literal → Option AType
-  | .integer _ => some .int
-  | .boolean _ => some .bool
-  | .string _ => some .text
-  | .character _ => some .int
-  | .integers _ => some (.seq .int)
-  | .booleans _ => some (.seq .bool)
+def literalType (literal : Firth.Elaborator.Literal) : Option AType :=
+  (dataLiteral literal).map fun value => dataAType value.dataType
 
 /-- A label for each result of an operation. One of several is told apart by
 its name, or by its type where the operation gives it none: no primitive

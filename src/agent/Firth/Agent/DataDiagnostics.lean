@@ -119,6 +119,17 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
   | "firth.syntax.arm-binding" =>
       some_ s!"The arm {actual} cannot bind its payload to a name here."
         s!"Write a name for the payload in braces before the body, as in `{written} \{ {error.listed.head?.getD "x"} } [ ... ]`, or leave it out: the payload is on top of the stack when the body starts. An arm that does nothing still has a body: `{written} [ ]`."
+  | "firth.syntax.empty-sequence" =>
+      some_ "Nothing says what `{ }` would hold."
+        "Write `prim seq.empty`, whose type comes from its use, as in `prim seq.empty 1 prim seq.push`. Inside another literal an element beside it says it, as in `{ { 1 } { } }`."
+  | "firth.syntax.mixed-sequence" =>
+      some_ s!"This element is of type {actual}, and the ones before it are of type `{wanted}`."
+        "All elements of a sequence have one type. For values of different types, declare a record or a variant."
+  | "firth.syntax.invalid-sequence-element" =>
+      some_ s!"{actual} cannot be an element of a sequence literal."
+        "It holds only literals: numbers, characters, `true` and `false`, strings and sequences of them. Put any other value in with `prim seq.push`, as in `prim seq.empty x prim seq.push`."
+  | "firth.syntax.sequence-nesting" =>
+      some_ s!"This sequence literal nests more than {(error.actual.getD "32")} deep." "Declare a record for an inner part."
   | "firth.syntax.empty-arm-binder" =>
       some_ s!"The braces of the arm {actual} are empty."
         s!"They hold a name for the payload, as in `{written} \{ x } [ ... ]`. To give it none, leave them out. The body of an arm is in brackets: `{written} [ ... ]`."
