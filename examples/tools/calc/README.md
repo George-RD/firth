@@ -18,19 +18,11 @@ checks that this case fails.
 | `calc.firth` | the program, the parser and evaluator, the messages |
 | `tokens.firth` | the tokens of a line |
 | `lib/table.firth` | a table from names to integers |
-| `lib/checked.firth` | arithmetic that reports overflow |
-| `lib/bytes.firth` | classes of bytes |
 | `lib/table-check.firth` | words that `table.cases.json` runs, not part of the program |
 
-Integers as text, and back, come from the standard library
-(`std:decimal.firth`). The other files in `lib/` know nothing of `calc` and are
-meant for it too (`meta/todos/todo.standard-library.md`). Two have cases of
-their own:
-
-```sh
-firth test examples/tools/calc/lib/checked.cases.json
-firth test examples/tools/calc/lib/table.cases.json
-```
+Checked arithmetic, classes of bytes, and integers as text and back come from
+the standard library. `lib/table.firth` knows nothing of `calc` and has cases of
+its own: `firth test examples/tools/calc/lib/table.cases.json`.
 
 ## Measured times
 

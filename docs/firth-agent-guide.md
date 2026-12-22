@@ -81,8 +81,10 @@ transitive.
 A path that starts with `std:` names a file of the standard library, which comes
 with the toolchain: `import "std:decimal.firth";` works from any directory, with
 no option. `std:decimal.firth` has `decimal.show ( n:Int -- t:Text )` and
-`decimal.parse ( t:Text -- value:Int number:Bool fits:Bool )`; `number` is false
-for a text that is no number, and `fits` for a number no `Int` can hold.
+`decimal.parse ( t:Text -- number:Result Int DecimalError )`; the error is
+`DecimalError.malformed` for a text that is no number and
+`DecimalError.too-large` for a number no `Int` can hold. `Result` is the type of
+`std:result.firth`.
 `std:core.firth` has `core.min-int` and `core.max-int`, each
 `( Int Int -- Int )`. A wrong name after `std:` is reported with the files there
 are.

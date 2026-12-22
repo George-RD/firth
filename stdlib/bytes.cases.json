@@ -1,8 +1,7 @@
 {
   "schema": "firth.cases.v1",
   "comment": "Written by hand from the table of ASCII: the ends of each range and their neighbours.",
-  "source": "../bytes.firth",
-  "root": "..",
+  "source": "bytes.firth",
   "cases": [
     {"entry": "bytes.tab", "stack": [], "expect": [9]},
     {"entry": "bytes.newline", "stack": [], "expect": [10]},

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Run the compiled examples through both VM executors and check them.
 
-The cases come from six sources:
+The cases come from seven sources:
 
 - each case of `examples/programs/cases.json`;
 - each case of the `examples/io/*.cases.json` files, whose runs over a scripted
   world must also leave the state its `expect_world` gives;
+- each case of the standard library's `*.cases.json` files, in `stdlib/` and,
+  for words of any type, which no case can run themselves, in
+  `examples/library/`;
 - each case of the `examples/mvp/*.tests.json` files;
 - each MVP application in `tools/loop/mvp_agent_manifest.toml`, with the
   result written in `APPLICATION_RESULTS` below;
@@ -65,6 +68,7 @@ import mvp_agent_gate as gate  # noqa: E402
 
 PROGRAMS = ROOT / "examples" / "programs"
 IO = ROOT / "examples" / "io"
+LIBRARY = [ROOT / "stdlib", ROOT / "examples" / "library"]
 MVP = ROOT / "examples" / "mvp"
 S5_SPEC = ROOT / "examples" / "s5" / "protocol-handler.spec.toml"
 INVENTORY = ROOT / "examples" / "inventory"
@@ -95,7 +99,7 @@ def compile_program(name: str, source: Path, entry: str,
     would build for `entry` of `source`."""
     scratch = workspace / name
     scratch.mkdir()
-    loaded = gate.load_sources(name, source, ROOT, workspace)
+    loaded = gate.load_sources(name, source, ROOT, workspace, ROOT / "stdlib")
     envelope = gate.source_envelope(loaded)
     elaboration = gate.adapter(
         [str(gate.LEAN_BIN / "firthElaborate")],
@@ -364,6 +368,20 @@ def self_test() -> None:
         raise SystemExit("self-test: 1 was taken for true")
     print(f"self-test: {len(planted)} planted disagreements rejected")
 
+    with tempfile.TemporaryDirectory(prefix="firth-cases-") as scratch:
+        empty, hollow = Path(scratch) / "empty", Path(scratch) / "hollow"
+        empty.mkdir()
+        hollow.mkdir()
+        (hollow / "none.cases.json").write_text('{"source": "none.firth", "cases": []}')
+        for directory in (Path(scratch) / "missing", empty, hollow):
+            try:
+                case_files(directory)
+            except SystemExit:
+                continue
+            raise RuntimeError(f"self-test: {directory.name} case files were accepted")
+    print("self-test: a missing directory, one without case files and a file without "
+          "cases rejected")
+
 
 def inventory_cases() -> tuple[list[dict[str, Any]], list[str]]:
     """The inventory corpus cases that reach the component, and the names of
@@ -401,6 +419,26 @@ def inventory_cases() -> tuple[list[dict[str, Any]], list[str]]:
     return runnable, host_only
 
 
+def case_files(directory: Path) -> list[dict[str, Any]]:
+    """Each case of the `*.cases.json` files of `directory`. A directory or a
+    file with no case is an error: its runs would be missing from the count and
+    from nothing else."""
+    files = sorted(directory.glob("*.cases.json"))
+    if not files:
+        raise SystemExit(f"{directory} has no *.cases.json file")
+    found = []
+    for tests in files:
+        suite = json.loads(tests.read_text(encoding="utf-8"))
+        if not suite["cases"]:
+            raise SystemExit(f"{tests} has no case")
+        for index, case in enumerate(suite["cases"]):
+            source = case.get("source", suite.get("source"))
+            found.append({"entry": "main", **case, "path": directory / source,
+                          "label": f"{directory.name}/{source} "
+                                   f"{case.get('name', f'{index} ' + case.get('entry', 'main'))}"})
+    return found
+
+
 def cases() -> list[dict[str, Any]]:
     """Every case but the inventory corpus, with its source, entry, stack and
     expectation."""
@@ -408,11 +446,8 @@ def cases() -> list[dict[str, Any]]:
     for case in json.loads((PROGRAMS / "cases.json").read_text(encoding="utf-8"))["cases"]:
         found.append({**case, "path": PROGRAMS / case["source"],
                       "label": f"programs/{case['source']} {case['entry']} {json.dumps(case['stack'])}"})
-    for tests in sorted(IO.glob("*.cases.json")):
-        suite = json.loads(tests.read_text(encoding="utf-8"))
-        for index, case in enumerate(suite["cases"]):
-            found.append({"entry": "main", **case, "path": IO / suite["source"],
-                          "label": f"io/{suite['source']} {case.get('name', index)}"})
+    for directory in [IO, *LIBRARY]:
+        found += case_files(directory)
     for tests in sorted(MVP.glob("*.tests.json")):
         suite = json.loads(tests.read_text(encoding="utf-8"))
         for case in suite["cases"]:

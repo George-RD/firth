@@ -1,8 +1,7 @@
 {
   "schema": "firth.cases.v1",
-  "comment": "Written by hand from the comment at the top of ../checked.firth. The bounds are those of a signed 64-bit integer.",
-  "source": "../checked.firth",
-  "root": "..",
+  "comment": "Written by hand from the comment at the top of checked.firth. The bounds are those of a signed 64-bit integer.",
+  "source": "checked.firth",
   "cases": [
     {"entry": "checked.add", "stack": [2, 3], "expect": [{"some": {"value": 5}}]},
     {"entry": "checked.add", "stack": [9223372036854775806, 1], "expect": [{"some": {"value": 9223372036854775807}}]},
