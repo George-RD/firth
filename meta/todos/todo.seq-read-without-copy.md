@@ -58,6 +58,14 @@ rather than as a number; the run of 16 December 2026 gave 506, 2,441 and
 22,001 ns at 1e3, 1e4 and 1e5, and noise at 1e6, where building the
 sequence dominates the run.
 
+`examples/tools/calc` keeps its variables in a hash table in one `Seq Int`. A
+lookup reads about two slots and copies the whole table for each integer it
+reads. Assigning 5,000, 10,000 and 20,000 new names took 4.4, 7.5 and 20.4 s
+of CPU time on this VM, and 2.6, 4.5 and 7.1 s on the VM of
+`claude/shared-values` at `6d4d262` (22 December 2026, one run each, a busy
+machine). When shared values are on main, measure the inputs in
+`examples/tools/calc/README.md` again and record them there.
+
 ## Candidate fixes
 
 Any of these would make a read constant time:
