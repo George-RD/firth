@@ -1,4 +1,5 @@
-import Firth.RegistryProgress
+import Firth.PrimitiveSafety
+import Firth.ProgramLogic
 import exports.Stdlib.Core
 import exports.Programs.Factorial
 import exports.Programs.Booleans
@@ -26,13 +27,12 @@ at the end have none under the repaired one.
 
 Word types are the erased types the image records (`erasedType` in each
 `src/exports` module), written as kernel stack types. The exported
-`dictionary` records the reference runner's placeholder `adapterWordType`
+`dictionary` records the reference's placeholder `adapterWordType`
 (`ρ → ρ`) instead, which is not these words' type, so the dictionaries here
 pair the exported bodies with their erased types. -/
 
 namespace RowInstantiation
-open Firth.Logic (int64Gamma int64Gamma_progress int64Gamma_primitivesWellFormed)
-open Firth.ReferenceRun (adapterGamma)
+open Firth.Logic (int64Gamma)
 
 abbrev ρ : StackType := .row "ρ"
 abbrev I : ValueType := .base .int .many
@@ -44,54 +44,39 @@ abbrev W : ValueType := .base .world .linear
 here has the one row `ρ`, so this is its instance at `ρ := stack`. -/
 abbrev on (stack : StackType) : RowSubst := fun _ => stack
 
-/-- The two surface registries: the unbounded `adapterGamma` and `int64Gamma`,
-the one the exported programs are run and proved under. -/
-def RunnerGamma (gamma : Gamma) : Prop := gamma = adapterGamma ∨ gamma = int64Gamma
-
 /-! ### A primitive under a deeper stack: `1 2 3 prim +` -/
 
-theorem int64Gamma_plus : int64Gamma.primitive "+" = some
-    { input := .snoc (.snoc ρ I) I, output := .snoc ρ I,
-      delta := Firth.Logic.int64Delta "+" addIntDelta, faults := true } := rfl
+theorem int64Gamma_plus : int64Gamma.primitive (.int .add) = some (intPrim .add).toSpec := rfl
 
 def oneTwoThreePlus : Program :=
-  .cons (.lit (.int 1)) (.cons (.lit (.int 2)) (.cons (.lit (.int 3)) (.cons (.prim "+") .empty)))
+  .cons (.lit (.int 1)) (.cons (.lit (.int 2)) (.cons (.lit (.int 3)) (.cons (.prim (.int .add)) .empty)))
 
-/-- `1 2 3 prim +` from the empty stack, under both registries: `+` is typed
-at its signature's instance `ρ := ρ·Int`. -/
-theorem oneTwoThreePlus_typed {gamma : Gamma} (runner : RunnerGamma gamma) :
-    ProgramTyping gamma emptyDictionary oneTwoThreePlus ρ (.snoc (.snoc ρ I) I) := by
-  rcases runner with rfl | rfl <;>
+/-- `1 2 3 prim +` from the empty stack: `+` is typed at its
+signature's instance `ρ := ρ·Int`. -/
+theorem oneTwoThreePlus_typed :
+    ProgramTyping int64Gamma emptyDictionary oneTwoThreePlus ρ (.snoc (.snoc ρ I) I) := by
   exact .cons (.lit rfl) (.cons (.lit rfl) (.cons (.lit rfl)
     (.cons (.prim ⟨_, on (.snoc ρ I), rfl, rfl, rfl⟩) .empty)))
 
-/-- The kernel table's own spelling, `1 2 3 prim addInt`. -/
-theorem oneTwoThreeAddInt_typed :
-    ProgramTyping defaultGamma emptyDictionary
-      (.cons (.lit (.int 1)) (.cons (.lit (.int 2)) (.cons (.lit (.int 3))
-        (.cons (.prim "addInt") .empty)))) ρ (.snoc (.snoc ρ I) I) :=
-  .cons (.lit rfl) (.cons (.lit rfl) (.cons (.lit rfl)
-    (.cons (.prim ⟨_, on (.snoc ρ I), rfl, rfl, rfl⟩) .empty)))
-
-/-- So `int64Gamma_progress`, the progress theorem for the registry every
+/-- So `standardGamma_progress`, the progress theorem for the registry every
 proof record uses, applies to it: it steps or stops at a primitive fault. -/
 theorem oneTwoThreePlus_progress (costs : CostTable) :
     (∃ next, HasSuccessor int64Gamma emptyDictionary costs
         { stack := [], program := oneTwoThreePlus } next) ∨
       PrimitiveFault int64Gamma emptyDictionary costs
         { stack := [], program := oneTwoThreePlus } :=
-  int64Gamma_progress emptyDictionary costs (fun _ _ found => by cases found)
-    ⟨_, _, .empty, oneTwoThreePlus_typed (.inr rfl)⟩ (by simp [oneTwoThreePlus])
+  standardGamma_progress emptyDictionary costs (fun _ _ found => by cases found)
+    ⟨_, _, .empty, oneTwoThreePlus_typed⟩ (by simp [oneTwoThreePlus])
 
 /-- With a quotation beneath the arguments, `+` is typed at `ρ := ρ·[ρ → ρ]`,
 and preservation under `int64Gamma` gives the successor a typing. -/
 theorem plus_over_quotation_preserved (costs : CostTable) {next : Config}
     (successor : HasSuccessor int64Gamma emptyDictionary costs
       { stack := [.literal (.int 2), .literal (.int 1), .quotation .empty .many],
-        program := .cons (.prim "+") .empty } next) :
+        program := .cons (.prim (.int .add)) .empty } next) :
     TypedConfig int64Gamma emptyDictionary next :=
   preservation int64Gamma emptyDictionary costs (fun _ _ found => by cases found)
-    (int64Gamma_primitivesWellFormed emptyDictionary).1
+    (standardGamma_primitivesWellFormed emptyDictionary).1
     ⟨.snoc (.snoc (.snoc ρ (.quotation ρ ρ .many)) I) I, _,
       .cons (.literal rfl) (.cons (.literal rfl) (.cons (.quotation .empty) .empty)),
       .cons (.prim ⟨_, on (.snoc ρ (.quotation ρ ρ .many)), int64Gamma_plus, rfl, rfl⟩) .empty⟩
@@ -101,17 +86,17 @@ theorem plus_over_quotation_preserved (costs : CostTable) {next : Config}
 
 def incEntry : WordEntry :=
   { type := { rowVariables := ["ρ"], input := .snoc ρ I, output := .snoc ρ I },
-    body := .cons (.lit (.int 1)) (.cons (.prim "addInt") .empty) }
+    body := .cons (.lit (.int 1)) (.cons (.prim (.int .add)) .empty) }
 
 def incDictionary : Dictionary
   | "inc" => some incEntry
   | _ => none
 
 theorem incBody_typed :
-    ProgramTyping defaultGamma incDictionary incEntry.body (.snoc ρ I) (.snoc ρ I) :=
+    ProgramTyping int64Gamma incDictionary incEntry.body (.snoc ρ I) (.snoc ρ I) :=
   .cons (.lit rfl) (.cons (.prim ⟨_, on ρ, rfl, rfl, rfl⟩) .empty)
 
-theorem incDictionary_wellTyped : DictionaryWellTyped defaultGamma incDictionary := by
+theorem incDictionary_wellTyped : DictionaryWellTyped int64Gamma incDictionary := by
   intro name entry found
   unfold incDictionary at found
   split at found
@@ -121,35 +106,35 @@ theorem incDictionary_wellTyped : DictionaryWellTyped defaultGamma incDictionary
 /-- `7 5 inc`: the word is called with `7` beneath its argument, at its type's
 instance `ρ := ρ·Int`. -/
 theorem inc_called_deeper :
-    TypedConfig defaultGamma incDictionary
+    TypedConfig int64Gamma incDictionary
       { stack := [.literal (.int 5), .literal (.int 7)], program := .cons (.word "inc") .empty } :=
   ⟨_, _, .cons (.literal rfl) (.cons (.literal rfl) .empty),
     .cons (.word ⟨incEntry, on (.snoc ρ I), rfl, rfl, rfl⟩) .empty⟩
 
 /-- The type-safety theorem for the shipped table applies to that call. -/
 theorem inc_called_deeper_safe (costs : CostTable) :
-    (∃ next, HasSuccessor defaultGamma incDictionary costs
+    (∃ next, HasSuccessor int64Gamma incDictionary costs
         { stack := [.literal (.int 5), .literal (.int 7)], program := .cons (.word "inc") .empty }
-        next ∧ TypedConfig defaultGamma incDictionary next) ∨
-      PrimitiveFault defaultGamma incDictionary costs
+        next ∧ TypedConfig int64Gamma incDictionary next) ∨
+      PrimitiveFault int64Gamma incDictionary costs
         { stack := [.literal (.int 5), .literal (.int 7)], program := .cons (.word "inc") .empty } :=
-  defaultGamma_typeSafety incDictionary costs incDictionary_wellTyped inc_called_deeper (by simp)
+  standardGamma_typeSafety incDictionary costs incDictionary_wellTyped inc_called_deeper (by simp)
 
 /-- The substitution theorem frames the body itself under a deeper stack. -/
 theorem incBody_framed :
-    ProgramTyping defaultGamma incDictionary incEntry.body
+    ProgramTyping int64Gamma incDictionary incEntry.body
       (.snoc (.snoc ρ B) I) (.snoc (.snoc ρ B) I) :=
   incBody_typed.subst (on (.snoc ρ B))
 
 /-! ### A linear World beneath the arguments -/
 
-/-- `prim ioReadAll drop 1 2 prim addInt drop` takes a World and returns it:
-`addInt` is typed at `ρ := ρ·World`, with the linear World beneath its
+/-- `prim io.read-all drop 1 2 prim addInt drop` takes a World and returns it:
+`+` is typed at `ρ := ρ·World`, with the linear World beneath its
 arguments. -/
 theorem addInt_over_world_typed :
-    ProgramTyping defaultGamma emptyDictionary
-      (.cons (.prim "ioReadAll") (.cons .drop (.cons (.lit (.int 1)) (.cons (.lit (.int 2))
-        (.cons (.prim "addInt") (.cons .drop .empty))))))
+    ProgramTyping int64Gamma emptyDictionary
+      (.cons (.prim (.io .readAll)) (.cons .drop (.cons (.lit (.int 1)) (.cons (.lit (.int 2))
+        (.cons (.prim (.int .add)) (.cons .drop .empty))))))
       (.snoc ρ W) (.snoc ρ W) :=
   .cons (.prim ⟨_, on ρ, rfl, rfl, rfl⟩) (.cons (.drop rfl) (.cons (.lit rfl) (.cons (.lit rfl)
     (.cons (.prim ⟨_, on (.snoc ρ W), rfl, rfl, rfl⟩) (.cons (.drop rfl) .empty)))))
@@ -157,8 +142,8 @@ theorem addInt_over_world_typed :
 /-- A word called with the World beneath its argument:
 `prim ioArgCount inc drop`, `inc` at `ρ := ρ·World`. -/
 theorem inc_over_world_typed :
-    ProgramTyping defaultGamma incDictionary
-      (.cons (.prim "ioArgCount") (.cons (.word "inc") (.cons .drop .empty)))
+    ProgramTyping int64Gamma incDictionary
+      (.cons (.prim (.io .argCount)) (.cons (.word "inc") (.cons .drop .empty)))
       (.snoc ρ W) (.snoc ρ W) :=
   .cons (.prim ⟨_, on ρ, rfl, rfl, rfl⟩)
     (.cons (.word ⟨incEntry, on (.snoc ρ W), rfl, rfl, rfl⟩) (.cons (.drop rfl) .empty))
@@ -168,11 +153,11 @@ is typed, so type safety covers it. -/
 theorem inc_over_world_safe (costs : CostTable) (state : Firth.World.State) :
     let config : Config :=
       { stack := [.literal (.int 5), .world state],
-        program := .cons (.word "inc") (.cons .drop (.cons (.prim "ioReadAll") .empty)) }
-    (∃ next, HasSuccessor defaultGamma incDictionary costs config next ∧
-        TypedConfig defaultGamma incDictionary next) ∨
-      PrimitiveFault defaultGamma incDictionary costs config :=
-  defaultGamma_typeSafety incDictionary costs incDictionary_wellTyped
+        program := .cons (.word "inc") (.cons .drop (.cons (.prim (.io .readAll)) .empty)) }
+    (∃ next, HasSuccessor int64Gamma incDictionary costs config next ∧
+        TypedConfig int64Gamma incDictionary next) ∨
+      PrimitiveFault int64Gamma incDictionary costs config :=
+  standardGamma_typeSafety incDictionary costs incDictionary_wellTyped
     ⟨_, _, .cons (.literal rfl) (.cons .world .empty),
       .cons (.word ⟨incEntry, on (.snoc ρ W), rfl, rfl, rfl⟩) (.cons (.drop rfl)
         (.cons (.prim ⟨_, on ρ, rfl, rfl, rfl⟩) .empty))⟩
@@ -198,11 +183,11 @@ def twiceDictionary : Dictionary
   | _ => none
 
 theorem twiceBody_typed :
-    ProgramTyping defaultGamma twiceDictionary twiceEntry.body
+    ProgramTyping int64Gamma twiceDictionary twiceEntry.body
       twiceEntry.type.input twiceEntry.type.output :=
   .cons (.dup rfl) (.cons .dip (.cons .call .empty))
 
-theorem twiceDictionary_wellTyped : DictionaryWellTyped defaultGamma twiceDictionary := by
+theorem twiceDictionary_wellTyped : DictionaryWellTyped int64Gamma twiceDictionary := by
   intro name entry found
   unfold twiceDictionary at found
   split at found
@@ -210,14 +195,14 @@ theorem twiceDictionary_wellTyped : DictionaryWellTyped defaultGamma twiceDictio
   · cases found
 
 /-- `[ 1 prim addInt ]`, the quotation passed to `twice` below. -/
-def addOne : Program := .cons (.lit (.int 1)) (.cons (.prim "addInt") .empty)
+def addOne : Program := .cons (.lit (.int 1)) (.cons (.prim (.int .add)) .empty)
 
 /-- `9 5 [ 1 prim addInt ] twice`: `twice` is called with `9` beneath its
 arguments, at `ρ := ρ·Int`, and its quotation argument is typed at
 `ρ·Int·Int → ρ·Int·Int`, the instance of the quotation type in its
 signature. -/
 theorem twice_called_deeper :
-    ProgramTyping defaultGamma twiceDictionary
+    ProgramTyping int64Gamma twiceDictionary
       (.cons (.lit (.int 9)) (.cons (.lit (.int 5)) (.cons (.quotation addOne)
         (.cons (.word "twice") .empty))))
       ρ (.snoc (.snoc ρ I) I) :=
@@ -231,10 +216,10 @@ theorem twice_called_deeper_safe (costs : CostTable) :
     let config : Config :=
       { stack := [.quotation addOne (programUsage addOne), .literal (.int 5), .literal (.int 9)],
         program := .cons (.word "twice") .empty }
-    (∃ next, HasSuccessor defaultGamma twiceDictionary costs config next ∧
-        TypedConfig defaultGamma twiceDictionary next) ∨
-      PrimitiveFault defaultGamma twiceDictionary costs config :=
-  defaultGamma_typeSafety twiceDictionary costs twiceDictionary_wellTyped
+    (∃ next, HasSuccessor int64Gamma twiceDictionary costs config next ∧
+        TypedConfig int64Gamma twiceDictionary next) ∨
+      PrimitiveFault int64Gamma twiceDictionary costs config :=
+  standardGamma_typeSafety twiceDictionary costs twiceDictionary_wellTyped
     ⟨_, _, .cons (.quotation (.cons (.lit rfl) (.cons (.prim ⟨_, on (.snoc ρ I), rfl, rfl, rfl⟩) .empty)))
       (.cons (.literal rfl) (.cons (.literal rfl) .empty)),
       .cons (.word ⟨twiceEntry, on (.snoc ρ I), rfl, rfl, rfl⟩) .empty⟩
@@ -243,13 +228,13 @@ theorem twice_called_deeper_safe (costs : CostTable) :
 /-! ### `1 5 quote call` and `5 1 quote call` -/
 
 theorem oneFiveQuoteCall_typed :
-    ProgramTyping defaultGamma emptyDictionary
+    ProgramTyping int64Gamma emptyDictionary
       (.cons (.lit (.int 1)) (.cons (.lit (.int 5)) (.cons .quote (.cons .call .empty))))
       ρ (.snoc (.snoc ρ I) I) :=
   .cons (.lit rfl) (.cons (.lit rfl) (.cons (.quote (frame := .snoc ρ I)) (.cons .call .empty)))
 
 theorem fiveOneQuoteCall_typed :
-    ProgramTyping defaultGamma emptyDictionary
+    ProgramTyping int64Gamma emptyDictionary
       (.cons (.lit (.int 5)) (.cons (.lit (.int 1)) (.cons .quote (.cons .call .empty))))
       ρ (.snoc (.snoc ρ I) I) :=
   .cons (.lit rfl) (.cons (.lit rfl) (.cons (.quote (frame := .snoc ρ I)) (.cons .call .empty)))
@@ -273,28 +258,25 @@ def factorialDictionary : Dictionary
 
 /-- `fact-acc`'s recursive branch, `dup 1 prim - [ prim * ] dip fact-acc`:
 `-` at `ρ := ρ·Int·Int`, and the recursive call at the word's own type. -/
-theorem factAcc_recurse {gamma : Gamma} (runner : RunnerGamma gamma) :
-    ProgramTyping gamma factorialDictionary
-      (.cons .dup (.cons (.lit (.int 1)) (.cons (.prim "-")
-        (.cons (.quotation (.cons (.prim "*") .empty)) (.cons .dip
+theorem factAcc_recurse :
+    ProgramTyping int64Gamma factorialDictionary
+      (.cons .dup (.cons (.lit (.int 1)) (.cons (.prim (.int .sub))
+        (.cons (.quotation (.cons (.prim (.int .mul)) .empty)) (.cons .dip
           (.cons (.word "fact-acc") .empty))))))
       (.snoc (.snoc ρ I) I) (.snoc ρ I) := by
-  rcases runner with rfl | rfl <;>
   exact .cons (.dup rfl) (.cons (.lit rfl) (.cons (.prim ⟨_, on (.snoc (.snoc ρ I) I), rfl, rfl, rfl⟩)
     (.cons (.quotation (.cons (.prim ⟨_, on ρ, rfl, rfl, rfl⟩) .empty)) (.cons .dip
       (.cons (.word ⟨_, on ρ, rfl, rfl, rfl⟩) .empty)))))
 
-theorem factorialDictionary_wellTyped {gamma : Gamma} (runner : RunnerGamma gamma) :
-    DictionaryWellTyped gamma factorialDictionary := by
+theorem factorialDictionary_wellTyped :
+    DictionaryWellTyped int64Gamma factorialDictionary := by
   intro name entry found
   unfold factorialDictionary at found
   split at found <;> cases found
   · -- `fact`: `1 swap fact-acc`
-    rcases runner with rfl | rfl <;>
     exact .cons (.lit rfl) (.cons .swap (.cons (.word ⟨_, on ρ, rfl, rfl, rfl⟩) .empty))
   · -- `fact-acc`: `dup 0 prim = [ drop ] [ ... ] if`, `=` at `ρ := ρ·Int·Int`
-    have recurse := factAcc_recurse runner
-    rcases runner with rfl | rfl <;>
+    have recurse := factAcc_recurse
     exact .cons (.dup rfl) (.cons (.lit rfl)
       (.cons (.prim ⟨_, on (.snoc (.snoc ρ I) I), rfl, rfl, rfl⟩)
       (.cons (.quotation (.cons (.drop rfl) .empty)) (.cons (.quotation recurse)
@@ -302,11 +284,10 @@ theorem factorialDictionary_wellTyped {gamma : Gamma} (runner : RunnerGamma gamm
 
 /-- `9 1 5 fact-acc`: the recursive word called with `9` beneath its two
 arguments, at `ρ := ρ·Int`. Its unfolded body recurses at that instance. -/
-theorem factAcc_called_deeper {gamma : Gamma} (runner : RunnerGamma gamma) :
-    TypedConfig gamma factorialDictionary
+theorem factAcc_called_deeper :
+    TypedConfig int64Gamma factorialDictionary
       { stack := [.literal (.int 5), .literal (.int 1), .literal (.int 9)],
         program := .cons (.word "fact-acc") .empty } := by
-  rcases runner with rfl | rfl <;>
   exact ⟨_, _, .cons (.literal rfl) (.cons (.literal rfl) (.cons (.literal rfl) .empty)),
     .cons (.word ⟨_, on (.snoc ρ I), rfl, rfl, rfl⟩) .empty⟩
 
@@ -317,8 +298,8 @@ theorem factAcc_called_deeper_progress (costs : CostTable) :
       PrimitiveFault int64Gamma factorialDictionary costs
         { stack := [.literal (.int 5), .literal (.int 1), .literal (.int 9)],
           program := .cons (.word "fact-acc") .empty } :=
-  int64Gamma_progress factorialDictionary costs (factorialDictionary_wellTyped (.inr rfl))
-    (factAcc_called_deeper (.inr rfl)) (by simp)
+  standardGamma_progress factorialDictionary costs (factorialDictionary_wellTyped)
+    (factAcc_called_deeper) (by simp)
 
 end Factorial
 
@@ -357,49 +338,46 @@ def booleansDictionary : Dictionary
 /-- The innermost closure's body: the two captured values pushed back
 (`swap swap` is the erased `locals { xs i } { xs i ... }`), then the
 recursive call. -/
-theorem allFrom_recurse {gamma : Gamma} (runner : RunnerGamma gamma) :
-    ProgramTyping gamma booleansDictionary
-      (.cons .swap (.cons .swap (.cons (.lit (.int 1)) (.cons (.prim "+")
+theorem allFrom_recurse :
+    ProgramTyping int64Gamma booleansDictionary
+      (.cons .swap (.cons .swap (.cons (.lit (.int 1)) (.cons (.prim (.int .add))
         (.cons (.word "all-from") .empty)))))
       (.snoc (.snoc ρ SB) I) (.snoc ρ B) := by
-  rcases runner with rfl | rfl <;>
   exact .cons .swap (.cons .swap (.cons (.lit rfl) (.cons (.prim ⟨_, on _, rfl, rfl, rfl⟩)
     (.cons (.word ⟨_, on _, rfl, rfl, rfl⟩) .empty))))
 
 /-- The outer closure's body, which builds the inner closure with the
 two-capture lowering. -/
-theorem allFrom_step {gamma : Gamma} (runner : RunnerGamma gamma) :
-    ProgramTyping gamma booleansDictionary
-      (.cons (.pick 1) (.cons (.pick 1) (.cons (.prim "seq-bool.at") (.cons (.roll 2)
+theorem allFrom_step :
+    ProgramTyping int64Gamma booleansDictionary
+      (.cons (.pick 1) (.cons (.pick 1) (.cons (.prim (.seq .at .bool)) (.cons (.roll 2)
         (.cons .quote (.cons (.roll 2) (.cons .quote (.cons .compose
-        (.cons (.quotation (.cons .swap (.cons .swap (.cons (.lit (.int 1)) (.cons (.prim "+")
+        (.cons (.quotation (.cons .swap (.cons .swap (.cons (.lit (.int 1)) (.cons (.prim (.int .add))
           (.cons (.word "all-from") .empty))))))
         (.cons .compose (.cons (.quotation (.cons (.lit (.bool false)) .empty))
         (.cons .ifThenElse .empty))))))))))))
       (.snoc (.snoc ρ SB) I) (.snoc ρ B) := by
-  have recurse := allFrom_recurse runner
-  rcases runner with rfl | rfl <;>
+  have recurse := allFrom_recurse
   exact .cons (.pick rfl rfl) (.cons (.pick rfl rfl) (.cons (.prim ⟨_, on _, rfl, rfl, rfl⟩)
     (.cons (.roll rfl) (.cons .quote (.cons (.roll rfl) (.cons .quote (.cons .compose
     (.cons (.quotation recurse) (.cons .compose
     (.cons (.quotation (.cons (.lit rfl) .empty)) (.cons .ifThenElse .empty)))))))))))
 
-theorem allFrom_typed {gamma : Gamma} (runner : RunnerGamma gamma) :
-    ProgramTyping gamma booleansDictionary «all-from».body (.snoc (.snoc ρ SB) I) (.snoc ρ B) := by
-  have step := allFrom_step runner
+theorem allFrom_typed :
+    ProgramTyping int64Gamma booleansDictionary «all-from».body (.snoc (.snoc ρ SB) I) (.snoc ρ B) := by
+  have step := allFrom_step
   unfold «all-from».body
-  rcases runner with rfl | rfl <;>
   exact .cons (.dup rfl) (.cons (.pick rfl rfl) (.cons (.prim ⟨_, on _, rfl, rfl, rfl⟩)
     (.cons (.prim ⟨_, on _, rfl, rfl, rfl⟩) (.cons (.roll rfl) (.cons .quote (.cons (.roll rfl)
     (.cons .quote (.cons .compose (.cons (.quotation step) (.cons .compose
     (.cons (.quotation (.cons (.lit rfl) .empty)) (.cons .ifThenElse .empty))))))))))))
 
-theorem booleansDictionary_wellTyped {gamma : Gamma} (runner : RunnerGamma gamma) :
-    DictionaryWellTyped gamma booleansDictionary := by
+theorem booleansDictionary_wellTyped :
+    DictionaryWellTyped int64Gamma booleansDictionary := by
   intro name entry found
-  have allFrom := allFrom_typed runner
+  have allFrom := allFrom_typed
   unfold booleansDictionary at found
-  split at found <;> cases found <;> rcases runner with rfl | rfl
+  split at found <;> cases found
   all_goals first
     | exact allFrom
     | exact .cons (.lit rfl) (.cons (.word ⟨_, on _, rfl, rfl, rfl⟩) .empty)
@@ -452,20 +430,19 @@ def coreDictionary : Dictionary
 
 /-- `core.min-int`, `pick 1 pick 1 prim < [ first ] [ second ] if` after
 erasure: `<` at `ρ := ρ·Int·Int`, and each branch a one-capture closure. -/
-theorem minInt_typed {gamma : Gamma} (runner : RunnerGamma gamma) :
-    ProgramTyping gamma coreDictionary «core.min-int».body (.snoc (.snoc ρ I) I) (.snoc ρ I) := by
+theorem minInt_typed :
+    ProgramTyping int64Gamma coreDictionary «core.min-int».body (.snoc (.snoc ρ I) I) (.snoc ρ I) := by
   unfold «core.min-int».body
-  rcases runner with rfl | rfl <;>
   exact .cons (.pick rfl rfl) (.cons (.pick rfl rfl)
     (.cons (.prim ⟨_, on (.snoc (.snoc ρ I) I), rfl, rfl, rfl⟩)
     (.cons (.roll rfl) (.cons .quote (.cons (.quotation .empty) (.cons .compose
     (.cons (.roll rfl) (.cons .quote (.cons (.quotation .empty) (.cons .compose
     (.cons .ifThenElse .empty)))))))))))
 
-theorem coreDictionary_wellTyped {gamma : Gamma} (runner : RunnerGamma gamma) :
-    DictionaryWellTyped gamma coreDictionary := by
+theorem coreDictionary_wellTyped :
+    DictionaryWellTyped int64Gamma coreDictionary := by
   intro name entry found
-  have minInt := minInt_typed runner
+  have minInt := minInt_typed
   unfold coreDictionary at found
   split at found <;> cases found
   · exact .empty
@@ -473,11 +450,10 @@ theorem coreDictionary_wellTyped {gamma : Gamma} (runner : RunnerGamma gamma) :
   · exact .cons (.drop rfl) .empty
   · exact .cons .swap .empty
   · -- `core.example`: `7 duplicate-int discard-int identity`
-    rcases runner with rfl | rfl <;>
     exact .cons (.lit rfl) (.cons (.word ⟨_, on _, rfl, rfl, rfl⟩)
       (.cons (.word ⟨_, on _, rfl, rfl, rfl⟩) (.cons (.word ⟨_, on _, rfl, rfl, rfl⟩) .empty)))
   · exact minInt
-  · rcases runner with rfl | rfl <;>
+  · rcases with rfl | rfl <;>
     exact .cons (.pick rfl rfl) (.cons (.pick rfl rfl)
       (.cons (.prim ⟨_, on (.snoc (.snoc ρ I) I), rfl, rfl, rfl⟩)
       (.cons .swap (.cons .quote (.cons (.quotation .empty) (.cons .compose
@@ -490,10 +466,9 @@ PR wants: with `core.example`'s rowless signature written over a free row,
 elaborator refuses that call (`firth.type.word-input-mismatch`). Under the
 unrestricted (WORD) no encoding of a rowless signature avoids this, since `σ`
 moves every row (`dec.kernel-row-instantiation`, Consequences). -/
-theorem coreExample_called_deeper {gamma : Gamma} (runner : RunnerGamma gamma) :
-    ProgramTyping gamma coreDictionary
+theorem coreExample_called_deeper :
+    ProgramTyping int64Gamma coreDictionary
       (.cons (.lit (.int 5)) (.cons (.word "core.example") .empty)) ρ (.snoc (.snoc ρ I) I) := by
-  rcases runner with rfl | rfl <;>
   exact .cons (.lit rfl) (.cons (.word ⟨_, on (.snoc ρ I), rfl, rfl, rfl⟩) .empty)
 
 def minIntEntry : WordEntry :=
@@ -508,8 +483,8 @@ theorem minIntEntry_closed : minIntEntry.type.Closed := by
 /-- `core.min-int`'s type is closed, so by `word_rule_closed` every typing of
 a call to it is the specification's (WORD) instance `[ρ := Σ]`, which moves
 no other row. -/
-theorem minInt_call_is_instance {gamma : Gamma} {input output : StackType}
-    (typing : AtomTyping gamma coreDictionary (.word "core.min-int") input output) :
+theorem minInt_call_is_instance {input output : StackType}
+    (typing : AtomTyping int64Gamma coreDictionary (.word "core.min-int") input output) :
     ∃ σ : RowSubst, (∀ row, row ∉ ["ρ"] → σ row = .row row) ∧
       (StackType.snoc (.snoc ρ I) I).subst σ = input ∧ (StackType.snoc ρ I).subst σ = output :=
   (word_rule_closed (entry := minIntEntry) rfl minIntEntry_closed).mp typing
@@ -520,34 +495,11 @@ end Core
 
 Instantiation fills a row; it cannot change a value's type or usage. -/
 
-/-- `true 1 prim addInt` has no derivation, at any input and output: the
-instance `ρ := Σ` of `addInt`'s input is `Σ·Int·Int`, never `Σ·Bool·Int`. -/
-theorem trueOneAddInt_untyped {dictionary : Dictionary} (input output : StackType) :
-    ¬ ProgramTyping defaultGamma dictionary
-        (.cons (.lit (.bool true)) (.cons (.lit (.int 1)) (.cons (.prim "addInt") .empty)))
-        input output := by
-  intro typing
-  cases typing with
-  | cons trueTyping rest =>
-    cases trueTyping with
-    | lit trueType =>
-      cases rest with
-      | cons oneTyping rest =>
-        cases oneTyping with
-        | lit oneType =>
-          cases rest with
-          | cons addTyping _ =>
-            cases addTyping with
-            | prim h =>
-              obtain ⟨specification, σ, found, instantiated, _⟩ := h
-              simp only [defaultGamma, Option.some.injEq] at found trueType oneType
-              subst found trueType oneType
-              simp [StackType.subst, ValueType.subst] at instantiated
-
-/-- The same for `int64Gamma`'s `+`. -/
+/-- `true 1 prim +` has no derivation, at any input and output: the
+instance `ρ := Σ` of `+`'s input is `Σ·Int·Int`, never `Σ·Bool·Int`. -/
 theorem trueOnePlus_untyped {dictionary : Dictionary} (input output : StackType) :
     ¬ ProgramTyping int64Gamma dictionary
-        (.cons (.lit (.bool true)) (.cons (.lit (.int 1)) (.cons (.prim "+") .empty)))
+        (.cons (.lit (.bool true)) (.cons (.lit (.int 1)) (.cons (.prim (.int .add)) .empty)))
         input output := by
   intro typing
   cases typing with
@@ -563,28 +515,23 @@ theorem trueOnePlus_untyped {dictionary : Dictionary} (input output : StackType)
             cases addTyping with
             | prim h =>
               obtain ⟨specification, σ, found, instantiated, _⟩ := h
-              have plus : int64Gamma.primitive "+" = some
-                  { input := .snoc (.snoc ρ I) I, output := .snoc ρ I,
-                    delta := Firth.Logic.int64Delta "+" addIntDelta, faults := true } := rfl
-              rw [plus, Option.some.injEq] at found
-              simp only [int64Gamma, adapterGamma, defaultGamma, Option.some.injEq]
-                at trueType oneType
-              subst found trueType oneType
+              simp only [standardGamma, Option.some.injEq] at trueType oneType
+              cases found
+              subst trueType oneType
               simp [StackType.subst, ValueType.subst] at instantiated
 
-/-- `prim ioReadAll drop dup` has no derivation: the World an I/O primitive
+/-- `prim io.read-all drop dup` has no derivation: the World an I/O primitive
 returns is linear at every instance, and `dup` needs a `many` value. -/
 theorem worldDup_untyped {dictionary : Dictionary} (input output : StackType) :
-    ¬ ProgramTyping defaultGamma dictionary
-        (.cons (.prim "ioReadAll") (.cons .drop (.cons .dup .empty))) input output := by
+    ¬ ProgramTyping int64Gamma dictionary
+        (.cons (.prim (.io .readAll)) (.cons .drop (.cons .dup .empty))) input output := by
   intro typing
   cases typing with
   | cons readTyping rest =>
     cases readTyping with
     | prim h =>
       obtain ⟨specification, σ, found, _, rfl⟩ := h
-      simp only [defaultGamma, Option.some.injEq] at found
-      subst found
+      cases found
       cases rest with
       | cons dropTyping rest =>
         cases dropTyping with
@@ -594,19 +541,18 @@ theorem worldDup_untyped {dictionary : Dictionary} (input output : StackType) :
             cases dupTyping with
             | dup many => cases many
 
-/-- `prim ioReadAll drop drop` has no derivation either: a program cannot
+/-- `prim io.read-all drop drop` has no derivation either: a program cannot
 throw its World away. -/
 theorem worldDrop_untyped {dictionary : Dictionary} (input output : StackType) :
-    ¬ ProgramTyping defaultGamma dictionary
-        (.cons (.prim "ioReadAll") (.cons .drop (.cons .drop .empty))) input output := by
+    ¬ ProgramTyping int64Gamma dictionary
+        (.cons (.prim (.io .readAll)) (.cons .drop (.cons .drop .empty))) input output := by
   intro typing
   cases typing with
   | cons readTyping rest =>
     cases readTyping with
     | prim h =>
       obtain ⟨specification, σ, found, _, rfl⟩ := h
-      simp only [defaultGamma, Option.some.injEq] at found
-      subst found
+      cases found
       cases rest with
       | cons dropTyping rest =>
         cases dropTyping with
@@ -618,7 +564,7 @@ theorem worldDrop_untyped {dictionary : Dictionary} (input output : StackType) :
 
 /-- `true inc` has no derivation: `inc`'s input at any instance ends in `Int`. -/
 theorem trueInc_untyped (input output : StackType) :
-    ¬ ProgramTyping defaultGamma incDictionary
+    ¬ ProgramTyping int64Gamma incDictionary
         (.cons (.lit (.bool true)) (.cons (.word "inc") .empty)) input output := by
   intro typing
   cases typing with
@@ -630,7 +576,7 @@ theorem trueInc_untyped (input output : StackType) :
         cases incTyping with
         | word h =>
           obtain ⟨entry, σ, found, instantiated, _⟩ := h
-          simp only [incDictionary, defaultGamma, Option.some.injEq] at found trueType
+          simp only [incDictionary, standardGamma, Option.some.injEq] at found trueType
           subst found trueType
           simp [incEntry, StackType.subst, ValueType.subst] at instantiated
 
@@ -650,7 +596,7 @@ end RowInstantiation
 #print axioms RowInstantiation.coreDictionary_wellTyped
 #print axioms RowInstantiation.minInt_call_is_instance
 #print axioms RowInstantiation.coreExample_called_deeper
-#print axioms RowInstantiation.trueOneAddInt_untyped
+#print axioms RowInstantiation.trueOnePlus_untyped
 #print axioms RowInstantiation.trueOnePlus_untyped
 #print axioms RowInstantiation.worldDup_untyped
 #print axioms RowInstantiation.worldDrop_untyped

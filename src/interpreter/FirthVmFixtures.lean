@@ -72,7 +72,7 @@ def renderAtom : Atom → String
   | .quote => "quote"
   | .ifThenElse => "if"
   | .word name => s!"word:{name}"
-  | .prim primitive => s!"prim:{repr primitive}"
+  | .prim primitive => s!"prim:{repr primitive.render}"
 
 def renderProgram : Program → String
   | .empty => ""
@@ -87,7 +87,7 @@ def renderResidualFrame (config : Config) : String :=
 def emit (name dictionary targetCost : String) (dictionaryValue : Dictionary) (config : Config) : IO Unit := do
   let initial := renderStack config.stack
   let code := renderProgram config.program
-  match run defaultGamma dictionaryValue defaultCosts 64 config with
+  match run standardGamma dictionaryValue defaultCosts 64 config with
   | .terminal final _ cost =>
       IO.println s!"{name}|{initial}|{dictionary}|{code}|terminal|{renderStack final.stack}|{cost}|-|{targetCost}"
   | .stuck stuck _ cost =>
@@ -102,7 +102,7 @@ def emitWorld (name targetCost : String) (world : Firth.World.State) (program : 
     IO Unit := do
   let config : Config := { stack := [.world world], program }
   let json (state : Firth.World.State) := (Firth.Agent.worldJson state).compress
-  match run defaultGamma emptyDictionary defaultCosts 64 config with
+  match run standardGamma emptyDictionary defaultCosts 64 config with
   | .terminal final _ cost =>
       let [left] := observeWorld final.stack
         | throw <| IO.userError s!"{name}: the run left no world, or several"
@@ -164,7 +164,7 @@ def main : IO Unit := do
     { stack := [], program := one (.word "value") }
   emit "addInt" "-" "3" emptyDictionary
     { stack := [], program := .cons (.lit (.int 3))
-        (.cons (.lit (.int 4)) (one (.prim "addInt"))) }
+        (.cons (.lit (.int 4)) (one (.prim (.int .add)))) }
   -- `héllo` in UTF-8, and each text primitive once. Each instruction costs
   -- one target unit. There are no fault rows: this format renders a stuck
   -- frame only as `main@0` and has no kernel cost for a charged fault, so a
@@ -172,26 +172,26 @@ def main : IO Unit := do
   -- `FirthLogicTest`, the target semantics tests and the VM's own tests.
   let hello : List UInt8 := [104, 195, 169, 108, 108, 111]
   emit "text-len" "-" "2" emptyDictionary
-    { stack := [], program := .cons (.lit (.text hello)) (one (.prim "textLen")) }
+    { stack := [], program := .cons (.lit (.text hello)) (one (.prim (.text .len))) }
   emit "text-at" "-" "3" emptyDictionary
     { stack := [], program := .cons (.lit (.text hello)) (.cons (.lit (.int 2))
-        (one (.prim "textAt"))) }
+        (one (.prim (.text .at)))) }
   emit "text-slice" "-" "4" emptyDictionary
     { stack := [], program := .cons (.lit (.text hello)) (.cons (.lit (.int 1))
-        (.cons (.lit (.int 3)) (one (.prim "textSlice")))) }
+        (.cons (.lit (.int 3)) (one (.prim (.text .slice))))) }
   emit "text-concat" "-" "3" emptyDictionary
     { stack := [], program := .cons (.lit (.text [104, 105])) (.cons (.lit (.text [33]))
-        (one (.prim "textConcat"))) }
+        (one (.prim (.text .concat)))) }
   emit "text-eq" "-" "3" emptyDictionary
     { stack := [], program := .cons (.lit (.text [97])) (.cons (.lit (.text [97]))
-        (one (.prim "textEq"))) }
+        (one (.prim (.eq .text)))) }
   emit "text-lt" "-" "3" emptyDictionary
     { stack := [], program := .cons (.lit (.text [127])) (.cons (.lit (.text [128]))
-        (one (.prim "textLt"))) }
+        (one (.prim (.text .lt)))) }
   emit "text-to-bytes" "-" "2" emptyDictionary
-    { stack := [], program := .cons (.lit (.text [0, 255])) (one (.prim "textToBytes")) }
+    { stack := [], program := .cons (.lit (.text [0, 255])) (one (.prim (.text .toBytes))) }
   emit "text-from-bytes" "-" "2" emptyDictionary
-    { stack := [], program := .cons (.lit (.intSeq [104, 105])) (one (.prim "textFromBytes")) }
+    { stack := [], program := .cons (.lit (.intSeq [104, 105])) (one (.prim (.text .fromBytes))) }
   -- Each I/O primitive, on a world with something of everything, and the
   -- outcomes a flag reports. There are no fault rows, as above.
   let b (text : String) : Firth.World.Bytes := text.toUTF8.data.toList
@@ -203,35 +203,35 @@ def main : IO Unit := do
         (b "secret", { contents := none, writable := true })]
       stdout := b "out", stderr := b "err" }
   let text (value : String) : Atom := .lit (.text (b value))
-  emitWorld "io-read-line" "1" world (one (.prim "ioReadLine"))
-  emitWorld "io-read-line-last" "1" { world with stdin := b "last" } (one (.prim "ioReadLine"))
-  emitWorld "io-read-line-end" "1" { world with stdin := [] } (one (.prim "ioReadLine"))
-  emitWorld "io-read-all" "1" { world with stdin := [97, 10, 255, 0] } (one (.prim "ioReadAll"))
-  emitWorld "io-write-out" "2" world (.cons (text "é\n") (one (.prim "ioWriteOut")))
-  emitWorld "io-write-err" "2" world (.cons (.lit (.text [255])) (one (.prim "ioWriteErr")))
-  emitWorld "io-arg-count" "1" world (one (.prim "ioArgCount"))
-  emitWorld "io-arg" "2" world (.cons (.lit (.int 1)) (one (.prim "ioArg")))
-  emitWorld "io-arg-past-end" "2" world (.cons (.lit (.int 2)) (one (.prim "ioArg")))
-  emitWorld "io-arg-negative" "2" world (.cons (.lit (.int (-1))) (one (.prim "ioArg")))
-  emitWorld "io-read-file" "2" world (.cons (text "ro.txt") (one (.prim "ioReadFile")))
-  emitWorld "io-read-file-absent" "2" world (.cons (text "none") (one (.prim "ioReadFile")))
-  emitWorld "io-read-file-unreadable" "2" world (.cons (text "secret") (one (.prim "ioReadFile")))
+  emitWorld "io-read-line" "1" world (one (.prim (.io .readLine)))
+  emitWorld "io-read-line-last" "1" { world with stdin := b "last" } (one (.prim (.io .readLine)))
+  emitWorld "io-read-line-end" "1" { world with stdin := [] } (one (.prim (.io .readLine)))
+  emitWorld "io-read-all" "1" { world with stdin := [97, 10, 255, 0] } (one (.prim (.io .readAll)))
+  emitWorld "io-write-out" "2" world (.cons (text "é\n") (one (.prim (.io .writeOut))))
+  emitWorld "io-write-err" "2" world (.cons (.lit (.text [255])) (one (.prim (.io .writeErr))))
+  emitWorld "io-arg-count" "1" world (one (.prim (.io .argCount)))
+  emitWorld "io-arg" "2" world (.cons (.lit (.int 1)) (one (.prim (.io .arg))))
+  emitWorld "io-arg-past-end" "2" world (.cons (.lit (.int 2)) (one (.prim (.io .arg))))
+  emitWorld "io-arg-negative" "2" world (.cons (.lit (.int (-1))) (one (.prim (.io .arg))))
+  emitWorld "io-read-file" "2" world (.cons (text "ro.txt") (one (.prim (.io .readFile))))
+  emitWorld "io-read-file-absent" "2" world (.cons (text "none") (one (.prim (.io .readFile))))
+  emitWorld "io-read-file-unreadable" "2" world (.cons (text "secret") (one (.prim (.io .readFile))))
   emitWorld "io-write-file" "3" world
-    (.cons (text "in.txt") (.cons (text "new") (one (.prim "ioWriteFile"))))
+    (.cons (text "in.txt") (.cons (text "new") (one (.prim (.io .writeFile)))))
   emitWorld "io-write-file-new" "3" world
-    (.cons (text "log") (.cons (text "new") (one (.prim "ioWriteFile"))))
+    (.cons (text "log") (.cons (text "new") (one (.prim (.io .writeFile)))))
   emitWorld "io-write-file-read-only" "3" world
-    (.cons (text "ro.txt") (.cons (text "new") (one (.prim "ioWriteFile"))))
+    (.cons (text "ro.txt") (.cons (text "new") (one (.prim (.io .writeFile)))))
   emitWorld "io-write-file-no-name" "3" world
-    (.cons (text "") (.cons (text "new") (one (.prim "ioWriteFile"))))
-  -- `quote call ioReadLine drop [ "> " ioWriteOut ] dip ioWriteOut`: the
+    (.cons (text "") (.cons (text "new") (one (.prim (.io .writeFile)))))
+  -- `quote call io.read-line drop [ "> " io.write-out ] dip io.write-out`: the
   -- `World` moves through a capture and is used below a value `dip` holds.
   -- The target charges the `PUSH_CAPTURE` that gives the `World` back, one
   -- unit more than the kernel (`target-spec.md` §5).
   emitWorld "io-copy-line" "10" world
-    (.cons .quote (.cons .call (.cons (.prim "ioReadLine") (.cons .drop
-      (.cons (.quotation (.cons (text "> ") (one (.prim "ioWriteOut"))))
-        (.cons .dip (one (.prim "ioWriteOut"))))))))
+    (.cons .quote (.cons .call (.cons (.prim (.io .readLine)) (.cons .drop
+      (.cons (.quotation (.cons (text "> ") (one (.prim (.io .writeOut)))))
+        (.cons .dip (one (.prim (.io .writeOut)))))))))
 
 end Firth.Interpreter
 
