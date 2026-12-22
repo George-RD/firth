@@ -1,5 +1,4 @@
 import Lean.Data.Json
-import Firth.LargeStack
 import FirthReferenceRun
 import agent.Firth.Agent.JsonMembers
 import compiler.Firth.Lowering
@@ -621,7 +620,7 @@ def errorJson (message : String) : String :=
   obj [("status", quote "error"), ("error", quote message)]
 
 /-- The executable entry point: one request on stdin, one response on stdout. -/
-def main (args : List String) : IO Unit := Firth.onLargeStack do
+def main (args : List String) : IO Unit := do
   if !args.isEmpty then throw <| IO.userError "firthCompile accepts stdin JSON only"
   let input ← (← IO.getStdin).readToEnd
   match runRequest input with

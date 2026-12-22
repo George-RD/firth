@@ -3,7 +3,6 @@ import agent.Firth.Agent.JsonMembers
 import agent.Firth.Agent.DataJson
 import agent.Firth.Agent.WorldJson
 import Lean.Data.Json
-import Firth.LargeStack
 
 namespace Firth.ReferenceRun
 open Lean
@@ -329,7 +328,7 @@ def runRequest (input : String) : Except String String := do
   let request ← decodeRequest json
   pure (output request (execute request))
 
-def main (args : List String) : IO Unit := Firth.onLargeStack do
+def main (args : List String) : IO Unit := do
   if !args.isEmpty then throw <| IO.userError "firthReferenceRun accepts stdin JSON only"
   let input ← (← IO.getStdin).readToEnd
   match runRequest input with

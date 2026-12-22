@@ -1,5 +1,4 @@
 import Firth.Data
-import Firth.LargeStack
 import Firth.World
 import Firth.Interpreter
 import Firth.OracleAdapter

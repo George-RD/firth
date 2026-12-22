@@ -347,34 +347,48 @@ class LiveAgreement(unittest.TestCase):
                                       timeout=gate.ADAPTER_TIMEOUT_SECONDS)
                 self.assertEqual(json.loads(done.stdout)["trap"], "unknown-primitive")
 
-    def test_the_runners_hold_a_value_deeper_than_the_main_stack(self) -> None:
-        """`same` of `examples/kernel/trees.json` builds two chains of 30,000
-        links and compares them. Each link is a level, and the Lean functions
-        over a value recurse into it, so the runners need the stack of
-        `Firth.onLargeStack`: on the 8 MiB of the main thread this overflows."""
-        program = json.loads((gate.ROOT / "examples/kernel/trees.json").read_text(encoding="utf-8"))
-        types = gate.declared_types(program)
-        stack = [literal(30000)]
-        with tempfile.TemporaryDirectory() as directory:
-            def run(command: list[str], request: dict) -> dict:
-                return gate.adapter(command, {"request_id": "p", "gamma_version": gate.GAMMA_VERSION, **request},
-                                    Path(directory), "deep")
+    def test_the_runners_hold_a_value_as_deep_as_the_fuel_allows(self) -> None:
+        """A word that wraps a value in one more node and calls itself makes a
+        level every two steps, 500,000 of them within the largest budget. The
+        Lean functions over a value recurse into it, which the 1 GiB that Lean
+        gives the thread of `main` holds and 8 MiB does not."""
+        def item(kind: str) -> dict:
+            return {"row_variables": ["r"], "output": {"row": "r", "items": [chain]},
+                    "input": {"row": "r", "items": [chain] if kind == "grow" else []}}
 
-            compiled = run([str(gate.LEAN_BIN / "firthCompile")], {
-                "entry": "same", "checked_words": program["checked_words"], **types,
-                "erased_word_types": program["erased_word_types"], "target_version": gate.TARGET_VERSION})
-            words = {word["name"]: {key: word[key] for key in ("checking_state", "proof_state", "program")}
-                     for word in program["checked_words"]}
-            results = [
-                run([str(BINARIES[0])], {
-                    "target_program": compiled["target_program"], "initial_stack": stack, "fuel": gate.MAX_FUEL,
-                    "image": {"image_version": 1, "gamma_version": gate.TARGET_GAMMA_VERSION}}),
-                run([str(gate.LEAN_BIN / "firthReferenceRun")], {
-                    "checked_kernel": {**words["same"], "gamma_version": gate.GAMMA_VERSION}, **types,
-                    "initial_stack": stack, "dictionary": words, "fuel": gate.MAX_FUEL})]
-        for result in results:
-            self.assertEqual(result["status"], "success")
-            self.assertEqual(result["stack"], [{"kind": "literal", "literal": {"type": "bool", "value": True}}])
+        def make(case: int) -> list[dict]:
+            return [{"kind": "prim", "name": f"node.make[Chain,{case}]"}, {"kind": "word", "name": "grow"}]
+
+        chain = {"kind": "base", "name": "@Chain", "usage": "many"}
+        types = [{"name": "Chain", "cases": [
+            {"name": "end", "fields": []}, {"name": "link", "fields": [{"name": "next", "type": "@Chain"}]}]}]
+        checked = {"checking_state": "checked", "proof_state": "available"}
+        words = {"main": {**checked, "program": make(0)}, "grow": {**checked, "program": make(1)}}
+        common = {"request_id": "p", "gamma_version": gate.GAMMA_VERSION}
+        with tempfile.TemporaryDirectory() as directory:
+            compiled = gate.adapter([str(gate.LEAN_BIN / "firthCompile")], {
+                **common, "entry": "main", "target_version": gate.TARGET_VERSION, "types": types,
+                "checked_words": [{"name": name, **word} for name, word in words.items()],
+                "erased_word_types": [{"word": name, "type": item(name)} for name in words]},
+                Path(directory), "deep")
+            for command, request in (
+                    (BINARIES[0], {
+                        "target_program": compiled["target_program"],
+                        "image": {"image_version": 1, "gamma_version": gate.TARGET_GAMMA_VERSION}}),
+                    (gate.LEAN_BIN / "firthReferenceRun", {
+                        "checked_kernel": {**words["main"], "gamma_version": gate.GAMMA_VERSION},
+                        "dictionary": words, "types": types})):
+                with self.subTest(command=command.name):
+                    # The answer nests too deep for `json.loads`, which the
+                    # gate reports, so it is looked at as text.
+                    request = {**common, **request, "initial_stack": [], "fuel": gate.MAX_FUEL}
+                    output = gate.run([str(command)], cwd=Path(directory), stdin=json.dumps(request),
+                                      timeout=gate.ADAPTER_TIMEOUT_SECONDS)
+                    self.assertIn('"trap":"fuel-exhausted"', output)
+                    self.assertIn('{"link":{"next":' * 499_999 + '{"end":{}}', output)
+                    with self.assertRaises(gate.GateError) as caught:
+                        gate.adapter([str(command)], request, Path(directory), "deep")
+                    self.assertIn("deep: response is not JSON", str(caught.exception))
 
     def test_the_runner_refuses_every_other_registry(self) -> None:
         import subprocess

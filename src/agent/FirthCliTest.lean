@@ -1847,7 +1847,7 @@ private def kernelExamples (counter : IO.Ref Nat) : IO Unit := do
       ((member refused "compile_error").bind (member · "code") == some (.str "firth.compile.typecheck-failed"))
       refused.compress
 
-def main : IO UInt32 := Firth.onLargeStack do
+def main : IO UInt32 := do
   let counter ← failures
   dataValues counter
   kernelExamples counter

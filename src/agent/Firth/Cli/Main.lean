@@ -1,5 +1,4 @@
 import Lean.Data.Json
-import Firth.LargeStack
 import agent.Firth.Cli.Compare
 import agent.Firth.Cli.Pipeline
 import agent.Firth.Cli.Render
@@ -786,7 +785,7 @@ def statusOf (args : List String) : IO UInt32 := do
 /-- Runs the command, flushes standard output and exits with its status.
 `runVm` leaves no thread or pipe behind, so the exit (which flushes every
 open stream) has nothing to wait on. -/
-def main (args : List String) : IO UInt32 := Firth.onLargeStack do
+def main (args : List String) : IO UInt32 := do
   let status ← statusOf args
   -- Anything still buffered is flushed here, where a failure can be seen,
   -- rather than lost at exit.
