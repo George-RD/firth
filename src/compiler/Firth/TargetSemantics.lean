@@ -33,7 +33,6 @@ which it charges, validates and traps:
 * At the end, a `World` may be left on the stack, which is how a program hands
   it back; any other linear value left is a `resource-fault`.
 
-<<<<<<< HEAD
 A `World` here carries the state of the outside (`Firth.World.State`), as in
 the reference interpreter, and the I/O primitives apply the same functions of
 `Firth/World.lean` to it. In the VM the value is a marker and the state is the
@@ -44,26 +43,12 @@ program can see, as long as a run has one `World`: nothing here makes one, and
 Two things the VM does are outside this file, and an image or run that
 reaches them is refused or reported as `unsupported` rather than given a
 meaning here:
-=======
-Three things the VM does are outside this file, and an image or run that
-reaches them is refused rather than given a meaning here:
->>>>>>> origin/claude/world-host
 
 * image admission (decoding, digests, structural bounds). The semantics starts
   from an admitted image, as `execute_report_entry` does after `validate_image`;
 * `PUSH_QUOTE` of a quotation owning a linear capture, whose second execution
   the VM refuses by remembering its origin. The compiler never emits one: every
-<<<<<<< HEAD
   quotation it lowers has no captures.
-=======
-  quotation it lowers has no captures;
-* the I/O primitives of the kernel's `Γ`, which no source program can name yet
-  (`Interpreter.surfacePrimitives`). The VM runs them over a host, and here
-  they are `unknown-primitive`, like any other name this registry lacks. For
-  the same reason the VM keeps a `World` in the final stack it reports, which
-  is how a program hands it back, and `terminalStack` below still drops it
-  (`todo.world-io`, stage IO-3).
->>>>>>> origin/claude/world-host
 
 A host that fails has no counterpart here: these runs are over a stated
 world. Allocation failure, traces, residual frame rendering and image replacement are
@@ -140,17 +125,10 @@ def isLiteral : Value → Bool
 
 /-! ## Primitives
 
-<<<<<<< HEAD
 The registry the compiler can target: the pure primitives of the target Gamma
 and the eight I/O primitives. Each entry lists its operand kinds bottom-first
 and acts on the top-first stack. Every primitive costs one unit, the text and
 I/O primitives included, whatever number of bytes they move. -/
-=======
-The registry the compiler can target: target Gamma version 12 without the
-`World` primitives. Each entry lists its operand kinds bottom-first and acts
-on the top-first stack. Every primitive costs one unit, the text primitives
-included, whatever the length of their operands. -/
->>>>>>> origin/claude/world-host
 
 inductive Kind where
   | int
