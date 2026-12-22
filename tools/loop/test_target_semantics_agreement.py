@@ -228,17 +228,30 @@ class LiveAgreement(unittest.TestCase):
 
     def test_the_runner_refuses_every_other_registry(self) -> None:
         import subprocess
+        real, sent = gate.adapter, []
+
+        def recording(command, request, workspace, label):
+            if Path(command[0]).name == "firthTargetRun":
+                sent.append(json.loads(json.dumps(request)))
+            return real(command, request, workspace, label)
+
+        with patch.object(gate, "adapter", recording):
+            self.rebuild()
+
+        def run(request):
+            return subprocess.run([str(BINARIES[0])], input=json.dumps(request), text=True,
+                                  capture_output=True, check=False,
+                                  timeout=gate.ADAPTER_TIMEOUT_SECONDS)
+
+        # The request is good but for the version planted in it below.
+        self.assertEqual(run(sent[0]).returncode, 0)
         for field, versions, reason in (
                 ("request", ("0.10", "0.11", "0.13"), "unsupported gamma version"),
                 ("image", (10, 11, 13), "unsupported target registry version")):
             for version in versions:
-                request = {"request_id": "p", "gamma_version": "0.12", "fuel": 10,
-                           "initial_stack": [], "image": {"image_version": 1, "gamma_version": 12},
-                           "target_program": {"format_version": 1, "entry": "w", "words": []}}
+                request = json.loads(json.dumps(sent[0]))
                 (request if field == "request" else request["image"])["gamma_version"] = version
-                done = subprocess.run([str(BINARIES[0])], input=json.dumps(request), text=True,
-                                      capture_output=True, check=False,
-                                      timeout=gate.ADAPTER_TIMEOUT_SECONDS)
+                done = run(request)
                 with self.subTest(field=field, version=version):
                     self.assertEqual(done.returncode, 1)
                     self.assertIn(f"{field}.gamma_version: {reason}", done.stderr)
