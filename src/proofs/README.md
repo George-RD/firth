@@ -31,15 +31,15 @@ Also in the library:
   equation;
 - `runs_intSeq_at_int` and `runs_boolSeq_at_int`, for an index computed as an
   `Int`;
-- `int64Gamma`, the reference runner's registry, with `+`, `-`, `*`, `div`,
+- `int64Gamma`, the one registry (`standardGamma` in
+  `src/interpreter/Firth/Primitives.lean`), with `+`, `-`, `*`, `div`,
   `text.len`, `seq-int.len` and `seq-bool.len` faulting on a result outside
-  i64 as the VM's do (`dec.int64-arithmetic`). The literal lemmas and the
-  comparison, `mod` and sequence access lemmas hold under it and under the
-  unbounded `adapterGamma` (`[ReferenceRegistry gamma]`); for the checked
-  primitives, use `runs_add_int64` and friends, `runs_div_int64`, which also
-  needs a nonzero divisor, and `runs_text_len_int64`,
-  `runs_intSeq_len_int64` and `runs_boolSeq_len_int64`, which need the
-  length in i64. `Runs.of_int64` gives the same fact under `adapterGamma`;
+  i64 as the VM's do (`dec.int64-arithmetic`). Its lemmas are named after the
+  primitive: `runs_add`, `runs_div` (which also needs a nonzero divisor),
+  `runs_text_len`, `runs_intSeq_len` and `runs_boolSeq_len` (which need the
+  length in i64). A primitive in an exported body is a key, such as
+  `.prim (.int .add)` for `+` (`dec.primitive-keys`), and `runs_data` and
+  `runs_io` are the general rules behind the lemmas;
 - tactics: `runs_chain` proves a straight-line body one atom at a time,
   `runs_unfold` does the same through one word call, and `runs_arith` closes
   the step and cost arithmetic under `defaultCosts`. Word calls inside a
@@ -112,9 +112,9 @@ names the word. It also refuses an entry when:
   `sorryAx` and the auxiliary axioms that proofs by compiled evaluation
   (Lean's native decision tactic) declare;
 - the registry is not `int64Gamma` itself (a definition equal to it is
-  refused too, and so is the unbounded `adapterGamma`, under which a record
-  could certify a result that overflows where the reference runner and the
-  VM trap);
+  refused too, and so is one whose addition does not trap, under which a
+  record could certify a result that overflows where the reference runner and
+  the VM trap);
 - the module's source file is gone, since its `.olean` may be stale.
 
 Coverage comes from the declared word alone: the record covers that word and

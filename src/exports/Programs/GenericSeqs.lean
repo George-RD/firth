@@ -10,7 +10,7 @@ compiler accepted, and `bodyDigest` is the `body_digest` of that program in the
 VM image. `FirthExportsTest` lowers every `body` again and fails unless it
 hashes to `bodyDigest`.
 
-`dictionary`, `Firth.Logic.int64Gamma` and `defaultCosts` are exactly what the
+`dictionary`, `standardGamma` and `defaultCosts` are exactly what the
 reference runner executes these words with.
 -/
 
@@ -102,7 +102,7 @@ def body : Program :=
     .empty)) <|
   .cons .dip <|
   .cons (.roll 7) <|
-  .cons (.prim "<") <|
+  .cons (.prim (.cmp .lt)) <|
   .cons (.roll 6) <|
   .cons .quote <|
   .cons (.roll 6) <|
@@ -124,7 +124,7 @@ def body : Program :=
     .cons (.pick 5) <|
     .cons (.pick 5) <|
     .cons (.lit (.int 1)) <|
-    .cons (.prim "+") <|
+    .cons (.prim (.int .add)) <|
     .cons (.roll 5) <|
     .cons (.roll 7) <|
     .cons (.roll 7) <|
@@ -193,7 +193,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `fold-from[Int,Seq(Bool)]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "16a2e41f1b7e0be8d2fd162d425c77ca7f4e94d13ec715a41f52fd34a4db05f2"
+def bodyDigest : String := "337fd873939bfd455e473859f3688646afd71967e66c88af88ca49ae2372c1c0"
 
 /-- The erased word type the image records for `fold-from[Int,Seq(Bool)]`. -/
 def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Int^many,v2:SeqBool^many,v3:[ρ,v0:SeqInt^many--ρ,v0:Int^many]^many,v4:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Int^many]^many,v5:[ρ,v0:SeqBool^many,v1:Int^many--ρ,v0:SeqBool^many]^many--ρ,v0:SeqBool^many)"
@@ -237,7 +237,7 @@ def body : Program :=
     .empty)) <|
   .cons .dip <|
   .cons (.roll 7) <|
-  .cons (.prim "<") <|
+  .cons (.prim (.cmp .lt)) <|
   .cons (.roll 6) <|
   .cons .quote <|
   .cons (.roll 6) <|
@@ -259,7 +259,7 @@ def body : Program :=
     .cons (.pick 5) <|
     .cons (.pick 5) <|
     .cons (.lit (.int 1)) <|
-    .cons (.prim "+") <|
+    .cons (.prim (.int .add)) <|
     .cons (.roll 5) <|
     .cons (.roll 7) <|
     .cons (.roll 7) <|
@@ -328,7 +328,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `fold-from[Int,Seq(Int)]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "9f6f5fbdc090ccc92bd1e5f9d6710d9932af5bb1cefa9eca757019228e1ad4da"
+def bodyDigest : String := "2b50a0a1960fd674974507e87224095434281a64f09feae90d4f97b406703573"
 
 /-- The erased word type the image records for `fold-from[Int,Seq(Int)]`. -/
 def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Int^many,v2:SeqInt^many,v3:[ρ,v0:SeqInt^many--ρ,v0:Int^many]^many,v4:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Int^many]^many,v5:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:SeqInt^many]^many--ρ,v0:SeqInt^many)"

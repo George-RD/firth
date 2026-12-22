@@ -47,13 +47,13 @@ private def request (name program : String) (type : String := scheme intOutput) 
   "{\"request_id\":\"r1\",\"checked_words\":[{\"name\":\"" ++ name
     ++ "\",\"checking_state\":\"checked\",\"proof_state\":\"available\",\"program\":" ++ program
     ++ "}],\"erased_word_types\":[{\"word\":\"" ++ name ++ "\",\"type\":" ++ type
-    ++ "}],\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}"
+    ++ "}],\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"
 
 /-- A source-bound request for a single word named `main`, whose kernel body
 and type must match the re-elaboration of `source`. -/
 private def sourceRequest (source program : String) (type : String := scheme intOutput) : String :=
-  (request "main" program type).replace "\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}"
-    ("\"gamma_version\":\"0.12\",\"target_version\":\"0.1\",\"source\":{\"source_path\":\"test.firth\","
+  (request "main" program type).replace "\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"
+    ("\"gamma_version\":\"0.13\",\"target_version\":\"0.1\",\"source\":{\"source_path\":\"test.firth\","
       ++ "\"source_text\":" ++ (Lean.Json.str source).compress ++ ",\"language_version\":\"0.1\"}}")
 
 /-- Inserts a `spans` member into the single checked word of a request. -/
@@ -172,7 +172,7 @@ private def imageBounds : IO Unit := do
         ++ (if index == 0 then first ++ ",{\"kind\":\"drop\"}," else "") ++ literal 1 ++ "]}"
     let types := names.map fun name => "{\"word\":\"" ++ name ++ "\",\"type\":" ++ scheme intOutput ++ "}"
     "{\"request_id\":\"r1\",\"checked_words\":[" ++ ",".intercalate words ++ "],\"erased_word_types\":["
-      ++ ",".intercalate types ++ "],\"entry\":\"w0\",\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}"
+      ++ ",".intercalate types ++ "],\"entry\":\"w0\",\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"
   let text (length : Nat) := "{\"kind\":\"lit\",\"value\":{\"type\":\"text\",\"value\":\"" ++ "".pushn 'a' length ++ "\"}}"
   expectContains "4097 words are refused" (programOf 4097 (literal 1))
     "the program has 4097 words once compiled, and an image holds at most 4096"
@@ -306,7 +306,7 @@ private def entrySelectionTests : IO Unit := do
     (if reverse then helperWord ++ "," ++ mainWord else mainWord ++ "," ++ helperWord) ++
     "],\"erased_word_types\":[{\"word\":\"main\",\"type\":" ++ scheme intOutput ++
     "},{\"word\":\"helper-word\",\"type\":" ++ scheme intOutput ++
-    "}],\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}"
+    "}],\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"
   for reverse in [false, true] do
     expectContains "explicit entry is independent of source order" (multi reverse)
       "\"entry\":\"main\""
@@ -345,6 +345,21 @@ private def directAdmissionTests : IO Unit := do
   match Lowering.compileWords [valid] with
   | .ok [_] => pure ()
   | _ => fail "a valid direct kernel did not compile"
+  -- An I/O key compiles where its types are right, and is refused where the
+  -- `World` it needs is not there.
+  let naming (key : Firth.Interpreter.PrimKey)
+      (input output : List WordType.ValueType) : Lowering.CheckedWord :=
+    { name := "keyed"
+      scheme := { rowVariables := [], input := .mk none input, output := .mk none output }
+      program := .cons (.prim key) .empty }
+  let world : WordType.ValueType := .base "World" .linear
+  let text : WordType.ValueType := .base "Text" .many
+  match Lowering.compileWords [naming (.io .writeOut) [world, text] [world]] with
+  | .ok [{ code := [.prim (.io .writeOut)], .. }] => pure ()
+  | _ => fail "an I/O key did not compile to itself"
+  match Lowering.compileWords [naming (.io .writeOut) [text] [world]] with
+  | .error (.checkingFailed "keyed" _) => pure ()
+  | _ => fail "an I/O key without its World compiled"
 
 /-- Debug metadata reaches every nesting level, and source spans travel with
 it only when a source is bound. -/
@@ -441,8 +456,8 @@ def main : IO Unit := do
       (scheme "{\"row\":null,\"items\":[]}"))
     "firth.compile.typecheck-failed"
   expectContains "the plus primitive lowers to the target registry name"
-    (request "add" ("[" ++ literal 1 ++ "," ++ literal 2 ++ ",{\"kind\":\"prim\",\"name\":\"+\"}]"))
-    "\"primitive\":\"addInt\""
+    (request "add" ("[" ++ literal 1 ++ "," ++ literal 2 ++ ",{\"kind\":\"prim\",\"name\":\"int.add\"}]"))
+    "\"primitive\":\"int.add\""
   expectContains "i64 max literal compiles"
     (request "max" ("[" ++ literal 9223372036854775807 ++ "]")) "\"status\":\"success\""
 
@@ -474,34 +489,34 @@ def main : IO Unit := do
   expectError "malformed JSON" "{"
   expectError "duplicate JSON member"
     "{\"request_id\":\"r1\",\"request_id\":\"r2\",\"checked_words\":[],\"erased_word_types\":[],\
-      \"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}"
+      \"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"
   expectError "unchecked word"
     ("{\"request_id\":\"r1\",\"checked_words\":[{\"name\":\"w\",\"checking_state\":\"unchecked\",\
       \"proof_state\":\"available\",\"program\":[]}],\"erased_word_types\":[{\"word\":\"w\",\"type\":"
       ++ scheme "{\"row\":null,\"items\":[]}"
-      ++ "}],\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}")
+      ++ "}],\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}")
   expectError "unavailable proof"
     ("{\"request_id\":\"r1\",\"checked_words\":[{\"name\":\"w\",\"checking_state\":\"checked\",\
       \"proof_state\":\"deferred\",\"program\":[]}],\"erased_word_types\":[{\"word\":\"w\",\"type\":"
       ++ scheme "{\"row\":null,\"items\":[]}"
-      ++ "}],\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}")
-  for version in ["0.10", "0.11", "0.13"] do
+      ++ "}],\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}")
+  for version in ["0.10", "0.11", "0.12", "0.14"] do
     expectRefused s!"unsupported gamma version {version}"
       ("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],\"gamma_version\":\""
         ++ version ++ "\",\"target_version\":\"0.1\"}")
       "request: unsupported gamma version"
   expectRefused "unsupported target version"
     (("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],"
-      ++ "\"gamma_version\":\"0.12\",\"target_version\":\"0.2\"}"))
+      ++ "\"gamma_version\":\"0.13\",\"target_version\":\"0.2\"}"))
     "request: unsupported target version"
   expectError "empty request id"
     ((request "w" "[]" (scheme "{\"row\":null,\"items\":[]}")).replace "\"r1\"" "\"\"")
   expectError "unknown request member"
     ((request "w" "[]" (scheme "{\"row\":null,\"items\":[]}")).replace
-      "\"gamma_version\":\"0.12\"" "\"extra\":1,\"gamma_version\":\"0.12\"")
+      "\"gamma_version\":\"0.13\"" "\"extra\":1,\"gamma_version\":\"0.13\"")
   expectError "no checked words"
     "{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],\
-      \"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}"
+      \"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"
   expectError "erased word type missing for a checked word"
     ((request "w" "[]" (scheme "{\"row\":null,\"items\":[]}")).replace "\"word\":\"w\"" "\"word\":\"other\"")
   expectError "unknown atom kind"

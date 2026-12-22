@@ -124,12 +124,10 @@ fn validate_patch_references(
                     return Err(ImageError::UnknownReference(name.clone()));
                 }
             }
-            Some(Operand::Primitive(name)) => {
+            Some(Operand::Primitive(key)) => {
                 let definition = registry
-                    .definitions
-                    .iter()
-                    .find(|definition| definition.name == name)
-                    .ok_or_else(|| ImageError::UnknownPrimitive(name.clone()))?;
+                    .find(key)
+                    .ok_or_else(|| ImageError::UnknownPrimitive(key.clone()))?;
                 if matches!(definition.body, PrimitiveBody::Io(_)) {
                     return Err(ImageError::EffectfulWord);
                 }

@@ -19,7 +19,7 @@ open Firth.Compiler Firth.Compiler.Lowering Firth.Compiler.TargetSemantics
 open Firth.Compiler.LoweringCorrect
 
 def incProgram : Firth.Interpreter.Program :=
-  .cons (.lit (.int 1)) (.cons (.prim "+") .empty)
+  .cons (.lit (.int 1)) (.cons (.prim (.int .add)) .empty)
 
 def dictionary : Firth.Interpreter.Dictionary := fun name =>
   if name == "inc" then
@@ -37,12 +37,12 @@ def realCode : List Target.Instruction :=
   | .ok code => code
   | .error _ => []
 
-def wrongPrimitive : List Target.Instruction := [.pushLiteral (.int 1), .prim "subInt"]
-def wrongLiteral : List Target.Instruction := [.pushLiteral (.int 2), .prim "addInt"]
+def wrongPrimitive : List Target.Instruction := [.pushLiteral (.int 1), .prim (.int .sub)]
+def wrongLiteral : List Target.Instruction := [.pushLiteral (.int 2), .prim (.int .add)]
 
--- The real lowering is the target-spec table's `PUSH_LITERAL 1; PRIM addInt`.
+-- The real lowering is the target-spec table's `PUSH_LITERAL 1; PRIM int.add`.
 #guard realCode.length == 2
-example : realCode = [.pushLiteral (.int 1), .prim "addInt"] := rfl
+example : realCode = [.pushLiteral (.int 1), .prim (.int .add)] := rfl
 
 theorem real_image : ImageRel names dictionary [entryOf realCode] := by
   intro name entry h
@@ -117,15 +117,17 @@ theorem changedState_rejected {M} {a b : Firth.World.State} (h : a ≠ b) :
   cases hv
   exact h rfl
 
-/-- `ioWriteOut` compiled to `ioWriteErr` is refused: the text `b` (byte 98)
-goes to the wrong stream. -/
-theorem writeOut_as_writeErr_rejected {M} : ¬ DeltaAgree true M Firth.Interpreter.ioWriteOutDelta
-    "ioWriteErr" [.literal (.text [98]), .world worldBefore]
-    [.primitiveValue Target.textTag (Target.textBytes [98]), .world worldBefore] := by
-  intro ⟨hsome, _⟩
-  obtain ⟨r, hr, hrel⟩ := hsome _ rfl
+/-- `io.write-out` compiled to `io.write-err` is refused: on related stacks
+the text `b` (byte 98) goes to the wrong stream, so the two do not end in
+related stacks. -/
+theorem writeOut_as_writeErr_rejected {M} : ¬ ∃ r after,
+    sprim (.io .writeOut) [.literal (.text [98]), .world worldBefore] = some r ∧
+    tprim (.io .writeErr) [.primitiveValue Target.textTag (Target.textBytes [98]),
+      .world worldBefore] = some after ∧ ListRel (ValRel true M) r after := by
+  intro ⟨_, r, ran, hr, hrel⟩
+  cases ran
   have hr' : r = [.world { worldBefore with stderr := [98] }] := by
-    have : tprim "ioWriteErr" [.primitiveValue Target.textTag (Target.textBytes [98]),
+    have : tprim (.io .writeErr) [.primitiveValue Target.textTag (Target.textBytes [98]),
         .world worldBefore] = some [.world { worldBefore with stderr := [98] }] := rfl
     rw [this] at hr
     cases hr
@@ -134,31 +136,30 @@ theorem writeOut_as_writeErr_rejected {M} : ¬ DeltaAgree true M Firth.Interpret
   cases hrel with
   | cons hv _ => exact changedState_rejected (by decide) hv
 
-/-- The control: the right name agrees on the same stacks. -/
-theorem writeOut_agrees {M} : DeltaAgree true M Firth.Interpreter.ioWriteOutDelta
-    "ioWriteOut" [.literal (.text [98]), .world worldBefore]
+/-- The control: the right key agrees on the same stacks. -/
+theorem writeOut_agrees {M} : PrimAgree true M (.io .writeOut) [.literal (.text [98]), .world worldBefore]
     [.primitiveValue Target.textTag (Target.textBytes [98]), .world worldBefore] :=
-  agree_ioWriteOut (.cons .text (.cons (.world rfl) .nil))
+  io_agree (.cons .text (.cons (.world rfl) .nil))
 
 /-! The same miscompile of a whole image. The source word is
 `: inc "b" prim io.write-out ;`, under the name the image already has. -/
 
 def sayProgram : Firth.Interpreter.Program :=
-  .cons (.lit (.text [98])) (.cons (.prim "io.write-out") .empty)
+  .cons (.lit (.text [98])) (.cons (.prim (.io .writeOut)) .empty)
 
 def sayDictionary : Firth.Interpreter.Dictionary := fun name =>
   if name == "inc" then
     some { type := { rowVariables := [], input := .row "ρ", output := .row "ρ" }, body := sayProgram }
   else none
 
-def sayCode (primitive : String) : List Target.Instruction :=
+def sayCode (primitive : Firth.Interpreter.PrimKey) : List Target.Instruction :=
   [.pushLiteral (.primitiveValue Target.textTag (Target.textBytes [98])), .prim primitive]
 
 -- The real lowering, and the control below: its image stands for the source.
 theorem say_lowers : lowerProgram { word := "inc", words := names } sayProgram =
-    .ok (sayCode "ioWriteOut") := rfl
+    .ok (sayCode (.io .writeOut)) := rfl
 
-theorem say_image : ImageRel names sayDictionary [entryOf (sayCode "ioWriteOut")] := by
+theorem say_image : ImageRel names sayDictionary [entryOf (sayCode (.io .writeOut))] := by
   intro name entry h
   have hn : name = "inc" := by
     simp only [names, List.find?_cons, List.find?_nil] at h
@@ -168,7 +169,7 @@ theorem say_image : ImageRel names sayDictionary [entryOf (sayCode "ioWriteOut")
   subst hn
   simp only [names, List.find?_cons, List.find?_nil] at h
   cases h
-  refine ⟨_, entryOf (sayCode "ioWriteOut"), rfl, rfl, ?_⟩
+  refine ⟨_, entryOf (sayCode (.io .writeOut)), rfl, rfl, ?_⟩
   exact lowerProgram_rel (context := { word := "inc", words := names }) rfl sayProgram _ say_lowers []
 
 /-- The interpreter's run from `worldBefore` writes to standard output, and
@@ -191,12 +192,12 @@ theorem say_run {c : Firth.Interpreter.Config} {n k : Nat}
       | nil => exact ⟨(by rintro ⟨_, _, _, _, hp⟩; simp at hp), fun _ => rfl⟩
       | cons _ third _ => cases third
 
-/-- The image with `ioWriteErr` for `ioWriteOut` runs to its end and does not
+/-- The image with `io.write-err` for `io.write-out` runs to its end and does not
 stand for the source. -/
 theorem writeErr_image_rejected :
-    ¬ ImageRel names sayDictionary [entryOf (sayCode "ioWriteErr")] := by
+    ¬ ImageRel names sayDictionary [entryOf (sayCode (.io .writeErr))] := by
   intro hI
-  obtain ⟨m, hrun⟩ : ∃ m, execute [entryOf (sayCode "ioWriteErr")] "inc" [.world worldBefore] 10 =
+  obtain ⟨m, hrun⟩ : ∃ m, execute [entryOf (sayCode (.io .writeErr))] "inc" [.world worldBefore] 10 =
       .halted [.world { worldBefore with stderr := [98] }] m := ⟨_, rfl⟩
   obtain ⟨e, w, he, hw, hcode⟩ := hI "inc" ("inc", "inc") rfl
   simp [sayDictionary] at he

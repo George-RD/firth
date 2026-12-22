@@ -80,7 +80,10 @@ fn executing_calls_take_an_atomic_version_cut_per_word_entry() {
     let value = word(
         "value",
         vec![
-            instruction(Op::Prim, Some(Operand::Primitive(String::from("pause")))),
+            instruction(
+                Op::Prim,
+                Some(Operand::Primitive(key("node.make[Pause,0]"))),
+            ),
             instruction(Op::PushLiteral, Some(Operand::Literal(Value::Int(1)))),
         ],
     );
@@ -96,12 +99,11 @@ fn executing_calls_take_an_atomic_version_cut_per_word_entry() {
         .expect("pause lock") = Some((Arc::clone(&entered), Arc::clone(&resume)));
     let mut registry = default_registry();
     registry.definitions.push(PrimitiveDefinition {
-        name: "pause",
+        key: key("node.make[Pause,0]"),
         cost: 1,
         body: PrimitiveBody::Pure(pause_execution),
         input: &[],
         output: &[],
-        value_tags: &[],
     });
     let executing_store = Arc::clone(&store);
     let execution =

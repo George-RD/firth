@@ -17,7 +17,7 @@
 
 /// The language-level `Gamma` version this adapter speaks, matching the
 /// reference-run adapter's `gamma_version` check.
-pub const ADAPTER_GAMMA_VERSION: &str = "0.12";
+pub const ADAPTER_GAMMA_VERSION: &str = "0.13";
 
 /// Why a request was refused before any execution happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -351,13 +351,15 @@ fn adapter_instruction(value: &Json, context: &str) -> Result<Instruction, Adapt
         }
         "prim" => {
             object(value, context, &["op", "primitive"])?;
-            (
-                Op::Prim,
-                Some(Operand::Primitive(nonempty_string(
-                    member(value, context, "primitive")?,
+            let spelling = nonempty_string(member(value, context, "primitive")?, context)?;
+            let Some(key) = PrimKey::parse(&spelling) else {
+                return Err(AdapterError::field(
+                    "invalid-request",
                     context,
-                )?)),
-            )
+                    "not a primitive key",
+                ));
+            };
+            (Op::Prim, Some(Operand::Primitive(key)))
         }
         bare => {
             object(value, context, &["op"])?;

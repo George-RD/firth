@@ -10,7 +10,7 @@ compiler accepted, and `bodyDigest` is the `body_digest` of that program in the
 VM image. `FirthExportsTest` lowers every `body` again and fails unless it
 hashes to `bodyDigest`.
 
-`dictionary`, `Firth.Logic.int64Gamma` and `defaultCosts` are exactly what the
+`dictionary`, `standardGamma` and `defaultCosts` are exactly what the
 reference runner executes these words with.
 -/
 
@@ -27,17 +27,17 @@ namespace «in-range»
 def body : Program :=
   .cons (.pick 1) <|
   .cons (.roll 3) <|
-  .cons (.prim "<") <|
-  .cons (.prim "not") <|
+  .cons (.prim (.cmp .lt)) <|
+  .cons (.prim (.bool .not)) <|
   .cons (.roll 2) <|
   .cons (.roll 2) <|
-  .cons (.prim "<") <|
-  .cons (.prim "and") <|
+  .cons (.prim (.cmp .lt)) <|
+  .cons (.prim (.bool .and)) <|
   .empty
 
 /-- The image's `body_digest` for `in-range`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "a7a079e71090f55f5a2f66a6954a398a0e2b5027a86e345b8933199ab6d5c545"
+def bodyDigest : String := "aee1e83fe0271bb775173db8338d72d00662b59c7167777c364d9b39c8933940"
 
 /-- The erased word type the image records for `in-range`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many,v2:Int^many--ρ,v0:Bool^many)"
@@ -50,20 +50,20 @@ namespace «outside»
 def body : Program :=
   .cons (.pick 1) <|
   .cons (.roll 3) <|
-  .cons (.prim "<") <|
+  .cons (.prim (.cmp .lt)) <|
   .cons (.pick 1) <|
   .cons (.pick 3) <|
-  .cons (.prim "<") <|
+  .cons (.prim (.cmp .lt)) <|
   .cons (.roll 2) <|
   .cons (.roll 3) <|
-  .cons (.prim "=") <|
-  .cons (.prim "or") <|
-  .cons (.prim "or") <|
+  .cons (.prim (.eq .int)) <|
+  .cons (.prim (.bool .or)) <|
+  .cons (.prim (.bool .or)) <|
   .empty
 
 /-- The image's `body_digest` for `outside`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "2265132dc0626fc4a6e57a57726f7a1422061968026e0065379d50c8c34f8929"
+def bodyDigest : String := "053bb73ac88867154e108d3ab2bedefd7b0855c667da037bd0bc89cd8a61677c"
 
 /-- The erased word type the image records for `outside`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many,v2:Int^many--ρ,v0:Bool^many)"
@@ -76,17 +76,17 @@ namespace «xor»
 def body : Program :=
   .cons (.pick 1) <|
   .cons (.pick 1) <|
-  .cons (.prim "or") <|
+  .cons (.prim (.bool .or)) <|
   .cons (.roll 2) <|
   .cons (.roll 2) <|
-  .cons (.prim "and") <|
-  .cons (.prim "not") <|
-  .cons (.prim "and") <|
+  .cons (.prim (.bool .and)) <|
+  .cons (.prim (.bool .not)) <|
+  .cons (.prim (.bool .and)) <|
   .empty
 
 /-- The image's `body_digest` for `xor`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "541e33e8706cc691b34cc0e7d5e8c29ac0538a89b09b6764b23a2274a7a3a6a1"
+def bodyDigest : String := "060669285307aa2b6f6db6c27f771201194409d43d5be301b326ad0dc84b466a"
 
 /-- The erased word type the image records for `xor`. -/
 def erasedType : String := "(forallρ;ρ,v0:Bool^many,v1:Bool^many--ρ,v0:Bool^many)"
@@ -99,8 +99,8 @@ namespace «all-from»
 def body : Program :=
   .cons .dup <|
   .cons (.pick 2) <|
-  .cons (.prim "seq-bool.len") <|
-  .cons (.prim "<") <|
+  .cons (.prim (.seq .len .bool)) <|
+  .cons (.prim (.cmp .lt)) <|
   .cons (.roll 2) <|
   .cons .quote <|
   .cons (.roll 2) <|
@@ -109,7 +109,7 @@ def body : Program :=
   .cons (.quotation (
     .cons (.pick 1) <|
     .cons (.pick 1) <|
-    .cons (.prim "seq-bool.at") <|
+    .cons (.prim (.seq .at .bool)) <|
     .cons (.roll 2) <|
     .cons .quote <|
     .cons (.roll 2) <|
@@ -119,7 +119,7 @@ def body : Program :=
       .cons .swap <|
       .cons .swap <|
       .cons (.lit (.int 1)) <|
-      .cons (.prim "+") <|
+      .cons (.prim (.int .add)) <|
       .cons (.word "all-from") <|
       .empty)) <|
     .cons .compose <|
@@ -137,7 +137,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `all-from`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "a00cf0cf19067abc34e0b3f6bbb15aa90ec6c4d08f234a2d1465cdf026c40000"
+def bodyDigest : String := "0eda9561a62692792f5aff3a1444b8ac678150e92c0f76ae437a5f726e12ce36"
 
 /-- The erased word type the image records for `all-from`. -/
 def erasedType : String := "(forallρ;ρ,v0:SeqBool^many,v1:Int^many--ρ,v0:Bool^many)"

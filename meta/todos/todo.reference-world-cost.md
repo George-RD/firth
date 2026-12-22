@@ -21,6 +21,12 @@ yet.
   was measured before that. The same trace still repeats
   the residual program and the stack (`todo.reference-trace-residual-program`).
 
+A smaller one is that `io.write-file` in `ioPrim`
+(`src/interpreter/Firth/Primitives.lean`) calls `State.writeFile` twice, once
+for each half of its result, so it looks the file up and replaces it twice.
+Binding the pair once changes the digest of the registry in every proof
+record, so do it in a change that regenerates `src/proofs/records.json`.
+
 Measured on 22 December 2026 on a 4-core container that other work kept busy,
 so the times are upper bounds; the sizes are exact. Writes of 20 bytes each,
 `State.writeOut` called from `lean --run`:

@@ -71,11 +71,8 @@ fn decode_instruction(reader: &mut Reader<'_>, depth: usize) -> Result<Instructi
             (Op::CallWord, Some(Operand::Word(name)))
         }
         12 => {
-            let name = reader.string()?;
-            if !is_canonical_identifier(name.as_bytes()) {
-                return Err(VmError::InvalidIdentifier);
-            }
-            (Op::Prim, Some(Operand::Primitive(name)))
+            let key = PrimKey::parse(&reader.string()?).ok_or(VmError::InvalidPrimitiveKey)?;
+            (Op::Prim, Some(Operand::Primitive(key)))
         }
         other => return Err(VmError::InvalidOpcode(other)),
     };

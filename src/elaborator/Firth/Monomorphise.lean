@@ -44,16 +44,16 @@ def subst (into : Substitution) (site : Site) : Site :=
 
 end StackEffect.Site
 
-/-- The next `word` or `prim` atom's name: the one `names` gives for its
-index, or its own. -/
-private def nextName (names : List (Nat × String)) (own : String) : StateM Nat String := do
-  let index ← getModify (· + 1)
-  pure ((names.lookup index).getD own)
+/-- The name `names` gives the next `word` or `prim` atom, if any. -/
+private def nextName (names : List (Nat × String)) : StateM Nat (Option String) := do
+  pure (names.lookup (← getModify (· + 1)))
 
 mutual
   private partial def renameAtom (names : List (Nat × String)) : Atom → StateM Nat Atom
-    | .word name => .word <$> nextName names name
-    | .prim name => .prim <$> nextName names name
+    | .word name => return .word ((← nextName names).getD name)
+    | .prim key => return .prim (match ← nextName names with
+        | some name => (Firth.Interpreter.PrimKey.parse name).getD (.named name)
+        | none => key)
     | .quotation body => .quotation <$> renameProgram names body
     | .push (.quotation body usage) => do pure (.push (.quotation (← renameProgram names body) usage))
     | atom => pure atom
@@ -88,8 +88,8 @@ mutual
   called words and primitives, each into the name of an instance of the same
   one. It is written apart from `resolveCalls`, which it checks. -/
   private partial def onlyNamedAtom : Atom → Atom → Bool
-    | .word before, .word after | .prim before, .prim after =>
-        after == before || sourceWordOf after == before
+    | .word before, .word after => after == before || sourceWordOf after == before
+    | .prim before, .prim after => after == before || sourceWordOf after.render == before.render
     | .quotation before, .quotation after => onlyNamedProgram before after
     | .push (.quotation before usage), .push (.quotation after usage') =>
         usage == usage' && onlyNamedProgram before after
@@ -116,15 +116,6 @@ private partial def splitArguments (text : String) : List String :=
       if c == ',' && depth == 0 then (depth, "", parts ++ [current])
       else (depth + (if c == '(' then 1 else if c == ')' then -1 else 0), current.push c, parts)
   parts ++ [last]
-
-/-- Whether `text` can be the name of a declared type: a letter, then
-letters, digits, `-`, `?`, `!` and `.`, and not a built-in type's name. -/
-private def isDeclaredTypeName (text : String) : Bool :=
-  let letter (c : Char) : Bool := ('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z')
-  match text.toList with
-  | first :: rest => letter first && !reservedTypeNames.contains text && rest.all fun c =>
-      letter c || ('0' ≤ c && c ≤ '9') || ['-', '?', '!', '.'].contains c
-  | [] => false
 
 /-- The type `canonicalType` writes as `text`. It need not refuse every other
 spelling: `readInstanceName` compares what it reads with its spelling. -/
@@ -273,16 +264,17 @@ def monomorphise (env : Env) (files : List (Source × CheckedProgram))
     let request :: rest := queue | break
     queue := rest
     let some (_, template) := templates.get? request.callee | continue
-    let some key := instanceName request.callee (request.types.map (·.2)) (request.usages.map (·.2))
-      | throw <| refusal request.root {
-          code := "firth.internal.instance-recheck", primary := request.root.span, state := .empty
-          subject := some request.callee, instanceFailure := some (request.callee, "an argument is not known") }
-    if made.contains key then continue
+    -- Before its name: a type that is no data type, `Seq World`, has none.
     if let some fault := argumentFault env request.callee template.scheme request.types then
       throw <| refusal request.root {
           code := fault.reason.code, primary := request.root.span, state := .empty
           subject := some ((request.via ++ [request.callee]).headD request.callee)
           typeArgument := some { fault with via := request.via } }
+    let some key := instanceName request.callee (request.types.map (·.2)) (request.usages.map (·.2))
+      | throw <| refusal request.root {
+          code := "firth.internal.instance-recheck", primary := request.root.span, state := .empty
+          subject := some request.callee, instanceFailure := some (request.callee, "an argument is not known") }
+    if made.contains key then continue
     if made.size ≥ limit then
       throw <| refusal request.root {
           code := "firth.type.instance-limit", primary := request.root.span, state := .empty

@@ -1,4 +1,4 @@
-import Firth.Interpreter
+import Firth.Primitives
 import compiler.Firth.Target
 import compiler.Firth.WordType
 import agent.Firth.Agent.ElaborateAdapter
@@ -19,7 +19,7 @@ program never made:
 * the `unit` literal, which has no value in the v0.1 target algebra (§2);
 * a `World` value pushed as data, since the frozen kernel says the token
   compiles to nothing and it is never a target value;
-* a primitive with no entry in the target registry.
+* a primitive with no entry in `standardGamma`.
 
 Two more refusals keep a lowered program inside what the VM will load. A
 code vector longer than `Target.maxInstructions` or a quotation nested deeper
@@ -130,14 +130,6 @@ def mangle (name : String) : Except String String := Id.run do
     mangled := "_d" ++ mangled
   return .ok mangled
 
-/-- The target primitive implementing a language primitive.
-
-It is the kernel's own name for it, from the interpreter's
-`surfacePrimitives` table, the same table the reference-run adapter reads, so
-the two hosts accept exactly the same programs. -/
-def targetPrimitive (name : String) : Option String :=
-  Firth.Interpreter.kernelPrimitive name
-
 /-- The lowering environment: the word being lowered, for error attribution,
 and the mangled name of every word the request defines. -/
 structure Context where
@@ -171,6 +163,13 @@ def lowerLiteral (context : Context) : Literal → Except CompileError Target.Va
   | .text bytes =>
       -- A text is the registry's primitive value `text`: its bytes.
       .ok (.primitiveValue Target.textTag (Target.textBytes bytes))
+
+/-- The target runs every primitive of `standardGamma`, under the same key, so
+the compiler and the reference accept exactly the same primitives. -/
+def lowerPrimitive (context : Context) (key : PrimKey) :
+    Except CompileError (List Target.Instruction) :=
+  if (standardGamma.primitive key).isSome then .ok [.prim key]
+  else .error (.unknownPrimitive context.word key.surfaceName)
 
 mutual
 
@@ -206,10 +205,7 @@ def lowerAtom (context : Context) :
   | .quote => .ok [.quote]
   | .ifThenElse => .ok [.ifThenElse]
   | .word name => do pure [.callWord (← resolveWord context name)]
-  | .prim name =>
-      match targetPrimitive name with
-      | none => .error (.unknownPrimitive context.word name)
-      | some target => .ok [.prim target]
+  | .prim key => lowerPrimitive context key
 
 end
 

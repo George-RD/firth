@@ -146,7 +146,7 @@ theorem from_step {q left amount reason : Int} {s₁ c₁ s₂ c₂ : Nat} {left
       (fromOut left' allocated codes tail) s₂ c₂) :
     R (.cons (.word "allocate-from") .empty) (fromIn qs whole remaining i taken reasons tail)
       (fromOut left' allocated codes tail) (58 + s₁ + s₂) (52 + c₁ + c₂) := by
-  have hAt : R (.cons (.prim "seq-int.at") .empty)
+  have hAt : R (.cons (.prim (.seq .at .int)) .empty)
       (.literal (.int i) :: .literal (.intSeq qs) :: .literal (.int remaining) ::
         saved qs whole i taken reasons tail)
       (.literal (.int q) :: .literal (.int remaining) :: saved qs whole i taken reasons tail) 1 1 :=

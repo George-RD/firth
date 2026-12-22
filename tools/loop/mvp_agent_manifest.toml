@@ -30,7 +30,7 @@ path = "src/agent/Firth/Agent/ElaboratorDiagnostics.lean"
 role = "elaborator-to-envelope-adapters"
 
 [gamma]
-version = "0.12"
+version = "0.13"
 portable = true
 primitives = ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "io.read-line", "io.read-all", "io.write-out", "io.write-err", "io.arg-count", "io.arg", "io.read-file", "io.write-file"]
 values = ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "World"]

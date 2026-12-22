@@ -15,7 +15,7 @@ fn push_int(value: i64) -> Instruction {
 }
 
 fn prim(name: &str) -> Instruction {
-    instruction(Op::Prim, Some(Operand::Primitive(String::from(name))))
+    instruction(Op::Prim, Some(Operand::Primitive(key(name))))
 }
 
 fn breakdown(instructions: u64, word_entries: u64, primitives: u64) -> ConformanceCostBreakdown {
@@ -65,13 +65,13 @@ fn root_frame(code: &[Instruction], pc: usize) -> String {
     rendered
 }
 
-/// `ioReadLine drop ioWriteOut` over the input `ab\ncd`: the first line is
+/// `io.read-line drop io.write-out` over the input `ab\ncd`: the first line is
 /// copied out, and `cd` stays unread.
 fn copied_line(stdout: &str) -> (Image, WorldState, ConformanceReference) {
     let image = conformance_witness(vec![
-        prim("ioReadLine"),
+        prim("io.read-line"),
         instruction(Op::Drop, None),
-        prim("ioWriteOut"),
+        prim("io.write-out"),
     ]);
     let initial = WorldState {
         stdin: b"ab\ncd".to_vec(),
@@ -157,7 +157,7 @@ fn a_well_formed_image_still_decodes_through_the_byte_boundary() {
 
 #[test]
 fn primitive_faults_and_unknown_primitives_carry_their_stable_classes() {
-    let overflow = conformance_witness(vec![push_int(i64::MAX), push_int(1), prim("addInt")]);
+    let overflow = conformance_witness(vec![push_int(i64::MAX), push_int(1), prim("int.add")]);
     let observed = observe_image(&overflow, Vec::new(), 64, &default_registry());
     assert_eq!(observed.status, ConformanceStatus::Trap);
     assert_eq!(
@@ -168,13 +168,13 @@ fn primitive_faults_and_unknown_primitives_carry_their_stable_classes() {
         })
     );
 
-    let unknown = conformance_witness(vec![prim("missing")]);
+    let unknown = conformance_witness(vec![prim("node.case[Missing]")]);
     let observed = observe_image(&unknown, Vec::new(), 64, &default_registry());
     let reference = trap_reference(
         "unknown-primitive",
         "",
         "",
-        &root_frame(&[prim("missing")], 0),
+        &root_frame(&[prim("node.case[Missing]")], 0),
         zero_cost(),
     );
     assert_eq!(
@@ -314,7 +314,7 @@ fn a_one_sided_exhaustion_disagrees_rather_than_being_inconclusive() {
 
 #[test]
 fn a_mismatched_cost_breakdown_is_reported_even_when_the_totals_agree() {
-    let image = conformance_witness(vec![push_int(2), push_int(40), prim("addInt")]);
+    let image = conformance_witness(vec![push_int(2), push_int(40), prim("int.add")]);
     let observed = observe_image(&image, Vec::new(), 64, &default_registry());
     assert_eq!(observed.stack, "42");
     let reference = ConformanceReference {
@@ -341,7 +341,7 @@ fn a_mismatched_cost_breakdown_is_reported_even_when_the_totals_agree() {
 
 #[test]
 fn observations_are_deterministic_and_independent_of_the_allocation_budget() {
-    let image = conformance_witness(vec![push_int(2), push_int(40), prim("addInt")]);
+    let image = conformance_witness(vec![push_int(2), push_int(40), prim("int.add")]);
     let first = observe_image(&image, Vec::new(), 64, &default_registry());
     let second = observe_image(&image, Vec::new(), 64, &default_registry());
     assert_eq!(first, second);

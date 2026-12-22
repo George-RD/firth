@@ -1,5 +1,5 @@
 import compiler.Firth.LoweringSimulation
-import Firth.RegistryProgress
+import Firth.PrimitiveSafety
 
 /-!
 Which exceptions of `compileWords_correct` a typed program can meet.
@@ -84,7 +84,7 @@ theorem typed_execute_of_reaches {D : Dictionary} {M image} (hI : ImageRel M D i
   rcases execute_of_reaches hI hentry hbody hS hrun hfuel with h | h | ⟨hw, cfg, n, k', h1, h2 | h2⟩
   · exact .inl h
   · exact .inr (.inl h)
-  · exact (typed_no_world_copy hD (Firth.Logic.int64Gamma_primitivesWellFormed D).1 typed h1 h2).elim
+  · exact (typed_no_world_copy hD (Firth.Interpreter.standardGamma_primitivesWellFormed D).1 typed h1 h2).elim
   · exact .inr (.inr ⟨hw, cfg, n, k', h1, h2⟩)
 
 end Firth.Compiler.LoweringCorrect

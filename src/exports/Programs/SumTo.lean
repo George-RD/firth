@@ -10,7 +10,7 @@ compiler accepted, and `bodyDigest` is the `body_digest` of that program in the
 VM image. `FirthExportsTest` lowers every `body` again and fails unless it
 hashes to `bodyDigest`.
 
-`dictionary`, `Firth.Logic.int64Gamma` and `defaultCosts` are exactly what the
+`dictionary`, `standardGamma` and `defaultCosts` are exactly what the
 reference runner executes these words with.
 -/
 
@@ -45,16 +45,16 @@ namespace «sum-acc»
 def body : Program :=
   .cons .dup <|
   .cons (.lit (.int 0)) <|
-  .cons (.prim "=") <|
+  .cons (.prim (.eq .int)) <|
   .cons (.quotation (
     .cons .drop <|
     .empty)) <|
   .cons (.quotation (
     .cons .dup <|
     .cons (.lit (.int 1)) <|
-    .cons (.prim "-") <|
+    .cons (.prim (.int .sub)) <|
     .cons (.quotation (
-      .cons (.prim "+") <|
+      .cons (.prim (.int .add)) <|
       .empty)) <|
     .cons .dip <|
     .cons (.word "sum-acc") <|
@@ -64,7 +64,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `sum-acc`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "6eca79a71d906194ae54383cdb1c0e704fc1b143f937f564241c0f0461ddfc95"
+def bodyDigest : String := "717540cb1832927154de74bb9aee491112f3d42bd4a837d665424f4bb61abcdc"
 
 /-- The erased word type the image records for `sum-acc`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"

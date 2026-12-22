@@ -1,6 +1,6 @@
 import elaborator.Firth.Parser
 import elaborator.Firth.Types
-import Firth.Interpreter
+import Firth.Primitives
 
 namespace Firth.Elaborator
 
@@ -1710,7 +1710,7 @@ inductive ErasureRel (env : EffectEnv) :
       {visible : List String} {after : List (List Item)}
       (resolved : env.primitive name = some signature)
       (applied : AppliesSignature name span signature state next) :
-      ErasureRel env (.item (.primitive name span) visible after) state (atomList (.prim name) span) next
+      ErasureRel env (.item (.primitive name span) visible after) state (atomList (.prim (.ofSurface name)) span) next
   | atom {name : String} {span : Span} {state next : State} {visible : List String} {after : List (List Item)}
       {program : KernelProgram}
       (clear : hiddenIn (atomReach name state.stack) state.stack = none)
@@ -2074,7 +2074,7 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
         | some signature => match applySignatureWithProof name span signature state s!"prim {name}" !visible.isEmpty with
           | .error error => .error error
           | .ok applied => .ok {
-              program := atomList (.prim name) span
+              program := atomList (.prim (.ofSurface name)) span
               final := applied.val
               evidence := .primitive resolvedEq applied.property }
       | .atom name span => (match clearEq : hiddenIn (atomReach name state.stack) state.stack with
