@@ -217,13 +217,9 @@ def compile (loaded : Loaded) (elaboration : Json) (entry requestId : String) : 
   | some (.str "failure") => pure response
   | _ => toolError s!"compile: unexpected status in {response.compress}"
 
-private def inRange (value : Json) : Bool :=
-  match asInt? value with
-  | some n => portableIntMin ≤ n && n ≤ portableIntMax
-  | none => false
-
-private def literal (type : String) (value : Json) : Json :=
-  Json.mkObj [("kind", .str "literal"), ("literal", Json.mkObj [("type", .str type), ("value", value)])]
+/-- A data value on a portable stack. -/
+private def portable (value : Interpreter.Literal) : Json :=
+  Json.mkObj [("kind", .str "literal"), ("literal", Firth.Agent.literalJson value)]
 
 /-- The most values a starting stack may hold: the VM refuses more than 4096
 initial values before the run (`target-spec.md`, its 4096-value limit) and
@@ -239,48 +235,37 @@ def checkStartingCount (values : Json) (label : String) : Except String Unit :=
       else pure ()
   | _ => pure ()
 
-/-- Port of `initial_values`: plain JSON values as portable literals. An array
-is a sequence, `seq-bool` when its items are Booleans and `seq-int` when they
-are integers. An empty array takes the type at its position in `types` when
-that is `seq-bool`, and is `seq-int` otherwise. A string, or
-`{"bytes": [...]}` with bytes from 0 to 255, is a `text`, written in its one
+private def useValues : String :=
+  "use booleans, signed 64-bit integers, strings, {\"bytes\": [...]} with bytes " ++
+    "from 0 to 255, null, or arrays of values of one of those types or of arrays"
+
+/-- Port of `initial_values`: plain JSON values as portable literals
+(`Firth.Agent.readPlainData`). An array is a sequence of values of one type,
+sequences among them; one with no item takes the type at its position in
+`types`, and holds integers when there is none. `null` is `Unit`. A string, or
+`{"bytes": [...]}` with bytes from 0 to 255, is a `Text`, written in its one
 portable form (`Firth.Agent.textJson`): a string when the bytes are UTF-8.
 The JSON text must already have passed `rejectDuplicateMembers`, which
 refuses a lone surrogate escape (Lean's own reader would make it U+FFFD). -/
-private def useValues : String :=
-  "use booleans, signed 64-bit integers, arrays of one of those, strings, " ++
-    "or {\"bytes\": [...]} with bytes from 0 to 255"
-
-def initialValues (values : Json) (types : List String := []) (label := "initial stack") :
-    Except String (List Json) := do
+def initialValues (values : Json) (types : List (Option Interpreter.DataType) := [])
+    (label := "initial stack") : Except String (List Json) := do
   let some items := asArray? values | .error s!"{label}: expected a JSON array"
   -- Arrays, so that a long stack is not copied once per value.
   let types := types.toArray
   let mut encoded : Array Json := #[]
   for (value, index) in items.zipIdx do
-    let kind ← match value with
-      | .bool _ => pure "bool"
-      | .str _ | .obj _ => pure "text"
-      | .arr elements =>
-          let elements := elements.toList
-          if !elements.isEmpty && elements.all (· matches .bool _) then pure "seq-bool"
-          else if elements.all inRange then
-            pure (if elements.isEmpty && types[index]? == some "seq-bool" then "seq-bool" else "seq-int")
-          else .error s!"{label}: {useValues}"
-      | value =>
-          if inRange value then pure "int"
-          else .error s!"{label}: {useValues}"
-    let value ← if kind == "text" then
-        match Firth.Agent.decodeTextJson label value with
-        | .ok bytes => pure (Firth.Agent.textJson bytes)
-        | .error _ => .error s!"{label}: {useValues}"
-      else pure value
-    encoded := encoded.push (literal kind value)
+    match Firth.Agent.readPlainData label value (types[index]?.join) with
+    | .ok literal => encoded := encoded.push (portable literal)
+    | .error _ => .error s!"{label}: {useValues}"
   pure encoded.toList
 
-/-- The literal type at each position of an encoded stack (`literal_types`). -/
-def literalTypes (stack : List Json) : List String :=
-  stack.map fun value => (((member value "literal").bind (member · "type")).bind asStr?).getD ""
+/-- The data value an encoded stack holds at one position. -/
+private def dataAt (value : Json) : Option Interpreter.Literal :=
+  (member value "literal").bind fun literal => (Firth.Agent.decodeLiteral "" literal).toOption
+
+/-- The data type at each position of an encoded stack (`literal_types`). -/
+def literalTypes (stack : List Json) : List (Option Interpreter.DataType) :=
+  stack.map fun value => (dataAt value).map (·.dataType)
 
 /-- A boundary item as a stack effect writes its type (`firth_type`). -/
 def firthType (item : Json) : String :=
@@ -297,8 +282,8 @@ private def base (name : String) : Json :=
   Json.mkObj [("kind", .str "base"), ("name", .str name), ("usage", .str "many")]
 
 /-- Port of `validate_initial_stack`: the inputs against the entry word's
-erased input boundary. Returns the stack with an empty array retyped as
-`Seq Bool` where the entry declares one there. -/
+erased input boundary. Returns the stack with each array that has no item to
+say its type read at the type the entry declares there. -/
 def validateInitialStack (elaboration : Json) (entry : String) (stack : List Json) :
     Except String (List Json) := do
   let types := (((member elaboration "erased_word_types").bind asArray?).getD []).filter
@@ -312,18 +297,15 @@ def validateInitialStack (elaboration : Json) (entry : String) (stack : List Jso
   let start := stack.length - items.length
   let mut result : Array Json := (stack.take start).toArray
   for (expected, value) in items.zip (stack.drop start) do
-    let lit := (member value "literal").getD .null
-    let mut type := ((member lit "type").bind asStr?).getD ""
-    let mut value := value
-    if expected == base "Seq Bool" && type == "seq-int" && member lit "value" == some (.arr #[]) then
-      type := "seq-bool"
-      value := literal "seq-bool" (.arr #[])
-    let actual := match type with
-      | "int" => "Int" | "bool" => "Bool" | "seq-int" => "Seq Int" | "seq-bool" => "Seq Bool"
-      | "text" => "Text" | other => other
-    if expected != base actual then
-      .error s!"entry {entry}: initial stack type mismatch; the input is declared as `{firthType expected}`, but the case gives `{actual}`"
-    result := result.push value
+    let some given := dataAt value | .error s!"entry {entry}: a starting value is no data value"
+    -- The entry's own type decides what an array with no item holds.
+    let declared := match member expected "name", member expected "usage" with
+      | some (.str name), some (.str "many") => Firth.Agent.parseSourceDataName name
+      | _, _ => none
+    let read := (Firth.Agent.readPlainData "" (Firth.Agent.dataJson given) declared).toOption.getD given
+    if some read.dataType != declared then
+      .error s!"entry {entry}: initial stack type mismatch; the input is declared as `{firthType expected}`, but the case gives `{Firth.Agent.sourceDataName given.dataType}`"
+    result := result.push (portable read)
   pure result.toList
 
 /-- Makes a fresh directory, mode 0700, under `$TMPDIR` (else `$TMP`, else

@@ -47,6 +47,7 @@ rejected:
 -/
 
 open Lean
+open Firth
 open Firth.Cli
 open Firth.Cli.Compare
 
@@ -679,7 +680,7 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
       ("a byte that is not an integer", "[{\"bytes\": [true]}]")] do
     let _ ← expectRun counter s!"run with Text bytes holding {label} is refused" ["run", text,
       "--entry", "len", "--stack", value] 64 (stdout := some "")
-      (stderr := some "firth: --stack: initial stack: use booleans, signed 64-bit integers, arrays of one of those, strings, or {\"bytes\": [...]} with bytes from 0 to 255\nRun `firth help` for usage.\n")
+      (stderr := some "firth: --stack: initial stack: use booleans, signed 64-bit integers, strings, {\"bytes\": [...]} with bytes from 0 to 255, null, or arrays of values of one of those types or of arrays\nRun `firth help` for usage.\n")
   let _ ← expectRun counter "run with a Text where an Int is declared" ["run", "examples/mvp/double.firth",
     "--entry", "main", "--stack", "[\"hi\"]"] 64 (stdout := some "")
     (stderr := some "firth: entry main: initial stack type mismatch; the input is declared as `Int`, but the case gives `Text`\nRun `firth help` for usage.\n")
@@ -1249,7 +1250,7 @@ private def commands (counter : IO.Ref Nat) : IO Unit := do
       fun text => (help.stdout.splitOn text).length > 1) help.stdout
   let _ ← expectRun counter "--help" ["--help"] 0
   let _ ← expectRun counter "--version" ["--version"] 0
-    (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.13, target 0.1)\n")
+    (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.14, target 0.1)\n")
   let _ ← expectRun counter "no command" [] 64 (stdout := some "")
   let _ ← expectRun counter "unknown command" ["build", "x.firth"] 64 (stdout := some "")
   let _ ← expectRun counter "unknown option" ["check", "--stack", "[]", "x.firth"] 64 (stdout := some "")
@@ -1508,15 +1509,15 @@ private def caseFormat (counter : IO.Ref Nat) : IO Unit := do
     ("{\"schema\":\"firth.cases.v1\",\"comment\":\"" ++ String.ofList (List.replicate (1024 * 1024) 'x') ++
       "\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[],\"expect\":[1]}]}")
   expectThat counter "case file: an expected stack that is not portable is named as the expected stack"
-    (decode "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[],\"expect\":[null]}]}" matches
-      .error "cases[0].expect: use booleans, signed 64-bit integers, arrays of one of those, strings, or {\"bytes\": [...]} with bytes from 0 to 255")
+    (decode "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[],\"expect\":[[1,true]]}]}" matches
+      .error "cases[0].expect: use booleans, signed 64-bit integers, strings, {\"bytes\": [...]} with bytes from 0 to 255, null, or arrays of values of one of those types or of arrays")
   -- A Text in an expected stack is accepted; `text.cases.json` checks what
   -- it is compared as.
   expectThat counter "case file: a Text in an expected stack is accepted"
     (decode "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[\"x\"],\"expect\":[{\"bytes\":[120]}]}]}" matches .ok _)
   expectThat counter "case file: a stack that is not portable is named as the stack"
-    (decode "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[null],\"expect\":[1]}]}" matches
-      .error "cases[0].stack: use booleans, signed 64-bit integers, arrays of one of those, strings, or {\"bytes\": [...]} with bytes from 0 to 255")
+    (decode "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[[[1],2]],\"expect\":[1]}]}" matches
+      .error "cases[0].stack: use booleans, signed 64-bit integers, strings, {\"bytes\": [...]} with bytes from 0 to 255, null, or arrays of values of one of those types or of arrays")
   let legacy := decode "{\"schema\":\"firth.tests.v1\",\"source\":\"p.firth\",\"cases\":[{\"name\":\"a\",\"entry\":\"m\",\"stack\":[1],\"expected_stack\":[2]}]}"
   let legacyRead : Bool := match legacy with
     | .ok suite => suite.cases.all (fun c => c.expect matches .stack _)
@@ -1678,6 +1679,171 @@ private def excerpts (counter : IO.Ref Nat) : IO Unit := do
     ((Render.excerpt (String.join (List.replicate 11 "x\n")) (11, 1) (some (11, 2))) ==
       [" 11 | x", "    | ^"])
 
+/-- The JSON forms of data values (`DataJson.lean`). Every text is written by
+hand. The planted reader that gives each item a type of its own is what the
+readers must not be: it takes the rows of two types that they refuse. -/
+private def dataValues (counter : IO.Ref Nat) : IO Unit := do
+  let parsed (text : String) : IO Json := IO.ofExcept (Json.parse text)
+  let hi : Interpreter.Literal := .text [104, 105]
+  let raw : Interpreter.Literal := .text [255]
+  let intRow (values : List Int) : Interpreter.Literal := .seq .int (values.map .int)
+  for (name, value, text) in
+      [("an integer", (.int (-3) : Interpreter.Literal), "{\"type\":\"int\",\"value\":-3}"),
+       ("unit", .unit, "{\"type\":\"unit\"}"),
+       ("no booleans", .seq .bool [], "{\"type\":\"seq-bool\",\"value\":[]}"),
+       ("texts", .seq .text [hi, raw, .text []],
+        "{\"type\":\"seq\",\"element\":\"Text\",\"value\":[\"hi\",{\"bytes\":[255]},\"\"]}"),
+       ("no texts", .seq .text [], "{\"type\":\"seq\",\"element\":\"Text\",\"value\":[]}"),
+       ("units", .seq .unit [.unit, .unit], "{\"type\":\"seq\",\"element\":\"Unit\",\"value\":[null,null]}"),
+       ("rows", .seq (.seq .int) [intRow [1, 2], intRow []],
+        "{\"type\":\"seq\",\"element\":\"Seq(Int)\",\"value\":[[1,2],[]]}"),
+       ("rows of texts", .seq (.seq .text) [.seq .text [hi], .seq .text []],
+        "{\"type\":\"seq\",\"element\":\"Seq(Text)\",\"value\":[[\"hi\"],[]]}")] do
+    let json ← parsed text
+    expectThat counter s!"data JSON: {name} is written so" (Firth.Agent.literalJson value == json)
+      (Firth.Agent.literalJson value).compress
+    expectThat counter s!"data JSON: {name} is read back"
+      (match Firth.Agent.decodeLiteral "v" json with | .ok read => read == value | .error _ => false)
+  for (name, text, error) in
+      [("an item of another type", "{\"type\":\"seq\",\"element\":\"Text\",\"value\":[\"a\",1]}",
+        "v.value[]: expected a string or an object with exactly the member bytes"),
+       ("a row of another type", "{\"type\":\"seq\",\"element\":\"Seq(Int)\",\"value\":[[1],[true]]}",
+        "v.value[][]: expected an integer"),
+       ("an item that is no row", "{\"type\":\"seq\",\"element\":\"Seq(Int)\",\"value\":[1]}",
+        "v.value[]: expected an array of Int"),
+       ("a unit that is not null", "{\"type\":\"seq\",\"element\":\"Unit\",\"value\":[0]}",
+        "v.value[]: expected null, the one value of Unit"),
+       ("no element type", "{\"type\":\"seq\",\"value\":[]}", "v: missing element"),
+       ("an element type as source writes it", "{\"type\":\"seq\",\"element\":\"Seq Int\",\"value\":[]}",
+        "v.element: not the spelling of a type"),
+       ("an undeclared element type", "{\"type\":\"seq\",\"element\":\"Row\",\"value\":[]}",
+        "v.element: not the spelling of a type"),
+       ("the long form of a sequence of integers", "{\"type\":\"seq\",\"element\":\"Int\",\"value\":[1]}",
+        "v: a sequence of Int is written seq-int"),
+       ("unit with a value", "{\"type\":\"unit\",\"value\":null}", "v: unit has value"),
+       ("an unknown field", "{\"type\":\"seq-int\",\"element\":\"Int\",\"value\":[1]}", "v: unknown field"),
+       ("an unknown type", "{\"type\":\"row\",\"value\":[]}", "v: unsupported literal type row")] do
+    let read := Firth.Agent.decodeLiteral "v" (← parsed text)
+    expectThat counter s!"data JSON: {name} is refused"
+      (match read with | .error found => found == error | .ok _ => false)
+      (match read with | .error found => found | .ok _ => "it was read")
+  -- What a person writes, with the type its position declares, if any.
+  let rows : Interpreter.DataType := .seq (.seq .int)
+  for (name, declared, text, value) in
+      [("rows, the first with no item", (none : Option Interpreter.DataType), "[[],[1]]",
+        (some (.seq (.seq .int) [intRow [], intRow [1]]) : Option Interpreter.Literal)),
+       ("rows of rows, their type said in two places", none, "[[],[[],[true]]]",
+        some (.seq (.seq (.seq .bool)) [.seq (.seq .bool) [], .seq (.seq .bool) [.seq .bool [], .seq .bool [.bool true]]])),
+       ("texts", none, "[\"hi\",{\"bytes\":[255]}]", some (.seq .text [hi, raw])),
+       ("units", none, "[null]", some (.seq .unit [.unit])),
+       ("an array with no item", none, "[]", some (intRow [])),
+       ("an array with no item where rows are declared", some rows, "[]", some (.seq (.seq .int) [])),
+       ("rows with no item where rows of texts are declared", some (.seq (.seq .text)), "[[]]",
+        some (.seq (.seq .text) [.seq .text []])),
+       ("integers where rows are declared, which keep their type", some rows, "[1]", some (intRow [1])),
+       ("values of two types", none, "[1,true]", none),
+       ("rows of two types", none, "[[1],[\"a\"]]", none),
+       ("a row and an integer", none, "[[1],2]", none),
+       ("an integer past the 64-bit range in a row", none, "[[9223372036854775808]]", none),
+       ("33 arrays, the deepest value", none, "".pushn '[' 33 |>.pushn ']' 33,
+        some ((List.range 32).foldl (fun inner _ => .seq inner.dataType [inner]) (intRow []))),
+       ("34 arrays", none, "".pushn '[' 34 |>.pushn ']' 34, none)] do
+    let read := Firth.Agent.readPlainData "v" (← parsed text) declared
+    expectThat counter s!"plain data: {name}"
+      (match read, value with | .ok read, some value => read == value | .error _, none => true | _, _ => false)
+      (match read with | .error error => error | .ok read => (Firth.Agent.literalJson read).compress)
+  let planted (json : Json) : Bool :=
+    match json with
+    | .arr items => items.all fun item => (Firth.Agent.readPlainData "v" item).toOption.isSome
+    | _ => false
+  expectThat counter "plain data: a reader that types each item alone takes rows of two types"
+    (planted (← parsed "[[1],[\"a\"]]"))
+  for (name, type) in [("Unit", some (.unit : Interpreter.DataType)), ("Seq Bool", some (.seq .bool)),
+      ("Seq (Seq (Seq Text))", some (.seq (.seq (.seq .text)))), ("Seq (Int)", none),
+      ("Seq Seq Int", none), ("Seq (Seq Int", none), ("SeqInt", none), ("World", none)] do
+    expectThat counter s!"data types: `{name}` is {if type.isSome then "a data type" else "none"}"
+      (Firth.Agent.parseSourceDataName name == type)
+  -- The entry's declared input decides what an array with no item holds, and
+  -- a value of another type is refused in the source's own spelling.
+  let elaboration ← parsed ("{\"erased_word_types\":[{\"word\":\"w\",\"type\":{\"input\":{\"row\":null,\"items\":" ++
+    "[{\"kind\":\"base\",\"name\":\"Seq (Seq Text)\",\"usage\":\"many\"}]}}}]}")
+  let start (text : String) : IO (Except String (List Json)) := do
+    return Pipeline.initialValues (← parsed text) >>= Pipeline.validateInitialStack elaboration "w"
+  let given ← start "[[[]]]"
+  expectThat counter "starting stack: an array with no item takes the declared type"
+    (match given with
+     | .ok [value] => value.compress ==
+         "{\"kind\":\"literal\",\"literal\":{\"element\":\"Seq(Text)\",\"type\":\"seq\",\"value\":[[]]}}"
+     | _ => false)
+    (match given with | .ok values => (Json.arr values.toArray).compress | .error error => error)
+  let wrong ← start "[[[1]]]"
+  expectThat counter "starting stack: rows of another type are refused"
+    (match wrong with
+     | .error error => error ==
+         "entry w: initial stack type mismatch; the input is declared as `Seq (Seq Text)`, but the case gives `Seq (Seq Int)`"
+     | .ok _ => false)
+    (match wrong with | .ok _ => "accepted" | .error error => error)
+
+/-- The kernel programs of `examples/kernel`, whose values have types that no
+source text can name yet: each case compiled, run on the three executors and
+compared with the result written by hand in the file. Planted: an expected
+result with one value changed, and a program that takes a text out of rows,
+which the compiler's recheck must refuse. -/
+private def kernelExamples (counter : IO.Ref Nat) : IO Unit := do
+  let vm ← findVm none
+  let root ← checkoutRoot
+  let compile (program : Json) (entry : String) : IO Json := do
+    let request := Json.mkObj [("request_id", .str "unit"), ("entry", .str entry),
+      ("checked_words", (member program "checked_words").getD .null),
+      ("erased_word_types", (member program "erased_word_types").getD .null),
+      ("gamma_version", .str Pipeline.gammaVersion), ("target_version", .str Pipeline.targetVersion)]
+    IO.ofExcept (Compiler.Compile.runRequest request.compress >>= Json.parse)
+  for (file, count, key, wrongKey, planted) in
+      [("rows", 9, "seq.at[Seq(Int)]", "seq.at[Text]", "[[9,2,3],[1,2,4]]"),
+       ("texts", 7, "seq.at[Text]", "seq.at[Int]", "[\"zz\",\"abc\"]")] do
+    let text ← IO.FS.readFile (root / "examples" / "kernel" / s!"{file}.json")
+    let program ← IO.ofExcept (Json.parse text)
+    let cases := ((member program "cases").bind asArray?).getD []
+    expectThat counter s!"kernel example {file}: {count} cases" (cases.length == count)
+    let dictionary ← Pipeline.checkedDictionary program
+    for case in cases do
+      let some entry := (member case "entry").bind asStr? | throw <| IO.userError s!"{file}: no entry"
+      let given := (member case "stack").getD .null
+      let name := s!"kernel example {file}: {entry} {given.compress}"
+      let some expect := ((member case "expect").map Cases.Expectation.stack).or
+          (((member case "expect_trap").bind asStr?).map Cases.Expectation.trap)
+        | throw <| IO.userError s!"{name}: no expected result"
+      let compiled ← compile program entry
+      let stack ← IO.ofExcept (Pipeline.initialValues given >>= Pipeline.validateInitialStack program entry)
+      let request := Pipeline.vmRequest compiled stack defaultFuel "unit"
+      let vmRun ← Pipeline.runVm vm request "unit"
+      let target ← Pipeline.runTarget request "unit"
+      let reference ← Pipeline.runReference dictionary entry stack defaultFuel "unit"
+      let judged (expect : Cases.Expectation) : Outcome × String :=
+        match classify vmRun target reference name defaultFuel with
+        | .agreed agreement =>
+            let outcome := judge { name, source := "", entry, stack := given, world := none,
+                                   fuel := defaultFuel, expect } agreement
+            (outcome, match outcome with | .passed detail | .failed detail => detail | _ => "")
+        | .disagreed reason | .unsupported reason | .exhausted reason => (.toolFailure reason, reason)
+      let (outcome, detail) := judged expect
+      expectThat counter name (outcome matches .passed _) detail
+      -- `firth run` uses the VM's production executor.
+      let production ← Pipeline.runVm vm
+        (Pipeline.vmProductionRequest compiled stack 100000 "unit") "unit"
+      expectThat counter s!"{name}, on the production executor"
+        (["status", "trap", "stack"].all fun field => member production field == member vmRun field)
+        production.compress
+      if entry == "kept" || entry == "changed" then
+        let (outcome, _) := judged (.stack (← IO.ofExcept (Json.parse planted)))
+        expectThat counter s!"{name}: a planted result is a wrong result" (outcome matches .failed _)
+    -- The planted key is well formed, and wrong only in its element type.
+    let wrong ← IO.ofExcept (Json.parse (text.replace key wrongKey))
+    let refused ← compile wrong "equal"
+    expectThat counter s!"kernel example {file}: `{wrongKey}` in place of `{key}` is refused"
+      ((member refused "compile_error").bind (member · "code") == some (.str "firth.compile.typecheck-failed"))
+      refused.compress
+
 /-! ## The memory a long run needs
 
 A trace has an event for every step, up to 4096, so whatever an event repeats
@@ -1785,6 +1951,8 @@ def main (args : List String) : IO UInt32 := do
   if let ["reference-run", kind] := args then return ← referenceRun (kind == "quotation")
   let counter ← failures
   longRuns counter
+  dataValues counter
+  kernelExamples counter
   diagnosticTexts counter
   generics counter
   runs counter

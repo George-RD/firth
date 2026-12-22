@@ -68,10 +68,10 @@ ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "tools" / "loop" / "mvp_agent_manifest.toml"
 
 LANGUAGE_VERSION = "0.1"
-GAMMA_VERSION = "0.13"
+GAMMA_VERSION = "0.14"
 TARGET_VERSION = "0.1"
 IMAGE_FORMAT_VERSION = 1
-TARGET_GAMMA_VERSION = 13
+TARGET_GAMMA_VERSION = 14
 # The VM adapter refuses a larger budget (`firth_vm::MAX_FUEL`), so every
 # caller of this module shares one bound. `FUEL` is the default budget.
 MAX_FUEL = 1_000_000
@@ -80,16 +80,22 @@ FUEL = 100_000
 # and the reference runner's `traceLimit`); later steps run and are charged
 # but not traced, so a long run is compared on its trace prefix.
 MAX_TRACE_EVENTS = 4096
-# The largest portable integer, and the portable sequence literal types with
-# the source type each one carries.
+# The largest portable integer.
 PORTABLE_INT_MIN = -9223372036854775808
 PORTABLE_INT_MAX = 9223372036854775807
-SEQUENCE_TYPES = {"seq-int": "Seq Int", "seq-bool": "Seq Bool"}
-# The portable text literal type and the source type it carries. Its value is
-# a JSON string when the bytes are UTF-8 and `{"bytes": [...]}` otherwise
-# (`textJson` in src/agent/Firth/Agent/JsonMembers.lean, `text_json` in the
-# VM), so every text has exactly one portable form.
-TEXT_TYPES = {"text": "Text"}
+# The types of data values, as src/agent/Firth/Agent/DataJson.lean has them: a
+# name, or `("Seq", element)`. In the portable form each of these has a name of
+# its own for its literal `type`, and every other sequence is
+# `{"type": "seq", "element": ..., "value": ...}`. A text is a JSON string when
+# the bytes are UTF-8 and `{"bytes": [...]}` otherwise (`textJson` in
+# src/agent/Firth/Agent/JsonMembers.lean, `text_json` in the VM), so every
+# value has exactly one portable form.
+SHORT_TYPES = {"int": "Int", "bool": "Bool", "text": "Text", "unit": "Unit",
+               "seq-int": ("Seq", "Int"), "seq-bool": ("Seq", "Bool")}
+# How deep a type may nest (`maxTypeNesting` and one more, in Data.lean).
+MAX_DATA_NESTING = 33
+# The element type of an array with no item, until something else says it.
+OPEN_TYPE = "?"
 
 # The pinned adapters and the schemas each one speaks, as the manifest must
 # declare them.
@@ -477,29 +483,25 @@ def validate_portable_stack(stack: Any, label: str) -> None:
         if not isinstance(literal, dict) or "type" not in literal:
             fail(f"{field}: malformed result literal")
         literal_type = literal["type"]
-        if literal_type not in ("int", "bool", *SEQUENCE_TYPES, *TEXT_TYPES):
+        if literal_type not in (*SHORT_TYPES, "seq"):
             fail(f"{field}: unsupported result literal type {literal_type!r}")
-        if set(literal) != {"type", "value"}:
+        try:
+            data_type = literal_data_type(literal)
+        except DataError as error:
+            fail(f"{field}: malformed result literal ({error})")
+        members = {"unit": {"type"}, "seq": {"type", "element", "value"}}
+        if set(literal) != members.get(literal_type, {"type", "value"}):
             fail(f"{field}: malformed result literal envelope")
+        if literal_type == "unit":
+            continue
         payload = literal["value"]
-        if literal_type == "int":
-            if type(payload) is not int or not PORTABLE_INT_MIN <= payload <= PORTABLE_INT_MAX:
-                fail(f"{field}: integer payload must be a signed 64-bit integer")
-        elif literal_type == "seq-int":
-            if not isinstance(payload, list) or any(
-                    type(item) is not int or not PORTABLE_INT_MIN <= item <= PORTABLE_INT_MAX
-                    for item in payload):
-                fail(f"{field}: Seq Int payload must be an array of signed 64-bit integers")
-        elif literal_type == "seq-bool":
-            if not isinstance(payload, list) or any(type(item) is not bool for item in payload):
-                fail(f"{field}: Seq Bool payload must be an array of booleans")
-        elif literal_type == "text":
-            bytes_value = text_bytes(payload)
-            if bytes_value is None or text_json(bytes_value) != payload:
-                fail(f"{field}: Text payload must be a UTF-8 string, or "
-                     '{"bytes": [...]} for bytes that are not UTF-8')
-        elif type(payload) is not bool:
-            fail(f"{field}: Boolean payload must be true or false")
+        try:
+            canonical = data_json(data_type, payload) == payload
+        except DataError as error:
+            fail(f"{field}: {error}")
+        if not canonical:
+            fail(f"{field}: Text payload must be a UTF-8 string, or "
+                 '{"bytes": [...]} for bytes that are not UTF-8')
 
 
 def validate_pure_world(reference: Any, target: Any, name: str) -> None:
@@ -752,42 +754,183 @@ def text_json(data: bytes) -> Any:
         return {"bytes": list(data)}
 
 
-def initial_values(values: Any, types: list[str] | None = None) -> list[dict[str, Any]]:
+class DataError(ValueError):
+    """A JSON value is not a value of the data type asked for."""
+
+
+def source_type(data_type: Any) -> str:
+    """A data type as a stack effect writes it, such as `Seq (Seq Text)`."""
+    if isinstance(data_type, tuple):
+        element = source_type(data_type[1])
+        return f"Seq ({element})" if isinstance(data_type[1], tuple) else f"Seq {element}"
+    return data_type
+
+
+def key_type(data_type: Any) -> str:
+    """A data type as a primitive's key spells it, such as `Seq(Seq(Text))`."""
+    return f"Seq({key_type(data_type[1])})" if isinstance(data_type, tuple) else data_type
+
+
+def _parse_type(text: str, opening: str, closing: str) -> Any:
+    """The data type `text` spells, or nothing. Each level is `Seq`, `opening`,
+    the element and `closing`."""
+    depth = 0
+    while text.startswith("Seq" + opening) and text.endswith(closing) and depth < MAX_DATA_NESTING:
+        text = text[len("Seq" + opening):len(text) - len(closing)]
+        depth += 1
+    if text not in ("Int", "Bool", "Unit", "Text"):
+        return None
+    for _ in range(depth):
+        text = ("Seq", text)
+    return text
+
+
+def parse_key_type(text: Any) -> Any:
+    return _parse_type(text, "(", ")") if isinstance(text, str) else None
+
+
+def parse_source_type(text: Any) -> Any:
+    """The data type a stack effect writes so, or nothing."""
+    if not isinstance(text, str):
+        return None
+    parsed = _parse_type(text.replace(" (", "(").replace("Seq ", "Seq(").replace(")", "")
+                         + ")" * text.count("Seq"), "(", ")")
+    return parsed if parsed is not None and source_type(parsed) == text else None
+
+
+def literal_data_type(literal: Any) -> Any:
+    """The data type of a portable literal."""
+    kind = literal.get("type") if isinstance(literal, dict) else None
+    if isinstance(kind, str) and kind in SHORT_TYPES:
+        return SHORT_TYPES[kind]
+    element = parse_key_type(literal.get("element")) if kind == "seq" else None
+    if element is None or key_type(element).count("Seq") == MAX_DATA_NESTING:
+        raise DataError("its type is not the spelling of a type")
+    if element in ("Int", "Bool"):
+        raise DataError(f"a sequence of {element} is written seq-{element.lower()}")
+    return ("Seq", element)
+
+
+def data_json(data_type: Any, value: Any) -> Any:
+    """`value`, in its one portable form, where the type is known already."""
+    if data_type == "Int":
+        if type(value) is not int or not PORTABLE_INT_MIN <= value <= PORTABLE_INT_MAX:
+            raise DataError("integer payload must be a signed 64-bit integer")
+        return value
+    if data_type == "Bool":
+        if type(value) is not bool:
+            raise DataError("Boolean payload must be true or false")
+        return value
+    if data_type == "Unit":
+        if value is not None:
+            raise DataError("Unit payload must be null")
+        return value
+    if data_type == "Text":
+        data = text_bytes(value)
+        if data is None:
+            raise DataError('Text payload must be a UTF-8 string, or {"bytes": [...]} '
+                            "for bytes that are not UTF-8")
+        return text_json(data)
+    if not isinstance(value, list):
+        raise DataError(f"{source_type(data_type)} payload must be an array")
+    try:
+        return [data_json(data_type[1], item) for item in value]
+    except DataError as error:
+        raise DataError(f"{source_type(data_type)} payload: {error}") from None
+
+
+def portable_value(data_type: Any, value: Any) -> dict[str, Any]:
+    """A value of `data_type` as an item of a portable stack."""
+    value = data_json(data_type, value)
+    if data_type == "Unit":
+        return {"kind": "literal", "literal": {"type": "unit"}}
+    for kind, short in SHORT_TYPES.items():
+        if short == data_type:
+            return {"kind": "literal", "literal": {"type": kind, "value": value}}
+    return {"kind": "literal", "literal":
+            {"type": "seq", "element": key_type(data_type[1]), "value": value}}
+
+
+def _join_types(left: Any, right: Any) -> Any:
+    """The type both are, with an open part of one taken from the other."""
+    if left == OPEN_TYPE or right == OPEN_TYPE:
+        return right if left == OPEN_TYPE else left
+    if isinstance(left, tuple) and isinstance(right, tuple):
+        return ("Seq", _join_types(left[1], right[1]))
+    if left != right:
+        raise DataError(f"values of the types {left!r} and {right!r} in one array")
+    return left
+
+
+def _open_type_of(value: Any, depth: int = 0) -> Any:
+    if value is None:
+        return "Unit"
+    if type(value) in (bool, int):
+        return "Bool" if type(value) is bool else "Int"
+    if isinstance(value, (str, dict)):
+        return "Text"
+    if not isinstance(value, list) or depth == MAX_DATA_NESTING:
+        raise DataError("no value has this form")
+    element: Any = OPEN_TYPE
+    for item in value:
+        element = _join_types(element, _open_type_of(item, depth + 1))
+    return ("Seq", element)
+
+
+def _close_type(data_type: Any) -> Any:
+    if isinstance(data_type, tuple):
+        return ("Seq", _close_type(data_type[1]))
+    return "Int" if data_type == OPEN_TYPE else data_type
+
+
+def read_plain(value: Any, declared: Any = None) -> dict[str, Any]:
+    """Port of `readPlainData`: a value a person wrote, at the type `declared`
+    when it has the form of one, else at the type its own form says."""
+    if declared is not None:
+        try:
+            return portable_value(declared, value)
+        except DataError:
+            pass
+    return portable_value(_close_type(_open_type_of(value)), value)
+
+
+def initial_values(values: Any, types: list[Any] | None = None) -> list[dict[str, Any]]:
     """Encode portable input values once for both execution adapters.
 
-    A JSON array is a sequence: `seq-int` when its elements are integers and
-    `seq-bool` when they are booleans. An empty array has no element type of
-    its own; it takes the literal type at the same position in `types` when
-    that is a sequence type, and is `seq-int` otherwise. A JSON string, or
-    `{"bytes": [...]}`, is a `text`, written in its one portable form.
+    A JSON array is a sequence of values of one type, sequences among them.
+    One with no item takes the type at the same position in `types`, and holds
+    integers when there is none. A JSON string, or `{"bytes": [...]}`, is a
+    `Text`, written in its one portable form, and `null` is `Unit`.
     """
     if not isinstance(values, list):
         fail("initial stack: expected a JSON array")
     encoded = []
     for index, value in enumerate(values):
-        if type(value) is bool:
-            kind = "bool"
-        elif type(value) is int and PORTABLE_INT_MIN <= value <= PORTABLE_INT_MAX:
-            kind = "int"
-        elif isinstance(value, list) and all(type(item) is bool for item in value) and value:
-            kind = "seq-bool"
-        elif isinstance(value, list) and all(
-                type(item) is int and PORTABLE_INT_MIN <= item <= PORTABLE_INT_MAX for item in value):
-            hint = types[index] if types is not None and index < len(types) else None
-            kind = "seq-bool" if not value and hint == "seq-bool" else "seq-int"
-        elif (data := text_bytes(value)) is not None:
-            kind = "text"
-            value = text_json(data)
-        else:
-            fail("initial stack: use booleans, signed 64-bit integers, arrays of one "
-                 'of those, strings, or {"bytes": [...]} with bytes from 0 to 255')
-        encoded.append({"kind": "literal", "literal": {"type": kind, "value": value}})
+        declared = types[index] if types is not None and index < len(types) else None
+        try:
+            encoded.append(read_plain(value, declared))
+        except DataError:
+            fail('initial stack: use booleans, signed 64-bit integers, strings, {"bytes": [...]} '
+                 "with bytes from 0 to 255, null, or arrays of values of one of those types "
+                 "or of arrays")
     return encoded
 
 
-def literal_types(stack: list[dict[str, Any]]) -> list[str]:
-    """The literal type at each position of an encoded stack."""
-    return [value.get("literal", {}).get("type", "") for value in stack]
+def plain_values(stack: list[dict[str, Any]]) -> list[Any]:
+    """A checked result stack as plain JSON values, `null` for `Unit`, whose
+    portable form has no value."""
+    return [value["literal"].get("value") for value in stack]
+
+
+def literal_types(stack: list[dict[str, Any]]) -> list[Any]:
+    """The data type at each position of an encoded stack, if it has one."""
+    types = []
+    for value in stack:
+        try:
+            types.append(literal_data_type(value.get("literal")))
+        except DataError:
+            types.append(None)
+    return types
 
 
 def checked_dictionary(elaboration: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -837,14 +980,14 @@ def validate_initial_stack(elaboration: dict[str, Any], entry: str,
     suffix = stack[len(stack) - len(items):] if items else []
     for expected, value in zip(items, suffix):
         literal = value["literal"]
-        if expected == {"kind": "base", "name": "Seq Bool", "usage": "many"} \
-                and literal["type"] == "seq-int" and literal["value"] == []:
-            # An empty array takes its element type from the declared input.
-            literal["type"] = "seq-bool"
-        actual = {"int": "Int", "bool": "Bool", **SEQUENCE_TYPES, **TEXT_TYPES}[literal["type"]]
-        if expected != {"kind": "base", "name": actual, "usage": "many"}:
+        given = literal_data_type(literal)
+        # The entry's own type decides what an array with no item holds.
+        declared = parse_source_type(expected.get("name")) if expected.get("usage") == "many" else None
+        read = read_plain(literal.get("value"), declared)["literal"]
+        if declared is None or literal_data_type(read) != declared:
             fail(f"entry {entry}: initial stack type mismatch; the input is declared as "
-                 f"`{firth_type(expected)}`, but the case gives `{actual}`")
+                 f"`{firth_type(expected)}`, but the case gives `{source_type(given)}`")
+        value["literal"] = read
 
 
 def _canonical(value: Any) -> str:

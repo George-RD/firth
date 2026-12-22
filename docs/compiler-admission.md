@@ -63,8 +63,14 @@ also holds the entry's name, the fuel and the initial stack. So the VM can
 refuse a compiled program there as `input-too-large`
 (`todo.compiled-image-size-bound`). `firth run` of a program that takes the
 `World` hands over the image and has no such request.
-Separately, the `vm-run` JSON transport bounds request nesting at `3 * 32 + 8`
-levels, chosen so that it admits every structure the decoder admits. A
+A data type is bounded in the same way: the type in a primitive's name nests
+at most 32 deep and the type of a literal 33, and the compiler reports
+`firth.compile.type-too-deep` past either, for a request as for a program
+lowered directly.
+Separately, the `vm-run` JSON transport bounds request nesting at
+`3 * 32 + 8 + 33 + 2` levels, the 33 for a literal's own nesting and the 2 for
+a text in it that is not UTF-8 (`{"bytes": [...]}`), chosen so that it admits
+every structure the decoder admits. A
 quotation nested beyond the decoder's 32 levels is therefore refused by
 whichever of the two sees it first, with `depth-limit` from the transport or
 `nesting-limit` from the decoder depending on the operands it carries. That

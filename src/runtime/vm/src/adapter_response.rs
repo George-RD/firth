@@ -19,70 +19,63 @@ fn text_json(bytes: &[u8]) -> Json {
     }
 }
 
-/// A sequence or a text as the portable literal both hosts report:
-/// `seq-int` elements are integers, `seq-bool` elements booleans, and a
-/// `text` value is in the form of `text_json`.
-fn sequence_json(tag: u64, bytes: &[u8]) -> Option<Json> {
-    let (kind, value) = match tag {
-        SEQ_INT_TAG if bytes.len().is_multiple_of(8) => (
-            "seq-int",
-            Json::Array(
-                bytes
-                    .chunks_exact(8)
-                    .map(|chunk| {
-                        let mut word = [0u8; 8];
-                        word.copy_from_slice(chunk);
-                        Json::Int(i64::from_le_bytes(word))
-                    })
-                    .collect(),
-            ),
-        ),
-        SEQ_BOOL_TAG => (
-            "seq-bool",
-            Json::Array(bytes.iter().map(|byte| Json::Bool(*byte == 1)).collect()),
-        ),
-        TEXT_TAG => ("text", text_json(bytes)),
+/// A data value where its type is known from the outside: a number, a
+/// boolean, `null` for the unit, `text_json`, or an array.
+fn data_json(value: &Value) -> Json {
+    match value {
+        Value::Int(number) => Json::Int(*number),
+        Value::Bool(flag) => Json::Bool(*flag),
+        Value::Text(bytes) => text_json(bytes),
+        Value::Seq(SeqValue::Ints(items)) => {
+            Json::Array(items.iter().map(|item| Json::Int(*item)).collect())
+        }
+        Value::Seq(SeqValue::Bools(items)) => {
+            Json::Array(items.iter().map(|item| Json::Bool(*item)).collect())
+        }
+        Value::Seq(SeqValue::Items { items, .. }) => {
+            Json::Array(items.iter().map(data_json).collect())
+        }
+        _ => Json::Null,
+    }
+}
+
+/// A data value with its type, as the portable literal both hosts report
+/// (`adapter_literal` reads it back).
+fn literal_json(kind: &str, value: &Value) -> Json {
+    let mut members = vec![(String::from("type"), Json::Str(String::from(kind)))];
+    if let Value::Seq(SeqValue::Items { element, .. }) = value {
+        members.push((String::from("element"), Json::Str(element.to_string())));
+    }
+    if !matches!(value, Value::Unit) {
+        members.push((String::from("value"), data_json(value)));
+    }
+    Json::Object(vec![
+        (String::from("kind"), Json::Str(String::from("literal"))),
+        (String::from("literal"), Json::Object(members)),
+    ])
+}
+
+/// `literal_json` of a unit, a text or a sequence, which an operand and a
+/// stack value show alike.
+fn boxed_literal_json(value: &Value) -> Option<Json> {
+    let kind = match value {
+        Value::Unit => "unit",
+        Value::Text(_) => "text",
+        Value::Seq(SeqValue::Ints(_)) => "seq-int",
+        Value::Seq(SeqValue::Bools(_)) => "seq-bool",
+        Value::Seq(SeqValue::Items { .. }) => "seq",
         _ => return None,
     };
-    Some(Json::Object(vec![
-        (String::from("kind"), Json::Str(String::from("literal"))),
-        (
-            String::from("literal"),
-            Json::Object(vec![
-                (String::from("type"), Json::Str(String::from(kind))),
-                (String::from("value"), value),
-            ]),
-        ),
-    ]))
+    Some(literal_json(kind, value))
 }
 
 fn value_json(value: &Value, registry: &PrimitiveRegistry) -> Json {
-    if let Value::PrimitiveValue { tag, bytes } = value
-        && let Some(sequence) = sequence_json(*tag, bytes)
-    {
-        return sequence;
+    if let Some(literal) = boxed_literal_json(value) {
+        return literal;
     }
     match value {
-        Value::Int(number) => Json::Object(vec![
-            (String::from("kind"), Json::Str(String::from("literal"))),
-            (
-                String::from("literal"),
-                Json::Object(vec![
-                    (String::from("type"), Json::Str(String::from("int"))),
-                    (String::from("value"), Json::Int(*number)),
-                ]),
-            ),
-        ]),
-        Value::Bool(flag) => Json::Object(vec![
-            (String::from("kind"), Json::Str(String::from("literal"))),
-            (
-                String::from("literal"),
-                Json::Object(vec![
-                    (String::from("type"), Json::Str(String::from("bool"))),
-                    (String::from("value"), Json::Bool(*flag)),
-                ]),
-            ),
-        ]),
+        Value::Int(_) => literal_json("int", value),
+        Value::Bool(_) => literal_json("bool", value),
         Value::Bytes(bytes) => Json::Object(vec![
             (String::from("kind"), Json::Str(String::from("bytes"))),
             (String::from("value"), Json::Str(render_hex(bytes))),
@@ -118,7 +111,7 @@ fn value_json(value: &Value, registry: &PrimitiveRegistry) -> Json {
             (String::from("tag"), Json::Int(*tag as i64)),
             (String::from("value"), Json::Str(render_hex(bytes))),
         ]),
-        Value::World => Json::Object(vec![(
+        Value::World | Value::Unit | Value::Text(_) | Value::Seq(_) => Json::Object(vec![(
             String::from("kind"),
             Json::Str(String::from("world")),
         )]),
@@ -128,6 +121,9 @@ fn value_json(value: &Value, registry: &PrimitiveRegistry) -> Json {
 /// One value in the request operand grammar (`adapter_operand_value`), so a
 /// reported quotation body can be fed back to the adapter unchanged.
 fn operand_value_json(value: &Value) -> Json {
+    if let Some(literal) = boxed_literal_json(value) {
+        return literal;
+    }
     match value {
         Value::Int(number) => Json::Object(vec![
             (String::from("kind"), Json::Str(String::from("int"))),
@@ -156,7 +152,7 @@ fn operand_value_json(value: &Value) -> Json {
             (String::from("bytes"), Json::Str(render_hex(bytes))),
         ]),
         // Only a trap can retain a captured `World`; it has no request form.
-        Value::World => Json::Object(vec![(
+        Value::World | Value::Unit | Value::Text(_) | Value::Seq(_) => Json::Object(vec![(
             String::from("kind"),
             Json::Str(String::from("world")),
         )]),

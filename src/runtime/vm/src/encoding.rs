@@ -50,7 +50,7 @@ fn canonical_value(bytes: &mut Vec<u8>, value: &Value) {
     match value {
         Value::Int(value) => {
             bytes.push(0);
-            put_unsigned(bytes, ((*value as u64) << 1) ^ ((*value >> 63) as u64));
+            put_signed(bytes, *value);
         }
         Value::Bool(value) => {
             bytes.extend([1, u8::from(*value)]);
@@ -80,6 +80,10 @@ fn canonical_value(bytes: &mut Vec<u8>, value: &Value) {
             put_string_bytes(bytes, value);
         }
         Value::World => bytes.push(5),
+        Value::Unit | Value::Text(_) | Value::Seq(_) => {
+            bytes.push(6);
+            put_typed_data(bytes, value);
+        }
     }
 }
 

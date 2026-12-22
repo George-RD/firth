@@ -638,8 +638,8 @@ fn an_effect_registered_without_a_world_does_not_happen() {
         key: key("node.make[Sneaky,0]"),
         cost: 1,
         body: PrimitiveBody::Io(IoOp::WriteOut),
-        input: &[],
-        output: &[],
+        input: Vec::new(),
+        output: Vec::new(),
     });
     let image = main_image(vec![prim("node.make[Sneaky,0]")]);
     for (stack, error) in [

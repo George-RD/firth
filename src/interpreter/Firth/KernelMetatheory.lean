@@ -635,8 +635,7 @@ theorem preservation (gamma : Gamma) (dictionary : Dictionary) (costs : CostTabl
                   cases literal with
                   | int value => simp [step] at successor
                   | unit => simp [step] at successor
-                  | intSeq values => simp [step] at successor
-                  | boolSeq values => simp [step] at successor
+                  | seq _ _ => simp [step] at successor
                   | text bytes => simp [step] at successor
                   | bool condition =>
                     rcases valueTyping_quotation_unpack falseTyping with

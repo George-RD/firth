@@ -152,6 +152,6 @@ fn validate_patch_value(
             Ok(())
         }
         Value::World => Err(ImageError::EffectfulWord),
-        Value::Int(_) | Value::Bool(_) | Value::Bytes(_) | Value::PrimitiveValue { .. } => Ok(()),
+        _ => Ok(()),
     }
 }

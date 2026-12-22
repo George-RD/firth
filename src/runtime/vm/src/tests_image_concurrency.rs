@@ -102,8 +102,8 @@ fn executing_calls_take_an_atomic_version_cut_per_word_entry() {
         key: key("node.make[Pause,0]"),
         cost: 1,
         body: PrimitiveBody::Pure(pause_execution),
-        input: &[],
-        output: &[],
+        input: Vec::new(),
+        output: Vec::new(),
     });
     let executing_store = Arc::clone(&store);
     let execution =

@@ -49,6 +49,10 @@ enum T {
     /// A `Seq Bool`.
     L,
     Y,
+    /// A `Seq Seq Int`.
+    Z,
+    /// A `Seq Text`.
+    U,
     Q,
     W,
     X,
@@ -89,6 +93,14 @@ fn write_to(kind: T) -> Option<Vec<Instruction>> {
     match kind {
         T::S => Some(vec![i_(0), i_(66), p_("seq.set[Int]")]),
         T::L => Some(vec![i_(0), b_(false), p_("seq.set[Bool]")]),
+        T::Z => {
+            let row = ins(Op::PushLiteral, Some(Operand::Literal(seq_int(&[9]))));
+            Some(vec![i_(0), row, p_("seq.set[Seq(Int)]")])
+        }
+        T::U => {
+            let item = ins(Op::PushLiteral, Some(Operand::Literal(text(b"bc"))));
+            Some(vec![i_(0), item, p_("seq.set[Text]")])
+        }
         T::Y => {
             let other = ins(Op::PushLiteral, Some(Operand::Literal(text(b"!"))));
             Some(vec![other, p_("text.concat")])
@@ -200,13 +212,11 @@ impl Gen {
             }
             3 => {
                 let n = self.rng.below(4);
-                let bytes: Vec<u8> = (0..n).flat_map(|k| (k as i64 * 3).to_le_bytes()).collect();
                 code.push(ins(
                     Op::PushLiteral,
-                    Some(Operand::Literal(Value::PrimitiveValue {
-                        tag: SEQ_INT_TAG,
-                        bytes,
-                    })),
+                    Some(Operand::Literal(Value::Seq(SeqValue::Ints(
+                        (0..n as i64).map(|k| k * 3).collect(),
+                    )))),
                 ));
                 st.push(T::S);
             }
@@ -393,9 +403,11 @@ impl Gen {
     // A sequence or a text, of one to three elements.
     fn shareable(&mut self) -> (T, Value) {
         let length = 1 + self.rng.below(3) as usize;
-        match self.rng.below(3) {
+        match self.rng.below(5) {
             0 => (T::S, seq_int(&vec![65; length])),
             1 => (T::L, seq_bool(&vec![true; length])),
+            2 => (T::Z, rows(&vec![&[65, 66][..]; length])),
+            3 => (T::U, seq_text(&vec![&b"a"[..]; length])),
             _ => (T::Y, text(&vec![b'a'; length])),
         }
     }
@@ -406,7 +418,7 @@ impl Gen {
         let held = st
             .iter()
             .rev()
-            .position(|t| matches!(t, T::S | T::L | T::Y));
+            .position(|t| matches!(t, T::S | T::L | T::Y | T::Z | T::U));
         let kind = match held {
             Some(depth) if self.rng.chance(70) => {
                 code.push(ins(Op::Pick, Some(Operand::Depth(depth as u64))));
@@ -431,12 +443,35 @@ impl Gen {
             }
         }
         let index = i_(self.rng.below(8) as i64 / 3);
-        let (operands, name, result) = match (kind, self.rng.below(7)) {
+        // Not joined to themselves: `WriteThrough(Literals)` would then double a
+        // literal at every turn of a loop.
+        let item = |value| ins(Op::PushLiteral, Some(Operand::Literal(value)));
+        let (operands, name, result) = match (kind, self.rng.below(9)) {
             (T::S, 0 | 1) => (vec![index, i_(66)], "seq.set[Int]", T::S),
             (T::S, 2 | 3) => (vec![i_(67)], "seq.push[Int]", T::S),
             (T::S, 4) => (vec![], "text.from-bytes", T::Y),
             (T::S, 5) => (vec![index], "seq.at[Int]", T::I),
+            (T::S, 6) => (vec![i_(0), index], "seq.slice[Int]", T::S),
+            (T::S, 7) => (vec![item(seq_int(&[8]))], "seq.concat[Int]", T::S),
             (T::S, _) => (vec![], "seq.len[Int]", T::I),
+            // The items of a sequence of sequences and of texts, which are
+            // shared with it, are taken out, put back and used after it.
+            (T::Z, 0) => (vec![index, item(seq_int(&[9]))], "seq.set[Seq(Int)]", T::Z),
+            (T::Z, 1) => (vec![item(seq_int(&[9]))], "seq.push[Seq(Int)]", T::Z),
+            (T::Z, 2) => (
+                vec![o_(Op::Dup), i_(0), p_("seq.at[Seq(Int)]")],
+                "seq.push[Seq(Int)]",
+                T::Z,
+            ),
+            (T::Z, 3) => (vec![i_(0), index], "seq.slice[Seq(Int)]", T::Z),
+            (T::Z, 4) => (vec![item(rows(&[&[8]]))], "seq.concat[Seq(Int)]", T::Z),
+            (T::Z, 5) => (vec![o_(Op::Dup)], "eq[Seq(Seq(Int))]", T::B),
+            (T::Z, _) => (vec![index], "seq.at[Seq(Int)]", T::S),
+            (T::U, 0) => (vec![index, item(text(b"bc"))], "seq.set[Text]", T::U),
+            (T::U, 1) => (vec![item(text(b"bc"))], "seq.push[Text]", T::U),
+            (T::U, 2) => (vec![item(seq_text(&[b"d"]))], "seq.concat[Text]", T::U),
+            (T::U, 3) => (vec![], "seq.len[Text]", T::I),
+            (T::U, _) => (vec![index], "seq.at[Text]", T::Y),
             (T::L, 0..=2) => (vec![index, b_(false)], "seq.set[Bool]", T::L),
             (T::L, 3 | 4) => (vec![b_(false)], "seq.push[Bool]", T::L),
             (T::L, 5) => (vec![index], "seq.at[Bool]", T::B),
@@ -568,10 +603,19 @@ impl Gen {
             st.pop();
         }
         let callee = if self.rng.chance(70) { name } else { other };
-        let recur = match self.rng.below(4) {
+        let recur = match self.rng.below(5) {
             0 => vec![w_(callee)],
             1 => vec![w_(callee), i_(1), p_("int.add")],
             2 => vec![q_(vec![w_(callee)]), o_(Op::Call)],
+            // Every turn writes to the same literal and adds what it reads.
+            3 => {
+                let literal = ins(Op::PushLiteral, Some(Operand::Literal(seq_int(&[65]))));
+                let write = [literal, i_(67), p_("seq.push[Int]"), p_("seq.len[Int]")];
+                let mut code = vec![w_(callee)];
+                code.extend(write);
+                code.push(p_("int.add"));
+                code
+            }
             _ => vec![
                 i_(0),
                 o_(Op::Swap),

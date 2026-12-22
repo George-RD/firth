@@ -43,6 +43,9 @@ mutual
     VM the value is a marker and the state is the host's, so the encoding
     below writes the tag alone (§2). -/
     | world (state : Firth.World.State)
+    /-- A data value that is not an `Int` or a `Bool`: a unit, a text or a
+    sequence, whole. `isBoxed` says which literals it may hold. -/
+    | data (literal : Firth.Interpreter.Literal)
 
   inductive Instruction where
     | pushLiteral (value : Value)
@@ -70,28 +73,11 @@ instance : Inhabited Instruction := ⟨.dup⟩
 def isInt64 (value : Int) : Bool :=
   -(2 ^ 63 : Int) ≤ value && value < (2 ^ 63 : Int)
 
-/-- The registry tag of a `Seq Int` value (`PrimitiveValue`, §2). -/
-def seqIntTag : Nat := 2
-/-- The registry tag of a `Seq Bool` value. -/
-def seqBoolTag : Nat := 3
-
-/-- The registry tag of a `Text` value: its bytes, one byte each. -/
-def textTag : Nat := 4
-
-/-- The canonical bytes of a `Text`: the bytes themselves. Every byte string
-is a canonical text. -/
-def textBytes (bytes : List UInt8) : ByteArray := ⟨bytes.toArray⟩
-
-/-- The canonical bytes of a `Seq Int`: each element as eight little-endian
-bytes in two's complement. Elements must satisfy `isInt64`. -/
-def seqIntBytes (values : List Int) : ByteArray :=
-  ⟨(values.flatMap fun value =>
-    let word := (value % (2 ^ 64 : Int)).toNat
-    (List.range 8).map fun index => UInt8.ofNat ((word / 256 ^ index) % 256)).toArray⟩
-
-/-- The canonical bytes of a `Seq Bool`: one byte, 0 or 1, per element. -/
-def seqBoolBytes (values : List Bool) : ByteArray :=
-  ⟨(values.map fun value => if value then (1 : UInt8) else 0).toArray⟩
+/-- Whether a data value is a `data` value in the target. The integers and
+booleans have constructors of their own, so each value has one form. -/
+def isBoxed : Firth.Interpreter.Literal → Bool
+  | .int _ | .bool _ => false
+  | _ => true
 
 /-!
 Admission bounds the VM enforces on every image, from
@@ -229,6 +215,31 @@ def putBytes (value : ByteArray) : ByteArray :=
 def putString (value : String) : ByteArray :=
   putBytes value.toUTF8
 
+/-- The code of a data type. -/
+def putType (out : ByteArray) : Firth.Interpreter.DataType → ByteArray
+  | .int => out.push 0
+  | .bool => out.push 1
+  | .unit => out.push 2
+  | .text => out.push 3
+  | .seq element => putType (out.push 4) element
+  | .named name => out.push 5 ++ putString name
+
+mutual
+  /-- A data value whose type the reader knows. A sequence is its length and
+  its items, each written the same way at the element type, so an encoding
+  cannot say that an item has another type. -/
+  def putData (out : ByteArray) : Firth.Interpreter.Literal → ByteArray
+    | .int value => out ++ putUnsigned (zigzag value)
+    | .bool value => out.push (if value then 1 else 0)
+    | .unit => out.push 0
+    | .text bytes => out ++ putBytes ⟨bytes.toArray⟩
+    | .seq _ items => putItems (out ++ putUnsigned items.length) items
+
+  def putItems (out : ByteArray) : List Firth.Interpreter.Literal → ByteArray
+    | [] => out
+    | item :: items => putItems (putData out item) items
+end
+
 /-- The consumed-capture bitmap: one bit per slot, least significant bit
 first, padded to whole bytes. -/
 def captureBitmap (consumed : List Bool) (count : Nat) : ByteArray := Id.run do
@@ -297,6 +308,7 @@ partial def canonicalValue : Value → ByteArray
   | .primitiveValue tag value =>
       ((ByteArray.empty.push 4) ++ putUnsigned tag) ++ putBytes value
   | .world _ => ByteArray.empty.push 5
+  | .data literal => putData (putType (ByteArray.empty.push 6) literal.dataType) literal
 
 end
 
@@ -323,7 +335,7 @@ def canonicalDictionary (words : List WordEntry) : ByteArray := Id.run do
 of the target primitive registry (`GAMMA_VERSION` in the VM). -/
 def formatVersion : Nat := 1
 def imageVersion : Nat := 1
-def registryVersion : Nat := 13
+def registryVersion : Nat := 14
 
 /-- An image file, as `encode_image` in the VM writes it (§7): the versions,
 the words sorted by name with their count, and the digests of the dictionary

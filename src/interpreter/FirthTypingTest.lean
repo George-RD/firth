@@ -514,7 +514,7 @@ theorem trueOnePlus_untyped {dictionary : Dictionary} (input output : StackType)
             cases addTyping with
             | prim h =>
               obtain ⟨specification, σ, found, instantiated, _⟩ := h
-              simp only [standardGamma, Option.some.injEq] at trueType oneType
+              simp only [standardGamma, Literal.wellTyped, if_true, Option.some.injEq] at trueType oneType
               cases found
               subst trueType oneType
               cases instantiated
@@ -575,7 +575,7 @@ theorem trueInc_untyped (input output : StackType) :
         cases incTyping with
         | word h =>
           obtain ⟨entry, σ, found, instantiated, _⟩ := h
-          simp only [incDictionary, standardGamma, Option.some.injEq] at found trueType
+          simp only [incDictionary, standardGamma, Literal.wellTyped, if_true, Option.some.injEq] at found trueType
           subst found trueType
           cases instantiated
 

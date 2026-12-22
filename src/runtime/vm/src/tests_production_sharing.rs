@@ -3,13 +3,6 @@
 // it copies bytes only where a shared value is written to. Results and byte
 // counts are written from the design, not taken from a run.
 
-fn seq_bool(values: &[bool]) -> Value {
-    Value::PrimitiveValue {
-        tag: SEQ_BOOL_TAG,
-        bytes: values.iter().map(|value| u8::from(*value)).collect(),
-    }
-}
-
 /// A quotation that calls the quotation it captures, which has the body
 /// `inner` and owns a linear value.
 fn nested_linear(inner: Vec<Instruction>) -> Quotation {
@@ -60,7 +53,7 @@ fn sharing_corpus() -> Vec<ProductionCase> {
         ),
         of(
             "shared-concat",
-            "dup pushv:primitive:4:21 prim:text.concat pick:1 pick:2 prim:text.concat",
+            "dup pushv:text:21 prim:text.concat pick:1 pick:2 prim:text.concat",
             vec![text(b"ab")],
             vec![text(b"ab"), text(b"ab!"), text(b"abab")],
         ),
@@ -93,8 +86,8 @@ fn sharing_corpus() -> Vec<ProductionCase> {
             ("main", "word:make word:make"),
             (
                 "make",
-                "pushv:primitive:2:0100000000000000 pushi:0 pushi:9 prim:seq.set[Int] \
-                 pushi:4 prim:seq.push[Int] pushv:primitive:2:0100000000000000",
+                "pushv:data:04000102 pushi:0 pushi:9 prim:seq.set[Int] \
+                 pushi:4 prim:seq.push[Int] pushv:data:04000102",
             ),
         ],
         vec![],
@@ -438,7 +431,7 @@ fn a_write_whose_copy_fails_leaves_its_inputs() {
             vec![int(9)],
         ),
         (
-            "dup pushv:primitive:4:21 prim:text.concat",
+            "dup pushv:text:21 prim:text.concat",
             text(b"ab"),
             vec![text(b"!")],
         ),
@@ -481,7 +474,10 @@ fn copied_bytes_counts_the_writes_to_shared_values() {
         [
             instruction(Op::PushLiteral, Some(Operand::Literal(Value::Int(0)))),
             instruction(Op::PushLiteral, Some(Operand::Literal(Value::Int(9)))),
-            instruction(Op::Prim, Some(Operand::Primitive(key("seq.set[Int]")))),
+            instruction(
+                Op::Prim,
+                Some(Operand::Primitive(PrimKey::Seq(SeqOp::Set, DataType::Int))),
+            ),
         ]
     };
     let mut written = (0..10).collect::<Vec<_>>();
@@ -534,10 +530,7 @@ fn copied_bytes_counts_the_writes_to_shared_values() {
 #[test]
 fn a_run_does_not_change_the_program() {
     let program = ProductionProgram::load(
-        &production_image(&[(
-            "main",
-            "pushv:primitive:4:6162 pushv:primitive:4:21 prim:text.concat",
-        )]),
+        &production_image(&[("main", "pushv:text:6162 pushv:text:21 prim:text.concat")]),
         &default_registry(),
     )
     .expect("loads");
@@ -552,16 +545,18 @@ fn a_run_does_not_change_the_program() {
 #[test]
 fn an_unknown_handler_cannot_change_a_shared_value() {
     fn spoil(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-        let mut bytes = context.pop_primitive(TEXT_TAG)?;
+        let Value::Text(mut bytes) = context.pop_value()? else {
+            return Err(VmError::TypeFault);
+        };
         bytes[0] += 1;
         if bytes[0] == b'y' {
             return Err(VmError::PrimitiveFault);
         }
-        context.push_primitive(SEQ_INT_TAG, i64::from(bytes[0]).to_le_bytes().to_vec())
+        context.push_value(seq_int(&[i64::from(bytes[0])]))
     }
     let mut registry = default_registry();
     for definition in &mut registry.definitions {
-        if definition.key == key("text.to-bytes") {
+        if definition.key == PrimKey::Text(TextOp::ToBytes) {
             definition.body = PrimitiveBody::Pure(spoil);
         }
     }

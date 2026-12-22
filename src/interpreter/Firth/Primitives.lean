@@ -166,69 +166,61 @@ that long, so this is a fault in principle only. -/
 def lengthOf {α : Type} (values : List α) : Option (List Literal) :=
   (checkedInt values.length).map fun length => [.int length]
 
-/-- The operations on a `Seq Int`. `at` and `set` fault on an index that is
-negative or past the end; they never return a default and never grow the
-sequence. -/
-def intSeqPrim : SeqOp → Option DataPrim
-  | .empty => some
-      { inputs := [], outputs := [.seq .int],
+/-- The operations on a `Seq T`, at every type `T`. `at` and `set` fault on an
+index that is negative or past the end; they never return a default and never
+grow the sequence. A value put into a sequence is of its element type. -/
+def seqPrim (element : DataType) : SeqOp → DataPrim
+  | .empty =>
+      { inputs := [], outputs := [.seq element],
         eval := fun
-          | [] => some [.intSeq []]
+          | [] => some [.seq element []]
           | _ => none }
-  | .len => some
-      { inputs := [.seq .int], outputs := [.int], faults := true,
+  | .len =>
+      { inputs := [.seq element], outputs := [.int], faults := true,
         eval := fun
-          | [.intSeq values] => lengthOf values
+          | [.seq type items] => if type = element then lengthOf items else none
           | _ => none }
-  | .at => some
-      { inputs := [.int, .seq .int], outputs := [.int], faults := true,
+  | .at =>
+      { inputs := [.int, .seq element], outputs := [element], faults := true,
         eval := fun
-          | [.int index, .intSeq values] =>
-              (elementAt? values index).map fun value => [.int value]
+          | [.int index, .seq type items] =>
+              if type = element then (elementAt? items index).map fun item => [item] else none
           | _ => none }
-  | .push => some
-      { inputs := [.int, .seq .int], outputs := [.seq .int],
+  | .set =>
+      { inputs := [element, .int, .seq element], outputs := [.seq element], faults := true,
         eval := fun
-          | [.int value, .intSeq values] => some [.intSeq (values ++ [value])]
+          | [item, .int index, .seq type items] =>
+              if type = element ∧ item.dataType = element then
+                (replaceAt? items index item).map fun items => [.seq element items]
+              else none
           | _ => none }
-  | .set => some
-      { inputs := [.int, .int, .seq .int], outputs := [.seq .int], faults := true,
+  | .push =>
+      { inputs := [element, .seq element], outputs := [.seq element],
         eval := fun
-          | [.int value, .int index, .intSeq values] =>
-              (replaceAt? values index value).map fun values => [.intSeq values]
+          | [item, .seq type items] =>
+              if type = element ∧ item.dataType = element then
+                some [.seq element (items ++ [item])]
+              else none
           | _ => none }
-  | .slice | .concat => none
-
-/-- The operations on a `Seq Bool`, as those on a `Seq Int`. -/
-def boolSeqPrim : SeqOp → Option DataPrim
-  | .empty => some
-      { inputs := [], outputs := [.seq .bool],
+  /- `s start stop prim seq.slice[T]`: the elements of `s` from `start` up to
+  but not including `stop`. It faults unless `0 ≤ start ≤ stop ≤ length`. -/
+  | .slice =>
+      { inputs := [.int, .int, .seq element], outputs := [.seq element], faults := true,
         eval := fun
-          | [] => some [.boolSeq []]
+          | [.int stop, .int start, .seq type items] =>
+              if type = element then
+                (sliceAt? items start stop).map fun items => [.seq element items]
+              else none
           | _ => none }
-  | .len => some
-      { inputs := [.seq .bool], outputs := [.int], faults := true,
+  /- `a b prim seq.concat[T]`: the elements of `a` followed by those of `b`. -/
+  | .concat =>
+      { inputs := [.seq element, .seq element], outputs := [.seq element],
         eval := fun
-          | [.boolSeq values] => lengthOf values
+          | [.seq rightType right, .seq leftType left] =>
+              if leftType = element ∧ rightType = element then
+                some [.seq element (left ++ right)]
+              else none
           | _ => none }
-  | .at => some
-      { inputs := [.int, .seq .bool], outputs := [.bool], faults := true,
-        eval := fun
-          | [.int index, .boolSeq values] =>
-              (elementAt? values index).map fun value => [.bool value]
-          | _ => none }
-  | .push => some
-      { inputs := [.bool, .seq .bool], outputs := [.seq .bool],
-        eval := fun
-          | [.bool value, .boolSeq values] => some [.boolSeq (values ++ [value])]
-          | _ => none }
-  | .set => some
-      { inputs := [.bool, .int, .seq .bool], outputs := [.seq .bool], faults := true,
-        eval := fun
-          | [.bool value, .int index, .boolSeq values] =>
-              (replaceAt? values index value).map fun values => [.boolSeq values]
-          | _ => none }
-  | .slice | .concat => none
 
 /-! ## Text
 
@@ -295,25 +287,22 @@ def textPrim : TextOp → DataPrim
   | .fromBytes =>
       { inputs := [.seq .int], outputs := [.text], faults := true,
         eval := fun
-          | [.intSeq values] => (bytesOfInts? values).map fun bytes => [.text bytes]
+          | [.seq .int items] =>
+              ((ints? items).bind bytesOfInts?).map fun bytes => [.text bytes]
           | _ => none }
 
 /-! ## Equality -/
 
-/-- Equality at the two types whose values `Γ` can compare: integers, and
-texts by their bytes. -/
-def eqPrim : DataType → Option DataPrim
-  | .int => some
-      { inputs := [.int, .int], outputs := [.bool],
-        eval := fun
-          | [.int right, .int left] => some [.bool (decide (left = right))]
-          | _ => none }
-  | .text => some
-      { inputs := [.text, .text], outputs := [.bool],
-        eval := fun
-          | [.text right, .text left] => some [.bool (decide (left = right))]
-          | _ => none }
-  | _ => none
+/-- `a b prim eq[T]`: whether `a` and `b` are the same value. Texts are compared
+by their bytes and sequences element by element. -/
+def eqPrim (type : DataType) : DataPrim where
+  inputs := [type, type]
+  outputs := [.bool]
+  eval
+    | [right, left] =>
+        if left.dataType = type ∧ right.dataType = type then some [.bool (decide (left = right))]
+        else none
+    | _ => none
 
 /-! ## The outside world
 
@@ -383,14 +372,14 @@ def ioPrim : IoOp → IoPrim
 
 /-! ## The registry -/
 
-/-- The data primitives of `Γ`, by key. -/
+/-- The data primitives of `Γ`, by key. The sequence operations and `eq` are
+families, with a primitive at every type that names only declared types. -/
 def dataPrim : PrimKey → Option DataPrim
   | .int op => some (intPrim op)
   | .cmp op => some (cmpPrim op)
   | .bool op => some (boolPrim op)
-  | .eq type => eqPrim type
-  | .seq op .int => intSeqPrim op
-  | .seq op .bool => boolSeqPrim op
+  | .eq type => if type.declared then some (eqPrim type) else none
+  | .seq op element => if element.declared then some (seqPrim element op) else none
   | .text op => some (textPrim op)
   | _ => none
 
@@ -398,15 +387,16 @@ def standardPrimitive : PrimKey → Option PrimitiveSpec
   | .io op => some (ioPrim op).toSpec
   | key => (dataPrim key).map DataPrim.toSpec
 
-/-- The reference `Γ`. -/
+/-- The reference `Γ`. A literal has a type only if it is well typed inside. -/
 def standardGamma : Gamma where
-  literalType literal := some (.data literal.dataType)
+  literalType literal := if literal.wellTyped then some (.data literal.dataType) else none
   primitive := standardPrimitive
 
 /-! ## Source names -/
 
 /-- The source name of each primitive a program can write. The elaborator,
-the compiler and the reference runner all read this one table. -/
+the compiler and the reference runner all read this one table. The families at
+other types have no source name yet (`todo.first-class-data`). -/
 def surfacePrimitives : List (String × Prim) :=
   [("+", .int .add), ("-", .int .sub), ("*", .int .mul), ("<", .cmp .lt), ("=", .eq .int),
    ("<=", .cmp .le), (">", .cmp .gt), (">=", .cmp .ge),

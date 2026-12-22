@@ -21,6 +21,8 @@ include!("tests_image_concurrency.rs");
 #[cfg(feature = "std")]
 include!("tests_production.rs");
 #[cfg(feature = "std")]
+include!("tests_data.rs");
+#[cfg(feature = "std")]
 include!("tests_production_sharing.rs");
 #[cfg(feature = "std")]
 include!("tests_production_fuzz.rs");

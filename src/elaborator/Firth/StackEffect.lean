@@ -602,17 +602,19 @@ private def escapeText (text : String) : String :=
     | '\t' => "\\t"
     | other => other.toString)
 
-/-- The surface spelling of a kernel atom, for diagnostics. -/
-def atomName : Atom → String
-  | .lit (.int value) => toString value
-  | .lit (.bool value) => if value then "true" else "false"
-  | .lit .unit => "unit"
-  | .lit (.intSeq values) => "{ " ++ String.intercalate " " (values.map toString) ++ " }"
-  | .lit (.boolSeq values) =>
-      "{ " ++ String.intercalate " " (values.map fun value => if value then "true" else "false") ++ " }"
-  | .lit (.text bytes) => match String.fromUTF8? ⟨bytes.toArray⟩ with
+/-- A data value as source writes it, for diagnostics. -/
+partial def literalName : Firth.Interpreter.Literal → String
+  | .int value => toString value
+  | .bool value => if value then "true" else "false"
+  | .unit => "unit"
+  | .text bytes => match String.fromUTF8? ⟨bytes.toArray⟩ with
       | some text => "\"" ++ escapeText text ++ "\""
       | none => s!"a text of {bytes.length} bytes"
+  | .seq _ items => "{ " ++ String.intercalate " " (items.map literalName) ++ " }"
+
+/-- The surface spelling of a kernel atom, for diagnostics. -/
+def atomName : Atom → String
+  | .lit literal => literalName literal
   | .push _ => "value"
   | .quotation _ => "[ ... ]"
   | .dup => "dup"
@@ -634,6 +636,12 @@ private def allocateRows : List String → InferM (List (String × AStack))
       let row ← freshRow
       let tail ← allocateRows rest
       pure ((name, row) :: tail)
+
+/-- What `env` calls a primitive, and its type: by its key's spelling
+(`seq.at[Int]`), which is how monomorphisation names one at chosen types, or by
+its source name (`seq-int.at`). -/
+private def primitiveOf (env : Env) (key : Firth.Interpreter.PrimKey) : Option (String × Scheme) :=
+  [key.render, key.surfaceName].findSome? fun name => (env.primitive name).map (name, ·)
 
 /-- The scheme's effect at a call: fresh rows, types and usages for the ones
 it quantifies, which the values at the call then decide. -/
@@ -704,13 +712,17 @@ private def recordSite (callee : String) (primitive : Bool) (scheme : Scheme) (i
   { state with atoms := state.atoms + 1
                sites := if scheme.isGeneric then site :: state.sites else state.sites }
 
-def defaultLiteralType : Firth.Interpreter.Literal → Option AType
-  | .int _ => some .int
-  | .bool _ => some .bool
-  | .unit => some (.con "Unit" [] .many)
-  | .intSeq _ => some (.seq .int)
-  | .boolSeq _ => some (.seq .bool)
-  | .text _ => some .text
+/-- A data type as the checker writes it. -/
+def dataAType : Firth.Interpreter.DataType → AType
+  | .int => .int
+  | .bool => .bool
+  | .unit => .con "Unit" [] .many
+  | .text => .text
+  | .seq element => .seq (dataAType element)
+  | .named name => .con name [] .many
+
+def defaultLiteralType (literal : Firth.Interpreter.Literal) : Option AType :=
+  if literal.wellTyped then some (dataAType literal.dataType) else none
 
 private def algorithmicUsage : Firth.Interpreter.Usage → AUsage
   | .many => .many
@@ -915,11 +927,11 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
               | _ => throw diagnostic
           let state ← get
           pure (resolveStack state effect.output)
-  | .prim key => match env.primitive key.surfaceName with
+  | .prim key => match primitiveOf env key with
       | none => failAt "firth.name.unknown-primitive" span current
-      | some scheme => do
+      | some (name, scheme) => do
           let (effect, into) ← instantiate scheme
-          recordSite key.surfaceName true scheme into span
+          recordSite name true scheme into span
           unifyWhole "firth.type.primitive-input-mismatch" span current effect.input current
           let state ← get
           pure (resolveStack state effect.output)

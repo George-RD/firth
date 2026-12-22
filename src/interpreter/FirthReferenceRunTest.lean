@@ -25,8 +25,8 @@ private def expectRefused (name input needle : String) : IO Unit := do
       if error.contains needle then pure () else fail s!"{name}: refused for another reason: {error}"
 
 private def request (program stack : String) (fuel : Nat := 8) : String :=
-  "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.13\",\"program\":"
-    ++ program ++ "},\"initial_stack\":" ++ stack ++ ",\"dictionary\":{},\"gamma_version\":\"0.13\",\"fuel\":"
+  "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.14\",\"program\":"
+    ++ program ++ "},\"initial_stack\":" ++ stack ++ ",\"dictionary\":{},\"gamma_version\":\"0.14\",\"fuel\":"
     ++ toString fuel ++ "}"
 
 private def validRequest (program : String) (fuel : Nat := 8) : String :=
@@ -160,11 +160,11 @@ def main : IO Unit := do
   expectContains "a finished program needs no fuel" (validRequest "[]" 0) "\"status\":\"success\""
   expectError "malformed JSON" "{"
   expectError "unchecked kernel"
-    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.13\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.13\",\"fuel\":1}"
+    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.14\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.14\",\"fuel\":1}"
   -- Gamma 0.9 ran on unbounded integers; a request for it is refused rather
   -- than run under the checked registry (`dec.int64-arithmetic`). So is one for
   -- any other registry than this one, older or newer.
-  for version in ["0.9", "0.10", "0.11", "0.12", "0.14"] do
+  for version in ["0.9", "0.10", "0.11", "0.12", "0.13", "0.15"] do
     expectRefused s!"unsupported Gamma {version}"
       ("{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"" ++
         version ++ "\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"" ++
@@ -311,6 +311,16 @@ def main : IO Unit := do
       expectRefused s!"a World{place} in a starting quotation stated {usage}"
         (request "[{\"kind\":\"dup\"}]" ("[" ++ starting usage atom ++ "]"))
         "inside a starting quotation"
+  -- A type nobody declared has no value, and an empty sequence of it has no
+  -- item that would show it.
+  for (element, value) in [("@R", "[]"), ("Seq(@R)", "[[]]")] do
+    let absent := "{\"type\":\"seq\",\"element\":\"" ++ element ++ "\",\"value\":" ++ value ++ "}"
+    expectRefused s!"a starting sequence of {element}"
+      (request "[{\"kind\":\"drop\"}]" ("[{\"kind\":\"literal\",\"literal\":" ++ absent ++ "}]"))
+      s!"literal.element: {element} has a type that is not declared"
+    expectRefused s!"a literal sequence of {element}"
+      (validRequest ("[{\"kind\":\"lit\",\"value\":" ++ absent ++ "}]"))
+      s!"literal.element: {element} has a type that is not declared"
   expectContains "a starting quotation without a World is accepted"
     (request "[{\"kind\":\"call\"}]" ("[" ++ starting "many" (lit "7") ++ "]"))
     ("\"status\":\"success\",\"stack\":[" ++ int "7" ++ "]")

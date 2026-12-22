@@ -71,7 +71,7 @@ fn nested_key(depth: usize) -> String {
 #[test]
 fn every_shape_of_key_reads_back_from_its_spelling() {
     let pair = String::from("Pair(Int,Seq(Text))");
-    let seq = |element| DataType::Seq(Box::new(element));
+    let seq = |element| DataType::Seq(Arc::new(element));
     for (spelling, expected) in [
         ("int.add", PrimKey::Int(IntOp::Add)),
         ("cmp.ge", PrimKey::Cmp(CmpOp::Ge)),
@@ -209,7 +209,7 @@ fn an_image_built_with_a_key_that_has_no_spelling_is_refused() {
         )
     };
     let nested =
-        |depth| (0..depth).fold(DataType::Int, |element, _| DataType::Seq(Box::new(element)));
+        |depth| (0..depth).fold(DataType::Int, |element, _| DataType::Seq(Arc::new(element)));
     let named = |name: &str| DataType::Named(String::from(name));
     for key in [
         PrimKey::Seq(SeqOp::At, DataType::Int),

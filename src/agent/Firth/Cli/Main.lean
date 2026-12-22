@@ -81,9 +81,10 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         Any other word needs --entry and runs on a stack: run
         prints the final stack as one JSON array, bottom to top. --stack gives
         the starting stack the same way (default []): integers, true/false,
-        arrays of either (a Seq Int or Seq Bool), and strings (a Text, its
-        UTF-8 bytes) or {\"bytes\": [...]} for a Text of any bytes; a string
-        with a lone surrogate escape names no bytes and is refused. A Text
+        strings (a Text, its UTF-8 bytes) or {\"bytes\": [...]} for a Text of
+        any bytes, null (the value of Unit), and arrays of values of one type,
+        arrays among them (a Seq); a string with a lone surrogate escape names
+        no bytes and is refused. A Text
         result prints as a string when its bytes are UTF-8, otherwise as
         {\"bytes\": [...]}. It runs the VM only, not
         the Lean executors; use `firth test` to compare them. The stack is

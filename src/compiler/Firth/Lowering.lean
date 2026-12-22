@@ -12,11 +12,10 @@ and nothing else: concatenation lowers by concatenating, an empty program
 lowers to an empty sequence, and every atom maps to the single instruction
 sequence the table names.
 
-Three things the table cannot cover are refused rather than approximated,
+Two things the table cannot cover are refused rather than approximated,
 because the alternative is putting a claim into an image that the checked
 program never made:
 
-* the `unit` literal, which has no value in the v0.1 target algebra (§2);
 * a `World` value pushed as data, since the frozen kernel says the token
   compiles to nothing and it is never a target value;
 * a primitive with no entry in `standardGamma`.
@@ -59,6 +58,10 @@ inductive CompileError where
   | checkingFailed (word : String) (detail : String)
   /-- The lowered code exceeds an admission bound of the VM. -/
   | targetBoundExceeded (word : String) (detail : String)
+  /-- A primitive or a literal at a data type nested deeper than
+  `maxTypeNesting` lets the name of a primitive, or the element type of a
+  sequence value, be. -/
+  | typeTooDeep (word : String) (type : String)
   deriving Repr, BEq
 
 /-- The stable code a refusal reports on the wire. -/
@@ -72,6 +75,7 @@ def CompileError.code : CompileError → String
   | .invalidWordType .. => "firth.compile.invalid-word-type"
   | .checkingFailed .. => "firth.compile.typecheck-failed"
   | .targetBoundExceeded .. => "firth.compile.target-bound-exceeded"
+  | .typeTooDeep .. => "firth.compile.type-too-deep"
 
 /-- The word a refusal came from. -/
 def CompileError.word : CompileError → String
@@ -79,7 +83,7 @@ def CompileError.word : CompileError → String
   | .unknownWord word _ | .unknownPrimitive word _
   | .invalidName word _
   | .collidingName word _ | .invalidWordType word _
-  | .checkingFailed word _ | .targetBoundExceeded word _ => word
+  | .checkingFailed word _ | .targetBoundExceeded word _ | .typeTooDeep word _ => word
 
 /-- A deterministic message naming what was refused. -/
 def CompileError.message : CompileError → String
@@ -92,6 +96,7 @@ def CompileError.message : CompileError → String
   | .invalidWordType _ detail => s!"erased word type is not canonical: {detail}"
   | .checkingFailed _ detail => s!"kernel recheck failed: {detail}"
   | .targetBoundExceeded _ detail => s!"target admission bound exceeded: {detail}"
+  | .typeTooDeep _ type => s!"a data type nests too deep for the VM to read: {type}"
 
 private def hexDigits : Array Char :=
   #['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
@@ -151,24 +156,23 @@ def lowerLiteral (context : Context) : Literal → Except CompileError Target.Va
       if Target.isInt64 value then .ok (.int value)
       else .error (.unsupportedLiteral context.word s!"int literal exceeds the target integer: {value}")
   | .bool value => .ok (.bool value)
-  | .unit => .error (.unsupportedLiteral context.word "unit")
-  | .intSeq values =>
-      -- A sequence is the registry's primitive value `seq-int` (§2): each
-      -- element is a little-endian two's-complement 64-bit integer.
-      match values.find? (fun value => !Target.isInt64 value) with
-      | some value => .error (.unsupportedLiteral context.word
-          s!"sequence element exceeds the target integer: {value}")
-      | none => .ok (.primitiveValue Target.seqIntTag (Target.seqIntBytes values))
-  | .boolSeq values => .ok (.primitiveValue Target.seqBoolTag (Target.seqBoolBytes values))
-  | .text bytes =>
-      -- A text is the registry's primitive value `text`: its bytes.
-      .ok (.primitiveValue Target.textTag (Target.textBytes bytes))
+  | literal =>
+      -- Any other data value is one target value, whole (§2).
+      if maxTypeNesting + 1 < literal.dataType.nesting then
+        .error (.typeTooDeep context.word literal.dataType.render)
+      else if !literal.wellTyped then .error (.unsupportedLiteral context.word
+        s!"a sequence holds a value that is not of its element type: {literal.dataType.render}")
+      else if literal.inRange then .ok (.data literal)
+      else .error (.unsupportedLiteral context.word
+        s!"sequence element exceeds the target integer: {literal.firstOutOfRange.getD 0}")
 
-/-- The target runs every primitive of `standardGamma`, under the same key, so
-the compiler and the reference accept exactly the same primitives. -/
+/-- The target runs every primitive of `standardGamma`, under the same key. Any
+other key is refused, and so is one whose type nests deeper than a spelling
+may: the VM would not read it back. -/
 def lowerPrimitive (context : Context) (key : PrimKey) :
     Except CompileError (List Target.Instruction) :=
-  if (standardGamma.primitive key).isSome then .ok [.prim key]
+  if maxTypeNesting < key.nesting then .error (.typeTooDeep context.word key.render)
+  else if (standardGamma.primitive key).isSome then .ok [.prim key]
   else .error (.unknownPrimitive context.word key.surfaceName)
 
 mutual
@@ -275,7 +279,7 @@ All types have been rendered first, which refuses duplicate/unbound rows and
 unrepresentable quotation nesting before conversion to the real checker. -/
 private def recheckWords (words : List CheckedWord) : Except CompileError Unit := do
   let env : Firth.Elaborator.StackEffect.Env :=
-    { Firth.Agent.Elaborate.gammaTyping with
+    { Firth.Agent.Elaborate.kernelTyping with
       word := fun name => (words.find? (·.name == name)).map (fun word => checkingScheme word.scheme) }
   for word in words do
     match Firth.Elaborator.StackEffect.check env (checkingScheme word.scheme)

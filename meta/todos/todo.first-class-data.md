@@ -56,6 +56,13 @@ This is the value model under `todo.data-declarations-and-match`.
   Each new check and the new representation has a planted bug that its
   check rejects.
 
+- A value of a recursive declared type may be deep: a list of a million nodes,
+  built by a loop, is compared, copied, dropped, encoded, decoded, type-checked
+  and rendered on the VM without using the native stack, or the run stops with a
+  reported status. The Lean runners do not overflow on it either, or report it.
+  This lands with recursive declared types (`dec.generic-sequences` left it out
+  while every type was finite).
+
 In this step a data value holds no quotation and no linear value
 (`todo.data-holding-quotations`).
 
@@ -65,10 +72,16 @@ In this step a data value holds no quotation and no linear value
   (`dec.primitive-keys`). A primitive has one canonical spelling, whose
   grammar already covers every family above, and its typing, totality, tag
   lift and compiler agreement are proved once for each shape of primitive.
-  The registry still has the sequence operations at `Int` and `Bool` and
-  equality at `Int` and `Text` only. Open: nested values and the families at
-  every type with `slice` and `concat`; then declared types as a parameter of
-  `Γ` with the `node.*` families, the host JSON form and the examples.
+- 22 December 2026: nested values and the sequence primitives and `eq` at
+  every data type, `slice` and `concat` among them (`dec.generic-sequences`),
+  in the kernel, the compiler, the Lean target semantics and the VM; nested values
+  in case files, `--stack` and `tools/loop/firth_run.py`; and the examples of
+  a sequence of sequences and of a sequence of texts (`examples/kernel`).
+  Open: declared types as a parameter of `Γ` with the `node.*` families, their
+  host JSON form by field and case name, and the tree example. Source text has
+  no name yet for a sequence type other than `Seq Int` and `Seq Bool`, nor for
+  the primitives at other types, and a word's own type cannot name one: that is
+  the elaborator's part.
 
 ## Traceability
 

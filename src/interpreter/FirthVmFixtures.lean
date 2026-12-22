@@ -1,5 +1,6 @@
 import Firth
 import agent.Firth.Agent.WorldJson
+import compiler.Firth.Target
 
 namespace Firth.Interpreter
 
@@ -11,42 +12,37 @@ def renderHex (bytes : List UInt8) : String :=
     if value < 10 then Char.ofNat ('0'.toNat + value) else Char.ofNat ('a'.toNat + value - 10)
   String.ofList (bytes.flatMap fun byte => [digit (byte.toNat / 16), digit (byte.toNat % 16)])
 
-/-- The eight little-endian two's-complement bytes of an `i64`. Only for a
-value inside the `i64` range; `renderValue` checks that first. -/
-def int64Bytes (value : Int) : List UInt8 :=
-  let word := (value % (2 ^ 64 : Int)).toNat
-  (List.range 8).map fun index => UInt8.ofNat ((word / 256 ^ index) % 256)
-
-/-- Values in the VM's conformance grammar (`target-spec.md` §4): a sequence
-or a text is the registry value it is lowered to, `primitive:TAG:HEX`, with
-tag 2 for `Seq Int`, 3 for `Seq Bool` and 4 for `Text`. -/
+/-- Values in the VM's conformance grammar (`target-spec.md` §4): a data value
+that is not an integer or a boolean is `text:HEX` for a text's bytes, and
+otherwise `data:HEX`, its canonical encoding without the tag. An integer the
+target cannot hold is encoded all the same, as bytes no VM value has, so the
+VM's test fails on such a row. -/
 def renderValue : Value → String
   | .literal (.int value) => s!"{value}"
   | .literal (.bool value) => if value then "true" else "false"
-  | .literal .unit => "unit"
-  | .literal (.intSeq values) =>
-      -- A reference element outside `i64` has no target encoding. It is
-      -- rendered as a token no VM value matches, so that row disagrees
-      -- rather than comparing against a wrapped value.
-      if values.all fun value => -(2 ^ 63 : Int) ≤ value ∧ value < 2 ^ 63 then
-        s!"primitive:2:{renderHex (values.flatMap int64Bytes)}"
-      else "seq-int-outside-i64"
-  | .literal (.boolSeq values) =>
-      s!"primitive:3:{renderHex (values.map fun value => if value then 1 else 0)}"
-  | .literal (.text bytes) => s!"primitive:4:{renderHex bytes}"
+  | .literal (.text bytes) => s!"text:{renderHex bytes}"
+  | .literal literal =>
+      let bytes := Firth.Compiler.Target.putData
+        (Firth.Compiler.Target.putType .empty literal.dataType) literal
+      s!"data:{renderHex bytes.data.toList}"
   | .quotation _ usage => if usage == .many then "quotation-many" else "quotation-linear"
   | .world _ => "world"
 
-/- Hand-written checks of the `i64` guard. 2^63 - 1 is the bytes 7f ff .. ff,
-little-endian, and -2^63 is 80 00 .. 00; one past either end has no
-encoding. -/
-#guard renderValue (.literal (.intSeq [2 ^ 63])) == "seq-int-outside-i64"
-#guard renderValue (.literal (.intSeq [-(2 ^ 63) - 1])) == "seq-int-outside-i64"
-#guard renderValue (.literal (.intSeq [1, 2 ^ 63])) == "seq-int-outside-i64"
-#guard renderValue (.literal (.intSeq [2 ^ 63 - 1])) == "primitive:2:ffffffffffffff7f"
-#guard renderValue (.literal (.intSeq [-(2 ^ 63)])) == "primitive:2:0000000000000080"
-#guard renderValue (.literal (.intSeq [1, -1])) ==
-  "primitive:2:0100000000000000ffffffffffffffff"
+/- Hand-written checks of the encoding (`target-spec.md` §2): the type, then
+the value. A type is 0 for `Int`, 1 for `Bool`, 2 for `Unit`, 3 for `Text`,
+and 4 and the element type for a sequence; an integer is zigzag and then
+seven bits a byte, low bits first; a text and a sequence begin with a
+length. -/
+#guard renderValue (.literal .unit) == "data:0200"
+#guard renderValue (.literal (.text [104, 105])) == "text:6869"
+#guard renderValue (.literal (.intSeq [])) == "data:040000"
+#guard renderValue (.literal (.intSeq [1, -1, 64])) == "data:04000302018001"
+#guard renderValue (.literal (.boolSeq [true, false])) == "data:0401020100"
+#guard renderValue (.literal (.seq .text [.text [97], .text []])) == "data:040302016100"
+#guard renderValue (.literal (.seq (.seq .int) [.intSeq [1], .intSeq []])) == "data:04040002010200"
+-- 2^63 - 1 is the last value of nine full groups and a 1; 2^63 needs a 2 there.
+#guard renderValue (.literal (.intSeq [2 ^ 63 - 1])) == "data:040001feffffffffffffffff01"
+#guard renderValue (.literal (.intSeq [2 ^ 63])) == "data:04000180808080808080808002"
 
 def renderStack (stack : Stack) : String :=
   String.intercalate "," (stack.reverse.map renderValue)
@@ -55,10 +51,7 @@ mutual
 def renderAtom : Atom → String
   | .lit (.int value) => s!"pushi:{value}"
   | .lit (.bool value) => s!"pushb:{value}"
-  | .lit .unit => "pushu"
-  | .lit (.intSeq values) => s!"pushv:{renderValue (.literal (.intSeq values))}"
-  | .lit (.boolSeq values) => s!"pushv:{renderValue (.literal (.boolSeq values))}"
-  | .lit (.text bytes) => s!"pushv:{renderValue (.literal (.text bytes))}"
+  | .lit literal => s!"pushv:{renderValue (.literal literal)}"
   | .push value => s!"pushv:{renderValue value}"
   | .quotation body => s!"pushq:[{renderProgram body}]"
   | .dup => "dup"
@@ -194,6 +187,51 @@ def main : IO Unit := do
     { stack := [], program := .cons (.lit (.text [0, 255])) (one (.prim (.text .toBytes))) }
   emit "text-from-bytes" "-" "2" emptyDictionary
     { stack := [], program := .cons (.lit (.intSeq [104, 105])) (one (.prim (.text .fromBytes))) }
+  -- Each operation of a sequence at five element types, on operands pushed as
+  -- literals, and equality at the types it was added for. The third
+  -- field is a sequence's items and the fourth is one item more.
+  let onLiterals (key : PrimKey) (operands : List Literal) : Program :=
+    operands.foldr (fun literal rest => .cons (.lit literal) rest) (one (.prim key))
+  let families : List (String × DataType × List Literal × Literal) :=
+    [("int", .int, [.int 7, .int (-8), .int 9], .int (2 ^ 63 - 1)),
+     ("bool", .bool, [.bool true, .bool true, .bool false], .bool false),
+     ("unit", .unit, [.unit, .unit, .unit], .unit),
+     ("text", .text, [.text hello, .text [], .text [255]], .text [0]),
+     ("seq-int", .seq .int, [.intSeq [1, 2], .intSeq [], .intSeq [-(2 ^ 63)]], .intSeq [3])]
+  for (name, element, items, other) in families do
+    let sequence := Literal.seq element items
+    let row (op : String) (key : PrimKey) (operands : List Literal) :=
+      emit s!"seq-{op}-{name}" "-" s!"{operands.length + 1}" emptyDictionary
+        { stack := [], program := onLiterals key operands }
+    row "empty" (.seq .empty element) []
+    row "len" (.seq .len element) [sequence]
+    row "at" (.seq .at element) [sequence, .int 0]
+    row "set" (.seq .set element) [sequence, .int 1, other]
+    row "push" (.seq .push element) [sequence, other]
+    row "slice" (.seq .slice element) [sequence, .int 1, .int 3]
+    row "slice-empty" (.seq .slice element) [sequence, .int 3, .int 3]
+    row "concat" (.seq .concat element) [sequence, .seq element [other]]
+    row "eq" (.eq (.seq element)) [sequence, sequence]
+    row "eq-not" (.eq (.seq element)) [sequence, .seq element [other]]
+  emit "eq-bool" "-" "3" emptyDictionary
+    { stack := [], program := onLiterals (.eq .bool) [.bool true, .bool false] }
+  emit "eq-unit" "-" "3" emptyDictionary
+    { stack := [], program := onLiterals (.eq .unit) [.unit, .unit] }
+  -- A row is taken out of a kept sequence and changed: the sequence still has
+  -- the old one. `[[1, 2], [3]] dup 0 seq.at[Seq(Int)] 0 9 seq.set[Int]`
+  emit "seq-set-taken-element" "-" "7" emptyDictionary
+    { stack := [], program :=
+        .cons (.lit (.seq (.seq .int) [.intSeq [1, 2], .intSeq [3]])) <| .cons .dup <|
+        .cons (.lit (.int 0)) <| .cons (.prim (.seq .at (.seq .int))) <|
+        .cons (.lit (.int 0)) <| .cons (.lit (.int 9)) <| one (.prim (.seq .set .int)) }
+  -- The same row is put in a sequence twice and then changed on the stack:
+  -- `[1] seq.empty[Seq(Int)] pick 1 push pick 1 push swap 5 seq.push[Int]`
+  emit "seq-push-shared-element" "-" "9" emptyDictionary
+    { stack := [], program :=
+        .cons (.lit (.intSeq [1])) <| .cons (.prim (.seq .empty (.seq .int))) <|
+        .cons (.pick 1) <| .cons (.prim (.seq .push (.seq .int))) <|
+        .cons (.pick 1) <| .cons (.prim (.seq .push (.seq .int))) <|
+        .cons .swap <| .cons (.lit (.int 5)) <| one (.prim (.seq .push .int)) }
   -- Each I/O primitive, on a world with something of everything, and the
   -- outcomes a flag reports. There are no fault rows, as above.
   let b (text : String) : Firth.World.Bytes := text.toUTF8.data.toList

@@ -1,5 +1,6 @@
 import Lean.Data.Json
 import agent.Firth.Agent.JsonMembers
+import agent.Firth.Agent.DataJson
 import agent.Firth.Agent.WorldJson
 import compiler.Firth.TargetSemantics
 
@@ -44,7 +45,7 @@ open Firth.Compiler.Target
 open Firth.Compiler.TargetSemantics
 
 /-- The `gamma_version` the request states, as the VM's adapter checks it. -/
-def gammaVersion : String := "0.13"
+def gammaVersion : String := "0.14"
 
 /-- The target registry version (`GAMMA_VERSION` in the VM). -/
 def targetGammaVersion : Nat := Target.registryVersion
@@ -127,6 +128,13 @@ private def hexBytes (context : String) (text : String) : Except String ByteArra
     | [_], _ => err s!"{context}: odd-length hex"
   pure ⟨← go text.toList #[]⟩
 
+/-- A data value in its portable form, as a target value. Its integers must be
+`i64`. -/
+private def decodeLiteral (context : String) (json : Json) : Except String Value := do
+  let literal ← Firth.Agent.decodeLiteral context json
+  if !literal.inRange then err s!"{context}: integer outside the signed 64-bit range"
+  pure (writeLiteral literal)
+
 private def decodeList {α : Type} (decode : Json → Except String α) :
     List Json → Except String (List α)
   | [] => pure []
@@ -155,10 +163,15 @@ mutual
         let values ← object context value ["kind", "tag", "bytes"]
         let tag ← nat s!"{context}.tag" (← required context "tag" values)
         let text ← str s!"{context}.bytes" (← required context "bytes" values)
-        let bytes ← hexBytes s!"{context}.bytes" text
-        if !canonicalSeq tag bytes then
-          err s!"{context}: the bytes are not the canonical ones of a value with this tag"
-        pure (.primitiveValue tag bytes)
+        -- Data is a `literal`, whose reader checks it against its type. The one
+        -- registry value left is the opaque linear one (`LINEAR_TAG` in the VM).
+        if tag != 1 then err s!"{context}: no value of the registry has the tag {tag}"
+        pure (.primitiveValue tag (← hexBytes s!"{context}.bytes" text))
+    | "literal" =>
+        let values ← object context value ["kind", "literal"]
+        match ← decodeLiteral context (← required context "literal" values) with
+        | .data literal => pure (.data literal)
+        | _ => err s!"{context}: an integer or a boolean operand is written with its own kind"
     | _ => err s!"{context}: unknown value kind"
 
   /-- One quotation object: code, captures, and one unconsumed flag per
@@ -274,40 +287,14 @@ def programImage (program : Json) : Except String ByteArray := do
   let program ← object "target_program" program ["format_version", "entry", "words"]
   pure (encodeImage (← decodeProgramWords program))
 
-/-- A portable initial-stack value (`adapter_reference_value`). Sequences are
-the primitive values of §2 with their canonical bytes. -/
+/-- A portable initial-stack value (`adapter_reference_value`). -/
 private def decodeInitial (value : Json) : Except String Value := do
   let context := "request.initial_stack"
   let values ← fields context value
   match ← str s!"{context}.kind" (← required context "kind" values) with
   | "literal" =>
       let values ← object context value ["kind", "literal"]
-      let literal := ← required context "literal" values
-      let members ← fields context literal
-      match ← str s!"{context}.type" (← required context "type" members) with
-      | "int" =>
-          let members ← object context literal ["type", "value"]
-          pure (.int (← int64 s!"{context}.value" (← required context "value" members)))
-      | "bool" =>
-          let members ← object context literal ["type", "value"]
-          pure (.bool (← bool s!"{context}.value" (← required context "value" members)))
-      | "seq-int" =>
-          let members ← object context literal ["type", "value"]
-          let items ← array s!"{context}.value" (← required context "value" members)
-          let numbers ← decodeList (int64 s!"{context}.value") items
-          pure (.primitiveValue seqIntTag (seqIntBytes numbers))
-      | "seq-bool" =>
-          let members ← object context literal ["type", "value"]
-          let items ← array s!"{context}.value" (← required context "value" members)
-          let flags ← decodeList (bool s!"{context}.value") items
-          pure (.primitiveValue seqBoolTag (seqBoolBytes flags))
-      | "text" =>
-          let members ← object context literal ["type", "value"]
-          let bytes ← Firth.Agent.decodeTextJson s!"{context}.value"
-            (← required context "value" members)
-          pure (.primitiveValue textTag (textBytes bytes))
-      | "unit" => err s!"{context}: the unit literal has no v0.1 target representation"
-      | _ => err s!"{context}: unknown literal type"
+      decodeLiteral context (← required context "literal" values)
   | "quotation" =>
       err s!"{context}: a kernel quotation must be lowered by the compiler before execution"
   | "world" => err s!"{context}: a world is supplied in the request's world member, not on the stack"
@@ -364,6 +351,9 @@ private def hex (bytes : ByteArray) : String := Digest.toHex bytes
 private def jsonInt (value : Int) : Json := Json.num (JsonNumber.fromInt value)
 private def jsonNat (value : Nat) : Json := jsonInt value
 
+private def literalJson (literal : Firth.Interpreter.Literal) : Json :=
+  Json.mkObj [("kind", "literal"), ("literal", Firth.Agent.literalJson literal)]
+
 private def jsonObject (members : List (String × Json)) : Json := Json.mkObj members
 
 mutual
@@ -377,6 +367,7 @@ mutual
     | .quotation code captures consumed => quotationJson code captures consumed
     | .primitiveValue tag value =>
         jsonObject [("kind", "primitive"), ("tag", jsonNat tag), ("bytes", hex value)]
+    | .data literal => literalJson literal
     | .world _ => jsonObject [("kind", "world")]
 
   /-- The quotation members that follow the value envelope: body, capture
@@ -416,23 +407,15 @@ mutual
 
 end
 
-private def literalJson (type : String) (value : Json) : Json :=
-  jsonObject [("kind", "literal"), ("literal", jsonObject [("type", type), ("value", value)])]
-
-/-- A stack value as the VM's `value_json` renders it: scalars, the two
-sequence types and text as portable literals, a quotation with its usage and canonical
+/-- A stack value as the VM's `value_json` renders it: every data
+value as a portable literal, a quotation with its usage and canonical
 body digest. -/
 private def stackValueJson : Value → Json
   | .primitiveValue tag bytes =>
-      if tag == seqIntTag && bytes.size % 8 == 0 then
-        literalJson "seq-int" (Json.arr ((decodeSeqInt bytes).map jsonInt).toArray)
-      else if tag == seqBoolTag then
-        literalJson "seq-bool" (Json.arr ((bytes.data.toList.map fun byte => Json.bool (byte == 1)).toArray))
-      else if tag == textTag then
-        literalJson "text" (Firth.Agent.textJson bytes.data.toList)
-      else jsonObject [("kind", "primitive"), ("tag", jsonNat tag), ("value", hex bytes)]
-  | .int value => literalJson "int" (jsonInt value)
-  | .bool value => literalJson "bool" (Json.bool value)
+      jsonObject [("kind", "primitive"), ("tag", jsonNat tag), ("value", hex bytes)]
+  | .int value => literalJson (.int value)
+  | .bool value => literalJson (.bool value)
+  | .data literal => literalJson literal
   | .bytes value => jsonObject [("kind", "bytes"), ("value", hex value)]
   | .quotation code captures consumed =>
       let header : List (String × Json) :=

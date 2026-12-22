@@ -366,8 +366,8 @@ private def runTamperedTests : IO Unit := do
 
 /-- The language has none yet, so two are added here: `prim seq.at` at any
 element type, and `prim seq.empty`, whose type only what follows can say.
-An instance is checked again under the source name of its key, `seq-int.at`
-for `seq.at[Int]`, which the language has at the same type. -/
+An instance is checked again under its key, which `seq.at` has at `Int` and
+`Bool` and `seq.empty` at `Int`. -/
 private def runPrimitiveTests : IO Unit := do
   let at_ (type : AType) : Scheme :=
     { rowVariables := ["ρ"], input := .snoc (.snoc (.row (.rigid "ρ")) (seq type)) int
@@ -376,7 +376,10 @@ private def runPrimitiveTests : IO Unit := do
     { rowVariables := ["ρ"], input := .row (.rigid "ρ"), output := .snoc (.row (.rigid "ρ")) (seq type) }
   let env : Env := { typing with primitive := fun
     | "seq.at" => some { at_ (.var "T") with typeVariables := ["T"] }
+    | "seq.at[Int]" => some (at_ int)
+    | "seq.at[Bool]" => some (at_ boolean)
     | "seq.empty" => some { empty (.var "T") with typeVariables := ["T"] }
+    | "seq.empty[Int]" => some (empty int)
     | name => typing.primitive name }
   let erasure : EffectEnv := { Elaborate.gammaErasure with primitive := fun
     | "seq.at" => some { input := [.many, .many], output := [.many], rowPreserving := true }
@@ -394,6 +397,17 @@ private def runPrimitiveTests : IO Unit := do
          ("n", ["seq.empty[Int]"])] "each primitive at its type"
   | .ok _ => fail "one file was expected"
   | .error reports => fail s!"generic primitives were refused: {repr reports}"
+  -- An instance is rechecked under the name it was given: this environment has
+  -- no `seq-int.at` to find instead.
+  let spelled : Env := { env with
+    primitive := fun callee => if callee.startsWith "seq-" then none else env.primitive callee }
+  match built (main? (": first (forall ρ T; ρ xs:Seq T -- ρ x:T) 0 prim seq.at ;\n" ++
+      ": m (forall ρ; ρ xs:Seq Int -- ρ x:Int) first ;")) spelled erasure with
+  | .ok [(_, program)] =>
+      expectEq (program.words.map fun word => (word.name, primitives word.program))
+        [("first[Int]", ["seq.at[Int]"]), ("m", [])] "a primitive found by its key"
+  | .ok _ => fail "one file was expected"
+  | .error reports => fail s!"a primitive known only by its key was refused: {repr reports}"
   match built (main? ": m (forall ρ; ρ -- ρ) prim seq.empty drop ;") env erasure with
   | .error [report] =>
       expectEq report

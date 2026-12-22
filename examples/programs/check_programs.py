@@ -53,7 +53,7 @@ def main() -> int:
             print(f"FAIL {label}: expected {case['expect_error']}, but it ran")
             failures += 1
             continue
-        stack = [value["literal"]["value"] for value in observation["stack"]]
+        stack = gate.plain_values(observation["stack"])
         if case.get("expect_trap") is not None:
             print(f"ok   {label} -> both hosts trapped with {observation['trap']}")
             continue

@@ -107,15 +107,14 @@ theorem step_unchecked {dictionary : Dictionary} {costs : CostTable} {config nex
                     rw [← h, ← (checkedInt_eq_some.mp computed).2]
                     rfl
             | .literal (.bool _) :: second :: _ | .literal .unit :: second :: _
-            | .literal (.intSeq _) :: second :: _ | .literal (.boolSeq _) :: second :: _
+            | .literal (.seq _ _) :: second :: _
             | .literal (.text _) :: second :: _ =>
                 cases second with
                 | literal literal => cases literal <;> cases h
                 | _ => cases h
             | [] | [_] | .quotation .. :: _ :: _ | .world _ :: _ :: _
             | .literal (.int _) :: .literal (.bool _) :: _ | .literal (.int _) :: .literal .unit :: _
-            | .literal (.int _) :: .literal (.intSeq _) :: _
-            | .literal (.int _) :: .literal (.boolSeq _) :: _
+            | .literal (.int _) :: .literal (.seq _ _) :: _
             | .literal (.int _) :: .literal (.text _) :: _
             | .literal (.int _) :: .quotation .. :: _ | .literal (.int _) :: .world _ :: _ => cases h
           · simpa only [step, uncheckedGamma, if_neg add] using h

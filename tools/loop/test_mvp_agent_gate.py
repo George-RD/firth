@@ -55,7 +55,7 @@ def contract_tables() -> dict[str, object]:
     }
     return {
         "gamma": {
-            "version": "0.13",
+            "version": "0.14",
             "primitives": ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "io.read-line", "io.read-all", "io.write-out", "io.write-err", "io.arg-count", "io.arg", "io.read-file", "io.write-file"],
             "primitive": {name: {"effect": "declared"} for name in ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "io.read-line", "io.read-all", "io.write-out", "io.write-err", "io.arg-count", "io.arg", "io.read-file", "io.write-file"]},
         },
@@ -461,7 +461,8 @@ class ExecutionWiringTests(unittest.TestCase):
     def test_input_values_distinguish_booleans_from_integers(self) -> None:
         encoded = self.gate.initial_values([True, 1])
         self.assertEqual([value["literal"]["type"] for value in encoded], ["bool", "int"])
-        for values in (["\ud800"], [{"bytes": [256]}], [-2**63 - 1], [2**63], [None], [1.0], {}):
+        for values in (["\ud800"], [{"bytes": [256]}], [-2**63 - 1], [2**63], [1.0], [[1, True]], [[[1], ["a"]]],
+                       [[[1], 2]], [[[2**63]]], {}):
             with self.subTest(values=values), self.assertRaises(self.gate.GateError):
                 self.gate.initial_values(values)
 
@@ -470,6 +471,58 @@ class ExecutionWiringTests(unittest.TestCase):
         self.assertEqual([value["literal"] for value in encoded], [
             {"type": "int", "value": -2**63}, {"type": "int", "value": 2**63 - 1},
             {"type": "seq-int", "value": [-1, 0, 1]}])
+
+    def test_nested_input_values(self) -> None:
+        """The cases of `dataValues` in src/agent/FirthCliTest.lean."""
+        rows = ("Seq", ("Seq", "Int"))
+        for value, declared, literal in (
+                ([[], [1]], None, {"type": "seq", "element": "Seq(Int)", "value": [[], [1]]}),
+                ([[], [[], [True]]], None,
+                 {"type": "seq", "element": "Seq(Seq(Bool))", "value": [[], [[], [True]]]}),
+                (["hi", {"bytes": [104]}, {"bytes": [255]}], None,
+                 {"type": "seq", "element": "Text", "value": ["hi", "h", {"bytes": [255]}]}),
+                ([None], None, {"type": "seq", "element": "Unit", "value": [None]}),
+                (None, None, {"type": "unit"}),
+                ([], None, {"type": "seq-int", "value": []}),
+                ([], rows, {"type": "seq", "element": "Seq(Int)", "value": []}),
+                ([1], rows, {"type": "seq-int", "value": [1]})):
+            with self.subTest(value=value, declared=declared):
+                encoded = self.gate.initial_values([value], [declared])
+                self.assertEqual(encoded, [{"kind": "literal", "literal": literal}])
+                self.gate.validate_portable_stack(encoded, "round trip")
+                observed = self.gate.literal_types(encoded)
+                self.assertEqual(self.gate.initial_values([value], observed), encoded)
+        deepest: list = []
+        for _ in range(32):
+            deepest = [deepest]
+        self.gate.validate_portable_stack(self.gate.initial_values([deepest]), "deepest")
+        with self.assertRaises(self.gate.GateError):
+            self.gate.initial_values([[deepest]])
+
+    def test_malformed_nested_results_are_refused(self) -> None:
+        for literal, reason in (
+                ({"type": "seq", "element": "Text", "value": ["a", 1]}, "Text payload"),
+                ({"type": "seq", "element": "Seq(Int)", "value": [[1], [True]]}, "integer payload"),
+                ({"type": "seq", "element": "Seq(Int)", "value": [1]}, "must be an array"),
+                ({"type": "seq", "element": "Unit", "value": [0]}, "must be null"),
+                ({"type": "seq", "value": []}, "not the spelling of a type"),
+                ({"type": "seq", "element": "Seq Int", "value": []}, "not the spelling of a type"),
+                ({"type": "seq", "element": "Int", "value": [1]}, "is written seq-int"),
+                ({"type": "unit", "value": None}, "envelope"),
+                ({"type": "seq-int", "element": "Int", "value": [1]}, "envelope"),
+                ({"type": "seq", "element": "Text", "value": [{"bytes": [104]}]}, "UTF-8")):
+            with self.subTest(literal=literal), self.assertRaisesRegex(self.gate.GateError, reason):
+                self.gate.validate_portable_stack([{"kind": "literal", "literal": literal}], "result")
+
+    def test_an_empty_array_takes_the_declared_type(self) -> None:
+        item = {"kind": "base", "name": "Seq (Seq Text)", "usage": "many"}
+        elaboration = {"erased_word_types": [
+            {"word": "w", "type": {"input": {"row": None, "items": [item]}}}]}
+        stack = self.gate.initial_values([[[]]])
+        self.gate.validate_initial_stack(elaboration, "w", stack)
+        self.assertEqual(stack[0]["literal"], {"type": "seq", "element": "Seq(Text)", "value": [[]]})
+        with self.assertRaisesRegex(self.gate.GateError, r"gives `Seq \(Seq Int\)`"):
+            self.gate.validate_initial_stack(elaboration, "w", self.gate.initial_values([[[1]]]))
 
     def test_multiword_rebuild_preserves_entry_dictionary_and_markers(self) -> None:
         main = {"name": "main", "checking_state": "checked", "proof_state": "available",

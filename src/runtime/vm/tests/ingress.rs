@@ -2,8 +2,8 @@
 //! All probes use public crate APIs, including when the VM is built no_std.
 
 use firth_vm::{
-    ExecutionOutcome, Image, Instruction, Op, Operand, Quotation, TEXT_TAG, Value, VmError,
-    WordEntry, body_digest, decode, default_registry, encode_image, evidence_digest, execute,
+    ExecutionOutcome, Image, Instruction, Op, Operand, Quotation, Value, VmError, WordEntry,
+    body_digest, decode, default_registry, encode_image, evidence_digest, execute,
     execute_diagnostic, execute_diagnostic_entry, execute_diagnostic_with_stack,
     execute_report_entry, execute_report_with_stack, execute_with_fuel, seal_image,
 };
@@ -201,19 +201,13 @@ fn initial_stack_bytes_are_bounded_even_without_instructions() {
 
 #[test]
 fn an_initial_text_one_byte_over_the_limit_is_bounded() {
-    // A `Text` (tag 4) is measured by its bytes like any registry value:
+    // A `Text` is measured by its bytes:
     // one byte over the limit is refused, and half the limit is accepted.
     assert_stack_rejected(
-        vec![Value::PrimitiveValue {
-            tag: TEXT_TAG,
-            bytes: vec![b'a'; BYTES + 1],
-        }],
+        vec![Value::Text(vec![b'a'; BYTES + 1])],
         VmError::LengthLimit,
     );
-    let half = vec![Value::PrimitiveValue {
-        tag: TEXT_TAG,
-        bytes: vec![b'a'; BYTES / 2],
-    }];
+    let half = vec![Value::Text(vec![b'a'; BYTES / 2])];
     assert!(execute_report_with_stack(&image(vec![]), half, 0, &default_registry()).is_ok());
 }
 

@@ -96,10 +96,7 @@ fn measure_word(word: &WordEntry, size: &mut usize) -> Result<(), VmError> {
 fn measure_value(value: &Value, depth: usize, size: &mut usize) -> Result<(), VmError> {
     measure_add(size, 1)?;
     match value {
-        Value::Int(value) => {
-            let zigzag = ((*value as u64) << 1) ^ ((*value >> 63) as u64);
-            measure_add(size, unsigned_size(zigzag))
-        }
+        Value::Int(value) => measure_signed(*value, size),
         Value::Bool(_) | Value::World => {
             measure_add(size, usize::from(matches!(value, Value::Bool(_))))
         }
@@ -108,6 +105,19 @@ fn measure_value(value: &Value, depth: usize, size: &mut usize) -> Result<(), Vm
         Value::PrimitiveValue { tag, bytes } => {
             measure_add(size, unsigned_size(*tag))?;
             measure_bytes(bytes.len(), size)
+        }
+        // Checked here, before the encoding, which is only of data that is
+        // well formed.
+        Value::Seq(sequence) if !sequence.well_formed() => Err(VmError::InvalidLiteralEncoding),
+        Value::Seq(sequence) => {
+            // The codes of the type: one for each `Seq`, one for what is
+            // inside.
+            measure_add(size, sequence.element().nesting() + 2)?;
+            measure_data(value, size)
+        }
+        Value::Unit | Value::Text(_) => {
+            measure_add(size, 1)?;
+            measure_data(value, size)
         }
     }
 }

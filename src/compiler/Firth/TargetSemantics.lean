@@ -67,13 +67,13 @@ open Firth.Compiler.Target
 /-! ## Ownership -/
 
 mutual
-/-- Whether a value is linear: `World`, a primitive value the registry does
-not declare `many`, or a quotation owning a linear capture (§2). -/
+/-- Whether a value is linear: `World`, a primitive value, or a quotation
+owning a linear capture (§2). -/
 def linearValue : Value → Bool
   | .quotation _ captures _ => linearValues captures
-  | .primitiveValue tag _ => !(tag == seqIntTag || tag == seqBoolTag || tag == textTag)
+  | .primitiveValue .. => true
   | .world _ => true
-  | .int _ | .bool _ | .bytes _ => false
+  | .int _ | .bool _ | .bytes _ | .data _ => false
 
 def linearValues : List Value → Bool
   | [] => false
@@ -85,98 +85,50 @@ def owesCapture : List Value → List Bool → Bool
   | value :: values, consumed :: flags => (linearValue value && !consumed) || owesCapture values flags
   | _, _ => false
 
-/-! ## Sequences
-
-A `Seq Int` is eight little-endian two's-complement bytes per element and a
-`Seq Bool` one byte, 0 or 1, per element (§3). The primitives below read the
-elements, act on the list and write it back with `seqIntBytes` and
-`seqBoolBytes`. On canonical bytes, which are the only ones an admitted image
-or a primitive produces, that is the VM's in-place byte arithmetic. -/
-
-/-- The signed value of eight little-endian bytes. -/
-def int64OfBytes (bytes : List UInt8) : Int :=
-  let word : Nat := bytes.foldr (fun byte acc => byte.toNat + 256 * acc) 0
-  if word < 2 ^ 63 then (word : Int) else (word : Int) - 2 ^ 64
-
-/-- The elements of a `Seq Int`, eight bytes at a time. -/
-def seqIntElements : List UInt8 → List Int
-  | b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: rest =>
-      int64OfBytes [b0, b1, b2, b3, b4, b5, b6, b7] :: seqIntElements rest
-  | _ => []
-
-def decodeSeqInt (bytes : ByteArray) : List Int := seqIntElements bytes.data.toList
-
-def decodeSeqBool (bytes : ByteArray) : List Bool := bytes.data.toList.map (· == 1)
-
-/-- The bytes of a `Text`. -/
-def decodeText (bytes : ByteArray) : List UInt8 := bytes.data.toList
-
-/-- Canonical sequence and text bytes, as the VM's `canonical_primitive_bytes`.
-Any bytes are a canonical text. -/
-def canonicalSeq (tag : Nat) (bytes : ByteArray) : Bool :=
-  if tag == seqIntTag then bytes.size % 8 == 0
-  else if tag == seqBoolTag then bytes.data.toList.all (fun byte => byte == 0 || byte == 1)
-  else tag == textTag
-
-/-- A value `PUSH_LITERAL` may carry: a scalar, a canonical sequence or a
-text. -/
+/-- A value `PUSH_LITERAL` may carry: a scalar, or data that is well typed
+inside and whose integers are all `i64`. -/
 def isLiteral : Value → Bool
   | .int value => isInt64 value
   | .bool _ | .bytes _ => true
-  | .primitiveValue tag bytes => canonicalSeq tag bytes
+  | .data literal => isBoxed literal && literal.wellTyped && literal.inRange
   | _ => false
 
 /-! ## Primitives
 
 The registry the compiler can target is `standardGamma`, by key. A primitive
 is a function on data (`DataPrim`, `IoPrim`); the target reads its operands
-from their encodings, applies the function the reference interpreter applies,
+from its values, applies the function the reference interpreter applies,
 and writes the results back. So what this file says of a primitive is the
-encoding, the order in which operands are checked and the class of each trap.
+form of a value, the order in which operands are checked and the class of each trap.
 What it computes is stated once, and tested against results written by hand
 here (`TargetSemanticsExamples.lean`), in the interpreter
 (`FirthPrimitivesTest.lean`) and in the VM, which has its own code for every
-primitive.
+operation.
 
 Every primitive costs one unit, whatever number of bytes it moves
 (`todo.bulk-primitive-cost`). -/
 
 open Firth.Interpreter (DataType Literal PrimKey dataPrim ioPrim)
 
-/-- The data a target value stands for. A quotation, a `World` and a value the
-registry does not know stand for none. -/
+/-- The data a target value stands for. A quotation, a `World` and a primitive
+value stand for none. -/
 def readLiteral : Value → Option Literal
   | .int value => some (.int value)
   | .bool value => some (.bool value)
-  | .primitiveValue tag bytes =>
-      if tag == seqIntTag then some (.intSeq (decodeSeqInt bytes))
-      else if tag == seqBoolTag then some (.boolSeq (decodeSeqBool bytes))
-      else if tag == textTag then some (.text (decodeText bytes))
-      else none
+  | .data literal => some literal
   | _ => none
 
-/-- The target value of a primitive's result. `unit` has none (§2), and no
-primitive gives one. -/
-def writeLiteral : Literal → Option Value
-  | .int value => some (.int value)
-  | .bool value => some (.bool value)
-  | .unit => none
-  | .intSeq values => some (.primitiveValue seqIntTag (seqIntBytes values))
-  | .boolSeq values => some (.primitiveValue seqBoolTag (seqBoolBytes values))
-  | .text bytes => some (.primitiveValue textTag (textBytes bytes))
+/-- The target value of a primitive's result. -/
+def writeLiteral : Literal → Value
+  | .int value => .int value
+  | .bool value => .bool value
+  | literal => .data literal
 
 def readLiterals : List Value → Option (List Literal)
   | [] => some []
   | value :: values =>
       match readLiteral value, readLiterals values with
       | some literal, some literals => some (literal :: literals)
-      | _, _ => none
-
-def writeLiterals : List Literal → Option (List Value)
-  | [] => some []
-  | literal :: literals =>
-      match writeLiteral literal, writeLiterals literals with
-      | some value, some values => some (value :: values)
       | _, _ => none
 
 /-- Data above one `World`, the operands of an I/O primitive. -/
@@ -219,7 +171,7 @@ def primitiveDelta (key : PrimKey) (stack : List Value) : Option (List Value) :=
           match (ioPrim op).eval state arguments with
           | none => none
           | some (state, results) =>
-              (writeLiterals results).map (· ++ .world state :: stack.drop count)
+              some (results.map writeLiteral ++ .world state :: stack.drop count)
   | key =>
       match dataPrim key with
       | none => none
@@ -230,7 +182,7 @@ def primitiveDelta (key : PrimKey) (stack : List Value) : Option (List Value) :=
           | some arguments =>
               match primitive.eval arguments with
               | none => none
-              | some results => (writeLiterals results).map (· ++ stack.drop count)
+              | some results => some (results.map writeLiteral ++ stack.drop count)
 
 /-- The registry cost of a primitive (`kappa_vm`, §5). -/
 def primitiveCost (_key : PrimKey) : Nat := 1
@@ -607,7 +559,7 @@ mutual
 def valueWorlds : Value → List Firth.World.State
   | .world state => [state]
   | .quotation _ captures _ => stackWorlds captures
-  | .int _ | .bool _ | .bytes _ | .primitiveValue .. => []
+  | .int _ | .bool _ | .bytes _ | .data _ | .primitiveValue .. => []
 
 def stackWorlds : List Value → List Firth.World.State
   | [] => []
@@ -632,7 +584,7 @@ def machineWorlds (machine : Machine) : List Firth.World.State :=
 
 mutual
 theorem valueWorlds_of_many : ∀ {value : Value}, linearValue value = false → valueWorlds value = []
-  | .int _, _ | .bool _, _ | .bytes _, _ | .primitiveValue .., _ => by simp [valueWorlds]
+  | .int _, _ | .bool _, _ | .bytes _, _ | .primitiveValue .., _ | .data _, _ => by simp [valueWorlds]
   | .world _, h => by simp [linearValue] at h
   | .quotation _ captures _, h => by
       simp only [linearValue] at h

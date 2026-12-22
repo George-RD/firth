@@ -161,7 +161,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `offsets`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "e4da0d1e142ebb73b1e0e7f79593225c4bcb84469a4cd5a316a6ea4b135d294c"
+def bodyDigest : String := "8b298b30f877e1d3047d282e3bb26044eb03f5a87ad8669b50ad392ab6716695"
 
 /-- The erased word type the image records for `offsets`. -/
 def erasedType : String := "(forallρ;ρ--ρ,v0:SeqInt^many)"

@@ -33,15 +33,32 @@ The target value algebra is:
 
 ```text
 Value ::= Int(i64) | Bool(bool) | Bytes(bytes) | Quotation(Code[], Captures)
-        | PrimitiveValue(tag, bytes) | World
+        | PrimitiveValue(tag, bytes) | World | Data(data)
 ```
+
+`Data` holds a value of a data type that is not `Int` or `Bool`, which have
+forms of their own:
+
+```text
+data ::= unit | text(bytes) | seq(T, item*)
+item ::= Int(i64) | Bool(bool) | data
+T    ::= Int | Bool | Unit | Text | Seq(T)
+```
+
+Every item of a `seq(T, ...)` has the type `T`, and the value says what `T`
+is, so an empty sequence has one type too. Data values are `many`. Their types
+nest at most 33 deep, one deeper than the type in a primitive's key: the VM
+refuses a deeper one with `NestingLimit`, and a sequence with an item of
+another type with `InvalidLiteralEncoding`. How an implementation holds them,
+packed or shared, is not observable.
 
 `PrimitiveValue` is reserved for values declared by the shared primitive
 registry `Gamma`; it is not a licence for host-specific values. The initial
 registry must provide canonical serialisation and deterministic transitions.
 Linear values other than `World` are represented by the registry's tagged
-value form and are moved, never implicitly copied or dropped. Literal encoding
-can produce only `many` base values. `World` has no
+value form and are moved, never implicitly copied or dropped. The default registry
+has no `many` value in that form. Literal encoding can produce only `many`
+base values. `World` has no
 payload in the target. In the kernel its value carries the state of the
 outside (specification section 7); here that state belongs to the host the
 run was given, and the value is a marker (`WorldMarker` on the administrative
@@ -129,7 +146,7 @@ sequence.
 | `w` | `CALL_WORD name(w)` | Resolves and runs the current definition of `w`. |
 | `prim π` | `PRIM key(π)` | Applies deterministic `delta_pi` from `Gamma`, or calls the host once for an I/O primitive. |
 
-The default registry is target Gamma version 13 (adapter `gamma_version` "0.13").
+The default registry is target Gamma version 14 (adapter `gamma_version` "0.14").
 Version 1 (adapter "0.1") had integer addition as its only pure primitive, version 2
 ("0.2") added the other arithmetic and comparison primitives, version 3
 ("0.3") added sequences, version 4 made kernel integers signed, version 5
@@ -147,7 +164,10 @@ could name (`dec.world-primitives`). Value tag 1 stays registered as an opaque
 linear value that no primitive makes or takes. Version 12 added the eight I/O
 primitives (`dec.vm-host-interface`). Version 13 names a primitive by a
 structured key in place of a flat name (`dec.primitive-keys`); no
-primitive's result changed.
+primitive's result changed. Version 14 has the sequence primitives and `eq` at
+every data type, `slice` and `concat` among them, and data values in place of
+the value tags 2, 3 and 4 (`dec.generic-sequences`). No earlier primitive's
+result changed.
 
 The operand of `PRIM` is a string: the one spelling of a primitive key.
 
@@ -172,8 +192,9 @@ There are no spaces, and parentheses nest at most 32 deep. The name in `N` is
 none of `Int`, `Bool`, `Unit`, `Text`, `Seq` and `World`. Any other operand
 is a `malformed-instruction`, refused when the image is decoded and, in an
 adapter request, as an `invalid-request`. A key the registry does not have is
-well formed and an `unknown-primitive`. The grammar already has the keys of
-`todo.first-class-data`; the registry has only those in the tables below.
+well formed and an `unknown-primitive`: those are the `node` keys and every
+key with a declared type `@N`, which the grammar has for
+`todo.first-class-data`.
 
 Changing the registry bumps both versions, so an image or request tagged with an older
 registry is refused rather than run under a different one. The pure
@@ -188,31 +209,39 @@ target `i64` values:
 | `prim div` | `PRIM int.div` | `Int Int -- Int`; the Euclidean quotient `q` of `a b` (`a = b*q + r`, `0 <= r < abs(b)`), as Lean's `Int./`. A zero divisor, and `i64::MIN -1` (quotient past `i64`), are a `primitive-fault`. |
 | `prim mod` | `PRIM int.mod` | `Int Int -- Int`; the Euclidean remainder `r`, never negative, as Lean's `Int.%`. A zero divisor is a `primitive-fault`; `i64::MIN -1` gives `0`. |
 | `prim <` | `PRIM cmp.lt` | `Int Int -- Bool`. |
-| `prim =` | `PRIM eq[Int]` | `Int Int -- Bool`. |
 | `prim <=` | `PRIM cmp.le` | `Int Int -- Bool`; for `a b`, whether `a` is at most `b`. |
 | `prim >` | `PRIM cmp.gt` | `Int Int -- Bool`; for `a b`, whether `a` is greater than `b`. |
 | `prim >=` | `PRIM cmp.ge` | `Int Int -- Bool`; for `a b`, whether `a` is at least `b`. |
 | `prim and` | `PRIM bool.and` | `Bool Bool -- Bool`. |
 | `prim or` | `PRIM bool.or` | `Bool Bool -- Bool`. |
 | `prim not` | `PRIM bool.not` | `Bool -- Bool`. |
-| `prim seq-int.empty` | `PRIM seq.empty[Int]` | `-- Seq Int`. |
-| `prim seq-int.len` | `PRIM seq.len[Int]` | `Seq Int -- Int`; a length not below 2^63 is a `primitive-fault`. |
-| `prim seq-int.at` | `PRIM seq.at[Int]` | `Seq Int Int -- Int`; a negative index, or one at or past the length, is a `primitive-fault`. |
-| `prim seq-int.push` | `PRIM seq.push[Int]` | `Seq Int Int -- Seq Int`; appends at the end. |
-| `prim seq-int.set` | `PRIM seq.set[Int]` | `Seq Int Int Int -- Seq Int`; for `xs i v`, `xs` with element `i` replaced by `v`, the length unchanged. A negative index, or one at or past the length, is a `primitive-fault`. |
-| `prim seq-bool.empty` | `PRIM seq.empty[Bool]` | `-- Seq Bool`. |
-| `prim seq-bool.len` | `PRIM seq.len[Bool]` | `Seq Bool -- Int`; a length not below 2^63 is a `primitive-fault`. |
-| `prim seq-bool.at` | `PRIM seq.at[Bool]` | `Seq Bool Int -- Bool`; a negative index, or one at or past the length, is a `primitive-fault`. |
-| `prim seq-bool.push` | `PRIM seq.push[Bool]` | `Seq Bool Bool -- Seq Bool`; appends at the end. |
-| `prim seq-bool.set` | `PRIM seq.set[Bool]` | `Seq Bool Int Bool -- Seq Bool`; for `xs i b`, `xs` with element `i` replaced by `b`. A negative index, or one at or past the length, is a `primitive-fault`. |
 | `prim text.len` | `PRIM text.len` | `Text -- Int`; the number of bytes. A length not below 2^63 is a `primitive-fault`. |
 | `prim text.at` | `PRIM text.at` | `Text Int -- Int`; the byte at an index, from 0 to 255. A negative index, or one at or past the length, is a `primitive-fault`. |
 | `prim text.slice` | `PRIM text.slice` | `Text Int Int -- Text`; for `t s e`, bytes `s` up to but not including `e`. Unless `0 <= s <= e <= length`, a `primitive-fault`. |
 | `prim text.concat` | `PRIM text.concat` | `Text Text -- Text`; the lower operand's bytes, then the upper's. |
-| `prim text.eq` | `PRIM eq[Text]` | `Text Text -- Bool`; whether the bytes are equal. |
 | `prim text.lt` | `PRIM text.lt` | `Text Text -- Bool`; bytewise lexicographic order, bytes compared as 0 to 255, a proper prefix first. |
 | `prim text.to-bytes` | `PRIM text.to-bytes` | `Text -- Seq Int`; the bytes, each from 0 to 255. |
 | `prim text.from-bytes` | `PRIM text.from-bytes` | `Seq Int -- Text`; the text with these bytes. An element outside 0 to 255 is a `primitive-fault`. |
+
+The families have a primitive at each data type `T` that has no declared type
+(`@N`) in it. None of them faults except where the table says so:
+
+| Target | Effect |
+| --- | --- |
+| `PRIM eq[T]` | `T T -- Bool`; whether the two are the same value, item by item. |
+| `PRIM seq.empty[T]` | `-- Seq T`. |
+| `PRIM seq.len[T]` | `Seq T -- Int`; a length not below 2^63 is a `primitive-fault`. |
+| `PRIM seq.at[T]` | `Seq T Int -- T`; a negative index, or one at or past the length, is a `primitive-fault`. |
+| `PRIM seq.push[T]` | `Seq T T -- Seq T`; appends at the end. |
+| `PRIM seq.set[T]` | `Seq T Int T -- Seq T`; for `xs i v`, `xs` with element `i` replaced by `v`, the length unchanged. A negative index, or one at or past the length, is a `primitive-fault`. |
+| `PRIM seq.slice[T]` | `Seq T Int Int -- Seq T`; for `xs s e`, elements `s` up to but not including `e`. Unless `0 <= s <= e <= length`, a `primitive-fault`. |
+| `PRIM seq.concat[T]` | `Seq T Seq T -- Seq T`; the lower operand's elements, then the upper's. |
+
+Source has names for these: `prim =` is `eq[Int]`, `prim text.eq` is
+`eq[Text]`, and `prim seq-int.empty`, `len`, `at`, `push` and `set` are
+`seq.*[Int]`, and `prim seq-bool.*` the same at `Bool`. The others have no
+source name yet, nor has a sequence type other than `Seq Int` and `Seq Bool`
+(`todo.first-class-data`): only a kernel program can use them.
 
 Each I/O primitive takes the `World` from below its arguments and gives it back below its
 results, calls the host once and costs 1:
@@ -230,22 +259,17 @@ results, calls the host once and costs 1:
 
 Texts are bytes throughout: nothing is decoded, and `\r` is an ordinary byte.
 
-Sequences are `many` registry values. A `Seq Int` is `PrimitiveValue(2,
-bytes)` holding each element as an 8-byte little-endian two's-complement `i64`; a
-`Seq Bool` is `PrimitiveValue(3, bytes)` holding one byte, 0 or 1, per element.
-Any other byte length, or a `Seq Bool` byte other than 0 or 1, is not
-canonical and is refused. The target spells the two
-types `SeqInt` and `SeqBool`, so the compiler refuses a source type with
-either of those names. Every sequence
-primitive costs 1. A `Text` is `PrimitiveValue(4, bytes)` holding its bytes
-as they are; every byte string is canonical, whether or not it is UTF-8. It
-is `many`, and every text primitive also costs 1: the cost counts steps, not
-bytes, so a long `text.concat` costs the same as a short one
-(`todo.bulk-primitive-cost`). `PUSH_LITERAL` accepts a canonical sequence or
-a text as well as the scalar literals, so `{ 1 2 3 }` and `"abc"` each compile
-to one instruction; no other primitive value is a literal. In the
-conformance grammar a text renders as any registry value does,
-`primitive:4:` and its bytes in hexadecimal. The kernel treats an out-of-range `at` as a primitive with
+In a word's type the target spells the source types `Seq Int` and `Seq Bool`
+as `SeqInt` and `SeqBool`, so the compiler refuses a source type with either of
+those names. A text is any byte string, whether or not it is UTF-8. Every
+primitive of a sequence, of a text or of equality costs 1, at every type: the
+cost counts steps, not bytes, so a long `text.concat` costs the same as a short
+one, and so does `eq` on two values whatever their size
+(`todo.bulk-primitive-cost`). `PUSH_LITERAL` accepts any data value, so
+`{ 1 2 3 }` and `"abc"` each compile to one instruction. In the
+conformance grammar a text renders as `text:` and its bytes in hexadecimal,
+and a sequence or a unit as `data:` and the hexadecimal of its type and value
+in the encoding of §7. The kernel treats an out-of-range `at` as a primitive with
 no successor (its `faults` flag), so the progress theorem allows a stuck
 configuration only at such a primitive, and the VM traps there instead of
 returning a default.
@@ -325,7 +349,7 @@ frames use this grammar, in which braces occur in no other alphabet:
 
 ```text
 value     ::= int | "true" | "false" | "world" | "bytes:" hex
-            | "primitive:" udec ":" hex | quotation
+            | "primitive:" udec ":" hex | "text:" hex | "data:" hex | quotation
 quotation ::= "quotation:" ("many" | "linear") ":" hex64 "{" [slot {"," slot}] "}"
 slot      ::= value | "consumed"
 frames    ::= "-" | frame {";" frame}
@@ -519,7 +543,22 @@ canonical operands: names and primitive IDs are length-prefixed strings,
 capture indices and `PICK`/`ROLL` depths are unsigned integers, and nested quotation code is a vector
 of instructions followed by its capture vector. Capture state is a bitmap of
 consumed slots plus canonical slot values. `World` has the dedicated
-zero-payload value tag 5, which an image is refused for using. Trace records are vectors of
+zero-payload value tag 5, which an image is refused for using. `Data` has tag
+6, followed by the value's type and then the value at that type, so no item
+repeats a type:
+
+```text
+T ::= 0 (Int) | 1 (Bool) | 2 (Unit) | 3 (Text) | 4 T (Seq of T)
+
+value at Int   a signed integer
+value at Bool  byte 0 or 1
+value at Unit  byte 0
+value at Text  a length-prefixed byte string
+value at Seq T a count, then each item at T
+```
+
+Type byte 5 is kept for a declared type. A data value whose type is `Int` or
+`Bool` is refused, since tags 0 and 1 are their one encoding. Trace records are vectors of
 `(cost, image_version, word_name, code_digest, instruction_pointer,
 canonical_stack, canonical_frames, outcome)` records. This fixes
 cross-implementation identity while leaving Rust's in-memory layout
@@ -633,7 +672,7 @@ A quotation whose capture bitmap has a consumed bit set is refused with
 adapter: only an executing frame consumes a slot and no consumed slot is ever
 pushed back as a value. The adapter checks the same envelope on the
 `push-quote` operand path as on the value path. The JSON transport bounds
-nesting at `3 * MAX_NESTING + 8` levels, which admits every structure the
+nesting at `4 * MAX_NESTING + 11` levels, which admits every structure the
 decoder admits (32 admitted). Past that depth the transport and the decoder
 overlap, so a deeper quotation is refused by whichever sees it first and only
 the stable code differs; it decodes escaped surrogate pairs and refuses lone
@@ -794,10 +833,14 @@ counts cost as numbers. A literal quotation is held by index and a composed
 one by its code ranges and captures. Sequences, texts and quotations are
 shared by a reference count: `DUP`, `PICK`, a literal and a capture that is
 read again take constant time and copy no bytes, so reading an element or the
-length of a value the program keeps is constant time too. A primitive that
-writes to its first input (`set`, `push`, `text.concat`) does it in place when
-the value is held once, and first copies it when it is shared; `text.slice` of
-a shared text copies the slice. A capture read for the last time is moved out
+length of a value the program keeps is constant time too. The items of a
+sequence are shared in the same way, each a 16-byte slot, except that integers
+take 8 bytes and booleans 1. A primitive that
+writes to its first input (`set`, `push`, `concat`) does it in place when
+the value is held once, and first copies it when it is shared: the outer
+sequence only, since the copy shares the items. `slice` of
+a shared value copies the slice, and `eq` reads both values whole unless they are
+one shared value. A capture read for the last time is moved out
 of a quotation held once, and `IF` lets go of the branch it does not run
 before it enters the other, so a value that both branches capture is held once
 by the one that runs. Nothing a run reports depends on any of this. Its limits are options, not constants: a
@@ -807,12 +850,15 @@ value-stack budget (default `DEFAULT_PRODUCTION_MAX_STACK`, 2^22 values,
 counting values set aside by `dip`). Reaching one is a reported stop with its
 own status (`step-limit`, `frame-limit` or `stack-limit`) and the stack before
 the instruction that would have passed it, not a trap. The default stack
-budget is 96 MiB of slots at its final size; a run measured to the
-`stack-limit` stop at 4,194,304 values peaked at about 100 MB resident, and at
-about 400 MB when the report writes the final stack out.
+budget is 64 MiB of slots at its final size; a run measured to the
+`stack-limit` stop at 4,194,304 values peaked at about 68 MB resident, and at
+about 360 MB when the report writes the final stack out.
 
 The values of a report share nothing, so writing out a stack of many copies of
-one value can need far more memory than the run did. `firth-vm exec` reads the
+one value can need far more memory than the run did, and so can one sequence
+that holds the same item many times: 32 steps of `dup` and `push` at growing
+types make a small value with 2^32 items written out. `eq` of two such values
+that are not one shared value takes time in proportion to that size. `firth-vm exec` reads the
 stack only of a run that completes, and asks for no other
 (`execute_production_program`).
 
@@ -829,14 +875,14 @@ process instead of stopping with a status:
   way).
 - A report that writes its stack out (`vm-run`, `execute_production`) can
   exhaust memory after the run has ended. `dup` of a 100,000-element sequence
-  in a loop reaches `stack-limit` at about 100 MB resident (measured through
+  in a loop reaches `stack-limit` at about 72 MB resident (measured through
   `execute_production_program`), but the stack it stops with is 3.4 TB written
   out.
 - Deeply nested values exhaust the native stack when they are written out.
   Building, sharing and dropping a nested quotation does not use it, but
   turning one into a `Value`, and dropping that, recurses over its nesting. So
   `main: pushi:1 word:q; q: quote word:q` stops with `step-limit` after
-  1,000,000 steps through `execute_production_program` (measured, about 120 MB
+  1,000,000 steps through `execute_production_program` (measured, about 104 MB
   resident), and through `execute_production` aborts with a native stack
   overflow after 40,000 on the 8 MiB main thread (measured). In a release build the conformance executor finishes
   the same input with `fuel-exhausted` at both budgets (measured; about
@@ -859,9 +905,9 @@ kept for undo, which is a reference count each, unless that count alone would
 make a handler copy what it writes to: a default primitive that writes to a
 value held once is guarded instead (an index outside the sequence is found,
 and room for a push reserved, before the handler takes its inputs). `text.at`
-has the index guard, `text.slice` a range guard
-(`0 <= start <= end <= length`), `text.concat` reserves room for the upper
-text in the lower one, and the length primitives, `eq[Text]` and `text.lt` cannot
+has the index guard, `slice` a range guard
+(`0 <= start <= end <= length`), `concat` reserves room for the upper
+value in the lower one, and the length primitives, `eq` and `text.lt` cannot
 fail. It reports no frames and no trace, and a trap
 found when a frame or the run ends (an unconsumed linear capture or a linear
 value left on the stack) carries no location. An allocation failure is
