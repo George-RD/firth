@@ -21,10 +21,8 @@ refused as unknown too.
 An optional member `world` states the outside in the reference runner's form
 (`Firth.Agent.worldJson`). The `initial_stack` must then be empty, and the
 entry starts with that `World` alone. The response member `world_observation`
-holds the state of every `World` the run left, none for a run without one. It
-also holds none when an `if` faults because a branch captured the `World`,
-where the VM still reports the state (`machineWorlds`); no typed program does
-that. A `World` on a reported stack shows as `{"kind":"world"}`, without its state.
+holds the state of every `World` the run left, none for a run without one
+(`machineWorlds` on a trap). A `World` on a reported stack shows as `{"kind":"world"}`, without its state.
 
 The response keeps the VM's member names and value shapes for `request_id`,
 `status`, `stack`, `cost`, `trap` and `trap_subcode`. The VM's `cost` reports

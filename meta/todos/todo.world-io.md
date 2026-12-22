@@ -121,10 +121,6 @@ The work lands in five stages; this todo stays open until the last.
   a `World` the reference runner answers `success` with no world left, and the
   VM `resource-fault` with the `World` still there. Tests pin both
   (`FirthReferenceRunTest.lean`, `world-drop` in `tests_production.rs`).
-  The Lean target runner and the VM differ in one known case, also ill-typed:
-  when `if` faults because a branch captured the `World`, the VM's
-  `world_observation` holds the state and the Lean runner's is empty. If such
-  images are compared at all, the Lean fault must keep the branches.
 
 - The reference's cost with a large `World` is `todo.reference-world-cost`.
 - The linearity theorems reach the I/O primitives under `defaultGamma`'s names

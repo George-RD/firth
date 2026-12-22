@@ -36,7 +36,8 @@ interpreter's run does with it (`WorldRun`; false of any `S` without one):
   used inside a quotation run by `call` or `dip`, or an explicit `quote`. An
   `if` branch, and so the body of a recursive loop, cannot capture the
   `World`, because the typing asks for `many` branches and the target faults
-  on a linear one. It takes the `World` from the stack, which is covered.
+  on a linear one. It takes the `World` from the stack, which is covered
+  unless the branch itself quotes it there.
 
 The interpreter runs under `int64Gamma`, the reference runner's registry,
 which faults wherever the target traps on an integer result outside i64, the
