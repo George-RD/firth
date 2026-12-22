@@ -221,7 +221,7 @@ fn run_primitive(
     let old_len = machine.stack.len();
     let old_stack = machine.stack.clone();
     let mut context = PrimitiveContext {
-        stack: &mut machine.stack,
+        stack: ContextStack::Conformance(&mut machine.stack),
     };
     let result = handler(&mut context).map_err(|error| match error {
         VmError::StackFault

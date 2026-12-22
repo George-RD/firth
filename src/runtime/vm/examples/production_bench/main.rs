@@ -3,8 +3,8 @@
 //! `cargo run --release --example production_bench` runs the built-in set:
 //! a scalar loop, an insertion sort, a sieve and a sequence sum (see
 //! `programs.rs`), each checked against its independently computed result,
-//! and, for `set`, `push` and a copying read on a sequence of 1e3 to 1e6
-//! elements, the bytes copied per iteration (`ProductionReport::copied_bytes`,
+//! and, for `set`, `push`, a read of a sequence that is kept and a `set` on a
+//! copy of one, on a sequence of 1e3 to 1e6 elements, the bytes copied per iteration (`ProductionReport::copied_bytes`,
 //! deterministic) and the time per iteration (measured, noisy). Kernel steps
 //! a second count executed instructions (`steps`) over execution time;
 //! loading and checking the image is not timed.
@@ -149,8 +149,8 @@ fn per_operation(body: &str, size: i64, count: i64) -> (u64, Option<f64>) {
 
 fn requests(paths: &[String]) {
     let registry = default_registry();
-    println!("| request | steps | production | conformance |");
-    println!("|---|---:|---:|---:|");
+    println!("| request | steps | bytes copied | production | conformance |");
+    println!("|---|---:|---:|---:|---:|");
     for path in paths {
         let text = std::fs::read_to_string(path).expect("readable request");
         let request = decode_vm_run_request(&text).expect("valid request");
@@ -197,7 +197,9 @@ fn requests(paths: &[String]) {
             (ExecutionOutcome::Complete(_), _) => String::from("complete"),
         };
         println!(
-            "| {path} | {steps} | {} M/s ({:?}) | {conformance} |",
+            "| {path} | {steps} | {} | {:.1} ms {} M/s ({:?}) | {conformance} |",
+            report.copied_bytes,
+            time.as_secs_f64() * 1e3,
             rate(steps, time),
             report.status
         );
@@ -235,12 +237,13 @@ fn main() {
         ("set", programs::SET_BODY, 1_000_000),
         // Each iteration appends, so the sequence ends at n + 1e6 elements.
         ("push (grows by 1e6)", programs::PUSH_BODY, 1_000_000),
-        ("copy+read", programs::READ_BODY, 0),
+        ("read, kept", programs::READ_BODY, 1_000_000),
+        ("set on a copy", programs::SET_COPY_BODY, 0),
     ] {
         let cells: Vec<String> = [1_000, 10_000, 100_000, 1_000_000]
             .iter()
             .map(|&size| {
-                // A copying read costs the sequence's size, so it runs fewer
+                // A `set` on a copy costs the sequence's size, so it runs fewer
                 // iterations at the larger sizes, but at least 200, so the
                 // copies outweigh building the sequence (the baseline the
                 // noise cutoff is judged against) even at 1e6 elements.

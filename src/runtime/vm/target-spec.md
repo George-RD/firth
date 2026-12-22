@@ -763,20 +763,32 @@ has a production executor (`execute_production`, `ProductionProgram`, and
 indices once at load, keeps frames on a heap stack (so recursion depth is not
 bounded by the native stack), records no trace, copies no stack per step and
 counts cost as numbers. A literal quotation is held by index and a composed
-one by its code ranges and captures; a capture read for the last time in its
-frame is moved rather than copied. Its limits are options, not constants: a
+one by its code ranges and captures. Sequences, texts and quotations are
+shared by a reference count: `DUP`, `PICK`, a literal and a capture that is
+read again take constant time and copy no bytes, so reading an element or the
+length of a value the program keeps is constant time too. A primitive that
+writes to its first input (`set`, `push`, `textConcat`) does it in place when
+the value is held once, and first copies it when it is shared; `textSlice` of
+a shared text copies the slice. A capture read for the last time is moved out
+of a quotation held once, and `IF` lets go of the branch it does not run
+before it enters the other, so a value that both branches capture is held once
+by the one that runs. Nothing a run reports depends on any of this. Its limits are options, not constants: a
 step limit (default: none), a frame budget (default
 `DEFAULT_PRODUCTION_MAX_FRAMES`, 2^20 frames, the running one included) and a
 value-stack budget (default `DEFAULT_PRODUCTION_MAX_STACK`, 2^22 values,
 counting values set aside by `dip`). Reaching one is a reported stop with its
 own status (`step-limit`, `frame-limit` or `stack-limit`) and the stack before
 the instruction that would have passed it, not a trap. The default stack
-budget is 160 MiB of slots at its final size; a run measured to the
-`stack-limit` stop at 4,194,304 values peaked at about 420 MB resident,
-because the slot vector grows by doubling and the final stack is exported as
-a second copy.
+budget is 96 MiB of slots at its final size; a run measured to the
+`stack-limit` stop at 4,194,304 values peaked at about 100 MB resident, and at
+about 400 MB when the report writes the final stack out.
 
-These limits do not bound everything, and two kinds of run still end the
+The values of a report share nothing, so writing out a stack of many copies of
+one value can need far more memory than the run did. `firth-vm exec` reads the
+stack only of a run that completes, and asks for no other
+(`execute_production_program`).
+
+These limits do not bound everything, and three kinds of run still end the
 process instead of stopping with a status:
 
 - There is no memory limit. The bytes of sequences and of composed
@@ -784,20 +796,27 @@ process instead of stopping with a status:
   process (or has it killed) when memory runs out. `main: pushi:1 quote
   word:lp; lp: dup compose word:lp` doubles a quotation each step and exhausts
   memory well inside a 200-step limit (measured: killed at about 11 GB
-  resident; the conformance executor is killed the same way), and `dup` of a
-  100,000-element sequence in a loop exhausts it under the default limits
-  (measured: killed at about 13 GB resident, far below the stack budget).
-- Deeply nested values exhaust the native stack. Building, exporting,
-  measuring and dropping a composed quotation recurse over its nesting, so
-  `main: pushi:1 word:q; q: quote word:q` under a step limit of 30,000 or
-  40,000 aborts with a native stack overflow on the 8 MiB main thread
-  (measured on both). In a release build the conformance executor finishes
+  resident, before values were shared; under a 6 GB address-space limit it
+  now aborts on a 3 GB allocation; the conformance executor is killed the same
+  way).
+- A report that writes its stack out (`vm-run`, `execute_production`) can
+  exhaust memory after the run has ended. `dup` of a 100,000-element sequence
+  in a loop reaches `stack-limit` at about 100 MB resident (measured through
+  `execute_production_program`), but the stack it stops with is 3.4 TB written
+  out.
+- Deeply nested values exhaust the native stack when they are written out.
+  Building, sharing and dropping a nested quotation does not use it, but
+  turning one into a `Value`, and dropping that, recurses over its nesting. So
+  `main: pushi:1 word:q; q: quote word:q` stops with `step-limit` after
+  1,000,000 steps through `execute_production_program` (measured, about 120 MB
+  resident), and through `execute_production` aborts with a native stack
+  overflow after 40,000 on the 8 MiB main thread (measured). In a release build the conformance executor finishes
   the same input with `fuel-exhausted` at both budgets (measured; about
   850 MB resident, and over a minute at 40,000); in a debug build it
   overflows the native stack too (seen in review at fuel 30,000, after
   43 s).
 
-Both are open in `meta/todos/todo.vm-production-executor.md`.
+They are open in `meta/todos/todo.vm-production-executor.md`.
 
 For a run that reaches none of either executor's own bounds (the
 conformance executor's `MAX_CALL_DEPTH` and `MAX_FUEL`, the production
@@ -807,21 +826,21 @@ the same trap code and subcode with the stack the conformance executor
 reports at that fault, the same step, target and kernel cost, and the same
 calls of the host in the same order; a conformance run that exhausts its fuel stops at the same
 point under an equal step limit. Instead of copying the stack, each
-instruction is validated before it changes anything; a primitive's scalar
-inputs are copied for undo, and the default sequence primitives are guarded
-(an index outside the sequence is found, and room for a push reserved, before
-the handler takes its inputs). The default text primitives are classified the
-same way: `textAt` has the index guard, `textSlice` a range guard
+instruction is validated before it changes anything. A primitive's inputs are
+kept for undo, which is a reference count each, unless that count alone would
+make a handler copy what it writes to: a default primitive that writes to a
+value held once is guarded instead (an index outside the sequence is found,
+and room for a push reserved, before the handler takes its inputs). `textAt`
+has the index guard, `textSlice` a range guard
 (`0 <= start <= end <= length`), `textConcat` reserves room for the upper
-text in the lower one, and `textLen`, `textEq` and `textLt` cannot fail, so
-none of them copies a text. `textToBytes` and `textFromBytes` build a new
-value of their input's size and can fail after taking it, so their input is
-copied for undo, at the size the handler reads anyway. It reports no frames and no trace, and a trap
+text in the lower one, and the length primitives, `textEq` and `textLt` cannot
+fail. It reports no frames and no trace, and a trap
 found when a frame or the run ends (an unconsumed linear capture or a linear
 value left on the stack) carries no location. An allocation failure is
 reported as `resource-fault`/`allocation-failure` where it reserves the value
-stack, the frame stack or room in a sequence; other allocations (building a
-composed quotation, copying a sequence) abort the process on exhaustion, as
+stack, the frame stack or room in a sequence or text, a copy of a shared one
+included; other allocations (building a composed quotation, a reference count
+itself, writing out the report) abort the process on exhaustion, as
 above, and the conformance executor's rollback of an allocation failure
 inside a tail chain to the transferring instruction is not reproduced.
 
