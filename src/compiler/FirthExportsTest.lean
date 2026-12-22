@@ -39,7 +39,10 @@ private def checkModule (module source : String)
           fail s!"{module}.{name}: body lowers to {actual}, recorded {digest}"
   -- The source and the files it imports, from the repository root.
   let (main, files) ← Firth.Agent.Sources.load "." source
-  match ExportLean.exportedWords (if files.isEmpty then source else main.path) main.text files with
+  -- A library of generic words reaches none of its instances itself, so those
+  -- it exports are asked for by name (`dec.generic-words`).
+  let instances := names.filter fun name => (Firth.Elaborator.readInstanceName name).isSome
+  match ExportLean.exportedWords (if files.isEmpty then source else main.path) main.text files instances with
   | .error message => fail s!"{module}: {source} no longer exports: {message}"
   | .ok fresh =>
       if fresh.map (·.name) != names then
@@ -62,6 +65,15 @@ private def checkDigestSeesEdits : IO Unit := do
         fail "an edited body kept the recorded digest"
   | .error message => fail s!"edited body did not lower: {message}"
 
+/-- An exported instance that its source does not have is refused. -/
+private def checkUnknownInstance : IO Unit := do
+  match ExportLean.exportedWords "planted.firth" ": id (forall ρ T; ρ a:T -- ρ b:T) ;" []
+      ["id[Int]", "id[Int,Bool]"] with
+  | .ok words => fail s!"id[Int,Bool] is no instance, but {words.map (·.name)} were exported"
+  | .error message =>
+      unless message.contains "no generic word has the instance id[Int,Bool]" do
+        fail s!"id[Int,Bool]: {message}"
+
 /-- The exported dictionary runs under the reference runner's registry. -/
 private def checkRuns : IO Unit := do
   let config : Config :=
@@ -78,6 +90,7 @@ def main : IO Unit := do
   for (module, source, words) in Firth.Exports.all do
     checkModule module source words
   checkDigestSeesEdits
+  checkUnknownInstance
   checkRuns
   IO.println s!"kernel exports: {Firth.Exports.all.length} modules bound to their sources and digests"
 

@@ -1268,10 +1268,8 @@ private def closedCallExplanation (inWord : String) (diagnostic : Firth.Elaborat
 
 open Firth.Elaborator.StackEffect in
 /-- The message and hint for a quotation given to a word that declares
-another type for it. `parameters` when the calling word has `^linear`
-quotation parameters of its own. -/
-private def callbackExplanation (inWord at_ : String) (fault : CallbackFault) (parameters : Bool := false) :
-    String × String :=
+another type for it. -/
+private def callbackExplanation (inWord at_ : String) (fault : CallbackFault) : String × String :=
   let name := match fault.parameter with
     | some name => s!"`{name}`"
     | none => s!"{ordinalFromTop fault.position}"
@@ -1365,7 +1363,7 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
   let rowNote := " Here ρ stands for the caller's values that this word must leave untouched."
   if let some closed := diagnostic.closedCall.filter (·.reported == diagnostic.primary) then
     closedCallExplanation inWord diagnostic closed else
-  if let some fault := diagnostic.callback then callbackExplanation inWord at_ fault (!diagnostic.linearQuotations.isEmpty) else
+  if let some fault := diagnostic.callback then callbackExplanation inWord at_ fault else
   if let some fault := diagnostic.typeArgument then typeArgumentExplanation inWord fault else
   if let some (instance_, reason) := diagnostic.instanceFailure then
     (s!"`{at_}`{inWord} was accepted for every type, but the checker refused it as `{instance_}` ({reason}).",
