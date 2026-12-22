@@ -51,7 +51,8 @@ quotation that captured the world and one that captured nothing.
 - An `if` takes `many` branches, so a branch cannot capture a `^linear`
   parameter as a local. It stays on the stack under the condition, and both
   branches use it.
-- Every linear argument is, for now, a quotation that captured the world. The
+- Every linear argument is, for now, a quotation that captured a linear value,
+  such as the world. The
   compiler's proof (`compileWords_correct`) does not cover a program that
   captures a linear value until `todo.compiler-linear-captures`, so a linear
   instance runs only outside that theorem.

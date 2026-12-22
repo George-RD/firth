@@ -121,7 +121,7 @@ private def expectErrorAt (word : WordDefinition) (expected : ErasureError → B
       if expected error then
         let actual := match error with
           | .duplicateLocal _ actual | .unboundLocal _ actual | .unsupportedCapture _ actual
-          | .missingStackValue actual _ | .linearCopy _ actual .. | .linearUnused _ actual _
+          | .missingStackValue actual _ | .linearCopy _ actual .. | .linearUnused _ actual ..
           | .unresolvedEffect _ actual | .effectUnderflow _ actual _ _ | .unsupportedLiteral actual
           | .unsupportedAtom _ actual | .usageMismatch _ actual
           | .untrackedStack _ actual _ | .hiddenLocal _ actual | .branchShape actual _ _ _ _ => actual

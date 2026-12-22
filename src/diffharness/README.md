@@ -162,7 +162,7 @@ so does a run in which fewer programs are accepted than refused.
 
 ```sh
 python3 src/diffharness/check_locals_erasure.py --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-locals
-python3 src/diffharness/check_locals_erasure.py --callbacks --seed 0 --seed 1 --cases 100 --artifacts /tmp/firth-callbacks
+python3 src/diffharness/check_locals_erasure.py --callbacks --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-callbacks
 python3 src/diffharness/check_locals_erasure.py --callbacks --planted-bug --seed 0 --cases 30
 ```
 

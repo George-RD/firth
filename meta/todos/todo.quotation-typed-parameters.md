@@ -58,9 +58,9 @@ quotation was reported as `firth.elaboration.untracked-local`.
 
 Built, over concrete types: quotation types in stack effects, the moves
 around a call with values in its way (their effect and cost proved in
-`src/elaborator/Firth/ErasureMoves.lean`), the reports, the examples and
-their refused cases (`examples/programs/callbacks.firth`), the spec and the
-docs. `FirthQuotationTest.lean` checks steps and costs counted by hand, and
+`src/elaborator/Firth/ErasureMoves.lean`), the reports, the examples
+(`examples/programs/callbacks.firth`) and their refused cases
+(`examples/programs/refused/callback-*.firth`), the spec and the docs. `FirthQuotationTest.lean` checks steps and costs counted by hand, and
 `check_locals_erasure.py --callbacks` compares generated words with a direct
 reading of the source.
 

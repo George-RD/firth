@@ -89,3 +89,19 @@
 
 : square-difference (forall ρ; ρ a:Int b:Int -- ρ r:Int)
   [ dup prim * ] difference;
+
+\ A quotation given to a word can return one, here a closure over `f`.
+: partly (forall ρ; ρ x:Int r:[ n:Int -- q:[ x:Int -- y:Int ] ] -- ρ y:Int)
+  locals { x r } { x 6 r call call };
+
+: shift-then (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] -- ρ y:Int)
+  locals { x f } { x [ locals { n } { [ n prim + f call ] } ] partly x prim + };
+
+: shifted-double (forall ρ; ρ x:Int -- ρ y:Int) [ 2 prim * ] shift-then;
+
+\ An `if` can choose which quotation to run.
+: either (forall ρ; ρ x:Int c:Bool f:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ] -- ρ r:Int)
+  locals { x c f g } { 7 x c [ f ] [ g ] if call prim - };
+
+: double-or-next (forall ρ; ρ x:Int c:Bool -- ρ r:Int)
+  [ 2 prim * ] [ 1 prim + ] either;

@@ -730,9 +730,10 @@ private def erasureDiagnostic (word : String) : Firth.Elaborator.ErasureError �
             ("first_column", .num first.start.column)]
         | none => namedParams name
       { code := "firth.linearity.copy", cause := "linearity", params, span }
-  | .linearUnused name span quotation =>
+  | .linearUnused name span quotation dropped =>
       { code := "firth.linearity.unconsumed-resource", cause := "linearity"
-        params := withQuotation quotation (namedParams name), span }
+        params := (withQuotation quotation (namedParams name)).mergeObj
+          (if dropped then .mkObj [("dropped", .bool true)] else .mkObj []), span }
   | .unresolvedEffect name span =>
       { code := "firth.name.unresolved-effect", cause := "name-resolution", params := namedParams name, span }
   | .effectUnderflow name span account short =>
@@ -833,6 +834,8 @@ private def erasureExplanation (code name : String) (params : Json) : String × 
       | "", _ => (s!"`dup` would copy `{name}`, which is linear.", onceHint)
       | _, _ => (s!"The linear local `{name}` is used more than once{first}.", onceHint)
   | "firth.linearity.unconsumed-resource" =>
+      if (params.getObjValAs? Bool "dropped").toOption == some true then
+        (s!"`drop` would discard `{name}`, which is linear.", onceHint) else
       (s!"The linear local `{name}` is never used.", onceHint)
   | "firth.linearity.usage-mismatch" =>
       let inWord := match (params.getObjValAs? String "word").toOption with
@@ -929,6 +932,27 @@ private def firstDifference (expected actual : List AType) : Option (Nat × ATyp
     | _, _ => none
   go 0 expected.reverse actual.reverse
 
+open Firth.Elaborator.StackEffect in
+/-- What to do where `short` has to be `long` and the two differ in that
+`short` runs on the caller's stack, because it runs a quotation the word was
+given, and takes fewer values than `long` does: the rest would lie between
+its inputs and that stack. `none` for any other two types. -/
+private def shortQuotationHint (long short : AType) : Option String :=
+  match long, short with
+  | .quotation longIn _ _, .quotation shortIn _ _ =>
+      let (wanted, _) := stackValues longIn
+      let (taken, row) := stackValues shortIn
+      match row with
+      | some (.rigid name) =>
+          if taken.length < wanted.length then
+            let count := wanted.length - taken.length
+            let names := " ".intercalate (["x", "y", "z"].take count)
+            let them := if count == 1 then "it" else "them"
+            some s!"That quotation runs on the stack {name}, because it runs a quotation this word was given, and it takes {plural count "value"} fewer than it has to: {if count == 1 then "that value" else "those values"} would lie between its inputs and {name}. Take {them} too, and leave {them} again, as in `[ locals \{ {names} } \{ … {names} } ]`."
+          else none
+      | _ => none
+  | _, _ => none
+
 private def ordinalFromTop : Nat → String
   | 0 => "the top value"
   | 1 => "the second value from the top"
@@ -996,12 +1020,19 @@ private def placeDeclared (declared : List AType) (runs : List (AType × Nat)) :
   | [] => .missing
 
 open Firth.Elaborator.StackEffect in
+private def isLinear : AType → Bool
+  | .con _ _ .linear | .quotation _ _ .linear => true
+  | _ => false
+
+open Firth.Elaborator.StackEffect in
 /-- The hint for a body that leaves more values than its signature declares:
 where the extra values are, when the types tell it. -/
 private def extraValuesHint (declared left : List AType) : String :=
+  -- `drop` is refused for a linear value.
+  let consume (extra : List AType) := if extra.any isLinear then "Consume" else "Consume or `drop`"
   let extra := left.length - declared.length
   let them := if extra == 1 then "it" else "them"
-  let onTop := s!"The body leaves {plural extra "extra value"} on top ({renderValues (left.drop declared.length)}). Consume or `drop` {them} before the end of the word, or declare {them} in the signature's output."
+  let onTop := s!"The body leaves {plural extra "extra value"} on top ({renderValues (left.drop declared.length)}). {consume (left.drop declared.length)} {them} before the end of the word, or declare {them} in the signature's output."
   let unknown := s!"The body leaves {plural extra "value"} more than declared, and the types do not tell which {if extra == 1 then "one is" else "ones are"} extra. Find the {if extra == 1 then "value" else "values"} the word should not leave and consume {them} before the end of the word, or declare {them} in the signature's output."
   if declared.isEmpty then onTop else
   let runs := typeRuns left
@@ -1101,11 +1132,13 @@ private def branchExplanation (inWord : String) (below onTrue onFalse : AStack) 
   let rule := "Both branches run on the same stack and must leave the same number and types of values, so that the code after the `if` finds one stack."
   let longer (name other : String) (extra : List AType) : String :=
     let count := extra.length
-    let drops := if count == 1 then "`drop`" else s!"`drop` {count} times"
+    let shorten := if extra.any isLinear then s!"use {if count == 1 then "it" else "them"} up in the {name} branch" else
+      let drops := if count == 1 then "`drop`" else s!"`drop` {count} times"
+      s!"add {drops} at the end of the {name} branch"
     let pushes := match extra.mapM exampleValue with
       | some values => s!"push {if count == 1 then "a value" else s!"{count} values"} of the same type at the end of the {other} branch (for example `{" ".intercalate values}`)"
       | none => s!"push {renderValues extra} at the end of the {other} branch"
-    s!"The {name} branch leaves {plural count "more value"} than the {other} branch ({renderValues extra} on top). Either add {drops} at the end of the {name} branch, or {pushes}. {rule}"
+    s!"The {name} branch leaves {plural count "more value"} than the {other} branch ({renderValues extra} on top). Either {shorten}, or {pushes}. {rule}"
   -- The values both branches leave, from the bottom: a drop or a push fixes
   -- the count only when these agree.
   let sharedDifference (longerValues shorterValues : List AType) :=
@@ -1126,6 +1159,9 @@ private def branchExplanation (inWord : String) (below onTrue onFalse : AStack) 
     | none => (base, longer "false" "true" extra)
   else match firstDifference trueValues falseValues with
     | some (depth, onTrueType, onFalseType) =>
+        let short := (shortQuotationHint onFalseType onTrueType).orElse fun _ => shortQuotationHint onTrueType onFalseType
+        if let some hint := short then
+          (base, s!"{capitalize (ordinalFromTop depth)} is {renderType onTrueType} after the true branch and {renderType onFalseType} after the false branch. {hint}") else
         (base, s!"Both leave {plural trueValues.length "value"}, but {ordinalFromTop depth} is {renderType onTrueType} after the true branch and {renderType onFalseType} after the false branch. Make both branches leave the same type there. {rule}")
     | none => (base, rule)
 
@@ -1278,7 +1314,13 @@ private def callbackExplanation (inWord at_ : String) (fault : CallbackFault) : 
   | .arity => (base, s!"Write {shape}. A value it needs from around it can be a local, which it captures.")
   | .types =>
       let side (what : String) (declared given : List AType) : Option String :=
+        -- A type not known yet differs from nothing.
+        let given := if declared.length != given.length then given else
+          (declared.zip given).map fun (want, got) => match got with
+            | .mvar _ _ => want
+            | got => got
         (firstDifference declared given).map fun (depth, want, got) =>
+          if let some hint := shortQuotationHint want got then hint else
           s!"{capitalize (ordinalFromTop depth)} it {what} is {renderType got}, not {renderType want}."
       let differs := (side "takes" fault.declared.1 fault.given.1).orElse fun _ =>
         side "leaves" fault.declared.2 fault.given.2
@@ -1286,6 +1328,10 @@ private def callbackExplanation (inWord at_ : String) (fault : CallbackFault) : 
   | .below =>
       (base ++ s!" So it changes the stack below the values `{at_}` gives it.",
         s!"`{at_}` leaves the stack below those values to its caller, so a quotation can read and replace values there only when it leaves the same types in the same places. Write {shape}, or give `{at_}` the value as an input if it declares one for it.")
+  | .reads =>
+      let below := fault.given.1.take (fault.given.1.length - fault.declared.1.length)
+      (base ++ s!" So it needs {values below} on the stack below the values `{at_}` gives it, and that is not what lies there.",
+        s!"Write {shape}, or put what it needs next below the inputs of `{at_}`. A value it needs from around it can also be a local, which it captures.")
   | .captures =>
       (s!"`{at_}`{inWord} is given a quotation for {name} that must be used exactly once, because it is declared `^linear` or captured a linear value, but `{at_}` may run {name} any number of times, or never.",
         s!"Pass the linear value on the stack to a quotation that takes it and leaves it, or use a word that declares its quotation `^linear`.")
@@ -1335,7 +1381,7 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
         | some (depth, want, got) =>
             match unwrittenRow diagnostic.implicitRows want got with
             | some row =>
-                (base, s!"{capitalize (ordinalFromTop depth)} is a quotation that runs only on the stack {row}, since it runs one this word was given, but its declared type names no row, so it says that the quotation runs on any stack. Write the row first on both sides of that type, as in `[ {row} x:Int -- {row} y:Int ]`.")
+                (base, s!"{capitalize (ordinalFromTop depth)} is a quotation that runs only on the stack {row}, because it runs a quotation this word was given, but its declared type names no row, so it says that the quotation runs on any stack. Write the row first on both sides of that type, as in `[ {row} x:Int -- {row} y:Int ]`.")
             | none =>
             (base, s!"{capitalize (ordinalFromTop depth)} is {renderType got} but the signature says {renderType want}. Convert it or change the declared output type.")
         | none => (base, "The stack shapes differ; compare the declared output with the body's result value by value.")
@@ -1399,6 +1445,10 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
         s!"Define it with `: {at_} (forall ρ; ρ in:Int^many -- ρ out:Int^many) ...;` or fix the spelling. Primitives are written with `prim`: {primitiveList}.")
   | "firth.name.unknown-primitive", _, _ =>
       (s!"`{at_}`{inWord} is not a primitive.", availablePrimitives)
+  | "firth.type.quotation-compose-mismatch", some first, some second =>
+      let side (stack : List AType × Option Row) := if stack.1.isEmpty then "another stack" else renderValues stack.1
+      (s!"`{at_}`{inWord} joins two quotations that do not fit: the first leaves {side first} where the second takes {side second}.",
+        "`f g compose` runs `f` and then `g`, so what `f` leaves has to be what `g` takes.")
   | "firth.linearity.usage-mismatch", _, _ =>
       (s!"`{at_}`{inWord} copies or drops a value that must be used exactly once.",
         "Linear values cannot be duplicated or dropped; pass them on instead.")

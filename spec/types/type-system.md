@@ -403,7 +403,8 @@ Other existing stack-checker paths retain their established codes, including
 `firth.type.primitive-input-mismatch`, and `firth.type.invalid-signature`.
 Name and provenance failures remain owned by the surface and agent contracts.
 
-Repeated callbacks and ordinary linear filtering use
+A linear callback given for an input that may be used many times uses
+`firth.linearity.callback-captures-linear`, and ordinary linear filtering uses
 `firth.linearity.usage-mismatch`. Local quotation polymorphism uses
 `firth.type.stack-mismatch`. Refinement diagnostics are the codes in the
 predicate specification. When several diagnostics exist, order them using the
@@ -483,8 +484,9 @@ fails with `firth.linearity.usage-mismatch`, even though the effects match. Two
 branches with different effects fail with `firth.type.branch-mismatch`.
 
 A callback with a linear quotation type passed to `map`, `filter`, or `fold`
-fails with `firth.linearity.callback-captures-linear`. A linear element type passed to
-ordinary `filter` fails with the same code because rejection would discard it.
+fails with `firth.linearity.callback-captures-linear`. A linear element type
+passed to ordinary `filter` fails with `firth.linearity.usage-mismatch`,
+because rejection would discard it.
 
 ### 6.4 Refinement cases
 

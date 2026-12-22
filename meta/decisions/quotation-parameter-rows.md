@@ -28,9 +28,9 @@ it was. It is wrong for an output. In
 ```
 
 the quotation returned runs on any stack, but with the word's row its type
-would say that it runs only on the stack `adder` was called on. `xs 5 adder
-map-int` would then be refused, because `xs` lay on that stack and does not
-when `map-int` runs the quotation.
+would say that it runs only on the stack `adder` was called on. In `xs 5 adder
+map-int` that stack has `xs` on top. `map-int` takes `xs`, so when it runs the
+quotation `xs` is no longer there, and the call would be refused.
 
 A second question follows from the first. `f` has the type `[ρ Int -> ρ]`
 with `ρ` fixed, so the kernel lets the body of `each` run it only when the
@@ -68,14 +68,22 @@ and locals on the stack at that point.
 8. A quotation given to a word may take values below the ones the word
    declares. The call then reaches those values too, so an unused local lying
    among them is moved out of the way first.
+9. Erasure keeps what it knows of each quotation that a quotation leaves, from
+   the declared type or from the body, so one returned by a parameter, by a
+   literal quotation or by an `if` is run like any other. Where the two
+   branches of an `if` leave quotations of different effects, that one's
+   effect is not known. A quotation that another one leaves is not wrapped as
+   in point 7: where it runs one the word was given, it has to take every
+   value its declared type gives it (`todo.returned-quotation-inputs`).
 
 ## Consequences
 
 - A word that returns a quotation that runs one it was given, like
   `f g compose`, has to name the row: `h:[ ρ x:Int -- ρ y:Int ]`. With no row
   it is refused at its declaration (`firth.type.declared-effect-mismatch`),
-  and the report says to write the row. It would have to under either rule:
-  the word's row for every output accepts this one and refuses `adder`.
+  and the report says to write the row. This is the cost of point 2: with the
+  word's row for every output this word would need no row, but `adder` would
+  be refused.
 - The author never moves values out of a quotation's way. The cost is
   stated in `examples/programs/README.md` and proved for the moves
   themselves (`anchoredProgram_correct`, `src/elaborator/Firth/ErasureMoves.lean`):

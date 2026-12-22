@@ -280,7 +280,26 @@ private def runQuotationMessageTests : IO Unit := do
     (": a (forall ρ; ρ f:[ x:Int{ p } -- ] -- ρ) drop ;",
       "firth.syntax.refinement-in-quotation-type",
       "A refinement is written inside a quotation's type, where none is allowed.", "Remove it."),
-    (": a (forall ρ; ρ x:Int -- ρ r:Int) locals { x } { 1 [ [ 1 prim + ] ] call call x prim + } ;",
+    (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ) drop drop ;",
+      "firth.linearity.unconsumed-resource", "`drop` would discard `g`, which is linear.", linearUse),
+    (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear -- ρ) ;",
+      "firth.type.declared-effect-mismatch", "", "Consume it before the end of the word"),
+    (": same (forall ρ1; ρ1 b:Bool g:[ ρ1 b:Bool x:Int -- ρ1 b:Bool y:Int ] -- ρ1 g:[ ρ1 b:Bool x:Int -- ρ1 b:Bool y:Int ]) swap drop ;\n: a (forall ρ; ρ -- ρ r:Int) true [ 1 prim + ] same 5 swap apply ;",
+      "firth.type.callback-mismatch",
+      "`apply` in `a` declares `f` as a quotation that takes Int and leaves Int, but the one it is given takes Bool Int and leaves Bool Int. So it needs Bool on the stack below the values `apply` gives it, and that is not what lies there.",
+      "put what it needs next below the inputs of `apply`"),
+    (": a (forall ρ; ρ f:[ x:Int -- y:Int ] g:[ y:Int -- z:Bool ] -- ρ h:[ ρ x:Int -- ρ z:Bool ]) swap compose ;",
+      "firth.type.quotation-compose-mismatch",
+      "`compose` in `a` joins two quotations that do not fit: the first leaves Bool where the second takes Int.",
+      "`f g compose` runs `f` and then `g`"),
+    -- A quotation left by one given to a word, or by a branch, that runs one
+    -- the word was given and takes fewer values than it has to.
+    (": mkr (forall ρ; ρ x:Int r:[ x:Int -- q:[ x:Int -- y:Int ] ] -- ρ y:Int) locals { x r } { x 6 r call call } ;\n: a (forall ρ; ρ b:Int f:[ x:Int -- z:Bool ] -- ρ r:Int) locals { b f } { b [ drop [ b f call drop ] ] mkr } ;",
+      "firth.type.callback-mismatch", "",
+      "That quotation runs on the stack ρ, because it runs a quotation this word was given, and it takes 1 value fewer than it has to: that value would lie between its inputs and ρ. Take it too, and leave it again, as in `[ locals { x } { … x } ]`."),
+    (": a (forall ρ; ρ b:Int f:[ x:Int -- z:Bool ] c:Bool -- ρ) locals { b f c } { 1 c [ [ b f call drop ] ] [ [ drop 5 ] ] if drop drop } ;",
+      "firth.type.branch-mismatch", "", "takes 1 value fewer than it has to"),
+    (": a (forall ρ; ρ x:Int b:Bool -- ρ r:Int) locals { x b } { 1 b [ [ 2 ] ] [ [ dup ] ] if call prim + x prim + } ;",
       "firth.elaboration.untracked-local", "", "declare its type in the stack effect")]
   for (source, code, message, hint) in cases do
     match elaboratePipeline pipelineContext (prelude ++ source) agentConfig with

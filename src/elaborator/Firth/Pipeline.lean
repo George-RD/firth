@@ -168,7 +168,7 @@ private def withAccount (config : PipelineConfig) (source : String)
 /-- Where in the source an erasure report is. -/
 def erasureSpan : ErasureError → Span
   | .duplicateLocal _ span | .unboundLocal _ span | .unsupportedCapture _ span
-  | .missingStackValue span _ | .linearCopy _ span .. | .linearUnused _ span _
+  | .missingStackValue span _ | .linearCopy _ span .. | .linearUnused _ span ..
   | .unresolvedEffect _ span | .effectUnderflow _ span _ _ | .usageMismatch _ span
   | .unsupportedLiteral span | .unsupportedAtom _ span | .untrackedStack _ span _
   | .branchShape span .. | .hiddenLocal _ span => span
@@ -209,7 +209,7 @@ private def PipelineDiagnostic.reached (word : WordDefinition) : PipelineDiagnos
   | .stackEffect diagnostic =>
       if diagnostic.code == "firth.type.declared-effect-mismatch" then word.span.stop.offset
       else diagnostic.primary.stop.offset
-  | .erasure _ (.linearUnused _ span _) | .erasure _ (.untrackedStack _ span _) =>
+  | .erasure _ (.linearUnused _ span ..) | .erasure _ (.untrackedStack _ span _) =>
       (bindingBlockEnd span word.body).getD span.stop.offset
   | .assumes _ _ _ inner => inner.reached word
   | other => (other.span?.map (·.stop.offset)).getD 0

@@ -18,3 +18,8 @@
 : dup-dip-then-local
   (forall ρ; ρ z:Int^many a:Int^many b:Int^many -- ρ z:Int^many r:Int^many)
   locals { a b } { a 1 [ dup [ prim + ] dip drop ] call b prim - };
+
+\ An `if` chooses a quotation, and its `call` leaves `a` where it was.
+: chosen-then-local
+  (forall ρ; ρ a:Int^many b:Int^many -- ρ r:Int^many)
+  locals { a b } { a b prim < [ [ a ] ] [ [ b ] ] if call a prim + };

@@ -141,8 +141,19 @@ private def runRefusalTests : IO Unit := do
         -- An output that runs a quotation the word was given, with no row.
         (": a (forall ρ; ρ f:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ] -- ρ h:[ x:Int -- y:Int ]) compose ;",
           ("firth.type.declared-effect-mismatch", none, [])),
-        -- A quotation another one returned still has no known effect.
-        (": a (forall ρ; ρ x:Int -- ρ r:Int) locals { x } { 1 [ [ 1 prim + ] ] call call x prim + } ;",
+        -- Two callbacks: the report names the one that does not fit.
+        (": two (forall ρ; ρ x:Int first:[ x:Int -- y:Int ] second:[ x:Int -- b:Bool ] -- ρ) drop drop drop ;\n" ++
+          ": a (forall ρ; ρ x:Int -- ρ) [ 0 prim < ] [ 0 prim < ] two ;",
+          ("firth.type.callback-mismatch", some "first", [])),
+        (": two (forall ρ; ρ x:Int first:[ x:Int -- y:Int ] second:[ x:Int -- b:Bool ] -- ρ) drop drop drop ;\n" ++
+          ": a (forall ρ; ρ x:Int -- ρ) [ 1 prim + ] [ 1 prim + ] two ;",
+          ("firth.type.callback-mismatch", some "second", [])),
+        -- One that needs a `Bool` below its input, and leaves it there.
+        (": same (forall ρ1; ρ1 b:Bool g:[ ρ1 b:Bool x:Int -- ρ1 b:Bool y:Int ] -- ρ1 g:[ ρ1 b:Bool x:Int -- ρ1 b:Bool y:Int ]) swap drop ;\n" ++
+          ": a (forall ρ; ρ -- ρ r:Int) true [ 1 prim + ] same 5 swap apply ;",
+          ("firth.type.callback-mismatch", some "f", [])),
+        -- Branches that leave quotations of different effects.
+        (": a (forall ρ; ρ x:Int b:Bool -- ρ r:Int) locals { x b } { 1 b [ [ 2 ] ] [ [ dup ] ] if call prim + x prim + } ;",
           ("erasure untracked", some "x", [])) ] do
     expectEq (← refusal source) expected s!"refusal of {source}"
   -- The same `if`, with the linear quotation used once in each branch.
@@ -293,6 +304,55 @@ private def runReachTests : IO Unit := do
     let source := s!"{prelude}: f (forall ρ; {effect}) {body} ;"
     expectEq (← runWord source stack).1 expected s!"result of {body}"
 
+/-- Quotations that another quotation leaves are run like any other. -/
+private def runLeftTests : IO Unit := do
+  let prelude :=
+    ": with (forall ρ; ρ x:Int r:[ x:Int -- q:[ x:Int -- y:Int ] ] -- ρ y:Int) locals { x r } { x 6 r call call } ;\n" ++
+    ": hof (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] k:[ x:Int g:[ x:Int -- y:Int ] -- y:Int ] -- ρ r:Int) call ;\n" ++
+    ": mk (forall ρ; ρ f:[ x:Int -- y:Int ] -- ρ h:[ ρ x:Int -- ρ y:Int ]) ;\n" ++
+    ": adder2 (forall ρ; ρ n:Int -- ρ h:[ x:Int -- g:[ y:Int -- z:Int ] ]) locals { n } { [ locals { x } { [ x prim + n prim + ] } ] } ;\n"
+  let double : Value := .quotation (.cons (.lit (.int 2)) (.cons (.prim "*") .empty)) .many
+  let makes : Value := .quotation (.cons (.quotation (.cons (.lit (.int 1)) (.cons (.prim "+") .empty))) .empty) .many
+  let one := "ρ x:Int f:[ x:Int -- y:Int ] -- ρ y:Int"
+  let maker := "ρ f:[ -- g:[ x:Int -- y:Int ] ] -- ρ r:Int"
+  let choice := "ρ x:Int c:Bool f:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ] -- ρ r:Int"
+  for (effect, body, stack, expected) in
+      -- A closure over `f`, made by a quotation given to `with`:
+      -- (5 + 6) * 2 = 22, then + 5.
+      [ (one, "locals { x f } { x [ locals { n } { [ n prim + f call ] } ] with x prim + }",
+          [int 9, int 5, double], [int 9, int 27]),
+        -- `f` itself, returned: 7 - 5 * 2.
+        (one, "locals { x f } { 7 x [ drop f ] with prim - }", [int 9, int 5, double], [int 9, int (-3)]),
+        -- One that a parameter returns, as a local and on the stack:
+        -- 7 + (1 + 1).
+        (maker, "locals { f } { f call locals { g } { 7 1 g call prim + } }", [int 9, makes], [int 9, int 9]),
+        (maker, "locals { f } { 7 f call 1 swap call prim + }", [int 9, makes], [int 9, int 9]),
+        -- Chosen by an `if`: 7 - (5 + 1) and 7 - 5 * 2.
+        (choice, "locals { x c f g } { 7 x c [ f ] [ g ] if call prim - }",
+          [int 9, int 5, .literal (.bool false), double, increment], [int 9, int 1]),
+        (choice, "locals { x c f g } { 7 x c [ f ] [ g ] if call prim - }",
+          [int 9, int 5, .literal (.bool true), double, increment], [int 9, int (-3)]),
+        -- As a local, with another used after it: 5 * 2 + 5.
+        (choice, "locals { x c f g } { c [ f ] [ g ] if locals { h } { x h call x prim + } }",
+          [int 9, int 5, .literal (.bool true), double, increment], [int 9, int 15]),
+        -- One branch leaves a quotation written there: 7 - (5 - 1).
+        (choice, "locals { x c f g } { 7 x c [ f ] [ [ 1 prim - ] ] if call prim - }",
+          [int 9, int 5, .literal (.bool false), double, increment], [int 9, int 3]),
+        -- Given to a word with a quotation that runs what it is given:
+        -- 7 - 5 * 2.
+        (one, "locals { x f } { 7 x f [ call ] hof prim - }", [int 9, int 5, double], [int 9, int (-3)]),
+        -- Returned at the row of a quotation's body: 5 - (7 - (3 + 1)).
+        ("ρ x:Int -- ρ r:Int", "7 [ [ 1 prim + ] mk ] call 3 swap call prim - prim -", [int 9, int 5], [int 9, int 2]),
+        -- What `compose` makes leaves what the second leaves, and what the
+        -- first leaves below what the second takes: 7 - 5 * 2.
+        (one, "locals { x f } { 7 x [ f 1 ] [ drop ] compose call call prim - }", [int 9, int 5, double], [int 9, int (-3)]),
+        -- One left that names the value it does not use, and leaves it.
+        (one, "locals { x f } { x [ drop [ locals { y } { x f call drop y } ] ] with }", [int 9, int 5, double], [int 9, int 5]),
+        -- A returned quotation that returns one: 100 - (10 + 7 + 3).
+        ("ρ x:Int -- ρ r:Int", "7 3 adder2 call 10 swap call prim -", [int 9, int 100], [int 9, int 80]) ] do
+    let source := s!"{prelude}: f (forall ρ; {effect}) {body} ;"
+    expectEq (← runWord source stack).1 expected s!"result of {body}"
+
 /-- The stack-operations warning counts what the author wrote. -/
 private def runWarningTests : IO Unit := do
   for (body, expected) in
@@ -312,5 +372,6 @@ def main : IO Unit := do
   runCostTests
   runResultTests
   runReachTests
+  runLeftTests
   runWarningTests
   IO.println "quotation tests passed"
