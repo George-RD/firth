@@ -50,7 +50,10 @@ def load_manifest() -> list[tuple[str, str, list[str]]]:
             raise SystemExit(f"{MANIFEST}: invalid module name {module!r}")
         if not (ROOT / source).is_file():
             raise SystemExit(f"{MANIFEST}: missing source {source}")
-        rows.append((source, module, entry.get("instances", [])))
+        instances = entry.get("instances", [])
+        if not isinstance(instances, list) or not all(isinstance(name, str) for name in instances):
+            raise SystemExit(f"{MANIFEST}: the instances of {module} are not a list of names")
+        rows.append((source, module, instances))
     modules = [module for _, module, _ in rows]
     if len(set(modules)) != len(modules):
         raise SystemExit(f"{MANIFEST}: duplicate module name")

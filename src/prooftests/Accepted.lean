@@ -66,7 +66,7 @@ theorem int64DiffDoubled : diffDoubledContract.Holds int64Gamma
     Firth.Exports.Programs.Signed.dictionary doubledPrimitives
     Firth.Exports.Programs.Signed.«diff».body := by
   intro args tail h
-  exact (runs_cons (runs_sub_int64 (left := args.1) (right := args.2) tail h)
+  exact (runs_cons (runs_sub (left := args.1) (right := args.2) tail h)
     (runs_empty _)).within
 
 end Firth.ProofTests.Accepted

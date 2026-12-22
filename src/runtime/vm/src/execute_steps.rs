@@ -355,8 +355,8 @@ fn step_prim(
     environment: &ExecutionEnvironment<'_>,
     machine: &mut Machine,
 ) -> Result<(), VmError> {
-    let Some(Operand::Primitive(name)) = instruction.operand.as_ref() else {
+    let Some(Operand::Primitive(key)) = instruction.operand.as_ref() else {
         return Err(VmError::InvalidPrimitiveTag);
     };
-    run_primitive(name, environment.registry, machine)
+    run_primitive(key, environment.registry, machine)
 }

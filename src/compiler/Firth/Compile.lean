@@ -42,7 +42,7 @@ open Lean
 open Firth.Compiler
 
 /-- The language `Gamma` version this adapter speaks. -/
-def gammaVersion : String := "0.12"
+def gammaVersion : String := "0.13"
 
 /-- The target contract version this adapter compiles to. -/
 def targetVersion : String := "0.1"
@@ -281,13 +281,18 @@ def decodeRequest (value : Json) : Except String Request := do
   let source : Option Firth.Agent.Elaborate.Request ← match field "source" values with
     | none => pure none
     | some value =>
-        let members ← object "source" value ["source_path", "source_text", "language_version"] ["files"]
+        let members ← object "source" value ["source_path", "source_text", "language_version"] ["files", "instances"]
         if (← reqStr "source" "language_version" members) != Firth.Agent.Elaborate.languageVersion then
           err "source: unsupported language version"
         let sourcePath ← nonempty "source.source_path" =<< reqStr "source" "source_path" members
         let sourceText ← reqStr "source" "source_text" members
         let files ← Firth.Agent.Elaborate.decodeFiles "source" sourcePath members
-        pure (some { requestId, sourcePath, sourceText, files })
+        -- The instances the elaboration was asked for by name, without which
+        -- the source would elaborate to other words.
+        let instances ← match field "instances" members with
+          | none => pure []
+          | some values => (← array "source.instances" values).mapM (str "source.instances")
+        pure (some { requestId, sourcePath, sourceText, files, instances })
   pure { requestId, entry, words := checked, spans, source }
 
 private def quote (value : String) : String := (Json.str value).compress
@@ -341,7 +346,7 @@ mutual
     | .quote => obj [("op", quote "quote")]
     | .ifThenElse => obj [("op", quote "if")]
     | .callWord name => obj [("op", quote "call-word"), ("name", quote name)]
-    | .prim name => obj [("op", quote "prim"), ("primitive", quote name)]
+    | .prim key => obj [("op", quote "prim"), ("primitive", quote key.render)]
 
   private partial def instructionsJson : List Target.Instruction → List String
     | [] => []
@@ -467,7 +472,7 @@ private def verifySource (request : Request) : Except String (List (List SpanTre
         obj [("source_path", quote file.path), ("source_text", quote file.text)])
       let input := obj [("request_id", quote request.requestId),
         ("source_path", quote source.sourcePath), ("source_text", quote source.sourceText),
-        ("files", files),
+        ("files", files), ("instances", arr (source.instances.map quote)),
         ("language_version", quote Firth.Agent.Elaborate.languageVersion),
         ("gamma_version", quote gammaVersion)]
       let response ← Firth.Agent.Elaborate.runRequest input

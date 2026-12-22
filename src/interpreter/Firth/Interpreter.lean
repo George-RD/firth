@@ -1,3 +1,4 @@
+import Firth.Data
 import Firth.World
 
 namespace Firth.Interpreter
@@ -14,32 +15,18 @@ inductive Usage where
   | linear
   deriving BEq, DecidableEq, Repr
 
-inductive Literal where
-  | int (value : Int)
-  | bool (value : Bool)
-  | unit
-  /-- An immutable sequence of integers (`Seq Int` in source). Sequences are
-  flat `many` data: they never hold a quotation or a linear value. -/
-  | intSeq (values : List Int)
-  /-- An immutable sequence of booleans (`Seq Bool` in source). -/
-  | boolSeq (values : List Bool)
-  /-- An immutable text (`Text` in source): a finite sequence of bytes. A text
-  literal in source is encoded in UTF-8, but a text value may hold any bytes.
-  Like the sequences, a text is flat `many` data. -/
-  | text (bytes : List UInt8)
-  deriving BEq, DecidableEq, Repr
-
-abbrev Prim := String
-
+/-- The type of a base value: a data type, or the linear `World`. -/
 inductive BaseType where
-  | int
-  | bool
-  | unit
+  | data (type : DataType)
   | world
-  | intSeq
-  | boolSeq
-  | text
-  deriving BEq, DecidableEq, Repr
+  deriving DecidableEq, Repr
+
+@[match_pattern] abbrev BaseType.int : BaseType := .data .int
+@[match_pattern] abbrev BaseType.bool : BaseType := .data .bool
+@[match_pattern] abbrev BaseType.unit : BaseType := .data .unit
+@[match_pattern] abbrev BaseType.text : BaseType := .data .text
+@[match_pattern] abbrev BaseType.intSeq : BaseType := .data (.seq .int)
+@[match_pattern] abbrev BaseType.boolSeq : BaseType := .data (.seq .bool)
 
 mutual
   inductive ValueType where
@@ -151,438 +138,53 @@ mutual
     | _ => .many
 end
 
+/-- The top `count` values, top first, and the stack below them. -/
+def splitTop : Nat → Stack → Option (Stack × Stack)
+  | 0, stack => some ([], stack)
+  | count + 1, value :: tail =>
+      match splitTop count tail with
+      | some (top, rest) => some (value :: top, rest)
+      | none => none
+  | _ + 1, [] => none
+
+/-- A stack type with `types` on it, the first of them on top. -/
+def StackType.pushAll (base : StackType) : List ValueType → StackType
+  | [] => base
+  | type :: types => .snoc (base.pushAll types) type
+
+/-- What `Γ` says of a primitive: the types of its arguments and results, top
+first, and the function from the one to the other. The specification's
+signature is `∀ρ. ρ·inputs → ρ·outputs` (`input`, `output`), and `delta`, the
+transition of (S-PRIM), runs the function on the top of the stack and keeps
+the rest. So no primitive can read, change or drop a value below its
+arguments: that is true of the shape, not a property to prove of each. -/
 structure PrimitiveSpec where
-  input : StackType
-  output : StackType
-  delta : Stack → Option Stack
+  inputs : List ValueType
+  outputs : List ValueType
+  run : List Value → Option (List Value)
   /-- A partial primitive may fault on a well-typed stack (an out-of-range
   sequence or text index to read or replace, a text range out of order or
-  past the end, a byte outside 0 to 255, a zero divisor, or 2^63 or more
-  arguments to count); `delta` is then `none` and execution stops with a
+  past the end, a byte outside 0 to 255, a zero divisor, an integer result
+  outside the signed 64-bit range, or 2^63 or more arguments to count);
+  `run` is then `none` and execution stops with a
   primitive fault. Every other primitive must be total on its typed input,
   and progress is stated with that exception only. -/
   faults : Bool := false
 
+def PrimitiveSpec.input (specification : PrimitiveSpec) : StackType :=
+  StackType.pushAll (.row "ρ") specification.inputs
+
+def PrimitiveSpec.output (specification : PrimitiveSpec) : StackType :=
+  StackType.pushAll (.row "ρ") specification.outputs
+
+def PrimitiveSpec.delta (specification : PrimitiveSpec) (stack : Stack) : Option Stack :=
+  match splitTop specification.inputs.length stack with
+  | some (arguments, rest) => (specification.run arguments).map (· ++ rest)
+  | none => none
+
 structure Gamma where
   literalType : Literal → Option BaseType
   primitive : Prim → Option PrimitiveSpec
-
-def addIntDelta : Stack → Option Stack
-  | .literal (.int right) :: .literal (.int left) :: rest =>
-      some (.literal (.int (left + right)) :: rest)
-  | _ => none
-
-def subIntDelta : Stack → Option Stack
-  | .literal (.int right) :: .literal (.int left) :: rest =>
-      some (.literal (.int (left - right)) :: rest)
-  | _ => none
-
-def mulIntDelta : Stack → Option Stack
-  | .literal (.int right) :: .literal (.int left) :: rest =>
-      some (.literal (.int (left * right)) :: rest)
-  | _ => none
-
-def ltIntDelta : Stack → Option Stack
-  | .literal (.int right) :: .literal (.int left) :: rest =>
-      some (.literal (.bool (decide (left < right))) :: rest)
-  | _ => none
-
-def eqIntDelta : Stack → Option Stack
-  | .literal (.int right) :: .literal (.int left) :: rest =>
-      some (.literal (.bool (decide (left = right))) :: rest)
-  | _ => none
-
-/-- `a b prim <=`: whether `a` is at most `b`. -/
-def leIntDelta : Stack → Option Stack
-  | .literal (.int right) :: .literal (.int left) :: rest =>
-      some (.literal (.bool (decide (left ≤ right))) :: rest)
-  | _ => none
-
-/-- `a b prim >`: whether `a` is greater than `b`. -/
-def gtIntDelta : Stack → Option Stack
-  | .literal (.int right) :: .literal (.int left) :: rest =>
-      some (.literal (.bool (decide (right < left))) :: rest)
-  | _ => none
-
-/-- `a b prim >=`: whether `a` is at least `b`. -/
-def geIntDelta : Stack → Option Stack
-  | .literal (.int right) :: .literal (.int left) :: rest =>
-      some (.literal (.bool (decide (right ≤ left))) :: rest)
-  | _ => none
-
-/-- Euclidean division: `left = right * q + r` with `0 ≤ r < |right|`, which
-is Lean's `Int./` (`Int.ediv`). A zero divisor faults; it never returns a
-default (Lean's own `x / 0 = 0` is not used). -/
-def divIntDelta : Stack → Option Stack
-  | .literal (.int right) :: .literal (.int left) :: rest =>
-      if right = 0 then none else some (.literal (.int (left / right)) :: rest)
-  | _ => none
-
-/-- The Euclidean remainder, Lean's `Int.%` (`Int.emod`): never negative and
-below `|right|`. A zero divisor faults, like `divInt`. -/
-def modIntDelta : Stack → Option Stack
-  | .literal (.int right) :: .literal (.int left) :: rest =>
-      if right = 0 then none else some (.literal (.int (left % right)) :: rest)
-  | _ => none
-
-def andBoolDelta : Stack → Option Stack
-  | .literal (.bool right) :: .literal (.bool left) :: rest =>
-      some (.literal (.bool (left && right)) :: rest)
-  | _ => none
-
-def orBoolDelta : Stack → Option Stack
-  | .literal (.bool right) :: .literal (.bool left) :: rest =>
-      some (.literal (.bool (left || right)) :: rest)
-  | _ => none
-
-def notBoolDelta : Stack → Option Stack
-  | .literal (.bool value) :: rest => some (.literal (.bool (!value)) :: rest)
-  | _ => none
-
-def intSeqEmptyDelta : Stack → Option Stack
-  | rest => some (.literal (.intSeq []) :: rest)
-
-def intSeqLenDelta : Stack → Option Stack
-  | .literal (.intSeq values) :: rest => some (.literal (.int values.length) :: rest)
-  | _ => none
-
-/-- The element at a signed index. A negative index, like one past the end,
-has no element. -/
-def elementAt? {α : Type} (values : List α) : Int → Option α
-  | .ofNat index => values[index]?
-  | .negSucc _ => none
-
-/-- `at` faults on an index that is negative or past the end; it never
-returns a default. -/
-def intSeqAtDelta : Stack → Option Stack
-  | .literal (.int index) :: .literal (.intSeq values) :: rest =>
-      (elementAt? values index).map fun value => .literal (.int value) :: rest
-  | _ => none
-
-def intSeqPushDelta : Stack → Option Stack
-  | .literal (.int value) :: .literal (.intSeq values) :: rest =>
-      some (.literal (.intSeq (values ++ [value])) :: rest)
-  | _ => none
-
-/-- The list with the element at a signed index replaced. A negative index,
-like one past the end, has no element to replace. -/
-def replaceAt? {α : Type} (values : List α) : Int → α → Option (List α)
-  | .ofNat index, value => if index < values.length then some (values.set index value) else none
-  | .negSucc _, _ => none
-
-/-- `set` replaces the element at an index, keeping the length. Like `at`, it
-faults on an index that is negative or past the end; it never grows the
-sequence. -/
-def intSeqSetDelta : Stack → Option Stack
-  | .literal (.int value) :: .literal (.int index) :: .literal (.intSeq values) :: rest =>
-      (replaceAt? values index value).map fun values => .literal (.intSeq values) :: rest
-  | _ => none
-
-def boolSeqEmptyDelta : Stack → Option Stack
-  | rest => some (.literal (.boolSeq []) :: rest)
-
-def boolSeqLenDelta : Stack → Option Stack
-  | .literal (.boolSeq values) :: rest => some (.literal (.int values.length) :: rest)
-  | _ => none
-
-def boolSeqAtDelta : Stack → Option Stack
-  | .literal (.int index) :: .literal (.boolSeq values) :: rest =>
-      (elementAt? values index).map fun value => .literal (.bool value) :: rest
-  | _ => none
-
-def boolSeqPushDelta : Stack → Option Stack
-  | .literal (.bool value) :: .literal (.boolSeq values) :: rest =>
-      some (.literal (.boolSeq (values ++ [value])) :: rest)
-  | _ => none
-
-def boolSeqSetDelta : Stack → Option Stack
-  | .literal (.bool value) :: .literal (.int index) :: .literal (.boolSeq values) :: rest =>
-      (replaceAt? values index value).map fun values => .literal (.boolSeq values) :: rest
-  | _ => none
-
-/-! ### Text
-
-A text is a sequence of bytes. The text primitives work on bytes, never on
-characters, and each costs one kernel step whatever the length of its operands
-(`todo.bulk-primitive-cost`). -/
-
-/-- `t prim text.len`: the number of bytes in `t`. -/
-def textLenDelta : Stack → Option Stack
-  | .literal (.text bytes) :: rest => some (.literal (.int bytes.length) :: rest)
-  | _ => none
-
-/-- `t i prim text.at`: the byte at index `i`, as an `Int` from 0 to 255. Like
-`seq-int.at`, it faults on an index that is negative or past the end. -/
-def textAtDelta : Stack → Option Stack
-  | .literal (.int index) :: .literal (.text bytes) :: rest =>
-      (elementAt? bytes index).map fun byte => .literal (.int byte.toNat) :: rest
-  | _ => none
-
-/-- The bytes from `start` up to but not including `stop`, when
-`0 ≤ start ≤ stop ≤ length`; otherwise nothing. -/
-def sliceAt? {α : Type} (values : List α) (start stop : Int) : Option (List α) :=
-  if 0 ≤ start ∧ start ≤ stop ∧ stop ≤ values.length then
-    some ((values.drop start.toNat).take (stop.toNat - start.toNat))
-  else none
-
-/-- `t start stop prim text.slice`: the bytes of `t` from `start` up to but
-not including `stop`. It faults unless `0 ≤ start ≤ stop ≤ length`. -/
-def textSliceDelta : Stack → Option Stack
-  | .literal (.int stop) :: .literal (.int start) :: .literal (.text bytes) :: rest =>
-      (sliceAt? bytes start stop).map fun bytes => .literal (.text bytes) :: rest
-  | _ => none
-
-/-- `a b prim text.concat`: the bytes of `a` followed by those of `b`. -/
-def textConcatDelta : Stack → Option Stack
-  | .literal (.text right) :: .literal (.text left) :: rest =>
-      some (.literal (.text (left ++ right)) :: rest)
-  | _ => none
-
-/-- `a b prim text.eq`: whether `a` and `b` hold the same bytes. -/
-def textEqDelta : Stack → Option Stack
-  | .literal (.text right) :: .literal (.text left) :: rest =>
-      some (.literal (.bool (decide (left = right))) :: rest)
-  | _ => none
-
-export Firth.World (bytesLt)
-
-/-- `a b prim text.lt`: whether `a` comes before `b` in bytewise
-lexicographic order. -/
-def textLtDelta : Stack → Option Stack
-  | .literal (.text right) :: .literal (.text left) :: rest =>
-      some (.literal (.bool (bytesLt left right)) :: rest)
-  | _ => none
-
-/-- `t prim text.to-bytes`: the bytes of `t` as a `Seq Int`, each from 0 to
-255. -/
-def textToBytesDelta : Stack → Option Stack
-  | .literal (.text bytes) :: rest =>
-      some (.literal (.intSeq (bytes.map fun byte => (byte.toNat : Int))) :: rest)
-  | _ => none
-
-/-- The byte an integer names, if it is from 0 to 255. -/
-def byteOfInt? (value : Int) : Option UInt8 :=
-  if 0 ≤ value ∧ value < 256 then some (UInt8.ofNat value.toNat) else none
-
-/-- Every element as a byte, or nothing if one is outside 0 to 255. -/
-def bytesOfInts? : List Int → Option (List UInt8)
-  | [] => some []
-  | value :: values =>
-      match byteOfInt? value, bytesOfInts? values with
-      | some byte, some bytes => some (byte :: bytes)
-      | _, _ => none
-
-/-- `s prim text.from-bytes`: the text whose bytes are the elements of `s`. It
-faults if an element is outside 0 to 255. -/
-def textFromBytesDelta : Stack → Option Stack
-  | .literal (.intSeq values) :: rest =>
-      (bytesOfInts? values).map fun bytes => .literal (.text bytes) :: rest
-  | _ => none
-
-/-! ### The outside world
-
-The I/O primitives (`dec.real-software-direction` section 4). Each takes the
-`World` that lies under its arguments and returns it, under its results, with
-the state `Firth.World` gives it. A result that can fail has a `Bool` on top
-that says whether it worked. None of them makes, copies or discards a
-`World`, and each costs one kernel step whatever number of bytes it moves
-(`todo.bulk-primitive-cost`). -/
-
-/-- `w ioReadLine`: the next line of standard input with its `\n`, and
-whether there was one. At the end of input the line is empty and the flag
-`false`; a last line without a `\n` is still a line. -/
-def ioReadLineDelta : Stack → Option Stack
-  | .world world :: rest =>
-      let (world, line, ok) := world.readLine
-      some (.literal (.bool ok) :: .literal (.text line) :: .world world :: rest)
-  | _ => none
-
-/-- `w ioReadAll`: the rest of standard input, empty at its end. -/
-def ioReadAllDelta : Stack → Option Stack
-  | .world world :: rest =>
-      let (world, text) := world.readAll
-      some (.literal (.text text) :: .world world :: rest)
-  | _ => none
-
-/-- `w t ioWriteOut`: write the bytes of `t` to standard output. -/
-def ioWriteOutDelta : Stack → Option Stack
-  | .literal (.text text) :: .world world :: rest => some (.world (world.writeOut text) :: rest)
-  | _ => none
-
-/-- `w t ioWriteErr`: write the bytes of `t` to standard error. -/
-def ioWriteErrDelta : Stack → Option Stack
-  | .literal (.text text) :: .world world :: rest => some (.world (world.writeErr text) :: rest)
-  | _ => none
-
-/-- `w ioArgCount`: the number of arguments. It faults at 2^63 or more, which
-no host can pass. -/
-def ioArgCountDelta : Stack → Option Stack
-  | .world world :: rest =>
-      world.argCount.map fun count => .literal (.int count) :: .world world :: rest
-  | _ => none
-
-/-- `w i ioArg`: the argument at index `i` from 0, and whether there is one. -/
-def ioArgDelta : Stack → Option Stack
-  | .literal (.int index) :: .world world :: rest =>
-      let (argument, ok) := world.arg index
-      some (.literal (.bool ok) :: .literal (.text argument) :: .world world :: rest)
-  | _ => none
-
-/-- `w name ioReadFile`: the contents of a file, and whether it could be
-read. -/
-def ioReadFileDelta : Stack → Option Stack
-  | .literal (.text name) :: .world world :: rest =>
-      let (contents, ok) := world.readFile name
-      some (.literal (.bool ok) :: .literal (.text contents) :: .world world :: rest)
-  | _ => none
-
-/-- `w name contents ioWriteFile`: replace the whole contents of a file, and
-whether that worked. A write that failed changed nothing. -/
-def ioWriteFileDelta : Stack → Option Stack
-  | .literal (.text contents) :: .literal (.text name) :: .world world :: rest =>
-      let (world, ok) := world.writeFile name contents
-      some (.literal (.bool ok) :: .world world :: rest)
-  | _ => none
-
-def defaultGamma : Gamma :=
-  { literalType := fun literal => match literal with
-      | .int _ => some .int
-      | .bool _ => some .bool
-      | .unit => some .unit
-      | .intSeq _ => some .intSeq
-      | .boolSeq _ => some .boolSeq
-      | .text _ => some .text
-    primitive := fun primitive => match primitive with
-      | "addInt" => some { input := .snoc (.snoc (.row "ρ") (.base .int .many)) (.base .int .many),
-                           output := .snoc (.row "ρ") (.base .int .many), delta := addIntDelta }
-      | "subInt" => some { input := .snoc (.snoc (.row "ρ") (.base .int .many)) (.base .int .many),
-                           output := .snoc (.row "ρ") (.base .int .many), delta := subIntDelta }
-      | "mulInt" => some { input := .snoc (.snoc (.row "ρ") (.base .int .many)) (.base .int .many),
-                           output := .snoc (.row "ρ") (.base .int .many), delta := mulIntDelta }
-      | "ltInt" => some { input := .snoc (.snoc (.row "ρ") (.base .int .many)) (.base .int .many),
-                          output := .snoc (.row "ρ") (.base .bool .many), delta := ltIntDelta }
-      | "eqInt" => some { input := .snoc (.snoc (.row "ρ") (.base .int .many)) (.base .int .many),
-                          output := .snoc (.row "ρ") (.base .bool .many), delta := eqIntDelta }
-      | "leInt" => some { input := .snoc (.snoc (.row "ρ") (.base .int .many)) (.base .int .many),
-                          output := .snoc (.row "ρ") (.base .bool .many), delta := leIntDelta }
-      | "gtInt" => some { input := .snoc (.snoc (.row "ρ") (.base .int .many)) (.base .int .many),
-                          output := .snoc (.row "ρ") (.base .bool .many), delta := gtIntDelta }
-      | "geInt" => some { input := .snoc (.snoc (.row "ρ") (.base .int .many)) (.base .int .many),
-                          output := .snoc (.row "ρ") (.base .bool .many), delta := geIntDelta }
-      | "divInt" => some { input := .snoc (.snoc (.row "ρ") (.base .int .many)) (.base .int .many),
-                           output := .snoc (.row "ρ") (.base .int .many), delta := divIntDelta,
-                           faults := true }
-      | "modInt" => some { input := .snoc (.snoc (.row "ρ") (.base .int .many)) (.base .int .many),
-                           output := .snoc (.row "ρ") (.base .int .many), delta := modIntDelta,
-                           faults := true }
-      | "andBool" => some { input := .snoc (.snoc (.row "ρ") (.base .bool .many)) (.base .bool .many),
-                            output := .snoc (.row "ρ") (.base .bool .many), delta := andBoolDelta }
-      | "orBool" => some { input := .snoc (.snoc (.row "ρ") (.base .bool .many)) (.base .bool .many),
-                           output := .snoc (.row "ρ") (.base .bool .many), delta := orBoolDelta }
-      | "notBool" => some { input := .snoc (.row "ρ") (.base .bool .many),
-                            output := .snoc (.row "ρ") (.base .bool .many), delta := notBoolDelta }
-      | "intSeqEmpty" => some { input := .row "ρ",
-                                output := .snoc (.row "ρ") (.base .intSeq .many), delta := intSeqEmptyDelta }
-      | "intSeqLen" => some { input := .snoc (.row "ρ") (.base .intSeq .many),
-                              output := .snoc (.row "ρ") (.base .int .many), delta := intSeqLenDelta }
-      | "intSeqAt" => some { input := .snoc (.snoc (.row "ρ") (.base .intSeq .many)) (.base .int .many),
-                             output := .snoc (.row "ρ") (.base .int .many), delta := intSeqAtDelta,
-                             faults := true }
-      | "intSeqPush" => some { input := .snoc (.snoc (.row "ρ") (.base .intSeq .many)) (.base .int .many),
-                               output := .snoc (.row "ρ") (.base .intSeq .many), delta := intSeqPushDelta }
-      | "intSeqSet" => some { input := .snoc (.snoc (.snoc (.row "ρ") (.base .intSeq .many))
-                                  (.base .int .many)) (.base .int .many),
-                              output := .snoc (.row "ρ") (.base .intSeq .many), delta := intSeqSetDelta,
-                              faults := true }
-      | "boolSeqEmpty" => some { input := .row "ρ",
-                                 output := .snoc (.row "ρ") (.base .boolSeq .many), delta := boolSeqEmptyDelta }
-      | "boolSeqLen" => some { input := .snoc (.row "ρ") (.base .boolSeq .many),
-                               output := .snoc (.row "ρ") (.base .int .many), delta := boolSeqLenDelta }
-      | "boolSeqAt" => some { input := .snoc (.snoc (.row "ρ") (.base .boolSeq .many)) (.base .int .many),
-                              output := .snoc (.row "ρ") (.base .bool .many), delta := boolSeqAtDelta,
-                              faults := true }
-      | "boolSeqPush" => some { input := .snoc (.snoc (.row "ρ") (.base .boolSeq .many)) (.base .bool .many),
-                                output := .snoc (.row "ρ") (.base .boolSeq .many), delta := boolSeqPushDelta }
-      | "boolSeqSet" => some { input := .snoc (.snoc (.snoc (.row "ρ") (.base .boolSeq .many))
-                                   (.base .int .many)) (.base .bool .many),
-                               output := .snoc (.row "ρ") (.base .boolSeq .many), delta := boolSeqSetDelta,
-                               faults := true }
-      | "textLen" => some { input := .snoc (.row "ρ") (.base .text .many),
-                            output := .snoc (.row "ρ") (.base .int .many), delta := textLenDelta }
-      | "textAt" => some { input := .snoc (.snoc (.row "ρ") (.base .text .many)) (.base .int .many),
-                           output := .snoc (.row "ρ") (.base .int .many), delta := textAtDelta,
-                           faults := true }
-      | "textSlice" => some { input := .snoc (.snoc (.snoc (.row "ρ") (.base .text .many))
-                                  (.base .int .many)) (.base .int .many),
-                              output := .snoc (.row "ρ") (.base .text .many), delta := textSliceDelta,
-                              faults := true }
-      | "textConcat" => some { input := .snoc (.snoc (.row "ρ") (.base .text .many)) (.base .text .many),
-                               output := .snoc (.row "ρ") (.base .text .many), delta := textConcatDelta }
-      | "textEq" => some { input := .snoc (.snoc (.row "ρ") (.base .text .many)) (.base .text .many),
-                           output := .snoc (.row "ρ") (.base .bool .many), delta := textEqDelta }
-      | "textLt" => some { input := .snoc (.snoc (.row "ρ") (.base .text .many)) (.base .text .many),
-                           output := .snoc (.row "ρ") (.base .bool .many), delta := textLtDelta }
-      | "textToBytes" => some { input := .snoc (.row "ρ") (.base .text .many),
-                                output := .snoc (.row "ρ") (.base .intSeq .many), delta := textToBytesDelta }
-      | "textFromBytes" => some { input := .snoc (.row "ρ") (.base .intSeq .many),
-                                  output := .snoc (.row "ρ") (.base .text .many), delta := textFromBytesDelta,
-                                  faults := true }
-      | "ioReadLine" => some
-          { input := .snoc (.row "ρ") (.base .world .linear),
-            output := .snoc (.snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .text .many)) (.base .bool .many),
-            delta := ioReadLineDelta }
-      | "ioReadAll" => some
-          { input := .snoc (.row "ρ") (.base .world .linear),
-            output := .snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .text .many),
-            delta := ioReadAllDelta }
-      | "ioWriteOut" => some
-          { input := .snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .text .many),
-            output := .snoc (.row "ρ") (.base .world .linear),
-            delta := ioWriteOutDelta }
-      | "ioWriteErr" => some
-          { input := .snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .text .many),
-            output := .snoc (.row "ρ") (.base .world .linear),
-            delta := ioWriteErrDelta }
-      | "ioArgCount" => some
-          { input := .snoc (.row "ρ") (.base .world .linear),
-            output := .snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .int .many),
-            delta := ioArgCountDelta, faults := true }
-      | "ioArg" => some
-          { input := .snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .int .many),
-            output := .snoc (.snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .text .many)) (.base .bool .many),
-            delta := ioArgDelta }
-      | "ioReadFile" => some
-          { input := .snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .text .many),
-            output := .snoc (.snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .text .many)) (.base .bool .many),
-            delta := ioReadFileDelta }
-      | "ioWriteFile" => some
-          { input := .snoc (.snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .text .many)) (.base .text .many),
-            output := .snoc (.snoc (.row "ρ") (.base .world .linear)) (.base .bool .many),
-            delta := ioWriteFileDelta }
-      | _ => none }
-
-/-- The surface spelling of each executable kernel primitive. The elaborator,
-the reference-run adapter and the compiler all read this one table, so the
-three hosts accept exactly the same primitive names. -/
-def surfacePrimitives : List (String × Prim) :=
-  [("+", "addInt"), ("-", "subInt"), ("*", "mulInt"), ("<", "ltInt"), ("=", "eqInt"),
-   ("<=", "leInt"), (">", "gtInt"), (">=", "geInt"),
-   ("div", "divInt"), ("mod", "modInt"),
-   ("and", "andBool"), ("or", "orBool"), ("not", "notBool"),
-   ("seq-int.empty", "intSeqEmpty"), ("seq-int.len", "intSeqLen"),
-   ("seq-int.at", "intSeqAt"), ("seq-int.push", "intSeqPush"), ("seq-int.set", "intSeqSet"),
-   ("seq-bool.empty", "boolSeqEmpty"), ("seq-bool.len", "boolSeqLen"),
-   ("seq-bool.at", "boolSeqAt"), ("seq-bool.push", "boolSeqPush"), ("seq-bool.set", "boolSeqSet"),
-   ("text.len", "textLen"), ("text.at", "textAt"), ("text.slice", "textSlice"),
-   ("text.concat", "textConcat"), ("text.eq", "textEq"), ("text.lt", "textLt"),
-   ("text.to-bytes", "textToBytes"), ("text.from-bytes", "textFromBytes"),
-   ("io.read-line", "ioReadLine"), ("io.read-all", "ioReadAll"),
-   ("io.write-out", "ioWriteOut"), ("io.write-err", "ioWriteErr"),
-   ("io.arg-count", "ioArgCount"), ("io.arg", "ioArg"),
-   ("io.read-file", "ioReadFile"), ("io.write-file", "ioWriteFile")]
-
-def kernelPrimitive (surface : String) : Option Prim :=
-  (surfacePrimitives.find? (·.1 == surface)).map (·.2)
 
 inductive StepResult where
   | terminal (config : Config)

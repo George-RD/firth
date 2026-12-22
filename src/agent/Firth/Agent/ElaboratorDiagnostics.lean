@@ -177,7 +177,7 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
           "An import path is relative to the directory of the file that imports it, with `/` between directories and `..` for the directory above. Check the path and the file's name.")
     | "firth.name.import-path" =>
         (s!"{actual} is not an import path.",
-          "An import path is relative to the directory of the file that imports it, as in `import \"lib/core.firth\";`. It separates directories with `/`, uses only letters, digits, `.`, `_` and `-` in each part, ends in a `.firth` file name, and stays inside the source root: `..` cannot climb above it.")
+          "An import path is relative to the directory of the file that imports it, as in `import \"lib/core.firth\";`. It separates directories with `/`, uses only letters, digits, `.`, `_` and `-` in each part, ends in a `.firth` file name, and stays inside the source root: `..` cannot climb above it. If the file is above the root, which is the directory of the file checked unless it is given, name a directory that holds both with `--root DIR`.")
     | "firth.name.duplicate-import" =>
         let target := (error.files.head?.map (s!"`{·}`")).getD actual
         (s!"This file imports {target} more than once, here as {actual}.", "Delete all but one of the imports of that file.")
@@ -857,6 +857,7 @@ private def stableWarningCode (code : String) : String :=
   match code with
   | "LOCAL_DEPTH" => "firth.elaboration.local-depth"
   | "STACK_JUGGLE" => "firth.elaboration.stack-juggle"
+  | "LOCAL_HIDES_WORD" => "firth.elaboration.local-hides-word"
   | _ => "firth.elaboration.warning"
 
 /-- The diagnostic code of a lint warning the erasure reports as `code`. -/
@@ -864,8 +865,17 @@ def warningDiagnosticCode (code : String) : String := stableWarningCode code
 
 /-- A plain-language sentence and a hint for a lint warning the erasure
 reports as `code` in `word`. A warning never refuses a program. -/
-def warningExplanation (code word : String) : String × String :=
+def warningExplanation (code word : String) (hides : Option Firth.Elaborator.HiddenWord := none) : String × String :=
   match code with
+  | "LOCAL_HIDES_WORD" =>
+      let (bound, hidden, place) := match hides with
+        | some hides => (s!"local `{hides.localName}`", s!"the word `{hides.word}`",
+            match hides.source with
+            | some path => s!" (`{path}`, line {hides.line})"
+            | none => s!" (line {hides.line})")
+        | none => ("local", "a word", "")
+      (s!"The {bound} in `{word}` hides {hidden}{place}: in its block, the name is the local's value and does not call the word.",
+       "If the body means to call the word, or to keep a reader from thinking it does, give the local another name.")
   | "LOCAL_DEPTH" =>
       (s!"This `locals` block in `{word}` binds more than four names.",
        "A word that needs this many named values is often clearer when split into smaller words.")
@@ -1283,13 +1293,13 @@ private def closedCallExplanation (inWord : String) (diagnostic : Firth.Elaborat
   (message, s!"A word whose effect has no row can be called only where its inputs are all that is on the stack. To call `{word}` with other values below its inputs, {declare}.{body} Otherwise, call it only where nothing is below its inputs.")
 
 open Firth.Elaborator.StackEffect in
-/-- Whether some input that takes a `World^linear` gets a `World` that is
-`^many`, comparing the two stacks position by position from the top. -/
-private def worldWithoutLinear (expected actual : List AType) : Bool :=
+/-- Whether `expected` has a `World` of usage `want` where `actual` has one of
+usage `got`, comparing the two stacks position by position from the top. -/
+private def worldUsages (want got : AUsage) (expected actual : List AType) : Bool :=
   let isWorld (usage : AUsage) (type : AType) : Bool :=
     type matches .con "World" [] _ && type.usage == usage
-  (expected.reverse.zip actual.reverse).any fun (want, got) =>
-    isWorld .linear want && isWorld .many got
+  (expected.reverse.zip actual.reverse).any fun (wanted, given) =>
+    isWorld want wanted && isWorld got given
 
 open Firth.Elaborator.StackEffect in
 /-- The message and hint for a quotation given to a word that declares
@@ -1498,7 +1508,7 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
   | "firth.name.unknown-primitive", _, _ =>
       (s!"`{at_}`{inWord} is not a primitive.", availablePrimitives)
   | "firth.linearity.usage-mismatch", some want, some got =>
-      if worldWithoutLinear want.1 got.1 then
+      if diagnostic.subject.isSome && worldUsages .linear .many want.1 got.1 then
         (s!"`{at_}`{inWord} takes a `World^linear`, but it gets a `World` declared without `^linear`.",
           "Write `World^linear` in the word's stack effect, as in `w:World^linear`. A type with no usage is `^many`, a value that may be copied and dropped, and the `World` may not.")
       else if diagnostic.subject.isSome then
@@ -1506,7 +1516,11 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
           "Linear values cannot be duplicated or dropped; pass them on instead.")
       else
         (s!"`{diagnostic.word.getD "this word"}` declares that it leaves {(diagnostic.expected.map renderStack).getD "?"} but its body leaves {(diagnostic.actual.map renderStack).getD "?"}, and one of these must be used exactly once where the other may be copied and dropped.",
-          if diagnostic.linearQuotations.isEmpty then "Declare the output with the usage of the value the body leaves: `^linear` for one that must be used exactly once."
+          -- A `World` that may be copied is of no use, so the declaration that
+          -- lacks `^linear` is the wrong one, on whichever side it is.
+          if worldUsages .linear .many want.1 got.1 || worldUsages .many .linear want.1 got.1 then
+            "Write `World^linear` in the word's stack effect where it has a `World` without `^linear`, as in `w:World^linear`, before and after the `--`. A type with no usage is `^many`, a value that may be copied and dropped, and the `World` may not."
+          else if diagnostic.linearQuotations.isEmpty then "Declare the output with the usage of the value the body leaves: `^linear` for one that must be used exactly once."
           else "A `^linear` quotation parameter, or a quotation made from one, cannot be an output: each call chooses the parameter's usage, and an output has one usage. Run it here instead.")
   | "firth.type.quotation-compose-mismatch", some first, some second =>
       -- Where the values alone do not show the difference, the rows do.

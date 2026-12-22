@@ -98,7 +98,9 @@ fn fixture_instruction(token: &str) -> Result<Instruction, VmError> {
         }),
         token if token.starts_with("prim:") => Ok(Instruction {
             op: Op::Prim,
-            operand: Some(Operand::Primitive(token[5..].trim_matches('"').into())),
+            operand: Some(Operand::Primitive(
+                PrimKey::parse(token[5..].trim_matches('"')).ok_or(VmError::InvalidPrimitiveKey)?,
+            )),
         }),
         token if token.starts_with("pushi:") => Ok(Instruction {
             op: Op::PushLiteral,

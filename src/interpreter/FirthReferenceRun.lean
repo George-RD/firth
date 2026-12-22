@@ -1,5 +1,4 @@
-import Firth.Interpreter
-import Firth.Registries
+import Firth.Primitives
 import agent.Firth.Agent.JsonMembers
 import agent.Firth.Agent.WorldJson
 import Lean.Data.Json
@@ -112,7 +111,7 @@ mutual
     | "pick" => .pick <$> reqNat "atom" "depth" values
     | "roll" => .roll <$> reqNat "atom" "depth" values
     | "word" => .word <$> (nonempty "atom.name" =<< reqStr "atom" "name" values)
-    | "prim" => .prim <$> (nonempty "atom.name" =<< reqStr "atom" "name" values)
+    | "prim" => (.prim ∘ PrimKey.ofSpelling) <$> (nonempty "atom.name" =<< reqStr "atom" "name" values)
     | _ => err s!"unsupported atom kind {kind}"
 end
 
@@ -181,12 +180,12 @@ mutual
     | .push value => validateValue gamma dictionary value
     | .quotation body => validateProgram gamma dictionary body
     | .word name => if dictionary name |>.isSome then pure () else err s!"unknown dictionary word {name}"
-    | .prim name => if gamma.primitive name |>.isSome then pure () else err s!"unknown primitive {name}"
+    | .prim name => if gamma.primitive name |>.isSome then pure () else err s!"unknown primitive {name.render}"
     | _ => pure ()
 end
 
 /-- Decodes a run request. The runner executes under `Firth.Logic.int64Gamma`
-(`Firth/Registries.lean`): every primitive whose result can leave the signed
+(`Firth/Primitives.lean`): every primitive whose result can leave the signed
 64-bit range faults there, as the VM's does, and every integer literal and
 starting value outside that range is refused (`validateLiteral`). Gamma 0.10 is the first
 version run this way; a request for an earlier version, whose integers were
@@ -197,7 +196,7 @@ private def decodeRequest (value : Json) : Except String Request := do
     ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel"]
   let requestId ← nonempty "request_id" =<< reqStr "request" "request_id" values
   let version ← reqStr "request" "gamma_version" values
-  if version != "0.12" then err "unsupported gamma version"
+  if version != "0.13" then err "unsupported gamma version"
   let kernel ← object "checked_kernel" (← required "request" "checked_kernel" values)
     ["checking_state", "proof_state", "gamma_version", "program"]
     ["checking_state", "proof_state", "gamma_version", "program"]
@@ -298,7 +297,7 @@ mutual
     | .dip => obj [("kind", quote "dip")] | .call => obj [("kind", quote "call")] | .compose => obj [("kind", quote "compose")]
     | .quote => obj [("kind", quote "quote")] | .ifThenElse => obj [("kind", quote "if")]
     | .word name => obj [("kind", quote "word"), ("name", quote name)]
-    | .prim name => obj [("kind", quote "prim"), ("name", quote name)]
+    | .prim key => obj [("kind", quote "prim"), ("name", quote key.render)]
   private def literalJson : Literal → String
     | .int value => obj [("type", quote "int"), ("value", toString value)]
     | .bool value => obj [("type", quote "bool"), ("value", if value then "true" else "false")]

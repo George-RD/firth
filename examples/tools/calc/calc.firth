@@ -1,0 +1,340 @@
+\ An expression calculator:  firth run calc.firth < sums.txt
+\ SPEC.md beside this file says what it does.
+\
+\ Each line goes once through a recursive-descent parser, with a word for each
+\ rule of the grammar, which works out values as it goes.
+\
+\ The parser's state is one `Seq Int`, called `at` or `now`: the kind, start
+\ and stop of the token it is looking at, and then the fault of the line so
+\ far: what is wrong, and the start and stop of the token to blame.
+\ - A fault in a value (`record`) does not stop the parser, because a syntax
+\   error further right comes before it. Only the first is kept.
+\ - A syntax error (`reject`) replaces any other fault, and leaves the parser
+\   `stuck`: at a kind of token that no rule takes and `advance` never leaves,
+\   so every rule that is still open ends there.
+\ - A byte that starts no token comes before both, wherever it is, so `reject`
+\   looks for one in the rest of the line.
+import "lib/checked.firth";
+import "lib/decimal.firth";
+import "lib/table.firth";
+import "tokens.firth";
+
+: main
+  (w:World^linear -- w:World^linear status:Int)
+  prim io.arg-count 0 prim =
+  [ table.empty 1 0 lines ]
+  [ "calc: takes no arguments; it reads expressions from standard input\n"
+    prim io.write-err 2 ] if;
+
+\ The lines from line `number` on, given the variables and the status so far.
+: lines
+  (forall ρ; ρ w:World^linear names:Text slots:Seq Int number:Int status:Int
+    -- ρ w:World^linear status:Int)
+  locals { names slots number status }
+  { prim io.read-line locals { line more }
+    { names slots line more
+      [ with-newline calculate locals { new-names new-slots output problem }
+        { output prim io.write-out
+          problem number status report locals { new-status }
+          { new-names new-slots number 1 prim + new-status lines } } ]
+      [ drop drop drop status ] if } };
+
+: with-newline
+  (forall ρ; ρ line:Text -- ρ line:Text)
+  locals { line }
+  { line line prim text.len 1 prim - prim text.at token.end prim =
+    [ line ] [ line "\n" prim text.concat ] if };
+
+\ Writes the problem of a line, if it has one. The status is then 1.
+: report
+  (forall ρ; ρ w:World^linear problem:Text number:Int status:Int
+    -- ρ w:World^linear status:Int)
+  locals { problem number status }
+  { problem "" prim text.eq
+    [ status ]
+    [ "calc: " number decimal.show prim text.concat ":" prim text.concat
+      problem prim text.concat "\n" prim text.concat prim io.write-err 1 ] if };
+
+\ ---- One line
+
+\ What a line writes, and its problem with the column in front. One or both
+\ are empty.
+: calculate
+  (forall ρ; ρ names:Text slots:Seq Int line:Text
+    -- ρ names:Text slots:Seq Int output:Text problem:Text)
+  { 0 0 0 0 0 0 } advance locals { at }
+  { at kind token.end prim =
+    [ drop "" "" ]
+    [ at assignment? [ at assign ] [ at print ] if ] if };
+
+: assignment?
+  (forall ρ; ρ line:Text at:Seq Int -- ρ line:Text r:Bool)
+  locals { at }
+  { at kind token.name prim =
+    [ at advance kind '=' prim = ] [ false ] if };
+
+: assign
+  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
+    -- ρ names:Text slots:Seq Int output:Text problem:Text)
+  locals { target }
+  { target advance advance expression locals { line now value }
+    { now fault none prim =
+      [ line target token-text value table.put "" "" ]
+      [ "" line now describe ] if } };
+
+: print
+  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
+    -- ρ names:Text slots:Seq Int output:Text problem:Text)
+  expression locals { line now value }
+  { now fault none prim =
+    [ value decimal.show "\n" prim text.concat "" ]
+    [ "" line now describe ] if };
+
+\ ---- The parser's state
+
+: kind (forall ρ; ρ at:Seq Int -- ρ kind:Int) 0 prim seq-int.at;
+: start (forall ρ; ρ at:Seq Int -- ρ start:Int) 1 prim seq-int.at;
+: stop (forall ρ; ρ at:Seq Int -- ρ stop:Int) 2 prim seq-int.at;
+: fault (forall ρ; ρ at:Seq Int -- ρ fault:Int) 3 prim seq-int.at;
+: fault-start (forall ρ; ρ at:Seq Int -- ρ start:Int) 4 prim seq-int.at;
+: fault-stop (forall ρ; ρ at:Seq Int -- ρ stop:Int) 5 prim seq-int.at;
+
+: with-token
+  (forall ρ; ρ at:Seq Int kind:Int start:Int stop:Int -- ρ at:Seq Int)
+  locals { at new-kind new-start new-stop }
+  { at 0 new-kind prim seq-int.set 1 new-start prim seq-int.set
+    2 new-stop prim seq-int.set };
+
+\ Makes `fault` the fault of the line, with `token` to blame for it.
+: blame
+  (forall ρ; ρ at:Seq Int fault:Int token:Seq Int -- ρ at:Seq Int)
+  locals { at new-fault token }
+  { at 3 new-fault prim seq-int.set 4 token start prim seq-int.set
+    5 token stop prim seq-int.set };
+
+: stuck (forall ρ; ρ -- ρ kind:Int) -1;
+
+: none (forall ρ; ρ -- ρ fault:Int) 0;
+: unexpected-character (forall ρ; ρ -- ρ fault:Int) 1;
+: unexpected-token (forall ρ; ρ -- ρ fault:Int) 2;
+: unexpected-end (forall ρ; ρ -- ρ fault:Int) 3;
+: too-large (forall ρ; ρ -- ρ fault:Int) 4;
+: unknown-variable (forall ρ; ρ -- ρ fault:Int) 5;
+: division-by-zero (forall ρ; ρ -- ρ fault:Int) 6;
+: overflow (forall ρ; ρ -- ρ fault:Int) 7;
+
+\ Moves on to the next token.
+: advance
+  (forall ρ; ρ line:Text at:Seq Int -- ρ line:Text at:Seq Int)
+  locals { at }
+  { at kind stuck prim =
+    [ at ]
+    [ at stop token.scan locals { new-kind new-start new-stop }
+      { at new-kind new-start new-stop with-token } ] if };
+
+\ The text of the token at `at`.
+: token-text
+  (forall ρ; ρ line:Text at:Seq Int -- ρ text:Text)
+  locals { line at } { line at start at stop prim text.slice };
+
+: unexpected
+  (forall ρ; ρ line:Text at:Seq Int -- ρ line:Text at:Seq Int)
+  locals { at }
+  { at at kind token.end prim = [ unexpected-end ] [ unexpected-token ] if
+    reject };
+
+: reject
+  (forall ρ; ρ line:Text at:Seq Int fault:Int -- ρ line:Text at:Seq Int)
+  locals { at new-fault }
+  { at kind stuck prim =
+    [ at ]
+    [ at bad-or-end locals { last }
+      { at stuck at start at stop with-token
+        last kind token.bad prim =
+        [ unexpected-character last ] [ new-fault at ] if blame } ] if };
+
+\ The first bad token of the rest of the line, or else its end.
+: bad-or-end
+  (forall ρ; ρ line:Text at:Seq Int -- ρ line:Text at:Seq Int)
+  locals { at }
+  { at kind token.bad prim = at kind token.end prim = prim or
+    [ at ] [ at advance bad-or-end ] if };
+
+\ Notes a fault in a value, unless it is `none` or is not the first.
+: record
+  (forall ρ; ρ at:Seq Int fault:Int token:Seq Int -- ρ at:Seq Int)
+  locals { at new-fault token }
+  { new-fault none prim = at fault none prim = prim not prim or
+    [ at ] [ at new-fault token blame ] if };
+
+\ ---- The grammar
+\
+\ Each rule starts at its first token and ends at the first token after it,
+\ and leaves its value on top. After a fault the value means nothing.
+
+\ A comparison with nothing after it.
+: expression
+  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
+    -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
+  comparison locals { at value }
+  { at kind token.end prim = [ at ] [ at unexpected ] if value };
+
+: comparison
+  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
+    -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
+  sum locals { at left }
+  { at kind compares?
+    [ at advance sum locals { now right } { now left right at apply } ]
+    [ at left ] if };
+
+: sum
+  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
+    -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
+  product more-terms;
+
+: more-terms
+  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int left:Int
+    -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
+  locals { at left }
+  { at kind '+' prim = at kind '-' prim = prim or
+    [ at advance product locals { now right }
+      { now left right at apply more-terms } ]
+    [ at left ] if };
+
+: product
+  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
+    -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
+  unary more-factors;
+
+: more-factors
+  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int left:Int
+    -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
+  locals { at left }
+  { at kind '*' prim = at kind divides? prim or
+    [ at advance unary locals { now right }
+      { now left right at apply more-factors } ]
+    [ at left ] if };
+
+\ The minus is part of a number right after it, for the sake of the least
+\ integer.
+: unary
+  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
+    -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
+  locals { at }
+  { at kind '-' prim =
+    [ at advance locals { next }
+      { next kind token.number prim =
+        [ next "-" number ]
+        [ next unary locals { now value }
+          { value checked.negate or-overflow locals { negated new-fault }
+            { now new-fault at record negated } } ] if } ]
+    [ at primary ] if };
+
+: primary
+  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
+    -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
+  locals { at }
+  { at kind token.number prim = [ at "" number ]
+    [ at kind token.name prim = [ at variable ]
+      [ at kind '(' prim = [ at advance comparison close ]
+        [ at unexpected 0 ] if ] if ] if };
+
+: close
+  (forall ρ; ρ line:Text at:Seq Int value:Int
+    -- ρ line:Text at:Seq Int value:Int)
+  locals { at value }
+  { at kind ')' prim = [ at advance ] [ at unexpected ] if value };
+
+: number
+  (forall ρ; ρ line:Text at:Seq Int sign:Text
+    -- ρ line:Text at:Seq Int value:Int)
+  locals { line at sign }
+  { line sign line at token-text prim text.concat decimal.parse
+    locals { value numeric fits }
+    { fits [ at advance ] [ at too-large reject ] if value } };
+
+: variable
+  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
+    -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
+  locals { line at }
+  { line at token-text table.get locals { value found }
+    { line at advance found [ none ] [ unknown-variable ] if at record
+      value } };
+
+\ ---- Operators
+
+: compares?
+  (forall ρ; ρ kind:Int -- ρ r:Bool)
+  locals { op }
+  { op '<' prim = op '>' prim = prim or op '=' token.or-equal prim >= prim or
+    op '!' token.or-equal prim = prim or op '<' token.or-equal prim = prim or };
+
+: divides?
+  (forall ρ; ρ kind:Int -- ρ r:Bool)
+  locals { op } { op '/' prim = op '%' prim = prim or };
+
+\ The operator at `op` on two values, with any fault noted in `now`.
+: apply
+  (forall ρ; ρ now:Seq Int left:Int right:Int op:Seq Int
+    -- ρ now:Seq Int value:Int)
+  locals { now left right op }
+  { left right op kind operate locals { value new-fault }
+    { now new-fault op record value } };
+
+: operate
+  (forall ρ; ρ left:Int right:Int kind:Int -- ρ value:Int fault:Int)
+  locals { left right op }
+  { op '+' prim = [ left right checked.add or-overflow ]
+    [ op '-' prim = [ left right checked.sub or-overflow ]
+      [ op '*' prim = [ left right checked.mul or-overflow ]
+        [ op divides? [ left right op divide ]
+          [ left right op compare [ 1 ] [ 0 ] if none ] if ] if ] if ] if };
+
+: divide
+  (forall ρ; ρ left:Int right:Int kind:Int -- ρ value:Int fault:Int)
+  locals { left right op }
+  { right 0 prim = [ 0 division-by-zero ]
+    [ op '/' prim =
+      [ left right checked.quotient or-overflow ]
+      [ left right checked.remainder none ] if ] if };
+
+: or-overflow
+  (forall ρ; ρ value:Int fits:Bool -- ρ value:Int fault:Int)
+  [ none ] [ overflow ] if;
+
+\ The last branch is `!=`.
+: compare
+  (forall ρ; ρ left:Int right:Int kind:Int -- ρ r:Bool)
+  locals { left right op }
+  { op '<' prim = [ left right prim < ]
+    [ op '>' prim = [ left right prim > ]
+      [ op '<' token.or-equal prim = [ left right prim <= ]
+        [ op '>' token.or-equal prim = [ left right prim >= ]
+          [ op '=' token.or-equal prim = [ left right prim = ]
+            [ left right prim = prim not ] if ] if ] if ] if ] if };
+
+\ ---- Messages
+
+\ The fault of a line, with its column in front.
+: describe
+  (forall ρ; ρ line:Text at:Seq Int -- ρ problem:Text)
+  locals { line at }
+  { at fault-start 1 prim + decimal.show ": " prim text.concat
+    line at fault-start at fault-stop prim text.slice
+    at fault message prim text.concat };
+
+\ `token` is the text to blame, quoted in two of the messages.
+: message
+  (forall ρ; ρ token:Text fault:Int -- ρ message:Text)
+  locals { token code }
+  { code unexpected-token prim = [ "unexpected '" token quoted ]
+    [ code unknown-variable prim = [ "unknown variable '" token quoted ]
+      [ code unexpected-character prim = [ "unexpected character" ]
+        [ code unexpected-end prim = [ "unexpected end of line" ]
+          [ code too-large prim = [ "number too large" ]
+            [ code division-by-zero prim =
+              [ "division by zero" ] [ "overflow" ] if ] if ] if ] if ] if ] if };
+
+: quoted
+  (forall ρ; ρ before:Text token:Text -- ρ message:Text)
+  prim text.concat "'" prim text.concat;

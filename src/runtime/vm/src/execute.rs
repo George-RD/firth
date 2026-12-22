@@ -202,7 +202,7 @@ fn charge(
     current_word: &str,
     pc: usize,
     image: &Image,
-    primitive_name: Option<&str>,
+    primitive_key: Option<&PrimKey>,
     primitive_cost: u64,
 ) -> Result<(), VmError> {
     machine.location = Some(TrapLocation {
@@ -241,7 +241,7 @@ fn charge(
         word: String::from(current_word),
         pc,
         image_version: image.image_version,
-        primitive: primitive_name.map(String::from),
+        primitive: primitive_key.map(ToString::to_string),
     });
     if !traced {
         return Ok(());
@@ -585,16 +585,14 @@ fn step<'x>(
     undo: &mut Option<Checkpoint>,
     tail: bool,
 ) -> Result<Option<Box<Tail<'x>>>, VmError> {
-    let primitive_name = match instruction.operand.as_ref() {
-        Some(Operand::Primitive(name)) => Some(name.as_str()),
+    let primitive_key = match instruction.operand.as_ref() {
+        Some(Operand::Primitive(key)) => Some(key),
         _ => None,
     };
-    let primitive_cost = primitive_name.map_or(1, |name| {
+    let primitive_cost = primitive_key.map_or(1, |key| {
         environment
             .registry
-            .definitions
-            .iter()
-            .find(|definition| definition.name == name)
+            .find(key)
             .map_or(1, |definition| definition.cost)
     });
     charge(
@@ -605,7 +603,7 @@ fn step<'x>(
         current_word,
         pc,
         image,
-        primitive_name,
+        primitive_key,
         primitive_cost,
     )?;
     if let Err(error) = validate_before_charge(

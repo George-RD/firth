@@ -133,7 +133,7 @@ fn int_seq_push(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 }
 
 /// Replaces the element at an index, keeping the length. An index that is
-/// negative or past the end is a primitive fault, like `intSeqAt`.
+/// negative or past the end is a primitive fault, like `seq.at[Int]`.
 fn int_seq_set(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let value = context.pop_int()?;
     let index = context.pop_int()?;
@@ -181,7 +181,7 @@ fn text_len(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 }
 
 /// The byte at an index, from 0 to 255. An index that is negative or past the
-/// end is a primitive fault, like `intSeqAt`.
+/// end is a primitive fault, like `seq.at[Int]`.
 fn text_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let index = context.pop_int()?;
     let bytes = context.take_payload(TEXT_TAG)?;
@@ -261,323 +261,84 @@ fn text_from_bytes(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     context.push_primitive(TEXT_TAG, bytes)
 }
 
+/// A primitive that costs one unit, as every primitive does.
+fn definition(
+    key: PrimKey,
+    body: PrimitiveBody,
+    input: &'static [PrimitiveType],
+    output: &'static [PrimitiveType],
+) -> PrimitiveDefinition {
+    PrimitiveDefinition {
+        key,
+        cost: 1,
+        body,
+        input,
+        output,
+    }
+}
+
 pub fn default_registry() -> PrimitiveRegistry {
+    use PrimitiveType::{Bool, BoolSeq, Int, IntSeq, Text, World};
+    let pure = |key, handler: PrimitiveHandler, input, output| {
+        definition(key, PrimitiveBody::Pure(handler), input, output)
+    };
+    let arithmetic = |op, handler| pure(PrimKey::Int(op), handler, &[Int, Int], &[Int]);
+    let comparison = |op, handler| pure(PrimKey::Cmp(op), handler, &[Int, Int], &[Bool]);
+    let logic = |op, handler, input| pure(PrimKey::Bool(op), handler, input, &[Bool]);
+    let ints =
+        |op, handler, input, output| pure(PrimKey::Seq(op, DataType::Int), handler, input, output);
+    let bools =
+        |op, handler, input, output| pure(PrimKey::Seq(op, DataType::Bool), handler, input, output);
+    let text = |op, handler, input, output| pure(PrimKey::Text(op), handler, input, output);
+    let io = |op, input, output| definition(PrimKey::Io(op), PrimitiveBody::Io(op), input, output);
     PrimitiveRegistry {
         version: GAMMA_VERSION,
-        opaque_tags: &[(LINEAR_TAG, Usage::Linear)],
+        value_tags: &[
+            (SEQ_INT_TAG, Usage::Many),
+            (SEQ_BOOL_TAG, Usage::Many),
+            (TEXT_TAG, Usage::Many),
+            (LINEAR_TAG, Usage::Linear),
+        ],
         definitions: vec![
-            PrimitiveDefinition {
-                name: "addInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(add_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "subInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(sub_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "mulInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(mul_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "ltInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(lt_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "eqInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(eq_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "leInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(le_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "gtInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(gt_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "geInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(ge_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "divInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(div_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "modInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(mod_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "andBool",
-                cost: 1,
-                body: PrimitiveBody::Pure(and_bool),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "orBool",
-                cost: 1,
-                body: PrimitiveBody::Pure(or_bool),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "notBool",
-                cost: 1,
-                body: PrimitiveBody::Pure(not_bool),
-                input: &[Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "intSeqEmpty",
-                cost: 1,
-                body: PrimitiveBody::Pure(int_seq_empty),
-                input: &[],
-                output: &[Usage::Many],
-                value_tags: &[(SEQ_INT_TAG, Usage::Many)],
-            },
-            PrimitiveDefinition {
-                name: "intSeqLen",
-                cost: 1,
-                body: PrimitiveBody::Pure(int_seq_len),
-                input: &[Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "intSeqAt",
-                cost: 1,
-                body: PrimitiveBody::Pure(int_seq_at),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "intSeqPush",
-                cost: 1,
-                body: PrimitiveBody::Pure(int_seq_push),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "intSeqSet",
-                cost: 1,
-                body: PrimitiveBody::Pure(int_seq_set),
-                input: &[Usage::Many, Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "boolSeqEmpty",
-                cost: 1,
-                body: PrimitiveBody::Pure(bool_seq_empty),
-                input: &[],
-                output: &[Usage::Many],
-                value_tags: &[(SEQ_BOOL_TAG, Usage::Many)],
-            },
-            PrimitiveDefinition {
-                name: "boolSeqLen",
-                cost: 1,
-                body: PrimitiveBody::Pure(bool_seq_len),
-                input: &[Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "boolSeqAt",
-                cost: 1,
-                body: PrimitiveBody::Pure(bool_seq_at),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "boolSeqPush",
-                cost: 1,
-                body: PrimitiveBody::Pure(bool_seq_push),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "boolSeqSet",
-                cost: 1,
-                body: PrimitiveBody::Pure(bool_seq_set),
-                input: &[Usage::Many, Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "textLen",
-                cost: 1,
-                body: PrimitiveBody::Pure(text_len),
-                input: &[Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[(TEXT_TAG, Usage::Many)],
-            },
-            PrimitiveDefinition {
-                name: "textAt",
-                cost: 1,
-                body: PrimitiveBody::Pure(text_at),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "textSlice",
-                cost: 1,
-                body: PrimitiveBody::Pure(text_slice),
-                input: &[Usage::Many, Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "textConcat",
-                cost: 1,
-                body: PrimitiveBody::Pure(text_concat),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "textEq",
-                cost: 1,
-                body: PrimitiveBody::Pure(text_eq),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "textLt",
-                cost: 1,
-                body: PrimitiveBody::Pure(text_lt),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "textToBytes",
-                cost: 1,
-                body: PrimitiveBody::Pure(text_to_bytes),
-                input: &[Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "textFromBytes",
-                cost: 1,
-                body: PrimitiveBody::Pure(text_from_bytes),
-                input: &[Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "ioReadLine",
-                cost: 1,
-                body: PrimitiveBody::Io(IoOp::ReadLine),
-                input: &[Usage::Linear],
-                output: &[Usage::Linear, Usage::Many, Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "ioReadAll",
-                cost: 1,
-                body: PrimitiveBody::Io(IoOp::ReadAll),
-                input: &[Usage::Linear],
-                output: &[Usage::Linear, Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "ioWriteOut",
-                cost: 1,
-                body: PrimitiveBody::Io(IoOp::WriteOut),
-                input: &[Usage::Linear, Usage::Many],
-                output: &[Usage::Linear],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "ioWriteErr",
-                cost: 1,
-                body: PrimitiveBody::Io(IoOp::WriteErr),
-                input: &[Usage::Linear, Usage::Many],
-                output: &[Usage::Linear],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "ioArgCount",
-                cost: 1,
-                body: PrimitiveBody::Io(IoOp::ArgCount),
-                input: &[Usage::Linear],
-                output: &[Usage::Linear, Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "ioArg",
-                cost: 1,
-                body: PrimitiveBody::Io(IoOp::Arg),
-                input: &[Usage::Linear, Usage::Many],
-                output: &[Usage::Linear, Usage::Many, Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "ioReadFile",
-                cost: 1,
-                body: PrimitiveBody::Io(IoOp::ReadFile),
-                input: &[Usage::Linear, Usage::Many],
-                output: &[Usage::Linear, Usage::Many, Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "ioWriteFile",
-                cost: 1,
-                body: PrimitiveBody::Io(IoOp::WriteFile),
-                input: &[Usage::Linear, Usage::Many, Usage::Many],
-                output: &[Usage::Linear, Usage::Many],
-                value_tags: &[],
-            },
+            arithmetic(IntOp::Add, add_int),
+            arithmetic(IntOp::Sub, sub_int),
+            arithmetic(IntOp::Mul, mul_int),
+            arithmetic(IntOp::Div, div_int),
+            arithmetic(IntOp::Mod, mod_int),
+            comparison(CmpOp::Lt, lt_int),
+            comparison(CmpOp::Le, le_int),
+            comparison(CmpOp::Gt, gt_int),
+            comparison(CmpOp::Ge, ge_int),
+            pure(PrimKey::Eq(DataType::Int), eq_int, &[Int, Int], &[Bool]),
+            pure(PrimKey::Eq(DataType::Text), text_eq, &[Text, Text], &[Bool]),
+            logic(BoolOp::And, and_bool, &[Bool, Bool]),
+            logic(BoolOp::Or, or_bool, &[Bool, Bool]),
+            logic(BoolOp::Not, not_bool, &[Bool]),
+            ints(SeqOp::Empty, int_seq_empty, &[], &[IntSeq]),
+            ints(SeqOp::Len, int_seq_len, &[IntSeq], &[Int]),
+            ints(SeqOp::At, int_seq_at, &[IntSeq, Int], &[Int]),
+            ints(SeqOp::Push, int_seq_push, &[IntSeq, Int], &[IntSeq]),
+            ints(SeqOp::Set, int_seq_set, &[IntSeq, Int, Int], &[IntSeq]),
+            bools(SeqOp::Empty, bool_seq_empty, &[], &[BoolSeq]),
+            bools(SeqOp::Len, bool_seq_len, &[BoolSeq], &[Int]),
+            bools(SeqOp::At, bool_seq_at, &[BoolSeq, Int], &[Bool]),
+            bools(SeqOp::Push, bool_seq_push, &[BoolSeq, Bool], &[BoolSeq]),
+            bools(SeqOp::Set, bool_seq_set, &[BoolSeq, Int, Bool], &[BoolSeq]),
+            text(TextOp::Len, text_len, &[Text], &[Int]),
+            text(TextOp::At, text_at, &[Text, Int], &[Int]),
+            text(TextOp::Slice, text_slice, &[Text, Int, Int], &[Text]),
+            text(TextOp::Concat, text_concat, &[Text, Text], &[Text]),
+            text(TextOp::Lt, text_lt, &[Text, Text], &[Bool]),
+            text(TextOp::ToBytes, text_to_bytes, &[Text], &[IntSeq]),
+            text(TextOp::FromBytes, text_from_bytes, &[IntSeq], &[Text]),
+            io(IoOp::ReadLine, &[World], &[World, Text, Bool]),
+            io(IoOp::ReadAll, &[World], &[World, Text]),
+            io(IoOp::WriteOut, &[World, Text], &[World]),
+            io(IoOp::WriteErr, &[World, Text], &[World]),
+            io(IoOp::ArgCount, &[World], &[World, Int]),
+            io(IoOp::Arg, &[World, Int], &[World, Text, Bool]),
+            io(IoOp::ReadFile, &[World, Text], &[World, Text, Bool]),
+            io(IoOp::WriteFile, &[World, Text, Text], &[World, Bool]),
         ],
     }
 }

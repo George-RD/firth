@@ -79,9 +79,9 @@ def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 
 /-- The registries a contract may run under: `int64Gamma`, the one the
 reference runner executes under (`dec.int64-arithmetic`). Any other `Gamma`
-could give a primitive another meaning. `adapterGamma` computes on unbounded
-integers, so a contract under it could certify a result the runner and the VM
-refuse as an overflow. -/
+could give a primitive another meaning: one that computes on unbounded
+integers could certify a result the runner and the VM refuse as an
+overflow. -/
 def allowedGammas : List Name := [``Firth.Logic.int64Gamma]
 
 structure Contract where

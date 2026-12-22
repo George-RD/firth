@@ -118,7 +118,13 @@ def warning (display : String → String) (text? : String → Option String) (it
   let raw := ((member item "code").bind asStr?).getD ""
   let path := ((member item "source_path").bind asStr?).getD "<unknown file>"
   let range := (member item "range").getD .null
-  let (message, hint) := Firth.Agent.warningExplanation raw word
+  let hides : Option Firth.Elaborator.HiddenWord := do
+    let hides ← member item "hides"
+    let source := (member hides "source_path").bind asStr?
+    pure { localName := ← (member hides "local").bind asStr?, word := ← (member hides "word").bind asStr?
+           source := if source == some path then none else source.map display
+           line := ← ((member hides "line").bind fun line => line.getNat?.toOption) }
+  let (message, hint) := Firth.Agent.warningExplanation raw word hides
   let fields := (if hint.isEmpty then [] else [("hint", hint)]) ++
     [("code", Firth.Agent.warningDiagnosticCode raw)]
   located (display path) (text? path) "warning" (position range "start") (position range "end")

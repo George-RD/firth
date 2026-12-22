@@ -79,7 +79,9 @@ quotation-type ::= "[" quotation-items "--" quotation-items "]"
 usage        ::= "^many" | "^linear"
 ```
 
-An empty `stack-items` side is a closed empty row. A row variable is a stack
+A type variable takes no usage (`firth.syntax.usage-on-type-variable`): the
+type chosen for it has its own. An empty `stack-items` side is a closed empty
+row. A row variable is a stack
 item, not a value entry. The surface grammar owns quotation and predicate
 productions. A boundary entry may be a quotation, `f:[ x:Int -- y:Int ]^u`,
 represented in the scheme as `[Σ1 -> Σ2]^u`; it is monomorphic at each use

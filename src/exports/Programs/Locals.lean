@@ -10,7 +10,7 @@ compiler accepted, and `bodyDigest` is the `body_digest` of that program in the
 VM image. `FirthExportsTest` lowers every `body` again and fails unless it
 hashes to `bodyDigest`.
 
-`dictionary`, `Firth.Logic.int64Gamma` and `defaultCosts` are exactly what the
+`dictionary`, `standardGamma` and `defaultCosts` are exactly what the
 reference runner executes these words with.
 -/
 
@@ -27,7 +27,7 @@ namespace «fact»
 def body : Program :=
   .cons .dup <|
   .cons (.lit (.int 0)) <|
-  .cons (.prim "=") <|
+  .cons (.prim (.eq .int)) <|
   .cons (.quotation (
     .cons (.lit (.int 1)) <|
     .empty)) <|
@@ -36,10 +36,10 @@ def body : Program :=
   .cons (.quotation (
     .cons .dup <|
     .cons (.lit (.int 1)) <|
-    .cons (.prim "-") <|
+    .cons (.prim (.int .sub)) <|
     .cons (.word "fact") <|
     .cons .swap <|
-    .cons (.prim "*") <|
+    .cons (.prim (.int .mul)) <|
     .empty)) <|
   .cons .compose <|
   .cons .ifThenElse <|
@@ -47,7 +47,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `fact`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "e71a2fd4091d9177bedb2fdd4752041773af817993add50fd619397599419ee6"
+def bodyDigest : String := "7cad3a372591a9ac423d43f86500f1566b5be88dea9ffb3c704db68bbd49781b"
 
 /-- The erased word type the image records for `fact`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many--ρ,v0:Int^many)"
@@ -60,7 +60,7 @@ namespace «fib-loop»
 def body : Program :=
   .cons .dup <|
   .cons (.lit (.int 0)) <|
-  .cons (.prim "=") <|
+  .cons (.prim (.eq .int)) <|
   .cons (.pick 3) <|
   .cons .quote <|
   .cons (.quotation (.empty)) <|
@@ -77,10 +77,10 @@ def body : Program :=
     .cons (.pick 2) <|
     .cons (.roll 2) <|
     .cons (.roll 3) <|
-    .cons (.prim "+") <|
+    .cons (.prim (.int .add)) <|
     .cons (.roll 2) <|
     .cons (.lit (.int 1)) <|
-    .cons (.prim "-") <|
+    .cons (.prim (.int .sub)) <|
     .cons (.word "fib-loop") <|
     .empty)) <|
   .cons .compose <|
@@ -89,7 +89,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `fib-loop`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "29401bc6933cc046ea2904fa0c6af33656dd76fee361844308525fb834a18a55"
+def bodyDigest : String := "7399f4acb6cacd927e88297bde120163aa57741114a22f2dbb1a7bdb2f137ec6"
 
 /-- The erased word type the image records for `fib-loop`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)"
@@ -121,7 +121,7 @@ namespace «allocate-partial»
 def body : Program :=
   .cons (.pick 1) <|
   .cons (.pick 1) <|
-  .cons (.prim "<") <|
+  .cons (.prim (.cmp .lt)) <|
   .cons (.pick 2) <|
   .cons .quote <|
   .cons (.quotation (
@@ -137,7 +137,7 @@ def body : Program :=
   .cons (.quotation (
     .cons .swap <|
     .cons (.pick 1) <|
-    .cons (.prim "-") <|
+    .cons (.prim (.int .sub)) <|
     .cons .swap <|
     .empty)) <|
   .cons .compose <|
@@ -146,7 +146,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `allocate-partial`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "a07db3e466572f40592b6a7b4510cd71510606d6c41a7e3ad938cbebd35c0c15"
+def bodyDigest : String := "46dd84032992342c3623448764112afe4f8889b482bf545b0a4abcdc5e64d9b4"
 
 /-- The erased word type the image records for `allocate-partial`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many,v1:Int^many)"
@@ -159,7 +159,7 @@ namespace «sort3»
 def body : Program :=
   .cons (.pick 2) <|
   .cons (.pick 2) <|
-  .cons (.prim "<") <|
+  .cons (.prim (.cmp .lt)) <|
   .cons (.pick 2) <|
   .cons .quote <|
   .cons (.pick 2) <|
@@ -171,7 +171,7 @@ def body : Program :=
   .cons (.quotation (
     .cons (.pick 2) <|
     .cons (.pick 2) <|
-    .cons (.prim "<") <|
+    .cons (.prim (.cmp .lt)) <|
     .cons (.pick 1) <|
     .cons .quote <|
     .cons (.pick 4) <|
@@ -197,7 +197,7 @@ def body : Program :=
     .cons (.quotation (
       .cons (.pick 2) <|
       .cons (.pick 2) <|
-      .cons (.prim "<") <|
+      .cons (.prim (.cmp .lt)) <|
       .cons (.pick 3) <|
       .cons .quote <|
       .cons (.pick 3) <|
@@ -243,7 +243,7 @@ def body : Program :=
   .cons (.quotation (
     .cons (.pick 2) <|
     .cons (.pick 2) <|
-    .cons (.prim "<") <|
+    .cons (.prim (.cmp .lt)) <|
     .cons (.pick 1) <|
     .cons .quote <|
     .cons (.pick 4) <|
@@ -269,7 +269,7 @@ def body : Program :=
     .cons (.quotation (
       .cons (.pick 2) <|
       .cons (.pick 2) <|
-      .cons (.prim "<") <|
+      .cons (.prim (.cmp .lt)) <|
       .cons (.pick 3) <|
       .cons .quote <|
       .cons (.pick 3) <|
@@ -309,7 +309,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `sort3`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "cd13e2f0a05197f77ee55ca17359123acdfd62d1ffcec4f72e273c376f7403ac"
+def bodyDigest : String := "1e7ceddc8fd6fab3eb838b2c2125c1ceadf1eab5a73568f537fe41912cc60365"
 
 /-- The erased word type the image records for `sort3`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many,v1:Int^many,v2:Int^many)"
@@ -340,12 +340,12 @@ namespace «add2»
 
 /-- The erased kernel program of `add2`. -/
 def body : Program :=
-  .cons (.prim "+") <|
+  .cons (.prim (.int .add)) <|
   .empty
 
 /-- The image's `body_digest` for `add2`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "f2b9f8cb81a38e4def032e19aff74872aa6cf2913a40031dd21dbc646bcf13bd"
+def bodyDigest : String := "21e21581a9b1e8ca7aaab05c5a055ccbbcac2d07c4d823fb020eb008bfa8ef6c"
 
 /-- The erased word type the image records for `add2`. -/
 def erasedType : String := "(v0:Int^many,v1:Int^many--v0:Int^many)"

@@ -95,20 +95,16 @@ example (x y : LogicTestQty) (h : x = y) (hy : (y : Int) = 3) : (x : Int) + 1 = 
   rw [show (x : Int) = y from h, hy]; rfl
 
 /- `int64Gamma`, the reference runner's registry, refuses `div` where the VM
-traps: a zero divisor, and the one quotient past i64, `-2^63 div -1`. The
-unbounded `adapterGamma` refuses only the zero divisor; its `-2^63 div -1` is
-2^63. -/
+traps: a zero divisor, and the one quotient past i64, `-2^63 div -1`. -/
 section Division
-open Firth.Interpreter Firth.ReferenceRun
+open Firth.Interpreter
 
 private def divAt (left right : Int) : Config :=
-  { stack := [.literal (.int right), .literal (.int left)], program := .cons (.prim "div") .empty }
+  { stack := [.literal (.int right), .literal (.int left)], program := .cons (.prim (.int .div)) .empty }
 
 example : step int64Gamma (fun _ => none) defaultCosts (divAt (-9223372036854775808) (-1)) =
     .stuck (divAt (-9223372036854775808) (-1)) := by rfl
 
-example : step adapterGamma (fun _ => none) defaultCosts (divAt (-9223372036854775808) (-1)) =
-    .stepped { stack := [.literal (.int 9223372036854775808)], program := .empty } 1 := by rfl
 
 example : step int64Gamma (fun _ => none) defaultCosts (divAt 7 0) = .stuck (divAt 7 0) := by
   rfl
@@ -119,33 +115,32 @@ example : step int64Gamma (fun _ => none) defaultCosts (divAt (-7) 2) =
 end Division
 
 /- `seq-int.set` and `seq-bool.set` replace one element inside the sequence
-and fault outside it: at an index past the end, and at a negative index,
-on both registries. -/
+and fault outside it: at an index past the end, and at a negative index. -/
 section SequenceSet
-open Firth.Interpreter Firth.ReferenceRun
+open Firth.Interpreter
 
 private def setAt (values : List Int) (index value : Int) : Config :=
   { stack := [.literal (.int value), .literal (.int index), .literal (.intSeq values)]
-    program := .cons (.prim "seq-int.set") .empty }
+    program := .cons (.prim (.seq .set .int)) .empty }
 
 example : step int64Gamma (fun _ => none) defaultCosts (setAt [4, 5, 6] 1 9) =
     .stepped { stack := [.literal (.intSeq [4, 9, 6])], program := .empty } 1 := by rfl
 
-example : step adapterGamma (fun _ => none) defaultCosts (setAt [4, 5, 6] 2 (-1)) =
+example : step int64Gamma (fun _ => none) defaultCosts (setAt [4, 5, 6] 2 (-1)) =
     .stepped { stack := [.literal (.intSeq [4, 5, -1])], program := .empty } 1 := by rfl
 
 example : step int64Gamma (fun _ => none) defaultCosts (setAt [4, 5, 6] 3 9) =
     .stuck (setAt [4, 5, 6] 3 9) := by rfl
 
-example : step adapterGamma (fun _ => none) defaultCosts (setAt [4, 5, 6] (-1) 9) =
+example : step int64Gamma (fun _ => none) defaultCosts (setAt [4, 5, 6] (-1) 9) =
     .stuck (setAt [4, 5, 6] (-1) 9) := by rfl
 
-example : step adapterGamma (fun _ => none) defaultCosts (setAt [] 0 9) =
+example : step int64Gamma (fun _ => none) defaultCosts (setAt [] 0 9) =
     .stuck (setAt [] 0 9) := by rfl
 
 example : step int64Gamma (fun _ => none) defaultCosts
     { stack := [.literal (.bool false), .literal (.int 0), .literal (.boolSeq [true, true])]
-      program := .cons (.prim "seq-bool.set") .empty } =
+      program := .cons (.prim (.seq .set .bool)) .empty } =
     .stepped { stack := [.literal (.boolSeq [false, true])], program := .empty } 1 := by rfl
 
 /- The program-logic rule, for any sequence and in-bounds index, under the
@@ -153,87 +148,83 @@ VM-matching registry. -/
 example (values : List Int) (index value : Int) (tail : Stack)
     (hIndex : 0 ≤ index) (hBound : index.toNat < values.length) :
     Runs int64Gamma (fun _ => none) defaultCosts
-      (.cons (.prim "seq-int.set") .empty)
+      (.cons (.prim (.seq .set .int)) .empty)
       (.literal (.int value) :: .literal (.int index) :: .literal (.intSeq values) :: tail)
       (.literal (.intSeq (values.set index.toNat value)) :: tail) 1
-      (defaultCosts.primitive "seq-int.set") :=
+      (defaultCosts.primitive (.seq .set .int)) :=
   runs_intSeq_set tail hIndex hBound
 
 end SequenceSet
 
 /- The text primitives against results written by hand from their meaning.
 `héllo` is the six bytes 104 195 169 108 108 111 in UTF-8 (`é` is 195 169).
-Each primitive is run under both registries, and each fault is a stuck
-configuration at the primitive, never a default value. -/
+Each fault is a stuck configuration at the primitive, never a default value. -/
 section Text
-open Firth.Interpreter Firth.ReferenceRun
+open Firth.Interpreter
 
 private def hello : List UInt8 := [104, 195, 169, 108, 108, 111]
 
-private def textOp (name : String) (stack : Stack) : Config :=
+private def textOp (name : Prim) (stack : Stack) : Config :=
   { stack := stack, program := .cons (.prim name) .empty }
 
-private def gives (name : String) (stack result : Stack) : Prop :=
+private def gives (name : Prim) (stack result : Stack) : Prop :=
   step int64Gamma (fun _ => none) defaultCosts (textOp name stack) =
-      .stepped { stack := result, program := .empty } 1 ∧
-    step adapterGamma (fun _ => none) defaultCosts (textOp name stack) =
-      .stepped { stack := result, program := .empty } 1
+    .stepped { stack := result, program := .empty } 1
 
-private def faults (name : String) (stack : Stack) : Prop :=
-  step int64Gamma (fun _ => none) defaultCosts (textOp name stack) = .stuck (textOp name stack) ∧
-    step adapterGamma (fun _ => none) defaultCosts (textOp name stack) = .stuck (textOp name stack)
+private def faults (name : Prim) (stack : Stack) : Prop :=
+  step int64Gamma (fun _ => none) defaultCosts (textOp name stack) = .stuck (textOp name stack)
 
 private def t (bytes : List UInt8) : Value := .literal (.text bytes)
 private def i (value : Int) : Value := .literal (.int value)
 private def b (value : Bool) : Value := .literal (.bool value)
 
-example : gives "text.len" [t hello] [i 6] := ⟨rfl, rfl⟩
-example : gives "text.len" [t []] [i 0] := ⟨rfl, rfl⟩
+example : gives (.text .len) [t hello] [i 6] := rfl
+example : gives (.text .len) [t []] [i 0] := rfl
 
-example : gives "text.at" [i 0, t hello] [i 104] := ⟨rfl, rfl⟩
-example : gives "text.at" [i 1, t hello] [i 195] := ⟨rfl, rfl⟩
-example : gives "text.at" [i 5, t hello] [i 111] := ⟨rfl, rfl⟩
-example : faults "text.at" [i 6, t hello] := ⟨rfl, rfl⟩
-example : faults "text.at" [i (-1), t hello] := ⟨rfl, rfl⟩
-example : faults "text.at" [i 0, t []] := ⟨rfl, rfl⟩
+example : gives (.text .at) [i 0, t hello] [i 104] := rfl
+example : gives (.text .at) [i 1, t hello] [i 195] := rfl
+example : gives (.text .at) [i 5, t hello] [i 111] := rfl
+example : faults (.text .at) [i 6, t hello] := rfl
+example : faults (.text .at) [i (-1), t hello] := rfl
+example : faults (.text .at) [i 0, t []] := rfl
 
-example : gives "text.slice" [i 3, i 1, t hello] [t [195, 169]] := ⟨rfl, rfl⟩
-example : gives "text.slice" [i 6, i 0, t hello] [t hello] := ⟨rfl, rfl⟩
-example : gives "text.slice" [i 2, i 2, t hello] [t []] := ⟨rfl, rfl⟩
-example : gives "text.slice" [i 6, i 6, t hello] [t []] := ⟨rfl, rfl⟩
-example : faults "text.slice" [i 1, i 2, t hello] := ⟨rfl, rfl⟩
-example : faults "text.slice" [i 7, i 0, t hello] := ⟨rfl, rfl⟩
-example : faults "text.slice" [i 2, i (-1), t hello] := ⟨rfl, rfl⟩
-example : faults "text.slice" [i 7, i 7, t hello] := ⟨rfl, rfl⟩
+example : gives (.text .slice) [i 3, i 1, t hello] [t [195, 169]] := rfl
+example : gives (.text .slice) [i 6, i 0, t hello] [t hello] := rfl
+example : gives (.text .slice) [i 2, i 2, t hello] [t []] := rfl
+example : gives (.text .slice) [i 6, i 6, t hello] [t []] := rfl
+example : faults (.text .slice) [i 1, i 2, t hello] := rfl
+example : faults (.text .slice) [i 7, i 0, t hello] := rfl
+example : faults (.text .slice) [i 2, i (-1), t hello] := rfl
+example : faults (.text .slice) [i 7, i 7, t hello] := rfl
 
-example : gives "text.concat" [t [98, 99], t [97]] [t [97, 98, 99]] := ⟨rfl, rfl⟩
-example : gives "text.concat" [t [], t [97]] [t [97]] := ⟨rfl, rfl⟩
+example : gives (.text .concat) [t [98, 99], t [97]] [t [97, 98, 99]] := rfl
+example : gives (.text .concat) [t [], t [97]] [t [97]] := rfl
 
-example : gives "text.eq" [t [97, 98], t [97, 98]] [b true] := ⟨rfl, rfl⟩
-example : gives "text.eq" [t [97, 98], t [97]] [b false] := ⟨rfl, rfl⟩
-example : gives "text.eq" [t [], t []] [b true] := ⟨rfl, rfl⟩
+example : gives (.eq .text) [t [97, 98], t [97, 98]] [b true] := rfl
+example : gives (.eq .text) [t [97, 98], t [97]] [b false] := rfl
+example : gives (.eq .text) [t [], t []] [b true] := rfl
 
 -- `a b prim text.lt` asks whether `a` comes first: the stack is `b` on top.
-example : gives "text.lt" [t [97, 98], t [97]] [b true] := ⟨rfl, rfl⟩
-example : gives "text.lt" [t [97], t [97, 98]] [b false] := ⟨rfl, rfl⟩
-example : gives "text.lt" [t [97], t [97]] [b false] := ⟨rfl, rfl⟩
-example : gives "text.lt" [t [128], t [127]] [b true] := ⟨rfl, rfl⟩
-example : gives "text.lt" [t [100], t [200]] [b false] := ⟨rfl, rfl⟩
-example : gives "text.lt" [t [97, 255], t [98]] [b false] := ⟨rfl, rfl⟩
-example : gives "text.lt" [t [0], t []] [b true] := ⟨rfl, rfl⟩
-example : gives "text.lt" [t [], t []] [b false] := ⟨rfl, rfl⟩
+example : gives (.text .lt) [t [97, 98], t [97]] [b true] := rfl
+example : gives (.text .lt) [t [97], t [97, 98]] [b false] := rfl
+example : gives (.text .lt) [t [97], t [97]] [b false] := rfl
+example : gives (.text .lt) [t [128], t [127]] [b true] := rfl
+example : gives (.text .lt) [t [100], t [200]] [b false] := rfl
+example : gives (.text .lt) [t [97, 255], t [98]] [b false] := rfl
+example : gives (.text .lt) [t [0], t []] [b true] := rfl
+example : gives (.text .lt) [t [], t []] [b false] := rfl
 
-example : gives "text.to-bytes" [t [0, 104, 255]] [.literal (.intSeq [0, 104, 255])] :=
-  ⟨rfl, rfl⟩
-example : gives "text.from-bytes" [.literal (.intSeq [104, 105])] [t [104, 105]] := ⟨rfl, rfl⟩
-example : gives "text.from-bytes" [.literal (.intSeq [])] [t []] := ⟨rfl, rfl⟩
-example : gives "text.from-bytes" [.literal (.intSeq [0, 255])] [t [0, 255]] := ⟨rfl, rfl⟩
-example : faults "text.from-bytes" [.literal (.intSeq [104, 256])] := ⟨rfl, rfl⟩
-example : faults "text.from-bytes" [.literal (.intSeq [-1])] := ⟨rfl, rfl⟩
+example : gives (.text .toBytes) [t [0, 104, 255]] [.literal (.intSeq [0, 104, 255])] :=
+  rfl
+example : gives (.text .fromBytes) [.literal (.intSeq [104, 105])] [t [104, 105]] := rfl
+example : gives (.text .fromBytes) [.literal (.intSeq [])] [t []] := rfl
+example : gives (.text .fromBytes) [.literal (.intSeq [0, 255])] [t [0, 255]] := rfl
+example : faults (.text .fromBytes) [.literal (.intSeq [104, 256])] := rfl
+example : faults (.text .fromBytes) [.literal (.intSeq [-1])] := rfl
 
 -- A text operand of the wrong kind is refused, not coerced.
-example : faults "text.len" [.literal (.intSeq [104])] := ⟨rfl, rfl⟩
-example : faults "text.concat" [t [97], i 1] := ⟨rfl, rfl⟩
+example : faults (.text .len) [.literal (.intSeq [104])] := rfl
+example : faults (.text .concat) [t [97], i 1] := rfl
 
 /- Planted bugs. Each mutant below is a plausible wrong definition, and each
 is shown to disagree with an expectation stated above, so those expectations
@@ -271,18 +262,11 @@ example : wrappingFromBytes [.literal (.intSeq [104, 256])] = some [t [104, 0]] 
 /- `runs_atom` steps through a checked `text.len`, leaving its `InInt64`
 side goal, that the length is in the i64 range, to `simp`. -/
 example : Runs int64Gamma (fun _ => none) defaultCosts
-    (.cons (.lit (.text [104, 105])) (.cons (.prim "text.len") .empty)) []
+    (.cons (.lit (.text [104, 105])) (.cons (.prim (.text .len)) .empty)) []
     [.literal (.int (([104, 105] : List UInt8).length : Int))] (1 + (1 + 0))
-    (defaultCosts.atom (.lit (.text [104, 105])) + (defaultCosts.primitive "text.len" + 0)) := by
+    (defaultCosts.atom (.lit (.text [104, 105])) + (defaultCosts.primitive (.text .len) + 0)) := by
   repeat' runs_atom
   all_goals simp [InInt64]
-
-/- `text.len` is the one text primitive `int64Gamma` checks. -/
-example : int64Gamma.primitive "text.len" = some
-    { input := .snoc (.row "ρ") (.base .text .many), output := .snoc (.row "ρ") (.base .int .many),
-      delta := checkedTextLenDelta, faults := true } := by
-  simp [int64Gamma, adapterGamma, kernelPrimitive, surfacePrimitives, defaultGamma, int64Delta,
-    Int64Checked]
 
 end Text
 
@@ -290,82 +274,59 @@ end Text
 `dec.int64-arithmetic`: under `int64Gamma`, the reference runner's registry,
 `+`, `-` and `*` fault on a result outside i64, and `seq-int.len` and
 `seq-bool.len` fault on a sequence of 2^63 elements, whose length is not an
-i64, where the VM traps; `adapterGamma` computes on unbounded integers. -/
+i64, where the VM traps. -/
 section Int64
-open Firth.Interpreter Firth.ReferenceRun
+open Firth.Interpreter
 
-private def binary (name : String) (left right : Int) : Config :=
+private def binary (name : Prim) (left right : Int) : Config :=
   { stack := [.literal (.int right), .literal (.int left)], program := .cons (.prim name) .empty }
 
-example : step int64Gamma (fun _ => none) defaultCosts (binary "+" 9223372036854775807 1) =
-    .stuck (binary "+" 9223372036854775807 1) := by rfl
-example : step adapterGamma (fun _ => none) defaultCosts (binary "+" 9223372036854775807 1) =
-    .stepped { stack := [.literal (.int 9223372036854775808)], program := .empty } 1 := by rfl
-example : step int64Gamma (fun _ => none) defaultCosts (binary "+" 9223372036854775806 1) =
+example : step int64Gamma (fun _ => none) defaultCosts (binary (.int .add) 9223372036854775807 1) =
+    .stuck (binary (.int .add) 9223372036854775807 1) := by rfl
+example : step int64Gamma (fun _ => none) defaultCosts (binary (.int .add) 9223372036854775806 1) =
     .stepped { stack := [.literal (.int 9223372036854775807)], program := .empty } 1 := by rfl
-example : step int64Gamma (fun _ => none) defaultCosts (binary "-" (-9223372036854775808) 1) =
-    .stuck (binary "-" (-9223372036854775808) 1) := by rfl
-example : step int64Gamma (fun _ => none) defaultCosts (binary "*" 4294967296 2147483648) =
-    .stuck (binary "*" 4294967296 2147483648) := by rfl
-example : step int64Gamma (fun _ => none) defaultCosts (binary "*" (-4294967296) 2147483648) =
+example : step int64Gamma (fun _ => none) defaultCosts (binary (.int .sub) (-9223372036854775808) 1) =
+    .stuck (binary (.int .sub) (-9223372036854775808) 1) := by rfl
+example : step int64Gamma (fun _ => none) defaultCosts (binary (.int .mul) 4294967296 2147483648) =
+    .stuck (binary (.int .mul) 4294967296 2147483648) := by rfl
+example : step int64Gamma (fun _ => none) defaultCosts (binary (.int .mul) (-4294967296) 2147483648) =
     .stepped { stack := [.literal (.int (-9223372036854775808))], program := .empty } 1 := by rfl
 
-private def lenOf (name : String) (value : Value) : Config :=
+private def lenOf (name : Prim) (value : Value) : Config :=
   { stack := [value], program := .cons (.prim name) .empty }
 
-example : step int64Gamma (fun _ => none) defaultCosts (lenOf "seq-int.len" (.literal (.intSeq [7, 8, 9]))) =
+example : step int64Gamma (fun _ => none) defaultCosts (lenOf (.seq .len .int) (.literal (.intSeq [7, 8, 9]))) =
     .stepped { stack := [.literal (.int 3)], program := .empty } 1 := by rfl
 example : step int64Gamma (fun _ => none) defaultCosts
-    (lenOf "seq-bool.len" (.literal (.boolSeq [true, false]))) =
+    (lenOf (.seq .len .bool) (.literal (.boolSeq [true, false]))) =
     .stepped { stack := [.literal (.int 2)], program := .empty } 1 := by rfl
 
-/-- Both lengths are checked, declared faulting, and nothing else changes. -/
-theorem intSeqLen_checked : int64Gamma.primitive "seq-int.len" = some
-    { input := .snoc (.row "ρ") (.base .intSeq .many), output := .snoc (.row "ρ") (.base .int .many),
-      delta := checkedIntSeqLenDelta, faults := true } := by
-  simp [int64Gamma, adapterGamma, kernelPrimitive, surfacePrimitives, defaultGamma, int64Delta,
-    Int64Checked]
+/- A sequence of 2^63 or more elements stops at its length, as it does in the
+VM. The statements are for every such sequence; none is built. -/
+private theorem lengthOf_long {α : Type} {values : List α}
+    (hLong : 9223372036854775808 ≤ values.length) : lengthOf values = none := by
+  simp only [lengthOf, checkedInt, InInt64]; rw [if_neg (by omega)]; rfl
 
-theorem boolSeqLen_checked : int64Gamma.primitive "seq-bool.len" = some
-    { input := .snoc (.row "ρ") (.base .boolSeq .many), output := .snoc (.row "ρ") (.base .int .many),
-      delta := checkedBoolSeqLenDelta, faults := true } := by
-  simp [int64Gamma, adapterGamma, kernelPrimitive, surfacePrimitives, defaultGamma, int64Delta,
-    Int64Checked]
-
-private theorem step_prim_none {gamma : Gamma} {name : Prim} {specification : PrimitiveSpec}
-    {stack : Stack} {rest : Program}
-    (hName : gamma.primitive name = some specification) (hDelta : specification.delta stack = none) :
-    step gamma (fun _ => none) defaultCosts ⟨stack, .cons (.prim name) rest⟩ =
-      .stuck ⟨stack, .cons (.prim name) rest⟩ := by
-  simp [step, hName, hDelta]
-
-/- A sequence of 2^63 or more elements: `int64Gamma` stops at its length, as
-the VM does, and `adapterGamma` returns a length no VM value can hold. The
-statements are for every such sequence; none is built. -/
 example (values : List Int) (hLong : 9223372036854775808 ≤ values.length) :
-    step int64Gamma (fun _ => none) defaultCosts (lenOf "seq-int.len" (.literal (.intSeq values))) =
-      .stuck (lenOf "seq-int.len" (.literal (.intSeq values))) :=
-  step_prim_none intSeqLen_checked
-    (by simp only [checkedIntSeqLenDelta, InInt64]; rw [if_neg (by omega)])
+    step int64Gamma (fun _ => none) defaultCosts (lenOf (.seq .len .int) (.literal (.intSeq values))) =
+      .stuck (lenOf (.seq .len .int) (.literal (.intSeq values))) := by
+  have : lengthOf values = none := lengthOf_long hLong
+  simp [step, lenOf, standardGamma, standardPrimitive, dataPrim, intSeqPrim, DataPrim.toSpec,
+    PrimitiveSpec.delta, splitTop, literals?, this]
 
 example (values : List Bool) (hLong : 9223372036854775808 ≤ values.length) :
-    step int64Gamma (fun _ => none) defaultCosts (lenOf "seq-bool.len" (.literal (.boolSeq values))) =
-      .stuck (lenOf "seq-bool.len" (.literal (.boolSeq values))) :=
-  step_prim_none boolSeqLen_checked
-    (by simp only [checkedBoolSeqLenDelta, InInt64]; rw [if_neg (by omega)])
-
-example (values : List Int) (hLong : 9223372036854775808 ≤ values.length) :
-    ∃ length, step adapterGamma (fun _ => none) defaultCosts
-        (lenOf "seq-int.len" (.literal (.intSeq values))) =
-      .stepped { stack := [.literal (.int length)], program := .empty } 1 ∧ ¬ InInt64 length :=
-  ⟨values.length, rfl, by unfold InInt64; omega⟩
+    step int64Gamma (fun _ => none) defaultCosts (lenOf (.seq .len .bool) (.literal (.boolSeq values))) =
+      .stuck (lenOf (.seq .len .bool) (.literal (.boolSeq values))) := by
+  have : lengthOf values = none := lengthOf_long hLong
+  simp [step, lenOf, standardGamma, standardPrimitive, dataPrim, boolSeqPrim, DataPrim.toSpec,
+    PrimitiveSpec.delta, splitTop, literals?, this]
 
 /- `runs_atom` steps through a checked `seq-int.len`, leaving its `InInt64`
 side goal to `simp`. -/
 example : Runs int64Gamma (fun _ => none) defaultCosts
-    (.cons (.prim "seq-int.len") .empty) [.literal (.intSeq [4, 5])]
+    (.cons (.prim (.seq .len .int)) .empty) [.literal (.intSeq [4, 5])]
     [.literal (.int (([4, 5] : List Int).length : Int))] (1 + 0)
-    (defaultCosts.primitive "seq-int.len" + 0) := by
+    (defaultCosts.primitive (.seq .len .int) + 0) := by
   repeat' runs_atom
   all_goals simp [InInt64]
 

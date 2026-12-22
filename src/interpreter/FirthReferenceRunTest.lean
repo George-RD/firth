@@ -25,8 +25,8 @@ private def expectRefused (name input needle : String) : IO Unit := do
       if error.contains needle then pure () else fail s!"{name}: refused for another reason: {error}"
 
 private def request (program stack : String) (fuel : Nat := 8) : String :=
-  "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.12\",\"program\":"
-    ++ program ++ "},\"initial_stack\":" ++ stack ++ ",\"dictionary\":{},\"gamma_version\":\"0.12\",\"fuel\":"
+  "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.13\",\"program\":"
+    ++ program ++ "},\"initial_stack\":" ++ stack ++ ",\"dictionary\":{},\"gamma_version\":\"0.13\",\"fuel\":"
     ++ toString fuel ++ "}"
 
 private def validRequest (program : String) (fuel : Nat := 8) : String :=
@@ -43,13 +43,14 @@ seconds when a write copied all the output before it. The limit leaves room for
 a busy machine and still tells the two apart. -/
 private def outputCost : IO Unit := do
   let line := "a line of 20 bytes.\n".toUTF8.toList
-  let writes (delta : Firth.Interpreter.Stack → Option Firth.Interpreter.Stack)
+  let writes (operation : Firth.Interpreter.IoOp)
       (start : Firth.Interpreter.Stack) : Option Firth.Interpreter.Stack :=
-    (List.range 10000).foldl (fun stack _ => stack.bind fun s => delta (.literal (.text line) :: s)) (some start)
+    (List.range 10000).foldl (fun stack _ => stack.bind fun s =>
+      (Firth.Interpreter.standardPrimitive (.io operation)).bind (·.delta (.literal (.text line) :: s))) (some start)
   let before ← IO.monoMsNow
-  let some [.world world] := writes Firth.Interpreter.ioWriteOutDelta
+  let some [.world world] := writes .writeOut
       [.world { stdin := [], args := [], files := [], stdout := .ofBytes [], stderr := .ofBytes [] }]
-        >>= writes Firth.Interpreter.ioWriteErrDelta
+        >>= writes .writeErr
     | fail "a write did not leave the World"
   let elapsed := (← IO.monoMsNow) - before
   if elapsed ≥ 5000 then fail s!"10,000 writes to each stream took {elapsed} ms"
@@ -74,11 +75,11 @@ def main : IO Unit := do
   expectError "invalid initial stack quotation rejected"
     (request "[]" "[{\"kind\":\"quotation\",\"body\":[{\"kind\":\"word\",\"name\":\"missing\"}]}]")
   expectContains "declared plus primitive executes"
-    (request "[{\"kind\":\"prim\",\"name\":\"+\"}]"
+    (request "[{\"kind\":\"prim\",\"name\":\"int.add\"}]"
       "[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":2}},{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":3}}]")
     "\"value\":5"
   expectContains "subtraction goes below zero"
-    (request "[{\"kind\":\"prim\",\"name\":\"-\"}]"
+    (request "[{\"kind\":\"prim\",\"name\":\"int.sub\"}]"
       "[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":3}},{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":5}}]")
     "\"value\":-2"
   expectContains "negative literal executes"
@@ -86,8 +87,11 @@ def main : IO Unit := do
     "\"value\":-7"
   expectError "the old nat literal type is refused"
     (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"nat\",\"value\":7}}]")
-  expectError "internal primitive name rejected"
-    (validRequest "[{\"kind\":\"prim\",\"name\":\"addInt\"}]")
+  -- A primitive goes by its key's spelling: not by its source name, nor by
+  -- the name it had before keys, nor by a key `Γ` does not have.
+  for name in ["+", "addInt", "int.Add", "node.case[Missing]", "seq-int.at"] do
+    expectError s!"primitive {name} rejected"
+      (validRequest ("[{\"kind\":\"prim\",\"name\":\"" ++ name ++ "\"}]"))
   expectContains "bottom-to-top initial stack"
     (request "[{\"kind\":\"drop\"}]"
       "[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":1}},{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":2}}]")
@@ -147,8 +151,8 @@ def main : IO Unit := do
   -- it is `fuel-exhausted`, with the same stack and cost, and one more unit
   -- reaches the fault. A finished program needs no fuel.
   for (name, atoms, before, code) in [
-      ("an overflow", "{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":9223372036854775807}},{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":1}},{\"kind\":\"prim\",\"name\":\"+\"}", 2, "primitive-fault"),
-      ("a zero divisor", "{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":7}},{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":0}},{\"kind\":\"prim\",\"name\":\"div\"}", 2, "primitive-fault"),
+      ("an overflow", "{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":9223372036854775807}},{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":1}},{\"kind\":\"prim\",\"name\":\"int.add\"}", 2, "primitive-fault"),
+      ("a zero divisor", "{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":7}},{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":0}},{\"kind\":\"prim\",\"name\":\"int.div\"}", 2, "primitive-fault"),
       ("a stack underflow", "{\"kind\":\"drop\"}", 0, "stack-fault")] do
     for (fuel, trap) in [(before, "fuel-exhausted"), (before + 1, code)] do
       expectContains s!"{name} on {fuel} steps" (validRequest ("[" ++ atoms ++ "]") fuel)
@@ -156,12 +160,11 @@ def main : IO Unit := do
   expectContains "a finished program needs no fuel" (validRequest "[]" 0) "\"status\":\"success\""
   expectError "malformed JSON" "{"
   expectError "unchecked kernel"
-    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.12\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.12\",\"fuel\":1}"
+    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.13\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.13\",\"fuel\":1}"
   -- Gamma 0.9 ran on unbounded integers; a request for it is refused rather
   -- than run under the checked registry (`dec.int64-arithmetic`). So is one for
-  -- any other registry than this one: 0.10 had `makeWorld` and `consumeWorld`
-  -- (`dec.world-primitives`), and under 0.11 the VM had no I/O.
-  for version in ["0.9", "0.10", "0.11", "0.13"] do
+  -- any other registry than this one, older or newer.
+  for version in ["0.9", "0.10", "0.11", "0.12", "0.14"] do
     expectRefused s!"unsupported Gamma {version}"
       ("{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"" ++
         version ++ "\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"" ++
@@ -177,28 +180,28 @@ def main : IO Unit := do
   let lit (value : String) := "{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":" ++ value ++ "}}"
   let int (value : String) := "{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":" ++ value ++ "}}"
   let prim (name : String) := "{\"kind\":\"prim\",\"name\":\"" ++ name ++ "\"}"
-  for (name, left, right) in [("+", max, "1"), ("-", min, "1"), ("*", "4294967296", "2147483648"),
-      ("*", min, "-1"), ("div", min, "-1")] do
+  for (name, left, right) in [("int.add", max, "1"), ("int.sub", min, "1"),
+      ("int.mul", "4294967296", "2147483648"), ("int.mul", min, "-1"), ("int.div", min, "-1")] do
     let output := validRequest ("[" ++ lit left ++ "," ++ lit right ++ "," ++ prim name ++ "]")
     expectContains s!"{left} {right} {name} traps" output
       ("\"status\":\"trap\",\"stack\":[" ++ int left ++ "," ++ int right ++ "]")
     expectContains s!"{left} {right} {name} stops before the faulting step" output
       "\"cost\":{\"steps\":2,\"total\":2},\"trap\":\"primitive-fault\""
   expectContains "the largest sum still runs"
-    (validRequest ("[" ++ lit "9223372036854775806" ++ "," ++ lit "1" ++ "," ++ prim "+" ++ "]"))
+    (validRequest ("[" ++ lit "9223372036854775806" ++ "," ++ lit "1" ++ "," ++ prim "int.add" ++ "]"))
     ("\"status\":\"success\",\"stack\":[" ++ int max ++ "]")
   expectContains "the smallest product still runs"
-    (validRequest ("[" ++ lit "-4294967296" ++ "," ++ lit "2147483648" ++ "," ++ prim "*" ++ "]"))
+    (validRequest ("[" ++ lit "-4294967296" ++ "," ++ lit "2147483648" ++ "," ++ prim "int.mul" ++ "]"))
     ("\"status\":\"success\",\"stack\":[" ++ int min ++ "]")
   expectContains "the trap leaves values below the operands in place"
-    (request ("[" ++ lit "1" ++ "," ++ prim "+" ++ "]") ("[" ++ int "5" ++ "," ++ int max ++ "]"))
+    (request ("[" ++ lit "1" ++ "," ++ prim "int.add" ++ "]") ("[" ++ int "5" ++ "," ++ int max ++ "]"))
     ("\"status\":\"trap\",\"stack\":[" ++ int "5" ++ "," ++ int max ++ "," ++ int "1" ++ "]")
   expectContains "a sequence length is an Int"
-    (request (prim "seq-int.len" |> fun atom => "[" ++ atom ++ "]")
+    (request (prim "seq.len[Int]" |> fun atom => "[" ++ atom ++ "]")
       "[{\"kind\":\"literal\",\"literal\":{\"type\":\"seq-int\",\"value\":[7,8,9]}}]")
     ("\"status\":\"success\",\"stack\":[" ++ int "3" ++ "]")
   expectContains "a Boolean sequence length is an Int"
-    (request ("[" ++ prim "seq-bool.len" ++ "]")
+    (request ("[" ++ prim "seq.len[Bool]" ++ "]")
       "[{\"kind\":\"literal\",\"literal\":{\"type\":\"seq-bool\",\"value\":[true,false]}}]")
     ("\"status\":\"success\",\"stack\":[" ++ int "2" ++ "]")
   -- Integer literals and starting values outside the range are refused, as

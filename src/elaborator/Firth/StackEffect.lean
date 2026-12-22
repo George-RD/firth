@@ -590,11 +590,6 @@ private def callbackFault (span : Span) (names : List String) (expected current 
             { position, parameter := names[position]?, declared, given, reason }
   pure none
 
-private def surfacePrimitiveName (name : String) : String :=
-  match surfacePrimitives.find? (·.2 == name) with
-  | some (surface, _) => s!"prim {surface}"
-  | none => s!"prim {name}"
-
 /-- A text with `\\`, `\"`, newline, carriage return and tab written as the
 escapes `spec/surface/syntax.md` defines, so it reads as the literal it came
 from. -/
@@ -631,7 +626,7 @@ def atomName : Atom → String
   | .quote => "quote"
   | .ifThenElse => "if"
   | .word name => name
-  | .prim name => surfacePrimitiveName name
+  | .prim key => s!"prim {key.surfaceName}"
 
 private def allocateRows : List String → InferM (List (String × AStack))
   | [] => pure []
@@ -920,11 +915,11 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
               | _ => throw diagnostic
           let state ← get
           pure (resolveStack state effect.output)
-  | .prim name => match env.primitive name with
+  | .prim key => match env.primitive key.surfaceName with
       | none => failAt "firth.name.unknown-primitive" span current
       | some scheme => do
           let (effect, into) ← instantiate scheme
-          recordSite name true scheme into span
+          recordSite key.surfaceName true scheme into span
           unifyWhole "firth.type.primitive-input-mismatch" span current effect.input current
           let state ← get
           pure (resolveStack state effect.output)
@@ -1105,7 +1100,7 @@ private def checkOnce (env : Env) (scheme : Scheme) (program : KernelProgram)
     let callee := if site.primitive then env.primitive site.callee else env.word site.callee
     if let some fault := callee.bind (argumentFault env site.callee · site.types) then
       throw { code := fault.reason.code, primary := site.span, state := resolveStack state actual
-              subject := some (atomName (if site.primitive then .prim site.callee else .word site.callee))
+              subject := some (atomName (if site.primitive then .prim (.ofSurface site.callee) else .word site.callee))
               typeArgument := some fault }
   pure {
     effect := { input := resolveStack state scheme.input, output := resolveStack state scheme.output }

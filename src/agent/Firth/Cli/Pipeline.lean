@@ -629,6 +629,9 @@ killed, it leaves the directory behind, since `firth` installs no signal
 handler. -/
 def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeoutMs)
     (outputLimit : Nat := vmOutputLimit) : IO Json := do
+  -- The compiler bounds the image alone, since it does not know the stack.
+  if request.utf8ByteSize > maxRequestBytes then
+    toolError s!"firth-vm reads at most {maxRequestBytes} bytes, and the request takes {request.utf8ByteSize}; it holds the program and its starting stack"
   let dir ← makeTempDir
   try
     let input := dir / "request.json"

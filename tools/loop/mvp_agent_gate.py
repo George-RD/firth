@@ -68,10 +68,10 @@ ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "tools" / "loop" / "mvp_agent_manifest.toml"
 
 LANGUAGE_VERSION = "0.1"
-GAMMA_VERSION = "0.12"
+GAMMA_VERSION = "0.13"
 TARGET_VERSION = "0.1"
 IMAGE_FORMAT_VERSION = 1
-TARGET_GAMMA_VERSION = 12
+TARGET_GAMMA_VERSION = 13
 # The VM adapter refuses a larger budget (`firth_vm::MAX_FUEL`), so every
 # caller of this module shares one bound. `FUEL` is the default budget.
 MAX_FUEL = 1_000_000
@@ -128,7 +128,7 @@ ADAPTER_TIMEOUT_SECONDS = 60
 
 LEAN_ADAPTERS = ("firthElaborate", "firthCompile", "firthReferenceRun", "firthTargetRun", "firthSources")
 # The primitives the portable elaborator, compiler and VM all execute
-# (`surfacePrimitives` in src/interpreter/Firth/Interpreter.lean).
+# (`surfacePrimitives` in src/interpreter/Firth/Primitives.lean).
 PORTABLE_PRIMITIVES = ("+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "io.read-line", "io.read-all", "io.write-out", "io.write-err", "io.arg-count", "io.arg", "io.read-file", "io.write-file")
 VM_BINARY = ROOT / "src" / "runtime" / "vm" / "target" / "debug" / "firth-vm"
 LEAN_BIN = ROOT / ".lake" / "build" / "bin"
@@ -988,7 +988,10 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
         f"{name} elaborate",
     )
     expect_status(elaboration, "success", f"{name} elaborate")
-    if entry_word in generic_words(elaboration):
+    generic = generic_words(elaboration)
+    if "[" in str(entry_word) and str(entry_word).split("[")[0] in generic:
+        fail(f"entry: `{entry_word}` is not a word of the source; name a word that calls `{entry_word.split('[')[0]}`")
+    if entry_word in generic:
         fail(f"entry: `{entry_word}` is generic, so it is compiled only for the types a word calls it with; "
              "name a word that calls it")
     for key in ("checked_words", "erased_word_types", "kernel_programs"):

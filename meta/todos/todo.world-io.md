@@ -63,9 +63,9 @@ the compiler, and `World` cannot be reached from source.
 The work lands in five stages; this todo stays open until the last.
 
 - IO-1, the kernel: `World` carries the state (`Firth/World.lean`), the eight
-  primitives are in `defaultGamma` under kernel names (`ioReadLine`,
-  `ioReadAll`, `ioWriteOut`, `ioWriteErr`, `ioArgCount`, `ioArg`,
-  `ioReadFile`, `ioWriteFile`), the metatheory and the linearity contract
+  primitives are in `standardGamma` under their keys (`io.read-line`,
+  `io.read-all`, `io.write-out`, `io.write-err`, `io.arg-count`, `io.arg`,
+  `io.read-file`, `io.write-file`), the metatheory and the linearity contract
   cover them, and the specification gives their types and results. Cases with
   hand-written results and planted bugs are in `FirthWorldTest.lean`.
   `makeWorld` and `consumeWorld` are gone (`dec.world-primitives`).
@@ -80,7 +80,7 @@ The work lands in five stages; this todo stays open until the last.
     written to it is lost and the status does not show it (`target-spec.md`,
     "Real host"). Telling needs code that runs before Rust's runtime, which
     the crate's `forbid(unsafe_code)` rules out.
-  - `ioWriteFile` does not `fsync`, loses access control lists and extended
+  - `io.write-file` does not `fsync`, loses access control lists and extended
     attributes, gives the old group's permissions to the new file's group
     where the two differ, and a killed run can leave `.firth-<process>-<n>.tmp`.
 - IO-3, the compiler proof: `Target.Value.world` carries the state in the Lean
@@ -90,17 +90,15 @@ The work lands in five stages; this todo stays open until the last.
   `World`, except one that quotes it (`todo.compiler-linear-captures`) or, in
   a program the kernel does not type, copies or discards it
   (`typed_no_world_copy`).
-  `io_agree` proves each primitive agrees with the reference's delta. It
-  left to IO-4 the I/O cases of `prim_agree`, and a planted miscompile of a
-  whole image (standard error for standard output), which could not be stated
-  while no source name lowered to an I/O primitive.
+  `prim_agree` covers them with the rest. IO-3 left to IO-4 a planted
+  miscompile of a whole image (standard error for standard output).
 - IO-4, from source: the primitives are `prim io.read-line`, `io.read-all`,
   `io.write-out`, `io.write-err`, `io.arg-count`, `io.arg`, `io.read-file` and
   `io.write-file`; `send`, `Handle` and `Bytes` are gone (`dec.io-from-source`).
   `firth run` runs a program on the real host, and `firth test` runs `world`
   cases on the VM, the Lean target semantics and the reference, which must
-  leave the same state byte for byte. `prim_agree` covers all 39 primitives,
-  and `LoweringSimulationMutants.lean` plants the miscompile above.
+  leave the same state byte for byte. `LoweringSimulationMutants.lean` plants the
+  miscompile above.
   Examples with hand-written cases are in `examples/io/` (echo, a line counter,
   a file copy, `wc`, decimal numbers). Left open by it:
   - A case is run through one `vm-run` request of at most 1 MiB, program and
@@ -121,8 +119,6 @@ The work lands in five stages; this todo stays open until the last.
 
 - The reference's cost with a large `World` was `todo.reference-world-cost`, now closed;
   a large text on the stack is `todo.reference-text-cost`.
-- The linearity theorems reach the I/O primitives under `defaultGamma`'s names
-  only (`todo.linearity-contract-registries`).
 
 ## Traceability
 

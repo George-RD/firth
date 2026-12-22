@@ -1,3 +1,8 @@
+/// The key a test names by its spelling.
+fn key(spelling: &str) -> PrimKey {
+    PrimKey::parse(spelling).expect("a primitive key")
+}
+
 #[test]
 fn smoke_program_decodes_and_executes_canonical_main() {
     let image = decode(&smoke_image()).expect("valid canonical image");
@@ -29,7 +34,8 @@ fn canonical_operands_and_metadata_are_preserved() {
     put_unsigned(&mut code, 7 << 1);
     code.extend([11, 5]);
     code.extend(b"other");
-    code.extend([12, 1, b'p']);
+    code.push(12);
+    put_string(&mut code, "node.get[Pair(Int,Seq(Text)),0,1]");
     code.extend([3, 4, 5, 6, 7, 8, 9, 10]);
     let mut bytes = Vec::new();
     put_unsigned(&mut bytes, 1);
@@ -58,7 +64,7 @@ fn canonical_operands_and_metadata_are_preserved() {
         },
         Instruction {
             op: Op::Prim,
-            operand: Some(Operand::Primitive(String::from("p"))),
+            operand: Some(Operand::Primitive(key("node.get[Pair(Int,Seq(Text)),0,1]"))),
         },
         instruction(Op::Dup, None),
         instruction(Op::Drop, None),
@@ -93,7 +99,10 @@ fn canonical_operands_and_metadata_are_preserved() {
             })),
         ),
         instruction(Op::CallWord, Some(Operand::Word(String::from("other")))),
-        instruction(Op::Prim, Some(Operand::Primitive(String::from("p")))),
+        instruction(
+            Op::Prim,
+            Some(Operand::Primitive(key("node.get[Pair(Int,Seq(Text)),0,1]"))),
+        ),
         instruction(Op::Dup, None),
         instruction(Op::Drop, None),
         instruction(Op::Swap, None),
@@ -148,7 +157,7 @@ fn canonical_operands_and_metadata_are_preserved() {
     );
     assert_eq!(
         image.words[0].code[3].operand,
-        Some(Operand::Primitive(String::from("p")))
+        Some(Operand::Primitive(key("node.get[Pair(Int,Seq(Text)),0,1]")))
     );
     assert_eq!(
         image.words[0].code[4..]
