@@ -224,6 +224,37 @@ def sourceWords (elaboration : Json) : List String × List String :=
   ((wordNames elaboration).filter fun name =>
     !(name.contains '[' && generic.contains (Firth.Elaborator.StackEffect.sourceWordOf name)), generic)
 
+/-- The files of an accepted elaboration in load order, the root last, each
+with the words it defines. -/
+private def fileWords (elaboration : Json) : List (String × List String) :=
+  (((member elaboration "sources").bind asArray?).getD []).filterMap fun file => do
+    pure (← (member file "source_path").bind asStr?,
+      (((member file "words").bind asArray?).getD []).filterMap asStr?)
+
+/-- `text` with the private names in it as a person reads them (`showNames`):
+those of the root file as it writes them, and others with their file. -/
+def shown (elaboration : Json) (text : String) : String :=
+  let files := (fileWords elaboration).map (·.1)
+  showNames (files.getLast?.getD "") files text
+
+/-- The dictionary's name for the word that a person calls `name`: one of the
+root file, as that file writes it, or else one that another file exports. So
+where the root keeps a word to itself that a file it cannot see exports too,
+it is the root's. `words` are the words to look among. -/
+def namedWord (elaboration : Json) (words : List String) (name : String) : Option String :=
+  let own := (((fileWords elaboration).getLast?.map (·.2)).getD []) ++
+    (((member elaboration "generic_words").bind asArray?).getD []).filterMap fun word =>
+      if member word "source_path" == (fileWords elaboration).getLast?.map (.str ·.1) then
+        (member word "word").bind asStr? else none
+  if isPrivateName name then none else
+  (words.find? fun word => own.contains word && writtenName word == name).orElse fun _ =>
+    words.find? (· == name)
+
+/-- The imported file that keeps to itself a word it calls `name`. -/
+def keptIn (elaboration : Json) (name : String) : Option String :=
+  (fileWords elaboration).findSome? fun (path, words) =>
+    if words.any fun word => word != name && writtenName word == name then some path else none
+
 /-- Port of `checked_dictionary`: every checked word with its markers and
 body, as the reference interpreter's `dictionary` member. -/
 def checkedDictionary (elaboration : Json) : IO Json := do

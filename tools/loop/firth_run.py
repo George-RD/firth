@@ -238,10 +238,10 @@ def main(argv: list[str] | None = None) -> int:
                 # against, whether or not any imported file was found.
                 response = elaborated(loaded, workspace, "check")
                 result = {"status": "success", "command": "check",
-                          "words": list(gate.checked_dictionary(response)),
+                          "words": [gate.shown_name(response, word) for word in gate.checked_dictionary(response)],
                           "warnings": response.get("warnings", [])}
                 if generic := gate.generic_words(response):
-                    result["generic_words"] = generic
+                    result["generic_words"] = [gate.shown_name(response, word) for word in generic]
             else:
                 observation = gate.rebuild(
                     {"name": "application", "entry": args.entry,

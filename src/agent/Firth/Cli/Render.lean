@@ -114,7 +114,7 @@ def diagnostic (display : String → String) (text? : String → Option String)
 /-- Renders one lint warning of an accepted elaboration (`word`, `code`,
 `source_path`, `range`). -/
 def warning (display : String → String) (text? : String → Option String) (item : Json) : String :=
-  let word := ((member item "word").bind asStr?).getD ""
+  let word := Firth.Elaborator.writtenName (((member item "word").bind asStr?).getD "")
   let raw := ((member item "code").bind asStr?).getD ""
   let path := ((member item "source_path").bind asStr?).getD "<unknown file>"
   let range := (member item "range").getD .null

@@ -416,6 +416,25 @@ class SavedCaseTests(unittest.TestCase):
             else:
                 self.assertIn(expected, json.loads(stderr.getvalue())["error"])
 
+    def test_private_names_are_written_as_their_files_write_them(self) -> None:
+        # `dec.private-names`: `low` is exported by a file the root cannot see
+        # and also a word of the root; `help` is private to both files.
+        elaboration = {
+            "sources": [{"source_path": "low.firth", "words": ["low", "help..low"]},
+                        {"source_path": "main.firth", "words": ["low..!", "help", "main"]}],
+            "generic_words": [{"word": "keep..low", "source_path": "low.firth", "instances": []}]}
+        words = ["low", "help..low", "low..!", "help", "main"]
+        self.assertEqual([gate.dictionary_name(elaboration, words, name) for name in
+                          ("low", "help", "main", "low..!", "help..low", "none")],
+                         ["low..!", "help", "main", None, None, None])
+        self.assertEqual([gate.shown_name(elaboration, word) for word in [*words, "keep..low"]],
+                         ["low@low.firth", "help@low.firth", "low", "help", "main", "keep@low.firth"])
+        # A library file as the root has marks on its own names.
+        library = {"sources": [{"source_path": "std:text.firth", "words": ["text.find", "text.holds?..std!!text"]}]}
+        self.assertEqual(gate.dictionary_name(library, library["sources"][0]["words"], "text.holds?"),
+                         "text.holds?..std!!text")
+        self.assertEqual(gate.shown_name(library, "text.holds?..std!!text"), "text.holds?")
+
     def test_display_names_never_become_scratch_paths(self) -> None:
         self.write({**self.suite, "cases": [{**self.case, "name": "../human readable label"}]})
         with patch.object(gate, "build_toolchain"), \

@@ -203,6 +203,42 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "check --json success" ["check", "--json", "examples/mvp/double.firth"] 0
     (stdout := some "{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"main\"]}\n")
 
+/-- Names that files keep to themselves (`dec.private-names`): people write and
+read them as their files do, and those of another file with that file. -/
+private def privates (counter : IO.Ref Nat) : IO Unit := do
+  let dir := "src/agent/cli-fixtures/private/"
+  let usage := "Run `firth help` for usage.\n"
+  let _ ← expectRun counter "check --json names each word's file where its name does not say it"
+    ["check", "--json", dir ++ "main.firth"] 0
+    (stdout := some ("{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"low@low.firth\",\"helper@mid.firth\"," ++
+      "\"mid\",\"mark\",\"low\",\"helper\",\"both\",\"inside\",\"marked\"]}\n"))
+  -- `low` is a word of this file and one that a file it cannot see exports
+  -- (7), and `helper` one of this file and a private one of `mid.firth`.
+  for (entry, result) in [("low", "[100]"), ("helper", "[1]"), ("both", "[171]"), ("mid", "[70]")] do
+    let _ ← expectRun counter s!"run the root's own {entry}" ["run", dir ++ "main.firth", "--entry", entry] 0
+      (stdout := some (result ++ "\n"))
+  -- The name in the dictionary is no name for a person.
+  let _ ← expectRun counter "a marked name is no entry" ["run", dir ++ "main.firth", "--entry", "low..!"] 64
+    (stdout := some "") (stderr := some ("firth: unknown entry word `low..!`; the program defines `mid`, `mark`, `low`, `helper`, `both`, `inside`, `marked`\n" ++ usage))
+  let _ ← expectRun counter "an entry that an imported file keeps to itself"
+    ["run", dir ++ "outer.firth", "--entry", "helper"] 64
+    (stdout := some "") (stderr := some ("firth: `helper` is a word of `mid.firth`, which does not export it, so no other file can name it and it is no entry of this program; export it there, or run that file by itself\n" ++ usage))
+  let _ ← expectRun counter "a starting value of a private type"
+    ["run", dir ++ "main.firth", "--entry", "inside", "--stack", "[{\"n\": 3}]"] 64
+    (stdout := some "") (stderr := some ("firth: --stack: initial stack: Inner has no field n here\n" ++ usage))
+  -- A library file has marks as the root too; `main` and the rest are still
+  -- called what the file calls them.
+  let _ ← expectRun counter "run a library file that has a private main" ["run", dir ++ "library.firth"] 6 (stdout := some "")
+  let _ ← expectRun counter "run a private main of a library by name" ["run", dir ++ "library.firth", "--entry", "main"] 6 (stdout := some "")
+  let _ ← expectRun counter "run a private word of a library file" ["run", dir ++ "library.firth", "--entry", "scale", "--stack", "[5]"] 0
+    (stdout := some "[15]\n")
+  let _ ← expectRun counter "check --json of a library file" ["check", "--json", dir ++ "library.firth"] 0
+    (stdout := some "{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"triple\",\"scale\",\"main\"]}\n")
+  for (file, count) in [("main", 6), ("library", 3)] do
+    let run ← expectRun counter s!"cases that name private words of {file}.firth" ["test", dir ++ file ++ ".firth"] 0
+    expectThat counter s!"every case of {file}.firth ran"
+      (run.stdout.contains s!"{count} cases: {count} passed, 0 failed, 0 disagreed, 0 tool failures") run.stdout
+
 /-- Generic words of an imported file (`dec.generic-words`): what `check` and
 `run` say names the word the source has, never an instance alone. -/
 private def generics (counter : IO.Ref Nat) : IO Unit := do
@@ -219,7 +255,7 @@ private def generics (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "check a program that imports generic words" ["check", dir ++ "main.firth"] 0
     (stdout := some (dir ++ "main.firth: ok (1 word checked and compiled, 3 generic words checked and compiled as 2 instances, 0 warnings)\n"))
   let _ ← expectRun counter "check --json lists generic words by name" ["check", "--json", dir ++ "main.firth"] 0
-    (stdout := some "{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"main\",\"both\",\"keep\",\"helper\"]}\n")
+    (stdout := some "{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"main\",\"both\",\"keep\",\"helper@words.firth\"]}\n")
   let _ ← expectRun counter "run a program that imports generic words" ["run", dir ++ "main.firth",
     "--entry", "main", "--stack", "[7, true]"] 0 (stdout := some "[true, true, 7]\n")
   let _ ← expectRun counter "run a generic word" ["run", dir ++ "main.firth", "--entry", "keep", "--stack", "[7]"] 64
@@ -2097,6 +2133,7 @@ def main (args : List String) : IO UInt32 := do
   dataValues counter
   kernelExamples counter
   diagnosticTexts counter
+  privates counter
   generics counter
   runs counter
   tests counter

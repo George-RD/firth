@@ -443,6 +443,9 @@ entry also carries `spans`, the source span of every atom, so the compiler can
 attribute its debug metadata to source positions. Each `warnings` entry
 carries `word`, `code`, `source_path` (the word's own file) and `range`.
 
+A name that a file keeps to itself has the file's mark in every member
+(`dec.private-names`).
+
 A generic word is not in `checked_words`: its instances are, under names such
 as `map[Int,Bool]`. When the program has generic words, `generic_words` lists
 them, each with its file and its instances' names, and their warnings are in
@@ -518,7 +521,9 @@ def runRequest (input : String) : Except String String := do
       -- One that names no generic word, not all its arguments, or a type the
       -- word cannot be used at (`monomorphise` passes these over).
       for name in request.instances do
-        if !programs.any (·.2.words.any (·.name == name)) then
+        -- An instance is asked for by the names the root writes.
+        let written (word : CheckedWord) := showNames request.sourcePath [] word.name
+        if !programs.any (·.2.words.any fun word => word.name == name || written word == name) then
           err s!"request.instances: no generic word has the instance {name}: check the word's name, and that it can be used at each type"
       successJson request programs
   | .error diagnostics => pure (failureJson request diagnostics)
