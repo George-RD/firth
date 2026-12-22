@@ -476,19 +476,26 @@ fn same_data<T: Data>(left: &[T], right: &[T]) -> bool {
         return false;
     }
     let mut compared = alloc::collections::BTreeSet::new();
-    let mut pending = vec![left.iter().zip(right)];
-    while let Some(top) = pending.last_mut() {
+    let mut top = left.iter().zip(right);
+    // What is still to do outside `top`, none of it finished, so that a long
+    // list takes no room. Most comparisons are of two scalars or texts and
+    // never make one.
+    let mut pending = Vec::new();
+    loop {
         let Some((left, right)) = top.next() else {
-            pending.pop();
+            match pending.pop() {
+                Some(outside) => top = outside,
+                None => return true,
+            }
             continue;
         };
-        // What is finished goes first, so that a long list takes no room.
-        if top.len() == 0 {
-            pending.pop();
-        }
+        // With nothing left to do but what is inside this pair, it cannot come
+        // again: no value is inside itself.
+        let last = top.len() == 0 && pending.is_empty();
         if let (Some((left, left_shared)), Some((right, right_shared))) =
             (left.place(), right.place())
-            && (left == right || (left_shared || right_shared) && !compared.insert((left, right)))
+            && (left == right
+                || !last && (left_shared || right_shared) && !compared.insert((left, right)))
         {
             continue;
         }
@@ -513,9 +520,11 @@ fn same_data<T: Data>(left: &[T], right: &[T]) -> bool {
         if inside.0.len() != inside.1.len() {
             return false;
         }
-        pending.push(inside.0.iter().zip(inside.1));
+        let outside = core::mem::replace(&mut top, inside.0.iter().zip(inside.1));
+        if outside.len() > 0 {
+            pending.push(outside);
+        }
     }
-    true
 }
 
 /// Calls `visit` on a value and on everything inside it, a value before what

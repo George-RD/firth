@@ -179,3 +179,18 @@ adds `src/runtime/vm/src/production.rs`):
   makes texts and sequences, copies them and writes to one of the copies, and
   so also rejects `UnguardedText`; the three per-site defects and
   `SelectedBranchOnly` stay out of its reach.
+
+22 December 2026, branch `claude/vm-speed`:
+
+- The scalar primitives and those that only read a value run without a call to
+  their handler, a trap is built out of the way of the loop, and the costs are
+  worked out from fewer counters at the end. Nothing a run reports changes.
+- The corpus is 338 cases and the planted defects it rejects 23. It runs
+  with the fast paths and without them. The seeded generator counts how often
+  each fast path runs and how each one that is left ends, and fails if one never
+  does. A sweep stops every short case of the corpus after each of its
+  instructions in turn, on both executors.
+- The benchmark reports CPU time where the system gives it, also times `wc`
+  and `calc` on a large input, and runs in CI
+  (`tools/loop/run_production_bench.py`), as a report with no threshold. The
+  scalar loop's number on the CI machine class is not recorded here yet.

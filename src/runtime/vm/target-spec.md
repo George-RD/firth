@@ -909,7 +909,13 @@ a shared value copies the slice, and `eq` reads both values whole unless they ar
 one shared value. A capture read for the last time is moved out
 of a quotation held once, and `IF` lets go of the branch it does not run
 before it enters the other, so a value that both branches capture is held once
-by the one that runs. Nothing a run reports depends on any of this. Its limits are options, not constants: a
+by the one that runs. The integer, comparison and Boolean primitives,
+`eq[Int]`, `text.len`, `text.at`, `seq.len`, `seq.at`, `node.case` and
+`node.get` have a fast path that does not call their handler
+(`production_fast.rs`). It is used only when the registry has the default
+handler and a cost of one, and only for operands on which the primitive does
+not fault; any other operand goes to the handler, which reports the fault.
+Nothing a run reports depends on any of this. Its limits are options, not constants: a
 step limit (default: none), a frame budget (default
 `DEFAULT_PRODUCTION_MAX_FRAMES`, 2^20 frames, the running one included) and a
 value-stack budget (default `DEFAULT_PRODUCTION_MAX_STACK`, 2^22 values,

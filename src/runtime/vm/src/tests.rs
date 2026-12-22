@@ -27,6 +27,8 @@ include!("tests_production_sharing.rs");
 #[cfg(feature = "std")]
 include!("tests_production_fuzz.rs");
 #[cfg(feature = "std")]
+include!("tests_production_fast.rs");
+#[cfg(feature = "std")]
 include!("tests_nodes.rs");
 #[cfg(feature = "std")]
 include!("tests_world.rs");

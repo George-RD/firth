@@ -1,0 +1,457 @@
+// The fast paths of the production executor (`production_fast.rs`): what each
+// takes and what each leaves to the primitive's handler.
+
+/// One primitive on operands that are already on the stack, with the result
+/// or the trap written by hand from the primitive's specification.
+fn fast_corpus() -> Vec<ProductionCase> {
+    const MIN: i64 = i64::MIN;
+    const MAX: i64 = i64::MAX;
+    let int = Value::Int;
+    let boolean = Value::Bool;
+    let trees = |items: Vec<Value>| seq_of(named("Tree"), items);
+    let chains = |items: Vec<Value>| seq_of(named("Chain"), items);
+    let mut cases = Vec::new();
+    let mut done = |key: &str, stack: Vec<Value>, result: Value| {
+        let image = node_image(&[("main", &format!("prim:{key}"))]);
+        cases.push(raw_case(key, image, stack, vec![result]));
+    };
+    for (key, left, right, result) in [
+        ("int.add", MAX, -1, MAX - 1),
+        ("int.sub", MIN, -1, MIN + 1),
+        ("int.mul", -3, 5, -15),
+        // Euclidean: the remainder is never negative.
+        ("int.div", 7, 2, 3),
+        ("int.div", -7, 2, -4),
+        ("int.div", 7, -2, -3),
+        ("int.div", -7, -2, 4),
+        ("int.mod", 7, 2, 1),
+        ("int.mod", -7, 2, 1),
+        ("int.mod", 7, -2, 1),
+        ("int.mod", -7, -2, 1),
+        ("int.mod", MIN, -1, 0),
+        ("int.mod", MIN, MAX, MAX - 1),
+    ] {
+        done(key, vec![int(left), int(right)], int(result));
+    }
+    for (key, below, same, above) in [
+        ("cmp.lt", true, false, false),
+        ("cmp.le", true, true, false),
+        ("cmp.gt", false, false, true),
+        ("cmp.ge", false, true, true),
+        ("eq[Int]", false, true, false),
+    ] {
+        done(key, vec![int(MIN), int(MAX)], boolean(below));
+        done(key, vec![int(-1), int(-1)], boolean(same));
+        done(key, vec![int(1), int(0)], boolean(above));
+    }
+    for (left, right) in [(false, false), (false, true), (true, false), (true, true)] {
+        let both = vec![boolean(left), boolean(right)];
+        done("bool.and", both.clone(), boolean(left && right));
+        done("bool.or", both, boolean(left || right));
+        done("bool.not", vec![boolean(left)], boolean(!left));
+    }
+    done("text.len", vec![text(b"\xffab")], int(3));
+    done("text.at", vec![text(b"\xffab"), int(0)], int(255));
+    done("seq.len[Int]", vec![seq_int(&[4, 5])], int(2));
+    done("seq.len[Bool]", vec![seq_bool(&[true])], int(1));
+    done("seq.len[Text]", vec![seq_text(&[])], int(0));
+    done("seq.len[@Tree]", vec![trees(vec![leaf()])], int(1));
+    done("seq.at[Int]", vec![seq_int(&[4, 5]), int(1)], int(5));
+    done("seq.at[Text]", vec![seq_text(&[b"a"]), int(0)], text(b"a"));
+    done(
+        "seq.at[@Tree]",
+        vec![trees(vec![leaf(), many(1, vec![])]), int(1)],
+        many(1, vec![]),
+    );
+    done("node.case[Tree]", vec![many(1, vec![])], int(1));
+    done("node.get[Tree,1,0]", vec![many(66, vec![leaf()])], int(66));
+    done(
+        "node.get[Tree,1,1]",
+        vec![many(66, vec![leaf()])],
+        trees(vec![leaf()]),
+    );
+
+    let mut faults = |key: &str, stack: Vec<Value>, code| {
+        let image = node_image(&[("main", &format!("prim:{key}"))]);
+        cases.push(
+            raw_case(key, image, stack.clone(), vec![])
+                .traps(code)
+                .at("main", 0)
+                .leaving(stack),
+        );
+    };
+    for (key, left, right) in [
+        ("int.add", MAX, 1),
+        ("int.add", MIN, -1),
+        ("int.sub", MIN, 1),
+        ("int.sub", 0, MIN),
+        ("int.mul", MIN, -1),
+        ("int.mul", MAX, 2),
+        ("int.div", MIN, -1),
+        ("int.div", 1, 0),
+        ("int.mod", 1, 0),
+    ] {
+        faults(key, vec![int(left), int(right)], "primitive-fault");
+    }
+    for key in [
+        "int.add", "int.sub", "int.mul", "int.div", "int.mod", "cmp.lt", "cmp.le", "cmp.gt",
+        "cmp.ge", "eq[Int]",
+    ] {
+        faults(key, vec![boolean(true), int(1)], "type-fault");
+        faults(key, vec![int(1), boolean(true)], "type-fault");
+        faults(key, vec![int(1)], "stack-fault");
+    }
+    for key in ["bool.and", "bool.or"] {
+        faults(key, vec![int(1), boolean(true)], "type-fault");
+        faults(key, vec![boolean(true), int(1)], "type-fault");
+        faults(key, vec![boolean(true)], "stack-fault");
+    }
+    faults("bool.not", vec![int(1)], "type-fault");
+    faults("bool.not", vec![], "stack-fault");
+    faults("text.len", vec![seq_int(&[1])], "type-fault");
+    faults("text.at", vec![seq_int(&[1]), int(0)], "type-fault");
+    for at in [-1, 1, MAX, MIN] {
+        faults("text.at", vec![text(b"a"), int(at)], "primitive-fault");
+        faults(
+            "seq.at[Int]",
+            vec![seq_int(&[1]), int(at)],
+            "primitive-fault",
+        );
+        let texts = vec![seq_text(&[b"a"]), int(at)];
+        faults("seq.at[Text]", texts, "primitive-fault");
+    }
+    // Sequences of another element type, empty ones too.
+    for (key, value) in [
+        ("seq.len[Int]", seq_bool(&[true])),
+        ("seq.len[Bool]", seq_int(&[1])),
+        ("seq.len[Text]", trees(vec![leaf()])),
+        ("seq.len[@Tree]", chains(vec![])),
+        ("seq.len[@Chain]", trees(vec![leaf()])),
+        ("seq.len[Seq(Int)]", seq_int(&[1])),
+        ("seq.len[Int]", text(b"a")),
+    ] {
+        faults(key, vec![value], "type-fault");
+    }
+    for (key, value) in [
+        ("seq.at[Int]", seq_bool(&[true])),
+        ("seq.at[@Tree]", chains(vec![chain(&[])])),
+        ("seq.at[Text]", rows(&[&[1]])),
+    ] {
+        faults(key, vec![value, int(0)], "type-fault");
+    }
+    // Another declared type, and another case of the same one.
+    faults("node.case[Tree]", vec![chain(&[1])], "type-fault");
+    faults("node.case[Chain]", vec![leaf()], "type-fault");
+    faults("node.case[Tree]", vec![int(0)], "type-fault");
+    faults("node.get[Tree,1,0]", vec![chain(&[1])], "type-fault");
+    faults("node.get[Chain,1,0]", vec![many(1, vec![])], "type-fault");
+    faults("node.get[Tree,1,0]", vec![leaf()], "primitive-fault");
+    faults(
+        "node.get[Tree,1,0]",
+        vec![two(leaf(), leaf())],
+        "primitive-fault",
+    );
+    cases
+}
+
+/// The primitives that fault on some operands of their own types.
+const PARTIAL: [FastPrim; 8] = [
+    FastPrim::Add,
+    FastPrim::Sub,
+    FastPrim::Mul,
+    FastPrim::Div,
+    FastPrim::Mod,
+    FastPrim::TextAt,
+    FastPrim::SeqAt,
+    FastPrim::NodeGet,
+];
+
+const FAST_PRIMS: [FastPrim; 19] = [
+    FastPrim::Add,
+    FastPrim::Sub,
+    FastPrim::Mul,
+    FastPrim::Div,
+    FastPrim::Mod,
+    FastPrim::Lt,
+    FastPrim::Le,
+    FastPrim::Gt,
+    FastPrim::Ge,
+    FastPrim::EqInt,
+    FastPrim::And,
+    FastPrim::Or,
+    FastPrim::Not,
+    FastPrim::TextLen,
+    FastPrim::TextAt,
+    FastPrim::SeqLen,
+    FastPrim::SeqAt,
+    FastPrim::NodeCase,
+    FastPrim::NodeGet,
+];
+
+/// What `counts` lacks: every fast path must have run, every one must have
+/// been left for operands of another type and, where the primitive faults on
+/// some of its own, for those. A primitive that fell back and then succeeded
+/// is one the fast path should have taken.
+fn fast_counts_missing(counts: &FastCounts) -> Vec<(FastPrim, &'static str)> {
+    let seen = |op, outcome| counts.contains_key(&(op, outcome));
+    let mut missing = Vec::new();
+    for op in FAST_PRIMS {
+        for outcome in ["fast", "type-fault"] {
+            if !seen(op, outcome) {
+                missing.push((op, outcome));
+            }
+        }
+        if PARTIAL.contains(&op) && !seen(op, "primitive-fault") {
+            missing.push((op, "primitive-fault"));
+        }
+        if seen(op, "done") {
+            missing.push((op, "done"));
+        }
+    }
+    missing
+}
+
+#[test]
+fn the_corpus_runs_every_fast_path_and_every_way_out_of_it() {
+    FAST_COUNTS.take();
+    for case in fast_corpus() {
+        assert_eq!(production_verdict(&case), Ok(Agreement::Agree));
+    }
+    let mut counts = FAST_COUNTS.take();
+    assert_eq!(fast_counts_missing(&counts), vec![]);
+    // The check itself: one arm that did not run, and one that should have.
+    counts.remove(&(FastPrim::Mod, "primitive-fault"));
+    counts.insert((FastPrim::Not, "done"), 1);
+    assert_eq!(
+        fast_counts_missing(&counts),
+        vec![(FastPrim::Mod, "primitive-fault"), (FastPrim::Not, "done")]
+    );
+}
+
+/// How many of the runs of `cases` disagree with the conformance executor
+/// when both stop after `limit` instructions, for every limit up to the
+/// length of the run, and how many runs that was. Longer runs than
+/// `LONGEST_SWEPT` are left out, which bounds the time.
+fn step_limit_sweep(
+    cases: &[ProductionCase],
+    mutant: Option<ProductionMutant>,
+) -> (Vec<String>, u64) {
+    const LONGEST_SWEPT: u64 = 200;
+    let registry = default_registry();
+    let (mut differ, mut runs) = (Vec::new(), 0);
+    for case in cases {
+        let Ok(program) = ProductionProgram::load(&case.image, &registry) else {
+            continue;
+        };
+        let production = |limit, mutant| {
+            let mut host = case.world.clone().map(ScriptedHost::new);
+            let host = host.as_mut().map(|host| host as &mut dyn Host);
+            let limits = limits_for_fuel(limit);
+            program.run_configured(&case.entry, case.stack.clone(), limits, host, mutant)
+        };
+        let steps = production(LONGEST_SWEPT + 1, None).cost.steps;
+        if steps > LONGEST_SWEPT {
+            continue;
+        }
+        for limit in 0..=steps {
+            let mut host = case.world.clone().map(ScriptedHost::new);
+            let conformance = conformance_diagnostic_entry(
+                &case.image,
+                &case.entry,
+                case.stack.clone(),
+                limit,
+                &registry,
+                None,
+                host.as_mut().map(|host| host as &mut dyn Host),
+            );
+            runs += 1;
+            if let Err(mismatch) =
+                compare_production(&conformance, &production(limit, mutant), false)
+            {
+                differ.push(format!("{} at {limit}: {mismatch}", case.name));
+            }
+        }
+    }
+    (differ, runs)
+}
+
+/// The runs of the corpus and of the fuzzer stop at few places. Here every
+/// instruction of the corpus is one that a run stops before.
+#[test]
+fn every_step_limit_stops_both_executors_at_the_same_instruction() {
+    let corpus = production_corpus();
+    let (differ, runs) = step_limit_sweep(&corpus, None);
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
+    assert!((2_000..50_000).contains(&runs), "{runs} runs");
+    let (differ, _) = step_limit_sweep(&corpus, Some(ProductionMutant::FastPastLimit));
+    assert!(!differ.is_empty());
+}
+
+/// The three primitives of the program below in a registry that changes what
+/// they do and cost: `int.add` subtracts, `int.sub` costs three and `int.mul`
+/// nothing.
+fn changed_registry() -> PrimitiveRegistry {
+    fn subtract(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+        let right = context.pop_int()?;
+        let left = context.pop_int()?;
+        context.push_int(left - right)
+    }
+    let mut registry = default_registry();
+    for definition in &mut registry.definitions {
+        match definition.key {
+            PrimKey::Int(IntOp::Add) => definition.body = PrimitiveBody::Pure(subtract),
+            PrimKey::Int(IntOp::Sub) => definition.cost = 3,
+            PrimKey::Int(IntOp::Mul) => definition.cost = 0,
+            _ => {}
+        }
+    }
+    registry
+}
+
+/// A primitive that the registry changes has no fast path, and is charged
+/// what the registry says.
+#[test]
+fn a_primitive_of_another_registry_runs_its_own_handler_at_its_own_cost() {
+    let image = production_image(&[
+        (
+            "main",
+            "pushi:10 pushi:4 prim:int.add pushi:1 prim:int.sub pushi:7 prim:int.mul word:end",
+        ),
+        ("end", "dup drop"),
+    ]);
+    let registry = changed_registry();
+    let program = ProductionProgram::load(&image, &registry).expect("loads");
+    let limits = limits_for_fuel(100);
+    let run = |mutant| program.run_configured("main", Vec::new(), limits, None, mutant);
+    let report = run(None);
+    // ((10 - 4) - 1) * 7. Ten instructions, of which `int.sub` costs two more
+    // than one and `int.mul` one less; the target pays one for the word.
+    assert_eq!(report.status, ProductionStatus::Complete);
+    assert_eq!(report.stack, vec![Value::Int(35)]);
+    let cost = ProductionCost {
+        steps: 10,
+        total: 12,
+        kernel: 11,
+        word_entries: 1,
+        primitives: 3,
+    };
+    assert_eq!(report.cost, cost);
+    let conformance =
+        conformance_diagnostic_entry(&image, "main", Vec::new(), 100, &registry, None, None);
+    assert_eq!(
+        compare_production(&conformance, &report, false),
+        Ok(Agreement::Agree)
+    );
+    for mutant in [
+        ProductionMutant::FastReplaced,
+        ProductionMutant::LostExtraCost,
+    ] {
+        let verdict = compare_production(&conformance, &run(Some(mutant)), false);
+        assert!(verdict.is_err(), "{mutant:?} was not detected");
+    }
+}
+
+/// The totals stop at `u64::MAX`, as the conformance executor's do.
+#[test]
+fn a_cost_past_the_largest_number_stops_there() {
+    let mut registry = default_registry();
+    for definition in &mut registry.definitions {
+        if definition.key == PrimKey::Bool(BoolOp::Not) {
+            definition.cost = u64::MAX - 1;
+        }
+    }
+    let image = production_image(&[("main", "prim:bool.not dup drop prim:bool.not")]);
+    let stack = vec![Value::Bool(true)];
+    let program = ProductionProgram::load(&image, &registry).expect("loads");
+    for (limit, total) in [(1, u64::MAX - 1), (2, u64::MAX), (4, u64::MAX)] {
+        let report = program.run("main", stack.clone(), limits_for_fuel(limit));
+        assert_eq!((report.cost.total, report.cost.kernel), (total, total));
+        let conformance = conformance_diagnostic_entry(
+            &image,
+            "main",
+            stack.clone(),
+            limit,
+            &registry,
+            None,
+            None,
+        );
+        assert_eq!(
+            compare_production(&conformance, &report, false),
+            Ok(Agreement::Agree)
+        );
+    }
+}
+
+/// Equality of data written the plain way, which recurses.
+fn plainly_equal(left: &Value, right: &Value) -> bool {
+    let all = |left: &[Value], right: &[Value]| {
+        left.len() == right.len()
+            && left
+                .iter()
+                .zip(right)
+                .all(|(left, right)| plainly_equal(left, right))
+    };
+    match (left, right) {
+        (Value::Node(left), Value::Node(right)) => {
+            left.name == right.name && left.case == right.case && all(&left.fields, &right.fields)
+        }
+        (
+            Value::Seq(SeqValue::Items { element, items }),
+            Value::Seq(SeqValue::Items {
+                element: other,
+                items: others,
+            }),
+        ) => element == other && all(items, others),
+        (Value::Node(_) | Value::Seq(SeqValue::Items { .. }), _)
+        | (_, Value::Node(_) | Value::Seq(SeqValue::Items { .. })) => false,
+        (left, right) => left == right,
+    }
+}
+
+/// A tree of at most `depth` levels, some of whose parts are held in two
+/// places. Few are possible, so that two are often equal or nearly.
+fn small_tree(rng: &mut Rng, depth: u64) -> Value {
+    match rng.below(if depth == 0 { 1 } else { 4 }) {
+        0 => leaf(),
+        1 => {
+            let part = small_tree(rng, depth - 1);
+            two(part.clone(), part)
+        }
+        2 => two(small_tree(rng, depth - 1), small_tree(rng, depth - 1)),
+        _ => {
+            let kids = (0..rng.below(3)).map(|_| small_tree(rng, depth - 1));
+            let kids = kids.collect();
+            many(rng.below(2) as i64, kids)
+        }
+    }
+}
+
+/// `same_data` on both forms of a value against the plain definition, and
+/// that this rejects a comparison that forgets what is left outside a part.
+#[test]
+fn equality_of_data_is_the_plain_one() {
+    fn disagreements(equal: impl Fn(&Value, &Value) -> bool) -> (u64, u64) {
+        let mut rng = Rng(0x005E_ED0F_DA7A);
+        let (mut wrong, mut equals) = (0, 0);
+        for _ in 0..20_000 {
+            let (left, right) = (small_tree(&mut rng, 3), small_tree(&mut rng, 3));
+            let expected = plainly_equal(&left, &right);
+            equals += u64::from(expected);
+            wrong += u64::from(equal(&left, &right) != expected);
+        }
+        (wrong, equals)
+    }
+    let (wrong, equals) = disagreements(|left, right| left == right);
+    assert_eq!(wrong, 0);
+    assert!((1_000..19_000).contains(&equals), "{equals} equal pairs");
+    let shared = |value: &Value| share_data(value.clone()).expect("data");
+    let (wrong, _) = disagreements(|left, right| shared(left).data_eq(&shared(right)));
+    assert_eq!(wrong, 0);
+    let forgets = |left: &Value, right: &Value| match (left, right) {
+        (Value::Node(left), Value::Node(right)) if left.case == 2 && right.case == 2 => {
+            left.fields[0] == right.fields[0]
+        }
+        (left, right) => left == right,
+    };
+    assert!(disagreements(forgets).0 > 0);
+}
