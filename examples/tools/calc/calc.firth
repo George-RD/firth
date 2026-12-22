@@ -96,6 +96,21 @@ import "tokens.firth";
 : start (forall ρ; ρ at:Seq Int -- ρ start:Int) 1 prim seq-int.at;
 : stop (forall ρ; ρ at:Seq Int -- ρ stop:Int) 2 prim seq-int.at;
 : fault (forall ρ; ρ at:Seq Int -- ρ fault:Int) 3 prim seq-int.at;
+: fault-start (forall ρ; ρ at:Seq Int -- ρ start:Int) 4 prim seq-int.at;
+: fault-stop (forall ρ; ρ at:Seq Int -- ρ stop:Int) 5 prim seq-int.at;
+
+: with-token
+  (forall ρ; ρ at:Seq Int kind:Int start:Int stop:Int -- ρ at:Seq Int)
+  locals { at new-kind new-start new-stop }
+  { at 0 new-kind prim seq-int.set 1 new-start prim seq-int.set
+    2 new-stop prim seq-int.set };
+
+\ Makes `fault` the fault of the line, with `token` to blame for it.
+: blame
+  (forall ρ; ρ at:Seq Int fault:Int token:Seq Int -- ρ at:Seq Int)
+  locals { at new-fault token }
+  { at 3 new-fault prim seq-int.set 4 token start prim seq-int.set
+    5 token stop prim seq-int.set };
 
 : stuck (forall ρ; ρ -- ρ kind:Int) -1;
 
@@ -115,8 +130,7 @@ import "tokens.firth";
   { at kind stuck prim =
     [ at ]
     [ at stop token.scan locals { new-kind new-start new-stop }
-      { at 0 new-kind prim seq-int.set 1 new-start prim seq-int.set
-        2 new-stop prim seq-int.set } ] if };
+      { at new-kind new-start new-stop with-token } ] if };
 
 \ The text of the token at `at`.
 : token-text
@@ -135,9 +149,9 @@ import "tokens.firth";
   { at kind stuck prim =
     [ at ]
     [ at bad-or-end locals { last }
-      { at last kind token.bad prim =
-        [ unexpected-character last ] [ new-fault at ] if blame
-        0 stuck prim seq-int.set } ] if };
+      { at stuck at start at stop with-token
+        last kind token.bad prim =
+        [ unexpected-character last ] [ new-fault at ] if blame } ] if };
 
 \ The first bad token of the rest of the line, or else its end.
 : bad-or-end
@@ -152,12 +166,6 @@ import "tokens.firth";
   locals { at new-fault token }
   { new-fault none prim = at fault none prim = prim not prim or
     [ at ] [ at new-fault token blame ] if };
-
-: blame
-  (forall ρ; ρ at:Seq Int fault:Int token:Seq Int -- ρ at:Seq Int)
-  locals { at new-fault token }
-  { at 3 new-fault prim seq-int.set 4 token start prim seq-int.set
-    5 token stop prim seq-int.set };
 
 \ ---- The grammar
 \
@@ -294,6 +302,7 @@ import "tokens.firth";
   (forall ρ; ρ value:Int fits:Bool -- ρ value:Int fault:Int)
   [ none ] [ overflow ] if;
 
+\ The last branch is `!=`.
 : compare
   (forall ρ; ρ left:Int right:Int kind:Int -- ρ r:Bool)
   locals { left right op }
@@ -301,8 +310,8 @@ import "tokens.firth";
     [ op '>' prim = [ left right prim > ]
       [ op '<' token.or-equal prim = [ left right prim <= ]
         [ op '>' token.or-equal prim = [ left right prim >= ]
-          [ left right prim = op '=' token.or-equal prim =
-            [ ] [ prim not ] if ] if ] if ] if ] if };
+          [ op '=' token.or-equal prim = [ left right prim = ]
+            [ left right prim = prim not ] if ] if ] if ] if ] if };
 
 \ ---- Messages
 
@@ -310,8 +319,8 @@ import "tokens.firth";
 : describe
   (forall ρ; ρ line:Text at:Seq Int -- ρ problem:Text)
   locals { line at }
-  { at 4 prim seq-int.at 1 prim + decimal.show ": " prim text.concat
-    line at 4 prim seq-int.at at 5 prim seq-int.at prim text.slice
+  { at fault-start 1 prim + decimal.show ": " prim text.concat
+    line at fault-start at fault-stop prim text.slice
     at fault message prim text.concat };
 
 \ `token` is the text to blame, quoted in two of the messages.

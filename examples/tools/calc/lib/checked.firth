@@ -1,6 +1,7 @@
 \ Integer arithmetic that reports overflow in place of trapping. Each word
-\ leaves its result and a flag; the flag is false, with 0 below it, when the
-\ exact result does not fit an `Int`.
+\ but `remainder` leaves its result and a flag; the flag is false, with 0 below
+\ it, when the exact result does not fit an `Int`. A remainder always fits, so
+\ `remainder` leaves no flag.
 \
 \ `quotient` rounds towards zero and `remainder` has the sign of `a`, where
 \ `prim div` and `prim mod` are Euclidean. The divisor of either must not be

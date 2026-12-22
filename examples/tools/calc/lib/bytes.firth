@@ -1,7 +1,12 @@
-\ Classes of ASCII bytes.
-export bytes.between? bytes.digit? bytes.letter? bytes.blank?;
+\ Classes of ASCII bytes, and names for the ones no literal can show.
+export bytes.tab bytes.newline bytes.carriage-return
+  bytes.between? bytes.digit? bytes.letter? bytes.blank?;
 
 vocab bytes {
+  : tab (forall ρ; ρ -- ρ b:Int) 9;
+  : newline (forall ρ; ρ -- ρ b:Int) 10;
+  : carriage-return (forall ρ; ρ -- ρ b:Int) 13;
+
   : between?
     (forall ρ; ρ b:Int low:Int high:Int -- ρ r:Bool)
     locals { b low high } { b low prim >= b high prim <= prim and };
@@ -17,5 +22,5 @@ vocab bytes {
   \ Space, tab and carriage return: the white space inside a line.
   : blank?
     (forall ρ; ρ b:Int -- ρ r:Bool)
-    locals { b } { b ' ' prim = b 9 prim = prim or b 13 prim = prim or };
+    locals { b } { b ' ' prim = b tab prim = prim or b carriage-return prim = prim or };
 }

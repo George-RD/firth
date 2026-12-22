@@ -11,7 +11,7 @@ vocab token {
   \ and `or-equal` gives the kind of a symbol with `=` as its second byte.
   : number (forall ρ; ρ -- ρ kind:Int) '0';
   : name (forall ρ; ρ -- ρ kind:Int) 'a';
-  : end (forall ρ; ρ -- ρ kind:Int) 10;
+  : end (forall ρ; ρ -- ρ kind:Int) bytes.newline;
   : bad (forall ρ; ρ -- ρ kind:Int) 0;
   : or-equal (forall ρ; ρ symbol:Int -- ρ kind:Int) 256 prim +;
 

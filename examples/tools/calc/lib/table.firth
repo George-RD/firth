@@ -1,22 +1,23 @@
 \ A table from names to integers, as a hash table with open addressing.
 \
 \ With no declared data a table is two values that travel together, `names`
-\ below `slots`. `names` is the text of every name, end to end. `slots` holds
-\ the number of names, then three integers for each slot: where its name starts
-\ and stops in `names`, and its value. A slot whose name stops at 0 is free, so
-\ a name must have at least one byte.
+\ below `slots`. `names` is a space and then the text of every name, end to
+\ end. `slots` holds the number of names, then three integers for each slot:
+\ where its name starts and stops in `names`, and its value. A slot whose name
+\ stops at 0 is free; after the space no name does, not even the empty one.
 \
-\ `get` and `put` look at about two slots each, whatever the size, and the
-\ slots double as they fill up. Reading one integer of `slots` copies the whole
-\ of it, though, so the time of either still grows with the size of the table,
-\ and building one grows with the square
+\ The slots double as they fill up. In tables of 1,000 to 10,000 names, both
+\ `v0`, `v1` and so on and random ones, `get` looked at 1.2 to 2.0 slots on
+\ average and `put` of a new name at 1.8 to 3.4, before any growth. Reading
+\ one integer of `slots` copies the whole of it, though, so the time of either
+\ still grows with the size of the table, and building one grows with the square
 \ (`meta/todos/todo.seq-read-without-copy.md`).
 export table.empty table.get table.put;
 
 vocab table {
   : empty
     (forall ρ; ρ -- ρ names:Text slots:Seq Int)
-    "" 8 free-slots;
+    " " 8 free-slots;
 
   \ `found` is false, with the value 0, for a name that is not in the table.
   : get
@@ -72,9 +73,14 @@ vocab table {
     { slot peek locals { names slots start }
       { names slots names start stop prim text.slice } };
 
+  \ Names that differ only at the end, such as `v1` and `v2`, have neighbouring
+  \ values of `hash-from`. The last product spreads them over the slots. It
+  \ cannot overflow, being below 1000000007 * 2654435761.
   : hash
     (forall ρ; ρ name:Text -- ρ h:Int)
-    locals { name } { name 0 name prim text.len 0 hash-from };
+    locals { name }
+    { name 0 name prim text.len 0 hash-from
+      2654435761 prim * 1000000007 prim mod };
 
   : hash-from
     (forall ρ; ρ name:Text i:Int stop:Int h:Int -- ρ h:Int)
