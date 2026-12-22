@@ -6,3 +6,5 @@ Designs and reviews that lived only in a session scratchpad. Not merged; not evi
 - `library-proofs-l0/`: the feasibility proofs B1 to B3, against an export written by a script.
 - `cheaper-if.md`: design of erasing `if` branches in place.
 - `reviews/`: findings on claude/declared-data at 8c00118.
+- `vm-speed.md`, `vmspeed-prototype.diff`: profile of the production VM, approved steps 1 to 3, and the prototype.
+- `test-executors.md`: draft decision for `firth test` past the limited executors.

@@ -1,0 +1,177 @@
+{
+  "summary": "Delta review of PR #297 (declared data) since the full review of 8c00118: bounds in the VM, Lean runners and hosts, then an across-the-board approval check",
+  "agentCount": 3,
+  "logs": [],
+  "result": {
+    "slices": [
+      {
+        "slice": "vm",
+        "findings": [
+          {
+            "title": "vm-run still aborts on a small request with plain texts, integer sequences or a long word name: the run's trace is built before the 64 MiB bound is applied",
+            "file": "src/runtime/vm/src/execute.rs",
+            "line": 249,
+            "severity": "major",
+            "evidence": "The bound counts only while the response is rendered. Before that, the conformance executor copies the whole stack into each of the first 4096 trace events (line 253), and the word name into each trace event and each cost step (lines 241 and 250). A node or a Seq of other items is shared in those copies. A Text, a Seq(Int) and a word name are copied in full.\n\nSmallest case: main = push-literal of a 100,000-byte Text, then `dup` 699 times, run with fuel 100000 under a 6 GB address limit.\n- Expected on every host: exit 1, `output-too-large`, 'the response is larger than 67108864 bytes'.\n- firthTargetRun, firthReferenceRun and the VM's production executor give exactly that, in 0.7 to 1.4 s.\n- firth-vm vm-run (conformance) gives rc 134 (SIGABRT), 'memory allocation of 100000 bytes failed', after 27 s.\n\nOther runs, same limit:\n- 4000 copies of a 10,000-byte Text, and 4000 copies of a 1000-integer sequence: rc 134 on the conformance executor. The production executor and firthTargetRun succeed.\n- A word with a 10,000-byte name that calls itself, fuel 1,000,000 (a small request, whose trace names would come to about 40 MB): rc 134. firthTargetRun answers fuel-exhausted in 2 s.\n\nThe copying is older than this PR. The defect is that the fix for review finding 1 does not cover it and the new text says it does. target-spec.md lines 733 to 738 say the response, 'its names, trace and values together', is refused with an error 'found before the response is built'. The PR body says the same, and lists '700 copies of a long text' as refused by the VM's two executors. test_no_executor_answers_past_the_limit passes only because it wraps the text in a declared type (`@Box`), which is shared; the same 700 copies of the bare text abort.",
+            "fix": "Count what a trace event and a cost step copy (text, integer and boolean sequence bytes, names) while the run is recorded. Once 64 MiB is passed, stop recording and have vm_run answer output-too-large. Alternatively hold texts, packed sequences and word names behind Arc in the trace. Add the bare Text case and the long self-calling name to the tests. If this is left for later, correct target-spec.md, the PR text and the test's description, and file it in todo.vm-production-executor or todo.reference-trace-residual-program."
+          },
+          {
+            "title": "Reading a value from a request takes time in proportion to cases times nodes",
+            "file": "src/runtime/vm/src/adapter_request.rs",
+            "line": 184,
+            "severity": "minor",
+            "evidence": "adapter_node finds the case with `cases.iter().position(|case| case.name == *given)` for every node. KnownTypes removed the repeated lookup of the type (review finding 3), but not this scan.\n\nRequest of under 1 MB: one type with 13,000 empty cases c00000 to c12999, and a starting Seq(@E) of 40,000 nodes. Release vm-run at load about 16:\n- every node of the last case: 5.3 s (conformance) and 5.6 s (production); 7.3 s and 8.0 s in an earlier run\n- every node of the first case, same request size: 0.29 s and 0.35 s\n\nfirthTargetRun took 118 s on the last-case request. No fuel or step limit covers this. It needs a type with thousands of cases, so ordinary programs do not meet it. The todo records only the check of the declarations as quadratic, not the reading of values.",
+            "fix": "Let KnownTypes keep a map from case name to index, built once per type, as the BTreeMap for fields already does per node. Or add the reading of values to the open line in todo.first-class-data."
+          },
+          {
+            "title": "target-spec.md still says a report shares nothing and that a small nested sequence is written out as 2^32 items",
+            "file": "src/runtime/vm/target-spec.md",
+            "line": 923,
+            "severity": "minor",
+            "evidence": "Lines 923 to 926: 'The values of a report share nothing, so writing out a stack of many copies of one value can need far more memory than the run did, and so can one sequence that holds the same item many times: 32 steps of `dup` and `push` at growing types make a small value with 2^32 items written out.' b69b6ea made this false for nodes and for sequences of other items: `convert` and `SeqValue::Items { items: Arc<..> }` keep them shared in the report. The PR's own test a_part_held_many_times_in_sequences_is_not_multiplied runs that program shape, 60 levels deep, through both executors and passes. The statement now holds only for texts and for sequences of integers or booleans. The spec contradicts the code and the new comments in data.rs.",
+            "fix": "Say that a report keeps nodes and sequences of other items shared and writes out each copy of a text or packed sequence, and drop the 2^32 example."
+          }
+        ],
+        "checked": "Head confirmed as 52d78b0a. I used the author's release VM, built after b69b6ea. Since then only exec.rs, main.rs and their CLI tests changed in the VM, so the vm-run code is the same. I also built my own copy of the head's VM source in release.\n\n**Merges.** `git show --remerge-diff` is empty for 86380ca, 599e236 and 52d78b0: no hand-made resolutions.\n\n**Status of the six VM findings from the first review**\n1. Out of memory on a small request: fixed for declared names and for shared nodes and sequences. Not fixed for bare texts, integer sequences and word names (finding 1 above).\n2. Sharing through sequences in the conformance executor: fixed.\n   - 60,000 type-directed random programs over seq.empty, push, concat, slice, at, set, len, eq and node.make, get, put, case at @Tree, Text, Seq(@Tree) and Int ran through the test build, which fails if the two executors differ. There was no disagreement: 18,590 succeeded and 41,410 ended in the same primitive fault.\n   - 60,000 mostly ill-typed programs also agreed.\n   - A tree of 2^40 leaves put through quote/call and through dip was answered or refused at once by all four executors.\n3. Decode time against name length: the type is now looked up once per place its name is held, and names are bounded. The scan over cases remains (finding 2 above).\n4. Loading many keys: fixed. 5,000, 10,000, 20,000 and 36,000 distinct node.get keys load and run in 0.05, 0.10, 0.22 and 0.50 s. Keys inside quotations took 0.10 to 0.49 s for 5,000 to 20,000.\n5. eq on values that share parts differently: comment corrected, and filed in todo.bulk-primitive-cost.\n6. A declared type before `--`: stated in target-spec.md section 7.\n\n**Bounds, compared on the VM's two executors and both Lean runners unless the compiler refused first**\n- Starting values: 20 cases from 99,997 to 100,003 levels, as nodes, sequences, sequences of nodes, nodes holding sequences, and records with extra fields. Up to 100,000 all accept; past it all refuse with the same message. The three cases carrying a text in each link exceeded the VM's older 1 MB input bound, so they show nothing about nesting.\n- Literals in a program, at top level and inside a quotation: 49,999 links run on the VM's two executors and firthTargetRun. 50,000 is refused by the compiler.\n- Names of a type, a case and a field at 65,535, 65,536 and 65,537 bytes: same verdict on all.\n- Type nesting from 31 to 34, split between `Seq` and the inside of a declared name, in keys, literals, fields and starting values: same verdicts.\n- 35 well-formed and malformed starting values: same verdicts. Messages for a wrong shape are worded differently in Rust and Lean; only the nesting and size messages are claimed equal, and those are.\n- Quotations nested 31 to 35 deep: accepted to 32, refused by the compiler from 33.\n\n**Native recursion.** Four JSON documents of about 1 MB, nested up to about a million levels, were read and dropped on a 256 KiB stack without a crash. I found no recursion over data values left in the changed code.\n\n**Time on ordinary large inputs.** A starting sequence of 100,000 texts, pushed to and compared, took 0.13 to 0.31 s. 50,000 records took 0.23 to 0.34 s. The production executor builds 8,000 elements in 9 to 17 ms and 25,000 in 31 ms. The conformance executor is still quadratic when it builds a sequence (about 4 s for 8,000 trees, 93 s for 25,000), because it copies the stack at each step. That is already recorded in todo.vm-production-executor, and the head is much faster than 8c00118: 4,000 trees took 1.1 to 1.5 s against 31 s.\n\n**Order of types.** Read only: the image decoder and the request adapter share `Declarations::in_order`.\n\n**Tests.** The VM library tests at this head in release: 184 passed, 0 failed.",
+        "notRun": "- `lake build`, `lake test`, the proof-record audit, clippy, rustfmt, debug-build tests, the VM's integration tests (tests/*.rs) and the Python suites. I read test_target_semantics_agreement.py but did not run it.\n- No source mutants of my own, and I did not repeat the author's hand-run ones.\n- Image files through `firth-vm run` and `firth-vm exec`: the nesting bound in an encoded image, values captured in an image or request, and out-of-order types were checked only by reading and by the author's passing tests.\n- Quotations past the nesting limit sent directly to vm-run: my requests were refused earlier, as unlowered quotations, so the `nesting-limit` and `depth-limit` codes were not exercised by me.\n- Building a sequence of 100,000 elements on either executor: I stopped that run after the conformance executor took 93 s for 25,000.\n- The scan over cases was timed on firthTargetRun only once, and not on firthReferenceRun.\n- The two out-of-memory shapes other than the 700 texts were not sent to firthReferenceRun. The production executor was not tested on the self-calling word, because my request used a wrong limit name.\n- Main was not built for comparison. That the trace copying is older than this PR comes from reading the diff of execute.rs.\n- The machine had a load of about 10 to 16 throughout, so times are useful as ratios only.\n- My scratch directories for this slice were deleted. The author's worktree was only read and its binaries run."
+      },
+      {
+        "slice": "lean",
+        "findings": [
+          {
+            "title": "The Lean runners' 64 MiB count leaves out case names (and undercounts escaped texts), so a 70 KB request still ends in 'INTERNAL PANIC: out of memory' where the VM answers output-too-large",
+            "file": "src/agent/Firth/Agent/DataJson.lean",
+            "line": 176,
+            "severity": "major",
+            "evidence": "`takeData` charges a node 1 byte plus its field names. For a type with several cases, `dataJson` also writes `{\"<case>\":...}` around it, and that name (up to 65,536 bytes) is never charged. So the count can be thousands of times below what is written, `boundedResponse` lets the build start, and the later `utf8ByteSize` check comes too late.\n\nReproduction: declare type T with cases `<65,536 letters a>` (no field) and `two {a:@T, b:@T}`. The program is `node.make[T,0]` followed by 12 times `dup node.make[T,1]`, compiled by firthCompile. Requests are about 70 KB, each process under `ulimit -v 6000000`.\n- Expected, as target-spec.md section 7 says ('found before the response is built ... The Lean runners refuse the same with the same code'): `output-too-large`.\n- firth-vm vm-run, both executors: rc 1, `\"code\":\"output-too-large\"`, 0.7 s.\n- firthTargetRun: rc 1, 'INTERNAL PANIC: out of memory', 2.6 s.\n- firthReferenceRun: the same panic, 3.3 s.\nWith 16 doublings the result is the same. By calculation, 20 doublings count about 14 MB for the final value and write about 69 GB, so more memory would not help.\n\nThe same gap exists by a constant factor for texts, which count 1 byte per byte ('A text counts without its escapes') but are written with up to 4 bytes (`255,`) or 6 (`\\u0001`). A record holding 80,000 bytes of 255, dup'd to 25 copies: the VM's conformance executor answers output-too-large in 2.9 s, while firthReferenceRun panics out of memory after 29 s at a 5 GB limit. 38 copies of 80,000 control characters panic too (17.7 s).\n\nThe PR text ('at most 64 MiB, names and trace included; one that would be larger is refused with output-too-large before it is built') is therefore false for the Lean runners. The tests miss it: `valueBounds` checks the ratio only for short names and plain texts, and `test_no_executor_answers_past_the_limit` uses a four-letter case name and a text of 'a'.",
+            "fix": "In `takeData`, when the type has more than one case, also charge the case name's bytes plus 5 (quotes, colon and the two outer braces). Charge a text what it is written with: escapes for a UTF-8 text, digits and commas for `{\"bytes\": [...]}`. Add the 65,536-byte case name with 12 doublings, and a non-UTF-8 text, to `test_no_executor_answers_past_the_limit`, and add a long case name and a non-UTF-8 text to the ratio check in FirthCliTest `valueBounds`."
+          }
+        ],
+        "checked": "Head 52d78b0. The author's worktree was at that commit, clean, with no build running. Its firthCompile, firthTargetRun, firthReferenceRun and firth were built after b69b6ea's Lean sources, and 52d78b0 adds only docs and todos over d34ee76. I ran them and its release firth-vm read-only.\n\n**Merges.** `--remerge-diff` of 86380ca, 599e236 and 52d78b0 is empty for all three: no hand resolution.\n\n**Theorems, proofs and contracts.** No file under src/proofs or src/prooftests changed since 8c00118, so records and contracts are the same. No theorem statement changed in b69b6ea or d34ee76. `literalNesting` moved from Target.lean to Data.lean as `Literal.nesting` with the same definition. The only change under src/exports is Allocate.lean, which comes from main. CI on this head: every job that ran succeeded, including 'Proof escape hatches and proof pins'; the cairn job was skipped.\n\n**The Lean, kernel and generated findings of the first review:**\n- Quadratic memory when reading a deep value: fixed. A wrong value 20,000 links deep gives its whole path in 0.5 s. Values at the 100,000-level bound read in about 1 s.\n- Different nesting bounds: fixed. All hosts now use 100,000.\n- Types out of order: fixed. Both VM executors and firthTargetRun refuse; the reference accepts, as decision 1.5 intends.\n- `{\"bytes\": ...}` against a record: fixed.\n- Quadratic declaration checks: filed honestly in todo.first-class-data.\n- The kernel spec now states well-formedness.\n- The firth_run.py gap and the depth figure are corrected in the todo.\n\n**What I ran.**\n- 7 values of a record whose field is named `bytes` (Seq(Int), Seq(Text), Text and Seq(@Raw)), on 4 executors: same verdicts.\n- 29 sets of declarations on the same 4: order, repeats, World and Int as names, spaces, dots, non-ASCII, nesting 32 and 33 also inside a declared name, and names of 65,536 and 65,537 bytes for type, case, field and generic type. Every verdict agrees except the intended one on order in the reference.\n- 7 nesting cases for starting values, literals and a literal in a quotation. 99,999 and 100,000 levels are accepted; 100,001 and 100,002 are refused with one message for starting values. A value both wrong and too deep is refused by all, with `depth-limit` from the VM and a type error from the Lean runners.\n- 7 element types at the 32-level bound: all agree.\n- 10 size attacks: 5 handled alike by every executor, 5 show the finding.\n- 24 `firth run` calls and one 3-case `firth test` on malformed and well-formed byte objects: errors name what is expected.\n- 3 of the new tests in test_target_semantics_agreement.py: all pass.\n\n**Docs.** I read the spec, decision, admission doc and todo changes against the code. They hold, except the target-spec sentence on the Lean runners' answers named in the finding. The decision's sentence about the elaborator's limit of 1,024 parts describes code that is only on branch claude/data-and-match (`maxTypeSize`, `firth.type.name-too-long`), not this head.",
+        "notRun": "- No Lean or Rust build, `lake test` or proof-record audit; I relied on CI for those.\n- firthCliTest was not run by me, nor was `test_the_runners_hold_a_value_as_deep_as_the_fuel_allows`, so the 995,658-link figure is not re-measured.\n- The Lean fixes were not mutated.\n- Time in the Lean runners for long type names times many nodes, and the quadratic declaration check, were not measured again.\n- Memory needed without a limit for the failing request was not measured, because the machine is shared.\n- `firth run` with a declared type from source cannot be reached on this branch.\n- The VM-side fixes (sharing in sequences, slow decode, slow load, `eq`) are outside this slice, apart from comparing verdicts with the VM.\n- My scratch files were removed."
+      }
+    ],
+    "across": {
+      "verdicts": [
+        {
+          "title": "vm-run still aborts on a small request with plain texts, integer sequences or a long word name: the run's trace is built before the 64 MiB bound is applied",
+          "real": true,
+          "severity": "major",
+          "reason": "Reproduced under a 6 GB address limit. 700 copies of a bare 100,000-byte Text (122 KB request): conformance vm-run exits by SIGABRT, 'memory allocation of 100000 bytes failed', after 17.7 s. The production executor, firthTargetRun and firthReferenceRun all answer output-too-large in 0.7 to 1.0 s. With 300 copies conformance refuses correctly, after 12.5 s. A word with a 10,000-byte name that calls itself (30 KB request, fuel 1,000,000): SIGABRT after 57.8 s; firthTargetRun answers in 2.0 s. The stack copy in `charge` (execute.rs) is also in main, so the cause is older than this PR. It stays major because earlier finding 1 (vm-run runs out of memory on a small request) is only partly fixed, and because the PR text says '700 copies of a long text ... each refused by the VM's two executors and both Lean runners'. That holds only for a text inside a record: d34ee76 changed the test from a bare Text to @Box, and neither the commit message, the PR's Gaps nor a todo says why or that the bare text aborts (rules 8 and 15). The sentence in target-spec.md is loosely true of the response itself, but a reader takes it to cover this case. Fixing it, or stating it in the spec, the PR text and a todo with the bare-Text reproduction, would close it."
+        },
+        {
+          "title": "Reading a value from a request takes time in proportion to cases times nodes",
+          "real": true,
+          "severity": "minor",
+          "reason": "Reproduced with a 950,661-byte request, 13,000 cases and 40,000 nodes. Every node of the last case: 5.5 s conformance, 4.4 s production. Every node of the first case: 0.2 s and 0.3 s. firthTargetRun took 132.6 s on the last-case request (spaced JSON, 1.08 MB). It needs a type with thousands of cases, and answers are right. File it in the open line of todo.first-class-data about quadratic checks, which today names only the declarations."
+        },
+        {
+          "title": "target-spec.md still says a report shares nothing and that a small nested sequence is written out as 2^32 items",
+          "real": true,
+          "severity": "minor",
+          "reason": "Confirmed by reading lines 923 to 926 at the head against `convert` and `SeqValue::Items` in data.rs: nodes and sequences of other items stay shared in a report since b69b6ea. Only texts and packed integer or boolean sequences are written out per copy. As JSON the 2^32 items would still be written, but the opening claim is false and contradicts the code comments. Correct the text in this PR."
+        },
+        {
+          "title": "The Lean runners' 64 MiB count leaves out case names (and undercounts escaped texts), so a 70 KB request still ends in 'INTERNAL PANIC: out of memory' where the VM answers output-too-large",
+          "real": true,
+          "severity": "major",
+          "reason": "Reproduced under 6 GB. A 65,536-byte case name with 12 doublings (67 KB request): both VM executors answer output-too-large in under 1 s; firthTargetRun and firthReferenceRun end in 'INTERNAL PANIC: out of memory'. A record holding 80,000 bytes of 255, 25 copies: conformance refuses in 2.0 s, firthReferenceRun panics after 13.3 s. It is wider than reported and needs no hostile name: a tree with cases `leaf` and `two` and fields a and b, doubled 20 times (2,013-byte request), panics in firthReferenceRun at 6 GB and also at 9 GB, where the conformance VM answers output-too-large in 0.7 s. The first review rated the same symptom minor, when nothing promised otherwise. Now target-spec.md section 7 says 'The Lean runners refuse the same with the same code' and the PR text says the answer is refused 'before it is built', and both are false on a 2 KB program with ordinary names."
+        }
+      ],
+      "newFindings": [
+        {
+          "title": "The reference runner's size check misses an ordinary tree: 20 doublings with short names exhaust 9 GB instead of answering output-too-large",
+          "file": "src/agent/Firth/Agent/DataJson.lean",
+          "line": 176,
+          "severity": "major",
+          "evidence": "Same root as the Lean finding above, but charging long case names alone may not fix it. T = leaf | two{a:@T, b:@T}; program node.make[T,0], then 20 times `dup node.make[T,1]`; 2,013-byte request; ulimit -v 6 GB and again 9 GB. Expected: code output-too-large, as the conformance VM gives in 0.7 s. Actual: firthReferenceRun rc 1, 'INTERNAL PANIC: out of memory', after 17.7 s at 6 GB and 15.3 s at 9 GB. At 19 doublings it succeeds with 62,918,512 bytes; at 21, 22 and 23 it refuses correctly in 4.6 to 6 s. The count passes an answer of about twice the limit, summed over every trace step, and the JSON objects built for it take well over 9 GB. At 22 doublings firthTargetRun also builds the answer first and refuses only after 19.1 s, against 5.3 s at 23. The new test uses 40 doublings, far past the limit, so it cannot see the band just above it.",
+          "fix": "Count exactly what dataJson and literalJson write (case name with its quotes, colon and braces, field punctuation, text escapes, `{\"bytes\": [...]}` digits, the element or name member), so that the build starts only if the answer fits. Add this tree at 20 doublings to test_no_executor_answers_past_the_limit, run under a memory limit, with the long case name and the non-UTF-8 text. If it is left for later, correct target-spec.md section 7 and the PR text and file a todo."
+        }
+      ],
+      "sixteen": "1. Kernel spec does not say which declarations are well formed: fixed (section 3 states the rule and points to dec.declared-data 1.6).\n2. Lean hosts read a deep value in quadratic memory: fixed (a wrong value 60,000 links deep is refused with its path in 0.5 to 0.6 s; 49,999 links accepted in 0.9 s).\n3. Bound on starting values not kept by the Lean runners: fixed (100,000 levels; 49,999 links accepted and 50,000 refused with one message on all four executors).\n4. Quadratic check of declarations: todo (todo.first-class-data, open; it leaves out the reading of values, which must be added).\n5. Unsorted types accepted by the VM adapter: fixed (vm-run and firthTargetRun both refuse).\n6. vm-run out of memory because type names were not counted: open in part (names, nodes and shared sequences are counted; bare texts, integer sequences and word names copied into the trace still abort, not filed).\n7. Conformance executor multiplies a part shared through a sequence: fixed (read in the diff; relied on the slice reviewer's 60,000 random programs and the author's test).\n8. Decode time proportional to name length: fixed for type names (KnownTypes and the 65,536-byte bound; a 65,537-byte name is refused by both hosts); the scan over cases remains, minor, to be filed.\n9. Production load quadratic in distinct keys: fixed (index by spelling, read; timing is the slice reviewer's, 36,000 keys in 0.50 s).\n10. eq quadratic on values that share parts differently: todo (comment corrected, todo.bulk-primitive-cost states the bound).\n11. Declared type before `--` without a usage: fixed (target-spec.md section 7 states that it needs one).\n12. Record with the one field `bytes` refused: fixed (holdsNode corrected and tested; a `{\"bytes\":[1000]}` record runs on all four executors).\n13. Todo understated what firth_run.py refuses: fixed (the todo now says any traced step).\n14. False figure for the deepest value: fixed (todo and test now give 995,658; I did not re-measure it).\n15. VM did not count parentheses inside a declared name: fixed (a sequence of a type nested 32 deep in its own name is refused by both hosts from JSON; the image path only read).\n16. Lean runners exhaust memory on shared parts: open in part (refused far past the limit, but still 'INTERNAL PANIC: out of memory' just above it, with long case names and with non-UTF-8 texts; not filed).",
+      "approve": false,
+      "approvalReason": "Not approved at 52d78b0a0461e58263e7eae887e1a74549d976e3. Two earlier findings (6 and 16) are only partly fixed, are not filed, and are described as fixed in target-spec.md section 7 and in the PR text.\n\n**Must change before approval**\n- Lean runners: a 2 KB program with ordinary names still panics out of memory at 9 GB. The size count has to be exact enough that the build starts only when the answer fits.\n- Conformance vm-run: 700 copies of a bare text still abort by SIGABRT, the very case the PR text lists as refused. The test was changed to a boxed text without a word about it.\n- Each can be fixed in code. The VM's one, whose cause is older than this PR, could instead be stated plainly in target-spec.md, the PR text and a todo with its reproduction. The Lean count is code this PR adds, so I would fix it here.\n\n**Minor items for the same push (rule 15)**\n- File the cases-times-nodes cost of reading values in todo.first-class-data.\n- Correct target-spec.md lines 923 to 926.\n\n**What holds**\n- The theorems, typing, registry and results approved at 8c00118 are not disturbed: the slice review found no file under src/proofs or src/prooftests changed and no theorem statement changed.\n- All three merges equal git's automatic merge tree exactly, so nothing was lost, and the head contains current main (9f581fb).\n- dec.declared-data as amended is sound: the order rule and the name and nesting bounds match what both hosts do. Its sentence on the elaborator's limit of 1,024 parts describes code that is only on claude/data-and-match, which is acceptable because the PR says that declarations in source are separate work.\n- I found no wrong value and no disagreement between executors on a result.\n- CI on this head: every job that ran succeeded; the cairn job was skipped. There are no open review threads.\n\nA short delta review of the size count, the trace, the two texts and the tests would be enough for the next head.",
+      "notRun": "**Ran**, read-only, with the author's binaries at this head (worktree clean and at 52d78b0; other worktrees were building, load about 14):\n- 6 trees by doubling with a short case name (12, and 19 to 23) and 1 with a 65,536-byte case name, each on 4 executors, plus 1 repeat of the reference at 9 GB\n- 2 bare-text stacks on 4 executors, 1 non-UTF-8 text on 2, 1 self-calling long name on 2\n- 4 deep starting values on 4 executors\n- 4,000 and 8,000 declared types on 4 executors\n- the case scan at 2 positions on both VM executors, and once on firthTargetRun\n- 1 `bytes` record on 4 executors\n- unsorted types, an over-deep declared name and an over-long name on 2 hosts each\n- the 3 merges recomputed with git merge-tree, and CI and review threads read through the API\n\n**Not run**\n- Any Lean or Rust build, `lake test`, cargo test, clippy, rustfmt, the Python suites or the proof-record audit: I relied on CI.\n- Source mutants. The PR itself says the Lean fixes were not mutated.\n- The 995,658-link figure, the production load with many keys, sharing through sequences and image files: these rest on reading and on the slice reviewers' runs.\n- Main was not built. That the trace copy is older rests on the identical line in main's execute.rs.\n- 4,000 copies of a 1,000-integer sequence and 4,000 copies of a 10,000-byte text were not repeated.\n\nThe conclusion that the test was changed to a boxed text to avoid the abort is an inference from the diff. What is shown is that the bare text aborts and that nothing discloses it. My scratch files were removed."
+    }
+  },
+  "workflowProgress": [
+    {
+      "type": "workflow_phase",
+      "index": 1,
+      "title": "Slices"
+    },
+    {
+      "type": "workflow_phase",
+      "index": 2,
+      "title": "Across"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 1,
+      "label": "review:vm",
+      "phaseIndex": 1,
+      "phaseTitle": "Slices",
+      "agentId": "a1ba20f48d90d2936",
+      "model": "claude-opus-5-6",
+      "state": "done",
+      "startedAt": 1797974575822,
+      "queuedAt": 1797974575805,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "Head confirmed as 52d78b0a. I used the author's release VM,…",
+      "promptPreview": "Delta review of PR #297 in /home/user/firth, exact head 52d78b0a0461e58263e7eae887e1a74549d976e3. A five-part review approved the theorems, typing and results at 8c00118 and left 16 findings at the edges (/tmp/claude-0/s/999619846698/scratchpad/pr6/review.json). Since then: b69b6ea and d34ee76 (the fixes; `git show` them) and merges of main (86380ca, 599e236, 52d78b0; check the resolutions with `g…",
+      "promptFramed": true,
+      "lastProgressAt": 1797977083111,
+      "tokens": 212300,
+      "toolCalls": 30,
+      "durationMs": 2507287,
+      "resultPreview": "{\"findings\":[{\"title\":\"vm-run still aborts on a small request with plain texts, integer sequences or a long word name: the run's trace is built before the 64 MiB bound is applied\",\"file\":\"src/runtime/vm/src/execute.rs\",\"line\":249,\"severity\":\"major\",\"evidence\":\"The bound counts only while the response is rendered. Before that, the conformance executor copies the whole stack into each of the first 4…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 2,
+      "label": "review:lean",
+      "phaseIndex": 1,
+      "phaseTitle": "Slices",
+      "agentId": "a4ee34e49d8f2e54c",
+      "model": "claude-opus-5-6",
+      "state": "done",
+      "startedAt": 1797974575824,
+      "queuedAt": 1797974575806,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "Head 52d78b0. The author's worktree was at that commit, cle…",
+      "promptPreview": "Delta review of PR #297 in /home/user/firth, exact head 52d78b0a0461e58263e7eae887e1a74549d976e3. A five-part review approved the theorems, typing and results at 8c00118 and left 16 findings at the edges (/tmp/claude-0/s/999619846698/scratchpad/pr6/review.json). Since then: b69b6ea and d34ee76 (the fixes; `git show` them) and merges of main (86380ca, 599e236, 52d78b0; check the resolutions with `g…",
+      "promptFramed": true,
+      "lastProgressAt": 1797975111367,
+      "tokens": 191964,
+      "toolCalls": 24,
+      "durationMs": 533616,
+      "resultPreview": "{\"findings\":[{\"title\":\"The Lean runners' 64 MiB count leaves out case names (and undercounts escaped texts), so a 70 KB request still ends in 'INTERNAL PANIC: out of memory' where the VM answers output-too-large\",\"file\":\"src/agent/Firth/Agent/DataJson.lean\",\"line\":176,\"severity\":\"major\",\"evidence\":\"`takeData` charges a node 1 byte plus its field names. For a type with several cases, `dataJson` als…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 3,
+      "label": "across and approve",
+      "phaseIndex": 2,
+      "phaseTitle": "Across",
+      "agentId": "a1ca34bccef4f85f7",
+      "model": "claude-opus-5-6",
+      "state": "done",
+      "startedAt": 1797977083178,
+      "queuedAt": 1797977083140,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "1. Kernel spec does not say which declarations are well for…",
+      "promptPreview": "Delta review of PR #297 in /home/user/firth, exact head 52d78b0a0461e58263e7eae887e1a74549d976e3. A five-part review approved the theorems, typing and results at 8c00118 and left 16 findings at the edges (/tmp/claude-0/s/999619846698/scratchpad/pr6/review.json). Since then: b69b6ea and d34ee76 (the fixes; `git show` them) and merges of main (86380ca, 599e236, 52d78b0; check the resolutions with `g…",
+      "promptFramed": true,
+      "lastProgressAt": 1797977635312,
+      "tokens": 164595,
+      "toolCalls": 22,
+      "durationMs": 552133,
+      "resultPreview": "{\"verdicts\":[{\"title\":\"vm-run still aborts on a small request with plain texts, integer sequences or a long word name: the run's trace is built before the 64 MiB bound is applied\",\"real\":true,\"severity\":\"major\",\"reason\":\"Reproduced under a 6 GB address limit. 700 copies of a bare 100,000-byte Text (122 KB request): conformance vm-run exits by SIGABRT, 'memory allocation of 100000 bytes failed', af…"
+    }
+  ],
+  "totalTokens": 568859,
+  "totalToolCalls": 76
+}

@@ -1,0 +1,681 @@
+diff --git a/src/runtime/vm/src/production.rs b/src/runtime/vm/src/production.rs
+index 8138252..391de7c 100644
+--- a/src/runtime/vm/src/production.rs
++++ b/src/runtime/vm/src/production.rs
+@@ -319,7 +319,87 @@ enum ProdInstr {
+     /// only if it is executed, as in the conformance executor.
+     UnknownWord(u32),
+     Prim(u32),
++    /// `Prim` with a path of its own for the operands it usually has. It
++    /// changes nothing and falls back to `Prim` for any others.
++    Fast(FastPrim, u32),
+     UnknownPrim(u32),
++    /// `PUSH_LITERAL value` with a scalar primitive after it, whose own
++    /// instruction is still at the next `pc`. Falls back to `PushInt`.
++    IntThen(FastPrim, i64),
++    /// Two quotation literals without captures with `IF` after them.
++    IfThenElse(u32, u32),
++    /// A quotation literal without captures with `DIP` after it.
++    DipQuote(u32),
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum FastPrim {
++    Add,
++    Sub,
++    Mul,
++    Div,
++    Mod,
++    Lt,
++    Le,
++    Gt,
++    Ge,
++    EqInt,
++    And,
++    Or,
++    Not,
++    TextLen,
++    TextAt,
++    SeqLen,
++    SeqAt,
++    NodeCase,
++    NodeGet,
++}
++
++/// The path of its own of a default primitive.
++fn fast_prim(prim: &ProdPrim, is_default: bool) -> Option<FastPrim> {
++    if !is_default {
++        return None;
++    }
++    Some(match &prim.definition.key {
++        PrimKey::Int(IntOp::Add) => FastPrim::Add,
++        PrimKey::Int(IntOp::Sub) => FastPrim::Sub,
++        PrimKey::Int(IntOp::Mul) => FastPrim::Mul,
++        PrimKey::Int(IntOp::Div) => FastPrim::Div,
++        PrimKey::Int(IntOp::Mod) => FastPrim::Mod,
++        PrimKey::Cmp(CmpOp::Lt) => FastPrim::Lt,
++        PrimKey::Cmp(CmpOp::Le) => FastPrim::Le,
++        PrimKey::Cmp(CmpOp::Gt) => FastPrim::Gt,
++        PrimKey::Cmp(CmpOp::Ge) => FastPrim::Ge,
++        PrimKey::Eq(DataType::Int) => FastPrim::EqInt,
++        PrimKey::Bool(BoolOp::And) => FastPrim::And,
++        PrimKey::Bool(BoolOp::Or) => FastPrim::Or,
++        PrimKey::Bool(BoolOp::Not) => FastPrim::Not,
++        PrimKey::Text(TextOp::Len) => FastPrim::TextLen,
++        PrimKey::Text(TextOp::At) => FastPrim::TextAt,
++        PrimKey::Seq(SeqOp::Len, _) => FastPrim::SeqLen,
++        PrimKey::Seq(SeqOp::At, _) => FastPrim::SeqAt,
++        PrimKey::CaseOf(_) => FastPrim::NodeCase,
++        PrimKey::Node(NodeOp::Get(_), _, _) => FastPrim::NodeGet,
++        _ => return None,
++    })
++}
++
++/// The scalar primitives of two integers, where they do not fault.
++#[inline(always)]
++fn fast_ints(op: FastPrim, left: i64, right: i64) -> Option<ProdSlot> {
++    Some(match op {
++        FastPrim::Add => ProdSlot::Int(left.checked_add(right)?),
++        FastPrim::Sub => ProdSlot::Int(left.checked_sub(right)?),
++        FastPrim::Mul => ProdSlot::Int(left.checked_mul(right)?),
++        FastPrim::Div => ProdSlot::Int(left.checked_div_euclid(right)?),
++        FastPrim::Mod => ProdSlot::Int(left.checked_rem_euclid(right)?),
++        FastPrim::Lt => ProdSlot::Bool(left < right),
++        FastPrim::Le => ProdSlot::Bool(left <= right),
++        FastPrim::Gt => ProdSlot::Bool(left > right),
++        FastPrim::Ge => ProdSlot::Bool(left >= right),
++        FastPrim::EqInt => ProdSlot::Bool(left == right),
++        _ => return None,
++    })
+ }
+ 
+ /// A contiguous run of instructions, with the code it was compiled from.
+@@ -423,6 +503,7 @@ impl PrimGuard {
+ struct ProdPrim {
+     definition: PrimitiveDefinition,
+     guard: PrimGuard,
++    fast: Option<FastPrim>,
+ }
+ 
+ #[derive(Debug, Clone)]
+@@ -674,6 +755,7 @@ impl ProductionProgram {
+             host,
+             io_ops: 0,
+             cost: ProductionCost::default(),
++            free_steps: 0,
+             max_steps: limits.max_steps.unwrap_or(u64::MAX),
+             max_frames: limits.max_frames,
+             max_stack: limits.max_stack,
+@@ -703,7 +785,7 @@ impl ProductionProgram {
+                     }
+                     status
+                 }
+-                Err(Halt::Trap(error, location)) => ProductionStatus::Trap { error, location },
++                Err(Halt::Trap(trap)) => ProductionStatus::Trap { error: trap.0, location: trap.1 },
+                 Err(Halt::Limit(limit)) => ProductionStatus::Limit(limit),
+             }
+         };
+@@ -718,7 +800,7 @@ impl ProductionProgram {
+         ProductionReport {
+             status,
+             stack,
+-            cost: machine.cost,
++            cost: machine.final_cost(),
+             io_ops: machine.io_ops,
+             copied_bytes: machine.copied_bytes,
+             #[cfg(test)]
+@@ -787,8 +869,8 @@ impl ProductionProgram {
+ /// primitive has no handler and no guard: see `run_io`. Only a
+ /// handler that is the default registry's own, for the same name, gets a
+ /// constant-time guard; anything else is treated as unknown.
+-fn prim_guard(definition: &PrimitiveDefinition, types: &Declarations) -> PrimGuard {
+-    let is_default = default_registry()
++fn is_default(definition: &PrimitiveDefinition, types: &Declarations) -> bool {
++    default_registry()
+         .find(&definition.key, types)
+         .is_some_and(|default| {
+             matches!(
+@@ -797,7 +879,11 @@ fn prim_guard(definition: &PrimitiveDefinition, types: &Declarations) -> PrimGua
+                     if core::ptr::fn_addr_eq(default, own)
+             ) && default.input == definition.input
+                 && default.output == definition.output
+-        });
++                && default.cost == definition.cost
++        })
++}
++
++fn prim_guard(definition: &PrimitiveDefinition, is_default: bool) -> PrimGuard {
+     if !is_default {
+         return PrimGuard::KeepInputs;
+     }
+@@ -847,6 +933,7 @@ impl ProdCode {
+         for (pc, instruction) in source.iter().enumerate() {
+             body.push(self.compile_instruction(source, pc, instruction, program));
+         }
++        self.fuse(&mut body);
+         let start = self.instrs.len() as u32;
+         self.instrs.extend(body);
+         let end = self.instrs.len() as u32;
+@@ -939,13 +1026,16 @@ impl ProdCode {
+                     .iter()
+                     .position(|prim| prim.definition.key == *key)
+                 {
+-                    return ProdInstr::Prim(index as u32);
++                    return self.prim_instr(index);
+                 }
+                 match program.registry.find(key, &program.types) {
+                     Some(definition) => {
+-                        let guard = prim_guard(&definition, &program.types);
+-                        self.prims.push(Rc::new(ProdPrim { definition, guard }));
+-                        ProdInstr::Prim((self.prims.len() - 1) as u32)
++                        let own = is_default(&definition, &program.types);
++                        let guard = prim_guard(&definition, own);
++                        let mut prim = ProdPrim { definition, guard, fast: None };
++                        prim.fast = fast_prim(&prim, own);
++                        self.prims.push(Rc::new(prim));
++                        self.prim_instr(self.prims.len() - 1)
+                     }
+                     None => {
+                         self.unknown.push(key.clone());
+@@ -956,6 +1046,42 @@ impl ProdCode {
+         }
+     }
+ 
++    fn prim_instr(&self, index: usize) -> ProdInstr {
++        match self.prims[index].fast {
++            Some(fast) => ProdInstr::Fast(fast, index as u32),
++            None => ProdInstr::Prim(index as u32),
++        }
++    }
++
++    /// Replaces the first of some instructions that often come together by one
++    /// that does the work of all; the others stay, so no `pc` changes.
++    fn fuse(&self, body: &mut [ProdInstr]) {
++        let plain = |id: u32| {
++            self.quotes
++                .get(id as usize)
++                .is_some_and(|quote| quote.captured.is_none() && !quote.linear)
++        };
++        for at in 0..body.len() {
++            body[at] = match body[at..] {
++                [ProdInstr::PushInt(value), ProdInstr::Fast(fast, _), ..]
++                    if (fast as u8) <= FastPrim::EqInt as u8 =>
++                {
++                    ProdInstr::IntThen(fast, value)
++                }
++                [ProdInstr::PushQuote(yes), ProdInstr::PushQuote(no), ProdInstr::If, ..]
++                    if plain(yes) && plain(no) =>
++                {
++                    ProdInstr::IfThenElse(yes, no)
++                }
++                [ProdInstr::PushQuote(id), ProdInstr::Dip, ..] if plain(id) => {
++                    ProdInstr::DipQuote(id)
++                }
++                [first, ..] => first,
++                [] => return,
++            };
++        }
++    }
++
+     fn name(&mut self, name: &str) -> u32 {
+         self.names.push(String::from(name));
+         (self.names.len() - 1) as u32
+@@ -1083,7 +1209,7 @@ struct ProdFrame {
+ }
+ 
+ enum Halt {
+-    Trap(VmError, Option<TrapLocation>),
++    Trap(alloc::boxed::Box<(VmError, Option<TrapLocation>)>),
+     Limit(ProductionLimit),
+ }
+ 
+@@ -1099,7 +1225,11 @@ struct ProdMachine<'p, 'h> {
+     host: &'h mut (dyn Host + 'h),
+     /// See `ProductionReport::io_ops`.
+     io_ops: u64,
++    /// Its `total` and `kernel` hold only what they have beyond one for each
++    /// step (`final_cost`).
+     cost: ProductionCost,
++    /// Steps without a kernel cost.
++    free_steps: u64,
+     max_steps: u64,
+     max_frames: usize,
+     max_stack: usize,
+diff --git a/src/runtime/vm/src/production_run.rs b/src/runtime/vm/src/production_run.rs
+index 8747107..0b9d21e 100644
+--- a/src/runtime/vm/src/production_run.rs
++++ b/src/runtime/vm/src/production_run.rs
+@@ -22,14 +22,6 @@ impl ProdMachine<'_, '_> {
+             }
+             let instruction = self.code.instrs[self.current.pc as usize];
+             self.step(instruction)?;
+-            // A control transfer has already moved `pc` past itself in the
+-            // caller, or replaced the frame.
+-            if !matches!(
+-                instruction,
+-                ProdInstr::Call | ProdInstr::Dip | ProdInstr::If | ProdInstr::CallWord(_)
+-            ) {
+-                self.current.pc += 1;
+-            }
+         }
+     }
+ 
+@@ -67,20 +59,20 @@ impl ProdMachine<'_, '_> {
+             {
+                 self.unlocated_at_end = true;
+             }
+-            return Err(Halt::Trap(VmError::ResourceFault, None));
++            return Err(trap_at(VmError::ResourceFault, None));
+         }
+         if self.current.flags & RESTORE_DIP != 0 {
+             let saved = self
+                 .dips
+                 .pop()
+-                .ok_or(Halt::Trap(VmError::StackFault, None))?;
++                .ok_or_else(|| trap_at(VmError::StackFault, None))?;
+             if self.stack.try_reserve(1).is_err() {
+                 self.dips.push(saved);
+                 #[cfg(test)]
+                 {
+                     self.unlocated_at_end = true;
+                 }
+-                return Err(Halt::Trap(VmError::AllocationFailure, None));
++                return Err(trap_at(VmError::AllocationFailure, None));
+             }
+             self.stack.push(saved);
+         }
+@@ -138,8 +130,10 @@ impl ProdMachine<'_, '_> {
+         self.stack[index].clone()
+     }
+ 
++    #[cold]
++    #[inline(never)]
+     fn trap(&self, error: VmError) -> Halt {
+-        Halt::Trap(error, Some(self.here()))
++        trap_at(error, Some(self.here()))
+     }
+ 
+     /// Charges one instruction: `cost` to the target total, and to the kernel
+@@ -147,9 +141,20 @@ impl ProdMachine<'_, '_> {
+     #[inline(always)]
+     fn charge(&mut self, cost: u64, kernel: bool) {
+         self.cost.steps += 1;
+-        self.cost.total = self.cost.total.saturating_add(cost);
+-        if kernel {
+-            self.cost.kernel = self.cost.kernel.saturating_add(cost);
++        if cost != 1 {
++            self.cost.total = self.cost.total.wrapping_add(cost.wrapping_sub(1));
++        }
++        if !kernel {
++            self.free_steps += 1;
++        }
++    }
++
++    fn final_cost(&self) -> ProductionCost {
++        let steps = self.cost.steps.wrapping_add(self.cost.total);
++        ProductionCost {
++            total: steps + self.cost.word_entries,
++            kernel: steps - self.free_steps,
++            ..self.cost
+         }
+     }
+ 
+@@ -219,7 +224,7 @@ impl ProdMachine<'_, '_> {
+             && (matches!(self.stack[index], ProdSlot::World)
+                 || self.usage(&self.stack[index]) == Usage::Linear)
+         {
+-            return Err(Halt::Trap(VmError::ResourceFault, None));
++            return Err(trap_at(VmError::ResourceFault, None));
+         }
+         match &self.stack[index] {
+             ProdSlot::World => Err(self.trap(VmError::ResourceFault)),
+@@ -243,6 +248,7 @@ impl ProdMachine<'_, '_> {
+         self.stack.pop().unwrap_or(ProdSlot::Taken)
+     }
+ 
++    #[inline(always)]
+     fn step(&mut self, instruction: ProdInstr) -> Result<(), Halt> {
+         match instruction {
+             ProdInstr::PushInt(value) => {
+@@ -280,6 +286,7 @@ impl ProdMachine<'_, '_> {
+                 if self.mutant == Some(ProductionMutant::SkippedLinearDrop)
+                     && self.usage(&self.stack[top]) == Usage::Linear
+                 {
++                    self.current.pc += 1;
+                     return Ok(());
+                 }
+                 self.ensure_many(top)?;
+@@ -321,6 +328,7 @@ impl ProdMachine<'_, '_> {
+                 self.charge(1, true);
+                 let quote = self.pop();
+                 self.enter_quote(quote, tail, 0);
++                return Ok(());
+             }
+             ProdInstr::Dip => {
+                 let top = self.reach(1)? + 1;
+@@ -334,6 +342,7 @@ impl ProdMachine<'_, '_> {
+                 let protected = self.pop();
+                 self.dips.push(protected);
+                 self.enter_quote(quote, false, RESTORE_DIP);
++                return Ok(());
+             }
+             ProdInstr::Compose => {
+                 let below = self.reach(1)?;
+@@ -359,7 +368,7 @@ impl ProdMachine<'_, '_> {
+                     linear,
+                 })));
+             }
+-            ProdInstr::If => self.step_if()?,
++            ProdInstr::If => return self.step_if(),
+             ProdInstr::CallWord(word) => {
+                 let tail = self.in_tail();
+                 if !tail {
+@@ -368,9 +377,9 @@ impl ProdMachine<'_, '_> {
+                 self.charge(1, true);
+                 // The word's entry: one target unit, no kernel cost and no
+                 // step (`enter_word`).
+-                self.cost.total = self.cost.total.saturating_add(1);
+                 self.cost.word_entries += 1;
+                 self.enter_word(word, tail);
++                return Ok(());
+             }
+             ProdInstr::UnknownWord(name) => {
+                 self.charge(1, true);
+@@ -378,6 +387,57 @@ impl ProdMachine<'_, '_> {
+                 return Err(self.trap(VmError::UnknownWord(name)));
+             }
+             ProdInstr::Prim(index) => self.run_primitive(index)?,
++            ProdInstr::Fast(op, index) => {
++                if !self.fast_prim(op, index) {
++                    self.run_primitive(index)?;
++                }
++            }
++            ProdInstr::IntThen(op, right) => {
++                if self.within(2, 1)
++                    && let Some(slot) = self.stack.last_mut()
++                    && let ProdSlot::Int(left) = slot
++                    && let Some(value) = fast_ints(op, *left, right)
++                {
++                    *slot = value;
++                    self.cost.steps += 2;
++                    self.cost.primitives += 1;
++                    self.current.pc += 2;
++                    return Ok(());
++                }
++                self.room(1)?;
++                self.charge(1, true);
++                self.stack.push(ProdSlot::Int(right));
++            }
++            ProdInstr::IfThenElse(yes, no) => {
++                if self.within(3, 2) && let Some(ProdSlot::Bool(condition)) = self.stack.last() {
++                    let id = if *condition { yes } else { no };
++                    self.current.pc += 2;
++                    let tail = self.in_tail();
++                    if tail || self.frame_fits() {
++                        self.stack.pop();
++                        self.cost.steps += 3;
++                        self.enter_literal(id, tail, 0);
++                        return Ok(());
++                    }
++                    self.current.pc -= 2;
++                }
++                self.push_quote(yes)?;
++            }
++            ProdInstr::DipQuote(id) => {
++                if self.within(2, 1)
++                    && !self.stack.is_empty()
++                    && self.frame_fits()
++                    && self.dips.len() < self.dips.capacity()
++                {
++                    let protected = self.pop();
++                    self.dips.push(protected);
++                    self.cost.steps += 2;
++                    self.current.pc += 1;
++                    self.enter_literal(id, false, RESTORE_DIP);
++                    return Ok(());
++                }
++                self.push_quote(id)?;
++            }
+             ProdInstr::UnknownPrim(name) => {
+                 let error = match self.code.unknown.get(name as usize) {
+                     Some(key) => VmError::UnknownPrimitive(key.clone()),
+@@ -386,9 +446,141 @@ impl ProdMachine<'_, '_> {
+                 return Err(self.trap(error));
+             }
+         }
++        self.current.pc += 1;
+         Ok(())
+     }
+ 
++    #[inline(always)]
++    fn fast_prim(&mut self, op: FastPrim, index: u32) -> bool {
++        match (op, &mut self.stack[..]) {
++            (FastPrim::Not, [.., ProdSlot::Bool(value)]) => *value = !*value,
++            (FastPrim::NodeCase, [.., top]) => {
++                let ProdSlot::Node(node) = &*top else {
++                    return false;
++                };
++                let [PrimitiveType::Data(DataType::Named(name))] =
++                    &self.code.prims[index as usize].definition.input[..]
++                else {
++                    return false;
++                };
++                if !Arc::ptr_eq(&node.name, name) && node.name != *name {
++                    return false;
++                }
++                *top = ProdSlot::Int(i64::from(node.case));
++            }
++            (FastPrim::NodeGet, [.., top]) => {
++                let ProdSlot::Node(node) = &*top else {
++                    return false;
++                };
++                let definition = &self.code.prims[index as usize].definition;
++                let (
++                    [PrimitiveType::Data(DataType::Named(name))],
++                    PrimKey::Node(NodeOp::Get(field), _, case),
++                ) = (&definition.input[..], &definition.key)
++                else {
++                    return false;
++                };
++                if node.case != *case || !Arc::ptr_eq(&node.name, name) && node.name != *name {
++                    return false;
++                }
++                let Some(value) = node.fields.get(*field as usize) else {
++                    return false;
++                };
++                *top = value.clone();
++            }
++            (FastPrim::SeqLen, [.., top]) => {
++                let input = &self.code.prims[index as usize].definition.input;
++                let ProdSlot::Seq(items) = &*top else {
++                    return false;
++                };
++                if !prod_slot_matches_type(top, &input[0]) {
++                    return false;
++                }
++                *top = ProdSlot::Int(items.len() as i64);
++            }
++            (FastPrim::SeqAt, [.., top, ProdSlot::Int(at)]) => {
++                let input = &self.code.prims[index as usize].definition.input;
++                let ProdSlot::Seq(items) = &*top else {
++                    return false;
++                };
++                if !prod_slot_matches_type(top, &input[0]) {
++                    return false;
++                }
++                let Some(item) = usize::try_from(*at).ok().and_then(|at| items.get(at)) else {
++                    return false;
++                };
++                *top = item;
++                self.stack.pop();
++            }
++            (FastPrim::TextLen, [.., top]) => {
++                let ProdSlot::Text(bytes) = &*top else {
++                    return false;
++                };
++                *top = ProdSlot::Int(bytes.len() as i64);
++            }
++            (FastPrim::TextAt, [.., text, ProdSlot::Int(at)]) => {
++                let ProdSlot::Text(bytes) = &*text else {
++                    return false;
++                };
++                let Some(byte) = usize::try_from(*at).ok().and_then(|at| bytes.get(at)) else {
++                    return false;
++                };
++                *text = ProdSlot::Int(i64::from(*byte));
++                self.stack.pop();
++            }
++            (FastPrim::And, [.., ProdSlot::Bool(left), ProdSlot::Bool(right)]) => {
++                *left &= *right;
++                self.stack.pop();
++            }
++            (FastPrim::Or, [.., ProdSlot::Bool(left), ProdSlot::Bool(right)]) => {
++                *left |= *right;
++                self.stack.pop();
++            }
++            (op, [.., slot, ProdSlot::Int(right)]) => {
++                let ProdSlot::Int(left) = slot else {
++                    return false;
++                };
++                let Some(value) = fast_ints(op, *left, *right) else {
++                    return false;
++                };
++                *slot = value;
++                self.stack.pop();
++            }
++            _ => return false,
++        }
++        self.cost.steps += 1;
++        self.cost.primitives += 1;
++        true
++    }
++
++    /// Whether `steps` more steps, and `values` more values at their peak,
++    /// stay within the limits.
++    #[inline(always)]
++    fn within(&self, steps: u64, values: usize) -> bool {
++        self.max_steps - self.cost.steps >= steps
++            && self.stack.len() + self.dips.len() + values <= self.max_stack
++    }
++
++    #[inline(always)]
++    fn frame_fits(&self) -> bool {
++        self.frames.len() + 1 < self.max_frames && self.frames.len() < self.frames.capacity()
++    }
++
++    #[inline(always)]
++    fn enter_literal(&mut self, id: u32, tail: bool, flags: u8) {
++        let range = &self.code.ranges[self.code.quotes[id as usize].range as usize];
++        let frame = ProdFrame {
++            pc: range.start,
++            start: range.start,
++            end: range.end,
++            word: self.current.word,
++            segment: 0,
++            flags,
++            quote: None,
++        };
++        self.push_frame(frame, tail);
++    }
++
+     fn push_quote(&mut self, id: u32) -> Result<(), Halt> {
+         let Some(quote) = self.code.quotes.get(id as usize) else {
+             return Err(self.trap(VmError::StackFault));
+@@ -406,7 +598,7 @@ impl ProdMachine<'_, '_> {
+                         ResourceSite::LinearOrigin,
+                     ))
+                 {
+-                    return Err(Halt::Trap(VmError::ResourceFault, None));
++                    return Err(trap_at(VmError::ResourceFault, None));
+                 }
+                 return Err(self.trap(VmError::ResourceFault));
+             }
+@@ -427,6 +619,7 @@ impl ProdMachine<'_, '_> {
+         Ok(())
+     }
+ 
++    #[inline(never)]
+     fn push_capture(&mut self, index: u32, last: bool) -> Result<(), Halt> {
+         let frame = &self.current;
+         let absolute = frame.quote.as_ref().and_then(|quote| {
+@@ -454,7 +647,7 @@ impl ProdMachine<'_, '_> {
+                     ResourceSite::TakenCapture,
+                 ))
+             {
+-                return Err(Halt::Trap(VmError::ResourceFault, None));
++                return Err(trap_at(VmError::ResourceFault, None));
+             }
+             return Err(self.trap(VmError::ResourceFault));
+         }
+@@ -480,7 +673,7 @@ impl ProdMachine<'_, '_> {
+         let kernel = false;
+         self.charge(1, kernel);
+         let Some(quote) = self.current.quote.as_mut() else {
+-            return Err(Halt::Trap(VmError::StackFault, None));
++            return Err(trap_at(VmError::StackFault, None));
+         };
+         // A capture leaves its quotation only if nothing else holds the
+         // quotation, as for every linear one (above).
+@@ -536,7 +729,7 @@ impl ProdMachine<'_, '_> {
+                     ResourceSite::LinearIf,
+                 ))
+             {
+-                return Err(Halt::Trap(VmError::ResourceFault, None));
++                return Err(trap_at(VmError::ResourceFault, None));
+             }
+             return Err(self.trap(VmError::ResourceFault));
+         }
+@@ -673,6 +866,7 @@ impl ProdMachine<'_, '_> {
+     /// `validation.rs`. Instead of copying the whole stack, a handler that
+     /// fails is undone from the inputs kept for it, each a reference count,
+     /// or ruled out by the definition's guard (`PrimGuard`).
++    #[inline(never)]
+     fn run_primitive(&mut self, index: u32) -> Result<(), Halt> {
+         let prim = Rc::clone(&self.code.prims[index as usize]);
+         let prim = &*prim;
+@@ -859,8 +1053,7 @@ impl ProdMachine<'_, '_> {
+             // The conformance executor rolls an allocation failure back to
+             // before the charge.
+             self.cost.steps -= 1;
+-            self.cost.total = self.cost.total.saturating_sub(cost);
+-            self.cost.kernel = self.cost.kernel.saturating_sub(cost);
++            self.cost.total = self.cost.total.wrapping_sub(cost.wrapping_sub(1));
+             self.cost.primitives -= 1;
+         }
+         self.trap(error)
+@@ -886,7 +1079,7 @@ impl ProdMachine<'_, '_> {
+                     self.cost.primitives += 1;
+                     #[cfg(test)]
+                     if self.mutant == Some(ProductionMutant::DroppedFaultLocation) {
+-                        return Err(Halt::Trap(VmError::PrimitiveFault, None));
++                        return Err(trap_at(VmError::PrimitiveFault, None));
+                     }
+                     return Err(self.trap(VmError::PrimitiveFault));
+                 }
+@@ -913,7 +1106,7 @@ impl ProdMachine<'_, '_> {
+                     self.cost.primitives += 1;
+                     #[cfg(test)]
+                     if self.mutant == Some(ProductionMutant::DroppedFaultLocation) {
+-                        return Err(Halt::Trap(VmError::PrimitiveFault, None));
++                        return Err(trap_at(VmError::PrimitiveFault, None));
+                     }
+                     return Err(self.trap(VmError::PrimitiveFault));
+                 }
+@@ -924,7 +1117,7 @@ impl ProdMachine<'_, '_> {
+                     self.cost.primitives += 1;
+                     #[cfg(test)]
+                     if self.mutant == Some(ProductionMutant::DroppedFaultLocation) {
+-                        return Err(Halt::Trap(VmError::PrimitiveFault, None));
++                        return Err(trap_at(VmError::PrimitiveFault, None));
+                     }
+                     return Err(self.trap(VmError::PrimitiveFault));
+                 }
+@@ -976,3 +1169,8 @@ fn with_room<T>(value: T) -> Vec<T> {
+     values.push(value);
+     values
+ }
++
++#[cold]
++fn trap_at(error: VmError, location: Option<TrapLocation>) -> Halt {
++    Halt::Trap(alloc::boxed::Box::new((error, location)))
++}
