@@ -38,17 +38,17 @@ predicates = ["positive", "nonzero"]
 
 [gamma.primitive."+"]
 effect = "Int^many Int^many -- Int^many"
-transition = "deterministic-integer-addition"
+transition = "deterministic-integer-addition-faulting-outside-i64"
 observation = "pure"
 
 [gamma.primitive."-"]
 effect = "Int^many Int^many -- Int^many"
-transition = "deterministic-integer-subtraction"
+transition = "deterministic-integer-subtraction-faulting-outside-i64"
 observation = "pure"
 
 [gamma.primitive."*"]
 effect = "Int^many Int^many -- Int^many"
-transition = "deterministic-integer-multiplication"
+transition = "deterministic-integer-multiplication-faulting-outside-i64"
 observation = "pure"
 
 [gamma.primitive."<"]
@@ -78,7 +78,7 @@ observation = "pure"
 
 [gamma.primitive."div"]
 effect = "Int^many Int^many -- Int^many"
-transition = "deterministic-euclidean-division-faulting-on-zero-divisor"
+transition = "deterministic-euclidean-division-faulting-on-zero-divisor-or-outside-i64"
 observation = "pure"
 
 [gamma.primitive."mod"]
@@ -108,7 +108,7 @@ observation = "pure"
 
 [gamma.primitive."seq-int.len"]
 effect = "Seq Int^many -- Int^many"
-transition = "deterministic-sequence-length"
+transition = "deterministic-sequence-length-faulting-outside-i64"
 observation = "pure"
 
 [gamma.primitive."seq-int.at"]
@@ -133,7 +133,7 @@ observation = "pure"
 
 [gamma.primitive."seq-bool.len"]
 effect = "Seq Bool^many -- Int^many"
-transition = "deterministic-sequence-length"
+transition = "deterministic-sequence-length-faulting-outside-i64"
 observation = "pure"
 
 [gamma.primitive."seq-bool.at"]
@@ -153,7 +153,7 @@ observation = "pure"
 
 [gamma.primitive."text.len"]
 effect = "Text^many -- Int^many"
-transition = "deterministic-text-byte-length"
+transition = "deterministic-text-byte-length-faulting-outside-i64"
 observation = "pure"
 
 [gamma.primitive."text.at"]

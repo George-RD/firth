@@ -108,8 +108,9 @@ The reference interpreter runs programs under `int64Gamma`
 `+`, `-`, `*` and `div` faulting where the result leaves the signed 64-bit
 range (for `div`, only `-2^63 div -1`) and `text.len`, `seq-int.len` and
 `seq-bool.len` faulting on a length that is not below 2^63, as the VM's do.
-The reference runner refuses an integer literal or starting value outside
-that range. Adding `Text` changed `Γ` only, under `dec.real-software-direction`:
+The reference runner refuses a request holding an integer outside that range
+anywhere: in the program, the starting stack or a dictionary body, at any
+quotation depth, and as an element of a sequence. Adding `Text` changed `Γ` only, under `dec.real-software-direction`:
 no atom, reduction rule or typing rule changed, and the metatheory below is
 re-proved for the new `Γ`. Checking the sequence lengths in `int64Gamma`
 likewise changed `Γ` only; progress and preservation are re-proved for it
@@ -137,9 +138,11 @@ arguments and returns it beneath its results:
 | `ioWriteFile` | `World Text Text → World Bool` | Given a name and then contents, replaces the whole contents, or adds the file. When the name is not valid or the file cannot be written, the flag is `false` and the `World` is unchanged. |
 
 No byte is decoded or translated: `\r` is an ordinary byte. No primitive of
-the reference `Γ` makes or discards a `World`; a run has the one its caller
-put on the starting stack (`dec.world-primitives`). These are the kernel's
-names. No source program can write them yet (`todo.world-io`).
+the reference `Γ` makes or discards a `World`; a run of a well-typed program
+has the one its caller put on the starting stack, and no other
+(`dec.world-primitives`). These are the kernel's
+names; a source program writes `prim io.read-line` and so on
+(`dec.io-from-source`).
 
 Rows are rest-of-stack rows. Quantification is prenex only: row variables are
 bound at word signatures, never inside types. Higher-rank stack polymorphism,

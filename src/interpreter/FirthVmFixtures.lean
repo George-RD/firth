@@ -97,11 +97,13 @@ def emit (name dictionary targetCost : String) (dictionaryValue : Dictionary) (c
 
 /-- A row for a program: it starts with `world` alone on the stack, and two
 more fields give the state of the world it starts from and of the one it
-leaves, as `worldJson` writes them. -/
+leaves, as `worldJson` writes them. A `|` separates the fields of a row, so
+one inside the JSON, where it can only be in a string, is written `\u007c`. -/
 def emitWorld (name targetCost : String) (world : Firth.World.State) (program : Program) :
     IO Unit := do
   let config : Config := { stack := [.world world], program }
-  let json (state : Firth.World.State) := (Firth.Agent.worldJson state).compress
+  let json (state : Firth.World.State) :=
+    (Firth.Agent.worldJson state).compress.replace "|" "\\u007c"
   match run defaultGamma emptyDictionary defaultCosts 64 config with
   | .terminal final _ cost =>
       let [left] := observeWorld final.stack
@@ -208,6 +210,8 @@ def main : IO Unit := do
   emitWorld "io-read-line-end" "1" { world with stdin := [] } (one (.prim "ioReadLine"))
   emitWorld "io-read-all" "1" { world with stdin := [97, 10, 255, 0] } (one (.prim "ioReadAll"))
   emitWorld "io-write-out" "2" world (.cons (text "é\n") (one (.prim "ioWriteOut")))
+  emitWorld "io-write-bar" "2" { world with stdin := b "a|b" }
+    (.cons (text "|") (one (.prim "ioWriteOut")))
   emitWorld "io-write-err" "2" world (.cons (.lit (.text [255])) (one (.prim "ioWriteErr")))
   emitWorld "io-arg-count" "1" world (one (.prim "ioArgCount"))
   emitWorld "io-arg" "2" world (.cons (.lit (.int 1)) (one (.prim "ioArg")))

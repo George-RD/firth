@@ -103,9 +103,9 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   answers read as the gate reads them (duplicate members refused, integers
   only). Wrong results (`FAIL`), disagreements (`DIFF`, with each executor's
   result) and tool failures (`ERROR`) are reported apart; fuel that runs out
-  is inconclusive (`FAIL`) in three cases only: every executor ran out; the
-  budget ends at a faulting step (the VM and the target out of fuel, the
-  reference at a fault having spent the whole budget); or only the reference
+  is inconclusive (`FAIL`) in two cases only: every executor ran out (since
+  #276 that covers a budget that ends just before a faulting step, where the
+  reference used to reach the fault); or only the reference
   ran out, having spent the whole budget and charged no more than the VM's
   kernel cost, while the VM and the target semantics agree. A run the comparison cannot judge (a quotation on a final
   stack, a fault after the VM's 4096-event trace limit) is a tool failure.

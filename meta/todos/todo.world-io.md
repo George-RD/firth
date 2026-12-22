@@ -77,11 +77,12 @@ The work lands in five stages; this todo stays open until the last.
   - The real host reads a whole file, and the real standard input, into memory
     with no limit of its own; `/dev/zero` ends in a host error or a kill.
   - A standard stream closed before the start is the null device, so what is
-    written to it is lost and the status is 0 (`target-spec.md`, "Real host").
-    Telling needs code that runs before Rust's runtime, which the crate's
-    `forbid(unsafe_code)` rules out.
+    written to it is lost and the status does not show it (`target-spec.md`,
+    "Real host"). Telling needs code that runs before Rust's runtime, which
+    the crate's `forbid(unsafe_code)` rules out.
   - `ioWriteFile` does not `fsync`, loses access control lists and extended
-    attributes, and a killed run can leave `.firth-<process>-<n>.tmp`.
+    attributes, gives the old group's permissions to the new file's group
+    where the two differ, and a killed run can leave `.firth-<process>-<n>.tmp`.
 - IO-3, the compiler proof: `Target.Value.world` carries the state in the Lean
   target semantics (its image bytes stay the one marker byte), which now has
   the eight primitives. `ValRel` relates a `World` to one with the same state,
@@ -89,12 +90,10 @@ The work lands in five stages; this todo stays open until the last.
   `World`, except one that quotes it (`todo.compiler-linear-captures`) or, in
   a program the kernel does not type, copies or discards it
   (`typed_no_world_copy`).
-  `io_agree` proves each primitive agrees with the reference's delta. IO-4
-  adds them to `surfacePrimitives` and must then extend `prim_agree` with
-  `io_prim_agree`; the proof does not build until it does. IO-4 also adds a
-  planted I/O miscompile of a whole image (standard error for standard
-  output), which cannot be stated while no source name lowers to an I/O
-  primitive.
+  `io_agree` proves each primitive agrees with the reference's delta. It
+  left to IO-4 the I/O cases of `prim_agree`, and a planted miscompile of a
+  whole image (standard error for standard output), which could not be stated
+  while no source name lowered to an I/O primitive.
 - IO-4, from source: the primitives are `prim io.read-line`, `io.read-all`,
   `io.write-out`, `io.write-err`, `io.arg-count`, `io.arg`, `io.read-file` and
   `io.write-file`; `send`, `Handle` and `Bytes` are gone (`dec.io-from-source`).
@@ -113,14 +112,18 @@ The work lands in five stages; this todo stays open until the last.
 - IO-5, open: the differential comparison on scripted worlds, and the
   production executor, which `firth run` uses, against the conformance executor
   on the `examples/io/` cases (`check_vm_executor_agreement.py` reads only
-  cases with a stack). The comparison should generate typed programs
-  only: on an ill-typed one that copies, drops or hides a `World`, the
-  reference carries on and the VM traps. The Lean target runner and the VM differ in one known
-  case: when `if` faults because a branch captured the `World`, the VM's
-  `world_observation` holds the state and the Lean runner's is empty. Only an
-  ill-typed image reaches it. The comparison either excludes it by name or the
-  Lean fault keeps the branches.
+  cases with a stack). The differential comparison should
+  generate typed programs only: on an ill-typed one that copies, drops or
+  hides a `World`, the reference carries on and the VM traps. For `[drop]` on
+  a `World` the reference runner answers `success` with no world left, and the
+  VM `resource-fault` with the `World` still there. Tests pin both
+  (`FirthReferenceRunTest.lean`, `world-drop` in `tests_production.rs`).
+  The Lean target runner and the VM differ in one known case, also ill-typed:
+  when `if` faults because a branch captured the `World`, the VM's
+  `world_observation` holds the state and the Lean runner's is empty. If such
+  images are compared at all, the Lean fault must keep the branches.
 
+- The reference's cost with a large `World` is `todo.reference-world-cost`.
 - The linearity theorems reach the I/O primitives under `defaultGamma`'s names
   only (`todo.linearity-contract-registries`).
 

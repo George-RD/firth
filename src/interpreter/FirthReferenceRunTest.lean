@@ -122,12 +122,25 @@ def main : IO Unit := do
   expectContains "fuel trap"
     (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":7}}]" 0)
     "\"trap\":\"fuel-exhausted\""
+  -- A step that faults needs fuel like any other: a budget spent just before
+  -- it is `fuel-exhausted`, with the same stack and cost, and one more unit
+  -- reaches the fault. A finished program needs no fuel.
+  for (name, atoms, before, code) in [
+      ("an overflow", "{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":9223372036854775807}},{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":1}},{\"kind\":\"prim\",\"name\":\"+\"}", 2, "primitive-fault"),
+      ("a zero divisor", "{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":7}},{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":0}},{\"kind\":\"prim\",\"name\":\"div\"}", 2, "primitive-fault"),
+      ("a stack underflow", "{\"kind\":\"drop\"}", 0, "stack-fault")] do
+    for (fuel, trap) in [(before, "fuel-exhausted"), (before + 1, code)] do
+      expectContains s!"{name} on {fuel} steps" (validRequest ("[" ++ atoms ++ "]") fuel)
+        s!"\"cost\":\{\"steps\":{before},\"total\":{before}},\"trap\":\"{trap}\""
+  expectContains "a finished program needs no fuel" (validRequest "[]" 0) "\"status\":\"success\""
   expectError "malformed JSON" "{"
   expectError "unchecked kernel"
     "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.12\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.12\",\"fuel\":1}"
   -- Gamma 0.9 ran on unbounded integers; a request for it is refused rather
-  -- than run under the checked registry (`dec.int64-arithmetic`).
-  for version in ["0.9", "0.13"] do
+  -- than run under the checked registry (`dec.int64-arithmetic`). So is one for
+  -- any other registry than this one: 0.10 had `makeWorld` and `consumeWorld`
+  -- (`dec.world-primitives`), and under 0.11 the VM had no I/O.
+  for version in ["0.9", "0.10", "0.11", "0.13"] do
     expectRefused s!"unsupported Gamma {version}"
       ("{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"" ++
         version ++ "\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"" ++
@@ -163,6 +176,10 @@ def main : IO Unit := do
     (request (prim "seq-int.len" |> fun atom => "[" ++ atom ++ "]")
       "[{\"kind\":\"literal\",\"literal\":{\"type\":\"seq-int\",\"value\":[7,8,9]}}]")
     ("\"status\":\"success\",\"stack\":[" ++ int "3" ++ "]")
+  expectContains "a Boolean sequence length is an Int"
+    (request ("[" ++ prim "seq-bool.len" ++ "]")
+      "[{\"kind\":\"literal\",\"literal\":{\"type\":\"seq-bool\",\"value\":[true,false]}}]")
+    ("\"status\":\"success\",\"stack\":[" ++ int "2" ++ "]")
   -- Integer literals and starting values outside the range are refused, as
   -- the compiler and the target request check refuse them; the bounds
   -- themselves are accepted.
@@ -243,13 +260,36 @@ def main : IO Unit := do
     "[{\"contents\":\"\",\"name\":\"a\",\"mode\":7}]") "unknown member mode"
   refuse "a missing member" "{\"args\":[],\"files\":[],\"stderr\":\"\",\"stdin\":\"\"}"
     "missing member stdout"
-  expectError "the old World form is refused" (request "[]" "[{\"kind\":\"world\",\"id\":0}]")
+  expectRefused "the old World form is refused" (request "[]" "[{\"kind\":\"world\",\"id\":0}]")
+    "value: unknown field"
   let empty := state "[]" "[]"
   expectRefused "two Worlds" (request "[]" ("[" ++ world empty ++ "," ++ world empty ++ "]"))
     "at most one World"
   expectRefused "a World in the program"
     (request ("[{\"kind\":\"push\",\"value\":" ++ world empty ++ "}]") "[]")
     "on the starting stack only"
+  -- The runner does not type-check, and `drop` removes any value: only a
+  -- well-typed program is sure to keep its World (`dec.world-primitives`).
+  expectContains "an ill-typed drop loses the World"
+    (request "[{\"kind\":\"drop\"}]" ("[" ++ world empty ++ "]"))
+    "\"cost\":{\"steps\":1,\"total\":1},\"trap\":null,\"world_observation\":{\"states\":[]}}"
+  -- A starting quotation states its own usage. Were one that holds a World
+  -- accepted as `many`, `dup` would leave the run with two Worlds. It is
+  -- refused at any depth, and as `linear` too: the VM and the target semantics
+  -- take no starting quotation at all.
+  let push (value : String) := "{\"kind\":\"push\",\"value\":" ++ value ++ "}"
+  let starting (usage atom : String) :=
+    "{\"kind\":\"quotation\",\"body\":[" ++ atom ++ "],\"usage\":\"" ++ usage ++ "\"}"
+  for usage in ["many", "linear"] do
+    for (place, atom) in [("", push (world empty)),
+        (" in an inner quotation", "{\"kind\":\"quotation\",\"body\":[" ++ push (world empty) ++ "]}"),
+        (" in a pushed quotation", push (starting usage (push (world empty))))] do
+      expectRefused s!"a World{place} in a starting quotation stated {usage}"
+        (request "[{\"kind\":\"dup\"}]" ("[" ++ starting usage atom ++ "]"))
+        "inside a starting quotation"
+  expectContains "a starting quotation without a World is accepted"
+    (request "[{\"kind\":\"call\"}]" ("[" ++ starting "many" (lit "7") ++ "]"))
+    ("\"status\":\"success\",\"stack\":[" ++ int "7" ++ "]")
 
 end Firth.ReferenceRunTest
 

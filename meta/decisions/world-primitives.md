@@ -25,9 +25,14 @@ decision.
 1. `makeWorld` and `consumeWorld` are removed from the reference `Γ` and from
    the VM's registry. With a state in the value, `makeWorld` would have to
    invent an outside, a program could hold two of them, and one of them could
-   be discarded with everything written to it. Without them a run has the one
-   `World` its caller put on the starting stack and, since no atom and no
-   primitive of `Γ` discards a `World`, it hands that one back. This amends
+   be discarded with everything written to it. Without them a run of a
+   well-typed program has the one `World` its caller put on the starting stack
+   and still has that one at the end, on the stack or inside a quotation left
+   there: no primitive of `Γ` makes or discards a `World`, and the typing rules
+   allow `dup` and `drop` on `many` values only. Typing is what holds here, not
+   the reduction rules. `drop` removes any value, and the reference runner does
+   not type-check a request, so an ill-typed `[drop]` ends there without a
+   `World`. (The VM checks at run time and traps.) This amends
    the sentence of `dec.real-software-direction` section 2 quoted above for
    these two primitives only.
 2. A kernel `World` value is `world s` with `s` a state (`Firth.World.State`):
@@ -59,16 +64,22 @@ same change.
   for the old registry is refused.
 - The exact-once theorem for a run that ends with nothing linear left
   (`exact_once_of_terminating_empty_residue`) no longer reaches a run that
-  holds a `World`. `exact_once_of_terminating_world_residue` covers those: every
-  other linear value was consumed exactly once and the `World` not at all.
+  holds a `World`. `exact_once_of_terminating_world_residue` covers one that
+  ends with the `World` as its only live linear tag: every other linear value
+  was consumed exactly once and the `World` not at all. A `World` left inside a
+  quotation is not covered, since that quotation is linear and has a tag too.
 - Both theorems hold for any registry, but the primitive steps they cover are
   those `PrimitiveStackContract` names, and it names the primitives as
   `defaultGamma` does. A run under `int64Gamma`, whose names are the surface
   ones, has no instrumented primitive step at all. The limit is older than this
   change and is `todo.linearity-contract-registries`.
-- Until the VM has the I/O primitives (`todo.world-io`), a `World` on its
-  stack can be moved and quoted and nothing else, and its `kernel.tsv` corpus
-  has no `World` row.
+- The reference runner takes a `World` on the starting stack itself, and
+  refuses one inside a starting quotation. A request states a quotation's
+  usage, so one stated `many` would let `dup` make a second `World`. The VM and
+  the target semantics take no starting quotation.
+- The VM got the I/O primitives after this change (`dec.vm-host-interface`),
+  and its `kernel.tsv` corpus has the `io-*` rows. Until then a `World` on its
+  stack could be moved and quoted and nothing else.
 - VM value tag 1 was registered by `makeWorld`'s definition. It stays
   registered, as an opaque linear value that no primitive makes or takes, so
   the images and starting stacks the VM accepts do not change on its account.

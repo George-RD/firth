@@ -22,7 +22,7 @@ rejected:
   a quotation on its stack, must each be a disagreement; a VM alone running
   out of fuel is a disagreement too.
 * Fuel too small to conclude (`fuel.cases.json`), including a budget that ends
-  at a faulting step: each must be a failed case, exit 66.
+  just before a faulting step, where every executor must run out: each must be a failed case, exit 66.
 * VM answers with an exponent-form integer, a duplicate member, a non-pure
   world or a literal of an unknown type, a VM that does not answer in time,
   and a VM that fails on one case while another case disagrees: each must be
@@ -351,7 +351,7 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "test too little fuel" ["test", "src/agent/cli-fixtures/fuel.cases.json"] 66
     (stdout := some (lines [
       "FAIL  fact 5 on 3 steps: every executor ran out of fuel (3 steps), which is inconclusive; raise the case's `fuel`",
-      "FAIL  divmod 7 0 on 2 steps: the fuel (2 steps) ran out at the faulting step: the VM and the target semantics charge that step before running it and stop with fuel-exhausted, the reference stops with primitive-fault; this is inconclusive, so raise the case's `fuel`",
+      "FAIL  divmod 7 0 on 2 steps: every executor ran out of fuel (2 steps), which is inconclusive; raise the case's `fuel`",
       "FAIL  fact 5 on 75 steps: the reference interpreter ran out of fuel (75 steps) where the VM and the target semantics, which agree, did not: the reference spends fuel on administrative steps the VM does not count, so this is inconclusive; raise the case's `fuel`",
       "3 cases: 0 passed, 3 failed, 0 disagreed, 0 tool failures"]))
   -- A quotation on a trap stack: the comparison cannot judge it, so each
@@ -1299,7 +1299,28 @@ private def classification (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "classify: the reference finishing where the others run out of fuel is a disagreement"
     (classify vm target (reference.setObjVal! "status" (.str "success") |>.setObjVal! "trap" .null) "unit" 3
       matches .disagreed _)
-  -- The charging asymmetry: divmod on 7 and 0 faults at its second step.
+  -- A budget that ends exactly at a faulting step runs out on every executor,
+  -- and one more step reaches the fault on every executor. The number of
+  -- steps before the fault is counted by hand from the source.
+  for (source, entry, inputs, before) in
+      [("division", "divmod", Json.arr #[(7 : Json), (0 : Json)], 2),
+       ("division", "divmod", Json.arr #[Json.num (-9223372036854775808), Json.num (-1)], 2),
+       ("signed", "diff", Json.arr #[(0 : Json), Json.num (-9223372036854775808)], 0),
+       ("sequences", "element", Json.arr #[Json.arr #[(4 : Json)], (1 : Json)], 0),
+       ("sequences", "third", Json.arr #[Json.arr #[(4 : Json)]], 1)] do
+    let loaded ← Pipeline.load s!"examples/programs/{source}.firth" none
+    let elaboration ← Pipeline.elaborate loaded "unit"
+    let compiled ← Pipeline.compile loaded elaboration entry "unit"
+    let dictionary ← Pipeline.checkedDictionary elaboration
+    let stack ← IO.ofExcept (Pipeline.initialValues inputs)
+    for (fuel, code) in [(before, "fuel-exhausted"), (before + 1, "primitive-fault")] do
+      let request := Pipeline.vmRequest compiled stack fuel "unit"
+      let answers := [("the VM", ← Pipeline.runVm (← findVm none) request "unit"),
+        ("the target semantics", ← Pipeline.runTarget request "unit"),
+        ("the reference", ← Pipeline.runReference dictionary entry stack fuel "unit")]
+      for (executor, answer) in answers do
+        expectThat counter s!"{executor} stops {entry} {inputs.compress} on {fuel} steps with {code}"
+          (member answer "status" == some (.str "trap") && member answer "trap" == some (.str code)) answer.compress
   let loaded ← Pipeline.load "examples/programs/division.firth" none
   let elaboration ← Pipeline.elaborate loaded "unit"
   let compiled ← Pipeline.compile loaded elaboration "divmod" "unit"
@@ -1311,15 +1332,11 @@ private def classification (counter : IO.Ref Nat) : IO Unit := do
   let reference ← Pipeline.runReference dictionary "divmod" stack 2 "unit"
   expectThat counter "classify: fuel that ends at the faulting step is inconclusive"
     (classify vm target reference "unit" 2 matches .exhausted _)
-  let refCost := (member reference "cost").getD .null
-  expectThat counter "classify: the same with the reference's steps off the budget is a disagreement"
-    (classify vm target (reference.setObjVal! "cost" (refCost.setObjVal! "steps" (1 : Json))) "unit" 2 matches .disagreed _)
-  -- A zero-charge administrative step leaves the reference's charged cost
-  -- below the budget it spent; its steps are what it spent.
-  expectThat counter "classify: the same with a charged cost below the budget is still inconclusive"
-    (classify vm target (reference.setObjVal! "cost" (refCost.setObjVal! "total" (1 : Json))) "unit" 2 matches .exhausted _)
+  expectThat counter "classify: the same with the reference reaching the fault is a disagreement"
+    (classify vm target (reference.setObjVal! "trap" (.str "primitive-fault")) "unit" 2 matches .disagreed _)
   expectThat counter "classify: the same with only the VM out of fuel is a disagreement"
-    (classify vm (target.setObjVal! "trap" (.str "primitive-fault")) reference "unit" 2 matches .disagreed _)
+    (classify vm (target.setObjVal! "trap" (.str "primitive-fault"))
+      (reference.setObjVal! "trap" (.str "primitive-fault")) "unit" 2 matches .disagreed _)
   let request := Pipeline.vmRequest compiled stack defaultFuel "unit"
   let vm ← Pipeline.runVm (← findVm none) request "unit"
   let target ← Pipeline.runTarget request "unit"
@@ -1503,6 +1520,19 @@ private def followups (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "test in a directory whose name holds a line feed: one result line, one summary"
     ((nl.stdout.splitOn "\n").length == 3 && nl.stdout.startsWith "ok    " && (nl.stdout.splitOn "nl\\u000adir").length == 2)
     nl.stdout
+  -- U+2028 and a line feed in a directory name, in a located report and in an
+  -- error message.
+  let separator : System.FilePath := ".lake" / "build" / "firth-cli-test-followups" / "ls\u2028\nx"
+  IO.FS.createDirAll (root / separator)
+  IO.FS.writeFile (root / separator / "bad.firth") ": f ( n:Int -- r:Int ) nope ;\n"
+  let bad ← expectRun counter "check in a directory whose name holds U+2028" ["check", (separator / "bad.firth").toString] 65
+  expectThat counter "check in a directory whose name holds U+2028: the path is escaped"
+    ((bad.stdout.splitOn "ls\\u2028\\u000ax/bad.firth:1:24: error:").length == 2 && (bad.stdout.splitOn "\u2028").length == 1)
+    bad.stdout
+  let missing ← expectRun counter "check a missing file whose name holds U+2028" ["check", (separator / "none.firth").toString] 69
+  expectThat counter "check a missing file whose name holds U+2028: one line"
+    ((missing.stderr.splitOn "\n").length == 2 && missing.stderr.endsWith "ls\\u2028\\u000ax/none.firth: no such file\n")
+    missing.stderr
   -- A production answer's `verification` must be the VM's labelled statement.
   for (name, sed) in [("null", "s/\"verification\":{[^}]*}/\"verification\":null/"),
       ("other-schema", "s/firth.vm-verification.v1/planted/")] do
@@ -1542,6 +1572,9 @@ private def excerpts (counter : IO.Ref Nat) : IO Unit := do
     (Render.excerpt "ab\ncd" (1, 2) (some (2, 1)) == [" 1 | ab", "   |  ^"])
   expectThat counter "excerpt: a column past the end of the line still gets a caret"
     (Render.excerpt "ab" (1, 3) (some (1, 3)) == [" 1 | ab", "   |   ^"])
+  -- U+2028 and a delete character, before the caret and under it.
+  expectThat counter "excerpt: characters a reader may take as a line break are escaped, and the caret allows for it"
+    (Render.excerpt "a\u2028b\x7fc" (1, 3) (some (1, 5)) == [" 1 | a\\u2028b\\u007fc", "   |        ^^^^^^^"])
   expectThat counter "excerpt: a line that does not exist shows nothing"
     (Render.excerpt "ab" (4, 1) none == [])
   expectThat counter "excerpt: a two-digit line number widens the gutter"

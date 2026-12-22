@@ -750,11 +750,11 @@ def statusOf (args : List String) : IO UInt32 := do
   match ← (dispatch args).run.toBaseIO with
   | .ok (.ok status) => return status
   | .ok (.error { status, message }) =>
-      warn s!"firth: {message}"
+      warn s!"firth: {printableLine message}"
       if status == exitUsage then warn "Run `firth help` for usage."
       return status
   | .error error =>
-      warn s!"firth: internal error: {error}"
+      warn s!"firth: internal error: {printableLine (toString error)}"
       return exitToolFailure
 
 /-- Runs the command, flushes standard output and exits with its status.

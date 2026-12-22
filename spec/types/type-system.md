@@ -509,9 +509,10 @@ The v0.1 mechanisation must establish at least the following without `sorry` or
    `many` quotation contains no owned linear value.
 7. Over every finite execution trace, no linear value is duplicated, silently
    discarded, or consumed by two distinct events. Exact-once consumption is
-   proved only with termination and an empty linear residue premise; when the
-   one residue is the `World` the run hands back, it is proved for every other
-   linear value (`dec.world-primitives`).
+   proved only under one of two premises: the run terminates with an empty
+   linear residue, or exactly one linear value is live at the end, the `World`
+   the run hands back. Under the second it is proved for every other linear
+   value (`dec.world-primitives`).
 8. Refinement attachment and erasure preserve the inferred erased effect and
    kernel atom stream. Predicate obligations are stable under canonical
    serialisation and deterministic normalisation.

@@ -52,9 +52,33 @@ structure Loaded where
   /-- The files it imports, in load order. -/
   files : List Source
 
+/-- Text as printed on one line of output, with the characters that some
+readers take as a line break or that do not show (U+007F to U+009F, U+2028
+and U+2029) written as `\uXXXX`. Lean's JSON printer escapes only those
+below U+0020, so a Text value could otherwise break a result line or forge
+one. Inside a JSON string the escape means the same character. -/
+def printable (text : String) : String :=
+  text.foldl (fun out c =>
+    let n := c.toNat
+    if (0x7F ≤ n && n ≤ 0x9F) || n == 0x2028 || n == 0x2029 then
+      let hex := (Nat.toDigits 16 n).asString
+      out ++ "\\u" ++ String.ofList (List.replicate (4 - hex.length) '0') ++ hex
+    else out.push c) ""
+
+/-- `printable`, and the other control characters too, line feed and carriage
+return among them: for a name or a detail that must stay on its own line of
+the result record, such as a case name built from a directory whose name holds
+a line feed. -/
+def printableLine (text : String) : String :=
+  printable (text.foldl (fun out c =>
+    if c.toNat < 0x20 then out ++ "\\u00" ++ (if c.toNat < 16 then "0" else "1") ++
+      String.singleton ((Nat.toDigits 16 (c.toNat % 16)).head!)
+    else out.push c) "")
+
 /-- A path relative to the root, as a person would type it from where they
-ran the command. -/
+ran the command, on one line whatever the names hold. For printing only. -/
 def Loaded.display (loaded : Loaded) (path : String) : String :=
+  printableLine <|
   if loaded.rootShown.isEmpty || loaded.rootShown == "." then path
   else if loaded.rootShown.endsWith "/" then loaded.rootShown ++ path
   else loaded.rootShown ++ "/" ++ path
@@ -199,29 +223,6 @@ def checkStartingCount (values : Json) (label : String) : Except String Unit :=
         .error s!"{label}: {items.size} values, but the VM accepts a starting stack of at most {maxStartingValues} values"
       else pure ()
   | _ => pure ()
-
-/-- Text as printed on one line of output, with the characters that some
-readers take as a line break or that do not show (U+007F to U+009F, U+2028
-and U+2029) written as `\uXXXX`. Lean's JSON printer escapes only those
-below U+0020, so a Text value could otherwise break a result line or forge
-one. Inside a JSON string the escape means the same character. -/
-def printable (text : String) : String :=
-  text.foldl (fun out c =>
-    let n := c.toNat
-    if (0x7F ≤ n && n ≤ 0x9F) || n == 0x2028 || n == 0x2029 then
-      let hex := (Nat.toDigits 16 n).asString
-      out ++ "\\u" ++ String.ofList (List.replicate (4 - hex.length) '0') ++ hex
-    else out.push c) ""
-
-/-- `printable`, and the other control characters too, line feed and carriage
-return among them: for a name or a detail that must stay on its own line of
-the result record, such as a case name built from a directory whose name holds
-a line feed. -/
-def printableLine (text : String) : String :=
-  printable (text.foldl (fun out c =>
-    if c.toNat < 0x20 then out ++ "\\u00" ++ (if c.toNat < 16 then "0" else "1") ++
-      String.singleton ((Nat.toDigits 16 (c.toNat % 16)).head!)
-    else out.push c) "")
 
 /-- Port of `initial_values`: plain JSON values as portable literals. An array
 is a sequence, `seq-bool` when its items are Booleans and `seq-int` when they

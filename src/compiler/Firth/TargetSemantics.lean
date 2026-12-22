@@ -38,7 +38,9 @@ the reference interpreter, and the I/O primitives apply the same functions of
 `Firth/World.lean` to it. In the VM the value is a marker and the state is the
 host's. The two forms of the state differ in where it lives, not in what a
 program can see, as long as a run has one `World`: nothing here makes one, and
-`DUP`, `DROP` and `PICK` refuse to copy or discard one.
+`DUP`, `DROP` and `PICK` refuse to copy or discard one, whatever the program's
+type. The reference's `drop` does not refuse, so that a run keeps its `World`
+there is a fact about well-typed programs only (`dec.world-primitives`).
 
 Two things the VM does are outside this file, and an image or run that
 reaches them is refused or reported as `unsupported` rather than given a
@@ -51,8 +53,8 @@ meaning here:
   quotation it lowers has no captures.
 
 A host that fails has no counterpart here: these runs are over a stated
-world. Allocation failure, traces, residual frame rendering and image replacement are
-host concerns of the VM and are not modelled.
+world. Allocation failure, traces, residual frame rendering and image
+replacement are host concerns of the VM and are not modelled.
 
 Stacks are top-first, as in the reference interpreter.
 -/
@@ -125,7 +127,7 @@ def isLiteral : Value → Bool
 
 /-! ## Primitives
 
-The registry the compiler can target: the pure primitives of target Gamma version 12
+The registry the compiler can target: target Gamma version 12, its pure primitives
 and the eight I/O primitives. Each entry lists its operand kinds bottom-first
 and acts on the top-first stack. Every primitive costs one unit, the text and
 I/O primitives included, whatever number of bytes they move. -/
