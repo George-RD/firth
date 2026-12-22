@@ -56,9 +56,11 @@ another type with `InvalidLiteralEncoding`. How an implementation holds them,
 packed or shared, is not observable.
 
 A declared type may name itself, so a value of a small type can nest to any
-depth. A value from outside, in an image or an initial stack, nests at most 256
-levels, where a sequence counts one and a node two, as in its JSON; past that
-the VM refuses it with `NestingLimit`. A value that a program makes has no such
+depth. A value from outside, in an image or an initial stack, nests at most
+100,000 levels (`MAX_VALUE_NESTING`), where a sequence counts one and a node
+two, as in its JSON; past that an image is refused with `NestingLimit` and a
+request with the error `depth-limit`. The compiler and the Lean runners, which
+recurse over a value, keep the same bound. A value that a program makes has no such
 bound. Dropping, comparing, copying, encoding and writing out a value use no
 native recursion over it.
 
@@ -607,7 +609,9 @@ name both by index. The decoder refuses a section that breaks a rule of
 `dec.declared-data` 1.6 (`DeclarationFault`): types not in order or twice, a
 name that no declared type can have, a type with no case, two cases or two
 fields of one name, a name of either with a character it may not have, a
-field whose type nests more than 32 deep or is not declared. Every count is
+name of any of the three longer than 65,536 bytes (`MAX_NAME_BYTES`), a
+field whose type nests more than 32 deep, the parentheses in a
+declared name counted, or is not declared. Every count is
 checked against the bytes that are left before memory is reserved for it. A
 patch carries no types: its words are checked against those of the running
 image.
@@ -645,7 +649,9 @@ ValueType ::= ( Name | T ) [ "^many" | "^linear" ]
 ```
 
 `T` is the grammar of a type in a key (section 3), and a declared type it names
-must be in the image. An unannotated stack item is a row variable, and every row variable must occur
+must be in the image. An unannotated stack item is a row variable, so a declared
+type before `--` needs its usage (`v0:@R^many`), as `--` could go on its name.
+Every row variable must occur
 in the preceding `forall` binder. `Name` is a non-empty ASCII identifier;
 `RowName` is exactly one Unicode scalar (the canonical example is `ρ`), while
 `Name` is an ASCII identifier. Commas are required between adjacent stack items. Empty
@@ -720,14 +726,16 @@ A quotation whose capture bitmap has a consumed bit set is refused with
 `InvalidCaptureBitmap` by the wire decoder, by direct validation and by the
 adapter: only an executing frame consumes a slot and no consumed slot is ever
 pushed back as a value. The adapter checks the same envelope on the
-`push-quote` operand path as on the value path. The JSON transport bounds
-nesting at `3 * MAX_NESTING + 8 + 256 + 2` levels, which admits every structure
-the decoder admits (32 levels of quotation, and a literal of 256 levels in the
-deepest). A response holds at most 64 MiB of data values; one that would hold
-more is the error `output-too-large`, since a small value can share its parts
-so often that writing it out would exhaust any memory. Past that depth the transport and the decoder
-overlap, so a deeper quotation is refused by whichever sees it first and only
-the stable code differs; it decodes escaped surrogate pairs and refuses lone
+`push-quote` operand path as on the value path. The JSON reader
+uses no native recursion, so only the size of a document bounds its nesting. A
+quotation past 32 levels is refused with `nesting-limit` by the decoder's check
+or, from 34 levels, with `depth-limit` as it is read. The types in a request
+are sorted by name, as in an image. A response is at most 64 MiB
+(`MAX_RESPONSE_BYTES`), its names, trace and values together; one that would be
+larger is the error `output-too-large`, which is found before the response is
+built, since a small value can share its parts so often that writing it out
+would exhaust any memory. The Lean runners refuse the same with the same code.
+The reader decodes escaped surrogate pairs and refuses lone
 or inverted halves; duplicate members are detected in logarithmic time.
 
 Every observation surface carries the same admission label, stated in the
@@ -910,7 +918,7 @@ The values of a report share nothing, so writing out a stack of many copies of
 one value can need far more memory than the run did, and so can one sequence
 that holds the same item many times: 32 steps of `dup` and `push` at growing
 types make a small value with 2^32 items written out. A `vm-run` response
-stops at 64 MiB of data values (`output-too-large`). `eq` of two such values
+is at most 64 MiB (`output-too-large`). `eq` of two such values
 that are not one shared value takes time in proportion to that size, except that
 a pair of shared parts it has compared already is not compared again. `firth-vm exec` reads the
 stack only of a run that completes, and asks for no other

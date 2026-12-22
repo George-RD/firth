@@ -19,6 +19,10 @@ sequences needs.
 Since `dec.generic-sequences` a sequence can hold shared sequences, so `eq[T]`
 and writing a result out can also take time in proportion to a value written
 out, which is exponential in the steps that built it.
+The VM's `eq` compares each pair of shared parts once (`same_data` in
+`src/runtime/vm/src/data.rs`), so it takes at most time in proportion to the
+number of parts of one value times that of the other, which two values that
+share their parts differently can reach.
 
 Fuel does not bound memory. `dup compose` doubles a quotation's code in two
 steps: the VM's `step_compose` copies the right code after the left, and the

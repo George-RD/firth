@@ -86,15 +86,18 @@ In this step a data value holds no quotation and no linear value
   examples (`examples/kernel/trees.json`). A value of a recursive type may be
   deep: the VM drops, compares, encodes and renders a list of a million nodes
   without native recursion (`src/runtime/vm/src/tests_nodes.rs`), and the Lean
-  runners hold one of 500,000, which is the most a run within `MAX_FUEL` was
-  found to build (`tools/loop/test_target_semantics_agreement.py`).
+  runners hold one of 999,749, about as many as a run within `MAX_FUEL` can
+  build (`tools/loop/test_target_semantics_agreement.py`).
   Open:
   - Source text has no name yet for a declared type, for a sequence type other
     than `Seq Int` and `Seq Bool`, nor for the primitives at other types. That
     is the elaborator's part (`todo.data-declarations-and-match`).
   - `tools/loop/firth_run.py` passes the declarations on, but neither reads nor
-    prints a value of a declared type: it refuses one. The `firth` command does
-    both.
+    prints a value of a declared type: it refuses one, and so any program that
+    has one on the stack at a traced step. The `firth` command does both.
+  - Checking the declarations takes time quadratic in their number
+    (`Decls.fault?` and `Decls.find` in `src/interpreter/Firth/Data.lean` search
+    a list), which thousands of types in one program would notice.
   - A contract over a word that names a declared type is refused by the proof
     records, since a body digest does not cover the declarations
     (`dec.declared-data`, Consequences). A word's digest has to cover them, and

@@ -290,11 +290,12 @@ private def useValues : String :=
     "from 0 to 255, null, or arrays of values of one of those types or of arrays"
 
 /-- Whether a value a person wrote holds an object that is not the bytes of a
-text. Only a value of a declared type does. -/
+text. Only a value of a declared type does, and one with the field `bytes` may
+look like a text. -/
 private partial def holdsNode : Json → Bool
   | .arr items => items.any holdsNode
   | .obj members => match members.toList with
-      | [("bytes", .arr _)] => false
+      | [("bytes", .arr items)] => !items.all fun item => (item.getNat?.toOption.any (· < 256))
       | _ => true
   | _ => false
 

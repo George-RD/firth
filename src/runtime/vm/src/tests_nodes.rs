@@ -353,6 +353,10 @@ fn refused_declarations() -> Vec<(Vec<TypeDecl>, DeclarationFault)> {
         |name: &str, data_type: DataType| declare(&[("R", &[("pack", &[(name, data_type)])])]);
     let deep = (0..33).fold(DataType::Int, |element, _| DataType::Seq(Arc::new(element)));
     let twice = [("x", DataType::Int), ("x", DataType::Bool)];
+    // Its own name nests 32 deep, so in a sequence it is a level too deep.
+    let deep_name = format!("Box({}Int{})", "Seq(".repeat(31), ")".repeat(31));
+    let in_seq = DataType::Seq(Arc::new(named(&deep_name)));
+    let long = "a".repeat(MAX_NAME_BYTES + 1);
     vec![
         ([one("R"), one("R")].concat(), Fault::RepeatedType),
         (one("Int"), Fault::TypeName),
@@ -370,6 +374,13 @@ fn refused_declarations() -> Vec<(Vec<TypeDecl>, DeclarationFault)> {
         (declare(&[("R", &[("a", &twice)])]), Fault::RepeatedField),
         (field("0", DataType::Int), Fault::FieldName),
         (field("x", deep), Fault::DeepType),
+        (
+            [one(&deep_name), field("x", in_seq)].concat(),
+            Fault::DeepType,
+        ),
+        (one(&long), Fault::LongName),
+        (declare(&[("R", &[(&long, &[])])]), Fault::LongName),
+        (field(&long, DataType::Int), Fault::LongName),
         (field("x", named("S")), Fault::UndeclaredType),
         (
             field("x", DataType::Seq(Arc::new(named("World")))),
@@ -418,9 +429,9 @@ fn declarations_that_break_a_rule_are_refused() {
         let program = parse_json(&format!(r#"{{"types":{}}}"#, types_json(&types))).expect("JSON");
         let error = adapter_types(&program).expect_err("refused");
         assert_eq!(error.code, "invalid-request");
-        let spelled = types[0]
-            .cases
+        let spelled = types
             .iter()
+            .flat_map(|decl| &decl.cases)
             .flat_map(|case| &case.fields)
             .all(|(_, kind)| PrimKey::Eq(kind.clone()).spelling().is_some());
         let shown = if spelled {
@@ -434,8 +445,42 @@ fn declarations_that_break_a_rule_are_refused() {
     assert!(adapter_types(&none).is_err());
 }
 
-/// The bytes of the section, and the order of the types: a request may have
-/// them in any order, and an image has one.
+/// The longest names there can be, one of them that of a generic type of 1024 parts, and the deepest type of a field.
+#[test]
+fn declarations_at_the_bounds_are_accepted() {
+    let argument = format!("@{}", "a".repeat(62));
+    let generic = format!("T({}{argument})", format!("{argument},").repeat(1022));
+    assert!(generic.len() <= MAX_NAME_BYTES);
+    let longest = "a".repeat(MAX_NAME_BYTES);
+    let deepest = format!("Box({}Int{})", "Seq(".repeat(30), ")".repeat(30));
+    let in_seq = DataType::Seq(Arc::new(named(&deepest)));
+    let types = Declarations::new(declare(&[
+        (&generic, &[("pack", &[])]),
+        (&longest, &[(&longest, &[(&longest, in_seq)])]),
+        (&deepest, &[("pack", &[])]),
+    ]))
+    .expect("well formed");
+    let image = seal_image_with_types(1, types, vec![word("main", vec![])]);
+    assert!(decode(&encode_image(&image)) == Ok(image));
+}
+
+/// The type of a literal counts the parentheses in a declared name too.
+#[test]
+fn the_type_of_a_literal_is_held_to_its_nesting() {
+    let name = format!("Box({}Int{})", "Seq(".repeat(20), ")".repeat(20));
+    let types = Declarations::new(declare(&[(&name, &[("pack", &[])])])).expect("well formed");
+    // The name nests 21 deep and a type 33.
+    for (levels, read) in [(12, Ok(())), (13, Err(VmError::NestingLimit))] {
+        let seq = |data_type, _| DataType::Seq(Arc::new(data_type));
+        let element = (1..levels).fold(named(&name), seq);
+        let value = seq_of(element, vec![]);
+        let image = seal_image_with_types(1, types.clone(), vec![word("main", vec![push(value)])]);
+        assert_eq!(decode(&encode_image(&image)).map(|_| ()), read, "{levels}");
+    }
+}
+
+/// The bytes of the section, and the order of the types: an image and the
+/// target program of a request have one.
 #[test]
 fn the_types_of_an_image_are_in_order() {
     let section = |types: &Declarations| {
@@ -458,6 +503,13 @@ fn the_types_of_an_image_are_in_order() {
     let ab = declare(&[("A", &[("a", &[])]), ("B", &[("b", &[("x", named("A"))])])]);
     let ba: Vec<_> = ab.iter().rev().cloned().collect();
     let sorted = Declarations::new(ba.clone()).expect("well formed");
+    let request = |types: &[TypeDecl]| {
+        let program = format!(r#"{{"types":{}}}"#, types_json(types));
+        adapter_types(&parse_json(&program).expect("JSON"))
+    };
+    assert_eq!(request(&ab).ok().as_ref(), Some(&sorted));
+    let error = request(&ba).expect_err("not in order");
+    assert!(error.message.contains("UnsortedTypes"), "{}", error.message);
     assert_eq!(sorted, Declarations(ab));
     assert_eq!(
         section(&sorted),
@@ -530,6 +582,41 @@ fn large_declarations_are_checked_in_time() {
     }
 }
 
+/// As many different keys as an image has room for are compiled in time, and
+/// so is a great number of values of a type with the longest name.
+#[test]
+fn many_keys_and_long_names_load_in_time() {
+    let fields = (0..20_000).map(|index| (format!("f{index}"), DataType::Int));
+    let mut types = declare(&[("R", &[("pack", &[])])]);
+    types[0].cases[0].fields = fields.collect();
+    let types = Declarations::new(types).expect("well formed");
+    let get = |field| PrimKey::Node(NodeOp::Get(field), String::from("R"), 0);
+    let gets = |code: u32| (0..4000).map(move |index| 4000 * code + index);
+    let words = (0..5).map(|index| {
+        let code =
+            gets(index).map(|field| instruction(Op::Prim, Some(Operand::Primitive(get(field)))));
+        word(&format!("w{index}"), code.collect())
+    });
+    let image = seal_image_with_types(1, types, words.collect());
+    let program = ProductionProgram::load(&image, &default_registry()).expect("loads");
+    assert_eq!(program.code.prims.len(), 20_000);
+    assert_eq!(program.code.prim_index.len(), 20_000);
+
+    let long = "a".repeat(MAX_NAME_BYTES);
+    let types = Declarations::new(declare(&[(&long, &[("pack", &[])])])).expect("well formed");
+    let data_type = named(&long);
+    let DataType::Named(name) = &data_type else {
+        panic!("a declared type")
+    };
+    let mut known = KnownTypes::new(&types);
+    for _ in 0..3 {
+        assert!(known.fields(name, 0).is_some_and(<[_]>::is_empty));
+        assert!(known.fields(name, 1).is_none());
+    }
+    // One search for the name, however many values have it.
+    assert_eq!(known.found.len(), 1);
+}
+
 #[test]
 fn nodes_have_the_specified_encoding_and_json() {
     let types = node_types();
@@ -575,8 +662,8 @@ fn nodes_have_the_specified_encoding_and_json() {
         let whole = format!(r#"{{"kind":"literal","literal":{json}}}"#);
         let whole = parse_json(&whole).expect("JSON");
         assert_eq!(rendered_value(&value, &types), whole);
-        assert!(adapter_operand_value(&whole, &NO_TYPES, "value").is_err());
-        let read = adapter_operand_value(&whole, &types, "value").ok();
+        assert!(adapter_operand_value(&whole, &NO_TYPES, "value", 0).is_err());
+        let read = adapter_operand_value(&whole, &types, "value", 0).ok();
         assert_eq!(read, Some(value));
     }
 }
@@ -849,6 +936,39 @@ fn a_part_held_many_times_is_not_multiplied() {
     assert_eq!(shown, "data:too-large");
 }
 
+/// The same through sequences, whose items the conformance executor holds as
+/// they are: each level pushes one tree twice into a sequence and makes a tree
+/// of it, or puts one sequence twice into the next.
+#[test]
+fn a_part_held_many_times_in_sequences_is_not_multiplied() {
+    let tree = "dup prim:seq.empty[@Tree] swap prim:seq.push[@Tree] \
+                swap prim:seq.push[@Tree] pushi:0 swap prim:node.make[Tree,1] "
+        .repeat(60);
+    let main = format!(
+        "prim:node.make[Tree,0] {tree} prim:node.make[Tree,0] {tree} \
+         dup prim:seq.empty[@Tree] swap prim:seq.push[@Tree] dup prim:seq.concat[@Tree] \
+         pushi:1 pushi:2 prim:seq.slice[@Tree] pushi:0 pick:2 prim:seq.set[@Tree] \
+         pushi:0 prim:seq.at[@Tree] swap drop prim:eq[@Tree]"
+    );
+    let stack = run_nodes(&[], &main);
+    assert_eq!(stack, Ok(vec![Value::Bool(true)]));
+
+    // Sequences of sequences, as deep as a type goes.
+    let mut main = String::from("prim:seq.empty[Int] ");
+    let mut element = String::from("Seq(Int)");
+    for _ in 0..MAX_NESTING - 1 {
+        main.push_str(&format!(
+            "dup prim:seq.empty[{element}] swap prim:seq.push[{element}] \
+             swap prim:seq.push[{element}] "
+        ));
+        element = format!("Seq({element})");
+    }
+    main.push_str("dup prim:seq.len[");
+    main.push_str(&element["Seq(".len()..element.len() - 1]);
+    main.push_str("] swap drop");
+    assert_eq!(run_nodes(&[], &main), Ok(vec![Value::Int(2)]));
+}
+
 /// `request` for a program that declares the types of `node_types`.
 fn with_types(request: &str) -> String {
     let types = types_json(&node_types().0);
@@ -874,33 +994,133 @@ fn a_response_too_large_is_an_error() {
     assert_eq!(stack[0], rendered_value(&leaf(), &node_types()));
 }
 
-/// A literal nests as deep as `MAX_VALUE_NESTING` and no deeper, in an image,
-/// on an initial stack and in a request.
+/// Every byte of a response counts, not those of values alone: here the name
+/// of a type, which each value on the stack of each step repeats, and here the
+/// names of the words in the trace.
 #[test]
-fn a_literal_is_held_to_its_nesting() {
-    let types = node_types();
-    // Each node is two levels, the one at the end too.
-    let deepest = chain(&[0; MAX_VALUE_NESTING / 2 - 1]);
-    let deeper = chain(&[0; MAX_VALUE_NESTING / 2]);
-    let image = |value: &Value| {
-        let words = vec![word("main", vec![push(value.clone())])];
-        seal_image_with_types(1, types.clone(), words)
+fn the_names_in_a_response_count() {
+    let long = "a".repeat(60_000);
+    let types = declare(&[(&long, &[("pack", &[])])]);
+    let make = format!(r#"{{"op":"prim","primitive":"node.make[{long},0]"}}"#);
+    let request = |dups: usize| {
+        let code = format!("[{make}{}]", r#",{"op":"dup"}"#.repeat(dups));
+        let types = types_json(&types);
+        adapter_request("main", &code, 1000).replacen(
+            r#""entry":"#,
+            &format!(r#""types":{types},"entry":"#),
+            1,
+        )
     };
-    let good = image(&deepest);
-    assert_eq!(decode(&encode_image(&good)), Ok(good));
-    let too_deep = image(&deeper);
-    assert_eq!(validate_image(&too_deep), Err(VmError::NestingLimit));
-    assert_eq!(decode(&encode_image(&too_deep)), Err(VmError::NestingLimit));
-    let run = |value: &Value| run_nodes(core::slice::from_ref(value), "dup prim:eq[@Chain]");
-    assert_eq!(run(&deepest), Ok(vec![Value::Bool(true)]));
-    assert_eq!(run(&deeper), Err(VmError::NestingLimit));
+    let answer = vm_run(&request(30)).expect("small enough");
+    // 1 value after the first step, 2 after the second, and so on, and those
+    // left at the end.
+    assert!(answer.len() > 60_000 * (30 * 31 / 2 + 31));
+    assert!(answer.len() <= MAX_RESPONSE_BYTES);
+    for dups in [60, 900] {
+        let error = vm_run(&request(dups)).expect_err("too large");
+        assert_eq!(error.code, "output-too-large");
+    }
 
-    let request = |value: &Value| {
-        let literal = render_json(&rendered_value(value, &types));
-        let push = format!(r#"[{{"op":"push-literal","literal":{literal}}}]"#);
-        with_types(&nested_push_quote_request(MAX_NESTING, &push))
+    let entry = "b".repeat(300_000);
+    let run = |dups: usize| {
+        let code = format!(
+            r#"[{{"op":"push-literal","literal":{{"kind":"int","value":1}}}}{}]"#,
+            r#",{"op":"dup"}"#.repeat(dups)
+        );
+        vm_run(&adapter_request(&entry, &code, 1000))
     };
-    assert_eq!(vm_run(&request(&deepest)).err(), None);
-    let error = vm_run(&request(&deeper)).expect_err("too deep");
-    assert_eq!(error.code, "invalid-image");
+    assert!(run(20).is_ok());
+    assert_eq!(run(900).expect_err("too large").code, "output-too-large");
+}
+
+/// A value from outside nests as deep as `MAX_VALUE_NESTING` and no deeper, in
+/// an image, on an initial stack and in a request, on a small native stack.
+#[test]
+fn a_value_from_outside_is_held_to_its_nesting() {
+    on_stack_of(1024, || {
+        // Three levels for each: two for the node and one for the sequence.
+        const COUNT: usize = (MAX_VALUE_NESTING - 1) / 3;
+        assert_eq!(1 + 3 * COUNT, MAX_VALUE_NESTING);
+        let rose = named("Rose");
+        let roses = DataType::Seq(Arc::new(rose.clone()));
+        let types = declare(&[("Rose", &[("pack", &[("k", roses.clone())])])]);
+        let types = Declarations::new(types).expect("well formed");
+        let deepest = (0..COUNT).fold(seq_of(rose.clone(), vec![]), |kids, _| {
+            seq_of(rose.clone(), vec![node("Rose", 0, vec![kids])])
+        });
+        // One level more, and no other difference.
+        let deeper = seq_of(roses.clone(), vec![deepest.clone()]);
+
+        let image = |value: &Value| {
+            let words = vec![word("main", vec![push(value.clone())])];
+            seal_image_with_types(1, types.clone(), words)
+        };
+        let good = image(&deepest);
+        assert!(decode(&encode_image(&good)) == Ok(good));
+        let too_deep = image(&deeper);
+        assert_eq!(validate_image(&too_deep), Err(VmError::NestingLimit));
+        assert_eq!(
+            decode(&encode_image(&too_deep)).err(),
+            Some(VmError::NestingLimit)
+        );
+        // The reader stops there itself, before the value is checked.
+        for (value, data_type, read) in [
+            (&deepest, &roses, None),
+            (
+                &deeper,
+                &DataType::Seq(Arc::new(roses.clone())),
+                Some(VmError::NestingLimit),
+            ),
+        ] {
+            let mut bytes = Vec::new();
+            assert!(put_typed_data(&mut bytes, value, usize::MAX));
+            let mut reader = Reader::new(&bytes);
+            assert!(read_data_type(&mut reader).as_ref() == Ok(data_type));
+            assert_eq!(read_data(&mut reader, data_type, &types).err(), read);
+        }
+        let run = |value: &Value| {
+            let words = vec![word("main", vec![instruction(Op::Drop, None)])];
+            let image = seal_image_with_types(1, types.clone(), words);
+            let stack = vec![value.clone()];
+            execute_report_with_stack(&image, stack, 10, &default_registry()).err()
+        };
+        assert_eq!(run(&deepest), None);
+        assert_eq!(run(&deeper), Some(VmError::NestingLimit));
+
+        let roses = |outer: &str, end: &str| {
+            format!(
+                r#"{{"kind":"literal","literal":{{"type":"seq","element":"{outer}","value":{}{}{}{end}}}}}"#,
+                if end.is_empty() { "" } else { "[" },
+                r#"[{"k":"#.repeat(COUNT) + "[]",
+                "}]".repeat(COUNT)
+            )
+        };
+        let with = |program: &str, stack: &str| {
+            let types = types_json(&types.0);
+            let entry = format!(r#""types":{types},"entry":"#);
+            vm_run(
+                &nested_push_quote_request(MAX_NESTING, program)
+                    .replacen(r#""entry":"#, &entry, 1)
+                    .replacen(
+                        r#""initial_stack":[]"#,
+                        &format!(r#""initial_stack":[{stack}]"#),
+                        1,
+                    ),
+            )
+        };
+        let good = roses("@Rose", "");
+        let bad = roses("Seq(@Rose)", "]");
+        assert_eq!(with("[]", &good).err(), None);
+        let error = with("[]", &bad).expect_err("too deep");
+        assert_eq!(error.code, "depth-limit");
+        let message = "request.initial_stack: a value nests deeper than 100000 levels";
+        assert_eq!(error.message, message);
+        let literal = format!(r#"{{"op":"push-literal","literal":{bad}}}"#);
+        let value = parse_json(&literal).expect("JSON");
+        let error = adapter_instruction(&value, &types, "code", 0).expect_err("too deep");
+        assert_eq!(
+            error.message,
+            "code: a value nests deeper than 100000 levels"
+        );
+    });
 }

@@ -129,9 +129,10 @@ private def hexBytes (context : String) (text : String) : Except String ByteArra
   pure ⟨← go text.toList #[]⟩
 
 /-- A data value in its portable form, as a target value. Its integers must be
-`i64`. -/
+`i64`, and it may not nest too deep. -/
 private def decodeLiteral (decls : Firth.Interpreter.Decls) (context : String) (json : Json) : Except String Value := do
   let literal ← Firth.Agent.decodeLiteral decls context json
+  if let some error := Firth.Agent.tooDeep? context literal then err error
   if !literal.inRange then err s!"{context}: integer outside the signed 64-bit range"
   pure (writeLiteral literal)
 
@@ -435,6 +436,29 @@ private def stackValueJson (decls : Firth.Interpreter.Decls) : Value → Json
       jsonObject (header ++ quotationMembers decls code captures consumed)
   | .world _ => jsonObject [("kind", "world")]
 
+mutual
+  /-- What is left of `left` bytes after a value is written out, or `none` if
+  it takes more (`Firth.Agent.boundedResponse`). Its literals and the names in
+  its code count whole, and the rest as less than it is written with. -/
+  private partial def takeValue (decls : Firth.Interpreter.Decls) (left : Nat) (value : Value) : Option Nat := do
+    let left ← Firth.Agent.takeBytes 14 left
+    match value with
+    | .data literal => Firth.Agent.takeLiteral decls literal left
+    | .bytes value | .primitiveValue _ value => Firth.Agent.takeBytes (2 * value.size) left
+    | .quotation code captures _ => captures.foldlM (takeValue decls) (← code.foldlM (takeInstruction decls) left)
+    | .int _ | .bool _ | .world _ => pure left
+
+  private partial def takeInstruction (decls : Firth.Interpreter.Decls) (left : Nat) (code : Instruction) :
+      Option Nat := do
+    let left ← Firth.Agent.takeBytes 11 left
+    match code with
+    | .pushLiteral value => takeValue decls left value
+    | .pushQuote code captures consumed => takeValue decls left (.quotation code captures consumed)
+    | .callWord name => Firth.Agent.takeBytes name.utf8ByteSize left
+    | .prim key => Firth.Agent.takeBytes key.render.utf8ByteSize left
+    | _ => pure left
+end
+
 /-- The cost report: the VM's `steps`, `total` and `kernel`, then the split
 by kind the semantics keeps. -/
 private def costJson (cost : Cost) : Json :=
@@ -444,8 +468,8 @@ private def costJson (cost : Cost) : Json :=
 
 /-- The observation of one run. `unsupported` is its own status. -/
 private def observation (decls : Firth.Interpreter.Decls) (requestId status : String) (stack : List Value) (cost : Cost)
-    (trap subcode : Json) (worlds : List Firth.World.State) : String :=
-  (jsonObject [("request_id", requestId), ("status", status),
+    (trap subcode : Json) (worlds : List Firth.World.State) : Except String String :=
+  Firth.Agent.boundedResponse (fun left => stack.foldlM (takeValue decls) left) fun _ => (jsonObject [("request_id", requestId), ("status", status),
     ("stack", Json.arr ((stack.reverse.map (stackValueJson decls)).toArray)),
     ("cost", costJson cost), ("trap", trap), ("trap_subcode", subcode),
     ("world_observation",
@@ -456,11 +480,11 @@ the stack top first; the response lists it bottom to top, as the VM does. -/
 def runDecoded (request : Request) : Except String String :=
   match execute request.decls request.image request.entry request.stack request.fuel with
   | .halted stack machine =>
-      pure (observation request.decls request.requestId "success" stack machine.cost Json.null Json.null
+      (observation request.decls request.requestId "success" stack machine.cost Json.null Json.null
         (stackWorlds stack))
   | .trapped trap machine =>
       let status := if trap == .unsupported then "unsupported" else "trap"
-      pure (observation request.decls request.requestId status machine.stack machine.cost
+      (observation request.decls request.requestId status machine.stack machine.cost
         (Json.str trap.code) (Json.str trap.subcode) (machineWorlds machine))
   | .outOfBound _ => err "internal: the run exceeded its proved step bound"
 
@@ -480,7 +504,7 @@ def runRequest (input : String) : Except String String := do
 
 /-- Renders a refusal in the shape the other adapters use. -/
 def errorJson (message : String) : String :=
-  (jsonObject [("status", "error"), ("error", message)]).compress
+  (jsonObject (Firth.Agent.errorMembers message)).compress
 
 /-- The executable entry point: one request on stdin, one response on stdout. -/
 def main (args : List String) : IO Unit := do

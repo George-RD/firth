@@ -348,22 +348,28 @@ class LiveAgreement(unittest.TestCase):
                 self.assertEqual(json.loads(done.stdout)["trap"], "unknown-primitive")
 
     def test_the_runners_hold_a_value_as_deep_as_the_fuel_allows(self) -> None:
-        """A word that wraps a value in one more node and calls itself makes a
-        level every two steps, 500,000 of them within the largest budget. The
+        """A word that wraps a value in thousands of nodes and calls itself makes
+        nearly a level a step, 999,750 of them within the largest budget. The
         Lean functions over a value recurse into it, which the 1 GiB that Lean
         gives the thread of `main` holds and 8 MiB does not."""
         def item(kind: str) -> dict:
             return {"row_variables": ["r"], "output": {"row": "r", "items": [chain]},
                     "input": {"row": "r", "items": [chain] if kind == "grow" else []}}
 
-        def make(case: int) -> list[dict]:
-            return [{"kind": "prim", "name": f"node.make[Chain,{case}]"}, {"kind": "word", "name": "grow"}]
+        def make(case: int, times: int = 1) -> list[dict]:
+            return ([{"kind": "prim", "name": f"node.make[Chain,{case}]"}] * times
+                    + [{"kind": "word", "name": "grow"}])
 
+        # Two steps for `main`, then one call for each 4000 links.
+        GROW = 4000
+        calls, last = divmod(gate.MAX_FUEL - 2, GROW + 1)
+        links = calls * GROW + last
+        self.assertEqual(links, 999_749)
         chain = {"kind": "base", "name": "@Chain", "usage": "many"}
         types = [{"name": "Chain", "cases": [
             {"name": "end", "fields": []}, {"name": "link", "fields": [{"name": "next", "type": "@Chain"}]}]}]
         checked = {"checking_state": "checked", "proof_state": "available"}
-        words = {"main": {**checked, "program": make(0)}, "grow": {**checked, "program": make(1)}}
+        words = {"main": {**checked, "program": make(0)}, "grow": {**checked, "program": make(1, GROW)}}
         common = {"request_id": "p", "gamma_version": gate.GAMMA_VERSION}
         with tempfile.TemporaryDirectory() as directory:
             compiled = gate.adapter([str(gate.LEAN_BIN / "firthCompile")], {
@@ -385,10 +391,104 @@ class LiveAgreement(unittest.TestCase):
                     output = gate.run([str(command)], cwd=Path(directory), stdin=json.dumps(request),
                                       timeout=gate.ADAPTER_TIMEOUT_SECONDS)
                     self.assertIn('"trap":"fuel-exhausted"', output)
-                    self.assertIn('{"link":{"next":' * 499_999 + '{"end":{}}', output)
+                    self.assertIn('{"link":{"next":' * links + '{"end":{}}', output)
                     with self.assertRaises(gate.GateError) as caught:
                         gate.adapter([str(command)], request, Path(directory), "deep")
                     self.assertIn("deep: response is not JSON", str(caught.exception))
+
+    def hosts(self, directory: str, types: list[dict], program: list[dict], stack: list[dict],
+              item: str, outputs: int) -> list[tuple[str, int, str]]:
+        """Each executor's name, exit status and output for `program` on `stack`."""
+        import subprocess
+        row = {"row": "r", "items": [{"kind": "base", "name": item, "usage": "many"}]}
+        checked = {"checking_state": "checked", "proof_state": "available", "program": program}
+        common = {"request_id": "p", "gamma_version": gate.GAMMA_VERSION}
+        compiled = gate.adapter([str(gate.LEAN_BIN / "firthCompile")], {
+            **common, "entry": "main", "target_version": gate.TARGET_VERSION, "types": types,
+            "checked_words": [{"name": "main", **checked}],
+            "erased_word_types": [{"word": "main", "type": {
+                "row_variables": ["r"], "input": row if stack else {"row": "r", "items": []},
+                "output": {"row": "r", "items": row["items"] * outputs}}}]},
+            Path(directory), "bounds")
+        target = {"target_program": compiled["target_program"],
+                  "image": {"image_version": 1, "gamma_version": gate.TARGET_GAMMA_VERSION}}
+        kernel = {"checked_kernel": {**checked, "gamma_version": gate.GAMMA_VERSION},
+                  "dictionary": {}, "types": types}
+        answers = []
+        for name, command, request in (
+                ("VM", [str(gate.VM_BINARY), "vm-run"], target),
+                ("production", [str(gate.VM_BINARY), "vm-run"], {**target, "executor": "production"}),
+                ("target", [str(BINARIES[0])], target),
+                ("reference", [str(gate.LEAN_BIN / "firthReferenceRun")], kernel)):
+            done = subprocess.run(command, input=json.dumps({
+                **common, **request, "initial_stack": stack, "fuel": 100_000}),
+                text=True, capture_output=True, check=False, timeout=gate.ADAPTER_TIMEOUT_SECONDS)
+            answers.append((name, done.returncode, done.stdout + done.stderr))
+        return answers
+
+    CHAIN = [{"name": "Chain", "cases": [
+        {"name": "end", "fields": []}, {"name": "link", "fields": [{"name": "next", "type": "@Chain"}]}]}]
+
+    def test_every_executor_takes_the_same_starting_values(self) -> None:
+        """49,999 links and their end nest 100,000 levels, a node two."""
+        def chain(links: int) -> str:
+            return '{"link":{"next":' * links + '{"end":{}}' + "}}" * links
+
+        # `json.dumps` would recurse over the value.
+        real = json.dumps
+        with tempfile.TemporaryDirectory() as directory:
+            for links in (49_999, 50_000):
+                stack = [{"kind": "literal", "literal": {"type": "node", "name": "Chain", "value": "CHAIN"}}]
+                with patch.object(json, "dumps", lambda value, **options: real(value, **options).replace(
+                        '"CHAIN"', chain(links))):
+                    answers = self.hosts(directory, self.CHAIN, [], stack, "@Chain", 1)
+                for name, status, output in answers:
+                    with self.subTest(links=links, executor=name):
+                        if links == 49_999:
+                            self.assertEqual(status, 0, output[:300])
+                            self.assertIn(chain(links), output)
+                        else:
+                            self.assertEqual(status, 1, output[:300])
+                            self.assertIn("request.initial_stack: a value nests deeper than 100000 levels",
+                                          output)
+
+    def test_no_executor_answers_past_the_limit(self) -> None:
+        """An answer over 64 MiB is refused in one way, before it is built: 40
+        steps make a tree of 2^40 leaves out of 40 shared ones."""
+        tree = [{"name": "Tree", "cases": [{"name": "leaf", "fields": []}, {"name": "two", "fields": [
+            {"name": "a", "type": "@Tree"}, {"name": "b", "type": "@Tree"}]}]}]
+        text = [{"kind": "lit", "value": {"type": "text", "value": "a" * 100_000}}]
+        dup = {"kind": "dup"}
+        leaf, two = ({"kind": "prim", "name": f"node.make[Tree,{case}]"} for case in (0, 1))
+        with tempfile.TemporaryDirectory() as directory:
+            for label, types, program, item, outputs, status in (
+                    ("20 texts", self.CHAIN, text + [dup] * 19, "Text", 20, 0),
+                    ("700 texts", self.CHAIN, text + [dup] * 699, "Text", 700, 1),
+                    ("a tree", tree, [leaf] + [dup, two] * 40, "@Tree", 1, 1)):
+                for name, found, output in self.hosts(directory, types, program, [], item, outputs):
+                    with self.subTest(program=label, executor=name):
+                        self.assertEqual(found, status, output[:300])
+                        if status:
+                            self.assertIn('"code":"output-too-large"', output)
+                            self.assertIn("the response is larger than 67108864 bytes", output)
+
+    def test_neither_host_takes_types_out_of_order(self) -> None:
+        import subprocess
+        types = [{"name": name, "cases": [{"name": "c", "fields": []}]} for name in ("A", "B")]
+        digest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        for command in ([str(BINARIES[0])], [str(gate.VM_BINARY), "vm-run"]):
+            for order, status in ((types, 0), (types[::-1], 1)):
+                request = {"request_id": "p", "gamma_version": gate.GAMMA_VERSION, "fuel": 10,
+                           "initial_stack": [],
+                           "image": {"image_version": 1, "gamma_version": gate.TARGET_GAMMA_VERSION},
+                           "target_program": {"format_version": 1, "entry": "w", "types": order, "words": [{
+                               "name": "w", "erased_word_type": "(--)", "code": [], "body_digest": digest,
+                               "kernel_evidence_digest": digest, "refinement_evidence_digest": digest,
+                               "generation": 0}]}}
+                done = subprocess.run(command, input=json.dumps(request), text=True, capture_output=True,
+                                      check=False, timeout=gate.ADAPTER_TIMEOUT_SECONDS)
+                with self.subTest(command=command[0], status=status):
+                    self.assertEqual(done.returncode, status, done.stderr + done.stdout)
 
     def test_the_runner_refuses_every_other_registry(self) -> None:
         import subprocess

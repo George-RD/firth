@@ -117,7 +117,12 @@ ys seq.concat[T]` has the items of `xs` followed by those of `ys`.
 one of a program that declares none is `standardGamma []`). A declaration is a
 name and its cases, a case a name and its fields, a field a name and a data
 type. It has no parameters: each instance of a generic type is a declared type
-of its own, such as `Pair(Int,Text)`. A type may name itself. A node has the
+of its own, such as `Pair(Int,Text)`. A set of declarations is well formed when
+its names are distinct and spelled as names, each type has a case, and each
+field's type is declared and not nested too deep (`dec.declared-data` 1.6,
+`Decls.fault?`); every host refuses any other. A type may name itself, even so
+that it has no finite value, and the theorems hold for every `decls`, well
+formed or not. A node has the
 type `@N` when `N` is declared, has the case, and each field has the type
 declared for it. For a declared `N` with a case `c` whose fields have the types
 `F₀ … Fₙ` there are these primitives. `node.make[N,c] : F₀ … Fₙ → @N` makes the

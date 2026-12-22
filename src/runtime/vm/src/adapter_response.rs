@@ -19,17 +19,19 @@ fn text_json(bytes: &[u8]) -> Json {
     }
 }
 
-/// The most bytes of data values one response holds. A value that a program
-/// made can hold one part so many times that writing it out would take more
-/// than any memory, and a trace shows the stack before every step.
-const MAX_RENDERED_DATA: usize = 64 << 20;
+/// The most bytes one response has. A value that a program made can hold one
+/// part so many times that writing it out would take more than any memory, and
+/// a trace shows the stack before every step.
+pub const MAX_RESPONSE_BYTES: usize = 64 << 20;
 
 /// What a response is rendered with.
 struct Rendering<'a> {
     registry: &'a PrimitiveRegistry,
     types: &'a Declarations,
-    /// The bytes of `MAX_RENDERED_DATA` that are left, or `None` once they did
-    /// not suffice, and the response is an error.
+    /// The bytes of `MAX_RESPONSE_BYTES` that are left, or `None` once they did
+    /// not suffice, and the response is an error. Each part takes no more than
+    /// it is written with, before it is built, and `vm_run` counts the whole
+    /// response in the end: this keeps what is built within a few times that.
     left: core::cell::Cell<Option<usize>>,
 }
 
@@ -38,8 +40,15 @@ impl<'a> Rendering<'a> {
         Self {
             registry,
             types,
-            left: core::cell::Cell::new(Some(MAX_RENDERED_DATA)),
+            left: core::cell::Cell::new(Some(MAX_RESPONSE_BYTES)),
         }
+    }
+
+    /// Takes `bytes` from what is left, and says whether they sufficed.
+    fn take(&self, bytes: usize) -> bool {
+        let left = self.left.get().and_then(|left| left.checked_sub(bytes));
+        self.left.set(left);
+        left.is_some()
     }
 
     /// A data value where its type is known from the outside: a number, a
@@ -68,6 +77,7 @@ fn write_data(out: &mut String, value: &Value, types: &Declarations, limit: usiz
         first: bool,
         end: &'static str,
     }
+    let mut known = KnownTypes::new(types);
     let mut open: Vec<Open<'_>> = Vec::new();
     let mut value = value;
     loop {
@@ -93,7 +103,7 @@ fn write_data(out: &mut String, value: &Value, types: &Declarations, limit: usiz
                 });
             }
             View::Node(name, case, fields) => {
-                let cases = types.cases(name).unwrap_or_default();
+                let cases = known.cases(name).unwrap_or_default();
                 // A node on a stack is of a declared case, so there is one.
                 if let Some(own) = cases.get(case as usize) {
                     out.push('{');
@@ -140,6 +150,17 @@ fn write_data(out: &mut String, value: &Value, types: &Declarations, limit: usiz
 /// A data value with its type, as the portable literal both hosts report
 /// (`adapter_literal` reads it back).
 fn literal_json(kind: &str, value: &Value, rendering: &Rendering<'_>) -> Json {
+    let named = match value {
+        Value::Seq(SeqValue::Items { element, .. }) => match innermost(element) {
+            DataType::Named(name) => name.len(),
+            _ => 0,
+        },
+        Value::Node(node) => node.name().len(),
+        _ => 0,
+    };
+    if !rendering.take(named) {
+        return Json::Null;
+    }
     let mut members = vec![(String::from("type"), Json::Str(String::from(kind)))];
     match value {
         Value::Seq(SeqValue::Items { element, .. }) => {
@@ -159,6 +180,17 @@ fn literal_json(kind: &str, value: &Value, rendering: &Rendering<'_>) -> Json {
     ])
 }
 
+/// What a value is written with at least, besides its literal, code and
+/// captures: `{"kind":"int"}`, and two digits for each byte.
+fn least_bytes(value: &Value) -> usize {
+    match value {
+        Value::Bytes(bytes) | Value::PrimitiveValue { bytes, .. } => {
+            bytes.len().saturating_mul(2).saturating_add(14)
+        }
+        _ => 14,
+    }
+}
+
 /// `literal_json` of a unit, a text, a sequence or a node, which an operand and a
 /// stack value show alike.
 fn boxed_literal_json(value: &Value, rendering: &Rendering<'_>) -> Option<Json> {
@@ -175,6 +207,9 @@ fn boxed_literal_json(value: &Value, rendering: &Rendering<'_>) -> Option<Json> 
 }
 
 fn value_json(value: &Value, rendering: &Rendering<'_>) -> Json {
+    if !rendering.take(least_bytes(value)) {
+        return Json::Null;
+    }
     if let Some(literal) = boxed_literal_json(value, rendering) {
         return literal;
     }
@@ -230,6 +265,9 @@ fn value_json(value: &Value, rendering: &Rendering<'_>) -> Json {
 /// One value in the request operand grammar (`adapter_operand_value`), so a
 /// reported quotation body can be fed back to the adapter unchanged.
 fn operand_value_json(value: &Value, rendering: &Rendering<'_>) -> Json {
+    if !rendering.take(least_bytes(value)) {
+        return Json::Null;
+    }
     if let Some(literal) = boxed_literal_json(value, rendering) {
         return literal;
     }
@@ -298,6 +336,21 @@ fn consumed_json(consumed: &[bool]) -> Json {
 /// One instruction in the request grammar (`adapter_instruction`).
 fn instruction_json(instruction: &Instruction, rendering: &Rendering<'_>) -> Json {
     let op = |name: &str| (String::from("op"), Json::Str(String::from(name)));
+    let named = match instruction.operand.as_ref() {
+        Some(Operand::Word(name)) => name.len(),
+        Some(Operand::Primitive(PrimKey::Node(_, name, _) | PrimKey::CaseOf(name))) => name.len(),
+        Some(Operand::Primitive(PrimKey::Eq(data_type) | PrimKey::Seq(_, data_type))) => {
+            match innermost(data_type) {
+                DataType::Named(name) => name.len(),
+                _ => 0,
+            }
+        }
+        _ => 0,
+    };
+    // `{"op":"if"}`.
+    if !rendering.take(named.saturating_add(11)) {
+        return Json::Null;
+    }
     match (instruction.op, instruction.operand.as_ref()) {
         (Op::PushLiteral, Some(Operand::Literal(value))) => Json::Object(vec![
             op("push-literal"),
@@ -394,6 +447,10 @@ fn frame_slots_json(values: &[Value], consumed: &[bool], rendering: &Rendering<'
 /// One administrative frame with every field `target-spec.md` §4 requires of
 /// a residual configuration.
 fn frame_json(frame: &FrameTrace, rendering: &Rendering<'_>) -> Json {
+    // The names of the members and the digest are more than this.
+    if !rendering.take(frame.word.len().saturating_add(100)) {
+        return Json::Null;
+    }
     Json::Object(vec![
         (String::from("word"), Json::Str(frame.word.clone())),
         (String::from("pc"), Json::Int(frame.pc as i64)),
@@ -431,6 +488,10 @@ fn trace_json(trace: &[TraceEvent], rendering: &Rendering<'_>) -> Json {
             .iter()
             .enumerate()
             .map(|(index, event)| {
+                // The names of the members alone are more than this.
+                if !rendering.take(event.word.len().saturating_add(80)) {
+                    return Json::Null;
+                }
                 Json::Object(vec![
                     (String::from("index"), Json::Int(index as i64)),
                     (String::from("word"), Json::Str(event.word.clone())),
@@ -615,8 +676,9 @@ fn production_json(
 }
 
 /// Runs one decoded request and renders its `firth.observation.v1` response,
-/// or, for a production request, the production response. A response with more
-/// than `MAX_RENDERED_DATA` bytes of data is refused.
+/// or, for a production request, the production response. `vm_run` refuses one
+/// of more than `MAX_RESPONSE_BYTES`; one that is larger by far is refused
+/// here, before it is built.
 pub fn run_vm_request(
     request: &VmRunRequest,
     registry: &PrimitiveRegistry,
@@ -624,12 +686,16 @@ pub fn run_vm_request(
     let rendering = Rendering::new(registry, &request.image.types);
     let response = respond(request, &rendering);
     if rendering.left.get().is_none() {
-        return Err(AdapterError::new(
-            "output-too-large",
-            "the values of the response are larger than it may be",
-        ));
+        return Err(too_large());
     }
     Ok(response)
+}
+
+fn too_large() -> AdapterError {
+    AdapterError::new(
+        "output-too-large",
+        &alloc::format!("the response is larger than {MAX_RESPONSE_BYTES} bytes"),
+    )
 }
 
 fn respond(request: &VmRunRequest, rendering: &Rendering<'_>) -> Json {
@@ -692,7 +758,11 @@ fn respond(request: &VmRunRequest, rendering: &Rendering<'_>) -> Json {
 /// The whole `firth.vm-run.v2` adapter: request bytes in, response bytes out.
 pub fn vm_run(input: &str) -> Result<String, AdapterError> {
     let request = decode_vm_run_request(input)?;
-    Ok(render_json(&run_vm_request(&request, &default_registry())?))
+    let response = render_json(&run_vm_request(&request, &default_registry())?);
+    if response.len() > MAX_RESPONSE_BYTES {
+        return Err(too_large());
+    }
+    Ok(response)
 }
 
 /// The adapter on raw bytes: an input over `MAX_INPUT_BYTES` is refused as

@@ -1916,6 +1916,61 @@ private def dataValues (counter : IO.Ref Nat) : IO Unit := do
      | .ok _ => false)
     (match wrong with | .ok _ => "accepted" | .error error => error)
 
+/-- Values from outside and answers at their bounds. A value can nest as deep as
+its numbers of links, so reading one back must not write out the path at each
+level: at 60,000 links that took more memory than a machine has. -/
+private def valueBounds (counter : IO.Ref Nat) : IO Unit := do
+  let decls : Interpreter.Decls :=
+    [⟨"Chain", [⟨"end", []⟩, ⟨"link", [("next", .named "Chain")]⟩]⟩, ⟨"Raw", [⟨"raw", [("bytes", .seq .int)]⟩]⟩]
+  let chain (links : Nat) (last : Interpreter.Literal) : Interpreter.Literal :=
+    (List.range links).foldl (fun inner _ => .node "Chain" 1 [inner]) last
+  let stop : Interpreter.Literal := .node "Chain" 0 []
+  let expect (name : String) (read : Except String Interpreter.Literal) (value : Except String Interpreter.Literal) :=
+    expectThat counter s!"value bounds: {name}"
+      (match read, value with | .ok read, .ok value => read == value | .error read, .error value => read == value | _, _ => false)
+      (match read with | .error error => (error.take 300).toString | .ok _ => "another value")
+  -- A value that a run made is read back at any depth.
+  let long := chain 60000 stop
+  expect "60,000 links are read back" (Firth.Agent.decodeLiteral decls "v" (Firth.Agent.literalJson decls long)) (.ok long)
+  -- The path is still in an error, whole.
+  let path (links : Nat) := String.join (List.replicate links ".link.next")
+  let broken (links : Nat) := Firth.Agent.dataJson decls (chain links (.node "Chain" 1 [.int 5]))
+  expect "an error far inside a value has its path"
+    (Firth.Agent.decodeData decls "v" (.named "Chain") (broken 1000))
+    (.error s!"v{path 1001}: expected an object with one case of Chain: end, link")
+  -- From outside, 49,999 links and their end are 100,000 levels.
+  let plain (links : Nat) :=
+    Firth.Agent.readPlainData decls "v" (Firth.Agent.dataJson decls (chain links stop)) (some (.named "Chain"))
+  expect "a value a person wrote may nest 100,000 levels" (plain 49999) (.ok (chain 49999 stop))
+  expect "and no deeper" (plain 50000) (.error "v: a value nests deeper than 100000 levels")
+  -- What is counted is never more than is written, and most of it.
+  let raw : Interpreter.Literal := .node "Raw" 0 [.seq .int [.int 1, .int (-20)]]
+  for (name, value) in [("a list", chain 100 stop), ("a record", raw), ("texts", .seq .text [.text [104, 105], .text []]),
+      ("rows", .seq (.seq .bool) [.seq .bool [.bool true, .bool false], .seq .bool []])] do
+    let written := (Firth.Agent.literalJson decls value).compress.utf8ByteSize
+    let left := Firth.Agent.takeLiteral decls value written
+    expectThat counter s!"value bounds: {name} counts as at least half of what is written"
+      (left.any (2 * · ≤ written)) s!"{written} written, {left} left"
+  expectThat counter "value bounds: a value of more than the limit is not counted to its end"
+    ((Firth.Agent.takeLiteral decls ((List.range 60).foldl (fun inner _ => .seq .int [inner, inner]) (.seq .int []))
+      Firth.Agent.maxResponseBytes).isNone)
+  -- `{"bytes": [...]}` is a text only where every item is a byte, and the type
+  -- at its position decides before its form does.
+  let elaboration := Json.mkObj [("types", Json.arr (Firth.Agent.typesJson decls)),
+    ("erased_word_types", ← IO.ofExcept (Json.parse ("[{\"word\":\"w\",\"type\":{\"input\":{\"row\":null,\"items\":" ++
+      "[{\"kind\":\"base\",\"name\":\"@Raw\",\"usage\":\"many\"}]}}}]")))]
+  for text in ["[{\"bytes\":[1000]}]", "[{\"bytes\":[-1]}]", "[{\"bytes\":[65]}]", "[{\"bytes\":[]}]"] do
+    let given ← IO.ofExcept (Json.parse text)
+    expectThat counter s!"value bounds: {text} may be a record" ((Pipeline.checkValues given).toBool)
+    let read := Pipeline.startingValues elaboration "w" given
+    expectThat counter s!"value bounds: {text} is a record where one is declared"
+      (match read with
+       | .ok [value] => value.compress ==
+           "{\"kind\":\"literal\",\"literal\":{\"name\":\"Raw\",\"type\":\"node\",\"value\":" ++
+             ((text.drop 1).dropEnd 1).toString ++ "}}"
+       | _ => false)
+      (match read with | .ok values => (Json.arr values.toArray).compress | .error error => error)
+
 /-- The kernel programs of `examples/kernel`, whose values have types that no
 source text can name yet: each case compiled, run on the three executors and
 compared with the result written by hand in the file. Planted: an expected
@@ -2091,6 +2146,7 @@ def main (args : List String) : IO UInt32 := do
   let counter ← failures
   longRuns counter
   dataValues counter
+  valueBounds counter
   kernelExamples counter
   diagnosticTexts counter
   generics counter

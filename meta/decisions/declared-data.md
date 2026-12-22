@@ -62,8 +62,9 @@ kernel, the compiler and the VM share.
    type, and the image digest covers it. A patch of a running image cannot
    change it.
 5. **Order.** The order of the types means nothing. The compiler writes them
-   to the image sorted by the bytes of their names, and the VM refuses any
-   other order, so an image has one encoding. The order of the cases and of
+   to the image sorted by the bytes of their names, and the VM and the
+   Lean target runner refuse any other order, in an image and in the target
+   program of a request, so an image has one encoding. The order of the cases and of
    the fields is the source's: a key names both by index.
 6. **Well formed.** `Decls.fault?` gives the first rule a set breaks:
    - no type is declared twice, and each name is the canonical name of a
@@ -72,7 +73,12 @@ kernel, the compiler and the VM share.
    - the cases of a type, and the fields of a case, have names that differ,
      each a letter and then letters, digits, `-`, `?` and `!`;
    - every declared type a field names, also inside `Seq(...)`, is in the set;
-   - the type of a field nests at most 32 deep, as in a key.
+   - the type of a field nests at most 32 deep, as in a key, where the
+     parentheses in a declared name count too;
+   - the name of a type, a case or a field is at most 65,536 bytes, since an
+     answer repeats a type's name with each value of it. The elaborator lets a
+     type have 1,024 parts, so a name reaches this only if its parts are 63
+     bytes long on average, and the elaborator refuses one that does.
 
    The elaborator emits only such sets. The reference runner, the compiler and
    the VM's decoder each check, since a request or an image can be hostile. A
