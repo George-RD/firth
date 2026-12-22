@@ -79,7 +79,7 @@ COMPOSE
 QUOTE
 IF
 CALL_WORD    Name
-PRIM         PrimitiveId
+PRIM         PrimKey
 PICK         depth
 ROLL         depth
 ```
@@ -118,10 +118,10 @@ sequence.
 | `quote` | `QUOTE` | Quotes the top value as a one-slot capture and `PUSH_CAPTURE 0`; moves ownership as specified by the kernel. |
 | `if` | `IF` | Consumes `Bool` and two equal-effect quotations, running the selected one. |
 | `w` | `CALL_WORD name(w)` | Resolves and runs the current definition of `w`. |
-| `prim π` | `PRIM id(π)` | Applies deterministic `delta_pi` from `Gamma`, or calls the host once for an I/O primitive. |
+| `prim π` | `PRIM key(π)` | Applies deterministic `delta_pi` from `Gamma`, or calls the host once for an I/O primitive. |
 
 The default registry is target Gamma version 13 (adapter `gamma_version` "0.13").
-Version 1 (adapter "0.1") had `addInt` as its only pure primitive, version 2
+Version 1 (adapter "0.1") had integer addition as its only pure primitive, version 2
 ("0.2") added the other arithmetic and comparison primitives, version 3
 ("0.3") added sequences, version 4 made kernel integers signed, version 5
 added the Boolean `and`, `or` and `not`, version 6 added Euclidean
@@ -136,7 +136,35 @@ so that a request or image tagged for the unbounded reference is refused.
 Version 11 removed `makeWorld` and `consumeWorld`, which no source program
 could name (`dec.world-primitives`). Value tag 1 stays registered as an opaque
 linear value that no primitive makes or takes. Version 12 added the eight I/O
-primitives (`dec.vm-host-interface`).
+primitives (`dec.vm-host-interface`). Version 13 names a primitive by a
+structured key in place of a flat name (`dec.primitive-keys`); no
+primitive's result changed.
+
+The operand of `PRIM` is a string: the one spelling of a primitive key.
+
+```text
+key  ::= "int." ("add" | "sub" | "mul" | "div" | "mod")
+       | "cmp." ("lt" | "le" | "gt" | "ge")
+       | "bool." ("and" | "or" | "not")
+       | "eq[" T "]"
+       | "seq." ("empty" | "len" | "at" | "set" | "push" | "slice" | "concat") "[" T "]"
+       | "text." ("len" | "at" | "slice" | "concat" | "lt" | "to-bytes" | "from-bytes")
+       | "node.make[" N "," c "]" | "node.get[" N "," c "," i "]"
+       | "node.put[" N "," c "," i "]" | "node.case[" N "]"
+       | "io." ("read-line" | "read-all" | "write-out" | "write-err"
+                | "arg-count" | "arg" | "read-file" | "write-file")
+T    ::= "Int" | "Bool" | "Unit" | "Text" | "Seq(" T ")" | "@" N
+N    ::= name | name "(" T { "," T } ")"
+name ::= an ASCII letter, then ASCII letters, digits, "-", "?", "!" and "."
+c, i ::= a decimal number below 2^32, with no leading zero
+```
+
+There are no spaces, and parentheses nest at most 32 deep. Any other operand
+is a `malformed-instruction`, refused when the image is decoded and, in an
+adapter request, as an `invalid-request`. A key the registry does not have is
+well formed and an `unknown-primitive`. The grammar already has the keys of
+`todo.first-class-data`; the registry has only those in the tables below.
+
 Changing the registry bumps both versions, so an image or request tagged with an older
 registry is refused rather than run under a different one. The pure
 primitives of the default registry act on signed kernel integers, carried as
@@ -144,37 +172,37 @@ target `i64` values:
 
 | Source | Target | Effect |
 | --- | --- | --- |
-| `prim +` | `PRIM addInt` | `Int Int -- Int`; a result past `i64` is a `primitive-fault`. |
-| `prim -` | `PRIM subInt` | `Int Int -- Int`; a result past `i64` is a `primitive-fault`. |
-| `prim *` | `PRIM mulInt` | `Int Int -- Int`; a result past `i64` is a `primitive-fault`. |
-| `prim div` | `PRIM divInt` | `Int Int -- Int`; the Euclidean quotient `q` of `a b` (`a = b*q + r`, `0 <= r < abs(b)`), as Lean's `Int./`. A zero divisor, and `i64::MIN -1` (quotient past `i64`), are a `primitive-fault`. |
-| `prim mod` | `PRIM modInt` | `Int Int -- Int`; the Euclidean remainder `r`, never negative, as Lean's `Int.%`. A zero divisor is a `primitive-fault`; `i64::MIN -1` gives `0`. |
-| `prim <` | `PRIM ltInt` | `Int Int -- Bool`. |
-| `prim =` | `PRIM eqInt` | `Int Int -- Bool`. |
-| `prim <=` | `PRIM leInt` | `Int Int -- Bool`; for `a b`, whether `a` is at most `b`. |
-| `prim >` | `PRIM gtInt` | `Int Int -- Bool`; for `a b`, whether `a` is greater than `b`. |
-| `prim >=` | `PRIM geInt` | `Int Int -- Bool`; for `a b`, whether `a` is at least `b`. |
-| `prim and` | `PRIM andBool` | `Bool Bool -- Bool`. |
-| `prim or` | `PRIM orBool` | `Bool Bool -- Bool`. |
-| `prim not` | `PRIM notBool` | `Bool -- Bool`. |
-| `prim seq-int.empty` | `PRIM intSeqEmpty` | `-- Seq Int`. |
-| `prim seq-int.len` | `PRIM intSeqLen` | `Seq Int -- Int`; a length not below 2^63 is a `primitive-fault`. |
-| `prim seq-int.at` | `PRIM intSeqAt` | `Seq Int Int -- Int`; a negative index, or one at or past the length, is a `primitive-fault`. |
-| `prim seq-int.push` | `PRIM intSeqPush` | `Seq Int Int -- Seq Int`; appends at the end. |
-| `prim seq-int.set` | `PRIM intSeqSet` | `Seq Int Int Int -- Seq Int`; for `xs i v`, `xs` with element `i` replaced by `v`, the length unchanged. A negative index, or one at or past the length, is a `primitive-fault`. |
-| `prim seq-bool.empty` | `PRIM boolSeqEmpty` | `-- Seq Bool`. |
-| `prim seq-bool.len` | `PRIM boolSeqLen` | `Seq Bool -- Int`; a length not below 2^63 is a `primitive-fault`. |
-| `prim seq-bool.at` | `PRIM boolSeqAt` | `Seq Bool Int -- Bool`; a negative index, or one at or past the length, is a `primitive-fault`. |
-| `prim seq-bool.push` | `PRIM boolSeqPush` | `Seq Bool Bool -- Seq Bool`; appends at the end. |
-| `prim seq-bool.set` | `PRIM boolSeqSet` | `Seq Bool Int Bool -- Seq Bool`; for `xs i b`, `xs` with element `i` replaced by `b`. A negative index, or one at or past the length, is a `primitive-fault`. |
-| `prim text.len` | `PRIM textLen` | `Text -- Int`; the number of bytes. A length not below 2^63 is a `primitive-fault`. |
-| `prim text.at` | `PRIM textAt` | `Text Int -- Int`; the byte at an index, from 0 to 255. A negative index, or one at or past the length, is a `primitive-fault`. |
-| `prim text.slice` | `PRIM textSlice` | `Text Int Int -- Text`; for `t s e`, bytes `s` up to but not including `e`. Unless `0 <= s <= e <= length`, a `primitive-fault`. |
-| `prim text.concat` | `PRIM textConcat` | `Text Text -- Text`; the lower operand's bytes, then the upper's. |
-| `prim text.eq` | `PRIM textEq` | `Text Text -- Bool`; whether the bytes are equal. |
-| `prim text.lt` | `PRIM textLt` | `Text Text -- Bool`; bytewise lexicographic order, bytes compared as 0 to 255, a proper prefix first. |
-| `prim text.to-bytes` | `PRIM textToBytes` | `Text -- Seq Int`; the bytes, each from 0 to 255. |
-| `prim text.from-bytes` | `PRIM textFromBytes` | `Seq Int -- Text`; the text with these bytes. An element outside 0 to 255 is a `primitive-fault`. |
+| `prim +` | `PRIM int.add` | `Int Int -- Int`; a result past `i64` is a `primitive-fault`. |
+| `prim -` | `PRIM int.sub` | `Int Int -- Int`; a result past `i64` is a `primitive-fault`. |
+| `prim *` | `PRIM int.mul` | `Int Int -- Int`; a result past `i64` is a `primitive-fault`. |
+| `prim div` | `PRIM int.div` | `Int Int -- Int`; the Euclidean quotient `q` of `a b` (`a = b*q + r`, `0 <= r < abs(b)`), as Lean's `Int./`. A zero divisor, and `i64::MIN -1` (quotient past `i64`), are a `primitive-fault`. |
+| `prim mod` | `PRIM int.mod` | `Int Int -- Int`; the Euclidean remainder `r`, never negative, as Lean's `Int.%`. A zero divisor is a `primitive-fault`; `i64::MIN -1` gives `0`. |
+| `prim <` | `PRIM cmp.lt` | `Int Int -- Bool`. |
+| `prim =` | `PRIM eq[Int]` | `Int Int -- Bool`. |
+| `prim <=` | `PRIM cmp.le` | `Int Int -- Bool`; for `a b`, whether `a` is at most `b`. |
+| `prim >` | `PRIM cmp.gt` | `Int Int -- Bool`; for `a b`, whether `a` is greater than `b`. |
+| `prim >=` | `PRIM cmp.ge` | `Int Int -- Bool`; for `a b`, whether `a` is at least `b`. |
+| `prim and` | `PRIM bool.and` | `Bool Bool -- Bool`. |
+| `prim or` | `PRIM bool.or` | `Bool Bool -- Bool`. |
+| `prim not` | `PRIM bool.not` | `Bool -- Bool`. |
+| `prim seq-int.empty` | `PRIM seq.empty[Int]` | `-- Seq Int`. |
+| `prim seq-int.len` | `PRIM seq.len[Int]` | `Seq Int -- Int`; a length not below 2^63 is a `primitive-fault`. |
+| `prim seq-int.at` | `PRIM seq.at[Int]` | `Seq Int Int -- Int`; a negative index, or one at or past the length, is a `primitive-fault`. |
+| `prim seq-int.push` | `PRIM seq.push[Int]` | `Seq Int Int -- Seq Int`; appends at the end. |
+| `prim seq-int.set` | `PRIM seq.set[Int]` | `Seq Int Int Int -- Seq Int`; for `xs i v`, `xs` with element `i` replaced by `v`, the length unchanged. A negative index, or one at or past the length, is a `primitive-fault`. |
+| `prim seq-bool.empty` | `PRIM seq.empty[Bool]` | `-- Seq Bool`. |
+| `prim seq-bool.len` | `PRIM seq.len[Bool]` | `Seq Bool -- Int`; a length not below 2^63 is a `primitive-fault`. |
+| `prim seq-bool.at` | `PRIM seq.at[Bool]` | `Seq Bool Int -- Bool`; a negative index, or one at or past the length, is a `primitive-fault`. |
+| `prim seq-bool.push` | `PRIM seq.push[Bool]` | `Seq Bool Bool -- Seq Bool`; appends at the end. |
+| `prim seq-bool.set` | `PRIM seq.set[Bool]` | `Seq Bool Int Bool -- Seq Bool`; for `xs i b`, `xs` with element `i` replaced by `b`. A negative index, or one at or past the length, is a `primitive-fault`. |
+| `prim text.len` | `PRIM text.len` | `Text -- Int`; the number of bytes. A length not below 2^63 is a `primitive-fault`. |
+| `prim text.at` | `PRIM text.at` | `Text Int -- Int`; the byte at an index, from 0 to 255. A negative index, or one at or past the length, is a `primitive-fault`. |
+| `prim text.slice` | `PRIM text.slice` | `Text Int Int -- Text`; for `t s e`, bytes `s` up to but not including `e`. Unless `0 <= s <= e <= length`, a `primitive-fault`. |
+| `prim text.concat` | `PRIM text.concat` | `Text Text -- Text`; the lower operand's bytes, then the upper's. |
+| `prim text.eq` | `PRIM eq[Text]` | `Text Text -- Bool`; whether the bytes are equal. |
+| `prim text.lt` | `PRIM text.lt` | `Text Text -- Bool`; bytewise lexicographic order, bytes compared as 0 to 255, a proper prefix first. |
+| `prim text.to-bytes` | `PRIM text.to-bytes` | `Text -- Seq Int`; the bytes, each from 0 to 255. |
+| `prim text.from-bytes` | `PRIM text.from-bytes` | `Seq Int -- Text`; the text with these bytes. An element outside 0 to 255 is a `primitive-fault`. |
 
 The I/O primitives have no source name yet (`todo.world-io`, stage IO-4). Each
 takes the `World` from below its arguments and gives it back below its
@@ -182,14 +210,14 @@ results, calls the host once and costs 1:
 
 | Target | Effect |
 | --- | --- |
-| `PRIM ioReadLine` | `World -- World Text Bool`; the next line of standard input with its `\n`, and `true`. A last line without a `\n` is still a line. At the end of input, the empty text and `false`. |
-| `PRIM ioReadAll` | `World -- World Text`; all the standard input that is left. |
-| `PRIM ioWriteOut` | `World Text -- World`; writes the bytes to standard output. |
-| `PRIM ioWriteErr` | `World Text -- World`; writes the bytes to standard error. |
-| `PRIM ioArgCount` | `World -- World Int`; the number of the program's arguments, without its own name. A count not below 2^63 is a `primitive-fault`. |
-| `PRIM ioArg` | `World Int -- World Text Bool`; the argument at an index from 0, and `true`. A negative index, or one at or past the count, gives the empty text and `false`. |
-| `PRIM ioReadFile` | `World Text -- World Text Bool`; the whole contents of the file with this name, and `true`. The empty text and `false` when the name is empty or has a zero byte, or the file does not exist or cannot be read. |
-| `PRIM ioWriteFile` | `World Text Text -- World Bool`; for a name and contents, replaces the whole file, or creates it, and gives `true`. `false`, with nothing changed, when the name is not valid or the file cannot be written. |
+| `PRIM io.read-line` | `World -- World Text Bool`; the next line of standard input with its `\n`, and `true`. A last line without a `\n` is still a line. At the end of input, the empty text and `false`. |
+| `PRIM io.read-all` | `World -- World Text`; all the standard input that is left. |
+| `PRIM io.write-out` | `World Text -- World`; writes the bytes to standard output. |
+| `PRIM io.write-err` | `World Text -- World`; writes the bytes to standard error. |
+| `PRIM io.arg-count` | `World -- World Int`; the number of the program's arguments, without its own name. A count not below 2^63 is a `primitive-fault`. |
+| `PRIM io.arg` | `World Int -- World Text Bool`; the argument at an index from 0, and `true`. A negative index, or one at or past the count, gives the empty text and `false`. |
+| `PRIM io.read-file` | `World Text -- World Text Bool`; the whole contents of the file with this name, and `true`. The empty text and `false` when the name is empty or has a zero byte, or the file does not exist or cannot be read. |
+| `PRIM io.write-file` | `World Text Text -- World Bool`; for a name and contents, replaces the whole file, or creates it, and gives `true`. `false`, with nothing changed, when the name is not valid or the file cannot be written. |
 
 Texts are bytes throughout: nothing is decoded, and `\r` is an ordinary byte.
 
@@ -664,9 +692,9 @@ the reference has no answer, it does this:
   again, so a terminal is not asked again after Ctrl-D.
 - Standard output is buffered. It is written out before the host waits for
   input, before anything goes to standard error, and by `finish`.
-- `ioReadFile` gives `false` for whatever the system refuses to open or read.
+- `io.read-file` gives `false` for whatever the system refuses to open or read.
   Only running out of memory is a `host-error`.
-- `ioWriteFile` writes the new contents to a temporary file in the same
+- `io.write-file` writes the new contents to a temporary file in the same
   directory (`.firth-<process>-<n>.tmp`), gives it the mode of the old file
   and renames it into place, so a failure leaves the old contents and no
   reader sees half of the new ones. Other hard links to the old file keep the
@@ -767,10 +795,10 @@ instruction is validated before it changes anything; a primitive's scalar
 inputs are copied for undo, and the default sequence primitives are guarded
 (an index outside the sequence is found, and room for a push reserved, before
 the handler takes its inputs). The default text primitives are classified the
-same way: `textAt` has the index guard, `textSlice` a range guard
-(`0 <= start <= end <= length`), `textConcat` reserves room for the upper
-text in the lower one, and `textLen`, `textEq` and `textLt` cannot fail, so
-none of them copies a text. `textToBytes` and `textFromBytes` build a new
+same way: `text.at` has the index guard, `text.slice` a range guard
+(`0 <= start <= end <= length`), `text.concat` reserves room for the upper
+text in the lower one, and `text.len`, `eq[Text]` and `text.lt` cannot fail, so
+none of them copies a text. `text.to-bytes` and `text.from-bytes` build a new
 value of their input's size and can fail after taking it, so their input is
 copied for undo, at the size the handler reads anyway. It reports no frames and no trace, and a trap
 found when a frame or the run ends (an unconsumed linear capture or a linear

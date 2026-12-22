@@ -63,9 +63,9 @@ the compiler, and `World` cannot be reached from source.
 The work lands in five stages; this todo stays open until the last.
 
 - IO-1, the kernel: `World` carries the state (`Firth/World.lean`), the eight
-  primitives are in `defaultGamma` under kernel names (`ioReadLine`,
-  `ioReadAll`, `ioWriteOut`, `ioWriteErr`, `ioArgCount`, `ioArg`,
-  `ioReadFile`, `ioWriteFile`), the metatheory and the linearity contract
+  primitives are in `standardGamma` under their keys (`io.read-line`,
+  `io.read-all`, `io.write-out`, `io.write-err`, `io.arg-count`, `io.arg`,
+  `io.read-file`, `io.write-file`), the metatheory and the linearity contract
   cover them, and the specification gives their types and results. Cases with
   hand-written results and planted bugs are in `FirthWorldTest.lean`.
   `makeWorld` and `consumeWorld` are gone (`dec.world-primitives`).
@@ -86,23 +86,20 @@ The work lands in five stages; this todo stays open until the last.
   `World`, except one that quotes it (`todo.compiler-linear-captures`) or, in
   a program the kernel does not type, copies or discards it
   (`typed_no_world_copy`).
-  `io_agree` proves each primitive agrees with the reference's delta. IO-4
-  adds them to `surfacePrimitives` and must then extend `prim_agree` with
-  `io_prim_agree`; the proof does not build until it does. IO-4 also adds a
-  planted I/O miscompile of a whole image (standard error for standard
-  output), which cannot be stated while no source name lowers to an I/O
+  `prim_agree` covers them with the rest, so a kernel program that names an
+  `io.*` key compiles and the theorem holds of it. IO-4 adds their source
+  names to `surfacePrimitives`, and a planted I/O miscompile of a whole image
+  (standard error for standard output); today's planted case is one
   primitive.
 - IO-4, open: source names, `send`, `Handle` and `Bytes`, the entry
   convention of `firth run` and `firth test`, and the examples. Until then no
-  source program and no reference-runner request can name an I/O primitive.
+  source program can name an I/O primitive; a reference-runner request can, by
+  its key.
 - IO-5, open: the differential comparison on scripted worlds. The Lean target
   runner and the VM differ in one known case: when `if` faults because a branch
   captured the `World`, the VM's `world_observation` holds the state and the
   Lean runner's is empty. Only an ill-typed image reaches it. The comparison
   either excludes it by name or the Lean fault keeps the branches.
-
-- The linearity theorems reach the I/O primitives under `defaultGamma`'s names
-  only (`todo.linearity-contract-registries`).
 
 ## Traceability
 

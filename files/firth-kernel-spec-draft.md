@@ -81,9 +81,17 @@ judgement components. `Γ` must contain `Bool^many`; resource types such as
 handles and `World` are declared `linear`, while ordinary numeric types are
 declared `many`.
 
-The reference `Γ` (`defaultGamma` in `src/interpreter/Firth/Interpreter.lean`,
-with `adapterGamma` and `int64Gamma` built from it) declares the many base
-types `Int`, `Bool`, `Unit`, `Seq Int`, `Seq Bool` and `Text`, and the linear
+The reference `Γ` (`standardGamma` in `src/interpreter/Firth/Primitives.lean`)
+names a primitive by a structured key: the operation, and for a family
+indexed by type the type it works at. A key has one spelling, such as
+`int.add`, `seq.at[Int]` or `eq[Text]`, given by the grammar at the head of
+`src/interpreter/Firth/Data.lean` (`dec.primitive-keys`). The names below are
+the source's: `text.eq` is the key `eq[Text]`, and `seq-int.len` is
+`seq.len[Int]`. A primitive is given by its operands, its results and a
+function from the one to the other; the stack below its operands is not its
+concern and is returned unchanged (`PrimitiveSpec`).
+
+`Γ` declares the many base types `Int`, `Bool`, `Unit`, `Seq Int`, `Seq Bool` and `Text`, and the linear
 `World`. A `Text` value is a sequence of bytes, each from 0 to 255; it need
 not be UTF-8, and it is always `many`. Its literals are `lit c` for any byte
 sequence `c`. Its primitives are `text.len : Text → Int`, `text.at : Text Int
@@ -103,17 +111,17 @@ first: it is true when `a` is a proper prefix of `b`, or at the first index
 where they differ the byte of `a` is the smaller. `text.to-bytes` gives each
 byte as an `Int` from 0 to 255, and `xs text.from-bytes` has no successor if
 any element of `xs` is outside 0 to 255.
-The reference interpreter runs programs under `int64Gamma`
-(`dec.int64-arithmetic`): `adapterGamma`, whose integers are unbounded, with
-`+`, `-`, `*` and `div` faulting where the result leaves the signed 64-bit
+The registry is checked (`dec.int64-arithmetic`):
+`+`, `-`, `*` and `div` fault where the result leaves the signed 64-bit
 range (for `div`, only `-2^63 div -1`) and `text.len`, `seq-int.len` and
-`seq-bool.len` faulting on a length that is not below 2^63, as the VM's do.
+`seq-bool.len` fault on a length that is not below 2^63, as the VM's do.
 The reference runner refuses an integer literal or starting value outside
 that range. Adding `Text` changed `Γ` only, under `dec.real-software-direction`:
 no atom, reduction rule or typing rule changed, and the metatheory below is
-re-proved for the new `Γ`. Checking the sequence lengths in `int64Gamma`
-likewise changed `Γ` only; progress and preservation are re-proved for it
-(`RegistryProgress.lean`).
+re-proved for the new `Γ`. The keys likewise changed only how `Γ` names and
+states its primitives; progress, preservation and the linearity theorems are
+proved for it once, for each of the two shapes of primitive, over data values
+and over the `World` (`Primitives.lean`, `PrimitiveSafety.lean`).
 
 A `World` value carries the state of the outside it stands for: the standard
 input not yet read, the program's arguments, the files, and every byte
@@ -127,19 +135,19 @@ arguments and returns it beneath its results:
 
 | Primitive | Type | Result |
 |---|---|---|
-| `ioReadLine` | `World → World Text Bool` | The unread input up to and including its first `\n` (byte 10), or all of it if there is none, taken from the input. The flag is `false` only when no input was left, and the text is then empty. |
-| `ioReadAll` | `World → World Text` | All the unread input, taken from it. |
-| `ioWriteOut` | `World Text → World` | The bytes are added to the end of standard output. |
-| `ioWriteErr` | `World Text → World` | The same for standard error. |
-| `ioArgCount` | `World → World Int` | The number of arguments. Partial: no successor at 2^63 or more. |
-| `ioArg` | `World Int → World Text Bool` | The argument at that index, from 0. The flag is `false`, and the text empty, when there is none. |
-| `ioReadFile` | `World Text → World Text Bool` | The contents of the file of that name. The flag is `false`, and the text empty, when the name is not valid, is not there or cannot be read. |
-| `ioWriteFile` | `World Text Text → World Bool` | Given a name and then contents, replaces the whole contents, or adds the file. When the name is not valid or the file cannot be written, the flag is `false` and the `World` is unchanged. |
+| `io.read-line` | `World → World Text Bool` | The unread input up to and including its first `\n` (byte 10), or all of it if there is none, taken from the input. The flag is `false` only when no input was left, and the text is then empty. |
+| `io.read-all` | `World → World Text` | All the unread input, taken from it. |
+| `io.write-out` | `World Text → World` | The bytes are added to the end of standard output. |
+| `io.write-err` | `World Text → World` | The same for standard error. |
+| `io.arg-count` | `World → World Int` | The number of arguments. Partial: no successor at 2^63 or more. |
+| `io.arg` | `World Int → World Text Bool` | The argument at that index, from 0. The flag is `false`, and the text empty, when there is none. |
+| `io.read-file` | `World Text → World Text Bool` | The contents of the file of that name. The flag is `false`, and the text empty, when the name is not valid, is not there or cannot be read. |
+| `io.write-file` | `World Text Text → World Bool` | Given a name and then contents, replaces the whole contents, or adds the file. When the name is not valid or the file cannot be written, the flag is `false` and the `World` is unchanged. |
 
 No byte is decoded or translated: `\r` is an ordinary byte. No primitive of
 the reference `Γ` makes or discards a `World`; a run has the one its caller
 put on the starting stack (`dec.world-primitives`). These are the kernel's
-names. No source program can write them yet (`todo.world-io`).
+keys. No source program can write them yet (`todo.world-io`).
 
 Rows are rest-of-stack rows. Quantification is prenex only: row variables are
 bound at word signatures, never inside types. Higher-rank stack polymorphism,
@@ -303,7 +311,7 @@ Literal well-formedness requires every literal constant that `Γ` types
 branch on it. Without it, a `Γ` that typed `lit 1` as `Bool` would type
 `1 [ ] [ ] if`, which has no successor and is not a primitive fault. The
 reference `Γ` meets it (`LiteralTypingSound` and
-`defaultGamma_literalTypingSound` in `src/interpreter/Firth/Progress.lean`).
+`standardGamma_literalTypingSound` in `src/interpreter/Firth/PrimitiveSafety.lean`).
 
 Primitive-signature well-formedness requires each declared `π` to have one
 typed input and output stack shape, a deterministic delta operation that maps

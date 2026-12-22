@@ -7,20 +7,20 @@ created: 2026-12-15
 # Reading a sequence and keeping it costs a copy
 
 Found while building the VM's production executor
-(`todo.vm-production-executor`). In that executor `intSeqSet`, `boolSeqSet`
+(`todo.vm-production-executor`). In that executor `seq.set[Int]`, `seq.set[Bool]`
 and the two `push` primitives on a sequence held once copy nothing at any
 size (`copied_bytes`, `element_updates_copy_nothing_at_any_size` in
 `src/runtime/vm/tests/production.rs`). Reading does not: four primitives
 consume the sequence they read,
 
-- `intSeqAt`: `Seq Int, Int -- Int`, and `boolSeqAt`: `Seq Bool, Int -- Bool`;
-- `intSeqLen`: `Seq Int -- Int`, and `boolSeqLen`: `Seq Bool -- Int`;
+- `seq.at[Int]`: `Seq Int, Int -- Int`, and `seq.at[Bool]`: `Seq Bool, Int -- Bool`;
+- `seq.len[Int]`: `Seq Int -- Int`, and `seq.len[Bool]`: `Seq Bool -- Int`;
 
 so a program that reads an element or the length and keeps the sequence must
 copy it first (`dup` or `pick`), and the copy is the whole sequence. The text
-primitives `textAt`, `textLen`, `textEq`, `textLt`, `textToBytes`,
-`textSlice` and `textConcat` consume the texts they take in the same way (and
-`textFromBytes` its `Seq Int`), so using a text or sequence that is kept
+primitives `text.at`, `text.len`, `eq[Text]`, `text.lt`, `text.to-bytes`,
+`text.slice` and `text.concat` consume the texts they take in the same way (and
+`text.from-bytes` its `Seq Int`), so using a text or sequence that is kept
 costs a copy of it too. The
 executor cannot avoid it without changing what the program means, because
 `Value` has no sharing and the copy is the program's own instruction.
@@ -39,7 +39,7 @@ its last use"). The copies come from two other places:
 
 So compiled `set` loops copy too. In `examples/programs/sieve.firth` the
 compiled `cross_hfrom` copies the flag sequence twice per iteration: `pick:3`
-before `boolSeqLen`, and `pick:3 quote` for the capture into one `if`
+before `seq.len[Bool]`, and `pick:3 quote` for the capture into one `if`
 branch, with `roll:2 quote` moving the original into the other.
 
 Measured on the production executor (review of the production executor PR,
