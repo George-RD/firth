@@ -71,7 +71,7 @@ Found by the automated review of PR #280. `todo.world-io`,
   write is `++ text` on them and changes nothing else. `Output.bytes_inj`
   proves two outputs equal exactly when their bytes are. The JSON is the same.
 - A trace event shows a `World` as `{"kind":"world"}` and a quotation as
-  `{"kind":"quotation"}`, and has no `program`. That also closes
+  `{"kind":"quotation"}`, and has no `program`. That is also the reference half of
   `todo.reference-trace-residual-program`.
 - Tests: `outputCost` in `src/interpreter/FirthReferenceRunTest.lean` and
   `longRuns` in `src/agent/FirthCliTest.lean`.
