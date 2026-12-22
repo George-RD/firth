@@ -348,6 +348,10 @@ private def runLeftTests : IO Unit := do
         (one, "locals { x f } { 7 x [ f 1 ] [ drop ] compose call call prim - }", [int 9, int 5, double], [int 9, int (-3)]),
         -- One left that names the value it does not use, and leaves it.
         (one, "locals { x f } { x [ drop [ locals { y } { x f call drop y } ] ] with }", [int 9, int 5, double], [int 9, int 5]),
+        -- One returned that takes a value more than its type says: it raises
+        -- the 5 below its input to 6, with a local above both. 6 - (3 + 7).
+        ("ρ x:Int -- ρ r:Int", "locals { x } { 5 [ swap 1 prim + swap ] mk locals { q } { x drop 3 q call x prim + prim - } }",
+          [int 9, int 7], [int 9, int (-4)]),
         -- A returned quotation that returns one: 100 - (10 + 7 + 3).
         ("ρ x:Int -- ρ r:Int", "7 3 adder2 call 10 swap call prim -", [int 9, int 100], [int 9, int 80]) ] do
     let source := s!"{prelude}: f (forall ρ; {effect}) {body} ;"
