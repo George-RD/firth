@@ -18,7 +18,7 @@ def testPolicy : PrimitiveOwnershipPolicy where
 /-- Worlds that differ, for the tests that only need to tell one from
 another. -/
 def testWorld (id : Nat) : Firth.World.State :=
-  { stdin := [], args := List.replicate id [], files := [], stdout := [], stderr := [] }
+  { stdin := [], args := List.replicate id [], files := [], stdout := .ofBytes [], stderr := .ofBytes [] }
 
 abbrev examplePolicy := testPolicy
 abbrev exampleGamma := defaultGamma
@@ -144,7 +144,7 @@ example : ∃ (dictionary : Dictionary) (annotated : String → Option AProgram)
 with the next state, and nothing is consumed or produced. -/
 
 def greetWorld : Firth.World.State :=
-  { stdin := [104, 105, 10], args := [], files := [], stdout := [], stderr := [] }
+  { stdin := [104, 105, 10], args := [], files := [], stdout := .ofBytes [], stderr := .ofBytes [] }
 
 def greetedWorld : Firth.World.State := { greetWorld with stdin := [] }
 

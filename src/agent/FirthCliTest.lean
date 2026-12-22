@@ -34,6 +34,9 @@ rejected:
 * VM wrappers that leave a child in their process group, at the deadline or
   after answering, or ignore `SIGTERM`: the child (and the wrapper) must be
   gone afterwards. A child that leaves the group must not delay `firth`.
+* Runs of more than 4096 steps over a `World` with 1 MB of input, through a body
+  of 4000 instructions and with a quotation of 4000 instructions on the stack:
+  each has a memory limit, which a trace that repeats any of them passes.
 * `qovf.cases.json`: an i64 overflow is a fault every executor agrees on, and
   cannot be judged with a quotation on the stack (69). Given to `classify`
   directly, a reference that succeeds where the VM and the target trap with a
@@ -1360,8 +1363,87 @@ private def excerpts (counter : IO.Ref Nat) : IO Unit := do
     ((Render.excerpt (String.join (List.replicate 11 "x\n")) (11, 1) (some (11, 2))) ==
       [" 11 | x", "    | ^"])
 
-def main : IO UInt32 := do
+/-! ## The memory a long run needs
+
+A trace has an event for every step, up to 4096, so whatever an event repeats
+is held that many times. Each check below runs in a process of its own and is
+stopped as soon as its peak memory passes the limit. -/
+
+/-- The peak resident memory of a process in kB, from Linux's `/proc`; `none`
+once it has ended. -/
+private def peakKb (pid : UInt32) : IO (Option Nat) := do
+  let .ok status ← (IO.FS.readFile s!"/proc/{pid}/status").toBaseIO | return none
+  return (status.splitOn "\n").findSome? fun line =>
+    if line.startsWith "VmHWM:" then ((line.splitOn " ").filter (!·.isEmpty))[1]?.bind (·.toNat?)
+    else none
+
+/-- Runs a command that must exit with 0 within `limitMb` of memory. The peak
+is read every 5 ms, and a process that passes the limit is killed. -/
+private def expectWithinMemory (counter : IO.Ref Nat) (name : String) (cmd : String)
+    (args : Array String) (limitMb : Nat) : IO Unit := do
+  let child ← IO.Process.spawn { cmd, args, cwd := ← checkoutRoot, stdin := .null, stdout := .null }
+  let mut peak := 0
+  let mut ended := none
+  repeat
+    if let some kb ← peakKb child.pid then peak := max peak kb
+    if peak > limitMb * 1024 then break
+    ended ← child.tryWait
+    if ended.isSome then break
+    IO.sleep 5
+  if ended.isNone then
+    child.kill
+    let _ ← child.wait
+  expectThat counter s!"{name}: exits with 0 within {limitMb} MB" (peak > 0 && ended == some 0)
+    (if ended.isNone then s!"  stopped at {peak / 1024} MB" else s!"  exit status {ended}, peak {peak / 1024} MB")
+
+/-- What `firthCliTest world-run` does: a run of 4200 steps over a `World`
+with 1 MB of standard input. No event shows the state, and the final stack and
+the world observation show it whole. -/
+private def worldRun : IO UInt32 := do
+  let input := String.join (List.replicate 10000 ("".pushn 'a' 99 ++ "\n"))
+  let state := Json.mkObj [("args", .arr #[]), ("files", .arr #[]), ("stderr", .str ""),
+    ("stdin", .str input), ("stdout", .str "")]
+  let world := Json.mkObj [("kind", .str "world"), ("state", state)]
+  let atoms := [Json.mkObj [("kind", .str "lit"),
+    ("value", Json.mkObj [("type", .str "int"), ("value", (1 : Json))])], Json.mkObj [("kind", .str "drop")]]
+  let gamma := ("gamma_version", Json.str Pipeline.gammaVersion)
+  let request := Json.mkObj [("request_id", .str "unit"), ("dictionary", .mkObj []), gamma,
+    ("initial_stack", .arr #[world]), ("fuel", (5000 : Json)),
+    ("checked_kernel", Json.mkObj [("checking_state", .str "checked"), ("proof_state", .str "available"),
+      gamma, ("program", .arr (List.replicate 2100 atoms).flatten.toArray)])]
+  let answer ← IO.ofExcept (Firth.ReferenceRun.runRequest request.compress >>= Json.parse)
+  let events := ((member answer "trace").bind asArray?).getD []
+  let marker := Json.mkObj [("kind", .str "world")]
+  let shown (event : Json) : Bool :=
+    (((member event "stack").bind asArray?).getD []).head? == some marker
+  let ok := member answer "status" == some (.str "success") && events.length == 4096 &&
+    events.all shown && member answer "stack" == some (.arr #[world]) &&
+    member answer "world_observation" == some (Json.mkObj [("states", .arr #[state])])
+  return if ok then 0 else 1
+
+/-- `firth test` on two programs whose traces pass 4096 events: one runs a body
+of 4000 instructions, the other holds a quotation of 4000 instructions on the
+stack. The first must agree. Both must do it in the memory allowed. -/
+private def longRuns (counter : IO.Ref Nat) : IO Unit := do
+  let build := (← checkoutRoot) / ".lake" / "build"
+  expectWithinMemory counter "4200 steps over a World with 1 MB of input"
+    (← IO.appPath).toString #["world-run"] 400
+  let word (name body : String) : String := s!": {name} (forall ρ; ρ -- ρ) {body} ;\n"
+  let long := String.join (List.replicate 2000 "0 drop ")
+  for (name, body) in [("body", "pad pad 5"), ("quotation", s!"[ {long}] pad pad drop 5")] do
+    let base := build / s!"firth-cli-test-long-{name}"
+    IO.FS.writeFile (base.addExtension "firth")
+      (word "pad" long ++ s!": main (forall ρ; ρ -- ρ n:Int^many) {body} ;\n")
+    IO.FS.writeFile (base.addExtension "cases.json")
+      ("{\"schema\": \"firth.cases.v1\", \"source\": \"firth-cli-test-long-" ++ name ++
+        ".firth\", \"cases\": [{\"name\": \"long\", \"entry\": \"main\", \"stack\": [], \"expect\": [5]}]}\n")
+    expectWithinMemory counter s!"firth test of 8000 steps with a 4000-instruction {name}"
+      (build / "bin" / "firth").toString #["test", (base.addExtension "cases.json").toString] 400
+
+def main (args : List String) : IO UInt32 := do
+  if args == ["world-run"] then return ← worldRun
   let counter ← failures
+  longRuns counter
   diagnosticTexts counter
   runs counter
   tests counter

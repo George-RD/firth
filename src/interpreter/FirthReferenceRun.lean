@@ -233,8 +233,9 @@ private def decodeRequest (value : Json) : Except String Request := do
   let fuel ← reqNat "request" "fuel" values
   pure { requestId, program := body, stack := initialStack, dictionary, gamma := Firth.Logic.int64Gamma, fuel }
 
+/-- One recorded step: the stack before it, and its charge. -/
 private structure TraceEntry where
-  config : Config
+  stack : Stack
   cost : Nat
 private structure Execution where
   status : String
@@ -273,7 +274,7 @@ private def execute (request : Request) : Execution :=
     | .stepped next charge => match fuel with
       | 0 => exhausted ()
       | fuel + 1 =>
-        let trace := if steps < traceLimit then { config, cost := charge } :: trace else trace
+        let trace := if steps < traceLimit then { stack := config.stack, cost := charge } :: trace else trace
         go fuel next trace (steps + 1) (cost + charge)
   go request.fuel { stack := request.stack, program := request.program } [] 0 0
 
@@ -313,12 +314,21 @@ mutual
     | .world state => obj [("kind", quote "world"), ("state", (Firth.Agent.worldJson state).compress)]
 end
 private def stackJson (stack : Stack) : String := arr (stack.reverse.map valueJson)
+/-- A value as a trace event shows it. A quotation is without its body and a
+`World` without its state, since an event is written for every step and would
+repeat them each time. No reader of a trace compares a quotation's body, and
+the final stack and `world_observation` give both whole. A literal is whole:
+the comparison with the VM's trace reads it. -/
+private def traceValueJson : Value → String
+  | .literal value => valueJson (.literal value)
+  | .quotation _ _ => obj [("kind", quote "quotation")]
+  | .world _ => obj [("kind", quote "world")]
 private def traceJson (trace : List TraceEntry) : String :=
   arr ((trace.zip (List.range trace.length)).map (fun item =>
     let traceEntry := item.1
     let index := item.2
-    obj [("index", number index), ("stack", stackJson traceEntry.config.stack),
-      ("program", programJson traceEntry.config.program), ("cost", number traceEntry.cost)]))
+    obj [("index", number index), ("stack", arr (traceEntry.stack.reverse.map traceValueJson)),
+      ("cost", number traceEntry.cost)]))
 /-- The state of every World the configuration still holds, on the stack or
 captured. A run holds at most the one it started with. -/
 private def worldObservationJson (config : Config) : String :=

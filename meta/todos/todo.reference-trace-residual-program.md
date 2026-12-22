@@ -1,6 +1,6 @@
 ---
 node: firth.toolchain.agent
-status: open
+status: done
 created: 2026-12-16
 ---
 
@@ -69,3 +69,11 @@ build a list per character. The tests: `firth test`, under a memory limit of
 a few hundred megabytes, on a 4096-event run through one 4000-instruction
 body, and on a 4096-event run with a 4000-instruction quotation held on the
 stack throughout.
+
+Closed on 22 December 2026 with `todo.reference-world-cost`. A reference trace
+event is `index`, `stack` and `cost`; a quotation on its stack is
+`{"kind":"quotation"}` and a `World` is `{"kind":"world"}`. The final stack is
+whole. The duplicate-member scan reads bytes by position. The two tests are
+`longRuns` in `src/agent/FirthCliTest.lean`. A text or a sequence on the stack
+is still shown whole in every event, since the comparison reads it
+(`todo.reference-text-cost`), as it is in the VM's trace.

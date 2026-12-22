@@ -178,7 +178,7 @@ def validatePureWorld (reference target : Json) (name : String) : Except String 
   if !referencePure || !targetPure then
     fail s!"{name}: effectful or malformed world observations are not supported by the portable comparison"
 
-def referenceEventFields : List String := ["index", "stack", "program", "cost"]
+def referenceEventFields : List String := ["index", "stack", "cost"]
 def targetEventFields : List String :=
   ["index", "word", "pc", "stack", "cost", "kernel_cost", "image_version", "frames"]
 

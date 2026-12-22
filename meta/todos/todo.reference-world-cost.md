@@ -1,6 +1,6 @@
 ---
 node: firth.toolchain.interpreter
-status: open
+status: done
 created: 2026-12-22
 ---
 
@@ -62,3 +62,17 @@ That is about 1.1 MB more for each step with 1 MB of input, so a full trace of
 
 Found by the automated review of PR #280. `todo.world-io`,
 `todo.reference-trace-residual-program`, `todo.real-programs`.
+
+## Outcome
+
+- `State.stdout` and `State.stderr` are an `Output`: the bytes written, held
+  last first, so a write costs time in the bytes it adds. `Output.bytes` gives
+  them in order, and `State.writeOut_spec` and `State.writeErr_spec` prove a
+  write is `++ text` on them and changes nothing else. `Output.bytes_inj`
+  proves two outputs equal exactly when their bytes are. The JSON is the same.
+- A trace event shows a `World` as `{"kind":"world"}` and a quotation as
+  `{"kind":"quotation"}`, and has no `program`. That also closes
+  `todo.reference-trace-residual-program`.
+- Tests: `outputCost` in `src/interpreter/FirthReferenceRunTest.lean` and
+  `longRuns` in `src/agent/FirthCliTest.lean`.
+- What remains is `todo.reference-text-cost`.
