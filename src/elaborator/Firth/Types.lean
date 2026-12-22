@@ -278,6 +278,20 @@ mutual
     | (some row, values) => row ++ " " ++ renderTypes values
 end
 
+mutual
+  /-- The type variables of the checker in a type, in order. Two that differ
+  both read `_`. -/
+  partial def AType.undecided : AType → List Nat
+    | .mvar id _ => [id]
+    | .con _ args _ => args.flatMap AType.undecided
+    | .quotation input output _ => input.undecided ++ output.undecided
+    | .var _ => []
+
+  partial def AStack.undecided : AStack → List Nat
+    | .snoc rest value => rest.undecided ++ value.undecided
+    | _ => []
+end
+
 /-- Whether a reader sees two usages as one: `linear` is written, and
 `many`, like a usage not solved yet, is not. -/
 private def AUsage.sameShown (left right : AUsage) : Bool :=
