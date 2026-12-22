@@ -54,7 +54,9 @@ check   Checks the program and every file it imports, then compiles every
         message, hint and diagnostic code, and its word, expected and actual
         stack where it has them. A compiler refusal has no position yet: it
         names the file and word, the message and the code. Warnings do not
-        fail the check.
+        fail the check. A generic word (one with type variables, or a
+        `^linear` quotation parameter) is checked for every type, and compiled
+        at the types the program's other words use it at.
         --json prints, compact on one line on stdout, the checker's answer
         (its diagnostic envelopes) or the compiler's answer (its
         compile_error) unchanged, or on success
@@ -320,19 +322,27 @@ def check (options : Options) : CliM UInt32 := do
   if member elaboration "status" == some (.str "failure") then
     say (if options.json then elaboration.compress else refusalText loaded elaboration none)
     return exitRefused
-  let words := wordNames elaboration
-  let compiled ← tool (compile loaded elaboration words.head! "check")
-  if member compiled "status" == some (.str "failure") then
-    say (if options.json then compiled.compress else refusalText loaded elaboration (some compiled))
-    return exitRefused
+  let (words, generic) := sourceWords elaboration
+  -- A generic word is checked for every type, and compiled at each type a
+  -- word of the program uses it at. A library of generic words alone leaves
+  -- nothing to compile.
+  if let some entry := (wordNames elaboration).head? then
+    let compiled ← tool (compile loaded elaboration entry "check")
+    if member compiled "status" == some (.str "failure") then
+      say (if options.json then compiled.compress else refusalText loaded elaboration (some compiled))
+      return exitRefused
   if options.json then
     say (Json.mkObj [("status", .str "success"), ("command", .str "check"),
-      ("words", .arr (words.map Json.str).toArray),
+      ("words", .arr ((words ++ generic).map Json.str).toArray),
       ("warnings", .arr (warnings elaboration).toArray)]).compress
   else
     for item in warnings elaboration do
       say (Render.warning loaded.display loaded.text? item ++ "\n")
-    say s!"{loaded.display loaded.main.path}: ok ({Render.count words.length "word"} checked and compiled, {Render.count (warnings elaboration).length "warning"})"
+    let compiled := s!"{Render.count words.length "word"} checked and compiled"
+    let instances := (wordNames elaboration).length - words.length
+    let checked := if generic.isEmpty then compiled
+      else s!"{if words.isEmpty then "" else compiled ++ ", "}{Render.count generic.length "generic word"} checked{if instances == 0 then "" else s!" and compiled as {Render.count instances "instance"}"}"
+    say s!"{loaded.display loaded.main.path}: ok ({checked}, {Render.count (warnings elaboration).length "warning"})"
   return exitOk
 
 /-! ## run -/
@@ -362,8 +372,12 @@ def startingStack (elaboration : Json) (entry : String) (text : String) : CliM (
   | .error error => stop exitUsage error
 
 private def entryCheck (elaboration : Json) (entry : String) : Except String Unit :=
-  let words := wordNames elaboration
+  let (words, generic) := sourceWords elaboration
   if words.contains entry then pure ()
+  else if generic.contains entry then
+    .error s!"`{entry}` is generic: it is compiled for the types a word calls it with, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {entry} ... ;`"
+  else if words.isEmpty then
+    .error s!"unknown entry word `{entry}`; every word the program defines is generic, and one is compiled only where another word calls it"
   else .error s!"unknown entry word `{entry}`; the program defines {", ".intercalate (words.map (s!"`{·}`"))}"
 
 /-- `firth run`. -/
@@ -477,11 +491,18 @@ def describe (observation : Json) : String :=
   s!"{status}{trap}, stack {plainStack ((member observation "stack").getD (.arr #[]))}, cost {", ".intercalate costs}"
 
 /-- The exit status on a program's final stack: 0 when there is only the
-`World`. -/
-private def programStatus (stack : Json) : Int :=
-  match (asArray? stack).getD [] with
-  | [_, status] => ((member status "literal").bind (member · "value")).bind asInt? |>.getD 0
-  | _ => 0
+`World`, and the `Int` above it otherwise. No other stack is a program's, so
+none has a status (`none`). -/
+def programStatus (stack : Json) : Option Int := do
+  let isWorld (value : Json) : Bool := member value "kind" == some (.str "world")
+  match ← asArray? stack with
+  | [world] => if isWorld world then some 0 else none
+  | [world, status] =>
+      if !isWorld world || member status "kind" != some (.str "literal") then none else
+      let literal ← member status "literal"
+      if member literal "type" != some (.str "int") then none else
+      (← member literal "value") |> asInt?
+  | _ => none
 
 /-- How the state a program left differs from the expected one, or `none`.
 The unread input is named as the case file names it. -/
@@ -521,10 +542,10 @@ def judge (case : Cases.Case) (agreement : Agreement) : Outcome :=
       .failed s!"wrong result: expected the fault {expected}, every executor finished with {plainStack agreement.stack}"
   | .refusal code, _ => .failed s!"expected a refusal with {code}, but the program was accepted and ran"
   | .world expected status, none =>
-      let observed := programStatus agreement.stack
-      match stateFailure expected agreement.world with
-      | some reason => .failed reason
-      | none =>
+      match programStatus agreement.stack, stateFailure expected agreement.world with
+      | none, _ => .toolFailure s!"every executor finished the program with a stack that is not a program's: {agreement.stack.compress}"
+      | _, some reason => .failed reason
+      | some observed, none =>
           if observed != status then
             .failed s!"wrong exit status: expected {status}, every executor returned {observed}"
           else .passed s!"stdout {shortly ((member agreement.world "stdout").getD .null)}, status {status} (kernel cost {agreement.kernelCost}, trace {agreement.traceComparison})"

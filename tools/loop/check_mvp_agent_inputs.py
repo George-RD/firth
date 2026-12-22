@@ -143,6 +143,7 @@ def main() -> int:
             "name",
             "search",
             "protocol",
+            "internal",
         ]:
             fail("agent_protocol.diagnostic_code_namespaces: unexpected value")
         gamma = data.get("gamma")
@@ -389,6 +390,7 @@ def main() -> int:
                     "source_path:string",
                     "source_text:string",
                     "files:array (optional; the files the root imports)",
+                    "instances:array (optional; instances of generic words to return besides those the program uses)",
                     "language_version:string",
                     "gamma_version:string",
                 ],
@@ -404,6 +406,7 @@ def main() -> int:
                     "kernel_programs:array",
                     "warnings:array",
                     "sources:array",
+                    "generic_words:array (optional; present when the program has generic words)",
                     "diagnostics:array",
                 ],
             },

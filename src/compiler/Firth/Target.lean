@@ -338,10 +338,11 @@ def maxImageBytes : Nat := 1024 * 1024
 
 /-- The first bound a whole image breaks, or `none`: the VM loads at most
 `maxInstructions` words, and at most `maxImageBytes` bytes. The bounds of each
-word's own code are `boundViolation`'s. -/
+word's own code are `boundViolation`'s. A program that uses its generic words
+at many types can pass either. -/
 def imageViolation (words : List WordEntry) : Option String :=
   if words.length > maxInstructions then
-    some s!"the program has {words.length} words, and an image holds at most {maxInstructions}"
+    some s!"the program has {words.length} words once compiled, and an image holds at most {maxInstructions}"
   else
     let size := (encodeImage words).size
     if size > maxImageBytes then

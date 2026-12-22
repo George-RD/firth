@@ -1,0 +1,4 @@
+\ With `T` as `Text`, `count` would take a `Seq Text`, which is no type yet.
+: count (forall ρ T; ρ x:T len:[ xs:Seq T -- n:Int ] -- ρ x:T) drop;
+
+: main (forall ρ; ρ -- ρ t:Text) "a" [ drop 0 ] count;

@@ -55,6 +55,34 @@ jobs:
             git show --format= --check HEAD
           fi
 
+  proofs:
+    # Its own job: replaying the proof records takes about 16 minutes, which
+    # pushed the language job to its limit.
+    name: Proof escape hatches and proof pins
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install pinned Lean toolchain
+        uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596
+        with:
+          auto-config: 'false'
+          build: 'false'
+          test: 'false'
+          lint: 'false'
+          use-mathlib-cache: 'false'
+      - name: Build Lean targets
+        run: lake build
+      - name: Check proof escape hatches and proof pins
+        run: |
+          python3 tools/loop/check_zero_admit.py
+          python3 tools/loop/update_kernel_exports.py --check
+          python3 tools/loop/update_inventory_spec_corpus.py --check
+          python3 tools/loop/check_cost_bound.py
+          python3 tools/loop/update_proof_records.py --check
+
   language:
     name: Lean, Rust and source-to-execution gates
     runs-on: ubuntu-24.04
@@ -73,13 +101,6 @@ jobs:
           use-mathlib-cache: 'false'
       - name: Build Lean targets
         run: lake build 2>&1 | tee /tmp/language-build.log
-      - name: Check proof escape hatches and proof pins
-        run: |
-          python3 tools/loop/check_zero_admit.py
-          python3 tools/loop/update_kernel_exports.py --check
-          python3 tools/loop/update_inventory_spec_corpus.py --check
-          python3 tools/loop/check_cost_bound.py
-          python3 tools/loop/update_proof_records.py --check
       - name: Run Lean suites
         run: lake test 2>&1 | tee /tmp/language-lean-tests.log
       - name: Verify reference kernel fixtures
@@ -148,6 +169,13 @@ jobs:
         run: python3 examples/inventory/check_scan.py 2>&1 | tee /tmp/language-inventory-scan.log
       - name: Compare locals erasure against direct locals semantics
         run: python3 src/diffharness/check_locals_erasure.py --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-locals 2>&1 | tee /tmp/language-locals.log
+      - name: Compare words that take quotations against direct semantics
+        run: python3 src/diffharness/check_locals_erasure.py --callbacks --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-callbacks 2>&1 | tee /tmp/language-callbacks.log
+      - name: Check that the comparison reports a planted bug
+        run: |
+          for helper in once later; do
+            python3 src/diffharness/check_locals_erasure.py --callbacks --planted-bug "$helper" --seed 0 --cases 30
+          done
       - name: Execute the seeded differential source campaign
         run: python3 src/diffharness/harness.py run --seed 0 --seed 1 --seed 20260909 --cases 24 --artifacts /tmp/firth-differential 2>&1 | tee /tmp/language-differential.log
       - name: Replay and shrink a real explicitly exhausted case
@@ -163,6 +191,8 @@ jobs:
           path: |
             /tmp/language-*.log
             /tmp/firth-differential
+            /tmp/firth-locals
+            /tmp/firth-callbacks
             /tmp/firth-ingress-*
           retention-days: 7
           if-no-files-found: ignore

@@ -111,17 +111,13 @@ The work lands in five stages; this todo stays open until the last.
   - `todo.program-fault-location`, `todo.library-search-path`.
 - IO-5, open: the differential comparison on scripted worlds, and the
   production executor, which `firth run` uses, against the conformance executor
-  on the `examples/io/` cases (`check_vm_executor_agreement.py` reads only
-  cases with a stack). The differential comparison should
+  on the `examples/io/` cases (`check_vm_executor_agreement.py` does not read
+  them). The differential comparison should
   generate typed programs only: on an ill-typed one that copies, drops or
   hides a `World`, the reference carries on and the VM traps. For `[drop]` on
   a `World` the reference runner answers `success` with no world left, and the
   VM `resource-fault` with the `World` still there. Tests pin both
   (`FirthReferenceRunTest.lean`, `world-drop` in `tests_production.rs`).
-  The Lean target runner and the VM differ in one known case, also ill-typed:
-  when `if` faults because a branch captured the `World`, the VM's
-  `world_observation` holds the state and the Lean runner's is empty. If such
-  images are compared at all, the Lean fault must keep the branches.
 
 - The reference's cost with a large `World` is `todo.reference-world-cost`.
 - The linearity theorems reach the I/O primitives under `defaultGamma`'s names

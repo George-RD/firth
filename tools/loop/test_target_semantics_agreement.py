@@ -256,6 +256,83 @@ class LiveAgreement(unittest.TestCase):
                     self.assertEqual(done.returncode, 1)
                     self.assertIn(f"{field}.gamma_version: {reason}", done.stderr)
 
+    def test_a_trap_keeps_what_was_written(self) -> None:
+        """A `dip`, `call` or `if` that traps with the `World` off the stack.
+
+        Each program writes a text first, so a report that lost the `World`
+        would lose the text with it. At the depth bound `dip` has taken the
+        `World` and `call` a quotation that captured it; `if` faults on a
+        branch that captured it, which only an ill-typed image does. The
+        digests are pinned: the runner and the VM both recompute them."""
+        import subprocess
+
+        def op(kind, /, **operand):
+            return {"op": kind, **operand}
+
+        def lit(kind, value):
+            return op("push-literal", literal={"kind": kind, "value": value})
+
+        def quote(*code):
+            return op("push-quote", quotation={
+                "kind": "quotation", "code": list(code), "captures": [], "consumed": []})
+
+        write = [op("push-literal", literal={"kind": "primitive", "tag": 4,
+                                             "bytes": b"written".hex()}),
+                 op("prim", primitive="ioWriteOut")]
+        deep = [*write, lit("int", 255), op("call-word", name="sink")]
+
+        def sink(*bottom):
+            # 255 calls down, none of them last, then `bottom` in frame 256.
+            return [op("dup"), lit("int", 0), op("prim", primitive="eqInt"),
+                    quote(op("drop"), *bottom),
+                    quote(lit("int", 1), op("prim", primitive="subInt"),
+                          op("call-word", name="sink"), lit("int", 0), op("drop")),
+                    op("if")]
+
+        deep_digest = "b2751e98c822697aebd81462d8c44901b9c54d92ab52ebbb6d23b94ebc6f3e85"
+        cases = {
+            "dip": ("call-depth-exceeded", [
+                ("main", deep, deep_digest),
+                ("sink", sink(quote(), op("dip")),
+                 "0f0d3d6d3846ddc0a991f833f574de93551e7101eaf5c9bb25462dcd2b4c631e")]),
+            "call": ("call-depth-exceeded", [
+                ("main", deep, deep_digest),
+                ("sink", sink(op("quote"), op("call")),
+                 "c6430eb1e7b6ea1566d6cbb20d285d0d34589d38bd503975dbe62426956ff661")]),
+            "if": ("", [
+                ("main", [*write, lit("bool", True), op("swap"), op("quote"), quote(), op("if")],
+                 "d45cfd67c5a102fb6aa367716d288af834167f93575074fe800ac3819d0afd90")]),
+        }
+        world = {"stdin": "", "args": [], "files": [], "stdout": "", "stderr": ""}
+        kept = {"states": [{**world, "stdout": "written"}]}
+        for name, (subcode, words) in cases.items():
+            request = {
+                "request_id": name, "gamma_version": "0.12", "fuel": 100000,
+                "initial_stack": [], "world": world,
+                "image": {"image_version": 1, "gamma_version": 12},
+                "target_program": {"format_version": 1, "entry": "main", "words": [{
+                    "name": word,
+                    "erased_word_type": "(forallρ;ρ,v0:World^linear--ρ,v0:World^linear)",
+                    "code": code, "body_digest": digest, "kernel_evidence_digest": "11" * 32,
+                    "refinement_evidence_digest": "11" * 32, "generation": 0}
+                    for word, code, digest in words]}}
+
+            def run(*command):
+                done = subprocess.run(command, input=json.dumps(request), text=True,
+                                      capture_output=True, check=False,
+                                      timeout=gate.ADAPTER_TIMEOUT_SECONDS)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                return json.loads(done.stdout)
+
+            with self.subTest(case=name):
+                lean = run(str(gate.LEAN_BIN / "firthTargetRun"))
+                vm = run(str(gate.VM_BINARY), "vm-run")
+                gate.compare_target_semantics(vm, lean, name)
+                self.assertEqual((vm["trap"], vm["trap_subcode"], vm["stack"]),
+                                 ("resource-fault", subcode, []))
+                self.assertEqual(vm["world_observation"], kept)
+                self.assertEqual(lean["world_observation"], kept)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,18 @@ refuse a program only with a documented checker limit (`TOLERATED_REFUSALS`);
 that is counted, not failed. Any other refusal of a generated program is a
 failure, since every generated program runs, and a program the toolchain
 accepts must give the same final stack.
+
+With `--callbacks` each word also takes quotations, declared in its stack
+effect, and runs them with other values and locals on the stack: directly,
+under `dip`, composed, inside quotations it builds, and through the words of
+`HELPERS`. It also runs a quotation chosen by an `if`, one that a
+quotation it takes returns, and gives a word a quotation that returns a
+closure over one of its own. A quotation given to one of those may take fewer values than the
+word declares, or more. A program is then a word and an entry word that gives
+it the quotations.
+
+`--planted-bug` gives the toolchain a wrong body for one helper, `once` or
+`later`, which still type-checks, and passes only when the comparison reports it.
 """
 from __future__ import annotations
 
@@ -37,10 +49,87 @@ MAX_DEPTH = 7
 # cannot reach. Every other refusal is an erasure or checker regression.
 TOLERATED_REFUSALS = ("firth.elaboration.untracked-local", "firth.elaboration.hidden-local")
 NAMES = ["a", "b", "c", "d", "e"]
+# Quotations given to a word, by how many integers they take and leave.
+CALLBACKS = {
+    (1, 1): [[("lit", 2), ("prim", "+")], [("atom", "dup"), ("prim", "*")]],
+    (2, 1): [[("prim", "-")], [("atom", "swap"), ("lit", 3), ("prim", "*"), ("prim", "+")]],
+    (2, 2): [[("atom", "swap")], [("atom", "swap"), ("lit", 1), ("prim", "-")]],
+    (1, 0): [[("atom", "drop")]],
+    (0, 1): [[("lit", 7)]],
+}
 
 
 # Source items: ("lit", n) ("prim", op) ("atom", name) ("ref", name)
 # ("quot", items) ("locals", names, items)
+
+
+# Words that take quotations, `q` and then `p`: what each takes and leaves, the
+# word's other inputs, its outputs and its body. Each but `only` runs them with
+# other values, or locals still to be used, on the stack.
+HELPERS = {
+    "only": (((1, 1),), "x:Int", "r:Int", [("atom", "call")]),
+    "once": (((1, 1),), "x:Int", "r:Int",
+             [("locals", ["x", "q"], [("lit", 10), ("ref", "x"), ("ref", "q"), ("atom", "call"),
+                                      ("prim", "-"), ("ref", "x"), ("prim", "+")])]),
+    "twice": (((1, 1),), "x:Int", "r:Int s:Int",
+              [("locals", ["x", "q"], [("ref", "x"), ("ref", "q"), ("atom", "call"),
+                                       ("ref", "x"), ("lit", 1), ("prim", "+"), ("ref", "q"),
+                                       ("atom", "call")])]),
+    "pair": (((1, 1), (1, 1)), "x:Int", "r:Int s:Int",
+             [("locals", ["x", "q", "p"], [("ref", "x"), ("ref", "q"), ("atom", "call"),
+                                           ("ref", "x"), ("ref", "p"), ("atom", "call")])]),
+    "merge": (((2, 1),), "x:Int y:Int", "r:Int",
+              [("locals", ["x", "y", "q"],
+                [("ref", "y"), ("ref", "x"), ("lit", 0), ("prim", "<"),
+                 ("quot", [("ref", "x"), ("ref", "y"), ("ref", "q"), ("atom", "call")]),
+                 ("quot", [("ref", "y"), ("ref", "x"), ("ref", "q"), ("word", "nested"),
+                           ("ref", "y"), ("prim", "*")]),
+                 ("atom", "if"), ("prim", "+")])]),
+    "nested": (((2, 1),), "x:Int y:Int", "r:Int",
+               [("locals", ["x", "y", "q"],
+                 [("ref", "y"), ("ref", "x"),
+                  ("quot", [("ref", "x"), ("prim", "+"), ("lit", 4), ("ref", "q"), ("atom", "call")]),
+                  ("word", "once"), ("prim", "-")])]),
+}
+# The helpers whose first quotation runs with nothing between its inputs and
+# the caller's stack, so that one that takes more than the helper declares
+# finds the caller's values here as it does after erasure.
+DIRECT = ("only", "pair")
+# `once` with the operands of its subtraction swapped.
+PLANTED = {"once": [("locals", ["x", "q"], [
+    ("lit", 10), ("ref", "x"), ("ref", "q"), ("atom", "call"), ("atom", "swap"),
+    ("prim", "-"), ("ref", "x"), ("prim", "+")])],
+    "later": [("locals", ["x", "m"], [("lit", 3), ("ref", "x"), ("lit", 6), ("ref", "m"),
+                                      ("atom", "call"), ("atom", "call"), ("atom", "swap"),
+                                      ("prim", "-")])]}
+
+
+# The type of a quotation that returns another, and the ones given for it.
+MAKER = "[ n:Int -- g:[ a:Int -- r:Int ] ]"
+MAKERS = [
+    [("locals", ["n"], [("quot", [("ref", "n"), ("prim", "+")])])],
+    [("locals", ["n"], [("quot", [("ref", "n"), ("atom", "swap"), ("prim", "-")])])],
+    [("atom", "drop"), ("quot", [("atom", "dup"), ("prim", "*")])],
+]
+# A word that takes one, and runs what it returns with a value in the way.
+LATER = [("locals", ["x", "m"], [("lit", 3), ("ref", "x"), ("lit", 6), ("ref", "m"),
+                                 ("atom", "call"), ("atom", "call"), ("prim", "-")])]
+
+
+def callback_type(shape: tuple[int, int]) -> str:
+    takes = " ".join(f"a{n}:Int" for n in range(shape[0]))
+    leaves = " ".join(f"r{n}:Int" for n in range(shape[1]))
+    return " ".join(part for part in ("[", takes, "--", leaves, "]") if part)
+
+
+def helper_source(planted: str | None = None) -> str:
+    wrong = {planted: PLANTED[planted]} if planted else {}
+    return "".join(
+        f": {name} (forall ρ; ρ {inputs} "
+        + " ".join(f"{quotation}:{callback_type(shape)}" for quotation, shape in zip("qp", shapes))
+        + f" -- ρ {outputs})\n  {render(wrong.get(name, body))};\n"
+        for name, (shapes, inputs, outputs, body) in HELPERS.items()) + (
+        f": later (forall ρ; ρ x:Int m:{MAKER} -- ρ r:Int)\n  {render(wrong.get('later', LATER))};\n")
 
 
 @dataclass
@@ -101,6 +190,8 @@ def step(item: tuple, stack: list, env: dict) -> None:
         stack.append(env[item[1]])
     elif kind == "quot":
         stack.append(Closure(item[1], env))
+    elif kind == "word":
+        run(LATER if item[1] == "later" else HELPERS[item[1]][-1], stack, {})
     elif kind == "locals":
         names = item[1]
         if len(stack) < len(names):
@@ -151,7 +242,7 @@ def render(items: list) -> str:
             out.append(str(item[1]))
         elif kind == "prim":
             out.append(f"prim {item[1]}")
-        elif kind in ("atom", "ref"):
+        elif kind in ("atom", "ref", "word"):
             out.append(item[1])
         elif kind == "quot":
             out.append(f"[ {render(item[1])} ]")
@@ -163,8 +254,103 @@ def render(items: list) -> str:
 class Generator:
     """Builds a program while running it, choosing only steps that can run."""
 
-    def __init__(self, rng: random.Random):
+    def __init__(self, rng: random.Random, callbacks: dict | None = None,
+                 maker: str | None = None):
         self.rng = rng
+        # The names of the word's quotations, with what each takes and leaves.
+        self.callbacks = callbacks or {}
+        # The name of its quotation that returns another, if it takes one.
+        self.maker = maker
+
+    def integers(self, count: int, env: dict) -> list:
+        names = [name for name in sorted(env) if name not in self.callbacks
+                 and name != self.maker and isinstance(env[name], int) and not isinstance(env[name], bool)]
+        return [("ref", self.rng.choice(names)) if names and self.rng.random() < 0.7
+                else ("lit", self.rng.randint(-9, 9)) for _ in range(count)]
+
+    def callback(self, stack: list, env: dict, nesting: int) -> list:
+        """Runs one of the word's quotations, on integers pushed for it."""
+        rng = self.rng
+        name = rng.choice(sorted(self.callbacks))
+        shape = self.callbacks[name]
+        given = self.integers(shape[0], env)
+        way = rng.choice(["call", "call", "dip", "compose", "quoted", "word", "word",
+                          "chosen", "chosen", "closure", "returned", "returned"])
+        if way == "returned" and self.maker:
+            made = [*self.integers(1, env), ("ref", self.maker), ("atom", "call")]
+            if rng.random() < 0.5:
+                return made + [("locals", ["h"], [*self.integers(1, env), ("ref", "h"),
+                                                  ("atom", "call")])]
+            return made + [*self.integers(1, env), ("atom", "swap"), ("atom", "call")]
+        if way == "closure" and shape == (1, 1):
+            body = [("atom", "drop"), ("ref", name)] if rng.random() < 0.4 else \
+                [("locals", ["n"], [("quot", [("ref", "n"), ("prim", rng.choice("+-")),
+                                              ("ref", name), ("atom", "call")])])]
+            return given + [("quot", body), ("word", "later")]
+        if way == "chosen":
+            others = [("ref", other) for other, kind in self.callbacks.items() if kind == shape]
+            branches = [("quot", [("ref", name)]),
+                        ("quot", [rng.choice(others + [("quot", rng.choice(CALLBACKS[shape]))])])]
+            rng.shuffle(branches)
+            choice = [*self.integers(2, env), ("prim", "<"), *branches, ("atom", "if")]
+            if rng.random() < 0.5:
+                return choice + [("locals", ["h"], given + [("ref", "h"), ("atom", "call"),
+                                                            *self.integers(1, env)])]
+            return given + choice + [("atom", "call")]
+        if way == "dip":
+            return given + self.integers(1, env) + [("ref", name), ("atom", "dip")]
+        if way == "compose" and nesting < 3:
+            trial = stack + [0] * shape[1]
+            rest = ("quot", self.body(trial, env, nesting))
+            return given + [("ref", name), rest, ("atom", "compose"), ("atom", "call")]
+        helpers = [key for key, helper in HELPERS.items() if helper[0][0] == shape]
+        if way == "word" and helpers:
+            helper = rng.choice(helpers)
+            below = helper in DIRECT and bool(stack) and type_name(stack[-1]) == "Int"
+            return given + [self.argument(name, shape, env, below and position == 0)
+                            for position in range(len(HELPERS[helper][0]))] + [("word", helper)]
+        if way == "quoted":
+            return [("quot", given + [("ref", name), ("atom", "call")]), ("atom", "call")]
+        return given + [("ref", name), ("atom", "call")]
+
+    def argument(self, name: str, shape: tuple[int, int], env: dict, below: bool) -> tuple:
+        """A quotation for a helper that declares `shape`, `name`'s: `name`
+        itself, or one that runs it and takes as many values as declared,
+        fewer, or, where there is an integer `below` them, one more."""
+        rng = self.rng
+        run_it = [("ref", name), ("atom", "call")]
+        way = rng.choice(["itself", "itself", "same", "fewer", "fewer"] + ["more"] * 3 * below)
+        if way == "itself":
+            return ("ref", name)
+        if way == "same":
+            return ("quot", run_it + [*self.integers(1, env), ("prim", rng.choice("+-"))])
+        if way == "more":
+            change = [("atom", "swap"), *self.integers(1, env), ("prim", rng.choice("+-*")),
+                      ("atom", "swap")]
+            return ("quot", change + run_it if rng.random() < 0.5 else run_it + change)
+        # It runs `name` on values of its own and keeps none of the results.
+        aside = self.integers(shape[0], env) + run_it + [("atom", "drop")] * shape[1]
+        return ("quot", (aside if rng.random() < 0.6 else [])
+                + [("atom", "drop")] * (shape[0] - shape[1]))
+
+    def other_branch(self, before: list, after: list, env: dict, nesting: int) -> list | None:
+        """A branch of its own for an `if` run on `before`, that leaves values
+        of the types of `after`, so that the two may reach to different depths.
+        `None` when `after` holds a value that is not a literal's."""
+        stack = list(before)
+        items = self.body(stack, env, nesting)
+        have, want = [type_name(value) for value in stack], [type_name(value) for value in after]
+        kept = 0
+        while kept < min(len(have), len(want)) and have[kept] is not None and have[kept] == want[kept]:
+            kept += 1
+        if None in want[kept:]:
+            return None
+        items += [("atom", "drop")] * (len(have) - kept)
+        for kind in want[kept:]:
+            items.append(("lit", self.rng.randint(-9, 9)))
+            if kind == "Bool":
+                items += [("lit", self.rng.randint(-9, 9)), ("prim", "<")]
+        return items
 
     def sequence(self, stack: list, env: dict, budget: int, nesting: int) -> list:
         items: list = []
@@ -199,8 +385,12 @@ class Generator:
         ints = [isinstance(v, int) and not isinstance(v, bool) for v in stack]
         usable = len(stack)
         options = []
+        values = [name for name in sorted(env)
+                  if name not in self.callbacks and name != self.maker]
         if len(stack) < MAX_DEPTH:
-            options += ["lit"] + (["ref"] * 4 if env else [])
+            options += ["lit"] + (["ref"] * 4 if values else [])
+            if self.callbacks:
+                options += ["callback"] * 5
         if usable >= 2 and ints[-1] and ints[-2]:
             options += ["arith", "compare"]
         if usable:
@@ -222,7 +412,9 @@ class Generator:
         if pick == "lit":
             return [("lit", rng.randint(-9, 9))]
         if pick == "ref":
-            return [("ref", rng.choice(sorted(env)))]
+            return [("ref", rng.choice(values))]
+        if pick == "callback":
+            return self.callback(stack, env, nesting)
         if pick == "arith":
             return [("prim", rng.choice("+-*"))]
         if pick == "compare":
@@ -245,7 +437,14 @@ class Generator:
         if pick == "if":
             trial = list(stack[:-1])
             then = self.body(trial, env, nesting)
-            return [("quot", then), ("quot", self.mutated(then)), ("atom", "if")]
+            otherwise = None
+            if rng.random() < 0.5:
+                otherwise = self.other_branch(stack[:-1], trial, env, nesting)
+            if otherwise is None:
+                otherwise = self.mutated(then)
+            branches = [("quot", then), ("quot", otherwise)]
+            rng.shuffle(branches)
+            return [*branches, ("atom", "if")]
         if pick == "stored":
             # A quotation kept in a local and called later: its effect is not
             # known where it runs, so later uses of locals must be refused.
@@ -270,16 +469,24 @@ def type_name(value) -> str | None:
     return None
 
 
-def program(rng: random.Random, index: int) -> tuple[str, list, list, list] | None:
+def program(rng: random.Random, index: int,
+            callbacks: bool = False, planted: str | None = None) -> tuple[str, list, list, list] | None:
     arity = rng.randint(1, 3)
     inputs = [rng.randint(-9, 9) for _ in range(arity)]
     names = rng.sample(NAMES, arity)
     stack = list(inputs)
     env = dict(zip(names, inputs))
+    shapes = {name: rng.choice(sorted(CALLBACKS)) for name in ("f", "g")[:rng.randint(1, 2)]} \
+        if callbacks else {}
+    given = {name: rng.choice(CALLBACKS[shape]) for name, shape in shapes.items()}
+    maker = "m" if callbacks and rng.random() < 0.5 else None
+    if maker:
+        given[maker] = rng.choice(MAKERS)
+    env.update({name: Closure(items, {}) for name, items in given.items()})
     try:
-        body = Generator(rng).sequence([], env, 8, 0)
-        items = [("locals", names, body)]
-        stack = list(inputs)
+        body = Generator(rng, shapes, maker).sequence([], env, 8, 0)
+        items = [("locals", names + list(given), body)]
+        stack = list(inputs) + [env[name] for name in given]
         run(items, stack, {})
     except (Stuck, RecursionError):
         return None
@@ -287,13 +494,18 @@ def program(rng: random.Random, index: int) -> tuple[str, list, list, list] | No
     if None in types or any(isinstance(v, int) and v > 2**62 for v in stack):
         return None
     word = f"w{index}"
+    takes = " ".join(f"i{n}:Int^many" for n in range(arity))
+    leaves = " ".join(f"o{n}:{kind}^many" for n, kind in enumerate(types))
+    taken = "".join(f" {name}:{callback_type(shape)}" for name, shape in shapes.items())
+    taken += f" {maker}:{MAKER}" if maker else ""
     source = (
-        f": {word}\n  (forall ρ; ρ "
-        + " ".join(f"i{n}:Int^many" for n in range(arity))
-        + " -- ρ "
-        + " ".join(f"o{n}:{kind}^many" for n, kind in enumerate(types))
-        + f")\n  {render(items)};\n"
+        f": {word + ('-body' if shapes else '')}\n  (forall ρ; ρ {takes}{taken} -- ρ {leaves})\n"
+        f"  {render(items)};\n"
     )
+    if shapes:
+        source += (f": {word} (forall ρ; ρ {takes} -- ρ {leaves})\n  "
+                   + " ".join(f"[ {render(body)} ]" for body in given.values())
+                   + f" {word}-body;\n" + helper_source(planted))
     return source, inputs, stack, items
 
 
@@ -309,9 +521,15 @@ def main(argv: list[str] | None = None) -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--seed", type=int, action="append", default=None)
     cli.add_argument("--cases", type=int, default=100, help="programs per seed")
+    cli.add_argument("--callbacks", action="store_true",
+                     help="give the generated words quotations to run")
+    cli.add_argument("--planted-bug", nargs="?", const="once", choices=sorted(PLANTED),
+                     help="with --callbacks, compile this helper wrongly and pass only if it is reported")
     cli.add_argument("--artifacts", type=Path, default=None,
                      help="directory to keep failing programs in")
     args = cli.parse_args(argv)
+    if args.planted_bug and not args.callbacks:
+        cli.error("--planted-bug needs --callbacks")
     seeds = args.seed or [0]
     gate.build_toolchain()
     counts = {"agreed": 0, "refused": 0, "mismatched": 0, "errored": 0}
@@ -322,7 +540,7 @@ def main(argv: list[str] | None = None) -> int:
         attempts = 0
         while made < args.cases and attempts < args.cases * 50:
             attempts += 1
-            generated = program(rng, made)
+            generated = program(rng, made, args.callbacks, args.planted_bug)
             if generated is None:
                 continue
             made += 1
@@ -356,6 +574,12 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 counts["agreed"] += 1
     print(json.dumps({"seeds": seeds, **counts, "refusals": refusals}, sort_keys=True))
+    if args.planted_bug:
+        if counts["mismatched"] and not counts["errored"]:
+            print("the planted bug was reported")
+            return 0
+        print("the planted bug was not reported; the comparison proves nothing")
+        return 1
     if counts["agreed"] == 0 or counts["agreed"] < counts["refused"]:
         print("most generated programs were refused; the test proves little")
         return 1

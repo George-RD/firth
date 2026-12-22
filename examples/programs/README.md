@@ -73,8 +73,11 @@ order is refused with `firth.name.locals-order`, which says what each name
 would have held.
 
 A local can't be used after `call`, `dip` or `if` runs a quotation whose stack
-effect isn't known at that point: a quotation passed in as a value, one
-returned by another quotation, or `[ call ]` itself. The checker can't tell
+effect isn't known at that point: one like `[ call ]`, which runs whatever
+quotation it finds on the stack, or one chosen by an `if` whose
+branches leave quotations of different effects. A quotation the word takes as
+an input, or that a word returned, has the effect its declared type says. The
+checker can't tell
 where the local sits afterwards, so it refuses the program with
 `firth.elaboration.untracked-local` rather than guess. Quotations written
 inline, like `[ 1 prim + ] call` or `[ 1 prim + ] [ ] compose call`, are fine
@@ -86,6 +89,94 @@ report names each value by the source that pushed it (a local, a literal, an
 input, or the result of an operation) and says either which operation in a
 branch takes a value the branch did not push, or what each branch leaves. The
 programs under `refused/` must be rejected.
+
+## Words that take a quotation
+
+`callbacks.firth` has `each`, `fold` and `map-int` over `Seq Int`, and words
+that use them. A quotation type in a stack effect says what the quotation
+takes and leaves:
+
+```
+: fold (forall ρ; ρ xs:Seq Int acc:Int f:[ acc:Int x:Int -- acc:Int ] -- ρ r:Int)
+```
+
+An input quotation runs on the caller's stack, below its own inputs. So
+`0 xs [ prim + ] each` works: the quotation adds each element to the `0` that
+lies below the inputs of `each`. It must leave the caller's stack with the
+same types in the same places. One that leaves some of its inputs alone fits
+too: `[ ]` fits `f:[ x:Int -- y:Int ]`. A quotation that adds or removes
+another number of values, or takes or leaves other types, is refused where it
+is given, with
+`firth.type.callback-mismatch` (`refused/callback-arity.firth`) or
+`firth.type.callback-changes-stack` (`refused/callback-stack-below.firth`).
+
+A quotation that a word returns runs on any stack (`adder`), unless its type
+names a row. One that runs a quotation the word was given has to name the
+word's row (`then`; `refused/callback-row-not-written.firth`).
+
+The body of such a word can run its quotation while other values and locals
+are on the stack. They would lie between the quotation's inputs and the
+caller's stack, so the elaborator moves them away and back. Beyond the call
+itself, that takes
+
+    4k + r kernel steps, and 3k + r kernel cost
+
+for `k` values moved. `r` is the number of values the call leaves, or 0 when
+only locals were moved: those need no moving back. For `dip`, `r` also counts
+the value it puts back, and for a word that runs the quotation, the word's
+results. `k` counts the
+locals still to be used after the call and the values pushed before its
+arguments. `src/elaborator/Firth/ErasureMoves.lean` proves this for the moves,
+and `FirthQuotationTest.lean` checks the steps of whole words against counts
+made by hand.
+A call with nothing to move, like the recursive calls in `callbacks.firth`,
+costs nothing extra and stays a tail call. With `k` above 0 the call is not
+a tail call, and takes `k` more frames while it runs, so in a loop whose
+quotation runs for long, keep few locals live. `compose` of a quotation the
+word was given with one that takes or leaves another number of values costs a
+few steps more in the same way, when the result runs. So does an `if` whose
+branches reach to different depths when the shallower one runs such a
+quotation, and a word given one that takes fewer values than it declares.
+Some valid programs are still refused, each with a way out:
+
+- A quotation left by another quotation has to take exactly the values its
+  declared type gives it if it runs a quotation that the word was given. Let
+  it name the ones it does not need and put them back first, as in
+  `[ drop [ locals { x } { x b f call drop } ] ]`, and not reach below them
+  (`todo.returned-quotation-inputs`).
+- Two quotations that an `if` chooses between have to take the same number of
+  values. Write `[ locals { y } { y } ]` rather than `[ ]` beside one that
+  takes a value (`todo.chosen-quotation-depths`).
+- `[ call ]` can't run the quotation it finds on the stack with other values
+  in the way. Name the quotation: `[ x f call ]`, not `x f [ call ]`
+  (`todo.chosen-quotation-depths`).
+
+## Words written once for many types
+
+`generic-seqs.firth` has `fold`, `map` and `filter` over a `Seq T`, and
+`generic.firth` uses them on integers and on Booleans. A word binds type
+variables beside its row, and a call reads them from the values it is given:
+
+```
+: exchange (forall ρ A B; ρ a:A b:B -- ρ b:B a:A) swap;
+```
+
+The body must work whatever `A` and `B` are. It can move, copy and drop such
+values, and hand them to quotations and to other generic words. A primitive
+that takes an `Int` is refused (`refused/generic-uses-int.firth`), also in a
+word no other word calls.
+
+No primitive works on every sequence yet, so `fold` takes the ones for its
+element type as quotations: `[ prim seq-int.len ] [ prim seq-int.at ]`.
+
+A program is compiled with one copy of the word for each choice of types it
+uses, named `exchange[Int,Text]`, so a call costs what it would cost had the
+word been written for those types. `World` can be such a type, unless the word
+copies or drops the value (`refused/generic-copies-world.firth`).
+
+A quotation declared `^linear` is used exactly once by the word that takes it
+(`apply`). It may be any quotation, one that captured a value that must be
+used exactly once included.
 
 ## Sequences
 

@@ -278,9 +278,10 @@ proof evidence, is deferred non-success evidence and cannot be accepted.
 
 ## 6. Examples
 
-The examples use `Int`, `Bool`, and `many` base values. Assume `positive`,
-`nonzero`, and `ready` are registered pure total predicates with compatible
-boundaries. Assume `prim add` has effect `Int^many Int^many -- Int^many`.
+The examples use `Int`, `Bool`, and `many` base values. Assume `positive` and
+`nonzero` are registered pure total predicates with compatible boundaries.
+`ready` stands for a predicate over `World^linear`. Section 1 does not allow
+one, and its only use is in an example that is refused. Assume `prim add` has effect `Int^many Int^many -- Int^many`.
 These are contract fixtures; the referenced registry declarations and their
 evidence are assumed by the examples, not silently invented by elaboration.
 

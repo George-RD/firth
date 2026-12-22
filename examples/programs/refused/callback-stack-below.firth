@@ -1,0 +1,6 @@
+\ The quotation leaves as many values as `apply` declares, but it replaces
+\ the Bool below its input with an Int.
+: apply (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] -- ρ y:Int) call;
+
+: below (forall ρ; ρ flag:Bool x:Int -- ρ a:Int b:Int)
+  [ locals { flag x } { x x } ] apply;

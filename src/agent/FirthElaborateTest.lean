@@ -90,6 +90,37 @@ def main : IO Unit := do
     (request ": bad\n  ( -- result:Int^many )\n  prim nope;\n") "\"status\":\"failure\""
   expectContains "a parse error is a diagnostic" (request ": unterminated\n") "\"status\":\"failure\""
 
+  -- Generic words: the instances are checked words, and the words themselves
+  -- are listed apart. A program with none has no such member.
+  let generic := ": id\n  (forall ρ T; ρ a:T -- ρ b:T)\n  ;\n: main\n  ( -- n:Int )\n  1 id;\n"
+  expectContains "an instance is a checked word" (request generic) "\"word\":\"id[Int]\""
+  expectContains "a generic word is listed with its instances" (request generic)
+    "\"generic_words\":[{\"word\":\"id\",\"source_path\":"
+  expectContains "the instances of a generic word" (request generic) "\"instances\":[\"id[Int]\"]"
+  expectMissing "no generic words, no list of them" (request increment) "\"generic_words\""
+  let asking (instances : String) : String :=
+    "{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\": id (forall ρ T; ρ a:T -- ρ b:T) ;\"," ++
+      "\"language_version\":\"0.1\",\"gamma_version\":\"0.12\",\"instances\":" ++ instances ++ "}"
+  expectContains "an instance asked for by name" (asking "[\"id[Text]\"]") "\"word\":\"id[Text]\""
+  -- Spelt otherwise, of no generic word, or with too many types.
+  for bad in ["[\"id[ Text]\"]", "[\"no[Text]\"]", "[\"id[Text,Int]\"]", "[\"id\"]", "[1]", "{}",
+      -- Types that are none, spelt as one is or not.
+      "[\"id[Foo]\"]", "[\"id[@Foo]\"]", "[\"id[Seq]\"]", "[\"id[Seq(Text)]\"]", "[\"id[SeqInt]\"]", "[\"id[Int(Int)]\"]",
+      "[\"id[Seq(World)]\"]", "[\"id[Handle]\"]"] do
+    expectError s!"instances {bad}" (asking bad)
+
+  -- The world, of a word that copies its value itself or through another.
+  let copying (instances : String) : String := (asking instances).replace ": id (forall ρ T; ρ a:T -- ρ b:T) ;"
+    ": dbl (forall ρ T; ρ a:T -- ρ b:T c:T) dup ; : via (forall ρ T; ρ a:T -- ρ b:T c:T) dbl ;"
+  expectContains "a copying word at a type of data" (copying "[\"via[Int]\"]") "\"word\":\"dbl[Int]\""
+  for bad in ["[\"dbl[World]\"]", "[\"via[World]\"]"] do expectError s!"instances {bad}" (copying bad)
+  -- `id[Int]` is `id` at a value that may be copied, whatever a word of the
+  -- source would use it at.
+  expectContains "a wanted instance cannot be made at `Int^linear`"
+    ((asking "[\"id[Int]\"]").replace ": id (forall ρ T; ρ a:T -- ρ b:T) ;"
+      ": id (forall ρ T; ρ a:T -- ρ b:T) ; : f (forall ρ; ρ a:Int^linear -- ρ b:Int^linear) id ;")
+    "firth.linearity.type-argument-usage"
+
   -- Malformed and stale requests fail closed before elaboration.
   expectError "malformed JSON" "{"
   expectError "duplicate JSON member"

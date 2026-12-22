@@ -56,6 +56,11 @@ What works, and where to check it:
   `dip`, `if`, and recursion. Tail calls run in constant frames. Named
   `locals` compile to the kernel's `pick` and `roll`, and a `locals` block
   that opens a word must bind its inputs in stack-effect order.
+  A word can take or return a quotation, declared in its stack effect
+  (`f:[ x:Int -- y:Int ]`), so `each`, `fold` and `map-int` are ordinary
+  words (`examples/programs/callbacks.firth`). A word can bind type variables
+  (`forall ρ T;`) and be used at every type its body allows
+  (`examples/programs/generic-seqs.firth`).
 - **Diagnostics.** The checker reports the first error in each word it
   checks, not just the first in the program, and names the word. Where it
   can, a hint states an edit the checker has applied and rechecked. A
@@ -124,7 +129,7 @@ eval README.
   Programs of several files work through `import` and `export`
   (`dec.multi-file-imports`), and `stdlib/core.firth` is not loaded
   automatically.
-- Input and output is standard streams, arguments and whole files; there is no
+- Input and output use standard streams, arguments and whole files; there is no
   network. Source refinement annotations are rejected rather than checked.
 - Non-tail recursion deeper than 256 frames traps on the VM.
 - No package manager, general standard library or language server.
@@ -162,12 +167,11 @@ contract (`compileWords_correct` in
 `src/compiler/Firth/LoweringSimulation.lean`), and a proof record can name a
 target theorem that carries its contract to the compiled image
 (`src/compiler/Firth/ContractTarget.lean`), for the kernel cost only and
-except where the target exceeds its 256-frame call-depth bound. A run that
-holds the `World` is covered too, unless it quotes the `World`
-(`todo.compiler-linear-captures`). In source that is a `World` named as a
-local and used inside a quotation run by `call` or `dip`, or an explicit
-`quote`. An `if` branch, and so the body of a recursive loop, cannot capture
-the `World`: it takes it from the stack, which is covered. The Rust VM is
+except where the target exceeds its 256-frame call-depth bound. For a
+well-typed program, a run that holds the `World` is covered too, unless it
+quotes the `World` (`todo.compiler-linear-captures`): in source, a `World`
+named as a local and used inside a quotation run by `call` or `dip`, or an
+explicit `quote`, inside an `if` branch as anywhere else. The Rust VM is
 not proved: it is tested against the target semantics and the reference
 interpreter, and `specs/tcb-boundary.toml` lists the parts that stay trusted.
 

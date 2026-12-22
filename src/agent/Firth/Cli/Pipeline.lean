@@ -146,6 +146,12 @@ private def sourceMembers (loaded : Loaded) : List (String × Json) :=
       [("files", .arr (loaded.files.map fun file =>
         Json.mkObj [("source_path", .str file.path), ("source_text", .str file.text)]).toArray)])
 
+/-- The generic words of an accepted elaboration. They are checked, but are
+no words of the image: their instances are (`dec.generic-words`). -/
+def genericWords (elaboration : Json) : List String :=
+  (((member elaboration "generic_words").bind asArray?).getD []).filterMap fun word =>
+    (member word "word").bind asStr?
+
 /-- The `firth.elaborate.v1` response for the program: `status` is `success`
 or `failure` (with `diagnostics`). -/
 def elaborate (loaded : Loaded) (requestId : String) : IO Json := do
@@ -157,6 +163,8 @@ def elaborate (loaded : Loaded) (requestId : String) : IO Json := do
       for key in ["checked_words", "erased_word_types", "kernel_programs"] do
         match (member response key).bind asArray? with
         | some (_ :: _) => pure ()
+        -- A library of generic words alone has no program to run.
+        | some [] => if (genericWords response).isEmpty then toolError s!"elaborate: {key} is empty"
         | _ => toolError s!"elaborate: {key} is empty"
       pure response
   | some (.str "failure") => pure response
@@ -166,6 +174,13 @@ def elaborate (loaded : Loaded) (requestId : String) : IO Json := do
 def wordNames (elaboration : Json) : List String :=
   (((member elaboration "checked_words").bind asArray?).getD []).filterMap fun word =>
     (member word "name").bind asStr?
+
+/-- The words of an accepted elaboration as the source has them: its words,
+without the instances of generic words, and then the generic words. -/
+def sourceWords (elaboration : Json) : List String × List String :=
+  let generic := genericWords elaboration
+  ((wordNames elaboration).filter fun name =>
+    !(name.contains '[' && generic.contains (Firth.Elaborator.StackEffect.sourceWordOf name)), generic)
 
 /-- Port of `checked_dictionary`: every checked word with its markers and
 body, as the reference interpreter's `dictionary` member. -/
