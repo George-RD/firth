@@ -133,7 +133,7 @@ def main : IO Unit := do
   -- The first two swaps are the canonical bottom-to-top selections. A mutation
   -- that adds the old leading swap or chooses an older copy changes this list.
   let add ← parsed ": add ( a:Int^many b:Int^many -- r:Int^many ) locals { a b } { a b prim + } ;"
-  expectShapes add ["swap", "swap", "prim:+"]
+  expectShapes add ["swap", "swap", "prim:int.add"]
 
   let deepFocus ← parsed ": deep-focus ( a:Int^many b:Int^many c:Int^many -- ) locals { a b c } { a } ;"
   expectShapes deepFocus ["roll2", "swap", "drop", "swap", "drop"]
@@ -154,7 +154,7 @@ def main : IO Unit := do
   -- A later use of a local that is not on top copies it where it sits, so the
   -- value selected before it keeps its place: a b + b + is a + b + b.
   let reuse ← parsed ": reuse ( a:Int^many b:Int^many -- r:Int^many ) locals { a b } { a b prim + b prim + } ;"
-  expectShapes reuse ["swap", "pick1", "prim:+", "swap", "prim:+"]
+  expectShapes reuse ["swap", "pick1", "prim:int.add", "swap", "prim:int.add"]
 
   -- A quotation may use a local: the value is quoted and composed in.
   let captured ← parsed ": captured ( a:Int^many -- q:Quote^many ) locals { a } { [ a 1 prim + ] } ;"
