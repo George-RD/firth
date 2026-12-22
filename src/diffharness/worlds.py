@@ -49,6 +49,10 @@ FUEL = 100_000
 MAX_STEPS = 40
 MAX_DEPTH = 3
 MAX_BYTES = 4096
+# What the oracle may do for one case: the steps and loop rounds it runs, and
+# the bytes of text they hold. Generated cases stay under 12,000. A saved case
+# can nest its loops over many arguments, and no fuel bounds the oracle.
+MAX_WORK = 100_000
 
 
 # ---- The oracle: the state of the outside and the eight primitives
@@ -108,10 +112,8 @@ class World:
     def write_file(self, name: bytes, contents: bytes) -> bool:
         """Replaces the whole contents, or adds the file. On `false` the world
         is unchanged. A file that could be written but not read has contents
-        afterwards, so it can be read (target-spec, "Real host", says so). That
-        a file a program adds can be written again is written down nowhere in
-        the two specifications; see README.md, "What the specification leaves
-        open"."""
+        afterwards, so it can be read (target-spec, "Real host", says so). A
+        file that is added can be read and written."""
         self.names.add(name)
         if not valid_name(name) or (name in self.files and not self.files[name].writable):
             return False
@@ -339,6 +341,12 @@ class Meaning:
 
     def __init__(self, world: World) -> None:
         self.world, self.n, self.t = world, 0, b""
+        self.work = 0
+
+    def spend(self, amount: int) -> None:
+        self.work += amount
+        if self.work > MAX_WORK:
+            raise h.HarnessError("the case asks too much of the oracle")
 
     def arithmetic(self, name: str, left: int, right: int) -> int:
         return h.primitive(name, left, right)
@@ -358,6 +366,7 @@ class Meaning:
 
     def step(self, step: Step) -> None:
         a, b, s, op, world = step.a, step.b, step.s, step.op, self.world
+        self.spend(1 + len(self.t) + len(s))
         if op in ("add", "sub", "mul", "div", "mod"):
             self.n = self.arithmetic({"add": "+", "sub": "-", "mul": "*"}.get(op, op), self.n, a)
         elif op == "len":
@@ -424,6 +433,7 @@ class Meaning:
             self.run(step.body if ok else step.other)
         elif op == "each-line":
             while True:
+                self.spend(1)
                 self.t, ok = world.read_line()
                 if not ok:
                     break
@@ -431,6 +441,7 @@ class Meaning:
         elif op == "each-arg":
             index = 0
             while True:
+                self.spend(1)
                 self.t, ok = world.arg(index)
                 if not ok:
                     break
@@ -438,6 +449,7 @@ class Meaning:
                 index += 1
         elif op in ("repeat", "recurse"):
             for _ in range(max(0, a)):
+                self.spend(1)
                 self.run(step.body)
         else:
             raise h.HarnessError(f"no expected meaning for {op}")
@@ -522,6 +534,7 @@ class Case:
         case = cls(data["seed"], data["index"], tuple(Step.from_payload(item) for item in data["steps"]),
                    World.from_json(data["world"]), data["status"], data["fuel"])
         case.validate()
+        case.expected  # refuses a case that is too much work, before it is run
         return case
 
     def reductions(self) -> Iterator[Case]:
@@ -651,6 +664,8 @@ def fixed() -> list[Case]:
         (line, World(b"x\x00y\n\x00\nz\x00")),
         # The name is the byte 255 alone, which is not UTF-8.
         ((Step("add", 255), Step("byte"), Step("read-named"), out), World(files={b"\xff": File(b"found")})),
+        # Arguments that are not UTF-8, and U+FFFD itself.
+        ((Step("each-arg", body=(out,)),), World(args=(b"a\xff", b"", b"\xef\xbf\xbd", b"\xfe\xc0"))),
     )
     return [Case(0, 900_000 + index, steps, world, True) for index, (steps, world) in enumerate(programs)]
 
@@ -773,8 +788,8 @@ def runs_on_the_real_host(case: Case) -> bool:
     # A file that can be written but not read keeps its mode (target-spec).
     kept = all(file.contents is not None or expected.world.files[name] == file
                for name, file in case.world.files.items())
-    # `firth run` passes arguments as UTF-8 (docs/getting-started.md).
-    passed = all(type(gate.text_json(arg)) is str and 0 not in arg for arg in case.world.args)
+    # No system passes a zero byte in an argument.
+    passed = all(0 not in arg for arg in case.world.args)
     # The names of the files too: a saved case may name one it never uses.
     names = expected.world.names | set(case.world.files)
     # `firth run` starts with nothing written.

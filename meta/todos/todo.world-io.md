@@ -114,12 +114,9 @@ The work lands in five stages; this todo stays open until the last.
   also run with `firth run` in a new directory. Planted bugs, shared and of one
   executor, are found. `check_vm_executor_agreement.py` runs the `examples/io/`
   cases on both VM executors. Left open by it:
-  - The specification does not say that a file a program added can be written
-    again. Every executor lets it. A sentence in the kernel specification needs
-    a decision.
-  - `firth run` turns a byte of an argument that is not UTF-8 into U+FFFD
-    (`docs/getting-started.md`), so such an argument does not reach the program
-    as `io.arg` specifies. `firth-vm exec` passes it on unchanged.
+  - `firth run` finds the bytes of an argument that is not UTF-8 in
+    `/proc/self/cmdline`. A system without it, such as macOS, refuses such an
+    argument (64).
   - The real host is compared on what a new directory can hold: no links,
     pipes, devices or full disks, which `tests_host_real.rs` covers in part.
 

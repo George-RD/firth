@@ -404,10 +404,10 @@ def programType (elaboration : Json) (entry : String) : Except String ProgramTyp
   else .error s!"`{entry}` takes a World but is not a program, which has the type `( World^linear -- World^linear )` or, to return an exit status, `( World^linear -- World^linear Int )`"
 
 /-- The shell script that runs a program: `$1` is the temporary directory,
-which holds the image and a FIFO, `$2` the VM and the rest the VM's
-arguments. The image is opened and the directory removed before the VM starts,
+which holds the image, the program's arguments and a FIFO, `$2` the VM and the rest the VM's
+arguments. The two files are opened and the directory removed before the VM starts,
 so nothing is left behind however the run ends. The VM then takes the shell's
-place, with `firth`'s own standard input, output and error. 125 says the image
+place, with `firth`'s own standard input, output and error. 125 says a file
 could not be opened, and 124 that the VM has no `exec` command (without
 arguments, `exec` is a usage error, 64; a VM older than the command gives 2,
 which a program could return). A program's own status is at most 63.
@@ -427,18 +427,44 @@ a failed `exec` from ending the shell with status 2.) -/
 def programScript : String :=
   "if ! (: 4>&1) 2>/dev/null; then\n" ++
   "  mkfifo -- \"$1/closed\" && command exec 4<>\"$1/closed\" 1>\"$1/closed\" 4>&- || exit 125\nfi\n" ++
-  "command exec 3<\"$1/image\" 4<>\"$1/alive\" 5<\"$1/alive\" 4>&- || exit 125\n" ++
+  "command exec 3<\"$1/image\" 6<\"$1/args\" 4<>\"$1/alive\" 5<\"$1/alive\" 4>&- || exit 125\n" ++
   "rm -rf -- \"$1\"\nvm=$2\nshift 2\n" ++
-  "\"$vm\" exec </dev/null >/dev/null 2>&1 3<&- 5<&-\n" ++
+  "\"$vm\" exec </dev/null >/dev/null 2>&1 3<&- 5<&- 6<&-\n" ++
   "case $? in 64) ;; 126|127) exit 126 ;; *) exit 124 ;; esac\n" ++
-  "{ trap '' HUP INT QUIT TERM; read _ <&5 || kill -KILL $$; } </dev/null >/dev/null 2>&1 3<&- &\n" ++
+  "{ trap '' HUP INT QUIT TERM; read _ <&5 || kill -KILL $$; } </dev/null >/dev/null 2>&1 3<&- 6<&- &\n" ++
   "exec \"$vm\" \"$@\" 5<&-\n"
+
+/-- The exact bytes of a program's arguments. Lean decodes the command line
+and puts U+FFFD for what is not UTF-8, so an argument with that character may
+not be what was given. `commandLine` is then asked for the bytes the system
+holds: the whole command line, each argument with a zero byte after it. They
+are used only if they are the same arguments, `--` before them included.
+Without them such an argument is refused, never passed on altered. -/
+def argumentBytes (commandLine : IO ByteArray) (args : List String) :
+    IO (Except String (List ByteArray)) := do
+  if !args.any (·.contains '\uFFFD') then return .ok (args.map (·.toUTF8))
+  let whole ← try commandLine catch _ => pure .empty
+  let (ended, last) := whole.foldl (init := ((#[] : Array ByteArray), ByteArray.empty))
+    fun (ended, current) byte => if byte == 0 then (ended.push current, .empty) else (ended, current.push byte)
+  let given := ended.toList.drop (ended.size - (args.length + 1))
+  let same (bytes : ByteArray) (shown : String) : Bool := match String.fromUTF8? bytes with
+    | some text => text == shown
+    | none => shown.contains '\uFFFD'
+  match given with
+  | dashes :: given =>
+      if last.isEmpty && dashes.toList == "--".toUTF8.toList && given.length == args.length
+          && (given.zip args).all fun (bytes, shown) => same bytes shown then
+        return .ok given
+  | [] => pure ()
+  return .error "an argument after `--` is not UTF-8, or holds U+FFFD, and this system does not show `firth` its exact bytes (they are read from /proc/self/cmdline)"
 
 /-- Runs a compiled program with `firth-vm exec` on the process's own streams
 and returns its exit status. Nothing limits it but `--fuel`: a program may
 wait for its input as long as it likes. If `firth` is killed, the VM is too.
+The program's arguments go through a file, since Lean starts a process with
+strings, and an argument is any bytes (`argumentBytes`).
 `rebuild` says how to build a VM that fits this compiler. -/
-def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List String)
+def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List ByteArray)
     (rebuild : String) : IO UInt32 := do
   let program := (member compiled "target_program").getD .null
   let image ← match Firth.Compiler.TargetRun.programImage program with
@@ -448,6 +474,7 @@ def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List 
   let dir ← makeTempDir
   let (alive, child) ← try
       IO.FS.writeBinFile (dir / "image") image
+      IO.FS.writeBinFile (dir / "args") (args.foldl (fun file arg => (file ++ arg).push 0) .empty)
       let made ← IO.Process.output { cmd := "mkfifo", args := #["--", (dir / "alive").toString] }
       if made.exitCode != 0 then throw <| IO.userError s!"mkfifo: {made.stderr.trimAscii}"
       -- Open for reading too, so that this waits for nobody. The VM does not
@@ -455,7 +482,7 @@ def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List 
       let alive ← IO.FS.Handle.mk (dir / "alive") .readWrite
       let child ← IO.Process.spawn { cmd := "/bin/sh", args :=
         #["-c", programScript, "firth-vm", dir.toString, vm, "exec", "/dev/fd/3", "--entry", entry] ++
-          (match fuel with | some n => #["--fuel", toString n] | none => #[]) ++ #["--"] ++ args.toArray }
+          (match fuel with | some n => #["--fuel", toString n] | none => #[]) ++ #["--args-file", "/dev/fd/6"] }
       pure (alive, child)
     catch error =>
       try IO.FS.removeDirAll dir catch _ => pure ()
@@ -475,10 +502,10 @@ def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List 
       toolError "firth-vm: the image could not be opened"
   | 126 | 127 => toolError s!"firth-vm: {vm} could not be started"
   -- What Lean's child process exits with when it cannot start the shell, as
-  -- when the arguments and the environment are too long together.
+  -- when the environment is too long.
   | 255 =>
       try IO.FS.removeDirAll dir catch _ => pure ()
-      toolError "firth-vm: /bin/sh could not be started to run the program; its arguments may be too long"
+      toolError "firth-vm: /bin/sh could not be started to run the program"
   | _ => pure status
 
 /-- The largest request the VM reads (`MAX_INPUT_BYTES`). -/
