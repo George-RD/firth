@@ -163,14 +163,56 @@ The type language uses declared nominal base sorts and quotation types:
 ```text
 Usage       = many | linear
 BaseType    = Sort^Usage
-ValueType   = BaseType | [InputEffect -> OutputEffect]^Usage
+ValueType   = BaseType | [ StackType -- StackType ]^Usage
 StackType   = Row | StackType ValueType
 WordType    = forall Row...; StackType -> StackType
 ```
 
-The quotation form in `ValueType` is an internal checked scheme. It is not
-source syntax for a named boundary entry. In source, write a nominal type name
-for each boundary value and use brackets in a body to create quotation code.
+A word can take or return a quotation. Declare what the quotation takes and
+leaves, with a name for each value, and the usage of the quotation itself
+after the `]`:
+
+```text
+: each (forall ρ; ρ xs:Seq Int f:[ x:Int -- ] -- ρ) ...
+: fold (forall ρ; ρ xs:Seq Int acc:Int f:[ acc:Int x:Int -- acc:Int ] -- ρ r:Int) ...
+: adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ]) locals { n } { [ n prim + ] };
+```
+
+- In the body, push the quotation's inputs, then the quotation, then `call`:
+  `acc x f call`. Other values and locals may be on the stack; the elaborator
+  moves them out of the way. `examples/programs/README.md` gives the cost.
+- An input quotation runs on the caller's stack: `0 xs [ prim + ] each` adds
+  each element to the `0`. It must leave that stack with the same types in
+  the same places.
+- At a call, a quotation that takes or leaves other values is refused with
+  `firth.type.callback-mismatch`, which names the parameter. So is one that
+  needs a value below its inputs that is not there, like `[ prim + ] each` with
+  no starting value. One that changes the type of a value there, like
+  `0 xs [ drop 0 prim < ] each`, is refused with
+  `firth.type.callback-changes-stack`. One that uses
+  only some of the values fits when what it leaves alone is what the word
+  expects back: `[ ]` fits `f:[ x:Int -- y:Int ]`.
+- An output quotation runs on any stack. If it runs a quotation the word was
+  given, as `f g compose` does, it runs only on the word's row, so write the
+  row: `h:[ ρ x:Int -- ρ y:Int ]`.
+- A quotation left by another quotation has to take exactly the values its
+  declared type gives it if it runs a quotation that the word was given. Name
+  the ones it does not need and put them back first:
+  `[ drop [ locals { x } { x b f call drop } ] ]`.
+- Two quotations that an `if` chooses between have to take the same number of
+  values: `x c [ f ] [ [ locals { y } { y } ] ] if call`, not
+  `x c [ f ] [ [ ] ] if call`. To run a quotation inside another one, name it:
+  `[ x f call ] call`, not `x f [ call ] call`.
+- A returned quotation held in a local is checked for one stack. To run it
+  twice with another value below it the second time, pass it to a word that
+  declares it as an input: `1 q call 2 q call` is refused.
+- `^linear` on an input quotation means that the body uses it exactly once on
+  every path. For now it takes only a quotation that captured a linear value,
+  so leave `^linear` out unless it has to. An `if` branch cannot capture it
+  as a local: keep it on the stack under the condition.
+
+A type variable cannot be written yet, so a word like `map` is written once
+for each element type.
 
 `many` values may be duplicated or discarded. `linear` values may be moved or
 consumed exactly according to their checked ownership flow. There is no
@@ -462,7 +504,7 @@ must give it back. `dup` or `drop` on it is refused with
 `World` from below its arguments and leaves it below its results:
 
 ```text
-prim io.read-line   \ World -- World Text Bool        the next line with its \n; false at the end of input
+prim io.read-line   \ World -- World Text Bool        the next line with its \n, and true; see below
 prim io.read-all    \ World -- World Text             the rest of standard input
 prim io.write-out   \ World Text -- World             to standard output
 prim io.write-err   \ World Text -- World             to standard error
@@ -471,6 +513,11 @@ prim io.arg         \ World Int -- World Text Bool    argument i, from 0; false 
 prim io.read-file   \ World Text -- World Text Bool   the whole file; false when it cannot be read
 prim io.write-file  \ World Text Text -- World Bool   name, then contents; false when it cannot be written
 ```
+
+`io.read-line` takes the unread input up to and including its first `\n`, or
+all of it if there is none. A last line without a `\n` is still a line, with
+`true`. The flag is `false` only when no input was left, and the text is then
+empty.
 
 **Keep the `World` on the stack and do not name it.** Bind the values above it
 with `locals`, and the primitives find it below. A local that holds the

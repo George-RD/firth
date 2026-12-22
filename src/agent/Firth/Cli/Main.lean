@@ -477,11 +477,18 @@ def describe (observation : Json) : String :=
   s!"{status}{trap}, stack {plainStack ((member observation "stack").getD (.arr #[]))}, cost {", ".intercalate costs}"
 
 /-- The exit status on a program's final stack: 0 when there is only the
-`World`. -/
-private def programStatus (stack : Json) : Int :=
-  match (asArray? stack).getD [] with
-  | [_, status] => ((member status "literal").bind (member · "value")).bind asInt? |>.getD 0
-  | _ => 0
+`World`, and the `Int` above it otherwise. No other stack is a program's, so
+none has a status (`none`). -/
+def programStatus (stack : Json) : Option Int := do
+  let isWorld (value : Json) : Bool := member value "kind" == some (.str "world")
+  match ← asArray? stack with
+  | [world] => if isWorld world then some 0 else none
+  | [world, status] =>
+      if !isWorld world || member status "kind" != some (.str "literal") then none else
+      let literal ← member status "literal"
+      if member literal "type" != some (.str "int") then none else
+      (← member literal "value") |> asInt?
+  | _ => none
 
 /-- How the state a program left differs from the expected one, or `none`.
 The unread input is named as the case file names it. -/
@@ -521,10 +528,10 @@ def judge (case : Cases.Case) (agreement : Agreement) : Outcome :=
       .failed s!"wrong result: expected the fault {expected}, every executor finished with {plainStack agreement.stack}"
   | .refusal code, _ => .failed s!"expected a refusal with {code}, but the program was accepted and ran"
   | .world expected status, none =>
-      let observed := programStatus agreement.stack
-      match stateFailure expected agreement.world with
-      | some reason => .failed reason
-      | none =>
+      match programStatus agreement.stack, stateFailure expected agreement.world with
+      | none, _ => .toolFailure s!"every executor finished the program with a stack that is not a program's: {agreement.stack.compress}"
+      | _, some reason => .failed reason
+      | some observed, none =>
           if observed != status then
             .failed s!"wrong exit status: expected {status}, every executor returned {observed}"
           else .passed s!"stdout {shortly ((member agreement.world "stdout").getD .null)}, status {status} (kernel cost {agreement.kernelCost}, trace {agreement.traceComparison})"

@@ -6,6 +6,15 @@ namespace Firth.Elaborator.StackEffect
 open Firth.Interpreter
 open Firth.Elaborator
 
+/-- The values above a stack's row variable, bottom first, and whether the
+stack bottoms out in a row variable (the caller's untouched stack). -/
+def stackValues : AStack → List AType × Option Row
+  | .empty => ([], none)
+  | .row row => ([], some row)
+  | .snoc rest value =>
+      let (values, row) := stackValues rest
+      (values ++ [value], row)
+
 structure Effect where
   input : AStack
   output : AStack
@@ -15,6 +24,11 @@ structure Scheme where
   rowVariables : List String
   input : AStack
   output : AStack
+  /-- The names of the inputs, top first, for reports about one of them. -/
+  inputNames : List String := []
+  /-- The rows given to outputs that are quotations and name none
+  (`StackEffect.implicitRows`). For reports. -/
+  implicitRows : List String := []
   deriving Repr, BEq
 
 /-- What a stack effect may write with a type constructor's name: how many
@@ -65,6 +79,49 @@ inductive UnknownReason where
   | bareSeq
   deriving Repr, BEq
 
+/-- How a quotation given to a word differs from the type the word declares
+for it. -/
+inductive CallbackReason where
+  /-- It changes the depth of the stack by another number of values. -/
+  | arity
+  /-- It takes or leaves values of other types. -/
+  | types
+  /-- It changes the stack below the values the word gives it, which the word
+  declares that it leaves as it was. -/
+  | below
+  /-- It leaves the values below those the word gives it as they were, but
+  needs ones that are not there. -/
+  | reads
+  /-- It takes no more values than the word declares, of the types it
+  declares, but runs on another stack than the word runs it on. -/
+  | elsewhere
+  /-- It captured a linear value, and the word may use it more than once. -/
+  | captures
+  /-- It can be used any number of times, and the word takes one that
+  captured a linear value (`^linear`). -/
+  | unrestricted
+  deriving Repr, BEq
+
+/-- A quotation given to a word that declares another type for it, where
+every value that is not a quotation is as the word declares. -/
+structure CallbackFault where
+  /-- Which input it is, counted from the top, and its declared name. -/
+  position : Nat
+  parameter : Option String
+  /-- What it takes and leaves above its row, bottom to top: as the word
+  declares, and as the quotation given does. -/
+  declared : List AType × List AType
+  given : List AType × List AType
+  reason : CallbackReason
+  deriving Repr, BEq
+
+/-- The code a callback fault is reported with. -/
+def CallbackReason.code : CallbackReason → String
+  | .arity | .types | .reads | .elsewhere => "firth.type.callback-mismatch"
+  | .below => "firth.type.callback-changes-stack"
+  | .captures => "firth.linearity.callback-captures-linear"
+  | .unrestricted => "firth.linearity.callback-not-linear"
+
 structure Diagnostic where
   code : String
   primary : Span
@@ -99,6 +156,15 @@ structure Diagnostic where
   closedCall : Option ClosedCall := none
   /-- For `firth.type.unknown-type`: why the type is not known. -/
   unknownReason : Option UnknownReason := none
+  /-- For a word given a quotation of another type than it declares: which
+  input, and what is wrong with it. `expected` and `actual` are the whole
+  stacks. -/
+  callback : Option CallbackFault := none
+  /-- The word's inputs that are `^linear` quotations, when this may be about
+  one: each has to be used exactly once on every path. -/
+  linearQuotations : List String := []
+  /-- The rows of the word's outputs that are quotations and name none. -/
+  implicitRows : List String := []
   deriving Repr, BEq, Nonempty
 
 structure TypedHole where
@@ -336,6 +402,71 @@ private def unifyWhole (code : String) (span : Span) (current expected actual : 
       expected := some (resolveStack before expected)
       actual := some (resolveStack before actual) }
 
+/-- What is wrong with `actual`, a quotation given for an input of type
+`expected`, in the state where they did not unify. `declared` is `expected`
+with its row not yet resolved, so that the values above the row are the ones
+the word declares. -/
+private def callbackReason (span : Span) (declared expected actual : AType)
+    (state : InferState) : Option (CallbackReason × (List AType × List AType) × (List AType × List AType)) :=
+  match declared, expected, actual with
+  | .quotation declaredInput declaredOutput _, .quotation input output usage,
+      .quotation actualInput actualOutput actualUsage =>
+      let depth (stack : AStack) := (stackValues stack).1.length
+      -- The values of `whole`, bottom to top, that `declared` names.
+      let named (declared whole : AStack) : List AType :=
+        let values := (stackValues whole).1
+        values.drop (values.length - depth declared)
+      let takes := named declaredInput input
+      let leaves := named declaredOutput output
+      let given := ((stackValues actualInput).1, (stackValues actualOutput).1)
+      some <| (·, (takes, leaves), given) <|
+      let unifies (action : InferM Unit) : Bool := (action.run state).toOption.isSome
+      let agree := unifyType "" span .empty (.quotation input output usage)
+      if unifies (agree (.quotation actualInput actualOutput usage)) then
+        if resolveUsage state actualUsage == .linear then .captures else .unrestricted
+      else
+        if takes.length + given.2.length != leaves.length + given.1.length then .arity
+        else
+          let pairs := takes.reverse.zip given.1.reverse ++ leaves.reverse.zip given.2.reverse
+          (if unifies (pairs.forM fun (expected, actual) =>
+            unifyType "" span .empty expected actual) then
+            (if given.1.length ≤ takes.length then .elsewhere
+            else if (stackValues actualInput).2 == (stackValues actualOutput).2 &&
+                ((given.1.zip given.2).take (given.1.length - takes.length)).all fun (taken, left) => taken.sameShown left then .reads
+            else .below) else .types)
+  | _, _, _ => none
+
+/-- The quotation at fault when a word that takes `expected` is refused on
+`current`: the values that are not quotations are unified first, which fixes
+the word's row, and then each quotation is tried on its own, the top one
+first. `none` when something other than a quotation is at fault. -/
+private def callbackFault (span : Span) (names : List String) (expected current : AStack) :
+    InferM (Option CallbackFault) := do
+  let rec split : AStack → AStack → List (AType × AType) × AStack × AStack
+    | .snoc rest value, .snoc currentRest currentValue =>
+        let (pairs, below) := split rest currentRest
+        ((value, currentValue) :: pairs, below)
+    | expected, current => ([], expected, current)
+  let (pairs, expectedBelow, currentBelow) := split expected current
+  let isQuotation : AType → Bool
+    | .quotation .. => true
+    | _ => false
+  let mismatch := "firth.type.word-input-mismatch"
+  unifyStack mismatch span current expectedBelow currentBelow
+  for (value, currentValue) in pairs.reverse do
+    if !isQuotation value then unifyType mismatch span current value currentValue
+  for ((value, currentValue), position) in pairs.zipIdx do
+    if isQuotation value then
+      let before ← get
+      match (unifyType mismatch span current value currentValue).run before with
+      | .ok ((), after) => set after
+      | .error _ =>
+          let expected := resolveType before value
+          let actual := resolveType before currentValue
+          return (callbackReason span value expected actual before).map fun (reason, declared, given) =>
+            { position, parameter := names[position]?, declared, given, reason }
+  pure none
+
 private def surfacePrimitiveName (name : String) : String :=
   match surfacePrimitives.find? (·.2 == name) with
   | some (surface, _) => s!"prim {surface}"
@@ -440,6 +571,16 @@ private def locateProgram (fallback : Span) (spans : List Span) (program : Progr
     | [], atom :: rest => { span := fallback, atom } :: go [] rest
     | span :: moreSpans, atom :: rest => { span, atom } :: go moreSpans rest
   go spans (programAtoms program)
+
+/-- The operations erasure runs beneath the top value (`dipWrap`): a
+quotation and the `dip` that runs it, both at the span of the source item.
+No source gives a quotation and a `dip` one span. -/
+private def beneathTop : KernelProgram → Option (KernelProgram × KernelProgram)
+  | { atom := .quotation body, span, children, .. } :: { atom := .dip, span := dipSpan, .. } :: rest =>
+      if span == dipSpan && !children.isEmpty && stripLocations children == body then
+        some (children, rest)
+      else none
+  | _ => none
 
 mutual
 private partial def valueType (env : Env) (span : Span) (current : AStack)
@@ -587,7 +728,14 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
       | none => failAt "firth.name.unknown-word" span current
       | some scheme => do
           let effect ← instantiate scheme
-          unifyWhole "firth.type.word-input-mismatch" span current effect.input current
+          let before ← get
+          tryCatch (unifyWhole "firth.type.word-input-mismatch" span current effect.input current)
+            fun diagnostic =>
+              match ((callbackFault span scheme.inputNames effect.input
+                  (resolveStack before current)).run before).toOption with
+              | some (some fault, _) =>
+                  throw { diagnostic with code := fault.reason.code, callback := some fault }
+              | _ => throw diagnostic
           let state ← get
           pure (resolveStack state effect.output)
   | .prim name => match env.primitive name with
@@ -601,9 +749,19 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
 private partial def inferSequence (env : Env) : KernelProgram → AStack → InferM (AStack × AStack)
   | [], input => pure (input, input)
   | item :: rest, input => do
-      let next ← tryCatch (inferAtom env item input) fun diagnostic =>
-        throw (if diagnostic.subject.isSome then diagnostic
-          else { diagnostic with subject := some (atomName item.atom) })
+      let (next, rest) ← match beneathTop (item :: rest) with
+        | some (moved, rest) =>
+            -- Checked where it runs, not as a quotation on its own first, so
+            -- an error in it is reported against the values it is given.
+            let (below, preserved) ← pop "firth.type.stack-underflow" item.span input input
+            let (_, output) ← inferSequence env moved below
+            let state ← get
+            pure (push (resolveStack state output) (resolveType state preserved), rest)
+        | none =>
+            let next ← tryCatch (inferAtom env item input) fun diagnostic =>
+              throw (if diagnostic.subject.isSome then diagnostic
+                else { diagnostic with subject := some (atomName item.atom) })
+            pure (next, rest)
       match rest with
       | [] => pure (input, next)
       | _ =>
@@ -646,7 +804,8 @@ private def onRow (row : AStack) : AStack → AStack
 The row's name is not one a source can bind. -/
 private def openScheme (scheme : Scheme) : Scheme :=
   let row : AStack := .row (.rigid "·closed")
-  { rowVariables := "·closed" :: scheme.rowVariables
+  { scheme with
+    rowVariables := "·closed" :: scheme.rowVariables
     input := onRow row scheme.input
     output := onRow row scheme.output }
 
@@ -703,7 +862,18 @@ private def closedCallFor (env : Env) (scheme : Scheme) (program : KernelProgram
 def check (env : Env) (scheme : Scheme) (program : KernelProgram)
     (boundary : Span) : Except Diagnostic Effect :=
   (checkOnce env scheme program boundary).mapError fun diagnostic =>
-    { diagnostic with closedCall := closedCallFor env scheme program boundary diagnostic }
+    let linearQuotations := (scheme.inputNames.zip (stackValues scheme.input).1.reverse).filterMap
+      fun (name, type) => match type with
+        | .quotation _ _ .linear => some name
+        | _ => none
+    let shown := [some diagnostic.state, diagnostic.expected, diagnostic.actual].filterMap id
+    let shownLinear := shown.any fun stack => (stackValues stack).1.any fun
+      | .quotation _ _ .linear => true
+      | _ => false
+    { diagnostic with
+      closedCall := closedCallFor env scheme program boundary diagnostic
+      linearQuotations := if shownLinear then linearQuotations else []
+      implicitRows := scheme.implicitRows }
 
 private def stackFromItems (bound : List String)
     (items : List StackItem) : Except Diagnostic AStack :=
@@ -729,13 +899,16 @@ private def stackFromItems (bound : List String)
       | none => values .empty items
 
 def schemeOfEffect (effect : StackEffect) : Except Diagnostic Scheme := do
-  let names := effect.rowBinders.map (·.name)
+  let names := effect.rowBinders.map (·.name) ++ effect.implicitRows
   if names.any (fun name => names.count name > 1) then
     .error { code := "firth.type.invalid-signature", primary := effect.span, state := .empty }
   else
     let input ← stackFromItems names effect.input
     let output ← stackFromItems names effect.output
-    pure { rowVariables := names, input, output }
+    let inputNames := effect.input.reverse.filterMap fun
+      | .value name _ _ => some name
+      | .row .. => none
+    pure { rowVariables := names, input, output, inputNames, implicitRows := effect.implicitRows }
 
 /-- The types a source stack effect may declare (`dec.source-type-names`),
 written as the source writes them: `Int`, `Bool`, `Seq Int`, `Seq Bool` and
@@ -765,16 +938,20 @@ checked before its arguments, so `Seq Foo` is refused as a whole, since `Seq`
 does not take `Foo`. `none` when every part is known. -/
 partial def unknownPart (table : String → Option TypeInfo) (tree : TypeTree) :
     Option (TypeTree × UnknownReason) :=
-  let args := match tree with
-    | .name _ _ => []
-    | .app _ _ args _ => args
-  match table tree.head with
-  | none => some (tree, .unknownName)
-  | some info =>
-      if args.length != info.arity then
-        some (tree, if args.isEmpty && tree.head == "Seq" then .bareSeq else .wrongArity)
-      else if !info.admits (args.map (typeOfTree · .many)) then some (tree, .notAdmitted)
-      else args.findSome? (unknownPart table)
+  let applied (head : String) (args : List TypeTree) :=
+    match table head with
+    | none => some (tree, .unknownName)
+    | some info =>
+        if args.length != info.arity then
+          some (tree, if args.isEmpty && head == "Seq" then .bareSeq else .wrongArity)
+        else if !info.admits (args.map (typeOfTree · .many)) then some (tree, .notAdmitted)
+        else args.findSome? (unknownPart table)
+  match tree with
+  | .name head _ => applied head []
+  | .app head _ args _ => applied head args
+  | .quotation input output _ => (input ++ output).findSome? fun
+      | .row .. => none
+      | .value _ type _ _ => unknownPart table type
 
 /-- The first declared type in `effect` that `env` does not know, as a
 `firth.type.unknown-type` diagnostic at the part of it that is not known,
@@ -872,14 +1049,5 @@ def checkDictionary (gamma : Env) (definitions : List Definition) :
             let tail ← checkAll rest
             pure ({ name := definition.name, effect := declared } :: tail)
   checkAll definitions
-
-/-- The values above a stack's row variable, bottom first, and whether the
-stack bottoms out in a row variable (the caller's untouched stack). -/
-def stackValues : AStack → List AType × Option Row
-  | .empty => ([], none)
-  | .row row => ([], some row)
-  | .snoc rest value =>
-      let (values, row) := stackValues rest
-      (values ++ [value], row)
 
 end Firth.Elaborator.StackEffect

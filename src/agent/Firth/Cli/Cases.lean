@@ -20,8 +20,8 @@ A case file is JSON, written by hand and kept beside the program it tests:
      "stack": [7, 0], "expect_trap": "primitive-fault"},
     {"source": "refused/drop-world.firth", "world": {},
      "expect_error": "firth.linearity.unconsumed-resource"},
-    {"source": "wc.firth", "world": {"stdin": "a b\\nc"},
-     "expect_world": {"stdout": "1 3 5\\n", "stdin_rest": ""}}
+    {"source": "wc.firth", "world": {"stdin": "a b\nc"},
+     "expect_world": {"stdout": "1 3 5\n", "stdin_rest": ""}}
   ]
 }
 ```

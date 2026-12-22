@@ -78,8 +78,13 @@ private def signatureRows : List StackItem → List String
 
 private def signatureOfEffect (effect : StackEffect) : Signature :=
   -- Surface effects are bottom-to-top; erasure states and signatures are top-first.
+  let shapes (items : List StackItem) := (items.filter fun
+    | .value .. => true
+    | .row .. => false).reverse.map (shapeOfItem (rowOfItems effect.input))
   { input := signatureUsages effect.input.reverse
     output := signatureUsages effect.output.reverse
+    inputShapes := shapes effect.input
+    outputShapes := shapes effect.output
     rowPreserving := signatureRows effect.input == signatureRows effect.output
     closed := (signatureRows effect.input).isEmpty }
 
@@ -163,7 +168,7 @@ private def withAccount (config : PipelineConfig) (source : String)
 /-- Where in the source an erasure report is. -/
 def erasureSpan : ErasureError → Span
   | .duplicateLocal _ span | .unboundLocal _ span | .unsupportedCapture _ span
-  | .missingStackValue span _ | .linearCopy _ span _ | .linearUnused _ span
+  | .missingStackValue span _ | .linearCopy _ span .. | .linearUnused _ span ..
   | .unresolvedEffect _ span | .effectUnderflow _ span _ _ | .usageMismatch _ span
   | .unsupportedLiteral span | .unsupportedAtom _ span | .untrackedStack _ span _
   | .branchShape span .. | .hiddenLocal _ span => span
@@ -204,7 +209,7 @@ private def PipelineDiagnostic.reached (word : WordDefinition) : PipelineDiagnos
   | .stackEffect diagnostic =>
       if diagnostic.code == "firth.type.declared-effect-mismatch" then word.span.stop.offset
       else diagnostic.primary.stop.offset
-  | .erasure _ (.linearUnused _ span) | .erasure _ (.untrackedStack _ span _) =>
+  | .erasure _ (.linearUnused _ span ..) | .erasure _ (.untrackedStack _ span _) =>
       (bindingBlockEnd span word.body).getD span.stop.offset
   | .assumes _ _ _ inner => inner.reached word
   | other => (other.span?.map (·.stop.offset)).getD 0
@@ -383,8 +388,39 @@ private def lineColumn (source : String) (offset : Nat) : Nat × Nat :=
   (bytesText source 0 offset).foldl (fun (line, column) c =>
     if c == '\n' then (line + 1, 1) else (line, column + 1)) (1, 1)
 
-private def collapseSpace (text : String) : String :=
-  " ".intercalate (((text.map fun c => if c.isWhitespace then ' ' else c).splitOn " ").filter (!·.isEmpty))
+/-- What a piece of source text is inside of, for `collapsed`. -/
+private inductive Within where
+  | code | string | line | block
+
+/-- `text` with each run of white space as one space, and whether it holds a
+`\` comment. A string or character literal is kept as it is written, since
+the spaces in it are its value. The literals and comments are the lexer's
+(`Parser.lex`). -/
+private def collapsed (text : String) : String × Bool :=
+  let put (c : Char) (out : List Char) (gap : Bool) : List Char :=
+    if gap && !out.isEmpty then c :: ' ' :: out else c :: out
+  let rec go : Within → List Char → List Char → Bool → Bool → List Char × Bool
+    | _, [], out, _, line => (out, line)
+    | .string, '\\' :: c :: rest, out, _, line => go .string rest (c :: '\\' :: out) false line
+    | .string, c :: rest, out, _, line => go (if c == '"' then .code else .string) rest (c :: out) false line
+    | .code, '\'' :: c :: '\'' :: rest, out, gap, line =>
+        go .code rest ('\'' :: c :: put '\'' out gap) false line
+    | .code, '(' :: '*' :: rest, out, gap, line => go .block rest ('*' :: put '(' out gap) false line
+    | .code, '"' :: rest, out, gap, line => go .string rest (put '"' out gap) false line
+    | .code, '\\' :: rest, out, gap, _ => go .line rest (put '\\' out gap) false true
+    | .block, '*' :: ')' :: rest, out, gap, line => go .code rest (')' :: put '*' out gap) false line
+    | .line, '\n' :: rest, out, _, line => go .code rest out true line
+    | within, c :: rest, out, gap, line =>
+        if c.isWhitespace then go within rest out true line
+        else go within rest (put c out gap) false line
+  let (out, line) := go .code text.toList [] false false
+  (String.ofList out.reverse, line)
+
+private def collapseSpace (text : String) : String := (collapsed text).1
+
+/-- Whether an edit's text can stand on one line. After a `\` comment the
+rest of the line would be part of the comment. -/
+private def oneLine (replacement : String) : Bool := !(collapsed replacement).2
 
 /-- Where an edit from byte `start` to byte `stop` of `source` is, for a hint
 that says "in place of `written` on line L": the line, and the column too
@@ -556,6 +592,7 @@ only when `word` then checks, or is refused only later in the source than
 the operation, and saying which. -/
 private def checkCallEdit (config : PipelineConfig) (source : String) (word : WordDefinition)
     (start stop : Nat) (replacement : String) (operationAt : Nat) : Option CallEdit := do
+  if !oneLine replacement then none else
   let edited := bytesText source 0 start ++ replacement ++ bytesText source stop source.utf8ByteSize
   let file ← match parse edited with
     | .success file => some file
@@ -708,8 +745,7 @@ private def extraValueEdit (config : PipelineConfig) (source : String) (word : W
         let last := (run.map (·.stop.offset)).foldl max span.stop.offset
         -- Written out in place, as for a reordering, only when that text is
         -- exactly those items with one space between them: no line break,
-        -- comment or wider space, inside a literal too, so both texts in the
-        -- hint are as written. Otherwise the value alone.
+        -- comment or wider space, so both texts in the hint are as written. Otherwise the value alone.
         let text := bytesText source start last
         let alone := collapseSpace text != text ||
           text != " ".intercalate (run.map fun item => bytesText source item.start.offset item.stop.offset)
@@ -775,7 +811,9 @@ private def shortEdit (config : PipelineConfig) (source : String) (word : WordDe
   let stop := last.stop.offset
   let movedText := collapseSpace (bytesText source (← spans.head?).start.offset stop)
   let operationText := collapseSpace (bytesText source start account.span.stop.offset)
-  checkCallEdit config source word start stop (movedText ++ " " ++ operationText) (movedText.utf8ByteSize + 1)
+  let values := spans.map fun at_ => collapseSpace (bytesText source at_.start.offset at_.stop.offset)
+  (checkCallEdit config source word start stop (movedText ++ " " ++ operationText)
+    (movedText.utf8ByteSize + 1)).map ({ · with movedValues := values })
 
 /-- For a word handed fewer values than it takes, where no value written
 after it is for the inputs missing (`shortEdit`): the edit that writes, for
@@ -939,6 +977,7 @@ through. Also the words whose effects the check read. -/
 private def checkBranchEdit (config : PipelineConfig) (source wordName : String) (byErasure : Bool)
     (ifStart start stop : Nat) (replacement : String) :
     Option (Option (Nat × Nat) × List String) := do
+  if !oneLine replacement then none else
   let edited := bytesText source 0 start ++ replacement ++ bytesText source stop source.utf8ByteSize
   let shift : Int := (replacement.utf8ByteSize : Int) - ((stop - start : Nat) : Int)
   let file ← match parse edited with
@@ -1225,6 +1264,7 @@ private def conditionEdit (config : PipelineConfig) (source : String) (words : L
       collapseSpace (bytesText source start quotationsStop))
   let (start, stop, conditionText, quotations) ← found
   let replacement := s!"{conditionText} {quotations} if"
+  if !oneLine replacement then none else
   let edited := bytesText source 0 start ++ replacement ++ bytesText source stop source.utf8ByteSize
   let file ← match parse edited with
     | .success file => some file

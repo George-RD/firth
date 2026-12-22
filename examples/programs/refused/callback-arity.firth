@@ -1,0 +1,5 @@
+\ `apply` declares that its quotation takes one Int and leaves one; the one
+\ given takes two.
+: apply (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] -- ρ y:Int) call;
+
+: arity (forall ρ; ρ a:Int b:Int -- ρ r:Int) [ prim + ] apply;

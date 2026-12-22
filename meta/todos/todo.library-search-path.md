@@ -4,7 +4,7 @@ status: open
 created: 2026-12-22
 ---
 
-# A program outside the checkout cannot import a library file
+# A program cannot import a library file outside its source root
 
 An import path is relative to the importing file and may not leave the source
 root (`dec.multi-file-imports`), which is the program's own directory unless

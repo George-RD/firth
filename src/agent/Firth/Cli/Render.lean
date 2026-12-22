@@ -36,7 +36,7 @@ namespace Firth.Cli.Render
 
 open Lean
 open Firth.Cli.Compare
-open Firth.Cli.Pipeline (printable printableLine)
+open Firth.Cli.Pipeline (printableLine)
 
 /-- Renders a value of `message_params` (or of a nested object) if it is a
 string, as the eval harness's `readable` view reads them. -/
@@ -86,11 +86,11 @@ def located (shownPath : String) (text : Option String) (severity : String)
   let place := match start with
     | some (line, column) => s!"{shownPath}:{line}:{column}"
     | none => shownPath
-  let header := s!"{place}: {severity}: {printable message}"
+  let header := s!"{place}: {severity}: {printableLine message}"
   let body := match start, text with
     | some start, some text => excerpt text start stop
     | _, _ => []
-  "\n".intercalate (header :: body ++ fields.map fun (key, value) => s!"  {key}: {printable value}")
+  "\n".intercalate (header :: body ++ fields.map fun (key, value) => s!"  {key}: {printableLine value}")
 
 /-- Renders one diagnostic envelope. `display` maps the envelope's path to the
 path to print, and `text?` finds a file's text by that same path. -/

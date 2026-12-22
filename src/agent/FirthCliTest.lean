@@ -1083,7 +1083,7 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "program: one byte more is refused by the compiler"
     (ran.status == 65 && ran.stdout == "0\nimage is 1048577 bytes\n") s!"{ran.status} {ran.stdout}"
   -- Scripted worlds.
-  for name in ["echo", "line-count", "copy", "wc", "decimal"] do
+  for name in ["echo", "line-count", "copy", "wc", "decimal", "cat-list"] do
     let _ ← expectRun counter s!"test examples/io/{name}" ["test", s!"examples/io/{name}.firth"] 0
   let planted ← expectRun counter "test planted worlds" ["test", "src/agent/cli-fixtures/world-planted.cases.json"] 66
   for line in [
@@ -1100,10 +1100,29 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
       "FAIL  planted status past 63: wrong exit status: expected 63, every executor returned 64",
       "FAIL  planted world for a word that takes none: invalid case: `pure-word` does not take the World, so the case needs a `stack`, not a `world`",
       "FAIL  planted stack for a program: invalid case: `fault` takes the World, so the case needs a `world`, not a `stack`",
+      "FAIL  planted entry that is not a program: invalid case: `not-a-program` takes a World but is not a program, which has the type `( World^linear -- World^linear )` or, to return an exit status, `( World^linear -- World^linear Int )`",
       "ok    refused drop: refused with firth.linearity.unconsumed-resource",
       "ok    output before a fault unchecked: every executor trapped with primitive-fault; it left stdout \"before\\n\", which the case does not check (it has no expect_world)",
       "16 cases: 4 passed, 12 failed, 0 disagreed, 0 tool failures"] do
     expectThat counter s!"test planted worlds prints `{line}`" ((planted.stdout.splitOn "\n").contains line) planted.stdout
+  -- A stack no program leaves has no exit status, whatever the case expects,
+  -- even if every executor gave it.
+  let idle : Firth.World.State := default
+  let caseFor (status : Int) : Cases.Case := { (default : Cases.Case) with
+    name := "planted", world := some idle, expect := .world idle status }
+  let left (stack : String) : Agreement := { (default : Agreement) with
+    stack := (Json.parse stack).toOption.getD .null, world := Firth.Agent.worldJson idle }
+  let world := "{\"kind\":\"world\"}"
+  let int (value : String) := "{\"kind\":\"literal\",\"literal\":" ++ s!"\{\"type\":\"int\",\"value\":{value}}}"
+  for (stack, status) in [(s!"[{world}]", 0), (s!"[{world},{int "3"}]", 3)] do
+    expectThat counter s!"judge: {stack} is status {status}" (judge (caseFor status) (left stack) matches .passed _)
+    expectThat counter s!"judge: {stack} is not status {status + 1}" (judge (caseFor (status + 1)) (left stack) matches .failed _)
+  for stack in ["null", "[]", s!"[{int "0"}]", s!"[{world},{world}]", s!"[{int "0"},{world}]",
+      s!"[{world},{int "true"}]", s!"[{world},{int "0"},{int "0"}]",
+      s!"[{world}," ++ "{\"kind\":\"literal\",\"literal\":{\"type\":\"bool\",\"value\":true}}]"] do
+    for status in [0, 1, -1] do
+      expectThat counter s!"judge: {stack} is not status {status}, but a tool failure"
+        (judge (caseFor status) (left stack) matches .toolFailure _)
   -- A VM that reports another byte written, or another file: `6` for `5`, and
   -- a file `c` for `b`.
   for (name, edit, file, key) in [
@@ -1533,6 +1552,22 @@ private def followups (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "check a missing file whose name holds U+2028: one line"
     ((missing.stderr.splitOn "\n").length == 2 && missing.stderr.endsWith "ls\\u2028\\u000ax/none.firth: no such file\n")
     missing.stderr
+  -- An escape character, a carriage return and U+2028 in a source file.
+  let raw := work / "raw.firth"
+  for (name, text) in [("a string", ": f ( -- t:Text ) \"a\x1b[2Kb\" ;\n"),
+      ("a word", ": f ( n:Int -- r:Int ) no\x1b[2Kpe ;\n"),
+      ("a name", ": f\x1b[2K ( n:Int -- r:Int ) nope ;\n"),
+      ("a type", ": f ( n:In\x1bt -- r:Int ) ;\n"),
+      ("a comment", ": f ( n:Int -- r:Int ) (* \x1b[2K\r\u2028 *) nope ;\n")] do
+    IO.FS.writeFile raw text
+    let ran ← firth ["check", raw.toString]
+    expectThat counter s!"check a source with an escape character in {name}: refused, and none is printed"
+      (ran.status == 65 && !(ran.stdout ++ ran.stderr).any fun c => c == '\x1b' || c == '\r' || c == '\u2028')
+      s!"{ran.status} {ran.stdout.quote} {ran.stderr.quote}"
+  -- The same in a message and a field of a report.
+  expectThat counter "located: control characters in a message and a field are escaped"
+    (Render.located "p.firth" none "error" none none "one\ntwo\x1b" [("hint", "a\rb")] ==
+      "p.firth: error: one\\u000atwo\\u001b\n  hint: a\\u000db")
   -- A production answer's `verification` must be the VM's labelled statement.
   for (name, sed) in [("null", "s/\"verification\":{[^}]*}/\"verification\":null/"),
       ("other-schema", "s/firth.vm-verification.v1/planted/")] do

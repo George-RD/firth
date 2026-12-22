@@ -253,13 +253,14 @@ private def noteMisread (after : Walk) (taken : List Entry) (types : List AType)
 private def pushTyped (walk : Walk) (values : List (String × Option AType)) : Walk :=
   { walk with stack := values.reverse.map (fun (label, type) => { label, type }) ++ walk.stack }
 
-/-- The type of a literal, except a sequence, which the walk does not type. -/
+/-- The type of a literal. -/
 def literalType : Firth.Elaborator.Literal → Option AType
   | .integer _ => some .int
   | .boolean _ => some .bool
   | .string _ => some .text
   | .character _ => some .int
-  | .integers _ | .booleans _ => none
+  | .integers _ => some (.seq .int)
+  | .booleans _ => some (.seq .bool)
 
 /-- A label for each result of an operation. One of several is told apart by
 its name, or by its type where the operation gives it none: no primitive

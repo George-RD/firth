@@ -56,6 +56,9 @@ What works, and where to check it:
   `dip`, `if`, and recursion. Tail calls run in constant frames. Named
   `locals` compile to the kernel's `pick` and `roll`, and a `locals` block
   that opens a word must bind its inputs in stack-effect order.
+  A word can take or return a quotation, declared in its stack effect
+  (`f:[ x:Int -- y:Int ]`), so `each`, `fold` and `map-int` are ordinary
+  words (`examples/programs/callbacks.firth`).
 - **Diagnostics.** The checker reports the first error in each word it
   checks, not just the first in the program, and names the word. Where it
   can, a hint states an edit the checker has applied and rechecked. A
@@ -124,7 +127,7 @@ eval README.
   Programs of several files work through `import` and `export`
   (`dec.multi-file-imports`), and `stdlib/core.firth` is not loaded
   automatically.
-- Input and output is standard streams, arguments and whole files; there is no
+- Input and output use standard streams, arguments and whole files; there is no
   network. Source refinement annotations are rejected rather than checked.
 - Non-tail recursion deeper than 256 frames traps on the VM.
 - No package manager, general standard library or language server.

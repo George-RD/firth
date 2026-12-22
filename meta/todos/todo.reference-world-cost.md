@@ -8,8 +8,9 @@ created: 2026-12-22
 
 The reference interpreter runs programs that read real files and print
 thousands of lines (`todo.real-programs`) in reasonable time and with an answer
-of reasonable size. Two costs stood in the way. The first remains, and
-`firth test` meets it on a `world` case that writes a lot.
+of reasonable size. Two costs stood in the way. The first remains: a
+`world` case that writes a lot would meet it in `firth test`, and no case does
+yet.
 
 - **Every write copies all the output so far.** `State.writeOut` and
   `State.writeErr` (`src/interpreter/Firth/World.lean`) are `stdout ++ text` on
