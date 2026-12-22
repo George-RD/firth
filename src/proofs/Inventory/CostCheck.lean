@@ -6,7 +6,7 @@ as the host runs the entry word. On an empty batch the
 cost is exactly `batchCost 0`, so the proved constant cannot be lowered. For
 larger batches the proved bound is not attained: one partial request costs 165
 against `batchCost 1 = 190`, and `examples/inventory/measure_cost.py` measures
-at most 340,907 at 64 requests against 268,633. -/
+at most 268,519 at 64 requests against 268,633. -/
 
 namespace Firth.Proofs.Inventory.CostCheck
 open Firth.Interpreter

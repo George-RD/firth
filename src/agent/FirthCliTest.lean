@@ -1158,7 +1158,7 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
     let _ ← expectRun counter s!"test examples/io/{name}" ["test", s!"examples/io/{name}.firth"] 0
   let planted ← expectRun counter "test planted worlds" ["test", "src/agent/cli-fixtures/world-planted.cases.json"] 66
   for line in [
-      "ok    copies: stdout \"\", status 0 (kernel cost 48, trace unsupported-quotation-values)",
+      "ok    copies: stdout \"\", status 0 (kernel cost 45, trace unsupported-quotation-values)",
       "FAIL  planted wrong byte in a file: wrong files: expected [{\"contents\":\"xy\",\"name\":\"a\"},{\"contents\":\"xz\",\"name\":\"b\"}], every executor left [{\"contents\":\"xy\",\"name\":\"a\"},{\"contents\":\"xy\",\"name\":\"b\"}]",
       "FAIL  planted files left out: wrong files: expected [{\"contents\":\"xy\",\"name\":\"a\"}], every executor left [{\"contents\":\"xy\",\"name\":\"a\"},{\"contents\":\"xy\",\"name\":\"b\"}]",
       "FAIL  planted wrong byte on standard error: wrong stderr: expected \"usage: copy <from> <to>\", every executor left \"usage: copy <from> <to>\\n\"",

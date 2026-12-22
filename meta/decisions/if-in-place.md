@@ -43,11 +43,15 @@ be used in a branch at all, though using it once in each is sound.
   report a kernel cost, 355 cost less and 125 the same.
 - Proofs that follow a changed body step by step are redone against the new
   export: `abs`, `core.min-int`, `core.max-int`, `gcd` and the inventory
-  allocator. No contract is weakened. The exports, digests and proof records
-  are regenerated.
+  allocator. No contract is weakened, and the bounds they state are lower: for
+  `allocate-batch` with n requests, `89 + 101n + 130n(n-1)/2` in place of
+  `165 + 202n + 163n(n-1)/2`, for its kernel cost and its steps. The exports,
+  digests and proof records are regenerated.
 - **More programs are accepted**: those that use a linear local once in each
-  branch, and generic words that do so at `World`. No program that was accepted
-  is refused.
+  branch, and generic words that do so at `World`. No accepted program is meant
+  to be refused, and none is known to be: `firth check` gives the same answer
+  as before for every other Firth source in the repository. This is tested, not
+  proved.
 - The compiler theorem covers more runs: a branch that uses a `World` held in
   a local no longer captures it (`todo.compiler-linear-captures`).
 - **Nothing proves that erasure keeps a program's meaning**, before or after
