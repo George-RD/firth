@@ -1634,9 +1634,71 @@ private def dataValues (counter : IO.Ref Nat) : IO Unit := do
      | .ok _ => false)
     (match wrong with | .ok _ => "accepted" | .error error => error)
 
+/-- The kernel programs of `examples/kernel`, whose values have types that no
+source text can name yet: each case compiled, run on the three executors and
+compared with the result written by hand in the file. Planted: an expected
+result with one value changed, and a program that takes a text out of rows,
+which the compiler's recheck must refuse. -/
+private def kernelExamples (counter : IO.Ref Nat) : IO Unit := do
+  let vm ← findVm none
+  let root ← checkoutRoot
+  let compile (program : Json) (entry : String) : IO Json := do
+    let request := Json.mkObj [("request_id", .str "unit"), ("entry", .str entry),
+      ("checked_words", (member program "checked_words").getD .null),
+      ("erased_word_types", (member program "erased_word_types").getD .null),
+      ("gamma_version", .str Pipeline.gammaVersion), ("target_version", .str Pipeline.targetVersion)]
+    IO.ofExcept (Compiler.Compile.runRequest request.compress >>= Json.parse)
+  for (file, count, key, wrongKey, planted) in
+      [("rows", 9, "seq.at[Seq(Int)]", "seq.at[Text]", "[[9,2,3],[1,2,4]]"),
+       ("texts", 7, "seq.at[Text]", "seq.at[Int]", "[\"zz\",\"abc\"]")] do
+    let text ← IO.FS.readFile (root / "examples" / "kernel" / s!"{file}.json")
+    let program ← IO.ofExcept (Json.parse text)
+    let cases := ((member program "cases").bind asArray?).getD []
+    expectThat counter s!"kernel example {file}: {count} cases" (cases.length == count)
+    let dictionary ← Pipeline.checkedDictionary program
+    for case in cases do
+      let some entry := (member case "entry").bind asStr? | throw <| IO.userError s!"{file}: no entry"
+      let given := (member case "stack").getD .null
+      let name := s!"kernel example {file}: {entry} {given.compress}"
+      let some expect := ((member case "expect").map Cases.Expectation.stack).or
+          (((member case "expect_trap").bind asStr?).map Cases.Expectation.trap)
+        | throw <| IO.userError s!"{name}: no expected result"
+      let compiled ← compile program entry
+      let stack ← IO.ofExcept (Pipeline.initialValues given >>= Pipeline.validateInitialStack program entry)
+      let request := Pipeline.vmRequest compiled stack defaultFuel "unit"
+      let vmRun ← Pipeline.runVm vm request "unit"
+      let target ← Pipeline.runTarget request "unit"
+      let reference ← Pipeline.runReference dictionary entry stack defaultFuel "unit"
+      let judged (expect : Cases.Expectation) : Outcome × String :=
+        match classify vmRun target reference name defaultFuel with
+        | .agreed agreement =>
+            let outcome := judge { name, source := "", entry, stack := given, world := none,
+                                   fuel := defaultFuel, expect } agreement
+            (outcome, match outcome with | .passed detail | .failed detail => detail | _ => "")
+        | .disagreed reason | .unsupported reason | .exhausted reason => (.toolFailure reason, reason)
+      let (outcome, detail) := judged expect
+      expectThat counter name (outcome matches .passed _) detail
+      -- `firth run` uses the VM's production executor.
+      let production ← Pipeline.runVm vm
+        (Pipeline.vmProductionRequest compiled stack 100000 "unit") "unit"
+      expectThat counter s!"{name}, on the production executor"
+        (member production "status" == member vmRun "status" &&
+          (member vmRun "status" != some (.str "success") || member production "stack" == member vmRun "stack"))
+        production.compress
+      if entry == "kept" || entry == "changed" then
+        let (outcome, _) := judged (.stack (← IO.ofExcept (Json.parse planted)))
+        expectThat counter s!"{name}: a planted result is a wrong result" (outcome matches .failed _)
+    -- The planted key is well formed, and wrong only in its element type.
+    let wrong ← IO.ofExcept (Json.parse (text.replace key wrongKey))
+    let refused ← compile wrong "equal"
+    expectThat counter s!"kernel example {file}: `{wrongKey}` in place of `{key}` is refused"
+      ((member refused "compile_error").bind (member · "code") == some (.str "firth.compile.typecheck-failed"))
+      refused.compress
+
 def main : IO UInt32 := do
   let counter ← failures
   dataValues counter
+  kernelExamples counter
   diagnosticTexts counter
   runs counter
   tests counter
