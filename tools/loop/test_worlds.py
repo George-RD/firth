@@ -8,6 +8,7 @@ The expected states are written by hand from the I/O tables of
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 import sys
@@ -122,6 +123,11 @@ class OracleTests(unittest.TestCase):
         self.assertEqual(case(S("sub", 1), status=True).expected.stack, (63,))
 
 
+def ci_cases() -> list[w.Case]:
+    """What `worlds.py run` executes with the seeds CI gives it."""
+    return [*(w.generate(seed, index) for seed in (0, 1, 20260909) for index in range(24)), *w.fixed()]
+
+
 class GenerationTests(unittest.TestCase):
     def test_seeds_replay(self):
         for seed in (0, 1, 20260909):
@@ -137,7 +143,7 @@ class GenerationTests(unittest.TestCase):
                 w.generate(0, index, size)  # validates
 
     def test_the_ci_campaign_covers_every_step_and_outcome(self):
-        cases = [w.generate(seed, index) for seed in (0, 1, 20260909) for index in range(24)]
+        cases = ci_cases()
         features = {feature for made in cases for feature in made.features}
         self.assertLessEqual(set(w.OPS), features)
         self.assertEqual({made.expected.status for made in cases}, {"success", "trap"})
@@ -150,6 +156,37 @@ class GenerationTests(unittest.TestCase):
         self.assertTrue(any(world.stdin == b"" for world in worlds))
         self.assertTrue(any(world.stdin.endswith(b"\n") for world in worlds))
         self.assertTrue(any(world.stdin and not world.stdin.endswith(b"\n") for world in worlds))
+
+    def test_fixed_cases_are_valid_and_run(self):
+        for made in w.fixed():
+            made.validate()
+            self.assertEqual(w.Case.from_payload(json.loads(json.dumps(made.payload()))), made)
+        expected = [made.expected for made in w.fixed()]
+        self.assertEqual([(e.status, e.stack, e.world.stdout) for e in expected], [
+            ("success", (3,), b"12"), ("success", (0,), b""), ("success", (0,), b"one\r\n\r\ntwo\r"),
+            ("success", (0,), b"x\x00y\n\x00\nz\x00"), ("success", (0,), b"found")])
+        self.assertEqual(expected[0].world.files, {b"new": w.File(b"12")})
+        self.assertEqual(expected[1].world.files, {b"a": w.File(b"old")})
+        done = []
+        with tempfile.TemporaryDirectory() as directory, patch.object(w, "build"), patch("sys.stdout"), \
+                patch.object(h, "identities", return_value={}), \
+                patch.object(w, "Executor", return_value=lambda made: done.append(made) or h.Result("agreement")):
+            self.assertEqual(w.main(["run", "--seed", "0", "--cases", "2", "--artifacts", directory]), 0)
+        self.assertEqual(done, [w.generate(0, 0), w.generate(0, 1), *w.fixed()])
+
+    def test_the_ci_campaign_tells_wrong_worlds_apart(self):
+        # The oracle finds a bug that all executors share only when it changes
+        # what some case expects.
+        cases = ci_cases()
+        for wrong in (*BUGS, *RARE):
+            def expected(made):
+                world = made.world
+                return dataclasses.replace(made, world=wrong(
+                    world.stdin, world.args, world.files, world.stdout, world.stderr)).expected
+
+            def seen(e):
+                return e.status, e.stack, e.world.json()
+            self.assertTrue(any(seen(expected(made)) != seen(made.expected) for made in cases), wrong.__name__)
 
     def test_bad_recipes_are_refused(self):
         good = w.generate(0, 0).payload()
@@ -169,6 +206,8 @@ class GenerationTests(unittest.TestCase):
             self.assertFalse(w.runs_on_the_real_host(case(S("write-file", s=b".."), status=True)))
             self.assertFalse(w.runs_on_the_real_host(case(S("out"), status=True, args=(b"\xff",))))
             self.assertFalse(w.runs_on_the_real_host(case(S("out"), status=True, args=(b"a\x00",))))
+            for written in ({"stdout": b"pre"}, {"stderr": b"pre"}):
+                self.assertFalse(w.runs_on_the_real_host(case(S("out"), status=True, **written)))
             # A file that the program never uses is written too.
             self.assertFalse(w.runs_on_the_real_host(case(S("out"), status=True, files={b"../a": w.File(b"")})))
         with patch.object(w.os, "geteuid", return_value=0):
@@ -214,6 +253,44 @@ class MissingFileReads(w.World):
         return super().read_file(name)[0], True
 
 
+class AddedFileIsReadOnly(w.World):
+    def write_file(self, name, contents):
+        added = self.__dict__.setdefault("added", set())
+        if name in added:
+            return False
+        if name not in self.files:
+            added.add(name)
+        return super().write_file(name, contents)
+
+
+class ZeroByteNameIsWritten(w.World):
+    def write_file(self, name, contents):
+        if 0 in name:
+            self.files[name] = w.File(contents)
+            return True
+        return super().write_file(name, contents)
+
+
+class CarriageReturnIsDropped(w.World):
+    def read_line(self):
+        line, ok = super().read_line()
+        return line.replace(b"\r\n", b"\n"), ok
+
+
+class LineEndsAtZeroByte(w.World):
+    def read_line(self):
+        line, ok = super().read_line()
+        return line.split(b"\0")[0], ok
+
+
+class NameIsDecoded(w.World):
+    def read_file(self, name):
+        return super().read_file(name.decode("utf-8", "replace").encode())
+
+
+# Wrong worlds that only the fixed cases of the CI campaign tell apart.
+RARE = (AddedFileIsReadOnly, ZeroByteNameIsWritten, CarriageReturnIsDropped, LineEndsAtZeroByte,
+        NameIsDecoded)
 BUGS = (KeepsNoNewline, OtherStream, FailedWriteChangesTheFile, LastLineIsNoLine,
         ArgumentsFromOne, MissingFileReads)
 SIDES = ("reference", "target", "production", "semantics")

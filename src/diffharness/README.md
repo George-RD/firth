@@ -171,6 +171,13 @@ their own, and recursion: over the lines of the input, over the arguments and
 over a count, with the recursive call last or not. Only typed programs are
 generated.
 
+Every run ends with the five cases of `fixed()`, for rules that the generated
+cases of CI's seeds do not reach: a file the program added, written again; a
+name with a zero byte; lines ending in `\r\n`; lines with a zero byte; and a
+file name that is not UTF-8. `tools/loop/test_worlds.py` checks that each of
+eleven wrong worlds changes what some case of the CI campaign expects, since the
+oracle finds a bug that all executors share only then.
+
 Each program runs on four executors: the reference interpreter, the VM's
 conformance and production executors, and the Lean target semantics. They are
 compared as the gate, `firth test` and `check_vm_executor_agreement.py` compare
@@ -186,11 +193,12 @@ detail of each names the executors that the oracle finds wrong.
 **The real host.** Every second program returns an exit status. When a new
 directory can hold its world, `firth run` runs it there, and the exit status,
 both streams and every file are compared with the oracle (feature `real-host`
-in the summary). Left out are cases with a path or `.` as a file name, ones
-with an argument that is not UTF-8, which `firth run` changes
-(`docs/getting-started.md`), and ones that write an unreadable file, which the
-real host leaves unreadable (`target-spec.md`, "Real host"). As root, for whom
-modes do not hold, cases with an unreadable or read-only file are left out too.
+in the summary). Left out are cases whose world starts with something already
+written, with a path or `.` as a file name, ones with an argument that is not
+UTF-8, which `firth run` changes (`docs/getting-started.md`), and ones that
+write an unreadable file, which the real host leaves unreadable
+(`target-spec.md`, "Real host"). As root, for whom modes do not hold, cases
+with an unreadable or read-only file are left out too.
 
 **Planted bugs.** `plant` gives executors a changed program while the oracle
 reads the unchanged one. `read-drops-newline` and `write-to-other-stream`

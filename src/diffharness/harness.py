@@ -766,6 +766,8 @@ class Profile:
     # Other files whose digests identify the campaign.
     files: dict[str, Path] = dataclasses.field(default_factory=dict)
     build: Callable[[], None] = lambda: gate.build_toolchain()
+    # Cases that every run executes after the generated ones.
+    fixed: Callable[[], list[Any]] = list
 
 
 PURE = Profile(Case, generate, lambda: Executor(),
@@ -801,6 +803,7 @@ def main(argv: list[str] | None = None, profile: Profile = PURE) -> int:
             if len(seeds) > 16:
                 raise HarnessError("at most 16 seeds are supported per run")
             cases = [profile.generate(seed, index, args.size, args.fuel) for seed in seeds for index in range(args.cases)]
+            cases += profile.fixed()
         else:
             saved, case = load_failure(args.artifact, profile.case)
             cases = [case]

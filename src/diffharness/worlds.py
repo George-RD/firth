@@ -634,6 +634,27 @@ def generate(seed: int, index: int, size: int = 6, fuel: int = FUEL) -> Case:
     return case
 
 
+def fixed() -> list[Case]:
+    """Cases that every campaign runs besides the generated ones: rules of the
+    table that the generated cases of CI's seeds do not reach. Each returns a
+    status, so it runs on the real host too."""
+    out = Step("out")
+    line = (Step("each-line", body=(out,)),)
+    programs = (
+        # A file that the program adds, written again and then read.
+        ((Step("suffix", s=b"1"), Step("write-file", s=b"new"), Step("suffix", s=b"2"),
+          Step("write-file", s=b"new"), Step("read-file", s=b"new"), out), World()),
+        # A name with a zero byte, which a text literal cannot hold.
+        ((Step("suffix", s=b"a"), Step("byte"), Step("write-named", s=b"x"), Step("read-named"), out),
+         World(files={b"a": File(b"old")})),
+        (line, World(b"one\r\n\r\ntwo\r")),
+        (line, World(b"x\x00y\n\x00\nz\x00")),
+        # The name is the byte 255 alone, which is not UTF-8.
+        ((Step("add", 255), Step("byte"), Step("read-named"), out), World(files={b"\xff": File(b"found")})),
+    )
+    return [Case(0, 900_000 + index, steps, world, True) for index, (steps, world) in enumerate(programs)]
+
+
 # ---- Running a case on the executors
 
 def encode(value: Any) -> dict[str, Any]:
@@ -756,7 +777,9 @@ def runs_on_the_real_host(case: Case) -> bool:
     passed = all(type(gate.text_json(arg)) is str and 0 not in arg for arg in case.world.args)
     # The names of the files too: a saved case may name one it never uses.
     names = expected.world.names | set(case.world.files)
-    return case.status and plain and kept and passed and all(map(plain_name, names))
+    # `firth run` starts with nothing written.
+    fresh = case.world.stdout == case.world.stderr == b""
+    return case.status and fresh and plain and kept and passed and all(map(plain_name, names))
 
 
 class Executor:
@@ -878,7 +901,7 @@ def profile(plant: str | None = None) -> h.Profile:
     return h.Profile(Case, generate, lambda: Executor(plant),
                      "bounded campaign of programs over scripted worlds; not a proof", FUEL,
                      {"worlds": Path(__file__), "executor-agreement": Path(executors.__file__),
-                      "firth": gate.LEAN_BIN / "firth"}, build)
+                      "firth": gate.LEAN_BIN / "firth"}, build, fixed)
 
 
 def build() -> None:
