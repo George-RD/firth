@@ -427,13 +427,32 @@ private def verificationJson (source : Option Firth.Agent.Elaborate.Request)
     ("image_evidence", quote "legacy-content-identifiers-not-authenticated-proofs")]
 
 
-private def successJson (requestId : String) (entry : Target.WordEntry)
+/-- The most bytes the VM reads of a request (`MAX_BYTES`, `lib.rs`). -/
+def maxProgramBytes : Nat := 1048576
+
+/-- The target program as the compile response and the VM's request carry it. -/
+private def targetProgramJson (entry : Target.WordEntry) (words : List Target.WordEntry) : String :=
+  obj [("format_version", number formatVersion),
+       ("entry", quote entry.name),
+       ("words", arr (words.map wordJson))]
+
+/-- Why the VM would load no image of `words`, if it would not: it takes at
+most `Target.maxInstructions` words (`resource_bounds.rs`), and a request of
+at most `maxProgramBytes`, which holds the program as this JSON and the
+initial stack. Only the program is measured here, so one within a few hundred
+bytes of the bound, or run on a large stack, can still be refused there
+(`todo.compiled-image-size-bound`). A program that uses its generic words at
+many types can pass either bound. -/
+def imageViolation (words : List Target.WordEntry) (program : String) : Option String :=
+  if words.length > Target.maxInstructions then
+    some s!"the program has {words.length} words once compiled, more than the {Target.maxInstructions} the VM loads"
+  else if program.utf8ByteSize > maxProgramBytes then
+    some s!"the program as sent to the VM takes {program.utf8ByteSize} bytes, more than the {maxProgramBytes} the VM reads"
+  else none
+
+private def successJson (requestId : String)
     (sources : List (String × List SpanTree)) (words : List Target.WordEntry)
-    (source : Option Firth.Agent.Elaborate.Request) (bound : SourceBinding) : String :=
-  let program :=
-    obj [("format_version", number formatVersion),
-         ("entry", quote entry.name),
-         ("words", arr (words.map wordJson))]
+    (source : Option Firth.Agent.Elaborate.Request) (bound : SourceBinding) (program : String) : String :=
   let digests :=
     obj ((sources.zip words).map fun ((source, _), word) =>
       (source, quote (Digest.toHex (Target.bodyDigest word.code))))
@@ -540,8 +559,12 @@ def compileRequest (request : Request) : Except String String := do
         match (request.words.zip entries).find? (fun pair => pair.1.name == request.entry) with
         | none => err s!"request.entry: unknown word {request.entry}"
         | some (_, entry) =>
-            pure (successJson request.requestId entry
-              ((request.words.map (·.name)).zip spans) entries request.source bound)
+            let program := targetProgramJson entry entries
+            match imageViolation entries program with
+            | some detail => pure (failureJson request.requestId (.targetBoundExceeded request.entry detail))
+            | none =>
+            pure (successJson request.requestId
+              ((request.words.map (·.name)).zip spans) entries request.source bound program)
 
 private def validateJsonMembers (input : String) : Except String Unit :=
   match Firth.Agent.rejectDuplicateMembers input with

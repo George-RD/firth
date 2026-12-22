@@ -807,6 +807,15 @@ def checked_dictionary(elaboration: dict[str, Any]) -> dict[str, dict[str, Any]]
     return dictionary
 
 
+def generic_words(elaboration: dict[str, Any]) -> list[str]:
+    """The generic words of an accepted program. `checked_words` has their
+    instances, named as `map[Int,Bool]`, and not the words themselves."""
+    words = elaboration.get("generic_words", [])
+    if not isinstance(words, list) or not all(isinstance(word, dict) and isinstance(word.get("word"), str) for word in words):
+        fail("elaborate: malformed generic words")
+    return [word["word"] for word in words]
+
+
 def firth_type(item: dict[str, Any]) -> str:
     """An erased boundary item as a stack effect writes its type."""
     if item.get("kind") == "base" and isinstance(item.get("name"), str):
@@ -979,6 +988,9 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
         f"{name} elaborate",
     )
     expect_status(elaboration, "success", f"{name} elaborate")
+    if entry_word in generic_words(elaboration):
+        fail(f"entry: `{entry_word}` is generic, so it is compiled only for the types a word calls it with; "
+             "name a word that calls it")
     for key in ("checked_words", "erased_word_types", "kernel_programs"):
         if not isinstance(elaboration.get(key), list) or not elaboration[key]:
             fail(f"{name} elaborate: {key} is empty")

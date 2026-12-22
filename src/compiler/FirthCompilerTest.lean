@@ -149,6 +149,22 @@ private def admissionWitnesses : IO Unit := do
     (Target.boundViolation (List.replicate 4097 .dup)).isSome
   expectBool "4097 instructions inside a quotation exceed the bound" true
     (Target.boundViolation [.pushQuote (List.replicate 4097 .dup) [] []]).isSome
+  -- A program of many instances can pass the VM's bounds on a whole image.
+  let entry : Target.WordEntry := {
+    name := "w"
+    erasedWordType := ""
+    code := []
+    kernelEvidenceDigest := ByteArray.empty
+    refinementEvidenceDigest := ByteArray.empty
+    generation := 0 }
+  expectBool "4096 words are within the image bound" true
+    (Compile.imageViolation (List.replicate 4096 entry) "").isNone
+  expectBool "4097 words exceed the image bound" true
+    (Compile.imageViolation (List.replicate 4097 entry) "").isSome
+  expectBool "a program of 1 MiB is within the image bound" true
+    (Compile.imageViolation [entry] ("".pushn 'a' 1048576)).isNone
+  expectBool "a program of 1 MiB and a byte exceeds the image bound" true
+    (Compile.imageViolation [entry] ("".pushn 'a' 1048577)).isSome
   let rec deep : Nat → List Target.Instruction
     | 0 => [.pushLiteral (.int 1)]
     | n + 1 => [.pushQuote (deep n) [] []]
@@ -161,6 +177,26 @@ private def admissionWitnesses : IO Unit := do
     (Target.boundViolation [.pushLiteral (captured 32)]).isNone
   expectBool "33 nested captured quotations exceed the bound" true
     (Target.boundViolation [.pushLiteral (captured 33)]).isSome
+
+/-- The bounds on a whole program, through the adapter: `count` words that
+each leave a literal, the first of them given. -/
+private def imageBounds : IO Unit := do
+  let programOf (count : Nat) (first : String) : String :=
+    let names := (List.range count).map fun index => s!"w{index}"
+    let words := names.zipIdx.map fun (name, index) =>
+      "{\"name\":\"" ++ name ++ "\",\"checking_state\":\"checked\",\"proof_state\":\"available\",\"program\":["
+        ++ (if index == 0 then first ++ ",{\"kind\":\"drop\"}," else "") ++ literal 1 ++ "]}"
+    let types := names.map fun name => "{\"word\":\"" ++ name ++ "\",\"type\":" ++ scheme intOutput ++ "}"
+    "{\"request_id\":\"r1\",\"checked_words\":[" ++ ",".intercalate words ++ "],\"erased_word_types\":["
+      ++ ",".intercalate types ++ "],\"entry\":\"w0\",\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}"
+  let text (length : Nat) := "{\"kind\":\"lit\",\"value\":{\"type\":\"text\",\"value\":\"" ++ "".pushn 'a' length ++ "\"}}"
+  expectContains "4097 words are refused" (programOf 4097 (literal 1))
+    "the program has 4097 words once compiled, more than the 4096 the VM loads"
+  -- A text is sent as two hexadecimal digits for each byte, so 500,000 bytes
+  -- take 1,000,000 of the 1,048,576, and 524,288 bytes take them all.
+  expectContains "a program of just under 1 MiB is compiled" (programOf 1 (text 500000)) "\"status\":\"success\""
+  expectContains "a text of half that leaves no room for the program" (programOf 1 (text 524288))
+    "more than the 1048576 the VM reads"
 
 private def mangleWitnesses : IO Unit := do
   let check (name expected : String) : IO Unit :=
@@ -386,6 +422,7 @@ private def targetBoundTests : IO Unit := do
 def main : IO Unit := do
   encodingWitnesses
   admissionWitnesses
+  imageBounds
   mangleWitnesses
   wordTypeWitnesses
   entrySelectionTests

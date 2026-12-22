@@ -1,6 +1,6 @@
 ---
 node: firth.language.types
-status: open
+status: done
 created: 2026-12-15
 ---
 
@@ -56,7 +56,7 @@ quotation was reported as `firth.elaboration.untracked-local`.
 
 ## Progress
 
-Built, over concrete types: quotation types in stack effects, the moves
+Built: quotation types in stack effects, the moves
 around a call with values in its way (their effect and cost proved in
 `src/elaborator/Firth/ErasureMoves.lean`), the reports, the examples
 (`examples/programs/callbacks.firth`) and their refused cases
@@ -64,10 +64,11 @@ around a call with values in its way (their effect and cost proved in
 `check_locals_erasure.py --callbacks` compares generated words with a direct
 reading of the source.
 
-Open, so this todo stays open:
-
-- The last criterion above. Until then a `^linear` parameter takes only a
-  linear quotation (`firth.linearity.callback-not-linear`).
+The last criterion is met by the instances of `dec.generic-words`:
+`FirthGenericTest.lean` gives one word a quotation that captured the world and
+one that captured nothing, and checks what each leaves, and `twice-length` in
+`examples/programs/generic.firth` runs one on every executor. Left for
+`todo.linear-quotation-outputs`: returning a `^linear` parameter.
 
 ## Traceability
 

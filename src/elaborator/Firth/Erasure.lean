@@ -78,6 +78,12 @@ structure Signature where
   says, top first like `input` and `output`; either list may be shorter. -/
   inputShapes : List (Option QuotationShape) := []
   outputShapes : List (Option QuotationShape) := []
+  /-- For each input and output whose type is a type variable, that variable;
+  either list may be shorter. The usage in `input` or `output` is then `many`,
+  which such an input is not held to: a linear value may stand for it, and
+  whether the word may be used at its type is the type checker's to say. -/
+  inputVariables : List (Option String) := []
+  outputVariables : List (Option String) := []
   /-- Whether the effect keeps the rest of the stack, as `ρ ... -- ρ ...`
   does. One that does not, like `ρ -- ρ2`, can leave a stack of any depth,
   so its input and output counts do not give the depth it leaves. -/
@@ -545,7 +551,7 @@ def declaredValues (extra : Option Nat) (free : Bool) :
 
 def located (span : Span) (atom : Atom) : LocatedKernel := { span, atom }
 
-private def emptySpan : Span :=
+def emptySpan : Span :=
   { start := { offset := 0, line := 1, column := 1 }, stop := { offset := 0, line := 1, column := 1 } }
 
 private instance : Inhabited ErasureError := ⟨.missingStackValue emptySpan none⟩
@@ -708,16 +714,26 @@ private def branchLocals (stack : List StackEntry) (onTrue onFalse : Nat × Nat)
           | none => walk (needed - 1) rest
   walk (1 + max onTrue.1 onFalse.1) (stack.drop 2)
 
-/-- What is known of a value that two branches both leave: what they agree
-on. Two quotations with the same effect run alike, and are anchored when one
-is, which is safe (`StackEntry.anchored`). -/
-private def joinValues (left right : Carried) : Carried :=
-  let usage := if left.usage == .linear || right.usage == .linear then .linear else .many
-  if left.effect.isSome && left.effect == right.effect && left.exact && right.exact then
-    { usage, effect := left.effect, exact := true
-      anchored := left.anchored || right.anchored
-      leaves := if left.leaves == right.leaves then left.leaves else [] }
-  else { usage }
+mutual
+  /-- What is known of a value that two branches both leave: what they agree
+  on. Two quotations with the same effect run alike. The result is anchored
+  when one is: the type checker gives both one type, so where one runs only on
+  the caller's stack, the value does, and a mark too many costs only steps
+  (`StackEntry.anchored`). The same holds of each quotation they leave. -/
+  private def joinValues : Carried → Carried → Carried
+    | ⟨usage, effect, exact, _, anchored, leaves⟩, ⟨usage', effect', exact', _, anchored', leaves'⟩ =>
+        let usage := if usage == .linear || usage' == .linear then .linear else .many
+        if effect.isSome && effect == effect' && exact && exact' then
+          { usage, effect, exact := true, anchored := anchored || anchored'
+            leaves := joinLeaves leaves leaves' }
+        else { usage }
+
+  /-- `joinValues` of the values two quotations leave, top first, as far down
+  as something is known of both. -/
+  private def joinLeaves : List Carried → List Carried → List Carried
+    | value :: rest, value' :: rest' => joinValues value value' :: joinLeaves rest rest'
+    | _, _ => []
+end
 
 /-- What is known of the values an `if` leaves on `rest`. A branch that takes
 fewer values than the other leaves the ones between as they were. -/
@@ -889,6 +905,16 @@ def rowValues (signature : Signature) (stack : List StackEntry) : Option Nat :=
   else if anchoredOutput signature then rowExtra signature stack
   else none
 
+/-- The usage of the output at `index`, declared as `declared`: of an output
+of a variable type, the usage of the value given for that type. -/
+def outputUsage (signature : Signature) (stack : List StackEntry) (declared : Usage) (index : Nat) :
+    Usage :=
+  match (signature.outputVariables[index]?).join with
+  | none => declared
+  | some name =>
+      if (signature.inputVariables.zip stack).any fun (given, entry) =>
+        given == some name && entry.usage == .linear then .linear else declared
+
 /-- The entries a word leaves for its outputs when it is called on `stack`,
 top first. A quotation among them has the effect its type declares. One at
 the word's own row is anchored, and takes what that row starts with too. One
@@ -896,7 +922,8 @@ at another row runs on any stack: the call chooses that row. -/
 def outputEntries (signature : Signature) (stack : List StackEntry) : List StackEntry :=
   let known := declaredValues (rowValues signature stack) true signature.outputShapes
   signature.output.zipIdx.map fun (usage, index) =>
-    { (known[index]?.elim { usage } Carried.entry : StackEntry) with usage }
+    { (known[index]?.elim { usage } Carried.entry : StackEntry) with
+        usage := outputUsage signature stack usage index }
 
 private def initialState (effect : StackEffect) : State :=
   let row := rowOfItems effect.input
@@ -1258,11 +1285,11 @@ def losesDepth (signature : Signature) (state : State) : Bool :=
 
 /-- Whether an input takes a value of this usage. A `^linear` quotation given
 for one that may be used many times is left to the type checker, which names
-the input. -/
+the input, and so is a value given for a type variable. -/
 def misusesInput (signature : Signature) (stack : List StackEntry) : Bool :=
   (signature.input.zip (stack.take signature.input.length)).zipIdx.any
     fun ((expected, actual), position) => expected == .many && actual.usage == .linear &&
-      (signature.inputShapes[position]?).join.isNone
+      (signature.inputShapes[position]?).join.isNone && (signature.inputVariables[position]?).join.isNone
 
 inductive AppliesSignature (name : String) (span : Span) (signature : Signature) (state : State) :
     State → Prop where
@@ -1571,10 +1598,19 @@ where
         shallow entry position (shape.consumes + knownRowExtra signature stack)
 
 /-- The quotation `position` places down after `deepenProgram`: it takes
-`extra` values more, and leaves them as they were. -/
-def deepenedStack (stack : List StackEntry) (position extra : Nat) : List StackEntry :=
+`extra` values more, and leaves them as they were. Those a branch of an `if`
+takes are on the stack below the condition, so what is known of them is known
+of the values it leaves. -/
+def deepenedStack (item : Item) (stack : List StackEntry) (position extra : Nat) : List StackEntry :=
   stack.modify position fun entry =>
-    { entry with effect := entry.effect.map fun (takes, leaves) => (takes + extra, leaves + extra) }
+    match entry.effect with
+    | none => entry
+    | some (takes, leaves) =>
+        let own := (List.range leaves).map fun index => (entry.leaves[index]?).getD { usage := .many }
+        let kept := match item with
+          | .atom "if" _ => ((stack.drop (3 + takes)).take extra).map (·.carried)
+          | _ => []
+        { entry with effect := some (takes + extra, leaves + extra), leaves := own ++ kept }
 
 /-- `anchoredReach`, with how many values lie between what the item reaches
 and the caller's stack, when there are any. Within a quotation's body, the
@@ -1706,7 +1742,7 @@ inductive ErasureRel (env : EffectEnv) :
       {after : List (List Item)} {position extra : Nat} {effect : Nat × Nat} {program : KernelProgram}
       (found : shallowQuotation env state.stack item = some (position, effect, extra))
       (itemRun : ErasureRel env (.item item visible after)
-        { state with stack := deepenedStack state.stack position extra } program next) :
+        { state with stack := deepenedStack item state.stack position extra } program next) :
       ErasureRel env (.item item visible after) state
         (dipWrap span position (deepenProgram span effect extra) ++ program) next
   /-- `seeds` is the stack the body is taken to start on: values of unknown
@@ -1986,7 +2022,7 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
       | none => match shallowEq : shallowQuotation env state.stack item with
       | some (position, effect, extra) =>
         match eraseSubjectWithProof depth env (.item item visible after)
-            { state with stack := deepenedStack state.stack position extra } with
+            { state with stack := deepenedStack item state.stack position extra } with
         | .error error => .error error
         | .ok inner => .ok {
             program := dipWrap (itemSpan item) position (deepenProgram (itemSpan item) effect extra) ++

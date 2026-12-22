@@ -4,7 +4,7 @@ import elaborator.Firth.Parser
 import elaborator.Firth.Erasure
 import elaborator.Firth.StackEffect
 import elaborator.Firth.Pipeline
-import elaborator.Firth.Imports
+import elaborator.Firth.Monomorphise
 
 namespace Firth.Agent
 
@@ -284,6 +284,14 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
           | _ => "its closing `]`"
         (s!"The type of a quotation that starts here is missing {next}.",
           "Write what the quotation takes, `--` and what it leaves between brackets, as in `f:[ x:Int -- y:Int ]`; `f:[ x:Int -- ]` leaves nothing.")
+    | "firth.syntax.invalid-type-binder" =>
+        (s!"{actual} cannot be bound by `forall`: it is neither a row nor a type variable.",
+          "A type variable is one capital letter, then digits if there are any, as in `forall ρ T U1;`. A row is `ρ`, then letters, digits or `-` if there are any.")
+    | "firth.syntax.duplicate-type-variable" =>
+        (s!"{actual} is bound twice by this `forall`.", "Bind each type variable once.")
+    | "firth.syntax.usage-on-type-variable" =>
+        (s!"A usage cannot be written on the type variable {actual}.",
+          s!"Write {actual} alone. The type a call puts in its place has its own usage, and whether the word copies or drops such values is read from its body.")
     | "firth.syntax.ambiguous-quotation-row" =>
         (s!"{error.expected.map (s!"`{·}`") |>.getD "This quotation type"} does not say which row the quotation runs on, and this word has more than one ({error.actual.getD "ρ"}).",
           "Write the row first on both sides of the quotation's type, as in `f:[ ρ x:Int -- ρ ]`: the word's own row for a quotation that runs on the caller's stack.")
@@ -624,7 +632,7 @@ private def shortExplanation (inWord : String) (word : Option String)
     | none => ", ".intercalate takesAll
   let typed := (account.present.zip (account.types ++ List.replicate account.present.length none)).map
     fun ((label, type) : String × Option Firth.Elaborator.StackEffect.AType) =>
-      match type.filter (·.isConcrete) with
+      match type.filter (·.isKnown) with
       | some type => s!"{label} ({Firth.Elaborator.StackEffect.renderType type})"
       | none => label
   let gets := match account.present.length with
@@ -1023,7 +1031,7 @@ private def placeDeclared (declared : List AType) (runs : List (AType × Nat)) :
 
 open Firth.Elaborator.StackEffect in
 private def isLinear : AType → Bool
-  | .con _ _ .linear | .quotation _ _ .linear => true
+  | .con _ _ .linear | .quotation _ _ .linear | .quotation _ _ (.param _) => true
   | _ => false
 
 open Firth.Elaborator.StackEffect in
@@ -1201,7 +1209,7 @@ private def callExplanation (inWord : String) (word : Option String) (wanted pre
   if (got.zip account.types).any (fun (checked, walked) =>
       walked.any fun walked => checked.isConcrete && walked.isConcrete && !checked.sameShown walked) then none else
   let typed := (account.values.zip (got.zip account.types)).map fun (label, checked, walked) =>
-    match (if checked.isConcrete then some checked else walked.filter (·.isConcrete)) with
+    match (if checked.isKnown then some checked else walked.filter (·.isKnown)) with
     | some type => s!"{label} ({renderType type})"
     | none => label
   -- A word the environment defines outside the file has no names for its
@@ -1340,9 +1348,49 @@ private def callbackExplanation (inWord at_ : String) (fault : CallbackFault) : 
   | .elsewhere =>
       (s!"`{at_}`{inWord} runs {name} on another stack than the one that the quotation it is given runs on.",
         s!"A quotation held in a local or returned by a word is checked for the one stack it first runs on. Write it again where it is given, or make this code a word that takes the quotation as an input and runs it as often as it needs.")
-  | .unrestricted =>
-      (s!"`{at_}`{inWord} declares {name} `^linear`, and the quotation it is given is not linear.",
-        "For now a `^linear` quotation parameter takes only a quotation that captured a linear value. Use a word that declares the parameter without `^linear`.")
+
+open Firth.Elaborator.StackEffect in
+/-- The message and hint for a call of a generic word at a type it cannot be
+used at. Everything is said of the word as the source writes it; the names of
+its instances are the compiler's. -/
+private def typeArgumentExplanation (inWord : String) (fault : TypeArgumentFault) : String × String :=
+  let callee := s!"`{fault.callee}`"
+  let name := s!"`{fault.typeVariable}`"
+  let type := (fault.type.map fun type => s!"`{renderType type}`").getD "?"
+  let path := match fault.via with
+    | [] => ""
+    | via => s!" The call{inWord} of {", which calls ".intercalate (via.map (s!"`{·}`"))} leads there."
+  let inWord := if fault.via.isEmpty then inWord else ""
+  match fault.reason with
+  | .undetermined =>
+      (s!"{callee}{inWord} is generic, and nothing here says which type its {name} is.",
+        s!"The types of a generic word are read from the values it is given. Here {name} is only in the type of a quotation that takes or leaves any type, as `[ drop ]` does. Put the code in a word that declares the type, as in `: ignore (forall ρ; ρ x:Int -- ρ) drop;`, and pass `[ ignore ]`.")
+  | .conflicting first second other =>
+      let label (text : String) := if text.isEmpty then "an input" else s!"`{text}`"
+      (s!"{callee}{inWord} needs one type for its {name}, but {label first} makes it {type} and {label second} makes it `{renderType other}`.",
+        s!"Every {name} in the stack effect of {callee} stands for the same type at one call. Give it values that agree, or check their order.")
+  | .copied word file place =>
+      (s!"{callee}{inWord} is used with {type} for its {name}, but `{word}` copies or drops a value of that type ({file}:{place.start.line}:{place.start.column}), and a {type} value must be used exactly once.",
+        s!"Use a word that passes the value on exactly once on every path, or keep the {type} value on the stack and let a quotation work on it there.")
+  | .quotation =>
+      (s!"{callee}{inWord} would have the quotation type {type} for its {name}.{path}",
+        s!"A type variable stands for a type of data or for `World`, not for a quotation's type. Declare the input as a quotation, as in `f:[ x:Int -- y:Int ]`, in a word of its own.")
+  | .usage =>
+      let own := match fault.type with
+        | some (.con head args _) => s!"`{renderType (.con head args (ownUsage head))}`"
+        | _ => type
+      (s!"{callee}{inWord} would have {type} for its {name}, and a type variable stands for a type with its own usage: {own}.{path}",
+        s!"Declare the value {own} if it is one. If it has to be {type}, use a word that declares that type.")
+  | .notData used =>
+      if fault.type == some used then
+        (s!"{callee}{inWord} would have {type} for its {name}.{path}",
+          "A type variable stands for a type of data or for `World`. Write a word that declares this type instead.")
+      else
+        (s!"{callee}{inWord} would have {type} for its {name}, which makes `{renderType used}`, and that is not a type.{path}",
+          "A sequence holds `Int` or `Bool`.")
+  | .growing =>
+      (s!"{callee}{inWord} is called with {type} for its {name}, on a path that leads back to the same word, so each turn would need the word at a larger type, without end.",
+        s!"When a generic word calls itself, directly or through others, each type it passes on must be one of its own type variables alone or a type without any.")
 
 open Firth.Elaborator.StackEffect in
 /-- The row a quotation runs on, where its declared type was given a row
@@ -1370,6 +1418,12 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
   if let some closed := diagnostic.closedCall.filter (·.reported == diagnostic.primary) then
     closedCallExplanation inWord diagnostic closed else
   if let some fault := diagnostic.callback then callbackExplanation inWord at_ fault else
+  if let some fault := diagnostic.typeArgument then typeArgumentExplanation inWord fault else
+  if let some (instance_, reason) := diagnostic.instanceFailure then
+    let accepted := if instance_ == at_ then "was accepted, but the checker refused it once the generic words it uses had their types"
+      else s!"was accepted for every type, but the checker refused it as `{instance_}`"
+    (s!"`{at_}`{inWord} {accepted} ({reason}).",
+      "This is a defect of Firth's elaborator, not of the program. Please report it with the source.") else
   match diagnostic.code, expected, actual with
   | "firth.type.declared-effect-mismatch", some (declared, _), some (left, _) =>
       let word := diagnostic.word.getD "this word"
@@ -1412,7 +1466,7 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"`if`{inWord} needs a Bool condition under its two quotations, but the stack before it is {before}.",
         "Write `condition [ then-branch ] [ else-branch ] if`, where the condition is Bool, for example from `prim <` or `prim =`.")
   | "firth.type.unknown-type", _, _ =>
-      let types := s!"The types a stack effect can declare are {listing ((sourceTypes.take 5).map (s!"`{·}`"))}, and {listing ((sourceTypes.drop 5).map (s!"`{·}`"))} for effects. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`."
+      let types := s!"The types a stack effect can declare are {listing ((sourceTypes.take 5).map (s!"`{·}`"))}, and {listing ((sourceTypes.drop 5).map (s!"`{·}`"))} for effects. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`. A word for any type binds a type variable, one capital letter with digits after it if any, as in `(forall ρ T; ρ x:T -- ρ y:T)`, and may declare `Seq T`."
       let place := match diagnostic.word with
         | some word => s!" in the stack effect of `{word}`"
         | none => ""
@@ -1423,6 +1477,15 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       | some .notAdmitted | some .wrongArity =>
           (s!"`{at_}`{place} is not a type: a sequence holds `Int` or `Bool`.", types)
       | some .unknownName | none => (s!"`{at_}`{place} is not a type.", types)
+  | "firth.type.unbound-type-variable", _, _ =>
+      (s!"`{at_}` in the stack effect{(diagnostic.word.map (s!" of `{·}`")).getD ""} is a type variable that its `forall` does not bind.",
+        s!"Bind it after the row, as in `(forall ρ {at_}; ρ x:{at_} -- ρ y:{at_})`. A name of one capital letter, or one with digits after it, is always a type variable.")
+  | "firth.type.undetermined-type-variable", _, _ =>
+      (s!"The type variable `{at_}`{(diagnostic.word.map (s!" of `{·}`")).getD ""} is in none of the word's inputs, so no call could say which type it is.",
+        s!"Give the word an input whose type mentions `{at_}`, a quotation's included, or remove `{at_}` from the `forall`.")
+  | "firth.type.instance-limit", _, _ =>
+      (s!"The program needs more than {Firth.Elaborator.maxInstances} instances of its generic words, and the call of `{at_}`{inWord} asks for one too many.",
+        "Each choice of types, and of a `^linear` quotation or not, is an instance. Use fewer different types, or fewer `^linear` parameters in one word.")
   | "firth.type.expected-quotation", _, _ =>
       (s!"`{at_}`{inWord} needs a quotation, but the stack before it is {before}.",
         "Put a `[ ... ]` quotation where the operation expects one.")
@@ -1447,6 +1510,14 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
         s!"Define it with `: {at_} (forall ρ; ρ in:Int^many -- ρ out:Int^many) ...;` or fix the spelling. Primitives are written with `prim`: {primitiveList}.")
   | "firth.name.unknown-primitive", _, _ =>
       (s!"`{at_}`{inWord} is not a primitive.", availablePrimitives)
+  | "firth.linearity.usage-mismatch", some _, some _ =>
+      if diagnostic.subject.isSome then
+        (s!"`{at_}`{inWord} copies or drops a value that must be used exactly once.",
+          "Linear values cannot be duplicated or dropped; pass them on instead.")
+      else
+        (s!"`{diagnostic.word.getD "this word"}` declares that it leaves {(diagnostic.expected.map renderStack).getD "?"} but its body leaves {(diagnostic.actual.map renderStack).getD "?"}, and one of these must be used exactly once where the other may be copied and dropped.",
+          if diagnostic.linearQuotations.isEmpty then "Declare the output with the usage of the value the body leaves: `^linear` for one that must be used exactly once."
+          else "A `^linear` quotation parameter, or a quotation made from one, cannot be an output: each call chooses the parameter's usage, and an output has one usage. Run it here instead.")
   | "firth.type.quotation-compose-mismatch", some first, some second =>
       -- Where the values alone do not show the difference, the rows do.
       let whole := first.1.isEmpty || second.1.isEmpty || (firstDifference first.1 second.1).isNone
@@ -1474,6 +1545,19 @@ private def stackEffectParams (diagnostic : Firth.Elaborator.StackEffect.Diagnos
             "`if` finds the condition on top of its two quotations, not under them"
           else "this is in the condition of an `if`, written after its two quotations, so they are on the stack under it"
         s!"{capitalize atIf}. `if` takes the condition first, then the two quotations, and runs the first quotation when the condition is true. Write the condition before the first `[`: write `{edit.replacement}` in place of `{edit.written}` {editPlace edit.line edit.column}.{editOutcome (diagnostic.word.getD "") edit.after}"
+    | none => hint
+  -- A value whose type is one of the word's own variables, where a type is
+  -- needed.
+  let rigid := match diagnostic.expected, diagnostic.actual with
+    | some wanted, some found =>
+        match firstDifference (stackValues wanted).1 (stackValues found).1 with
+        | some (_, _, .var name) =>
+            -- Not where values are only in the wrong order.
+            if diagnostic.typeArgument.isNone && (diagnostic.callAccount.bind (·.edit)).isNone then some name else none
+        | _ => none
+    | _, _ => none
+  let hint := match rigid with
+    | some name => hint ++ s!" `{name}` stands for whatever type a caller chooses, so this word can only move, copy or drop such a value, or pass it to a word or quotation that takes any type or that type."
     | none => hint
   let hint := if diagnostic.linearQuotations.isEmpty then hint
     else " ".intercalate ([hint].filter (!·.isEmpty) ++ [linearQuotationsHint diagnostic.linearQuotations])
@@ -1893,9 +1977,11 @@ def elaboratePipeline (context : EmissionContext) (source : String)
 files it imports, transitively, from `files`. Each file is checked by
 `elaboratePipeline` against the words its direct imports export, and its
 diagnostics carry its own path. On success, every file's checked words in
-load order, the root last. -/
+load order, the root last, with the instances of its generic words in their
+place (`monomorphise`), and those `instances` asks for besides. -/
 def elaborateSources (context : EmissionContext) (root : Firth.Elaborator.Source)
-    (files : List Firth.Elaborator.Source) (config : Firth.Elaborator.PipelineConfig := {}) :
+    (files : List Firth.Elaborator.Source) (config : Firth.Elaborator.PipelineConfig := {})
+    (instances : List (String × List Firth.Elaborator.StackEffect.AType × List Firth.Elaborator.StackEffect.AUsage) := []) :
     Except (List Envelope) (List (Firth.Elaborator.Source × Firth.Elaborator.CheckedProgram)) :=
   let contextFor (source : Firth.Elaborator.Source) : EmissionContext :=
     if source.path == root.path then context else { context with source := .path source.path }
@@ -1906,7 +1992,11 @@ def elaborateSources (context : EmissionContext) (root : Firth.Elaborator.Source
     | .failure diagnostics => .error diagnostics
   match Firth.Elaborator.elaborateProgram check (fun source error => parserEnvelope (contextFor source) error)
       root files with
-  | .ok programs => .ok programs
+  | .ok programs =>
+      match Firth.Elaborator.monomorphise config.typingEnv programs instances with
+      | .ok programs => .ok programs
+      | .error reports => .error (uniquePayloadIds (sortDiagnosticEnvelopes
+          (reports.map fun (source, report) => pipelineDiagnosticEnvelope (contextFor source) report)))
   | .error envelopes => .error (uniquePayloadIds (sortDiagnosticEnvelopes envelopes))
 
 end Firth.Agent

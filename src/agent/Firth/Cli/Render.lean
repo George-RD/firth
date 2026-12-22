@@ -125,9 +125,13 @@ def compileError (display : String → String) (fileOf : String → Option Strin
   let code := ((member error "code").bind asStr?).getD "?"
   let word := ((member error "word").bind asStr?).getD ""
   let message := ((member error "message").bind asStr?).getD ""
+  -- An instance of a generic word is said as the source has it.
+  let source := Firth.Elaborator.StackEffect.sourceWordOf word
+  let named := if source == word then s!"`{word}`"
+    else s!"`{source}`, compiled as `{word}`"
   let file := ((fileOf word).map display).getD "<unknown file>"
-  located file none "error" none none s!"the compiler refused `{word}`: {message}"
-    [("word", word), ("code", code)]
+  located file none "error" none none s!"the compiler refused {named}: {message}"
+    [("word", source), ("code", code)]
 
 /-- "1 error", "2 warnings". -/
 def count (n : Nat) (noun : String) : String :=

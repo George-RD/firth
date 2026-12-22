@@ -1,0 +1,45 @@
+\ Uses of the generic words of generic-seqs.firth at Int and at Bool.
+import "generic-seqs.firth";
+
+: total (forall ρ; ρ xs:Seq Int -- ρ r:Int)
+  0 [ prim seq-int.len ] [ prim seq-int.at ] [ prim + ] fold;
+
+\ T is Bool and U is Int here: how many elements are true.
+: count-true (forall ρ; ρ flags:Seq Bool -- ρ r:Int)
+  0 [ prim seq-bool.len ] [ prim seq-bool.at ] [ [ 1 prim + ] [ ] if ] fold;
+
+: squares (forall ρ; ρ xs:Seq Int -- ρ ys:Seq Int)
+  prim seq-int.empty
+  [ prim seq-int.len ] [ prim seq-int.at ] [ prim seq-int.push ]
+  [ dup prim * ] map;
+
+\ From a Seq Int to a Seq Bool.
+: over-limit (forall ρ; ρ xs:Seq Int limit:Int -- ρ flags:Seq Bool)
+  locals { xs limit } {
+    xs prim seq-bool.empty
+    [ prim seq-int.len ] [ prim seq-int.at ] [ prim seq-bool.push ]
+    [ limit prim > ] map
+  };
+
+: evens (forall ρ; ρ xs:Seq Int -- ρ ys:Seq Int)
+  prim seq-int.empty
+  [ prim seq-int.len ] [ prim seq-int.at ] [ prim seq-int.push ]
+  [ 2 prim mod 0 prim = ] filter;
+
+: only-true (forall ρ; ρ flags:Seq Bool -- ρ trues:Seq Bool)
+  prim seq-bool.empty
+  [ prim seq-bool.len ] [ prim seq-bool.at ] [ prim seq-bool.push ]
+  [ ] filter;
+
+\ x stands for a Text here, and y for an Int.
+: twice-length (forall ρ; ρ t:Text -- ρ n:Int)
+  [ prim text.len 2 prim * ] apply;
+
+\ A generic word can use others, at its own types.
+: exchange (forall ρ A B; ρ a:A b:B -- ρ b:B a:A) swap;
+
+: rotate (forall ρ A B C; ρ a:A b:B c:C -- ρ b:B c:C a:A)
+  locals { a b c } { a b exchange c exchange };
+
+: rotated (forall ρ; ρ n:Int flag:Bool t:Text -- ρ flag:Bool t:Text n:Int)
+  rotate;

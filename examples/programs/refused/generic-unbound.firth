@@ -1,0 +1,2 @@
+\ `T` is not in the `forall`.
+: same (forall ρ; ρ a:T -- ρ a:T) ;

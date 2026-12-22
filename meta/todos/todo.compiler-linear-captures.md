@@ -13,6 +13,9 @@ nothing of a run from the point where the interpreter quotes a `World`
 (`WorldCaptureAt`). `ValRel.quotation` relates only quotations with usage
 `many`, whose captures are not linear and are never consumed.
 
+A program that captures a linear value in a quotation elaborates today, and
+the quotation is `linear`. Only the theorem does not cover it.
+
 In source, a run quotes the `World` when a `World` named as a local is used
 inside a quotation run by `call` or `dip`, or by an explicit `quote`. An `if`
 branch, and so the body of a recursive loop, cannot capture the `World`: the
@@ -59,6 +62,7 @@ then the text of R7 and any such claim states the gap.
 ## Traceability
 
 `dec.real-software-direction` section 4 and `todo.world-io` (stage IO-3, which
-found the gap and stated it), and `dec.linear-quotation-parameters`. Estimated
+found the gap and stated it), which brings the first linear value a portable
+program can hold, and `dec.linear-quotation-parameters`. Estimated
 at 400 to 800 lines of Lean, the reason it is not part of that stage. Its
 consumers are the programs of `todo.real-programs`.

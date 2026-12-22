@@ -54,6 +54,14 @@ elements or whose quotations nest deeper than 32 levels
 bounds"). The compiler applies the same limits after lowering and reports
 `firth.compile.target-bound-exceeded` instead of returning a target program
 the VM would refuse to load; a program exactly at either bound compiles.
+It also refuses, with the same code, a program of more than 4096 words once
+compiled, which one that uses generic words at many types can reach, and one
+that takes more than 1 MiB (1,048,576 bytes) as the JSON sent to the VM. In
+practice size is met first, at about 2500 words of one literal each. It is not
+exact: the VM's limit is on the whole request, which also holds
+the entry's name, the fuel and the initial stack, so a program just under the
+bound can still be refused there as `input-too-large`
+(`todo.compiled-image-size-bound`).
 Separately, the `vm-run` JSON transport bounds request nesting at `3 * 32 + 8`
 levels, chosen so that it admits every structure the decoder admits. A
 quotation nested beyond the decoder's 32 levels is therefore refused by

@@ -29,7 +29,88 @@ structure Scheme where
   /-- The rows given to outputs that are quotations and name none
   (`StackEffect.implicitRows`). For reports. -/
   implicitRows : List String := []
+  /-- The type variables a call chooses types for, in the order the word binds
+  them (`dec.generic-words`). -/
+  typeVariables : List String := []
+  /-- The usages a call chooses: one for each `^linear` quotation parameter
+  (`dec.linear-quotation-parameters`), in the order of the inputs. -/
+  usageParams : List String := []
   deriving Repr, BEq
+
+/-- Whether a word with this scheme is generic: each choice of types and
+usages is a dictionary word of its own, an instance. -/
+def Scheme.isGeneric (scheme : Scheme) : Bool :=
+  !scheme.typeVariables.isEmpty || !scheme.usageParams.isEmpty
+
+/-- A call of a generic word or primitive in a checked program, and what it
+chose. -/
+structure Site where
+  /-- Which `word` or `prim` atom of the program it is, counting from 0 in the
+  order the checker visits them: the atoms of a quotation where the quotation
+  is written. -/
+  index : Nat
+  callee : String
+  /-- Whether it is a primitive. -/
+  primitive : Bool := false
+  /-- The type for each type variable and the usage for each usage parameter
+  of the callee. In a generic word they may be the word's own variables. -/
+  types : List (String × AType)
+  usages : List (String × AUsage)
+  span : Span
+  deriving Repr, BEq
+
+/-- A place in a generic word that copies or drops a value of type
+`typeVariable`, or leaves it where a value that may be copied is declared: the
+word can be used only at a type whose values may be. -/
+structure Need where
+  typeVariable : String
+  span : Span
+  deriving Repr, BEq
+
+/-- What is wrong with a type a call chooses for a type variable. -/
+inductive TypeArgumentReason where
+  /-- Nothing at the call says what it is. -/
+  | undetermined
+  /-- Two inputs say different things: the input `first` and the input
+  `second` need `type` and `other`. -/
+  | conflicting (first second : String) (other : AType)
+  /-- It is linear, and the word at `place` copies or drops values of that
+  type. `place` is in `word`, which `callee` calls when they differ. -/
+  | copied (word path : String) (place : Span)
+  /-- It is a quotation's type. -/
+  | quotation
+  /-- Its usage is not the type's own: `Int^linear`, or `World` written
+  without `^linear`. -/
+  | usage
+  /-- It is no data type and not the world, or the word uses it where only
+  data of some types is allowed: `used` is the type it would make. -/
+  | notData (used : AType)
+  /-- The call is on a path by which a generic word calls itself, at a type
+  that grows each time. -/
+  | growing
+  deriving Repr, BEq
+
+/-- A call that chooses a type its callee cannot be used at. -/
+structure TypeArgumentFault where
+  /-- The word called, and its type variable. -/
+  callee : String
+  typeVariable : String
+  /-- The type chosen, when known. -/
+  type : Option AType := none
+  /-- The instances the program needs that lead from the reported call to
+  the one at fault, when it is not itself at fault: words, outermost first. -/
+  via : List String := []
+  reason : TypeArgumentReason
+  deriving Repr, BEq
+
+def TypeArgumentReason.code : TypeArgumentReason → String
+  | .undetermined => "firth.type.undetermined-type-argument"
+  | .conflicting .. => "firth.type.conflicting-type-argument"
+  | .copied .. => "firth.linearity.type-argument-copied"
+  | .quotation => "firth.type.quotation-type-argument"
+  | .usage => "firth.linearity.type-argument-usage"
+  | .notData _ => "firth.type.non-data-type-argument"
+  | .growing => "firth.type.polymorphic-recursion"
 
 /-- What a stack effect may write with a type constructor's name: how many
 arguments it takes, and which arguments it admits. -/
@@ -97,9 +178,6 @@ inductive CallbackReason where
   | elsewhere
   /-- It captured a linear value, and the word may use it more than once. -/
   | captures
-  /-- It can be used any number of times, and the word takes one that
-  captured a linear value (`^linear`). -/
-  | unrestricted
   deriving Repr, BEq
 
 /-- A quotation given to a word that declares another type for it, where
@@ -120,7 +198,6 @@ def CallbackReason.code : CallbackReason → String
   | .arity | .types | .reads | .elsewhere => "firth.type.callback-mismatch"
   | .below => "firth.type.callback-changes-stack"
   | .captures => "firth.linearity.callback-captures-linear"
-  | .unrestricted => "firth.linearity.callback-not-linear"
 
 structure Diagnostic where
   code : String
@@ -165,6 +242,12 @@ structure Diagnostic where
   linearQuotations : List String := []
   /-- The rows of the word's outputs that are quotations and name none. -/
   implicitRows : List String := []
+  /-- For a call of a generic word: the type it cannot be used at. -/
+  typeArgument : Option TypeArgumentFault := none
+  /-- For an instance of a generic word that the checker refused although the
+  word itself was accepted, which is a defect of the elaborator: the
+  instance's name, and why. -/
+  instanceFailure : Option (String × String) := none
   deriving Repr, BEq, Nonempty
 
 structure TypedHole where
@@ -190,6 +273,11 @@ private structure InferState where
   rows : List (Nat × AStack) := []
   types : List (Nat × AType) := []
   usages : List (Nat × AUsage) := []
+  /-- How many `word` and `prim` atoms have been checked. -/
+  atoms : Nat := 0
+  /-- The calls of generic words so far, the last first. -/
+  sites : List Site := []
+  needs : List Need := []
   deriving Nonempty
 
 private abbrev InferM := StateT InferState (Except Diagnostic)
@@ -202,6 +290,8 @@ mutual
   private partial def resolveUsage (state : InferState) : AUsage → AUsage
     | .many => .many
     | .linear => .linear
+    | .typeVar name => .typeVar name
+    | .param name => .param name
     | .mvar id => match lookupNat id state.usages with
       | none => .mvar id
       | some usage => resolveUsage state usage
@@ -209,6 +299,8 @@ mutual
         match resolveUsage state left, resolveUsage state right with
         | .many, .many => .many
         | .linear, _ | _, .linear => .linear
+        | .many, .typeVar name | .typeVar name, .many => .typeVar name
+        | .many, .param name | .param name, .many => .param name
         | left, right => if left == right then left else .meet left right
 
   private partial def resolveType (state : InferState) : AType → AType
@@ -219,6 +311,7 @@ mutual
     | .mvar id usage => match lookupNat id state.types with
       | none => .mvar id (resolveUsage state usage)
       | some type => resolveType state type
+    | .var name => .var name
 
   private partial def resolveStack (state : InferState) : AStack → AStack
     | .empty => .empty
@@ -237,6 +330,7 @@ mutual
     | .quotation input output usage =>
         rowOccursInStack id input || rowOccursInStack id output || rowOccursInUsage id usage
     | .mvar _ usage => rowOccursInUsage id usage
+    | .var _ => false
 
   private partial def rowOccursInStack (id : Nat) : AStack → Bool
     | .empty => false
@@ -250,6 +344,7 @@ mutual
     | .con _ args _ => args.any (typeOccursInType id)
     | .quotation input output _ => typeOccursInStack id input || typeOccursInStack id output
     | .mvar other _ => id == other
+    | .var _ => false
 
   private partial def typeOccursInStack (id : Nat) : AStack → Bool
     | .empty | .row _ => false
@@ -282,9 +377,21 @@ private def freshType : InferM AType := do
   pure (.mvar state.nextType usage)
 
 private def usageOccurs (id : Nat) : AUsage → Bool
-  | .many | .linear => false
+  | .many | .linear | .typeVar _ | .param _ => false
   | .mvar other => id == other
   | .meet left right => usageOccurs id left || usageOccurs id right
+
+/-- Whether a usage has a part the checker has not solved. -/
+private def usageUnsolved : AUsage → Bool
+  | .mvar _ => true
+  | .meet left right => usageUnsolved left || usageUnsolved right
+  | _ => false
+
+/-- Records that values of type `name` must be ones that may be copied and
+dropped, at `span`. -/
+private def need (name : String) (span : Span) : InferM Unit := modify fun state =>
+  let found : Need := { typeVariable := name, span }
+  if state.needs.contains found then state else { state with needs := state.needs ++ [found] }
 
 private partial def unifyUsage (span : Span) (current : AStack)
     (expected actual : AUsage) : InferM Unit := do
@@ -293,6 +400,13 @@ private partial def unifyUsage (span : Span) (current : AStack)
   let actual := resolveUsage state actual
   match expected, actual with
   | .many, .many | .linear, .linear => pure ()
+  -- A type variable's values are taken to be ones that may be copied where
+  -- they have to be, and the need is recorded: each call is held to it.
+  | .many, .typeVar name | .typeVar name, .many => need name span
+  | .typeVar left, .typeVar right =>
+      if left == right then pure () else do need left span; need right span
+  | .param left, .param right =>
+      if left == right then pure () else failAt "firth.linearity.usage-mismatch" span current
   | .mvar left, .mvar right =>
       if left == right then pure ()
       else set { state with usages := (left, actual) :: state.usages }
@@ -302,8 +416,14 @@ private partial def unifyUsage (span : Span) (current : AStack)
   | .meet left right, usage =>
       match resolveUsage state (.meet left right) with
       | .meet _ _ =>
-          if usage == .linear then pure ()
-          else do unifyUsage span current left .many; unifyUsage span current right .many
+          if usage == .linear then
+            -- With nothing left to solve it may be `many` at some call.
+            if usageUnsolved left || usageUnsolved right then pure ()
+            else failAt "firth.linearity.usage-mismatch" span current
+          else do
+            unifyUsage span current left .many
+            unifyUsage span current right .many
+            unifyUsage span current usage .many
       | reduced => unifyUsage span current reduced usage
   | usage, .meet left right => unifyUsage span current (.meet left right) usage
   | _, _ => failAt "firth.linearity.usage-mismatch" span current
@@ -346,6 +466,9 @@ mutual
         unifyUsage span current expectedUsage actualUsage
         unifyStack code span current expectedInput actualInput
         unifyStack code span current expectedOutput actualOutput
+    | .var left, .var right =>
+        if left == right then pure ()
+        else failAt code span current (some (.snoc .empty expected)) (some (.snoc .empty actual))
     | _, _ => failAt code span current (some (.snoc .empty expected)) (some (.snoc .empty actual))
 
   private partial def unifyStack (code : String) (span : Span) (current : AStack)
@@ -410,7 +533,7 @@ private def callbackReason (span : Span) (declared expected actual : AType)
     (state : InferState) : Option (CallbackReason × (List AType × List AType) × (List AType × List AType)) :=
   match declared, expected, actual with
   | .quotation declaredInput declaredOutput _, .quotation input output usage,
-      .quotation actualInput actualOutput actualUsage =>
+      .quotation actualInput actualOutput _ =>
       let depth (stack : AStack) := (stackValues stack).1.length
       -- The values of `whole`, bottom to top, that `declared` names.
       let named (declared whole : AStack) : List AType :=
@@ -423,7 +546,7 @@ private def callbackReason (span : Span) (declared expected actual : AType)
       let unifies (action : InferM Unit) : Bool := (action.run state).toOption.isSome
       let agree := unifyType "" span .empty (.quotation input output usage)
       if unifies (agree (.quotation actualInput actualOutput usage)) then
-        if resolveUsage state actualUsage == .linear then .captures else .unrestricted
+        .captures
       else
         if takes.length + given.2.length != leaves.length + given.1.length then .arity
         else
@@ -438,8 +561,8 @@ private def callbackReason (span : Span) (declared expected actual : AType)
 
 /-- The quotation at fault when a word that takes `expected` is refused on
 `current`: the values that are not quotations are unified first, which fixes
-the word's row, and then each quotation is tried on its own, the top one
-first. `none` when something other than a quotation is at fault. -/
+the word's row, and then each quotation is tried on its own, the lowest one
+first: it was written first, and may decide the types of those above it. `none` when something other than a quotation is at fault. -/
 private def callbackFault (span : Span) (names : List String) (expected current : AStack) :
     InferM (Option CallbackFault) := do
   let rec split : AStack → AStack → List (AType × AType) × AStack × AStack
@@ -455,7 +578,7 @@ private def callbackFault (span : Span) (names : List String) (expected current 
   unifyStack mismatch span current expectedBelow currentBelow
   for (value, currentValue) in pairs.reverse do
     if !isQuotation value then unifyType mismatch span current value currentValue
-  for ((value, currentValue), position) in pairs.zipIdx do
+  for ((value, currentValue), position) in pairs.zipIdx.reverse do
     if isQuotation value then
       let before ← get
       match (unifyType mismatch span current value currentValue).run before with
@@ -510,22 +633,6 @@ def atomName : Atom → String
   | .word name => name
   | .prim name => surfacePrimitiveName name
 
-mutual
-  private partial def replaceRigid (rows : List (String × AStack)) : AStack → AStack
-    | .empty => .empty
-    | .row (.mvar id) => .row (.mvar id)
-    | .row (.rigid name) => match rows.find? (fun row => row.1 == name) with
-      | some (_, stack) => stack
-      | none => .row (.rigid name)
-    | .snoc rest value => .snoc (replaceRigid rows rest) (replaceRigidType rows value)
-
-  private partial def replaceRigidType (rows : List (String × AStack)) : AType → AType
-    | .con name args usage => .con name (args.map (replaceRigidType rows)) usage
-    | .quotation input output usage =>
-        .quotation (replaceRigid rows input) (replaceRigid rows output) usage
-    | .mvar id usage => .mvar id usage
-end
-
 private def allocateRows : List String → InferM (List (String × AStack))
   | [] => pure []
   | name :: rest => do
@@ -533,9 +640,74 @@ private def allocateRows : List String → InferM (List (String × AStack))
       let tail ← allocateRows rest
       pure ((name, row) :: tail)
 
-private def instantiate (scheme : Scheme) : InferM Effect := do
+/-- The scheme's effect at a call: fresh rows, types and usages for the ones
+it quantifies, which the values at the call then decide. -/
+private def instantiate (scheme : Scheme) : InferM (Effect × Substitution) := do
   let rows ← allocateRows scheme.rowVariables
-  pure { input := replaceRigid rows scheme.input, output := replaceRigid rows scheme.output }
+  let types ← scheme.typeVariables.mapM fun name => do pure (name, ← freshType)
+  let usages ← scheme.usageParams.mapM fun name => do pure (name, ← freshUsage)
+  let into : Substitution := { rows, types, usages }
+  pure ({ input := into.stack scheme.input, output := into.stack scheme.output }, into)
+
+/-- What a word refused on `current` takes, as far as its inputs that fit
+say: their types are chosen from the values that are not quotations, and then
+from the quotations, the lowest first, as `callbackFault` tries them. One that
+does not fit is passed over, and a type variable none of them decides keeps
+its name. For reports about generic words. -/
+private def describedInput (span : Span) (scheme : Scheme) (into : Substitution)
+    (expected current : AStack) : InferM AStack := do
+  let pairs := (((stackValues expected).1.reverse).zip (stackValues current).1.reverse).reverse
+  let (quotations, values) := pairs.partition (·.1 matches .quotation ..)
+  for (value, currentValue) in values ++ quotations do
+    let before ← get
+    match (unifyType "" span current value currentValue).run before with
+    | .ok ((), after) => set after
+    | .error _ => pure ()
+  let state ← get
+  let types := into.types.map fun (name, type) => match resolveType state type with
+    | .mvar .. => (name, .var name)
+    | type => (name, type)
+  pure (resolveStack state (({ into with types } : Substitution).stack scheme.input))
+
+/-- The type variable that two inputs of a word refused on `current` want
+different types for, where each input fits on its own. -/
+private def conflictingArgument (span : Span) (callee : String) (scheme : Scheme) (into : Substitution)
+    (expected current : AStack) : InferM (Option TypeArgumentFault) := do
+  let start ← get
+  let values := ((stackValues scheme.input).1.zip (stackValues expected).1).reverse
+  let present := (stackValues (resolveStack start current)).1.reverse
+  let inputs := ((values.zip present).zipIdx.map fun (((declared, value), given), index) =>
+    (declared, value, given, (scheme.inputNames[index]?).getD "")).reverse
+  let fits (state : InferState) (value given : AType) : Option InferState :=
+    match (unifyType "" span .empty value given).run state with
+    | .ok ((), after) => some after
+    | .error _ => none
+  let mentions (type : AType) (name : String) := type.anyVariable (· == .var name)
+  let mut state := start
+  let mut before : List (AType × String) := []
+  for (declared, value, given, label) in inputs do
+    match fits state value given with
+    | some after => state := after
+    | none =>
+        let some alone := fits start value given | return none
+        for (name, type) in into.types do
+          let earlier := resolveType state type
+          let later := resolveType alone type
+          if mentions declared name && (fits start earlier later).isNone then
+            if let some (_, first) := before.find? (mentions ·.1 name) then
+              return some { callee, typeVariable := name, type := some earlier
+                            reason := .conflicting first label later }
+        return none
+    before := before ++ [(declared, label)]
+  return none
+
+/-- Records a call of a generic word or primitive. Every `word` and `prim`
+atom counts, so that a site can be found again in the program. -/
+private def recordSite (callee : String) (primitive : Bool) (scheme : Scheme) (into : Substitution)
+    (span : Span) : InferM Unit := modify fun state =>
+  let site : Site := { index := state.atoms, callee, primitive, types := into.types, usages := into.usages, span }
+  { state with atoms := state.atoms + 1
+               sites := if scheme.isGeneric then site :: state.sites else state.sites }
 
 def defaultLiteralType : Firth.Interpreter.Literal → Option AType
   | .int _ => some .int
@@ -727,21 +899,32 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
   | .word name => match env.word name with
       | none => failAt "firth.name.unknown-word" span current
       | some scheme => do
-          let effect ← instantiate scheme
+          let (effect, into) ← instantiate scheme
+          recordSite name false scheme into span
           let before ← get
+          let given := resolveStack before current
           tryCatch (unifyWhole "firth.type.word-input-mismatch" span current effect.input current)
             fun diagnostic =>
-              match ((callbackFault span scheme.inputNames effect.input
-                  (resolveStack before current)).run before).toOption with
+              let diagnostic := if scheme.typeVariables.isEmpty then diagnostic else
+                match (describedInput span scheme into effect.input given).run before with
+                | .ok (input, _) => { diagnostic with expected := some input }
+                | .error _ => diagnostic
+              match ((callbackFault span scheme.inputNames effect.input given).run before).toOption with
               | some (some fault, _) =>
                   throw { diagnostic with code := fault.reason.code, callback := some fault }
+              | _ =>
+              if scheme.typeVariables.isEmpty then throw diagnostic else
+              match ((conflictingArgument span name scheme into effect.input given).run before).toOption with
+              | some (some fault, _) =>
+                  throw { diagnostic with code := fault.reason.code, typeArgument := some fault }
               | _ => throw diagnostic
           let state ← get
           pure (resolveStack state effect.output)
   | .prim name => match env.primitive name with
       | none => failAt "firth.name.unknown-primitive" span current
       | some scheme => do
-          let effect ← instantiate scheme
+          let (effect, into) ← instantiate scheme
+          recordSite name true scheme into span
           unifyWhole "firth.type.primitive-input-mismatch" span current effect.input current
           let state ← get
           pure (resolveStack state effect.output)
@@ -814,26 +997,119 @@ outputs, as the author would write it, and the row's name. The row is the
 first one the effect binds, else `ρ`, bound with `forall`. -/
 def withRowText (effect : StackEffect) : Option (String × String) := do
   let row := (effect.rowBinders.head?.map (·.name)).getD "ρ"
-  let binders := if effect.rowBinders.isEmpty then row
-    else " ".intercalate (effect.rowBinders.map (·.name))
+  let binders := " ".intercalate ((if effect.rowBinders.isEmpty then [row]
+    else effect.rowBinders.map (·.name)) ++ effect.typeBinders.map (·.name))
   let item : StackItem → Option String
     | .row _ _ => none
     | .value name type _ =>
         if !type.refinements.isEmpty then none else
-        let usage := match type.usage with | .many => "^many" | .linear => "^linear"
+        let usage := match type.usage with
+          | .many => if (typeOfTree type.tree .many) matches .var _ then "" else "^many"
+          | .linear => "^linear"
         some ((if name.isEmpty then "" else name ++ ":") ++ type.name ++ usage)
   let input ← effect.input.mapM item
   let output ← effect.output.mapM item
   let side (items : List String) := " ".intercalate (row :: items)
   pure (s!"(forall {binders}; {side input} -- {side output})", row)
 
+/-- What checking a program found: its effect, the generic words and
+primitives it calls and the types it calls them at, in the order of the
+program, and the type variables of its own that must be `many`. -/
+structure Checked where
+  effect : Effect
+  sites : List Site := []
+  needs : List Need := []
+
+/-- Whether every part of a type is one `table` has, with arguments it
+admits: what `unknownPart` asks of a type as written. -/
+partial def admittedType (table : String → Option TypeInfo) : AType → Bool
+  | .con name args _ => (table name).any fun info =>
+      args.length == info.arity && info.admits args && args.all (admittedType table)
+  | .quotation input output _ =>
+      ((stackValues input).1 ++ (stackValues output).1).all (admittedType table)
+  | .var _ | .mvar .. => true
+
+/-- What is wrong with calling `callee`, whose scheme is `scheme`, at
+`types`, before anything is known of its body. `none` when nothing is, or
+nothing yet, since a type still has a variable of the caller's. A type may be
+one of data or the world, with the usage such values have by themselves; the
+other effect types and quotations are refused (`dec.generic-words`). -/
+def argumentFault (env : Env) (callee : String) (scheme : Scheme) (types : List (String × AType)) :
+    Option TypeArgumentFault :=
+  let own := types.findSome? fun (name, type) =>
+    let fault (reason : TypeArgumentReason) (type : Option AType := some type) :=
+      some { callee, typeVariable := name, type, reason : TypeArgumentFault }
+    match type with
+    | .quotation .. => fault .quotation
+    | .con name _ usage =>
+        if type.isUnsolved then fault .undetermined none
+        else if ["Handle", "Bytes"].contains name || env.typeInfo.any (!admittedType · type) then
+          fault (.notData type)
+        else if (usage == .many || usage == .linear) && usage != ownUsage name then fault .usage
+        else none
+    | .mvar .. => fault .undetermined none
+    | .var _ => none
+  own.orElse fun _ => env.typeInfo.bind fun table =>
+    let into : Substitution := { types }
+    -- The declared types with the ones chosen in place, each beside the
+    -- variables it mentions.
+    ((stackValues scheme.input).1 ++ (stackValues scheme.output).1).findSome? fun declared =>
+      if !declared.hasVariable then none else
+      (unadmitted table into declared).bind fun (part, used) => do
+        let (name, type) ← types.find? fun (name, _) => part.anyVariable (· == .var name)
+        some { callee, typeVariable := name, type := some type, reason := .notData used }
+where
+  /-- The innermost part of `declared` that is no type once the types chosen
+  are in place: as declared, and as it then is. -/
+  unadmitted (table : String → Option TypeInfo) (into : Substitution) (declared : AType) :
+      Option (AType × AType) :=
+    (parts declared).findSome? fun part =>
+      if part matches .con _ (_ :: _) _ then
+        let used := into.type part
+        if !used.isUnsolved && !admittedType table used then some (part, used) else none
+      else none
+  /-- A type's parts, the innermost first. -/
+  parts : AType → List AType
+    | type@(.con _ args _) => partsOf args ++ [type]
+    | type@(.quotation input output _) => partsIn input ++ partsIn output ++ [type]
+    | type => [type]
+  partsOf : List AType → List AType
+    | [] => []
+    | type :: rest => parts type ++ partsOf rest
+  partsIn : AStack → List AType
+    | .snoc rest value => partsIn rest ++ parts value
+    | _ => []
+
+/-- `usage` with each part nothing decides taken to be `many`. -/
+private def settled : AUsage → AUsage
+  | .mvar _ => .many
+  | .meet left right => match settled left, settled right with
+      | .many, other | other, .many => other
+      | .linear, _ | _, .linear => .linear
+      | left, right => .meet left right
+  | usage => usage
+
 private def checkOnce (env : Env) (scheme : Scheme) (program : KernelProgram)
-    (boundary : Span) : Except Diagnostic Effect :=
-  runEffect do
-    let declared : Effect := { input := scheme.input, output := scheme.output }
-    let (_, actual) ← inferSequence env program declared.input
-    unifyWhole "firth.type.declared-effect-mismatch" boundary actual declared.output actual
-    pure declared
+    (boundary : Span) : Except Diagnostic Checked := do
+  let (actual, state) ← (do
+    let (_, actual) ← inferSequence env program scheme.input
+    unifyWhole "firth.type.declared-effect-mismatch" boundary actual scheme.output actual
+    pure actual).run {}
+  -- What each call chose is read once the whole body is checked, since a
+  -- later operation may decide it. A usage nothing decides is `many`.
+  let sites := state.sites.reverse.map fun site =>
+    { site with
+      types := site.types.map fun (name, type) => (name, resolveType state type)
+      usages := site.usages.map fun (name, usage) => (name, settled (resolveUsage state usage)) }
+  for site in sites do
+    let callee := if site.primitive then env.primitive site.callee else env.word site.callee
+    if let some fault := callee.bind (argumentFault env site.callee · site.types) then
+      throw { code := fault.reason.code, primary := site.span, state := resolveStack state actual
+              subject := some (atomName (if site.primitive then .prim site.callee else .word site.callee))
+              typeArgument := some fault }
+  pure {
+    effect := { input := resolveStack state scheme.input, output := resolveStack state scheme.output }
+    sites, needs := state.needs }
 
 /-- The word whose effect has no row and whose call `diagnostic` refuses:
 checking `program` again with that word given a row, and only that word, no
@@ -859,21 +1135,28 @@ private def closedCallFor (env : Env) (scheme : Scheme) (program : KernelProgram
   | [name] => some { word := name, reported := diagnostic.primary }
   | _ => none
 
-def check (env : Env) (scheme : Scheme) (program : KernelProgram)
-    (boundary : Span) : Except Diagnostic Effect :=
+/-- Checks a word's kernel program against its scheme, and finds what each call
+of a generic word chooses (`Checked`). -/
+def checkSites (env : Env) (scheme : Scheme) (program : KernelProgram)
+    (boundary : Span) : Except Diagnostic Checked :=
   (checkOnce env scheme program boundary).mapError fun diagnostic =>
     let linearQuotations := (scheme.inputNames.zip (stackValues scheme.input).1.reverse).filterMap
       fun (name, type) => match type with
-        | .quotation _ _ .linear => some name
+        | .quotation _ _ (.param _) => some name
         | _ => none
     let shown := [some diagnostic.state, diagnostic.expected, diagnostic.actual].filterMap id
     let shownLinear := shown.any fun stack => (stackValues stack).1.any fun
-      | .quotation _ _ .linear => true
+      | .quotation _ _ (.param _) => true
       | _ => false
     { diagnostic with
       closedCall := closedCallFor env scheme program boundary diagnostic
       linearQuotations := if shownLinear then linearQuotations else []
       implicitRows := scheme.implicitRows }
+
+/-- `checkSites`, for its effect alone. -/
+def check (env : Env) (scheme : Scheme) (program : KernelProgram)
+    (boundary : Span) : Except Diagnostic Effect :=
+  (checkSites env scheme program boundary).map (·.effect)
 
 private def stackFromItems (bound : List String)
     (items : List StackItem) : Except Diagnostic AStack :=
@@ -908,7 +1191,26 @@ def schemeOfEffect (effect : StackEffect) : Except Diagnostic Scheme := do
     let inputNames := effect.input.reverse.filterMap fun
       | .value name _ _ => some name
       | .row .. => none
-    pure { rowVariables := names, input, output, inputNames, implicitRows := effect.implicitRows }
+    let (input, usageParams) := usageGeneric effect.input input
+    pure { rowVariables := names, input, output, inputNames, implicitRows := effect.implicitRows
+           typeVariables := effect.typeBinders.map (·.name), usageParams }
+where
+  /-- The inputs with a usage parameter for each `^linear` quotation, and
+  those parameters, bottom to top. Each is named by its input, with its
+  position, which tells two inputs of one name apart. -/
+  usageGeneric (items : List StackItem) (input : AStack) : AStack × List String :=
+    let names := items.zipIdx.map fun
+      | (.value name _ _, index) => s!"{name}#{index}"
+      | (.row name _, _) => name
+    let rec go : List String → AStack → AStack × List String
+      | name :: names, .snoc rest value =>
+          let (rest, params) := go names rest
+          match value with
+          | .quotation takes leaves .linear =>
+              (.snoc rest (.quotation takes leaves (.param name)), params ++ [name])
+          | _ => (.snoc rest value, params)
+      | _, stack => (stack, [])
+    go names.reverse input
 
 /-- The types a source stack effect may declare (`dec.source-type-names`),
 written as the source writes them: `Int`, `Bool`, `Seq Int`, `Seq Bool` and
@@ -923,13 +1225,14 @@ def sourceTypeNames : List String :=
 /-- The type constructors a source stack effect may write, which give
 exactly the types `sourceTypeNames` lists: `Int`, `Bool`, `Text`, `World`,
 `Handle` and `Bytes`, which take no arguments, and `Seq`, which takes one,
-`Int` or `Bool`. The kernel's `Unit` is not one (`dec.source-type-names`). -/
+`Int`, `Bool` or a type variable, which a call then holds to those two
+(`argumentFault`). The kernel's `Unit` is not one (`dec.source-type-names`). -/
 def sourceTypeTable : String → Option TypeInfo
   | "Int" | "Bool" | "Text" | "World" | "Handle" | "Bytes" => some { arity := 0 }
   | "Seq" => some {
       arity := 1
       admits := fun
-        | [.con "Int" [] _] | [.con "Bool" [] _] => true
+        | [.con "Int" [] _] | [.con "Bool" [] _] | [.var _] => true
         | _ => false }
   | _ => none
 
@@ -947,17 +1250,36 @@ partial def unknownPart (table : String → Option TypeInfo) (tree : TypeTree) :
         else if !info.admits (args.map (typeOfTree · .many)) then some (tree, .notAdmitted)
         else args.findSome? (unknownPart table)
   match tree with
-  | .name head _ => applied head []
+  | .name head _ => if isTypeVariable head then none else applied head []
   | .app head _ args _ => applied head args
   | .quotation input output _ => (input ++ output).findSome? fun
       | .row .. => none
       | .value _ type _ _ => unknownPart table type
 
+/-- The first type variable in `effect` that its `forall` does not bind, or,
+failing that, the first it binds that no input mentions, so that no call could
+say what it is. -/
+def badVariable (effect : StackEffect) : Option Diagnostic :=
+  let bound := effect.typeBinders.map (·.name)
+  let written (items : List StackItem) := items.flatMap fun
+    | .value _ type _ => type.tree.typeVariables
+    | .row .. => []
+  let report (code : String) (name : String) (primary : Span) : Diagnostic :=
+    { code, primary, state := .empty, subject := some name }
+  let unbound := (written (effect.input ++ effect.output)).find? (!bound.contains ·.1)
+  let inputs := (written effect.input).map (·.1)
+  (unbound.map fun (name, span) => report "firth.type.unbound-type-variable" name span).orElse fun _ =>
+    (effect.typeBinders.find? (!inputs.contains ·.name)).map fun binder =>
+      report "firth.type.undetermined-type-variable" binder.name binder.span
+
 /-- The first declared type in `effect` that `env` does not know, as a
 `firth.type.unknown-type` diagnostic at the part of it that is not known,
 written as the source writes it as the subject. When that part is the whole
-type, the report covers the usage and refinement written after it too. -/
+type, the report covers the usage and refinement written after it too. A type
+variable the effect does not bind, or no input decides, comes first
+(`badVariable`). -/
 def unknownType (env : Env) (effect : StackEffect) : Option Diagnostic :=
+  (badVariable effect).orElse fun _ =>
   match env.typeInfo with
   | none => none
   | some table => (effect.input ++ effect.output).findSome? fun item =>
@@ -978,7 +1300,7 @@ def schemeIn (env : Env) (effect : StackEffect) : Except Diagnostic Scheme :=
   | none => schemeOfEffect effect
 
 private def usageCeiling : AUsage → Nat
-  | .many | .linear => 0
+  | .many | .linear | .typeVar _ | .param _ => 0
   | .mvar id => id + 1
   | .meet left right => max (usageCeiling left) (usageCeiling right)
 
@@ -991,6 +1313,7 @@ mutual
     | .con _ args usage => args.foldl (fun found arg => maxCeilings found (typeCeilings arg))
         (0, 0, usageCeiling usage)
     | .mvar id usage => (0, id + 1, usageCeiling usage)
+    | .var _ => (0, 0, 0)
     | .quotation input output usage =>
         maxCeilings (maxCeilings (stackCeilings input) (stackCeilings output))
           (0, 0, usageCeiling usage)

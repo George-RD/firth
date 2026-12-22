@@ -252,10 +252,6 @@ private def runQuotationMessageTests : IO Unit := do
       "firth.type.callback-mismatch",
       "`apply` in `a` runs `f` on another stack than the one that the quotation it is given runs on.",
       "make this code a word that takes the quotation as an input"),
-    (": a (forall ρ; ρ x:Int -- ρ r:Int) [ 1 prim + ] once ;",
-      "firth.linearity.callback-not-linear",
-      "`once` in `a` declares `f` `^linear`, and the quotation it is given is not linear.",
-      "For now a `^linear` quotation parameter takes only a quotation that captured a linear value."),
     (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear b:Bool -- ρ r:Int) [ 1 swap call ] [ 2 ] if ;",
       "firth.type.branch-mismatch",
       "The two branches of `if` in `a` leave different stacks. Below the condition and the two quotations the stack is ρ [ ρ Int -- ρ Int ]^linear; the true branch leaves ρ Int and the false branch leaves ρ [ ρ Int -- ρ Int ]^linear Int.",
@@ -339,6 +335,94 @@ private def runQuotationMessageTests : IO Unit := do
               fail s!"quotation message: the hint for {source} does not contain {hint}: {text "hint"}"
         | .error error => fail error
     | _ => fail s!"quotation message: expected a refusal for {source}"
+
+/-- What an author reads about a generic word (`dec.generic-words`): the
+word's own name and its type variables, never an instance's name. -/
+private def runGenericMessageTests : IO Unit := do
+  let agentConfig : Firth.Elaborator.PipelineConfig :=
+    { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
+  let prelude := ": both (forall ρ T; ρ a:T -- ρ a:T b:T) dup ;\n" ++
+    ": first (forall ρ T; ρ a:T b:T -- ρ a:T) drop ;\n" ++
+    ": same (forall ρ T; ρ a:T -- ρ a:T) ;\n" ++
+    ": again (forall ρ U; ρ a:U -- ρ a:U b:U) both ;\n" ++
+    ": count (forall ρ T; ρ xs:Seq T -- ρ n:Int) drop 0 ;\n"
+  let cases : List (String × String × String × String) := [
+    (": m (forall ρ; ρ w:World^linear -- ρ w:World^linear v:World^linear) both ;",
+      "firth.linearity.type-argument-copied",
+      "`both` in `m` is used with `World^linear` for its `T`, but `both` copies or drops a value of that type (main.fth:1:41), and a `World^linear` value must be used exactly once.",
+      "Use a word that passes the value on exactly once on every path"),
+    (": m (forall ρ; ρ -- ρ r:Int) 1 true first ;",
+      "firth.type.conflicting-type-argument",
+      "`first` in `m` needs one type for its `T`, but `a` makes it `Int` and `b` makes it `Bool`.",
+      "Every `T` in the stack effect of `first` stands for the same type at one call."),
+    (": m (forall ρ; ρ -- ρ) [ drop ] same drop ;",
+      "firth.type.quotation-type-argument", "", "not for a quotation's type"),
+    (": bad (forall ρ T; ρ x:T -- ρ y:Int) 1 prim + ;",
+      "firth.type.primitive-input-mismatch",
+      "`prim +` in `bad` takes Int, Int, bottom to top, but here it gets, bottom to top, the input `x` (T) and `1` (Int).",
+      "`T` stands for whatever type a caller chooses"),
+    (": m (forall ρ; ρ n:Int^linear -- ρ n:Int^linear) same ;",
+      "firth.linearity.type-argument-usage",
+      "`same` in `m` would have `Int^linear` for its `T`, and a type variable stands for a type with its own usage: `Int`.",
+      "use a word that declares that type"),
+    -- Inside a branch, where erasure writes a `compose`: the report is at the
+    -- author's own call, with the edit.
+    (": bad (forall ρ T; ρ x:T i:Int -- ρ x:T) locals { x i } { i 0 prim < [ x ] [ i 1 prim - x bad ] if } ;",
+      "firth.type.word-input-mismatch",
+      "`bad` in `bad` takes x:T, i:Int, bottom to top, but here it gets, bottom to top, the result of `prim -` (Int) and `x` (T).",
+      "write `x i 1 prim -` in place of `i 1 prim - x`"),
+    (": bad (forall ρ; ρ x:Bool i:Int -- ρ x:Bool) locals { x i } { i 0 prim < [ x ] [ 1 true first drop x ] if } ;",
+      "firth.type.conflicting-type-argument", "", ""),
+    -- The values that are not quotations say what `T` is, and the lower
+    -- quotation is the one at fault.
+    (": find (forall ρ T; ρ xs:Seq T at:[ xs:Seq T i:Int -- x:T ] p:[ x:T -- b:Bool ] -- ρ b:Bool) locals { xs at p } { xs 0 at call p call } ;\n: m (forall ρ; ρ xs:Seq Int -- ρ b:Bool) [ prim seq-bool.at ] [ prim not ] find ;",
+      "firth.type.callback-mismatch",
+      "`find` in `m` declares `at` as a quotation that takes Seq Int Int and leaves Int, but the one it is given takes Seq Bool Int and leaves Bool.", ""),
+    (": bad (forall ρ; ρ x:t -- ρ y:t) ;", "firth.type.unknown-type", "", "binds a type variable, one capital letter"),
+    (": bad (forall ρ; ρ x:T -- ρ y:T) ;",
+      "firth.type.unbound-type-variable",
+      "`T` in the stack effect of `bad` is a type variable that its `forall` does not bind.",
+      "Bind it after the row, as in `(forall ρ T; ρ x:T -- ρ y:T)`."),
+    (": bad (forall ρ T; ρ -- ρ) ;",
+      "firth.type.undetermined-type-variable",
+      "The type variable `T` of `bad` is in none of the word's inputs, so no call could say which type it is.",
+      "Give the word an input whose type mentions `T`"),
+    (": bad (forall ρ T T; ρ x:T -- ρ x:T) ;",
+      "firth.syntax.duplicate-type-variable", "", ""),
+    (": bad (forall ρ Int; ρ x:Int -- ρ x:Int) ;",
+      "firth.syntax.invalid-type-binder", "", ""),
+    (": bad (forall ρ T; ρ x:T^linear -- ρ x:T) ;",
+      "firth.syntax.usage-on-type-variable",
+      "A usage cannot be written on the type variable `T`.", "Write `T` alone.")]
+  for (source, code, message, hint) in cases do
+    match elaborateSources (contextWithSource "generic" "main.fth") { path := "main.fth", text := prelude ++ source }
+        [] agentConfig with
+    | .error (envelope :: _) =>
+        match Lean.Json.parse (encode envelope) with
+        | .ok json =>
+            let body := json.getObjValD "body"
+            let text (key : String) : String :=
+              ((body.getObjValD "message_params").getObjValD key).getStr?.toOption.getD ""
+            expectEqual s!"generic message: code for {source}"
+              ((body.getObjValD "code").getStr?.toOption.getD "") code
+            unless message.isEmpty do
+              expectEqual s!"generic message: message for {source}" (text "message") message
+            unless hint.isEmpty || ((text "hint").splitOn hint).length > 1 do
+              fail s!"generic message: the hint for {source} does not contain {hint}: {text "hint"}"
+            if (text "message").contains "[Int" then
+              fail s!"generic message: an instance's name in the message for {source}: {text "message"}"
+        | .error error => fail error
+    | _ => fail s!"generic message: expected a refusal for {source}"
+
+/-- What `expected` shows for a quotation refused by a generic word is what
+the message says the word takes there. -/
+private def runGenericExpectedTest : IO Unit := do
+  let source := ": conv (forall ρ T U; ρ x:T f:[ x:T -- y:U ] d:U -- ρ y:U) drop call ;\n: m (forall ρ; ρ -- ρ b:Bool) 1 [ prim not ] true conv ;"
+  match Firth.Elaborator.elaborateWith { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping } source with
+  | .failure [.stackEffect report] =>
+      expectEqual "expected at a generic call" ((report.expected.map Firth.Elaborator.StackEffect.renderStack).getD "")
+        ".. Int [ .. Int -- .. Bool ] Bool"
+  | _ => fail "expected at a generic call: one report was expected"
 
 /-- A refused program gets the first error of each word it refuses, in
 source order, each naming its word. Other words are checked against a word's
@@ -1817,7 +1901,7 @@ mutual
     | .con name args _ => [name ++ String.join (args.map fun arg =>
         " " ++ " ".intercalate (typeBaseNames arg))]
     | .quotation input output _ => stackBaseNamesDeep input ++ stackBaseNamesDeep output
-    | .mvar _ _ => []
+    | .mvar _ _ | .var _ => []
   private partial def stackBaseNamesDeep : Firth.Elaborator.StackEffect.AStack → List String
     | .snoc rest type => stackBaseNamesDeep rest ++ typeBaseNames type
     | _ => []
@@ -2484,6 +2568,12 @@ private def runInnerReachTests : IO Unit := do
   -- before the refused `if` too.
   unless "The two branches of the `if` in `run-loop` whose true branch is `[ drop maxrun ]` leave different numbers of values. The true branch takes `1` from below the `if` and leaves `maxrun`; the false branch takes `1` and the result of `prim seq-int.at` from below the `if` and leaves `1`.".contains pathValues do
     fail "short path before the refused if: the planted report does not name the path's values"
+
+private def runMessageTests : IO Unit := do
+  runSyntaxMessageTests
+  runQuotationMessageTests
+  runGenericMessageTests
+  runGenericExpectedTest
 
 def runElaboratorDiagnosticTests : IO Unit := do
   let parseError : ParseError := {
@@ -3530,8 +3620,7 @@ def runElaboratorDiagnosticTests : IO Unit := do
   runPrimitiveRolesTests
   runSourceTypeTests
   runEveryErrorTests
-  runSyntaxMessageTests
-  runQuotationMessageTests
+  runMessageTests
   runAssumesTests
 
 end Firth.Agent.Test
