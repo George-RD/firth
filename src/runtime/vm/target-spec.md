@@ -92,6 +92,13 @@ uses them at decode, as an unknown opcode, rather than running it.
 quotation construction. `PUSH_CAPTURE` is the one additional instruction
 needed to make `quote` executable without cloning linear values. `CALL_WORD` resolves a dictionary name at execution
 time. `PRIM` dispatches through the versioned deterministic `Gamma` registry.
+A primitive's name is looked up when its instruction runs, as a word's is.
+Image validation checks only that both are canonical names. A name that is not
+there traps with `unknown-primitive` or `unknown-word` at that instruction, so
+an image whose unused word or untaken branch names one still runs. (The
+production executor looks names up at load and keeps the trap for the run. A
+patch is stricter: hook 3 of section 6 refuses a body that names a word or
+primitive which is not there.)
 There are no arithmetic, branch, load/store, return, or host-I/O instructions:
 those are primitives or higher-level words, which keeps the trusted decoding
 and dispatch surface auditable.

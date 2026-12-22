@@ -220,6 +220,12 @@ private def decodeRequest (value : Json) : Except String Request := do
   -- A program that is run twice, or a word, would copy a World in its body.
   if !(observeWorldProgram body ++ dictionaryBodies.flatMap observeWorldProgram).isEmpty then
     err "a World can be on the starting stack only"
+  -- A quotation states its own usage, so one stated `many` could be copied with
+  -- the World in it. The target takes no starting quotation at all.
+  if initialStack.any fun value => match value with
+      | .quotation body _ => !(observeWorldProgram body).isEmpty
+      | _ => false then
+    err "a World cannot be inside a starting quotation"
   if (observeWorld initialStack).length > 1 then err "a run has at most one World"
   validateProgram Firth.Logic.int64Gamma dictionary body
   for dictionaryBody in dictionaryBodies do

@@ -106,8 +106,12 @@ The work lands in five stages; this todo stays open until the last.
   on is accepted, and fails with the order as it is now.
 - IO-5, open: the differential comparison on scripted worlds. It should
   generate typed programs only: on an ill-typed one that copies, drops or
-  hides a `World`, the reference carries on and the VM traps.
+  hides a `World`, the reference carries on and the VM traps. For `[drop]` on
+  a `World` the reference runner answers `success` with no world left, and the
+  VM `resource-fault` with the `World` still there. Tests pin both
+  (`FirthReferenceRunTest.lean`, `world-drop` in `tests_production.rs`).
 
+- The reference's cost with a large `World` is `todo.reference-world-cost`.
 - The linearity theorems reach the I/O primitives under `defaultGamma`'s names
   only (`todo.linearity-contract-registries`).
 
