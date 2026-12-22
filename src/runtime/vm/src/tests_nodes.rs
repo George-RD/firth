@@ -1098,6 +1098,16 @@ fn a_trace_too_large_is_refused_as_it_is_recorded() {
     let answer = run(5000).expect("small enough");
     assert!(answer.contains(r#""trap":"fuel-exhausted""#));
     assert_eq!(run(10_000).expect_err("too large").code, "output-too-large");
+    // 100,000 twice, 80 and 100 are 200,180 bytes: the 336th event passes the
+    // limit, and is the last.
+    let name = "w".repeat(100_000);
+    let code = vec![instruction(Op::CallWord, Some(Operand::Word(name.clone())))];
+    let image = seal_image(1, vec![word(&name, code)]);
+    let outcome = execute_diagnostic_entry(&image, &name, vec![], 1000, &default_registry(), None);
+    let ExecutionOutcome::Trap(trap) = outcome else {
+        panic!("the word calls itself for ever")
+    };
+    assert_eq!(trap.trace.len(), 336);
 }
 
 /// The steps of one word share its name, and the uses of one primitive its
