@@ -44,6 +44,9 @@ pub const MAX_INPUT_BYTES: usize = MAX_BYTES;
 const MAX_TRANSPORT_NESTING: usize = 3 * MAX_NESTING + 8;
 
 include!("types.rs");
+include!("host.rs");
+#[cfg(feature = "std")]
+include!("host_real.rs");
 include!("fixtures.rs");
 include!("decode.rs");
 include!("word_resolver.rs");
@@ -65,6 +68,7 @@ include!("json.rs");
 include!("adapter.rs");
 include!("adapter_request.rs");
 include!("adapter_response.rs");
+include!("world_json.rs");
 
 #[cfg(feature = "std")]
 include!("image_types.rs");

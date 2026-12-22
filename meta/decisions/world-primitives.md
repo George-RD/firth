@@ -25,10 +25,14 @@ decision.
 1. `makeWorld` and `consumeWorld` are removed from the reference `Γ` and from
    the VM's registry. With a state in the value, `makeWorld` would have to
    invent an outside, a program could hold two of them, and one of them could
-   be discarded with everything written to it. Without them a run has the one
-   `World` its caller put on the starting stack and, since no atom and no
-   primitive of `Γ` discards a `World`, still has that one at the end, on the
-   stack or inside a quotation left there. This amends
+   be discarded with everything written to it. Without them a run of a
+   well-typed program has the one `World` its caller put on the starting stack
+   and still has that one at the end, on the stack or inside a quotation left
+   there: no primitive of `Γ` makes or discards a `World`, and the typing rules
+   allow `dup` and `drop` on `many` values only. Typing is what holds here, not
+   the reduction rules. `drop` removes any value, and the reference runner does
+   not type-check a request, so an ill-typed `[drop]` ends there without a
+   `World`. (The VM checks at run time and traps.) This amends
    the sentence of `dec.real-software-direction` section 2 quoted above for
    these two primitives only.
 2. A kernel `World` value is `world s` with `s` a state (`Firth.World.State`):

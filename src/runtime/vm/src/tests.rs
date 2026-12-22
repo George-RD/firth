@@ -21,3 +21,7 @@ include!("tests_image_concurrency.rs");
 include!("tests_production.rs");
 #[cfg(feature = "std")]
 include!("tests_production_fuzz.rs");
+#[cfg(feature = "std")]
+include!("tests_world.rs");
+#[cfg(feature = "std")]
+include!("tests_host_real.rs");

@@ -51,11 +51,11 @@ def contract_tables() -> dict[str, object]:
         "elaborate": ("firth.elaborate.v1", "firth.source.v1", "firth.elaboration.v1"),
         "compile": ("firth.compile.v1", "firth.checked-kernel.v1", "firth.target-program.v1"),
         "reference_run": ("firth.reference-run.v1", "firth.reference-execution.v1", "firth.observation.v1"),
-        "vm_run": ("firth.vm-run.v1", "firth.vm-execution.v1", "firth.observation.v1"),
+        "vm_run": ("firth.vm-run.v2", "firth.vm-execution.v1", "firth.observation.v1"),
     }
     return {
         "gamma": {
-            "version": "0.11",
+            "version": "0.12",
             "primitives": ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "send"],
             "primitive": {name: {"effect": "declared"} for name in ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "send"]},
         },
@@ -340,7 +340,7 @@ class ExecutionWiringTests(unittest.TestCase):
         shared = {"status": "success", "trap": None, "stack": [], "trace": []}
         reference = {**shared, "cost": {"total": 2, "steps": 0}, "world_observation": {"states": []}}
         target = {**shared, "trap_subcode": None, "cost": {"total": 3, "kernel": 2, "steps": 0},
-                  "world_observation": {"bytes": [0]}}
+                  "world_observation": {"states": []}}
         return reference, target
 
     def test_word_entry_overhead_is_not_a_kernel_mismatch(self) -> None:
@@ -383,7 +383,7 @@ class ExecutionWiringTests(unittest.TestCase):
     def test_effectful_observations_are_not_reduced_to_one_bit(self) -> None:
         reference, target = self.observations()
         reference["world_observation"] = {"states": [1]}
-        target["world_observation"] = {"bytes": [0, 99]}
+        target["world_observation"] = {"states": [2]}
         with self.assertRaisesRegex(self.gate.GateError, "effectful"):
             self.gate.compare(reference, target, "bad")
 
@@ -557,7 +557,7 @@ class ExecutionWiringTests(unittest.TestCase):
         target = {"status": "success", "trap": None, "trap_subcode": None, "stack": [literal],
                   "trace": [{"index": 0, "word": "main", "pc": 0, "stack": [], "cost": 1,
                              "kernel_cost": 1, "image_version": 1, "frames": []}],
-                  "cost": {"total": 1, "kernel": 1, "steps": 1}, "world_observation": {"bytes": [0]}}
+                  "cost": {"total": 1, "kernel": 1, "steps": 1}, "world_observation": {"states": []}}
         def adapter(command, request, workspace, label):
             if calls is not None:
                 calls[label] = request

@@ -146,7 +146,7 @@ fn adapter_reference_value(value: &Json, context: &str) -> Result<Value, Adapter
         "world" => Err(AdapterError::field(
             "unsupported-value",
             context,
-            "World is administrative and is never supplied as an initial value",
+            "a world is supplied in the request's world member, not on the stack",
         )),
         _ => Err(AdapterError::field(
             "invalid-request",
@@ -166,6 +166,9 @@ pub struct VmRunRequest {
     pub entry: String,
     /// Bottom-to-top initial value stack.
     pub initial_stack: Vec<Value>,
+    /// `Some` when the request runs a program over a scripted world: the
+    /// entry then starts with the `World` alone on the stack.
+    pub world: Option<WorldState>,
     /// The execution budget of the conformance executor. Zero, and unused,
     /// when the request selects the production executor.
     pub fuel: u64,
@@ -257,6 +260,9 @@ pub fn decode_vm_run_request(input: &str) -> Result<VmRunRequest, AdapterError> 
         members.push("fuel");
     } else if json.member("limits").is_some() {
         members.push("limits");
+    }
+    if json.member("world").is_some() {
+        members.push("world");
     }
     object(&json, "request", &members)?;
     let request_id = nonempty_string(
@@ -350,6 +356,20 @@ pub fn decode_vm_run_request(input: &str) -> Result<VmRunRequest, AdapterError> 
         initial_stack.push(adapter_reference_value(value, "request.initial_stack")?);
     }
 
+    let world = match json.member("world") {
+        None => None,
+        Some(world) if initial_stack.is_empty() => {
+            Some(decode_world_state(world, "request.world")?)
+        }
+        Some(_) => {
+            return Err(AdapterError::field(
+                "invalid-request",
+                "request.initial_stack",
+                "a run over a world starts with the World alone",
+            ));
+        }
+    };
+
     let sealed = seal_image(image_version, words);
     let image = decode(&encode_image(&sealed)).map_err(|error| {
         AdapterError::field("invalid-image", "target_program", error.stable_code())
@@ -360,6 +380,7 @@ pub fn decode_vm_run_request(input: &str) -> Result<VmRunRequest, AdapterError> 
         image,
         entry,
         initial_stack,
+        world,
         fuel,
         production,
     })

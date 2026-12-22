@@ -2,17 +2,15 @@
 // contract.
 //
 // `target-spec.md` §7 fixes what the two hosts compare: terminal status, the
-// canonical bottom-to-top residual stack, the residual frame stack, the
-// deterministic hidden `WorldState` observation, the classified trap, and the
-// cost report. Every field reachable through this module is one of those.
+// canonical bottom-to-top residual stack, the residual frame stack, the state
+// of the world the run left, the classified trap, and the cost report. Every field reachable through this module is one of those.
 // Nothing derived from a host address, wall clock, or allocator is
 // observable here, so a record produced on one host is comparable on any
 // other.
 //
 // The reference side is deliberately partial: the frozen Lean fixture row
-// format carries no world column and does not classify its stuck rows, so a
-// corpus-derived reference leaves those unstated and the comparison skips
-// them. A hand-written witness states them and they are compared.
+// format does not classify its stuck rows, so a corpus-derived reference
+// leaves those unstated and the comparison skips them. A hand-written witness states them and they are compared.
 
 /// Terminal classification of one execution.
 ///
@@ -96,8 +94,8 @@ pub struct ConformanceObservation {
     pub stack: String,
     /// Canonical residual frame rendering, `-` when no frame remains.
     pub frames: String,
-    /// The deterministic hidden `WorldState` observation bytes.
-    pub world_observation: Vec<u8>,
+    /// The state of the world the run left; `None` for a run without one.
+    pub world: Option<WorldState>,
     /// The classified trap, present exactly when execution did not terminate
     /// normally.
     pub trap: Option<ConformanceTrap>,
@@ -124,7 +122,7 @@ pub struct ConformanceCostReference {
 
 /// What the reference contract requires of a target observation.
 ///
-/// `world_observation` and `trap` are `None` when the reference does not fix
+/// `world` and `trap` are `None` when the reference does not fix
 /// them; the comparison then leaves those fields unchecked rather than
 /// inventing an expectation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,8 +135,8 @@ pub struct ConformanceReference {
     pub frames: String,
     /// Required cost report.
     pub cost: ConformanceCostReference,
-    /// Required hidden `WorldState` observation, when the reference fixes it.
-    pub world_observation: Option<Vec<u8>>,
+    /// Required final state of the world, when the reference fixes it.
+    pub world: Option<WorldState>,
     /// Required trap classification, when the reference fixes it.
     pub trap: Option<ConformanceTrap>,
 }
@@ -247,8 +245,9 @@ fn lift_legacy_root_frame(case: &FixtureCase) -> String {
 /// Lifts one frozen Lean fixture row into the reference contract it states.
 ///
 /// The row fixes status, canonical stack, residual frames and both cost
-/// totals. It carries no world column and does not name a trap class, so those
-/// stay unstated; a hand-written witness supplies them where they matter.
+/// totals, and a program's row the world it leaves. It does not name a trap
+/// class, so that stays unstated; a hand-written witness supplies it where it
+/// matters.
 /// A `quotation-many`/`quotation-linear` stack item is kept as the usage
 /// projection it is, which `compare_conformance` reports as unsupported.
 /// Returns `None` for an outcome column outside the frozen vocabulary.
@@ -262,7 +261,7 @@ pub fn fixture_reference(case: &FixtureCase) -> Option<ConformanceReference> {
             kernel: case.lean_cost,
             breakdown: None,
         },
-        world_observation: None,
+        world: case.worlds.as_ref().map(|(_, terminal)| terminal.clone()),
         trap: None,
     })
 }
@@ -364,13 +363,13 @@ pub fn compare_conformance(
         &mut mismatches,
         &mut unsupported,
     );
-    if let Some(expected) = &reference.world_observation
-        && expected.as_slice() != target.world_observation.as_slice()
+    if let Some(expected) = &reference.world
+        && Some(expected) != target.world.as_ref()
     {
         mismatches.push(mismatch(
-            "world-observation",
-            render_conformance_bytes(expected),
-            render_conformance_bytes(&target.world_observation),
+            "world",
+            render_conformance_world(Some(expected)),
+            render_conformance_world(target.world.as_ref()),
         ));
     }
     if let Some(expected) = &reference.trap

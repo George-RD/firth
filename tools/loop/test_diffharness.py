@@ -27,7 +27,7 @@ def observations():
     return ({**copy.deepcopy(shared), "cost": {"total": 0, "steps": 0},
              "world_observation": {"states": []}},
             {**copy.deepcopy(shared), "cost": {"total": 0, "kernel": 0, "steps": 0},
-             "world_observation": {"bytes": [0]}})
+             "world_observation": {"states": []}})
 
 
 class GenerationTests(unittest.TestCase):
@@ -326,7 +326,7 @@ class ComparisonTests(unittest.TestCase):
         target["cost"] = {"total": 0, "kernel": 1, "steps": 0}
         self.assertEqual(h.compare(reference, target, 8).kind, "invalid-observation")
         target = observations()[1]
-        target["world_observation"] = {"bytes": [False]}
+        target["world_observation"] = {"bytes": [0]}
         self.assertEqual(h.compare(reference, target, 8).kind, "invalid-observation")
 
     def test_exhaustion_is_inconclusive_not_agreement(self):
@@ -410,7 +410,7 @@ class ComparisonTests(unittest.TestCase):
         detour = [target_event(0, []), target_event(1, h.encode([1])), target_event(2, both)]
         self.assertEqual(overflowed(detour), ("trace-mismatch", "trace-mismatch"))
         # Planted: a pure program that touched the World on either host.
-        for side, world in ((0, {"states": [1]}), (1, {"bytes": [1]})):
+        for side, world in ((0, {"states": [1]}), (1, {"states": [1]})):
             reference, target = observations()
             reference.update(status="trap", trap="primitive-fault", stack=both,
                              trace=copy.deepcopy(reference_trace), cost={"total": 2, "steps": 2})
@@ -587,7 +587,7 @@ else:
   stack=json.load(open(__file__.replace("adapter.py","stack.json")))
   response={**common,"trap":None,"stack":stack,"trace":[],"cost":{"total":0,"steps":0},"world_observation":{"states":[]}}
   if stage=="target":
-    response["cost"]["kernel"]=0; response["world_observation"]={"bytes":[0]}
+    response["cost"]["kernel"]=0; response["world_observation"]={"states":[]}
     if sys.argv[2]=="mismatch": response["cost"].update(total=2,kernel=1)
     if sys.argv[2]=="trap":
       response.update(status="trap",trap="primitive-fault",cost={"total":1,"kernel":1,"steps":1})
