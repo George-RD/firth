@@ -1,4 +1,3 @@
-use alloc::sync::Arc;
 use std::sync::RwLock;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +42,7 @@ pub enum ImageError {
     InvalidEvidenceDigest,
     EffectfulWord,
     UnknownReference(String),
-    UnknownPrimitive(String),
+    UnknownPrimitive(PrimKey),
     UnprovenPatch,
     VersionExhausted,
     GenerationExhausted,

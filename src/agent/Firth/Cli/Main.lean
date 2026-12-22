@@ -22,10 +22,10 @@ def version : String := "0.1.0"
 
 /-! ## Exit statuses -/
 
-/-! One table serves every mode. In world mode (a program that takes the
-world, not yet built) the program's own status passes through as 1 to 63,
-and 74 is a host error; nothing here produces them, so a stack-mode status
-never collides with a program's. 141 means a write to standard output failed
+/-! One table serves every mode. When `run` runs a program, a word that takes
+the `World`, the program's own status passes through as 1 to 63, and 74 is a
+host error; nothing else gives them, so no status of `firth`'s own collides
+with a program's. 141 means a write to standard output failed
 because it was closed, in every mode. -/
 
 def exitOk : UInt32 := 0
@@ -41,21 +41,23 @@ def helpText : String := "firth " ++ version ++ ": check, run and test Firth pro
 
 Usage:
   firth check <file> [--root <dir>] [--json]
+  firth run <file> [--entry <word>] [--fuel <n>] [--root <dir>] [--vm <path>] [-- <arg>...]
   firth run <file> --entry <word> [--stack <json>] [--fuel <n>] [--root <dir>] [--vm <path>]
   firth test <case-file> [--root <dir>] [--vm <path>]
   firth help | --help | -h
   firth --version
 
 check   Checks the program and every file it imports, then compiles every
-        word, so a word the compiler refuses (such as one using `prim send`)
-        is reported too. Everything is printed on stdout. A checker error or
+        word, so a word the compiler refuses (such as one holding an integer
+        past 64 bits) is reported too. Everything is printed on stdout. A checker error or
         warning is printed with its file, line, column, source line and caret,
         message, hint and diagnostic code, and its word, expected and actual
         stack where it has them. A compiler refusal has no position yet: it
         names the file and word, the message and the code. Warnings do not
         fail the check. A generic word (one with type variables, or a
-        `^linear` quotation parameter) is checked for every type, and compiled
-        at the types the program's other words use it at.
+        `^linear` quotation parameter) is checked once, for whatever type
+        or quotation usage a caller may choose, and compiled for each choice
+        the program makes.
         --json prints, compact on one line on stdout, the checker's answer
         (its diagnostic envelopes) or the compiler's answer (its
         compile_error) unchanged, or on success
@@ -63,18 +65,31 @@ check   Checks the program and every file it imports, then compiles every
         and exits 65 on a refusal. This is the same content as the checker's
         JSON, not what `tools/loop/firth_run.py check` prints.
 
-run     Checks and compiles the program, runs <word> on the Rust VM, and
+run     Checks and compiles the program and runs <word> on the Rust VM. What
+        it does then depends on the type of the word.
+
+        A program is a word of type ( World^linear -- World^linear ) or
+        ( World^linear -- World^linear Int ). It reads this command's standard
+        input, the arguments after `--` and files, and writes to its standard
+        output and error (`prim io.read-line` and the other `io` primitives):
+            echo hello | firth run wc.firth
+        <word> is `main` when --entry is left out. The Int is the exit status,
+        0 to 63. A program has no time limit, and no step limit unless --fuel
+        gives one. Arguments are passed as UTF-8: a byte that is not becomes
+        U+FFFD.
+
+        Any other word needs --entry and runs on a stack: run
         prints the final stack as one JSON array, bottom to top. --stack gives
         the starting stack the same way (default []): integers, true/false,
-        arrays of either (a Seq Int or Seq Bool), and strings (a Text, its
-        UTF-8 bytes) or {\"bytes\": [...]} for a Text of any bytes; a string
-        with a lone surrogate escape names no bytes and is refused. A Text
+        strings (a Text, its UTF-8 bytes) or {\"bytes\": [...]} for a Text of
+        any bytes, null (the value of Unit), and arrays of values of one type,
+        arrays among them (a Seq); a string with a lone surrogate escape names
+        no bytes and is refused. A Text
         result prints as a string when its bytes are UTF-8, otherwise as
         {\"bytes\": [...]}. It runs the VM only, not
         the Lean executors; use `firth test` to compare them. The stack is
         printed on stdout; a refusal, a trap and every error go to stderr.
-        Only pure programs run: a run whose world observation shows an effect
-        is reported as a tool failure, as is a malformed answer from the VM.
+        A malformed answer from the VM is a tool failure.
         The VM, with every process it started that stays in its process
         group, is killed after 60 seconds, or once its answer or error output
         passes 64 MiB; firth goes on once the group is killed and reaped. It
@@ -94,7 +109,10 @@ test    Runs every case in a case file (format firth.cases.v1; see
         docs/getting-started.md). The case file names its source files. Each
         case that runs is executed on the VM, on the Lean target semantics and
         on the reference interpreter, which must agree, and the result is
-        compared with the case's expected stack, fault or refusal. Given
+        compared with the case's expected stack, fault or refusal, or for a
+        program with everything it wrote, the files, the input it left and its
+        exit status. A case gives a program its input, arguments and files
+        (`world`); no real file or stream is touched. Given
         <name>.firth, the case file <name>.cases.json beside it is read.
         Results go to stdout, one line per case. test uses the VM's
         conformance executor, whose limits differ from run's: each case's
@@ -114,28 +132,29 @@ Options:
 
 Exit status:
   0   accepted; the run finished; every case passed
-  64  usage: bad arguments, an unknown entry word, a starting stack of the
-      wrong form or type, or (test) a malformed case file, when no case runs
+  1 to 63  run: the status the program returned
+  64  usage: bad arguments, an unknown entry word, an entry that takes the
+      World but is not a program, a starting stack of the wrong form or type, or (test) a malformed case file, when no case runs
   65  the program was refused by the checker or the compiler
   66  test: a case failed (a wrong result, a wrong or missing refusal or
       fault, an invalid case such as an unknown entry or a stack of the wrong
       type for it, or the fuel ran out, which is inconclusive)
   67  test: the executors disagreed on a case
   69  tool failure: a file or case file could not be read, the VM is missing,
-      failed, ran past 60 seconds or gave an answer or error output over 64
+      cannot run programs (an older build), failed, ran past 60 seconds or gave an answer or error output over 64
       MiB, no temporary directory could be made, an executor's answer was
       malformed, a run the comparison cannot judge, or an internal
       error
-  70  run: the program trapped, or reached a limit (the --fuel step limit,
-      or the VM's frame or stack budget)
+  70  run: the program trapped, reached a limit (the --fuel step limit,
+      or the VM's frame or stack budget) or returned a status outside 0 to 63
+  74  run: a host error: standard input, output or error, or memory, failed
+      under a program
   141 a write to standard output failed because it was closed (for example,
       piped into `head`). A command that writes nothing there, such as a run
       that traps, keeps its own status. Writing to a closed standard error is
       ignored and does not change the status
+  128+n  run: signal n killed the VM under a program
 For test, when several apply the highest of 69, 67 and 66 is returned.
-1 to 63 and 74 are reserved for programs that take the world: there 1 to 63
-will be the status the program returned and 74 a host error. Nothing
-produces them yet.
 "
 
 /-! ## Arguments -/
@@ -148,11 +167,17 @@ structure Options where
   fuel : Option String := none
   vm : Option String := none
   json : Bool := false
+  /-- What follows `--`, for the program; `none` without a `--`. -/
+  args : Option (List String) := none
 
 private def valued : List String := ["--root", "--entry", "--stack", "--fuel", "--vm"]
 
 def parseOptions (allowed : List String) : List String → Options → Except String Options
   | [], options => pure { options with positional := options.positional.reverse }
+  | "--" :: rest, options =>
+      if allowed.contains "--" then
+        pure { options with positional := options.positional.reverse, args := some rest }
+      else .error "unknown option --"
   | "--json" :: rest, options =>
       if options.json then .error "--json is given twice"
       else if allowed.contains "--json" then parseOptions allowed rest { options with json := true }
@@ -166,7 +191,7 @@ def parseOptions (allowed : List String) : List String → Options → Except St
         if given.isSome then .error s!"{flag} is given twice" else
         match rest with
         | value :: rest =>
-            if value == "--json" || valued.contains value then .error s!"{flag} needs a value" else
+            if value == "--json" || value == "--" || valued.contains value then .error s!"{flag} needs a value" else
             let options := match flag with
               | "--root" => { options with root := some value }
               | "--entry" => { options with entry := some value }
@@ -222,6 +247,13 @@ def checkout : IO (Option System.FilePath) := do
   let app ← IO.appPath
   pure (app.parent >>= (·.parent) >>= (·.parent) >>= (·.parent))
 
+/-- How to build the `firth-vm` that fits this `firth`, for a message. -/
+def vmBuildCommand : IO String := do
+  let elsewhere := "`cargo build --release --locked` in the checkout's src/runtime/vm"
+  let some root ← checkout | pure elsewhere
+  let vmDir := root / "src" / "runtime" / "vm"
+  pure (if ← vmDir.isDir then s!"`(cd {vmDir} && cargo build --release --locked)`" else elsewhere)
+
 /-- The `firth-vm` to run: `--vm`, else `FIRTH_VM`, else the checkout's
 release build, else its debug build. Never builds anything. A relative path
 is made absolute against the current directory, so the file checked here is
@@ -240,10 +272,7 @@ def findVm (explicit : Option String) : IO String := do
   for profile in ["release", "debug"] do
     let candidate := root / "src" / "runtime" / "vm" / "target" / profile / "firth-vm"
     if ← candidate.pathExists then return candidate.toString
-  let vmDir := root / "src" / "runtime" / "vm"
-  let build := if ← vmDir.isDir then s!"`(cd {vmDir} && cargo build --release --locked)`"
-    else "`cargo build --release --locked` in the checkout's src/runtime/vm"
-  throw <| IO.userError s!"no firth-vm found. Build it with {build}, or name one with --vm or FIRTH_VM"
+  throw <| IO.userError s!"no firth-vm found. Build it with {← vmBuildCommand}, or name one with --vm or FIRTH_VM"
 
 /-! ## Printing values -/
 
@@ -252,7 +281,7 @@ shown as a marker, since it has no plain form. -/
 def plainValue (value : Json) : String :=
   match member value "literal" with
   | some literal => printable ((member literal "value").getD .null).compress
-  | none => "\"<quotation>\""
+  | none => if member value "kind" == some (.str "world") then "\"<world>\"" else "\"<quotation>\""
 
 def plainStack (stack : Json) : String :=
   "[" ++ ", ".intercalate (((asArray? stack).getD []).map plainValue) ++ "]"
@@ -338,12 +367,11 @@ def parseStack (text : String) : CliM Json := do
 /-- Parses `--stack` and checks it against the entry's declared inputs. -/
 def startingStack (elaboration : Json) (entry : String) (text : String) : CliM (List Json) := do
   let json ← parseStack text
-  let values ← match initialValues json with
-    | .ok values => pure values
-    | .error error => stop exitUsage s!"--stack: {error}"
-  match validateInitialStack elaboration entry values with
+  if let .error error := checkValues json then stop exitUsage s!"--stack: {error}"
+  match startingValues elaboration entry json with
   | .ok values => pure values
-  | .error error => stop exitUsage error
+  -- A value of the wrong form, as `checkValues` reports one.
+  | .error error => stop exitUsage (if error.startsWith "initial stack: " then s!"--stack: {error}" else error)
 
 private def entryCheck (elaboration : Json) (entry : String) : Except String Unit :=
   let (words, generic) := sourceWords elaboration
@@ -358,7 +386,6 @@ private def entryCheck (elaboration : Json) (entry : String) : Except String Uni
 
 /-- `firth run`. -/
 def run (options : Options) : CliM UInt32 := do
-  let some entry := options.entry | stop exitUsage "run needs --entry <word>"
   let file ← match options.positional with
     | [file] => pure file
     | [] => stop exitUsage "run needs a source file"
@@ -367,7 +394,7 @@ def run (options : Options) : CliM UInt32 := do
   -- The starting stack's form is checked before the program is loaded, so a
   -- malformed one is a usage error whatever the program.
   let early ← parseStack (options.stack.getD "[]")
-  if let .error error := initialValues early then
+  if let .error error := checkValues early then
     stop exitUsage s!"--stack: {error}"
   if let .error error := checkStartingCount early "--stack" then stop exitUsage error
   let loaded ← tool (load file options.root)
@@ -375,7 +402,28 @@ def run (options : Options) : CliM UInt32 := do
   if member elaboration "status" == some (.str "failure") then
     warn (refusalText loaded elaboration none)
     return exitRefused
-  if let .error error := entryCheck elaboration entry then stop exitUsage error
+  let entry ← match options.entry with
+    | some entry =>
+        if let .error error := entryCheck elaboration entry then stop exitUsage error
+        pure entry
+    | none =>
+        if !(wordNames elaboration).contains "main" then
+          stop exitUsage s!"run needs --entry <word>: the program has no `main`; it defines {", ".intercalate ((wordNames elaboration).map (s!"`{·}`"))}"
+        else if !takesWorld elaboration "main" then
+          stop exitUsage "run needs --entry <word>: `main` is run without it only when it is a program, which takes the World"
+        else pure "main"
+  if takesWorld elaboration entry then
+    if let .error error := programType elaboration entry then stop exitUsage error
+    if options.stack.isSome then
+      stop exitUsage s!"`{entry}` takes the World, so it has no --stack; its input is standard input, files and the arguments after `--`"
+    let compiled ← tool (compile loaded elaboration entry "run")
+    if member compiled "status" == some (.str "failure") then
+      warn (refusalText loaded elaboration (some compiled))
+      return exitRefused
+    let vm ← tool (findVm options.vm)
+    return ← tool (runProgram vm compiled (options.fuel.map fun _ => fuel) (options.args.getD []) (← vmBuildCommand))
+  if options.args.isSome then
+    stop exitUsage s!"arguments after `--` are for a program, which takes the World; `{entry}` does not, and takes its input from --stack"
   let stack ← startingStack elaboration entry (options.stack.getD "[]")
   let compiled ← tool (compile loaded elaboration entry "run")
   if member compiled "status" == some (.str "failure") then
@@ -388,6 +436,7 @@ def run (options : Options) : CliM UInt32 := do
   -- the number of steps. `--fuel` is its step limit.
   let observation ← tool (runVm vm (vmProductionRequest compiled stack fuel "run") "run")
   tool (expectProduction observation)
+  let decls ← tool (IO.ofExcept (declaredTypes elaboration))
   let finalStack := (member observation "stack").getD (.arr #[])
   if let .error error := validatePureWorld (Json.mkObj [("states", .arr #[])])
       ((member observation "world_observation").getD .null) s!"`{entry}`" then
@@ -396,7 +445,7 @@ def run (options : Options) : CliM UInt32 := do
   | some (.str "success") =>
       if holdsQuotation finalStack then
         stop exitToolFailure s!"`{entry}` finished, but its final stack holds a quotation, which has no JSON form: {plainStack finalStack}"
-      if let .error error := validatePortableStack finalStack "firth-vm" then
+      if let .error error := validatePortableStack finalStack "firth-vm" (decls := decls) then
         stop exitToolFailure error
       say (plainStack finalStack)
       return exitOk
@@ -407,7 +456,7 @@ def run (options : Options) : CliM UInt32 := do
       let stopped := if status == some (.str "limit") then "firth-vm limit" else "firth-vm trap"
       for (value, index) in ((asArray? finalStack).getD []).zipIdx do
         if !(member value "kind" == some (.str "quotation")) then
-          if let .error error := validatePortableStack (.arr #[value]) stopped then
+          if let .error error := validatePortableStack (.arr #[value]) stopped (decls := decls) then
             stop exitToolFailure (error.replace "stack[0]" s!"stack[{index}]")
       let trap := ((member observation "trap").bind asStr?).getD "?"
       let subcode := match (member observation "trap_subcode").bind asStr? with
@@ -446,12 +495,46 @@ def describe (observation : Json) : String :=
     ((member cost key).bind asInt?).map (s!"{key} {·}")
   s!"{status}{trap}, stack {plainStack ((member observation "stack").getD (.arr #[]))}, cost {", ".intercalate costs}"
 
+/-- The exit status on a program's final stack: 0 when there is only the
+`World`, and the `Int` above it otherwise. No other stack is a program's, so
+none has a status (`none`). -/
+def programStatus (stack : Json) : Option Int := do
+  let isWorld (value : Json) : Bool := member value "kind" == some (.str "world")
+  match ← asArray? stack with
+  | [world] => if isWorld world then some 0 else none
+  | [world, status] =>
+      if !isWorld world || member status "kind" != some (.str "literal") then none else
+      let literal ← member status "literal"
+      if member literal "type" != some (.str "int") then none else
+      (← member literal "value") |> asInt?
+  | _ => none
+
+/-- How the state a program left differs from the expected one, or `none`.
+The unread input is named as the case file names it. -/
+private def stateFailure (expected : Firth.World.State) (observed : Json) : Option String :=
+  (worldDifference (Firth.Agent.worldJson expected) observed).map fun (key, l, r) =>
+    s!"wrong {if key == "stdin" then "stdin_rest" else key}: expected {shortly l}, every executor left {shortly r}"
+
+/-- What a program wrote before a fault, for a case that states the fault and
+no `expect_world`: shown, since nothing checks it. -/
+private def uncheckedWrites (case : Cases.Case) (observed : Json) : String :=
+  match case.world with
+  | none => ""
+  | some start =>
+      let before := Firth.Agent.worldJson start
+      let written := ["stdout", "stderr", "files"].filterMap fun key =>
+        let left := (member observed key).getD .null
+        if left == (member before key).getD .null then none else some s!"{key} {shortly left}"
+      if written.isEmpty then "" else
+        s!"; it left {", ".intercalate written}, which the case does not check (it has no expect_world)"
+
 /-- The executors' results compared with what the case expects. -/
-def judge (case : Cases.Case) (agreement : Agreement) : Outcome :=
+def judge (case : Cases.Case) (agreement : Agreement)
+    (decls : Interpreter.Decls := []) : Outcome :=
   match case.expect, agreement.trap with
   | .stack expected, none =>
       let observed := (asArray? agreement.stack).getD []
-      match initialValues expected (literalTypes observed) with
+      match initialValues expected (literalTypes decls observed) (decls := decls) with
       | .error error => .failed s!"the expected stack is not a portable stack: {error}"
       | .ok typed =>
           if typed == observed then .passed s!"{plainStack agreement.stack} (kernel cost {agreement.kernelCost}, trace {agreement.traceComparison})"
@@ -459,11 +542,29 @@ def judge (case : Cases.Case) (agreement : Agreement) : Outcome :=
   | .stack expected, some trap =>
       .failed s!"wrong result: expected {expected.compress}, every executor trapped with {trap}"
   | .trap expected, some trap =>
-      if trap == expected then .passed s!"every executor trapped with {trap}"
+      if trap == expected then .passed s!"every executor trapped with {trap}{uncheckedWrites case agreement.world}"
       else .failed s!"wrong result: expected the fault {expected}, every executor trapped with {trap}"
   | .trap expected, none =>
       .failed s!"wrong result: expected the fault {expected}, every executor finished with {plainStack agreement.stack}"
   | .refusal code, _ => .failed s!"expected a refusal with {code}, but the program was accepted and ran"
+  | .world expected status, none =>
+      match programStatus agreement.stack, stateFailure expected agreement.world with
+      | none, _ => .toolFailure s!"every executor finished the program with a stack that is not a program's: {agreement.stack.compress}"
+      | _, some reason => .failed reason
+      | some observed, none =>
+          if observed != status then
+            .failed s!"wrong exit status: expected {status}, every executor returned {observed}"
+          else .passed s!"stdout {shortly ((member agreement.world "stdout").getD .null)}, status {status} (kernel cost {agreement.kernelCost}, trace {agreement.traceComparison})"
+  | .world .., some trap =>
+      .failed s!"wrong result: expected the program to finish, every executor trapped with {trap}"
+  | .trapWorld code expected, some trap =>
+      if trap != code then
+        .failed s!"wrong result: expected the fault {code}, every executor trapped with {trap}"
+      else match stateFailure expected agreement.world with
+        | some reason => .failed reason
+        | none => .passed s!"every executor trapped with {trap}, stdout {shortly ((member agreement.world "stdout").getD .null)}"
+  | .trapWorld code _, none =>
+      .failed s!"wrong result: expected the fault {code}, every executor finished with {plainStack agreement.stack}"
 
 /-- The diagnostic codes of a refusal. -/
 def refusalCodes (elaboration : Json) (compiled : Option Json) : List String :=
@@ -481,22 +582,35 @@ structure Cache where
 
 /-- Runs the three executors on one case that compiled, and judges it. -/
 def runExecutors (vm : String) (compiled elaboration : Json) (case : Cases.Case) : IO Outcome := do
-  let stack ← match initialValues case.stack >>= validateInitialStack elaboration case.entry with
+  let invalid : Option String := match case.world, takesWorld elaboration case.entry with
+    | some _, false => some s!"`{case.entry}` does not take the World, so the case needs a `stack`, not a `world`"
+    | none, true => some s!"`{case.entry}` takes the World, so the case needs a `world`, not a `stack`"
+    | none, false => none
+    | some _, true => match programType elaboration case.entry with
+      | .ok _ => none
+      | .error error => some error
+  if let some error := invalid then return .failed s!"invalid case: {error}"
+  let stack ← if case.world.isSome then pure [] else
+    match startingValues elaboration case.entry case.stack with
     | .ok stack => pure stack
     | .error error => return .failed s!"invalid case: {error}"
+  let decls ← IO.ofExcept (declaredTypes elaboration)
+  let world := case.world.map Firth.Agent.worldJson
   let dictionary ← checkedDictionary elaboration
-  let request := vmRequest compiled stack case.fuel "case"
+  let request := vmRequest compiled stack case.fuel "case" world
+  if request.utf8ByteSize > maxRequestBytes then
+    return .toolFailure s!"the request to the VM is {request.utf8ByteSize} bytes, and it reads at most {maxRequestBytes}: the program and the case's input together are too large"
   let vmObservation ← runVm vm request "case"
-  expectRun "vm-run" vmObservation
+  expectRun "vm-run" vmObservation world.isSome decls
   let target ← runTarget request "case"
-  expectRun "target-run" target
-  let reference ← runReference dictionary case.entry stack case.fuel "case"
-  expectRun "reference-run" reference
-  match classify vmObservation target reference case.name case.fuel with
+  expectRun "target-run" target world.isSome decls
+  let reference ← runReference dictionary case.entry stack case.fuel "case" world decls
+  expectRun "reference-run" reference world.isSome decls
+  match classify vmObservation target reference case.name case.fuel world.isSome decls with
   | .unsupported reason => return .toolFailure reason
   | .disagreed reason => return .disagreed reason vmObservation target reference
   | .exhausted reason => return .failed reason
-  | .agreed agreement => return judge case agreement
+  | .agreed agreement => return judge case agreement decls
 
 /-- Runs a step, an exception of it becoming its message. -/
 private def attempt {α : Type} (step : IO α) : StateT Cache IO (Except String α) := do
@@ -646,7 +760,7 @@ def dispatch : List String → CliM UInt32
   | command :: rest => do
       let allowed := match command with
         | "check" => ["--root", "--json"]
-        | "run" => ["--root", "--entry", "--stack", "--fuel", "--vm"]
+        | "run" => ["--root", "--entry", "--stack", "--fuel", "--vm", "--"]
         | "test" => ["--root", "--vm"]
         | _ => []
       if allowed.isEmpty then stop exitUsage s!"unknown command `{command}`; see `firth help`"
@@ -664,11 +778,11 @@ def statusOf (args : List String) : IO UInt32 := do
   match ← (dispatch args).run.toBaseIO with
   | .ok (.ok status) => return status
   | .ok (.error { status, message }) =>
-      warn s!"firth: {message}"
+      warn s!"firth: {printableLine message}"
       if status == exitUsage then warn "Run `firth help` for usage."
       return status
   | .error error =>
-      warn s!"firth: internal error: {error}"
+      warn s!"firth: internal error: {printableLine (toString error)}"
       return exitToolFailure
 
 /-- Runs the command, flushes standard output and exits with its status.

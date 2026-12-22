@@ -48,7 +48,7 @@ fn external_evidence_precedes_vm_patch_validation() {
 
     // An I/O primitive, and a World held in a quotation.
     for (op, operand) in [
-        (Op::Prim, Operand::Primitive(String::from("ioWriteOut"))),
+        (Op::Prim, Operand::Primitive(key("io.write-out"))),
         (
             Op::PushQuote,
             Operand::Quote(Quotation {

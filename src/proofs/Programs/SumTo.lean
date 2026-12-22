@@ -13,9 +13,8 @@ domain is `n ≥ 0`: a negative argument never reaches the `0 =` exit and runs
 until the step budget stops it, which nothing here claims otherwise.
 
 The statements are about `Firth.Exports.Programs.SumTo.dictionary`, the
-programs whose body digests the export records. `run_of_runs` and
-`Runs.of_int64` turn them into statements about the reference runner. No
-input is enumerated and nothing is measured. The remaining gap is stated in
+programs whose body digests the export records. `run_of_runs` turns them
+into statements about the reference runner. No input is enumerated and nothing is measured. The remaining gap is stated in
 `src/exports/README.md`: VM agreement rests on differential testing.
 -/
 
@@ -77,17 +76,17 @@ theorem sum_acc (n : Nat) (acc : Int) (tail : Stack) (hAcc : 0 ≤ acc)
         simp only [InInt64]; constructor <;> omega
       have recurse := ih (acc + ((n : Int) + 1)) hNext hNextRange
       have branch : Runs int64Gamma dictionary defaultCosts
-          (.cons .dup <| .cons (.lit (.int 1)) <| .cons (.prim "-") <|
-            .cons (.quotation (.cons (.prim "+") .empty)) <| .cons .dip <|
+          (.cons .dup <| .cons (.lit (.int 1)) <| .cons (.prim (.int .sub)) <|
+            .cons (.quotation (.cons (.prim (.int .add)) .empty)) <| .cons .dip <|
             .cons (.word "sum-acc") .empty)
           (.literal (.int ((n + 1 : Nat) : Int)) :: .literal (.int acc) :: tail)
           (.literal (.int (acc + (n + 1) + triangle n)) :: tail)
           (14 * n + 8 + 7) (13 * n + 8 + 6) :=
         (runs_cons (runs_dup _ _) <| runs_cons (runs_literal_int 1 _) <|
-          runs_cons (runs_sub_int64 (left := ((n + 1 : Nat) : Int)) (right := 1) _
+          runs_cons (runs_sub (left := ((n + 1 : Nat) : Int)) (right := 1) _
             (by simp only [InInt64]; constructor <;> omega)) <|
           runs_cons (runs_quotation _ _) <|
-          runs_cons (runs_dip (runs_cons (runs_add_int64 (left := acc)
+          runs_cons (runs_dip (runs_cons (runs_add (left := acc)
             (right := ((n + 1 : Nat) : Int)) _
             (by simp only [InInt64]; push_cast; constructor <;> omega)) (runs_empty _))) <|
           (recurse.congr_stacks (by push_cast; simp) rfl)).congr

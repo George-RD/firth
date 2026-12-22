@@ -1,30 +1,9 @@
 pub const FORMAT_VERSION: u16 = 1;
-pub const GAMMA_VERSION: u64 = 12;
+pub const GAMMA_VERSION: u64 = 15;
 /// The registry tag of an opaque linear value. No primitive takes or makes
 /// one: it is the value the rules for linear values other than the `World`
 /// are stated and tested with.
 pub const LINEAR_TAG: u64 = 1;
-/// The registry tag of a `Seq Int` value: each element as eight little-endian
-/// bytes of a two's-complement 64-bit integer.
-pub const SEQ_INT_TAG: u64 = 2;
-/// The registry tag of a `Seq Bool` value: one byte, 0 or 1, per element.
-pub const SEQ_BOOL_TAG: u64 = 3;
-/// The registry tag of a `Text` value: the text's bytes, one byte each. Every
-/// byte string is a canonical text.
-pub const TEXT_TAG: u64 = 4;
-
-/// Whether `bytes` is the canonical encoding of a registry value with `tag`.
-/// Values with other known tags carry no byte-level invariant here.
-pub fn canonical_primitive_bytes(tag: u64, bytes: &[u8]) -> bool {
-    match tag {
-        // Each element is a little-endian two's-complement i64.
-        SEQ_INT_TAG => bytes.len().is_multiple_of(8),
-        SEQ_BOOL_TAG => bytes.iter().all(|byte| *byte <= 1),
-        // Any bytes are a text, and so are the values of unknown tags here.
-        _ => true,
-    }
-}
-
 /// The ownership class assigned by the kernel type system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Usage {
@@ -48,6 +27,16 @@ pub enum Value {
     Bool(bool),
     Bytes(Vec<u8>),
     Quotation(Quotation),
+    /// The one value of `Unit`.
+    Unit,
+    /// A `Text`: any bytes.
+    Text(Vec<u8>),
+    /// A sequence of data values.
+    Seq(SeqValue),
+    /// A value of a declared type. It is held by a reference, so copying one
+    /// takes constant time, and two values can hold one node.
+    Node(Arc<Node>),
+    /// An opaque registry value. No primitive takes or makes one.
     PrimitiveValue {
         tag: u64,
         bytes: Vec<u8>,
@@ -80,7 +69,13 @@ impl Value {
             Self::Quotation(quotation) => quotation.usage(registry),
             Self::PrimitiveValue { tag, .. } => registry.value_usage(*tag).unwrap_or(Usage::Linear),
             Self::World => Usage::Linear,
-            Self::Int(_) | Self::Bool(_) | Self::Bytes(_) => Usage::Many,
+            Self::Int(_)
+            | Self::Bool(_)
+            | Self::Bytes(_)
+            | Self::Unit
+            | Self::Text(_)
+            | Self::Seq(_)
+            | Self::Node(_) => Usage::Many,
         }
     }
 }
@@ -112,7 +107,7 @@ pub enum Operand {
     /// How many values below the top a `PICK` or `ROLL` reaches.
     Depth(u64),
     Word(String),
-    Primitive(String),
+    Primitive(PrimKey),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +132,9 @@ pub struct Image {
     pub format_version: u16,
     pub image_version: u64,
     pub gamma_version: u64,
+    /// The types the program declares. A word that names another type is
+    /// refused.
+    pub types: Declarations,
     pub words: Vec<WordEntry>,
     pub dictionary_digest: Vec<u8>,
     pub image_digest: Vec<u8>,
@@ -176,6 +174,10 @@ pub enum VmError {
     InvalidLiteralEncoding,
     InvalidBoolean(u8),
     InvalidPrimitiveTag,
+    /// A `PRIM` operand that is not the spelling of a key.
+    InvalidPrimitiveKey,
+    /// The declared types of an image break this rule.
+    InvalidDeclarations(DeclarationFault),
     InvalidOpcode(u8),
     InvalidDigestLength,
     InvalidDigest,
@@ -191,7 +193,7 @@ pub enum VmError {
     TrailingBytes,
     UnsupportedOperation(Op),
     UnknownWord(String),
-    UnknownPrimitive(String),
+    UnknownPrimitive(PrimKey),
     TypeFault,
     ResourceFault,
     AllocationFailure,
@@ -209,6 +211,12 @@ pub enum VmError {
 impl From<HostError> for VmError {
     fn from(error: HostError) -> Self {
         Self::HostError(error)
+    }
+}
+
+impl From<DeclarationFault> for VmError {
+    fn from(fault: DeclarationFault) -> Self {
+        Self::InvalidDeclarations(fault)
     }
 }
 
@@ -231,6 +239,8 @@ impl VmError {
             | Self::InvalidLiteralEncoding
             | Self::InvalidBoolean(_)
             | Self::InvalidPrimitiveTag
+            | Self::InvalidPrimitiveKey
+            | Self::InvalidDeclarations(_)
             | Self::InvalidOpcode(_)
             | Self::InvalidDigestLength
             | Self::InvalidDigest
@@ -408,261 +418,360 @@ pub const VM_ADMISSION: AdmissionLabel = AdmissionLabel {
     patch_admission: "external-verifier-unauthenticated",
 };
 
+/// The operands of a primitive, for its handler: the same handlers run on
+/// the stacks of both executors.
 pub struct PrimitiveContext<'a> {
-    stack: &'a mut Vec<Slot>,
+    /// The primitive that is running: a family's handler reads its type here.
+    definition: &'a PrimitiveDefinition,
+    types: &'a Declarations,
+    stack: ContextStack<'a>,
+}
+
+enum ContextStack<'a> {
+    /// The conformance executor's whole stack. It has kept a copy.
+    Conformance(&'a mut Vec<Slot>),
+    /// The production executor's stack, whose values may be shared. A handler
+    /// reaches nothing below `floor`, where its own operands start.
+    Production {
+        stack: &'a mut Vec<ProdSlot>,
+        floor: usize,
+        /// `ProductionReport::copied_bytes`.
+        copied: &'a mut u64,
+    },
 }
 
 impl PrimitiveContext<'_> {
     pub fn pop_int(&mut self) -> Result<i64, VmError> {
-        pop_int_from(self.stack)
+        match self.pop_slot()? {
+            ProdSlot::Int(value) => Ok(value),
+            slot => Err(wrong_operand(&slot)),
+        }
     }
 
     pub fn push_int(&mut self, value: i64) -> Result<(), VmError> {
-        reserve(self.stack, 1)?;
-        self.stack.push(Slot::Value(Value::Int(value)));
-        Ok(())
+        match &mut self.stack {
+            ContextStack::Conformance(stack) => {
+                push_reserved(stack, Slot::Value(Value::Int(value)))
+            }
+            ContextStack::Production { stack, .. } => push_reserved(stack, ProdSlot::Int(value)),
+        }
     }
 
     pub fn push_bool(&mut self, value: bool) -> Result<(), VmError> {
-        reserve(self.stack, 1)?;
-        self.stack.push(Slot::Value(Value::Bool(value)));
-        Ok(())
+        match &mut self.stack {
+            ContextStack::Conformance(stack) => {
+                push_reserved(stack, Slot::Value(Value::Bool(value)))
+            }
+            ContextStack::Production { stack, .. } => push_reserved(stack, ProdSlot::Bool(value)),
+        }
     }
 
     pub fn pop_bool(&mut self) -> Result<bool, VmError> {
-        match self.stack.pop().ok_or(VmError::StackFault)? {
-            Slot::Value(Value::Bool(value)) => Ok(value),
-            Slot::Value(_) => Err(VmError::TypeFault),
-            Slot::WorldMarker => Err(VmError::ResourceFault),
+        match self.pop_slot()? {
+            ProdSlot::Bool(value) => Ok(value),
+            slot => Err(wrong_operand(&slot)),
         }
     }
 
-    /// Pops a registry value with `tag`, returning its canonical bytes.
-    pub fn pop_primitive(&mut self, tag: u64) -> Result<Vec<u8>, VmError> {
-        match self.stack.pop().ok_or(VmError::StackFault)? {
-            Slot::Value(Value::PrimitiveValue { tag: found, bytes }) if found == tag => Ok(bytes),
-            Slot::Value(_) => Err(VmError::TypeFault),
-            Slot::WorldMarker => Err(VmError::ResourceFault),
+    /// Pops a data value, written out whole: on the production executor this
+    /// copies what the value shares.
+    pub fn pop_value(&mut self) -> Result<Value, VmError> {
+        let slot = self.pop_slot()?;
+        let fault = wrong_operand(&slot);
+        if let ContextStack::Production { copied, .. } = &mut self.stack {
+            **copied = copied.saturating_add(slot.shared_bytes());
+        }
+        unshare_data(slot).ok_or(fault)
+    }
+
+    /// Pushes a data value. Anything else is a type fault.
+    pub fn push_value(&mut self, value: Value) -> Result<(), VmError> {
+        check_data(&value, self.types, None).map_err(|_| VmError::TypeFault)?;
+        self.push_slot(share_data(value).ok_or(VmError::TypeFault)?)
+    }
+
+    /// Pops a text or a sequence.
+    fn pop_run<T: Run>(&mut self) -> Result<Rc<T>, VmError> {
+        T::of_slot(self.pop_slot()?).map_err(|slot| wrong_operand(&slot))
+    }
+
+    /// `value`, held by nothing else and with room for `additional` more
+    /// units, to be changed. One that another value holds too is copied
+    /// first, so that value does not change.
+    fn held_once<T: Run>(&mut self, mut value: Rc<T>, additional: usize) -> Result<Rc<T>, VmError> {
+        if let Some(own) = Rc::get_mut(&mut value) {
+            own.grow(additional)?;
+            return Ok(value);
+        }
+        let length = value.len();
+        let capacity = length
+            .checked_add(additional)
+            .ok_or(VmError::AllocationFailure)?;
+        self.copy_of(&value, 0, length, capacity)
+    }
+
+    /// The units of `value` from `start` to `end`, which are inside it: cut
+    /// down in place, or copied out of a value held elsewhere too.
+    fn slice<T: Run>(
+        &mut self,
+        mut value: Rc<T>,
+        start: usize,
+        end: usize,
+    ) -> Result<Rc<T>, VmError> {
+        if let Some(own) = Rc::get_mut(&mut value) {
+            own.cut(start, end);
+            return Ok(value);
+        }
+        self.copy_of(&value, start, end, end - start)
+    }
+
+    /// A counted copy of part of `value`, with room for `capacity`.
+    fn copy_of<T: Run>(
+        &mut self,
+        value: &T,
+        start: usize,
+        end: usize,
+        capacity: usize,
+    ) -> Result<Rc<T>, VmError> {
+        #[cfg(all(test, feature = "std"))]
+        if NO_MEMORY.with(core::cell::Cell::get) {
+            return Err(VmError::AllocationFailure);
+        }
+        let copy = value.copy_range(start, end, capacity)?;
+        if let ContextStack::Production { copied, .. } = &mut self.stack {
+            let bytes = (end - start).saturating_mul(value.width());
+            **copied = copied.saturating_add(bytes as u64);
+        }
+        Ok(Rc::new(copy))
+    }
+
+    /// Pops the fields of a node, `count` of them with the last on top, and
+    /// pushes the node.
+    fn make_node(&mut self, name: Arc<str>, case: u32, count: usize) -> Result<(), VmError> {
+        match &mut self.stack {
+            ContextStack::Conformance(stack) => {
+                let base = stack.len().checked_sub(count).ok_or(VmError::StackFault)?;
+                let fields = stack
+                    .drain(base..)
+                    .map(|slot| match slot {
+                        Slot::Value(value) => Ok(value),
+                        Slot::WorldMarker => Err(VmError::ResourceFault),
+                    })
+                    .collect::<Result<_, _>>()?;
+                let node = Node::new(name, case, fields);
+                push_reserved(stack, Slot::Value(Value::Node(Arc::new(node))))
+            }
+            ContextStack::Production { stack, floor, .. } => {
+                let base = stack.len().checked_sub(count).ok_or(VmError::StackFault)?;
+                if base < *floor {
+                    return Err(VmError::StackFault);
+                }
+                let mut fields = Vec::new();
+                reserve(&mut fields, count)?;
+                fields.extend(stack.drain(base..));
+                let node = ProdNode { name, case, fields };
+                push_reserved(stack, ProdSlot::Node(Rc::new(node)))
+            }
         }
     }
 
-    pub fn push_primitive(&mut self, tag: u64, bytes: Vec<u8>) -> Result<(), VmError> {
-        reserve(self.stack, 1)?;
-        self.stack
-            .push(Slot::Value(Value::PrimitiveValue { tag, bytes }));
-        Ok(())
+    /// Pops a node and pushes the index of its case.
+    fn push_case(&mut self) -> Result<(), VmError> {
+        let case = match self.pop_node()? {
+            PoppedNode::Conformance(node) => node.case,
+            PoppedNode::Production(node) => node.case,
+        };
+        self.push_int(i64::from(case))
     }
+
+    /// Pops a node of `case`, or a primitive fault, and pushes a field of it,
+    /// shared with it.
+    fn push_field(&mut self, case: u32, field: usize) -> Result<(), VmError> {
+        fn field_of<T: Clone>(right: bool, fields: &[T], field: usize) -> Result<T, VmError> {
+            fields
+                .get(field)
+                .filter(|_| right)
+                .cloned()
+                .ok_or(VmError::PrimitiveFault)
+        }
+        match (self.pop_node()?, &mut self.stack) {
+            (PoppedNode::Conformance(node), ContextStack::Conformance(stack)) => {
+                let value = field_of(node.case == case, &node.fields, field)?;
+                push_reserved(stack, Slot::Value(value))
+            }
+            (PoppedNode::Production(node), ContextStack::Production { stack, .. }) => {
+                let value = field_of(node.case == case, &node.fields, field)?;
+                // The node goes first, so that a field of one held once is
+                // held once.
+                drop(node);
+                push_reserved(stack, value)
+            }
+            _ => Err(VmError::TypeFault),
+        }
+    }
+
+    /// Pops a value and a node of `case`, or a primitive fault, and pushes the
+    /// node with that value as a field. A node held elsewhere too is copied.
+    fn put_field(&mut self, case: u32, field: usize) -> Result<(), VmError> {
+        if let ContextStack::Conformance(stack) = &mut self.stack {
+            let (Some(Slot::Value(value)), Some(Slot::Value(Value::Node(node)))) =
+                (stack.pop(), stack.pop())
+            else {
+                return Err(VmError::TypeFault);
+            };
+            let mut fields = node.fields.clone();
+            *fields
+                .get_mut(field)
+                .filter(|_| node.case == case)
+                .ok_or(VmError::PrimitiveFault)? = value;
+            let node = Node::new(Arc::clone(&node.name), case, fields);
+            return push_reserved(stack, Slot::Value(Value::Node(Arc::new(node))));
+        }
+        let value = self.pop_slot()?;
+        let PoppedNode::Production(mut node) = self.pop_node()? else {
+            return Err(VmError::TypeFault);
+        };
+        if node.case != case || field >= node.fields.len() {
+            return Err(VmError::PrimitiveFault);
+        }
+        if let Some(node) = Rc::get_mut(&mut node) {
+            node.fields[field] = value;
+        } else {
+            let length = node.fields.len();
+            let mut fields = Vec::new();
+            reserve(&mut fields, length)?;
+            fields.extend_from_slice(&node.fields);
+            fields[field] = value;
+            if let ContextStack::Production { copied, .. } = &mut self.stack {
+                let bytes = length.saturating_mul(ITEM_BYTES);
+                **copied = copied.saturating_add(bytes as u64);
+            }
+            node = Rc::new(ProdNode {
+                name: Arc::clone(&node.name),
+                case,
+                fields,
+            });
+        }
+        self.push_slot(ProdSlot::Node(node))
+    }
+
+    /// Pops a node as it is held, without converting it.
+    fn pop_node(&mut self) -> Result<PoppedNode, VmError> {
+        match &mut self.stack {
+            ContextStack::Conformance(stack) => match stack.pop().ok_or(VmError::StackFault)? {
+                Slot::Value(Value::Node(node)) => Ok(PoppedNode::Conformance(node)),
+                Slot::Value(_) => Err(VmError::TypeFault),
+                Slot::WorldMarker => Err(VmError::ResourceFault),
+            },
+            ContextStack::Production { .. } => match self.pop_slot()? {
+                ProdSlot::Node(node) => Ok(PoppedNode::Production(node)),
+                slot => Err(wrong_operand(&slot)),
+            },
+        }
+    }
+
+    /// Pops one of the handler's own operands. The conformance executor's
+    /// becomes a value held once at every level.
+    fn pop_slot(&mut self) -> Result<ProdSlot, VmError> {
+        match &mut self.stack {
+            ContextStack::Conformance(stack) => match stack.pop().ok_or(VmError::StackFault)? {
+                Slot::Value(value) => share_data(value).ok_or(VmError::TypeFault),
+                Slot::WorldMarker => Err(VmError::ResourceFault),
+            },
+            ContextStack::Production { stack, floor, .. } if stack.len() > *floor => {
+                stack.pop().ok_or(VmError::StackFault)
+            }
+            ContextStack::Production { .. } => Err(VmError::StackFault),
+        }
+    }
+
+    /// Pushes a data value.
+    fn push_slot(&mut self, slot: ProdSlot) -> Result<(), VmError> {
+        match &mut self.stack {
+            ContextStack::Conformance(stack) => {
+                let value = unshare_data(slot).ok_or(VmError::TypeFault)?;
+                push_reserved(stack, Slot::Value(value))
+            }
+            ContextStack::Production { stack, .. } => push_reserved(stack, slot),
+        }
+    }
+}
+
+enum PoppedNode {
+    Conformance(Arc<Node>),
+    Production(Rc<ProdNode>),
+}
+
+/// The fault of a handler that finds `slot` where it expects another type.
+fn wrong_operand(slot: &ProdSlot) -> VmError {
+    match slot {
+        ProdSlot::World => VmError::ResourceFault,
+        _ => VmError::TypeFault,
+    }
+}
+
+fn push_reserved<S>(stack: &mut Vec<S>, slot: S) -> Result<(), VmError> {
+    reserve(stack, 1)?;
+    stack.push(slot);
+    Ok(())
 }
 
 pub type PrimitiveHandler = for<'a> fn(&mut PrimitiveContext<'a>) -> Result<(), VmError>;
 
 /// How a primitive runs: a function on its operands alone, or one call of
 /// the host (`run_io`). A handler has no way to reach the host.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub enum PrimitiveBody {
     Pure(PrimitiveHandler),
     Io(IoOp),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a primitive takes or gives: a data value of a type, or the `World`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrimitiveType {
-    Int,
-    Bool,
-    /// `PrimitiveValue` with `SEQ_INT_TAG`.
-    IntSeq,
-    /// `PrimitiveValue` with `SEQ_BOOL_TAG`.
-    BoolSeq,
-    /// `PrimitiveValue` with `TEXT_TAG`.
-    Text,
-    Bytes,
-    Quotation,
+    Data(DataType),
     World,
-    Any,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PrimitiveSignature {
-    pub input: &'static [PrimitiveType],
-    pub output: &'static [PrimitiveType],
-}
-
-#[derive(Clone, Copy)]
+/// One primitive of a registry. The stack below its operands is not its
+/// concern: an executor hands it exactly `input`, the last on top, and checks
+/// that it left exactly `output`.
+#[derive(Debug, Clone)]
 pub struct PrimitiveDefinition {
-    pub name: &'static str,
+    pub key: PrimKey,
     pub cost: u64,
     pub body: PrimitiveBody,
-    pub input: &'static [Usage],
-    pub output: &'static [Usage],
-    pub value_tags: &'static [(u64, Usage)],
-}
-
-impl PrimitiveDefinition {
-    pub fn signature(&self) -> PrimitiveSignature {
-        match self.name {
-            "addInt" | "subInt" | "mulInt" | "divInt" | "modInt" => PrimitiveSignature {
-                input: &[PrimitiveType::Int, PrimitiveType::Int],
-                output: &[PrimitiveType::Int],
-            },
-            "ltInt" | "eqInt" | "leInt" | "gtInt" | "geInt" => PrimitiveSignature {
-                input: &[PrimitiveType::Int, PrimitiveType::Int],
-                output: &[PrimitiveType::Bool],
-            },
-            "andBool" | "orBool" => PrimitiveSignature {
-                input: &[PrimitiveType::Bool, PrimitiveType::Bool],
-                output: &[PrimitiveType::Bool],
-            },
-            "notBool" => PrimitiveSignature {
-                input: &[PrimitiveType::Bool],
-                output: &[PrimitiveType::Bool],
-            },
-            "intSeqEmpty" => PrimitiveSignature {
-                input: &[],
-                output: &[PrimitiveType::IntSeq],
-            },
-            "intSeqLen" => PrimitiveSignature {
-                input: &[PrimitiveType::IntSeq],
-                output: &[PrimitiveType::Int],
-            },
-            "intSeqAt" => PrimitiveSignature {
-                input: &[PrimitiveType::IntSeq, PrimitiveType::Int],
-                output: &[PrimitiveType::Int],
-            },
-            "intSeqPush" => PrimitiveSignature {
-                input: &[PrimitiveType::IntSeq, PrimitiveType::Int],
-                output: &[PrimitiveType::IntSeq],
-            },
-            "intSeqSet" => PrimitiveSignature {
-                input: &[
-                    PrimitiveType::IntSeq,
-                    PrimitiveType::Int,
-                    PrimitiveType::Int,
-                ],
-                output: &[PrimitiveType::IntSeq],
-            },
-            "boolSeqEmpty" => PrimitiveSignature {
-                input: &[],
-                output: &[PrimitiveType::BoolSeq],
-            },
-            "boolSeqLen" => PrimitiveSignature {
-                input: &[PrimitiveType::BoolSeq],
-                output: &[PrimitiveType::Int],
-            },
-            "boolSeqAt" => PrimitiveSignature {
-                input: &[PrimitiveType::BoolSeq, PrimitiveType::Int],
-                output: &[PrimitiveType::Bool],
-            },
-            "textLen" => PrimitiveSignature {
-                input: &[PrimitiveType::Text],
-                output: &[PrimitiveType::Int],
-            },
-            "textAt" => PrimitiveSignature {
-                input: &[PrimitiveType::Text, PrimitiveType::Int],
-                output: &[PrimitiveType::Int],
-            },
-            "textSlice" => PrimitiveSignature {
-                input: &[PrimitiveType::Text, PrimitiveType::Int, PrimitiveType::Int],
-                output: &[PrimitiveType::Text],
-            },
-            "textConcat" => PrimitiveSignature {
-                input: &[PrimitiveType::Text, PrimitiveType::Text],
-                output: &[PrimitiveType::Text],
-            },
-            "textEq" | "textLt" => PrimitiveSignature {
-                input: &[PrimitiveType::Text, PrimitiveType::Text],
-                output: &[PrimitiveType::Bool],
-            },
-            "textToBytes" => PrimitiveSignature {
-                input: &[PrimitiveType::Text],
-                output: &[PrimitiveType::IntSeq],
-            },
-            "textFromBytes" => PrimitiveSignature {
-                input: &[PrimitiveType::IntSeq],
-                output: &[PrimitiveType::Text],
-            },
-            "boolSeqPush" => PrimitiveSignature {
-                input: &[PrimitiveType::BoolSeq, PrimitiveType::Bool],
-                output: &[PrimitiveType::BoolSeq],
-            },
-            "boolSeqSet" => PrimitiveSignature {
-                input: &[
-                    PrimitiveType::BoolSeq,
-                    PrimitiveType::Int,
-                    PrimitiveType::Bool,
-                ],
-                output: &[PrimitiveType::BoolSeq],
-            },
-            "ioReadLine" => PrimitiveSignature {
-                input: &[PrimitiveType::World],
-                output: &[
-                    PrimitiveType::World,
-                    PrimitiveType::Text,
-                    PrimitiveType::Bool,
-                ],
-            },
-            "ioReadAll" => PrimitiveSignature {
-                input: &[PrimitiveType::World],
-                output: &[PrimitiveType::World, PrimitiveType::Text],
-            },
-            "ioWriteOut" | "ioWriteErr" => PrimitiveSignature {
-                input: &[PrimitiveType::World, PrimitiveType::Text],
-                output: &[PrimitiveType::World],
-            },
-            "ioArgCount" => PrimitiveSignature {
-                input: &[PrimitiveType::World],
-                output: &[PrimitiveType::World, PrimitiveType::Int],
-            },
-            "ioArg" => PrimitiveSignature {
-                input: &[PrimitiveType::World, PrimitiveType::Int],
-                output: &[
-                    PrimitiveType::World,
-                    PrimitiveType::Text,
-                    PrimitiveType::Bool,
-                ],
-            },
-            "ioReadFile" => PrimitiveSignature {
-                input: &[PrimitiveType::World, PrimitiveType::Text],
-                output: &[
-                    PrimitiveType::World,
-                    PrimitiveType::Text,
-                    PrimitiveType::Bool,
-                ],
-            },
-            "ioWriteFile" => PrimitiveSignature {
-                input: &[
-                    PrimitiveType::World,
-                    PrimitiveType::Text,
-                    PrimitiveType::Text,
-                ],
-                output: &[PrimitiveType::World, PrimitiveType::Bool],
-            },
-            _ => PrimitiveSignature {
-                input: &[],
-                output: &[],
-            },
-        }
-    }
+    pub input: Vec<PrimitiveType>,
+    pub output: Vec<PrimitiveType>,
 }
 
 #[derive(Clone)]
 pub struct PrimitiveRegistry {
     pub version: u64,
     pub definitions: Vec<PrimitiveDefinition>,
-    /// Tags of values that no primitive makes or takes. An image or a
-    /// starting stack may still hold one, so the registry gives its usage.
-    pub opaque_tags: &'static [(u64, Usage)],
+    /// The primitives that exist at every type: the definition of a key that
+    /// `definitions` does not have, given the declared types of the image, or
+    /// `None` for an unknown primitive.
+    pub family: fn(&PrimKey, &Declarations) -> Option<PrimitiveDefinition>,
+    /// The usage of a registry value, by its tag. A tag that is not here is
+    /// linear.
+    pub value_tags: &'static [(u64, Usage)],
 }
 
 impl PrimitiveRegistry {
-    /// Every value tag of the registry, with its usage.
-    fn value_tags(&self) -> impl Iterator<Item = &'static (u64, Usage)> + '_ {
+    /// The definition of `key` in an image that declares `types`. One in
+    /// `definitions` stands before a family's.
+    fn find(&self, key: &PrimKey, types: &Declarations) -> Option<PrimitiveDefinition> {
         self.definitions
             .iter()
-            .flat_map(|definition| definition.value_tags)
-            .chain(self.opaque_tags)
+            .find(|definition| definition.key == *key)
+            .cloned()
+            .or_else(|| (self.family)(key, types))
     }
 
     fn value_usage(&self, tag: u64) -> Option<Usage> {
-        self.value_tags()
+        self.value_tags
+            .iter()
             .find(|(value_tag, _)| *value_tag == tag)
             .map(|(_, usage)| *usage)
     }

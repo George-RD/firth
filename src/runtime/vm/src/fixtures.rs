@@ -14,6 +14,8 @@ fn fixture_stack(encoded: &str) -> Result<Vec<Value>, VmError> {
                 Ok(Value::Bool(true))
             } else if item == "false" {
                 Ok(Value::Bool(false))
+            } else if item.contains(':') {
+                fixture_value(item)
             } else {
                 item.parse()
                     .map(Value::Int)
@@ -98,7 +100,9 @@ fn fixture_instruction(token: &str) -> Result<Instruction, VmError> {
         }),
         token if token.starts_with("prim:") => Ok(Instruction {
             op: Op::Prim,
-            operand: Some(Operand::Primitive(token[5..].trim_matches('"').into())),
+            operand: Some(Operand::Primitive(
+                PrimKey::parse(token[5..].trim_matches('"')).ok_or(VmError::InvalidPrimitiveKey)?,
+            )),
         }),
         token if token.starts_with("pushi:") => Ok(Instruction {
             op: Op::PushLiteral,
@@ -110,9 +114,9 @@ fn fixture_instruction(token: &str) -> Result<Instruction, VmError> {
             op: Op::PushLiteral,
             operand: Some(Operand::Literal(Value::Bool(&token[6..] == "true"))),
         }),
-        token if token.starts_with("pushv:primitive:") => Ok(Instruction {
+        token if token.starts_with("pushv:") => Ok(Instruction {
             op: Op::PushLiteral,
-            operand: Some(Operand::Literal(fixture_primitive_value(&token[16..])?)),
+            operand: Some(Operand::Literal(fixture_value(&token[6..])?)),
         }),
         token if token.starts_with("pushq:[") && token.ends_with(']') => Ok(Instruction {
             op: Op::PushQuote,
@@ -126,20 +130,41 @@ fn fixture_instruction(token: &str) -> Result<Instruction, VmError> {
     }
 }
 
-/// A registry value in the conformance grammar's `TAG:HEX` form, such as
-/// `4:6869` for the text `hi`.
-fn fixture_primitive_value(encoded: &str) -> Result<Value, VmError> {
-    let (tag, hex) = encoded.split_once(':').ok_or(VmError::Truncated)?;
-    let tag = tag.parse().map_err(|_| VmError::InvalidLeb128)?;
+/// A value in the conformance grammar's `text:HEX`, `data:HEX` or
+/// `primitive:TAG:HEX` form, such as `text:6869` for the text `hi`.
+fn fixture_value(encoded: &str) -> Result<Value, VmError> {
+    let (kind, rest) = encoded.split_once(':').ok_or(VmError::Truncated)?;
+    match kind {
+        "text" => fixture_hex(rest).map(Value::Text),
+        "data" => {
+            let bytes = fixture_hex(rest)?;
+            let mut reader = Reader::new(&bytes);
+            let value = read_typed_data(&mut reader, &Declarations::default())?;
+            if matches!(value, Value::Text(_)) || !reader.remaining().is_empty() {
+                return Err(VmError::InvalidLiteralEncoding);
+            }
+            Ok(value)
+        }
+        "primitive" => {
+            let (tag, hex) = rest.split_once(':').ok_or(VmError::Truncated)?;
+            Ok(Value::PrimitiveValue {
+                tag: tag.parse().map_err(|_| VmError::InvalidLeb128)?,
+                bytes: fixture_hex(hex)?,
+            })
+        }
+        _ => Err(VmError::InvalidLiteralEncoding),
+    }
+}
+
+fn fixture_hex(hex: &str) -> Result<Vec<u8>, VmError> {
     if !hex.len().is_multiple_of(2) || !hex.is_ascii() {
         return Err(VmError::InvalidLiteralEncoding);
     }
-    let bytes = (0..hex.len())
+    (0..hex.len())
         .step_by(2)
         .map(|index| u8::from_str_radix(&hex[index..index + 2], 16))
         .collect::<Result<Vec<u8>, _>>()
-        .map_err(|_| VmError::InvalidLiteralEncoding)?;
-    Ok(Value::PrimitiveValue { tag, bytes })
+        .map_err(|_| VmError::InvalidLiteralEncoding)
 }
 
 fn fixture_word(name: &str, code: Vec<Instruction>) -> WordEntry {

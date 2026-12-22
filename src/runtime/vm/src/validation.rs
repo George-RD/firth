@@ -20,6 +20,7 @@ fn validate_before_charge(
     captures: &[Value],
     consumed: &[bool],
     registry: &PrimitiveRegistry,
+    types: &Declarations,
     current_word: &str,
     pc: usize,
 ) -> Result<(), VmError> {
@@ -130,15 +131,13 @@ fn validate_before_charge(
             Ok(())
         }
         Op::Prim => {
-            let Some(Operand::Primitive(name)) = instruction.operand.as_ref() else {
+            let Some(Operand::Primitive(key)) = instruction.operand.as_ref() else {
                 return Err(VmError::InvalidPrimitiveTag);
             };
             let definition = registry
-                .definitions
-                .iter()
-                .find(|definition| definition.name == name)
-                .ok_or_else(|| VmError::UnknownPrimitive(name.clone()))?;
-            validate_primitive_inputs(machine, definition, registry)
+                .find(key, types)
+                .ok_or_else(|| VmError::UnknownPrimitive(key.clone()))?;
+            validate_primitive_inputs(machine, &definition)
         }
     }
 }
@@ -196,16 +195,15 @@ fn rebase_captures(code: &[Instruction], offset: usize) -> Result<Vec<Instructio
 }
 
 fn run_primitive(
-    name: &str,
+    key: &PrimKey,
+    types: &Declarations,
     registry: &PrimitiveRegistry,
     machine: &mut Machine,
 ) -> Result<(), VmError> {
     let definition = registry
-        .definitions
-        .iter()
-        .find(|definition| definition.name == name)
-        .ok_or_else(|| VmError::UnknownPrimitive(String::from(name)))?;
-    validate_primitive_inputs(machine, definition, registry)?;
+        .find(key, types)
+        .ok_or_else(|| VmError::UnknownPrimitive(key.clone()))?;
+    validate_primitive_inputs(machine, &definition)?;
     let handler = match definition.body {
         PrimitiveBody::Pure(handler) => handler,
         PrimitiveBody::Io(op) => {
@@ -221,7 +219,9 @@ fn run_primitive(
     let old_len = machine.stack.len();
     let old_stack = machine.stack.clone();
     let mut context = PrimitiveContext {
-        stack: &mut machine.stack,
+        definition: &definition,
+        types,
+        stack: ContextStack::Conformance(&mut machine.stack),
     };
     let result = handler(&mut context).map_err(|error| match error {
         VmError::StackFault
@@ -234,7 +234,7 @@ fn run_primitive(
         machine.stack = old_stack;
         return Err(error);
     }
-    if let Err(error) = validate_primitive_outputs(machine, definition, registry, old_len) {
+    if let Err(error) = validate_primitive_outputs(machine, &definition, old_len) {
         machine.stack = old_stack;
         return Err(error);
     }
@@ -244,27 +244,13 @@ fn run_primitive(
 fn validate_primitive_inputs(
     machine: &Machine,
     definition: &PrimitiveDefinition,
-    registry: &PrimitiveRegistry,
 ) -> Result<(), VmError> {
     if machine.stack.len() < definition.input.len() {
         return Err(VmError::StackFault);
     }
     let start = machine.stack.len() - definition.input.len();
-    for (slot, usage) in machine.stack[start..].iter().zip(definition.input) {
-        match slot {
-            Slot::WorldMarker if *usage != Usage::Linear => return Err(VmError::TypeFault),
-            Slot::WorldMarker => {}
-            Slot::Value(value) if value.usage(registry) != *usage => {
-                return Err(VmError::TypeFault);
-            }
-            Slot::Value(_) => {}
-        }
-    }
-    for (slot, kind) in machine.stack[start..]
-        .iter()
-        .zip(definition.signature().input)
-    {
-        if !slot_matches_type(slot, *kind) {
+    for (slot, kind) in machine.stack[start..].iter().zip(&definition.input) {
+        if !slot_matches_type(slot, kind) {
             return Err(VmError::TypeFault);
         }
     }
@@ -274,7 +260,6 @@ fn validate_primitive_inputs(
 fn validate_primitive_outputs(
     machine: &Machine,
     definition: &PrimitiveDefinition,
-    registry: &PrimitiveRegistry,
     old_len: usize,
 ) -> Result<(), VmError> {
     let expected_len = old_len
@@ -285,58 +270,19 @@ fn validate_primitive_outputs(
         return Err(VmError::PrimitiveFault);
     }
     let start = machine.stack.len() - definition.output.len();
-    for (slot, usage) in machine.stack[start..].iter().zip(definition.output) {
-        match (slot, usage) {
-            (Slot::WorldMarker, Usage::Linear) => {}
-            (Slot::Value(value), expected) if value.usage(registry) == *expected => {}
-            _ => return Err(VmError::PrimitiveFault),
-        }
-    }
-    for (slot, kind) in machine.stack[start..]
-        .iter()
-        .zip(definition.signature().output)
-    {
-        if !slot_matches_type(slot, *kind) {
+    for (slot, kind) in machine.stack[start..].iter().zip(&definition.output) {
+        if !slot_matches_type(slot, kind) {
             return Err(VmError::PrimitiveFault);
         }
     }
     Ok(())
 }
 
-fn slot_matches_type(slot: &Slot, kind: PrimitiveType) -> bool {
-    match kind {
-        PrimitiveType::Int => matches!(slot, Slot::Value(Value::Int(_))),
-        PrimitiveType::Bool => matches!(slot, Slot::Value(Value::Bool(_))),
-        PrimitiveType::IntSeq => matches!(
-            slot,
-            Slot::Value(Value::PrimitiveValue {
-                tag: SEQ_INT_TAG,
-                ..
-            })
-        ),
-        PrimitiveType::BoolSeq => matches!(
-            slot,
-            Slot::Value(Value::PrimitiveValue {
-                tag: SEQ_BOOL_TAG,
-                ..
-            })
-        ),
-        PrimitiveType::Text => matches!(
-            slot,
-            Slot::Value(Value::PrimitiveValue { tag: TEXT_TAG, .. })
-        ),
-        PrimitiveType::Bytes => matches!(slot, Slot::Value(Value::Bytes(_))),
-        PrimitiveType::Quotation => matches!(slot, Slot::Value(Value::Quotation(_))),
-        PrimitiveType::World => matches!(slot, Slot::WorldMarker),
-        PrimitiveType::Any => true,
-    }
-}
-
-fn pop_int_from(stack: &mut Vec<Slot>) -> Result<i64, VmError> {
-    match stack.pop().ok_or(VmError::StackFault)? {
-        Slot::Value(Value::Int(value)) => Ok(value),
-        Slot::Value(_) => Err(VmError::TypeFault),
-        Slot::WorldMarker => Err(VmError::ResourceFault),
+fn slot_matches_type(slot: &Slot, kind: &PrimitiveType) -> bool {
+    match (slot, kind) {
+        (Slot::Value(value), PrimitiveType::Data(data_type)) => value.has_type(data_type),
+        (Slot::WorldMarker, PrimitiveType::World) => true,
+        _ => false,
     }
 }
 
@@ -359,7 +305,7 @@ fn validate_image(image: &Image) -> Result<(), VmError> {
     }
     for word in &image.words {
         if !is_canonical_identifier(word.name.as_bytes())
-            || !is_canonical_word_type(&word.erased_word_type)
+            || !is_canonical_word_type(&word.erased_word_type, &image.types)
         {
             return Err(if !is_canonical_identifier(word.name.as_bytes()) {
                 VmError::InvalidIdentifier
@@ -391,6 +337,7 @@ fn validate_image(image: &Image) -> Result<(), VmError> {
                 image.format_version,
                 image.image_version,
                 image.gamma_version,
+                &image.types,
                 &image.dictionary_digest,
             ))
     {
@@ -430,7 +377,8 @@ fn validate_code_structure(code: &[Instruction], depth: usize) -> Result<(), VmE
                 _ => return Err(VmError::InvalidIdentifier),
             },
             Op::Prim => match instruction.operand.as_ref() {
-                Some(Operand::Primitive(name)) if is_canonical_identifier(name.as_bytes()) => {}
+                Some(Operand::Primitive(key)) if key.spelling().is_some() => {}
+                Some(Operand::Primitive(_)) => return Err(VmError::InvalidPrimitiveKey),
                 _ => return Err(VmError::InvalidPrimitiveTag),
             },
             Op::Dup
@@ -459,10 +407,9 @@ fn validate_value_structure(value: &Value, depth: usize) -> Result<(), VmError> 
         Value::PrimitiveValue { tag, .. } if default_registry().value_usage(*tag).is_none() => {
             return Err(VmError::InvalidPrimitiveTag);
         }
-        Value::PrimitiveValue { tag, bytes } if !canonical_primitive_bytes(*tag, bytes) => {
-            return Err(VmError::InvalidPrimitiveTag);
-        }
         Value::PrimitiveValue { .. } => {}
+        // `measure_value` has checked what is inside a data value.
+        Value::Unit | Value::Text(_) | Value::Seq(_) | Value::Node(_) => {}
         Value::Int(_) | Value::Bool(_) | Value::Bytes(_) | Value::World => {}
     }
     Ok(())
@@ -487,7 +434,7 @@ fn value_contains_world(value: &Value) -> bool {
             quotation.captures.iter().any(value_contains_world)
                 || code_contains_world(&quotation.code)
         }
-        Value::Int(_) | Value::Bool(_) | Value::Bytes(_) | Value::PrimitiveValue { .. } => false,
+        _ => false,
     }
 }
 
@@ -513,16 +460,17 @@ fn validate_quotation_structure(quotation: &Quotation, depth: usize) -> Result<(
     Ok(())
 }
 
-/// A value an instruction may push as a literal: a scalar, a sequence
-/// (`{ 1 2 3 }`) in its canonical encoding, or a text (`"abc"`). No other
-/// primitive value, and no quotation, is a literal.
+/// A value an instruction may push as a literal: a scalar or a data value.
+/// No primitive value, and no quotation, is a literal.
 fn is_literal(value: &Value) -> bool {
-    match value {
-        Value::Int(_) | Value::Bool(_) | Value::Bytes(_) => true,
-        Value::PrimitiveValue { tag, bytes } => {
-            matches!(*tag, SEQ_INT_TAG | SEQ_BOOL_TAG | TEXT_TAG)
-                && canonical_primitive_bytes(*tag, bytes)
-        }
-        _ => false,
-    }
+    matches!(
+        value,
+        Value::Int(_)
+            | Value::Bool(_)
+            | Value::Bytes(_)
+            | Value::Unit
+            | Value::Text(_)
+            | Value::Seq(_)
+            | Value::Node(_)
+    )
 }

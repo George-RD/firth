@@ -30,11 +30,11 @@ path = "src/agent/Firth/Agent/ElaboratorDiagnostics.lean"
 role = "elaborator-to-envelope-adapters"
 
 [gamma]
-version = "0.12"
+version = "0.15"
 portable = true
-primitives = ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "send"]
-values = ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "Handle", "Bytes", "World"]
-predicates = ["positive", "nonzero", "is-open"]
+primitives = ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "io.read-line", "io.read-all", "io.write-out", "io.write-err", "io.arg-count", "io.arg", "io.read-file", "io.write-file"]
+values = ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "World"]
+predicates = ["positive", "nonzero"]
 
 [gamma.primitive."+"]
 effect = "Int^many Int^many -- Int^many"
@@ -191,9 +191,44 @@ effect = "Seq Int^many -- Text^many"
 transition = "deterministic-byte-sequence-to-text-faulting-outside-0-255"
 observation = "pure"
 
-[gamma.primitive.send]
-effect = "World^linear Handle^linear Bytes^linear -- World^linear"
-transition = "deterministic-world-send"
+[gamma.primitive."io.read-line"]
+effect = "World^linear -- World^linear Text^many Bool^many"
+transition = "deterministic-read-line-false-at-end-of-input"
+observation = "world-threaded"
+
+[gamma.primitive."io.read-all"]
+effect = "World^linear -- World^linear Text^many"
+transition = "deterministic-read-rest-of-input"
+observation = "world-threaded"
+
+[gamma.primitive."io.write-out"]
+effect = "World^linear Text^many -- World^linear"
+transition = "deterministic-append-to-standard-output"
+observation = "world-threaded"
+
+[gamma.primitive."io.write-err"]
+effect = "World^linear Text^many -- World^linear"
+transition = "deterministic-append-to-standard-error"
+observation = "world-threaded"
+
+[gamma.primitive."io.arg-count"]
+effect = "World^linear -- World^linear Int^many"
+transition = "deterministic-argument-count"
+observation = "world-threaded"
+
+[gamma.primitive."io.arg"]
+effect = "World^linear Int^many -- World^linear Text^many Bool^many"
+transition = "deterministic-argument-false-out-of-range"
+observation = "world-threaded"
+
+[gamma.primitive."io.read-file"]
+effect = "World^linear Text^many -- World^linear Text^many Bool^many"
+transition = "deterministic-read-file-false-when-unreadable"
+observation = "world-threaded"
+
+[gamma.primitive."io.write-file"]
+effect = "World^linear Text^many Text^many -- World^linear Bool^many"
+transition = "deterministic-write-file-false-when-unwritable"
 observation = "world-threaded"
 
 [gamma.predicate.positive]
@@ -203,11 +238,6 @@ totality = "required"
 
 [gamma.predicate.nonzero]
 effect = "Int^many -- Bool^many"
-purity = "pure"
-totality = "required"
-
-[gamma.predicate."is-open"]
-effect = "Handle^many -- Bool^many"
 purity = "pure"
 totality = "required"
 
@@ -242,12 +272,12 @@ fields = ["request_id:string", "source_path:string", "source_text:string", "file
 [schema."firth.elaboration.v1"]
 version = "1.0"
 encoding = "json"
-fields = ["request_id:string", "status:success|failure", "checked_words:array", "erased_word_types:array", "kernel_programs:array", "warnings:array", "sources:array", "generic_words:array (optional; present when the program has generic words)", "diagnostics:array"]
+fields = ["request_id:string", "status:success|failure", "checked_words:array", "erased_word_types:array", "types:array (optional; present when the program declares types)", "kernel_programs:array", "warnings:array", "sources:array", "generic_words:array (optional; present when the program has generic words)", "diagnostics:array"]
 
 [schema."firth.checked-kernel.v1"]
 version = "1.0"
 encoding = "json"
-fields = ["request_id:string", "entry:string (required for multiword requests)", "checked_words:array", "erased_word_types:array", "gamma_version:string", "target_version:string"]
+fields = ["request_id:string", "entry:string (required for multiword requests)", "checked_words:array", "erased_word_types:array", "types:array (optional; present when the program declares types)", "gamma_version:string", "target_version:string"]
 
 [schema."firth.target-program.v1"]
 version = "1.0"
@@ -298,7 +328,7 @@ request_schema = "firth.checked-kernel.v1"
 response_schema = "firth.target-program.v1"
 
 [entry_point.compile.request]
-optional = ["entry"]
+optional = ["entry", "types"]
 entry_rule = "source word name; required for multiple checked words; never inferred from definition order"
 required = ["request_id", "checked_words", "erased_word_types", "gamma_version", "target_version"]
 

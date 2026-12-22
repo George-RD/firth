@@ -85,7 +85,7 @@ fn composed_capture_restorations_each_keep_their_vm_charge() {
                 instruction(Op::Quote, None),
                 instruction(Op::Compose, None),
                 instruction(Op::Call, None),
-                prim("addInt"),
+                prim("int.add"),
             ],
         )],
     );

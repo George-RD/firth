@@ -62,7 +62,7 @@ fn every_kernel_control_rule_and_default_primitive_has_a_witness() {
         vec![
             instruction(Op::PushLiteral, Some(Operand::Literal(Value::Int(2)))),
             instruction(Op::PushLiteral, Some(Operand::Literal(Value::Int(40)))),
-            instruction(Op::Prim, Some(Operand::Primitive(String::from("addInt")))),
+            instruction(Op::Prim, Some(Operand::Primitive(key("int.add")))),
         ],
     );
     let report = execute_report(&test_image(vec![primitives]), 10).expect("primitive witness");
@@ -100,12 +100,12 @@ fn primitive_registry_and_fuel_errors_are_stable() {
         "main",
         vec![instruction(
             Op::Prim,
-            Some(Operand::Primitive(String::from("missing"))),
+            Some(Operand::Primitive(key("node.case[Missing]"))),
         )],
     );
     assert_eq!(
         execute(&test_image(vec![unknown])),
-        Err(VmError::UnknownPrimitive(String::from("missing")))
+        Err(VmError::UnknownPrimitive(key("node.case[Missing]")))
     );
     let infinite = word(
         "main",

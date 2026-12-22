@@ -1,4 +1,4 @@
-import Firth.Progress
+import Firth.PrimitiveSafety
 
 namespace Firth.Interpreter
 
@@ -22,7 +22,7 @@ make them agree.
    `SpecStackTyping` and `SpecTypedConfig` below are §4's stack typing and
    §5's well-typed configurations as written, and `specTypedConfig_iff`
    proves that they type exactly the configurations `TypedConfig` types.
-   `spec_preservation`, `spec_progress` and `defaultGamma_specTypeSafety`
+   `spec_preservation`, `spec_progress` and `standardGamma_specTypeSafety`
    are then preservation, progress and type safety for the specification's
    well-typed configurations.
 
@@ -155,14 +155,14 @@ theorem spec_progress (gamma : Gamma) (dictionary : Dictionary) (costs : CostTab
 
 /-- Type safety for the shipped primitive table, for the specification's
 well-typed configurations: no premise about primitives remains. -/
-theorem defaultGamma_specTypeSafety (dictionary : Dictionary) (costs : CostTable)
-    (dictionaryWellTyped : DictionaryWellTyped defaultGamma dictionary) {config : Config}
-    (configTyping : SpecTypedConfig defaultGamma dictionary config)
+theorem standardGamma_specTypeSafety {decls : Decls} (dictionary : Dictionary) (costs : CostTable)
+    (dictionaryWellTyped : DictionaryWellTyped (standardGamma decls) dictionary) {config : Config}
+    (configTyping : SpecTypedConfig (standardGamma decls) dictionary config)
     (nonterminal : config.program ≠ .empty) :
-    (∃ next, HasSuccessor defaultGamma dictionary costs config next ∧
-      SpecTypedConfig defaultGamma dictionary next) ∨
-      PrimitiveFault defaultGamma dictionary costs config := by
-  rcases defaultGamma_typeSafety dictionary costs dictionaryWellTyped
+    (∃ next, HasSuccessor (standardGamma decls) dictionary costs config next ∧
+      SpecTypedConfig (standardGamma decls) dictionary next) ∨
+      PrimitiveFault (standardGamma decls) dictionary costs config := by
+  rcases standardGamma_typeSafety dictionary costs dictionaryWellTyped
       (specTypedConfig_iff.mp configTyping) nonterminal with
     ⟨next, successor, nextTyping⟩ | fault
   · exact .inl ⟨next, successor, specTypedConfig_iff.mpr nextTyping⟩

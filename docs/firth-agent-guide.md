@@ -42,7 +42,8 @@ Identifiers are case-sensitive ASCII names. A word name begins with a letter
 and may contain letters, digits, `-`, `?`, and `!`. Qualified names join word
 names with `.`. Row variables begin with `ρ`. Integers may be negative.
 Characters use single quotes. Strings use double quotes and the escapes `\\`,
-`\"`, `\n`, `\r`, and `\t`.
+`\"`, `\n`, `\r`, and `\t`. A character literal takes no escapes: write the
+number, `10` for a newline and `9` for a tab.
 
 A line comment begins with `\` and ends at the newline. A block comment begins
 with `(*` and ends at the first `*)`; block comments do not nest. Unterminated
@@ -130,8 +131,8 @@ byte, so `'a'` equals `"a" 0 prim text.at` but `'é'` (233) is not a byte of
 `"é"` (195 169).
 
 The guide's MVP profile permits source-visible `Int`, `Bool`, `Seq Int`,
-`Seq Bool`, `Text`, `Handle` and `Bytes` values, plus the hidden linear
-`World` token used by effectful primitives. The gate validates the same
+`Seq Bool` and `Text` values, plus the linear `World` that the input and
+output primitives (`prim io.*`, section 8.3) take and give back. The gate validates the same
 profile in the companion manifest.
 
 ## 3. Stack effects
@@ -154,7 +155,7 @@ Examples:
 ```text
 ( -- n:Int^many )
 (forall ρ; ρ n:Int^many -- ρ n:Int^many)
-(forall ρ; ρ h:Handle^linear -- ρ)
+(forall ρ; ρ w:World^linear t:Text -- ρ w:World^linear)
 ```
 
 The type language uses declared nominal base sorts and quotation types:
@@ -286,7 +287,9 @@ Named locals are pure sugar. They do not create variables or an environment.
 `locals {a b} { a b prim + }` selects the declared stack entries, emits the
 canonical structural operations, and then checks the resulting kernel program.
 A `many` local selected several times is copied with `dup`. A linear local must
-be selected exactly once. Unused declared locals are explicitly focused and
+be selected exactly once. A local hides a word of the same name in its block:
+the name is then the value, and `firth check` warns
+(`firth.elaboration.local-hides-word`). Unused declared locals are explicitly focused and
 dropped only when their usage permits it.
 
 For example, this word adds its two inputs:
@@ -448,8 +451,7 @@ For each application:
 
 1. Write a source file containing only the syntax in this guide and primitive
 names permitted by the validated MVP Gamma profile (`Int`, `Bool`, `Seq Int`,
-`Seq Bool`, `Text`, `Handle`, `Bytes`; effectful primitives additionally
-consume hidden `World`).
+`Seq Bool`, `Text`, and `World^linear` for input and output).
 2. Declare every word's complete boundary effect before writing its body.
 3. Run the validated elaboration adapter. Its logical contract is
 `firth.elaborate.v1`; a successful result is a checked word dictionary and
@@ -471,14 +473,17 @@ Fuel exhaustion is not divergence proof and must be classified as
 `bounded-fuel-inconclusive` unless both sides meet the comparison contract.
 Target traps include `malformed-instruction`, `unknown-word`,
 `unknown-primitive`, `stack-fault`, `type-fault`, `resource-fault`,
-`primitive-fault`, `fuel-exhausted`, and `patch-fault`.
+`primitive-fault`, `host-error`, `fuel-exhausted`, and `patch-fault`.
+`host-error` means that the system failed under an I/O primitive, for example
+on a write to a full disk through standard output; the reference has no such
+fault.
 
 The VM instruction vocabulary is `PUSH_LITERAL`, `PUSH_QUOTE`, `PUSH_CAPTURE`,
 `DUP`, `DROP`, `SWAP`, `CALL`, `DIP`, `COMPOSE`, `QUOTE`, `IF`, `CALL_WORD`,
 and `PRIM`. `CALL_WORD` resolves the current dictionary entry at call time.
 Compilation must not inline it when doing so would change word redefinition
-behaviour. A primitive threads the hidden linear `World` token and state; the
-World token is not an observable value.
+behaviour. A `World` in the VM's reported stack is shown as `world`, without its
+state, which the observation holds.
 
 ## 8. Worked applications
 
@@ -511,22 +516,66 @@ Both branches have effect `ρ n:Int^many -- ρ n:Int^many`. With `flag = true`,
 The two branch quotations are closed and `many`, so discarding the unchosen
 branch is safe.
 
-### 8.3 Linear one-shot operation
+### 8.3 A program with input and output
 
 ```text
-: send-once
-  (forall ρ; ρ w:World^linear h:Handle^linear b:Bytes^linear
-    -- ρ w2:World^linear)
-  locals { h b } { h b prim send };
+: main
+  (w:World^linear -- w:World^linear status:Int)
+  prim io.read-line
+  [ locals { name } { "hello " prim io.write-out name prim io.write-out 0 } ]
+  [ drop "no name given\n" prim io.write-err 1 ] if;
 ```
 
-The manifest's Gamma profile declares `send` as consuming
-`World^linear Handle^linear Bytes^linear` and producing `World^linear`.
-The World token is declared in the checked effect but is hidden from the
-observable result. Each handle and byte input is selected once. Inserting
-`dup`, `drop`, or a second selection is a linearity error. A successful run
-reports the primitive's deterministic world observation and leaves only the
-threaded hidden token in the administrative stack.
+A program is a word `( World^linear -- World^linear )`, or with an `Int` above
+the `World`: its exit status, from 0 to 63. `World` is linear, and the program
+must give it back. `dup` or `drop` on it is refused with
+`firth.linearity.copy`, and a local that holds it and is never used with
+`firth.linearity.unconsumed-resource`. Each `io` primitive takes the
+`World` from below its arguments and leaves it below its results:
+
+```text
+prim io.read-line   \ World -- World Text Bool        the next line with its \n, and true; see below
+prim io.read-all    \ World -- World Text             the rest of standard input
+prim io.write-out   \ World Text -- World             to standard output
+prim io.write-err   \ World Text -- World             to standard error
+prim io.arg-count   \ World -- World Int
+prim io.arg         \ World Int -- World Text Bool    argument i, from 0; false when there is none
+prim io.read-file   \ World Text -- World Text Bool   the whole file; false when it cannot be read
+prim io.write-file  \ World Text Text -- World Bool   name, then contents; false when it cannot be written
+```
+
+`io.read-line` takes the unread input up to and including its first `\n`, or
+all of it if there is none. A last line without a `\n` is still a line, with
+`true`. The flag is `false` only when no input was left, and the text is then
+empty.
+
+**Keep the `World` on the stack and do not name it.** Bind the values above it
+with `locals`, and the primitives find it below. A local that holds the
+`World` can be used only once, and not inside an `if` branch, which must be
+`many`. A branch may use a `World` that is on the stack below the condition,
+as both do here. Both branches start with the same values (the `World` and
+the text), so the second one drops the empty text.
+
+A word can take a quotation that uses the `World`, when the quotation's type
+has it as an input and an output: `f:[ w:World^linear line:Text -- w:World^linear ]`
+is what `each-line` in `examples/io/cat-list.firth` runs on every line. Such a
+quotation captures no `World`, so it is `many` and may run any number of times.
+A generic word works at the `World` too: `examples/io/underline.firth` has a
+loop used at `World` and at `Text`.
+
+There is a second reason not to name it. The theorem that compiled code
+behaves as the reference interpreter does covers a run that holds the `World`,
+unless the run goes past the target's 256-frame call depth or quotes the
+`World`: a `World` named as a local and used inside a
+quotation run by `call` or `dip`, or an explicit `quote`
+(`todo.compiler-linear-captures`). An `if` branch, and so the body of a
+recursive loop, takes the `World` from the stack and is covered, unless the
+branch itself quotes it.
+
+`firth run` gives a program its real standard input, output, arguments and
+files, and `firth test` gives it scripted ones (`docs/getting-started.md`,
+"Programs with input and output"). `examples/io/` has complete programs, and
+`examples/io/decimal.firth` turns an `Int` into `Text` and back.
 
 ## 9. Authoring checklist
 

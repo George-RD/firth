@@ -38,7 +38,7 @@ open Firth.Cli.Compare
 def languageVersion : String := Firth.Agent.Elaborate.languageVersion
 def gammaVersion : String := Firth.Agent.Elaborate.gammaVersion
 def targetVersion : String := Firth.Compiler.Compile.targetVersion
-def imageFormatVersion : Nat := 1
+def imageFormatVersion : Nat := Firth.Compiler.Target.imageVersion
 def targetGammaVersion : Nat := Firth.Compiler.TargetRun.targetGammaVersion
 
 /-- A program read from disk: the root file and the files it imports. -/
@@ -52,9 +52,33 @@ structure Loaded where
   /-- The files it imports, in load order. -/
   files : List Source
 
+/-- Text as printed on one line of output, with the characters that some
+readers take as a line break or that do not show (U+007F to U+009F, U+2028
+and U+2029) written as `\uXXXX`. Lean's JSON printer escapes only those
+below U+0020, so a Text value could otherwise break a result line or forge
+one. Inside a JSON string the escape means the same character. -/
+def printable (text : String) : String :=
+  text.foldl (fun out c =>
+    let n := c.toNat
+    if (0x7F ≤ n && n ≤ 0x9F) || n == 0x2028 || n == 0x2029 then
+      let hex := (Nat.toDigits 16 n).asString
+      out ++ "\\u" ++ String.ofList (List.replicate (4 - hex.length) '0') ++ hex
+    else out.push c) ""
+
+/-- `printable`, and the other control characters too, line feed and carriage
+return among them: for a name or a detail that must stay on its own line of
+the result record, such as a case name built from a directory whose name holds
+a line feed. -/
+def printableLine (text : String) : String :=
+  printable (text.foldl (fun out c =>
+    if c.toNat < 0x20 then out ++ "\\u00" ++ (if c.toNat < 16 then "0" else "1") ++
+      String.singleton ((Nat.toDigits 16 (c.toNat % 16)).head!)
+    else out.push c) "")
+
 /-- A path relative to the root, as a person would type it from where they
-ran the command. -/
+ran the command, on one line whatever the names hold. For printing only. -/
 def Loaded.display (loaded : Loaded) (path : String) : String :=
+  printableLine <|
   if loaded.rootShown.isEmpty || loaded.rootShown == "." then path
   else if loaded.rootShown.endsWith "/" then loaded.rootShown ++ path
   else loaded.rootShown ++ "/" ++ path
@@ -176,15 +200,24 @@ def checkedDictionary (elaboration : Json) : IO Json := do
       ("proof_state", .str "available"), ("program", program)])]
   pure (Json.mkObj entries)
 
+/-- The member `types` of an elaboration, to copy into a request: none for a
+program that declares nothing. -/
+private def typesMember (elaboration : Json) : List (String × Json) :=
+  ((member elaboration "types").map (("types", ·))).toList
+
+/-- The types an elaboration's program declares. -/
+def declaredTypes (elaboration : Json) : Except String Interpreter.Decls :=
+  Firth.Agent.decodeTypesOf "elaborate" (member elaboration "types")
+
 /-- The `firth.compile.v1` response for an accepted elaboration: `status` is
 `success` (with `target_program`) or `failure` (with `compile_error`). Every
 word is compiled whatever the entry; the entry only selects the image's. -/
 def compile (loaded : Loaded) (elaboration : Json) (entry requestId : String) : IO Json := do
-  let request := Json.mkObj [("request_id", .str requestId), ("entry", .str entry),
+  let request := Json.mkObj (typesMember elaboration ++ [("request_id", .str requestId), ("entry", .str entry),
     ("checked_words", (member elaboration "checked_words").getD .null),
     ("erased_word_types", (member elaboration "erased_word_types").getD .null),
     ("gamma_version", .str gammaVersion), ("target_version", .str targetVersion),
-    ("source", Json.mkObj (sourceMembers loaded ++ [("language_version", .str languageVersion)]))]
+    ("source", Json.mkObj (sourceMembers loaded ++ [("language_version", .str languageVersion)]))])
   let response ← runAdapter "compile" requestId (Firth.Compiler.Compile.runRequest request.compress)
   match member response "status" with
   | some (.str "success") =>
@@ -194,13 +227,9 @@ def compile (loaded : Loaded) (elaboration : Json) (entry requestId : String) : 
   | some (.str "failure") => pure response
   | _ => toolError s!"compile: unexpected status in {response.compress}"
 
-private def inRange (value : Json) : Bool :=
-  match asInt? value with
-  | some n => portableIntMin ≤ n && n ≤ portableIntMax
-  | none => false
-
-private def literal (type : String) (value : Json) : Json :=
-  Json.mkObj [("kind", .str "literal"), ("literal", Json.mkObj [("type", .str type), ("value", value)])]
+/-- A data value on a portable stack. -/
+private def portable (decls : Interpreter.Decls) (value : Interpreter.Literal) : Json :=
+  Json.mkObj [("kind", .str "literal"), ("literal", Firth.Agent.literalJson decls value)]
 
 /-- The most values a starting stack may hold: the VM refuses more than 4096
 initial values before the run (`target-spec.md`, its 4096-value limit) and
@@ -216,76 +245,60 @@ def checkStartingCount (values : Json) (label : String) : Except String Unit :=
       else pure ()
   | _ => pure ()
 
-/-- Text as printed on one line of output, with the characters that some
-readers take as a line break or that do not show (U+007F to U+009F, U+2028
-and U+2029) written as `\uXXXX`. Lean's JSON printer escapes only those
-below U+0020, so a Text value could otherwise break a result line or forge
-one. Inside a JSON string the escape means the same character. -/
-def printable (text : String) : String :=
-  text.foldl (fun out c =>
-    let n := c.toNat
-    if (0x7F ≤ n && n ≤ 0x9F) || n == 0x2028 || n == 0x2029 then
-      let hex := (Nat.toDigits 16 n).asString
-      out ++ "\\u" ++ String.ofList (List.replicate (4 - hex.length) '0') ++ hex
-    else out.push c) ""
+private def useValues : String :=
+  "use booleans, signed 64-bit integers, strings, {\"bytes\": [...]} with bytes " ++
+    "from 0 to 255, null, or arrays of values of one of those types or of arrays"
 
-/-- `printable`, and the other control characters too, line feed and carriage
-return among them: for a name or a detail that must stay on its own line of
-the result record, such as a case name built from a directory whose name holds
-a line feed. -/
-def printableLine (text : String) : String :=
-  printable (text.foldl (fun out c =>
-    if c.toNat < 0x20 then out ++ "\\u00" ++ (if c.toNat < 16 then "0" else "1") ++
-      String.singleton ((Nat.toDigits 16 (c.toNat % 16)).head!)
-    else out.push c) "")
+/-- Whether a value a person wrote holds an object that is not the bytes of a
+text. Only a value of a declared type does. -/
+private partial def holdsNode : Json → Bool
+  | .arr items => items.any holdsNode
+  | .obj members => match members.toList with
+      | [("bytes", .arr _)] => false
+      | _ => true
+  | _ => false
 
-/-- Port of `initial_values`: plain JSON values as portable literals. An array
-is a sequence, `seq-bool` when its items are Booleans and `seq-int` when they
-are integers. An empty array takes the type at its position in `types` when
-that is `seq-bool`, and is `seq-int` otherwise. A string, or
-`{"bytes": [...]}` with bytes from 0 to 255, is a `text`, written in its one
+/-- Port of `initial_values`: plain JSON values as portable literals
+(`Firth.Agent.readPlainData`). An array is a sequence of values of one type,
+sequences among them; one with no item takes the type at its position in
+`types`, and holds integers when there is none. `null` is `Unit`. A string, or
+`{"bytes": [...]}` with bytes from 0 to 255, is a `Text`, written in its one
 portable form (`Firth.Agent.textJson`): a string when the bytes are UTF-8.
+Any other object is a value of the declared type at its position.
 The JSON text must already have passed `rejectDuplicateMembers`, which
 refuses a lone surrogate escape (Lean's own reader would make it U+FFFD). -/
-private def useValues : String :=
-  "use booleans, signed 64-bit integers, arrays of one of those, strings, " ++
-    "or {\"bytes\": [...]} with bytes from 0 to 255"
-
-def initialValues (values : Json) (types : List String := []) (label := "initial stack") :
-    Except String (List Json) := do
+def initialValues (values : Json) (types : List (Option Interpreter.DataType) := [])
+    (label := "initial stack") (decls : Interpreter.Decls := []) : Except String (List Json) := do
   let some items := asArray? values | .error s!"{label}: expected a JSON array"
   -- Arrays, so that a long stack is not copied once per value.
   let types := types.toArray
   let mut encoded : Array Json := #[]
   for (value, index) in items.zipIdx do
-    let kind ← match value with
-      | .bool _ => pure "bool"
-      | .str _ | .obj _ => pure "text"
-      | .arr elements =>
-          let elements := elements.toList
-          if !elements.isEmpty && elements.all (· matches .bool _) then pure "seq-bool"
-          else if elements.all inRange then
-            pure (if elements.isEmpty && types[index]? == some "seq-bool" then "seq-bool" else "seq-int")
-          else .error s!"{label}: {useValues}"
-      | value =>
-          if inRange value then pure "int"
-          else .error s!"{label}: {useValues}"
-    let value ← if kind == "text" then
-        match Firth.Agent.decodeTextJson label value with
-        | .ok bytes => pure (Firth.Agent.textJson bytes)
-        | .error _ => .error s!"{label}: {useValues}"
-      else pure value
-    encoded := encoded.push (literal kind value)
+    let type := types[index]?.join
+    match Firth.Agent.readPlainData decls label value type with
+    | .ok literal => encoded := encoded.push (portable decls literal)
+    | .error error =>
+        -- What a value of a declared type must be is in the error.
+        if type.any (·.namesType) then .error error else .error s!"{label}: {useValues}"
   pure encoded.toList
 
-/-- The literal type at each position of an encoded stack (`literal_types`). -/
-def literalTypes (stack : List Json) : List String :=
-  stack.map fun value => (((member value "literal").bind (member · "type")).bind asStr?).getD ""
+/-- Refuses values that no program can take, before the program is known. A
+value of a declared type is left to `startingValues`. -/
+def checkValues (values : Json) (label := "initial stack") : Except String Unit := do
+  let some items := asArray? values | .error s!"{label}: expected a JSON array"
+  let _ ← initialValues (.arr (items.filter (!holdsNode ·)).toArray) [] label
+
+/-- The data type at each position of an encoded stack (`literal_types`). -/
+def literalTypes (decls : Interpreter.Decls) (stack : List Json) : List (Option Interpreter.DataType) :=
+  stack.map fun value => do
+    let literal ← member value "literal"
+    (·.dataType) <$> (Firth.Agent.decodeLiteral decls "" literal).toOption
 
 /-- A boundary item as a stack effect writes its type (`firth_type`). -/
 def firthType (item : Json) : String :=
   match member item "kind", (member item "name").bind asStr? with
   | some (.str "base"), some name =>
+      let name := ((Interpreter.DataType.parse name).map Firth.Agent.sourceDataName).getD name
       match member item "usage" with
       | some (.str "many") => name
       | some usage => name ++ "^" ++ ((asStr? usage).getD (canonical usage))
@@ -296,44 +309,178 @@ def firthType (item : Json) : String :=
 private def base (name : String) : Json :=
   Json.mkObj [("kind", .str "base"), ("name", .str name), ("usage", .str "many")]
 
-/-- Port of `validate_initial_stack`: the inputs against the entry word's
-erased input boundary. Returns the stack with an empty array retyped as
-`Seq Bool` where the entry declares one there. -/
-def validateInitialStack (elaboration : Json) (entry : String) (stack : List Json) :
+/-- Port of `initial_values` and `validate_initial_stack`: the values a person
+wrote as the entry word's starting stack, each read at the type the entry's
+erased input declares there. -/
+def startingValues (elaboration : Json) (entry : String) (values : Json) :
     Except String (List Json) := do
   let types := (((member elaboration "erased_word_types").bind asArray?).getD []).filter
     fun item => member item "word" == some (.str entry)
   let [declared] := types | .error s!"entry {entry}: missing or ambiguous checked type"
+  let decls ← declaredTypes elaboration
   let boundary := ((member declared "type").bind (member · "input")).getD .null
   let items := ((member boundary "items").bind asArray?).getD []
+  let types := items.map fun item => match member item "name", member item "usage" with
+    | some (.str name), some (.str "many") => Interpreter.DataType.parse name
+    | _, _ => none
+  let count := ((asArray? values).getD []).length
+  -- The declared items are at the top; anything below them is of any type.
+  let below := List.replicate (count - items.length) none
+  let stack ← initialValues values (if count < items.length then [] else below ++ types) (decls := decls)
   let closed := member boundary "row" == some .null
-  if stack.length < items.length || (closed && stack.length != items.length) then
+  if count < items.length || (closed && count != items.length) then
     .error s!"entry {entry}: initial stack does not match its declared input count"
-  let start := stack.length - items.length
-  let mut result : Array Json := (stack.take start).toArray
-  for (expected, value) in items.zip (stack.drop start) do
-    let lit := (member value "literal").getD .null
-    let mut type := ((member lit "type").bind asStr?).getD ""
-    let mut value := value
-    if expected == base "Seq Bool" && type == "seq-int" && member lit "value" == some (.arr #[]) then
-      type := "seq-bool"
-      value := literal "seq-bool" (.arr #[])
-    let actual := match type with
-      | "int" => "Int" | "bool" => "Bool" | "seq-int" => "Seq Int" | "seq-bool" => "Seq Bool"
-      | "text" => "Text" | other => other
-    if expected != base actual then
-      .error s!"entry {entry}: initial stack type mismatch; the input is declared as `{firthType expected}`, but the case gives `{actual}`"
-    result := result.push value
-  pure result.toList
+  for ((expected, type), given) in
+      (items.zip types).zip ((literalTypes decls stack).drop below.length) do
+    let some given := given | .error s!"entry {entry}: a starting value is no data value"
+    if some given != type then
+      .error s!"entry {entry}: initial stack type mismatch; the input is declared as `{firthType expected}`, but the case gives `{Firth.Agent.sourceDataName given}`"
+  pure stack
+
+/-- Makes a fresh directory, mode 0700, under `$TMPDIR` (else `$TMP`, else
+`$TEMP`, else `/tmp`) with `mktemp -d`, which creates it atomically.
+`IO.FS.createTempDir` is not used: in Lean 4.30 it crashes the process
+(SIGSEGV) when the base directory does not exist. -/
+def makeTempDir : IO System.FilePath := do
+  let mut base := "/tmp"
+  for name in ["TEMP", "TMP", "TMPDIR"] do
+    if let some value ← IO.getEnv name then
+      if !value.isEmpty then base := value
+  -- `--` keeps a base starting with `-` from being read as an option.
+  let args : IO.Process.SpawnArgs := { cmd := "mktemp", args := #["-d", "--", s!"{base}/firth.XXXXXX"] }
+  let out ← try IO.Process.output args
+    catch error => toolError s!"firth-vm: cannot make a temporary directory: {error}"
+  -- Only the final newline is mktemp's; a base may start with a space.
+  let path := if out.stdout.endsWith "\n" then out.stdout.dropEnd 1 |>.toString else out.stdout
+  if out.exitCode != 0 || path.isEmpty then
+    let said := (out.stderr.splitOn "\n").filter (!·.trimAscii.isEmpty)
+    let reason := (said.getLast?.getD s!"mktemp exited with {out.exitCode}").trimAscii.toString
+    toolError s!"firth-vm: cannot make a temporary directory: {reason}"
+  pure path
+
+/-! ## Programs: entries that take the world -/
+
+/-- What a program leaves above the `World`. -/
+inductive ProgramType where
+  /-- Nothing: its exit status is 0. -/
+  | plain
+  /-- An `Int`, its exit status. -/
+  | withStatus
+
+private def worldItem : Json :=
+  Json.mkObj [("kind", .str "base"), ("name", .str "World"), ("usage", .str "linear")]
+
+/-- The items of a word's declared inputs and outputs, bottom to top. -/
+private def boundaries (elaboration : Json) (entry : String) : List Json × List Json :=
+  let declared := (((member elaboration "erased_word_types").bind asArray?).getD []).find?
+    fun item => member item "word" == some (.str entry)
+  let side (key : String) : List Json :=
+    (((declared.bind (member · "type")).bind (member · key)).bind (member · "items")).bind asArray?
+      |>.getD []
+  (side "input", side "output")
+
+/-- Whether an entry takes a `World`, as only a run over a world can give it. -/
+def takesWorld (elaboration : Json) (entry : String) : Bool :=
+  (boundaries elaboration entry).1.any (member · "name" == some (.str "World"))
+
+/-- The type a program has (`target-spec.md`, "Running a program"), or why
+the entry, which takes a `World`, is not one. -/
+def programType (elaboration : Json) (entry : String) : Except String ProgramType :=
+  let (input, output) := boundaries elaboration entry
+  if input == [worldItem] && output == [worldItem] then .ok .plain
+  else if input == [worldItem] && output == [worldItem, base "Int"] then .ok .withStatus
+  else .error s!"`{entry}` takes a World but is not a program, which has the type `( World^linear -- World^linear )` or, to return an exit status, `( World^linear -- World^linear Int )`"
+
+/-- The shell script that runs a program: `$1` is the temporary directory,
+which holds the image and a FIFO, `$2` the VM and the rest the VM's
+arguments. The image is opened and the directory removed before the VM starts,
+so nothing is left behind however the run ends. The VM then takes the shell's
+place, with `firth`'s own standard input, output and error. 125 says the image
+could not be opened, and 124 that the VM has no `exec` command (without
+arguments, `exec` is a usage error, 64; a VM older than the command gives 2,
+which a program could return). A program's own status is at most 63.
+
+A watcher holds none of the streams and reads the FIFO, which only `firth` has
+open for writing. When the program ends, `firth` writes a line there and the
+watcher stops. When `firth` is killed first, the FIFO closes, and the watcher
+kills the VM. It ignores the signals a terminal or a group is sent, so that it
+outlives `firth`.
+
+A closed standard output is replaced by a pipe that nobody reads: Rust's
+start-up would open `/dev/null` there, and the program's output would be lost
+with status 0. A write to the pipe fails, so the VM ends with 141, and a
+program that writes nothing keeps its status. (The test copies the stream to
+another number, since `dash` lets `>&1` pass when 1 is closed. `command` keeps
+a failed `exec` from ending the shell with status 2.) -/
+def programScript : String :=
+  "if ! (: 4>&1) 2>/dev/null; then\n" ++
+  "  mkfifo -- \"$1/closed\" && command exec 4<>\"$1/closed\" 1>\"$1/closed\" 4>&- || exit 125\nfi\n" ++
+  "command exec 3<\"$1/image\" 4<>\"$1/alive\" 5<\"$1/alive\" 4>&- || exit 125\n" ++
+  "rm -rf -- \"$1\"\nvm=$2\nshift 2\n" ++
+  "\"$vm\" exec </dev/null >/dev/null 2>&1 3<&- 5<&-\n" ++
+  "case $? in 64) ;; 126|127) exit 126 ;; *) exit 124 ;; esac\n" ++
+  "{ trap '' HUP INT QUIT TERM; read _ <&5 || kill -KILL $$; } </dev/null >/dev/null 2>&1 3<&- &\n" ++
+  "exec \"$vm\" \"$@\" 5<&-\n"
+
+/-- Runs a compiled program with `firth-vm exec` on the process's own streams
+and returns its exit status. Nothing limits it but `--fuel`: a program may
+wait for its input as long as it likes. If `firth` is killed, the VM is too.
+`rebuild` says how to build a VM that fits this compiler. -/
+def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List String)
+    (rebuild : String) : IO UInt32 := do
+  let program := (member compiled "target_program").getD .null
+  let image ← match Firth.Compiler.TargetRun.programImage program with
+    | .ok image => pure image
+    | .error error => toolError s!"the compiled program cannot be written as an image: {error}"
+  let some entry := (member program "entry").bind asStr? | toolError "compile: malformed target program"
+  let dir ← makeTempDir
+  let (alive, child) ← try
+      IO.FS.writeBinFile (dir / "image") image
+      let made ← IO.Process.output { cmd := "mkfifo", args := #["--", (dir / "alive").toString] }
+      if made.exitCode != 0 then throw <| IO.userError s!"mkfifo: {made.stderr.trimAscii}"
+      -- Open for reading too, so that this waits for nobody. The VM does not
+      -- inherit it: Lean opens files close-on-exec.
+      let alive ← IO.FS.Handle.mk (dir / "alive") .readWrite
+      let child ← IO.Process.spawn { cmd := "/bin/sh", args :=
+        #["-c", programScript, "firth-vm", dir.toString, vm, "exec", "/dev/fd/3", "--entry", entry] ++
+          (match fuel with | some n => #["--fuel", toString n] | none => #[]) ++ #["--"] ++ args.toArray }
+      pure (alive, child)
+    catch error =>
+      try IO.FS.removeDirAll dir catch _ => pure ()
+      toolError s!"firth-vm: cannot start the program: {error}"
+  let status ← child.wait
+  try
+    alive.putStr "\n"
+    alive.flush
+  catch _ => pure ()
+  match status with
+  -- `firth` has already checked what these two report, so they mean that this
+  -- VM does not fit this compiler. The VM has said what it refused.
+  | 64 | 65 => toolError s!"firth-vm ({vm}) refused the image `firth` made for it; it may be an older build. Build it with {rebuild}"
+  | 124 => toolError s!"firth-vm ({vm}) cannot run programs: it has no `exec` command, so it is an older build or not a firth-vm. Build it with {rebuild}"
+  | 125 =>
+      try IO.FS.removeDirAll dir catch _ => pure ()
+      toolError "firth-vm: the image could not be opened"
+  | 126 | 127 => toolError s!"firth-vm: {vm} could not be started"
+  -- What Lean's child process exits with when it cannot start the shell, as
+  -- when the arguments and the environment are too long together.
+  | 255 =>
+      try IO.FS.removeDirAll dir catch _ => pure ()
+      toolError "firth-vm: /bin/sh could not be started to run the program; its arguments may be too long"
+  | _ => pure status
+
+/-- The largest request the VM reads (`MAX_INPUT_BYTES`). -/
+def maxRequestBytes : Nat := 1024 * 1024
 
 /-- The `firth.vm-run.v2` request, which the target semantics also takes. -/
-def vmRequest (compiled : Json) (stack : List Json) (fuel : Nat) (requestId : String) : String :=
-  (Json.mkObj [("request_id", .str requestId),
+def vmRequest (compiled : Json) (stack : List Json) (fuel : Nat) (requestId : String)
+    (world : Option Json := none) : String :=
+  (Json.mkObj ((world.map (("world", ·))).toList ++ [("request_id", .str requestId),
     ("target_program", (member compiled "target_program").getD .null),
     ("initial_stack", .arr stack.toArray),
     ("image", Json.mkObj [("image_version", (imageFormatVersion : Json)),
       ("gamma_version", (targetGammaVersion : Json))]),
-    ("gamma_version", .str gammaVersion), ("fuel", (fuel : Json))]).compress
+    ("gamma_version", .str gammaVersion), ("fuel", (fuel : Json))])).compress
 
 /-- The `vm-run` request for the VM's production executor
 (`target-spec.md`, "Production executor"), which `firth run` uses: no trace
@@ -448,27 +595,6 @@ def vmScript : String :=
   "\"$1\" vm-run <\"$2\" >\"$3\" 2>\"$4\" 3<&-\n" ++
   ": >\"$5.$?\"\nread _ || :\n"
 
-/-- Makes a fresh directory, mode 0700, under `$TMPDIR` (else `$TMP`, else
-`$TEMP`, else `/tmp`) with `mktemp -d`, which creates it atomically.
-`IO.FS.createTempDir` is not used: in Lean 4.30 it crashes the process
-(SIGSEGV) when the base directory does not exist. -/
-def makeTempDir : IO System.FilePath := do
-  let mut base := "/tmp"
-  for name in ["TEMP", "TMP", "TMPDIR"] do
-    if let some value ← IO.getEnv name then
-      if !value.isEmpty then base := value
-  -- `--` keeps a base starting with `-` from being read as an option.
-  let args : IO.Process.SpawnArgs := { cmd := "mktemp", args := #["-d", "--", s!"{base}/firth.XXXXXX"] }
-  let out ← try IO.Process.output args
-    catch error => toolError s!"firth-vm: cannot make a temporary directory: {error}"
-  -- Only the final newline is mktemp's; a base may start with a space.
-  let path := if out.stdout.endsWith "\n" then out.stdout.dropEnd 1 |>.toString else out.stdout
-  if out.exitCode != 0 || path.isEmpty then
-    let said := (out.stderr.splitOn "\n").filter (!·.trimAscii.isEmpty)
-    let reason := (said.getLast?.getD s!"mktemp exited with {out.exitCode}").trimAscii.toString
-    toolError s!"firth-vm: cannot make a temporary directory: {reason}"
-  pure path
-
 /-- Whether the file at `path` is missing, a regular file, or something else
 (a FIFO, say, which would block a reader). Symbolic links are followed. -/
 private inductive FileKind where
@@ -514,6 +640,9 @@ killed, it leaves the directory behind, since `firth` installs no signal
 handler. -/
 def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeoutMs)
     (outputLimit : Nat := vmOutputLimit) : IO Json := do
+  -- The compiler bounds the image alone, since it does not know the stack.
+  if request.utf8ByteSize > maxRequestBytes then
+    toolError s!"firth-vm reads at most {maxRequestBytes} bytes, and the request takes {request.utf8ByteSize}; it holds the program and its starting stack"
   let dir ← makeTempDir
   try
     let input := dir / "request.json"
@@ -606,20 +735,33 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeo
 def runTarget (request requestId : String) : IO Json :=
   runAdapter "target-run" requestId (Firth.Compiler.TargetRun.runRequest request)
 
-/-- Runs the reference interpreter on the entry word's checked body. -/
+/-- Runs the reference interpreter on the entry word's checked body. It takes
+the `world` on its starting stack, and shows its state on the final one; the
+answer returned here has the marker there, as the other executors' do, since
+the state is in `world_observation` too. -/
 def runReference (dictionary : Json) (entry : String) (stack : List Json) (fuel : Nat)
-    (requestId : String) : IO Json := do
+    (requestId : String) (world : Option Json := none) (decls : Interpreter.Decls := []) :
+    IO Json := do
+  let marker := Json.mkObj [("kind", .str "world")]
+  let stack := (world.map (marker.setObjVal! "state" ·)).toList ++ stack
   let some word := member dictionary entry | toolError s!"entry: unknown checked word {entry}"
   let kernel := word.setObjVal! "gamma_version" (.str gammaVersion)
-  let request := Json.mkObj [("request_id", .str requestId), ("checked_kernel", kernel),
+  let request := Json.mkObj (Firth.Agent.typesMember decls ++ [("request_id", .str requestId), ("checked_kernel", kernel),
     ("initial_stack", .arr stack.toArray), ("dictionary", dictionary),
-    ("gamma_version", .str gammaVersion), ("fuel", (fuel : Json))]
-  runAdapter "reference-run" requestId (Firth.ReferenceRun.runRequest request.compress)
+    ("gamma_version", .str gammaVersion), ("fuel", (fuel : Json))])
+  let observation ← runAdapter "reference-run" requestId (Firth.ReferenceRun.runRequest request.compress)
+  match (member observation "stack").bind asArray? with
+  | some items =>
+      pure (observation.setObjVal! "stack" (.arr (items.map fun item =>
+        if world.isSome && hasExactly item ["kind", "state"] && member item "kind" == some (.str "world")
+        then marker else item).toArray))
+  | none => pure observation
 
 /-- The status every executor must answer with: a run finished or trapped,
 with a `stack` array, `trap` null on success and a fault name on a trap, and
 the other members the comparison reads. -/
-def expectRun (label : String) (observation : Json) : IO Unit := do
+def expectRun (label : String) (observation : Json) (worlds : Bool := false)
+    (decls : Interpreter.Decls := []) : IO Unit := do
   match member observation "status" with
   | some (.str "success") | some (.str "trap") => pure ()
   | some (.str "unsupported") => if label == "target-run" then return else
@@ -629,7 +771,7 @@ def expectRun (label : String) (observation : Json) : IO Unit := do
     toolError s!"{label}: the answer has no `stack` array"
   -- A malformed value on the final stack is a tool failure, not a
   -- disagreement; a quotation is left for the comparison.
-  if let .error error := validateTerminalStack ((member observation "stack").getD .null) label then
+  if let .error error := validateTerminalStack ((member observation "stack").getD .null) label worlds decls then
     toolError error
   match member observation "status", member observation "trap" with
   | some (.str "success"), some .null => pure ()
@@ -638,7 +780,7 @@ def expectRun (label : String) (observation : Json) : IO Unit := do
   | _, _ => toolError s!"{label}: a trap with no fault name in `trap`"
   -- What the comparison reads, so that a malformed answer is a tool failure
   -- rather than a disagreement: from the VM and the reference a `trace`
-  -- array and a `world_observation`; from the VM and the target semantics a
+  -- array; from all three a `world_observation`; from the VM and the target semantics a
   -- `trap_subcode`; and the `cost` members each reports, as non-negative
   -- integers.
   let traced := label != "target-run"
@@ -650,14 +792,13 @@ def expectRun (label : String) (observation : Json) : IO Unit := do
       else (targetEventFields, ["cost", "kernel_cost"])
     if let .error error := validateTrace (member observation "trace") fields charges label then
       toolError error
-  if traced && (member observation "world_observation").isNone then
+  if (member observation "world_observation").isNone then
     toolError s!"{label}: the answer has no `world_observation`"
-  -- The world observation's form, `states` from both. Whether it shows an
-  -- effect is for the comparison.
-  if traced then
-    let world := (member observation "world_observation").getD .null
-    if !(hasExactly world ["states"] && ((member world "states").bind asArray?).isSome) then
-      toolError s!"{label}: the `world_observation` is not an object holding a `states` array"
+  -- The world observation's form, `states` from all three. What it holds is
+  -- for the comparison.
+  let world := (member observation "world_observation").getD .null
+  if !(hasExactly world ["states"] && ((member world "states").bind asArray?).isSome) then
+    toolError s!"{label}: the `world_observation` is not an object holding a `states` array"
   if label != "reference-run" then
     match member observation "trap_subcode" with
     | some (.str _) | some .null => pure ()

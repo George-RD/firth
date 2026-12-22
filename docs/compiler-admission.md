@@ -56,14 +56,29 @@ bounds"). The compiler applies the same limits after lowering and reports
 the VM would refuse to load; a program exactly at either bound compiles.
 It also refuses, with the same code, a program of more than 4096 words once
 compiled, which one that uses generic words at many types can reach, and one
-that takes more than 1 MiB (1,048,576 bytes) as the JSON sent to the VM. In
-practice size is met first, at about 2500 words of one literal each. It is not
-exact: the VM's limit is on the whole request, which also holds
-the entry's name, the fuel and the initial stack, so a program just under the
-bound can still be refused there as `input-too-large`
-(`todo.compiled-image-size-bound`).
-Separately, the `vm-run` JSON transport bounds request nesting at `3 * 32 + 8`
-levels, chosen so that it admits every structure the decoder admits. A
+whose image takes more than 1 MiB (1,048,576 bytes), which is the VM's own
+bound on it. A `vm-run` request, which `firth run --entry` and `firth test`
+use, is bounded at 1 MiB too, and is larger than the image: it is JSON, and
+also holds the entry's name, the fuel and the initial stack. So the VM can
+refuse a compiled program there as `input-too-large`
+(`todo.compiled-image-size-bound`). `firth run` of a program that takes the
+`World` hands over the image and has no such request.
+A data type is bounded in the same way: the type in a primitive's name nests
+at most 32 deep and the type of a literal 33, and the compiler reports
+`firth.compile.type-too-deep` past either, for a request as for a program
+lowered directly.
+A program that declares types carries them in the request's optional member
+`types`, and the compiler refuses a set that breaks a rule of
+`dec.declared-data`, and a key, a literal or a word type that names a type the
+set does not have. It writes the set to the image sorted by name. With a bound
+source the member must be what the source declares.
+A value of a recursive type can nest deeper than its type: a literal nests at
+most 256 levels, a sequence counting one and a value of a declared type two,
+and the compiler reports `firth.compile.target-bound-exceeded` past that.
+Separately, the `vm-run` JSON transport bounds request nesting at
+`3 * 32 + 8 + 256 + 2` levels, the 256 for a literal's own nesting and the 2 for
+a text in it that is not UTF-8 (`{"bytes": [...]}`), chosen so that it admits
+every structure the decoder admits. A
 quotation nested beyond the decoder's 32 levels is therefore refused by
 whichever of the two sees it first, with `depth-limit` from the transport or
 `nesting-limit` from the decoder depending on the operands it carries. That

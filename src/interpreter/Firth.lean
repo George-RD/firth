@@ -1,9 +1,10 @@
+import Firth.Data
 import Firth.World
 import Firth.Interpreter
 import Firth.OracleAdapter
-import Firth.Registries
+import Firth.Primitives
 import Firth.KernelMetatheory
 import Firth.Progress
+import Firth.PrimitiveSafety
 import Firth.CostInvariance
 import Firth.ProgramLogic
-import Firth.RegistryProgress

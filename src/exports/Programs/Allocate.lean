@@ -10,7 +10,7 @@ compiler accepted, and `bodyDigest` is the `body_digest` of that program in the
 VM image. `FirthExportsTest` lowers every `body` again and fails unless it
 hashes to `bodyDigest`.
 
-`dictionary`, `Firth.Logic.int64Gamma` and `defaultCosts` are exactly what the
+`dictionary`, `standardGamma` and `defaultCosts` are exactly what the
 reference runner executes these words with.
 -/
 
@@ -113,7 +113,7 @@ namespace «core.min-int»
 def body : Program :=
   .cons (.pick 1) <|
   .cons (.pick 1) <|
-  .cons (.prim "<") <|
+  .cons (.prim (.cmp .lt)) <|
   .cons (.roll 2) <|
   .cons .quote <|
   .cons (.quotation (.empty)) <|
@@ -127,7 +127,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `core.min-int`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "6dd6b263c5211d933884bec5c5ec6e5db718daa97fd1687a1a96d5f5dfc7c82f"
+def bodyDigest : String := "21569208c251a39273c0926881bb147dfb3eeec70c131f670c8111dd47898bee"
 
 /-- The erased word type the image records for `core.min-int`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"
@@ -140,7 +140,7 @@ namespace «core.max-int»
 def body : Program :=
   .cons (.pick 1) <|
   .cons (.pick 1) <|
-  .cons (.prim "<") <|
+  .cons (.prim (.cmp .lt)) <|
   .cons .swap <|
   .cons .quote <|
   .cons (.quotation (.empty)) <|
@@ -154,7 +154,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `core.max-int`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "38be2d70291a51270e08587f89a198750594e08dec0d7cbfcdf0cf3be4364a53"
+def bodyDigest : String := "383fb18c792fc081587d6730eae4fcccdf4c3682f0c3df4b943595ddbca37b81"
 
 /-- The erased word type the image records for `core.max-int`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"
@@ -189,14 +189,14 @@ def body : Program :=
   .cons (.word "core.min-int") <|
   .cons .dup <|
   .cons (.quotation (
-    .cons (.prim "-") <|
+    .cons (.prim (.int .sub)) <|
     .empty)) <|
   .cons .dip <|
   .empty
 
 /-- The image's `body_digest` for `allocate-partial`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "c3d91659c753a5d4d520919c27773ab06eebc05745e744bb77bcbb8185e80622"
+def bodyDigest : String := "db8d33db69f62c05622a21f8f167c3849927f96f0cbf18298106334574885fda"
 
 /-- The erased word type the image records for `allocate-partial`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many,v1:Int^many)"
@@ -209,7 +209,7 @@ namespace «allocate-whole»
 def body : Program :=
   .cons (.word "over") <|
   .cons (.word "over") <|
-  .cons (.prim "<") <|
+  .cons (.prim (.cmp .lt)) <|
   .cons (.quotation (
     .cons .drop <|
     .cons (.lit (.int 0)) <|
@@ -217,7 +217,7 @@ def body : Program :=
   .cons (.quotation (
     .cons .dup <|
     .cons (.quotation (
-      .cons (.prim "-") <|
+      .cons (.prim (.int .sub)) <|
       .empty)) <|
     .cons .dip <|
     .empty)) <|
@@ -226,7 +226,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `allocate-whole`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "1d00b4ab748cc6ba1e385743a9e76faa7f1b62ac1437c146d71bb91bf6913b6d"
+def bodyDigest : String := "39fe66368a4665076f7bb750a13782b0d80c13bdf97b361b6b0070d0755b168c"
 
 /-- The erased word type the image records for `allocate-whole`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many,v1:Int^many)"
@@ -239,7 +239,7 @@ namespace «reason»
 def body : Program :=
   .cons .swap <|
   .cons (.word "over") <|
-  .cons (.prim "=") <|
+  .cons (.prim (.eq .int)) <|
   .cons (.quotation (
     .cons .drop <|
     .cons .drop <|
@@ -248,11 +248,11 @@ def body : Program :=
   .cons (.quotation (
     .cons .dup <|
     .cons (.lit (.int 0)) <|
-    .cons (.prim "=") <|
+    .cons (.prim (.eq .int)) <|
     .cons (.quotation (
       .cons .drop <|
       .cons (.lit (.int 0)) <|
-      .cons (.prim "=") <|
+      .cons (.prim (.eq .int)) <|
       .cons (.quotation (
         .cons (.lit (.int 2)) <|
         .empty)) <|
@@ -273,7 +273,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `reason`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "8ab62ad01cc07850241b21d033593e03a654ed18d5b6f32198cad4b5307d74ca"
+def bodyDigest : String := "534df8f99ed7d3bc8c623221dbc5257e046937311704e36c1bfebf5c3fbe2c1e"
 
 /-- The erased word type the image records for `reason`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)"

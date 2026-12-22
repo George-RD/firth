@@ -1,6 +1,7 @@
 import Lean.Data.Json
 import agent.Firth.Agent.ElaboratorDiagnostics
 import agent.Firth.Agent.JsonMembers
+import agent.Firth.Agent.DataJson
 import agent.Firth.Agent.WorldJson
 import compiler.Firth.Digest
 
@@ -22,10 +23,7 @@ Failure emits the versioned diagnostic envelopes of
 already sorts them. Nothing here prints a Lean representation.
 
 The manifest's `[gamma]` primitives are resolved into the elaborator's
-environments, so a source using `prim +` elaborates. `send` is declared with
-its `World`-threading effect for the same reason: the language has it, and the
-compiler refusing to lower it is a separate, honest fact about the v0.1
-target.
+environments, so a source using `prim +` or `prim io.write-out` elaborates.
 -/
 
 namespace Firth.Agent.Elaborate
@@ -38,7 +36,7 @@ open Firth.Elaborator.StackEffect
 def languageVersion : String := "0.1"
 
 /-- The `Gamma` version this adapter speaks. -/
-def gammaVersion : String := "0.12"
+def gammaVersion : String := "0.15"
 
 private def err (message : String) : Except String α := .error message
 
@@ -132,14 +130,19 @@ private def surfaceUsage : Firth.Interpreter.Usage → AUsage
   | .many => .many
   | .linear => .linear
 
-private def surfaceBase (usage : AUsage) : Firth.Interpreter.BaseType → AType
+def surfaceData (usage : AUsage) : Firth.Interpreter.DataType → AType
   | .int => .con "Int" [] usage
   | .bool => .con "Bool" [] usage
   | .unit => .con "Unit" [] usage
-  | .world => .con "World" [] usage
-  | .intSeq => .seq .int usage
-  | .boolSeq => .seq .bool usage
   | .text => .con "Text" [] usage
+  | .seq element => .seq (surfaceData .many element) usage
+  | .named name => .con name [] usage
+
+/-- The checker's type for a base type of the kernel. A declared type has its
+canonical name, its arguments being part of it. -/
+def surfaceBase (usage : AUsage) : Firth.Interpreter.BaseType → AType
+  | .data type => surfaceData usage type
+  | .world => .con "World" [] usage
 
 mutual
   /-- A kernel stack type in surface terms. -/
@@ -157,66 +160,53 @@ private def erasureUsage : Firth.Interpreter.Usage → Usage
   | .many => .many
   | .linear => .linear
 
+/-- The ownership class of each value on a kernel stack type, top first: the
+order the erasure reads a signature in, as `Pipeline` gives it a word's. -/
 private def stackUsages : Firth.Interpreter.StackType → List Usage
   | .row _ => []
   | .snoc rest (.base _ usage) | .snoc rest (.quotation _ _ usage) =>
-      stackUsages rest ++ [erasureUsage usage]
+      erasureUsage usage :: stackUsages rest
 
-/-- The kernel primitive a surface primitive names, as `defaultGamma` defines
+/-- The kernel primitive a surface primitive names, as `standardGamma` defines
 it. `surfacePrimitives` is the one table all hosts read. -/
 private def kernelSpec (name : String) : Option Firth.Interpreter.PrimitiveSpec :=
-  (Firth.Interpreter.kernelPrimitive name).bind Firth.Interpreter.defaultGamma.primitive
-
-/-- The scheme `worldPrimitiveSchemes` gives a primitive outside the kernel. -/
-private def worldScheme (name : String) : Option Scheme :=
-  (worldPrimitiveSchemes.find? (·.1 == name)).map (·.2)
-
-private def schemeUsage : AUsage → Option Usage
-  | .many => some .many
-  | .linear => some .linear
-  | _ => none
-
-/-- The ownership class of each value a closed scheme stack holds, bottom
-first. A scheme with an unsolved usage has none. -/
-private def schemeUsages : AStack → Option (List Usage)
-  | .empty | .row _ => some []
-  | .snoc rest value => return (← schemeUsages rest) ++ [← schemeUsage value.usage]
+  (Firth.Interpreter.standardGamma []).primitive (.ofSurface name)
 
 /-- The row a kernel stack type sits on. -/
 private def stackRow : Firth.Interpreter.StackType → String
   | .row name => name
   | .snoc rest _ => stackRow rest
 
-/-- The row a scheme stack sits on, `none` for a closed stack. -/
-private def schemeRow : AStack → Option Row
-  | .empty => none
-  | .row tail => some tail
-  | .snoc rest _ => schemeRow rest
-
 /-- The manifest's `[gamma.primitive]` table, as the elaborator's erasure
 signature: the ownership classes, and whether the rest of the stack is kept. -/
 def gammaErasure : EffectEnv :=
-  { primitive := fun name =>
-      match kernelSpec name with
-      | some spec => some { input := stackUsages spec.input, output := stackUsages spec.output
-                            rowPreserving := stackRow spec.input == stackRow spec.output }
-      | none => (worldScheme name).bind fun scheme => do
-          pure { input := ← schemeUsages scheme.input, output := ← schemeUsages scheme.output
-                 rowPreserving := schemeRow scheme.input == schemeRow scheme.output } }
+  { primitive := fun name => (kernelSpec name).map fun spec =>
+      { input := stackUsages spec.input, output := stackUsages spec.output
+        rowPreserving := stackRow spec.input == stackRow spec.output } }
 
-/-- The same table as a typing scheme, read from `defaultGamma` for every
-surface primitive and from `worldPrimitiveSchemes` for the rest. A stack
-effect may declare only the types `sourceTypeTable` gives, which the tests
-check are exactly the `sourceTypes`. -/
+private def specScheme (spec : Firth.Interpreter.PrimitiveSpec) : Scheme :=
+  { rowVariables := ["ρ"]
+    input := surfaceStack spec.input
+    output := surfaceStack spec.output }
+
+/-- The same table as a typing scheme, read from `standardGamma` for every
+surface primitive. A stack effect may declare only the types `sourceTypeTable`
+gives, which the tests check are exactly the `sourceTypes`. -/
 def gammaTyping : Env :=
   { typeInfo := some sourceTypeTable
     literal := defaultLiteralType
-    primitive := fun name =>
-      match kernelSpec name with
-      | some spec => some { rowVariables := ["ρ"]
-                            input := surfaceStack spec.input
-                            output := surfaceStack spec.output }
-      | none => worldScheme name }
+    primitive := fun name => (kernelSpec name).map specScheme }
+
+/-- `gammaTyping` for a kernel program, which may also name a key no source
+name stands for, by its spelling (`seq.at[Text]`). The compiler rechecks
+kernel programs with it, so it types every key of `standardGamma`, and a
+literal, at the types the program declares. -/
+def kernelTyping (decls : Firth.Interpreter.Decls) : Env :=
+  { gammaTyping with
+    literal := literalTypeUnder decls
+    primitive := fun name => (gammaTyping.primitive name).orElse fun _ =>
+      ((Firth.Interpreter.PrimKey.parse name).bind
+        (Firth.Interpreter.standardGamma decls).primitive).map specScheme }
 
 /-- A `find?` by key succeeds exactly when the key is listed. -/
 private theorem find?_key_isSome {β : Type} (table : List (String × β)) (name : String) :
@@ -224,67 +214,35 @@ private theorem find?_key_isSome {β : Type} (table : List (String × β)) (name
   rw [Bool.eq_iff_iff]
   simp [List.find?_isSome]
 
-/-- Every surface primitive's kernel name has a `defaultGamma` entry. -/
+/-- Every surface primitive's key has a `standardGamma` entry. -/
 private theorem surface_primitives_specified :
     ∀ entry ∈ Firth.Interpreter.surfacePrimitives,
-      (Firth.Interpreter.defaultGamma.primitive entry.2).isSome = true := by
+      ((Firth.Interpreter.standardGamma []).primitive entry.2).isSome = true := by
   decide
 
 private theorem kernelSpec_isSome (name : String) :
     (kernelSpec name).isSome =
       (Firth.Interpreter.surfacePrimitives.map (·.1)).contains name := by
   rw [← find?_key_isSome]
-  unfold kernelSpec Firth.Interpreter.kernelPrimitive
+  unfold kernelSpec Firth.Interpreter.PrimKey.ofSurface
   cases found : Firth.Interpreter.surfacePrimitives.find? (·.1 == name) with
   | none => rfl
   | some entry =>
       simpa using surface_primitives_specified entry (List.mem_of_find?_eq_some found)
 
-private theorem worldScheme_isSome (name : String) :
-    (worldScheme name).isSome = worldPrimitives.contains name := by
-  unfold worldScheme
-  rw [Option.isSome_map, find?_key_isSome, worldPrimitiveSchemes_names]
-
-/-- Every scheme in `worldPrimitiveSchemes` is closed, so its erasure
-signature exists. -/
-private theorem world_schemes_closed :
-    ∀ entry ∈ worldPrimitiveSchemes,
-      (schemeUsages entry.2.input).isSome = true ∧ (schemeUsages entry.2.output).isSome = true := by
-  decide
-
 /-- `gammaTyping` gives a signature to exactly the `languagePrimitives`, the
 list checker hints print, for every name. A primitive special-cased in
-`gammaTyping` instead of added to `surfacePrimitives` or
-`worldPrimitiveSchemes` breaks this theorem. -/
+`gammaTyping` instead of added to `surfacePrimitives` breaks this theorem. -/
 theorem gammaTyping_primitive_isSome (name : String) :
     (gammaTyping.primitive name).isSome = languagePrimitives.contains name := by
-  unfold languagePrimitives
-  rw [List.contains_append, ← kernelSpec_isSome, ← worldScheme_isSome]
-  simp only [gammaTyping]
-  cases kernelSpec name <;> simp
+  rw [languagePrimitives, ← kernelSpec_isSome]
+  exact Option.isSome_map
 
-/-- The same for `gammaErasure`, whose World signatures are derived from the
-schemes in the table. -/
+/-- The same for `gammaErasure`. -/
 theorem gammaErasure_primitive_isSome (name : String) :
     (gammaErasure.primitive name).isSome = languagePrimitives.contains name := by
-  unfold languagePrimitives
-  rw [List.contains_append, ← kernelSpec_isSome, ← worldScheme_isSome]
-  simp only [gammaErasure]
-  cases kernelSpec name with
-  | some _ => simp
-  | none =>
-      cases found : worldScheme name with
-      | none => simp
-      | some scheme =>
-          have listed : (name, scheme) ∈ worldPrimitiveSchemes := by
-            unfold worldScheme at found
-            obtain ⟨entry, hFind, hEntry⟩ := Option.map_eq_some_iff.mp found
-            have := List.mem_of_find?_eq_some hFind
-            have hName : entry.1 = name := by simpa using List.find?_some hFind
-            cases entry; subst hEntry; simp_all
-          obtain ⟨hIn, hOut⟩ := world_schemes_closed _ listed
-          cases hi : schemeUsages scheme.input <;> cases ho : schemeUsages scheme.output <;>
-            simp_all
+  rw [languagePrimitives, ← kernelSpec_isSome]
+  exact Option.isSome_map
 
 private def quote (value : String) : String := (Json.str value).compress
 
@@ -307,7 +265,7 @@ mutual
     | .cons head tail => atomJson head :: atomsJson tail
 
   private def atomJson : Firth.Interpreter.Atom → String
-    | .lit value => obj [("kind", quote "lit"), ("value", literalJson value)]
+    | .lit value => obj [("kind", quote "lit"), ("value", (Firth.Agent.literalJson [] value).compress)]
     | .push value => obj [("kind", quote "push"), ("value", valueJson value)]
     | .quotation body => obj [("kind", quote "quotation"), ("body", programJson body)]
     | .dup => obj [("kind", quote "dup")]
@@ -321,19 +279,10 @@ mutual
     | .quote => obj [("kind", quote "quote")]
     | .ifThenElse => obj [("kind", quote "if")]
     | .word name => obj [("kind", quote "word"), ("name", quote name)]
-    | .prim name => obj [("kind", quote "prim"), ("name", quote name)]
-
-  private def literalJson : Firth.Interpreter.Literal → String
-    | .int value => obj [("type", quote "int"), ("value", toString value)]
-    | .bool value => obj [("type", quote "bool"), ("value", if value then "true" else "false")]
-    | .unit => obj [("type", quote "unit")]
-    | .intSeq values => obj [("type", quote "seq-int"), ("value", arr (values.map toString))]
-    | .boolSeq values => obj [("type", quote "seq-bool"),
-        ("value", arr (values.map fun value => if value then "true" else "false"))]
-    | .text bytes => obj [("type", quote "text"), ("value", (Firth.Agent.textJson bytes).compress)]
+    | .prim key => obj [("kind", quote "prim"), ("name", quote key.render)]
 
   private def valueJson : Firth.Interpreter.Value → String
-    | .literal value => obj [("kind", quote "literal"), ("literal", literalJson value)]
+    | .literal value => obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson [] value).compress)]
     | .quotation body usage =>
         obj [("kind", quote "quotation"), ("body", programJson body),
              ("usage", quote (match usage with | .many => "many" | .linear => "linear"))]
@@ -357,11 +306,11 @@ private def usageJson : AUsage → Except String String
 
 mutual
 
-  /-- A type with a legacy name is written as a `base` type of that name
-  (`AType.legacyName?`), which is what the compile request carries for it. -/
+  /-- A type constructor is written as a `base` type with its canonical spelling,
+  which every word type has for it (`dec.declared-data` section 3). -/
   private partial def typeJson : AType → Except String String
     | type@(.con _ _ usage) => do
-        let some name := type.legacyName?
+        let some name := canonicalType type
           | err s!"no target type for {renderType type}"
         pure (obj [("kind", quote "base"), ("name", quote name), ("usage", ← usageJson usage)])
     | .quotation input output usage => do
@@ -415,8 +364,11 @@ private def spansJson (program : KernelProgram) : String :=
 warning names that file's path, as a diagnostic does. -/
 private def warningsJson (source : Source) (word : CheckedWord) : List String :=
   word.warnings.map fun warning =>
-    obj [("word", quote word.name), ("code", quote warning.code),
-         ("source_path", quote source.path), ("range", spanJson warning.span)]
+    obj <| [("word", quote word.name), ("code", quote warning.code),
+         ("source_path", quote source.path), ("range", spanJson warning.span)] ++
+      -- For a local that hides a word: the word, and where it is defined.
+      (warning.hides.map fun hides => ("hides", obj [("local", quote hides.localName), ("word", quote hides.word),
+        ("source_path", quote (hides.source.getD source.path)), ("line", toString hides.line)])).toList
 
 /-- Renders a successful elaboration.
 

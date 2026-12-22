@@ -22,7 +22,7 @@ mutual
     | .pick depth => s!"pick{depth}"
     | .roll depth => s!"roll{depth}"
     | .dip => "dip"
-    | .prim name => "prim:" ++ name
+    | .prim name => "prim:" ++ name.render
     | .word name => "word:" ++ name
     | .quotation body => "[" ++ programShape body ++ "]"
     | .lit _ => "lit"
@@ -133,7 +133,7 @@ def main : IO Unit := do
   -- The first two swaps are the canonical bottom-to-top selections. A mutation
   -- that adds the old leading swap or chooses an older copy changes this list.
   let add ← parsed ": add ( a:Int^many b:Int^many -- r:Int^many ) locals { a b } { a b prim + } ;"
-  expectShapes add ["swap", "swap", "prim:+"]
+  expectShapes add ["swap", "swap", "prim:int.add"]
 
   let deepFocus ← parsed ": deep-focus ( a:Int^many b:Int^many c:Int^many -- ) locals { a b c } { a } ;"
   expectShapes deepFocus ["roll2", "swap", "drop", "swap", "drop"]
@@ -154,12 +154,12 @@ def main : IO Unit := do
   -- A later use of a local that is not on top copies it where it sits, so the
   -- value selected before it keeps its place: a b + b + is a + b + b.
   let reuse ← parsed ": reuse ( a:Int^many b:Int^many -- r:Int^many ) locals { a b } { a b prim + b prim + } ;"
-  expectShapes reuse ["swap", "pick1", "prim:+", "swap", "prim:+"]
+  expectShapes reuse ["swap", "pick1", "prim:int.add", "swap", "prim:int.add"]
 
   -- A quotation may use a local: the value is quoted and composed in.
   let captured ← parsed ": captured ( a:Int^many -- q:Quote^many ) locals { a } { [ a 1 prim + ] } ;"
   -- The quotation is closed over `a`: `a quote [ locals { a } { a 1 prim + } ] compose`.
-  expectShapes captured ["quote", "[lit,prim:+]", "compose"]
+  expectShapes captured ["quote", "[lit,prim:int.add]", "compose"]
 
   let quoted ← parsed ": quoted ( a:Int^many -- q:Quote^many ) locals { a } { [ 1 ] } ;"
   expectShapes quoted ["[lit]", "swap", "drop"]
@@ -187,7 +187,7 @@ def main : IO Unit := do
   -- An unused local lying between the values an operation takes is moved to
   -- the top first, and the operation runs beneath it: `1 prim +` adds to x.
   let interleaved ← parsed ": interleaved ( x:Int^many y:Int^many -- r:Int^many s:Int^many ) locals { a } { 1 prim + a } ;"
-  expectShapes interleaved ["lit", "swap", "[prim:+]", "dip"]
+  expectShapes interleaved ["lit", "swap", "[prim:int.add]", "dip"]
 
   let inferred ← parsed ": inferred ( -- ) [ 1 2 prim + ] ;"
   match erase arithmetic inferred.effect inferred.body with
@@ -243,12 +243,12 @@ def main : IO Unit := do
 
   -- Fixed kernel goldens transcribed from the normative focus, demand, cleanup,
   -- and quotation rules. None of these expected programs is produced by `erase`.
-  expectKernelAtoms add [.swap, .swap, .prim "+"]
+  expectKernelAtoms add [.swap, .swap, .prim (.int .add)]
   expectKernelAtoms deepFocus [.roll 2, .swap, .drop, .swap, .drop]
   expectKernelAtoms repeated [.dup, .pick 1, .roll 2]
   expectKernelAtoms shadow [.lit (.int 1), .drop, .swap, .swap, .drop]
   expectKernelAtoms inferred
-    [.quotation (atomProgram [.lit (.int 1), .lit (.int 2), .prim "+"])]
+    [.quotation (atomProgram [.lit (.int 1), .lit (.int 2), .prim (.int .add)])]
 
   -- Nested quotations may use a local: it is lifted out innermost first.
   let nested ← parsed ": nested ( a:Int^many -- q:Quote^many ) locals { a } { [ [ a ] ] } ;"

@@ -1,6 +1,6 @@
 ---
 node: firth.language.kernel
-status: open
+status: done
 created: 2026-12-21
 ---
 
@@ -20,8 +20,8 @@ those two no instrumented step exists for a primitive:
   under those two no trace they range over has a primitive step.
 
 The reference runner executes under `int64Gamma`, so S1's linearity claim does
-not yet reach the runs people make. The same will hold for the I/O primitives
-once they have surface names (`todo.world-io`, IO-4).
+not yet reach the runs people make. The same holds for the I/O primitives, whose
+surface names are `io.read-line` and so on.
 
 ## Acceptance criteria
 
@@ -33,6 +33,17 @@ once they have surface names (`todo.world-io`, IO-4).
   instantiated at `int64Gamma`, with no `sorry`.
 - A test shows the lift fails for a primitive whose delta copies a linear
   value, so the lift is not vacuous.
+
+## Progress
+
+- 22 December 2026: done with the primitive keys (`dec.primitive-keys`).
+  There is one registry, `standardGamma`, and `int64Gamma` is a name for it.
+  `DataPrim.tagLift` and `IoPrim.tagLift` prove the lift once for each shape
+  of primitive, `standardGamma_primitiveTagLift` for every key, the I/O
+  primitives included, and `standardGamma_trace_backward_adequacy`
+  instantiates the theorem. `FirthTest.lean` prints their axioms.
+  `copyWorld_has_no_lift` there shows the lift fails for a primitive that
+  copies the `World`.
 
 ## Traceability
 

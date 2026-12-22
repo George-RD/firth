@@ -51,11 +51,6 @@ fn lt_int(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     context.push_bool(left < right)
 }
 
-fn eq_int(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let (left, right) = pop_int_pair(context)?;
-    context.push_bool(left == right)
-}
-
 fn le_int(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let (left, right) = pop_int_pair(context)?;
     context.push_bool(left <= right)
@@ -88,496 +83,303 @@ fn not_bool(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     context.push_bool(!value)
 }
 
-/// The element at `index` of a sequence whose elements are `width` bytes
-/// wide. An index past the end is a primitive fault, never a default.
-fn element(bytes: &[u8], index: i64, width: usize) -> Result<&[u8], VmError> {
-    let index = usize::try_from(index).map_err(|_| VmError::PrimitiveFault)?;
-    let start = index.checked_mul(width).ok_or(VmError::PrimitiveFault)?;
-    let end = start.checked_add(width).ok_or(VmError::PrimitiveFault)?;
-    bytes.get(start..end).ok_or(VmError::PrimitiveFault)
+/// An index as a position. One that is negative, or past what an address can
+/// be, is a primitive fault, as one past the end is.
+fn position(index: i64) -> Result<usize, VmError> {
+    usize::try_from(index).map_err(|_| VmError::PrimitiveFault)
 }
 
-/// The same element of a sequence, writable. Faults exactly where `element`
-/// does.
-fn element_mut(bytes: &mut [u8], index: i64, width: usize) -> Result<&mut [u8], VmError> {
-    let index = usize::try_from(index).map_err(|_| VmError::PrimitiveFault)?;
-    let start = index.checked_mul(width).ok_or(VmError::PrimitiveFault)?;
-    let end = start.checked_add(width).ok_or(VmError::PrimitiveFault)?;
-    bytes.get_mut(start..end).ok_or(VmError::PrimitiveFault)
+/// `text.slice` and `seq.slice[T]`: the units from `start` up to but not
+/// including `end`. It is a primitive fault unless
+/// `0 <= start <= end <= length`.
+fn slice_run<T: Run>(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let end = context.pop_int()?;
+    let start = context.pop_int()?;
+    let value = context.pop_run::<T>()?;
+    let (start, end) = (position(start)?, position(end)?);
+    if start > end || end > value.len() {
+        return Err(VmError::PrimitiveFault);
+    }
+    let value = context.slice(value, start, end)?;
+    context.push_slot(T::slot(value))
 }
 
-fn int_seq_empty(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    context.push_primitive(SEQ_INT_TAG, Vec::new())
+/// `text.concat` and `seq.concat[T]`: the upper value at the end of the lower.
+fn concat_runs<T: Run>(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let right = context.pop_run::<T>()?;
+    let left = context.pop_run::<T>()?;
+    let mut joined = context.held_once(left, right.len())?;
+    only(&mut joined)?.append(&right)?;
+    context.push_slot(T::slot(joined))
 }
 
-fn int_seq_len(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let bytes = context.pop_primitive(SEQ_INT_TAG)?;
-    context.push_int(i64::try_from(bytes.len() / 8).map_err(|_| VmError::PrimitiveFault)?)
+/// `text.len` and `seq.len[T]`. A length past `i64` is a primitive fault, as
+/// the reference's is; no value the VM can hold has one.
+fn len_run<T: Run>(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let length = context.pop_run::<T>()?.len();
+    context.push_int(i64::try_from(length).map_err(|_| VmError::PrimitiveFault)?)
 }
 
-fn int_seq_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+/// The value inside a reference `held_once` gave.
+fn only<T>(value: &mut Rc<T>) -> Result<&mut T, VmError> {
+    Rc::get_mut(value).ok_or(VmError::PrimitiveFault)
+}
+
+/// The empty sequence of the element type its key names.
+fn seq_empty(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let PrimKey::Seq(_, element) = &context.definition.key else {
+        return Err(VmError::PrimitiveFault);
+    };
+    let empty = ProdSeq::empty(element);
+    context.push_slot(ProdSlot::Seq(Rc::new(empty)))
+}
+
+/// The item at an index, shared with the sequence it is in. An index past the
+/// end is a primitive fault, never a default.
+fn seq_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let index = context.pop_int()?;
-    let bytes = context.pop_primitive(SEQ_INT_TAG)?;
-    let mut word = [0u8; 8];
-    word.copy_from_slice(element(&bytes, index, 8)?);
-    context.push_int(i64::from_le_bytes(word))
+    let items = context.pop_run::<ProdSeq>()?;
+    let item = items.get(position(index)?).ok_or(VmError::PrimitiveFault)?;
+    // The sequence goes first, so that an item of one held once is held once.
+    drop(items);
+    context.push_slot(item)
 }
 
-fn int_seq_push(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let value = context.pop_int()?;
-    let mut bytes = context.pop_primitive(SEQ_INT_TAG)?;
-    reserve(&mut bytes, 8)?;
-    bytes.extend_from_slice(&value.to_le_bytes());
-    context.push_primitive(SEQ_INT_TAG, bytes)
+fn seq_push(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let item = context.pop_slot()?;
+    let items = context.pop_run::<ProdSeq>()?;
+    let mut items = context.held_once(items, 1)?;
+    only(&mut items)?.push(item)?;
+    context.push_slot(ProdSlot::Seq(items))
 }
 
-/// Replaces the element at an index, keeping the length. An index that is
-/// negative or past the end is a primitive fault, like `intSeqAt`.
-fn int_seq_set(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let value = context.pop_int()?;
+/// Replaces the item at an index, keeping the length. An index that is
+/// negative or past the end is a primitive fault, like `seq.at`.
+fn seq_set(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let item = context.pop_slot()?;
     let index = context.pop_int()?;
-    let mut bytes = context.pop_primitive(SEQ_INT_TAG)?;
-    element_mut(&mut bytes, index, 8)?.copy_from_slice(&value.to_le_bytes());
-    context.push_primitive(SEQ_INT_TAG, bytes)
+    let items = context.pop_run::<ProdSeq>()?;
+    let mut items = context.held_once(items, 0)?;
+    only(&mut items)?.set(position(index)?, item)?;
+    context.push_slot(ProdSlot::Seq(items))
 }
 
-fn bool_seq_empty(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    context.push_primitive(SEQ_BOOL_TAG, Vec::new())
+/// Whether two data values of one type are equal.
+fn data_eq(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let right = context.pop_slot()?;
+    let left = context.pop_slot()?;
+    context.push_bool(left.data_eq(&right))
 }
 
-fn bool_seq_len(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let bytes = context.pop_primitive(SEQ_BOOL_TAG)?;
-    context.push_int(i64::try_from(bytes.len()).map_err(|_| VmError::PrimitiveFault)?)
+/// `node.make[N,c]`: the value of case `c` of `N` with its operands as the
+/// fields, the last on top.
+fn node_make(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let definition = context.definition;
+    let (PrimKey::Node(_, _, case), [PrimitiveType::Data(DataType::Named(name))]) =
+        (&definition.key, definition.output.as_slice())
+    else {
+        return Err(VmError::PrimitiveFault);
+    };
+    context.make_node(Arc::clone(name), *case, definition.input.len())
 }
 
-fn bool_seq_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let index = context.pop_int()?;
-    let bytes = context.pop_primitive(SEQ_BOOL_TAG)?;
-    let byte = element(&bytes, index, 1)?[0];
-    context.push_bool(byte == 1)
+/// `node.case[N]`: the index of the case, from 0 in the order declared.
+fn node_case(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    context.push_case()
 }
 
-fn bool_seq_push(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let value = context.pop_bool()?;
-    let mut bytes = context.pop_primitive(SEQ_BOOL_TAG)?;
-    reserve(&mut bytes, 1)?;
-    bytes.push(u8::from(value));
-    context.push_primitive(SEQ_BOOL_TAG, bytes)
+/// `node.get[N,c,i]`: field `i` of a value of case `c`. A value of another
+/// case is a primitive fault.
+fn node_get(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let PrimKey::Node(NodeOp::Get(field), _, case) = context.definition.key else {
+        return Err(VmError::PrimitiveFault);
+    };
+    context.push_field(case, field as usize)
 }
 
-fn bool_seq_set(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let value = context.pop_bool()?;
-    let index = context.pop_int()?;
-    let mut bytes = context.pop_primitive(SEQ_BOOL_TAG)?;
-    element_mut(&mut bytes, index, 1)?[0] = u8::from(value);
-    context.push_primitive(SEQ_BOOL_TAG, bytes)
-}
-
-/// The number of bytes in a text. A length past `i64` is a primitive fault,
-/// as the reference's checked `text.len` is; no text the VM can hold has one.
-fn text_len(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let bytes = context.pop_primitive(TEXT_TAG)?;
-    context.push_int(i64::try_from(bytes.len()).map_err(|_| VmError::PrimitiveFault)?)
+/// `node.put[N,c,i]`: a value of case `c` with field `i` replaced. A value of
+/// another case is a primitive fault.
+fn node_put(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    let PrimKey::Node(NodeOp::Put(field), _, case) = context.definition.key else {
+        return Err(VmError::PrimitiveFault);
+    };
+    context.put_field(case, field as usize)
 }
 
 /// The byte at an index, from 0 to 255. An index that is negative or past the
-/// end is a primitive fault, like `intSeqAt`.
+/// end is a primitive fault, like `seq.at`.
 fn text_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let index = context.pop_int()?;
-    let bytes = context.pop_primitive(TEXT_TAG)?;
-    let byte = element(&bytes, index, 1)?[0];
+    let bytes = context.pop_run::<Vec<u8>>()?;
+    let byte = *bytes.get(position(index)?).ok_or(VmError::PrimitiveFault)?;
     context.push_int(i64::from(byte))
-}
-
-/// The bytes from `start` up to but not including `end`. It is a primitive
-/// fault unless `0 <= start <= end <= length`.
-fn text_slice(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let end = context.pop_int()?;
-    let start = context.pop_int()?;
-    let mut bytes = context.pop_primitive(TEXT_TAG)?;
-    let start = usize::try_from(start).map_err(|_| VmError::PrimitiveFault)?;
-    let end = usize::try_from(end).map_err(|_| VmError::PrimitiveFault)?;
-    if start > end || end > bytes.len() {
-        return Err(VmError::PrimitiveFault);
-    }
-    bytes.truncate(end);
-    bytes.drain(..start);
-    context.push_primitive(TEXT_TAG, bytes)
-}
-
-/// Pops two texts, `left` below `right`.
-fn pop_text_pair(context: &mut PrimitiveContext<'_>) -> Result<(Vec<u8>, Vec<u8>), VmError> {
-    let right = context.pop_primitive(TEXT_TAG)?;
-    let left = context.pop_primitive(TEXT_TAG)?;
-    Ok((left, right))
-}
-
-fn text_concat(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let (mut left, right) = pop_text_pair(context)?;
-    reserve(&mut left, right.len())?;
-    left.extend_from_slice(&right);
-    context.push_primitive(TEXT_TAG, left)
-}
-
-fn text_eq(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let (left, right) = pop_text_pair(context)?;
-    context.push_bool(left == right)
 }
 
 /// Bytewise lexicographic order: `[u8]` compares bytes as unsigned values and
 /// puts a proper prefix first.
 fn text_lt(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let (left, right) = pop_text_pair(context)?;
-    context.push_bool(left.as_slice() < right.as_slice())
+    let right = context.pop_run::<Vec<u8>>()?;
+    let left = context.pop_run::<Vec<u8>>()?;
+    context.push_bool(left < right)
 }
 
 /// The bytes of a text as a `Seq Int`, each from 0 to 255.
 fn text_to_bytes(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let bytes = context.pop_primitive(TEXT_TAG)?;
-    let size = bytes
-        .len()
-        .checked_mul(8)
-        .ok_or(VmError::AllocationFailure)?;
-    let mut sequence = Vec::new();
-    reserve(&mut sequence, size)?;
-    for byte in bytes {
-        sequence.extend_from_slice(&i64::from(byte).to_le_bytes());
-    }
-    context.push_primitive(SEQ_INT_TAG, sequence)
+    let bytes = context.pop_run::<Vec<u8>>()?;
+    let mut items = Vec::new();
+    reserve(&mut items, bytes.len())?;
+    items.extend(bytes.iter().map(|byte| i64::from(*byte)));
+    context.push_slot(ProdSlot::Seq(Rc::new(ProdSeq::Ints(items))))
 }
 
 /// The text whose bytes are the elements of a `Seq Int`. An element outside
 /// 0 to 255 is a primitive fault.
 fn text_from_bytes(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    let sequence = context.pop_primitive(SEQ_INT_TAG)?;
+    let items = context.pop_run::<ProdSeq>()?;
+    let ProdSeq::Ints(items) = &*items else {
+        return Err(VmError::TypeFault);
+    };
     let mut bytes = Vec::new();
-    reserve(&mut bytes, sequence.len() / 8)?;
-    for chunk in sequence.chunks_exact(8) {
-        let mut word = [0u8; 8];
-        word.copy_from_slice(chunk);
-        let value = i64::from_le_bytes(word);
-        bytes.push(u8::try_from(value).map_err(|_| VmError::PrimitiveFault)?);
+    reserve(&mut bytes, items.len())?;
+    for item in items {
+        bytes.push(u8::try_from(*item).map_err(|_| VmError::PrimitiveFault)?);
     }
-    context.push_primitive(TEXT_TAG, bytes)
+    context.push_slot(ProdSlot::Text(Rc::new(bytes)))
+}
+
+/// A primitive that costs one unit, as every primitive does.
+fn definition(
+    key: PrimKey,
+    body: PrimitiveBody,
+    input: &[PrimitiveType],
+    output: &[PrimitiveType],
+) -> PrimitiveDefinition {
+    PrimitiveDefinition {
+        key,
+        cost: 1,
+        body,
+        input: input.to_vec(),
+        output: output.to_vec(),
+    }
+}
+
+/// The operations on a value of a declared type, for the cases and the fields
+/// it has.
+fn node_family(key: &PrimKey, types: &Declarations) -> Option<PrimitiveDefinition> {
+    let (PrimKey::Node(_, name, _) | PrimKey::CaseOf(name)) = key else {
+        return None;
+    };
+    let node = PrimitiveType::Data(DataType::Named(Arc::from(name.as_str())));
+    let pure = |handler: PrimitiveHandler, input: &[PrimitiveType], output: PrimitiveType| {
+        definition(key.clone(), PrimitiveBody::Pure(handler), input, &[output])
+    };
+    let PrimKey::Node(op, _, case) = key else {
+        types.cases(name)?;
+        return Some(pure(node_case, &[node], PrimitiveType::Data(DataType::Int)));
+    };
+    let fields = types.fields(name, *case)?;
+    let field = |index: u32| {
+        let (_, data_type) = fields.get(index as usize)?;
+        Some(PrimitiveType::Data(data_type.clone()))
+    };
+    Some(match op {
+        NodeOp::Make => {
+            let input: Vec<_> = fields
+                .iter()
+                .map(|(_, data_type)| PrimitiveType::Data(data_type.clone()))
+                .collect();
+            pure(node_make, &input, node)
+        }
+        NodeOp::Get(index) => pure(node_get, &[node], field(*index)?),
+        NodeOp::Put(index) => pure(node_put, &[node.clone(), field(*index)?], node),
+    })
+}
+
+/// The primitives that exist at every known type: `eq[T]`, the seven
+/// operations of a sequence of `T`, and those of a declared type.
+fn data_family(key: &PrimKey, types: &Declarations) -> Option<PrimitiveDefinition> {
+    const INT: PrimitiveType = PrimitiveType::Data(DataType::Int);
+    let (PrimKey::Eq(data_type) | PrimKey::Seq(_, data_type)) = key else {
+        return node_family(key, types);
+    };
+    // The same bound as a key read from its spelling has.
+    if !types.covers(data_type) || data_type.nesting() > MAX_TYPE_NESTING {
+        return None;
+    }
+    let item = PrimitiveType::Data(data_type.clone());
+    let seq = PrimitiveType::Data(DataType::Seq(Arc::new(data_type.clone())));
+    let pure = |handler: PrimitiveHandler, input: &[PrimitiveType], output: PrimitiveType| {
+        definition(key.clone(), PrimitiveBody::Pure(handler), input, &[output])
+    };
+    Some(match key {
+        PrimKey::Seq(op, _) => match op {
+            SeqOp::Empty => pure(seq_empty, &[], seq),
+            SeqOp::Len => pure(len_run::<ProdSeq>, &[seq], INT),
+            SeqOp::At => pure(seq_at, &[seq, INT], item),
+            SeqOp::Set => pure(seq_set, &[seq.clone(), INT, item], seq),
+            SeqOp::Push => pure(seq_push, &[seq.clone(), item], seq),
+            SeqOp::Slice => pure(slice_run::<ProdSeq>, &[seq.clone(), INT, INT], seq),
+            SeqOp::Concat => pure(concat_runs::<ProdSeq>, &[seq.clone(), seq.clone()], seq),
+        },
+        _ => pure(
+            data_eq,
+            &[item.clone(), item],
+            PrimitiveType::Data(DataType::Bool),
+        ),
+    })
 }
 
 pub fn default_registry() -> PrimitiveRegistry {
+    use PrimitiveType::World;
+    const INT: PrimitiveType = PrimitiveType::Data(DataType::Int);
+    const BOOL: PrimitiveType = PrimitiveType::Data(DataType::Bool);
+    const TEXT: PrimitiveType = PrimitiveType::Data(DataType::Text);
+    let ints = PrimitiveType::Data(DataType::Seq(Arc::new(DataType::Int)));
+    let pure = |key, handler: PrimitiveHandler, input: &[PrimitiveType], output| {
+        definition(key, PrimitiveBody::Pure(handler), input, &[output])
+    };
+    let arithmetic = |op, handler| pure(PrimKey::Int(op), handler, &[INT, INT], INT);
+    let comparison = |op, handler| pure(PrimKey::Cmp(op), handler, &[INT, INT], BOOL);
+    let logic =
+        |op, handler, input: &[PrimitiveType]| pure(PrimKey::Bool(op), handler, input, BOOL);
+    let text = |op, handler, input: &[PrimitiveType], output| {
+        pure(PrimKey::Text(op), handler, input, output)
+    };
+    let io = |op, input: &[PrimitiveType], output: &[PrimitiveType]| {
+        definition(PrimKey::Io(op), PrimitiveBody::Io(op), input, output)
+    };
     PrimitiveRegistry {
         version: GAMMA_VERSION,
-        opaque_tags: &[(LINEAR_TAG, Usage::Linear)],
+        value_tags: &[(LINEAR_TAG, Usage::Linear)],
+        family: data_family,
         definitions: vec![
-            PrimitiveDefinition {
-                name: "addInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(add_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "subInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(sub_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "mulInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(mul_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "ltInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(lt_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "eqInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(eq_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "leInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(le_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "gtInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(gt_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "geInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(ge_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "divInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(div_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "modInt",
-                cost: 1,
-                body: PrimitiveBody::Pure(mod_int),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "andBool",
-                cost: 1,
-                body: PrimitiveBody::Pure(and_bool),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "orBool",
-                cost: 1,
-                body: PrimitiveBody::Pure(or_bool),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "notBool",
-                cost: 1,
-                body: PrimitiveBody::Pure(not_bool),
-                input: &[Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "intSeqEmpty",
-                cost: 1,
-                body: PrimitiveBody::Pure(int_seq_empty),
-                input: &[],
-                output: &[Usage::Many],
-                value_tags: &[(SEQ_INT_TAG, Usage::Many)],
-            },
-            PrimitiveDefinition {
-                name: "intSeqLen",
-                cost: 1,
-                body: PrimitiveBody::Pure(int_seq_len),
-                input: &[Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "intSeqAt",
-                cost: 1,
-                body: PrimitiveBody::Pure(int_seq_at),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "intSeqPush",
-                cost: 1,
-                body: PrimitiveBody::Pure(int_seq_push),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "intSeqSet",
-                cost: 1,
-                body: PrimitiveBody::Pure(int_seq_set),
-                input: &[Usage::Many, Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "boolSeqEmpty",
-                cost: 1,
-                body: PrimitiveBody::Pure(bool_seq_empty),
-                input: &[],
-                output: &[Usage::Many],
-                value_tags: &[(SEQ_BOOL_TAG, Usage::Many)],
-            },
-            PrimitiveDefinition {
-                name: "boolSeqLen",
-                cost: 1,
-                body: PrimitiveBody::Pure(bool_seq_len),
-                input: &[Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "boolSeqAt",
-                cost: 1,
-                body: PrimitiveBody::Pure(bool_seq_at),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "boolSeqPush",
-                cost: 1,
-                body: PrimitiveBody::Pure(bool_seq_push),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "boolSeqSet",
-                cost: 1,
-                body: PrimitiveBody::Pure(bool_seq_set),
-                input: &[Usage::Many, Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "textLen",
-                cost: 1,
-                body: PrimitiveBody::Pure(text_len),
-                input: &[Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[(TEXT_TAG, Usage::Many)],
-            },
-            PrimitiveDefinition {
-                name: "textAt",
-                cost: 1,
-                body: PrimitiveBody::Pure(text_at),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "textSlice",
-                cost: 1,
-                body: PrimitiveBody::Pure(text_slice),
-                input: &[Usage::Many, Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "textConcat",
-                cost: 1,
-                body: PrimitiveBody::Pure(text_concat),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "textEq",
-                cost: 1,
-                body: PrimitiveBody::Pure(text_eq),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "textLt",
-                cost: 1,
-                body: PrimitiveBody::Pure(text_lt),
-                input: &[Usage::Many, Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "textToBytes",
-                cost: 1,
-                body: PrimitiveBody::Pure(text_to_bytes),
-                input: &[Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "textFromBytes",
-                cost: 1,
-                body: PrimitiveBody::Pure(text_from_bytes),
-                input: &[Usage::Many],
-                output: &[Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "ioReadLine",
-                cost: 1,
-                body: PrimitiveBody::Io(IoOp::ReadLine),
-                input: &[Usage::Linear],
-                output: &[Usage::Linear, Usage::Many, Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "ioReadAll",
-                cost: 1,
-                body: PrimitiveBody::Io(IoOp::ReadAll),
-                input: &[Usage::Linear],
-                output: &[Usage::Linear, Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "ioWriteOut",
-                cost: 1,
-                body: PrimitiveBody::Io(IoOp::WriteOut),
-                input: &[Usage::Linear, Usage::Many],
-                output: &[Usage::Linear],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "ioWriteErr",
-                cost: 1,
-                body: PrimitiveBody::Io(IoOp::WriteErr),
-                input: &[Usage::Linear, Usage::Many],
-                output: &[Usage::Linear],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "ioArgCount",
-                cost: 1,
-                body: PrimitiveBody::Io(IoOp::ArgCount),
-                input: &[Usage::Linear],
-                output: &[Usage::Linear, Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "ioArg",
-                cost: 1,
-                body: PrimitiveBody::Io(IoOp::Arg),
-                input: &[Usage::Linear, Usage::Many],
-                output: &[Usage::Linear, Usage::Many, Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "ioReadFile",
-                cost: 1,
-                body: PrimitiveBody::Io(IoOp::ReadFile),
-                input: &[Usage::Linear, Usage::Many],
-                output: &[Usage::Linear, Usage::Many, Usage::Many],
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "ioWriteFile",
-                cost: 1,
-                body: PrimitiveBody::Io(IoOp::WriteFile),
-                input: &[Usage::Linear, Usage::Many, Usage::Many],
-                output: &[Usage::Linear, Usage::Many],
-                value_tags: &[],
-            },
+            arithmetic(IntOp::Add, add_int),
+            arithmetic(IntOp::Sub, sub_int),
+            arithmetic(IntOp::Mul, mul_int),
+            arithmetic(IntOp::Div, div_int),
+            arithmetic(IntOp::Mod, mod_int),
+            comparison(CmpOp::Lt, lt_int),
+            comparison(CmpOp::Le, le_int),
+            comparison(CmpOp::Gt, gt_int),
+            comparison(CmpOp::Ge, ge_int),
+            logic(BoolOp::And, and_bool, &[BOOL, BOOL]),
+            logic(BoolOp::Or, or_bool, &[BOOL, BOOL]),
+            logic(BoolOp::Not, not_bool, &[BOOL]),
+            text(TextOp::Len, len_run::<Vec<u8>>, &[TEXT], INT),
+            text(TextOp::At, text_at, &[TEXT, INT], INT),
+            text(TextOp::Slice, slice_run::<Vec<u8>>, &[TEXT, INT, INT], TEXT),
+            text(TextOp::Concat, concat_runs::<Vec<u8>>, &[TEXT, TEXT], TEXT),
+            text(TextOp::Lt, text_lt, &[TEXT, TEXT], BOOL),
+            text(TextOp::ToBytes, text_to_bytes, &[TEXT], ints.clone()),
+            text(TextOp::FromBytes, text_from_bytes, &[ints], TEXT),
+            io(IoOp::ReadLine, &[World], &[World, TEXT, BOOL]),
+            io(IoOp::ReadAll, &[World], &[World, TEXT]),
+            io(IoOp::WriteOut, &[World, TEXT], &[World]),
+            io(IoOp::WriteErr, &[World, TEXT], &[World]),
+            io(IoOp::ArgCount, &[World], &[World, INT]),
+            io(IoOp::Arg, &[World, INT], &[World, TEXT, BOOL]),
+            io(IoOp::ReadFile, &[World, TEXT], &[World, TEXT, BOOL]),
+            io(IoOp::WriteFile, &[World, TEXT, TEXT], &[World, BOOL]),
         ],
     }
 }
@@ -596,7 +398,8 @@ pub fn decode(bytes: &[u8]) -> Result<Image, VmError> {
     if gamma_version != GAMMA_VERSION {
         return Err(VmError::UnsupportedGamma(gamma_version));
     }
-    let words = reader.vector(|reader| decode_word(reader))?;
+    let types = Declarations::decode(&mut reader)?;
+    let words = reader.vector(|reader| decode_word(reader, &types))?;
     for pair in words.windows(2) {
         if pair[0].name.as_bytes() >= pair[1].name.as_bytes() {
             return Err(if pair[0].name == pair[1].name {
@@ -614,6 +417,7 @@ pub fn decode(bytes: &[u8]) -> Result<Image, VmError> {
                 format_version,
                 image_version,
                 gamma_version,
+                &types,
                 &dictionary_digest,
             ))
     {
@@ -626,6 +430,7 @@ pub fn decode(bytes: &[u8]) -> Result<Image, VmError> {
         format_version,
         image_version,
         gamma_version,
+        types,
         words,
         dictionary_digest,
         image_digest,

@@ -1,4 +1,4 @@
-import Firth.Interpreter
+import Firth.Primitives
 import compiler.Firth.Target
 import compiler.Firth.WordType
 import agent.Firth.Agent.ElaborateAdapter
@@ -12,14 +12,13 @@ and nothing else: concatenation lowers by concatenating, an empty program
 lowers to an empty sequence, and every atom maps to the single instruction
 sequence the table names.
 
-Three things the table cannot cover are refused rather than approximated,
+Two things the table cannot cover are refused rather than approximated,
 because the alternative is putting a claim into an image that the checked
 program never made:
 
-* the `unit` literal, which has no value in the v0.1 target algebra (§2);
 * a `World` value pushed as data, since the frozen kernel says the token
   compiles to nothing and it is never a target value;
-* a primitive with no entry in the target registry.
+* a primitive with no entry in `standardGamma`.
 
 Two more refusals keep a lowered program inside what the VM will load. A
 code vector longer than `Target.maxInstructions` or a quotation nested deeper
@@ -49,8 +48,6 @@ inductive CompileError where
   | unknownWord (word : String) (name : String)
   /-- A primitive outside the language registry. -/
   | unknownPrimitive (word : String) (name : String)
-  /-- A declared primitive with no target implementation yet. -/
-  | unsupportedPrimitive (word : String) (name : String)
   /-- A source name that cannot be mangled into a target name. -/
   | invalidName (word : String) (detail : String)
   /-- Two words that mangle to the same target name. -/
@@ -61,6 +58,10 @@ inductive CompileError where
   | checkingFailed (word : String) (detail : String)
   /-- The lowered code exceeds an admission bound of the VM. -/
   | targetBoundExceeded (word : String) (detail : String)
+  /-- A primitive or a literal at a data type nested deeper than
+  `maxTypeNesting` lets the name of a primitive, or the element type of a
+  sequence value, be. -/
+  | typeTooDeep (word : String) (type : String)
   deriving Repr, BEq
 
 /-- The stable code a refusal reports on the wire. -/
@@ -69,20 +70,20 @@ def CompileError.code : CompileError → String
   | .unsupportedValue .. => "firth.compile.unsupported-value"
   | .unknownWord .. => "firth.compile.unknown-word"
   | .unknownPrimitive .. => "firth.compile.unknown-primitive"
-  | .unsupportedPrimitive .. => "firth.compile.unsupported-primitive"
   | .invalidName .. => "firth.compile.invalid-name"
   | .collidingName .. => "firth.compile.colliding-name"
   | .invalidWordType .. => "firth.compile.invalid-word-type"
   | .checkingFailed .. => "firth.compile.typecheck-failed"
   | .targetBoundExceeded .. => "firth.compile.target-bound-exceeded"
+  | .typeTooDeep .. => "firth.compile.type-too-deep"
 
 /-- The word a refusal came from. -/
 def CompileError.word : CompileError → String
   | .unsupportedLiteral word _ | .unsupportedValue word _
   | .unknownWord word _ | .unknownPrimitive word _
-  | .unsupportedPrimitive word _ | .invalidName word _
+  | .invalidName word _
   | .collidingName word _ | .invalidWordType word _
-  | .checkingFailed word _ | .targetBoundExceeded word _ => word
+  | .checkingFailed word _ | .targetBoundExceeded word _ | .typeTooDeep word _ => word
 
 /-- A deterministic message naming what was refused. -/
 def CompileError.message : CompileError → String
@@ -90,12 +91,12 @@ def CompileError.message : CompileError → String
   | .unsupportedValue _ detail => s!"value has no v0.1 target representation: {detail}"
   | .unknownWord _ name => s!"unknown dictionary word: {name}"
   | .unknownPrimitive _ name => s!"unknown primitive: {name}"
-  | .unsupportedPrimitive _ name => s!"primitive has no v0.1 target implementation: {name}"
   | .invalidName _ detail => s!"name cannot be mangled into a target name: {detail}"
   | .collidingName _ name => s!"two source words mangle to the same target name: {name}"
   | .invalidWordType _ detail => s!"erased word type is not canonical: {detail}"
   | .checkingFailed _ detail => s!"kernel recheck failed: {detail}"
   | .targetBoundExceeded _ detail => s!"target admission bound exceeded: {detail}"
+  | .typeTooDeep _ type => s!"a data type nests too deep for the VM to read: {type}"
 
 private def hexDigits : Array Char :=
   #['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
@@ -134,23 +135,13 @@ def mangle (name : String) : Except String String := Id.run do
     mangled := "_d" ++ mangled
   return .ok mangled
 
-/-- The target primitive implementing a language primitive.
-
-The arithmetic and comparison primitives come from the interpreter's
-`surfacePrimitives` table, the same table the reference-run adapter reads, so
-the two hosts accept exactly the same programs. The `worldPrimitives` (`send`)
-are declared by the language registry but have no target implementation, so
-they are refused here rather than lowered to something that would run. -/
-def targetPrimitive (name : String) : Option (Option String) :=
-  match Firth.Interpreter.kernelPrimitive name with
-  | some kernel => some (some kernel)
-  | none => if Firth.Agent.worldPrimitives.contains name then some none else none
-
 /-- The lowering environment: the word being lowered, for error attribution,
 and the mangled name of every word the request defines. -/
 structure Context where
   word : String
   words : List (String × String)
+  /-- The types the program declares. -/
+  decls : Decls := []
   deriving Repr
 
 /- `resolveWord`, `lowerLiteral` and the lowering functions below are public
@@ -167,18 +158,24 @@ def lowerLiteral (context : Context) : Literal → Except CompileError Target.Va
       if Target.isInt64 value then .ok (.int value)
       else .error (.unsupportedLiteral context.word s!"int literal exceeds the target integer: {value}")
   | .bool value => .ok (.bool value)
-  | .unit => .error (.unsupportedLiteral context.word "unit")
-  | .intSeq values =>
-      -- A sequence is the registry's primitive value `seq-int` (§2): each
-      -- element is a little-endian two's-complement 64-bit integer.
-      match values.find? (fun value => !Target.isInt64 value) with
-      | some value => .error (.unsupportedLiteral context.word
-          s!"sequence element exceeds the target integer: {value}")
-      | none => .ok (.primitiveValue Target.seqIntTag (Target.seqIntBytes values))
-  | .boolSeq values => .ok (.primitiveValue Target.seqBoolTag (Target.seqBoolBytes values))
-  | .text bytes =>
-      -- A text is the registry's primitive value `text`: its bytes.
-      .ok (.primitiveValue Target.textTag (Target.textBytes bytes))
+  | literal =>
+      -- Any other data value is one target value, whole (§2).
+      if maxTypeNesting + 1 < literal.dataType.nesting then
+        .error (.typeTooDeep context.word literal.dataType.render)
+      else if !literal.wellTyped context.decls then .error (.unsupportedLiteral context.word
+        s!"a sequence holds a value that is not of its element type: {literal.dataType.render}")
+      else if literal.inRange then .ok (.data literal)
+      else .error (.unsupportedLiteral context.word
+        s!"sequence element exceeds the target integer: {literal.firstOutOfRange.getD 0}")
+
+/-- The target runs every primitive of `standardGamma`, under the same key. Any
+other key is refused, and so is one whose type nests deeper than a spelling
+may: the VM would not read it back. -/
+def lowerPrimitive (context : Context) (key : PrimKey) :
+    Except CompileError (List Target.Instruction) :=
+  if maxTypeNesting < key.nesting then .error (.typeTooDeep context.word key.render)
+  else if ((standardGamma context.decls).primitive key).isSome then .ok [.prim key]
+  else .error (.unknownPrimitive context.word key.surfaceName)
 
 mutual
 
@@ -214,11 +211,7 @@ def lowerAtom (context : Context) :
   | .quote => .ok [.quote]
   | .ifThenElse => .ok [.ifThenElse]
   | .word name => do pure [.callWord (← resolveWord context name)]
-  | .prim name =>
-      match targetPrimitive name with
-      | none => .error (.unknownPrimitive context.word name)
-      | some none => .error (.unsupportedPrimitive context.word name)
-      | some (some target) => .ok [.prim target]
+  | .prim key => lowerPrimitive context key
 
 end
 
@@ -258,7 +251,12 @@ private def checkingUsage : WordType.Usage → Firth.Elaborator.StackEffect.AUsa
 
 mutual
   private partial def checkingType : WordType.ValueType → Firth.Elaborator.StackEffect.AType
-    | .base name usage => .ofLegacy name (checkingUsage usage)
+    | .base "World" usage => Firth.Agent.Elaborate.surfaceBase (checkingUsage usage) .world
+    | .base name usage =>
+        match DataType.parse name with
+        | some type => Firth.Agent.Elaborate.surfaceBase (checkingUsage usage) (.data type)
+        -- `WordType.render` has refused such a name before.
+        | none => .con name [] (checkingUsage usage)
     | .quotation input output usage =>
         .quotation (checkingStack input) (checkingStack output) (checkingUsage usage)
 
@@ -286,9 +284,9 @@ private def locatedProgram : Firth.Interpreter.Program → Firth.Elaborator.Kern
 /-- Rechecks every body against the complete dictionary, never just the entry.
 All types have been rendered first, which refuses duplicate/unbound rows and
 unrepresentable quotation nesting before conversion to the real checker. -/
-private def recheckWords (words : List CheckedWord) : Except CompileError Unit := do
+private def recheckWords (decls : Decls) (words : List CheckedWord) : Except CompileError Unit := do
   let env : Firth.Elaborator.StackEffect.Env :=
-    { Firth.Agent.Elaborate.gammaTyping with
+    { Firth.Agent.Elaborate.kernelTyping decls with
       word := fun name => (words.find? (·.name == name)).map (fun word => checkingScheme word.scheme) }
   for word in words do
     match Firth.Elaborator.StackEffect.check env (checkingScheme word.scheme)
@@ -302,22 +300,22 @@ are `names` in declaration order.
 
 This does not recheck typing. It exists so a kernel program exported to Lean
 (`src/exports/`) can be rebound to the digest in the image the VM runs. -/
-def bodyDigest (names : List String) (word : String) (program : Firth.Interpreter.Program) :
-    Except CompileError ByteArray := do
-  let code ← lowerProgram { word, words := ← nameMapOf names } program
+def bodyDigest (names : List String) (word : String) (program : Firth.Interpreter.Program)
+    (decls : Decls := []) : Except CompileError ByteArray := do
+  let code ← lowerProgram { word, words := ← nameMapOf names, decls } program
   pure (Target.bodyDigest code)
 
 /-- One word lowered and its type rendered, refusing what the VM would not
 load. `compileWords` prepares every word before rechecking any. -/
-def prepareWord (mapping : List (String × String)) (word : CheckedWord) :
+def prepareWord (decls : Decls) (mapping : List (String × String)) (word : CheckedWord) :
     Except CompileError (CheckedWord × String × List Target.Instruction) := do
-  let code ← lowerProgram { word := word.name, words := mapping } word.program
+  let code ← lowerProgram { word := word.name, words := mapping, decls } word.program
   if !Target.wellFormedCode code then
     throw (.unsupportedValue word.name "quotation capture and consumed lists differ in length")
   if let some detail := Target.boundViolation code then
     throw (.targetBoundExceeded word.name detail)
   let erased ←
-    match WordType.render word.scheme with
+    match WordType.render word.scheme decls with
     | .error detail => throw (.invalidWordType word.name detail)
     | .ok rendered => pure rendered
   pure (word, erased, code)
@@ -350,10 +348,10 @@ and the second does not establish a refinement. The adapter reports that
 limitation separately; target-image/patch authentication remains a different
 boundary. `compileWords_correct` (`LoweringSimulation.lean`) is the
 correctness theorem about what this function emits. -/
-def compileWords (words : List CheckedWord) : Except CompileError (List Target.WordEntry) := do
+def compileWords (words : List CheckedWord) (decls : Decls := []) : Except CompileError (List Target.WordEntry) := do
   let mapping ← nameMap words
-  let prepared ← words.mapM (prepareWord mapping)
-  recheckWords words
+  let prepared ← words.mapM (prepareWord decls mapping)
+  recheckWords decls words
   prepared.mapM (wordEntry mapping)
 
 end Firth.Compiler.Lowering

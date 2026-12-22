@@ -269,10 +269,7 @@ impl IoSlot for Slot {
 
     fn as_text(&self) -> Option<&[u8]> {
         match self {
-            Slot::Value(Value::PrimitiveValue {
-                tag: TEXT_TAG,
-                bytes,
-            }) => Some(bytes),
+            Slot::Value(Value::Text(bytes)) => Some(bytes),
             _ => None,
         }
     }
@@ -286,10 +283,7 @@ impl IoSlot for Slot {
     }
 
     fn of_text(bytes: Vec<u8>) -> Self {
-        Slot::Value(Value::PrimitiveValue {
-            tag: TEXT_TAG,
-            bytes,
-        })
+        Slot::Value(Value::Text(bytes))
     }
 }
 
@@ -307,10 +301,7 @@ impl IoSlot for ProdSlot {
 
     fn as_text(&self) -> Option<&[u8]> {
         match self {
-            ProdSlot::Prim {
-                tag: TEXT_TAG,
-                bytes,
-            } => Some(bytes),
+            ProdSlot::Text(bytes) => Some(bytes),
             _ => None,
         }
     }
@@ -324,10 +315,7 @@ impl IoSlot for ProdSlot {
     }
 
     fn of_text(bytes: Vec<u8>) -> Self {
-        ProdSlot::Prim {
-            tag: TEXT_TAG,
-            bytes,
-        }
+        ProdSlot::Text(Rc::new(bytes))
     }
 }
 
@@ -504,7 +492,8 @@ enum IoMutant {
 
 #[cfg(all(test, feature = "std"))]
 std::thread_local! {
-    /// Every `append_bytes` fails, as when memory has run out.
+    /// Every `append_bytes`, and every copy of a shared value's bytes, fails,
+    /// as when memory has run out.
     static NO_MEMORY: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
     static IO_MUTANT: core::cell::Cell<Option<IoMutant>> = const { core::cell::Cell::new(None) };
 }

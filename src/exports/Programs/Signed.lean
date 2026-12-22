@@ -10,7 +10,7 @@ compiler accepted, and `bodyDigest` is the `body_digest` of that program in the
 VM image. `FirthExportsTest` lowers every `body` again and fails unless it
 hashes to `bodyDigest`.
 
-`dictionary`, `Firth.Logic.int64Gamma` and `defaultCosts` are exactly what the
+`dictionary`, `standardGamma` and `defaultCosts` are exactly what the
 reference runner executes these words with.
 -/
 
@@ -25,12 +25,12 @@ namespace «diff»
 
 /-- The erased kernel program of `diff`. -/
 def body : Program :=
-  .cons (.prim "-") <|
+  .cons (.prim (.int .sub)) <|
   .empty
 
 /-- The image's `body_digest` for `diff`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "96389084750a38b4acf822d75bb2f2af4e3890931bffceee2a79a5a9e6ebb3fd"
+def bodyDigest : String := "843e11a338f76548a8d20991018909e5651bd8d8394903deec1a3d45a91ab003"
 
 /-- The erased word type the image records for `diff`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"
@@ -43,13 +43,13 @@ namespace «abs»
 def body : Program :=
   .cons .dup <|
   .cons (.lit (.int 0)) <|
-  .cons (.prim "<") <|
+  .cons (.prim (.cmp .lt)) <|
   .cons (.pick 1) <|
   .cons .quote <|
   .cons (.quotation (
     .cons (.lit (.int 0)) <|
     .cons .swap <|
-    .cons (.prim "-") <|
+    .cons (.prim (.int .sub)) <|
     .empty)) <|
   .cons .compose <|
   .cons (.roll 2) <|
@@ -61,7 +61,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `abs`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "472591df6d2517e379b8604d7a3a522f79a99deb3df8f0436edce970f7eadb09"
+def bodyDigest : String := "2b30e9cbd24c6890fd219a4a6a728d0eb27493ddf6671ce7666d57d30ed6d75f"
 
 /-- The erased word type the image records for `abs`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many--ρ,v0:Int^many)"
@@ -74,8 +74,8 @@ namespace «minimum-from»
 def body : Program :=
   .cons .dup <|
   .cons (.pick 3) <|
-  .cons (.prim "seq-int.len") <|
-  .cons (.prim "<") <|
+  .cons (.prim (.seq .len .int)) <|
+  .cons (.prim (.cmp .lt)) <|
   .cons (.roll 3) <|
   .cons .quote <|
   .cons (.roll 2) <|
@@ -88,9 +88,9 @@ def body : Program :=
     .cons (.pick 2) <|
     .cons (.pick 3) <|
     .cons (.pick 3) <|
-    .cons (.prim "seq-int.at") <|
+    .cons (.prim (.seq .at .int)) <|
     .cons (.pick 2) <|
-    .cons (.prim "<") <|
+    .cons (.prim (.cmp .lt)) <|
     .cons (.roll 4) <|
     .cons .quote <|
     .cons (.pick 4) <|
@@ -99,7 +99,7 @@ def body : Program :=
     .cons (.quotation (
       .cons .swap <|
       .cons .swap <|
-      .cons (.prim "seq-int.at") <|
+      .cons (.prim (.seq .at .int)) <|
       .empty)) <|
     .cons .compose <|
     .cons (.roll 3) <|
@@ -109,7 +109,7 @@ def body : Program :=
     .cons .ifThenElse <|
     .cons (.roll 2) <|
     .cons (.lit (.int 1)) <|
-    .cons (.prim "+") <|
+    .cons (.prim (.int .add)) <|
     .cons (.word "minimum-from") <|
     .empty)) <|
   .cons .compose <|
@@ -122,10 +122,10 @@ def body : Program :=
 
 /-- The image's `body_digest` for `minimum-from`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "8981cbf9b4f5f01425c98573338bb5f6365c9f8b64cb5c313800b25e7027c9bb"
+def bodyDigest : String := "6a4156209f48d1568a2aeeec32dff8a56b4ef199586c15986bf20cfde028ea3e"
 
 /-- The erased word type the image records for `minimum-from`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)"
 
 end «minimum-from»
 
@@ -136,17 +136,17 @@ def body : Program :=
   .cons .dup <|
   .cons .swap <|
   .cons (.lit (.int 0)) <|
-  .cons (.prim "seq-int.at") <|
+  .cons (.prim (.seq .at .int)) <|
   .cons (.lit (.int 1)) <|
   .cons (.word "minimum-from") <|
   .empty
 
 /-- The image's `body_digest` for `minimum`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "43a65aee257e662204d7ce5823d465bbf66f1b03175268756bfed855dbb6673b"
+def bodyDigest : String := "4446ae2abbce5f933eb48b2c9ddca347062f32e379eb01e1877907dee3a23cc4"
 
 /-- The erased word type the image records for `minimum`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many--ρ,v0:Int^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many--ρ,v0:Int^many)"
 
 end «minimum»
 
@@ -156,15 +156,15 @@ namespace «offsets»
 def body : Program :=
   .cons (.lit (.intSeq [(-3), 0, 5])) <|
   .cons (.lit (.int (-7))) <|
-  .cons (.prim "seq-int.push") <|
+  .cons (.prim (.seq .push .int)) <|
   .empty
 
 /-- The image's `body_digest` for `offsets`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "5206bd6752b158fcc24cfab20c62f5cb8c18dd53bcd642b2cee9a9b25e0cd69a"
+def bodyDigest : String := "8b298b30f877e1d3047d282e3bb26044eb03f5a87ad8669b50ad392ab6716695"
 
 /-- The erased word type the image records for `offsets`. -/
-def erasedType : String := "(forallρ;ρ--ρ,v0:SeqInt^many)"
+def erasedType : String := "(forallρ;ρ--ρ,v0:Seq(Int)^many)"
 
 end «offsets»
 
@@ -172,15 +172,15 @@ namespace «element»
 
 /-- The erased kernel program of `element`. -/
 def body : Program :=
-  .cons (.prim "seq-int.at") <|
+  .cons (.prim (.seq .at .int)) <|
   .empty
 
 /-- The image's `body_digest` for `element`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "658d32bb23b4572c5ac91a1dbc119a50e0f71b63d2cc779619b02ee3abd6a5bc"
+def bodyDigest : String := "688471e6503c71775a5948edd7fc38abb1f12f47498ac864286e6a025ad636ba"
 
 /-- The erased word type the image records for `element`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Int^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Int^many)"
 
 end «element»
 

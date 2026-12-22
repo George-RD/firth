@@ -28,7 +28,7 @@ open Firth.Elaborator.StackEffect
 
 /-- The types whose values are no data: a field, a payload or an argument of
 a declared type may not have one. -/
-def effectTypes : List String := ["World", "Handle", "Bytes"]
+def effectTypes : List String := ["World"]
 
 /-- `base` with the declared types, each taking as many arguments as its
 declaration has parameters, all of them data, and with `Seq` of one. -/

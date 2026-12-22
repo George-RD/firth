@@ -1,4 +1,4 @@
-\ Words written once for sequences of any element type. `T` and `U` stand
+\ Words written once for every sequence, today `Seq Int` and `Seq Bool`. `T` and `U` stand
 \ for types: a call reads them from the values it is given, and the word is
 \ compiled for each choice of them that a program uses.
 \ No primitive works on every sequence yet, so a caller also passes the ones

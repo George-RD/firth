@@ -1,5 +1,6 @@
 import Lean.Data.Json
 import agent.Firth.Agent.JsonMembers
+import agent.Firth.Agent.DataJson
 import agent.Firth.Agent.WorldJson
 import compiler.Firth.TargetSemantics
 
@@ -13,10 +14,10 @@ The request is the one `firth-vm vm-run` reads (`adapter_request.rs`): the
 (bottom to top), an `image` and a `fuel`. The runner decodes it with the same
 strictness: an unknown or missing member, a wrong type, an integer outside
 `i64`, a malformed or non-lowercase hex string, a body digest that is not the
-canonical one, a quotation breaking the target bounds, a duplicate word name
-and a missing entry word are refused with an error, never guessed at. The
-optional member `executor`, which chooses between the VM's own executors, is
-refused as unknown too.
+canonical one, a primitive that is not a key, the bytes of a sequence that are
+not canonical, a quotation breaking the target bounds, a duplicate word name
+and a missing entry word are refused with an error, never guessed at. The optional member `executor`, which chooses between
+the VM's own executors, is refused as unknown too.
 
 An optional member `world` states the outside in the reference runner's form
 (`Firth.Agent.worldJson`). The `initial_stack` must then be empty, and the
@@ -44,10 +45,10 @@ open Firth.Compiler.Target
 open Firth.Compiler.TargetSemantics
 
 /-- The `gamma_version` the request states, as the VM's adapter checks it. -/
-def gammaVersion : String := "0.12"
+def gammaVersion : String := "0.15"
 
 /-- The target registry version (`GAMMA_VERSION` in the VM). -/
-def targetGammaVersion : Nat := 12
+def targetGammaVersion : Nat := Target.registryVersion
 
 /-- The frozen target image format version. -/
 def formatVersion : Nat := 1
@@ -127,6 +128,13 @@ private def hexBytes (context : String) (text : String) : Except String ByteArra
     | [_], _ => err s!"{context}: odd-length hex"
   pure ⟨← go text.toList #[]⟩
 
+/-- A data value in its portable form, as a target value. Its integers must be
+`i64`. -/
+private def decodeLiteral (decls : Firth.Interpreter.Decls) (context : String) (json : Json) : Except String Value := do
+  let literal ← Firth.Agent.decodeLiteral decls context json
+  if !literal.inRange then err s!"{context}: integer outside the signed 64-bit range"
+  pure (writeLiteral literal)
+
 private def decodeList {α : Type} (decode : Json → Except String α) :
     List Json → Except String (List α)
   | [] => pure []
@@ -135,7 +143,7 @@ private def decodeList {α : Type} (decode : Json → Except String α) :
 mutual
 
   /-- A value in the request operand grammar (`adapter_operand_value`). -/
-  private partial def decodeOperand (context : String) (value : Json) : Except String Value := do
+  private partial def decodeOperand (decls : Firth.Interpreter.Decls) (context : String) (value : Json) : Except String Value := do
     let values ← fields context value
     match ← str s!"{context}.kind" (← required context "kind" values) with
     | "int" =>
@@ -149,24 +157,32 @@ mutual
         let text ← str s!"{context}.value" (← required context "value" values)
         pure (.bytes (← hexBytes s!"{context}.value" text))
     | "quotation" =>
-        let (code, captures, consumed) ← decodeQuotation context value
+        let (code, captures, consumed) ← decodeQuotation decls context value
         pure (.quotation code captures consumed)
     | "primitive" =>
         let values ← object context value ["kind", "tag", "bytes"]
         let tag ← nat s!"{context}.tag" (← required context "tag" values)
         let text ← str s!"{context}.bytes" (← required context "bytes" values)
+        -- Data is a `literal`, whose reader checks it against its type. The one
+        -- registry value left is the opaque linear one (`LINEAR_TAG` in the VM).
+        if tag != 1 then err s!"{context}: no value of the registry has the tag {tag}"
         pure (.primitiveValue tag (← hexBytes s!"{context}.bytes" text))
+    | "literal" =>
+        let values ← object context value ["kind", "literal"]
+        match ← decodeLiteral decls context (← required context "literal" values) with
+        | .data literal => pure (.data literal)
+        | _ => err s!"{context}: an integer or a boolean operand is written with its own kind"
     | _ => err s!"{context}: unknown value kind"
 
   /-- One quotation object: code, captures, and one unconsumed flag per
   capture (`adapter_quotation`). -/
-  private partial def decodeQuotation (context : String) (value : Json) :
+  private partial def decodeQuotation (decls : Firth.Interpreter.Decls) (context : String) (value : Json) :
       Except String (List Instruction × List Value × List Bool) := do
     let values ← object context value ["kind", "code", "captures", "consumed"]
     if (← str s!"{context}.kind" (← required context "kind" values)) != "quotation" then
       err s!"{context}: expected a quotation"
-    let code ← decodeCode context (← required context "code" values)
-    let captures ← decodeOperands context
+    let code ← decodeCode decls context (← required context "code" values)
+    let captures ← decodeOperands decls context
       (← array s!"{context}.captures" (← required context "captures" values))
     let flags ← decodeList (bool s!"{context}.consumed")
       (← array s!"{context}.consumed" (← required context "consumed" values))
@@ -175,33 +191,33 @@ mutual
     if flags.any id then err s!"{context}: a static quotation cannot carry a consumed capture"
     pure (code, captures, flags)
 
-  private partial def decodeOperands (context : String) :
+  private partial def decodeOperands (decls : Firth.Interpreter.Decls) (context : String) :
       List Json → Except String (List Value)
     | [] => pure []
-    | item :: rest => do pure ((← decodeOperand context item) :: (← decodeOperands context rest))
+    | item :: rest => do pure ((← decodeOperand decls context item) :: (← decodeOperands decls context rest))
 
-  private partial def decodeCode (context : String) (value : Json) :
+  private partial def decodeCode (decls : Firth.Interpreter.Decls) (context : String) (value : Json) :
       Except String (List Instruction) := do
-    decodeInstructions context (← array s!"{context}.code" value)
+    decodeInstructions decls context (← array s!"{context}.code" value)
 
-  private partial def decodeInstructions (context : String) :
+  private partial def decodeInstructions (decls : Firth.Interpreter.Decls) (context : String) :
       List Json → Except String (List Instruction)
     | [] => pure []
     | item :: rest => do
-        pure ((← decodeInstruction context item) :: (← decodeInstructions context rest))
+        pure ((← decodeInstruction decls context item) :: (← decodeInstructions decls context rest))
 
   /-- One instruction (`adapter_instruction`). -/
-  private partial def decodeInstruction (context : String) (value : Json) :
+  private partial def decodeInstruction (decls : Firth.Interpreter.Decls) (context : String) (value : Json) :
       Except String Instruction := do
     let values ← fields context value
     match ← str s!"{context}.op" (← required context "op" values) with
     | "push-literal" =>
         let values ← object context value ["op", "literal"]
-        pure (.pushLiteral (← decodeOperand context (← required context "literal" values)))
+        pure (.pushLiteral (← decodeOperand decls context (← required context "literal" values)))
     | "push-quote" =>
         let values ← object context value ["op", "quotation"]
         let (code, captures, consumed) ←
-          decodeQuotation context (← required context "quotation" values)
+          decodeQuotation decls context (← required context "quotation" values)
         pure (.pushQuote code captures consumed)
     | "push-capture" =>
         let values ← object context value ["op", "index"]
@@ -217,7 +233,10 @@ mutual
         pure (.callWord (← nonemptyStr s!"{context}.name" (← required context "name" values)))
     | "prim" =>
         let values ← object context value ["op", "primitive"]
-        pure (.prim (← nonemptyStr s!"{context}.primitive" (← required context "primitive" values)))
+        let spelling ← nonemptyStr s!"{context}.primitive" (← required context "primitive" values)
+        match Firth.Interpreter.PrimKey.parse spelling with
+        | some key => pure (.prim key)
+        | none => err s!"{context}: not a primitive key"
     | bare =>
         let _ ← object context value ["op"]
         match bare with
@@ -235,7 +254,7 @@ end
 
 /-- One word entry of the target program, with its stated body digest checked
 against the canonical one, as the VM's image decoder does. -/
-private def decodeWord (value : Json) : Except String WordEntry := do
+private def decodeWord (decls : Firth.Interpreter.Decls) (value : Json) : Except String WordEntry := do
   let context := "target_program.words"
   let values ← object context value
     ["name", "erased_word_type", "code", "body_digest", "kernel_evidence_digest",
@@ -243,7 +262,7 @@ private def decodeWord (value : Json) : Except String WordEntry := do
   let name ← nonemptyStr s!"{context}.name" (← required context "name" values)
   let erasedWordType ←
     nonemptyStr s!"{context}.erased_word_type" (← required context "erased_word_type" values)
-  let code ← decodeCode context (← required context "code" values)
+  let code ← decodeCode decls context (← required context "code" values)
   let stated ← hexBytes s!"{context}.body_digest"
     (← str s!"{context}.body_digest" (← required context "body_digest" values))
   if stated != bodyDigest code then
@@ -259,40 +278,34 @@ private def decodeWord (value : Json) : Except String WordEntry := do
   pure { name, erasedWordType, code, kernelEvidenceDigest := kernel,
          refinementEvidenceDigest := refinement, generation }
 
-/-- A portable initial-stack value (`adapter_reference_value`). Sequences are
-the primitive values of §2 with their canonical bytes. -/
-private def decodeInitial (value : Json) : Except String Value := do
+/-- The types and the words of a compile response's `target_program`, in its
+order. The types are sorted by name, as in an image, and any other order is
+refused. -/
+def decodeProgramWords (program : List (String × Json)) :
+    Except String (Firth.Interpreter.Decls × List WordEntry) := do
+  let decls ← Firth.Agent.decodeTypesOf "target_program" (field "types" program)
+  if decls.sorted != decls then err "target_program.types: not sorted by name"
+  (decls, ·) <$> decodeList (decodeWord decls) (← array "target_program.words" (← required "target_program" "words" program))
+
+/-- The members of a `target_program`, which has `types` if it declares any. -/
+private def programFields (program : Json) : Except String (List (String × Json)) := do
+  let types := field "types" (← fields "target_program" program)
+  object "target_program" program
+    (["format_version", "entry", "words"] ++ if types.isSome then ["types"] else [])
+
+/-- The image file of a compile response's `target_program`. -/
+def programImage (program : Json) : Except String ByteArray := do
+  let (decls, words) ← decodeProgramWords (← programFields program)
+  pure (encodeImage words decls)
+
+/-- A portable initial-stack value (`adapter_reference_value`). -/
+private def decodeInitial (decls : Firth.Interpreter.Decls) (value : Json) : Except String Value := do
   let context := "request.initial_stack"
   let values ← fields context value
   match ← str s!"{context}.kind" (← required context "kind" values) with
   | "literal" =>
       let values ← object context value ["kind", "literal"]
-      let literal := ← required context "literal" values
-      let members ← fields context literal
-      match ← str s!"{context}.type" (← required context "type" members) with
-      | "int" =>
-          let members ← object context literal ["type", "value"]
-          pure (.int (← int64 s!"{context}.value" (← required context "value" members)))
-      | "bool" =>
-          let members ← object context literal ["type", "value"]
-          pure (.bool (← bool s!"{context}.value" (← required context "value" members)))
-      | "seq-int" =>
-          let members ← object context literal ["type", "value"]
-          let items ← array s!"{context}.value" (← required context "value" members)
-          let numbers ← decodeList (int64 s!"{context}.value") items
-          pure (.primitiveValue seqIntTag (seqIntBytes numbers))
-      | "seq-bool" =>
-          let members ← object context literal ["type", "value"]
-          let items ← array s!"{context}.value" (← required context "value" members)
-          let flags ← decodeList (bool s!"{context}.value") items
-          pure (.primitiveValue seqBoolTag (seqBoolBytes flags))
-      | "text" =>
-          let members ← object context literal ["type", "value"]
-          let bytes ← Firth.Agent.decodeTextJson s!"{context}.value"
-            (← required context "value" members)
-          pure (.primitiveValue textTag (textBytes bytes))
-      | "unit" => err s!"{context}: the unit literal has no v0.1 target representation"
-      | _ => err s!"{context}: unknown literal type"
+      decodeLiteral decls context (← required context "literal" values)
   | "quotation" =>
       err s!"{context}: a kernel quotation must be lowered by the compiler before execution"
   | "world" => err s!"{context}: a world is supplied in the request's world member, not on the stack"
@@ -302,6 +315,7 @@ private def decodeInitial (value : Json) : Except String Value := do
 (top first) and the fuel. -/
 structure Request where
   requestId : String
+  decls : Firth.Interpreter.Decls
   image : List WordEntry
   entry : String
   stack : List Value
@@ -318,14 +332,12 @@ def decodeRequest (json : Json) : Except String Request := do
     err "request.gamma_version: unsupported gamma version"
   let fuel ← nat "request.fuel" (← required "request" "fuel" values)
   if fuel > maxFuel then err "request.fuel: fuel exceeds the adapter budget"
-  let program ← object "target_program" (← required "request" "target_program" values)
-    ["format_version", "entry", "words"]
+  let program ← programFields (← required "request" "target_program" values)
   if (← nat "target_program.format_version" (← required "target_program" "format_version" program))
       != formatVersion then
     err "target_program.format_version: unsupported target format version"
   let entry ← nonemptyStr "target_program.entry" (← required "target_program" "entry" program)
-  let words ← decodeList decodeWord
-    (← array "target_program.words" (← required "target_program" "words" program))
+  let (decls, words) ← decodeProgramWords program
   let names := words.map (·.name)
   if names.eraseDups.length != names.length then err "target_program.words: duplicate word name"
   if !names.any (· == entry) then err "target_program.entry: the entry word is not in the target program"
@@ -333,7 +345,7 @@ def decodeRequest (json : Json) : Except String Request := do
   let _ ← nat "image.image_version" (← required "image" "image_version" image)
   if (← nat "image.gamma_version" (← required "image" "gamma_version" image)) != targetGammaVersion then
     err "image.gamma_version: unsupported target registry version"
-  let initial ← decodeList decodeInitial
+  let initial ← decodeList (decodeInitial decls)
     (← array "request.initial_stack" (← required "request" "initial_stack" values))
   let stack ← match world with
     | none => pure initial.reverse
@@ -341,7 +353,7 @@ def decodeRequest (json : Json) : Except String Request := do
         if !initial.isEmpty then
           err "request.initial_stack: a run over a world starts with the World alone"
         pure [.world (← Firth.Agent.decodeWorldJson "request.world" state)]
-  pure { requestId, image := words, entry, stack, fuel }
+  pure { requestId, decls, image := words, entry, stack, fuel }
 
 /-! ## Rendering in the VM's observation grammar -/
 
@@ -350,44 +362,48 @@ private def hex (bytes : ByteArray) : String := Digest.toHex bytes
 private def jsonInt (value : Int) : Json := Json.num (JsonNumber.fromInt value)
 private def jsonNat (value : Nat) : Json := jsonInt value
 
+private def literalJson (decls : Firth.Interpreter.Decls) (literal : Firth.Interpreter.Literal) : Json :=
+  Json.mkObj [("kind", "literal"), ("literal", Firth.Agent.literalJson decls literal)]
+
 private def jsonObject (members : List (String × Json)) : Json := Json.mkObj members
 
 mutual
 
   /-- A value in the operand grammar (`operand_value_json`): what a capture or
   a literal inside reported code looks like. -/
-  private partial def operandJson : Value → Json
+  private partial def operandJson (decls : Firth.Interpreter.Decls) : Value → Json
     | .int value => jsonObject [("kind", "int"), ("value", jsonInt value)]
     | .bool value => jsonObject [("kind", "bool"), ("value", Json.bool value)]
     | .bytes value => jsonObject [("kind", "bytes"), ("value", hex value)]
-    | .quotation code captures consumed => quotationJson code captures consumed
+    | .quotation code captures consumed => quotationJson decls code captures consumed
     | .primitiveValue tag value =>
         jsonObject [("kind", "primitive"), ("tag", jsonNat tag), ("bytes", hex value)]
+    | .data literal => literalJson decls literal
     | .world _ => jsonObject [("kind", "world")]
 
   /-- The quotation members that follow the value envelope: body, capture
   slots (a consumed slot is `{"kind":"consumed"}`) and the consumed flags. -/
-  private partial def quotationMembers (code : List Instruction) (captures : List Value)
+  private partial def quotationMembers (decls : Firth.Interpreter.Decls) (code : List Instruction) (captures : List Value)
       (consumed : List Bool) : List (String × Json) :=
     let slots := (captures.zip consumed).map fun (value, flag) =>
-      if flag then jsonObject [("kind", "consumed")] else operandJson value
-    [("code", codeJson code), ("captures", Json.arr slots.toArray),
+      if flag then jsonObject [("kind", "consumed")] else operandJson decls value
+    [("code", codeJson decls code), ("captures", Json.arr slots.toArray),
      ("consumed", Json.arr (consumed.map Json.bool).toArray)]
 
-  private partial def quotationJson (code : List Instruction) (captures : List Value)
+  private partial def quotationJson (decls : Firth.Interpreter.Decls) (code : List Instruction) (captures : List Value)
       (consumed : List Bool) : Json :=
-    jsonObject (("kind", "quotation") :: quotationMembers code captures consumed)
+    jsonObject (("kind", "quotation") :: quotationMembers decls code captures consumed)
 
-  private partial def instructionJson : Instruction → Json
+  private partial def instructionJson (decls : Firth.Interpreter.Decls) : Instruction → Json
     | .pushLiteral value =>
-        jsonObject [("op", "push-literal"), ("literal", operandJson value)]
+        jsonObject [("op", "push-literal"), ("literal", operandJson decls value)]
     | .pushQuote code captures consumed =>
-        jsonObject [("op", "push-quote"), ("quotation", quotationJson code captures consumed)]
+        jsonObject [("op", "push-quote"), ("quotation", quotationJson decls code captures consumed)]
     | .pushCapture index => jsonObject [("op", "push-capture"), ("index", jsonNat index)]
     | .pick depth => jsonObject [("op", "pick"), ("depth", jsonNat depth)]
     | .roll depth => jsonObject [("op", "roll"), ("depth", jsonNat depth)]
     | .callWord name => jsonObject [("op", "call-word"), ("name", name)]
-    | .prim name => jsonObject [("op", "prim"), ("primitive", name)]
+    | .prim key => jsonObject [("op", "prim"), ("primitive", key.render)]
     | .dup => jsonObject [("op", "dup")]
     | .drop => jsonObject [("op", "drop")]
     | .swap => jsonObject [("op", "swap")]
@@ -397,34 +413,26 @@ mutual
     | .quote => jsonObject [("op", "quote")]
     | .ifThenElse => jsonObject [("op", "if")]
 
-  private partial def codeJson (code : List Instruction) : Json :=
-    Json.arr ((code.map instructionJson).toArray)
+  private partial def codeJson (decls : Firth.Interpreter.Decls) (code : List Instruction) : Json :=
+    Json.arr ((code.map (instructionJson decls)).toArray)
 
 end
 
-private def literalJson (type : String) (value : Json) : Json :=
-  jsonObject [("kind", "literal"), ("literal", jsonObject [("type", type), ("value", value)])]
-
-/-- A stack value as the VM's `value_json` renders it: scalars, the two
-sequence types and text as portable literals, a quotation with its usage and canonical
+/-- A stack value as the VM's `value_json` renders it: every data
+value as a portable literal, a quotation with its usage and canonical
 body digest. -/
-private def stackValueJson : Value → Json
+private def stackValueJson (decls : Firth.Interpreter.Decls) : Value → Json
   | .primitiveValue tag bytes =>
-      if tag == seqIntTag && bytes.size % 8 == 0 then
-        literalJson "seq-int" (Json.arr ((decodeSeqInt bytes).map jsonInt).toArray)
-      else if tag == seqBoolTag then
-        literalJson "seq-bool" (Json.arr ((bytes.data.toList.map fun byte => Json.bool (byte == 1)).toArray))
-      else if tag == textTag then
-        literalJson "text" (Firth.Agent.textJson bytes.data.toList)
-      else jsonObject [("kind", "primitive"), ("tag", jsonNat tag), ("value", hex bytes)]
-  | .int value => literalJson "int" (jsonInt value)
-  | .bool value => literalJson "bool" (Json.bool value)
+      jsonObject [("kind", "primitive"), ("tag", jsonNat tag), ("value", hex bytes)]
+  | .int value => literalJson decls (.int value)
+  | .bool value => literalJson decls (.bool value)
+  | .data literal => literalJson decls literal
   | .bytes value => jsonObject [("kind", "bytes"), ("value", hex value)]
   | .quotation code captures consumed =>
       let header : List (String × Json) :=
         [("kind", "quotation"), ("usage", if linearValues captures then "linear" else "many"),
          ("body_digest", hex (bodyDigest code))]
-      jsonObject (header ++ quotationMembers code captures consumed)
+      jsonObject (header ++ quotationMembers decls code captures consumed)
   | .world _ => jsonObject [("kind", "world")]
 
 /-- The cost report: the VM's `steps`, `total` and `kernel`, then the split
@@ -435,10 +443,10 @@ private def costJson (cost : Cost) : Json :=
     ("word_entries", jsonNat cost.wordEntries), ("primitives", jsonNat cost.primitives)]
 
 /-- The observation of one run. `unsupported` is its own status. -/
-private def observation (requestId status : String) (stack : List Value) (cost : Cost)
+private def observation (decls : Firth.Interpreter.Decls) (requestId status : String) (stack : List Value) (cost : Cost)
     (trap subcode : Json) (worlds : List Firth.World.State) : String :=
   (jsonObject [("request_id", requestId), ("status", status),
-    ("stack", Json.arr ((stack.reverse.map stackValueJson).toArray)),
+    ("stack", Json.arr ((stack.reverse.map (stackValueJson decls)).toArray)),
     ("cost", costJson cost), ("trap", trap), ("trap_subcode", subcode),
     ("world_observation",
       jsonObject [("states", Json.arr (worlds.map Firth.Agent.worldJson).toArray)])]).compress
@@ -446,13 +454,13 @@ private def observation (requestId status : String) (stack : List Value) (cost :
 /-- Runs one decoded request and renders its observation. The semantics keeps
 the stack top first; the response lists it bottom to top, as the VM does. -/
 def runDecoded (request : Request) : Except String String :=
-  match execute request.image request.entry request.stack request.fuel with
+  match execute request.decls request.image request.entry request.stack request.fuel with
   | .halted stack machine =>
-      pure (observation request.requestId "success" stack machine.cost Json.null Json.null
+      pure (observation request.decls request.requestId "success" stack machine.cost Json.null Json.null
         (stackWorlds stack))
   | .trapped trap machine =>
       let status := if trap == .unsupported then "unsupported" else "trap"
-      pure (observation request.requestId status machine.stack machine.cost
+      pure (observation request.decls request.requestId status machine.stack machine.cost
         (Json.str trap.code) (Json.str trap.subcode) (machineWorlds machine))
   | .outOfBound _ => err "internal: the run exceeded its proved step bound"
 

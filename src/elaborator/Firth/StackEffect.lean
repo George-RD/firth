@@ -314,9 +314,11 @@ mutual
 
   /-- The type with what is known of its parts in place, or
   `AType.tooLarge`: a few unknown types can stand for a type of any size, so
-  the parts are counted while it is built. -/
+  the parts are counted while it is built. One level more than `maxTypeNesting`
+  is kept: a kernel key's type has at most that, and `seq.at[T]` takes a
+  sequence of it. The calls of a source are held to the bound itself. -/
   private partial def resolveType (state : InferState) (type : AType) : AType :=
-    ((resolveWithin state maxTypeNesting maxTypeSize type).map (·.1)).getD .tooLarge
+    ((resolveWithin state (maxTypeNesting + 1) maxTypeSize type).map (·.1)).getD .tooLarge
 
   /-- `resolveType` for a type that may nest `depth` deep and have `budget`
   parts, and what is left of the budget. -/
@@ -623,11 +625,6 @@ private def callbackFault (span : Span) (names : List String) (expected current 
             { position, parameter := names[position]?, declared, given, reason }
   pure none
 
-private def surfacePrimitiveName (name : String) : String :=
-  match surfacePrimitives.find? (·.2 == name) with
-  | some (surface, _) => s!"prim {surface}"
-  | none => s!"prim {name}"
-
 /-- A text with `\\`, `\"`, newline, carriage return and tab written as the
 escapes `spec/surface/syntax.md` defines, so it reads as the literal it came
 from. -/
@@ -640,17 +637,20 @@ private def escapeText (text : String) : String :=
     | '\t' => "\\t"
     | other => other.toString)
 
-/-- The surface spelling of a kernel atom, for diagnostics. -/
-def atomName : Atom → String
-  | .lit (.int value) => toString value
-  | .lit (.bool value) => if value then "true" else "false"
-  | .lit .unit => "unit"
-  | .lit (.intSeq values) => "{ " ++ String.intercalate " " (values.map toString) ++ " }"
-  | .lit (.boolSeq values) =>
-      "{ " ++ String.intercalate " " (values.map fun value => if value then "true" else "false") ++ " }"
-  | .lit (.text bytes) => match String.fromUTF8? ⟨bytes.toArray⟩ with
+/-- A data value as source writes it, for diagnostics. -/
+partial def literalName : Firth.Interpreter.Literal → String
+  | .int value => toString value
+  | .bool value => if value then "true" else "false"
+  | .unit => "unit"
+  | .text bytes => match String.fromUTF8? ⟨bytes.toArray⟩ with
       | some text => "\"" ++ escapeText text ++ "\""
       | none => s!"a text of {bytes.length} bytes"
+  | .seq _ items => "{ " ++ String.intercalate " " (items.map literalName) ++ " }"
+  | .node type _ _ => s!"a value of {type}"
+
+/-- The surface spelling of a kernel atom, for diagnostics. -/
+def atomName : Atom → String
+  | .lit literal => literalName literal
   | .push _ => "value"
   | .quotation _ => "[ ... ]"
   | .dup => "dup"
@@ -664,7 +664,7 @@ def atomName : Atom → String
   | .quote => "quote"
   | .ifThenElse => "if"
   | .word name => name
-  | .prim name => surfacePrimitiveName name
+  | .prim key => s!"prim {key.surfaceName}"
 
 private def allocateRows : List String → InferM (List (String × AStack))
   | [] => pure []
@@ -672,6 +672,12 @@ private def allocateRows : List String → InferM (List (String × AStack))
       let row ← freshRow
       let tail ← allocateRows rest
       pure ((name, row) :: tail)
+
+/-- What `env` calls a primitive, and its type: by its key's spelling
+(`seq.at[Int]`), which is how monomorphisation names one at chosen types, or by
+its source name (`seq-int.at`). -/
+private def primitiveOf (env : Env) (key : Firth.Interpreter.PrimKey) : Option (String × Scheme) :=
+  [key.render, key.surfaceName].findSome? fun name => (env.primitive name).map (name, ·)
 
 /-- The scheme's effect at a call: fresh rows, types and usages for the ones
 it quantifies, which the values at the call then decide. -/
@@ -742,13 +748,21 @@ private def recordSite (callee : String) (primitive : Bool) (scheme : Scheme) (i
   { state with atoms := state.atoms + 1
                sites := if scheme.isGeneric then site :: state.sites else state.sites }
 
-def defaultLiteralType : Firth.Interpreter.Literal → Option AType
-  | .int _ => some .int
-  | .bool _ => some .bool
-  | .unit => some (.con "Unit" [] .many)
-  | .intSeq _ => some (.seq .int)
-  | .boolSeq _ => some (.seq .bool)
-  | .text _ => some .text
+/-- A data type as the checker writes it. -/
+def dataAType : Firth.Interpreter.DataType → AType
+  | .int => .int
+  | .bool => .bool
+  | .unit => .con "Unit" [] .many
+  | .text => .text
+  | .seq element => .seq (dataAType element)
+  | .named name => .con name [] .many
+
+/-- The type of a literal in a program that declares the types `decls`. -/
+def literalTypeUnder (decls : Firth.Interpreter.Decls) (literal : Firth.Interpreter.Literal) :
+    Option AType :=
+  if literal.wellTyped decls then some (dataAType literal.dataType) else none
+
+def defaultLiteralType : Firth.Interpreter.Literal → Option AType := literalTypeUnder []
 
 private def algorithmicUsage : Firth.Interpreter.Usage → AUsage
   | .many => .many
@@ -962,9 +976,9 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
               | _ => throw diagnostic
           let state ← get
           pure (resolveStack state effect.output)
-  | .prim name => match env.primitive name with
+  | .prim key => match primitiveOf env key with
       | none => failAt "firth.name.unknown-primitive" span current
-      | some scheme => do
+      | some (name, scheme) => do
           let (effect, into) ← instantiate scheme
           recordSite name true scheme into span
           unifyWhole "firth.type.primitive-input-mismatch" span current effect.input current
@@ -1087,8 +1101,8 @@ partial def admittedType (table : String → Option TypeInfo) : AType → Bool
 /-- What is wrong with calling `callee`, whose scheme is `scheme`, at
 `types`, before anything is known of its body. `none` when nothing is, or
 nothing yet, since a type still has a variable of the caller's. A type may be
-one of data or the world, with the usage such values have by themselves; the
-other effect types and quotations are refused (`dec.generic-words`). -/
+one of data or the world, with the usage such values have by themselves; a
+quotation is refused (`dec.generic-words`). -/
 def argumentFault (env : Env) (callee : String) (scheme : Scheme) (types : List (String × AType)) :
     Option TypeArgumentFault :=
   let own := types.findSome? fun (name, type) =>
@@ -1098,7 +1112,7 @@ def argumentFault (env : Env) (callee : String) (scheme : Scheme) (types : List 
     | .quotation .. => fault .quotation
     | .con name _ usage =>
         if type.isUnsolved then fault .undetermined none
-        else if ["Handle", "Bytes"].contains name || env.typeInfo.any (!admittedType · type) then
+        else if env.typeInfo.any (!admittedType · type) then
           fault (.notData type)
         else if (usage == .many || usage == .linear) && usage != ownUsage name then fault .usage
         else none
@@ -1194,13 +1208,13 @@ private def checkOnce (env : Env) (scheme : Scheme) (program : KernelProgram)
     let callee := if site.primitive then env.primitive site.callee else env.word site.callee
     if callee.any (callTooLarge · site.types) then
       throw { code := "firth.type.type-size", primary := site.span, state := .empty
-              subject := some (atomName (if site.primitive then .prim site.callee else .word site.callee)) }
+              subject := some (atomName (if site.primitive then .prim (.ofSurface site.callee) else .word site.callee)) }
     for found in (callee.map (heldAt · site)).getD [] do
       if !needs.any (fun need => need.typeVariable == found.typeVariable && need.holder.isSome) then
         needs := needs ++ [found]
     if let some fault := callee.bind (argumentFault env site.callee · site.types) then
       throw { code := fault.reason.code, primary := site.span, state := resolveStack state actual
-              subject := some (atomName (if site.primitive then .prim site.callee else .word site.callee))
+              subject := some (atomName (if site.primitive then .prim (.ofSurface site.callee) else .word site.callee))
               typeArgument := some fault }
   pure {
     effect := { input := resolveStack state scheme.input, output := resolveStack state scheme.output }
@@ -1309,21 +1323,21 @@ where
 
 /-- The types a source stack effect may declare (`dec.source-type-names`),
 written as the source writes them: `Int`, `Bool`, `Seq Int`, `Seq Bool` and
-`Text`, which literals and primitives give, and `World`, `Handle` and
-`Bytes`, which the world primitives thread. For display; `sourceTypeTable`
-is what the checker reads. The agent's `sourceTypes` derives the same list
-from the primitives' schemes, and its tests check that both this list and
-the table agree with it. -/
+`Text`, which literals and primitives give, and `World`, which the I/O
+primitives take and give back. For display; `sourceTypeTable`
+is what the checker reads. The agent's `sourceTypes` is the same list,
+and its tests check that this list, the table and the primitives' types agree
+with it. -/
 def sourceTypeNames : List String :=
-  ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "World", "Handle", "Bytes"]
+  ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "World"]
 
 /-- The type constructors a source stack effect may write, which give
-exactly the types `sourceTypeNames` lists: `Int`, `Bool`, `Text`, `World`,
-`Handle` and `Bytes`, which take no arguments, and `Seq`, which takes one,
+exactly the types `sourceTypeNames` lists: `Int`, `Bool`, `Text` and
+`World`, which take no arguments, and `Seq`, which takes one,
 `Int`, `Bool` or a type variable, which a call then holds to those two
 (`argumentFault`). The kernel's `Unit` is not one (`dec.source-type-names`). -/
 def sourceTypeTable : String → Option TypeInfo
-  | "Int" | "Bool" | "Text" | "World" | "Handle" | "Bytes" => some { arity := 0 }
+  | "Int" | "Bool" | "Text" | "World" => some { arity := 0 }
   | "Seq" => some {
       arity := 1
       admits := fun

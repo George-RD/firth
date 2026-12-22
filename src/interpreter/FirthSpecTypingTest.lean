@@ -45,23 +45,23 @@ def callConfig : Config :=
 abbrev callType : StackType := .snoc α (.quotation α α .many)
 
 theorem callConfig_specTyped :
-    SpecTypedConfig defaultGamma emptyDictionary callConfig :=
+    SpecTypedConfig (standardGamma []) emptyDictionary callConfig :=
   ⟨callType, α, .cons (.quotation .empty) (.empty "α"), .cons .call .empty⟩
 
 /-- The mechanised stack typing refuses that stack type, so only the bridge
 brings this configuration under `preservation` and `progress`. -/
 theorem callConfig_not_at_alpha :
-    ¬ StackTyping defaultGamma emptyDictionary callConfig.stack callType := by
+    ¬ StackTyping (standardGamma []) emptyDictionary callConfig.stack callType := by
   intro typing
   cases typing with
-  | cons _ tailTyping => exact (empty_not_at_alpha defaultGamma emptyDictionary).1 tailTyping
+  | cons _ tailTyping => exact (empty_not_at_alpha (standardGamma []) emptyDictionary).1 tailTyping
 
-/-- Type safety for it, by `defaultGamma_specTypeSafety`. -/
+/-- Type safety for it, by `standardGamma_specTypeSafety`. -/
 theorem callConfig_safe (costs : CostTable) :
-    (∃ next, HasSuccessor defaultGamma emptyDictionary costs callConfig next ∧
-        SpecTypedConfig defaultGamma emptyDictionary next) ∨
-      PrimitiveFault defaultGamma emptyDictionary costs callConfig :=
-  defaultGamma_specTypeSafety emptyDictionary costs (fun _ _ found => by cases found)
+    (∃ next, HasSuccessor (standardGamma []) emptyDictionary costs callConfig next ∧
+        SpecTypedConfig (standardGamma []) emptyDictionary next) ∨
+      PrimitiveFault (standardGamma []) emptyDictionary costs callConfig :=
+  standardGamma_specTypeSafety emptyDictionary costs (fun _ _ found => by cases found)
     callConfig_specTyped (by simp [callConfig])
 
 /-! ### Mutant 1: a bridge that renames only the bottom row
@@ -79,16 +79,16 @@ def renameBottom : StackType → StackType
   | .snoc rest type => .snoc (renameBottom rest) type
 
 theorem renameBottom_breaks_bridge :
-    StackTyping defaultGamma emptyDictionary callConfig.stack (renameBottom callType) ∧
-      (∀ output, ¬ ProgramTyping defaultGamma emptyDictionary callConfig.program
+    StackTyping (standardGamma []) emptyDictionary callConfig.stack (renameBottom callType) ∧
+      (∀ output, ¬ ProgramTyping (standardGamma []) emptyDictionary callConfig.program
         (renameBottom callType) output) ∧
-      ProgramTyping defaultGamma emptyDictionary callConfig.program
+      ProgramTyping (standardGamma []) emptyDictionary callConfig.program
         (callType.subst baseRow) ρ := by
   refine ⟨.cons (.quotation .empty) .empty, fun output typing => ?_, .cons .call .empty⟩
   cases typing with
   | cons headTyping _ =>
     have refused : ∀ {input middle : StackType},
-        AtomTyping defaultGamma emptyDictionary .call input middle →
+        AtomTyping (standardGamma []) emptyDictionary .call input middle →
           input ≠ .snoc ρ (.quotation α α .many) := by
       intro input middle callTyping
       cases callTyping
@@ -125,8 +125,8 @@ def UsagelessTypedConfig (gamma : Gamma) (dictionary : Dictionary) (config : Con
 def worldDup : Config := { stack := [.world state], program := .cons .dup .empty }
 
 theorem usageless_breaks_bridge :
-    UsagelessTypedConfig defaultGamma emptyDictionary worldDup ∧
-      ¬ SpecTypedConfig defaultGamma emptyDictionary worldDup := by
+    UsagelessTypedConfig (standardGamma []) emptyDictionary worldDup ∧
+      ¬ SpecTypedConfig (standardGamma []) emptyDictionary worldDup := by
   refine ⟨⟨.snoc ρ (.base .world .many), _, .cons .many .world (.empty "ρ"),
     .cons (.dup rfl) .empty⟩, fun specTyping => ?_⟩
   obtain ⟨stackType, outputType, stackTyping, programTyping⟩ :=
@@ -158,10 +158,10 @@ def emptyDrop : Config := { stack := [], program := .cons .drop .empty }
 
 theorem loose_breaks_progress (costs : CostTable) :
     (∃ stackType outputType,
-        LooseStackTyping defaultGamma emptyDictionary emptyDrop.stack stackType ∧
-          ProgramTyping defaultGamma emptyDictionary emptyDrop.program stackType outputType) ∧
-      ¬ ((∃ next, HasSuccessor defaultGamma emptyDictionary costs emptyDrop next) ∨
-        PrimitiveFault defaultGamma emptyDictionary costs emptyDrop) := by
+        LooseStackTyping (standardGamma []) emptyDictionary emptyDrop.stack stackType ∧
+          ProgramTyping (standardGamma []) emptyDictionary emptyDrop.program stackType outputType) ∧
+      ¬ ((∃ next, HasSuccessor (standardGamma []) emptyDictionary costs emptyDrop next) ∨
+        PrimitiveFault (standardGamma []) emptyDictionary costs emptyDrop) := by
   refine ⟨⟨.snoc ρ I, ρ, .empty _, .cons (.drop rfl) .empty⟩, ?_⟩
   rintro (⟨next, cost, stepped⟩ | ⟨name, specification, rest, program, _⟩)
   · simp [step, emptyDrop] at stepped
@@ -203,14 +203,13 @@ def OldTypedConfig (gamma : Gamma) (dictionary : Dictionary) (config : Config) :
 reference `Γ` had one, and has none since `dec.world-primitives`; §4 admits
 one in any `Γ`, so the claim about the value rules is made at this one. -/
 def yieldingGamma : Gamma :=
-  { defaultGamma with
+  { standardGamma [] with
     primitive := fun name =>
-      if name == "makeWorld" then
-        some { input := .row "ρ", output := .snoc (.row "ρ") W,
-               delta := fun stack => some (.world state :: stack) }
-      else defaultGamma.primitive name }
+      if name = .named "makeWorld" then
+        some { inputs := [], outputs := [W], run := fun _ => some [.world state] }
+      else (standardGamma []).primitive name }
 
-def makeWorldConfig : Config := { stack := [], program := .cons (.prim "makeWorld") .empty }
+def makeWorldConfig : Config := { stack := [], program := .cons (.prim (.named "makeWorld")) .empty }
 
 def madeWorldConfig : Config := { stack := [.world state], program := .empty }
 
@@ -251,9 +250,9 @@ def litOne : Config := { stack := [], program := .cons (.lit (.int 1)) .empty }
 def wrongResult : Config := { stack := [.literal (.bool true)], program := .empty }
 
 theorem wrongResult_only_weakly_preserved :
-    SpecTypedConfigAt defaultGamma emptyDictionary litOne (.snoc ρ I) ∧
-      SpecTypedConfig defaultGamma emptyDictionary wrongResult ∧
-      ¬ SpecTypedConfigAt defaultGamma emptyDictionary wrongResult (.snoc ρ I) := by
+    SpecTypedConfigAt (standardGamma []) emptyDictionary litOne (.snoc ρ I) ∧
+      SpecTypedConfig (standardGamma []) emptyDictionary wrongResult ∧
+      ¬ SpecTypedConfigAt (standardGamma []) emptyDictionary wrongResult (.snoc ρ I) := by
   refine ⟨⟨_, .empty "ρ", .cons (.lit rfl) .empty⟩,
     ⟨_, _, .cons (.literal (base := .bool) rfl) (.empty "ρ"), .empty⟩, ?_⟩
   rintro ⟨stackType, stackTyping, programTyping⟩
@@ -267,10 +266,10 @@ theorem wrongResult_only_weakly_preserved :
 /-- The output type is kept at a row other than `ρ` too: `callConfig` ends at
 `α`, and so does its successor. -/
 theorem callConfig_keeps_alpha (costs : CostTable) {next : Config}
-    (successor : HasSuccessor defaultGamma emptyDictionary costs callConfig next) :
-    SpecTypedConfigAt defaultGamma emptyDictionary next α :=
-  spec_preservation_output defaultGamma emptyDictionary costs
-    (fun _ _ found => by cases found) (defaultGamma_primitivesWellFormed emptyDictionary).1
+    (successor : HasSuccessor (standardGamma []) emptyDictionary costs callConfig next) :
+    SpecTypedConfigAt (standardGamma []) emptyDictionary next α :=
+  spec_preservation_output (standardGamma []) emptyDictionary costs
+    (fun _ _ found => by cases found) (standardGamma_primitivesWellFormed emptyDictionary).1
     ⟨callType, .cons (.quotation .empty) (.empty "α"), .cons .call .empty⟩ successor
 
 /-- `compose` on an input that stores a usage its body does not have stores a
@@ -278,7 +277,7 @@ usage the composed body does not have either: here `⟦push (world s)⟧` stores
 `many`. Such an input has no type (`staleQuotationValue_untyped`), so
 `compose_stores_programUsage` needs its premises. -/
 theorem compose_of_stale_input (costs : CostTable) :
-    HasSuccessor defaultGamma emptyDictionary costs
+    HasSuccessor (standardGamma []) emptyDictionary costs
         { stack := [.quotation .empty .many,
             .quotation (.cons (.push (.world state)) .empty) .many],
           program := .cons .compose .empty }
@@ -305,8 +304,8 @@ theorem pushWorld_usage : programUsage pushWorld = .linear := rfl
 it at the usage `many` the rule as first written gave: so that rule types
 `[push (world s)] dup`. -/
 theorem quotPushWorldDup_typed_at_many :
-    ProgramTyping defaultGamma emptyDictionary pushWorld ρ (.snoc ρ W) ∧
-      ProgramTyping defaultGamma emptyDictionary (.cons .dup .empty)
+    ProgramTyping (standardGamma []) emptyDictionary pushWorld ρ (.snoc ρ W) ∧
+      ProgramTyping (standardGamma []) emptyDictionary (.cons .dup .empty)
         (.snoc ρ (.quotation ρ (.snoc ρ W) .many))
         (.snoc (.snoc ρ (.quotation ρ (.snoc ρ W) .many)) (.quotation ρ (.snoc ρ W) .many)) :=
   ⟨.cons (.push .world) .empty, .cons (.dup rfl) .empty⟩
@@ -314,7 +313,7 @@ theorem quotPushWorldDup_typed_at_many :
 /-- The mechanised (QUOT), which the erratum writes into the specification,
 refuses it: `[push (world s)]` is `linear`, and `dup` needs `many`. -/
 theorem quotPushWorldDup_untyped (dictionary : Dictionary) (input output : StackType) :
-    ¬ ProgramTyping defaultGamma dictionary quotPushWorldDup input output := by
+    ¬ ProgramTyping (standardGamma []) dictionary quotPushWorldDup input output := by
   intro typing
   cases typing with
   | cons quotTyping rest =>
@@ -329,9 +328,9 @@ theorem quotPushWorldDup_untyped (dictionary : Dictionary) (input output : Stack
 quotations, each holding `world s`. -/
 theorem quotPushWorldDup_duplicates (costs : CostTable) :
     ∃ middle cost₁ cost₂,
-      step defaultGamma emptyDictionary costs { stack := [], program := quotPushWorldDup } =
+      step (standardGamma []) emptyDictionary costs { stack := [], program := quotPushWorldDup } =
           .stepped middle cost₁ ∧
-        step defaultGamma emptyDictionary costs middle =
+        step (standardGamma []) emptyDictionary costs middle =
           .stepped { stack := [.quotation pushWorld .linear, .quotation pushWorld .linear],
                      program := .empty } cost₂ :=
   ⟨_, _, _, rfl, rfl⟩
@@ -339,7 +338,7 @@ theorem quotPushWorldDup_duplicates (costs : CostTable) :
 /-- Keeping `many` in (QUOT) would also break preservation: `S-QUOT` stores the
 usage `linear`, and the successor `⟨⟦push (world s)⟧ ∣ dup⟩` has no typing. -/
 theorem quotPushWorldDup_successor_untyped :
-    ¬ TypedConfig defaultGamma emptyDictionary
+    ¬ TypedConfig (standardGamma []) emptyDictionary
       { stack := [.quotation pushWorld .linear], program := .cons .dup .empty } := by
   rintro ⟨stackType, outputType, stackTyping, programTyping⟩
   cases stackTyping with
@@ -353,7 +352,7 @@ theorem quotPushWorldDup_successor_untyped :
 /-- Value typing gives a quotation value only the usage it captures: a
 `⟦push (world s)⟧` that stored `many` has no type. -/
 theorem staleQuotationValue_untyped (dictionary : Dictionary) (type : ValueType) :
-    ¬ ValueTyping defaultGamma dictionary (.quotation pushWorld .many) type := by
+    ¬ ValueTyping (standardGamma []) dictionary (.quotation pushWorld .many) type := by
   intro typing
   generalize stored : Value.quotation pushWorld .many = value at typing
   cases typing with
@@ -366,9 +365,9 @@ theorem staleQuotationValue_untyped (dictionary : Dictionary) (type : ValueType)
     cases usageEq
 
 /-- A quotation written in source captures nothing, so (QUOT) still gives it
-`many`: `[1 prim addInt]`. -/
+`many`: `[1 prim +]`. -/
 theorem addOne_usage :
-    programUsage (.cons (.lit (.int 1)) (.cons (.prim "addInt") .empty)) = .many :=
+    programUsage (.cons (.lit (.int 1)) (.cons (.prim (.int .add)) .empty)) = .many :=
   programUsage_of_captures_nil rfl
 
 end SpecTypingTest

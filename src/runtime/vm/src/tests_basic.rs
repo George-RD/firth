@@ -1,3 +1,8 @@
+/// The key a test names by its spelling.
+fn key(spelling: &str) -> PrimKey {
+    PrimKey::parse(spelling).expect("a primitive key")
+}
+
 #[test]
 fn smoke_program_decodes_and_executes_canonical_main() {
     let image = decode(&smoke_image()).expect("valid canonical image");
@@ -29,12 +34,14 @@ fn canonical_operands_and_metadata_are_preserved() {
     put_unsigned(&mut code, 7 << 1);
     code.extend([11, 5]);
     code.extend(b"other");
-    code.extend([12, 1, b'p']);
+    code.push(12);
+    put_string(&mut code, "node.get[Pair(Int,Seq(Text)),0,1]");
     code.extend([3, 4, 5, 6, 7, 8, 9, 10]);
     let mut bytes = Vec::new();
     put_unsigned(&mut bytes, 1);
     put_unsigned(&mut bytes, u64::MAX);
     put_unsigned(&mut bytes, GAMMA_VERSION);
+    put_unsigned(&mut bytes, 0);
     put_unsigned(&mut bytes, 2);
     put_string(&mut bytes, "main");
     put_string(&mut bytes, "(--)");
@@ -58,7 +65,7 @@ fn canonical_operands_and_metadata_are_preserved() {
         },
         Instruction {
             op: Op::Prim,
-            operand: Some(Operand::Primitive(String::from("p"))),
+            operand: Some(Operand::Primitive(key("node.get[Pair(Int,Seq(Text)),0,1]"))),
         },
         instruction(Op::Dup, None),
         instruction(Op::Drop, None),
@@ -93,7 +100,10 @@ fn canonical_operands_and_metadata_are_preserved() {
             })),
         ),
         instruction(Op::CallWord, Some(Operand::Word(String::from("other")))),
-        instruction(Op::Prim, Some(Operand::Primitive(String::from("p")))),
+        instruction(
+            Op::Prim,
+            Some(Operand::Primitive(key("node.get[Pair(Int,Seq(Text)),0,1]"))),
+        ),
         instruction(Op::Dup, None),
         instruction(Op::Drop, None),
         instruction(Op::Swap, None),
@@ -127,6 +137,7 @@ fn canonical_operands_and_metadata_are_preserved() {
         1,
         u64::MAX,
         GAMMA_VERSION,
+        &NO_TYPES,
         &dictionary_digest,
     )));
 
@@ -148,7 +159,7 @@ fn canonical_operands_and_metadata_are_preserved() {
     );
     assert_eq!(
         image.words[0].code[3].operand,
-        Some(Operand::Primitive(String::from("p")))
+        Some(Operand::Primitive(key("node.get[Pair(Int,Seq(Text)),0,1]")))
     );
     assert_eq!(
         image.words[0].code[4..]
@@ -220,6 +231,7 @@ fn input_instruction_nesting_and_size_limits_are_bounded() {
     put_unsigned(&mut overlong, 1);
     put_unsigned(&mut overlong, 1);
     put_unsigned(&mut overlong, GAMMA_VERSION);
+    put_unsigned(&mut overlong, 0);
     put_unsigned(&mut overlong, MAX_INSTRUCTIONS + 1);
     assert_eq!(decode(&overlong), Err(VmError::InstructionLimit));
 
@@ -234,6 +246,7 @@ fn input_instruction_nesting_and_size_limits_are_bounded() {
     put_unsigned(&mut image, 1);
     put_unsigned(&mut image, 1);
     put_unsigned(&mut image, GAMMA_VERSION);
+    put_unsigned(&mut image, 0);
     put_unsigned(&mut image, 1);
     put_string(&mut image, "main");
     put_string(&mut image, "(--)");
@@ -260,8 +273,41 @@ fn signed_integer_boundaries_round_trip() {
         encoded.push(0);
         put_unsigned(&mut encoded, ((value as u64) << 1) ^ ((value >> 63) as u64));
         let mut reader = Reader::new(&encoded);
-        assert_eq!(decode_value(&mut reader, 0), Ok(Value::Int(value)));
+        assert_eq!(
+            decode_value(&mut reader, &NO_TYPES, 0),
+            Ok(Value::Int(value))
+        );
     }
+}
+
+/// What a program declares that declares nothing.
+static NO_TYPES: Declarations = Declarations(Vec::new());
+
+fn seq_int(values: &[i64]) -> Value {
+    Value::Seq(SeqValue::Ints(values.to_vec()))
+}
+
+fn seq_bool(values: &[bool]) -> Value {
+    Value::Seq(SeqValue::Bools(values.to_vec()))
+}
+
+fn seq_of(element: DataType, items: Vec<Value>) -> Value {
+    Value::Seq(SeqValue::Items { element, items })
+}
+
+fn seq_text(items: &[&[u8]]) -> Value {
+    seq_of(
+        DataType::Text,
+        items.iter().map(|item| text(item)).collect(),
+    )
+}
+
+/// A `Seq Seq Int`.
+fn rows(items: &[&[i64]]) -> Value {
+    seq_of(
+        DataType::Seq(Arc::new(DataType::Int)),
+        items.iter().map(|item| seq_int(item)).collect(),
+    )
 }
 
 fn instruction(op: Op, operand: Option<Operand>) -> Instruction {
@@ -292,9 +338,11 @@ fn test_image(words: Vec<WordEntry>) -> Image {
             FORMAT_VERSION,
             1,
             GAMMA_VERSION,
+            &NO_TYPES,
             &dictionary_digest,
         ))
         .to_vec(),
+        types: NO_TYPES.clone(),
         dictionary_digest,
         words,
     }

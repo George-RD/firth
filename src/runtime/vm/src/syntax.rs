@@ -1,4 +1,6 @@
-fn is_canonical_word_type(value: &str) -> bool {
+/// Whether `value` is an erased word type in its one spelling, whose every
+/// value is a quotation, the `World` or of a data type that `types` covers.
+fn is_canonical_word_type(value: &str, types: &Declarations) -> bool {
     let bytes = value.as_bytes();
     if bytes.first() != Some(&b'(')
         || bytes.last() != Some(&b')')
@@ -7,6 +9,8 @@ fn is_canonical_word_type(value: &str) -> bool {
         return false;
     }
     let mut parser = WordTypeParser {
+        text: value,
+        types,
         bytes,
         position: 1,
         rows: Vec::new(),
@@ -34,7 +38,8 @@ pub enum ProgramType {
 ///
 /// The names of the values are free, and the row and `^many` may be left out.
 pub fn program_type(word_type: &str) -> Option<ProgramType> {
-    if !is_canonical_word_type(word_type) || word_type.contains('[') {
+    // A program's type names no declared type, so none need be known.
+    if !is_canonical_word_type(word_type, &Declarations::default()) || word_type.contains('[') {
         return None;
     }
     let (input, output) = word_type
@@ -67,7 +72,10 @@ pub fn program_type(word_type: &str) -> Option<ProgramType> {
 }
 
 struct WordTypeParser<'a> {
+    text: &'a str,
+    /// The bytes of `text`.
     bytes: &'a [u8],
+    types: &'a Declarations,
     position: usize,
     rows: Vec<&'a [u8]>,
     quotation_depth: usize,
@@ -157,19 +165,36 @@ impl<'a> WordTypeParser<'a> {
                 return false;
             }
             self.quotation_depth -= 1;
-        } else {
-            let type_name = match self.identifier() {
-                Some(type_name) => type_name,
-                None => return false,
-            };
-            if !is_canonical_identifier(type_name) {
-                return false;
-            }
+        } else if !self.data_type() && !self.consume(b"World") {
+            return false;
         }
         if self.consume_byte(b'^') && !self.consume(b"many") && !self.consume(b"linear") {
             return false;
         }
         true
+    }
+
+    /// A data type as a primitive key spells it (`KeyReader`), whose types are
+    /// declared.
+    fn data_type(&mut self) -> bool {
+        let Some(rest) = self.text.get(self.position..) else {
+            return false;
+        };
+        let read = |text| {
+            let mut reader = KeyReader::new(text);
+            let data_type = reader.data_type()?;
+            Some((data_type, text.len() - reader.rest.len()))
+        };
+        // A name may have `-` in it, so without a usage after it the `--` of
+        // the word type would be read as part of the name.
+        let read = read(rest)
+            .filter(|(_, end)| rest[*end..].starts_with(['^', ',', ')', ']']))
+            .or_else(|| read(rest.split_once("--")?.0));
+        let Some((data_type, end)) = read else {
+            return false;
+        };
+        self.position += end;
+        self.types.covers(&data_type)
     }
 
     fn identifier(&mut self) -> Option<&'a [u8]> {
@@ -260,7 +285,12 @@ impl<'a> WordTypeParser<'a> {
 }
 
 fn is_row_name(value: &[u8]) -> bool {
+    let Ok(text) = core::str::from_utf8(value) else {
+        return false;
+    };
     let mut parser = WordTypeParser {
+        text,
+        types: &Declarations(Vec::new()),
         bytes: value,
         position: 0,
         rows: Vec::new(),
@@ -285,6 +315,7 @@ pub fn smoke_image() -> Vec<u8> {
     put_unsigned(&mut bytes, u64::from(FORMAT_VERSION));
     put_unsigned(&mut bytes, 1);
     put_unsigned(&mut bytes, GAMMA_VERSION);
+    put_unsigned(&mut bytes, 0);
     put_unsigned(&mut bytes, 1);
     put_string(&mut bytes, "main");
     put_string(&mut bytes, "(--)");
@@ -322,6 +353,7 @@ pub fn smoke_image() -> Vec<u8> {
         FORMAT_VERSION,
         1,
         GAMMA_VERSION,
+        &Declarations::default(),
         &dictionary_digest,
     )));
     bytes

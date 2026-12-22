@@ -1,0 +1,24 @@
+\ Copies a file:  firth run copy.firth -- from.txt to.txt
+\ Exit status: 0 copied, 1 a file could not be read or written, 2 usage.
+: main
+  (w:World^linear -- w:World^linear status:Int)
+  prim io.arg-count 2 prim =
+  [ 0 prim io.arg drop locals { from }
+    { 1 prim io.arg drop locals { to } { from to copy } } ]
+  [ "usage: copy <from> <to>\n" prim io.write-err 2 ] if;
+
+\ An unreadable file gives the flag false and an empty text, so the flag must
+\ be looked at before the contents are written anywhere.
+: copy
+  (forall ρ; ρ w:World^linear from:Text to:Text -- ρ w:World^linear status:Int)
+  locals { from to }
+  { from prim io.read-file
+    [ locals { contents } { to contents prim io.write-file }
+      [ 0 ] [ "cannot write " to complain ] if ]
+    [ drop "cannot read " from complain ] if };
+
+: complain
+  (forall ρ; ρ w:World^linear problem:Text name:Text -- ρ w:World^linear status:Int)
+  locals { problem name }
+  { "copy: " problem prim text.concat name prim text.concat "\n" prim text.concat
+    prim io.write-err 1 };

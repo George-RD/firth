@@ -73,7 +73,7 @@ adds `src/runtime/vm/src/production.rs`):
     development container through `execute_production`: `main: pushi:1
     quote word:lp; lp: dup compose word:lp` with a 200-step limit (killed at
     about 11 GB resident; the review saw SIGABRT under a `ulimit -v`), and
-    `dup` of a 100,000-element sequence in a loop (`main: prim:intSeqEmpty
+    `dup` of a 100,000-element sequence in a loop (`main: prim:seq.empty[Int]
     pushi:100000 word:fill word:d; d: dup word:d`) under the default limits
     (killed at about 13 GB).
   - Deeply nested values overflow the native stack. `main: pushi:1 word:q;
@@ -97,7 +97,7 @@ adds `src/runtime/vm/src/production.rs`):
   once, at 1e3, 1e4 and 1e5 elements (`copied_bytes`, a deterministic
   count; `element_updates_copy_nothing_at_any_size` in
   `tests/production.rs`, which also shows a copying read copying 8 bytes
-  per element per iteration). Not met for reading: `intSeqAt`, `boolSeqAt`
+  per element per iteration). Not met for reading: `seq.at[Int]`, `seq.at[Bool]`
   and the two `len` primitives consume the sequence, so keeping it needs a
   copy. Filed as `todo.seq-read-without-copy`.
 - Met: the corpus test. Every unit test that runs an image through
@@ -158,3 +158,24 @@ adds `src/runtime/vm/src/production.rs`):
 - Met for `specs/tcb-boundary.toml` (part `rust-vm-production-executor`)
   and `src/runtime/vm/target-spec.md`. Open for `docs/roadmap.md`, which
   this PR does not edit.
+
+22 December 2026, branch `claude/shared-values`
+(`todo.seq-read-without-copy`):
+
+- Met: values are shared by reference and updated in place when held once,
+  and reading an element or the length of a sequence or text that is kept
+  copies nothing at any size measured.
+- Partly met, of the runs above that ended the process: `dup` of a
+  100,000-element sequence in a loop now stops with `stack-limit` at about
+  100 MB resident, and building, sharing and dropping quotations nested
+  500,000 deep does not use the native stack. Both hold for
+  `firth-vm exec` and `execute_production_program`, which do not write out the
+  stack of a run that stopped. Open: `vm-run` and `execute_production` do write
+  it out as `Value`s, and that can still exhaust memory (shared values become
+  separate copies) or the native stack (`export` and the drop of a nested
+  `Value` recurse). Also open: there is no memory limit, and `dup compose` in a
+  loop still aborts the process.
+- The corpus is 208 cases and the planted defects it rejects 18. The generator
+  makes texts and sequences, copies them and writes to one of the copies, and
+  so also rejects `UnguardedText`; the three per-site defects and
+  `SelectedBranchOnly` stay out of its reach.

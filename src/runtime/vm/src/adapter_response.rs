@@ -19,70 +19,168 @@ fn text_json(bytes: &[u8]) -> Json {
     }
 }
 
-/// A sequence or a text as the portable literal both hosts report:
-/// `seq-int` elements are integers, `seq-bool` elements booleans, and a
-/// `text` value is in the form of `text_json`.
-fn sequence_json(tag: u64, bytes: &[u8]) -> Option<Json> {
-    let (kind, value) = match tag {
-        SEQ_INT_TAG if bytes.len().is_multiple_of(8) => (
-            "seq-int",
-            Json::Array(
-                bytes
-                    .chunks_exact(8)
-                    .map(|chunk| {
-                        let mut word = [0u8; 8];
-                        word.copy_from_slice(chunk);
-                        Json::Int(i64::from_le_bytes(word))
-                    })
-                    .collect(),
-            ),
-        ),
-        SEQ_BOOL_TAG => (
-            "seq-bool",
-            Json::Array(bytes.iter().map(|byte| Json::Bool(*byte == 1)).collect()),
-        ),
-        TEXT_TAG => ("text", text_json(bytes)),
-        _ => return None,
-    };
-    Some(Json::Object(vec![
-        (String::from("kind"), Json::Str(String::from("literal"))),
-        (
-            String::from("literal"),
-            Json::Object(vec![
-                (String::from("type"), Json::Str(String::from(kind))),
-                (String::from("value"), value),
-            ]),
-        ),
-    ]))
+/// The most bytes of data values one response holds. A value that a program
+/// made can hold one part so many times that writing it out would take more
+/// than any memory, and a trace shows the stack before every step.
+const MAX_RENDERED_DATA: usize = 64 << 20;
+
+/// What a response is rendered with.
+struct Rendering<'a> {
+    registry: &'a PrimitiveRegistry,
+    types: &'a Declarations,
+    /// The bytes of `MAX_RENDERED_DATA` that are left, or `None` once they did
+    /// not suffice, and the response is an error.
+    left: core::cell::Cell<Option<usize>>,
 }
 
-fn value_json(value: &Value, registry: &PrimitiveRegistry) -> Json {
-    if let Value::PrimitiveValue { tag, bytes } = value
-        && let Some(sequence) = sequence_json(*tag, bytes)
-    {
-        return sequence;
+impl<'a> Rendering<'a> {
+    fn new(registry: &'a PrimitiveRegistry, types: &'a Declarations) -> Self {
+        Self {
+            registry,
+            types,
+            left: core::cell::Cell::new(Some(MAX_RENDERED_DATA)),
+        }
+    }
+
+    /// A data value where its type is known from the outside: a number, a
+    /// boolean, `null` for the unit, `text_json`, an array for a sequence and
+    /// an object for a node (`adapter_node`).
+    fn data(&self, value: &Value) -> Json {
+        let Some(left) = self.left.get() else {
+            return Json::Null;
+        };
+        let mut out = String::new();
+        let complete = write_data(&mut out, value, self.types, left);
+        self.left
+            .set(complete.then(|| left.saturating_sub(out.len())));
+        Json::Raw(if complete { out } else { String::from("null") })
+    }
+}
+
+/// Writes a data value as JSON. It stops, and gives `false`, once there are
+/// more than `limit` bytes.
+fn write_data(out: &mut String, value: &Value, types: &Declarations, limit: usize) -> bool {
+    /// A value that is being written: what is inside it and still to come,
+    /// the names of a node's fields, and what ends it.
+    struct Open<'a> {
+        rest: core::slice::Iter<'a, Value>,
+        names: Option<core::slice::Iter<'a, (String, DataType)>>,
+        first: bool,
+        end: &'static str,
+    }
+    let mut open: Vec<Open<'_>> = Vec::new();
+    let mut value = value;
+    loop {
+        match value.view() {
+            View::Int(value) => out.push_str(&value.to_string()),
+            View::Bool(value) => out.push_str(if value { "true" } else { "false" }),
+            View::Text(bytes) => write_json(out, &text_json(bytes)),
+            View::Ints(items) => {
+                let items = items.iter().map(|item| Json::Int(*item)).collect();
+                write_json(out, &Json::Array(items));
+            }
+            View::Bools(items) => {
+                let items = items.iter().map(|item| Json::Bool(*item)).collect();
+                write_json(out, &Json::Array(items));
+            }
+            View::Items(_, items) => {
+                out.push('[');
+                open.push(Open {
+                    rest: items.iter(),
+                    names: None,
+                    first: true,
+                    end: "]",
+                });
+            }
+            View::Node(name, case, fields) => {
+                let cases = types.cases(name).unwrap_or_default();
+                // A node on a stack is of a declared case, so there is one.
+                if let Some(own) = cases.get(case as usize) {
+                    out.push('{');
+                    if cases.len() > 1 {
+                        write_json_string(out, &own.name);
+                        out.push_str(":{");
+                    }
+                    open.push(Open {
+                        rest: fields.iter(),
+                        names: Some(own.fields.iter()),
+                        first: true,
+                        end: if cases.len() > 1 { "}}" } else { "}" },
+                    });
+                } else {
+                    out.push_str("null");
+                }
+            }
+            View::Unit | View::Other => out.push_str("null"),
+        }
+        if out.len() > limit {
+            return false;
+        }
+        value = loop {
+            let Some(top) = open.last_mut() else {
+                return true;
+            };
+            let Some(next) = top.rest.next() else {
+                out.push_str(top.end);
+                open.pop();
+                continue;
+            };
+            if !core::mem::take(&mut top.first) {
+                out.push(',');
+            }
+            if let Some((name, _)) = top.names.as_mut().and_then(Iterator::next) {
+                write_json_string(out, name);
+                out.push(':');
+            }
+            break next;
+        };
+    }
+}
+
+/// A data value with its type, as the portable literal both hosts report
+/// (`adapter_literal` reads it back).
+fn literal_json(kind: &str, value: &Value, rendering: &Rendering<'_>) -> Json {
+    let mut members = vec![(String::from("type"), Json::Str(String::from(kind)))];
+    match value {
+        Value::Seq(SeqValue::Items { element, .. }) => {
+            members.push((String::from("element"), Json::Str(element.to_string())));
+        }
+        Value::Node(node) => {
+            members.push((String::from("name"), Json::Str(String::from(node.name()))));
+        }
+        _ => {}
+    }
+    if !matches!(value, Value::Unit) {
+        members.push((String::from("value"), rendering.data(value)));
+    }
+    Json::Object(vec![
+        (String::from("kind"), Json::Str(String::from("literal"))),
+        (String::from("literal"), Json::Object(members)),
+    ])
+}
+
+/// `literal_json` of a unit, a text, a sequence or a node, which an operand and a
+/// stack value show alike.
+fn boxed_literal_json(value: &Value, rendering: &Rendering<'_>) -> Option<Json> {
+    let kind = match value {
+        Value::Unit => "unit",
+        Value::Text(_) => "text",
+        Value::Seq(SeqValue::Ints(_)) => "seq-int",
+        Value::Seq(SeqValue::Bools(_)) => "seq-bool",
+        Value::Seq(SeqValue::Items { .. }) => "seq",
+        Value::Node(_) => "node",
+        _ => return None,
+    };
+    Some(literal_json(kind, value, rendering))
+}
+
+fn value_json(value: &Value, rendering: &Rendering<'_>) -> Json {
+    if let Some(literal) = boxed_literal_json(value, rendering) {
+        return literal;
     }
     match value {
-        Value::Int(number) => Json::Object(vec![
-            (String::from("kind"), Json::Str(String::from("literal"))),
-            (
-                String::from("literal"),
-                Json::Object(vec![
-                    (String::from("type"), Json::Str(String::from("int"))),
-                    (String::from("value"), Json::Int(*number)),
-                ]),
-            ),
-        ]),
-        Value::Bool(flag) => Json::Object(vec![
-            (String::from("kind"), Json::Str(String::from("literal"))),
-            (
-                String::from("literal"),
-                Json::Object(vec![
-                    (String::from("type"), Json::Str(String::from("bool"))),
-                    (String::from("value"), Json::Bool(*flag)),
-                ]),
-            ),
-        ]),
+        Value::Int(_) => literal_json("int", value, rendering),
+        Value::Bool(_) => literal_json("bool", value, rendering),
         Value::Bytes(bytes) => Json::Object(vec![
             (String::from("kind"), Json::Str(String::from("bytes"))),
             (String::from("value"), Json::Str(render_hex(bytes))),
@@ -96,20 +194,22 @@ fn value_json(value: &Value, registry: &PrimitiveRegistry) -> Json {
             (String::from("kind"), Json::Str(String::from("quotation"))),
             (
                 String::from("usage"),
-                Json::Str(String::from(if quotation.usage(registry) == Usage::Many {
-                    "many"
-                } else {
-                    "linear"
-                })),
+                Json::Str(String::from(
+                    if quotation.usage(rendering.registry) == Usage::Many {
+                        "many"
+                    } else {
+                        "linear"
+                    },
+                )),
             ),
             (
                 String::from("body_digest"),
                 Json::Str(render_hex(&sha256(&canonical_code(&quotation.code)))),
             ),
-            (String::from("code"), code_json(&quotation.code)),
+            (String::from("code"), code_json(&quotation.code, rendering)),
             (
                 String::from("captures"),
-                capture_slots_json(&quotation.captures, &quotation.consumed),
+                capture_slots_json(&quotation.captures, &quotation.consumed, rendering),
             ),
             (String::from("consumed"), consumed_json(&quotation.consumed)),
         ]),
@@ -118,16 +218,21 @@ fn value_json(value: &Value, registry: &PrimitiveRegistry) -> Json {
             (String::from("tag"), Json::Int(*tag as i64)),
             (String::from("value"), Json::Str(render_hex(bytes))),
         ]),
-        Value::World => Json::Object(vec![(
-            String::from("kind"),
-            Json::Str(String::from("world")),
-        )]),
+        Value::World | Value::Unit | Value::Text(_) | Value::Seq(_) | Value::Node(_) => {
+            Json::Object(vec![(
+                String::from("kind"),
+                Json::Str(String::from("world")),
+            )])
+        }
     }
 }
 
 /// One value in the request operand grammar (`adapter_operand_value`), so a
 /// reported quotation body can be fed back to the adapter unchanged.
-fn operand_value_json(value: &Value) -> Json {
+fn operand_value_json(value: &Value, rendering: &Rendering<'_>) -> Json {
+    if let Some(literal) = boxed_literal_json(value, rendering) {
+        return literal;
+    }
     match value {
         Value::Int(number) => Json::Object(vec![
             (String::from("kind"), Json::Str(String::from("int"))),
@@ -143,10 +248,10 @@ fn operand_value_json(value: &Value) -> Json {
         ]),
         Value::Quotation(quotation) => Json::Object(vec![
             (String::from("kind"), Json::Str(String::from("quotation"))),
-            (String::from("code"), code_json(&quotation.code)),
+            (String::from("code"), code_json(&quotation.code, rendering)),
             (
                 String::from("captures"),
-                capture_slots_json(&quotation.captures, &quotation.consumed),
+                capture_slots_json(&quotation.captures, &quotation.consumed, rendering),
             ),
             (String::from("consumed"), consumed_json(&quotation.consumed)),
         ]),
@@ -156,16 +261,18 @@ fn operand_value_json(value: &Value) -> Json {
             (String::from("bytes"), Json::Str(render_hex(bytes))),
         ]),
         // Only a trap can retain a captured `World`; it has no request form.
-        Value::World => Json::Object(vec![(
-            String::from("kind"),
-            Json::Str(String::from("world")),
-        )]),
+        Value::World | Value::Unit | Value::Text(_) | Value::Seq(_) | Value::Node(_) => {
+            Json::Object(vec![(
+                String::from("kind"),
+                Json::Str(String::from("world")),
+            )])
+        }
     }
 }
 
 /// Capture slots in the request grammar, with a consumed slot labelled
 /// `{"kind":"consumed"}` since its value has been moved out.
-fn capture_slots_json(captures: &[Value], consumed: &[bool]) -> Json {
+fn capture_slots_json(captures: &[Value], consumed: &[bool], rendering: &Rendering<'_>) -> Json {
     Json::Array(
         captures
             .iter()
@@ -177,7 +284,7 @@ fn capture_slots_json(captures: &[Value], consumed: &[bool]) -> Json {
                         Json::Str(String::from("consumed")),
                     )])
                 } else {
-                    operand_value_json(value)
+                    operand_value_json(value, rendering)
                 }
             })
             .collect(),
@@ -189,18 +296,21 @@ fn consumed_json(consumed: &[bool]) -> Json {
 }
 
 /// One instruction in the request grammar (`adapter_instruction`).
-fn instruction_json(instruction: &Instruction) -> Json {
+fn instruction_json(instruction: &Instruction, rendering: &Rendering<'_>) -> Json {
     let op = |name: &str| (String::from("op"), Json::Str(String::from(name)));
     match (instruction.op, instruction.operand.as_ref()) {
         (Op::PushLiteral, Some(Operand::Literal(value))) => Json::Object(vec![
             op("push-literal"),
-            (String::from("literal"), operand_value_json(value)),
+            (
+                String::from("literal"),
+                operand_value_json(value, rendering),
+            ),
         ]),
         (Op::PushQuote, Some(Operand::Quote(quotation))) => Json::Object(vec![
             op("push-quote"),
             (
                 String::from("quotation"),
-                operand_value_json(&Value::Quotation(quotation.clone())),
+                operand_value_json(&Value::Quotation(quotation.clone()), rendering),
             ),
         ]),
         (Op::PushCapture, Some(Operand::Capture(index))) => Json::Object(vec![
@@ -211,9 +321,9 @@ fn instruction_json(instruction: &Instruction) -> Json {
             op("call-word"),
             (String::from("name"), Json::Str(name.clone())),
         ]),
-        (Op::Prim, Some(Operand::Primitive(name))) => Json::Object(vec![
+        (Op::Prim, Some(Operand::Primitive(key))) => Json::Object(vec![
             op("prim"),
-            (String::from("primitive"), Json::Str(name.clone())),
+            (String::from("primitive"), Json::Str(key.to_string())),
         ]),
         (Op::Pick, Some(Operand::Depth(depth))) => Json::Object(vec![
             op("pick"),
@@ -243,22 +353,26 @@ fn instruction_json(instruction: &Instruction) -> Json {
     }
 }
 
-fn code_json(code: &[Instruction]) -> Json {
-    Json::Array(code.iter().map(instruction_json).collect())
+fn code_json(code: &[Instruction], rendering: &Rendering<'_>) -> Json {
+    Json::Array(
+        code.iter()
+            .map(|instruction| instruction_json(instruction, rendering))
+            .collect(),
+    )
 }
 
-fn stack_json(stack: &[Value], registry: &PrimitiveRegistry) -> Json {
+fn stack_json(stack: &[Value], rendering: &Rendering<'_>) -> Json {
     Json::Array(
         stack
             .iter()
-            .map(|value| value_json(value, registry))
+            .map(|value| value_json(value, rendering))
             .collect(),
     )
 }
 
 /// Frame capture slots in the observation grammar, with a consumed slot
 /// labelled `{"kind":"consumed"}`.
-fn frame_slots_json(values: &[Value], consumed: &[bool], registry: &PrimitiveRegistry) -> Json {
+fn frame_slots_json(values: &[Value], consumed: &[bool], rendering: &Rendering<'_>) -> Json {
     Json::Array(
         values
             .iter()
@@ -270,7 +384,7 @@ fn frame_slots_json(values: &[Value], consumed: &[bool], registry: &PrimitiveReg
                         Json::Str(String::from("consumed")),
                     )])
                 } else {
-                    value_json(value, registry)
+                    value_json(value, rendering)
                 }
             })
             .collect(),
@@ -279,7 +393,7 @@ fn frame_slots_json(values: &[Value], consumed: &[bool], registry: &PrimitiveReg
 
 /// One administrative frame with every field `target-spec.md` §4 requires of
 /// a residual configuration.
-fn frame_json(frame: &FrameTrace, registry: &PrimitiveRegistry) -> Json {
+fn frame_json(frame: &FrameTrace, rendering: &Rendering<'_>) -> Json {
     Json::Object(vec![
         (String::from("word"), Json::Str(frame.word.clone())),
         (String::from("pc"), Json::Int(frame.pc as i64)),
@@ -291,27 +405,27 @@ fn frame_json(frame: &FrameTrace, registry: &PrimitiveRegistry) -> Json {
             String::from("continuation"),
             Json::Str(String::from(frame.continuation.canonical())),
         ),
-        (String::from("saved"), stack_json(&frame.saved, registry)),
+        (String::from("saved"), stack_json(&frame.saved, rendering)),
         (
             String::from("captures"),
-            frame_slots_json(&frame.capture_values, &frame.captures, registry),
+            frame_slots_json(&frame.capture_values, &frame.captures, rendering),
         ),
         (String::from("consumed"), consumed_json(&frame.captures)),
     ])
 }
 
-fn frames_json(frames: &[FrameTrace], registry: &PrimitiveRegistry) -> Json {
+fn frames_json(frames: &[FrameTrace], rendering: &Rendering<'_>) -> Json {
     Json::Array(
         frames
             .iter()
-            .map(|frame| frame_json(frame, registry))
+            .map(|frame| frame_json(frame, rendering))
             .collect(),
     )
 }
 
 /// Every trace event with its own charges, never a running total, plus the
 /// frames in flight before the instruction ran.
-fn trace_json(trace: &[TraceEvent], registry: &PrimitiveRegistry) -> Json {
+fn trace_json(trace: &[TraceEvent], rendering: &Rendering<'_>) -> Json {
     Json::Array(
         trace
             .iter()
@@ -321,7 +435,7 @@ fn trace_json(trace: &[TraceEvent], registry: &PrimitiveRegistry) -> Json {
                     (String::from("index"), Json::Int(index as i64)),
                     (String::from("word"), Json::Str(event.word.clone())),
                     (String::from("pc"), Json::Int(event.pc as i64)),
-                    (String::from("stack"), stack_json(&event.stack, registry)),
+                    (String::from("stack"), stack_json(&event.stack, rendering)),
                     (String::from("cost"), Json::Int(event.cost as i64)),
                     (
                         String::from("kernel_cost"),
@@ -331,7 +445,10 @@ fn trace_json(trace: &[TraceEvent], registry: &PrimitiveRegistry) -> Json {
                         String::from("image_version"),
                         Json::Int(event.image_version as i64),
                     ),
-                    (String::from("frames"), frames_json(&event.frames, registry)),
+                    (
+                        String::from("frames"),
+                        frames_json(&event.frames, rendering),
+                    ),
                 ])
             })
             .collect(),
@@ -438,7 +555,7 @@ fn production_json(
     request_id: &str,
     report: &ProductionReport,
     world: Option<&WorldState>,
-    registry: &PrimitiveRegistry,
+    rendering: &Rendering<'_>,
 ) -> Json {
     let (status, trap, subcode, limit, location) = match &report.status {
         ProductionStatus::Complete => ("success", Json::Null, Json::Null, Json::Null, Json::Null),
@@ -476,7 +593,7 @@ fn production_json(
             Json::Str(String::from("production")),
         ),
         (String::from("status"), Json::Str(String::from(status))),
-        (String::from("stack"), stack_json(&report.stack, registry)),
+        (String::from("stack"), stack_json(&report.stack, rendering)),
         (
             String::from("cost"),
             Json::Object(vec![
@@ -498,8 +615,25 @@ fn production_json(
 }
 
 /// Runs one decoded request and renders its `firth.observation.v1` response,
-/// or, for a production request, the production response.
-pub fn run_vm_request(request: &VmRunRequest, registry: &PrimitiveRegistry) -> Json {
+/// or, for a production request, the production response. A response with more
+/// than `MAX_RENDERED_DATA` bytes of data is refused.
+pub fn run_vm_request(
+    request: &VmRunRequest,
+    registry: &PrimitiveRegistry,
+) -> Result<Json, AdapterError> {
+    let rendering = Rendering::new(registry, &request.image.types);
+    let response = respond(request, &rendering);
+    if rendering.left.get().is_none() {
+        return Err(AdapterError::new(
+            "output-too-large",
+            "the values of the response are larger than it may be",
+        ));
+    }
+    Ok(response)
+}
+
+fn respond(request: &VmRunRequest, rendering: &Rendering<'_>) -> Json {
+    let registry = rendering.registry;
     let mut host = request.world.clone().map(ScriptedHost::new);
     if let Some(limits) = request.production {
         let report = match &mut host {
@@ -515,7 +649,7 @@ pub fn run_vm_request(request: &VmRunRequest, registry: &PrimitiveRegistry) -> J
             ),
         };
         let world = host.map(ScriptedHost::into_state);
-        return production_json(&request.request_id, &report, world.as_ref(), registry);
+        return production_json(&request.request_id, &report, world.as_ref(), rendering);
     }
     let outcome = match &mut host {
         Some(host) => execute_world(&request.image, &request.entry, request.fuel, registry, host),
@@ -533,23 +667,23 @@ pub fn run_vm_request(request: &VmRunRequest, registry: &PrimitiveRegistry) -> J
         ExecutionOutcome::Complete(report) => observation_json(
             &request.request_id,
             "success",
-            stack_json(&report.stack, registry),
-            trace_json(&report.trace, registry),
+            stack_json(&report.stack, rendering),
+            trace_json(&report.trace, rendering),
             cost_json(report.cost.instructions, &report.cost),
             Json::Null,
             world,
-            frames_json(&report.frames, registry),
+            frames_json(&report.frames, rendering),
             Json::Null,
         ),
         ExecutionOutcome::Trap(trap) => observation_json(
             &request.request_id,
             "trap",
-            stack_json(&trap.stack, registry),
-            trace_json(&trap.trace, registry),
+            stack_json(&trap.stack, rendering),
+            trace_json(&trap.trace, rendering),
             cost_json(trap.cost.instructions, &trap.cost),
             Json::Str(String::from(trap.code)),
             world,
-            frames_json(&trap.frames, registry),
+            frames_json(&trap.frames, rendering),
             Json::Str(String::from(trap.error.stable_subcode())),
         ),
     }
@@ -558,7 +692,7 @@ pub fn run_vm_request(request: &VmRunRequest, registry: &PrimitiveRegistry) -> J
 /// The whole `firth.vm-run.v2` adapter: request bytes in, response bytes out.
 pub fn vm_run(input: &str) -> Result<String, AdapterError> {
     let request = decode_vm_run_request(input)?;
-    Ok(render_json(&run_vm_request(&request, &default_registry())))
+    Ok(render_json(&run_vm_request(&request, &default_registry())?))
 }
 
 /// The adapter on raw bytes: an input over `MAX_INPUT_BYTES` is refused as

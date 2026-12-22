@@ -1,7 +1,7 @@
 // A seeded differential fuzzer: type-directed programs that mostly run
 // (recursion in tail, non-tail, `call` and `dip` forms, captures read
-// once or twice, `quote` and `compose` closures, `if`, World), compared
-// on both executors. Adapted from a reviewer's fuzzer for PR #266. The
+// once or twice, `quote` and `compose` closures, `if`, World, sequences, texts
+// and nodes copied and then written to), compared on both executors. Adapted from a reviewer's fuzzer for PR #266. The
 // seeds and the case count are fixed, so a run is deterministic and
 // depends on no clock.
 //
@@ -12,7 +12,7 @@
 // two quotations whose types it tracks, never as untyped noise, and every
 // quotation a recursive word builds is dropped before it recurses (the
 // `fix` step keeps only the bottom value, and a quotation there makes the
-// next `gtInt` a type fault). So compositions per run are bounded by the
+// next `cmp.gt` a type fault). So compositions per run are bounded by the
 // generated code's size, not by the step budget.
 
 struct Rng(u64);
@@ -45,7 +45,15 @@ enum T {
     I,
     B,
     S,
+    /// A `Seq Bool`.
+    L,
     Y,
+    /// A `Seq Seq Int`.
+    Z,
+    /// A `Seq Text`.
+    U,
+    /// A `Tree` of `node_types`, in its second case.
+    N,
     Q,
     W,
     X,
@@ -62,7 +70,7 @@ fn b_(v: bool) -> Instruction {
     ins(Op::PushLiteral, Some(Operand::Literal(Value::Bool(v))))
 }
 fn p_(name: &str) -> Instruction {
-    ins(Op::Prim, Some(Operand::Primitive(String::from(name))))
+    ins(Op::Prim, Some(Operand::Primitive(key(name))))
 }
 fn w_(name: &str) -> Instruction {
     ins(Op::CallWord, Some(Operand::Word(String::from(name))))
@@ -79,6 +87,28 @@ fn q_(code: Vec<Instruction>) -> Instruction {
 }
 fn o_(op: Op) -> Instruction {
     ins(op, None)
+}
+
+/// Code that writes to a sequence or text on top of the stack.
+fn write_to(kind: T) -> Option<Vec<Instruction>> {
+    match kind {
+        T::S => Some(vec![i_(0), i_(66), p_("seq.set[Int]")]),
+        T::L => Some(vec![i_(0), b_(false), p_("seq.set[Bool]")]),
+        T::Z => {
+            let row = ins(Op::PushLiteral, Some(Operand::Literal(seq_int(&[9]))));
+            Some(vec![i_(0), row, p_("seq.set[Seq(Int)]")])
+        }
+        T::U => {
+            let item = ins(Op::PushLiteral, Some(Operand::Literal(text(b"bc"))));
+            Some(vec![i_(0), item, p_("seq.set[Text]")])
+        }
+        T::Y => {
+            let other = ins(Op::PushLiteral, Some(Operand::Literal(text(b"!"))));
+            Some(vec![other, p_("text.concat")])
+        }
+        T::N => Some(vec![i_(66), p_("node.put[Tree,1,0]")]),
+        _ => None,
+    }
 }
 
 impl Gen {
@@ -131,15 +161,15 @@ impl Gen {
                 o_(Op::Call),
                 o_(Op::Dip),
                 o_(Op::If),
-                p_("addInt"),
-                p_("ioReadLine"),
+                p_("int.add"),
+                p_("io.read-line"),
                 w_("a"),
             ];
             code.push(noise[self.rng.below(noise.len() as u64) as usize].clone());
             *st = vec![T::X; st.len()];
             return;
         }
-        match self.rng.below(28) {
+        match self.rng.below(36) {
             // A literal quotation that owns a linear capture its body
             // never reads, called: the run must trap `resource-fault`
             // when that frame ends, also when its last instruction is a
@@ -163,6 +193,17 @@ impl Gen {
                 ));
                 code.push(o_(Op::Call));
             }
+            // The same value one quotation deeper, moved out by the inner
+            // one, or read twice, which faults where it stands.
+            24 if self.rng.chance(20) => {
+                let reads = if self.rng.chance(30) { 2 } else { 1 };
+                code.push(ins(
+                    Op::PushQuote,
+                    Some(Operand::Quote(nested_linear(vec![push_capture(0); reads]))),
+                ));
+                code.push(o_(Op::Call));
+                st.push(T::X);
+            }
             0 | 1 => {
                 code.push(i_(self.small()));
                 st.push(T::I);
@@ -173,25 +214,23 @@ impl Gen {
             }
             3 => {
                 let n = self.rng.below(4);
-                let bytes: Vec<u8> = (0..n).flat_map(|k| (k as i64 * 3).to_le_bytes()).collect();
                 code.push(ins(
                     Op::PushLiteral,
-                    Some(Operand::Literal(Value::PrimitiveValue {
-                        tag: SEQ_INT_TAG,
-                        bytes,
-                    })),
+                    Some(Operand::Literal(Value::Seq(SeqValue::Ints(
+                        (0..n as i64).map(|k| k * 3).collect(),
+                    )))),
                 ));
                 st.push(T::S);
             }
             4 if top == Some(T::I) && second == Some(T::I) => {
-                let ops = ["addInt", "subInt", "mulInt", "divInt", "modInt"];
+                let ops = ["int.add", "int.sub", "int.mul", "int.div", "int.mod"];
                 code.push(p_(ops[self.rng.below(5) as usize]));
                 st.pop();
                 st.pop();
                 st.push(T::I);
             }
             5 if top == Some(T::I) && second == Some(T::I) => {
-                let ops = ["ltInt", "eqInt", "leInt", "gtInt", "geInt"];
+                let ops = ["cmp.lt", "eq[Int]", "cmp.le", "cmp.gt", "cmp.ge"];
                 code.push(p_(ops[self.rng.below(5) as usize]));
                 st.pop();
                 st.pop();
@@ -199,24 +238,24 @@ impl Gen {
             }
             6 if top == Some(T::I) && second == Some(T::S) => {
                 if self.rng.chance(50) {
-                    code.push(p_("intSeqAt"));
+                    code.push(p_("seq.at[Int]"));
                     st.pop();
                     st.pop();
                     st.push(T::I);
                 } else {
-                    code.push(p_("intSeqPush"));
+                    code.push(p_("seq.push[Int]"));
                     st.pop();
                 }
             }
             7 if top == Some(T::S) => {
                 if self.rng.chance(50) {
-                    code.push(p_("intSeqLen"));
+                    code.push(p_("seq.len[Int]"));
                     st.pop();
                     st.push(T::I);
                 } else {
                     code.push(i_(self.rng.below(4) as i64 - 1));
                     code.push(i_(7));
-                    code.push(p_("intSeqSet"));
+                    code.push(p_("seq.set[Int]"));
                 }
             }
             8 if top.is_some_and(|t| t != T::W && t != T::X) => {
@@ -278,7 +317,7 @@ impl Gen {
                 if top == Some(T::B) {
                     st.pop();
                 } else if top == Some(T::I) && second == Some(T::I) {
-                    code.push(p_("ltInt"));
+                    code.push(p_("cmp.lt"));
                     st.pop();
                     st.pop();
                 } else {
@@ -309,6 +348,13 @@ impl Gen {
                     st.push(t);
                     if t == T::W {
                         caps[k] = None;
+                    } else if let Some(write) = write_to(t)
+                        && self.rng.chance(50)
+                    {
+                        // The copy is written to and the capture read again.
+                        code.extend(write);
+                        code.push(ins(Op::PushCapture, Some(Operand::Capture(k as u64))));
+                        st.push(t);
                     } else if self.rng.chance(30) {
                         // The same capture again: only the last read
                         // of a capture may move it.
@@ -346,11 +392,127 @@ impl Gen {
                 st.pop();
                 *st = vec![T::X; st.len()];
             }
+            // A sequence or text made, or one already there copied; then one
+            // of the two copies is written to or read, and the other stays.
+            28..=35 => self.share_and_use(code, st),
             _ => {
                 code.push(i_(self.rng.below(3) as i64));
                 st.push(T::I);
             }
         }
+    }
+
+    // A sequence or a text, of one to three elements.
+    fn shareable(&mut self) -> (T, Value) {
+        let length = 1 + self.rng.below(3) as usize;
+        match self.rng.below(6) {
+            0 => (T::S, seq_int(&vec![65; length])),
+            1 => (T::N, many(65, vec![leaf(); length])),
+            2 => (T::L, seq_bool(&vec![true; length])),
+            3 => (T::Z, rows(&vec![&[65, 66][..]; length])),
+            4 => (T::U, seq_text(&vec![&b"a"[..]; length])),
+            _ => (T::Y, text(&vec![b'a'; length])),
+        }
+    }
+
+    // Leaves the copies on the stack, so a write that reaches the wrong one
+    // shows in the result.
+    fn share_and_use(&mut self, code: &mut Vec<Instruction>, st: &mut Vec<T>) {
+        let held = st
+            .iter()
+            .rev()
+            .position(|t| matches!(t, T::S | T::L | T::Y | T::Z | T::U | T::N));
+        let kind = match held {
+            Some(depth) if self.rng.chance(70) => {
+                code.push(ins(Op::Pick, Some(Operand::Depth(depth as u64))));
+                st[st.len() - 1 - depth]
+            }
+            _ => {
+                let (kind, value) = self.shareable();
+                code.push(ins(Op::PushLiteral, Some(Operand::Literal(value))));
+                st.push(kind);
+                code.push(o_(Op::Dup));
+                kind
+            }
+        };
+        st.push(kind);
+        if self.rng.chance(30) {
+            // The value below is the one used.
+            code.push(o_(Op::Swap));
+            let n = st.len();
+            st.swap(n - 1, n - 2);
+            if st[n - 1] != kind {
+                return;
+            }
+        }
+        let index = i_(self.rng.below(8) as i64 / 3);
+        // Not joined to themselves: `WriteThrough(Literals)` would then double a
+        // literal at every turn of a loop.
+        let item = |value| ins(Op::PushLiteral, Some(Operand::Literal(value)));
+        let kids = |count| seq_of(named("Tree"), vec![leaf(); count]);
+        let (operands, name, result) = match (kind, self.rng.below(9)) {
+            (T::S, 0 | 1) => (vec![index, i_(66)], "seq.set[Int]", T::S),
+            (T::S, 2 | 3) => (vec![i_(67)], "seq.push[Int]", T::S),
+            (T::S, 4) => (vec![], "text.from-bytes", T::Y),
+            (T::S, 5) => (vec![index], "seq.at[Int]", T::I),
+            (T::S, 6) => (vec![i_(0), index], "seq.slice[Int]", T::S),
+            (T::S, 7) => (vec![item(seq_int(&[8]))], "seq.concat[Int]", T::S),
+            (T::S, _) => (vec![], "seq.len[Int]", T::I),
+            // The items of a sequence of sequences and of texts, which are
+            // shared with it, are taken out, put back and used after it.
+            (T::Z, 0) => (vec![index, item(seq_int(&[9]))], "seq.set[Seq(Int)]", T::Z),
+            (T::Z, 1) => (vec![item(seq_int(&[9]))], "seq.push[Seq(Int)]", T::Z),
+            (T::Z, 2) => (
+                vec![o_(Op::Dup), i_(0), p_("seq.at[Seq(Int)]")],
+                "seq.push[Seq(Int)]",
+                T::Z,
+            ),
+            (T::Z, 3) => (vec![i_(0), index], "seq.slice[Seq(Int)]", T::Z),
+            (T::Z, 4) => (vec![item(rows(&[&[8]]))], "seq.concat[Seq(Int)]", T::Z),
+            (T::Z, 5) => (vec![o_(Op::Dup)], "eq[Seq(Seq(Int))]", T::B),
+            (T::Z, _) => (vec![index], "seq.at[Seq(Int)]", T::S),
+            (T::U, 0) => (vec![index, item(text(b"bc"))], "seq.set[Text]", T::U),
+            (T::U, 1) => (vec![item(text(b"bc"))], "seq.push[Text]", T::U),
+            (T::U, 2) => (vec![item(seq_text(&[b"d"]))], "seq.concat[Text]", T::U),
+            (T::U, 3) => (vec![], "seq.len[Text]", T::I),
+            (T::U, _) => (vec![index], "seq.at[Text]", T::Y),
+            (T::N, 0 | 1) => (vec![i_(67)], "node.put[Tree,1,0]", T::N),
+            (T::N, 2) => (vec![item(kids(2))], "node.put[Tree,1,1]", T::N),
+            // The children, which the tree holds, are taken out, written to
+            // and put back in it.
+            (T::N, 3 | 4) => (
+                vec![
+                    o_(Op::Dup),
+                    p_("node.get[Tree,1,1]"),
+                    item(leaf()),
+                    p_("seq.push[@Tree]"),
+                ],
+                "node.put[Tree,1,1]",
+                T::N,
+            ),
+            (T::N, 5) => (vec![], "node.get[Tree,1,0]", T::I),
+            (T::N, 6) => (vec![], "node.case[Tree]", T::I),
+            // Another case, which faults.
+            (T::N, 7) if index == i_(2) => (vec![], "node.get[Tree,2,1]", T::X),
+            (T::N, _) => (vec![o_(Op::Dup)], "eq[@Tree]", T::B),
+            (T::L, 0..=2) => (vec![index, b_(false)], "seq.set[Bool]", T::L),
+            (T::L, 3 | 4) => (vec![b_(false)], "seq.push[Bool]", T::L),
+            (T::L, 5) => (vec![index], "seq.at[Bool]", T::B),
+            (T::L, _) => (vec![], "seq.len[Bool]", T::I),
+            (_, 0 | 1) => {
+                let other = ins(Op::PushLiteral, Some(Operand::Literal(text(b"!"))));
+                (vec![other], "text.concat", T::Y)
+            }
+            (_, 2) => (vec![o_(Op::Dup)], "text.concat", T::Y),
+            (_, 3) => (vec![i_(1), i_(2)], "text.slice", T::Y),
+            (_, 4) => (vec![], "text.to-bytes", T::S),
+            (_, 5) => (vec![index], "text.at", T::I),
+            (_, _) => (vec![o_(Op::Dup)], "text.lt", T::B),
+        };
+        code.extend(operands);
+        code.push(p_(name));
+        st.pop();
+        st.push(result);
     }
 
     // One I/O primitive, with its arguments, from a stack with the World
@@ -368,28 +530,28 @@ impl Gen {
             }
         };
         let (name, results): (_, &[T]) = match self.rng.below(8) {
-            0 => ("ioReadLine", &[T::Y, T::B]),
-            1 => ("ioReadAll", &[T::Y]),
+            0 => ("io.read-line", &[T::Y, T::B]),
+            1 => ("io.read-all", &[T::Y]),
             2 => {
                 texts(&mut self.rng, 1);
-                ("ioWriteOut", &[])
+                ("io.write-out", &[])
             }
             3 => {
                 texts(&mut self.rng, 1);
-                ("ioWriteErr", &[])
+                ("io.write-err", &[])
             }
-            4 => ("ioArgCount", &[T::I]),
+            4 => ("io.arg-count", &[T::I]),
             5 => {
                 code.push(i_(self.rng.below(4) as i64 - 1));
-                ("ioArg", &[T::Y, T::B])
+                ("io.arg", &[T::Y, T::B])
             }
             6 => {
                 texts(&mut self.rng, 1);
-                ("ioReadFile", &[T::Y, T::B])
+                ("io.read-file", &[T::Y, T::B])
             }
             _ => {
                 texts(&mut self.rng, 2);
-                ("ioWriteFile", &[T::B])
+                ("io.write-file", &[T::B])
             }
         };
         code.push(p_(name));
@@ -414,13 +576,13 @@ impl Gen {
                 let mut caps = Vec::new();
                 let mut values = Vec::new();
                 for _ in 0..ncaps {
-                    if self.rng.chance(50) {
-                        values.push(Value::Int(self.small()));
-                        caps.push(Some(T::I));
-                    } else {
-                        values.push(Value::Bool(self.rng.chance(50)));
-                        caps.push(Some(T::B));
-                    }
+                    let (kind, value) = match self.rng.below(4) {
+                        0 => (T::I, Value::Int(self.small())),
+                        1 => (T::B, Value::Bool(self.rng.chance(50))),
+                        _ => self.shareable(),
+                    };
+                    values.push(value);
+                    caps.push(Some(kind));
                 }
                 let code = self.body(st, &mut caps, depth + 1, len);
                 vec![ins(
@@ -434,10 +596,15 @@ impl Gen {
             }
             2 => {
                 // a value quoted then composed with a body that uses it
-                let v = self.small();
-                st.push(T::I);
+                let (kind, value) = if self.rng.chance(50) {
+                    (T::I, Value::Int(self.small()))
+                } else {
+                    self.shareable()
+                };
+                st.push(kind);
                 let b = self.body(st, &mut Vec::new(), depth + 1, len);
-                vec![i_(v), o_(Op::Quote), q_(b), o_(Op::Compose)]
+                let value = ins(Op::PushLiteral, Some(Operand::Literal(value)));
+                vec![value, o_(Op::Quote), q_(b), o_(Op::Compose)]
             }
             _ => {
                 let b = self.body(st, &mut Vec::new(), depth + 1, len);
@@ -459,26 +626,35 @@ impl Gen {
             st.pop();
         }
         let callee = if self.rng.chance(70) { name } else { other };
-        let recur = match self.rng.below(4) {
+        let recur = match self.rng.below(5) {
             0 => vec![w_(callee)],
-            1 => vec![w_(callee), i_(1), p_("addInt")],
+            1 => vec![w_(callee), i_(1), p_("int.add")],
             2 => vec![q_(vec![w_(callee)]), o_(Op::Call)],
+            // Every turn writes to the same literal and adds what it reads.
+            3 => {
+                let literal = ins(Op::PushLiteral, Some(Operand::Literal(seq_int(&[65]))));
+                let write = [literal, i_(67), p_("seq.push[Int]"), p_("seq.len[Int]")];
+                let mut code = vec![w_(callee)];
+                code.extend(write);
+                code.push(p_("int.add"));
+                code
+            }
             _ => vec![
                 i_(0),
                 o_(Op::Swap),
                 q_(vec![w_(callee)]),
                 o_(Op::Dip),
-                p_("addInt"),
+                p_("int.add"),
             ],
         };
-        let mut then = vec![i_(1), p_("subInt")];
+        let mut then = vec![i_(1), p_("int.sub")];
         then.extend(step);
         then.extend(fix);
         then.extend(recur);
         vec![
             o_(Op::Dup),
             i_(0),
-            p_("gtInt"),
+            p_("cmp.gt"),
             q_(then),
             q_(vec![]),
             o_(Op::If),
@@ -530,12 +706,22 @@ fn fuzz_structured(seed: u64, cases: u64, mutant: Option<ProductionMutant>) -> (
         }
         let mut host = reference_host.clone();
         let len = 3 + g.rng.below(14);
-        let main = g.body(&mut st, &mut Vec::new(), 0, len);
-        let image = fixture_image(vec![
+        // Now and then the initial stack holds a quotation over a linear one.
+        let nested = g.rng.chance(5);
+        if nested {
+            stack.push(Value::Quotation(nested_linear(vec![push_capture(0)])));
+            st.push(T::X);
+        }
+        let mut main = g.body(&mut st, &mut Vec::new(), 0, len);
+        if nested {
+            main.insert(0, o_(Op::Call));
+        }
+        let words = vec![
             fixture_word("a", a),
             fixture_word("b", b),
             fixture_word("main", main),
-        ]);
+        ];
+        let image = seal_image_with_types(1, node_types(), words);
         let fuel = [5_u64, 50, 500, 2000][g.rng.below(4) as usize];
         let conformance = conformance_diagnostic_entry(
             &image,
@@ -622,9 +808,7 @@ fn seeded_structured_programs_agree_on_both_executors() {
 /// generator never reads a linear capture twice, pushes a linear literal
 /// twice from one origin or gives `IF` a linear branch, so it cannot
 /// reach those sites (0 failing programs on either seed); the corpus
-/// rejects each of them. `UnguardedText` is excluded too: the generator
-/// makes no text values, so it never runs a text primitive; the corpus's
-/// text fault cases reject it.
+/// rejects each of them.
 #[test]
 fn the_seeded_fuzzer_rejects_every_planted_defect() {
     let missed = on_fuzz_stack(|| {
@@ -633,9 +817,7 @@ fn the_seeded_fuzzer_rejects_every_planted_defect() {
             .filter(|mutant| {
                 !matches!(
                     mutant,
-                    ProductionMutant::DroppedSiteLocation(_)
-                        | ProductionMutant::SelectedBranchOnly
-                        | ProductionMutant::UnguardedText
+                    ProductionMutant::DroppedSiteLocation(_) | ProductionMutant::SelectedBranchOnly
                 )
             })
             .filter(|mutant| {

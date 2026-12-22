@@ -10,7 +10,7 @@ compiler accepted, and `bodyDigest` is the `body_digest` of that program in the
 VM image. `FirthExportsTest` lowers every `body` again and fails unless it
 hashes to `bodyDigest`.
 
-`dictionary`, `Firth.Logic.int64Gamma` and `defaultCosts` are exactly what the
+`dictionary`, `standardGamma` and `defaultCosts` are exactly what the
 reference runner executes these words with.
 -/
 
@@ -27,15 +27,15 @@ namespace «divmod»
 def body : Program :=
   .cons (.pick 1) <|
   .cons (.pick 1) <|
-  .cons (.prim "div") <|
+  .cons (.prim (.int .div)) <|
   .cons (.roll 2) <|
   .cons (.roll 2) <|
-  .cons (.prim "mod") <|
+  .cons (.prim (.int .mod)) <|
   .empty
 
 /-- The image's `body_digest` for `divmod`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "5f5542c10cc26bca94b8417cd7a59d21661b470145b45bcb5e4579f97c6b5669"
+def bodyDigest : String := "11929afe3954a1b82e616a50d9e63df421c130c78be0f62e7d6bd80737eac48c"
 
 /-- The erased word type the image records for `divmod`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many,v1:Int^many)"
@@ -48,13 +48,13 @@ namespace «abs»
 def body : Program :=
   .cons .dup <|
   .cons (.lit (.int 0)) <|
-  .cons (.prim "<") <|
+  .cons (.prim (.cmp .lt)) <|
   .cons (.pick 1) <|
   .cons .quote <|
   .cons (.quotation (
     .cons (.lit (.int 0)) <|
     .cons .swap <|
-    .cons (.prim "-") <|
+    .cons (.prim (.int .sub)) <|
     .empty)) <|
   .cons .compose <|
   .cons (.roll 2) <|
@@ -66,7 +66,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `abs`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "472591df6d2517e379b8604d7a3a522f79a99deb3df8f0436edce970f7eadb09"
+def bodyDigest : String := "2b30e9cbd24c6890fd219a4a6a728d0eb27493ddf6671ce7666d57d30ed6d75f"
 
 /-- The erased word type the image records for `abs`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many--ρ,v0:Int^many)"
@@ -79,7 +79,7 @@ namespace «digit-sum-from»
 def body : Program :=
   .cons (.pick 1) <|
   .cons (.lit (.int 0)) <|
-  .cons (.prim "=") <|
+  .cons (.prim (.eq .int)) <|
   .cons (.pick 1) <|
   .cons .quote <|
   .cons (.quotation (.empty)) <|
@@ -92,12 +92,12 @@ def body : Program :=
   .cons (.quotation (
     .cons (.pick 1) <|
     .cons (.lit (.int 10)) <|
-    .cons (.prim "div") <|
+    .cons (.prim (.int .div)) <|
     .cons .swap <|
     .cons (.roll 2) <|
     .cons (.lit (.int 10)) <|
-    .cons (.prim "mod") <|
-    .cons (.prim "+") <|
+    .cons (.prim (.int .mod)) <|
+    .cons (.prim (.int .add)) <|
     .cons (.word "digit-sum-from") <|
     .empty)) <|
   .cons .compose <|
@@ -106,7 +106,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `digit-sum-from`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "0d87c3583e3faa7ed3d97ce8621ad6cf7375b269f24206ee4bd021a03f8cbfdb"
+def bodyDigest : String := "605332dd8aa5851b384ed38d52f0136f18b65a144a57891aaef256b5f347a071"
 
 /-- The erased word type the image records for `digit-sum-from`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"
@@ -120,17 +120,17 @@ def body : Program :=
   .cons (.lit (.int 0)) <|
   .cons (.roll 2) <|
   .cons (.pick 2) <|
-  .cons (.prim "+") <|
-  .cons (.prim "-") <|
+  .cons (.prim (.int .add)) <|
+  .cons (.prim (.int .sub)) <|
   .cons (.lit (.int 10)) <|
-  .cons (.prim "div") <|
+  .cons (.prim (.int .div)) <|
   .cons .swap <|
   .cons (.word "digit-sum-from") <|
   .empty
 
 /-- The image's `body_digest` for `digit-sum-negative`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "2f449b6485aa3e633e44f22d8556c914d32f0253539c93f81c89a041a00bf7d1"
+def bodyDigest : String := "ed2ecfe4667be0029f27e52f1d86b3b3407623ce0b7b0561c5626875e6fc6d4d"
 
 /-- The erased word type the image records for `digit-sum-negative`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"
@@ -143,7 +143,7 @@ namespace «digit-sum»
 def body : Program :=
   .cons .dup <|
   .cons (.lit (.int 0)) <|
-  .cons (.prim "<") <|
+  .cons (.prim (.cmp .lt)) <|
   .cons (.pick 1) <|
   .cons .quote <|
   .cons (.quotation (
@@ -151,10 +151,10 @@ def body : Program :=
     .cons (.lit (.int 10)) <|
     .cons (.roll 2) <|
     .cons (.lit (.int 10)) <|
-    .cons (.prim "mod") <|
-    .cons (.prim "-") <|
+    .cons (.prim (.int .mod)) <|
+    .cons (.prim (.int .sub)) <|
     .cons (.lit (.int 10)) <|
-    .cons (.prim "mod") <|
+    .cons (.prim (.int .mod)) <|
     .cons (.word "digit-sum-negative") <|
     .empty)) <|
   .cons .compose <|
@@ -170,7 +170,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `digit-sum`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "ad81f2214cd66ba7a7be1d187c24a88084054a341438245f9026daca6857e1fc"
+def bodyDigest : String := "12c77f798c7b7a8bc0c1ca7963e1e6d9d85546ae438c15688e8f4a2292a717b0"
 
 /-- The erased word type the image records for `digit-sum`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many--ρ,v0:Int^many)"
@@ -183,7 +183,7 @@ namespace «gcd»
 def body : Program :=
   .cons .dup <|
   .cons (.lit (.int 0)) <|
-  .cons (.prim "=") <|
+  .cons (.prim (.eq .int)) <|
   .cons (.pick 2) <|
   .cons .quote <|
   .cons (.quotation (
@@ -199,7 +199,7 @@ def body : Program :=
     .cons (.pick 1) <|
     .cons .swap <|
     .cons (.roll 2) <|
-    .cons (.prim "mod") <|
+    .cons (.prim (.int .mod)) <|
     .cons (.word "gcd") <|
     .empty)) <|
   .cons .compose <|
@@ -208,7 +208,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `gcd`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "b1d8e39c2215f534b05b84f7df4fdce4fd1e3664f4df4d2f942e48597f571f31"
+def bodyDigest : String := "02faa60736f3ce65c199b567a013bc02da74785c92fd152bbaf0390fa20751ac"
 
 /-- The erased word type the image records for `gcd`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"

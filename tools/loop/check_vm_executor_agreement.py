@@ -106,6 +106,7 @@ def compile_program(name: str, source: Path, entry: str,
         [str(gate.LEAN_BIN / "firthCompile")],
         {"request_id": name, "entry": entry, "checked_words": elaboration["checked_words"],
          "erased_word_types": elaboration["erased_word_types"],
+         **gate.declared_types(elaboration),
          "gamma_version": gate.GAMMA_VERSION, "target_version": gate.TARGET_VERSION,
          "source": {**envelope, "language_version": gate.LANGUAGE_VERSION}},
         scratch, f"{name} compile")
@@ -195,7 +196,7 @@ def check_expected(case: dict[str, Any], production: dict[str, Any]) -> str:
         raise Mismatch("no expected result is written for this case")
     if production["status"] != "success":
         raise Mismatch(f"expected {expected}, production ended {production['status']}")
-    stack = [value["literal"]["value"] for value in production["stack"]]
+    stack = gate.plain_values(production["stack"])
     if [gate._canonical(value) for value in stack] != [gate._canonical(value) for value in expected]:
         raise Mismatch(f"expected {expected}, production gave {stack}")
     return f"{stack}"
@@ -206,7 +207,7 @@ def check_inventory(case: dict[str, Any], production: dict[str, Any]) -> str:
     corpus's expected output (`run_cases.run_case`)."""
     if production["status"] != "success":
         raise Mismatch(f"production ended {production['status']} {production.get('trap')}")
-    stack = [value["literal"]["value"] for value in production["stack"]]
+    stack = gate.plain_values(production["stack"])
     answer = case["inventory"].host_encode(case["input"]["requests"], stack)
     if answer != case["expected"]:
         raise Mismatch(f"expected {case['expected']}, the host answered {answer}")

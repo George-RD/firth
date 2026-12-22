@@ -7,9 +7,10 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 use firth_vm::{
-    ExecutionOutcome, Image, MAX_FUEL, ProductionLimit, ProductionLimits, ProductionProgram,
-    ProductionReport, ProductionStatus, Value, VmError, decode_fixture_line, default_registry,
-    execute_diagnostic_with_stack, execute_production,
+    DataType, ExecutionOutcome, Image, MAX_FUEL, ProductionLimit, ProductionLimits,
+    ProductionProgram, ProductionReport, ProductionStatus, ScriptedHost, SeqValue, Value, VmError,
+    decode_fixture_line, default_registry, execute_diagnostic_with_stack, execute_production,
+    execute_production_program,
 };
 
 #[allow(dead_code)]
@@ -157,7 +158,7 @@ fn copied_by(program: &ProductionProgram, size: i64, count: i64, body: &str) -> 
         ProductionLimits::default(),
     );
     assert_eq!(report.status, ProductionStatus::Complete);
-    let [Value::PrimitiveValue { bytes, .. }] = report.stack.as_slice() else {
+    let [Value::Seq(sequence)] = report.stack.as_slice() else {
         panic!("expected one sequence, got {:?}", report.stack.len());
     };
     let grown = if body == programs::PUSH_BODY {
@@ -165,7 +166,7 @@ fn copied_by(program: &ProductionProgram, size: i64, count: i64, body: &str) -> 
     } else {
         0
     };
-    assert_eq!(bytes.len() as i64, 8 * (size + grown));
+    assert_eq!(sequence.len() as i64, size + grown);
     report.copied_bytes
 }
 
@@ -188,24 +189,24 @@ fn copies_nothing(body: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `set` and `push` on a sequence held once copy none of it, at 1e3, 1e4 and
-/// 1e5 elements. A read that keeps its sequence (`pick`, then `intSeqAt`,
-/// which consumes what it reads) copies the whole sequence each time, so the
-/// same check rejects it: that is the known-bad input showing the check can
-/// fail.
+/// `set` and `push` on a sequence held once, and a read of a sequence that is
+/// kept, copy none of it, at 1e3, 1e4 and 1e5 elements. A `set` on a copy of a
+/// sequence that is kept must copy the whole sequence each time, so the same
+/// check rejects it: that is the known-bad input showing the check can fail.
 #[test]
-fn element_updates_copy_nothing_at_any_size() {
+fn element_operations_copy_nothing_at_any_size() {
     copies_nothing(programs::SET_BODY).expect("set copies nothing");
     copies_nothing(programs::PUSH_BODY).expect("push copies nothing");
-    assert!(copies_nothing(programs::READ_BODY).is_err());
-    let read = ProductionProgram::load(
-        &image(&programs::sequence_operation(programs::READ_BODY)),
+    copies_nothing(programs::READ_BODY).expect("a read copies nothing");
+    assert!(copies_nothing(programs::SET_COPY_BODY).is_err());
+    let set_copy = ProductionProgram::load(
+        &image(&programs::sequence_operation(programs::SET_COPY_BODY)),
         &default_registry(),
     )
     .expect("loads");
     for size in [1_000, 10_000] {
         assert_eq!(
-            copied_by(&read, size, 100, programs::READ_BODY),
+            copied_by(&set_copy, size, 100, programs::SET_COPY_BODY),
             100 * 8 * size as u64
         );
     }
@@ -221,13 +222,13 @@ fn a_set_loop_on_a_captured_sequence_copies_nothing() {
     let words = [
         (
             "main",
-            "prim:intSeqEmpty roll:2 word:fill quote swap word:lp",
+            "prim:seq.empty[Int] roll:2 word:fill quote swap word:lp",
         ),
         programs::FILL,
         (
             "lp",
-            "dup pushi:0 prim:eqInt pushq:[ drop ] \
-             pushq:[ pushi:1 prim:subInt swap call pushi:0 pick:2 prim:intSeqSet \
+            "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+             pushq:[ pushi:1 prim:int.sub swap call pushi:0 pick:2 prim:seq.set[Int] \
                      quote swap word:lp ] if",
         ),
     ];
@@ -256,62 +257,186 @@ fn text_copies(code: &str, stack: Vec<Value>) -> (u64, Vec<Value>) {
 }
 
 fn text_of(size: usize) -> Value {
-    Value::PrimitiveValue {
-        tag: 4,
-        bytes: vec![b'a'; size],
-    }
+    Value::Text(vec![b'a'; size])
 }
 
-/// The guarded text primitives (`textAt`, `textSlice`, `textConcat`, and the
-/// infallible `textLen`, `textEq`, `textLt`) copy none of a text they take,
-/// at any size. `textToBytes` and `textFromBytes` copy their input for undo:
-/// that is the known-bad input showing the count can fail, and its size is
-/// what each handler reads anyway.
+/// The text primitives copy none of a text held once, at any size. On a text
+/// the program keeps (`dup` first), a slice copies the slice and a concat the
+/// lower text, and the rest still copy nothing.
 #[test]
-fn guarded_text_primitives_copy_nothing_at_any_size() {
+fn text_primitives_copy_only_what_they_must() {
     for size in [1_000, 100_000] {
         let int = |value: i64| Value::Int(value);
         for (code, stack, expected) in [
-            ("prim:textLen", vec![text_of(size)], vec![int(size as i64)]),
-            ("prim:textAt", vec![text_of(size), int(1)], vec![int(97)]),
+            ("prim:text.len", vec![text_of(size)], vec![int(size as i64)]),
+            ("prim:text.at", vec![text_of(size), int(1)], vec![int(97)]),
             (
-                "prim:textSlice",
+                "prim:text.slice",
                 vec![text_of(size), int(1), int(3)],
                 vec![text_of(2)],
             ),
             (
-                "prim:textConcat",
+                "prim:text.concat",
                 vec![text_of(size), text_of(1)],
                 vec![text_of(size + 1)],
             ),
             (
-                "prim:textEq",
+                "prim:eq[Text]",
                 vec![text_of(size), text_of(size)],
                 vec![Value::Bool(true)],
             ),
             (
-                "prim:textLt",
+                "prim:text.lt",
                 vec![text_of(size), text_of(size)],
                 vec![Value::Bool(false)],
             ),
         ] {
             assert_eq!(text_copies(code, stack), (0, expected), "{code} at {size}");
         }
-        let (copied, _) = text_copies("prim:textToBytes", vec![text_of(size)]);
-        assert_eq!(copied, size as u64, "textToBytes copies its input");
-        // A `Seq Int` of `size` elements holding 97 is 8 bytes an element;
-        // `textFromBytes` copies all of it and gives `size` bytes of `a`.
-        let sequence = Value::PrimitiveValue {
-            tag: 2,
-            bytes: (0..size).flat_map(|_| 97_i64.to_le_bytes()).collect(),
-        };
-        let (copied, stack) = text_copies("prim:textFromBytes", vec![sequence]);
-        assert_eq!(copied, 8 * size as u64, "textFromBytes copies its input");
-        assert!(
-            stack == vec![text_of(size)],
-            "textFromBytes gives {size} bytes of a"
-        );
+        // A `Seq Int` of `size` elements holding 97 is 8 bytes an element.
+        let sequence = Value::Seq(SeqValue::Ints(vec![97; size]));
+        let kept = |result: Value| vec![text_of(size), result];
+        for (code, stack, expected) in [
+            (
+                "prim:text.to-bytes",
+                vec![text_of(size)],
+                (0, vec![sequence.clone()]),
+            ),
+            (
+                "prim:text.from-bytes",
+                vec![sequence.clone()],
+                (0, vec![text_of(size)]),
+            ),
+            (
+                "dup prim:text.len",
+                vec![text_of(size)],
+                (0, kept(int(size as i64))),
+            ),
+            (
+                "dup pushi:1 prim:text.at",
+                vec![text_of(size)],
+                (0, kept(int(97))),
+            ),
+            (
+                "dup prim:text.to-bytes",
+                vec![text_of(size)],
+                (0, kept(sequence.clone())),
+            ),
+            // The conversion lets go of the text, which is then held once.
+            (
+                "dup prim:text.to-bytes drop pushv:text:61 prim:text.concat",
+                vec![text_of(size)],
+                (0, vec![text_of(size + 1)]),
+            ),
+            (
+                "dup pushi:1 pushi:3 prim:text.slice",
+                vec![text_of(size)],
+                (2, kept(text_of(2))),
+            ),
+            (
+                "dup pushv:text:61 prim:text.concat",
+                vec![text_of(size)],
+                (size as u64, kept(text_of(size + 1))),
+            ),
+        ] {
+            assert!(text_copies(code, stack) == expected, "{code} at {size}");
+        }
     }
+}
+
+/// Joining a `Seq Text` needs no primitive of its own: `join` below reads
+/// each text and appends it to the result. Reading one shares it, and the
+/// result is held once, so it grows in place. Nothing is copied at any size,
+/// and the number of steps for each text is the same at every size.
+#[test]
+fn a_join_written_in_firth_is_linear() {
+    // `join`: `s -- t`, by `go`: `s t i -- t`, which stops at the length.
+    let words = [
+        ("main", "word:join"),
+        ("join", "pushv:text: pushi:0 word:go"),
+        (
+            "go",
+            "dup pick:3 prim:seq.len[Text] prim:cmp.lt \
+             pushq:[ dup pick:3 swap prim:seq.at[Text] roll:2 swap prim:text.concat \
+             swap pushi:1 prim:int.add word:go ] \
+             pushq:[ drop swap drop ] if",
+        ),
+    ];
+    let image = image(&words);
+    let mut steps = Vec::new();
+    for size in [1_000_usize, 10_000, 100_000] {
+        // `ab`, the empty text and `c`, over and over.
+        let piece = |index: usize| match index % 3 {
+            0 => b"ab".to_vec(),
+            1 => Vec::new(),
+            _ => b"c".to_vec(),
+        };
+        let pieces = Value::Seq(SeqValue::Items {
+            element: DataType::Text,
+            items: (0..size).map(|index| Value::Text(piece(index))).collect(),
+        });
+        let report = run(&image, vec![pieces], ProductionLimits::default());
+        assert_eq!(report.status, ProductionStatus::Complete);
+        let joined: Vec<u8> = (0..size).flat_map(piece).collect();
+        assert!(
+            report.stack == [Value::Text(joined)],
+            "wrong text at {size}"
+        );
+        assert_eq!(report.copied_bytes, 0, "at {size}");
+        steps.push(report.cost.steps);
+    }
+    let each = (steps[1] - steps[0]) / 9_000;
+    assert_eq!(steps[1] - steps[0], each * 9_000);
+    assert_eq!(steps[2] - steps[1], each * 90_000);
+}
+
+/// Quotations nested 100,000 deep are built, shared and dropped on a 128 KiB
+/// native stack.
+#[test]
+fn deeply_nested_quotations_drop_without_the_native_stack() {
+    let words = [
+        ("main", "pushi:1 pushi:100000 word:nest dup drop drop"),
+        (
+            "nest",
+            "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+             pushq:[ pushi:1 prim:int.sub swap quote swap word:nest ] if",
+        ),
+    ];
+    let report =
+        on_small_stack(move || run(&image(&words), Vec::new(), ProductionLimits::default()));
+    assert_eq!(report.status, ProductionStatus::Complete);
+    assert_eq!(report.stack, Vec::new());
+}
+
+/// Copies of one sequence share its bytes, so a stack of a million copies of
+/// 8,000 bytes (8 GB written out) reaches the stack limit; and the run of a
+/// program reports that limit without writing the stack out.
+#[test]
+fn a_stack_of_shared_copies_reaches_the_stack_limit() {
+    let words = [
+        (
+            "main",
+            "prim:seq.empty[Int] pushi:1000 word:fill word:copies",
+        ),
+        programs::FILL,
+        ("copies", "dup word:copies"),
+    ];
+    let report = execute_production_program(
+        &image(&words),
+        "main",
+        &default_registry(),
+        ProductionLimits {
+            max_stack: 1_000_000,
+            ..ProductionLimits::default()
+        },
+        &mut ScriptedHost::default(),
+    );
+    assert_eq!(
+        report.status,
+        ProductionStatus::Limit(ProductionLimit::Stack)
+    );
+    assert_eq!(report.copied_bytes, 0);
+    assert_eq!(report.stack, Vec::new());
 }
 
 #[test]
@@ -347,20 +472,20 @@ fn the_vm_run_cli_runs_a_production_request_without_a_trace() {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     let deep = "[{\"op\":\"dup\"},{\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":0}},\
-        {\"op\":\"prim\",\"primitive\":\"eqInt\"},\
+        {\"op\":\"prim\",\"primitive\":\"eq[Int]\"},\
         {\"op\":\"push-quote\",\"quotation\":{\"kind\":\"quotation\",\"code\":[],\"captures\":[],\"consumed\":[]}},\
         {\"op\":\"push-quote\",\"quotation\":{\"kind\":\"quotation\",\"code\":[\
         {\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":1}},\
-        {\"op\":\"prim\",\"primitive\":\"subInt\"},{\"op\":\"call-word\",\"name\":\"main\"},\
+        {\"op\":\"prim\",\"primitive\":\"int.sub\"},{\"op\":\"call-word\",\"name\":\"main\"},\
         {\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":1}},\
-        {\"op\":\"prim\",\"primitive\":\"addInt\"}],\"captures\":[],\"consumed\":[]}},{\"op\":\"if\"}]";
+        {\"op\":\"prim\",\"primitive\":\"int.add\"}],\"captures\":[],\"consumed\":[]}},{\"op\":\"if\"}]";
     let request = format!(
         "{{\"request_id\":\"deep\",\"target_program\":{{\"format_version\":1,\"entry\":\"main\",\
          \"words\":[{{\"name\":\"main\",\"erased_word_type\":\"(--)\",\"code\":{deep},\
          \"body_digest\":\"{}\",\"kernel_evidence_digest\":\"{evidence}\",\
          \"refinement_evidence_digest\":\"{evidence}\",\"generation\":0}}]}},\
          \"initial_stack\":[{{\"kind\":\"literal\",\"literal\":{{\"type\":\"int\",\"value\":50000}}}}],\
-         \"image\":{{\"image_version\":1,\"gamma_version\":12}},\"gamma_version\":\"0.12\",\
+         \"image\":{{\"image_version\":1,\"gamma_version\":15}},\"gamma_version\":\"0.15\",\
          \"executor\":\"production\",\"limits\":{{\"frames\":100000}}}}",
         digest(code)
     );

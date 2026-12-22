@@ -2,6 +2,7 @@ use super::*;
 use alloc::vec;
 
 include!("tests_basic.rs");
+include!("tests_prim_key.rs");
 include!("tests_execution.rs");
 include!("tests_conformance.rs");
 include!("tests_fixtures.rs");
@@ -20,7 +21,13 @@ include!("tests_image_concurrency.rs");
 #[cfg(feature = "std")]
 include!("tests_production.rs");
 #[cfg(feature = "std")]
+include!("tests_data.rs");
+#[cfg(feature = "std")]
+include!("tests_production_sharing.rs");
+#[cfg(feature = "std")]
 include!("tests_production_fuzz.rs");
+#[cfg(feature = "std")]
+include!("tests_nodes.rs");
 #[cfg(feature = "std")]
 include!("tests_world.rs");
 #[cfg(feature = "std")]

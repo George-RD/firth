@@ -149,13 +149,13 @@ def main() -> int:
         gamma = data.get("gamma")
         if not isinstance(gamma, dict):
             fail("gamma: expected a table")
-        if gamma.get("version") != "0.12" or gamma.get("portable") is not True:
-            fail("gamma: expected portable version 0.12")
-        if gamma.get("primitives") != ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "send"]:
+        if gamma.get("version") != "0.15" or gamma.get("portable") is not True:
+            fail("gamma: expected portable version 0.15")
+        if gamma.get("primitives") != ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "io.read-line", "io.read-all", "io.write-out", "io.write-err", "io.arg-count", "io.arg", "io.read-file", "io.write-file"]:
             fail("gamma.primitives: unexpected profile")
-        if gamma.get("values") != ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "Handle", "Bytes", "World"]:
+        if gamma.get("values") != ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "World"]:
             fail("gamma.values: unexpected profile")
-        if gamma.get("predicates") != ["positive", "nonzero", "is-open"]:
+        if gamma.get("predicates") != ["positive", "nonzero"]:
             fail("gamma.predicates: unexpected profile")
         if gamma.get("primitive") != {
             "+": {
@@ -313,9 +313,44 @@ def main() -> int:
                 "transition": "deterministic-byte-sequence-to-text-faulting-outside-0-255",
                 "observation": "pure",
             },
-            "send": {
-                "effect": "World^linear Handle^linear Bytes^linear -- World^linear",
-                "transition": "deterministic-world-send",
+            "io.read-line": {
+                "effect": "World^linear -- World^linear Text^many Bool^many",
+                "transition": "deterministic-read-line-false-at-end-of-input",
+                "observation": "world-threaded",
+            },
+            "io.read-all": {
+                "effect": "World^linear -- World^linear Text^many",
+                "transition": "deterministic-read-rest-of-input",
+                "observation": "world-threaded",
+            },
+            "io.write-out": {
+                "effect": "World^linear Text^many -- World^linear",
+                "transition": "deterministic-append-to-standard-output",
+                "observation": "world-threaded",
+            },
+            "io.write-err": {
+                "effect": "World^linear Text^many -- World^linear",
+                "transition": "deterministic-append-to-standard-error",
+                "observation": "world-threaded",
+            },
+            "io.arg-count": {
+                "effect": "World^linear -- World^linear Int^many",
+                "transition": "deterministic-argument-count",
+                "observation": "world-threaded",
+            },
+            "io.arg": {
+                "effect": "World^linear Int^many -- World^linear Text^many Bool^many",
+                "transition": "deterministic-argument-false-out-of-range",
+                "observation": "world-threaded",
+            },
+            "io.read-file": {
+                "effect": "World^linear Text^many -- World^linear Text^many Bool^many",
+                "transition": "deterministic-read-file-false-when-unreadable",
+                "observation": "world-threaded",
+            },
+            "io.write-file": {
+                "effect": "World^linear Text^many Text^many -- World^linear Bool^many",
+                "transition": "deterministic-write-file-false-when-unwritable",
                 "observation": "world-threaded",
             },
         }:
@@ -328,11 +363,6 @@ def main() -> int:
             },
             "nonzero": {
                 "effect": "Int^many -- Bool^many",
-                "purity": "pure",
-                "totality": "required",
-            },
-            "is-open": {
-                "effect": "Handle^many -- Bool^many",
                 "purity": "pure",
                 "totality": "required",
             },
@@ -373,6 +403,7 @@ def main() -> int:
                     "status:success|failure",
                     "checked_words:array",
                     "erased_word_types:array",
+                    "types:array (optional; present when the program declares types)",
                     "kernel_programs:array",
                     "warnings:array",
                     "sources:array",
@@ -388,6 +419,7 @@ def main() -> int:
                     "entry:string (required for multiword requests)",
                     "checked_words:array",
                     "erased_word_types:array",
+                    "types:array (optional; present when the program declares types)",
                     "gamma_version:string",
                     "target_version:string",
                 ],

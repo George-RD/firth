@@ -1,3 +1,4 @@
+import Firth.Data
 import Firth.World
 import compiler.Firth.Digest
 
@@ -42,6 +43,9 @@ mutual
     VM the value is a marker and the state is the host's, so the encoding
     below writes the tag alone (§2). -/
     | world (state : Firth.World.State)
+    /-- A data value that is not an `Int` or a `Bool`: a unit, a text or a
+    sequence, whole. `isBoxed` says which literals it may hold. -/
+    | data (literal : Firth.Interpreter.Literal)
 
   inductive Instruction where
     | pushLiteral (value : Value)
@@ -56,7 +60,8 @@ mutual
     | quote
     | ifThenElse
     | callWord (name : String)
-    | prim (name : String)
+    /-- A registry primitive, by key. On the wire it is the key's spelling. -/
+    | prim (key : Firth.Interpreter.PrimKey)
     | pick (depth : Nat)
     | roll (depth : Nat)
 end
@@ -68,28 +73,11 @@ instance : Inhabited Instruction := ⟨.dup⟩
 def isInt64 (value : Int) : Bool :=
   -(2 ^ 63 : Int) ≤ value && value < (2 ^ 63 : Int)
 
-/-- The registry tag of a `Seq Int` value (`PrimitiveValue`, §2). -/
-def seqIntTag : Nat := 2
-/-- The registry tag of a `Seq Bool` value. -/
-def seqBoolTag : Nat := 3
-
-/-- The registry tag of a `Text` value: its bytes, one byte each. -/
-def textTag : Nat := 4
-
-/-- The canonical bytes of a `Text`: the bytes themselves. Every byte string
-is a canonical text. -/
-def textBytes (bytes : List UInt8) : ByteArray := ⟨bytes.toArray⟩
-
-/-- The canonical bytes of a `Seq Int`: each element as eight little-endian
-bytes in two's complement. Elements must satisfy `isInt64`. -/
-def seqIntBytes (values : List Int) : ByteArray :=
-  ⟨(values.flatMap fun value =>
-    let word := (value % (2 ^ 64 : Int)).toNat
-    (List.range 8).map fun index => UInt8.ofNat ((word / 256 ^ index) % 256)).toArray⟩
-
-/-- The canonical bytes of a `Seq Bool`: one byte, 0 or 1, per element. -/
-def seqBoolBytes (values : List Bool) : ByteArray :=
-  ⟨(values.map fun value => if value then (1 : UInt8) else 0).toArray⟩
+/-- Whether a data value is a `data` value in the target. The integers and
+booleans have constructors of their own, so each value has one form. -/
+def isBoxed : Firth.Interpreter.Literal → Bool
+  | .int _ | .bool _ => false
+  | _ => true
 
 /-!
 Admission bounds the VM enforces on every image, from
@@ -104,6 +92,24 @@ def maxInstructions : Nat := 4096
 
 /-- The deepest quotation nesting the VM decodes. -/
 def maxNesting : Nat := 32
+
+/-- The deepest nesting of a data value the VM decodes (`MAX_VALUE_NESTING`). -/
+def maxValueNesting : Nat := 256
+
+mutual
+
+/-- How deep a data value nests, as the VM counts it: a sequence is one level
+and a value of a declared type two, as in the JSON of a value. -/
+def literalNesting : Firth.Interpreter.Literal → Nat
+  | .int _ | .bool _ | .unit | .text _ => 0
+  | .seq _ items => 1 + itemsNesting items
+  | .node _ _ fields => 2 + itemsNesting fields
+
+def itemsNesting : List Firth.Interpreter.Literal → Nat
+  | [] => 0
+  | item :: items => max (literalNesting item) (itemsNesting items)
+
+end
 
 mutual
 
@@ -156,6 +162,10 @@ termination_by 2 * sizeOf code
 def valueViolation (value : Value) (depth : Nat) : Option String :=
   match value with
   | .quotation body captures _ => quotationViolation body captures (depth + 1)
+  | .data literal =>
+      if literalNesting literal > maxValueNesting then
+        some s!"a literal nests {literalNesting literal} levels deep, past the target bound of {maxValueNesting}"
+      else none
   | _ => none
 termination_by 2 * sizeOf value
 
@@ -227,6 +237,34 @@ def putBytes (value : ByteArray) : ByteArray :=
 def putString (value : String) : ByteArray :=
   putBytes value.toUTF8
 
+/-- The code of a data type. -/
+def putType (out : ByteArray) : Firth.Interpreter.DataType → ByteArray
+  | .int => out.push 0
+  | .bool => out.push 1
+  | .unit => out.push 2
+  | .text => out.push 3
+  | .seq element => putType (out.push 4) element
+  | .named name => out.push 5 ++ putString name
+
+mutual
+  /-- A data value whose type the reader knows. A sequence is its length and
+  its items, each written the same way at the element type, so an encoding
+  cannot say that an item has another type. A value of a declared type is the
+  index of its case and the case's fields: the reader has the declarations,
+  and so their number and their types. -/
+  def putData (out : ByteArray) : Firth.Interpreter.Literal → ByteArray
+    | .int value => out ++ putUnsigned (zigzag value)
+    | .bool value => out.push (if value then 1 else 0)
+    | .unit => out.push 0
+    | .text bytes => out ++ putBytes ⟨bytes.toArray⟩
+    | .seq _ items => putItems (out ++ putUnsigned items.length) items
+    | .node _ case fields => putItems (out ++ putUnsigned case) fields
+
+  def putItems (out : ByteArray) : List Firth.Interpreter.Literal → ByteArray
+    | [] => out
+    | item :: items => putItems (putData out item) items
+end
+
 /-- The consumed-capture bitmap: one bit per slot, least significant bit
 first, padded to whole bytes. -/
 def captureBitmap (consumed : List Bool) (count : Nat) : ByteArray := Id.run do
@@ -268,7 +306,7 @@ private partial def canonicalInstruction : Instruction → ByteArray
   | .quote => ByteArray.empty.push 9
   | .ifThenElse => ByteArray.empty.push 10
   | .callWord name => (ByteArray.empty.push 11) ++ putString name
-  | .prim name => (ByteArray.empty.push 12) ++ putString name
+  | .prim key => (ByteArray.empty.push 12) ++ putString key.render
   | .pick depth => (ByteArray.empty.push 13) ++ putUnsigned depth
   | .roll depth => (ByteArray.empty.push 14) ++ putUnsigned depth
 
@@ -295,6 +333,7 @@ partial def canonicalValue : Value → ByteArray
   | .primitiveValue tag value =>
       ((ByteArray.empty.push 4) ++ putUnsigned tag) ++ putBytes value
   | .world _ => ByteArray.empty.push 5
+  | .data literal => putData (putType (ByteArray.empty.push 6) literal.dataType) literal
 
 end
 
@@ -316,5 +355,51 @@ def canonicalDictionary (words : List WordEntry) : ByteArray := Id.run do
     out := out ++ word.refinementEvidenceDigest
     out := out ++ putUnsigned word.generation
   return out
+
+/-- The version of the image format, of an image as the compiler emits it, and
+of the target primitive registry (`GAMMA_VERSION` in the VM). -/
+def formatVersion : Nat := 1
+def imageVersion : Nat := 1
+def registryVersion : Nat := 15
+
+/-- The declarations of an image (§7), sorted by name: how many, then each type's
+name and cases, each case's name and fields, and each field's name and type.
+Every count comes before what it counts. -/
+def canonicalTypes (decls : Firth.Interpreter.Decls) : ByteArray := Id.run do
+  let mut out := putUnsigned decls.length
+  for decl in decls.sorted do
+    out := out ++ putString decl.name ++ putUnsigned decl.cases.length
+    for case in decl.cases do
+      out := out ++ putString case.name ++ putUnsigned case.fields.length
+      for (name, type) in case.fields do
+        out := putType (out ++ putString name) type
+  return out
+
+/-- An image file, as `encode_image` in the VM writes it (§7): the versions,
+the declared types, the words sorted by name with their count, and the digests of the dictionary
+and of the image, which covers the types too. The VM's decoder checks every part of it. -/
+def encodeImage (words : List WordEntry) (decls : Firth.Interpreter.Decls := []) : ByteArray :=
+  let head := putUnsigned formatVersion ++ putUnsigned imageVersion ++ putUnsigned registryVersion ++
+    canonicalTypes decls
+  -- Target names are ASCII (`Lowering.mangle`), so this is the order of their bytes.
+  let dictionary := canonicalDictionary (words.mergeSort fun left right => left.name ≤ right.name)
+  let dictionaryDigest := Digest.sha256 dictionary
+  head ++ dictionary ++ dictionaryDigest ++ Digest.sha256 (head ++ dictionaryDigest)
+
+/-- The largest image the VM loads, in bytes (`MAX_BYTES`). -/
+def maxImageBytes : Nat := 1024 * 1024
+
+/-- The first bound a whole image breaks, or `none`: the VM loads at most
+`maxInstructions` words, and at most `maxImageBytes` bytes. The bounds of each
+word's own code are `boundViolation`'s. A program that uses its generic words
+at many types can pass either. -/
+def imageViolation (words : List WordEntry) (decls : Firth.Interpreter.Decls := []) : Option String :=
+  if words.length > maxInstructions then
+    some s!"the program has {words.length} words once compiled, and an image holds at most {maxInstructions}"
+  else
+    let size := (encodeImage words decls).size
+    if size > maxImageBytes then
+      some s!"the program's image is {size} bytes, and the VM loads at most {maxImageBytes}"
+    else none
 
 end Firth.Compiler.Target

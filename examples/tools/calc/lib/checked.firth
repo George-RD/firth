@@ -1,0 +1,73 @@
+\ Integer arithmetic that reports overflow in place of trapping. Each word
+\ but `remainder` leaves its result and a flag; the flag is false, with 0 below
+\ it, when the exact result does not fit an `Int`. A remainder always fits, so
+\ `remainder` leaves no flag.
+\
+\ `quotient` rounds towards zero and `remainder` has the sign of `a`, where
+\ `prim div` and `prim mod` are Euclidean. The divisor of either must not be
+\ 0: that traps, as it does in the primitives.
+export checked.add checked.sub checked.negate checked.mul
+  checked.quotient checked.remainder;
+
+vocab checked {
+  : greatest (forall ρ; ρ -- ρ n:Int) 9223372036854775807;
+  : least (forall ρ; ρ -- ρ n:Int) -9223372036854775808;
+
+  : add
+    (forall ρ; ρ a:Int b:Int -- ρ r:Int fits:Bool)
+    locals { a b }
+    { b 0 prim >
+      [ a greatest b prim - prim <= ]
+      [ a least b prim - prim >= ] if
+      [ a b prim + true ] [ 0 false ] if };
+
+  : sub
+    (forall ρ; ρ a:Int b:Int -- ρ r:Int fits:Bool)
+    locals { a b }
+    { b 0 prim >
+      [ a least b prim + prim >= ]
+      [ a greatest b prim + prim <= ] if
+      [ a b prim - true ] [ 0 false ] if };
+
+  : negate
+    (forall ρ; ρ a:Int -- ρ r:Int fits:Bool)
+    locals { a } { 0 a sub };
+
+  : mul
+    (forall ρ; ρ a:Int b:Int -- ρ r:Int fits:Bool)
+    locals { a b }
+    { a b mul-fits? [ a b prim * true ] [ 0 false ] if };
+
+  \ Compares `b` with the bound divided by `a`. A positive factor is made the
+  \ divisor when there is one, so the least `Int` is never divided by -1.
+  : mul-fits?
+    (forall ρ; ρ a:Int b:Int -- ρ r:Bool)
+    locals { a b }
+    { a 0 prim =
+      [ true ]
+      [ b 0 prim >
+        [ a 0 prim > [ b greatest a toward-zero prim <= ] [ b a mul-fits? ] if ]
+        [ b a 0 prim > [ least ] [ greatest ] if a toward-zero prim >= ] if ] if };
+
+  : quotient
+    (forall ρ; ρ a:Int b:Int -- ρ q:Int fits:Bool)
+    locals { a b }
+    { a least prim = b -1 prim = prim and
+      [ 0 false ] [ a b toward-zero true ] if };
+
+  \ The Euclidean quotient is one further from zero than the exact one when
+  \ `a` is negative and the division leaves something over.
+  : toward-zero
+    (forall ρ; ρ a:Int b:Int -- ρ q:Int)
+    locals { a b }
+    { a b prim div
+      a 0 prim < a b prim mod 0 prim = prim not prim and
+      [ b 0 prim > [ 1 prim + ] [ 1 prim - ] if ] [ ] if };
+
+  : remainder
+    (forall ρ; ρ a:Int b:Int -- ρ r:Int)
+    locals { a b }
+    { a b prim mod locals { r }
+      { a 0 prim < r 0 prim > prim and
+        [ b 0 prim > [ r b prim - ] [ r b prim + ] if ] [ r ] if } };
+}

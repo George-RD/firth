@@ -9,20 +9,8 @@ created: 2026-12-16
 The compiler admits a program whose image the VM cannot load. The two sides
 measure different things.
 
-**Partly done (`dec.generic-words` point 7).** `Compile.imageViolation` now
-refuses a program of more than 4096 words, and one whose target program takes
-more than 1 MiB as the JSON text sent to the VM, both as
-`firth.compile.target-bound-exceeded`. The refusal of
-criterion (c) is tested, at 4097 words. Its other half, a 4096-word program
-that loads, cannot be tested while the request is bounded at 1 MiB: a word
-that holds one literal takes about 400 bytes of JSON, so 2500 such words
-compile and run, 2600 are refused by size, and 4096 take 1,711,062 bytes.
-Criterion (a) is not: the JSON
-is measured and not the canonical encoding, and how the sizes of the two
-compare has not been measured. The JSON of the program is not the whole request either: a program
-within a few hundred bytes of 1 MiB compiles, and the VM then refuses the
-request as `input-too-large`, as it does with a large initial stack
-(criterion (b)). The text below describes the state before that.
+The "Progress" section says what is done. The text below describes the state
+before that.
 
 - The VM's admission (`validate_image_resource_bounds` in
   `src/runtime/vm/src/resource_bounds.rs`, called by `validate_image`)
@@ -88,6 +76,23 @@ ingress checks together.
   change together). A test compiles a 4096-word program, which loads, and
   a 4097-word one, which the compiler refuses. A planted bug (the check
   removed) fails the 4097-word case.
+
+## Progress
+
+The compiler refuses an image over 1 MiB and one of more than 4096 words
+(`Target.imageViolation`, `firth.compile.target-bound-exceeded`), since `firth
+run` hands the VM a whole image (`todo.world-io`, IO-4). `firth run` and `firth
+test` measure a `vm-run` request before they start the VM, and say how large it
+is. `firthCliTest` runs
+the largest image that fits, with a `Text` literal, and has one byte more
+refused; `FirthCompilerTest` checks 4096 and 4097 words against the bound, and
+that the compiler refuses the second.
+Still open: the same with a `Seq Int` literal, a 4096-word program that is
+loaded by the VM, and (b). A 4096-word program cannot pass through `vm-run`: a
+word that holds one literal takes about 400 bytes of the request's JSON, so
+2,500 such words run and 2,600 are refused as `input-too-large`, and 4,096
+take 1,711,062 bytes. `firth run` hands over the image, which has no such
+bound.
 
 ## Traceability
 

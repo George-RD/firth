@@ -1,0 +1,33 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Written by hand, with both ends of the signed 64-bit range and one past each.",
+  "source": "decimal.firth",
+  "cases": [
+    {"entry": "decimal.show", "stack": [0], "expect": ["0"]},
+    {"entry": "decimal.show", "stack": [7], "expect": ["7"]},
+    {"entry": "decimal.show", "stack": [10], "expect": ["10"]},
+    {"entry": "decimal.show", "stack": [1050], "expect": ["1050"]},
+    {"entry": "decimal.show", "stack": [-1], "expect": ["-1"]},
+    {"entry": "decimal.show", "stack": [-10], "expect": ["-10"]},
+    {"entry": "decimal.show", "stack": [-37], "expect": ["-37"]},
+    {"entry": "decimal.show", "stack": [9223372036854775807], "expect": ["9223372036854775807"]},
+    {"entry": "decimal.show", "stack": [-9223372036854775808], "expect": ["-9223372036854775808"]},
+    {"entry": "decimal.parse", "stack": ["0"], "expect": [0, true]},
+    {"entry": "decimal.parse", "stack": ["42"], "expect": [42, true]},
+    {"entry": "decimal.parse", "stack": ["-42"], "expect": [-42, true]},
+    {"entry": "decimal.parse", "stack": ["007"], "expect": [7, true]},
+    {"entry": "decimal.parse", "stack": ["-0"], "expect": [0, true]},
+    {"entry": "decimal.parse", "stack": ["9223372036854775807"], "expect": [9223372036854775807, true]},
+    {"entry": "decimal.parse", "stack": ["9223372036854775808"], "expect": [0, false]},
+    {"entry": "decimal.parse", "stack": ["-9223372036854775808"], "expect": [-9223372036854775808, true]},
+    {"entry": "decimal.parse", "stack": ["-9223372036854775809"], "expect": [0, false]},
+    {"entry": "decimal.parse", "stack": ["92233720368547758070"], "expect": [0, false]},
+    {"entry": "decimal.parse", "stack": [""], "expect": [0, false]},
+    {"entry": "decimal.parse", "stack": ["-"], "expect": [0, false]},
+    {"entry": "decimal.parse", "stack": ["+1"], "expect": [0, false]},
+    {"entry": "decimal.parse", "stack": ["1 "], "expect": [0, false]},
+    {"entry": "decimal.parse", "stack": ["1/"], "expect": [0, false]},
+    {"entry": "decimal.parse", "stack": ["1:"], "expect": [0, false]},
+    {"entry": "decimal.parse", "stack": ["--1"], "expect": [0, false]}
+  ]
+}

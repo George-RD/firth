@@ -10,11 +10,15 @@ const INVALID_FRAME: &str = "invalid-frame";
 ///
 /// ```text
 /// value     ::= int | "true" | "false" | "world" | "bytes:" hex
-///             | "primitive:" udec ":" hex | quotation
+///             | "text:" hex | "data:" hex | "primitive:" udec ":" hex
+///             | quotation
 /// quotation ::= "quotation:" ("many" | "linear") ":" hex64 "{" [slot {"," slot}] "}"
 /// slot      ::= value | "consumed"
 /// ```
 ///
+/// `data` is a unit, a sequence or a node: its canonical encoding without the
+/// value tag (`target-spec.md` §7), or `data:too-large` for one whose encoding
+/// is longer than `MAX_RENDERED_DATA`, which equals no reference rendering.
 /// `hex64` is the lowercase SHA-256 of the quotation's canonical code, so two
 /// quotations render alike exactly when their code and every capture slot are
 /// equal. Braces occur in no other alphabet of this grammar.
@@ -33,6 +37,19 @@ fn render_conformance_value(value: &Value, registry: &PrimitiveRegistry, out: &m
             out.push_str(&render_hex(bytes));
         }
         Value::World => out.push_str("world"),
+        Value::Text(bytes) => {
+            out.push_str("text:");
+            out.push_str(&render_hex(bytes));
+        }
+        Value::Unit | Value::Seq(_) | Value::Node(_) => {
+            let mut bytes = Vec::new();
+            out.push_str("data:");
+            if put_typed_data(&mut bytes, value, MAX_RENDERED_DATA) {
+                out.push_str(&render_hex(&bytes));
+            } else {
+                out.push_str("too-large");
+            }
+        }
         Value::Quotation(quotation) => {
             out.push_str("quotation:");
             out.push_str(if quotation.usage(registry) == Usage::Many {

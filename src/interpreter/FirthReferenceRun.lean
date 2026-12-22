@@ -1,6 +1,6 @@
-import Firth.Interpreter
-import Firth.Registries
+import Firth.Primitives
 import agent.Firth.Agent.JsonMembers
+import agent.Firth.Agent.DataJson
 import agent.Firth.Agent.WorldJson
 import Lean.Data.Json
 
@@ -52,20 +52,8 @@ private def reqNat (context name : String) (values : List (String × Json)) : Ex
 private def usage : Json → Except String Usage
   | .str "many" => pure .many | .str "linear" => pure .linear | _ => err "invalid usage"
 
-private def literal (value : Json) : Except String Literal := do
-  let values ← object "literal" value ["type", "value"] ["type"]
-  match ← reqStr "literal" "type" values with
-  | "int" => .int <$> integer "literal.value" (← required "literal" "value" values)
-  | "bool" => .bool <$> bool "literal.value" (← required "literal" "value" values)
-  | "unit" => if (field "value" values).isSome then err "unit has value" else pure .unit
-  | "seq-int" => do
-      let items ← array "literal.value" (← required "literal" "value" values)
-      .intSeq <$> items.mapM (integer "literal.value[]")
-  | "seq-bool" => do
-      let items ← array "literal.value" (← required "literal" "value" values)
-      .boolSeq <$> items.mapM (bool "literal.value[]")
-  | "text" => .text <$> Firth.Agent.decodeTextJson "literal.value" (← required "literal" "value" values)
-  | kind => err s!"unsupported literal type {kind}"
+private def literal (decls : Decls) (value : Json) : Except String Literal :=
+  Firth.Agent.decodeLiteral decls "literal" value
 
 mutual
   /-- Decodes the canonical JSON encoding of a kernel program.
@@ -76,14 +64,14 @@ mutual
   comparison meaningless. Integers are not range-checked here: the compiler
   refuses an out-of-range literal itself, naming the word that holds it
   (`firth.compile.unsupported-literal`), and the runner refuses one in
-  `decodeRequest`. -/
-  partial def decodeProgram (value : Json) : Except String Program := do
+  `decodeRequest`. `decls` are the types the program declares. -/
+  partial def decodeProgram (decls : Decls) (value : Json) : Except String Program := do
     let items ← array "program" value
     let rec go : List Json → Except String Program
       | [] => pure .empty
-      | item :: rest => .cons <$> decodeAtom item <*> go rest
+      | item :: rest => .cons <$> decodeAtom decls item <*> go rest
     go items
-  private partial def decodeValue (input : Json) : Except String Value := do
+  private partial def decodeValue (decls : Decls) (input : Json) : Except String Value := do
     let values ← object "value" input ["kind", "literal", "body", "usage", "state"] ["kind"]
     let kind ← reqStr "value" "kind" values
     let allowed := if kind == "literal" then ["kind", "literal"]
@@ -91,11 +79,11 @@ mutual
       else if kind == "world" then ["kind", "state"] else ["kind"]
     let _ ← exactMembers "value" values allowed allowed
     match kind with
-    | "literal" => .literal <$> literal (← required "value" "literal" values)
-    | "quotation" => .quotation <$> decodeProgram (← required "value" "body" values) <*> usage (← required "value" "usage" values)
+    | "literal" => .literal <$> literal decls (← required "value" "literal" values)
+    | "quotation" => .quotation <$> decodeProgram decls (← required "value" "body" values) <*> usage (← required "value" "usage" values)
     | "world" => .world <$> Firth.Agent.decodeWorldJson "value.state" (← required "value" "state" values)
     | _ => err s!"unsupported value kind {kind}"
-  private partial def decodeAtom (input : Json) : Except String Atom := do
+  private partial def decodeAtom (decls : Decls) (input : Json) : Except String Atom := do
     let values ← object "atom" input ["kind", "value", "body", "name", "depth"] ["kind"]
     let kind ← reqStr "atom" "kind" values
     let allowed := if kind == "lit" || kind == "push" then ["kind", "value"]
@@ -104,15 +92,15 @@ mutual
       else if kind == "pick" || kind == "roll" then ["kind", "depth"] else ["kind"]
     let _ ← exactMembers "atom" values allowed allowed
     match kind with
-    | "lit" => .lit <$> literal (← required "atom" "value" values)
-    | "push" => .push <$> decodeValue (← required "atom" "value" values)
-    | "quotation" => .quotation <$> decodeProgram (← required "atom" "body" values)
+    | "lit" => .lit <$> literal decls (← required "atom" "value" values)
+    | "push" => .push <$> decodeValue decls (← required "atom" "value" values)
+    | "quotation" => .quotation <$> decodeProgram decls (← required "atom" "body" values)
     | "dup" => pure .dup | "drop" => pure .drop | "swap" => pure .swap | "dip" => pure .dip
     | "call" => pure .call | "compose" => pure .compose | "quote" => pure .quote | "if" => pure .ifThenElse
     | "pick" => .pick <$> reqNat "atom" "depth" values
     | "roll" => .roll <$> reqNat "atom" "depth" values
     | "word" => .word <$> (nonempty "atom.name" =<< reqStr "atom" "name" values)
-    | "prim" => .prim <$> (nonempty "atom.name" =<< reqStr "atom" "name" values)
+    | "prim" => (.prim ∘ PrimKey.ofSpelling) <$> (nonempty "atom.name" =<< reqStr "atom" "name" values)
     | _ => err s!"unsupported atom kind {kind}"
 end
 
@@ -121,7 +109,8 @@ private structure Request where
   program : Program
   stack : Stack
   dictionary : Dictionary
-  gamma : Gamma
+  /-- The types the program declares. It runs under `standardGamma decls`. -/
+  decls : Decls
   fuel : Nat
 
 private def marker (context : String) (values : List (String × Json)) : Except String Unit := do
@@ -134,7 +123,7 @@ checked by the elaborator and is rechecked by the compiler. -/
 def adapterWordType : WordType :=
   { rowVariables := ["ρ"], input := .row "ρ", output := .row "ρ" }
 
-private def decodeDictionary (value : Json) : Except String (Dictionary × List Program) := do
+private def decodeDictionary (decls : Decls) (value : Json) : Except String (Dictionary × List Program) := do
   let entries ← fields "dictionary" value
   let rec go : List (String × Json) → Except String (List (String × WordEntry))
 
@@ -144,7 +133,7 @@ private def decodeDictionary (value : Json) : Except String (Dictionary × List 
         let values ← object context entryJson ["checking_state", "proof_state", "program"]
           ["checking_state", "proof_state", "program"]
         marker context values
-        let body ← decodeProgram (← required context "program" values)
+        let body ← decodeProgram decls (← required context "program" values)
         let tail ← go rest
         pure ((name, { type := adapterWordType, body := body }) :: tail)
   let entries ← go entries
@@ -155,14 +144,10 @@ private def decodeDictionary (value : Json) : Except String (Dictionary × List 
 target does (the compiler's `firth.compile.unsupported-literal` and the target
 request check in `TargetRun.lean`), so no run starts from a value no VM run can
 hold (`dec.int64-arithmetic`). -/
-private def validateLiteral : Literal → Except String Unit
-  | .int value => check value
-  | .intSeq values => values.forM check
-  | .bool _ | .unit | .boolSeq _ | .text _ => pure ()
-where
-  check (value : Int) : Except String Unit :=
-    if Firth.Logic.InInt64 value then pure ()
-    else err s!"literal {value}: integer outside the signed 64-bit range"
+private def validateLiteral (literal : Literal) : Except String Unit :=
+  match literal.firstOutOfRange with
+  | none => pure ()
+  | some value => err s!"literal {value}: integer outside the signed 64-bit range"
 
 /- What `decodeRequest` requires of every program and value it runs, at any
 quotation depth: words and primitives exist, and integers are in range. -/
@@ -181,40 +166,43 @@ mutual
     | .push value => validateValue gamma dictionary value
     | .quotation body => validateProgram gamma dictionary body
     | .word name => if dictionary name |>.isSome then pure () else err s!"unknown dictionary word {name}"
-    | .prim name => if gamma.primitive name |>.isSome then pure () else err s!"unknown primitive {name}"
+    | .prim name => if gamma.primitive name |>.isSome then pure () else err s!"unknown primitive {name.render}"
     | _ => pure ()
 end
 
-/-- Decodes a run request. The runner executes under `Firth.Logic.int64Gamma`
-(`Firth/Registries.lean`): every primitive whose result can leave the signed
+/-- Decodes a run request. The runner executes under `standardGamma` of
+the types the request declares, which is `Firth.Logic.int64Gamma` when it declares
+none (`Firth/Primitives.lean`): every primitive whose result can leave the signed
 64-bit range faults there, as the VM's does, and every integer literal and
 starting value outside that range is refused (`validateLiteral`). Gamma 0.10 is the first
 version run this way; a request for an earlier version, whose integers were
 unbounded, is refused rather than run differently. -/
 private def decodeRequest (value : Json) : Except String Request := do
   let values ← object "request" value
-    ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel"]
+    ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel", "types"]
     ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel"]
   let requestId ← nonempty "request_id" =<< reqStr "request" "request_id" values
   let version ← reqStr "request" "gamma_version" values
-  if version != "0.12" then err "unsupported gamma version"
+  if version != "0.15" then err "unsupported gamma version"
+  let decls ← Firth.Agent.decodeTypesOf "request" (field "types" values)
+  let gamma := standardGamma decls
   let kernel ← object "checked_kernel" (← required "request" "checked_kernel" values)
     ["checking_state", "proof_state", "gamma_version", "program"]
     ["checking_state", "proof_state", "gamma_version", "program"]
   marker "checked_kernel" kernel
   if (← reqStr "checked_kernel" "gamma_version" kernel) != version then err "gamma version mismatch"
-  let body ← decodeProgram (← required "checked_kernel" "program" kernel)
+  let body ← decodeProgram decls (← required "checked_kernel" "program" kernel)
   let jsonStack ← array "initial_stack" (← required "request" "initial_stack" values)
   let rec stack : List Json → Except String Stack
     | [] => pure []
-    | item :: rest => .cons <$> decodeValue item <*> stack rest
+    | item :: rest => .cons <$> decodeValue decls item <*> stack rest
   let decodedStack ← stack jsonStack
   let initialStack := decodedStack.reverse
-  let (dictionary, dictionaryBodies) ← decodeDictionary (← required "request" "dictionary" values)
+  let (dictionary, dictionaryBodies) ← decodeDictionary decls (← required "request" "dictionary" values)
   let rec validateStack : Stack → Except String Unit
     | [] => pure ()
     | value :: rest => do
-        validateValue Firth.Logic.int64Gamma dictionary value
+        validateValue gamma dictionary value
         validateStack rest
   validateStack initialStack
   -- A program that is run twice, or a word, would copy a World in its body.
@@ -227,14 +215,15 @@ private def decodeRequest (value : Json) : Except String Request := do
       | _ => false then
     err "a World cannot be inside a starting quotation"
   if (observeWorld initialStack).length > 1 then err "a run has at most one World"
-  validateProgram Firth.Logic.int64Gamma dictionary body
+  validateProgram gamma dictionary body
   for dictionaryBody in dictionaryBodies do
-    validateProgram Firth.Logic.int64Gamma dictionary dictionaryBody
+    validateProgram gamma dictionary dictionaryBody
   let fuel ← reqNat "request" "fuel" values
-  pure { requestId, program := body, stack := initialStack, dictionary, gamma := Firth.Logic.int64Gamma, fuel }
+  pure { requestId, program := body, stack := initialStack, dictionary, decls, fuel }
 
+/-- One recorded step: the stack before it, and its charge. -/
 private structure TraceEntry where
-  config : Config
+  stack : Stack
   cost : Nat
 private structure Execution where
   status : String
@@ -265,15 +254,15 @@ private def execute (request : Request) : Execution :=
     -- A function, so that the trace is reversed once, when the run ends.
     let exhausted (_ : Unit) : Execution :=
       { status := "trap", trap := some "fuel-exhausted", config, trace := trace.reverse, steps, cost }
-    match step request.gamma request.dictionary defaultCosts config with
+    match step (standardGamma request.decls) request.dictionary defaultCosts config with
     | .terminal final => { status := "success", trap := none, config := final, trace := trace.reverse, steps, cost }
     | .stuck final => match fuel with
       | 0 => exhausted ()
-      | _ + 1 => { status := "trap", trap := some (trap request.gamma request.dictionary final), config := final, trace := trace.reverse, steps, cost }
+      | _ + 1 => { status := "trap", trap := some (trap (standardGamma request.decls) request.dictionary final), config := final, trace := trace.reverse, steps, cost }
     | .stepped next charge => match fuel with
       | 0 => exhausted ()
       | fuel + 1 =>
-        let trace := if steps < traceLimit then { config, cost := charge } :: trace else trace
+        let trace := if steps < traceLimit then { stack := config.stack, cost := charge } :: trace else trace
         go fuel next trace (steps + 1) (cost + charge)
   go request.fuel { stack := request.stack, program := request.program } [] 0 0
 
@@ -282,43 +271,45 @@ private def obj (values : List (String × String)) : String := "{" ++ String.int
 private def arr (values : List String) : String := "[" ++ String.intercalate "," values ++ "]"
 private def number (value : Nat) : String := toString value
 mutual
-  private def programJson : Program → String
+  private def programJson (decls : Decls) : Program → String
     | .empty => arr []
-    | .cons head tail => arr (atomJson head :: atomsJson tail)
-  private def atomsJson : Program → List String
-    | .empty => [] | .cons head tail => atomJson head :: atomsJson tail
-  private def atomJson : Atom → String
-    | .lit value => obj [("kind", quote "lit"), ("value", literalJson value)]
-    | .push value => obj [("kind", quote "push"), ("value", valueJson value)]
-    | .quotation body => obj [("kind", quote "quotation"), ("body", programJson body)]
+    | .cons head tail => arr (atomJson decls head :: atomsJson decls tail)
+  private def atomsJson (decls : Decls) : Program → List String
+    | .empty => [] | .cons head tail => atomJson decls head :: atomsJson decls tail
+  private def atomJson (decls : Decls) : Atom → String
+    | .lit value => obj [("kind", quote "lit"), ("value", (Firth.Agent.literalJson decls value).compress)]
+    | .push value => obj [("kind", quote "push"), ("value", valueJson decls value)]
+    | .quotation body => obj [("kind", quote "quotation"), ("body", programJson decls body)]
     | .dup => obj [("kind", quote "dup")] | .drop => obj [("kind", quote "drop")] | .swap => obj [("kind", quote "swap")]
     | .pick depth => obj [("kind", quote "pick"), ("depth", number depth)]
     | .roll depth => obj [("kind", quote "roll"), ("depth", number depth)]
     | .dip => obj [("kind", quote "dip")] | .call => obj [("kind", quote "call")] | .compose => obj [("kind", quote "compose")]
     | .quote => obj [("kind", quote "quote")] | .ifThenElse => obj [("kind", quote "if")]
     | .word name => obj [("kind", quote "word"), ("name", quote name)]
-    | .prim name => obj [("kind", quote "prim"), ("name", quote name)]
-  private def literalJson : Literal → String
-    | .int value => obj [("type", quote "int"), ("value", toString value)]
-    | .bool value => obj [("type", quote "bool"), ("value", if value then "true" else "false")]
-    | .unit => obj [("type", quote "unit")]
-    | .intSeq values => obj [("type", quote "seq-int"), ("value", arr (values.map toString))]
-    | .boolSeq values => obj [("type", quote "seq-bool"),
-        ("value", arr (values.map fun value => if value then "true" else "false"))]
-    | .text bytes => obj [("type", quote "text"), ("value", (Firth.Agent.textJson bytes).compress)]
-  private def valueJson : Value → String
-    | .literal value => obj [("kind", quote "literal"), ("literal", literalJson value)]
-    | .quotation body usage => obj [("kind", quote "quotation"), ("body", programJson body),
+    | .prim key => obj [("kind", quote "prim"), ("name", quote key.render)]
+  private def valueJson (decls : Decls) : Value → String
+    | .literal value => obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson decls value).compress)]
+    | .quotation body usage => obj [("kind", quote "quotation"), ("body", programJson decls body),
         ("usage", quote (match usage with | .many => "many" | .linear => "linear"))]
     | .world state => obj [("kind", quote "world"), ("state", (Firth.Agent.worldJson state).compress)]
 end
-private def stackJson (stack : Stack) : String := arr (stack.reverse.map valueJson)
-private def traceJson (trace : List TraceEntry) : String :=
+private def stackJson (decls : Decls) (stack : Stack) : String :=
+  arr (stack.reverse.map (valueJson decls))
+/-- A value as a trace event shows it. A quotation is without its body and a
+`World` without its state, since an event is written for every step and would
+repeat them each time. No reader of a trace compares a quotation's body, and
+the final stack and `world_observation` give both whole. A literal is whole:
+the comparison with the VM's trace reads it. -/
+private def traceValueJson (decls : Decls) : Value → String
+  | .literal value => valueJson decls (.literal value)
+  | .quotation _ _ => obj [("kind", quote "quotation")]
+  | .world _ => obj [("kind", quote "world")]
+private def traceJson (decls : Decls) (trace : List TraceEntry) : String :=
   arr ((trace.zip (List.range trace.length)).map (fun item =>
     let traceEntry := item.1
     let index := item.2
-    obj [("index", number index), ("stack", stackJson traceEntry.config.stack),
-      ("program", programJson traceEntry.config.program), ("cost", number traceEntry.cost)]))
+    obj [("index", number index), ("stack", arr (traceEntry.stack.reverse.map (traceValueJson decls))),
+      ("cost", number traceEntry.cost)]))
 /-- The state of every World the configuration still holds, on the stack or
 captured. A run holds at most the one it started with. -/
 private def worldObservationJson (config : Config) : String :=
@@ -326,7 +317,7 @@ private def worldObservationJson (config : Config) : String :=
     fun state => (Firth.Agent.worldJson state).compress))]
 private def output (request : Request) (execution : Execution) : String := obj [
   ("request_id", quote request.requestId), ("status", quote execution.status),
-  ("stack", stackJson execution.config.stack), ("trace", traceJson execution.trace),
+  ("stack", stackJson request.decls execution.config.stack), ("trace", traceJson request.decls execution.trace),
   ("cost", obj [("steps", number execution.steps), ("total", number execution.cost)]),
   ("trap", match execution.trap with | none => "null" | some value => quote value),
   ("world_observation", worldObservationJson execution.config)]

@@ -1,0 +1,24 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Written by hand from the comment at the top of decimal.firth. The flags are: is it a number, and does it fit.",
+  "source": "decimal.firth",
+  "cases": [
+    {"entry": "decimal.show", "stack": [0], "expect": ["0"]},
+    {"entry": "decimal.show", "stack": [1050], "expect": ["1050"]},
+    {"entry": "decimal.show", "stack": [-10], "expect": ["-10"]},
+    {"entry": "decimal.show", "stack": [9223372036854775807], "expect": ["9223372036854775807"]},
+    {"entry": "decimal.show", "stack": [-9223372036854775808], "expect": ["-9223372036854775808"]},
+    {"entry": "decimal.parse", "stack": ["0"], "expect": [0, true, true]},
+    {"entry": "decimal.parse", "stack": ["-007"], "expect": [-7, true, true]},
+    {"entry": "decimal.parse", "stack": ["9223372036854775807"], "expect": [9223372036854775807, true, true]},
+    {"entry": "decimal.parse", "stack": ["9223372036854775808"], "expect": [0, true, false]},
+    {"entry": "decimal.parse", "stack": ["-9223372036854775808"], "expect": [-9223372036854775808, true, true]},
+    {"entry": "decimal.parse", "stack": ["-9223372036854775809"], "expect": [0, true, false]},
+    {"entry": "decimal.parse", "stack": ["99999999999999999999999"], "expect": [0, true, false]},
+    {"entry": "decimal.parse", "stack": ["99999999999999999999999x"], "expect": [0, false, true]},
+    {"entry": "decimal.parse", "stack": [""], "expect": [0, false, true]},
+    {"entry": "decimal.parse", "stack": ["-"], "expect": [0, false, true]},
+    {"entry": "decimal.parse", "stack": ["+1"], "expect": [0, false, true]},
+    {"entry": "decimal.parse", "stack": ["1 "], "expect": [0, false, true]}
+  ]
+}

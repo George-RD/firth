@@ -8,7 +8,7 @@ fn prepare_patch(
     patch: &WordPatch,
     services: PatchServices<'_>,
 ) -> Result<Image, ImageError> {
-    validate_patch_resource_bounds(patch)?;
+    validate_patch_resource_bounds(patch, &base.types)?;
     let index = base
         .words
         .binary_search_by(|word| word.name.as_str().cmp(&patch.name))
@@ -75,10 +75,12 @@ fn prepare_patch(
         format_version: base.format_version,
         image_version,
         gamma_version: base.gamma_version,
+        types: base.types.clone(),
         image_digest: sha256(&canonical_image_identity(
             base.format_version,
             image_version,
             base.gamma_version,
+            &base.types,
             &dictionary_digest,
         ))
         .to_vec(),
@@ -124,12 +126,10 @@ fn validate_patch_references(
                     return Err(ImageError::UnknownReference(name.clone()));
                 }
             }
-            Some(Operand::Primitive(name)) => {
+            Some(Operand::Primitive(key)) => {
                 let definition = registry
-                    .definitions
-                    .iter()
-                    .find(|definition| definition.name == name)
-                    .ok_or_else(|| ImageError::UnknownPrimitive(name.clone()))?;
+                    .find(key, &image.types)
+                    .ok_or_else(|| ImageError::UnknownPrimitive(key.clone()))?;
                 if matches!(definition.body, PrimitiveBody::Io(_)) {
                     return Err(ImageError::EffectfulWord);
                 }
@@ -154,6 +154,6 @@ fn validate_patch_value(
             Ok(())
         }
         Value::World => Err(ImageError::EffectfulWord),
-        Value::Int(_) | Value::Bool(_) | Value::Bytes(_) | Value::PrimitiveValue { .. } => Ok(()),
+        _ => Ok(()),
     }
 }

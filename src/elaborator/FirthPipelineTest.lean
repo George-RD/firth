@@ -24,7 +24,7 @@ private def linearUsageConfig : PipelineConfig :=
   let signature : Signature := { input := [.linear], output := [] }
   let scheme : Scheme :=
     { rowVariables := ["ρ"]
-      input := .snoc (.row (.rigid "ρ")) (.con "Handle" [] .linear)
+      input := .snoc (.row (.rigid "ρ")) (.con "World" [] .linear)
       output := .row (.rigid "ρ") }
   { erasureEnv :=
       { primitive := fun name =>
@@ -101,7 +101,7 @@ def runPipelineTests : IO Unit := do
       -- The locals lower to stack shuffles; the two words differ only in
       -- which local the true branch reads.
       let keep (first second : Atom) : List Atom :=
-        [.pick 1, .pick 1, .prim "<", first, .quote, .quotation .empty, .compose,
+        [.pick 1, .pick 1, .prim (.cmp .lt), first, .quote, .quotation .empty, .compose,
           second, .quote, .quotation .empty, .compose, .ifThenElse]
       expectEq (minInt.program.map (·.atom)) (keep (.roll 2) (.roll 2))
         "core min-int lowers to a comparison and a choice between its locals"
@@ -112,7 +112,7 @@ def runPipelineTests : IO Unit := do
 
 
   match elaborate
-      ": id ( forall ρ; ρ -- ρ ) ; : caller ( h:Handle^linear -- h:Handle^linear ) id ;" with
+      ": id ( forall ρ; ρ -- ρ ) ; : caller ( h:World^linear -- h:World^linear ) id ;" with
   | .success program =>
       expectEq (program.words.map (·.name)) ["id", "caller"]
         "row-polymorphic words remain usable at concrete linear stacks"
@@ -147,24 +147,24 @@ def runPipelineTests : IO Unit := do
       expectEq diagnostic.code "firth.type.branch-mismatch"
         "quotation branch mismatches retain the structured stage diagnostic"
   | result => fail s!"quotation branch mismatch was not rejected: {repr result}"
-  let duplicateLinear := ": duplicate ( h:Handle^linear -- ) locals { h } { h h } ;"
+  let duplicateLinear := ": duplicate ( h:World^linear -- ) locals { h } { h h } ;"
   match elaborate duplicateLinear with
   | .failure [.erasure "duplicate" error] =>
-      expectTrue (isLinearCopyAtSpan error 52 53)
+      expectTrue (isLinearCopyAtSpan error 51 52)
         "duplicate linear use identifies the exact local use and reports its source span"
   | result => fail s!"duplicate linear use was not rejected: {repr result}"
 
-  let discardedLinear := ": discard ( h:Handle^linear -- ) locals { h } { } ;"
+  let discardedLinear := ": discard ( h:World^linear -- ) locals { h } { } ;"
   match elaborate discardedLinear with
   | .failure [.erasure "discard" error] =>
-      expectTrue (isLinearUnusedAtSpan error 42 43)
+      expectTrue (isLinearUnusedAtSpan error 41 42)
         "discarded linear value identifies the exact binding and reports its source span"
   | result => fail s!"discarded linear value was not rejected: {repr result}"
 
   match elaborateWith linearUsageConfig
-      ": single-use ( h:Handle^linear -- ) locals { h } { h prim consumeLinear } ;" with
+      ": single-use ( h:World^linear -- ) locals { h } { h prim consumeLinear } ;" with
   | .success { words := [word] } =>
-      expectEq (word.program.map (·.atom)) [.prim "consumeLinear"]
+      expectEq (word.program.map (·.atom)) [.prim (.named "consumeLinear")]
         "a linear value consumed exactly once elaborates successfully"
   | result => fail s!"single-use linear value failed: {repr result}"
 

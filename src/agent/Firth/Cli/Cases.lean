@@ -1,6 +1,7 @@
 import Std.Data.HashSet
 import Lean.Data.Json
 import agent.Firth.Agent.JsonMembers
+import agent.Firth.Agent.WorldJson
 import agent.Firth.Cli.Compare
 import agent.Firth.Cli.Pipeline
 
@@ -17,8 +18,10 @@ A case file is JSON, written by hand and kept beside the program it tests:
     {"entry": "fact", "stack": [5], "expect": [120]},
     {"name": "zero divisor", "source": "division.firth", "entry": "divmod",
      "stack": [7, 0], "expect_trap": "primitive-fault"},
-    {"source": "refused/send.firth", "entry": "main", "stack": [],
-     "expect_error": "firth.compile.unsupported-primitive"}
+    {"source": "refused/drop-world.firth", "world": {},
+     "expect_error": "firth.linearity.unconsumed-resource"},
+    {"source": "wc.firth", "world": {"stdin": "a b\nc"},
+     "expect_world": {"stdout": "1 3 5\n", "stdin_rest": ""}}
   ]
 }
 ```
@@ -32,8 +35,9 @@ resolves it, as `firth_run.py` does).
 
 A case has `entry` and `stack` (bottom to top, as `firth run --stack`), an
 optional `name` (unique in the file, with no control characters or line separators; without one, the
-case is named by its source, entry and stack, with its index added when that
-name is already taken, by another case's `name` or an earlier unnamed case), `source` (unless the file gives one) and `fuel` (default
+case is named by its source, entry and stack or world, at most 256 characters of
+each, with its index added when that name is already taken, by another case's
+`name` or an earlier unnamed case), `source` (unless the file gives one) and `fuel` (default
 100,000, at most 1,000,000), and exactly one expected outcome:
 
 * `expect`: the final stack, bottom to top. Compared as typed values, so
@@ -45,10 +49,30 @@ name is already taken, by another case's `name` or an earlier unnamed case), `so
   the program with, such as `firth.type.branch-mismatch`. It passes when one
   of the refusal's diagnostics has exactly that code.
 
+A case for a program, a word that takes the `World`, has `world` in place of
+`stack`, and `entry` may be left out, for `main`. `world` says what the
+program finds: `stdin`, `args` (an array) and `files`, each empty when left
+out. `files` is an array, in strictly increasing bytewise order of the names,
+of `{"name": ..., "contents": ...}`, or `{"name": ..., "unreadable": true}`
+for one that cannot be read; `"writable": false` marks one that cannot be
+written. Every name, argument and content is a string, or `{"bytes": [...]}`
+for bytes that are not UTF-8. The outcome is one of:
+
+* `expect_world`: what the program leaves: `stdout`, `stderr`, `status` (its
+  exit status), `files` (all of them, as in `world`) and `stdin_rest` (the
+  input it did not read). A member left out is what a program that does
+  nothing leaves: no output, status 0, the files it was given, and all of the
+  input unread. So leaving one out never weakens the check.
+* `expect_trap`, as above, with an optional `expect_world` for what the
+  program had done by then (without a `status`, which a fault has none of).
+  Without one, that is not checked, and the case's `ok` line shows it.
+* `expect_error`, as above.
+
 Unknown and duplicate members are refused, as is a case with no expected
 outcome or with two, a number with a fraction or an exponent, a stack or
-expected stack that is not booleans, signed 64-bit integers, arrays of one of
-those, strings or `{"bytes": [...]}` (a Text), and a file over 1 MiB. Each of these makes the whole file malformed, so
+expected stack that is not booleans, signed 64-bit integers, strings,
+`{"bytes": [...]}` (a Text), `null` (the value of Unit) or arrays of values of
+one type, arrays among them, and a file over 1 MiB. Each of these makes the whole file malformed, so
 no case runs. The earlier suite format `firth.tests.v1` (`source`,
 and cases with `name`, `entry`, `stack`, `expected_stack`) is read too, each
 case meaning `expect`.
@@ -64,6 +88,10 @@ inductive Expectation where
   | stack (values : Json)
   | trap (code : String)
   | refusal (code : String)
+  /-- The state a program leaves the world in, and its exit status. -/
+  | world (state : Firth.World.State) (status : Nat)
+  /-- A fault, and the state the program had left the world in by then. -/
+  | trapWorld (code : String) (state : Firth.World.State)
   deriving Inhabited
 
 /-- One case, with its source path resolved against the case file. -/
@@ -73,6 +101,8 @@ structure Case where
   source : String
   entry : String
   stack : Json
+  /-- The world the entry is run over; `none` for a case with a stack. -/
+  world : Option Firth.World.State
   fuel : Nat
   expect : Expectation
   deriving Inhabited
@@ -121,6 +151,49 @@ private def onlyMembers (label : String) (value : Json) (allowed : List String) 
   for name in memberNames value do
     if !allowed.contains name then fail s!"{label}: unknown member `{name}`"
 
+private def noWorld : Firth.World.State :=
+  { stdin := [], args := [], files := [], stdout := .ofBytes [], stderr := .ofBytes [] }
+
+/-- `value` with each member of `defaults` it leaves out, and nothing outside
+`allowed`. -/
+private def filled (label : String) (value defaults : Json) (allowed : List String) :
+    Except String Json := do
+  onlyMembers label value allowed
+  pure (((defaults.getObj?.toOption.map (·.toList)).getD []).foldl (fun out (key, default) =>
+    if (member out key).isSome then out else out.setObjVal! key default) value)
+
+/-- Decodes a case's `world`. -/
+private def decodeWorld (label : String) (value : Json) : Except String Firth.World.State := do
+  Firth.Agent.decodeWorldJson label
+    (← filled label value (Firth.Agent.worldJson noWorld) ["stdin", "args", "files"])
+
+/-- Decodes an `expect_world` against the world the case starts from: the
+state to be left and the status. -/
+private def decodeExpectedWorld (label : String) (start : Firth.World.State) (withStatus : Bool)
+    (value : Json) : Except String (Firth.World.State × Nat) := do
+  onlyMembers label value
+    (["stdout", "stderr", "files", "stdin_rest"] ++ if withStatus then ["status"] else [])
+  let status ← match member value "status" with
+    | none => pure 0
+    | some given =>
+        let n := (asInt? given).getD (-1)
+        if 0 ≤ n && n ≤ 63 then pure n.toNat
+        else fail s!"{label}.status: expected an integer from 0 to 63"
+  let text (key : String) (default : List UInt8) : Except String (List UInt8) :=
+    match member value key with
+    | none => pure default
+    | some given => Firth.Agent.decodeTextJson s!"{label}.{key}" given
+  let files ← match member value "files" with
+    | none => pure start.files
+    | some files => do
+        let state ← Firth.Agent.decodeWorldJson label
+          ((Firth.Agent.worldJson noWorld).setObjVal! "files" files)
+        pure state.files
+  let stdout ← text "stdout" []
+  let stderr ← text "stderr" []
+  let stdin ← text "stdin_rest" start.stdin
+  pure ({ start with stdin := stdin, files := files, stdout := stdout, stderr := stderr }, status)
+
 /-- Decodes one case. -/
 private def decodeCase (dir : String) (defaultSource : Option String) (legacy : Bool)
     (label : String) (value : Json) : Except String (Case × Bool) := do
@@ -129,11 +202,22 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
       fail s!"{label}: expected exactly entry, expected_stack, name, stack"
   else
     onlyMembers label value
-      ["name", "source", "entry", "stack", "fuel", "expect", "expect_trap", "expect_error"]
-  let some entry ← str s!"{label}.entry" (member value "entry") | fail s!"{label}: missing `entry`"
-  let some stack := member value "stack" | fail s!"{label}: missing `stack`"
+      ["name", "source", "entry", "stack", "world", "fuel", "expect", "expect_world", "expect_trap",
+       "expect_error"]
+  let world ← match member value "world" with
+    | none => pure none
+    | some world => some <$> decodeWorld s!"{label}.world" world
+  let entry ← match ← str s!"{label}.entry" (member value "entry"), world with
+    | some entry, _ => pure entry
+    | none, some _ => pure "main"
+    | none, none => fail s!"{label}: missing `entry`"
+  let stack ← match member value "stack", world with
+    | some _, some _ => fail s!"{label}: give `stack` or `world`, not both: a program starts with the World alone"
+    | some stack, none => pure stack
+    | none, some _ => pure (.arr #[])
+    | none, none => fail s!"{label}: missing `stack` (or `world`, for a program that takes the World)"
   if !(stack matches .arr _) then fail s!"{label}.stack: expected an array, bottom to top"
-  if let .error error := Firth.Cli.Pipeline.initialValues stack [] s!"{label}.stack" then fail error
+  if let .error error := Firth.Cli.Pipeline.checkValues stack s!"{label}.stack" then fail error
   if let .error error := Firth.Cli.Pipeline.checkStartingCount stack s!"{label}.stack" then fail error
   let source ← match ← str s!"{label}.source" (member value "source"), defaultSource with
     | some path, _ => join dir path
@@ -146,13 +230,25 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
         if 0 ≤ n && n.toNat ≤ maxFuel then pure n.toNat
         else fail s!"{label}.fuel: expected an integer from 0 to {maxFuel}"
     | some _, none => fail s!"{label}.fuel: expected an integer from 0 to {maxFuel}"
+  let expectWorld := member value "expect_world"
+  if world.isNone && expectWorld.isSome then
+    fail s!"{label}: `expect_world` needs a `world`; what a case with a `stack` returns is its `expect`"
+  if world.isSome && (member value "expect").isSome then
+    fail s!"{label}: `expect` needs a `stack`; what a case with a `world` leaves is its `expect_world`"
   let outcomes := (if legacy then ["expected_stack"] else ["expect", "expect_trap", "expect_error"]).filter
     fun key => (member value key).isSome
   let expect ← match outcomes with
+    | [] =>
+        match world, expectWorld with
+        | some start, some expected =>
+            let (state, status) ← decodeExpectedWorld s!"{label}.expect_world" start true expected
+            pure (.world state status)
+        | some _, none => fail s!"{label}: give `expect_world`, `expect_trap` or `expect_error`"
+        | none, _ => fail s!"{label}: give exactly one of `expect`, `expect_trap` or `expect_error`"
     | ["expect"] | ["expected_stack"] =>
         let values := (member value outcomes.head!).getD .null
         if !(values matches .arr _) then fail s!"{label}.{outcomes.head!}: expected an array, bottom to top"
-        if let .error error := Firth.Cli.Pipeline.initialValues values [] s!"{label}.{outcomes.head!}" then
+        if let .error error := Firth.Cli.Pipeline.checkValues values s!"{label}.{outcomes.head!}" then
           fail error
         pure (.stack values)
     | ["expect_trap"] =>
@@ -160,17 +256,23 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
           | fail s!"{label}.expect_trap: expected a fault name"
         if code == "fuel-exhausted" then
           fail s!"{label}.expect_trap: fuel exhaustion is inconclusive, so it cannot be an expected result"
-        pure (.trap code)
+        match world, expectWorld with
+        | some start, some expected =>
+            let (state, _) ← decodeExpectedWorld s!"{label}.expect_world" start false expected
+            pure (.trapWorld code state)
+        | _, _ => pure (.trap code)
     | ["expect_error"] =>
         let some code ← str s!"{label}.expect_error" (member value "expect_error")
           | fail s!"{label}.expect_error: expected a diagnostic code"
+        if expectWorld.isSome then
+          fail s!"{label}: a refused program does not run, so `expect_error` has no `expect_world`"
         pure (.refusal code)
-    | [] => fail s!"{label}: give exactly one of `expect`, `expect_trap` or `expect_error`"
     | _ => fail s!"{label}: give only one of `expect`, `expect_trap` or `expect_error`"
+  let shown := (member value "world").getD stack
   let (name, generated) ← match ← str s!"{label}.name" (member value "name") with
     | some name => pure (name, false)
-    | none => pure (s!"{source.take 256} {entry.take 256} {(Firth.Cli.Pipeline.printable stack.compress).take 256}", true)
-  pure ({ name, source, entry, stack, fuel, expect }, generated)
+    | none => pure (s!"{source.take 256} {entry.take 256} {(Firth.Cli.Pipeline.printable shown.compress).take 256}", true)
+  pure ({ name, source, entry, stack, world, fuel, expect }, generated)
 
 /-- Decodes a case file's text. `dir` is the case file's directory, as a path
 from the current directory. -/

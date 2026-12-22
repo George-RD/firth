@@ -159,8 +159,6 @@ private def runRefusalTests : IO Unit := do
       -- Types that are none a variable may stand for.
       (": i (forall ρ T; ρ a:T -- ρ a:T) ;\n: m (forall ρ; ρ -- ρ f:[ x:Int -- y:Int ]) [ 1 prim + ] i ;",
         "firth.type.quotation-type-argument", "i"),
-      (": i (forall ρ T; ρ a:T -- ρ a:T) ;\n: m (forall ρ; ρ h:Handle^linear -- ρ h:Handle^linear) i ;",
-        "firth.type.non-data-type-argument", "i"),
       -- A usage that is not the type's own, which no name would tell from
       -- the type's: at the call, whatever else calls the word.
       (": i (forall ρ T; ρ a:T -- ρ a:T) ;\n: m (forall ρ; ρ n:Int^linear -- ρ n:Int^linear) i ;",
@@ -175,6 +173,10 @@ private def runRefusalTests : IO Unit := do
       -- The same, one generic word further in: at the call outside both.
       (": n (forall ρ T; ρ a:T f:[ s:Seq T -- ] -- ρ) drop drop ;\n: o (forall ρ T; ρ a:T -- ρ) [ drop ] n ;\n: m (forall ρ; ρ -- ρ) \"a\" o ;",
         "firth.type.non-data-type-argument", "o"),
+      -- `T` is itself a `Seq World`, which has no canonical name either: it is
+      -- refused as no data type, not as an instance that could not be named.
+      (": h (forall ρ T; ρ a:T -- ρ xs:Seq T) h ;\n: id (forall ρ T; ρ a:T -- ρ b:T) ;\n: eat (forall ρ T; ρ a:T -- ρ) eat ;\n: f (forall ρ T; ρ a:T -- ρ) [ id eat ] swap h swap call ;\n: main (forall ρ; ρ w:World^linear -- ρ) f ;",
+        "firth.type.non-data-type-argument", "f"),
       -- A word that calls itself at `Seq T`, and two that call each other.
       (": lift (forall ρ T; ρ f:[ x:T -- ] -- ρ g:[ x:Seq T -- ]) drop [ drop ] ;\n: g (forall ρ T; ρ f:[ x:T -- ] -- ρ) lift g ;",
         "firth.type.polymorphic-recursion", "g"),
@@ -364,7 +366,8 @@ private def runTamperedTests : IO Unit := do
 
 /-- The language has none yet, so two are added here: `prim seq.at` at any
 element type, and `prim seq.empty`, whose type only what follows can say.
-Each has a key at `Int` and one at `Bool`. -/
+An instance is checked again under its key, which `seq.at` has at `Int` and
+`Bool` and `seq.empty` at `Int`. -/
 private def runPrimitiveTests : IO Unit := do
   let at_ (type : AType) : Scheme :=
     { rowVariables := ["ρ"], input := .snoc (.snoc (.row (.rigid "ρ")) (seq type)) int
@@ -386,7 +389,7 @@ private def runPrimitiveTests : IO Unit := do
     | "seq.one" => some { input := [.many], output := [.many], rowPreserving := true }
     | name => Elaborate.gammaErasure.primitive name }
   let primitives (program : KernelProgram) := program.filterMap fun item => match item.atom with
-    | .prim name => some name
+    | .prim key => some key.render
     | _ => none
   match built (main? (": first (forall ρ T; ρ xs:Seq T -- ρ x:T) 0 prim seq.at ;\n" ++
       ": m (forall ρ; ρ xs:Seq Int ys:Seq Bool -- ρ x:Int y:Bool) locals { xs ys } { xs first ys first } ;\n" ++
@@ -397,6 +400,17 @@ private def runPrimitiveTests : IO Unit := do
          ("n", ["seq.empty[Int]"])] "each primitive at its type"
   | .ok _ => fail "one file was expected"
   | .error reports => fail s!"generic primitives were refused: {repr reports}"
+  -- An instance is rechecked under the name it was given: this environment has
+  -- no `seq-int.at` to find instead.
+  let spelled : Env := { env with
+    primitive := fun callee => if callee.startsWith "seq-" then none else env.primitive callee }
+  match built (main? (": first (forall ρ T; ρ xs:Seq T -- ρ x:T) 0 prim seq.at ;\n" ++
+      ": m (forall ρ; ρ xs:Seq Int -- ρ x:Int) first ;")) spelled erasure with
+  | .ok [(_, program)] =>
+      expectEq (program.words.map fun word => (word.name, primitives word.program))
+        [("first[Int]", ["seq.at[Int]"]), ("m", [])] "a primitive found by its key"
+  | .ok _ => fail "one file was expected"
+  | .error reports => fail s!"a primitive known only by its key was refused: {repr reports}"
   match built (main? ": m (forall ρ; ρ -- ρ) prim seq.empty drop ;") env erasure with
   | .error [report] =>
       expectEq report
@@ -411,9 +425,6 @@ private def runPrimitiveTests : IO Unit := do
 
 /-! ## Running -/
 
-private def surfaceGamma : Gamma :=
-  { defaultGamma with primitive := fun name => (kernelPrimitive name).bind defaultGamma.primitive }
-
 private def run? (source entry : String) (stack : List Value) : IO (List Value) := do
   match built (main? source) with
   | .ok [(_, program)] =>
@@ -423,7 +434,7 @@ private def run? (source entry : String) (stack : List Value) : IO (List Value) 
       match entries.lookup entry with
       | none => fail s!"no word {entry}"
       | some word =>
-          match run surfaceGamma (entries.lookup ·) defaultCosts 10000
+          match run (standardGamma []) (entries.lookup ·) defaultCosts 10000
               { stack := stack.reverse, program := word.body } with
           | .terminal final _ _ => pure final.stack.reverse
           | result => fail s!"{entry} did not finish: {repr result}"

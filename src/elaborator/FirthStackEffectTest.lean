@@ -143,12 +143,12 @@ private def runTypeTreeTests : IO Unit := do
       | _ => none }
   let summed : Effect := { input := .row (.mvar 0), output := stack (.row (.mvar 0)) [intType] }
   expectEffect "a Seq Int literal handed to a Seq Int primitive"
-    [located 0 (.lit (.intSeq [1, 2])), located 2 (.prim "sumInts")] summed seqEnv
+    [located 0 (.lit (.intSeq [1, 2])), located 2 (.prim (.named "sumInts"))] summed seqEnv
   expectFailure "a Seq Bool literal handed to a Seq Int primitive" "firth.type.primitive-input-mismatch" 2
-    (infer seqEnv [located 0 (.lit (.boolSeq [true])), located 2 (.prim "sumInts")])
+    (infer seqEnv [located 0 (.lit (.boolSeq [true])), located 2 (.prim (.named "sumInts"))])
   -- An argument that disagrees is reported as the whole types disagreeing.
   match infer seqEnv [located 0 (.quotation (.cons (.lit (.intSeq [1])) .empty)) [span 1 2],
-      located 4 (.quotation (.cons (.prim "sumBools") .empty)) [span 5 6], located 8 .compose] with
+      located 4 (.quotation (.cons (.prim (.named "sumBools")) .empty)) [span 5 6], located 8 .compose] with
   | .error diagnostic => do
       expectEq diagnostic.code "firth.type.quotation-compose-mismatch" "an argument mismatch: code"
       expectEq diagnostic.expected (some (stack .empty [seqInt])) "an argument mismatch: expected"
@@ -183,7 +183,8 @@ private def runTypeTreeTests : IO Unit := do
   expectUnknown ": w ( x:Seq^many -- ) drop ;" (some ("Seq", .bareSeq, 8, 16))
   expectUnknown ": w ( x:Seq Int Bool -- ) drop ;" (some ("Seq Int Bool", .wrongArity 1, 8, 20))
   expectUnknown ": w ( -- y:Seq (Seq Int) ) ;" (some ("Seq (Seq Int)", .notAdmitted, 11, 24))
-  expectUnknown ": w ( a:Seq Int b:Seq Bool c:Text d:World^linear e:Handle^linear f:Bytes^linear -- ) ;" none
+  expectUnknown ": w ( a:Seq Int b:Seq Bool c:Text d:World^linear -- ) ;" none
+  expectUnknown ": w ( h:Handle^linear -- ) drop ;" (some ("Handle", .unknownName, 8, 21))
   -- A part below the whole type is reported at its own span: under a table
   -- whose `Seq` takes any one argument, the unknown argument is the subject.
   let anySeq : String → Option TypeInfo := fun name =>
@@ -192,16 +193,16 @@ private def runTypeTreeTests : IO Unit := do
   expectUnknown ": w ( x:Seq (Seq Foo) -- ) drop ;" (some ("Foo", .unknownName, 17, 20)) anySeq
   expectUnknown ": w ( x:Seq (Seq Int) -- ) drop ;" none anySeq
 
-  -- The legacy names the compile request carries, both ways.
-  expectEq (AType.ofLegacy "Seq Int" .linear) (.con "Seq" [.con "Int" [] .many] .linear) "Seq Int from its name"
-  expectEq (AType.ofLegacy "World" .linear) (.con "World" [] .linear) "World from its name"
-  expectEq seqBool.legacyName? (some "Seq Bool") "the name of Seq Bool"
-  expectEq handleType.legacyName? (some "Handle") "the name of Handle"
-  expectEq (AType.con "Seq" [seqInt] .many).legacyName? none "Seq (Seq Int) has no name"
-  expectEq (AType.con "Seq Int" [] .many).legacyName? none "a name with a space is no type's name"
-  expectEq (AType.quotation .empty .empty .many).legacyName? none "a quotation has no name"
-  for name in sourceTypeNames do
-    expectEq (AType.ofLegacy name .many).legacyName? (some name) s!"{name} round trip"
+  -- The spelling a word type and a request have for a type.
+  expectEq (canonicalType seqInt) (some "Seq(Int)") "the spelling of Seq Int"
+  expectEq (canonicalType (.con "World" [] .linear)) (some "World") "the spelling of World"
+  expectEq (canonicalType (.con "Pair" [.con "Item" [] .many, .con "Seq" [seqBool] .many] .many))
+    (some "@Pair(@Item,Seq(Seq(Bool)))") "the spelling of a declared type"
+  expectEq (canonicalType (.con "Int" [seqInt] .many)) none "Int takes no argument"
+  expectEq (canonicalType (.quotation .empty .empty .many)) none "a quotation has no spelling"
+  -- The name `Repr` prints, which only a type that was once a name has.
+  expectEq seqBool.legacyName? (some "Seq Bool") "the old name of Seq Bool"
+  expectEq (AType.con "Seq" [seqInt] .many).legacyName? none "Seq (Seq Int) had no name"
   expectEq (renderType seqInt) "Seq Int" "Seq Int rendered"
   expectEq (renderType (.con "Seq" [seqBool] .linear)) "Seq (Seq Bool)^linear" "Seq (Seq Bool) rendered"
 
@@ -260,7 +261,7 @@ def runStackEffectTests : IO Unit := do
       output := stack (.row (.mvar 1)) [.mvar 0 .many, .mvar 0 .many] }
 
   expectEffect "effect composition golden"
-    [located 0 (.lit (.int 1)), located 1 (.lit (.int 2)), located 2 (.prim "add")]
+    [located 0 (.lit (.int 1)), located 1 (.lit (.int 2)), located 2 (.prim (.named "add"))]
     { input := .row (.mvar 0), output := stack (.row (.mvar 0)) [intType] }
 
   expectCheckSuccess "swap" (scheme [intType, boolType] [boolType, intType])
@@ -280,7 +281,7 @@ def runStackEffectTests : IO Unit := do
     [located 0 (.lit (.bool true)), located 2 (.quotation quoteInt) [span 3 4],
       located 5 (.quotation quoteInt) [span 6 7], located 8 .ifThenElse]
   expectCheckSuccess "administrative push" (scheme [] [])
-    [located 0 (.push (.world default)), located 1 (.prim "consumeWorld")]
+    [located 0 (.push (.world default)), located 1 (.prim (.named "consumeWorld"))]
   expectCheckSuccess "linear quotation call" (scheme [handleType] [handleType])
     [located 0 .quote, located 1 .call]
 
@@ -353,7 +354,7 @@ def runStackEffectTests : IO Unit := do
 
   let linearInput := scheme [handleType] []
   expectFailure "linear duplication" "firth.linearity.usage-mismatch" 11
-    (check env linearInput [located 11 .dup, located 12 (.prim "close")] (span 20 21))
+    (check env linearInput [located 11 .dup, located 12 (.prim (.named "close"))] (span 20 21))
   expectFailure "linear discard" "firth.linearity.usage-mismatch" 13
     (check env linearInput [located 13 .drop] (span 20 21))
   expectFailure "literal cannot satisfy linear output" "firth.type.declared-effect-mismatch" 30
@@ -396,7 +397,7 @@ def runStackEffectTests : IO Unit := do
     (infer env [located 0 (.lit (.bool true)), located 2 (.quotation intQuote) [span 3 4],
       located 5 (.quotation boolQuote) [span 6 7], located 8 .ifThenElse])
 
-  let notQuote := .cons (.prim "not") .empty
+  let notQuote := .cons (.prim (.bool .not)) .empty
   expectFailure "compose middle mismatch" "firth.type.quotation-compose-mismatch" 8
     (infer env [located 0 (.quotation intQuote) [span 1 2],
       located 4 (.quotation notQuote) [span 5 6], located 8 .compose])

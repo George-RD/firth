@@ -54,15 +54,16 @@ then the text of R7 and any such claim states the gap.
   `World` is refused by the relation.
 - An example with hand-written expected results gives a quotation that
   captured the world to a word that declares it `^linear`, and runs on the
-  VM and the reference interpreter.
+  VM and the reference interpreter. Done: `examples/io/underline.firth`.
 - `docs/getting-started.md` no longer lists linear captures as unsupported.
+  Done; it states the gap in the theorem.
 - The README, `src/proofs/README.md` and `todo.world-io` no longer state the
   gap, and state any exception above that is left.
 
 ## Traceability
 
-`dec.real-software-direction` section 4 and `todo.world-io` (stage IO-3, which
-found the gap and stated it), which brings the first linear value a portable
-program can hold, and `dec.linear-quotation-parameters`. Estimated
+`dec.real-software-direction` section 4 and `todo.world-io`, whose stage IO-3
+found the gap and stated it, and whose stage IO-4 brings the first linear value
+a portable program can hold, and `dec.linear-quotation-parameters`. Estimated
 at 400 to 800 lines of Lean, the reason it is not part of that stage. Its
 consumers are the programs of `todo.real-programs`.

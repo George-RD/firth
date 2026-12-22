@@ -418,7 +418,7 @@ case `is-c`, and a field `f` beside a field `set-f`
 
 **Fields.** A field or payload is data: `Int`, `Bool`, `Text`, a declared type
 with its arguments, a type parameter of the declaration, or a sequence that a
-stack effect may name. It is no `World`, `Handle`, `Bytes` or quotation, and
+stack effect may name. It is no `World` or quotation, and
 takes no usage and no refinement. A type may contain itself, directly or
 through others, if a finite value of it exists.
 
@@ -432,7 +432,7 @@ through others, if a finite value of it exists.
 | `firth.type.reserved-field-name` | a field or case has a name kept for something else |
 | `firth.type.operation-clash` | two fields, or two cases, would give the type one operation twice |
 | `firth.type.linear-field` | a field or payload is declared `^linear` |
-| `firth.type.non-data-field` | a field or payload is `World`, `Handle`, `Bytes` or a quotation |
+| `firth.type.non-data-field` | a field or payload is `World` or a quotation |
 | `firth.type.non-data-type-argument` | so is an argument of its type |
 | `firth.type.unknown-type-parameter` | a field uses a type variable the declaration does not have |
 | `firth.type.wrong-type-arity` | a type in a declaration has the wrong number of arguments |
@@ -471,8 +471,7 @@ The chosen v0.1 annotation is a parenthesised effect at the word boundary:
     quotation-type   = "[" , quotation-items , "--" , quotation-items , "]" ;
     quotation-items  = [ row-name ] , { quotation-item } ;
     quotation-item   = word-name , ":" , type , [ "^" , ( "many" | "linear" ) ] ;
-    nullary-type     = "Int" | "Bool" | "Unit" | "Text" | "World"
-                     | "Handle" | "Bytes" ;
+    nullary-type     = "Int" | "Bool" | "Unit" | "Text" | "World" ;
     type-argument    = type-name | quotation-type | "(" , type , ")" ;
 
 A type is a type name applied to its arguments, as in `Seq Int` or
@@ -504,9 +503,9 @@ call has to choose a `T` whose sequence is one. Section 3.3 of
 `spec/types/type-system.md` says what a word with type variables means.
 
 A stack effect may declare only the types a program can make a value of:
-`Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, and the effect types `World`,
-`Handle` and `Bytes` that the world primitives thread, a declared type with
-its arguments, a sequence of a declared type, and quotation types over these
+`Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, the effect type `World`,
+which the `io` primitives take and give back, a declared type with its
+arguments, a sequence of a declared type, and quotation types over these
 and over the word's type variables. A stack effect naming anything else, `Seq` with no element
 type, or the target spellings `SeqInt` and `SeqBool`, is refused with
 `firth.type.unknown-type` at that type (`dec.source-type-names`). So are,
@@ -690,7 +689,7 @@ the body must be rewritten for the names it binds (`dec.locals-input-order`).
 
 The eraser maintains a symbolic stack `S`, bottom to top. Each entry is a
 unique slot identity with its usage and type, for example
-`[a:Handle^linear, b:Bytes^linear]`. It also maintains the remaining sequence
+`[w:World^linear, t:Text^many]`. It also maintains the remaining sequence
 of body items and the number of future demands for each slot. A local name is a
 slot demand, not a kernel atom.
 
@@ -790,9 +789,13 @@ expansion of a nested body is then used as the body of its enclosing quotation
 or local expansion.
 
 The linter reports `LOCAL_DEPTH` when a local block declares more than four
-names and `STACK_JUGGLE` when its expansion contains more than four
-consecutive structural atoms (`dup`, `drop`, `swap`, `pick`, `roll`, `dip`). These are
-warnings, not typing rules. Splitting the word is recommended.
+names, and `STACK_JUGGLE` when a body, outside its quotations, has more than
+four stack operations (`dup`, `drop`, `swap`, `dip`) in a row as written. A run
+goes on into a `locals` block and past its end; how a local's value is moved
+does not count (`dec.stack-juggle-as-written`). Splitting the word is
+recommended for both. It reports `LOCAL_HIDES_WORD` at a local with the name of
+a word that the body could otherwise call by that name, and names the word's
+file and line. These are warnings, not typing rules.
 
 ## 6. Worked elaborations
 
@@ -827,14 +830,14 @@ For a local permutation:
 The canonical expansion is `swap swap prim +`: the first select focuses `a`,
 the second focuses `b`, and `prim +` then consumes the top two values.
 
-Assume linear `Handle^linear`, linear `Bytes^linear`, and `prim send` with
-effect `Handle^linear Bytes^linear →`:
+`prim io.write-out` has the effect `World^linear Text^many → World^linear`:
 
-    : send-once ( forall ρ; ρ h:Handle^linear b:Bytes^linear -- ρ )
-      locals { h b } { h b prim send } ;
+    : write-once ( forall ρ; ρ w:World^linear t:Text^many -- ρ w:World^linear )
+      locals { w t } { w t prim io.write-out } ;
 
-Its local expansion is `swap swap prim send` when `send` expects `h` below `b`;
-each linear value occurs exactly once.
+Its local expansion is `swap swap prim io.write-out`; the linear value occurs
+exactly once. The `World` needs no name: `prim io.write-out` alone is the same
+word.
 Writing `1`, or any literal with a linear type, is rejected before expansion.
 
 ## 7. Machine-authorship requirements

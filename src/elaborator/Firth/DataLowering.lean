@@ -17,7 +17,7 @@ lowering against the declarations and not against itself.
 
 namespace Firth.Elaborator
 
-open Firth.Interpreter (Atom)
+open Firth.Interpreter (Atom PrimKey)
 open Firth.Elaborator.StackEffect
 
 /-! ## Asking for an instance by name -/
@@ -28,15 +28,6 @@ private partial def splitArguments (text : String) : List String :=
       if c == ',' && depth == 0 then (depth, "", parts ++ [current])
       else (depth + (if c == '(' then 1 else if c == ')' then -1 else 0), current.push c, parts)
   parts ++ [last]
-
-/-- Whether `text` can be the name of a declared type: a letter, then
-letters, digits, `-`, `?`, `!` and `.`, and not a built-in type's name. -/
-private def isDeclaredTypeName (text : String) : Bool :=
-  let letter (c : Char) : Bool := ('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z')
-  match text.toList with
-  | first :: rest => letter first && !reservedTypeNames.contains text && rest.all fun c =>
-      letter c || ('0' ≤ c && c ≤ '9') || ['-', '?', '!', '.'].contains c
-  | [] => false
 
 /-- The type `canonicalType` writes as `text`. It need not refuse every other
 spelling: `readInstanceName` compares what it reads with its spelling. -/
@@ -75,10 +66,10 @@ def typeName? (type : String) (arguments : List AType) : Option String :=
   (canonicalType (.con type arguments .many)).map fun name => (name.drop 1).toString
 
 /-- The keys of the kernel's operations on the type named `type`. -/
-def makeKey (type : String) («case» : Nat) : String := s!"node.make[{type},{«case»}]"
-def getKey (type : String) («case» field : Nat) : String := s!"node.get[{type},{«case»},{field}]"
-def putKey (type : String) («case» field : Nat) : String := s!"node.put[{type},{«case»},{field}]"
-def caseKey (type : String) : String := s!"node.case[{type}]"
+def makeKey (type : String) («case» : Nat) : PrimKey := .node .make type «case»
+def getKey (type : String) («case» field : Nat) : PrimKey := .node (.get field) type «case»
+def putKey (type : String) («case» field : Nat) : PrimKey := .node (.put field) type «case»
+def caseKey (type : String) : PrimKey := .caseOf type
 
 /-- The atoms an operation on the type named `type` is, where its case 0 has
 `fields` fields. A record is taken apart by reading each field from it, the
@@ -88,7 +79,7 @@ def operationAtoms (type : String) (fields : Nat) : TypeOperation → List Atom
   | .get «case» field => [.prim (getKey type «case» field)]
   | .put «case» field => [.prim (putKey type «case» field)]
   | .caseOf => [.prim (caseKey type)]
-  | .isCase «case» => [.prim (caseKey type), .lit (.int «case»), .prim "="]
+  | .isCase «case» => [.prim (caseKey type), .lit (.int «case»), .prim (.eq .int)]
   | .unpack => (List.range fields).flatMap fun field =>
       if field + 1 < fields then [.dup, .prim (getKey type 0 field), .swap]
       else [.prim (getKey type 0 field)]
@@ -141,7 +132,8 @@ def typeInstances (uses : List TypeUse) : List (Option TypeInstance) :=
       pure («case», ← fields.mapM fun (field, held) => do pure (field, ← canonicalType held))
     pure { name, cases }
 
-/-- The types of the kernel's operations on `instances`, by key, read from
+/-- The types of the kernel's operations on `instances`, by the spelling of
+their keys, read from
 those declarations alone. -/
 def keySchemes (instances : List TypeInstance) : Std.HashMap String Scheme :=
   let scheme (input output : List AType) : Scheme :=
@@ -150,14 +142,14 @@ def keySchemes (instances : List TypeInstance) : Std.HashMap String Scheme :=
   instances.foldl (init := {}) fun table type => match readCanonicalType ("@" ++ type.name) with
     | none => table
     | some self =>
-        type.cases.zipIdx.foldl (init := table.insert (caseKey type.name) (scheme [self] [.int]))
+        type.cases.zipIdx.foldl (init := table.insert (caseKey type.name).render (scheme [self] [.int]))
           fun table ((_, fields), «case») =>
             match fields.mapM fun (_, held) => readCanonicalType held with
             | none => table
             | some fields => fields.zipIdx.foldl
-                (init := table.insert (makeKey type.name «case») (scheme fields [self]))
+                (init := table.insert (makeKey type.name «case»).render (scheme fields [self]))
                 fun table (field, index) =>
-                  (table.insert (getKey type.name «case» index) (scheme [self] [field])).insert
-                    (putKey type.name «case» index) (scheme [self, field] [self])
+                  (table.insert (getKey type.name «case» index).render (scheme [self] [field])).insert
+                    (putKey type.name «case» index).render (scheme [self, field] [self])
 
 end Firth.Elaborator

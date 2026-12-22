@@ -1,0 +1,149 @@
+{"schema": "firth.kernel-example.v1",
+ "comment": [
+  "Values of declared types, as kernel programs: source text declares no type yet.",
+  "Tree is a leaf with an integer or a branch with two trees. sum tells the two",
+  "apart with node.case and if, and adds the leaves: 1+2+3 = 6.",
+  "kept puts a leaf 9 in place of the left of a tree it still holds: that tree stays",
+  "as it was. left of a leaf is a fault. forest sums the tree at an index.",
+  "equal compares a tree with one whose last two leaves are the other way round, and",
+  "with the same tree made from its leaves.",
+  "named makes a Row, whose one case needs no name in JSON, and cells appends to a",
+  "field of it. built links the integers from n down to 1 to the end of a chain, so 1",
+  "is the first, and same compares two chains made apart."],
+ "types": [
+  {"name": "Tree", "cases": [
+    {"name": "leaf", "fields": [{"name": "value", "type": "Int"}]},
+    {"name": "branch", "fields": [{"name": "left", "type": "@Tree"}, {"name": "right", "type": "@Tree"}]}]},
+  {"name": "Row", "cases": [
+    {"name": "pack", "fields": [{"name": "name", "type": "Text"}, {"name": "cells", "type": "Seq(Int)"}]}]},
+  {"name": "Chain", "cases": [
+    {"name": "end", "fields": []},
+    {"name": "link", "fields": [{"name": "head", "type": "Int"}, {"name": "tail", "type": "@Chain"}]}]}],
+ "checked_words": [
+  {"name": "sum", "checking_state": "checked", "proof_state": "available", "program": [
+    {"kind": "dup"},
+    {"kind": "prim", "name": "node.case[Tree]"},
+    {"kind": "lit", "value": {"type": "int", "value": 1}},
+    {"kind": "prim", "name": "cmp.lt"},
+    {"kind": "quotation", "body": [{"kind": "prim", "name": "node.get[Tree,0,0]"}]},
+    {"kind": "quotation", "body": [
+      {"kind": "dup"},
+      {"kind": "prim", "name": "node.get[Tree,1,0]"},
+      {"kind": "word", "name": "sum"},
+      {"kind": "swap"},
+      {"kind": "prim", "name": "node.get[Tree,1,1]"},
+      {"kind": "word", "name": "sum"},
+      {"kind": "prim", "name": "int.add"}]},
+    {"kind": "if"}]},
+  {"name": "kept", "checking_state": "checked", "proof_state": "available", "program": [
+    {"kind": "lit", "value": {"type": "node", "name": "Tree", "value": {"branch": {"left": {"leaf": {"value": 1}}, "right": {"branch": {"left": {"leaf": {"value": 2}}, "right": {"leaf": {"value": 3}}}}}}}},
+    {"kind": "dup"},
+    {"kind": "lit", "value": {"type": "int", "value": 9}},
+    {"kind": "prim", "name": "node.make[Tree,0]"},
+    {"kind": "prim", "name": "node.put[Tree,1,0]"},
+    {"kind": "swap"}]},
+  {"name": "left", "checking_state": "checked", "proof_state": "available", "program": [
+    {"kind": "prim", "name": "node.get[Tree,1,0]"}]},
+  {"name": "forest", "checking_state": "checked", "proof_state": "available", "program": [
+    {"kind": "prim", "name": "seq.at[@Tree]"},
+    {"kind": "word", "name": "sum"}]},
+  {"name": "equal", "checking_state": "checked", "proof_state": "available", "program": [
+    {"kind": "lit", "value": {"type": "node", "name": "Tree", "value": {"branch": {"left": {"leaf": {"value": 1}}, "right": {"branch": {"left": {"leaf": {"value": 2}}, "right": {"leaf": {"value": 3}}}}}}}},
+    {"kind": "lit", "value": {"type": "node", "name": "Tree", "value": {"branch": {"left": {"leaf": {"value": 1}}, "right": {"branch": {"left": {"leaf": {"value": 3}}, "right": {"leaf": {"value": 2}}}}}}}},
+    {"kind": "prim", "name": "eq[@Tree]"},
+    {"kind": "lit", "value": {"type": "node", "name": "Tree", "value": {"branch": {"left": {"leaf": {"value": 1}}, "right": {"branch": {"left": {"leaf": {"value": 2}}, "right": {"leaf": {"value": 3}}}}}}}},
+    {"kind": "lit", "value": {"type": "int", "value": 1}},
+    {"kind": "prim", "name": "node.make[Tree,0]"},
+    {"kind": "lit", "value": {"type": "int", "value": 2}},
+    {"kind": "prim", "name": "node.make[Tree,0]"},
+    {"kind": "lit", "value": {"type": "int", "value": 3}},
+    {"kind": "prim", "name": "node.make[Tree,0]"},
+    {"kind": "prim", "name": "node.make[Tree,1]"},
+    {"kind": "prim", "name": "node.make[Tree,1]"},
+    {"kind": "prim", "name": "eq[@Tree]"}]},
+  {"name": "named", "checking_state": "checked", "proof_state": "available", "program": [
+    {"kind": "prim", "name": "node.make[Row,0]"}]},
+  {"name": "cells", "checking_state": "checked", "proof_state": "available", "program": [
+    {"kind": "pick", "depth": 1},
+    {"kind": "prim", "name": "node.get[Row,0,1]"},
+    {"kind": "swap"},
+    {"kind": "prim", "name": "seq.push[Int]"},
+    {"kind": "prim", "name": "node.put[Row,0,1]"}]},
+  {"name": "build", "checking_state": "checked", "proof_state": "available", "program": [
+    {"kind": "dup"},
+    {"kind": "lit", "value": {"type": "int", "value": 0}},
+    {"kind": "prim", "name": "cmp.gt"},
+    {"kind": "quotation", "body": [
+      {"kind": "dup"},
+      {"kind": "roll", "depth": 2},
+      {"kind": "prim", "name": "node.make[Chain,1]"},
+      {"kind": "swap"},
+      {"kind": "lit", "value": {"type": "int", "value": 1}},
+      {"kind": "prim", "name": "int.sub"},
+      {"kind": "word", "name": "build"}]},
+    {"kind": "quotation", "body": [{"kind": "drop"}]},
+    {"kind": "if"}]},
+  {"name": "built", "checking_state": "checked", "proof_state": "available", "program": [
+    {"kind": "prim", "name": "node.make[Chain,0]"},
+    {"kind": "swap"},
+    {"kind": "word", "name": "build"}]},
+  {"name": "same", "checking_state": "checked", "proof_state": "available", "program": [
+    {"kind": "dup"},
+    {"kind": "word", "name": "built"},
+    {"kind": "swap"},
+    {"kind": "word", "name": "built"},
+    {"kind": "prim", "name": "eq[@Chain]"}]}],
+ "erased_word_types": [
+  {"word": "sum", "type":
+   {"row_variables": ["ρ"],
+    "input": {"row": "ρ", "items": [{"kind": "base", "name": "@Tree", "usage": "many"}]},
+    "output": {"row": "ρ", "items": [{"kind": "base", "name": "Int", "usage": "many"}]}}},
+  {"word": "kept", "type":
+   {"row_variables": ["ρ"],
+    "input": {"row": "ρ", "items": []},
+    "output": {"row": "ρ", "items": [{"kind": "base", "name": "@Tree", "usage": "many"}, {"kind": "base", "name": "@Tree", "usage": "many"}]}}},
+  {"word": "left", "type":
+   {"row_variables": ["ρ"],
+    "input": {"row": "ρ", "items": [{"kind": "base", "name": "@Tree", "usage": "many"}]},
+    "output": {"row": "ρ", "items": [{"kind": "base", "name": "@Tree", "usage": "many"}]}}},
+  {"word": "forest", "type":
+   {"row_variables": ["ρ"],
+    "input": {"row": "ρ", "items": [{"kind": "base", "name": "Seq(@Tree)", "usage": "many"}, {"kind": "base", "name": "Int", "usage": "many"}]},
+    "output": {"row": "ρ", "items": [{"kind": "base", "name": "Int", "usage": "many"}]}}},
+  {"word": "equal", "type":
+   {"row_variables": ["ρ"],
+    "input": {"row": "ρ", "items": []},
+    "output": {"row": "ρ", "items": [{"kind": "base", "name": "Bool", "usage": "many"}, {"kind": "base", "name": "Bool", "usage": "many"}]}}},
+  {"word": "named", "type":
+   {"row_variables": ["ρ"],
+    "input": {"row": "ρ", "items": [{"kind": "base", "name": "Text", "usage": "many"}, {"kind": "base", "name": "Seq(Int)", "usage": "many"}]},
+    "output": {"row": "ρ", "items": [{"kind": "base", "name": "@Row", "usage": "many"}]}}},
+  {"word": "cells", "type":
+   {"row_variables": ["ρ"],
+    "input": {"row": "ρ", "items": [{"kind": "base", "name": "@Row", "usage": "many"}, {"kind": "base", "name": "Int", "usage": "many"}]},
+    "output": {"row": "ρ", "items": [{"kind": "base", "name": "@Row", "usage": "many"}]}}},
+  {"word": "build", "type":
+   {"row_variables": ["ρ"],
+    "input": {"row": "ρ", "items": [{"kind": "base", "name": "@Chain", "usage": "many"}, {"kind": "base", "name": "Int", "usage": "many"}]},
+    "output": {"row": "ρ", "items": [{"kind": "base", "name": "@Chain", "usage": "many"}]}}},
+  {"word": "built", "type":
+   {"row_variables": ["ρ"],
+    "input": {"row": "ρ", "items": [{"kind": "base", "name": "Int", "usage": "many"}]},
+    "output": {"row": "ρ", "items": [{"kind": "base", "name": "@Chain", "usage": "many"}]}}},
+  {"word": "same", "type":
+   {"row_variables": ["ρ"],
+    "input": {"row": "ρ", "items": [{"kind": "base", "name": "Int", "usage": "many"}]},
+    "output": {"row": "ρ", "items": [{"kind": "base", "name": "Bool", "usage": "many"}]}}}],
+ "cases": [
+  {"entry": "sum", "stack": [{"branch": {"left": {"leaf": {"value": 1}}, "right": {"branch": {"left": {"leaf": {"value": 2}}, "right": {"leaf": {"value": 3}}}}}}], "expect": [6]},
+  {"entry": "sum", "stack": [{"leaf": {"value": -4}}], "expect": [-4]},
+  {"entry": "kept", "stack": [], "expect": [{"branch": {"left": {"leaf": {"value": 9}}, "right": {"branch": {"left": {"leaf": {"value": 2}}, "right": {"leaf": {"value": 3}}}}}}, {"branch": {"left": {"leaf": {"value": 1}}, "right": {"branch": {"left": {"leaf": {"value": 2}}, "right": {"leaf": {"value": 3}}}}}}]},
+  {"entry": "left", "stack": [{"branch": {"left": {"leaf": {"value": 1}}, "right": {"branch": {"left": {"leaf": {"value": 2}}, "right": {"leaf": {"value": 3}}}}}}], "expect": [{"leaf": {"value": 1}}]},
+  {"entry": "left", "stack": [{"leaf": {"value": 5}}], "expect_trap": "primitive-fault"},
+  {"entry": "forest", "stack": [[{"leaf": {"value": 7}}, {"branch": {"left": {"leaf": {"value": 1}}, "right": {"branch": {"left": {"leaf": {"value": 2}}, "right": {"leaf": {"value": 3}}}}}}], 1], "expect": [6]},
+  {"entry": "forest", "stack": [[], 0], "expect_trap": "primitive-fault"},
+  {"entry": "equal", "stack": [], "expect": [false, true]},
+  {"entry": "named", "stack": ["a", [1, 2]], "expect": [{"name": "a", "cells": [1, 2]}]},
+  {"entry": "cells", "stack": [{"name": "a", "cells": [1]}, 5], "expect": [{"name": "a", "cells": [1, 5]}]},
+  {"entry": "built", "stack": [2], "expect": [{"link": {"head": 1, "tail": {"link": {"head": 2, "tail": {"end": {}}}}}}]},
+  {"entry": "same", "stack": [3], "expect": [true]}]}

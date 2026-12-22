@@ -9,125 +9,127 @@ inductive MemberScanError where
   | duplicate
   deriving Repr, BEq
 
-private def whitespace (character : Char) : Bool :=
-  character == ' ' || character == '\n' || character == '\r' || character == '\t'
+/- The scan reads the UTF-8 bytes of the source by position, not a list of its
+characters, which would need about forty bytes for every byte of an answer.
+Every character it looks for is ASCII, and no byte of a longer character is an
+ASCII one. A position is that of the next byte to read. -/
 
-private def trimLeft : List Char → List Char
-  | character :: rest => if whitespace character then trimLeft rest else character :: rest
-  | [] => []
+private def whitespace (byte : UInt8) : Bool :=
+  byte == ' '.toUInt8 || byte == '\n'.toUInt8 || byte == '\r'.toUInt8 || byte == '\t'.toUInt8
 
-/-- The value of four hexadecimal digits, if they are four. -/
-private def hexQuad (digits : List Char) : Option Nat :=
-  digits.foldl (fun acc digit => acc.bind fun value =>
+private def byteIs (input : ByteArray) (pos : Nat) (character : Char) : Bool :=
+  pos < input.size && input.get! pos == character.toUInt8
+
+private partial def skipSpace (input : ByteArray) (pos : Nat) : Nat :=
+  if pos < input.size && whitespace (input.get! pos) then skipSpace input (pos + 1) else pos
+
+/-- The value of the four hexadecimal digits at a position, if they are four. -/
+private def hexQuad (input : ByteArray) (pos : Nat) : Option Nat :=
+  if pos + 4 > input.size then none
+  else [0, 1, 2, 3].foldl (fun acc offset => acc.bind fun value =>
+    let digit := Char.ofNat (input.get! (pos + offset)).toNat
     if '0' ≤ digit && digit ≤ '9' then some (16 * value + (digit.toNat - '0'.toNat))
     else if 'a' ≤ digit && digit ≤ 'f' then some (16 * value + (digit.toNat - 'a'.toNat + 10))
     else if 'A' ≤ digit && digit ≤ 'F' then some (16 * value + (digit.toNat - 'A'.toNat + 10))
     else none) (some 0)
 
-/-- Scans a string body. A `\u` escape of a UTF-16 surrogate must be a high
-surrogate followed at once by an escaped low one: a lone surrogate names no
-Unicode scalar value, so no text has it, and it is refused here rather than
-replaced (Lean's own decoder would read it as U+FFFD). -/
-private partial def scanStringBody (input reversed : List Char) :
-    Except MemberScanError (String × List Char) :=
-  match input with
-  | [] => .error .malformed
-  | '"' :: rest => .ok (String.ofList ('"' :: reversed).reverse, rest)
-  | '\\' :: 'u' :: a :: b :: c :: d :: rest =>
-      match hexQuad [a, b, c, d] with
-      | none => .error .malformed
-      | some code =>
-          if 0xDC00 ≤ code && code < 0xE000 then .error .malformed
-          else if 0xD800 ≤ code && code < 0xDC00 then
-            match rest with
-            | '\\' :: 'u' :: e :: f :: g :: h :: after =>
-                match hexQuad [e, f, g, h] with
-                | some low =>
-                    if 0xDC00 ≤ low && low < 0xE000 then
-                      scanStringBody after
-                        (h :: g :: f :: e :: 'u' :: '\\' :: d :: c :: b :: a :: 'u' :: '\\' :: reversed)
-                    else .error .malformed
-                | none => .error .malformed
-            | _ => .error .malformed
-          else scanStringBody rest (d :: c :: b :: a :: 'u' :: '\\' :: reversed)
-  | '\\' :: escaped :: rest => scanStringBody rest (escaped :: '\\' :: reversed)
-  | character :: rest => scanStringBody rest (character :: reversed)
+/-- Scans a string body, giving the position after its closing quote. A `\u`
+escape of a UTF-16 surrogate must be a high surrogate followed at once by an
+escaped low one: a lone surrogate names no Unicode scalar value, so no text has
+it, and it is refused here rather than replaced (Lean's own decoder would read
+it as U+FFFD). -/
+private partial def scanStringBody (input : ByteArray) (pos : Nat) : Except MemberScanError Nat :=
+  if pos ≥ input.size then .error .malformed
+  else if byteIs input pos '"' then .ok (pos + 1)
+  else if !byteIs input pos '\\' then scanStringBody input (pos + 1)
+  else if pos + 1 ≥ input.size then .error .malformed
+  else if !byteIs input (pos + 1) 'u' then scanStringBody input (pos + 2)
+  else match hexQuad input (pos + 2) with
+    | none => .error .malformed
+    | some code =>
+        if 0xDC00 ≤ code && code < 0xE000 then .error .malformed
+        else if 0xD800 ≤ code && code < 0xDC00 then
+          if byteIs input (pos + 6) '\\' && byteIs input (pos + 7) 'u' then
+            match hexQuad input (pos + 8) with
+            | some low =>
+                if 0xDC00 ≤ low && low < 0xE000 then scanStringBody input (pos + 12)
+                else .error .malformed
+            | none => .error .malformed
+          else .error .malformed
+        else scanStringBody input (pos + 6)
 
-private def scanString : List Char → Except MemberScanError (String × List Char)
-  | '"' :: rest => scanStringBody rest ['"']
-  | _ => .error .malformed
+private def scanString (input : ByteArray) (pos : Nat) : Except MemberScanError Nat :=
+  if byteIs input pos '"' then scanStringBody input (pos + 1) else .error .malformed
 
-private def decodeKey (raw : String) : Except MemberScanError String :=
-  match Json.parse raw with
-  | .ok (.str key) => .ok key
-  | _ => .error .malformed
+private def decodeKey (raw : ByteArray) : Except MemberScanError String :=
+  match String.fromUTF8? raw with
+  | none => .error .malformed
+  | some raw => match Json.parse raw with
+    | .ok (.str key) => .ok key
+    | _ => .error .malformed
 
-private def scalarDelimiter (character : Char) : Bool :=
-  whitespace character || character == ',' || character == ']' || character == '}'
+private def scalarDelimiter (byte : UInt8) : Bool :=
+  whitespace byte || byte == ','.toUInt8 || byte == ']'.toUInt8 || byte == '}'.toUInt8
+
+private def digit (byte : UInt8) : Bool := '0'.toUInt8 ≤ byte && byte ≤ '9'.toUInt8
 
 /-- A number token is an integer with one spelling, as the Rust host reads it
 (`parse_number` in `json.rs`): an optional `-`, then digits with no leading
 zero, and no fraction or exponent. Lean's own decoder reads `1e0` and `1E0`
 as 1, so without this a Lean adapter would accept a value the VM refuses. -/
-private def plainInteger (token : List Char) : Bool :=
+private def plainInteger (token : List UInt8) : Bool :=
   let digits := match token with
-    | '-' :: rest => rest
-    | _ => token
-  !digits.isEmpty && digits.all Char.isDigit && (digits.head? != some '0' || digits.length == 1)
+    | first :: rest => if first == '-'.toUInt8 then rest else token
+    | [] => token
+  !digits.isEmpty && digits.all digit && (digits.head? != some '0'.toUInt8 || digits.length == 1)
 
-private def scanScalar (input : List Char) : Except MemberScanError (List Char) :=
-  let (token, rest) := input.span fun character => !scalarDelimiter character
-  if token.isEmpty then .error .malformed
-  else match token.head? with
-    | some first =>
-        if (first == '-' || first.isDigit) && !plainInteger token then .error .malformed
-        else .ok rest
-    | none => .error .malformed
+private partial def scalarEnd (input : ByteArray) (pos : Nat) : Nat :=
+  if pos < input.size && !scalarDelimiter (input.get! pos) then scalarEnd input (pos + 1) else pos
+
+private def scanScalar (input : ByteArray) (pos : Nat) : Except MemberScanError Nat :=
+  let stop := scalarEnd input pos
+  if stop == pos then .error .malformed
+  else
+    let first := input.get! pos
+    if (first == '-'.toUInt8 || digit first) && !plainInteger (input.extract pos stop).toList then
+      .error .malformed
+    else .ok stop
 
 mutual
-  private partial def scanValue (input : List Char) : Except MemberScanError (List Char) :=
-    let input := trimLeft input
-    match input with
-    | [] => .error .malformed
-    | '{' :: rest => scanObject rest []
-    | '[' :: rest => scanArray rest
-    | '"' :: _ => scanString input |>.map (·.2)
-    | scalar => scanScalar scalar
+  private partial def scanValue (input : ByteArray) (pos : Nat) : Except MemberScanError Nat :=
+    let pos := skipSpace input pos
+    if byteIs input pos '{' then scanObject input (pos + 1) []
+    else if byteIs input pos '[' then scanArray input (pos + 1)
+    else if byteIs input pos '"' then scanString input pos
+    else scanScalar input pos
 
-  private partial def scanObject (input : List Char) (seen : List String) :
-      Except MemberScanError (List Char) := do
-    let input := trimLeft input
-    match input with
-    | '}' :: rest => pure rest
-    | '"' :: _ =>
-        let (rawKey, afterKey) ← scanString input
-        let key ← decodeKey rawKey
-        if seen.contains key then throw .duplicate
-        let afterColon := trimLeft afterKey
-        let valueInput ← match afterColon with
-          | ':' :: rest => pure rest
-          | _ => throw .malformed
-        let afterValue ← scanValue valueInput
-        match trimLeft afterValue with
-        | ',' :: rest => scanObject rest (key :: seen)
-        | '}' :: rest => pure rest
-        | _ => throw .malformed
-    | _ => throw .malformed
+  private partial def scanObject (input : ByteArray) (pos : Nat) (seen : List String) :
+      Except MemberScanError Nat := do
+    let start := skipSpace input pos
+    if byteIs input start '}' then return start + 1
+    let afterKey ← scanString input start
+    let key ← decodeKey (input.extract start afterKey)
+    if seen.contains key then throw .duplicate
+    let colon := skipSpace input afterKey
+    if !byteIs input colon ':' then throw .malformed
+    let afterValue := skipSpace input (← scanValue input (colon + 1))
+    if byteIs input afterValue ',' then scanObject input (afterValue + 1) (key :: seen)
+    else if byteIs input afterValue '}' then return afterValue + 1
+    else throw .malformed
 
-  private partial def scanArray (input : List Char) : Except MemberScanError (List Char) := do
-    match trimLeft input with
-    | ']' :: rest => pure rest
-    | valueInput =>
-        let afterValue ← scanValue valueInput
-        match trimLeft afterValue with
-        | ',' :: rest => scanArray rest
-        | ']' :: rest => pure rest
-        | _ => throw .malformed
+  private partial def scanArray (input : ByteArray) (pos : Nat) : Except MemberScanError Nat := do
+    let start := skipSpace input pos
+    if byteIs input start ']' then return start + 1
+    let afterValue := skipSpace input (← scanValue input start)
+    if byteIs input afterValue ',' then scanArray input (afterValue + 1)
+    else if byteIs input afterValue ']' then return afterValue + 1
+    else throw .malformed
 end
 
 def rejectDuplicateMembers (source : String) : Except MemberScanError Unit := do
-  let rest ← scanValue source.toList
-  if (trimLeft rest).isEmpty then pure () else throw .malformed
+  let input := source.toUTF8
+  let stop ← scanValue input 0
+  if skipSpace input stop == input.size then pure () else throw .malformed
 
 /-- The JSON form of a text value, which every host shares: a JSON string when
 the bytes are valid UTF-8, and otherwise `{"bytes": [b0, b1, ...]}` with each

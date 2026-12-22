@@ -509,7 +509,7 @@ private def parseRefinement (p : Parser) (opening : Token) : Except ParseError (
 /-- The types that take no arguments; a type variable takes none either. A capitalised name after one of them
 is the next stack item, so `( a:Int Bool -- )` is still an unnamed `Bool`. -/
 private def nullaryTypes : List String :=
-  ["Int", "Bool", "Unit", "Text", "World", "Handle", "Bytes"]
+  ["Int", "Bool", "Unit", "Text", "World"]
 
 /-- Whether `name` is capitalised as a type's name is, in its last part when
 it is qualified: `Item`, `inv.Item`. -/
@@ -653,8 +653,7 @@ mutual
       else match takeSymbol q ":" with
         | .ok after => .ok (name, span, after)
         | .error e =>
-            if ["Int", "Bool", "Seq", "Text", "World", "Handle", "Bytes"].contains name ||
-                isTypeVariable name then
+            if ["Int", "Bool", "Seq", "Text", "World"].contains name || isTypeVariable name then
               let tree : TypeTree := match name, current q with
                 | "Seq", some t => match t.kind with
                   | .identifier elem =>
@@ -1248,7 +1247,7 @@ private partial def parseTypeParams (p : Parser) (type : LocatedName) (acc : Lis
 beside one of them, as in `variant Shape { circle Int }`, was meant to have
 it as its payload. -/
 private def builtInTypes : List String :=
-  ["Int", "Bool", "Seq", "Unit", "Text", "World", "Handle", "Bytes"]
+  ["Int", "Bool", "Seq", "Unit", "Text", "World"]
 
 /-- The names straight after `p` that a type written there would take, the
 first token being the type `name`: the argument of a `Seq`. -/

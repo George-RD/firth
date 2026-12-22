@@ -77,7 +77,7 @@ mutual
     | .compose => "compose" | .quote => "quote" | .ifThenElse => "if"
     | .pick depth => s!"pick:{depth}" | .roll depth => s!"roll:{depth}"
     | .word name => name
-    | .prim name => s!"prim:{name}"
+    | .prim key => s!"prim:{key.surfaceName}"
     | _ => "?"
 
   private partial def programText : Program → String
@@ -839,7 +839,9 @@ private def runImportTests : IO Unit := do
 /-- `program` with every primitive's key given to `rename`. -/
 private partial def renamed (rename : String → String) (program : KernelProgram) : KernelProgram :=
   program.map fun item => match item.atom with
-    | .prim name => { item with atom := .prim (rename name) }
+    | .prim key =>
+        let name := rename key.render
+        { item with atom := .prim ((Firth.Interpreter.PrimKey.parse name).getD (.named name)) }
     | .quotation _ => locatedQuotation item.span (renamed rename item.children)
     | _ => item
 

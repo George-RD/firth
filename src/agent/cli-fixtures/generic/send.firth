@@ -1,2 +1,0 @@
-: tell (forall ρ T; ρ w:World^linear h:Handle^linear b:Bytes^linear x:T -- ρ w:World^linear) drop prim send ;
-: main (forall ρ; ρ w:World^linear h:Handle^linear b:Bytes^linear -- ρ w:World^linear) 1 tell ;

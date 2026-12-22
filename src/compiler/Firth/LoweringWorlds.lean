@@ -1,5 +1,5 @@
 import compiler.Firth.LoweringSimulation
-import Firth.RegistryProgress
+import Firth.PrimitiveSafety
 
 /-!
 Which exceptions of `compileWords_correct` a typed program can meet.
@@ -68,23 +68,23 @@ theorem typed_no_world_copy {gamma : Gamma} {dictionary : Dictionary} {costs : C
 
 /-- `execute_of_reaches` for a typed body: the target halts as the interpreter
 does, unless it runs out of frames or the run quotes a `World`. -/
-theorem typed_execute_of_reaches {D : Dictionary} {M image} (hI : ImageRel M D image)
-    (hD : DictionaryWellTyped Firth.Logic.int64Gamma D) {entry : String}
+theorem typed_execute_of_reaches {T : Firth.Interpreter.Decls} {D : Dictionary} {M image} (hI : ImageRel T M D image)
+    (hD : DictionaryWellTyped (Firth.Interpreter.standardGamma T) D) {entry : String}
     {w : Firth.Compiler.Target.WordEntry} {body : Firth.Interpreter.Program}
-    (hentry : image.find? (·.name == entry) = some w) (hbody : CodeRel false M [] w.code body)
+    (hentry : image.find? (·.name == entry) = some w) (hbody : CodeRel T false M [] w.code body)
     {S S' : List Firth.Interpreter.Value} {stack : List Firth.Compiler.Target.Value}
-    (typed : TypedConfig Firth.Logic.int64Gamma D ⟨S, body⟩)
-    (hS : ListRel (ValRel true M) S stack) {N k fuel : Nat}
-    (hrun : Firth.Logic.Reaches Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts
+    (typed : TypedConfig (Firth.Interpreter.standardGamma T) D ⟨S, body⟩)
+    (hS : ListRel (ValRel T true M) S stack) {N k fuel : Nat}
+    (hrun : Firth.Logic.Reaches (Firth.Interpreter.standardGamma T) D Firth.Interpreter.defaultCosts
       ⟨S, body⟩ ⟨S', .empty⟩ N k) (hfuel : N ≤ fuel) :
-    (∃ s m', execute image entry stack fuel = .halted s m' ∧ ListRel (ValRel true M) S' s ∧
+    (∃ s m', execute T image entry stack fuel = .halted s m' ∧ ListRel (ValRel T true M) S' s ∧
         m'.cost.kernel = k) ∨
-      (∃ m', execute image entry stack fuel = .trapped .callDepthExceeded m') ∨
-      WorldRun D ⟨S, body⟩ WorldCaptureAt := by
+      (∃ m', execute T image entry stack fuel = .trapped .callDepthExceeded m') ∨
+      WorldRun T D ⟨S, body⟩ WorldCaptureAt := by
   rcases execute_of_reaches hI hentry hbody hS hrun hfuel with h | h | ⟨hw, cfg, n, k', h1, h2 | h2⟩
   · exact .inl h
   · exact .inr (.inl h)
-  · exact (typed_no_world_copy hD (Firth.Logic.int64Gamma_primitivesWellFormed D).1 typed h1 h2).elim
+  · exact (typed_no_world_copy hD (Firth.Interpreter.standardGamma_primitivesWellFormed D).1 typed h1 h2).elim
   · exact .inr (.inr ⟨hw, cfg, n, k', h1, h2⟩)
 
 end Firth.Compiler.LoweringCorrect

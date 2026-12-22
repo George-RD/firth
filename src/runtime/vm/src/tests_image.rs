@@ -99,6 +99,7 @@ fn canonical_image_round_trip_preserves_word_identity_and_digests() {
             decoded.format_version,
             decoded.image_version,
             decoded.gamma_version,
+            &decoded.types,
             &decoded.dictionary_digest,
         ))
     );

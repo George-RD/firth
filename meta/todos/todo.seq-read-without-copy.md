@@ -1,26 +1,26 @@
 ---
 node: firth.runtime.vm
-status: open
+status: done
 created: 2026-12-15
 ---
 
 # Reading a sequence and keeping it costs a copy
 
 Found while building the VM's production executor
-(`todo.vm-production-executor`). In that executor `intSeqSet`, `boolSeqSet`
+(`todo.vm-production-executor`). In that executor `seq.set[Int]`, `seq.set[Bool]`
 and the two `push` primitives on a sequence held once copy nothing at any
 size (`copied_bytes`, `element_updates_copy_nothing_at_any_size` in
 `src/runtime/vm/tests/production.rs`). Reading does not: four primitives
 consume the sequence they read,
 
-- `intSeqAt`: `Seq Int, Int -- Int`, and `boolSeqAt`: `Seq Bool, Int -- Bool`;
-- `intSeqLen`: `Seq Int -- Int`, and `boolSeqLen`: `Seq Bool -- Int`;
+- `seq.at[Int]`: `Seq Int, Int -- Int`, and `seq.at[Bool]`: `Seq Bool, Int -- Bool`;
+- `seq.len[Int]`: `Seq Int -- Int`, and `seq.len[Bool]`: `Seq Bool -- Int`;
 
 so a program that reads an element or the length and keeps the sequence must
 copy it first (`dup` or `pick`), and the copy is the whole sequence. The text
-primitives `textAt`, `textLen`, `textEq`, `textLt`, `textToBytes`,
-`textSlice` and `textConcat` consume the texts they take in the same way (and
-`textFromBytes` its `Seq Int`), so using a text or sequence that is kept
+primitives `text.at`, `text.len`, `eq[Text]`, `text.lt`, `text.to-bytes`,
+`text.slice` and `text.concat` consume the texts they take in the same way (and
+`text.from-bytes` its `Seq Int`), so using a text or sequence that is kept
 costs a copy of it too. The
 executor cannot avoid it without changing what the program means, because
 `Value` has no sharing and the copy is the program's own instruction.
@@ -39,7 +39,7 @@ its last use"). The copies come from two other places:
 
 So compiled `set` loops copy too. In `examples/programs/sieve.firth` the
 compiled `cross_hfrom` copies the flag sequence twice per iteration: `pick:3`
-before `boolSeqLen`, and `pick:3 quote` for the capture into one `if`
+before `seq.len[Bool]`, and `pick:3 quote` for the capture into one `if`
 branch, with `roll:2 quote` moving the original into the other.
 
 Measured on the production executor (review of the production executor PR,
@@ -77,3 +77,34 @@ A program can read an element or the length of a sequence it keeps in
 constant time, shown by a deterministic per-size count (copied bytes) and a
 timing at several sizes, and the compiled `sort` and `sieve` examples no
 longer copy their sequence per element.
+
+## Done
+
+22 December 2026, branch `claude/shared-values`. The second candidate: the
+production executor shares sequences, texts and quotations by a reference
+count (`src/runtime/vm/target-spec.md`, "Production executor"). It is a
+change of representation only. The `if` capture needed no change to the
+lowering: `IF` drops the branch it does not run before it enters the other,
+so the one that runs holds what both captured alone.
+
+- A read of a kept sequence or text copies 0 bytes at 1e3, 1e4 and 1e5
+  elements (`reads_of_a_kept_value_copy_nothing` in
+  `src/tests_production_sharing.rs`), and so do `set` and `push` loops through
+  an `if` (`writes_through_an_if_copy_nothing`).
+- The compiled `sort` and `sieve` copy 0 bytes at every size measured
+  (`compiled_sieve_and_sort_copy_nothing`, and `examples/production_bench` on
+  the compiler's own output). At 784dc69 the same compiled programs copied
+  16,079,200, 128,318,400 and 1,025,276,800 bytes (`sort` of 100, 200 and 400
+  reversed elements) and 5,467,500, 377,484,000 and 63,754,950,000 bytes
+  (`prime-count` of 1,000, 8,000 and 100,000).
+- Timings (development container, shared, load average 14 to 22, so
+  indicative): a loop turn that reads a kept sequence took 733, 740, 883 and
+  663 ns at 1e3, 1e4, 1e5 and 1e6 elements. `examples/io/wc.firth`
+  took 0.5, 6.0 and 19 s of processor time on 80 KB, 1 MB and 3 MB, against 1.9 s on
+  80 KB and 337 s on 1 MB at 784dc69.
+- Planted defects: a `DUP` and `PICK` that copy bytes, and an `IF` that keeps
+  the branch it does not run, each fail these counts; a write that reaches the
+  other copies of a value fails the agreement corpus and the seeded fuzzer.
+
+What is left of the time of `wc` is the number of steps, about 112 a byte,
+most of which build closures: `todo.if-closure-cost`.
