@@ -632,7 +632,7 @@ private def shortExplanation (inWord : String) (word : Option String)
     | none => ", ".intercalate takesAll
   let typed := (account.present.zip (account.types ++ List.replicate account.present.length none)).map
     fun ((label, type) : String × Option Firth.Elaborator.StackEffect.AType) =>
-      match type.filter (·.isConcrete) with
+      match type.filter (·.isKnown) with
       | some type => s!"{label} ({Firth.Elaborator.StackEffect.renderType type})"
       | none => label
   let gets := match account.present.length with
@@ -1171,7 +1171,7 @@ private def callExplanation (inWord : String) (word : Option String) (wanted pre
   if (got.zip account.types).any (fun (checked, walked) =>
       walked.any fun walked => checked.isConcrete && walked.isConcrete && !checked.sameShown walked) then none else
   let typed := (account.values.zip (got.zip account.types)).map fun (label, checked, walked) =>
-    match (if checked.isConcrete then some checked else walked.filter (·.isConcrete)) with
+    match (if checked.isKnown then some checked else walked.filter (·.isKnown)) with
     | some type => s!"{label} ({renderType type})"
     | none => label
   -- A word the environment defines outside the file has no names for its
@@ -1327,6 +1327,12 @@ private def typeArgumentExplanation (inWord : String) (fault : TypeArgumentFault
   | .quotation =>
       (s!"{callee}{inWord} would have the quotation type {type} for its {name}.{path}",
         s!"A type variable stands for a type of data or for `World`, not for a quotation's type. Declare the input as a quotation, as in `f:[ x:Int -- y:Int ]`, in a word of its own.")
+  | .usage =>
+      let own := match fault.type with
+        | some (.con head args _) => s!"`{renderType (.con head args (ownUsage head))}`"
+        | _ => type
+      (s!"{callee}{inWord} would have {type} for its {name}, and a type variable stands for a type with its own usage: {own}.{path}",
+        s!"Declare the value {own} if it is one. If it has to be {type}, use a word that declares that type.")
   | .notData used =>
       if fault.type == some used then
         (s!"{callee}{inWord} would have {type} for its {name}.{path}",
@@ -1366,7 +1372,9 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
   if let some fault := diagnostic.callback then callbackExplanation inWord at_ fault else
   if let some fault := diagnostic.typeArgument then typeArgumentExplanation inWord fault else
   if let some (instance_, reason) := diagnostic.instanceFailure then
-    (s!"`{at_}`{inWord} was accepted for every type, but the checker refused it as `{instance_}` ({reason}).",
+    let accepted := if instance_ == at_ then "was accepted, but the checker refused it once the generic words it uses had their types"
+      else s!"was accepted for every type, but the checker refused it as `{instance_}`"
+    (s!"`{at_}`{inWord} {accepted} ({reason}).",
       "This is a defect of Firth's elaborator, not of the program. Please report it with the source.") else
   match diagnostic.code, expected, actual with
   | "firth.type.declared-effect-mismatch", some (declared, _), some (left, _) =>
@@ -1410,7 +1418,7 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"`if`{inWord} needs a Bool condition under its two quotations, but the stack before it is {before}.",
         "Write `condition [ then-branch ] [ else-branch ] if`, where the condition is Bool, for example from `prim <` or `prim =`.")
   | "firth.type.unknown-type", _, _ =>
-      let types := s!"The types a stack effect can declare are {listing ((sourceTypes.take 5).map (s!"`{·}`"))}, and {listing ((sourceTypes.drop 5).map (s!"`{·}`"))} for effects. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`."
+      let types := s!"The types a stack effect can declare are {listing ((sourceTypes.take 5).map (s!"`{·}`"))}, and {listing ((sourceTypes.drop 5).map (s!"`{·}`"))} for effects. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`. A word for any type binds a type variable, one capital letter with digits after it if any, as in `(forall ρ T; ρ x:T -- ρ y:T)`, and may declare `Seq T`."
       let place := match diagnostic.word with
         | some word => s!" in the stack effect of `{word}`"
         | none => ""
@@ -1488,7 +1496,9 @@ private def stackEffectParams (diagnostic : Firth.Elaborator.StackEffect.Diagnos
   let rigid := match diagnostic.expected, diagnostic.actual with
     | some wanted, some found =>
         match firstDifference (stackValues wanted).1 (stackValues found).1 with
-        | some (_, _, .var name) => if diagnostic.typeArgument.isNone then some name else none
+        | some (_, _, .var name) =>
+            -- Not where values are only in the wrong order.
+            if diagnostic.typeArgument.isNone && (diagnostic.callAccount.bind (·.edit)).isNone then some name else none
         | _ => none
     | _, _ => none
   let hint := match rigid with

@@ -204,6 +204,8 @@ private def generics (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "check a library of generic words alone" ["check", dir ++ "words.firth"] 0
     (stdout := some (dir ++ "words.firth: ok (3 generic words checked, 0 warnings)\n"))
   -- `both` is used at `Bool` and `keep` at `Int`; `helper` is not used.
+  let _ ← expectRun counter "an unknown entry of a library of generic words" ["run", dir ++ "words.firth", "--entry", "nope"] 64
+    (stdout := some "") (stderr := some "firth: unknown entry word `nope`; every word the program defines is generic, and one is compiled only where another word calls it\nRun `firth help` for usage.\n")
   let _ ← expectRun counter "check a program that imports generic words" ["check", dir ++ "main.firth"] 0
     (stdout := some (dir ++ "main.firth: ok (1 word checked and compiled, 3 generic words checked and compiled as 2 instances, 0 warnings)\n"))
   let _ ← expectRun counter "check --json lists generic words by name" ["check", "--json", dir ++ "main.firth"] 0

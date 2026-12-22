@@ -79,6 +79,9 @@ inductive TypeArgumentReason where
   | copied (word path : String) (place : Span)
   /-- It is a quotation's type. -/
   | quotation
+  /-- Its usage is not the type's own: `Int^linear`, or `World` written
+  without `^linear`. -/
+  | usage
   /-- It is no data type and not the world, or the word uses it where only
   data of some types is allowed: `used` is the type it would make. -/
   | notData (used : AType)
@@ -105,6 +108,7 @@ def TypeArgumentReason.code : TypeArgumentReason → String
   | .conflicting .. => "firth.type.conflicting-type-argument"
   | .copied .. => "firth.linearity.type-argument-copied"
   | .quotation => "firth.type.quotation-type-argument"
+  | .usage => "firth.linearity.type-argument-usage"
   | .notData _ => "firth.type.non-data-type-argument"
   | .growing => "firth.type.polymorphic-recursion"
 
@@ -551,8 +555,8 @@ private def callbackReason (span : Span) (declared expected actual : AType)
 
 /-- The quotation at fault when a word that takes `expected` is refused on
 `current`: the values that are not quotations are unified first, which fixes
-the word's row, and then each quotation is tried on its own, the top one
-first. `none` when something other than a quotation is at fault. -/
+the word's row, and then each quotation is tried on its own, the lowest one
+first: it was written first, and may decide the types of those above it. `none` when something other than a quotation is at fault. -/
 private def callbackFault (span : Span) (names : List String) (expected current : AStack) :
     InferM (Option CallbackFault) := do
   let rec split : AStack → AStack → List (AType × AType) × AStack × AStack
@@ -568,7 +572,7 @@ private def callbackFault (span : Span) (names : List String) (expected current 
   unifyStack mismatch span current expectedBelow currentBelow
   for (value, currentValue) in pairs.reverse do
     if !isQuotation value then unifyType mismatch span current value currentValue
-  for ((value, currentValue), position) in pairs.zipIdx do
+  for ((value, currentValue), position) in pairs.zipIdx.reverse do
     if isQuotation value then
       let before ← get
       match (unifyType mismatch span current value currentValue).run before with
@@ -640,20 +644,19 @@ private def instantiate (scheme : Scheme) : InferM (Effect × Substitution) := d
   pure ({ input := into.stack scheme.input, output := into.stack scheme.output }, into)
 
 /-- What a word refused on `current` takes, as far as its inputs that fit
-say: their types are chosen from the top input down, one that does not fit is
-passed over, and a type variable none of them decides keeps its name. For
-reports about generic words. -/
+say: their types are chosen from the values that are not quotations, and then
+from the quotations, the lowest first, as `callbackFault` tries them. One that
+does not fit is passed over, and a type variable none of them decides keeps
+its name. For reports about generic words. -/
 private def describedInput (span : Span) (scheme : Scheme) (into : Substitution)
     (expected current : AStack) : InferM AStack := do
-  let rec fit : AStack → AStack → InferM Unit
-    | .snoc rest value, .snoc currentRest currentValue => do
-        let before ← get
-        match (unifyType "" span current value currentValue).run before with
-        | .ok ((), after) => set after
-        | .error _ => pure ()
-        fit rest currentRest
-    | _, _ => pure ()
-  fit expected current
+  let pairs := (((stackValues expected).1.reverse).zip (stackValues current).1.reverse).reverse
+  let (quotations, values) := pairs.partition (·.1 matches .quotation ..)
+  for (value, currentValue) in values ++ quotations do
+    let before ← get
+    match (unifyType "" span current value currentValue).run before with
+    | .ok ((), after) => set after
+    | .error _ => pure ()
   let state ← get
   let types := into.types.map fun (name, type) => match resolveType state type with
     | .mvar .. => (name, .var name)
@@ -1023,8 +1026,8 @@ partial def admittedType (table : String → Option TypeInfo) : AType → Bool
 /-- What is wrong with calling `callee`, whose scheme is `scheme`, at
 `types`, before anything is known of its body. `none` when nothing is, or
 nothing yet, since a type still has a variable of the caller's. A type may be
-one of data or the world; the other effect types and quotations are refused
-(`dec.generic-words`). -/
+one of data or the world, with the usage such values have by themselves; the
+other effect types and quotations are refused (`dec.generic-words`). -/
 def argumentFault (env : Env) (callee : String) (scheme : Scheme) (types : List (String × AType)) :
     Option TypeArgumentFault :=
   let own := types.findSome? fun (name, type) =>
@@ -1032,9 +1035,12 @@ def argumentFault (env : Env) (callee : String) (scheme : Scheme) (types : List 
       some { callee, typeVariable := name, type, reason : TypeArgumentFault }
     match type with
     | .quotation .. => fault .quotation
-    | .con name _ _ =>
+    | .con name _ usage =>
         if type.isUnsolved then fault .undetermined none
-        else if ["Handle", "Bytes"].contains name then fault (.notData type) else none
+        else if ["Handle", "Bytes"].contains name || env.typeInfo.any (!admittedType · type) then
+          fault (.notData type)
+        else if (usage == .many || usage == .linear) && usage != ownUsage name then fault .usage
+        else none
     | .mvar .. => fault .undetermined none
     | .var _ => none
   own.orElse fun _ => env.typeInfo.bind fun table =>
@@ -1068,6 +1074,15 @@ where
     | .snoc rest value => partsIn rest ++ parts value
     | _ => []
 
+/-- `usage` with each part nothing decides taken to be `many`. -/
+private def settled : AUsage → AUsage
+  | .mvar _ => .many
+  | .meet left right => match settled left, settled right with
+      | .many, other | other, .many => other
+      | .linear, _ | _, .linear => .linear
+      | left, right => .meet left right
+  | usage => usage
+
 private def checkOnce (env : Env) (scheme : Scheme) (program : KernelProgram)
     (boundary : Span) : Except Diagnostic Checked := do
   let (actual, state) ← (do
@@ -1079,9 +1094,7 @@ private def checkOnce (env : Env) (scheme : Scheme) (program : KernelProgram)
   let sites := state.sites.reverse.map fun site =>
     { site with
       types := site.types.map fun (name, type) => (name, resolveType state type)
-      usages := site.usages.map fun (name, usage) => (name, match resolveUsage state usage with
-        | .mvar _ => .many
-        | usage => usage) }
+      usages := site.usages.map fun (name, usage) => (name, settled (resolveUsage state usage)) }
   for site in sites do
     let callee := if site.primitive then env.primitive site.callee else env.word site.callee
     if let some fault := callee.bind (argumentFault env site.callee · site.types) then

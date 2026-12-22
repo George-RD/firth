@@ -228,6 +228,7 @@ diagnostic_code_namespaces = [
   "name",
   "search",
   "protocol",
+  "internal",
 ]
 
 # These versioned adapters are exercised by the executable gate.

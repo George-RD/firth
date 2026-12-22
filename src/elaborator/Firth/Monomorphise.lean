@@ -12,9 +12,10 @@ one word of the dictionary, an instance, for each choice of types and usages
 the program reaches, and names it in each call: `map[Int,Bool]`.
 
 The checker found what each call chooses (`Site`). This module puts those
-names in the programs (`resolveCalls`), makes the instances, and then checks
-every word it wrote against the instances' types with the ordinary checker, so
-neither the resolution nor the substitution has to be trusted.
+names in the programs (`resolveCalls`) and makes the instances. It then checks
+two things of every word it wrote: that it is the source's word with nothing
+changed but calls of `f` made calls of an instance of `f` (`onlyNamed`), and
+that the ordinary checker accepts it against the instances' types.
 
 A primitive with a type parameter is resolved the same way, by the key the
 environment gives it at those types (`prim seq.at` at `seq.at[Int]`). No
@@ -82,6 +83,31 @@ checker counted them (`Site.index`). -/
 def resolveCalls (sites : List Site) (program : KernelProgram) : KernelProgram :=
   ((renameLocated (sites.filterMap fun site => site.key?.map (site.index, ·)) program).run 0).1
 
+mutual
+  /-- Whether `after` is `before` with nothing changed but the names of
+  called words and primitives, each into the name of an instance of the same
+  one. It is written apart from `resolveCalls`, which it checks. -/
+  private partial def onlyNamedAtom : Atom → Atom → Bool
+    | .word before, .word after | .prim before, .prim after =>
+        after == before || sourceWordOf after == before
+    | .quotation before, .quotation after => onlyNamedProgram before after
+    | .push (.quotation before usage), .push (.quotation after usage') =>
+        usage == usage' && onlyNamedProgram before after
+    | before, after => before == after
+
+  private partial def onlyNamedProgram : Program → Program → Bool
+    | .empty, .empty => true
+    | .cons before rest, .cons after rest' => onlyNamedAtom before after && onlyNamedProgram rest rest'
+    | _, _ => false
+end
+
+/-- `onlyNamedAtom` for a word's located program, its quotations' located
+atoms included. -/
+partial def onlyNamed (before after : KernelProgram) : Bool :=
+  before.length == after.length && (before.zip after).all fun (before, after) =>
+    before.span == after.span && before.childSpans == after.childSpans &&
+      onlyNamedAtom before.atom after.atom && onlyNamed before.children after.children
+
 /-! ## Asking for an instance by name -/
 
 private partial def splitArguments (text : String) : List String :=
@@ -91,17 +117,26 @@ private partial def splitArguments (text : String) : List String :=
       else (depth + (if c == '(' then 1 else if c == ')' then -1 else 0), current.push c, parts)
   parts ++ [last]
 
-/-- The type `canonicalType` writes as `text`. -/
-partial def readCanonicalType (text : String) : Option AType :=
-  let named (name : String) : Bool := !name.isEmpty && !isTypeVariable name && name.all fun c =>
-    c.isAlphanum || c == '-' || c == '.'
-  match text.splitOn "(" with
-  | [name] => if named name then some (.con name [] (if name == "World" then .linear else .many)) else none
-  | name :: _ =>
-      if !named name || !text.endsWith ")" then none else do
-      let inner := ((text.drop (name.length + 1)).dropEnd 1).toString
-      some (.con name (← (splitArguments inner).mapM readCanonicalType) .many)
-  | [] => none
+/-- Whether `text` can be the name of a declared type: a letter, then
+letters, digits, `-`, `?`, `!` and `.`, and not a built-in type's name. -/
+private def isDeclaredTypeName (text : String) : Bool :=
+  let letter (c : Char) : Bool := ('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z')
+  match text.toList with
+  | first :: rest => letter first && !reservedTypeNames.contains text && rest.all fun c =>
+      letter c || ('0' ≤ c && c ≤ '9') || ['-', '?', '!', '.'].contains c
+  | [] => false
+
+/-- The type `canonicalType` writes as `text`. It need not refuse every other
+spelling: `readInstanceName` compares what it reads with its spelling. -/
+partial def readCanonicalType (text : String) : Option AType := do
+  let name := (text.splitOn "(").headD ""
+  let args ← if name.length == text.length then some [] else
+    if !text.endsWith ")" then none else
+    (splitArguments ((text.drop (name.length + 1)).dropEnd 1).toString).mapM readCanonicalType
+  if name.startsWith "@" then
+    let declared := (name.drop 1).toString
+    if isDeclaredTypeName declared then some (.con declared args .many) else none
+  else if reservedTypeNames.contains name then some (.con name args (ownUsage name)) else none
 
 /-- The word, types and usages an instance's name gives. -/
 def readInstanceName (name : String) : Option (String × List AType × List AUsage) := do
@@ -184,7 +219,8 @@ a generic word naming one. `files` are its files in load order, each checked
 (`elaborateWith`), and `env` the environment they were checked in, without
 their words. `wanted` names instances to make whether or not the program
 reaches them (`readInstanceName`), for a library that calls none itself; one
-that names no generic word, or not all its arguments, is passed over.
+that names no generic word, not all its arguments, or a type the word cannot
+be used at, is passed over.
 Refused with reports, each in one of the files, when a call chooses a type its
 callee cannot be used at, or when there are more than `limit`. -/
 def monomorphise (env : Env) (files : List (Source × CheckedProgram))
@@ -218,8 +254,11 @@ def monomorphise (env : Env) (files : List (Source × CheckedProgram))
       -- One with another number of arguments names no instance.
       if types.length != word.scheme.typeVariables.length ||
           usages.length != word.scheme.usageParams.length then continue
+      let types := word.scheme.typeVariables.zip types
+      if (argumentFault env callee word.scheme types).isSome ||
+          ((needs.get? callee).getD []).any fun (name, _) => (types.lookup name).any (·.usage == .linear) then continue
       queue := queue ++ [{
-        callee, types := word.scheme.typeVariables.zip types, usages := word.scheme.usageParams.zip usages
+        callee, types, usages := word.scheme.usageParams.zip usages
         root := { file, word := callee, span := word.boundary } }]
   -- The instances made so far, by key, and for each generic word its own in
   -- the order they were asked for.
@@ -266,7 +305,10 @@ def monomorphise (env : Env) (files : List (Source × CheckedProgram))
       if word.scheme.isGeneric then
         ordered.filterMap fun (callee, root, made) => if callee == word.name then some (root, made) else none
       else [({ file, word := word.name, span := word.boundary }, resolved word)])
-  -- The soundness net: every word the pass wrote, against the instances' types.
+  -- What the result rests on: every word the pass wrote is the source's word
+  -- with its calls named, and is accepted against the instances' types.
+  let written : Std.HashMap String KernelProgram := all.foldl (init := {}) fun found (_, _, word) =>
+    found.insert word.name word.program
   let schemes : Std.HashMap String Scheme := words.foldl (init := {}) fun found (_, words) =>
     words.foldl (init := found) fun found (_, word) => found.insert word.name word.scheme
   let final : Env := { env with word := fun name => (schemes.get? name).orElse fun _ => env.word name }
@@ -274,11 +316,14 @@ def monomorphise (env : Env) (files : List (Source × CheckedProgram))
     for (root, word) in words do
       let rewritten := made.contains word.name || !word.sites.isEmpty
       if rewritten then
-        if let .error failure := check final word.scheme word.program word.boundary then
-          throw <| refusal root {
+        let failed (reason : String) := refusal root {
           code := "firth.internal.instance-recheck", primary := root.span, state := .empty
           subject := some (sourceWordOf word.name)
-          instanceFailure := some (word.name, failure.code) }
+          instanceFailure := some (word.name, reason) }
+        if !(written.get? (sourceWordOf word.name)).any (onlyNamed · word.program) then
+          throw <| failed "its program is not the one written"
+        if let .error failure := check final word.scheme word.program word.boundary then
+          throw <| failed failure.code
   pure ((files.zip words).map fun ((source, program), (_, words)) =>
     (source, { program with
       words := words.map (·.2), generic := program.words.filter (·.scheme.isGeneric) }))

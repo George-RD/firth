@@ -110,6 +110,14 @@ partial def isConcrete : AType → Bool
   | .con _ args _ => args.all isConcrete
   | _ => false
 
+/-- Whether the type is known where it is met: concrete, or with type
+variables the word there binds, which are types of their own in its body. Not
+a quotation's. -/
+partial def isKnown : AType → Bool
+  | .con _ args _ => args.all isKnown
+  | .var _ => true
+  | _ => false
+
 /-- Whether the type is a sequence, whatever its elements. -/
 def isSeq : AType → Bool
   | .con "Seq" _ _ => true
@@ -296,14 +304,30 @@ partial def typeOfTree (tree : TypeTree) (usage : AUsage) : AType :=
   | .name written _ => if isTypeVariable written then .var written else .con written [] usage
   | .app head _ args _ => .con head (args.map (typeOfTree · .many)) usage
 
-/-- The spelling of a type in the name of an instance of a generic word
-(`dec.generic-words`): `Int`, `Seq(Int)`, `World`, with no spaces. The usage
-is not written, since the type decides it. `none` for a type that has none: a
+/-- The names no declared type can have: those of the built-in types, `World`
+included. -/
+def reservedTypeNames : List String := ["Int", "Bool", "Unit", "Text", "Seq", "World"]
+
+/-- The usage a type's values have unless a stack effect says otherwise: the
+world and what it gives must be used exactly once, and data may be copied. -/
+def ownUsage (name : String) : AUsage :=
+  if ["World", "Handle", "Bytes"].contains name then .linear else .many
+
+/-- The spelling of a type in the name of an instance of a generic word and
+in the key of a primitive (`dec.generic-words`): `Int`, `Seq(Int)`, `World`,
+and `@Request` or `@Pair(Int,Text)` for a declared type, with no spaces. The
+usage is not written: a type variable stands only for types with their own
+usage (`argumentFault`). `none` for a type that has no spelling: a
 quotation's, or one with a variable. -/
 partial def canonicalType : AType → Option String
-  | .con name [] _ => some name
   | .con name args _ => do
-      some (name ++ "(" ++ ",".intercalate (← args.mapM canonicalType) ++ ")")
+      let args ← args.mapM canonicalType
+      match name, args with
+      | "Seq", [element] => some s!"Seq({element})"
+      | "Seq", _ => none
+      | name, [] => some (if reservedTypeNames.contains name then name else "@" ++ name)
+      | name, args =>
+          if reservedTypeNames.contains name then none else some s!"@{name}({",".intercalate args})"
   | _ => none
 
 /-- The spelling of a usage in the name of an instance of a word with

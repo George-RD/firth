@@ -108,8 +108,11 @@ private def runNameTests : IO Unit := do
       ("apply", [], [.many], "apply[^many]"),
       ("apply", [], [.linear], "apply[^linear]"),
       ("apply", [world, int], [.linear, .many], "apply[World,Int,^linear,^many]"),
-      -- A declared type's name may have a point in it.
-      ("map", [.con "geo.Point" [int, seq boolean] .many], [], "map[geo.Point(Int,Seq(Bool))]") ]
+      -- A declared type has `@` before its name, which may have a point, `?`
+      -- or `!` in it, as in a primitive's key.
+      ("map", [.con "Request" [] .many], [], "map[@Request]"),
+      ("map", [.con "Ok?" [] .many, .con "Go!" [] .many], [], "map[@Ok?,@Go!]"),
+      ("map", [.con "geo.Point" [int, seq (.con "Id" [] .many)] .many], [], "map[@geo.Point(Int,Seq(@Id))]") ]
   for (word, types, usages, name) in calls do
     expectEq (instanceName word types usages) (some name) s!"name of {name}"
     match readInstanceName name with
@@ -124,8 +127,10 @@ private def runNameTests : IO Unit := do
     "a naming that drops the usages is caught"
   -- Not a name: an open type, and any other spelling of one.
   expectEq (instanceName "map" [.var "T"] []) none "an open type has no name"
+  expectEq (instanceName "map" [.con "Int" [int] .many] []) none "`Int Int` has no name"
   for text in ["map", "map[]", "map[Int", "map[ Int]", "map[Int,]", "map[^many,Int]", "map[T]", "[Int]",
-      "map[Seq(Int]", "map[Seq(Int))]", "map[Int]x"] do
+      "map[Seq(Int]", "map[Seq(Int))]", "map[Int]x", "map[Request]", "map[@Int]", "map[@World]", "map[@Seq(Int)]",
+      "map[@]", "map[@1x]", "map[@a b]", "map[Seq]", "map[Int(Int)]", "map[Seq(Int,Int)]", "map[@P()]"] do
     match readInstanceName text with
     | none => pure ()
     | some read => fail s!"{text} was read as an instance: {repr read}"
@@ -156,6 +161,14 @@ private def runRefusalTests : IO Unit := do
         "firth.type.quotation-type-argument", "i"),
       (": i (forall ρ T; ρ a:T -- ρ a:T) ;\n: m (forall ρ; ρ h:Handle^linear -- ρ h:Handle^linear) i ;",
         "firth.type.non-data-type-argument", "i"),
+      -- A usage that is not the type's own, which no name would tell from
+      -- the type's: at the call, whatever else calls the word.
+      (": i (forall ρ T; ρ a:T -- ρ a:T) ;\n: m (forall ρ; ρ n:Int^linear -- ρ n:Int^linear) i ;",
+        "firth.linearity.type-argument-usage", "i"),
+      (": i (forall ρ T; ρ a:T -- ρ a:T) ;\n: m (forall ρ; ρ n:Int^linear -- ρ n:Int^linear) i ;\n: k (forall ρ; ρ -- ρ n:Int) 1 i ;",
+        "firth.linearity.type-argument-usage", "i"),
+      (": i (forall ρ T; ρ a:T -- ρ a:T) ;\n: m (forall ρ; ρ w:World -- ρ w:World) i ;",
+        "firth.linearity.type-argument-usage", "i"),
       -- `T` is `Text`, which makes `Seq Text`.
       (": n (forall ρ T; ρ a:T f:[ s:Seq T -- ] -- ρ) drop drop ;\n: m (forall ρ; ρ -- ρ) \"a\" [ drop ] n ;",
         "firth.type.non-data-type-argument", "n"),
@@ -178,6 +191,13 @@ private def runRefusalTests : IO Unit := do
     | .error (report :: _) => expectEq report ("main.firth", code, text) s!"refusal of {source}"
     | .error [] => fail s!"{source} was refused with no report"
     | .ok _ => fail s!"{source} was not refused"
+  -- The same from two files: the one at fault is refused, and the other
+  -- file's call is not.
+  let once := ("a.firth", "import \"id.firth\";\nexport once;\n: once (forall ρ; ρ n:Int^linear -- ρ n:Int^linear) id ;")
+  let id := ("id.firth", "export id;\n: id (forall ρ T; ρ x:T -- ρ y:T) ;")
+  match built [("main.firth", "import \"a.firth\";\nimport \"id.firth\";\n: main (forall ρ; ρ -- ρ n:Int) 1 id ;"), once, id] with
+  | .error reports => expectEq reports.head? (some ("a.firth", "firth.linearity.type-argument-usage", "id")) "usage in an import"
+  | .ok _ => fail "`Int^linear` was accepted for a type variable"
   -- Each call outside a generic word is reported, not only the first.
   match built (main? (": d (forall ρ T; ρ a:T -- ρ) drop ;\n: m (forall ρ; ρ w:World^linear -- ρ) d ;\n" ++
       ": n (forall ρ; ρ w:World^linear -- ρ) d ;")) with
@@ -228,6 +248,10 @@ private def runInstanceTests : IO Unit := do
           expectEq (program.words.map fun word => (word.scheme.typeVariables, word.scheme.usageParams))
             [([], []), ([], [])] "an instance quantifies rows only"
       | result => fail s!"m[^linear] was not made: {repr (result.toOption.map (·.length))}"
+  -- A usage nothing decides is `many`, in one made of others too.
+  expectEq (← namesOf (main? (": run (forall ρ; ρ f:[ ρ -- ρ ]^linear -- ρ) call ;\n" ++
+      ": m (forall ρ; ρ -- ρ) [ compose run ] drop ;")))
+    [("main.firth", ["run[^many]", "m"])] "an undecided usage"
   -- The limit on instances is a report at the call, not a loop.
   match built (main? (": id (forall ρ T; ρ a:T -- ρ a:T) ;\n: m (forall ρ; ρ -- ρ) 1 id drop true id drop \"a\" id drop ;"))
       (limit := 2) with
@@ -292,6 +316,49 @@ private def runRecheckTests : IO Unit := do
   -- A quotation whose body was rewritten and whose located atoms were not.
   expectEq (accepts (written.program.zip word.program |>.map fun (new, old) => { new with children := old.children }))
     false "a quotation's two forms at odds"
+
+/-- `monomorphise` itself refuses what it would write, on files whose words
+were tampered with after they were checked. Without its checks, each of these
+is accepted. -/
+private def runTamperedTests : IO Unit := do
+  let refusedAs (source : String) (tamper : CheckedWord → CheckedWord) (word reason : String) : IO Unit := do
+    let .ok files := checked (main? source) | fail s!"{source} was refused"
+    let files := files.map fun (file, program) => (file, { program with words := program.words.map tamper })
+    match monomorphise typing files with
+    | .error [(_, .stackEffect report)] =>
+        expectEq (report.code, report.instanceFailure) ("firth.internal.instance-recheck", some (word, reason)) source
+    | .error _ => fail s!"{source}: another report was expected"
+    | .ok _ => fail s!"{source}: a tampered program was accepted"
+  -- The world copied, once the need that forbids it is forgotten: only the
+  -- ordinary checker sees it.
+  refusedAs (": d (forall ρ T; ρ a:T -- ρ b:T c:T) dup ;\n" ++
+      ": m (forall ρ; ρ w:World^linear -- ρ w:World^linear v:World^linear) d ;")
+    (fun word => { word with needs := [] }) "d[World]" "firth.linearity.usage-mismatch"
+  -- A call named at another type.
+  refusedAs ": i (forall ρ T; ρ a:T -- ρ b:T) ;\n: m (forall ρ; ρ -- ρ b:Bool) true i ;"
+    (fun word => { word with sites := word.sites.map fun site => { site with types := [("T", int)] } })
+    "m" "firth.type.word-input-mismatch"
+  -- A call sent to another word of the same type: the checker accepts it,
+  -- and the comparison with the source does not.
+  refusedAs (": one (forall ρ T; ρ a:T b:T -- ρ a:T) drop ;\n: two (forall ρ T; ρ a:T b:T -- ρ b:T) swap drop ;\n" ++
+      ": m (forall ρ; ρ -- ρ n:Int) 1 2 one 3 two ;")
+    (fun word => { word with sites := word.sites.map fun site => { site with callee := "two" } })
+    "m" "its program is not the one written"
+  -- `onlyNamed` on a changed literal, a lost atom, and a changed quotation.
+  let some (word : CheckedWord) := (match checked (main? (": i (forall ρ T; ρ a:T -- ρ a:T) ;\n" ++
+      ": m (forall ρ; ρ -- ρ a:Int) 1 [ 2 prim + i ] call ;")) with
+    | .ok files => files.findSome? fun ((_, program) : Source × CheckedProgram) => program.words.find? (·.name == "m")
+    | .error _ => none) | fail "no word m to compare"
+  let named := resolveCalls word.sites word.program
+  expectEq (named == word.program) false "a call was named"
+  expectEq (onlyNamed word.program named) true "only names differ"
+  expectEq (onlyNamed word.program (named.drop 1)) false "an atom lost"
+  expectEq (onlyNamed word.program (named.map fun (item : LocatedKernel) => match item.atom with
+    | .lit _ => { item with atom := .lit (.int 7) }
+    | _ => item)) false "a literal changed"
+  expectEq (onlyNamed word.program (named.map fun (item : LocatedKernel) => match item.atom with
+    | .quotation _ => { item with atom := .quotation .empty }
+    | _ => item)) false "a quotation emptied"
 
 /-! ## A primitive with a type parameter -/
 
@@ -405,6 +472,7 @@ def main : IO Unit := do
   runInstanceTests
   runImportTests
   runRecheckTests
+  runTamperedTests
   runPrimitiveTests
   runResultTests
   IO.println "generic word tests passed"

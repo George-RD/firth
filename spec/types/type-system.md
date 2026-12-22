@@ -89,8 +89,8 @@ type around it when nested (`dec.quotation-parameter-rows`).
 
 Every row variable occurring in a source effect must be bound by its `forall`
 clause, and the surface parser enforces row-tail position and rejects
-`firth.type.invalid-signature` for a misplaced row. The `forall` clause is
-omitted only when no row variable occurs. Internally every word has an explicit
+`firth.type.invalid-signature` for a misplaced row. The `forall` clause may be
+omitted only when neither a row variable nor a type variable occurs. Internally every word has an explicit
 prenex scheme. Row variables are quantified only at word or primitive scheme
 boundaries, never inside a quotation type. A local quotation is checked at one
 monomorphic instantiation.
@@ -351,14 +351,16 @@ input is rigid too, and is `linear` for every rule of section 3
 
 A call instantiates the variables afresh, like the rows, and unification with
 the stack decides them. Once the calling word is checked, each must be a type
-of data, `World`, or a type over the calling word's own variables. Where the
-word called needs `T` to be `many`, itself or through a word it hands `T` to,
+of data, `World`, or a type over the calling word's own variables, with its own
+usage: `linear` for `World` and `many` for data. `Int^linear`, and `World`
+declared `many`, are refused. Where the word called needs `T` to be `many`, itself or through a word it hands `T` to,
 `World` is refused.
 
 After every file of a program is checked, each choice of types and usages that
 the words without variables reach becomes a dictionary word, named as in
 `apply[Int,Bool,^many]`, whose type quantifies rows only. Every word that names
-one is checked again by the rules above. On a path by which a word reaches
+one is compared with its source, from which only the names of called words and
+primitives may differ, and is checked again by the rules above. On a path by which a word reaches
 itself, each type passed on must be a variable of the caller or have none, so
 the number of instances is finite. Whether a word is accepted does not depend
 on the words that call it.
@@ -428,10 +430,11 @@ own contracts.
 | `firth.type.conflicting-type-argument` | two inputs of a call need different types for one type variable |
 | `firth.type.quotation-type-argument` | a call would have a quotation's type for a type variable |
 | `firth.type.non-data-type-argument` | a call would have `Handle` or `Bytes` for a type variable, or a type that makes one of the callee's no type |
+| `firth.linearity.type-argument-usage` | a call would have a type for a type variable with a usage that is not its own, as `Int^linear` or a `World` that is not `linear` |
 | `firth.linearity.type-argument-copied` | a call has `World` for a type variable of a word that copies or drops the value, itself or through another word |
 | `firth.type.polymorphic-recursion` | a generic word reaches itself again at a type that grows |
 | `firth.type.instance-limit` | a program needs more than 4096 instances |
-| `firth.internal.instance-recheck` | an instance was refused although its word was accepted: a defect of the elaborator |
+| `firth.internal.instance-recheck` | an instance, or a word that calls one, was refused although the word in the source was accepted: a defect of the elaborator |
 | `firth.type.branch-mismatch` | `if` branch effects differ |
 | `firth.type.stack-underflow` | an atom lacks a required stack entry |
 | `firth.type.unknown-literal` | a literal has no declaration in `Γ` |

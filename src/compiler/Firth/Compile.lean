@@ -437,14 +437,17 @@ private def targetProgramJson (entry : Target.WordEntry) (words : List Target.Wo
        ("words", arr (words.map wordJson))]
 
 /-- Why the VM would load no image of `words`, if it would not: it takes at
-most `Target.maxInstructions` words (`resource_bounds.rs`), and at most
-`maxProgramBytes` of request, which holds the program. A program that uses its
-generic words at many types can pass either. -/
+most `Target.maxInstructions` words (`resource_bounds.rs`), and a request of
+at most `maxProgramBytes`, which holds the program as this JSON and the
+initial stack. Only the program is measured here, so one within a few hundred
+bytes of the bound, or run on a large stack, can still be refused there
+(`todo.compiled-image-size-bound`). A program that uses its generic words at
+many types can pass either bound. -/
 def imageViolation (words : List Target.WordEntry) (program : String) : Option String :=
   if words.length > Target.maxInstructions then
-    some s!"the program's image has {words.length} words, more than the target bound of {Target.maxInstructions}"
+    some s!"the program has {words.length} words once compiled, more than the {Target.maxInstructions} the VM loads"
   else if program.utf8ByteSize > maxProgramBytes then
-    some s!"the program's image takes {program.utf8ByteSize} bytes, more than the target bound of {maxProgramBytes}"
+    some s!"the program as sent to the VM takes {program.utf8ByteSize} bytes, more than the {maxProgramBytes} the VM reads"
   else none
 
 private def successJson (requestId : String)

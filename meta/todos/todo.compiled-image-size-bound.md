@@ -9,6 +9,21 @@ created: 2026-12-16
 The compiler admits a program whose image the VM cannot load. The two sides
 measure different things.
 
+**Partly done (`dec.generic-words` point 7).** `Compile.imageViolation` now
+refuses a program of more than 4096 words, and one whose target program takes
+more than 1 MiB as the JSON text sent to the VM, both as
+`firth.compile.target-bound-exceeded`. The refusal of
+criterion (c) is tested, at 4097 words. Its other half, a 4096-word program
+that loads, cannot be tested while the request is bounded at 1 MiB: a word
+that holds one literal takes about 400 bytes of JSON, so 2500 such words
+compile and run, 2600 are refused by size, and 4096 take 1,711,062 bytes.
+Criterion (a) is not: the JSON
+is measured and not the canonical encoding, and how the sizes of the two
+compare has not been measured. The JSON of the program is not the whole request either: a program
+within a few hundred bytes of 1 MiB compiles, and the VM then refuses the
+request as `input-too-large`, as it does with a large initial stack
+(criterion (b)). The text below describes the state before that.
+
 - The VM's admission (`validate_image_resource_bounds` in
   `src/runtime/vm/src/resource_bounds.rs`, called by `validate_image`)
   bounds the number of words in the image to `MAX_INSTRUCTIONS`, 4096

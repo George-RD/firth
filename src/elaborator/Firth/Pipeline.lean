@@ -302,8 +302,8 @@ private def withFirstMisfed (config : PipelineConfig) (source : String)
              ifAccount := none } else
     let primitive := account.operation.startsWith "`prim "
     let wanted := account.inputs.map (·.type)
-    let got ← account.types.mapM fun (type : Option AType) => type.filter (·.isConcrete)
-    if !wanted.all (·.isConcrete) then none else
+    let got ← account.types.mapM fun (type : Option AType) => type.filter (·.isKnown)
+    if !wanted.all (·.isKnown) then none else
     let stack (types : List AType) : AStack := types.foldl AStack.snoc (.row (.mvar 0))
     pure { diagnostic with
       code := if primitive then "firth.type.primitive-input-mismatch" else "firth.type.word-input-mismatch"
@@ -419,7 +419,7 @@ all plain types or do not fit. -/
 private def reordering (wanted got : List AType) (names labels texts : List String) :
     Option (List Nat × List (List String)) :=
   do
-    if !(wanted ++ got).all (·.isConcrete) then none else
+    if !(wanted ++ got).all (·.isKnown) then none else
     let sameType (value input : Nat) : Bool :=
       match got[value]?, wanted[input]? with
       | some value, some input => value.sameShown input
@@ -486,7 +486,7 @@ private def withCallAccount (config : PipelineConfig) (source : String)
         -- (`?t27`) where the walk does, from the local or input it is.
         let got := (present.drop (present.length - wanted.length)).zip account.types |>.map fun
           | (type, walked) =>
-              if type.isConcrete then type else (walked.filter (·.isConcrete)).getD type
+              if type.isKnown then type else (walked.filter (·.isKnown)).getD type
         let names := account.inputs.map fun input => input.name.getD ""
         reordering wanted got names account.values (ranges.map fun (a, b) => collapse (bytesText source a b))
       let edit : Option CallEdit := do

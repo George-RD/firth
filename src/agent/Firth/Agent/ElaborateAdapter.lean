@@ -495,10 +495,11 @@ def runRequest (input : String) : Except String String := do
   match elaborateSources context { path := request.sourcePath, text := request.sourceText }
       request.files config instances with
   | .ok programs =>
-      -- One that names no generic word, or not all its arguments.
+      -- One that names no generic word, not all its arguments, or a type the
+      -- word cannot be used at (`monomorphise` passes these over).
       for name in request.instances do
         if !programs.any (·.2.words.any (·.name == name)) then
-          err s!"request.instances: no generic word has the instance {name}"
+          err s!"request.instances: no generic word has the instance {name}: check the word's name, and that it can be used at each type"
       successJson request programs
   | .error diagnostics => pure (failureJson request diagnostics)
 

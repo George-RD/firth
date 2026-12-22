@@ -217,6 +217,8 @@ has no usage.
   in the word itself, even if every caller passes an `Int`.
 - A variable stands for a type of data or for `World`, not for a quotation's
   type. A word that copies or drops its `T` cannot be used at `World`.
+  A value declared `Int^linear` cannot be given for a `T`: write a word that
+  declares it.
 - `Seq T` may be declared, for elements `Int` and `Bool`. No primitive works
   on every sequence yet, so pass the ones for the element type as quotations:
   `examples/programs/generic-seqs.firth` has `map`, `fold` and `filter`.
@@ -359,7 +361,8 @@ A diagnostic body contains a stable code, severity, message key and parameters,
 location, cause, nullable expected and actual stack descriptions, ordered
 obligations, and optional proposed fixes. Diagnostic codes use one of the
 stable namespaces `type`, `linearity`, `refinement`, `elaboration`, `syntax`,
-`name`, `search`, or `protocol`, for example:
+`name`, `search`, `protocol`, or `internal` (a defect of the toolchain, not of the
+program), for example:
 
 ```text
 firth.type.stack-mismatch

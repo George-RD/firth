@@ -349,6 +349,8 @@ private def entryCheck (elaboration : Json) (entry : String) : Except String Uni
   if words.contains entry then pure ()
   else if generic.contains entry then
     .error s!"`{entry}` is generic: it is compiled for the types a word calls it with, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {entry} ... ;`"
+  else if words.isEmpty then
+    .error s!"unknown entry word `{entry}`; every word the program defines is generic, and one is compiled only where another word calls it"
   else .error s!"unknown entry word `{entry}`; the program defines {", ".intercalate (words.map (s!"`{·}`"))}"
 
 /-- `firth run`. -/

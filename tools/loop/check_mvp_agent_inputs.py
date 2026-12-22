@@ -143,6 +143,7 @@ def main() -> int:
             "name",
             "search",
             "protocol",
+            "internal",
         ]:
             fail("agent_protocol.diagnostic_code_namespaces: unexpected value")
         gamma = data.get("gamma")

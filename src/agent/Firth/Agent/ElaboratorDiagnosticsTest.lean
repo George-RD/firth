@@ -318,8 +318,26 @@ private def runGenericMessageTests : IO Unit := do
       "firth.type.quotation-type-argument", "", "not for a quotation's type"),
     (": bad (forall ρ T; ρ x:T -- ρ y:Int) 1 prim + ;",
       "firth.type.primitive-input-mismatch",
-      "`prim +` in `bad` takes Int, Int, bottom to top, but here it gets, bottom to top, the input `x` and `1` (Int).",
+      "`prim +` in `bad` takes Int, Int, bottom to top, but here it gets, bottom to top, the input `x` (T) and `1` (Int).",
       "`T` stands for whatever type a caller chooses"),
+    (": m (forall ρ; ρ n:Int^linear -- ρ n:Int^linear) same ;",
+      "firth.linearity.type-argument-usage",
+      "`same` in `m` would have `Int^linear` for its `T`, and a type variable stands for a type with its own usage: `Int`.",
+      "use a word that declares that type"),
+    -- Inside a branch, where erasure writes a `compose`: the report is at the
+    -- author's own call, with the edit.
+    (": bad (forall ρ T; ρ x:T i:Int -- ρ x:T) locals { x i } { i 0 prim < [ x ] [ i 1 prim - x bad ] if } ;",
+      "firth.type.word-input-mismatch",
+      "`bad` in `bad` takes x:T, i:Int, bottom to top, but here it gets, bottom to top, the result of `prim -` (Int) and `x` (T).",
+      "write `x i 1 prim -` in place of `i 1 prim - x`"),
+    (": bad (forall ρ; ρ x:Bool i:Int -- ρ x:Bool) locals { x i } { i 0 prim < [ x ] [ 1 true first drop x ] if } ;",
+      "firth.type.conflicting-type-argument", "", ""),
+    -- The values that are not quotations say what `T` is, and the lower
+    -- quotation is the one at fault.
+    (": find (forall ρ T; ρ xs:Seq T at:[ xs:Seq T i:Int -- x:T ] p:[ x:T -- b:Bool ] -- ρ b:Bool) locals { xs at p } { xs 0 at call p call } ;\n: m (forall ρ; ρ xs:Seq Int -- ρ b:Bool) [ prim seq-bool.at ] [ prim not ] find ;",
+      "firth.type.callback-mismatch",
+      "`find` in `m` declares `at` as a quotation that takes Seq Int Int and leaves Int, but the one it is given takes Seq Bool Int and leaves Bool.", ""),
+    (": bad (forall ρ; ρ x:t -- ρ y:t) ;", "firth.type.unknown-type", "", "binds a type variable, one capital letter"),
     (": bad (forall ρ; ρ x:T -- ρ y:T) ;",
       "firth.type.unbound-type-variable",
       "`T` in the stack effect of `bad` is a type variable that its `forall` does not bind.",
@@ -354,6 +372,16 @@ private def runGenericMessageTests : IO Unit := do
               fail s!"generic message: an instance's name in the message for {source}: {text "message"}"
         | .error error => fail error
     | _ => fail s!"generic message: expected a refusal for {source}"
+
+/-- What `expected` shows for a quotation refused by a generic word is what
+the message says the word takes there. -/
+private def runGenericExpectedTest : IO Unit := do
+  let source := ": conv (forall ρ T U; ρ x:T f:[ x:T -- y:U ] d:U -- ρ y:U) drop call ;\n: m (forall ρ; ρ -- ρ b:Bool) 1 [ prim not ] true conv ;"
+  match Firth.Elaborator.elaborateWith { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping } source with
+  | .failure [.stackEffect report] =>
+      expectEqual "expected at a generic call" ((report.expected.map Firth.Elaborator.StackEffect.renderStack).getD "")
+        ".. Int [ .. Int -- .. Bool ] Bool"
+  | _ => fail "expected at a generic call: one report was expected"
 
 /-- A refused program gets the first error of each word it refuses, in
 source order, each naming its word. Other words are checked against a word's
@@ -2504,6 +2532,7 @@ private def runMessageTests : IO Unit := do
   runSyntaxMessageTests
   runQuotationMessageTests
   runGenericMessageTests
+  runGenericExpectedTest
 
 def runElaboratorDiagnosticTests : IO Unit := do
   let parseError : ParseError := {
