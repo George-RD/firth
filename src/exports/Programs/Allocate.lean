@@ -19,12 +19,12 @@ open Firth.Interpreter
 open Firth.ReferenceRun
 
 /-- SHA-256 of the source text these definitions were generated from. -/
-def sourceDigest : String := "5ec2697cc12f3dcb9927d019437936a7ac37bc03383b6dab19c218bb7cdaa796"
+def sourceDigest : String := "4edc1b5d37639d6dc8ee54fb27b43b4dcc9b6848ae805896291327a69e2ba384"
 
 /-- The files `examples/programs/allocate.firth` imports, in load order, each with the SHA-256 of
 its text. Their words come first in `words` and `dictionary`. -/
 def importedSources : List (String × String) := [
-  ("stdlib/core.firth", "df18e4642c05b857d27047bdf01b4c01b296b21afd1630c23ae3291040f05fb5")]
+  ("std:core.firth", "df18e4642c05b857d27047bdf01b4c01b296b21afd1630c23ae3291040f05fb5")]
 
 namespace «core.identity»
 

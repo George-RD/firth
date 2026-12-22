@@ -1278,10 +1278,11 @@ private def standardLibrary (counter : IO.Ref Nat) : IO Unit := do
     (own.contains "\"source_path\":\"std:decimal.firth\"" && !own.contains away.toString && !own.contains root.toString) own
   expectThat counter "library: an edited library gives other digests" ((← build (away / "edited").toString) != own)
   expect "--stdlib names the library" "\"$1\" run \"$2/total.firth\" --stdlib \"$2/edited\"" 0 "42\n" ""
-  -- Wrong names, by a person's reading. `import` is 28 characters long to its `;`.
+  -- Wrong names. The caret line runs from `import` to the closing quote, which
+  -- is the path and nine characters more.
   let refused (name path : String) (message hint code : String) : IO Unit := do
     write "wrong.firth" s!"import \"{path}\";\n: main ( -- ) ;\n"
-    let width := path.length + 10
+    let width := path.length + 9
     expect name "cd \"$2\" && \"$1\" check wrong.firth" 65 (lines [
       s!"wrong.firth:1:1: error: {message}",
       s!" 1 | import \"{path}\";",
@@ -1307,7 +1308,7 @@ private def standardLibrary (counter : IO.Ref Nat) : IO Unit := do
     (stdout := some (lines [
       fixture ++ ":1:1: error: `../../../stdlib/core.firth` is a file of the standard library, which a program imports by its `std:` name.",
       " 1 | import \"../../../stdlib/core.firth\";",
-      "   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+      "   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
       "  hint: Write `import \"std:core.firth\";`. The same file under two names would be two files, each defining its words.",
       "  code: firth.name.import-library",
       "",
