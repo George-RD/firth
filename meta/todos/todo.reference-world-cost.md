@@ -75,4 +75,6 @@ Found by the automated review of PR #280. `todo.world-io`,
   `todo.reference-trace-residual-program`.
 - Tests: `outputCost` in `src/interpreter/FirthReferenceRunTest.lean` and
   `longRuns` in `src/agent/FirthCliTest.lean`.
+- The digests in `src/proofs/records.json` moved, since the registry they bind
+  reaches the definition of `State`. No recorded statement's text changed.
 - What remains is `todo.reference-text-cost`.
