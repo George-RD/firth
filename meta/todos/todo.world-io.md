@@ -94,7 +94,16 @@ The work lands in five stages; this todo stays open until the last.
 - IO-4, open: source names, `send`, `Handle` and `Bytes`, the entry
   convention of `firth run` and `firth test`, and the examples. Until then no
   source program can name an I/O primitive; a reference-runner request can, by
-  its key.
+  its key. IO-4 must also fix the order of usages in `gammaErasure`
+  (`ElaborateAdapter.lean`). `stackUsages` and `schemeUsages` list a
+  primitive's usages bottom first, but erasure (`applySignature`) and the
+  signatures of words read them top first. No primitive a source program can
+  name today mixes linear and `many` values, so nothing shows it yet. Every
+  I/O primitive with an argument or a result beside the `World` does: after
+  `prim io.read-line` erasure would take the flag for the linear value and
+  the `World` for a `many` one. The type checker reads the order correctly.
+  The test: a program that uses `io.read-line`'s flag and passes its `World`
+  on is accepted, and fails with the order as it is now.
 - IO-5, open: the differential comparison on scripted worlds. The Lean target
   runner and the VM differ in one known case: when `if` faults because a branch
   captured the `World`, the VM's `world_observation` holds the state and the
