@@ -9,7 +9,7 @@ created: 2026-12-15
 A standard library written in Firth that real programs use
 (`dec.real-software-direction` section 1 R3, work order line 10; PRD S4).
 Today `stdlib/core.firth` holds four stack shuffles, an example and two
-proved words.
+proved words, and `stdlib/decimal.firth` decimal text.
 
 ## Acceptance criteria
 
@@ -41,15 +41,13 @@ proved words.
 - At least three of the `todo.real-programs` programs import the library and
   use it, the inventory allocator among them (it is the M1 component S4
   names). S4 moves to Met only in its own PR (rule 1).
-- Integer to decimal and back exist as `decimal.show` and `decimal.parse` in
-  `examples/io/decimal.firth`, with cases at both ends of the range; they move
-  here once a program can import the library from where it is
-  (`todo.library-search-path`). The contract to keep for now is not that one
-  but the one in `examples/tools/calc/lib/decimal.firth`:
+- Integer to decimal and back are `decimal.show` and `decimal.parse` in
+  `stdlib/decimal.firth`, with cases at both ends of the range, and programs
+  import them with `import "std:decimal.firth";`
+  (`dec.standard-library-imports`). Their contract for now is
   `decimal.parse ( t:Text -- value:Int number:Bool fits:Bool )`, where `number`
   is false for a text that is not a number and `fits` is false for a number
-  that no `Int` can hold. `calc` reports the second as `number too large`, and
-  the single flag of `examples/io/decimal.firth` cannot tell the two apart. The
+  that no `Int` can hold. `calc` reports the second as `number too large`. The
   two flags should become a `Result` with those two errors once declared data
   lands (`todo.data-declarations-and-match`).
 - Every missing primitive found while writing it is a todo, not a
@@ -66,6 +64,6 @@ whose programs need `todo.world-io`. Gaps reported by
 S7 authors (`todo.harder-tier-sequence-gaps`, `eval/s7/README.md`): slice,
 concat, min, max, abs, Bool equality, short-circuit and/or. `calc` had to
 write its own table from names to integers, byte classes, decimal text and
-checked arithmetic (`examples/tools/calc/lib/`); its table is a candidate for
+checked arithmetic (`examples/tools/calc/lib/`, decimal text now in `stdlib/`); its table is a candidate for
 the map, and its search of a set of bytes one at a time was slow enough to be
 replaced by ranges.

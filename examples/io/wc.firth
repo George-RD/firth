@@ -11,9 +11,10 @@
 \ The three counts of a text travel together as a `Seq Int`, in the order they
 \ are printed: lines, words, bytes.
 \
-\ The time grows with the square of the text's length: each `text.at` copies the
-\ whole text (`meta/todos/todo.seq-read-without-copy.md`).
-import "decimal.firth";
+\ The time grows in proportion to the text's length, about 6 seconds for each
+\ million bytes on one machine: a text that is kept is shared, not copied, so
+\ each `text.at` takes the same time however long the text is.
+import "std:decimal.firth";
 
 : main
   (w:World^linear -- w:World^linear status:Int)
