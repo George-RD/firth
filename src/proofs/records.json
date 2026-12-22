@@ -1,6 +1,6 @@
 {"records": [
   {
-    "evidence": "386a907edf58feb83d28f7bd8cbcd5c4d0a1ad55921335e26c842306ab540287",
+    "evidence": "58ffc92b32864a3e7bf0d9808effff769b1ff7f9f242162b52fbbfb62728aca7",
     "theorem": "Firth.Proofs.Programs.SumTo.sum_to_contract",
     "module": "proofs.Programs.SumTo",
     "export": "Programs.SumTo",
@@ -16,16 +16,16 @@
       "output": "fun n =>\n  List.cons (Firth.Interpreter.Value.literal (Firth.Interpreter.Literal.int (Firth.Proofs.Programs.SumTo.triangle n)))\n    List.nil",
       "steps": "fun n => HAdd.hAdd (HMul.hMul 14 n) 10",
       "cost": "fun n => HAdd.hAdd (HMul.hMul 13 n) 10"},
-    "statement_digest": "b5c5909b83bd3f8525948baf7ef42a843b9d7b246dde9ff1dd1da60e5be3f23e",
+    "statement_digest": "005f320a3c862bedcc626c4d112246afa0d8baf7cf6904a2ab1b4b428ade974e",
     "axioms": ["Classical.choice", "Quot.sound", "propext"],
     "lean": "4.30.0",
-    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "a863de6e7bc34fe6f4e93ae0752c07281d924c3b80f16c60e3acdbd7de6fc973"},
+    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "155e5ba64a43b8e385f83f39d37ea819748f288f58bbab96cdd38a54dd43dbd7"},
     "cost_binding": {"name": "Firth.Interpreter.defaultCosts", "digest": "cf953a37af47a56f606e156accd3024986e5a330911e38a7f44c4d531ec61e30"},
     "covers": [
       {"module": "Programs.SumTo", "source": "examples/programs/sum-to.firth", "word": "sum-to", "body_digest": "ef719ea2f5c0dfd9cdd6a21149a833aa34431bb0b50f87d378e5eecfe439d6dc", "erased_type": "(forallρ;ρ,v0:Int^many--ρ,v0:Int^many)"},
       {"module": "Programs.SumTo", "source": "examples/programs/sum-to.firth", "word": "sum-acc", "body_digest": "6eca79a71d906194ae54383cdb1c0e704fc1b143f937f564241c0f0461ddfc95", "erased_type": "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"}]},
   {
-    "evidence": "ef981d9fdff786b38b86420a3934f285b1afadf62f8ae6874b3fc7eb3a6dc342",
+    "evidence": "9238d78a1a381aa4f7a47365bf6c93407676ebf922359e188e129916f82891aa",
     "theorem": "Firth.Proofs.Programs.Signed.abs_contract",
     "module": "proofs.Programs.Signed",
     "export": "Programs.Signed",
@@ -41,15 +41,15 @@
       "output": "fun x => List.cons (Firth.Interpreter.Value.literal (Firth.Interpreter.Literal.int (Nat.cast (Int.natAbs x)))) List.nil",
       "steps": "fun x => 16",
       "cost": "fun x => 15"},
-    "statement_digest": "4d2c6b300e61ef87a9848901de9d6ee60d34e9e1be0bcf3b26a913a6899db086",
+    "statement_digest": "e7bbc90dd6a5512c89c78575dcc85662eba966817ac4a79c75552f11c116e16a",
     "axioms": ["Classical.choice", "Quot.sound", "propext"],
     "lean": "4.30.0",
-    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "a863de6e7bc34fe6f4e93ae0752c07281d924c3b80f16c60e3acdbd7de6fc973"},
+    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "155e5ba64a43b8e385f83f39d37ea819748f288f58bbab96cdd38a54dd43dbd7"},
     "cost_binding": {"name": "Firth.Interpreter.defaultCosts", "digest": "cf953a37af47a56f606e156accd3024986e5a330911e38a7f44c4d531ec61e30"},
     "covers": [
       {"module": "Programs.Signed", "source": "examples/programs/signed.firth", "word": "abs", "body_digest": "472591df6d2517e379b8604d7a3a522f79a99deb3df8f0436edce970f7eadb09", "erased_type": "(forallρ;ρ,v0:Int^many--ρ,v0:Int^many)"}]},
   {
-    "evidence": "ce6a2a8b7cb7af0c245a3b1a62f34bb85fd4bedc44eb11e472daf64aa993c8f1",
+    "evidence": "1bf97292f9f74fe6de3dbe288e1a7537be01b430590550517e8d000ce0c66c69",
     "theorem": "Firth.Proofs.Programs.Division.divmod_contract",
     "module": "proofs.Programs.Division",
     "export": "Programs.Division",
@@ -65,15 +65,15 @@
       "output": "fun args =>\n  List.cons\n    (Firth.Interpreter.Value.literal (Firth.Interpreter.Literal.int (HMod.hMod (Prod.fst args) (Prod.snd args))))\n    (List.cons\n      (Firth.Interpreter.Value.literal (Firth.Interpreter.Literal.int (HDiv.hDiv (Prod.fst args) (Prod.snd args))))\n      List.nil)",
       "steps": "fun x => 6",
       "cost": "fun x => 6"},
-    "statement_digest": "d57f7741da9d06c119ebee1a2b6821456803957b4fc25d68091f7cffb25072b3",
+    "statement_digest": "4e8e0325a68736d5164093d0175d88aeee6427dd086e72b74d1e28867f43de1e",
     "axioms": ["Classical.choice", "Quot.sound", "propext"],
     "lean": "4.30.0",
-    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "a863de6e7bc34fe6f4e93ae0752c07281d924c3b80f16c60e3acdbd7de6fc973"},
+    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "155e5ba64a43b8e385f83f39d37ea819748f288f58bbab96cdd38a54dd43dbd7"},
     "cost_binding": {"name": "Firth.Interpreter.defaultCosts", "digest": "cf953a37af47a56f606e156accd3024986e5a330911e38a7f44c4d531ec61e30"},
     "covers": [
       {"module": "Programs.Division", "source": "examples/programs/division.firth", "word": "divmod", "body_digest": "5f5542c10cc26bca94b8417cd7a59d21661b470145b45bcb5e4579f97c6b5669", "erased_type": "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many,v1:Int^many)"}]},
   {
-    "evidence": "c56fb6aa7f4b8a0f2cd5d13ad1479ac5ad3601e362f597610b0ca77f27a54f92",
+    "evidence": "db0adc1ae2000c0ea8cecdf847b2be94256f093af7531d76029954ec590cc5c3",
     "theorem": "Firth.Proofs.Programs.Division.gcd_contract",
     "module": "proofs.Programs.Division",
     "export": "Programs.Division",
@@ -89,16 +89,16 @@
       "output": "fun args =>\n  List.cons\n    (Firth.Interpreter.Value.literal\n      (Firth.Interpreter.Literal.int (Nat.cast (Int.gcd (Prod.fst args) (Prod.snd args)))))\n    List.nil",
       "steps": "fun args => HAdd.hAdd (HMul.hMul 22 (Int.natAbs (Prod.snd args))) 33",
       "cost": "fun args => HAdd.hAdd (HMul.hMul 20 (Int.natAbs (Prod.snd args))) 31"},
-    "statement_digest": "a3d3ac161ccf9a7d8f9f9edc777b58e8a192d3a9f102385cdbfb081adcb94a64",
+    "statement_digest": "30d8d0241de447fee1aa9ebdaee4655d036df04f7cf3af79757b582cc5f0bef0",
     "axioms": ["Classical.choice", "Quot.sound", "propext"],
     "lean": "4.30.0",
-    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "a863de6e7bc34fe6f4e93ae0752c07281d924c3b80f16c60e3acdbd7de6fc973"},
+    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "155e5ba64a43b8e385f83f39d37ea819748f288f58bbab96cdd38a54dd43dbd7"},
     "cost_binding": {"name": "Firth.Interpreter.defaultCosts", "digest": "cf953a37af47a56f606e156accd3024986e5a330911e38a7f44c4d531ec61e30"},
     "covers": [
       {"module": "Programs.Division", "source": "examples/programs/division.firth", "word": "abs", "body_digest": "472591df6d2517e379b8604d7a3a522f79a99deb3df8f0436edce970f7eadb09", "erased_type": "(forallρ;ρ,v0:Int^many--ρ,v0:Int^many)"},
       {"module": "Programs.Division", "source": "examples/programs/division.firth", "word": "gcd", "body_digest": "b1d8e39c2215f534b05b84f7df4fdce4fd1e3664f4df4d2f942e48597f571f31", "erased_type": "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"}]},
   {
-    "evidence": "237d6a3cacee70e10c50c871e14244f1abc237db090d8b77be3e95fbc401ff9e",
+    "evidence": "dd33bc5ef53902a4c717d0fceefa3223e7e41d831b1ce9a28433a7d9036ea319",
     "theorem": "Firth.Proofs.Inventory.Allocate.allocate_batch_contract",
     "module": "proofs.Inventory.Allocate",
     "export": "Inventory.Allocator",
@@ -114,10 +114,10 @@
       "output": "fun a =>\n  Firth.Proofs.Inventory.Allocate.batchOut\n    (Prod.fst\n      (Firth.Proofs.Inventory.Allocate.batchSpec (Firth.Proofs.Inventory.Allocate.BatchArgs.available a)\n        (Firth.Proofs.Inventory.Allocate.BatchArgs.whole a) (Firth.Proofs.Inventory.Allocate.BatchArgs.ids a)\n        (Firth.Proofs.Inventory.Allocate.BatchArgs.qs a)))\n    (Prod.fst\n      (Prod.snd\n        (Firth.Proofs.Inventory.Allocate.batchSpec (Firth.Proofs.Inventory.Allocate.BatchArgs.available a)\n          (Firth.Proofs.Inventory.Allocate.BatchArgs.whole a) (Firth.Proofs.Inventory.Allocate.BatchArgs.ids a)\n          (Firth.Proofs.Inventory.Allocate.BatchArgs.qs a))))\n    (Prod.fst\n      (Prod.snd\n        (Prod.snd\n          (Firth.Proofs.Inventory.Allocate.batchSpec (Firth.Proofs.Inventory.Allocate.BatchArgs.available a)\n            (Firth.Proofs.Inventory.Allocate.BatchArgs.whole a) (Firth.Proofs.Inventory.Allocate.BatchArgs.ids a)\n            (Firth.Proofs.Inventory.Allocate.BatchArgs.qs a)))))\n    (Prod.snd\n      (Prod.snd\n        (Prod.snd\n          (Firth.Proofs.Inventory.Allocate.batchSpec (Firth.Proofs.Inventory.Allocate.BatchArgs.available a)\n            (Firth.Proofs.Inventory.Allocate.BatchArgs.whole a) (Firth.Proofs.Inventory.Allocate.BatchArgs.ids a)\n            (Firth.Proofs.Inventory.Allocate.BatchArgs.qs a)))))\n    List.nil",
       "steps": "fun a => Firth.Proofs.Inventory.Allocate.batchSteps (List.length (Firth.Proofs.Inventory.Allocate.BatchArgs.qs a))",
       "cost": "fun a => Firth.Proofs.Inventory.Allocate.batchCost (List.length (Firth.Proofs.Inventory.Allocate.BatchArgs.qs a))"},
-    "statement_digest": "f485108fd277cef1c7d322a0d262e9e98b3a6da033607185fe0ecfa3e6a0ef3d",
+    "statement_digest": "0e7c8c05a85029ce2b4a0d027ab61fb85e4b3421a9f51800816a102d945d28e7",
     "axioms": ["Classical.choice", "Quot.sound", "propext"],
     "lean": "4.30.0",
-    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "a863de6e7bc34fe6f4e93ae0752c07281d924c3b80f16c60e3acdbd7de6fc973"},
+    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "155e5ba64a43b8e385f83f39d37ea819748f288f58bbab96cdd38a54dd43dbd7"},
     "cost_binding": {"name": "Firth.Interpreter.defaultCosts", "digest": "cf953a37af47a56f606e156accd3024986e5a330911e38a7f44c4d531ec61e30"},
     "covers": [
       {"module": "Inventory.Allocator", "source": "examples/inventory/allocator.firth", "word": "quantities-in-range-from", "body_digest": "6997392fc891c3e6a1715d95714b888e67b7b98005245b8392a6673e4f9189f9", "erased_type": "(forallρ;ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Bool^many)"},
@@ -133,7 +133,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Target.allocate_batch_target",
     "target_module": "proofs.Inventory.Target",
     "target": {
-      "statement_digest": "66e60939fe5bf1a3f2a0b81c710e4f3030a2271e5e59a697b308e19374500528",
+      "statement_digest": "7f0591b262548cd845475885732552719bbdcb443029176aa05011bbb63e889c",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
@@ -148,7 +148,7 @@
         {"word": "allocate-from", "target_word": "allocate_hfrom", "body_digest": "569096fbfefc648cdd5417078e6228659431ccf35e4fdb5d8e1ac6e37d6e0322"},
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "527a8583a4f31cb62d5a4eda4e749464dbf09ff2dcd1f3bf3876458aabbf9eba"}]}},
   {
-    "evidence": "fdedcedb6551562c8b34f7c979407abea05106d355708f94b067ae82a43b8ff6",
+    "evidence": "1ac5565c33df4c9024688c9738597a5a141624417fc1a0c24159ab82c462b752",
     "theorem": "Firth.Proofs.Inventory.Host.allocate_batch_host_contract",
     "module": "proofs.Inventory.Host",
     "export": "Inventory.Allocator",
@@ -164,10 +164,10 @@
       "output": "fun a =>\n  Firth.Proofs.Inventory.Allocate.batchOut\n    (Prod.fst\n      (Firth.Proofs.Inventory.Host.hostSpec (Firth.Proofs.Inventory.Host.HostArgs.available a)\n        (Firth.Proofs.Inventory.Host.HostArgs.whole a) (Firth.Proofs.Inventory.Host.HostArgs.ids a)\n        (Firth.Proofs.Inventory.Host.HostArgs.qs a)))\n    (Prod.fst\n      (Prod.snd\n        (Firth.Proofs.Inventory.Host.hostSpec (Firth.Proofs.Inventory.Host.HostArgs.available a)\n          (Firth.Proofs.Inventory.Host.HostArgs.whole a) (Firth.Proofs.Inventory.Host.HostArgs.ids a)\n          (Firth.Proofs.Inventory.Host.HostArgs.qs a))))\n    (Prod.fst\n      (Prod.snd\n        (Prod.snd\n          (Firth.Proofs.Inventory.Host.hostSpec (Firth.Proofs.Inventory.Host.HostArgs.available a)\n            (Firth.Proofs.Inventory.Host.HostArgs.whole a) (Firth.Proofs.Inventory.Host.HostArgs.ids a)\n            (Firth.Proofs.Inventory.Host.HostArgs.qs a)))))\n    (Prod.snd\n      (Prod.snd\n        (Prod.snd\n          (Firth.Proofs.Inventory.Host.hostSpec (Firth.Proofs.Inventory.Host.HostArgs.available a)\n            (Firth.Proofs.Inventory.Host.HostArgs.whole a) (Firth.Proofs.Inventory.Host.HostArgs.ids a)\n            (Firth.Proofs.Inventory.Host.HostArgs.qs a)))))\n    List.nil",
       "steps": "fun a => Firth.Proofs.Inventory.Allocate.batchSteps (List.length (Firth.Proofs.Inventory.Host.HostArgs.qs a))",
       "cost": "fun a => Firth.Proofs.Inventory.Allocate.batchCost (List.length (Firth.Proofs.Inventory.Host.HostArgs.qs a))"},
-    "statement_digest": "1c01baff3ec2485f6dc7c7c4ade1cfc8942f614ec8c5e95588ab543090db74c4",
+    "statement_digest": "8d9314bc85cd538ee1063738103cca31eac0d1860291b40a9eb4b74b8b7de9f4",
     "axioms": ["Classical.choice", "Quot.sound", "propext"],
     "lean": "4.30.0",
-    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "a863de6e7bc34fe6f4e93ae0752c07281d924c3b80f16c60e3acdbd7de6fc973"},
+    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "155e5ba64a43b8e385f83f39d37ea819748f288f58bbab96cdd38a54dd43dbd7"},
     "cost_binding": {"name": "Firth.Interpreter.defaultCosts", "digest": "cf953a37af47a56f606e156accd3024986e5a330911e38a7f44c4d531ec61e30"},
     "covers": [
       {"module": "Inventory.Allocator", "source": "examples/inventory/allocator.firth", "word": "quantities-in-range-from", "body_digest": "6997392fc891c3e6a1715d95714b888e67b7b98005245b8392a6673e4f9189f9", "erased_type": "(forallρ;ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Bool^many)"},
@@ -183,7 +183,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Target.allocate_batch_host_target",
     "target_module": "proofs.Inventory.Target",
     "target": {
-      "statement_digest": "452c84ecc8090df0349d4c50026f3a2312c7d67cad649a50a92d1f17ee38a5a4",
+      "statement_digest": "bd4968a8f5d672447be8240c4f8133e24ab3ee3bada4f3b15291d92f9fa92122",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
@@ -198,7 +198,7 @@
         {"word": "allocate-from", "target_word": "allocate_hfrom", "body_digest": "569096fbfefc648cdd5417078e6228659431ccf35e4fdb5d8e1ac6e37d6e0322"},
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "527a8583a4f31cb62d5a4eda4e749464dbf09ff2dcd1f3bf3876458aabbf9eba"}]}},
   {
-    "evidence": "ac02b49adf66cab3ed0b118a2c07498f4c13910093c9a65458d3f6fe7d6a9d7d",
+    "evidence": "4817791bf64c62695ef7d32769da3ebce8eab0fb16b740755d2ff490120feb11",
     "theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_contract",
     "module": "proofs.Inventory.Imported",
     "export": "Inventory.AllOrNothing",
@@ -214,10 +214,10 @@
       "output": "fun a =>\n  Firth.Proofs.Inventory.Allocate.batchOut\n    (Prod.fst\n      (Firth.Proofs.Inventory.Allocate.batchSpec (Firth.Proofs.Inventory.Allocate.BatchArgs.available a)\n        (Firth.Proofs.Inventory.Allocate.BatchArgs.whole a) (Firth.Proofs.Inventory.Allocate.BatchArgs.ids a)\n        (Firth.Proofs.Inventory.Allocate.BatchArgs.qs a)))\n    (Prod.fst\n      (Prod.snd\n        (Firth.Proofs.Inventory.Allocate.batchSpec (Firth.Proofs.Inventory.Allocate.BatchArgs.available a)\n          (Firth.Proofs.Inventory.Allocate.BatchArgs.whole a) (Firth.Proofs.Inventory.Allocate.BatchArgs.ids a)\n          (Firth.Proofs.Inventory.Allocate.BatchArgs.qs a))))\n    (Prod.fst\n      (Prod.snd\n        (Prod.snd\n          (Firth.Proofs.Inventory.Allocate.batchSpec (Firth.Proofs.Inventory.Allocate.BatchArgs.available a)\n            (Firth.Proofs.Inventory.Allocate.BatchArgs.whole a) (Firth.Proofs.Inventory.Allocate.BatchArgs.ids a)\n            (Firth.Proofs.Inventory.Allocate.BatchArgs.qs a)))))\n    (Prod.snd\n      (Prod.snd\n        (Prod.snd\n          (Firth.Proofs.Inventory.Allocate.batchSpec (Firth.Proofs.Inventory.Allocate.BatchArgs.available a)\n            (Firth.Proofs.Inventory.Allocate.BatchArgs.whole a) (Firth.Proofs.Inventory.Allocate.BatchArgs.ids a)\n            (Firth.Proofs.Inventory.Allocate.BatchArgs.qs a)))))\n    List.nil",
       "steps": "fun a => Firth.Proofs.Inventory.Allocate.batchSteps (List.length (Firth.Proofs.Inventory.Allocate.BatchArgs.qs a))",
       "cost": "fun a => Firth.Proofs.Inventory.Allocate.batchCost (List.length (Firth.Proofs.Inventory.Allocate.BatchArgs.qs a))"},
-    "statement_digest": "fce610ed3b357df387eca953c048096cf5eb81fc929e85832365a6864b6f570c",
+    "statement_digest": "3f081a2835a6c801e6c2de5673860d26e6ae9bd1593061a5854bfac7bf46883e",
     "axioms": ["Classical.choice", "Quot.sound", "propext"],
     "lean": "4.30.0",
-    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "a863de6e7bc34fe6f4e93ae0752c07281d924c3b80f16c60e3acdbd7de6fc973"},
+    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "155e5ba64a43b8e385f83f39d37ea819748f288f58bbab96cdd38a54dd43dbd7"},
     "cost_binding": {"name": "Firth.Interpreter.defaultCosts", "digest": "cf953a37af47a56f606e156accd3024986e5a330911e38a7f44c4d531ec61e30"},
     "covers": [
       {"module": "Inventory.AllOrNothing", "source": "examples/inventory/policy-change/all-or-nothing.firth", "word": "quantities-in-range-from", "body_digest": "6997392fc891c3e6a1715d95714b888e67b7b98005245b8392a6673e4f9189f9", "erased_type": "(forallρ;ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Bool^many)"},
@@ -233,7 +233,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_target",
     "target_module": "proofs.Inventory.Imported",
     "target": {
-      "statement_digest": "71184884ff364794c7b0bd1cfc33b8a580ee05153f761eef94385a5b62898009",
+      "statement_digest": "9269dfc21244b93a9afeae8e8d76486e7aca0279bc2975dba87f386a9bf9ab8f",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
@@ -249,7 +249,7 @@
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "527a8583a4f31cb62d5a4eda4e749464dbf09ff2dcd1f3bf3876458aabbf9eba"},
         {"word": "reserve", "target_word": "reserve", "body_digest": "80b233fd40c84c2d4d1a5f05c70f9e0b2592a38f217e0748770f34bcf5a391d9"}]}},
   {
-    "evidence": "57e647c689adf94af158c635bd61282f9c68a3f868fd71980aa3cf7122ab6b6f",
+    "evidence": "ba8ab65793561d938af41f891a57fa8fc4b1ad67c260262502f4c67bcb8ca9bd",
     "theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_host_contract",
     "module": "proofs.Inventory.Imported",
     "export": "Inventory.AllOrNothing",
@@ -265,10 +265,10 @@
       "output": "fun a =>\n  Firth.Proofs.Inventory.Allocate.batchOut\n    (Prod.fst\n      (Firth.Proofs.Inventory.Host.hostSpec (Firth.Proofs.Inventory.Host.HostArgs.available a)\n        (Firth.Proofs.Inventory.Host.HostArgs.whole a) (Firth.Proofs.Inventory.Host.HostArgs.ids a)\n        (Firth.Proofs.Inventory.Host.HostArgs.qs a)))\n    (Prod.fst\n      (Prod.snd\n        (Firth.Proofs.Inventory.Host.hostSpec (Firth.Proofs.Inventory.Host.HostArgs.available a)\n          (Firth.Proofs.Inventory.Host.HostArgs.whole a) (Firth.Proofs.Inventory.Host.HostArgs.ids a)\n          (Firth.Proofs.Inventory.Host.HostArgs.qs a))))\n    (Prod.fst\n      (Prod.snd\n        (Prod.snd\n          (Firth.Proofs.Inventory.Host.hostSpec (Firth.Proofs.Inventory.Host.HostArgs.available a)\n            (Firth.Proofs.Inventory.Host.HostArgs.whole a) (Firth.Proofs.Inventory.Host.HostArgs.ids a)\n            (Firth.Proofs.Inventory.Host.HostArgs.qs a)))))\n    (Prod.snd\n      (Prod.snd\n        (Prod.snd\n          (Firth.Proofs.Inventory.Host.hostSpec (Firth.Proofs.Inventory.Host.HostArgs.available a)\n            (Firth.Proofs.Inventory.Host.HostArgs.whole a) (Firth.Proofs.Inventory.Host.HostArgs.ids a)\n            (Firth.Proofs.Inventory.Host.HostArgs.qs a)))))\n    List.nil",
       "steps": "fun a => Firth.Proofs.Inventory.Allocate.batchSteps (List.length (Firth.Proofs.Inventory.Host.HostArgs.qs a))",
       "cost": "fun a => Firth.Proofs.Inventory.Allocate.batchCost (List.length (Firth.Proofs.Inventory.Host.HostArgs.qs a))"},
-    "statement_digest": "241108408dd510ea537c1bac5b585522881bb50bfd32c24d380cb2cd98662199",
+    "statement_digest": "9dad8d39c4a1c1e5adfa8f5e26614edc7dd2ef4553ec283d7b7d327f9bb3c8e3",
     "axioms": ["Classical.choice", "Quot.sound", "propext"],
     "lean": "4.30.0",
-    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "a863de6e7bc34fe6f4e93ae0752c07281d924c3b80f16c60e3acdbd7de6fc973"},
+    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "155e5ba64a43b8e385f83f39d37ea819748f288f58bbab96cdd38a54dd43dbd7"},
     "cost_binding": {"name": "Firth.Interpreter.defaultCosts", "digest": "cf953a37af47a56f606e156accd3024986e5a330911e38a7f44c4d531ec61e30"},
     "covers": [
       {"module": "Inventory.AllOrNothing", "source": "examples/inventory/policy-change/all-or-nothing.firth", "word": "quantities-in-range-from", "body_digest": "6997392fc891c3e6a1715d95714b888e67b7b98005245b8392a6673e4f9189f9", "erased_type": "(forallρ;ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Bool^many)"},
@@ -284,7 +284,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_host_target",
     "target_module": "proofs.Inventory.Imported",
     "target": {
-      "statement_digest": "c7bb6696e6eb4b4dc9ab202a79655f7ab3f485b051902ae1ddb3115d40af555c",
+      "statement_digest": "15207cabdaf7298bce8970cc3b653064d5c6311f7180404febd7110c13ffaa7c",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
@@ -300,7 +300,7 @@
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "527a8583a4f31cb62d5a4eda4e749464dbf09ff2dcd1f3bf3876458aabbf9eba"},
         {"word": "reserve", "target_word": "reserve", "body_digest": "80b233fd40c84c2d4d1a5f05c70f9e0b2592a38f217e0748770f34bcf5a391d9"}]}},
   {
-    "evidence": "5a1b01507655326b85c69c3316eeed80c01c64e0088d0a609d66fd6bc20cb20d",
+    "evidence": "9217692733fb1cbcc2910d7730ae93c808a29c5bdba659e892a3b927580b25c3",
     "theorem": "Firth.Proofs.Stdlib.Core.min_int_contract",
     "module": "proofs.Stdlib.Core",
     "export": "Stdlib.Core",
@@ -316,15 +316,15 @@
       "output": "fun args =>\n  List.cons (Firth.Interpreter.Value.literal (Firth.Interpreter.Literal.int (Min.min (Prod.fst args) (Prod.snd args))))\n    List.nil",
       "steps": "fun x => 13",
       "cost": "fun x => 12"},
-    "statement_digest": "2d0543f72e3f55d6731457432ba6e9d2d558b5c7d730495ae019708bb6831fa1",
+    "statement_digest": "b6341c672378aeddce52f28a59526edd4767c3d4ef25b44e376f22b0298768ed",
     "axioms": ["Quot.sound", "propext"],
     "lean": "4.30.0",
-    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "a863de6e7bc34fe6f4e93ae0752c07281d924c3b80f16c60e3acdbd7de6fc973"},
+    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "155e5ba64a43b8e385f83f39d37ea819748f288f58bbab96cdd38a54dd43dbd7"},
     "cost_binding": {"name": "Firth.Interpreter.defaultCosts", "digest": "cf953a37af47a56f606e156accd3024986e5a330911e38a7f44c4d531ec61e30"},
     "covers": [
       {"module": "Stdlib.Core", "source": "stdlib/core.firth", "word": "core.min-int", "body_digest": "6dd6b263c5211d933884bec5c5ec6e5db718daa97fd1687a1a96d5f5dfc7c82f", "erased_type": "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"}]},
   {
-    "evidence": "ff70bbb401816d452bc977afa0e5bbbba7ffbc0ffc51e30ee752585d3c0ddcd5",
+    "evidence": "7bf77f3e215abe3ba18e6a3e4dc17c1554d0918fb752926d9a3c7ccbecea9743",
     "theorem": "Firth.Proofs.Stdlib.Core.max_int_contract",
     "module": "proofs.Stdlib.Core",
     "export": "Stdlib.Core",
@@ -340,10 +340,10 @@
       "output": "fun args =>\n  List.cons (Firth.Interpreter.Value.literal (Firth.Interpreter.Literal.int (Max.max (Prod.fst args) (Prod.snd args))))\n    List.nil",
       "steps": "fun x => 13",
       "cost": "fun x => 12"},
-    "statement_digest": "628ed37d4827935b895e9ded260a053d70708530f4074123ccf462468131ab47",
+    "statement_digest": "410427b90c9dbfbd6fdaa00829a659f63aff0f8df8d2b57dd086957839edc8b8",
     "axioms": ["Quot.sound", "propext"],
     "lean": "4.30.0",
-    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "a863de6e7bc34fe6f4e93ae0752c07281d924c3b80f16c60e3acdbd7de6fc973"},
+    "gamma_binding": {"name": "Firth.Logic.int64Gamma", "digest": "155e5ba64a43b8e385f83f39d37ea819748f288f58bbab96cdd38a54dd43dbd7"},
     "cost_binding": {"name": "Firth.Interpreter.defaultCosts", "digest": "cf953a37af47a56f606e156accd3024986e5a330911e38a7f44c4d531ec61e30"},
     "covers": [
       {"module": "Stdlib.Core", "source": "stdlib/core.firth", "word": "core.max-int", "body_digest": "38be2d70291a51270e08587f89a198750594e08dec0d7cbfcdf0cf3be4364a53", "erased_type": "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"}]}],

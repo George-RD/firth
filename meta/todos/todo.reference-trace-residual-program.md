@@ -19,8 +19,8 @@ requires the `program` member (`referenceEventFields` in
 `validateTrace`, and the gate's `REFERENCE_EVENT_FIELDS`) but never reads its
 value; the reference adapter still builds the string (the target semantics'
 and the VM's events have no `program`), and `firth test` scans and parses
-it. One consumer does read it: `overflows()` in `src/diffharness/harness.py`,
-which runs in CI, reads the next instruction from `event["program"][0]`.
+it. No consumer reads it: the last that did, the differential harness's
+`overflows()`, went with #276.
 
 Measured on 16 December 2026 on a 4-core container with 15 GB of memory.
 Peak RSS is `VmHWM` sampled from `/proc` every 50 ms, with the run killed if
@@ -61,9 +61,8 @@ repeating the stack (or `firth test` stops needing it), which is VM work.
 To close: a reference answer's size is linear in the run's length, not in
 length times the size of the residual program or of the stack. That needs
 both: `program` dropped from trace events (or sent only on request, with the
-gate's `REFERENCE_EVENT_FIELDS`, `referenceEventFields` in `Compare.lean` and
-the diffharness's `overflows()`, which would need the next instruction some
-other way, changed to match), and stack values in
+gate's `REFERENCE_EVENT_FIELDS` and `referenceEventFields` in `Compare.lean`
+changed to match), and stack values in
 events that do not repeat quotation bodies (sent by reference, for example,
 or the trace stacks bounded). The duplicate-member scan should also not
 build a list per character. The tests: `firth test`, under a memory limit of

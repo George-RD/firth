@@ -53,5 +53,7 @@ named above. The instance is now the eight I/O primitives of
 carries the state of the outside. `defaultGamma_specification_preserves`
 proves that each returns its declared types, `PrimitiveStackContract` that
 each returns the token it took, and
-`exact_once_of_terminating_world_residue` covers the runs that hand the
-`World` back, which every run that does I/O now does.
+`exact_once_of_terminating_world_residue` covers a run at whose end exactly
+one linear tag is live, as when it hands the `World` back on the stack. It
+does not cover a run that ends with the `World` inside a quotation: the
+quotation is linear and has a tag of its own, so two are live.

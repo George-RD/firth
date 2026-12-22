@@ -2,7 +2,7 @@
 mod exec;
 
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::process::ExitCode;
@@ -65,15 +65,14 @@ fn answer(text: &str, status: u8) -> u8 {
 }
 
 /// `std::io::stdout` would report bytes as written that a descriptor open
-/// only for reading refused.
-#[cfg(feature = "std")]
+/// only for reading refused, so on Unix the descriptor itself is written.
 fn write_output(bytes: &[u8]) -> std::io::Result<()> {
-    let mut output = firth_vm::standard_stream(firth_vm::Stream::Out)?;
-    output.write_all(bytes).and_then(|()| output.flush())
-}
-
-#[cfg(not(feature = "std"))]
-fn write_output(bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    let mut output = {
+        use std::os::fd::AsFd;
+        File::from(std::io::stdout().as_fd().try_clone_to_owned()?)
+    };
+    #[cfg(not(unix))]
     let mut output = std::io::stdout().lock();
     output.write_all(bytes).and_then(|()| output.flush())
 }
@@ -106,7 +105,7 @@ fn run_image(args: &[OsString]) -> u8 {
     };
     let bytes = match File::open(path).and_then(read_bounded) {
         Ok(bytes) => bytes,
-        Err(_) => return complain(&format!("cannot read image: {path}"), 1),
+        Err(_) => return complain(&format!("cannot read image: {}", path.to_string_lossy()), 1),
     };
     let observation = observe_image_bytes(&bytes, Vec::new(), fuel, &default_registry());
     let report = format!(
@@ -141,12 +140,12 @@ fn vm_run_adapter() -> u8 {
 
 /// A fuel budget above `MAX_FUEL` is a usage error, the same bound the
 /// `vm-run` adapter refuses with `invalid-request`.
-fn parse_run_arguments(args: &[OsString]) -> Option<(&str, u64)> {
+fn parse_run_arguments(args: &[OsString]) -> Option<(&OsStr, u64)> {
     match args {
-        [path] => Some((path.to_str()?, DEFAULT_FUEL)),
+        [path] => Some((path, DEFAULT_FUEL)),
         [path, flag, fuel] if flag == "--fuel" => {
             let fuel: u64 = fuel.to_str()?.parse().ok()?;
-            (fuel <= MAX_FUEL).then_some((path.to_str()?, fuel))
+            (fuel <= MAX_FUEL).then_some((path, fuel))
         }
         _ => None,
     }

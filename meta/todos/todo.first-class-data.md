@@ -45,8 +45,8 @@ This is the value model under `todo.data-declarations-and-match`.
   case files `firth test` reads use the same form, and so does
   `tools/loop/firth_run.py` while it remains. A malformed shape (a missing
   or extra field, a wrong type, an unknown case) is refused with a stable
-  error, each with a malformed-data test. A value that would hold a `World`
-  or any other linear resource is refused at the
+  error, each with a malformed-data test. A value that would hold a `World`,
+  a `Handle`, a `Bytes` or any other linear resource is refused at the
   boundary with a stable error, and it has a malformed-data test too: shape
   conversion cannot create one. Host code converts shape only (rule 6).
   This carries `todo.host-record-values`.

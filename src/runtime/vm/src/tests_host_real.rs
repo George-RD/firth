@@ -303,6 +303,31 @@ fn replacing_a_file_keeps_its_mode_and_the_links_to_it() {
     assert!(!std::fs::metadata(path("pipe")).expect("pipe").is_file());
 }
 
+/// The temporary file has a name that can be guessed, so one that replaces a
+/// private file must never have been open to others. A new file is made as any
+/// other is.
+#[cfg(unix)]
+#[test]
+fn a_replacement_is_private_from_the_start_and_a_new_file_is_not() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = TestDirectory::new("private");
+    let mode = |file: &std::fs::File| {
+        let metadata = file.metadata().expect("file");
+        metadata.permissions().mode() & 0o7777
+    };
+    let usual = mode(&std::fs::File::create(directory.0.join("usual")).expect("file"));
+    // Under a umask of 077 the two are alike and this test shows nothing.
+    let (replacement, _) = temporary_file(&directory.0, true).expect("temporary file");
+    assert_eq!(mode(&replacement), 0o600);
+    let (new, _) = temporary_file(&directory.0, false).expect("temporary file");
+    assert_eq!(mode(&new), usual);
+
+    let (mut host, _) = real_host(vec![], None, None);
+    assert_eq!(host.write_file(&directory.name("new"), b"x"), Ok(true));
+    let new = std::fs::File::open(directory.0.join("new")).expect("file");
+    assert_eq!(mode(&new), usual);
+}
+
 /// A set-user-ID or set-group-ID bit goes when the file changes hands, and
 /// only then. As root the rule is also seen on a file; other users cannot
 /// give one away.

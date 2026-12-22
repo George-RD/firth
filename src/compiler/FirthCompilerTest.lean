@@ -380,13 +380,6 @@ private def targetBoundTests : IO Unit := do
   expectContains "32 nested quotations compile" (request "deep" (nested 32)) "\"status\":\"success\""
   expectContains "33 nested quotations exceed the nesting bound" (request "deep" (nested 33))
     "firth.compile.target-bound-exceeded"
-  -- The bounds of the whole image. `firthCliTest` finds the largest image by
-  -- running it on the VM; the word count is checked here.
-  let words (count : Nat) : List Target.WordEntry := (List.range count).map fun index =>
-    { name := s!"w{index}", erasedWordType := "(--)", code := [],
-      kernelEvidenceDigest := ByteArray.empty, refinementEvidenceDigest := ByteArray.empty, generation := 0 }
-  expectBool "4096 words fit an image" true (Target.imageViolation (words 4096)).isNone
-  expectBool "4097 words do not" true (Target.imageViolation (words 4097)).isSome
   expectMissing "a bound refusal carries no target program" (request "deep" (nested 33))
     "\"target_program\""
 
@@ -439,9 +432,9 @@ def main : IO Unit := do
   expectContains "unknown primitive"
     (request "p" "[{\"kind\":\"prim\",\"name\":\"missing\"}]")
     "firth.compile.unknown-primitive"
-  expectContains "the removed primitive `send`"
+  expectContains "declared primitive without a target implementation"
     (request "s" "[{\"kind\":\"prim\",\"name\":\"send\"}]")
-    "firth.compile.unknown-primitive"
+    "firth.compile.unsupported-primitive"
   expectContains "a target primitive name is not a language primitive"
     (request "p" "[{\"kind\":\"prim\",\"name\":\"addInt\"}]")
     "firth.compile.unknown-primitive"
@@ -464,10 +457,11 @@ def main : IO Unit := do
       \"proof_state\":\"deferred\",\"program\":[]}],\"erased_word_types\":[{\"word\":\"w\",\"type\":"
       ++ scheme "{\"row\":null,\"items\":[]}"
       ++ "}],\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}")
-  expectRefused "unsupported gamma version"
-    (("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],"
-      ++ "\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"))
-    "request: unsupported gamma version"
+  for version in ["0.10", "0.11", "0.13"] do
+    expectRefused s!"unsupported gamma version {version}"
+      ("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],\"gamma_version\":\""
+        ++ version ++ "\",\"target_version\":\"0.1\"}")
+      "request: unsupported gamma version"
   expectRefused "unsupported target version"
     (("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],"
       ++ "\"gamma_version\":\"0.12\",\"target_version\":\"0.2\"}"))

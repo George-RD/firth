@@ -183,8 +183,7 @@ private def runTypeTreeTests : IO Unit := do
   expectUnknown ": w ( x:Seq^many -- ) drop ;" (some ("Seq", .bareSeq, 8, 16))
   expectUnknown ": w ( x:Seq Int Bool -- ) drop ;" (some ("Seq Int Bool", .wrongArity, 8, 20))
   expectUnknown ": w ( -- y:Seq (Seq Int) ) ;" (some ("Seq (Seq Int)", .notAdmitted, 11, 24))
-  expectUnknown ": w ( a:Seq Int b:Seq Bool c:Text d:World^linear -- ) ;" none
-  expectUnknown ": w ( h:Handle^linear -- ) drop ;" (some ("Handle", .unknownName, 8, 21))
+  expectUnknown ": w ( a:Seq Int b:Seq Bool c:Text d:World^linear e:Handle^linear f:Bytes^linear -- ) ;" none
   -- A part below the whole type is reported at its own span: under a table
   -- whose `Seq` takes any one argument, the unknown argument is the subject.
   let anySeq : String → Option TypeInfo := fun name =>

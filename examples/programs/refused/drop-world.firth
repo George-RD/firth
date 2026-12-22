@@ -1,6 +1,0 @@
-\ A program must give the World back. This one writes a line and then loses
-\ the World, which would let the rest of a program go on as if nothing had
-\ been written, so the checker refuses it.
-: main
-  (w:World^linear -- status:Int)
-  "done\n" prim io.write-out locals { w } { 0 } ;

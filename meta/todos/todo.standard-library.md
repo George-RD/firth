@@ -35,10 +35,6 @@ proved words.
 - At least three of the `todo.real-programs` programs import the library and
   use it, the inventory allocator among them (it is the M1 component S4
   names). S4 moves to Met only in its own PR (rule 1).
-- Integer to decimal and back exist as `decimal.show` and `decimal.parse` in
-  `examples/io/decimal.firth`, with cases at both ends of the range; they move
-  here once a program can import the library from where it is
-  (`todo.library-search-path`).
 - Every missing primitive found while writing it is a todo, not a
   workaround.
 

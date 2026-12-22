@@ -34,10 +34,6 @@ word. The list is `sourceTypes` in
   schemes of the world primitives (`send` threads all three), not written
   out by hand, so a new world primitive's types join the list with it.
 
-`dec.io-from-source` later removed `Handle`, `Bytes` and `send` with its table:
-the I/O primitives are surface primitives, and `World` is their only type that
-is not a data type.
-
 The kernel's `Unit` is not on the list. `defaultLiteralType` types the
 kernel's unit literal, but no source syntax produces that literal (the
 erasure never emits it) and no primitive takes or leaves a `Unit`, so a

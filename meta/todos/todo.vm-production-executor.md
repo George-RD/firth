@@ -175,7 +175,7 @@ adds `src/runtime/vm/src/production.rs`):
   separate copies) or the native stack (`export` and the drop of a nested
   `Value` recurse). Also open: there is no memory limit, and `dup compose` in a
   loop still aborts the process.
-- The corpus is 151 cases and the planted defects it rejects 18. The generator
+- The corpus is 154 cases and the planted defects it rejects 18. The generator
   makes texts and sequences, copies them and writes to one of the copies, and
   so also rejects `UnguardedText`; the three per-site defects and
   `SelectedBranchOnly` stay out of its reach.

@@ -56,8 +56,8 @@ def contract_tables() -> dict[str, object]:
     return {
         "gamma": {
             "version": "0.12",
-            "primitives": ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "io.read-line", "io.read-all", "io.write-out", "io.write-err", "io.arg-count", "io.arg", "io.read-file", "io.write-file"],
-            "primitive": {name: {"effect": "declared"} for name in ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "io.read-line", "io.read-all", "io.write-out", "io.write-err", "io.arg-count", "io.arg", "io.read-file", "io.write-file"]},
+            "primitives": ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "send"],
+            "primitive": {name: {"effect": "declared"} for name in ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "send"]},
         },
         "entry_point": {
             name: {"version": "0.1", "adapter": adapter, "transport": "structured-json",
@@ -299,7 +299,7 @@ class MvpAgentGateTests(unittest.TestCase):
         cases: list[tuple[str, dict[str, object], str]] = [
             ("language_version", {"language_version": "0.2"}, "language_version"),
             ("gamma.version", {"gamma": {**tables["gamma"], "version": "0.1"}}, "gamma.version"),
-            ("gamma.primitives", {"gamma": {**tables["gamma"], "primitives": ["io.write-out"]}}, "gamma.primitives"),
+            ("gamma.primitives", {"gamma": {**tables["gamma"], "primitives": ["send"]}}, "gamma.primitives"),
             ("gamma.primitives", {"gamma": {**tables["gamma"], "primitives": ["+", "send"]}},
              "gamma.primitives"),
             ("gamma.primitive", {"gamma": {**tables["gamma"], "primitive": {}}}, "gamma.primitive"),

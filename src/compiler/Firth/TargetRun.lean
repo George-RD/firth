@@ -14,15 +14,15 @@ The request is the one `firth-vm vm-run` reads (`adapter_request.rs`): the
 strictness: an unknown or missing member, a wrong type, an integer outside
 `i64`, a malformed or non-lowercase hex string, a body digest that is not the
 canonical one, a quotation breaking the target bounds, a duplicate word name
-and a missing entry word are refused with an error, never guessed at.
+and a missing entry word are refused with an error, never guessed at. The
+optional member `executor`, which chooses between the VM's own executors, is
+refused as unknown too.
 
 An optional member `world` states the outside in the reference runner's form
 (`Firth.Agent.worldJson`). The `initial_stack` must then be empty, and the
 entry starts with that `World` alone. The response member `world_observation`
-holds the state of every `World` the run left, none for a run without one. It
-also holds none when an `if` faults because a branch captured the `World`,
-where the VM still reports the state (`machineWorlds`); no typed program does
-that. A `World` on a reported stack shows as `{"kind":"world"}`, without its state.
+holds the state of every `World` the run left, none for a run without one
+(`machineWorlds` on a trap). A `World` on a reported stack shows as `{"kind":"world"}`, without its state.
 
 The response keeps the VM's member names and value shapes for `request_id`,
 `status`, `stack`, `cost`, `trap` and `trap_subcode`. The VM's `cost` reports
@@ -47,7 +47,7 @@ open Firth.Compiler.TargetSemantics
 def gammaVersion : String := "0.12"
 
 /-- The target registry version (`GAMMA_VERSION` in the VM). -/
-def targetGammaVersion : Nat := Target.registryVersion
+def targetGammaVersion : Nat := 12
 
 /-- The frozen target image format version. -/
 def formatVersion : Nat := 1
@@ -259,15 +259,6 @@ private def decodeWord (value : Json) : Except String WordEntry := do
   pure { name, erasedWordType, code, kernelEvidenceDigest := kernel,
          refinementEvidenceDigest := refinement, generation }
 
-/-- The words of a compile response's `target_program`, in its order. -/
-def decodeProgramWords (program : List (String × Json)) : Except String (List WordEntry) := do
-  decodeList decodeWord (← array "target_program.words" (← required "target_program" "words" program))
-
-/-- The image file of a compile response's `target_program`. -/
-def programImage (program : Json) : Except String ByteArray := do
-  let program ← object "target_program" program ["format_version", "entry", "words"]
-  pure (encodeImage (← decodeProgramWords program))
-
 /-- A portable initial-stack value (`adapter_reference_value`). Sequences are
 the primitive values of §2 with their canonical bytes. -/
 private def decodeInitial (value : Json) : Except String Value := do
@@ -333,7 +324,8 @@ def decodeRequest (json : Json) : Except String Request := do
       != formatVersion then
     err "target_program.format_version: unsupported target format version"
   let entry ← nonemptyStr "target_program.entry" (← required "target_program" "entry" program)
-  let words ← decodeProgramWords program
+  let words ← decodeList decodeWord
+    (← array "target_program.words" (← required "target_program" "words" program))
   let names := words.map (·.name)
   if names.eraseDups.length != names.length then err "target_program.words: duplicate word name"
   if !names.any (· == entry) then err "target_program.entry: the entry word is not in the target program"

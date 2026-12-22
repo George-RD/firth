@@ -74,16 +74,6 @@ ingress checks together.
   a 4097-word one, which the compiler refuses. A planted bug (the check
   removed) fails the 4097-word case.
 
-## Progress
-
-The compiler refuses an image over 1 MiB and one of more than 4096 words
-(`Target.imageViolation`, `firth.compile.target-bound-exceeded`), since `firth
-run` hands the VM a whole image (`todo.world-io`, IO-4). `firthCliTest` runs
-the largest image that fits, with a `Text` literal, and has one byte more
-refused; `FirthCompilerTest` checks 4096 and 4097 words against the bound.
-Still open: the same with a `Seq Int` literal, a 4096-word program that is
-loaded by the VM, and (b).
-
 ## Traceability
 
 Raised in review of PR #268 (text values). `Text` literals make the gap

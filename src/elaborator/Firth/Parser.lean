@@ -430,7 +430,7 @@ private def parseRefinement (p : Parser) (opening : Token) : Except ParseError (
 /-- The types that take no arguments. A capitalised name after one of them
 is the next stack item, so `( a:Int Bool -- )` is still an unnamed `Bool`. -/
 private def nullaryTypes : List String :=
-  ["Int", "Bool", "Unit", "Text", "World"]
+  ["Int", "Bool", "Unit", "Text", "World", "Handle", "Bytes"]
 
 /-- Whether the token at `p` starts a type argument: a `(`, or a capitalised
 name not followed by `:`, which would make it the next item's label. Any
@@ -526,7 +526,7 @@ private def parseStackItem (p : Parser) (bound : List String) : Except ParseErro
         | .error e =>
             -- A type with no name before it, as in `-- Bool )`: every item
             -- is written `name:Type`. `Seq` takes its element type with it.
-            if ["Int", "Bool", "Seq", "Text", "World"].contains n then
+            if ["Int", "Bool", "Seq", "Text", "World", "Handle", "Bytes"].contains n then
               let tree : TypeTree := match n, current q with
                 | "Seq", some t => match t.kind with
                   | .identifier elem =>

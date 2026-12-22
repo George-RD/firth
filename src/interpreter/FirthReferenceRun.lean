@@ -220,6 +220,12 @@ private def decodeRequest (value : Json) : Except String Request := do
   -- A program that is run twice, or a word, would copy a World in its body.
   if !(observeWorldProgram body ++ dictionaryBodies.flatMap observeWorldProgram).isEmpty then
     err "a World can be on the starting stack only"
+  -- A quotation states its own usage, so one stated `many` could be copied with
+  -- the World in it. The target takes no starting quotation at all.
+  if initialStack.any fun value => match value with
+      | .quotation body _ => !(observeWorldProgram body).isEmpty
+      | _ => false then
+    err "a World cannot be inside a starting quotation"
   if (observeWorld initialStack).length > 1 then err "a run has at most one World"
   validateProgram Firth.Logic.int64Gamma dictionary body
   for dictionaryBody in dictionaryBodies do
@@ -249,13 +255,23 @@ steps still run and are charged; only their entries are not kept, so the
 output stays bounded whatever the fuel budget. -/
 def traceLimit : Nat := 4096
 
+/-- Runs a request. Every step needs a unit of fuel, a step that faults
+included: a budget spent when a step is still to be taken is
+`fuel-exhausted`, whether or not that step would have faulted, as on the VM
+and the target semantics, which check their fuel before they validate an
+instruction. A finished program needs none. -/
 private def execute (request : Request) : Execution :=
   let rec go (fuel : Nat) (config : Config) (trace : List TraceEntry) (steps cost : Nat) : Execution :=
+    -- A function, so that the trace is reversed once, when the run ends.
+    let exhausted (_ : Unit) : Execution :=
+      { status := "trap", trap := some "fuel-exhausted", config, trace := trace.reverse, steps, cost }
     match step request.gamma request.dictionary defaultCosts config with
     | .terminal final => { status := "success", trap := none, config := final, trace := trace.reverse, steps, cost }
-    | .stuck final => { status := "trap", trap := some (trap request.gamma request.dictionary final), config := final, trace := trace.reverse, steps, cost }
+    | .stuck final => match fuel with
+      | 0 => exhausted ()
+      | _ + 1 => { status := "trap", trap := some (trap request.gamma request.dictionary final), config := final, trace := trace.reverse, steps, cost }
     | .stepped next charge => match fuel with
-      | 0 => { status := "trap", trap := some "fuel-exhausted", config, trace := trace.reverse, steps, cost }
+      | 0 => exhausted ()
       | fuel + 1 =>
         let trace := if steps < traceLimit then { config, cost := charge } :: trace else trace
         go fuel next trace (steps + 1) (cost + charge)
@@ -265,19 +281,16 @@ private def quote (value : String) : String := (Json.str value).compress
 private def obj (values : List (String × String)) : String := "{" ++ String.intercalate "," (values.map fun (key, value) => quote key ++ ":" ++ value) ++ "}"
 private def arr (values : List String) : String := "[" ++ String.intercalate "," values ++ "]"
 private def number (value : Nat) : String := toString value
-/- `states` is false in a trace, where a `World` is shown without its state:
-the state holds the whole input and output, and a trace has a stack for every
-step. -/
 mutual
-  private def programJson (states : Bool) : Program → String
+  private def programJson : Program → String
     | .empty => arr []
-    | .cons head tail => arr (atomJson states head :: atomsJson states tail)
-  private def atomsJson (states : Bool) : Program → List String
-    | .empty => [] | .cons head tail => atomJson states head :: atomsJson states tail
-  private def atomJson (states : Bool) : Atom → String
+    | .cons head tail => arr (atomJson head :: atomsJson tail)
+  private def atomsJson : Program → List String
+    | .empty => [] | .cons head tail => atomJson head :: atomsJson tail
+  private def atomJson : Atom → String
     | .lit value => obj [("kind", quote "lit"), ("value", literalJson value)]
-    | .push value => obj [("kind", quote "push"), ("value", valueJson states value)]
-    | .quotation body => obj [("kind", quote "quotation"), ("body", programJson states body)]
+    | .push value => obj [("kind", quote "push"), ("value", valueJson value)]
+    | .quotation body => obj [("kind", quote "quotation"), ("body", programJson body)]
     | .dup => obj [("kind", quote "dup")] | .drop => obj [("kind", quote "drop")] | .swap => obj [("kind", quote "swap")]
     | .pick depth => obj [("kind", quote "pick"), ("depth", number depth)]
     | .roll depth => obj [("kind", quote "roll"), ("depth", number depth)]
@@ -293,21 +306,19 @@ mutual
     | .boolSeq values => obj [("type", quote "seq-bool"),
         ("value", arr (values.map fun value => if value then "true" else "false"))]
     | .text bytes => obj [("type", quote "text"), ("value", (Firth.Agent.textJson bytes).compress)]
-  private def valueJson (states : Bool) : Value → String
+  private def valueJson : Value → String
     | .literal value => obj [("kind", quote "literal"), ("literal", literalJson value)]
-    | .quotation body usage => obj [("kind", quote "quotation"), ("body", programJson states body),
+    | .quotation body usage => obj [("kind", quote "quotation"), ("body", programJson body),
         ("usage", quote (match usage with | .many => "many" | .linear => "linear"))]
-    | .world state => obj (("kind", quote "world") ::
-        if states then [("state", (Firth.Agent.worldJson state).compress)] else [])
+    | .world state => obj [("kind", quote "world"), ("state", (Firth.Agent.worldJson state).compress)]
 end
-private def stackJson (states : Bool) (stack : Stack) : String :=
-  arr (stack.reverse.map (valueJson states))
+private def stackJson (stack : Stack) : String := arr (stack.reverse.map valueJson)
 private def traceJson (trace : List TraceEntry) : String :=
   arr ((trace.zip (List.range trace.length)).map (fun item =>
     let traceEntry := item.1
     let index := item.2
-    obj [("index", number index), ("stack", stackJson false traceEntry.config.stack),
-      ("program", programJson false traceEntry.config.program), ("cost", number traceEntry.cost)]))
+    obj [("index", number index), ("stack", stackJson traceEntry.config.stack),
+      ("program", programJson traceEntry.config.program), ("cost", number traceEntry.cost)]))
 /-- The state of every World the configuration still holds, on the stack or
 captured. A run holds at most the one it started with. -/
 private def worldObservationJson (config : Config) : String :=
@@ -315,7 +326,7 @@ private def worldObservationJson (config : Config) : String :=
     fun state => (Firth.Agent.worldJson state).compress))]
 private def output (request : Request) (execution : Execution) : String := obj [
   ("request_id", quote request.requestId), ("status", quote execution.status),
-  ("stack", stackJson true execution.config.stack), ("trace", traceJson execution.trace),
+  ("stack", stackJson execution.config.stack), ("trace", traceJson execution.trace),
   ("cost", obj [("steps", number execution.steps), ("total", number execution.cost)]),
   ("trap", match execution.trap with | none => "null" | some value => quote value),
   ("world_observation", worldObservationJson execution.config)]

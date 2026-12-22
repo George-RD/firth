@@ -231,27 +231,30 @@ fn a_request_outside_the_schema_is_refused_rather_than_repaired() {
         "[{\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":1}}]",
         64,
     );
-    assert_eq!(
-        vm_run(&base.replace("\"gamma_version\":\"0.12\"", "\"gamma_version\":\"0.13\""))
-            .expect_err("gamma version")
-            .code,
-        "unsupported-gamma"
-    );
-    // A downgrade is what the version bump guards against: the registry
-    // before the I/O primitives, adapter "0.11" and image version 11, is
-    // refused too.
-    assert_eq!(
-        vm_run(&base.replace("\"gamma_version\":\"0.12\"", "\"gamma_version\":\"0.11\""))
-            .expect_err("old gamma version")
-            .code,
-        "unsupported-gamma"
-    );
-    assert_eq!(
-        vm_run(&base.replace("\"gamma_version\":12}", "\"gamma_version\":11}"))
-            .expect_err("old image gamma version")
-            .code,
-        "unsupported-gamma"
-    );
+    // A version ahead of this one, and the downgrades the version bump guards
+    // against: "0.9" and 9 are the registry before the reference ran checked
+    // 64-bit integers, "0.10" and 10 the last with `makeWorld`, "0.11" and 11
+    // the last without the I/O primitives.
+    for version in ["0.9", "0.10", "0.11", "0.13"] {
+        let stated = alloc::format!("\"gamma_version\":\"{version}\"");
+        let error = vm_run(&base.replace("\"gamma_version\":\"0.12\"", &stated))
+            .expect_err("another gamma version");
+        assert_eq!(error.code, "unsupported-gamma", "{version}");
+        assert_eq!(
+            error.message, "request.gamma_version: unsupported gamma version",
+            "{version}"
+        );
+    }
+    for version in [9, 10, 11, 13] {
+        let stated = alloc::format!("\"gamma_version\":{version}}}");
+        let error = vm_run(&base.replace("\"gamma_version\":12}", &stated))
+            .expect_err("another image gamma version");
+        assert_eq!(error.code, "unsupported-gamma", "{version}");
+        assert_eq!(
+            error.message, "image.gamma_version: unsupported target registry version",
+            "{version}"
+        );
+    }
     assert_eq!(
         vm_run(&base.replace("\"format_version\":1", "\"format_version\":2"))
             .expect_err("format version")

@@ -739,20 +739,20 @@ def schemeOfEffect (effect : StackEffect) : Except Diagnostic Scheme := do
 
 /-- The types a source stack effect may declare (`dec.source-type-names`),
 written as the source writes them: `Int`, `Bool`, `Seq Int`, `Seq Bool` and
-`Text`, which literals and primitives give, and `World`, which the I/O
-primitives take and give back. For display; `sourceTypeTable`
-is what the checker reads. The agent's `sourceTypes` is the same list,
-and its tests check that this list, the table and the primitives' types agree
-with it. -/
+`Text`, which literals and primitives give, and `World`, `Handle` and
+`Bytes`, which the world primitives thread. For display; `sourceTypeTable`
+is what the checker reads. The agent's `sourceTypes` derives the same list
+from the primitives' schemes, and its tests check that both this list and
+the table agree with it. -/
 def sourceTypeNames : List String :=
-  ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "World"]
+  ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "World", "Handle", "Bytes"]
 
 /-- The type constructors a source stack effect may write, which give
-exactly the types `sourceTypeNames` lists: `Int`, `Bool`, `Text` and
-`World`, which take no arguments, and `Seq`, which takes one,
+exactly the types `sourceTypeNames` lists: `Int`, `Bool`, `Text`, `World`,
+`Handle` and `Bytes`, which take no arguments, and `Seq`, which takes one,
 `Int` or `Bool`. The kernel's `Unit` is not one (`dec.source-type-names`). -/
 def sourceTypeTable : String → Option TypeInfo
-  | "Int" | "Bool" | "Text" | "World" => some { arity := 0 }
+  | "Int" | "Bool" | "Text" | "World" | "Handle" | "Bytes" => some { arity := 0 }
   | "Seq" => some {
       arity := 1
       admits := fun

@@ -49,6 +49,8 @@ inductive CompileError where
   | unknownWord (word : String) (name : String)
   /-- A primitive outside the language registry. -/
   | unknownPrimitive (word : String) (name : String)
+  /-- A declared primitive with no target implementation yet. -/
+  | unsupportedPrimitive (word : String) (name : String)
   /-- A source name that cannot be mangled into a target name. -/
   | invalidName (word : String) (detail : String)
   /-- Two words that mangle to the same target name. -/
@@ -67,6 +69,7 @@ def CompileError.code : CompileError → String
   | .unsupportedValue .. => "firth.compile.unsupported-value"
   | .unknownWord .. => "firth.compile.unknown-word"
   | .unknownPrimitive .. => "firth.compile.unknown-primitive"
+  | .unsupportedPrimitive .. => "firth.compile.unsupported-primitive"
   | .invalidName .. => "firth.compile.invalid-name"
   | .collidingName .. => "firth.compile.colliding-name"
   | .invalidWordType .. => "firth.compile.invalid-word-type"
@@ -77,7 +80,7 @@ def CompileError.code : CompileError → String
 def CompileError.word : CompileError → String
   | .unsupportedLiteral word _ | .unsupportedValue word _
   | .unknownWord word _ | .unknownPrimitive word _
-  | .invalidName word _
+  | .unsupportedPrimitive word _ | .invalidName word _
   | .collidingName word _ | .invalidWordType word _
   | .checkingFailed word _ | .targetBoundExceeded word _ => word
 
@@ -87,6 +90,7 @@ def CompileError.message : CompileError → String
   | .unsupportedValue _ detail => s!"value has no v0.1 target representation: {detail}"
   | .unknownWord _ name => s!"unknown dictionary word: {name}"
   | .unknownPrimitive _ name => s!"unknown primitive: {name}"
+  | .unsupportedPrimitive _ name => s!"primitive has no v0.1 target implementation: {name}"
   | .invalidName _ detail => s!"name cannot be mangled into a target name: {detail}"
   | .collidingName _ name => s!"two source words mangle to the same target name: {name}"
   | .invalidWordType _ detail => s!"erased word type is not canonical: {detail}"
@@ -132,11 +136,15 @@ def mangle (name : String) : Except String String := Id.run do
 
 /-- The target primitive implementing a language primitive.
 
-It is the kernel's own name for it, from the interpreter's
+The arithmetic and comparison primitives come from the interpreter's
 `surfacePrimitives` table, the same table the reference-run adapter reads, so
-the two hosts accept exactly the same programs. -/
-def targetPrimitive (name : String) : Option String :=
-  Firth.Interpreter.kernelPrimitive name
+the two hosts accept exactly the same programs. The `worldPrimitives` (`send`)
+are declared by the language registry but have no target implementation, so
+they are refused here rather than lowered to something that would run. -/
+def targetPrimitive (name : String) : Option (Option String) :=
+  match Firth.Interpreter.kernelPrimitive name with
+  | some kernel => some (some kernel)
+  | none => if Firth.Agent.worldPrimitives.contains name then some none else none
 
 /-- The lowering environment: the word being lowered, for error attribution,
 and the mangled name of every word the request defines. -/
@@ -209,7 +217,8 @@ def lowerAtom (context : Context) :
   | .prim name =>
       match targetPrimitive name with
       | none => .error (.unknownPrimitive context.word name)
-      | some target => .ok [.prim target]
+      | some none => .error (.unsupportedPrimitive context.word name)
+      | some (some target) => .ok [.prim target]
 
 end
 

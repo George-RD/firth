@@ -160,18 +160,6 @@ python3 tools/loop/firth_run.py run examples/programs/text.firth --entry count-s
 python3 tools/loop/firth_run.py run examples/programs/text.firth --entry reverse --stack '["héllo"]'
 ```
 
-## Input and output
-
-`examples/io/` has programs that read standard input, arguments and files and
-write output, with their case files. Run one with `firth run`:
-
-```sh
-echo hello | firth run examples/io/wc.firth
-```
-
-`refused/drop-world.firth` and `refused/dup-world.firth` drop and copy the
-`World` that such a program must give back, and are refused.
-
 ## Standard library
 
 `stdlib/core.firth` offers `core.min-int` and `core.max-int`

@@ -40,9 +40,9 @@ private def quotationCall : String :=
 private def increment : String :=
   ": increment\n  (forall ρ; ρ n:Int^many -- ρ result:Int^many)\n  1 prim +;\n"
 
-private def writeOnce : String :=
-  ": write-once\n  (forall ρ; ρ w:World^linear t:Text^many\n"
-    ++ "    -- ρ w2:World^linear)\n  locals { w t } { w t prim io.write-out };\n"
+private def sendOnce : String :=
+  ": send-once\n  (forall ρ; ρ w:World^linear h:Handle^linear b:Bytes^linear\n"
+    ++ "    -- ρ w2:World^linear)\n  locals { h b } { h b prim send };\n"
 
 def main : IO Unit := do
   expectContains "a checked source elaborates" (request literalInt) "\"status\":\"success\""
@@ -73,9 +73,9 @@ def main : IO Unit := do
   expectContains "the plus primitive resolves" (request increment) "\"status\":\"success\""
   expectContains "a row-polymorphic word keeps its binder" (request increment)
     "\"row_variables\":[\"ρ\"]"
-  expectContains "the world-threading primitive resolves" (request writeOnce)
+  expectContains "the world-threading primitive resolves" (request sendOnce)
     "\"status\":\"success\""
-  expectContains "a linear item keeps its usage" (request writeOnce) "\"usage\":\"linear\""
+  expectContains "a linear item keeps its usage" (request sendOnce) "\"usage\":\"linear\""
 
   -- Failure is structured diagnostics, never a Lean representation.
   expectContains "a type error is reported as a diagnostic"
@@ -124,9 +124,13 @@ def main : IO Unit := do
   expectError "unsupported language version"
     "{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\"\",\
       \"language_version\":\"0.2\",\"gamma_version\":\"0.12\"}"
-  expectError "unsupported gamma version"
-    "{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\"\",\
-      \"language_version\":\"0.1\",\"gamma_version\":\"0.13\"}"
+  for version in ["0.10", "0.11", "0.13"] do
+    match runRequest ("{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\"\",\
+        \"language_version\":\"0.1\",\"gamma_version\":\"" ++ version ++ "\"}") with
+    | .ok output => fail s!"gamma version {version}: accepted an invalid request\n{output}"
+    | .error error =>
+        if error != "request: unsupported gamma version" then
+          fail s!"gamma version {version}: refused for {error}"
 
 end Firth.ElaborateTest
 

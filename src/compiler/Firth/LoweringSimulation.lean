@@ -19,7 +19,10 @@ run on the target from a stack that stands for the interpreter stack `S`,
   call-depth bound, a VM resource limit the interpreter does not model.
 
 A `World` stands for a `World` with the same state, so related final stacks
-mean the same bytes written, the same input left and the same files. Where `S`
+that hold one mean the same bytes written, the same input left and the same
+files. A run of a well-typed program ends with the `World` it was given, on
+the stack or in a quotation left there. An ill-typed one may discard it in the
+interpreter (`dec.world-primitives` item 1). Where `S`
 holds a `World` there are two more exceptions, both about what the
 interpreter's run does with it (`WorldRun`; false of any `S` without one):
 
@@ -33,7 +36,8 @@ interpreter's run does with it (`WorldRun`; false of any `S` without one):
   used inside a quotation run by `call` or `dip`, or an explicit `quote`. An
   `if` branch, and so the body of a recursive loop, cannot capture the
   `World`, because the typing asks for `many` branches and the target faults
-  on a linear one. It takes the `World` from the stack, which is covered.
+  on a linear one. It takes the `World` from the stack, which is covered
+  unless the branch itself quotes it there.
 
 The interpreter runs under `int64Gamma`, the reference runner's registry,
 which faults wherever the target traps on an integer result outside i64, the
@@ -1108,8 +1112,11 @@ word's published entry on the target from a stack that stands for `S`:
   it.
 
 `ValRel true M` relates a `World` only to one with the same state. So where
-these say the final stacks are related, every byte the program wrote, the
-input it left unread and every file are the same on both sides. -/
+these say the final stacks are related and a `World` is on them, every byte
+the program wrote, the input it left unread and every file are the same on
+both sides. That a `World` is still there is a fact about well-typed programs
+(`dec.world-primitives` item 1), which these do not assume: they hold of any
+program the compiler accepts. -/
 theorem compileWords_correct {words : List CheckedWord} {image : List Target.WordEntry}
     (hc : compileWords words = .ok image)
     (hD : ∀ word ∈ words, ∃ e, D word.name = some e ∧ e.body = word.program)

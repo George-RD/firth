@@ -36,7 +36,7 @@ globs = ["prooftests.+"]
 [[lean_lib]]
 name = "FirthAgent"
 srcDir = "src"
-roots = ["agent.Firth.Agent.DiagnosticEnvelope", "agent.Firth.Agent.JsonMembers", "agent.Firth.Agent.WorldJson", "agent.Firth.Agent.Validation", "agent.Firth.Agent.ElaboratorDiagnostics", "agent.Firth.Agent.ElaborateAdapter", "agent.Firth.Agent.Sources"]
+roots = ["agent.Firth.Agent.DiagnosticEnvelope", "agent.Firth.Agent.JsonMembers", "agent.Firth.Agent.WorldJson", "agent.Firth.Agent.Validation", "agent.Firth.Agent.WorldPrimitives", "agent.Firth.Agent.ElaboratorDiagnostics", "agent.Firth.Agent.ElaborateAdapter", "agent.Firth.Agent.Sources"]
 
 [[lean_lib]]
 name = "FirthAgentTests"

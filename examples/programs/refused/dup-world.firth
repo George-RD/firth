@@ -1,5 +1,0 @@
-\ There is one World. A copy would let a program write to the World as it was
-\ before its last write, so `dup` refuses it.
-: main
-  (w:World^linear -- w:World^linear)
-  dup "one\n" prim io.write-out drop "two\n" prim io.write-out ;
