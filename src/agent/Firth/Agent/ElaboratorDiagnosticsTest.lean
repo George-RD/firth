@@ -2761,6 +2761,13 @@ def runElaboratorDiagnosticTests : IO Unit := do
     "the true branch leaves ρ Int and the false branch leaves ρ Bool",
     "the top value is Int after the true branch and Bool after the false branch"]
   branchReport "different types" ": g (forall ρ; ρ -- ρ r:Int^many)\n  0 1 prim < [ 1 ] [ true ] if ;" differentTypes
+  -- The two quotations on top read the same (`[ .. Int -- .. Int ]`) and
+  -- differ only in the row the checker has yet to solve, so the report is
+  -- about the value under them. Compared as they are (`==`, the planted
+  -- bug), it would say that the top value is that type after one branch and
+  -- the same type after the other.
+  branchReport "same quotation, different value" ": g (forall ρ; ρ -- ρ)\n  0 1 prim < [ 1 [ 5 prim + ] ] [ true [ 5 prim + ] ] if drop drop ;" [
+    "Both leave 2 values, but the second value from the top is Int after the true branch and Bool after the false branch."]
   -- Two values too many: the report names both, and where they are left.
   let twoExtra := ["The true branch leaves 3 values, bottom to top: `1`, `2` and `3`; the false branch leaves `4`.",
     "The true branch leaves 2 values more than the false branch: `1` and `2` are left below `3`."]
