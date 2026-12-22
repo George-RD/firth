@@ -32,7 +32,7 @@ pub enum ProgramType {
 /// ( ρ w:World^linear -- ρ w:World^linear status:Int^many )
 /// ```
 ///
-/// The names of the values are free, and the row may be left out.
+/// The names of the values are free, and the row and `^many` may be left out.
 pub fn program_type(word_type: &str) -> Option<ProgramType> {
     if !is_canonical_word_type(word_type) || word_type.contains('[') {
         return None;
@@ -60,7 +60,8 @@ pub fn program_type(word_type: &str) -> Option<ProgramType> {
     }
     match output.strip_prefix(input.as_slice())? {
         [] => Some(ProgramType::Plain),
-        [status] if status == "Int^many" => Some(ProgramType::WithStatus),
+        // A usage left out is `many`.
+        [status] if status == "Int^many" || status == "Int" => Some(ProgramType::WithStatus),
         _ => None,
     }
 }

@@ -1078,7 +1078,7 @@ fn the_production_executor_agrees_with_the_conformance_executor_on_the_corpus() 
     // `deep 200` and the 2000-element sum are inside the conformance
     // executor's bounds; nothing in the corpus is compared one-sidedly.
     assert!(one_sided.is_empty(), "{one_sided:?}");
-    assert_eq!(corpus.len(), 128);
+    assert_eq!(corpus.len(), 129);
 }
 
 #[test]

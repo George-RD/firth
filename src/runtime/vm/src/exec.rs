@@ -37,7 +37,7 @@ struct Request {
 fn say(message: &str) {
     let mut line = String::from("firth: ");
     for character in message.chars() {
-        if character.is_control() {
+        if character.is_control() || matches!(character, '\u{2028}' | '\u{2029}') {
             line.extend(character.escape_default());
         } else {
             line.push(character);
@@ -115,13 +115,11 @@ pub fn exec(args: &[OsString]) -> u8 {
         if error == HostError::OutputClosed {
             return EXIT_OUTPUT_CLOSED;
         }
-        if status != EXIT_HOST_ERROR {
-            if let Some(message) = message {
-                say(&message);
-            }
-            say(&format!("host-error on standard output: {}", reason(&host)));
-            return EXIT_HOST_ERROR;
+        if let Some(message) = message {
+            say(&message);
         }
+        say(&format!("host-error on standard output: {}", reason(&host)));
+        return EXIT_HOST_ERROR;
     }
     if let Some(message) = message {
         say(&message);

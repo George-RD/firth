@@ -705,7 +705,9 @@ the reference has no answer, it does this:
   standard error is open on, by any name (`/dev/stdout`, or the file the
   caller sent the stream to). Those bytes go to the stream, after what the
   program has written to it, and nothing the program or the file had there is
-  lost; the file then holds more than the contents given.
+  lost; the file then holds more than the contents given. (A caller who opens
+  one file twice for the two streams, without appending, has each overwrite
+  the other, as with any program. `2>&1` shares one position.)
 - Writing a file that can be written but not read keeps its mode, so it still
   cannot be read. In the reference it can be read afterwards.
 - File names and arguments are the system's bytes on Unix. Elsewhere they must
@@ -734,7 +736,8 @@ World^linear Int^many` over one row; the `Int` is the exit status. Without
 | 141 | Nobody reads standard output any more (a closed pipe). Nothing is said about it. |
 
 For 64 to 74 one line on standard error says why; for a trap it is `firth:
-<code>[/<subcode>] at <word>@<pc>`. A control character in a name is escaped.
+<code>[/<subcode>] at <word>@<pc>`. A control character in a name is escaped,
+and so are U+2028 and U+2029.
 The line comes after everything the program wrote. The buffered output is
 handed over before the status is chosen, and failing to do so gives 141 or 74
 whatever else happened; if the run had failed already, 74 has a second line,

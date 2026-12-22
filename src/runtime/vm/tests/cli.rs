@@ -432,3 +432,22 @@ fn an_answer_no_one_can_write_is_a_tool_failure() {
         assert_eq!(status.code(), Some(69), "{args:?}");
     }
 }
+
+/// A path is the system's bytes, and need not be UTF-8.
+#[cfg(target_os = "linux")]
+#[test]
+fn run_opens_an_image_whose_path_is_not_utf_8() {
+    use std::os::unix::ffi::OsStrExt;
+    let scratch = Scratch::new("path-bytes");
+    let path = scratch
+        .directory
+        .join(std::ffi::OsStr::from_bytes(b"\xff.image"));
+    std::fs::write(&path, firth_vm::smoke_image()).expect("write image");
+    let output = Command::new(env!("CARGO_BIN_EXE_firth-vm"))
+        .arg("run")
+        .arg(&path)
+        .output()
+        .expect("CLI starts");
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stdout.starts_with(b"status: terminal\n"));
+}

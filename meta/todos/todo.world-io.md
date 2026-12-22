@@ -80,14 +80,15 @@ The work lands in five stages; this todo stays open until the last.
   - The real host reads a whole file, and the real standard input, into memory
     with no limit of its own; `/dev/zero` ends in a host error or a kill.
   - A standard stream closed before the start is the null device, so what is
-    written to it is lost and the status is 0 (`target-spec.md`, "Real host").
-    Telling needs code that runs before Rust's runtime, which the crate's
-    `forbid(unsafe_code)` rules out.
+    written to it is lost and the status does not show it (`target-spec.md`,
+    "Real host"). Telling needs code that runs before Rust's runtime, which
+    the crate's `forbid(unsafe_code)` rules out.
   - `ioWriteFile` does not `fsync`, loses access control lists and extended
     attributes, and a killed run can leave `.firth-<process>-<n>.tmp`.
 - IO-3, open: the state in the Lean target semantics and in the compiler
   proof. The target semantics also leaves `World` out of the final stack it
-  reports, which the VM no longer does.
+  reports, which the VM no longer does, and `firthTargetRun` refuses the
+  `world` member of a `vm-run` request.
 - IO-4, open: source names, `send`, `Handle` and `Bytes`, the entry
   convention of `firth run` and `firth test`, and the examples. Until then no
   source program and no reference-runner request can name an I/O primitive.

@@ -13,7 +13,10 @@ The request is the one `firth-vm vm-run` reads (`adapter_request.rs`): the
 strictness: an unknown or missing member, a wrong type, an integer outside
 `i64`, a malformed or non-lowercase hex string, a body digest that is not the
 canonical one, a quotation breaking the target bounds, a duplicate word name
-and a missing entry word are refused with an error, never guessed at.
+and a missing entry word are refused with an error, never guessed at. Two
+optional members of that request are refused as unknown too: `world`, since
+the target semantics has no I/O primitives yet (`todo.world-io`, IO-3), and
+`executor`, which chooses between the VM's own executors.
 
 The response keeps the VM's member names and value shapes for `request_id`,
 `status`, `stack`, `cost`, `trap` and `trap_subcode`. The VM's `cost` reports
