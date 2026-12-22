@@ -79,13 +79,24 @@ The work lands in five stages; this todo stays open until the last.
   - A `vm-run` request is at most 1 MiB, so a scripted world is too.
   - The real host reads a whole file, and the real standard input, into memory
     with no limit of its own; `/dev/zero` ends in a host error or a kill.
+  - A standard stream closed before the start is the null device, so what is
+    written to it is lost and the status is 0 (`target-spec.md`, "Real host").
+    Telling needs code that runs before Rust's runtime, which the crate's
+    `forbid(unsafe_code)` rules out.
+  - `ioWriteFile` does not `fsync`, loses access control lists and extended
+    attributes, and a killed run can leave `.firth-<process>-<n>.tmp`.
 - IO-3, open: the state in the Lean target semantics and in the compiler
   proof. The target semantics also leaves `World` out of the final stack it
   reports, which the VM no longer does.
 - IO-4, open: source names, `send`, `Handle` and `Bytes`, the entry
   convention of `firth run` and `firth test`, and the examples. Until then no
   source program and no reference-runner request can name an I/O primitive.
-- IO-5, open: the differential comparison on scripted worlds.
+  `docs/firth-agent-guide.md` must then say that a reported stack shows
+  `World` as `world` (it says the token is not an observable value) and list
+  `host-error` among the traps.
+- IO-5, open: the differential comparison on scripted worlds. It should
+  generate typed programs only: on an ill-typed one that copies, drops or
+  hides a `World`, the reference carries on and the VM traps.
 
 - The linearity theorems reach the I/O primitives under `defaultGamma`'s names
   only (`todo.linearity-contract-registries`).

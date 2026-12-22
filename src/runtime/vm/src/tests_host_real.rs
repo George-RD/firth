@@ -302,3 +302,37 @@ fn replacing_a_file_keeps_its_mode_and_the_links_to_it() {
     assert_eq!(reader.join().expect("reader"), b"x");
     assert!(!std::fs::metadata(path("pipe")).expect("pipe").is_file());
 }
+
+/// A set-user-ID or set-group-ID bit goes when the file changes hands, and
+/// only then. As root the rule is also seen on a file; other users cannot
+/// give one away.
+#[cfg(unix)]
+#[test]
+fn a_replaced_file_lends_nobody_the_rights_of_its_new_owner() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+    for (old, same, expected) in [
+        (0o104_755, true, 0o104_755),
+        (0o104_755, false, 0o100_755),
+        (0o102_750, false, 0o100_750),
+        (0o106_711, false, 0o100_711),
+        (0o101_644, false, 0o101_644),
+    ] {
+        assert_eq!(replaced_mode(old, same), expected, "{old:o} {same}");
+    }
+    let directory = TestDirectory::new("set-id");
+    let (mut host, _) = real_host(vec![], None, None);
+    let path = directory.0.join("f");
+    std::fs::write(&path, "old").expect("file");
+    if std::fs::metadata(&path).expect("file").uid() != 0 {
+        return;
+    }
+    for (user, group) in [(Some(65534), None), (None, Some(65534))] {
+        std::fs::write(&path, "old").expect("file");
+        chown(&path, user, group).expect("chown");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o6755)).expect("mode");
+        assert_eq!(host.write_file(&directory.name("f"), b"new"), Ok(true));
+        let new = std::fs::metadata(&path).expect("file");
+        assert_eq!((new.uid(), new.gid()), (0, 0));
+        assert_eq!(new.mode() & 0o7777, 0o755);
+    }
+}
