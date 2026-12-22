@@ -49,6 +49,10 @@ enum T {
     /// A `Seq Bool`.
     L,
     Y,
+    /// A `Seq Seq Int`.
+    Z,
+    /// A `Seq Text`.
+    U,
     Q,
     W,
     X,
@@ -363,7 +367,7 @@ impl Gen {
         let held = st
             .iter()
             .rev()
-            .position(|t| matches!(t, T::S | T::L | T::Y));
+            .position(|t| matches!(t, T::S | T::L | T::Y | T::Z | T::U));
         let kind = match held {
             Some(depth) if self.rng.chance(70) => {
                 code.push(ins(Op::Pick, Some(Operand::Depth(depth as u64))));
@@ -371,9 +375,11 @@ impl Gen {
             }
             _ => {
                 let length = 1 + self.rng.below(3) as usize;
-                let (kind, value) = match self.rng.below(3) {
+                let (kind, value) = match self.rng.below(5) {
                     0 => (T::S, seq_int(&vec![65; length])),
                     1 => (T::L, seq_bool(&vec![true; length])),
+                    2 => (T::Z, rows(&vec![&[65, 66][..]; length])),
+                    3 => (T::U, seq_text(&vec![&b"a"[..]; length])),
                     _ => (T::Y, text(&vec![b'a'; length])),
                 };
                 code.push(ins(Op::PushLiteral, Some(Operand::Literal(value))));
@@ -393,12 +399,33 @@ impl Gen {
             }
         }
         let index = i_(self.rng.below(8) as i64 / 3);
-        let (operands, name, result) = match (kind, self.rng.below(7)) {
+        let item = |value| ins(Op::PushLiteral, Some(Operand::Literal(value)));
+        let (operands, name, result) = match (kind, self.rng.below(9)) {
             (T::S, 0 | 1) => (vec![index, i_(66)], "seq.set[Int]", T::S),
             (T::S, 2 | 3) => (vec![i_(67)], "seq.push[Int]", T::S),
             (T::S, 4) => (vec![], "text.from-bytes", T::Y),
             (T::S, 5) => (vec![index], "seq.at[Int]", T::I),
+            (T::S, 6) => (vec![i_(0), index], "seq.slice[Int]", T::S),
+            (T::S, 7) => (vec![o_(Op::Dup)], "seq.concat[Int]", T::S),
             (T::S, _) => (vec![], "seq.len[Int]", T::I),
+            // The items of a sequence of sequences and of texts, which are
+            // shared with it, are taken out, put back and used after it.
+            (T::Z, 0) => (vec![index, item(seq_int(&[9]))], "seq.set[Seq(Int)]", T::Z),
+            (T::Z, 1) => (vec![item(seq_int(&[9]))], "seq.push[Seq(Int)]", T::Z),
+            (T::Z, 2) => (
+                vec![o_(Op::Dup), i_(0), p_("seq.at[Seq(Int)]")],
+                "seq.push[Seq(Int)]",
+                T::Z,
+            ),
+            (T::Z, 3) => (vec![i_(0), index], "seq.slice[Seq(Int)]", T::Z),
+            (T::Z, 4) => (vec![o_(Op::Dup)], "seq.concat[Seq(Int)]", T::Z),
+            (T::Z, 5) => (vec![o_(Op::Dup)], "eq[Seq(Seq(Int))]", T::B),
+            (T::Z, _) => (vec![index], "seq.at[Seq(Int)]", T::S),
+            (T::U, 0) => (vec![index, item(text(b"bc"))], "seq.set[Text]", T::U),
+            (T::U, 1) => (vec![item(text(b"bc"))], "seq.push[Text]", T::U),
+            (T::U, 2) => (vec![o_(Op::Dup)], "seq.concat[Text]", T::U),
+            (T::U, 3) => (vec![], "seq.len[Text]", T::I),
+            (T::U, _) => (vec![index], "seq.at[Text]", T::Y),
             (T::L, 0..=2) => (vec![index, b_(false)], "seq.set[Bool]", T::L),
             (T::L, 3 | 4) => (vec![b_(false)], "seq.push[Bool]", T::L),
             (T::L, 5) => (vec![index], "seq.at[Bool]", T::B),

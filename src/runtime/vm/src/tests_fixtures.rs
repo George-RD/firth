@@ -57,7 +57,7 @@ fn lean_reference_fixture_vectors_agree_through_the_conformance_boundary() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 44, "the frozen corpus lost or gained a row");
+    assert_eq!(rows, 88, "the frozen corpus lost or gained a row");
     assert_eq!(unsupported_rows, vec![String::from("quote")]);
 }
 

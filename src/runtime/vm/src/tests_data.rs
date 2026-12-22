@@ -16,7 +16,8 @@ fn every_operation_of_a_sequence_at_nested_types() {
     let fault = || Err(VmError::PrimitiveFault);
     let r = || rows(&[&[1, 2], &[], &[3]]);
     let t = || seq_text(&[b"a", b"", b"\xff"]);
-    let cases: Vec<(Vec<Value>, &str, Result<Vec<Value>, VmError>)> = vec![
+    type Case = (Vec<Value>, &'static str, Result<Vec<Value>, VmError>);
+    let cases: Vec<Case> = vec![
         (vec![], "prim:seq.empty[Text]", Ok(vec![seq_text(&[])])),
         (vec![], "prim:seq.empty[Seq(Int)]", Ok(vec![rows(&[])])),
         (

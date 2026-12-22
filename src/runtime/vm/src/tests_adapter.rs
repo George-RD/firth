@@ -260,7 +260,7 @@ fn a_request_outside_the_schema_is_refused_rather_than_repaired() {
             "{version}"
         );
     }
-    for version in [10, 11, 12, 14] {
+    for version in [10, 11, 12, 13, 15] {
         let stated = alloc::format!("\"gamma_version\":{version}}}");
         let error = vm_run(&base.replace("\"gamma_version\":14}", &stated))
             .expect_err("another image gamma version");

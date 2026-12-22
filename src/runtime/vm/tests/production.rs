@@ -7,9 +7,9 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 use firth_vm::{
-    ExecutionOutcome, Image, MAX_FUEL, ProductionLimit, ProductionLimits, ProductionProgram,
-    ProductionReport, ProductionStatus, ScriptedHost, Value, VmError, decode_fixture_line,
-    default_registry, execute_diagnostic_with_stack, execute_production,
+    DataType, ExecutionOutcome, Image, MAX_FUEL, ProductionLimit, ProductionLimits,
+    ProductionProgram, ProductionReport, ProductionStatus, ScriptedHost, SeqValue, Value, VmError,
+    decode_fixture_line, default_registry, execute_diagnostic_with_stack, execute_production,
     execute_production_program,
 };
 
@@ -342,6 +342,52 @@ fn text_primitives_copy_only_what_they_must() {
             assert!(text_copies(code, stack) == expected, "{code} at {size}");
         }
     }
+}
+
+/// Joining a `Seq Text` needs no primitive of its own: `join` below reads
+/// each text and appends it to the result. Reading one shares it, and the
+/// result is held once, so it grows in place. Nothing is copied at any size,
+/// and the number of steps for each text is the same at every size.
+#[test]
+fn a_join_written_in_firth_is_linear() {
+    // `join`: `s -- t`, by `go`: `s t i -- t`, which stops at the length.
+    let words = [
+        ("main", "word:join"),
+        ("join", "pushv:text: pushi:0 word:go"),
+        (
+            "go",
+            "dup pick:3 prim:seq.len[Text] prim:cmp.lt \
+             pushq:[ dup pick:3 swap prim:seq.at[Text] roll:2 swap prim:text.concat \
+             swap pushi:1 prim:int.add word:go ] \
+             pushq:[ drop swap drop ] if",
+        ),
+    ];
+    let image = image(&words);
+    let mut steps = Vec::new();
+    for size in [1_000_usize, 10_000, 100_000] {
+        // `ab`, the empty text and `c`, over and over.
+        let piece = |index: usize| match index % 3 {
+            0 => b"ab".to_vec(),
+            1 => Vec::new(),
+            _ => b"c".to_vec(),
+        };
+        let pieces = Value::Seq(SeqValue::Items {
+            element: DataType::Text,
+            items: (0..size).map(|index| Value::Text(piece(index))).collect(),
+        });
+        let report = run(&image, vec![pieces], ProductionLimits::default());
+        assert_eq!(report.status, ProductionStatus::Complete);
+        let joined: Vec<u8> = (0..size).flat_map(piece).collect();
+        assert!(
+            report.stack == [Value::Text(joined)],
+            "wrong text at {size}"
+        );
+        assert_eq!(report.copied_bytes, 0, "at {size}");
+        steps.push(report.cost.steps);
+    }
+    let each = (steps[1] - steps[0]) / 9_000;
+    assert_eq!(steps[1] - steps[0], each * 9_000);
+    assert_eq!(steps[2] - steps[1], each * 90_000);
 }
 
 /// Quotations nested 100,000 deep are built, shared and dropped on a 128 KiB

@@ -595,7 +595,7 @@ fn read_data(reader: &mut Reader<'_>, data_type: &DataType) -> Result<Value, VmE
         DataType::Text => Ok(Value::Text(reader.bytes()?.to_vec())),
         DataType::Seq(element) => Ok(Value::Seq(match &**element {
             DataType::Int => SeqValue::Ints(items(reader, |reader| reader.signed())?),
-            DataType::Bool => SeqValue::Bools(items(reader, |reader| read_bool(reader))?),
+            DataType::Bool => SeqValue::Bools(items(reader, read_bool)?),
             element => SeqValue::Items {
                 element: element.clone(),
                 items: items(reader, |reader| read_data(reader, element))?,
