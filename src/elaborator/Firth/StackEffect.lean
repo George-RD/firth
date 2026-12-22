@@ -89,6 +89,9 @@ inductive CallbackReason where
   /-- It changes the stack below the values the word gives it, which the word
   declares that it leaves as it was. -/
   | below
+  /-- It takes no more values than the word declares, of the types it
+  declares, but runs on another stack than the word runs it on. -/
+  | elsewhere
   /-- It captured a linear value, and the word may use it more than once. -/
   | captures
   /-- It can be used any number of times, and the word takes one that
@@ -111,7 +114,7 @@ structure CallbackFault where
 
 /-- The code a callback fault is reported with. -/
 def CallbackReason.code : CallbackReason → String
-  | .arity | .types => "firth.type.callback-mismatch"
+  | .arity | .types | .elsewhere => "firth.type.callback-mismatch"
   | .below => "firth.type.callback-changes-stack"
   | .captures => "firth.linearity.callback-captures-linear"
   | .unrestricted => "firth.linearity.callback-not-linear"
@@ -423,7 +426,8 @@ private def callbackReason (span : Span) (declared expected actual : AType)
         else
           let pairs := takes.reverse.zip given.1.reverse ++ leaves.reverse.zip given.2.reverse
           (if unifies (pairs.forM fun (expected, actual) =>
-            unifyType "" span .empty expected actual) then .below else .types)
+            unifyType "" span .empty expected actual) then
+            (if given.1.length > takes.length then .below else .elsewhere) else .types)
   | _, _, _ => none
 
 /-- The quotation at fault when a word that takes `expected` is refused on

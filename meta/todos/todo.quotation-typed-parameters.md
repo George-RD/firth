@@ -8,9 +8,9 @@ created: 2026-12-15
 
 A word can declare that it takes a quotation, with the quotation's type
 (`dec.real-software-direction` section 5, work order line 8; roadmap R3).
-Today a quotation type cannot be written in a stack effect, so a word like
-`each` or `fold` cannot be declared, and a local bound to a quotation is
-reported as `firth.elaboration.untracked-local`.
+Before this work a quotation type could not be written in a stack effect, so
+a word like `each` or `fold` could not be declared, and a local bound to a
+quotation was reported as `firth.elaboration.untracked-local`.
 
 ## Acceptance criteria
 
