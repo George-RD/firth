@@ -1008,7 +1008,7 @@ private def classification (counter : IO.Ref Nat) : IO Unit := do
     |>.setObjVal! "stack" (.arr #[quotation])
   expectThat counter "classify: a VM that traps with a quotation on its stack, where the others finish, is a disagreement"
     (classify vmQuoted target reference "unit" defaultFuel matches .disagreed _)
-  let world := reference.setObjVal! "world_observation" (Json.mkObj [("ids", .arr #[(1 : Json)])])
+  let world := reference.setObjVal! "world_observation" (Json.mkObj [("states", .arr #[(1 : Json)])])
   expectThat counter "classify: a non-pure reference world is a disagreement"
     (classify vm target world "unit" defaultFuel matches .disagreed _)
   let vmExhausted := vm.setObjVal! "status" (.str "trap") |>.setObjVal! "trap" (.str "fuel-exhausted")

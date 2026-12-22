@@ -617,11 +617,11 @@ def expectRun (label : String) (observation : Json) : IO Unit := do
       toolError error
   if traced && (member observation "world_observation").isNone then
     toolError s!"{label}: the answer has no `world_observation`"
-  -- The world observation's form: `ids` from the reference, `bytes` from the
+  -- The world observation's form: `states` from the reference, `bytes` from the
   -- VM. Whether it shows an effect is for the comparison.
   if traced then
     let world := (member observation "world_observation").getD .null
-    let key := if label == "reference-run" then "ids" else "bytes"
+    let key := if label == "reference-run" then "states" else "bytes"
     if !(hasExactly world [key] && ((member world key).bind asArray?).isSome) then
       toolError s!"{label}: the `world_observation` is not an object holding a `{key}` array"
   if label != "reference-run" then

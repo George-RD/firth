@@ -158,7 +158,7 @@ def validatePortableStack (stack : Json) (label : String) : Except String Unit :
 
 /-- Port of `validate_pure_world`. -/
 def validatePureWorld (reference target : Json) (name : String) : Except String Unit := do
-  let referencePure := hasExactly reference ["ids"] && member reference "ids" == some (.arr #[])
+  let referencePure := hasExactly reference ["states"] && member reference "states" == some (.arr #[])
   let targetPure := hasExactly target ["bytes"] &&
     (match (member target "bytes").bind asArray? with
      | some [byte] => asInt? byte == some 0
