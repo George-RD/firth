@@ -208,10 +208,7 @@ fn if_requires_many_branches_even_when_the_linear_one_is_not_selected() {
 fn diagnostic_outcome_contains_stable_location_trace_cost_and_world() {
     let image = test_image(vec![word(
         "main",
-        vec![
-            instruction(Op::Quote, None),
-            instruction(Op::Call, None),
-        ],
+        vec![instruction(Op::Quote, None), instruction(Op::Call, None)],
     )]);
     let world = || vec![Value::World];
     let complete = execute_diagnostic_with_stack(&image, world(), 3, &default_registry());

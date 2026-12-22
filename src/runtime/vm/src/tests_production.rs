@@ -525,14 +525,9 @@ fn production_corpus() -> Vec<ProductionCase> {
     }
     // The World where a quotation is expected.
     cases.push(
-        case(
-            "world-call",
-            &[("main", "call")],
-            vec![Value::World],
-            None,
-        )
-        .traps("resource-fault")
-        .at("main", 0),
+        case("world-call", &[("main", "call")], vec![Value::World], None)
+            .traps("resource-fault")
+            .at("main", 0),
     );
     cases.push(
         case(
