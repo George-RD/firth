@@ -6,16 +6,17 @@
 \ `World` below, `lines [ prim io.write-out ] seq.each` writes every line.
 \
 \ `prim seq.len`, `at`, `push`, `set`, `slice` and `concat` are the primitives.
-\ Every word takes time in proportion to the length, but `seq.find`, `seq.any?`
-\ and `seq.all?` stop at the element that decides, and `seq.sort` takes
+\ Every word takes time in proportion to the length, but `seq.find`, `seq.any?`,
+\ `seq.all?` and `seq.try-fold` stop at the element that decides, and `seq.sort` takes
 \ n log n steps.
 \
 \ In `fold-from` and `merge-from` the branches take the state of the loop from
 \ the stack. A branch that names a local has to be built on every turn, and
 \ most other words go through these two loops.
 import "option.firth";
-export seq.each seq.fold seq.map seq.filter seq.find seq.any? seq.all?
-  seq.range seq.take seq.skip seq.reverse seq.zip-with seq.sort;
+import "result.firth";
+export seq.each seq.fold seq.try-fold seq.map seq.filter seq.find seq.any?
+  seq.all? seq.range seq.take seq.skip seq.reverse seq.zip-with seq.sort;
 
 \ What `seq.merge` has still to take: the items from place `at` on.
 record Unread T { items:Seq T at:Int }
@@ -47,6 +48,24 @@ vocab seq {
     (forall ρ T U; ρ xs:Seq T i:Int acc:U f:[ acc:U x:T -- acc:U ] -- ρ acc:U)
     locals { xs i acc f }
     { xs i 1 prim +  acc xs i prim seq.at f call  f fold-from };
+
+  \ A fold whose step can fail. The first failure ends it and is the result.
+  \ The step also gets the place of the element, for a message that says where:
+  \ `lines 0 [ add-line ] seq.try-fold`
+  : try-fold
+    (forall ρ T U E; ρ xs:Seq T acc:U f:[ acc:U x:T place:Int -- r:Result U E ]
+      -- ρ r:Result U E)
+    locals { xs acc f } { xs 0 acc f try-fold-from };
+
+  : try-fold-from
+    (forall ρ T U E; ρ xs:Seq T i:Int acc:U
+      f:[ acc:U x:T place:Int -- r:Result U E ] -- ρ r:Result U E)
+    locals { xs i acc f }
+    { i xs prim seq.len prim <
+      [ acc xs i prim seq.at i f call Result match {
+          ok { next } [ xs i 1 prim + next f try-fold-from ]
+          error [ Result.error ] } ]
+      [ acc Result.ok ] if };
 
   : map
     (forall ρ T U; ρ xs:Seq T f:[ x:T -- y:U ] -- ρ ys:Seq U)

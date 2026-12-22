@@ -87,7 +87,7 @@ word has a comment.
 | --- | --- |
 | `std:option.firth` | the type `Option T` (`some`, `none`), `option.or-else`, `map`, `and-then`, `or` |
 | `std:result.firth` | the type `Result T E` (`ok`, `error`), `result.or-else`, `map`, `map-error`, `and-then`, `to-option`, `from-option` |
-| `std:sequence.firth` | `seq.each`, `fold`, `map`, `filter`, `find`, `any?`, `all?`, `range`, `take`, `skip`, `reverse`, `zip-with`, `sort` |
+| `std:sequence.firth` | `seq.each`, `fold`, `try-fold`, `map`, `filter`, `find`, `any?`, `all?`, `range`, `take`, `skip`, `reverse`, `zip-with`, `sort` |
 | `std:text.firth` | `text.join`, `split`, `lines`, `words`, `trim`, `starts-with?`, `ends-with?`, `find`, `find-byte`, `has-byte?`, `byte-from`, `place-where`, `byte-or` |
 | `std:bytes.firth` | `bytes.tab`, `newline`, `carriage-return`, `between?`, `digit?`, `letter?`, `blank?`, `space?` |
 | `std:checked.firth` | `checked.add`, `sub`, `negate`, `mul`, `quotient`, `remainder`: an `Option Int`, with `none` where a primitive would trap |
