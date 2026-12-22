@@ -33,18 +33,19 @@ which it charges, validates and traps:
 * At the end, `World` markers are removed from the stack and any other linear
   value left is a `resource-fault`.
 
-Three things the VM does are outside this file, and an image or run that
+Two things the VM does are outside this file, and an image or run that
 reaches them is reported as `unsupported` rather than given a meaning here:
 
 * image admission (decoding, digests, structural bounds). The semantics starts
   from an admitted image, as `execute_report_entry` does after `validate_image`;
 * `PUSH_QUOTE` of a quotation owning a linear capture, whose second execution
   the VM refuses by remembering its origin. The compiler never emits one: every
-  quotation it lowers has no captures;
-* the I/O primitives of the kernel's `Γ`, which no source program can name yet
-  (`Interpreter.surfacePrimitives`) and the VM's registry does not have
-  either. Like any other name it lacks, they are `unknown-primitive` here
-  (`todo.world-io`).
+  quotation it lowers has no captures.
+
+The I/O primitives of the kernel's `Γ` are in neither this file nor the VM's
+registry, and no source program can name them yet
+(`Interpreter.surfacePrimitives`). Like any other name the registry lacks, they
+trap here as `unknown-primitive` (`todo.world-io`).
 
 Allocation failure, traces, residual frame rendering and image replacement are
 host concerns of the VM and are not modelled.

@@ -238,20 +238,29 @@ fn a_request_outside_the_schema_is_refused_rather_than_repaired() {
         "unsupported-gamma"
     );
     // A downgrade is what the version bump guards against: the registry
-    // before the reference ran checked 64-bit integers, adapter "0.9" and
-    // image version 9, is refused too.
-    assert_eq!(
-        vm_run(&base.replace("\"gamma_version\":\"0.11\"", "\"gamma_version\":\"0.9\""))
+    // before the reference ran checked 64-bit integers ("0.9" and image
+    // version 9) and the one that still had `makeWorld` ("0.10" and 10) are
+    // refused too.
+    for (adapter, image) in [("\"0.9\"", "9}"), ("\"0.10\"", "10}")] {
+        assert_eq!(
+            vm_run(&base.replace(
+                "\"gamma_version\":\"0.11\"",
+                &format!("\"gamma_version\":{adapter}")
+            ))
             .expect_err("old gamma version")
             .code,
-        "unsupported-gamma"
-    );
-    assert_eq!(
-        vm_run(&base.replace("\"gamma_version\":11}", "\"gamma_version\":9}"))
+            "unsupported-gamma"
+        );
+        assert_eq!(
+            vm_run(&base.replace(
+                "\"gamma_version\":11}",
+                &format!("\"gamma_version\":{image}")
+            ))
             .expect_err("old image gamma version")
             .code,
-        "unsupported-gamma"
-    );
+            "unsupported-gamma"
+        );
+    }
     assert_eq!(
         vm_run(&base.replace("\"format_version\":1", "\"format_version\":2"))
             .expect_err("format version")

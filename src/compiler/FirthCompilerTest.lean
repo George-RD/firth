@@ -447,9 +447,10 @@ def main : IO Unit := do
       \"proof_state\":\"deferred\",\"program\":[]}],\"erased_word_types\":[{\"word\":\"w\",\"type\":"
       ++ scheme "{\"row\":null,\"items\":[]}"
       ++ "}],\"gamma_version\":\"0.11\",\"target_version\":\"0.1\"}")
-  expectError "unsupported gamma version"
-    (("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],"
-      ++ "\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}"))
+  for version in ["0.10", "0.12"] do
+    expectError "unsupported gamma version"
+      ("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],"
+        ++ "\"gamma_version\":\"" ++ version ++ "\",\"target_version\":\"0.1\"}")
   expectError "unsupported target version"
     (("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],"
       ++ "\"gamma_version\":\"0.11\",\"target_version\":\"0.2\"}"))

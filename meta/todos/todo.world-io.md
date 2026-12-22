@@ -88,6 +88,7 @@ The work lands in five stages; this todo stays open until the last.
   on is accepted, and fails with the order as it is now.
 - IO-5, open: the differential comparison on scripted worlds.
 
+- The reference's cost with a large `World` is `todo.reference-world-cost`.
 - The linearity theorems reach the I/O primitives under `defaultGamma`'s names
   only (`todo.linearity-contract-registries`).
 
