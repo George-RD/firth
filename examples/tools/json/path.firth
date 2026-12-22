@@ -102,7 +102,10 @@ vocab path {
   : index
     (forall ρ; ρ name:Text -- ρ i:Option Int)
     locals { name }
-    { name decimal.parse locals { i number fits }
-      { i 0 prim >= i decimal.show name prim text.eq prim and
-        [ i Option.some ] [ Option.none ] if } };
+    { name decimal.parse Result match {
+        ok { i }
+          [ i 0 prim >= i decimal.show name prim text.eq prim and
+            [ i Option.some ] [ Option.none ] if ]
+        error [ drop Option.none ]
+      } };
 }
