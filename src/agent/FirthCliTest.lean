@@ -1108,7 +1108,7 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   -- A stack no program leaves has no exit status, whatever the case expects,
   -- even if every executor gave it.
   let idle : Firth.World.State := default
-  let caseFor (status : Int) : Cases.Case := { (default : Cases.Case) with
+  let caseFor (status : Nat) : Cases.Case := { (default : Cases.Case) with
     name := "planted", world := some idle, expect := .world idle status }
   let left (stack : String) : Agreement := { (default : Agreement) with
     stack := (Json.parse stack).toOption.getD .null, world := Firth.Agent.worldJson idle }
@@ -1120,7 +1120,7 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   for stack in ["null", "[]", s!"[{int "0"}]", s!"[{world},{world}]", s!"[{int "0"},{world}]",
       s!"[{world},{int "true"}]", s!"[{world},{int "0"},{int "0"}]",
       s!"[{world}," ++ "{\"kind\":\"literal\",\"literal\":{\"type\":\"bool\",\"value\":true}}]"] do
-    for status in [0, 1, -1] do
+    for status in [0, 1] do
       expectThat counter s!"judge: {stack} is not status {status}, but a tool failure"
         (judge (caseFor status) (left stack) matches .toolFailure _)
   -- A VM that reports another byte written, or another file: `6` for `5`, and
