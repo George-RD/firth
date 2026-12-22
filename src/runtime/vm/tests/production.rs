@@ -328,6 +328,12 @@ fn text_primitives_copy_only_what_they_must() {
                 vec![text_of(size)],
                 (0, kept(sequence.clone())),
             ),
+            // The conversion lets go of the text, which is then held once.
+            (
+                "dup prim:textToBytes drop pushv:primitive:4:61 prim:textConcat",
+                vec![text_of(size)],
+                (0, vec![text_of(size + 1)]),
+            ),
             (
                 "dup pushi:1 pushi:3 prim:textSlice",
                 vec![text_of(size)],

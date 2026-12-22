@@ -7,8 +7,7 @@
 // stack before every instruction so it can roll a failed one back, records a
 // trace and allocates a cost record per step. This one resolves words and
 // primitives to indices once at load, keeps its frames on a heap stack,
-// moves values instead of cloning them where the program cannot tell the
-// difference, and counts cost as numbers. It is trusted and tested against
+// moves or shares values instead of cloning them, and counts cost as numbers. It is trusted and tested against
 // the conformance executor (`tests_production.rs`, and every unit test that
 // runs an image, through the cross-check in `execute_diagnostic_entry`). It is
 // not proved: the Lean theorems are about the target semantics, which the
@@ -17,8 +16,8 @@
 // A fault is reported with the stack as it was before the faulting
 // instruction, as the conformance executor reports it. Instead of copying the
 // stack, each instruction validates first and mutates second; a primitive
-// whose handler may fail after taking its inputs gets a constant-time guard
-// or, when it takes only scalars, a copy of those scalars (`run_primitive`).
+// whose handler may fail after taking its inputs gets a constant-time guard,
+// or its inputs are kept, each a reference count (`run_primitive`).
 
 /// The most frames the production executor holds unless told otherwise:
 /// about 32 MiB of frame records. A deeper run stops with
@@ -28,12 +27,12 @@
 pub const DEFAULT_PRODUCTION_MAX_FRAMES: usize = 1 << 20;
 
 /// The most values the production executor holds on its value stack
-/// (including values set aside by `dip`) unless told otherwise: 160 MiB of
+/// (including values set aside by `dip`) unless told otherwise: 96 MiB of
 /// slots at their final size, not counting the bytes of sequences or
 /// composed quotations, which are bounded only by the allocator. A larger
 /// stack stops with `ProductionLimit::Stack`. A run measured to that stop
-/// peaked at about 420 MB resident, because the slot vector grows by doubling
-/// and the final stack is exported as a second, `Value`, copy.
+/// peaked at about 100 MB resident, and at about 400 MB when its report
+/// writes the final stack out as `Value`s.
 pub const DEFAULT_PRODUCTION_MAX_STACK: usize = 1 << 22;
 
 /// The limits of one production run. None of them is a constant of the
