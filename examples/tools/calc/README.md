@@ -15,7 +15,8 @@ checks that this case fails.
 
 | File | What it holds |
 | --- | --- |
-| `calc.firth` | the program, the parser and evaluator, the messages |
+| `calc.firth` | the program: the lines, the variables, the messages |
+| `parser.firth` | the grammar, and the value of a line |
 | `tokens.firth` | the tokens of a line |
 
 Checked arithmetic, classes of bytes, integers as text and back, and the map
@@ -39,15 +40,15 @@ part of it, about 0.8 s. Every output was right.
 
 | Input | Count | CPU | Twice the count |
 | --- | --- | --- | --- |
-| Running total | 10,000 lines | 7.5 | 15.1 |
-| Many variables | 5,000 names | 5.2 | 9.8 |
-| One long line | 30,000 terms | 3.6 | 5.5 |
-| 1,000 `(` | | 1.0 | |
+| Running total | 10,000 lines | 10.8 | 22.5 |
+| Many variables | 5,000 names | 5.4 | 10.8 |
+| One long line | 30,000 terms | 5.7 | 8.9 |
+| 1,000 `(` | | 1.1 | |
 | 1,000 `-` | | 0.9 | |
 
 Measured on 22 December 2026 with the `firth` and release `firth-vm` of
 `4ea6f21`, on 4 cores of a 2.8 GHz Xeon shared with other builds. The load
-average was near 30, so the time on the clock was several times longer and says
+average was near 25, so the time on the clock was several times longer and says
 nothing about a quiet machine.
 
 The time grows in proportion to the input, but for the look-up of a variable:
