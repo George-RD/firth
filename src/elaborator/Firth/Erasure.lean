@@ -31,14 +31,16 @@ structure QuotationShape where
   /-- Whether that stack is the one the enclosing quotation type runs on, and
   not the word's: `g` in `h:[ ρ1 x:Int -- ρ1 g:[ ρ1 y:Int -- ρ1 z:Int ] ]`. -/
   tied : Bool := false
+  /-- Whether it must be used exactly once (`^linear`). -/
+  linear : Bool := false
   /-- The shapes of the quotations among the values it leaves, top first. -/
   leaves : List (Option QuotationShape) := []
   deriving Repr, BEq
 
 mutual
-/-- The shape of a quotation type written in a word whose input row is `row`,
-inside a quotation type that runs on `enclosing`, if inside one. -/
-def shapeOfTree (row enclosing : Option String) : TypeTree → Option QuotationShape
+/-- The shape of a quotation type of usage `usage`, written in a word whose
+input row is `row`, inside a quotation type that runs on `enclosing`, if inside one. -/
+def shapeOfTree (row enclosing : Option String) (usage : Usage) : TypeTree → Option QuotationShape
   | .quotation input output _ =>
       let values (items : List TypeItem) := items.countP fun
         | .value .. => true
@@ -48,19 +50,20 @@ def shapeOfTree (row enclosing : Option String) : TypeTree → Option QuotationS
              exact := below == (TypeTree.rowOf output).map (·.1)
              anchored := below == row
              tied := below.isSome && below == enclosing && below != row
+             linear := usage == .linear
              leaves := (shapesOfItems row below output).reverse }
   | _ => none
 
 def shapesOfItems (row enclosing : Option String) : List TypeItem → List (Option QuotationShape)
   | [] => []
   | .row .. :: rest => shapesOfItems row enclosing rest
-  | .value _ type _ _ :: rest => shapeOfTree row enclosing type :: shapesOfItems row enclosing rest
+  | .value _ type usage _ :: rest => shapeOfTree row enclosing usage type :: shapesOfItems row enclosing rest
 end
 
 /-- The shape of a stack item that is a quotation, in a word whose input row
 is `row`. -/
 def shapeOfItem (row : Option String) : StackItem → Option QuotationShape
-  | .value _ type _ => shapeOfTree row none type.tree
+  | .value _ type _ => shapeOfTree row none type.usage type.tree
   | _ => none
 
 /-- How many values a quotation of this shape takes and leaves, when it
@@ -531,12 +534,12 @@ def declaredValues (extra : Option Nat) (free : Bool) :
     List (Option QuotationShape) → List Carried
   | [] => []
   | none :: rest => { usage := .many } :: declaredValues extra free rest
-  | some ⟨consumes, produces, exact, anchored, tied, leaves⟩ :: rest =>
+  | some ⟨consumes, produces, exact, anchored, tied, linear, leaves⟩ :: rest =>
       let effect := if !exact then none
         else if anchored then extra.map fun extra => (consumes + extra, produces + extra)
         else some (consumes, produces)
       let runsWithInner := leaves.any fun shape => (shape.map (·.tied)).getD false
-      { usage := .many, effect, exact
+      { usage := if linear then .linear else .many, effect, exact
         anchored := anchored || (free && (tied || runsWithInner))
         leaves := declaredValues extra free leaves } :: declaredValues extra free rest
 
@@ -627,7 +630,7 @@ private def applyEffect (effect : Nat × Nat) (leaves : List Carried) (stack : L
     Option (List StackEntry) :=
   if stack.length < effect.1 then none
   else some ((List.range effect.2).map (fun index =>
-      { (leaves[index]?.elim { usage := .many } Carried.entry : StackEntry) with usage := .many }) ++
+      leaves[index]?.elim { usage := .many } Carried.entry) ++
     stack.drop effect.1)
 
 /-- Both branches run on the same stack, so they must change its depth by the
@@ -709,11 +712,12 @@ private def branchLocals (stack : List StackEntry) (onTrue onFalse : Nat × Nat)
 on. Two quotations with the same effect run alike, and are anchored when one
 is, which is safe (`StackEntry.anchored`). -/
 private def joinValues (left right : Carried) : Carried :=
+  let usage := if left.usage == .linear || right.usage == .linear then .linear else .many
   if left.effect.isSome && left.effect == right.effect && left.exact && right.exact then
-    { usage := .many, effect := left.effect, exact := true
+    { usage, effect := left.effect, exact := true
       anchored := left.anchored || right.anchored
       leaves := if left.leaves == right.leaves then left.leaves else [] }
-  else { usage := .many }
+  else { usage }
 
 /-- What is known of the values an `if` leaves on `rest`. A branch that takes
 fewer values than the other leaves the ones between as they were. -/

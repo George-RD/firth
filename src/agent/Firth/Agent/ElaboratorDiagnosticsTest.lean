@@ -299,9 +299,22 @@ private def runQuotationMessageTests : IO Unit := do
     -- the word was given and takes fewer values than it has to.
     (": mkr (forall ρ; ρ x:Int r:[ x:Int -- q:[ x:Int -- y:Int ] ] -- ρ y:Int) locals { x r } { x 6 r call call } ;\n: a (forall ρ; ρ b:Int f:[ x:Int -- z:Bool ] -- ρ r:Int) locals { b f } { b [ drop [ b f call drop ] ] mkr } ;",
       "firth.type.callback-mismatch", "",
-      "That quotation runs on the stack ρ, because it runs a quotation this word was given, and it takes 1 value fewer than it has to: that value would lie between its inputs and ρ. Take it too, and leave it again, as in `[ locals { x } { … x } ]`."),
+      "That quotation runs on the stack ρ, because it runs a quotation this word was given, and it takes 1 value fewer than it has to: that value would lie between its inputs and ρ. Let it name everything it has to take and put it back first, as in `[ locals { x } { x … } ]`, where `…` is what it does now."),
     (": a (forall ρ; ρ b:Int f:[ x:Int -- z:Bool ] c:Bool -- ρ) locals { b f c } { 1 c [ [ b f call drop ] ] [ [ drop 5 ] ] if drop drop } ;",
       "firth.type.branch-mismatch", "", "takes 1 value fewer than it has to"),
+    -- The value it has to take besides its own input lies below that input.
+    (": a (forall ρ; ρ f:[ x:Int -- y:Int ] c:Bool -- ρ) locals { f c } { c [ [ f call ] ] [ [ swap prim not swap ] ] if drop } ;",
+      "firth.type.branch-mismatch", "", "as in `[ locals { x y } { x y … } ]`"),
+    (": w (forall ρ; ρ r:[ x:Int -- q:[ a:Int b:Int c:Int d:Int -- a:Int b:Int c:Int d:Int ] ] -- ρ) drop ;\n: a (forall ρ; ρ b:Int f:[ x:Int -- z:Bool ] -- ρ) locals { b f } { [ drop [ b f call drop ] ] w } ;",
+      "firth.type.callback-mismatch", "", "as in `[ locals { x1 x2 x3 x4 } { x1 x2 x3 x4 … } ]`"),
+    -- The two differ only in the stack they run on.
+    (": a (forall ρ ρ1; ρ f:[ ρ x:Int -- ρ y:Int ] g:[ ρ1 y:Int -- ρ1 ] -- ρ) compose drop ;",
+      "firth.type.quotation-compose-mismatch",
+      "`compose` in `a` joins two quotations that do not fit: the first leaves ρ where the second takes ρ1.",
+      "`f g compose` runs `f` and then `g`"),
+    -- Its input and output rows differ, so it does more than read a value.
+    (": a (forall ρ ρ1 ρ2; ρ x:Int g:[ ρ1 b:Bool x:Int -- ρ2 b:Bool y:Int ] -- ρ y:Int) apply ;",
+      "firth.type.callback-changes-stack", "", "leaves the stack below those values to its caller"),
     (": a (forall ρ; ρ x:Int b:Bool -- ρ r:Int) locals { x b } { 1 b [ [ 2 ] ] [ [ dup ] ] if call prim + x prim + } ;",
       "firth.elaboration.untracked-local", "", "declare its type in the stack effect")]
   for (source, code, message, hint) in cases do

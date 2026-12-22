@@ -946,9 +946,11 @@ private def shortQuotationHint (long short : AType) : Option String :=
       | some (.rigid name) =>
           if taken.length < wanted.length then
             let count := wanted.length - taken.length
-            let names := " ".intercalate (["x", "y", "z"].take count)
-            let them := if count == 1 then "it" else "them"
-            some s!"That quotation runs on the stack {name}, because it runs a quotation this word was given, and it takes {plural count "value"} fewer than it has to: {if count == 1 then "that value" else "those values"} would lie between its inputs and {name}. Take {them} too, and leave {them} again, as in `[ locals \{ {names} } \{ … {names} } ]`."
+            -- The missing values lie below its own inputs, so all are named.
+            let all := if wanted.length ≤ 3 then ["x", "y", "z"].take wanted.length
+              else (List.range wanted.length).map fun index => s!"x{index + 1}"
+            let names := " ".intercalate all
+            some s!"That quotation runs on the stack {name}, because it runs a quotation this word was given, and it takes {plural count "value"} fewer than it has to: {if count == 1 then "that value" else "those values"} would lie between its inputs and {name}. Let it name everything it has to take and put it back first, as in `[ locals \{ {names} } \{ {names} … } ]`, where `…` is what it does now."
           else none
       | _ => none
   | _, _ => none
@@ -1446,8 +1448,11 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
   | "firth.name.unknown-primitive", _, _ =>
       (s!"`{at_}`{inWord} is not a primitive.", availablePrimitives)
   | "firth.type.quotation-compose-mismatch", some first, some second =>
-      let side (stack : List AType × Option Row) := if stack.1.isEmpty then "another stack" else renderValues stack.1
-      (s!"`{at_}`{inWord} joins two quotations that do not fit: the first leaves {side first} where the second takes {side second}.",
+      -- Where the values alone do not show the difference, the rows do.
+      let whole := first.1.isEmpty || second.1.isEmpty || (firstDifference first.1 second.1).isNone
+      let side (values : List AType) (stack : Option AStack) :=
+        if whole then (stack.map renderStack).getD "?" else renderValues values
+      (s!"`{at_}`{inWord} joins two quotations that do not fit: the first leaves {side first.1 diagnostic.expected} where the second takes {side second.1 diagnostic.actual}.",
         "`f g compose` runs `f` and then `g`, so what `f` leaves has to be what `g` takes.")
   | "firth.linearity.usage-mismatch", _, _ =>
       (s!"`{at_}`{inWord} copies or drops a value that must be used exactly once.",

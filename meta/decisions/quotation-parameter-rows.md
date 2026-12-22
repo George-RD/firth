@@ -72,8 +72,8 @@ and locals on the stack at that point.
    the declared type or from the body, so one returned by a parameter, by a
    literal quotation or by an `if` is run like any other. Where the two
    branches of an `if` leave quotations of different effects, that one's
-   effect is not known. A quotation that another one leaves is not wrapped as
-   in point 7: where it runs one the word was given, it has to take every
+   effect is not known. A quotation left by another is not wrapped as in point
+   7: if it runs a quotation the word was given, it has to take every
    value its declared type gives it (`todo.returned-quotation-inputs`).
 
 ## Consequences

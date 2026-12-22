@@ -315,6 +315,7 @@ private def runLeftTests : IO Unit := do
   let makes : Value := .quotation (.cons (.quotation (.cons (.lit (.int 1)) (.cons (.prim "+") .empty))) .empty) .many
   let one := "ρ x:Int f:[ x:Int -- y:Int ] -- ρ y:Int"
   let maker := "ρ f:[ -- g:[ x:Int -- y:Int ] ] -- ρ r:Int"
+  let linear := "ρ f:[ -- g:[ x:Int -- y:Int ]^linear ] -- ρ r:Int"
   let choice := "ρ x:Int c:Bool f:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ] -- ρ r:Int"
   for (effect, body, stack, expected) in
       -- A closure over `f`, made by a quotation given to `with`:
@@ -352,10 +353,42 @@ private def runLeftTests : IO Unit := do
         -- the 5 below its input to 6, with a local above both. 6 - (3 + 7).
         ("ρ x:Int -- ρ r:Int", "locals { x } { 5 [ swap 1 prim + swap ] mk locals { q } { x drop 3 q call x prim + prim - } }",
           [int 9, int 7], [int 9, int (-4)]),
+        -- A linear one that a parameter returns, used once: as a local, after
+        -- an `if`, and captured. 1 + 1, 5 + (1 + 1) and (3 + 1) + 1.
+        (linear, "locals { f } { f call locals { q } { 1 q call } }", [int 9, makes], [int 9, int 2]),
+        (linear, "locals { f } { true [ f call ] [ f call ] if locals { q } { 5 1 q call prim + } }",
+          [int 9, makes], [int 9, int 7]),
+        (linear, "locals { f } { f call locals { q } { 3 [ 1 prim + q call ] } call }", [int 9, makes], [int 9, int 5]),
         -- A returned quotation that returns one: 100 - (10 + 7 + 3).
         ("ρ x:Int -- ρ r:Int", "7 3 adder2 call 10 swap call prim -", [int 9, int 100], [int 9, int 80]) ] do
     let source := s!"{prelude}: f (forall ρ; {effect}) {body} ;"
     expectEq (← runWord source stack).1 expected s!"result of {body}"
+
+/-- The programs that the hint for a quotation taking too few values gives
+when it is applied word for word, each with its result. -/
+private def runShortQuotationHintTests : IO Unit := do
+  let prelude :=
+    ": with (forall ρ; ρ x:Int r:[ x:Int -- q:[ x:Int -- y:Int ] ] -- ρ y:Int) locals { x r } { x 6 r call call } ;\n"
+  let double : Value := .quotation (.cons (.lit (.int 2)) (.cons (.prim "*") .empty)) .many
+  let effect := "ρ c:Bool f:[ x:Int -- y:Int ] -- ρ b:Bool r:Int"
+  let bool (value : Bool) : Value := .literal (.bool value)
+  for (effect, before, after, stack, expected) in
+      -- `with` runs the quotation on its own `x`: 5.
+      [ ("ρ b:Int f:[ x:Int -- y:Int ] -- ρ y:Int", "locals { b f } { b [ drop [ b f call drop ] ] with }",
+          "locals { b f } { b [ drop [ locals { x } { x b f call drop } ] ] with }",
+          [int 9, int 5, double], [int 9, int 5]),
+        -- One that has an input of its own, above the one it lacks.
+        (effect, "locals { c f } { true 4 c [ [ f call ] ] [ [ swap prim not swap ] ] if call }",
+          "locals { c f } { true 4 c [ [ locals { x y } { x y f call } ] ] [ [ swap prim not swap ] ] if call }",
+          [int 9, bool true, double], [int 9, bool true, int 8]),
+        (effect, "locals { c f } { true 4 c [ [ f call ] ] [ [ swap prim not swap ] ] if call }",
+          "locals { c f } { true 4 c [ [ locals { x y } { x y f call } ] ] [ [ swap prim not swap ] ] if call }",
+          [int 9, bool false, double], [int 9, bool false, int 4]) ] do
+    let source (body : String) := s!"{prelude}: f (forall ρ; {effect}) {body} ;"
+    match elaborateWith agentConfig (source before) with
+    | .success .. => fail s!"accepted without the hint: {before}"
+    | _ => pure ()
+    expectEq (← runWord (source after) stack).1 expected s!"result of {after}"
 
 /-- The stack-operations warning counts what the author wrote. -/
 private def runWarningTests : IO Unit := do
@@ -377,5 +410,6 @@ def main : IO Unit := do
   runResultTests
   runReachTests
   runLeftTests
+  runShortQuotationHintTests
   runWarningTests
   IO.println "quotation tests passed"

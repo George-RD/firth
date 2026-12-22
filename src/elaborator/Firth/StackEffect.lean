@@ -431,8 +431,8 @@ private def callbackReason (span : Span) (declared expected actual : AType)
           (if unifies (pairs.forM fun (expected, actual) =>
             unifyType "" span .empty expected actual) then
             (if given.1.length ≤ takes.length then .elsewhere
-            else if (given.1.zip given.2).take (given.1.length - takes.length)
-                |>.all fun (taken, left) => taken.sameShown left then .reads
+            else if (stackValues actualInput).2 == (stackValues actualOutput).2 &&
+                ((given.1.zip given.2).take (given.1.length - takes.length)).all fun (taken, left) => taken.sameShown left then .reads
             else .below) else .types)
   | _, _, _ => none
 

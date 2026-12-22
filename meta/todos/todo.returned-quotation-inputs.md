@@ -6,9 +6,9 @@ created: 2026-12-22
 
 ## Goal
 
-A quotation that another quotation leaves, and that runs one the word was
-given, need not take every value its declared type gives it. Today this is
-refused with `firth.type.callback-mismatch`:
+A quotation left by another quotation need not take every value that its
+declared type gives it, even if it runs a quotation that the word was given.
+Today this is refused with `firth.type.callback-mismatch`:
 
 ```
 : with (forall ρ; ρ x:Int r:[ x:Int -- q:[ x:Int -- y:Int ] ] -- ρ y:Int)
@@ -28,11 +28,11 @@ Erasure lengthens a quotation given to a word directly
 Here the value does not exist until the outer quotation runs, so the outer
 quotation's body has to be erased against the type that is expected of it.
 
-The way out today is to name the value and leave it:
-`[ drop [ locals { x } { b f call drop x } ] ]`.
+The way out today is to name the value and put it back first:
+`[ drop [ locals { x } { x b f call drop } ] ]`.
 
 ## Acceptance criteria
 
-- `a` above is accepted; `5 [ 0 prim < ] a` leaves `6`.
+- `a` above is accepted; `5 [ 0 prim < ] a` leaves `5`.
 - So is an `if` with `[ [ b f call drop ] ]` and `[ [ drop 5 ] ]` as branches.
 - `check_locals_erasure.py --callbacks` generates both.

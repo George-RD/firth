@@ -184,17 +184,20 @@ after the `]`:
   each element to the `0`. It must leave that stack with the same types in
   the same places.
 - At a call, a quotation that takes or leaves other values is refused with
-  `firth.type.callback-mismatch`, which names the parameter. One that changes
-  the types below its inputs, like `[ prim + ] each` with no starting value, is
-  refused with `firth.type.callback-changes-stack`. One that uses
+  `firth.type.callback-mismatch`, which names the parameter. So is one that
+  needs a value below its inputs that is not there, like `[ prim + ] each` with
+  no starting value. One that changes the type of a value there, like
+  `0 xs [ drop 0 prim < ] each`, is refused with
+  `firth.type.callback-changes-stack`. One that uses
   only some of the values fits when what it leaves alone is what the word
   expects back: `[ ]` fits `f:[ x:Int -- y:Int ]`.
 - An output quotation runs on any stack. If it runs a quotation the word was
   given, as `f g compose` does, it runs only on the word's row, so write the
   row: `h:[ ρ x:Int -- ρ y:Int ]`.
-- A quotation that another quotation leaves, and that runs one the word was
-  given, has to take every value its declared type gives it. Name a value it
-  does not need, and leave it: `[ drop [ locals { x } { b f call drop x } ] ]`.
+- A quotation left by another quotation has to take every value its declared
+  type gives it if it runs a quotation that the word was given. Name the ones
+  it does not need and put them back first:
+  `[ drop [ locals { x } { x b f call drop } ] ]`.
 - A returned quotation held in a local is checked for one stack. To run it
   twice with another value below it the second time, pass it to a word that
   declares it as an input: `1 q call 2 q call` is refused.

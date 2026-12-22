@@ -137,10 +137,10 @@ word was given with one that takes or leaves another number of values costs a
 few steps more in the same way, when the result runs. So does an `if` whose
 branches reach to different depths when the shallower one runs such a
 quotation, and a word given one that takes fewer values than it declares.
-One limit: a quotation that another one leaves, and that runs a quotation the
-word was given, has to take every value its declared type gives it. Where it
-does not need one, let it name the value and leave it, as in
-`[ drop [ locals { x } { b f call drop x } ] ]`
+One limit: a quotation left by another quotation has to take every value its
+declared type gives it if it runs a quotation that the word was given. Let it
+name the ones it does not need and put them back first, as in
+`[ drop [ locals { x } { x b f call drop } ] ]`
 (`todo.returned-quotation-inputs`).
 
 ## Sequences
