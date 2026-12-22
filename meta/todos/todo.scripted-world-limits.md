@@ -12,7 +12,8 @@ A `firth test` case can give a program an input of the size real programs meet.
 A case runs through one `vm-run` request, and the VM reads at most 1 MiB
 (`MAX_INPUT_BYTES`), program and world together. So no executor is compared
 with another on a larger world, and a larger input must be tried with `firth
-run`, which uses the VM alone. Row R2 of `docs/roadmap.md` names these limits.
+run`, which uses the VM alone. Row R2 of `docs/roadmap.md` names these limits,
+and the first of the list below keeps the row open.
 
 The run is bounded too, however small the world:
 

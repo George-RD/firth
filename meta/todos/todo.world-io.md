@@ -61,7 +61,7 @@ was refused by the compiler, and `World` could not be reached from source.
 ## Progress
 
 The work landed in five stages. What they left open is now in
-`todo.real-host-limits`, `todo.scripted-world-size`,
+`todo.real-host-limits`, `todo.scripted-world-limits`,
 `todo.compiler-linear-captures`, `todo.firth-command` and
 `todo.program-fault-location`.
 
