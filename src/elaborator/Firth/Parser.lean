@@ -507,6 +507,11 @@ is the next stack item, so `( a:Int Bool -- )` is still an unnamed `Bool`. -/
 private def nullaryTypes : List String :=
   ["Int", "Bool", "Unit", "Text", "World", "Handle", "Bytes"]
 
+/-- Whether `name` is capitalised as a type's name is, in its last part when
+it is qualified: `Item`, `inv.Item`. -/
+private def capitalised (name : String) : Bool :=
+  ((name.splitOn ".").getLastD name).front.isUpper
+
 /-- Whether the token at `p` starts a type argument: a `(`, a `[`, which
 starts a quotation type, or a capitalised name not followed by `:`, which would make it the next item's label. Any
 capitalised name is read as an argument, so that `Seq Foo` is refused as a
@@ -514,7 +519,7 @@ type rather than as stray text. -/
 private def startsTypeArgument (p : Parser) : Bool :=
   match current p with
   | some t => match t.kind with
-    | .identifier name => name.front.isUpper && !(current (bump p)).any (isSymbol ":")
+    | .identifier name => capitalised name && !(current (bump p)).any (isSymbol ":")
     | .symbol "(" | .symbol "[" => true
     | _ => false
   | none => false
@@ -1026,12 +1031,12 @@ private partial def parseItem (p : Parser) (outer : List String := []) : Except 
             | some next =>
                 if next.kind == .identifier "match" && (opensArms (bump after) ||
                     -- `V match { }`: no sequence is empty, so this is a match with no arms.
-                    (n.front.isUpper && (current (bump after)).any (isSymbol "{") &&
+                    (capitalised n && (current (bump after)).any (isSymbol "{") &&
                       (current (bump (bump after))).any (isSymbol "}"))) then
                   parseArms (bump (bump after)) { name := n, span := s } (mkSpan s.start next.span.stop) outer []
                 else if n.endsWith ".match" && opensArms after then
                   .error (err "firth.syntax.match-without-type" s .grammar none (some ((n.dropEnd 6).toString)))
-                else if n.front.isUpper && opensArms after then
+                else if capitalised n && opensArms after then
                   .error (err "firth.syntax.record-literal" (mkSpan s.start next.span.stop) .grammar none (some n))
                 else .ok (.word n s, after)
             | none => .ok (.word n s, after)

@@ -165,6 +165,7 @@ private def refusals : List Refusal :=
     ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ) Item ;", "firth.name.type-as-word", "Item", ["`Item.pack`"]⟩,
     ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ n:Int) locals { i } { i.id } ;", "firth.name.field-of-local", "i.id", ["`i Item.id`"]⟩,
     ⟨item ++ ": f (forall ρ; ρ -- ρ i:Item) Item { id 1 } ;", "firth.syntax.record-literal", "Item {", ["`Item.pack`"]⟩,
+    ⟨"vocab inv { " ++ item ++ "} : f (forall ρ; ρ -- ρ i:inv.Item) inv.Item { id 1 } ;", "firth.syntax.record-literal", "inv.Item {", ["`inv.Item.pack`"]⟩,
     -- Types in stack effects.
     ⟨option ++ ": f (forall ρ; ρ o:Option -- ρ) drop ;", "firth.type.unknown-type", "Option", ["another number of arguments"]⟩,
     ⟨option ++ ": f (forall ρ; ρ o:Option World -- ρ) drop ;", "firth.type.unknown-type", "Option World", ["not data"]⟩,
@@ -373,7 +374,10 @@ private def runLoweringTests : IO Unit := do
         "record Tx { a:Int } : f (forall ρ; ρ t:Tx -- ρ n:Int) Tx.a ;",
         -- A permutation of the parameters reaches two instances, not many.
         "variant Sw A B { stop turn:Sw B A } : f (forall ρ; ρ s:Sw Int Bool -- ρ) drop ;",
-        "vocab inv { record Item { qty:Int } } use inv as i; : f (forall ρ; ρ x:inv.Item -- ρ q:Int) i.Item.qty ;" ] do
+        "vocab inv { record Item { qty:Int } } use inv as i; : f (forall ρ; ρ x:inv.Item -- ρ q:Int) i.Item.qty ;",
+        -- A qualified type is an argument like any other, also through an alias.
+        "vocab inv { variant Option T { some:T none } record Item { x:Int } record Two { a:Option Item b:Option inv.Item c:Int } } : f (forall ρ; ρ o:inv.Option inv.Item n:Int -- ρ b:Int) drop inv.Option match { some { x } [ x inv.Item.x ] none [ 0 ] } ;",
+        "vocab inv { record Pair A B { a:A b:B } record Item { x:Int } } use inv as l; record Box { s:Seq l.Item p:l.Pair Int l.Item n:Int } : f (forall ρ; ρ s:Seq inv.Item p:l.Pair l.Item Int -- ρ) drop drop ;" ] do
     let _ ← programsOf text
   -- A file with only types is a library.
   expectEq (← programsOf item) [] "a file of types"
