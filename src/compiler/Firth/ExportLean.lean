@@ -302,7 +302,7 @@ def main (args : List String) : IO UInt32 := do
   | sourcePath :: moduleName :: instances =>
       -- The source and the files it imports.
       let (root, relative) := sourceLocation sourcePath
-      let (main, files) ← Firth.Agent.Sources.load root relative
+      let { main, files, .. } ← Firth.Agent.Sources.load root relative
       match exportModule sourcePath main.text moduleName files main.path instances with
       | .ok text =>
           IO.print text

@@ -268,7 +268,7 @@ jobs:
           (cd src/runtime/vm && cargo build --release --locked)
       - name: Run the cases of calc's library words
         run: |
-          for cases in checked decimal table; do
+          for cases in checked table; do
             .lake/build/bin/firth test "examples/tools/calc/lib/$cases.cases.json"
           done
       - name: Run the cases of calc

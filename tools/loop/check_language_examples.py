@@ -130,6 +130,35 @@ def main() -> int:
                 gate.fail("exhausted execution did not fail through the CLI")
             if report["cases"][2]["status"] != "passed":
                 gate.fail("the suite skipped its final case after failures")
+        # A suite whose program names a library file wrongly is refused as `check`
+        # refuses it: with what the loader said of the library it read, not of
+        # the files the suite froze.
+        with tempfile.TemporaryDirectory(prefix="firth-suite-library-") as directory:
+            workspace = Path(directory)
+            (workspace / "lib").mkdir()
+            for word in ("one", "two"):
+                (workspace / "lib" / f"{word}.firth").write_text(
+                    f"export {word};\n: {word} ( -- n:Int ) 1;\n", encoding="utf-8")
+            for name, imports, wanted in (
+                ("relative", 'import "lib/one.firth";', ("firth.name.import-library", 'Write `import "std:one.firth";`')),
+                ("misnamed", 'import "std:one.firth"; import "std:three.firth";',
+                 ("firth.name.import-not-found", "Its files are `std:one.firth`, `std:two.firth`.")),
+            ):
+                source = workspace / f"{name}.firth"
+                source.write_text(f"{imports}\n: main ( -- n:Int ) one;\n", encoding="utf-8")
+                suite = workspace / f"{name}.tests.json"
+                suite.write_text(json.dumps({"schema": "firth.tests.v1", "source": source.name, "cases": [
+                    {"name": name, "entry": "main", "stack": [], "expected_stack": [1]}]}), encoding="utf-8")
+                for command in (["check", str(source)], ["test", str(suite)]):
+                    process = subprocess.run(
+                        [sys.executable, str(gate.ROOT / "tools/loop/firth_run.py"), *command,
+                         "--stdlib", str(workspace / "lib")],
+                        cwd=workspace, text=True, capture_output=True, timeout=120, check=False)
+                    report = process.stdout if command[0] == "test" else process.stderr
+                    error = json.loads(report)
+                    error = error["cases"][0].get("error", "") if command[0] == "test" else error["error"]
+                    if process.returncode != 1 or not all(part in error for part in wanted):
+                        gate.fail(f"{command[0]} of a {name} library import: exit {process.returncode}, {error}")
         print(json.dumps({"status": "ok", "successful_cases": results,
                           "refused_cases": 7, "documented_cli_commands": 3, "saved_suite_cases": 6}, sort_keys=True))
         return 0

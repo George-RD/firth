@@ -390,6 +390,7 @@ def main() -> int:
                     "source_path:string",
                     "source_text:string",
                     "files:array (optional; the files the root imports)",
+                    "library:object (optional; what import errors say of the standard library: its files, and paths that reach one)",
                     "instances:array (optional; instances of generic words to return besides those the program uses)",
                     "language_version:string",
                     "gamma_version:string",

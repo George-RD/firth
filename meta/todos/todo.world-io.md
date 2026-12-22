@@ -106,7 +106,7 @@ The work lands in five stages; this todo stays open until the last.
     file beside the case file.
   - `firth build`, which would write the image `firth run` makes, is in
     `todo.firth-command`.
-  - `todo.program-fault-location`, `todo.library-search-path`.
+  - `todo.program-fault-location`.
 - IO-5, the differential comparison: `src/diffharness/worlds.py` generates
   programs that use the `World`, runs each over a scripted world on the
   reference, both VM executors and the Lean target semantics, and compares the

@@ -74,9 +74,16 @@ structure ParseError where
   the other files the error is about, as source paths. The file that
   defines a name for `firth.name.not-exported` and
   `firth.name.duplicate-canonical`, the refused file for
-  `firth.name.import-failed`, and the files around the cycle, starting and
-  ending with this one, for `firth.name.import-cycle`. Empty otherwise. -/
+  `firth.name.import-failed`, the files around the cycle, starting and
+  ending with this one, for `firth.name.import-cycle`, the `std:` path of the
+  file for `firth.name.import-library`, the path looked for in
+  `firth.name.import-not-found`, and after it, or alone in
+  `firth.name.import-path`, the standard library's files when the import was
+  written with `std:`. Empty otherwise. -/
   files : List String := []
+  /-- For `firth.name.not-exported`: the words that file does export, by
+  canonical key. Empty otherwise. -/
+  exports : List String := []
   deriving Repr, BEq
 
 structure Located (α : Type) where
