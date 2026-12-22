@@ -213,8 +213,8 @@ class LiveAgreement(unittest.TestCase):
 
     def test_the_runner_refuses_a_digest_it_cannot_reproduce(self) -> None:
         import subprocess
-        request = {"request_id": "p", "gamma_version": "0.14", "fuel": 10, "initial_stack": [],
-                   "image": {"image_version": 1, "gamma_version": 14},
+        request = {"request_id": "p", "gamma_version": "0.15", "fuel": 10, "initial_stack": [],
+                   "image": {"image_version": 1, "gamma_version": 15},
                    "target_program": {"format_version": 1, "entry": "w", "words": [{
                        "name": "w", "erased_word_type": "(--)", "code": [],
                        "body_digest": "00" * 32, "kernel_evidence_digest": "00" * 32,
@@ -290,7 +290,10 @@ class LiveAgreement(unittest.TestCase):
             return {"request_id": "p", "gamma_version": gate.GAMMA_VERSION, "fuel": 10,
                     "initial_stack": [],
                     "image": {"image_version": 1, "gamma_version": gate.TARGET_GAMMA_VERSION},
-                    "target_program": {"format_version": 1, "entry": "w", "words": [{
+                    "target_program": {"format_version": 1, "entry": "w", "types": [
+                        {"name": "Box", "cases": [
+                            {"name": "none", "fields": []},
+                            {"name": "some", "fields": [{"name": "v", "type": "Int"}]}]}], "words": [{
                         "name": "w", "erased_word_type": "(--)",
                         "code": [{"op": "push-quote", "quotation": quotation}, {"op": "call"}],
                         "body_digest": digest, "kernel_evidence_digest": digest,
@@ -301,15 +304,27 @@ class LiveAgreement(unittest.TestCase):
                     bytes([4, tag, len(payload)]) + payload)
 
         row = {"element": "Seq(Int)"}
-        # Each value with its type tag, type and data: 6, then 4 for a sequence
-        # and 0 for `Int`, 1 for `Bool`, then lengths and zigzag integers.
+
+        def boxes(*items: object, element: str = "@Box") -> dict:
+            return data("seq", list(items), element=element)
+
+        # Each value with its type tag, type and data: 6, then 4 for a sequence,
+        # 0 for `Int`, 1 for `Bool` and 5 and a name for a declared type, then
+        # lengths, the index of a case and zigzag integers.
         good = [("Int", data("seq-int", [3]), bytes([6, 4, 0, 1, 6]), 1),
                 ("Bool", data("seq-bool", [True, False]), bytes([6, 4, 1, 2, 1, 0]), 2),
-                ("Seq(Int)", data("seq", [[1], []], **row), bytes([6, 4, 4, 0, 2, 1, 2, 0]), 2)]
+                ("Seq(Int)", data("seq", [[1], []], **row), bytes([6, 4, 4, 0, 2, 1, 2, 0]), 2),
+                ("@Box", boxes({"none": {}}, {"some": {"v": 3}}, {"none": {}}),
+                 bytes([6, 4, 5, 3]) + b"Box" + bytes([3, 0, 1, 6, 0]), 3)]
         bad = [("Int", data("seq-int", [True]), b""), ("Seq(Int)", data("seq", [1], **row), b""),
                ("Seq(Int)", data("seq", [[1], [True]], **row), b""),
                ("Int", data("seq", [1], element="Int"), b""),
                ("Int", data("seq-int", [2**63]), b""),
+               ("@Box", boxes({"some": {"v": True}}), b""), ("@Box", boxes({"some": {}}), b""),
+               ("@Box", boxes({"none": {"v": 3}}), b""), ("@Box", boxes({"many": {}}), b""),
+               ("@Box", boxes({"none": {}, "some": {"v": 3}}), b""), ("@Box", boxes({}), b""),
+               ("@Box", boxes({"some": {"v": 2**63}}), b""),
+               ("@Box", boxes(element="@Bax"), b""),
                ("Int", *tagged(2, bytes(8))), ("Bool", *tagged(3, bytes([2])))]
         for command in ([str(BINARIES[0])], [str(gate.VM_BINARY), "vm-run"]):
             for element, capture, encoded, *length in [*good, *bad]:
@@ -323,6 +338,43 @@ class LiveAgreement(unittest.TestCase):
                     else:
                         self.assertEqual(done.returncode, 1, done.stdout)
                         self.assertNotIn("digest", done.stderr + done.stdout)
+            # A key at a type the program does not declare is one the registry
+            # does not have: a trap where it runs, as for any other such key.
+            encoded = bytes([6, 4, 5, 3]) + b"Box" + bytes([0])
+            with self.subTest(command=command[0], capture="@Bax"):
+                done = subprocess.run(command, input=json.dumps(request("@Bax", boxes(), encoded)),
+                                      text=True, capture_output=True, check=False,
+                                      timeout=gate.ADAPTER_TIMEOUT_SECONDS)
+                self.assertEqual(json.loads(done.stdout)["trap"], "unknown-primitive")
+
+    def test_the_runners_hold_a_value_deeper_than_the_main_stack(self) -> None:
+        """`same` of `examples/kernel/trees.json` builds two chains of 30,000
+        links and compares them. Each link is a level, and the Lean functions
+        over a value recurse into it, so the runners need the stack of
+        `Firth.onLargeStack`: on the 8 MiB of the main thread this overflows."""
+        program = json.loads((gate.ROOT / "examples/kernel/trees.json").read_text(encoding="utf-8"))
+        types = gate.declared_types(program)
+        stack = [literal(30000)]
+        with tempfile.TemporaryDirectory() as directory:
+            def run(command: list[str], request: dict) -> dict:
+                return gate.adapter(command, {"request_id": "p", "gamma_version": gate.GAMMA_VERSION, **request},
+                                    Path(directory), "deep")
+
+            compiled = run([str(gate.LEAN_BIN / "firthCompile")], {
+                "entry": "same", "checked_words": program["checked_words"], **types,
+                "erased_word_types": program["erased_word_types"], "target_version": gate.TARGET_VERSION})
+            words = {word["name"]: {key: word[key] for key in ("checking_state", "proof_state", "program")}
+                     for word in program["checked_words"]}
+            results = [
+                run([str(BINARIES[0])], {
+                    "target_program": compiled["target_program"], "initial_stack": stack, "fuel": gate.MAX_FUEL,
+                    "image": {"image_version": 1, "gamma_version": gate.TARGET_GAMMA_VERSION}}),
+                run([str(gate.LEAN_BIN / "firthReferenceRun")], {
+                    "checked_kernel": {**words["same"], "gamma_version": gate.GAMMA_VERSION}, **types,
+                    "initial_stack": stack, "dictionary": words, "fuel": gate.MAX_FUEL})]
+        for result in results:
+            self.assertEqual(result["status"], "success")
+            self.assertEqual(result["stack"], [{"kind": "literal", "literal": {"type": "bool", "value": True}}])
 
     def test_the_runner_refuses_every_other_registry(self) -> None:
         import subprocess
@@ -344,8 +396,8 @@ class LiveAgreement(unittest.TestCase):
         # The request is good but for the version planted in it below.
         self.assertEqual(run(sent[0]).returncode, 0)
         for field, versions, reason in (
-                ("request", ("0.9", "0.10", "0.11", "0.12", "0.13", "0.15"), "unsupported gamma version"),
-                ("image", (9, 10, 11, 12, 13, 15), "unsupported target registry version")):
+                ("request", ("0.9", "0.10", "0.11", "0.12", "0.13", "0.14", "0.16"), "unsupported gamma version"),
+                ("image", (9, 10, 11, 12, 13, 14, 16), "unsupported target registry version")):
             for version in versions:
                 request = json.loads(json.dumps(sent[0]))
                 (request if field == "request" else request["image"])["gamma_version"] = version
@@ -405,9 +457,9 @@ class LiveAgreement(unittest.TestCase):
         kept = {"states": [{**world, "stdout": "written"}]}
         for name, (subcode, words) in cases.items():
             request = {
-                "request_id": name, "gamma_version": "0.14", "fuel": 100000,
+                "request_id": name, "gamma_version": "0.15", "fuel": 100000,
                 "initial_stack": [], "world": world,
-                "image": {"image_version": 1, "gamma_version": 14},
+                "image": {"image_version": 1, "gamma_version": 15},
                 "target_program": {"format_version": 1, "entry": "main", "words": [{
                     "name": word,
                     "erased_word_type": "(forallρ;ρ,v0:World^linear--ρ,v0:World^linear)",

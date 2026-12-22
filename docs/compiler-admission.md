@@ -67,8 +67,16 @@ A data type is bounded in the same way: the type in a primitive's name nests
 at most 32 deep and the type of a literal 33, and the compiler reports
 `firth.compile.type-too-deep` past either, for a request as for a program
 lowered directly.
+A program that declares types carries them in the request's optional member
+`types`, and the compiler refuses a set that breaks a rule of
+`dec.declared-data`, and a key, a literal or a word type that names a type the
+set does not have. It writes the set to the image sorted by name. With a bound
+source the member must be what the source declares.
+A value of a recursive type can nest deeper than its type: a literal nests at
+most 256 levels, a sequence counting one and a value of a declared type two,
+and the compiler reports `firth.compile.target-bound-exceeded` past that.
 Separately, the `vm-run` JSON transport bounds request nesting at
-`3 * 32 + 8 + 33 + 2` levels, the 33 for a literal's own nesting and the 2 for
+`3 * 32 + 8 + 256 + 2` levels, the 256 for a literal's own nesting and the 2 for
 a text in it that is not UTF-8 (`{"bytes": [...]}`), chosen so that it admits
 every structure the decoder admits. A
 quotation nested beyond the decoder's 32 levels is therefore refused by

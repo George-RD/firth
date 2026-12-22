@@ -92,10 +92,12 @@ function from the one to the other; the stack below its operands is not its
 concern and is returned unchanged (`PrimitiveSpec`).
 
 `Γ` declares the many base types that are data types, and the linear
-`World`. The data types are `Int`, `Bool`, `Unit`, `Text` and `Seq T` for any
-data type `T` (`dec.generic-sequences`). A data value is a finite tree: an
-integer, a boolean, the unit, a text, or a sequence, which is a type `T` and
-the items it holds. The sequence has the type `Seq T` when every item has the
+`World`. The data types are `Int`, `Bool`, `Unit`, `Text`, `Seq T` for any
+data type `T` (`dec.generic-sequences`) and `@N` for a declared type `N`
+(`dec.declared-data`). A data value is a finite tree: an
+integer, a boolean, the unit, a text, a sequence, which is a type `T` and
+the items it holds, or a node, which is a declared type, the index of one of
+its cases and a value for each field of that case. The sequence has the type `Seq T` when every item has the
 type `T`, and otherwise it has none (`Literal.wellTyped`); it says its `T`
 itself, so the empty sequences of two types are two values. A literal is `lit
 c` for any data value `c` that has a type.
@@ -110,6 +112,19 @@ neither has a successor unless `0 ≤ i < length xs`. `xs v seq.push[T]` is
 `xs` followed by `v`. `xs s e seq.slice[T]` has the items from index `s` up to
 but not including `e`, and no successor unless `0 ≤ s ≤ e ≤ length xs`. `xs
 ys seq.concat[T]` has the items of `xs` followed by those of `ys`.
+
+`Γ` is a function of the types a program declares (`standardGamma decls`; the
+one of a program that declares none is `standardGamma []`). A declaration is a
+name and its cases, a case a name and its fields, a field a name and a data
+type. It has no parameters: each instance of a generic type is a declared type
+of its own, such as `Pair(Int,Text)`. A type may name itself. A node has the
+type `@N` when `N` is declared, has the case, and each field has the type
+declared for it. For a declared `N` with a case `c` whose fields have the types
+`F₀ … Fₙ` there are these primitives. `node.make[N,c] : F₀ … Fₙ → @N` makes the
+value, `node.case[N] : @N → Int` gives the index of its case, `node.get[N,c,i] :
+@N → Fᵢ` gives field `i`, and `node.put[N,c,i] : @N Fᵢ → @N` replaces it. The
+last two have no successor on a value of another case than `c`. A program tells
+the cases apart with `node.case` and `if`; no atom was added for it.
 
 A `Text` value is a sequence of bytes, each from 0 to 255; it need
 not be UTF-8, and it is always `many`. Its literals are `lit c` for any byte
@@ -142,7 +157,8 @@ re-proved for the new `Γ`. The keys likewise changed only how `Γ` names and
 states its primitives; progress, preservation and the linearity theorems are
 proved for it once, for each of the two shapes of primitive, over data values
 and over the `World` (`Primitives.lean`, `PrimitiveSafety.lean`,
-`Linearity.lean`). The sequences of any type changed `Γ` alone in the same way.
+`Linearity.lean`). The sequences of any type changed `Γ` alone in the same way, and so did the
+declared types: the theorems hold for `standardGamma decls` at every `decls`.
 
 A `World` value carries the state of the outside it stands for: the standard
 input not yet read, the program's arguments, the files, and every byte

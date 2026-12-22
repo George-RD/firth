@@ -93,6 +93,24 @@ def maxInstructions : Nat := 4096
 /-- The deepest quotation nesting the VM decodes. -/
 def maxNesting : Nat := 32
 
+/-- The deepest nesting of a data value the VM decodes (`MAX_VALUE_NESTING`). -/
+def maxValueNesting : Nat := 256
+
+mutual
+
+/-- How deep a data value nests, as the VM counts it: a sequence is one level
+and a value of a declared type two, as in the JSON of a value. -/
+def literalNesting : Firth.Interpreter.Literal → Nat
+  | .int _ | .bool _ | .unit | .text _ => 0
+  | .seq _ items => 1 + itemsNesting items
+  | .node _ _ fields => 2 + itemsNesting fields
+
+def itemsNesting : List Firth.Interpreter.Literal → Nat
+  | [] => 0
+  | item :: items => max (literalNesting item) (itemsNesting items)
+
+end
+
 mutual
 
 /-- Every quotation at every depth pairs each capture with exactly one
@@ -144,6 +162,10 @@ termination_by 2 * sizeOf code
 def valueViolation (value : Value) (depth : Nat) : Option String :=
   match value with
   | .quotation body captures _ => quotationViolation body captures (depth + 1)
+  | .data literal =>
+      if literalNesting literal > maxValueNesting then
+        some s!"a literal nests {literalNesting literal} levels deep, past the target bound of {maxValueNesting}"
+      else none
   | _ => none
 termination_by 2 * sizeOf value
 
@@ -338,7 +360,7 @@ def canonicalDictionary (words : List WordEntry) : ByteArray := Id.run do
 of the target primitive registry (`GAMMA_VERSION` in the VM). -/
 def formatVersion : Nat := 1
 def imageVersion : Nat := 1
-def registryVersion : Nat := 14
+def registryVersion : Nat := 15
 
 /-- The declarations of an image (§7), sorted by name: how many, then each type's
 name and cases, each case's name and fields, and each field's name and type.

@@ -588,9 +588,10 @@ class Executor:
                 reference = call("reference", {"checked_kernel": {
                     **dictionary["main"], "gamma_version": gate.GAMMA_VERSION},
                     "initial_stack": initial, "dictionary": dictionary,
-                    "gamma_version": gate.GAMMA_VERSION, "fuel": case.fuel})
+                    "gamma_version": gate.GAMMA_VERSION, "fuel": case.fuel, **gate.declared_types(elaboration)})
                 compilation = call("compile", {"entry": "main", "checked_words": elaboration["checked_words"],
                     "erased_word_types": elaboration["erased_word_types"],
+                    **gate.declared_types(elaboration),
                     "gamma_version": gate.GAMMA_VERSION, "target_version": gate.TARGET_VERSION,
                     "source": {"source_path": "case.firth", "source_text": case.source,
                                "language_version": gate.LANGUAGE_VERSION}})

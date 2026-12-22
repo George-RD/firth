@@ -21,7 +21,7 @@ fn adapter_request(entry: &str, code: &str, fuel: u64) -> String {
     request.push_str("\",\"refinement_evidence_digest\":\"");
     request.push_str(&evidence);
     request.push_str("\",\"generation\":0}]},\"initial_stack\":[],\"image\":{\"image_version\":1,");
-    request.push_str("\"gamma_version\":14},\"gamma_version\":\"0.14\",\"fuel\":");
+    request.push_str("\"gamma_version\":15},\"gamma_version\":\"0.15\",\"fuel\":");
     request.push_str(&fuel.to_string());
     request.push('}');
     request
@@ -251,10 +251,11 @@ fn a_request_outside_the_schema_is_refused_rather_than_repaired() {
     // against: "0.9" and 9 are the registry before the reference ran checked
     // 64-bit integers, "0.10" and 10 the last with `makeWorld`, "0.11" and 11
     // the last without the I/O primitives, "0.12" and 12 the one with flat
-    // names, "0.13" and 13 the last with only sequences of integers and booleans.
-    for version in ["0.9", "0.10", "0.11", "0.12", "0.13", "0.15"] {
+    // names, "0.13" and 13 the last with only sequences of integers and booleans,
+    // "0.14" and 14 the last without declared types.
+    for version in ["0.9", "0.10", "0.11", "0.12", "0.13", "0.14", "0.16"] {
         let stated = alloc::format!("\"gamma_version\":\"{version}\"");
-        let error = vm_run(&base.replace("\"gamma_version\":\"0.14\"", &stated))
+        let error = vm_run(&base.replace("\"gamma_version\":\"0.15\"", &stated))
             .expect_err("another gamma version");
         assert_eq!(error.code, "unsupported-gamma", "{version}");
         assert_eq!(
@@ -262,9 +263,9 @@ fn a_request_outside_the_schema_is_refused_rather_than_repaired() {
             "{version}"
         );
     }
-    for version in [9, 10, 11, 12, 13, 15] {
+    for version in [9, 10, 11, 12, 13, 14, 16] {
         let stated = alloc::format!("\"gamma_version\":{version}}}");
-        let error = vm_run(&base.replace("\"gamma_version\":14}", &stated))
+        let error = vm_run(&base.replace("\"gamma_version\":15}", &stated))
             .expect_err("another image gamma version");
         assert_eq!(error.code, "unsupported-gamma", "{version}");
         assert_eq!(

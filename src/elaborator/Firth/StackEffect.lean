@@ -722,8 +722,12 @@ def dataAType : Firth.Interpreter.DataType → AType
   | .seq element => .seq (dataAType element)
   | .named name => .con name [] .many
 
-def defaultLiteralType (literal : Firth.Interpreter.Literal) : Option AType :=
-  if literal.wellTyped [] then some (dataAType literal.dataType) else none
+/-- The type of a literal in a program that declares the types `decls`. -/
+def literalTypeUnder (decls : Firth.Interpreter.Decls) (literal : Firth.Interpreter.Literal) :
+    Option AType :=
+  if literal.wellTyped decls then some (dataAType literal.dataType) else none
+
+def defaultLiteralType : Firth.Interpreter.Literal → Option AType := literalTypeUnder []
 
 private def algorithmicUsage : Firth.Interpreter.Usage → AUsage
   | .many => .many

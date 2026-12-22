@@ -55,7 +55,7 @@ def contract_tables() -> dict[str, object]:
     }
     return {
         "gamma": {
-            "version": "0.14",
+            "version": "0.15",
             "primitives": ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "io.read-line", "io.read-all", "io.write-out", "io.write-err", "io.arg-count", "io.arg", "io.read-file", "io.write-file"],
             "primitive": {name: {"effect": "declared"} for name in ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "io.read-line", "io.read-all", "io.write-out", "io.write-err", "io.arg-count", "io.arg", "io.read-file", "io.write-file"]},
         },
@@ -372,6 +372,8 @@ class ExecutionWiringTests(unittest.TestCase):
         self.assertNotIn("'kind'", message)
         self.assertEqual(self.gate.firth_type({"kind": "base", "name": "World", "usage": "linear"}),
                          "World^linear")
+        self.assertEqual(self.gate.firth_type({"kind": "base", "name": "Seq(Seq(Int))", "usage": "many"}),
+                         "Seq (Seq Int)")
 
     def test_two_missing_stacks_do_not_count_as_agreement(self) -> None:
         reference, target = self.observations()
@@ -515,7 +517,7 @@ class ExecutionWiringTests(unittest.TestCase):
                 self.gate.validate_portable_stack([{"kind": "literal", "literal": literal}], "result")
 
     def test_an_empty_array_takes_the_declared_type(self) -> None:
-        item = {"kind": "base", "name": "Seq (Seq Text)", "usage": "many"}
+        item = {"kind": "base", "name": "Seq(Seq(Text))", "usage": "many"}
         elaboration = {"erased_word_types": [
             {"word": "w", "type": {"input": {"row": None, "items": [item]}}}]}
         stack = self.gate.initial_values([[[]]])

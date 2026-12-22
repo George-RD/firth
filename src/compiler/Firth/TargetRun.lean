@@ -1,4 +1,5 @@
 import Lean.Data.Json
+import Firth.LargeStack
 import agent.Firth.Agent.JsonMembers
 import agent.Firth.Agent.DataJson
 import agent.Firth.Agent.WorldJson
@@ -45,7 +46,7 @@ open Firth.Compiler.Target
 open Firth.Compiler.TargetSemantics
 
 /-- The `gamma_version` the request states, as the VM's adapter checks it. -/
-def gammaVersion : String := "0.14"
+def gammaVersion : String := "0.15"
 
 /-- The target registry version (`GAMMA_VERSION` in the VM). -/
 def targetGammaVersion : Nat := Target.registryVersion
@@ -483,7 +484,7 @@ def errorJson (message : String) : String :=
   (jsonObject [("status", "error"), ("error", message)]).compress
 
 /-- The executable entry point: one request on stdin, one response on stdout. -/
-def main (args : List String) : IO Unit := do
+def main (args : List String) : IO Unit := Firth.onLargeStack do
   if !args.isEmpty then throw <| IO.userError "firthTargetRun accepts stdin JSON only"
   let input ← (← IO.getStdin).readToEnd
   match runRequest input with

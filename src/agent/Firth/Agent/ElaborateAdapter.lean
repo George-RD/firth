@@ -36,7 +36,7 @@ open Firth.Elaborator.StackEffect
 def languageVersion : String := "0.1"
 
 /-- The `Gamma` version this adapter speaks. -/
-def gammaVersion : String := "0.14"
+def gammaVersion : String := "0.15"
 
 private def err (message : String) : Except String α := .error message
 
@@ -199,10 +199,11 @@ def gammaTyping : Env :=
 
 /-- `gammaTyping` for a kernel program, which may also name a key no source
 name stands for, by its spelling (`seq.at[Text]`). The compiler rechecks
-kernel programs with it, so it types every key of `standardGamma` at the
-types the program declares. -/
+kernel programs with it, so it types every key of `standardGamma`, and a
+literal, at the types the program declares. -/
 def kernelTyping (decls : Firth.Interpreter.Decls) : Env :=
   { gammaTyping with
+    literal := literalTypeUnder decls
     primitive := fun name => (gammaTyping.primitive name).orElse fun _ =>
       ((Firth.Interpreter.PrimKey.parse name).bind
         (Firth.Interpreter.standardGamma decls).primitive).map specScheme }

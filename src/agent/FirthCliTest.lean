@@ -1246,7 +1246,7 @@ private def commands (counter : IO.Ref Nat) : IO Unit := do
       fun text => (help.stdout.splitOn text).length > 1) help.stdout
   let _ ← expectRun counter "--help" ["--help"] 0
   let _ ← expectRun counter "--version" ["--version"] 0
-    (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.14, target 0.1)\n")
+    (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.15, target 0.1)\n")
   let _ ← expectRun counter "no command" [] 64 (stdout := some "")
   let _ ← expectRun counter "unknown command" ["build", "x.firth"] 64 (stdout := some "")
   let _ ← expectRun counter "unknown option" ["check", "--stack", "[]", "x.firth"] 64 (stdout := some "")
@@ -1783,7 +1783,8 @@ private def dataValues (counter : IO.Ref Nat) : IO Unit := do
 source text can name yet: each case compiled, run on the three executors and
 compared with the result written by hand in the file. Planted: an expected
 result with one value changed, and a program that takes a text out of rows,
-which the compiler's recheck must refuse. -/
+which the compiler's recheck must refuse, as it must one that takes the left of
+a tree that may be a leaf for its integer. -/
 private def kernelExamples (counter : IO.Ref Nat) : IO Unit := do
   let vm ← findVm none
   let root ← checkoutRoot
@@ -1792,15 +1793,21 @@ private def kernelExamples (counter : IO.Ref Nat) : IO Unit := do
       ("checked_words", (member program "checked_words").getD .null),
       ("erased_word_types", (member program "erased_word_types").getD .null),
       ("gamma_version", .str Pipeline.gammaVersion), ("target_version", .str Pipeline.targetVersion)]
+    let request := match member program "types" with
+      | some types => request.setObjVal! "types" types
+      | none => request
     IO.ofExcept (Compiler.Compile.runRequest request.compress >>= Json.parse)
   for (file, count, key, wrongKey, planted) in
       [("rows", 9, "seq.at[Seq(Int)]", "seq.at[Text]", "[[9,2,3],[1,2,4]]"),
-       ("texts", 7, "seq.at[Text]", "seq.at[Int]", "[\"zz\",\"abc\"]")] do
+       ("texts", 7, "seq.at[Text]", "seq.at[Int]", "[\"zz\",\"abc\"]"),
+       ("trees", 12, "node.get[Tree,0,0]", "node.get[Tree,1,0]",
+        "[{\"branch\":{\"left\":{\"leaf\":{\"value\":9}},\"right\":{\"leaf\":{\"value\":2}}}},{\"leaf\":{\"value\":1}}]")] do
     let text ← IO.FS.readFile (root / "examples" / "kernel" / s!"{file}.json")
     let program ← IO.ofExcept (Json.parse text)
     let cases := ((member program "cases").bind asArray?).getD []
     expectThat counter s!"kernel example {file}: {count} cases" (cases.length == count)
     let dictionary ← Pipeline.checkedDictionary program
+    let decls ← IO.ofExcept (Pipeline.declaredTypes program)
     for case in cases do
       let some entry := (member case "entry").bind asStr? | throw <| IO.userError s!"{file}: no entry"
       let given := (member case "stack").getD .null
@@ -1813,12 +1820,12 @@ private def kernelExamples (counter : IO.Ref Nat) : IO Unit := do
       let request := Pipeline.vmRequest compiled stack defaultFuel "unit"
       let vmRun ← Pipeline.runVm vm request "unit"
       let target ← Pipeline.runTarget request "unit"
-      let reference ← Pipeline.runReference dictionary entry stack defaultFuel "unit"
+      let reference ← Pipeline.runReference dictionary entry stack defaultFuel "unit" (decls := decls)
       let judged (expect : Cases.Expectation) : Outcome × String :=
-        match classify vmRun target reference name defaultFuel with
+        match classify vmRun target reference name defaultFuel (decls := decls) with
         | .agreed agreement =>
             let outcome := judge { name, source := "", entry, stack := given, world := none,
-                                   fuel := defaultFuel, expect } agreement
+                                   fuel := defaultFuel, expect } agreement decls
             (outcome, match outcome with | .passed detail | .failed detail => detail | _ => "")
         | .disagreed reason | .unsupported reason | .exhausted reason => (.toolFailure reason, reason)
       let (outcome, detail) := judged expect
@@ -1840,7 +1847,7 @@ private def kernelExamples (counter : IO.Ref Nat) : IO Unit := do
       ((member refused "compile_error").bind (member · "code") == some (.str "firth.compile.typecheck-failed"))
       refused.compress
 
-def main : IO UInt32 := do
+def main : IO UInt32 := Firth.onLargeStack do
   let counter ← failures
   dataValues counter
   kernelExamples counter

@@ -149,7 +149,7 @@
   {"word": "kept", "type":
    {"row_variables": ["ρ"],
     "input": {"row": "ρ", "items": []},
-    "output": {"row": "ρ", "items": [{"kind": "base", "name": "Seq(Int)", "usage": "many"}, {"kind": "base", "name": "Seq Int", "usage": "many"}]}}},
+    "output": {"row": "ρ", "items": [{"kind": "base", "name": "Seq(Int)", "usage": "many"}, {"kind": "base", "name": "Seq(Int)", "usage": "many"}]}}},
   {"word": "row-at", "type":
    {"row_variables": ["ρ"],
     "input": {"row": "ρ", "items": [{"kind": "base", "name": "Int", "usage": "many"}]},

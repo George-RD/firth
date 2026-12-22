@@ -1,4 +1,5 @@
 import Lean.Data.Json
+import Firth.LargeStack
 import FirthReferenceRun
 import agent.Firth.Agent.JsonMembers
 import compiler.Firth.Lowering
@@ -42,7 +43,7 @@ open Lean
 open Firth.Compiler
 
 /-- The language `Gamma` version this adapter speaks. -/
-def gammaVersion : String := "0.14"
+def gammaVersion : String := "0.15"
 
 /-- The target contract version this adapter compiles to. -/
 def targetVersion : String := "0.1"
@@ -620,7 +621,7 @@ def errorJson (message : String) : String :=
   obj [("status", quote "error"), ("error", quote message)]
 
 /-- The executable entry point: one request on stdin, one response on stdout. -/
-def main (args : List String) : IO Unit := do
+def main (args : List String) : IO Unit := Firth.onLargeStack do
   if !args.isEmpty then throw <| IO.userError "firthCompile accepts stdin JSON only"
   let input ← (← IO.getStdin).readToEnd
   match runRequest input with

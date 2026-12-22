@@ -1,4 +1,5 @@
 import Lean.Data.Json
+import Firth.LargeStack
 import agent.Firth.Cli.Compare
 import agent.Firth.Cli.Pipeline
 import agent.Firth.Cli.Render
@@ -369,7 +370,8 @@ def startingStack (elaboration : Json) (entry : String) (text : String) : CliM (
   if let .error error := checkValues json then stop exitUsage s!"--stack: {error}"
   match startingValues elaboration entry json with
   | .ok values => pure values
-  | .error error => stop exitUsage error
+  -- A value of the wrong form, as `checkValues` reports one.
+  | .error error => stop exitUsage (if error.startsWith "initial stack: " then s!"--stack: {error}" else error)
 
 private def entryCheck (elaboration : Json) (entry : String) : Except String Unit :=
   let (words, generic) := sourceWords elaboration
@@ -784,7 +786,7 @@ def statusOf (args : List String) : IO UInt32 := do
 /-- Runs the command, flushes standard output and exits with its status.
 `runVm` leaves no thread or pipe behind, so the exit (which flushes every
 open stream) has nothing to wait on. -/
-def main (args : List String) : IO UInt32 := do
+def main (args : List String) : IO UInt32 := Firth.onLargeStack do
   let status ← statusOf args
   -- Anything still buffered is flushed here, where a failure can be seen,
   -- rather than lost at exit.

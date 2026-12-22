@@ -1,5 +1,5 @@
 pub const FORMAT_VERSION: u16 = 1;
-pub const GAMMA_VERSION: u64 = 14;
+pub const GAMMA_VERSION: u64 = 15;
 /// The registry tag of an opaque linear value. No primitive takes or makes
 /// one: it is the value the rules for linear values other than the `World`
 /// are stated and tested with.
