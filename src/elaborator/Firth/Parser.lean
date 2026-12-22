@@ -615,7 +615,7 @@ private def parseType (bound : List String) (p₀ : Parser) : Except ParseError 
 
 private def parseStackItem (p : Parser) (bound : List String) : Except ParseError (StackItem × Parser) :=
   match current p with
-  | some { kind := .symbol "[", span } => 
+  | some { kind := .symbol "[", span } =>
       unnamedQuotationType bound { kind := .symbol "[", span } p >>= fun _ => expected p "name"
   | _ =>
   match takeIdent p with
