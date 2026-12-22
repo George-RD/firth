@@ -84,14 +84,22 @@ The work lands in five stages; this todo stays open until the last.
   the eight primitives. `ValRel` relates a `World` to one with the same state,
   and `compileWords_correct` and `TargetHolds` cover a run that holds a
   `World`, except one that quotes it (`todo.compiler-linear-captures`) or, in
-  an untyped program, copies or discards it (`typed_no_world_copy`).
+  a program the kernel does not type, copies or discards it
+  (`typed_no_world_copy`).
   `io_agree` proves each primitive agrees with the reference's delta. IO-4
   adds them to `surfacePrimitives` and must then extend `prim_agree` with
-  `io_prim_agree`; the proof does not build until it does.
+  `io_prim_agree`; the proof does not build until it does. IO-4 also adds a
+  planted I/O miscompile of a whole image (standard error for standard
+  output), which cannot be stated while no source name lowers to an I/O
+  primitive.
 - IO-4, open: source names, `send`, `Handle` and `Bytes`, the entry
   convention of `firth run` and `firth test`, and the examples. Until then no
   source program and no reference-runner request can name an I/O primitive.
-- IO-5, open: the differential comparison on scripted worlds.
+- IO-5, open: the differential comparison on scripted worlds. The Lean target
+  runner and the VM differ in one known case: when `if` faults because a branch
+  captured the `World`, the VM's `world_observation` holds the state and the
+  Lean runner's is empty. Only an ill-typed image reaches it. The comparison
+  either excludes it by name or the Lean fault keeps the branches.
 
 - The linearity theorems reach the I/O primitives under `defaultGamma`'s names
   only (`todo.linearity-contract-registries`).

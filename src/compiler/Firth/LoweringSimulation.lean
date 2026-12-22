@@ -27,9 +27,13 @@ interpreter's run does with it (`WorldRun`; false of any `S` without one):
   allow and the target refuses. This excepts the second part only, and no
   typed program does it (`typed_no_world_copy` in `LoweringWorlds.lean`).
 * `WorldCaptureAt`: it quotes the `World`. The quotation is linear, and
-  `ValRel` relates `many` quotations only, so both parts except it. Typed
-  programs do this whenever a branch or a loop body closes over the `World`,
-  so this is a real gap: `todo.compiler-linear-captures`.
+  `ValRel` relates `many` quotations only, so both parts except it. A
+  typed program can do this, so it is a real gap
+  (`todo.compiler-linear-captures`): in source, a `World` named as a local and
+  used inside a quotation run by `call` or `dip`, or an explicit `quote`. An
+  `if` branch, and so the body of a recursive loop, cannot capture the
+  `World`, because the typing asks for `many` branches and the target faults
+  on a linear one. It takes the `World` from the stack, which is covered.
 
 The interpreter runs under `int64Gamma`, the reference runner's registry,
 which faults wherever the target traps on an integer result outside i64, the

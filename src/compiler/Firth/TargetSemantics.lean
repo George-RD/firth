@@ -609,7 +609,10 @@ end
 
 /-- The state of every `World` a machine still holds: on its stack, in a
 frame's captures, or saved by a `DIP`. A run that starts with one `World` and
-stops on a trap may hold it in any of the three. -/
+stops on a trap may hold it in any of the three. There is one exception: an
+`IF` that faults because a branch captured the `World` has already taken both
+branches off the stack, so the state is not found here, while the VM still
+reports it. Only an image no typed program compiles to does this. -/
 def machineWorlds (machine : Machine) : List Firth.World.State :=
   stackWorlds machine.stack ++ machine.frames.flatMap fun frame =>
     stackWorlds frame.captures ++ match frame.exit with
