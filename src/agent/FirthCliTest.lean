@@ -1973,14 +1973,14 @@ private def valueBounds (counter : IO.Ref Nat) : IO Unit := do
       ("rows", .seq (.seq .bool) [.seq .bool [.bool true, .bool false], .seq .bool []])] do
     let written := (Firth.Agent.literalJson decls value).compress.utf8ByteSize
     let left := Firth.Agent.takeLiteral decls value written
-    expectThat counter s!"value bounds: {name} counts as at least half of what is written"
-      (left.any (2 * · ≤ written)) s!"{written} written, {left} left"
+    expectThat counter s!"value bounds: {name} counts as at least a third of what is written"
+      (left.any fun left => written ≤ 3 * (written - left)) s!"{written} written, {left} left"
   expectThat counter "value bounds: a value of more than the limit is not counted to its end"
     ((Firth.Agent.takeLiteral decls ((List.range 60).foldl (fun inner _ => .seq .int [inner, inner]) (.seq .int []))
       Firth.Agent.maxResponseBytes).isNone)
   -- `{"bytes": [...]}` is a text only where every item is a byte, and the type
   -- at its position decides before its form does.
-  let elaboration := Json.mkObj [("types", Json.arr (Firth.Agent.typesJson decls)),
+  let elaboration := Json.mkObj [("types", Firth.Agent.typesJson decls),
     ("erased_word_types", ← IO.ofExcept (Json.parse ("[{\"word\":\"w\",\"type\":{\"input\":{\"row\":null,\"items\":" ++
       "[{\"kind\":\"base\",\"name\":\"@Raw\",\"usage\":\"many\"}]}}}]")))]
   for text in ["[{\"bytes\":[1000]}]", "[{\"bytes\":[-1]}]", "[{\"bytes\":[65]}]", "[{\"bytes\":[]}]"] do

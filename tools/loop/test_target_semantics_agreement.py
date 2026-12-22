@@ -349,9 +349,9 @@ class LiveAgreement(unittest.TestCase):
 
     def test_the_runners_hold_a_value_as_deep_as_the_fuel_allows(self) -> None:
         """A word that wraps a value in thousands of nodes and calls itself makes
-        nearly a level a step, 999,750 of them within the largest budget. The
-        Lean functions over a value recurse into it, which the 1 GiB that Lean
-        gives the thread of `main` holds and 8 MiB does not."""
+        nearly a level a step, up to the largest budget. The Lean
+        functions over a value recurse into it, which the 1 GiB that Lean gives the thread
+        of `main` holds and 8 MiB does not."""
         def item(kind: str) -> dict:
             return {"row_variables": ["r"], "output": {"row": "r", "items": [chain]},
                     "input": {"row": "r", "items": [chain] if kind == "grow" else []}}
@@ -360,16 +360,19 @@ class LiveAgreement(unittest.TestCase):
             return ([{"kind": "prim", "name": f"node.make[Chain,{case}]"}] * times
                     + [{"kind": "word", "name": "grow"}])
 
-        # Two steps for `main`, then one call for each 4000 links.
-        GROW = 4000
-        calls, last = divmod(gate.MAX_FUEL - 2, GROW + 1)
+        # `main` first does nothing for nearly as many steps as a trace has,
+        # since the stack of each is in the answer. Then it makes the end and calls
+        # `grow`, which makes 4000 links for each call.
+        GROW, IDLE = 4000, 4092
+        calls, last = divmod(gate.MAX_FUEL - IDLE - 2, GROW + 1)
         links = calls * GROW + last
-        self.assertEqual(links, 999_749)
+        self.assertEqual(links, 995_658)
+        nothing = [{"kind": "lit", "value": {"type": "int", "value": 0}}, {"kind": "drop"}] * (IDLE // 2)
         chain = {"kind": "base", "name": "@Chain", "usage": "many"}
         types = [{"name": "Chain", "cases": [
             {"name": "end", "fields": []}, {"name": "link", "fields": [{"name": "next", "type": "@Chain"}]}]}]
         checked = {"checking_state": "checked", "proof_state": "available"}
-        words = {"main": {**checked, "program": make(0)}, "grow": {**checked, "program": make(1, GROW)}}
+        words = {"main": {**checked, "program": nothing + make(0)}, "grow": {**checked, "program": make(1, GROW)}}
         common = {"request_id": "p", "gamma_version": gate.GAMMA_VERSION}
         with tempfile.TemporaryDirectory() as directory:
             compiled = gate.adapter([str(gate.LEAN_BIN / "firthCompile")], {
@@ -403,6 +406,7 @@ class LiveAgreement(unittest.TestCase):
         row = {"row": "r", "items": [{"kind": "base", "name": item, "usage": "many"}]}
         checked = {"checking_state": "checked", "proof_state": "available", "program": program}
         common = {"request_id": "p", "gamma_version": gate.GAMMA_VERSION}
+        fuel = {"fuel": 100_000}
         compiled = gate.adapter([str(gate.LEAN_BIN / "firthCompile")], {
             **common, "entry": "main", "target_version": gate.TARGET_VERSION, "types": types,
             "checked_words": [{"name": "main", **checked}],
@@ -416,12 +420,12 @@ class LiveAgreement(unittest.TestCase):
                   "dictionary": {}, "types": types}
         answers = []
         for name, command, request in (
-                ("VM", [str(gate.VM_BINARY), "vm-run"], target),
+                ("VM", [str(gate.VM_BINARY), "vm-run"], {**target, **fuel}),
                 ("production", [str(gate.VM_BINARY), "vm-run"], {**target, "executor": "production"}),
-                ("target", [str(BINARIES[0])], target),
-                ("reference", [str(gate.LEAN_BIN / "firthReferenceRun")], kernel)):
+                ("target", [str(BINARIES[0])], {**target, **fuel}),
+                ("reference", [str(gate.LEAN_BIN / "firthReferenceRun")], {**kernel, **fuel})):
             done = subprocess.run(command, input=json.dumps({
-                **common, **request, "initial_stack": stack, "fuel": 100_000}),
+                **common, "initial_stack": stack, **request}),
                 text=True, capture_output=True, check=False, timeout=gate.ADAPTER_TIMEOUT_SECONDS)
             answers.append((name, done.returncode, done.stdout + done.stderr))
         return answers
@@ -457,13 +461,14 @@ class LiveAgreement(unittest.TestCase):
         steps make a tree of 2^40 leaves out of 40 shared ones."""
         tree = [{"name": "Tree", "cases": [{"name": "leaf", "fields": []}, {"name": "two", "fields": [
             {"name": "a", "type": "@Tree"}, {"name": "b", "type": "@Tree"}]}]}]
-        text = [{"kind": "lit", "value": {"type": "text", "value": "a" * 100_000}}]
+        box = [{"name": "Box", "cases": [{"name": "box", "fields": [{"name": "text", "type": "Text"}]}]}]
+        text = [{"kind": "lit", "value": {"type": "node", "name": "Box", "value": {"text": "a" * 100_000}}}]
         dup = {"kind": "dup"}
         leaf, two = ({"kind": "prim", "name": f"node.make[Tree,{case}]"} for case in (0, 1))
         with tempfile.TemporaryDirectory() as directory:
             for label, types, program, item, outputs, status in (
-                    ("20 texts", self.CHAIN, text + [dup] * 19, "Text", 20, 0),
-                    ("700 texts", self.CHAIN, text + [dup] * 699, "Text", 700, 1),
+                    ("20 texts", box, text + [dup] * 19, "@Box", 20, 0),
+                    ("700 texts", box, text + [dup] * 699, "@Box", 700, 1),
                     ("a tree", tree, [leaf] + [dup, two] * 40, "@Tree", 1, 1)):
                 for name, found, output in self.hosts(directory, types, program, [], item, outputs):
                     with self.subTest(program=label, executor=name):
@@ -475,7 +480,8 @@ class LiveAgreement(unittest.TestCase):
     def test_neither_host_takes_types_out_of_order(self) -> None:
         import subprocess
         types = [{"name": name, "cases": [{"name": "c", "fields": []}]} for name in ("A", "B")]
-        digest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        # Of one zero byte, the code of a word with no instruction.
+        digest = "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
         for command in ([str(BINARIES[0])], [str(gate.VM_BINARY), "vm-run"]):
             for order, status in ((types, 0), (types[::-1], 1)):
                 request = {"request_id": "p", "gamma_version": gate.GAMMA_VERSION, "fuel": 10,

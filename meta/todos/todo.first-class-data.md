@@ -86,7 +86,7 @@ In this step a data value holds no quotation and no linear value
   examples (`examples/kernel/trees.json`). A value of a recursive type may be
   deep: the VM drops, compares, encodes and renders a list of a million nodes
   without native recursion (`src/runtime/vm/src/tests_nodes.rs`), and the Lean
-  runners hold one of 999,749, about as many as a run within `MAX_FUEL` can
+  runners hold one of 995,658, about as many as a run within `MAX_FUEL` can
   build (`tools/loop/test_target_semantics_agreement.py`).
   Open:
   - Source text has no name yet for a declared type, for a sequence type other
