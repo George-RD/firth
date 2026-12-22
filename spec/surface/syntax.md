@@ -603,7 +603,8 @@ or local expansion.
 The linter reports `LOCAL_DEPTH` when a local block declares more than four
 names, and `STACK_JUGGLE` when a body, outside its quotations, has more than
 four stack operations (`dup`, `drop`, `swap`, `dip`) in a row as written; how a
-local's value is moved does not count. It reports `LOCAL_HIDES_WORD` at a local
+local's value is moved does not count (`dec.stack-juggle-as-written`).
+Splitting the word is recommended for both. It reports `LOCAL_HIDES_WORD` at a local
 with the name of a word that the body could otherwise call by that name, and
 names the word's file and line. These are warnings, not typing rules.
 
