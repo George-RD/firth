@@ -683,7 +683,6 @@ impl ProdMachine<'_> {
                 self.copied_bytes = self.copied_bytes.saturating_add(bytes);
             }
         }
-        let world = (self.world.observation.len(), self.world.active);
         self.scratch.clear();
         let mut taken = core::mem::take(&mut self.scratch);
         for slot in self.stack.drain(base..) {
@@ -692,10 +691,7 @@ impl ProdMachine<'_> {
                 slot => Slot::Value(self.code.export(slot)),
             });
         }
-        let mut context = PrimitiveContext {
-            stack: &mut taken,
-            world: &mut self.world,
-        };
+        let mut context = PrimitiveContext { stack: &mut taken };
         let result = (definition.handler)(&mut context).map_err(|error| match error {
             VmError::StackFault
             | VmError::TypeFault
@@ -711,8 +707,6 @@ impl ProdMachine<'_> {
             }
         });
         if let Err(error) = result {
-            self.world.observation.truncate(world.0);
-            self.world.active = world.1;
             self.stack.append(&mut self.undo);
             taken.clear();
             self.scratch = taken;

@@ -963,7 +963,7 @@ private def commands (counter : IO.Ref Nat) : IO Unit := do
       fun text => (help.stdout.splitOn text).length > 1) help.stdout
   let _ ← expectRun counter "--help" ["--help"] 0
   let _ ← expectRun counter "--version" ["--version"] 0
-    (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.10, target 0.1)\n")
+    (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.11, target 0.1)\n")
   let _ ← expectRun counter "no command" [] 64 (stdout := some "")
   let _ ← expectRun counter "unknown command" ["build", "x.firth"] 64 (stdout := some "")
   let _ ← expectRun counter "unknown option" ["check", "--stack", "[]", "x.firth"] 64 (stdout := some "")
@@ -1024,7 +1024,7 @@ private def classification (counter : IO.Ref Nat) : IO Unit := do
     |>.setObjVal! "stack" (.arr #[quotation])
   expectThat counter "classify: a VM that traps with a quotation on its stack, where the others finish, is a disagreement"
     (classify vmQuoted target reference "unit" defaultFuel matches .disagreed _)
-  let world := reference.setObjVal! "world_observation" (Json.mkObj [("ids", .arr #[(1 : Json)])])
+  let world := reference.setObjVal! "world_observation" (Json.mkObj [("states", .arr #[(1 : Json)])])
   expectThat counter "classify: a non-pure reference world is a disagreement"
     (classify vm target world "unit" defaultFuel matches .disagreed _)
   let vmExhausted := vm.setObjVal! "status" (.str "trap") |>.setObjVal! "trap" (.str "fuel-exhausted")

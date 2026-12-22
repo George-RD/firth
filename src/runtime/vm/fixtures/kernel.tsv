@@ -24,4 +24,3 @@ text-eq||-|pushv:primitive:4:61,pushv:primitive:4:61,prim:"textEq"|terminal|true
 text-lt||-|pushv:primitive:4:7f,pushv:primitive:4:80,prim:"textLt"|terminal|true|3|-|3
 text-to-bytes||-|pushv:primitive:4:00ff,prim:"textToBytes"|terminal|primitive:2:0000000000000000ff00000000000000|2|-|2
 text-from-bytes||-|pushv:primitive:2:68000000000000006900000000000000,prim:"textFromBytes"|terminal|primitive:4:6869|2|-|2
-world||-|prim:"makeWorld",prim:"consumeWorld"|terminal||2|-|2

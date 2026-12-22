@@ -9,9 +9,10 @@ abbrev Ownerships := List OwnershipId
 
 The plain interpreter intentionally has no runtime ownership identity.  The
 following mutually recursive syntax is therefore a proof-only execution
-instrument: tags identify linear occurrences, while a world's payload remains
-separate from its tag.  This distinction is important because the executable
-`makeWorldDelta` always returns payload `0`.
+instrument: tags identify linear occurrences, while a world's state remains
+separate from its tag.  The distinction is what lets an I/O primitive change
+the state while the token stays the same one: the world it returns has the
+tag of the world it took.
 -/
 
 abbrev Tag := Nat
@@ -20,7 +21,7 @@ mutual
   inductive AValue where
     | literal (tag : Tag) (value : Literal)
     | quotation (tag : Tag) (body : AProgram) (usage : Usage)
-    | world (tag : Tag) (payloadId : Nat)
+    | world (tag : Tag) (state : Firth.World.State)
 
   inductive AAtom where
     | lit (value : Literal)
@@ -51,7 +52,7 @@ mutual
   def eraseValue : AValue → Value
     | .literal _ value => .literal value
     | .quotation _ body usage => .quotation (eraseProgram body) usage
-    | .world _ payloadId => .world payloadId
+    | .world _ state => .world state
 
   def eraseAtom : AAtom → Atom
     | .lit value => .lit value
@@ -496,10 +497,48 @@ inductive PrimitiveStackContract : Prim → AStack → AStack → Prop where
       PrimitiveStackContract "textFromBytes"
         (.literal seqTag (.intSeq values) :: rest)
         (.literal outputTag (.text bytes) :: rest)
-  | makeWorld {tag : Tag} {rest : AStack} :
-      PrimitiveStackContract "makeWorld" rest (.world tag 0 :: rest)
-  | consumeWorld {tag : Tag} {payload : Nat} {rest : AStack} :
-      PrimitiveStackContract "consumeWorld" (.world tag payload :: rest) rest
+  /- The I/O primitives: each returns the world with the tag it took, so the
+  token is moved, never made, copied or consumed. -/
+  | ioReadLine {tag lineTag okTag : Tag} {world : Firth.World.State} {rest : AStack} :
+      PrimitiveStackContract "ioReadLine" (.world tag world :: rest)
+        (.literal okTag (.bool world.readLine.2.2) ::
+          .literal lineTag (.text world.readLine.2.1) :: .world tag world.readLine.1 :: rest)
+  | ioReadAll {tag textTag : Tag} {world : Firth.World.State} {rest : AStack} :
+      PrimitiveStackContract "ioReadAll" (.world tag world :: rest)
+        (.literal textTag (.text world.readAll.2) :: .world tag world.readAll.1 :: rest)
+  | ioWriteOut {tag textTag : Tag} {world : Firth.World.State} {text : List UInt8}
+      {rest : AStack} :
+      PrimitiveStackContract "ioWriteOut"
+        (.literal textTag (.text text) :: .world tag world :: rest)
+        (.world tag (world.writeOut text) :: rest)
+  | ioWriteErr {tag textTag : Tag} {world : Firth.World.State} {text : List UInt8}
+      {rest : AStack} :
+      PrimitiveStackContract "ioWriteErr"
+        (.literal textTag (.text text) :: .world tag world :: rest)
+        (.world tag (world.writeErr text) :: rest)
+  | ioArgCount {tag countTag : Tag} {world : Firth.World.State} {count : Int} {rest : AStack}
+      (counted : world.argCount = some count) :
+      PrimitiveStackContract "ioArgCount" (.world tag world :: rest)
+        (.literal countTag (.int count) :: .world tag world :: rest)
+  | ioArg {tag indexTag argumentTag okTag : Tag} {world : Firth.World.State} {index : Int}
+      {rest : AStack} :
+      PrimitiveStackContract "ioArg"
+        (.literal indexTag (.int index) :: .world tag world :: rest)
+        (.literal okTag (.bool (world.arg index).2) ::
+          .literal argumentTag (.text (world.arg index).1) :: .world tag world :: rest)
+  | ioReadFile {tag nameTag contentsTag okTag : Tag} {world : Firth.World.State}
+      {name : List UInt8} {rest : AStack} :
+      PrimitiveStackContract "ioReadFile"
+        (.literal nameTag (.text name) :: .world tag world :: rest)
+        (.literal okTag (.bool (world.readFile name).2) ::
+          .literal contentsTag (.text (world.readFile name).1) :: .world tag world :: rest)
+  | ioWriteFile {tag nameTag contentsTag okTag : Tag} {world : Firth.World.State}
+      {name contents : List UInt8} {rest : AStack} :
+      PrimitiveStackContract "ioWriteFile"
+        (.literal contentsTag (.text contents) :: .literal nameTag (.text name) ::
+          .world tag world :: rest)
+        (.literal okTag (.bool (world.writeFile name contents).2) ::
+          .world tag (world.writeFile name contents).1 :: rest)
 
 structure PrimitiveTagContract
     (policy : PrimitiveOwnershipPolicy) (gamma : Gamma) (name : Prim)
@@ -2177,6 +2216,75 @@ theorem exact_once_of_terminating_empty_residue_all_born
     cases hlive
   · exact hconsumed
 
+theorem traceLast_mem {configs : List AConfig} {terminal : AConfig}
+    (hlast : TraceLast configs terminal) : terminal ∈ configs := by
+  induction hlast with
+  | single => exact List.mem_cons_self
+  | cons _ ih => exact List.mem_cons_of_mem _ ih
+
+/-- A tag that is live at the end of a trace was not consumed in it. -/
+theorem terminal_tag_not_consumed
+    {policy : PrimitiveOwnershipPolicy}
+    {start terminal : AConfig} {configs : List AConfig}
+    (hstart : InstrumentedWellFormedAt start)
+    (htrace : InstrumentedTrace policy gamma dictionary costs start configs)
+    (hlast : TraceLast configs terminal)
+    {tag : Tag} (hlive : tag ∈ taggedLinearTags terminal) :
+    tag ∉ traceConsumed (start :: configs) := by
+  induction configs generalizing start with
+  | nil => cases hlast
+  | cons after rest ih =>
+      have hownership := step_ownership_of_step hstart htrace.1
+      have hnext := instrumented_well_formed_preserved_of_step_ownership hstart htrace.1
+      intro hconsumed
+      simp only [traceConsumed, List.mem_append] at hconsumed
+      rcases hconsumed with hfirst | hlater
+      · have habsent := hownership.2.1 tag hfirst
+        have hlt := Nat.lt_of_lt_of_le (consumed_lt_frontier hstart hfirst) hownership.2.2.2.2
+        cases hlast with
+        | single => exact habsent hlive
+        | cons hlast =>
+            exact tag_absent_through_trace hnext htrace.2 hlt habsent terminal
+              (traceLast_mem hlast) hlive
+      · cases hlast with
+        | single => cases hlater
+        | cons hlast => exact ih hnext htrace.2 hlast hlater
+
+/-- Exact-once for a trace that ends with exactly one linear tag live, `world`.
+Every other linear value it ever held was consumed exactly once, and that one
+was not consumed at all. The use is a run that hands its `World` back on the
+stack, to which `exact_once_of_terminating_empty_residue` does not apply.
+
+Despite its name it does not assume that the run has terminated: `terminal` is
+the last configuration of the trace, whatever program it has left. The name is
+that of the case it is for. It does not cover a trace that ends with the
+`World` inside a linear quotation, as `quote` leaves it. The quotation has a
+tag of its own, so two are live there (`taggedLinearTagsValue`).
+
+It holds for any `gamma`, but a trace has a primitive step only where
+`PrimitiveStackContract` has the primitive's name, and that names them as
+`defaultGamma` does. Under `int64Gamma` it says nothing about a run that
+executes a primitive (`todo.linearity-contract-registries`). -/
+theorem exact_once_of_terminating_world_residue
+    {policy : PrimitiveOwnershipPolicy}
+    {start terminal : AConfig} {configs : List AConfig}
+    (hstart : InstrumentedWellFormedAt start)
+    (htrace : InstrumentedTrace policy gamma dictionary costs start configs)
+    (hlast : TraceLast configs terminal)
+    {world : Tag} (hresidue : taggedLinearTags terminal = [world]) :
+    (traceConsumed (start :: configs)).Nodup ∧
+      (∀ tag, tag ∈ bornTags start configs → tag ≠ world →
+        tag ∈ traceConsumed (start :: configs)) ∧
+      world ∉ traceConsumed (start :: configs) := by
+  refine ⟨finite_trace_at_most_once hstart htrace, ?_, ?_⟩
+  · intro tag hborn hother
+    rcases born_tag_survives_or_consumed hstart htrace hlast tag hborn with hlive | hconsumed
+    · rw [hresidue] at hlive
+      exact absurd (List.mem_singleton.mp hlive) hother
+    · exact hconsumed
+  · exact terminal_tag_not_consumed hstart htrace hlast
+      (by rw [hresidue]; exact List.mem_singleton.mpr rfl)
+
 def InfiniteInstrumentedTrace (policy : PrimitiveOwnershipPolicy) (gamma : Gamma)
     (dictionary : Dictionary)
     (costs : CostTable) (run : Nat → AConfig) : Prop :=
@@ -2192,14 +2300,14 @@ theorem divergence_may_leave_linear_live (policy : PrimitiveOwnershipPolicy) :
   let dictionary : Dictionary := fun name =>
     some entry
   let live : AConfig :=
-    { stack := [.world 0 7], program := .cons (.word "loop") .empty, nextTag := 1 }
+    { stack := [.world 0 default], program := .cons (.word "loop") .empty, nextTag := 1 }
   let run : Nat → AConfig := fun _ => live
   refine ⟨dictionary, run, ?_⟩
   constructor
   · intro n
     simp [run]
     refine InstrumentedStep.word (name := "loop")
-        (body := .cons (.word "loop") .empty) (stack := [.world 0 7])
+        (body := .cons (.word "loop") .empty) (stack := [.world 0 default])
         (rest := .empty) (nextTag := 1) (nextTag' := 1) ?_
     refine ⟨entry, ?_, ?_⟩
     · simp [dictionary, entry]

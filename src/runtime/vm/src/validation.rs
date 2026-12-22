@@ -206,10 +206,8 @@ fn run_primitive(
     validate_primitive_inputs(machine, definition, registry)?;
     let old_len = machine.stack.len();
     let old_stack = machine.stack.clone();
-    let old_world = machine.world.clone();
     let mut context = PrimitiveContext {
         stack: &mut machine.stack,
-        world: &mut machine.world,
     };
     let result = (definition.handler)(&mut context).map_err(|error| match error {
         VmError::StackFault
@@ -220,12 +218,10 @@ fn run_primitive(
     });
     if let Err(error) = result {
         machine.stack = old_stack;
-        machine.world = old_world;
         return Err(error);
     }
     if let Err(error) = validate_primitive_outputs(machine, definition, registry, old_len) {
         machine.stack = old_stack;
-        machine.world = old_world;
         return Err(error);
     }
     Ok(())

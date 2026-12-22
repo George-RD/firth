@@ -360,7 +360,7 @@ fn the_vm_run_cli_runs_a_production_request_without_a_trace() {
          \"body_digest\":\"{}\",\"kernel_evidence_digest\":\"{evidence}\",\
          \"refinement_evidence_digest\":\"{evidence}\",\"generation\":0}}]}},\
          \"initial_stack\":[{{\"kind\":\"literal\",\"literal\":{{\"type\":\"int\",\"value\":50000}}}}],\
-         \"image\":{{\"image_version\":1,\"gamma_version\":10}},\"gamma_version\":\"0.10\",\
+         \"image\":{{\"image_version\":1,\"gamma_version\":11}},\"gamma_version\":\"0.11\",\
          \"executor\":\"production\",\"limits\":{{\"frames\":100000}}}}",
         digest(code)
     );

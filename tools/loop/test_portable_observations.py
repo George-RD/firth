@@ -26,7 +26,7 @@ def literal(kind: str, value: object) -> dict:
 def observations() -> tuple[dict, dict]:
     shared = {"status": "success", "trap": None, "stack": [], "trace": []}
     reference = {**copy.deepcopy(shared), "cost": {"total": 0, "steps": 0},
-                 "world_observation": {"ids": []}}
+                 "world_observation": {"states": []}}
     target = {**copy.deepcopy(shared), "cost": {"total": 0, "kernel": 0, "steps": 0},
               "world_observation": {"bytes": [0]}}
     return reference, target
@@ -127,7 +127,7 @@ class PortableObservationTests(unittest.TestCase):
 
     def test_world_schemas_and_effects_are_checked_on_each_side(self) -> None:
         for index, values in (
-            (0, (None, [], {}, {"ids": None}, {"ids": [0]}, {"ids": [], "extra": 0})),
+            (0, (None, [], {}, {"states": None}, {"states": [0]}, {"states": [], "extra": 0})),
             (1, (None, [], {}, {"bytes": None}, {"bytes": []}, {"bytes": [1]},
                  {"bytes": [0, 0]}, {"bytes": ["0"]}, {"bytes": [0], "extra": 0})),
         ):

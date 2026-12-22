@@ -176,8 +176,6 @@ def main : IO Unit := do
     { stack := [], program := .cons (.lit (.text [0, 255])) (one (.prim "textToBytes")) }
   emit "text-from-bytes" "-" "2" emptyDictionary
     { stack := [], program := .cons (.lit (.intSeq [104, 105])) (one (.prim "textFromBytes")) }
-  emit "world" "-" "2" emptyDictionary
-    { stack := [], program := .cons (.prim "makeWorld") (one (.prim "consumeWorld")) }
 
 end Firth.Interpreter
 

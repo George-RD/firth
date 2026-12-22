@@ -12,7 +12,7 @@ represented as an `Option` in the unchecked interpreter. A primitive declared
 with `faults := true` (a sequence or text index read or replaced, a text
 slice whose range is out of order or past the end, a `Seq Int` element outside
 0 to 255 given to `text.from-bytes`, integer division and remainder on a
-zero divisor, or, under `int64Gamma`, a checked primitive whose result leaves
+zero divisor, a count of 2^63 or more arguments, or, under `int64Gamma`, a checked primitive whose result leaves
 the `i64` range, `text.len` included) is exempt from totality, so progress
 has exactly one exception: such a primitive faulting on its typed input.
 -/
@@ -348,6 +348,27 @@ theorem defaultGamma_text_pair {stack : Stack} {rest : StackType}
       obtain ⟨left, rfl⟩ := defaultGamma_text_literal literals leftType
       exact ⟨left, right, _, rfl, restType⟩
 
+omit literals in
+/-- A stack whose top is typed `World` holds a `World` there. -/
+theorem world_stack {stack : Stack} {rest : StackType}
+    (h : StackTyping gamma dictionary stack (.snoc rest (.base .world .linear))) :
+    ∃ world tail, stack = .world world :: tail ∧ StackTyping gamma dictionary tail rest := by
+  cases h with
+  | cons worldType tailType =>
+    cases worldType
+    exact ⟨_, _, rfl, tailType⟩
+
+theorem world_text_stack {stack : Stack} {rest : StackType}
+    (h : StackTyping gamma dictionary stack
+      (.snoc (.snoc rest (.base .world .linear)) (.base .text .many))) :
+    ∃ text world tail, stack = .literal (.text text) :: .world world :: tail ∧
+      StackTyping gamma dictionary tail rest := by
+  cases h with
+  | cons textType tailType =>
+    obtain ⟨text, rfl⟩ := defaultGamma_text_literal literals textType
+    obtain ⟨world, tail, rfl, belowType⟩ := world_stack tailType
+    exact ⟨text, world, tail, rfl, belowType⟩
+
 /-- A result literal pushed on the untouched rest of the stack. -/
 private theorem literal_stack {tail : Stack} {rest : StackType} (literal : Literal)
     (base : BaseType) (h : defaultGamma.literalType literal = some base)
@@ -571,15 +592,49 @@ theorem defaultGamma_specification_preserves {kernel : Prim} {specification : Pr
       | some bytes =>
         simp only [hbytes, Option.map_some, Option.some.injEq] at hdelta; subst hdelta
         exact literal_stack literals _ _ rfl tailType
-  · -- makeWorld
-    simp only [makeWorldDelta, Option.some.injEq] at hdelta; subst hdelta
-    exact .cons .world htyped
-  · -- consumeWorld
+  · -- ioReadLine
+    obtain ⟨world, tail, rfl, tailType⟩ := world_stack htyped
+    simp only [ioReadLineDelta, Option.some.injEq] at hdelta; subst hdelta
+    exact literal_stack literals _ _ rfl (literal_stack literals _ _ rfl (.cons .world tailType))
+  · -- ioReadAll
+    obtain ⟨world, tail, rfl, tailType⟩ := world_stack htyped
+    simp only [ioReadAllDelta, Option.some.injEq] at hdelta; subst hdelta
+    exact literal_stack literals _ _ rfl (.cons .world tailType)
+  · -- ioWriteOut
+    obtain ⟨text, world, tail, rfl, tailType⟩ := world_text_stack literals htyped
+    simp only [ioWriteOutDelta, Option.some.injEq] at hdelta; subst hdelta
+    exact .cons .world tailType
+  · -- ioWriteErr
+    obtain ⟨text, world, tail, rfl, tailType⟩ := world_text_stack literals htyped
+    simp only [ioWriteErrDelta, Option.some.injEq] at hdelta; subst hdelta
+    exact .cons .world tailType
+  · -- ioArgCount
+    obtain ⟨world, tail, rfl, tailType⟩ := world_stack htyped
+    simp only [ioArgCountDelta] at hdelta
+    cases hcount : world.argCount with
+    | none => simp [hcount] at hdelta
+    | some count =>
+      simp only [hcount, Option.map_some, Option.some.injEq] at hdelta; subst hdelta
+      exact literal_stack literals _ _ rfl (.cons .world tailType)
+  · -- ioArg
     cases htyped with
-    | cons worldType tailType =>
-      cases worldType
-      simp only [consumeWorldDelta, Option.some.injEq] at hdelta; subst hdelta
-      exact tailType
+    | cons indexType tailType =>
+      obtain ⟨index, rfl⟩ := defaultGamma_int_literal literals indexType
+      obtain ⟨world, tail, rfl, belowType⟩ := world_stack tailType
+      simp only [ioArgDelta, Option.some.injEq] at hdelta; subst hdelta
+      exact literal_stack literals _ _ rfl
+        (literal_stack literals _ _ rfl (.cons .world belowType))
+  · -- ioReadFile
+    obtain ⟨name, world, tail, rfl, tailType⟩ := world_text_stack literals htyped
+    simp only [ioReadFileDelta, Option.some.injEq] at hdelta; subst hdelta
+    exact literal_stack literals _ _ rfl (literal_stack literals _ _ rfl (.cons .world tailType))
+  · -- ioWriteFile
+    cases htyped with
+    | cons contentsType tailType =>
+      obtain ⟨contents, rfl⟩ := defaultGamma_text_literal literals contentsType
+      obtain ⟨name, world, tail, rfl, belowType⟩ := world_text_stack literals tailType
+      simp only [ioWriteFileDelta, Option.some.injEq] at hdelta; subst hdelta
+      exact literal_stack literals _ _ rfl (.cons .world belowType)
 
 /-- Every primitive of the shipped table not declared `faults := true` has a
 result on every instance of its declared input. -/
@@ -596,6 +651,8 @@ theorem defaultGamma_specification_total {kernel : Prim} {specification : Primit
     | (obtain ⟨l, r, tail, rfl, -⟩ := defaultGamma_int_pair literals htyped; exact ⟨_, rfl⟩)
     | (obtain ⟨l, r, tail, rfl, -⟩ := defaultGamma_bool_pair literals htyped; exact ⟨_, rfl⟩)
     | (obtain ⟨l, r, tail, rfl, -⟩ := defaultGamma_text_pair literals htyped; exact ⟨_, rfl⟩)
+    | (obtain ⟨world, tail, rfl, -⟩ := world_stack htyped; exact ⟨_, rfl⟩)
+    | (obtain ⟨text, world, tail, rfl, -⟩ := world_text_stack literals htyped; exact ⟨_, rfl⟩)
     | exact ⟨_, rfl⟩
     | (cases htyped with
        | cons valueType tailType =>
@@ -607,8 +664,19 @@ theorem defaultGamma_specification_total {kernel : Prim} {specification : Primit
            | (obtain ⟨bytes, rfl⟩ := defaultGamma_text_literal literals valueType
               exact ⟨_, rfl⟩)
            | (obtain ⟨value, rfl⟩ := defaultGamma_bool_literal literals valueType
-              exact ⟨_, rfl⟩)
-           | (cases valueType; exact ⟨_, rfl⟩))
+              exact ⟨_, rfl⟩))
+    | (-- ioArg
+       cases htyped with
+       | cons indexType tailType =>
+         obtain ⟨index, rfl⟩ := defaultGamma_int_literal literals indexType
+         obtain ⟨world, tail, rfl, -⟩ := world_stack tailType
+         exact ⟨_, rfl⟩)
+    | (-- ioWriteFile
+       cases htyped with
+       | cons contentsType tailType =>
+         obtain ⟨contents, rfl⟩ := defaultGamma_text_literal literals contentsType
+         obtain ⟨name, world, tail, rfl, -⟩ := world_text_stack literals tailType
+         exact ⟨_, rfl⟩)
     | (cases htyped with
        | cons valueType tailType =>
          cases tailType with
@@ -637,7 +705,8 @@ theorem defaultGamma_primitivesWellFormed (dictionary : Dictionary) :
 under a well-typed dictionary either has finished, steps to a configuration
 that is again well typed, or stops at a primitive declared `faults := true`:
 a sequence index out of range for `at` or `set`, a zero divisor, a text index
-or slice out of range, or a `Seq Int` element that is not a byte. No premise about primitives remains. -/
+or slice out of range, a `Seq Int` element that is not a byte, or 2^63 or more
+arguments to count. No premise about primitives remains. -/
 theorem defaultGamma_typeSafety (dictionary : Dictionary) (costs : CostTable)
     (dictionaryWellTyped : DictionaryWellTyped defaultGamma dictionary) {config : Config}
     (configTyping : TypedConfig defaultGamma dictionary config)
@@ -654,13 +723,15 @@ theorem defaultGamma_typeSafety (dictionary : Dictionary) (costs : CostTable)
   · exact .inr fault
 
 /-- The primitives that may fault are exactly the two sequence reads, the two
-sequence replacements, integer division and remainder, and the three text
-primitives that can be given an index, a range or a byte out of range. -/
+sequence replacements, integer division and remainder, the three text
+primitives that can be given an index, a range or a byte out of range, and the
+argument count, which refuses 2^63 or more. No other I/O primitive faults: a
+file that cannot be read or written and the end of input are results. -/
 theorem defaultGamma_faulting_primitives (name : Prim) (specification : PrimitiveSpec)
     (h : defaultGamma.primitive name = some specification) (faults : specification.faults = true) :
     name = "intSeqAt" ∨ name = "boolSeqAt" ∨ name = "intSeqSet" ∨ name = "boolSeqSet" ∨
       name = "divInt" ∨ name = "modInt" ∨ name = "textAt" ∨ name = "textSlice" ∨
-      name = "textFromBytes" := by
+      name = "textFromBytes" ∨ name = "ioArgCount" := by
   simp only [defaultGamma] at h
   split at h <;> cases h <;> simp_all
 

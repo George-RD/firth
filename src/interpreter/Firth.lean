@@ -1,3 +1,4 @@
+import Firth.World
 import Firth.Interpreter
 import Firth.OracleAdapter
 import Firth.Registries

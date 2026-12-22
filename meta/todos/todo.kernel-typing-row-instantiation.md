@@ -97,7 +97,9 @@ criterion. The todo stays open: the last criterion is for its own PR.
   quotation type, called under a deeper stack). The planted ill-typed programs `true 1 prim addInt`,
   `true 1 prim +`, `make-world dup` and `true inc` are refuted by proofs
   (`trueOneAddInt_untyped`, `trueOnePlus_untyped`, `makeWorldDup_untyped`,
-  `trueInc_untyped`). The (QUOTE) reading is settled by
+  `trueInc_untyped`). (Later, `dec.world-primitives` removed `makeWorld`;
+  `worldDup_untyped`, for `prim ioReadAll drop dup`, took the place of
+  `makeWorldDup_untyped`.) The (QUOTE) reading is settled by
   `dec.kernel-row-instantiation` and written into the specification's
   (QUOTE) as "for any Σ'".
 - Fault erratum: done in that PR, in sections 4, 5 and 6 of the
