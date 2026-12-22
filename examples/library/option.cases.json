@@ -1,8 +1,7 @@
 {
   "schema": "firth.cases.v1",
-  "comment": "Written by hand from the comments in ../option.firth.",
+  "comment": "Written by hand from the comments in stdlib/option.firth.",
   "source": "option.firth",
-  "root": "..",
   "cases": [
     {"entry": "or-else-text", "stack": [{"some": {"value": "pen"}}, "none"], "expect": ["pen"]},
     {"entry": "or-else-text", "stack": [{"none": {}}, "none"], "expect": ["none"]},

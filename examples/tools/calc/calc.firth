@@ -14,8 +14,10 @@
 \   so every rule that is still open ends there.
 \ - A byte that starts no token comes before both, wherever it is, so `reject`
 \   looks for one in the rest of the line.
+import "std:option.firth";
+import "std:result.firth";
+import "std:checked.firth";
 import "std:decimal.firth";
-import "lib/checked.firth";
 import "lib/table.firth";
 import "tokens.firth";
 
@@ -250,8 +252,10 @@ import "tokens.firth";
     -- ρ line:Text at:Seq Int value:Int)
   locals { line at sign }
   { line sign line at token-text prim text.concat decimal.parse
-    locals { value numeric fits }
-    { fits [ at advance ] [ at too-large reject ] if value } };
+    Result match {
+      ok { value } [ at advance value ]
+      \ A number token has digits only, so it can only be too large.
+      error { problem } [ at too-large reject 0 ] } };
 
 : variable
   (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
@@ -294,13 +298,12 @@ import "tokens.firth";
   (forall ρ; ρ left:Int right:Int kind:Int -- ρ value:Int fault:Int)
   locals { left right op }
   { right 0 prim = [ 0 division-by-zero ]
-    [ op '/' prim =
-      [ left right checked.quotient or-overflow ]
-      [ left right checked.remainder none ] if ] if };
+    [ left right op '/' prim = [ checked.quotient ] [ checked.remainder ] if
+      or-overflow ] if };
 
 : or-overflow
-  (forall ρ; ρ value:Int fits:Bool -- ρ value:Int fault:Int)
-  [ none ] [ overflow ] if;
+  (forall ρ; ρ result:Option Int -- ρ value:Int fault:Int)
+  Option match { some [ none ] none [ 0 overflow ] };
 
 \ The last branch is `!=`.
 : compare

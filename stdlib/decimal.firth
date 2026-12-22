@@ -2,10 +2,17 @@
 \
 \ `decimal.show` writes any `Int`, with `-` before a negative one and no
 \ leading zeros. `decimal.parse` reads an optional `-` and at least one digit,
-\ leading zeros allowed. It leaves two flags: `number` is false when the text
-\ has any other form, and `fits` is false when it is a number but no `Int` can
-\ hold it. The value is 0 unless both are true.
-export decimal.show decimal.parse;
+\ leading zeros allowed.
+import "option.firth";
+import "result.firth";
+import "bytes.firth";
+import "checked.firth";
+import "text.firth";
+export DecimalError decimal.show decimal.parse;
+
+\ Why a text gives no `Int`: it is no number at all, or a number outside the
+\ range of an `Int`.
+variant DecimalError { malformed too-large }
 
 vocab decimal {
   \ Both ways work on numbers up to 0, because the least `Int` has no
@@ -33,40 +40,46 @@ vocab decimal {
     locals { d } { "0123456789" d d 1 prim + prim text.slice };
 
   : parse
-    (forall ρ; ρ t:Text -- ρ value:Int number:Bool fits:Bool)
+    (forall ρ; ρ t:Text -- ρ number:Result Int DecimalError)
     locals { t }
+    { t "-" text.starts-with?
+      [ t 1 negated ]
+      [ t 0 negated [ positive ] result.and-then ] if };
+
+  \ The number whose digits are the bytes of `t` from `start` on, negated.
+  : negated
+    (forall ρ; ρ t:Text start:Int -- ρ number:Result Int DecimalError)
+    locals { t start }
+    { t start digits-to-end?
+      [ t start 0 add-digits ] [ DecimalError.malformed Result.error ] if };
+
+  : positive
+    (forall ρ; ρ negated:Int -- ρ number:Result Int DecimalError)
+    checked.negate DecimalError.too-large result.from-option;
+
+  \ Whether `t` has digits only from `start` on, and at least one.
+  : digits-to-end?
+    (forall ρ; ρ t:Text start:Int -- ρ r:Bool)
+    locals { t start }
     { t prim text.len locals { stop }
-      { stop 0 prim > [ t 0 prim text.at '-' prim = ] [ false ] if
-        [ t 1 stop unsigned ]
-        [ t 0 stop unsigned locals { value number fits }
-          { value -9223372036854775808 prim =
-            [ 0 number false ] [ 0 value prim - number fits ] if } ] if } };
+      { start stop prim <
+        t start [ bytes.digit? prim not ] text.place-where stop prim = prim and } };
 
-  \ The number below 0 whose digits are the bytes of `t` from `i` on.
-  : unsigned
-    (forall ρ; ρ t:Text i:Int stop:Int -- ρ value:Int number:Bool fits:Bool)
-    locals { t i stop }
-    { i stop prim < [ 0 true t i stop digits ] [ 0 false true ] if };
+  \ Goes on from `value`, which is at most 0, with the digits from `i` on.
+  : add-digits
+    (forall ρ; ρ t:Text i:Int value:Int -- ρ number:Result Int DecimalError)
+    locals { t i value }
+    { i t prim text.len prim = [ value Result.ok ]
+      [ t i prim text.at '0' prim - locals { last }
+        { value last room?
+          [ t i 1 prim + value 10 prim * last prim - add-digits ]
+          [ DecimalError.too-large Result.error ] if } ] if };
 
-  \ Goes on from `value` with the digits of `t` from `i` on. Once the value
-  \ does not fit, the rest is still read, to see that it is digits.
-  : digits
-    (forall ρ; ρ value:Int fits:Bool t:Text i:Int stop:Int
-      -- ρ value:Int number:Bool fits:Bool)
-    locals { t i stop }
-    { i stop prim =
-      [ true swap ]
-      [ t i prim text.at '0' prim - locals { d }
-        { d 0 prim >= d 9 prim <= prim and
-          [ d append-digit t i 1 prim + stop digits ]
-          [ drop drop 0 false true ] if } ] if };
-
-  \ `value * 10 - d`, or 0 and false. It fits when `value` is at least the
-  \ least `Int` plus `d`, divided by 10 and rounded up; `prim div` rounds
+  \ Whether `value * 10 - last` fits. It does when `value` is at least the
+  \ least `Int` plus `last`, divided by 10 and rounded up; `prim div` rounds
   \ down, so 9 is added first.
-  : append-digit
-    (forall ρ; ρ value:Int fits:Bool d:Int -- ρ value:Int fits:Bool)
-    locals { value fits d }
-    { fits value -9223372036854775808 9 prim + d prim + 10 prim div prim >= prim and
-      [ value 10 prim * d prim - true ] [ 0 false ] if };
+  : room?
+    (forall ρ; ρ value:Int last:Int -- ρ r:Bool)
+    locals { value last }
+    { value -9223372036854775808 9 prim + last prim + 10 prim div prim >= };
 }

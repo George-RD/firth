@@ -1258,7 +1258,7 @@ private def standardLibrary (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "test stdlib/decimal" ["test", "stdlib/decimal.firth"] 0
   -- A warning in the library would be counted for every program that imports it.
   let _ ← expectRun counter "check stdlib/decimal" ["check", "stdlib/decimal.firth"] 0
-    (stdout := some "stdlib/decimal.firth: ok (7 words checked and compiled, 0 warnings)\n")
+    (stdout := some "stdlib/decimal.firth: ok (48 words checked and compiled, 37 generic words checked and compiled as 7 instances, 0 warnings)\n")
   let away ← IO.FS.createTempDir
   try
   let away ← IO.FS.realPath away
@@ -1303,7 +1303,7 @@ private def standardLibrary (counter : IO.Ref Nat) : IO Unit := do
       s!"  code: {code}",
       "",
       "wrong.firth: refused (1 error)"]) ""
-  let holds := "Its files are `std:core.firth`, `std:decimal.firth`."
+  let holds := "Its files are `std:bytes.firth`, `std:checked.firth`, `std:core.firth`, `std:decimal.firth`, `std:map.firth`, `std:option.firth`, `std:result.firth`, `std:sequence.firth`, `std:text.firth`."
   refused "a wrong library name lists the files" "std:decmal.firth"
     "The standard library has no file `std:decmal.firth`." holds "firth.name.import-not-found"
   let form := "After `std:` comes the file's path from the library's own directory, as in `import \"std:core.firth\";`: no `/` at the start, and no `..` that leaves the library. "

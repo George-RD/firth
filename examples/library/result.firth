@@ -1,7 +1,7 @@
-\ Words at one type each, for result.cases.json: a case cannot run a generic
-\ word itself.
-import "../option.firth";
-import "../result.firth";
+\ The words of std:result.firth in use, each at one type: a case can run no word
+\ of any type itself, so result.cases.json runs these.
+import "std:option.firth";
+import "std:result.firth";
 
 : or-else-zero
   (forall ρ; ρ r:Result Int Text -- ρ n:Int) 0 result.or-else;
