@@ -66,23 +66,29 @@ fn root_frame(code: &[Instruction], pc: usize) -> String {
     rendered
 }
 
+/// `quote call`, for a `World` on the starting stack: `QUOTE`, `CALL` and the
+/// `PUSH_CAPTURE` that puts the `World` back, one instruction each.
+fn world_through_quote() -> Vec<Instruction> {
+    vec![instruction(Op::Quote, None), instruction(Op::Call, None)]
+}
+
 #[test]
 fn world_threading_agrees_on_the_hidden_observation_and_the_cost_breakdown() {
-    let image = conformance_witness(vec![prim("makeWorld"), prim("consumeWorld")]);
+    let image = conformance_witness(world_through_quote());
     let reference = ConformanceReference {
         status: ConformanceStatus::Terminal,
         stack: String::new(),
         frames: String::from("-"),
         cost: ConformanceCostReference {
-            total: 2,
+            total: 3,
             kernel: 2,
-            breakdown: Some(breakdown(2, 0, 2)),
+            breakdown: Some(breakdown(3, 0, 0)),
         },
-        world_observation: Some(vec![0, 0, 1]),
+        world_observation: Some(vec![0]),
         trap: None,
     };
-    let observed = observe_image(&image, Vec::new(), 64, &default_registry());
-    assert_eq!(observed.world_observation, vec![0, 0, 1]);
+    let observed = observe_image(&image, vec![Value::World], 64, &default_registry());
+    assert_eq!(observed.world_observation, vec![0]);
     assert_eq!(
         compare_conformance(&reference, &observed),
         ConformanceVerdict::Agree
@@ -91,28 +97,28 @@ fn world_threading_agrees_on_the_hidden_observation_and_the_cost_breakdown() {
 
 #[test]
 fn a_wrong_world_observation_disagrees_on_exactly_that_field() {
-    let image = conformance_witness(vec![prim("makeWorld"), prim("consumeWorld")]);
+    let image = conformance_witness(world_through_quote());
     let reference = ConformanceReference {
         status: ConformanceStatus::Terminal,
         stack: String::new(),
         frames: String::from("-"),
         cost: ConformanceCostReference {
-            total: 2,
+            total: 3,
             kernel: 2,
             breakdown: None,
         },
-        world_observation: Some(vec![0]),
+        world_observation: Some(vec![0, 1]),
         trap: None,
     };
-    let observed = observe_image(&image, Vec::new(), 64, &default_registry());
+    let observed = observe_image(&image, vec![Value::World], 64, &default_registry());
     let ConformanceVerdict::Disagree(mismatches) = compare_conformance(&reference, &observed)
     else {
         panic!("expected a world-observation disagreement")
     };
     assert_eq!(mismatches.len(), 1);
     assert_eq!(mismatches[0].field, "world-observation");
-    assert_eq!(mismatches[0].reference, "0");
-    assert_eq!(mismatches[0].target, "0,0,1");
+    assert_eq!(mismatches[0].reference, "0,1");
+    assert_eq!(mismatches[0].target, "0");
 }
 
 #[test]
@@ -360,14 +366,14 @@ fn observations_are_deterministic_and_independent_of_the_allocation_budget() {
 
 #[test]
 fn an_unstated_reference_field_is_not_invented_by_the_comparison() {
-    let image = conformance_witness(vec![prim("makeWorld"), prim("consumeWorld")]);
-    let observed = observe_image(&image, Vec::new(), 64, &default_registry());
+    let image = conformance_witness(world_through_quote());
+    let observed = observe_image(&image, vec![Value::World], 64, &default_registry());
     let unstated = ConformanceReference {
         status: ConformanceStatus::Terminal,
         stack: String::new(),
         frames: String::from("-"),
         cost: ConformanceCostReference {
-            total: 2,
+            total: 3,
             kernel: 2,
             breakdown: None,
         },
@@ -378,7 +384,7 @@ fn an_unstated_reference_field_is_not_invented_by_the_comparison() {
         compare_conformance(&unstated, &observed),
         ConformanceVerdict::Agree
     );
-    assert_eq!(observed.world_observation, vec![0, 0, 1]);
+    assert_eq!(observed.world_observation, vec![0]);
 }
 
 #[test]

@@ -25,8 +25,8 @@ private def expectRefused (name input needle : String) : IO Unit := do
       if error.contains needle then pure () else fail s!"{name}: refused for another reason: {error}"
 
 private def request (program stack : String) (fuel : Nat := 8) : String :=
-  "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.10\",\"program\":"
-    ++ program ++ "},\"initial_stack\":" ++ stack ++ ",\"dictionary\":{},\"gamma_version\":\"0.10\",\"fuel\":"
+  "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.11\",\"program\":"
+    ++ program ++ "},\"initial_stack\":" ++ stack ++ ",\"dictionary\":{},\"gamma_version\":\"0.11\",\"fuel\":"
     ++ toString fuel ++ "}"
 
 private def validRequest (program : String) (fuel : Nat := 8) : String :=
@@ -135,10 +135,11 @@ def main : IO Unit := do
   expectContains "a finished program needs no fuel" (validRequest "[]" 0) "\"status\":\"success\""
   expectError "malformed JSON" "{"
   expectError "unchecked kernel"
-    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.10\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.10\",\"fuel\":1}"
+    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.11\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.11\",\"fuel\":1}"
   -- Gamma 0.9 ran on unbounded integers; a request for it is refused rather
   -- than run under the checked registry (`dec.int64-arithmetic`).
-  for version in ["0.9", "0.11"] do
+  -- Gamma 0.10 had `makeWorld` and `consumeWorld` (`dec.world-primitives`).
+  for version in ["0.9", "0.10", "0.12"] do
     expectRefused s!"unsupported Gamma {version}"
       ("{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"" ++
         version ++ "\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"" ++
@@ -220,6 +221,69 @@ def main : IO Unit := do
       ("\"status\":\"success\",\"stack\":[" ++ int value ++ "]")
     expectContains s!"the starting value {value} runs" (request "[]" ("[" ++ int value ++ "]"))
       ("\"status\":\"success\",\"stack\":[" ++ int value ++ "]")
+  -- A World carries the state of the outside. Its JSON form comes back with
+  -- the members in this order, and the run's observation lists the state of
+  -- the World it left. Members, file names and file entries that do not fit
+  -- are refused.
+  let state (args files : String) : String :=
+    "{\"args\":" ++ args ++ ",\"files\":" ++ files ++
+      ",\"stderr\":\"\",\"stdin\":\"a\\nb\",\"stdout\":\"\"}"
+  let world (state : String) : String := "{\"kind\":\"world\",\"state\":" ++ state ++ "}"
+  let files := "[{\"contents\":\"x\",\"name\":\"a\"}," ++
+    "{\"contents\":{\"bytes\":[255]},\"name\":\"b\",\"writable\":false}," ++
+    "{\"name\":{\"bytes\":[200]},\"unreadable\":true}]"
+  let full := state "[\"-l\",{\"bytes\":[254]}]" files
+  expectContains "a World's state comes back whole" (request "[]" ("[" ++ world full ++ "]"))
+    ("\"stack\":[" ++ world full ++ "]")
+  expectContains "the observation is the state" (request "[]" ("[" ++ world full ++ "]"))
+    ("\"world_observation\":{\"states\":[" ++ full ++ "]}")
+  expectContains "a run without a World observes none" (validRequest "[]")
+    "\"world_observation\":{\"states\":[]}"
+  expectContains "a World moves through a quotation"
+    (request "[{\"kind\":\"quote\"},{\"kind\":\"call\"}]" ("[" ++ world full ++ "]"))
+    ("\"stack\":[" ++ world full ++ "]")
+  let refuse (name state needle : String) : IO Unit :=
+    expectRefused name (request "[]" ("[" ++ world state ++ "]")) needle
+  refuse "files out of order" (state "[]" ("[{\"contents\":\"\",\"name\":\"b\"}," ++
+    "{\"contents\":\"\",\"name\":\"a\"}]")) "strictly increasing"
+  refuse "one name twice" (state "[]" ("[{\"contents\":\"\",\"name\":\"a\"}," ++
+    "{\"contents\":\"\",\"name\":\"a\"}]")) "strictly increasing"
+  refuse "an empty file name" (state "[]" "[{\"contents\":\"\",\"name\":\"\"}]") "not empty"
+  refuse "a file name holding a zero byte"
+    (state "[]" "[{\"contents\":\"\",\"name\":\"a\\u0000\"}]") "no zero byte"
+  refuse "a file with neither contents nor unreadable" (state "[]" "[{\"name\":\"a\"}]")
+    "exactly one of"
+  refuse "a file with both" (state "[]"
+    "[{\"contents\":\"\",\"name\":\"a\",\"unreadable\":true}]") "exactly one of"
+  refuse "an unknown file member" (state "[]"
+    "[{\"contents\":\"\",\"name\":\"a\",\"mode\":7}]") "unknown member mode"
+  refuse "a missing member" "{\"args\":[],\"files\":[],\"stderr\":\"\",\"stdin\":\"\"}"
+    "missing member stdout"
+  expectRefused "the old World form is refused" (request "[]" "[{\"kind\":\"world\",\"id\":0}]")
+    "value: unknown field"
+  let empty := state "[]" "[]"
+  expectRefused "two Worlds" (request "[]" ("[" ++ world empty ++ "," ++ world empty ++ "]"))
+    "at most one World"
+  expectRefused "a World in the program"
+    (request ("[{\"kind\":\"push\",\"value\":" ++ world empty ++ "}]") "[]")
+    "on the starting stack only"
+  -- A starting quotation states its own usage. Were one that holds a World
+  -- accepted as `many`, `dup` would leave the run with two Worlds. It is
+  -- refused at any depth, and as `linear` too: the VM and the target semantics
+  -- take no starting quotation at all.
+  let push (value : String) := "{\"kind\":\"push\",\"value\":" ++ value ++ "}"
+  let starting (usage atom : String) :=
+    "{\"kind\":\"quotation\",\"body\":[" ++ atom ++ "],\"usage\":\"" ++ usage ++ "\"}"
+  for usage in ["many", "linear"] do
+    for (place, atom) in [("", push (world empty)),
+        (" in an inner quotation", "{\"kind\":\"quotation\",\"body\":[" ++ push (world empty) ++ "]}"),
+        (" in a pushed quotation", push (starting usage (push (world empty))))] do
+      expectRefused s!"a World{place} in a starting quotation stated {usage}"
+        (request "[{\"kind\":\"dup\"}]" ("[" ++ starting usage atom ++ "]"))
+        "inside a starting quotation"
+  expectContains "a starting quotation without a World is accepted"
+    (request "[{\"kind\":\"call\"}]" ("[" ++ starting "many" (lit "7") ++ "]"))
+    ("\"status\":\"success\",\"stack\":[" ++ int "7" ++ "]")
 
 end Firth.ReferenceRunTest
 

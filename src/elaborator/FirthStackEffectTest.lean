@@ -280,7 +280,7 @@ def runStackEffectTests : IO Unit := do
     [located 0 (.lit (.bool true)), located 2 (.quotation quoteInt) [span 3 4],
       located 5 (.quotation quoteInt) [span 6 7], located 8 .ifThenElse]
   expectCheckSuccess "administrative push" (scheme [] [])
-    [located 0 (.push (.world 7)), located 1 (.prim "consumeWorld")]
+    [located 0 (.push (.world default)), located 1 (.prim "consumeWorld")]
   expectCheckSuccess "linear quotation call" (scheme [handleType] [handleType])
     [located 0 .quote, located 1 .call]
 
@@ -346,7 +346,7 @@ def runStackEffectTests : IO Unit := do
   expectFailure "literal must be many" "firth.linearity.literal-not-many" 33
     (infer linearLiterals [located 33 (.lit (.int 1))])
 
-  let forgedCapture := .cons (.push (.world 1)) .empty
+  let forgedCapture := .cons (.push (.world default)) .empty
   expectFailure "pushed quotation usage is checked"
     "firth.linearity.invalid-quotation-usage" 34
     (infer env [located 34 (.push (.quotation forgedCapture .many)), located 35 .drop])
@@ -365,7 +365,7 @@ def runStackEffectTests : IO Unit := do
   | .error diagnostic => fail s!"declared mismatch omitted expected/actual stacks: {repr diagnostic}"
   | .ok _ => fail "declared mismatch unexpectedly accepted"
 
-  let capturedLinear := .cons (.push (.world 1)) .empty
+  let capturedLinear := .cons (.push (.world default)) .empty
   expectFailure "quotation capture is linear" "firth.linearity.usage-mismatch" 7
     (infer env [located 0 (.quotation capturedLinear) [span 1 2], located 7 .drop])
 

@@ -58,6 +58,40 @@ the compiler, and `World` cannot be reached from source.
   no longer bar an I/O layer; the docs describe it (S7 inputs, said in the
   PR).
 
+## Progress
+
+The work lands in five stages; this todo stays open until the last.
+
+- IO-1, the kernel: `World` carries the state (`Firth/World.lean`), the eight
+  primitives are in `defaultGamma` under kernel names (`ioReadLine`,
+  `ioReadAll`, `ioWriteOut`, `ioWriteErr`, `ioArgCount`, `ioArg`,
+  `ioReadFile`, `ioWriteFile`), the metatheory and the linearity contract
+  cover them, and the specification gives their types and results. Cases with
+  hand-written results and planted bugs are in `FirthWorldTest.lean`.
+  `makeWorld` and `consumeWorld` are gone (`dec.world-primitives`).
+- IO-2, open: the VM's host interface, real and scripted, and the primitives
+  in its registry.
+- IO-3, open: the state in the Lean target semantics and in the compiler
+  proof.
+- IO-4, open: source names, `send`, `Handle` and `Bytes`, the entry
+  convention of `firth run` and `firth test`, and the examples. Until then no
+  source program and no reference-runner request can name an I/O primitive.
+  IO-4 must also fix the order of usages in `gammaErasure`
+  (`ElaborateAdapter.lean`). `stackUsages` and `schemeUsages` list a
+  primitive's usages bottom first, but erasure (`applySignature`) and the
+  signatures of words read them top first. No primitive a source program can
+  name today mixes linear and `many` values, so nothing shows it yet. Every
+  I/O primitive with an argument or a result beside the `World` does: after
+  `prim io.read-line` erasure would take the flag for the linear value and
+  the `World` for a `many` one. The type checker reads the order correctly.
+  The test: a program that uses `ioReadLine`'s flag and passes its `World`
+  on is accepted, and fails with the order as it is now.
+- IO-5, open: the differential comparison on scripted worlds.
+
+- The reference's cost with a large `World` is `todo.reference-world-cost`.
+- The linearity theorems reach the I/O primitives under `defaultGamma`'s names
+  only (`todo.linearity-contract-registries`).
+
 ## Traceability
 
 `dec.real-software-direction` section 4. Needs `todo.text-values`. The

@@ -57,9 +57,8 @@ def runMain (code : List Instruction) (stack : List Value := []) (fuel : Nat := 
 #guard runMain [.pushLiteral (.int 7), .pushLiteral (.int 0), .prim "divInt"] ==
   "primitive-fault [7, 0] 3/3"
 
--- The `World` primitives are not modelled; other unknown names are unknown.
-#guard runMain [.prim "makeWorld"] == "unsupported [] 0/0"
-#guard runMain [.prim "consumeWorld"] (stack := [.world]) == "unsupported [world] 0/0"
+-- The I/O primitives are not in the target's registry yet (`todo.world-io`).
+#guard runMain [.prim "ioReadLine"] (stack := [.world]) == "unknown-primitive [world] 0/0"
 #guard runMain [.prim "noSuchPrimitive"] == "unknown-primitive [] 0/0"
 
 -- An unknown word is charged as an instruction but not as an entry.

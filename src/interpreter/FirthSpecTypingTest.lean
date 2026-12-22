@@ -18,6 +18,9 @@ abbrev α : StackType := .row "α"
 abbrev I : ValueType := .base .int .many
 abbrev W : ValueType := .base .world .linear
 
+/-- The state in every World here. The typing does not depend on it. -/
+abbrev state : Firth.World.State := default
+
 /-! ## The empty stack at any row -/
 
 /-- The planted case: the mechanised stack typing alone refuses the empty
@@ -119,7 +122,7 @@ def UsagelessTypedConfig (gamma : Gamma) (dictionary : Dictionary) (config : Con
     UsagelessStackTyping gamma dictionary config.stack stackType ∧
       ProgramTyping gamma dictionary config.program stackType outputType
 
-def worldDup : Config := { stack := [.world 0], program := .cons .dup .empty }
+def worldDup : Config := { stack := [.world state], program := .cons .dup .empty }
 
 theorem usageless_breaks_bridge :
     UsagelessTypedConfig defaultGamma emptyDictionary worldDup ∧
@@ -196,24 +199,35 @@ def OldTypedConfig (gamma : Gamma) (dictionary : Dictionary) (config : Config) :
     OldStackTyping gamma dictionary config.stack stackType ∧
       ProgramTyping gamma dictionary config.program stackType outputType
 
+/-- A registry with a primitive that yields a World from nothing. The
+reference `Γ` had one, and has none since `dec.world-primitives`; §4 admits
+one in any `Γ`, so the claim about the value rules is made at this one. -/
+def yieldingGamma : Gamma :=
+  { defaultGamma with
+    primitive := fun name =>
+      if name == "makeWorld" then
+        some { input := .row "ρ", output := .snoc (.row "ρ") W,
+               delta := fun stack => some (.world state :: stack) }
+      else defaultGamma.primitive name }
+
 def makeWorldConfig : Config := { stack := [], program := .cons (.prim "makeWorld") .empty }
 
-def madeWorldConfig : Config := { stack := [.world 0], program := .empty }
+def madeWorldConfig : Config := { stack := [.world state], program := .empty }
 
 theorem makeWorld_typing :
-    ProgramTyping defaultGamma emptyDictionary makeWorldConfig.program ρ (.snoc ρ W) :=
+    ProgramTyping yieldingGamma emptyDictionary makeWorldConfig.program ρ (.snoc ρ W) :=
   .cons (.prim ⟨_, StackType.row, rfl, rfl, rfl⟩) .empty
 
 theorem makeWorld_steps (costs : CostTable) :
-    HasSuccessor defaultGamma emptyDictionary costs makeWorldConfig madeWorldConfig :=
+    HasSuccessor yieldingGamma emptyDictionary costs makeWorldConfig madeWorldConfig :=
   ⟨_, rfl⟩
 
 /-- With only the old two value rules preservation fails: `⟨· ∣ prim makeWorld⟩`
-is typed and steps to `⟨world 0 ∣ ε⟩`, which is not. -/
+is typed and steps to `⟨world s ∣ ε⟩`, which is not. -/
 theorem oldValueRules_break_preservation (costs : CostTable) :
-    ∃ config next, OldTypedConfig defaultGamma emptyDictionary config ∧
-      HasSuccessor defaultGamma emptyDictionary costs config next ∧
-      ¬ OldTypedConfig defaultGamma emptyDictionary next := by
+    ∃ config next, OldTypedConfig yieldingGamma emptyDictionary config ∧
+      HasSuccessor yieldingGamma emptyDictionary costs config next ∧
+      ¬ OldTypedConfig yieldingGamma emptyDictionary next := by
   refine ⟨makeWorldConfig, madeWorldConfig, ⟨_, _, .empty "ρ", makeWorld_typing⟩,
     makeWorld_steps costs, ?_⟩
   rintro ⟨stackType, outputType, stackTyping, _⟩
@@ -223,7 +237,7 @@ theorem oldValueRules_break_preservation (costs : CostTable) :
 /-- With the World rule the same successor is typed, at the output type the
 program had: `ρ · World^linear`. -/
 theorem madeWorld_typed :
-    SpecTypedConfigAt defaultGamma emptyDictionary madeWorldConfig (.snoc ρ W) :=
+    SpecTypedConfigAt yieldingGamma emptyDictionary madeWorldConfig (.snoc ρ W) :=
   ⟨_, .cons (valueTyping_iff.mpr rfl) (.empty "ρ"), .empty⟩
 
 /-! ## Preservation keeps the output type
@@ -260,36 +274,36 @@ theorem callConfig_keeps_alpha (costs : CostTable) {next : Config}
     ⟨callType, .cons (.quotation .empty) (.empty "α"), .cons .call .empty⟩ successor
 
 /-- `compose` on an input that stores a usage its body does not have stores a
-usage the composed body does not have either: here `⟦push (world 0)⟧` stores
+usage the composed body does not have either: here `⟦push (world s)⟧` stores
 `many`. Such an input has no type (`staleQuotationValue_untyped`), so
 `compose_stores_programUsage` needs its premises. -/
 theorem compose_of_stale_input (costs : CostTable) :
     HasSuccessor defaultGamma emptyDictionary costs
         { stack := [.quotation .empty .many,
-            .quotation (.cons (.push (.world 0)) .empty) .many],
+            .quotation (.cons (.push (.world state)) .empty) .many],
           program := .cons .compose .empty }
-        { stack := [.quotation (.cons (.push (.world 0)) .empty) .many], program := .empty } ∧
-      programUsage (.cons (.push (.world 0)) .empty) = .linear :=
+        { stack := [.quotation (.cons (.push (.world state)) .empty) .many], program := .empty } ∧
+      programUsage (.cons (.push (.world state)) .empty) = .linear :=
   ⟨⟨_, rfl⟩, rfl⟩
 
 /-! ## (QUOT) usage: `dec.kernel-quotation-usage`
 
-`[push (world 0)]` captures a World. The specification's (QUOT) before the
+`[push (world s)]` captures a World. The specification's (QUOT) before the
 erratum gave every `[p]` the usage `many`; the mechanised (QUOT) gives it
 `programUsage p`, here `linear`, which is §3's `quotationUsage(p, C(p))`
 (`programUsage_eq_captures`). -/
 
-def pushWorld : Program := .cons (.push (.world 0)) .empty
+def pushWorld : Program := .cons (.push (.world state)) .empty
 
 def quotPushWorldDup : Program := .cons (.quotation pushWorld) (.cons .dup .empty)
 
-theorem pushWorld_captures : Program.captures pushWorld = [.world 0] := rfl
+theorem pushWorld_captures : Program.captures pushWorld = [.world state] := rfl
 
 theorem pushWorld_usage : programUsage pushWorld = .linear := rfl
 
-/-- The premise of (QUOT) holds for `[push (world 0)]`, and `dup` types after
+/-- The premise of (QUOT) holds for `[push (world s)]`, and `dup` types after
 it at the usage `many` the rule as first written gave: so that rule types
-`[push (world 0)] dup`. -/
+`[push (world s)] dup`. -/
 theorem quotPushWorldDup_typed_at_many :
     ProgramTyping defaultGamma emptyDictionary pushWorld ρ (.snoc ρ W) ∧
       ProgramTyping defaultGamma emptyDictionary (.cons .dup .empty)
@@ -298,7 +312,7 @@ theorem quotPushWorldDup_typed_at_many :
   ⟨.cons (.push .world) .empty, .cons (.dup rfl) .empty⟩
 
 /-- The mechanised (QUOT), which the erratum writes into the specification,
-refuses it: `[push (world 0)]` is `linear`, and `dup` needs `many`. -/
+refuses it: `[push (world s)]` is `linear`, and `dup` needs `many`. -/
 theorem quotPushWorldDup_untyped (dictionary : Dictionary) (input output : StackType) :
     ¬ ProgramTyping defaultGamma dictionary quotPushWorldDup input output := by
   intro typing
@@ -312,7 +326,7 @@ theorem quotPushWorldDup_untyped (dictionary : Dictionary) (input output : Stack
         | dup many => cases many
 
 /-- Its run duplicates the World: two steps from the empty stack leave two
-quotations, each holding `world 0`. -/
+quotations, each holding `world s`. -/
 theorem quotPushWorldDup_duplicates (costs : CostTable) :
     ∃ middle cost₁ cost₂,
       step defaultGamma emptyDictionary costs { stack := [], program := quotPushWorldDup } =
@@ -323,7 +337,7 @@ theorem quotPushWorldDup_duplicates (costs : CostTable) :
   ⟨_, _, _, rfl, rfl⟩
 
 /-- Keeping `many` in (QUOT) would also break preservation: `S-QUOT` stores the
-usage `linear`, and the successor `⟨⟦push (world 0)⟧ ∣ dup⟩` has no typing. -/
+usage `linear`, and the successor `⟨⟦push (world s)⟧ ∣ dup⟩` has no typing. -/
 theorem quotPushWorldDup_successor_untyped :
     ¬ TypedConfig defaultGamma emptyDictionary
       { stack := [.quotation pushWorld .linear], program := .cons .dup .empty } := by
@@ -337,7 +351,7 @@ theorem quotPushWorldDup_successor_untyped :
       | dup many => cases many
 
 /-- Value typing gives a quotation value only the usage it captures: a
-`⟦push (world 0)⟧` that stored `many` has no type. -/
+`⟦push (world s)⟧` that stored `many` has no type. -/
 theorem staleQuotationValue_untyped (dictionary : Dictionary) (type : ValueType) :
     ¬ ValueTyping defaultGamma dictionary (.quotation pushWorld .many) type := by
   intro typing

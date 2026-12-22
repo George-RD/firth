@@ -245,6 +245,99 @@ theorem runs_prim {primitive : Prim} {specification : PrimitiveSpec} {before aft
       (costs.primitive primitive) :=
   runs_simple fun _ => by simp [step, hSpec, hDelta]
 
+/-! ### The I/O primitives
+
+One rule each, for any registry that has the primitive under any name: the
+first premise finds it and the second says it is the kernel's delta. Under
+`defaultGamma` both are `rfl` with the kernel name. The world in the result is
+the model's (`Firth.World`), so a proof about an I/O word is a statement about
+the input it took, every byte it wrote and the files it left. -/
+
+/-- Read a line of standard input. -/
+theorem runs_ioReadLine {primitive : Prim} {specification : PrimitiveSpec}
+    (hSpec : gamma.primitive primitive = some specification)
+    (hDelta : specification.delta = ioReadLineDelta) (world : Firth.World.State) (tail : Stack) :
+    Runs gamma dictionary costs (.cons (.prim primitive) .empty)
+      (.world world :: tail)
+      (.literal (.bool world.readLine.2.2) :: .literal (.text world.readLine.2.1) ::
+        .world world.readLine.1 :: tail) 1
+      (costs.primitive primitive) :=
+  runs_prim hSpec (by simp [hDelta, ioReadLineDelta])
+
+/-- Read the rest of standard input. -/
+theorem runs_ioReadAll {primitive : Prim} {specification : PrimitiveSpec}
+    (hSpec : gamma.primitive primitive = some specification)
+    (hDelta : specification.delta = ioReadAllDelta) (world : Firth.World.State) (tail : Stack) :
+    Runs gamma dictionary costs (.cons (.prim primitive) .empty)
+      (.world world :: tail)
+      (.literal (.text world.readAll.2) :: .world world.readAll.1 :: tail) 1
+      (costs.primitive primitive) :=
+  runs_prim hSpec (by simp [hDelta, ioReadAllDelta])
+
+/-- Write a text to standard output. -/
+theorem runs_ioWriteOut {primitive : Prim} {specification : PrimitiveSpec}
+    (hSpec : gamma.primitive primitive = some specification)
+    (hDelta : specification.delta = ioWriteOutDelta) (text : List UInt8) (world : Firth.World.State) (tail : Stack) :
+    Runs gamma dictionary costs (.cons (.prim primitive) .empty)
+      (.literal (.text text) :: .world world :: tail)
+      (.world (world.writeOut text) :: tail) 1
+      (costs.primitive primitive) :=
+  runs_prim hSpec (by simp [hDelta, ioWriteOutDelta])
+
+/-- Write a text to standard error. -/
+theorem runs_ioWriteErr {primitive : Prim} {specification : PrimitiveSpec}
+    (hSpec : gamma.primitive primitive = some specification)
+    (hDelta : specification.delta = ioWriteErrDelta) (text : List UInt8) (world : Firth.World.State) (tail : Stack) :
+    Runs gamma dictionary costs (.cons (.prim primitive) .empty)
+      (.literal (.text text) :: .world world :: tail)
+      (.world (world.writeErr text) :: tail) 1
+      (costs.primitive primitive) :=
+  runs_prim hSpec (by simp [hDelta, ioWriteErrDelta])
+
+/-- Count the arguments, of which there are fewer than 2^63. -/
+theorem runs_ioArgCount {primitive : Prim} {specification : PrimitiveSpec}
+    (hSpec : gamma.primitive primitive = some specification)
+    (hDelta : specification.delta = ioArgCountDelta) (world : Firth.World.State) (tail : Stack)
+    {count : Int} (hCount : world.argCount = some count) :
+    Runs gamma dictionary costs (.cons (.prim primitive) .empty)
+      (.world world :: tail)
+      (.literal (.int count) :: .world world :: tail) 1
+      (costs.primitive primitive) :=
+  runs_prim hSpec (by simp [hDelta, ioArgCountDelta, hCount])
+
+/-- Take the argument at an index. -/
+theorem runs_ioArg {primitive : Prim} {specification : PrimitiveSpec}
+    (hSpec : gamma.primitive primitive = some specification)
+    (hDelta : specification.delta = ioArgDelta) (index : Int) (world : Firth.World.State) (tail : Stack) :
+    Runs gamma dictionary costs (.cons (.prim primitive) .empty)
+      (.literal (.int index) :: .world world :: tail)
+      (.literal (.bool (world.arg index).2) :: .literal (.text (world.arg index).1) ::
+        .world world :: tail) 1
+      (costs.primitive primitive) :=
+  runs_prim hSpec (by simp [hDelta, ioArgDelta])
+
+/-- Read a whole file. -/
+theorem runs_ioReadFile {primitive : Prim} {specification : PrimitiveSpec}
+    (hSpec : gamma.primitive primitive = some specification)
+    (hDelta : specification.delta = ioReadFileDelta) (name : List UInt8) (world : Firth.World.State) (tail : Stack) :
+    Runs gamma dictionary costs (.cons (.prim primitive) .empty)
+      (.literal (.text name) :: .world world :: tail)
+      (.literal (.bool (world.readFile name).2) :: .literal (.text (world.readFile name).1) ::
+        .world world :: tail) 1
+      (costs.primitive primitive) :=
+  runs_prim hSpec (by simp [hDelta, ioReadFileDelta])
+
+/-- Replace a whole file. -/
+theorem runs_ioWriteFile {primitive : Prim} {specification : PrimitiveSpec}
+    (hSpec : gamma.primitive primitive = some specification)
+    (hDelta : specification.delta = ioWriteFileDelta) (contents name : List UInt8) (world : Firth.World.State) (tail : Stack) :
+    Runs gamma dictionary costs (.cons (.prim primitive) .empty)
+      (.literal (.text contents) :: .literal (.text name) :: .world world :: tail)
+      (.literal (.bool (world.writeFile name contents).2) ::
+        .world (world.writeFile name contents).1 :: tail) 1
+      (costs.primitive primitive) :=
+  runs_prim hSpec (by simp [hDelta, ioWriteFileDelta])
+
 /-- Calling a quotation runs its body. -/
 theorem runs_call {body : Program} {usage : Usage} {tail after : Stack} {steps cost : Nat}
     (h : Runs gamma dictionary costs body tail after steps cost) :

@@ -261,20 +261,10 @@ fn text_from_bytes(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     context.push_primitive(TEXT_TAG, bytes)
 }
 
-fn make_world(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    context.make_world()?;
-    reserve(&mut context.world.observation, 1)?;
-    context.world.observation.push(0);
-    Ok(())
-}
-
-fn consume_world(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-    context.consume_world()
-}
-
 pub fn default_registry() -> PrimitiveRegistry {
     PrimitiveRegistry {
         version: GAMMA_VERSION,
+        opaque_tags: &[(1, Usage::Linear)],
         definitions: vec![
             PrimitiveDefinition {
                 name: "addInt",
@@ -553,24 +543,6 @@ pub fn default_registry() -> PrimitiveRegistry {
                 input: &[Usage::Many],
                 output: &[Usage::Many],
                 world: false,
-                value_tags: &[],
-            },
-            PrimitiveDefinition {
-                name: "makeWorld",
-                cost: 1,
-                handler: make_world,
-                input: &[],
-                output: &[Usage::Linear],
-                world: true,
-                value_tags: &[(1, Usage::Linear)],
-            },
-            PrimitiveDefinition {
-                name: "consumeWorld",
-                cost: 1,
-                handler: consume_world,
-                input: &[Usage::Linear],
-                output: &[],
-                world: true,
                 value_tags: &[],
             },
         ],
