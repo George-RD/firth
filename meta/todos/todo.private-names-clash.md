@@ -13,17 +13,17 @@ the same name either. With the standard library on `claude/stdlib-data`:
 
 ```text
 import "std:text.firth";
-vocab text { : holds-at? ( -- r:Int ) 2; }
+vocab text { : space-start ( -- r:Int ) 2; }
 : main ( -- r:Int ) 1;
 ```
 
 `firth check` answers, with `firth.name.duplicate-canonical`:
 
 ```text
-error: `text.holds-at?` is also defined in `std:text.firth`, which this file imports. A program has one word of each name, whichever file defines it.
+error: `text.space-start` is also defined in `std:text.firth`, which this file imports. A program has one word of each name, whichever file defines it.
 ```
 
-`text.holds-at?` is in no list of what the library offers. So a private helper
+`text.space-start` is in no list of what the library offers. So a private helper
 is part of a library's interface: adding one to a file of `stdlib/` can break a
 program that was correct, and it does so for files that the program imports only
 through others. `calc` could not keep its own `checked` words once
@@ -39,7 +39,7 @@ through others. `calc` could not keep its own `checked` words once
   from, so that a report, a trap or a cost names the word and its file.
 - `firth.name.not-exported` still says that the word exists and in which file.
 - The example above checks, and a case shows that each file calls its own
-  `text.holds-at?`. A planted join that leaves private names as they are is
+  `text.space-start`. A planted join that leaves private names as they are is
   refused.
 - What names words from outside (the exports to Lean, `--entry`, the proof
   records) keeps working for words that are not exported, or a decision says
