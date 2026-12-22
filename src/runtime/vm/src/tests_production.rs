@@ -251,8 +251,8 @@ fn production_corpus() -> Vec<ProductionCase> {
         "closure",
         &[(
             "main",
-            "pushi:3 quote pushi:4 quote compose pushq:[ prim:addInt ] compose \
-                 dup call swap call prim:mulInt",
+            "pushi:3 quote pushi:4 quote compose pushq:[ prim:int.add ] compose \
+                 dup call swap call prim:int.mul",
         )],
         vec![],
         Some(vec![Value::Int(49)]),
@@ -261,7 +261,7 @@ fn production_corpus() -> Vec<ProductionCase> {
         "closure-in-dip",
         &[(
             "main",
-            "pushi:5 pushi:6 quote pushq:[ pushi:1 prim:addInt ] compose dip",
+            "pushi:5 pushi:6 quote pushq:[ pushi:1 prim:int.add ] compose dip",
         )],
         vec![],
         Some(vec![Value::Int(7), Value::Int(5)]),
@@ -283,7 +283,7 @@ fn production_corpus() -> Vec<ProductionCase> {
             "at-out-of-range",
             &[(
                 "main",
-                "pushi:9 prim:intSeqEmpty pushi:7 prim:intSeqPush pushi:3 prim:intSeqAt",
+                "pushi:9 prim:seq.empty[Int] pushi:7 prim:seq.push[Int] pushi:3 prim:seq.at[Int]",
             )],
             vec![],
             None,
@@ -296,7 +296,7 @@ fn production_corpus() -> Vec<ProductionCase> {
             "set-out-of-range-nested",
             &[(
                 "main",
-                "pushi:1 prim:intSeqEmpty pushq:[ pushi:0 pushi:1 prim:intSeqSet ] call",
+                "pushi:1 prim:seq.empty[Int] pushq:[ pushi:0 pushi:1 prim:seq.set[Int] ] call",
             )],
             vec![],
             None,
@@ -306,7 +306,7 @@ fn production_corpus() -> Vec<ProductionCase> {
     cases.push(
         case(
             "divide-by-zero-in-dip",
-            &[("main", "pushi:4 pushi:8 pushq:[ pushi:0 prim:divInt ] dip")],
+            &[("main", "pushi:4 pushi:8 pushq:[ pushi:0 prim:int.div ] dip")],
             vec![],
             None,
         )
@@ -315,7 +315,7 @@ fn production_corpus() -> Vec<ProductionCase> {
     cases.push(
         case(
             "overflow",
-            &[("main", "pushi:9223372036854775807 pushi:1 prim:addInt")],
+            &[("main", "pushi:9223372036854775807 pushi:1 prim:int.add")],
             vec![],
             None,
         )
@@ -333,7 +333,7 @@ fn production_corpus() -> Vec<ProductionCase> {
     cases.push(
         case(
             "unknown-primitive",
-            &[("main", "pushi:1 prim:nothing")],
+            &[("main", "pushi:1 prim:node.case[Missing]")],
             vec![],
             None,
         )
@@ -361,7 +361,10 @@ fn production_corpus() -> Vec<ProductionCase> {
     cases.push(
         case(
             "world-through-quote",
-            &[("main", "quote call prim:ioReadLine drop prim:ioWriteOut")],
+            &[(
+                "main",
+                "quote call prim:io.read-line drop prim:io.write-out",
+            )],
             vec![],
             Some(vec![Value::World]),
         )
@@ -407,7 +410,7 @@ fn production_corpus() -> Vec<ProductionCase> {
             "world-under-dip",
             &[(
                 "main",
-                "pushq:[ pushv:primitive:4:6869 prim:ioWriteOut ] dip prim:ioReadAll",
+                "pushq:[ pushv:primitive:4:6869 prim:io.write-out ] dip prim:io.read-all",
             )],
             vec![],
             None,
@@ -420,8 +423,8 @@ fn production_corpus() -> Vec<ProductionCase> {
         case(
             "world-effect-before-a-fault",
             &[
-                ("main", "word:say pushi:1 pushi:0 prim:divInt"),
-                ("say", "pushv:primitive:4:6869 prim:ioWriteErr"),
+                ("main", "word:say pushi:1 pushi:0 prim:int.div"),
+                ("say", "pushv:primitive:4:6869 prim:io.write-err"),
             ],
             vec![],
             None,
@@ -438,14 +441,19 @@ fn production_corpus() -> Vec<ProductionCase> {
     // An I/O primitive's operands: the World missing, and an argument of
     // another type.
     cases.push(
-        case("world-missing", &[("main", "prim:ioReadAll")], vec![], None)
-            .traps("stack-fault")
-            .at("main", 0),
+        case(
+            "world-missing",
+            &[("main", "prim:io.read-all")],
+            vec![],
+            None,
+        )
+        .traps("stack-fault")
+        .at("main", 0),
     );
     cases.push(
         case(
             "world-wrong-argument",
-            &[("main", "pushi:7 prim:ioWriteOut")],
+            &[("main", "pushi:7 prim:io.write-out")],
             vec![],
             None,
         )
@@ -486,7 +494,7 @@ fn production_corpus() -> Vec<ProductionCase> {
     ));
     let adding = reads_twice(vec![instruction(
         Op::Prim,
-        Some(Operand::Primitive(String::from("addInt"))),
+        Some(Operand::Primitive(key("int.add"))),
     )]);
     cases.push(raw_case(
         "capture-read-twice-composed-and-copied",
@@ -724,7 +732,7 @@ fn production_corpus() -> Vec<ProductionCase> {
         "dip-body-tail-call",
         &[(
             "main",
-            "pushi:5 pushi:6 pushq:[ pushq:[ pushi:1 prim:addInt ] call ] dip",
+            "pushi:5 pushi:6 pushq:[ pushq:[ pushi:1 prim:int.add ] call ] dip",
         )],
         vec![],
         Some(vec![Value::Int(6), Value::Int(6)]),
@@ -733,7 +741,7 @@ fn production_corpus() -> Vec<ProductionCase> {
         "dip-body-tail-word",
         &[
             ("main", "pushi:5 pushi:6 pushq:[ word:inc ] dip"),
-            ("inc", "pushi:1 prim:addInt"),
+            ("inc", "pushi:1 prim:int.add"),
         ],
         vec![],
         Some(vec![Value::Int(6), Value::Int(6)]),
@@ -743,67 +751,67 @@ fn production_corpus() -> Vec<ProductionCase> {
     // 68 c3 a9 6c 6c 6f (`é` is c3 a9).
     let hello = "pushv:primitive:4:68c3a96c6c6f";
     for (name, code, expected) in [
-        ("text-len", format!("{hello} prim:textLen"), Value::Int(6)),
+        ("text-len", format!("{hello} prim:text.len"), Value::Int(6)),
         (
             "text-at",
-            format!("{hello} pushi:1 prim:textAt"),
+            format!("{hello} pushi:1 prim:text.at"),
             Value::Int(195),
         ),
         (
             "text-slice",
-            format!("{hello} pushi:1 pushi:3 prim:textSlice"),
+            format!("{hello} pushi:1 pushi:3 prim:text.slice"),
             text(&[195, 169]),
         ),
         (
             "text-slice-empty-at-end",
-            format!("{hello} pushi:6 pushi:6 prim:textSlice"),
+            format!("{hello} pushi:6 pushi:6 prim:text.slice"),
             text(&[]),
         ),
         (
             "text-concat",
-            String::from("pushv:primitive:4:6869 pushv:primitive:4:21 prim:textConcat"),
+            String::from("pushv:primitive:4:6869 pushv:primitive:4:21 prim:text.concat"),
             text(b"hi!"),
         ),
         (
             "text-concat-dup",
-            String::from("pushv:primitive:4:6162 dup prim:textConcat"),
+            String::from("pushv:primitive:4:6162 dup prim:text.concat"),
             text(b"abab"),
         ),
         (
             "text-eq",
-            String::from("pushv:primitive:4:6162 pushv:primitive:4:6162 prim:textEq"),
+            String::from("pushv:primitive:4:6162 pushv:primitive:4:6162 prim:eq[Text]"),
             Value::Bool(true),
         ),
         (
             "text-eq-prefix",
-            String::from("pushv:primitive:4:6162 pushv:primitive:4:61 prim:textEq"),
+            String::from("pushv:primitive:4:6162 pushv:primitive:4:61 prim:eq[Text]"),
             Value::Bool(false),
         ),
         (
             "text-lt-first-byte-decides",
-            String::from("pushv:primitive:4:6162 pushv:primitive:4:62 prim:textLt"),
+            String::from("pushv:primitive:4:6162 pushv:primitive:4:62 prim:text.lt"),
             Value::Bool(true),
         ),
         (
             "text-lt-proper-prefix-first",
-            String::from("pushv:primitive:4:6162 pushv:primitive:4:616263 prim:textLt"),
+            String::from("pushv:primitive:4:6162 pushv:primitive:4:616263 prim:text.lt"),
             Value::Bool(true),
         ),
         (
             "text-lt-unsigned",
-            String::from("pushv:primitive:4:80 pushv:primitive:4:7f prim:textLt"),
+            String::from("pushv:primitive:4:80 pushv:primitive:4:7f prim:text.lt"),
             Value::Bool(false),
         ),
         (
             "text-to-bytes",
-            String::from("pushv:primitive:4:68c3a9 prim:textToBytes"),
+            String::from("pushv:primitive:4:68c3a9 prim:text.to-bytes"),
             seq_int(&[104, 195, 169]),
         ),
         (
             "text-from-bytes",
             String::from(
-                "prim:intSeqEmpty pushi:104 prim:intSeqPush pushi:255 prim:intSeqPush \
-                     prim:textFromBytes",
+                "prim:seq.empty[Int] pushi:104 prim:seq.push[Int] pushi:255 prim:seq.push[Int] \
+                     prim:text.from-bytes",
             ),
             text(&[104, 255]),
         ),
@@ -813,7 +821,7 @@ fn production_corpus() -> Vec<ProductionCase> {
     // A text kept below a read is untouched by it.
     cases.push(case(
         "text-at-keeps-text",
-        &[("main", "pushv:primitive:4:6869 dup pushi:0 prim:textAt")],
+        &[("main", "pushv:primitive:4:6869 dup pushi:0 prim:text.at")],
         vec![],
         Some(vec![text(b"hi"), Value::Int(104)]),
     ));
@@ -823,7 +831,10 @@ fn production_corpus() -> Vec<ProductionCase> {
     cases.push(
         case(
             "text-at-past-end",
-            &[("main", "pushi:1 pushv:primitive:4:6869 pushi:2 prim:textAt")],
+            &[(
+                "main",
+                "pushi:1 pushv:primitive:4:6869 pushi:2 prim:text.at",
+            )],
             vec![],
             None,
         )
@@ -834,7 +845,7 @@ fn production_corpus() -> Vec<ProductionCase> {
     cases.push(
         case(
             "text-at-negative",
-            &[("main", "pushv:primitive:4:6869 pushi:-1 prim:textAt")],
+            &[("main", "pushv:primitive:4:6869 pushi:-1 prim:text.at")],
             vec![],
             None,
         )
@@ -847,7 +858,7 @@ fn production_corpus() -> Vec<ProductionCase> {
             "text-slice-start-after-end",
             &[(
                 "main",
-                "pushi:1 pushv:primitive:4:68c3a96c6c6f pushi:3 pushi:1 prim:textSlice",
+                "pushi:1 pushv:primitive:4:68c3a96c6c6f pushi:3 pushi:1 prim:text.slice",
             )],
             vec![],
             None,
@@ -866,7 +877,7 @@ fn production_corpus() -> Vec<ProductionCase> {
             "text-slice-end-past-length",
             &[(
                 "main",
-                "pushv:primitive:4:6869 pushi:0 pushi:3 prim:textSlice",
+                "pushv:primitive:4:6869 pushi:0 pushi:3 prim:text.slice",
             )],
             vec![],
             None,
@@ -880,7 +891,7 @@ fn production_corpus() -> Vec<ProductionCase> {
             "text-slice-in-word",
             &[
                 ("main", "pushi:7 pushv:primitive:4:6869 word:cut pushi:8"),
-                ("cut", "pushi:2 pushi:1 prim:textSlice"),
+                ("cut", "pushi:2 pushi:1 prim:text.slice"),
             ],
             vec![],
             None,
@@ -899,8 +910,8 @@ fn production_corpus() -> Vec<ProductionCase> {
             "text-from-bytes-out-of-range",
             &[(
                 "main",
-                "pushi:7 prim:intSeqEmpty pushi:104 prim:intSeqPush pushi:256 prim:intSeqPush \
-                 prim:textFromBytes",
+                "pushi:7 prim:seq.empty[Int] pushi:104 prim:seq.push[Int] pushi:256 prim:seq.push[Int] \
+                 prim:text.from-bytes",
             )],
             vec![],
             None,
@@ -914,7 +925,7 @@ fn production_corpus() -> Vec<ProductionCase> {
             "text-from-bytes-negative",
             &[(
                 "main",
-                "prim:intSeqEmpty pushi:-1 prim:intSeqPush prim:textFromBytes",
+                "prim:seq.empty[Int] pushi:-1 prim:seq.push[Int] prim:text.from-bytes",
             )],
             vec![],
             None,
@@ -928,7 +939,7 @@ fn production_corpus() -> Vec<ProductionCase> {
     cases.push(
         case(
             "text-len-of-int-seq",
-            &[("main", "pushi:5 prim:intSeqEmpty prim:textLen")],
+            &[("main", "pushi:5 prim:seq.empty[Int] prim:text.len")],
             vec![],
             None,
         )
@@ -939,7 +950,7 @@ fn production_corpus() -> Vec<ProductionCase> {
     cases.push(
         case(
             "int-seq-len-of-text",
-            &[("main", "pushv:primitive:4:61 prim:intSeqLen")],
+            &[("main", "pushv:primitive:4:61 prim:seq.len[Int]")],
             vec![],
             None,
         )
@@ -950,7 +961,7 @@ fn production_corpus() -> Vec<ProductionCase> {
     cases.push(
         case(
             "bool-seq-len-of-int-seq",
-            &[("main", "pushi:5 prim:intSeqEmpty prim:boolSeqLen")],
+            &[("main", "pushi:5 prim:seq.empty[Int] prim:seq.len[Bool]")],
             vec![],
             None,
         )
@@ -1216,7 +1227,7 @@ fn vm_run_selects_the_production_executor_by_an_additive_member() {
     let code = "[{\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":3}},\
                     {\"op\":\"push-quote\",\"quotation\":{\"kind\":\"quotation\",\"code\":[\
                     {\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":4}},\
-                    {\"op\":\"prim\",\"primitive\":\"addInt\"}],\"captures\":[],\"consumed\":[]}},\
+                    {\"op\":\"prim\",\"primitive\":\"int.add\"}],\"captures\":[],\"consumed\":[]}},\
                     {\"op\":\"call\"}]";
     let conformance_request = adapter_request("main", code, 100);
     let conformance = response_of(&conformance_request);

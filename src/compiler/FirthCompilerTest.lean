@@ -406,8 +406,8 @@ def main : IO Unit := do
       (scheme "{\"row\":null,\"items\":[]}"))
     "firth.compile.typecheck-failed"
   expectContains "the plus primitive lowers to the target registry name"
-    (request "add" ("[" ++ literal 1 ++ "," ++ literal 2 ++ ",{\"kind\":\"prim\",\"name\":\"+\"}]"))
-    "\"primitive\":\"addInt\""
+    (request "add" ("[" ++ literal 1 ++ "," ++ literal 2 ++ ",{\"kind\":\"prim\",\"name\":\"int.add\"}]"))
+    "\"primitive\":\"int.add\""
   expectContains "i64 max literal compiles"
     (request "max" ("[" ++ literal 9223372036854775807 ++ "]")) "\"status\":\"success\""
 

@@ -9,7 +9,7 @@ Lean tests of the kernel typing judgement's row instantiation. Each theorem
 is checked when this module is built.
 
 They live here rather than in `FirthTest.lean` because they need the
-registry proofs of `Firth.RegistryProgress`, which imports
+registry proofs of `Firth.PrimitiveSafety`, which imports
 `Firth.CostInvariance`, and `FirthTest.lean` imports `Firth.Linearity`; the
 two declare `Firth.Interpreter.Trace` differently, so no module can import
 both.
@@ -128,7 +128,7 @@ theorem incBody_framed :
 
 /-! ### A linear World beneath the arguments -/
 
-/-- `prim io.read-all drop 1 2 prim addInt drop` takes a World and returns it:
+/-- `prim io.read-all drop 1 2 prim int.add drop` takes a World and returns it:
 `+` is typed at `ρ := ρ·World`, with the linear World beneath its
 arguments. -/
 theorem addInt_over_world_typed :
@@ -140,7 +140,7 @@ theorem addInt_over_world_typed :
     (.cons (.prim ⟨_, on (.snoc ρ W), rfl, rfl, rfl⟩) (.cons (.drop rfl) .empty)))))
 
 /-- A word called with the World beneath its argument:
-`prim ioArgCount inc drop`, `inc` at `ρ := ρ·World`. -/
+`prim io.arg-count inc drop`, `inc` at `ρ := ρ·World`. -/
 theorem inc_over_world_typed :
     ProgramTyping int64Gamma incDictionary
       (.cons (.prim (.io .argCount)) (.cons (.word "inc") (.cons .drop .empty)))
@@ -194,10 +194,10 @@ theorem twiceDictionary_wellTyped : DictionaryWellTyped int64Gamma twiceDictiona
   · cases found; exact twiceBody_typed
   · cases found
 
-/-- `[ 1 prim addInt ]`, the quotation passed to `twice` below. -/
+/-- `[ 1 prim int.add ]`, the quotation passed to `twice` below. -/
 def addOne : Program := .cons (.lit (.int 1)) (.cons (.prim (.int .add)) .empty)
 
-/-- `9 5 [ 1 prim addInt ] twice`: `twice` is called with `9` beneath its
+/-- `9 5 [ 1 prim int.add ] twice`: `twice` is called with `9` beneath its
 arguments, at `ρ := ρ·Int`, and its quotation argument is typed at
 `ρ·Int·Int → ρ·Int·Int`, the instance of the quotation type in its
 signature. -/
@@ -518,7 +518,7 @@ theorem trueOnePlus_untyped {dictionary : Dictionary} (input output : StackType)
               simp only [standardGamma, Option.some.injEq] at trueType oneType
               cases found
               subst trueType oneType
-              simp [StackType.subst, ValueType.subst] at instantiated
+              cases instantiated
 
 /-- `prim io.read-all drop dup` has no derivation: the World an I/O primitive
 returns is linear at every instance, and `dup` needs a `many` value. -/
@@ -578,7 +578,7 @@ theorem trueInc_untyped (input output : StackType) :
           obtain ⟨entry, σ, found, instantiated, _⟩ := h
           simp only [incDictionary, standardGamma, Option.some.injEq] at found trueType
           subst found trueType
-          simp [incEntry, StackType.subst, ValueType.subst] at instantiated
+          cases instantiated
 
 end RowInstantiation
 

@@ -184,11 +184,26 @@ fn an_unknown_word_and_an_unknown_primitive_each_keep_their_class() {
 
     let response = response_of(&adapter_request(
         "main",
-        "[{\"op\":\"prim\",\"primitive\":\"missing\"}]",
+        "[{\"op\":\"prim\",\"primitive\":\"node.case[Missing]\"}]",
         64,
     ));
     assert_eq!(member_str(&response, "status"), "trap");
     assert_eq!(member_str(&response, "trap"), "unknown-primitive");
+}
+
+/// A name that is not a key's spelling never becomes an image: `intSeqAt` is
+/// what `seq.at[Int]` was called before keys.
+#[test]
+fn a_primitive_that_is_not_a_key_is_an_invalid_request() {
+    for name in ["missing", "intSeqAt", "seq.at[ Int]"] {
+        let request = adapter_request("main", "[{\"op\":\"dup\"}]", 64).replace(
+            "{\"op\":\"dup\"}",
+            &alloc::format!("{{\"op\":\"prim\",\"primitive\":\"{name}\"}}"),
+        );
+        let error = vm_run(&request).expect_err("not a key");
+        assert_eq!(error.code, "invalid-request");
+        assert!(error.message.ends_with("not a primitive key"), "{name}");
+    }
 }
 
 #[test]
@@ -337,7 +352,7 @@ fn the_adapter_is_deterministic() {
         "main",
         "[{\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":2}},\
           {\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":40}},\
-          {\"op\":\"prim\",\"primitive\":\"addInt\"}]",
+          {\"op\":\"prim\",\"primitive\":\"int.add\"}]",
         64,
     );
     let first = vm_run(&request).expect("accepted");

@@ -40,7 +40,7 @@ def realCode : List Target.Instruction :=
 def wrongPrimitive : List Target.Instruction := [.pushLiteral (.int 1), .prim (.int .sub)]
 def wrongLiteral : List Target.Instruction := [.pushLiteral (.int 2), .prim (.int .add)]
 
--- The real lowering is the target-spec table's `PUSH_LITERAL 1; PRIM addInt`.
+-- The real lowering is the target-spec table's `PUSH_LITERAL 1; PRIM int.add`.
 #guard realCode.length == 2
 example : realCode = [.pushLiteral (.int 1), .prim (.int .add)] := rfl
 

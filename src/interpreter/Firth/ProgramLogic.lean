@@ -336,17 +336,6 @@ theorem induction_on_measure {α : Sort _} (size : α → Nat) {P : α → Prop}
   (_root_.measure size).wf.induction x step
 
 /-!
-## Registries
-
-`int64Gamma` is the reference runner's registry: `adapterGamma` with `+`, `-`,
-`*`, `div`, `text.len`, `seq-int.len` and `seq-bool.len` faulting on a result
-outside i64, as the VM's do (both are defined in `Firth/Registries.lean`; see
-the Overflow section). `ReferenceRegistry` holds for both: they agree on
-literals and on every other primitive, so the literal and unchecked primitive
-lemmas below hold under either.
--/
-
-/-!
 ## Primitives
 
 One rule for each primitive a program can name, and `runs_data` and `runs_io`

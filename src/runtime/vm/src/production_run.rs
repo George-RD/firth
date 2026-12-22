@@ -368,8 +368,11 @@ impl ProdMachine<'_, '_> {
             }
             ProdInstr::Prim(index) => self.run_primitive(index)?,
             ProdInstr::UnknownPrim(name) => {
-                let name = self.code.names[name as usize].clone();
-                return Err(self.trap(VmError::UnknownPrimitive(name)));
+                let error = match self.code.unknown.get(name as usize) {
+                    Some(key) => VmError::UnknownPrimitive(key.clone()),
+                    None => VmError::InvalidPrimitiveTag,
+                };
+                return Err(self.trap(error));
             }
         }
         Ok(())
@@ -628,11 +631,12 @@ impl ProdMachine<'_, '_> {
     /// on them, and its outputs are validated, as in `run_primitive` in
     /// `validation.rs`. Instead of copying the whole stack, a failing handler
     /// is undone from a copy of its scalar inputs, or prevented by the
-    /// definition's guard; only an unknown handler, or `textToBytes` and
-    /// `textFromBytes`, with non-scalar inputs has those inputs copied.
+    /// definition's guard; only an unknown handler, or `text.to-bytes` and
+    /// `text.from-bytes`, with non-scalar inputs has those inputs copied.
     fn run_primitive(&mut self, index: u32) -> Result<(), Halt> {
-        let prim = self.program.prims[index as usize];
-        let definition = prim.definition;
+        let program = self.program;
+        let prim = &program.prims[index as usize];
+        let definition = &prim.definition;
         let inputs = definition.input.len();
         let outputs = definition.output.len();
         if self.stack.len() < inputs {
@@ -640,21 +644,12 @@ impl ProdMachine<'_, '_> {
         }
         let base = self.stack.len() - inputs;
         let mut scalars = true;
-        for (offset, usage) in definition.input.iter().enumerate() {
-            let slot = &self.stack[base + offset];
-            match slot {
-                ProdSlot::World if *usage != Usage::Linear => {
-                    return Err(self.trap(VmError::TypeFault));
-                }
-                ProdSlot::World => {}
-                slot if self.usage(slot) != *usage => return Err(self.trap(VmError::TypeFault)),
-                ProdSlot::Int(_) | ProdSlot::Bool(_) => {}
-                _ => scalars = false,
-            }
-        }
-        for (slot, kind) in self.stack[base..].iter().zip(prim.signature.input) {
+        for (slot, kind) in self.stack[base..].iter().zip(definition.input) {
             if !prod_slot_matches_type(slot, *kind) {
                 return Err(self.trap(VmError::TypeFault));
+            }
+            if !matches!(slot, ProdSlot::World | ProdSlot::Int(_) | ProdSlot::Bool(_)) {
+                scalars = false;
             }
         }
         if outputs > inputs {
@@ -672,12 +667,15 @@ impl ProdMachine<'_, '_> {
         let guarded = !scalars && prim.guard != PrimGuard::CopyInputs;
         #[cfg(test)]
         let unguarded = self.mutant == Some(ProductionMutant::UnguardedText)
-            && definition.name.starts_with("text");
+            && matches!(
+                definition.key,
+                PrimKey::Text(_) | PrimKey::Eq(DataType::Text)
+            );
         #[cfg(not(test))]
         let unguarded = false;
         let guarded = guarded || unguarded;
         if guarded && !unguarded {
-            self.guard(&prim, base)?;
+            self.guard(prim, base)?;
         }
         self.charge(definition.cost, true);
         self.cost.primitives += 1;
@@ -709,7 +707,7 @@ impl ProdMachine<'_, '_> {
             _ => VmError::PrimitiveFault,
         });
         let result = result.and_then(|()| {
-            if prim_outputs_valid(self.program, &taken, &prim) {
+            if prim_outputs_valid(&taken, prim) {
                 Ok(())
             } else {
                 Err(VmError::PrimitiveFault)
@@ -860,30 +858,18 @@ fn prod_slot_matches_type(slot: &ProdSlot, kind: PrimitiveType) -> bool {
             }
         ),
         PrimitiveType::Text => matches!(slot, ProdSlot::Prim { tag: TEXT_TAG, .. }),
-        PrimitiveType::Bytes => matches!(slot, ProdSlot::Bytes(_)),
-        PrimitiveType::Quotation => matches!(slot, ProdSlot::Quote(_) | ProdSlot::Dyn(_)),
         PrimitiveType::World => matches!(slot, ProdSlot::World),
-        PrimitiveType::Any => true,
     }
 }
 
 /// `validate_primitive_outputs` over the handler's own outputs.
-fn prim_outputs_valid(program: &ProductionProgram, outputs: &[Slot], prim: &ProdPrim) -> bool {
-    let definition = &prim.definition;
-    if outputs.len() != definition.output.len() {
-        return false;
-    }
-    for (slot, usage) in outputs.iter().zip(definition.output) {
-        match (slot, usage) {
-            (Slot::WorldMarker, Usage::Linear) => {}
-            (Slot::Value(value), expected) if program.value_usage(value) == *expected => {}
-            _ => return false,
-        }
-    }
-    outputs
-        .iter()
-        .zip(prim.signature.output)
-        .all(|(slot, kind)| slot_matches_type(slot, *kind))
+fn prim_outputs_valid(outputs: &[Slot], prim: &ProdPrim) -> bool {
+    let expected = prim.definition.output;
+    outputs.len() == expected.len()
+        && outputs
+            .iter()
+            .zip(expected)
+            .all(|(slot, kind)| slot_matches_type(slot, *kind))
 }
 
 /// The bytes of sequence and byte-string payload in `slot`, captures of a

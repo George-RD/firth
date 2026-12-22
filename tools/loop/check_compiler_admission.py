@@ -64,7 +64,7 @@ def corpus() -> list[tuple[str, dict, str]]:
     add("kernel: false output type", request([literal(True)]))
     add("kernel: missing output", request([]))
     add("kernel: stack underflow", request([{"kind": "dup"}]))
-    add("kernel: primitive operand types", request([literal(True), literal(1), {"kind": "prim", "name": "+"}]))
+    add("kernel: primitive operand types", request([literal(True), literal(1), {"kind": "prim", "name": "int.add"}]))
     add("kernel: non-Boolean branch", request([literal(1), quotation([literal(2)]), quotation([literal(3)]), {"kind": "if"}]))
     add("kernel: unequal branch types", request([literal(True), quotation([literal(2)]), quotation([literal(False)]), {"kind": "if"}]))
     add("kernel: called quotation type", request([quotation([literal(False)]), {"kind": "call"}]))
@@ -85,7 +85,7 @@ def corpus() -> list[tuple[str, dict, str]]:
     add("kernel: altered nested quotation type", request([quotation([literal(42)])],
         scheme(outputs=stack({"kind": "quotation", "input": stack(), "output": stack(base("Bool")), "usage": "many"}))))
     add("kernel: literal", request([literal(42)]), "kernel-success")
-    add("kernel: addition", request([literal(1), literal(2), {"kind": "prim", "name": "+"}]), "kernel-success")
+    add("kernel: addition", request([literal(1), literal(2), {"kind": "prim", "name": "int.add"}]), "kernel-success")
     add("kernel: quotation call", request([quotation([literal(42)]), {"kind": "call"}]), "kernel-success")
     add("kernel: captured quote call", request([literal(42), {"kind": "quote"}, {"kind": "call"}]), "kernel-success")
     good = source_request()

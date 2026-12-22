@@ -38,9 +38,8 @@ fn canonical_code(code: &[Instruction]) -> Vec<u8> {
             Some(Operand::Capture(index)) | Some(Operand::Depth(index)) => {
                 put_unsigned(&mut bytes, *index)
             }
-            Some(Operand::Word(name)) | Some(Operand::Primitive(name)) => {
-                put_string(&mut bytes, name)
-            }
+            Some(Operand::Word(name)) => put_string(&mut bytes, name),
+            Some(Operand::Primitive(key)) => put_string(&mut bytes, &key.to_string()),
             None => {}
         }
     }

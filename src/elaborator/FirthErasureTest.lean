@@ -22,7 +22,7 @@ mutual
     | .pick depth => s!"pick{depth}"
     | .roll depth => s!"roll{depth}"
     | .dip => "dip"
-    | .prim name => "prim:" ++ name
+    | .prim name => "prim:" ++ name.render
     | .word name => "word:" ++ name
     | .quotation body => "[" ++ programShape body ++ "]"
     | .lit _ => "lit"

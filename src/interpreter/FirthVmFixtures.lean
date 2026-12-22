@@ -162,7 +162,7 @@ def main : IO Unit := do
     { stack := [], program := one (.word "value") }
   emit "dictionary-after-redefinition" "value=pushi:2" "3" (imageDictionary 2)
     { stack := [], program := one (.word "value") }
-  emit "addInt" "-" "3" emptyDictionary
+  emit "int.add" "-" "3" emptyDictionary
     { stack := [], program := .cons (.lit (.int 3))
         (.cons (.lit (.int 4)) (one (.prim (.int .add)))) }
   -- `héllo` in UTF-8, and each text primitive once. Each instruction costs

@@ -23,7 +23,7 @@ reads it back and refuses any other spelling. The VM has the same grammar in
     name ::= a letter, then letters, digits, "-", "?", "!" and "."
     c, i ::= a decimal number below 2^32
 
-There are no spaces. The grammar is complete for `todo.first-class-data`;
+There are no spaces, and parentheses nest at most `maxTypeNesting` deep. The grammar is complete for `todo.first-class-data`;
 which keys `Γ` has is `standardGamma` in `Firth/Primitives.lean`, and a key it
 does not have is an unknown primitive.
 -/
@@ -288,11 +288,25 @@ private def readArguments (head : String) (chars : List Char) : Option PrimKey :
       let op ← SeqOp.all.find? fun op => "seq." ++ op.render == head
       typed (.seq op)
 
-/-- The key a spelling names, or nothing for any text `render` does not give. -/
+/-- How deep the parentheses of a spelling may nest: the VM's bound on nested
+quotations, for the same reason. The VM reads a type by recursion, and an
+image may be hostile. -/
+def maxTypeNesting : Nat := 32
+
+/-- How deep the parentheses of a spelling nest. -/
+def spellingNesting (spelling : String) : Nat :=
+  (spelling.toList.foldl (fun (depth, deepest) c =>
+    if c == '(' then (depth + 1, max deepest (depth + 1))
+    else if c == ')' then (depth - 1, deepest)
+    else (depth, deepest)) (0, 0)).2
+
+/-- The key a spelling names, or nothing for any text `render` does not give
+and for a type nested too deep. -/
 def PrimKey.parse (spelling : String) : Option PrimKey :=
   match PrimKey.plain.find? (·.render == spelling) with
   | some key => some key
   | none =>
+      if maxTypeNesting < spellingNesting spelling then none else
       match spelling.toList.span (· != '[') with
       | (head, '[' :: arguments) =>
           (readArguments (String.ofList head) arguments).filter (·.render == spelling)
@@ -307,8 +321,10 @@ theorem PrimKey.render_of_parse {spelling : String} {key : PrimKey}
     cases h
     simpa using List.find?_some found
   · split at h
-    · simpa using (Option.filter_eq_some_iff.mp h).2
     · cases h
+    · split at h
+      · simpa using (Option.filter_eq_some_iff.mp h).2
+      · cases h
 
 /-- The key a kernel program's JSON names, keeping a name that is no key as
 `named` so that whoever reads it can report it. -/
@@ -341,6 +357,14 @@ def PrimKey.refusedSpellings : List String :=
    "node.make[Request,+1]", "node.make[Request,4294967296]", "node.get[Request,0]",
    "node.get[Request,0,1", "node.get[Request,0,01]", "node.get[Pair(Int, Text),0,1]",
    "node.case[Request,0]", "node.case[1Request]", "io.send", "world.make", "[Int]"]
+
+/-- `eq[Seq(…Seq(Int)…)]` with `depth` parentheses. -/
+private def nestedSpelling (depth : Nat) : String :=
+  "eq[" ++ String.join (List.replicate depth "Seq(") ++ "Int" ++
+    String.ofList (List.replicate depth ')') ++ "]"
+
+#guard (PrimKey.parse (nestedSpelling 32)).isSome
+#guard PrimKey.parse (nestedSpelling 33) == none
 
 #guard PrimKey.refusedSpellings.all fun spelling => PrimKey.parse spelling == none
 

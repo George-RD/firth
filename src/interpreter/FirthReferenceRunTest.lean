@@ -53,11 +53,11 @@ def main : IO Unit := do
   expectError "invalid initial stack quotation rejected"
     (request "[]" "[{\"kind\":\"quotation\",\"body\":[{\"kind\":\"word\",\"name\":\"missing\"}]}]")
   expectContains "declared plus primitive executes"
-    (request "[{\"kind\":\"prim\",\"name\":\"+\"}]"
+    (request "[{\"kind\":\"prim\",\"name\":\"int.add\"}]"
       "[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":2}},{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":3}}]")
     "\"value\":5"
   expectContains "subtraction goes below zero"
-    (request "[{\"kind\":\"prim\",\"name\":\"-\"}]"
+    (request "[{\"kind\":\"prim\",\"name\":\"int.sub\"}]"
       "[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":3}},{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":5}}]")
     "\"value\":-2"
   expectContains "negative literal executes"
@@ -65,8 +65,11 @@ def main : IO Unit := do
     "\"value\":-7"
   expectError "the old nat literal type is refused"
     (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"nat\",\"value\":7}}]")
-  expectError "internal primitive name rejected"
-    (validRequest "[{\"kind\":\"prim\",\"name\":\"addInt\"}]")
+  -- A primitive goes by its key's spelling: not by its source name, nor by
+  -- the name it had before keys, nor by a key `Γ` does not have.
+  for name in ["+", "addInt", "int.Add", "node.case[Missing]", "seq-int.at"] do
+    expectError s!"primitive {name} rejected"
+      (validRequest ("[{\"kind\":\"prim\",\"name\":\"" ++ name ++ "\"}]"))
   expectContains "bottom-to-top initial stack"
     (request "[{\"kind\":\"drop\"}]"
       "[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":1}},{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":2}}]")
@@ -143,24 +146,24 @@ def main : IO Unit := do
   let lit (value : String) := "{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":" ++ value ++ "}}"
   let int (value : String) := "{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":" ++ value ++ "}}"
   let prim (name : String) := "{\"kind\":\"prim\",\"name\":\"" ++ name ++ "\"}"
-  for (name, left, right) in [("+", max, "1"), ("-", min, "1"), ("*", "4294967296", "2147483648"),
-      ("*", min, "-1"), ("div", min, "-1")] do
+  for (name, left, right) in [("int.add", max, "1"), ("int.sub", min, "1"),
+      ("int.mul", "4294967296", "2147483648"), ("int.mul", min, "-1"), ("int.div", min, "-1")] do
     let output := validRequest ("[" ++ lit left ++ "," ++ lit right ++ "," ++ prim name ++ "]")
     expectContains s!"{left} {right} {name} traps" output
       ("\"status\":\"trap\",\"stack\":[" ++ int left ++ "," ++ int right ++ "]")
     expectContains s!"{left} {right} {name} stops before the faulting step" output
       "\"cost\":{\"steps\":2,\"total\":2},\"trap\":\"primitive-fault\""
   expectContains "the largest sum still runs"
-    (validRequest ("[" ++ lit "9223372036854775806" ++ "," ++ lit "1" ++ "," ++ prim "+" ++ "]"))
+    (validRequest ("[" ++ lit "9223372036854775806" ++ "," ++ lit "1" ++ "," ++ prim "int.add" ++ "]"))
     ("\"status\":\"success\",\"stack\":[" ++ int max ++ "]")
   expectContains "the smallest product still runs"
-    (validRequest ("[" ++ lit "-4294967296" ++ "," ++ lit "2147483648" ++ "," ++ prim "*" ++ "]"))
+    (validRequest ("[" ++ lit "-4294967296" ++ "," ++ lit "2147483648" ++ "," ++ prim "int.mul" ++ "]"))
     ("\"status\":\"success\",\"stack\":[" ++ int min ++ "]")
   expectContains "the trap leaves values below the operands in place"
-    (request ("[" ++ lit "1" ++ "," ++ prim "+" ++ "]") ("[" ++ int "5" ++ "," ++ int max ++ "]"))
+    (request ("[" ++ lit "1" ++ "," ++ prim "int.add" ++ "]") ("[" ++ int "5" ++ "," ++ int max ++ "]"))
     ("\"status\":\"trap\",\"stack\":[" ++ int "5" ++ "," ++ int max ++ "," ++ int "1" ++ "]")
   expectContains "a sequence length is an Int"
-    (request (prim "seq-int.len" |> fun atom => "[" ++ atom ++ "]")
+    (request (prim "seq.len[Int]" |> fun atom => "[" ++ atom ++ "]")
       "[{\"kind\":\"literal\",\"literal\":{\"type\":\"seq-int\",\"value\":[7,8,9]}}]")
     ("\"status\":\"success\",\"stack\":[" ++ int "3" ++ "]")
   -- Integer literals and starting values outside the range are refused, as

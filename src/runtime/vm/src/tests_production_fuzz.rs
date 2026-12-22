@@ -12,7 +12,7 @@
 // two quotations whose types it tracks, never as untyped noise, and every
 // quotation a recursive word builds is dropped before it recurses (the
 // `fix` step keeps only the bottom value, and a quotation there makes the
-// next `gtInt` a type fault). So compositions per run are bounded by the
+// next `cmp.gt` a type fault). So compositions per run are bounded by the
 // generated code's size, not by the step budget.
 
 struct Rng(u64);
@@ -62,7 +62,7 @@ fn b_(v: bool) -> Instruction {
     ins(Op::PushLiteral, Some(Operand::Literal(Value::Bool(v))))
 }
 fn p_(name: &str) -> Instruction {
-    ins(Op::Prim, Some(Operand::Primitive(String::from(name))))
+    ins(Op::Prim, Some(Operand::Primitive(key(name))))
 }
 fn w_(name: &str) -> Instruction {
     ins(Op::CallWord, Some(Operand::Word(String::from(name))))
@@ -131,8 +131,8 @@ impl Gen {
                 o_(Op::Call),
                 o_(Op::Dip),
                 o_(Op::If),
-                p_("addInt"),
-                p_("ioReadLine"),
+                p_("int.add"),
+                p_("io.read-line"),
                 w_("a"),
             ];
             code.push(noise[self.rng.below(noise.len() as u64) as usize].clone());
@@ -184,14 +184,14 @@ impl Gen {
                 st.push(T::S);
             }
             4 if top == Some(T::I) && second == Some(T::I) => {
-                let ops = ["addInt", "subInt", "mulInt", "divInt", "modInt"];
+                let ops = ["int.add", "int.sub", "int.mul", "int.div", "int.mod"];
                 code.push(p_(ops[self.rng.below(5) as usize]));
                 st.pop();
                 st.pop();
                 st.push(T::I);
             }
             5 if top == Some(T::I) && second == Some(T::I) => {
-                let ops = ["ltInt", "eqInt", "leInt", "gtInt", "geInt"];
+                let ops = ["cmp.lt", "eq[Int]", "cmp.le", "cmp.gt", "cmp.ge"];
                 code.push(p_(ops[self.rng.below(5) as usize]));
                 st.pop();
                 st.pop();
@@ -199,24 +199,24 @@ impl Gen {
             }
             6 if top == Some(T::I) && second == Some(T::S) => {
                 if self.rng.chance(50) {
-                    code.push(p_("intSeqAt"));
+                    code.push(p_("seq.at[Int]"));
                     st.pop();
                     st.pop();
                     st.push(T::I);
                 } else {
-                    code.push(p_("intSeqPush"));
+                    code.push(p_("seq.push[Int]"));
                     st.pop();
                 }
             }
             7 if top == Some(T::S) => {
                 if self.rng.chance(50) {
-                    code.push(p_("intSeqLen"));
+                    code.push(p_("seq.len[Int]"));
                     st.pop();
                     st.push(T::I);
                 } else {
                     code.push(i_(self.rng.below(4) as i64 - 1));
                     code.push(i_(7));
-                    code.push(p_("intSeqSet"));
+                    code.push(p_("seq.set[Int]"));
                 }
             }
             8 if top.is_some_and(|t| t != T::W && t != T::X) => {
@@ -278,7 +278,7 @@ impl Gen {
                 if top == Some(T::B) {
                     st.pop();
                 } else if top == Some(T::I) && second == Some(T::I) {
-                    code.push(p_("ltInt"));
+                    code.push(p_("cmp.lt"));
                     st.pop();
                     st.pop();
                 } else {
@@ -368,28 +368,28 @@ impl Gen {
             }
         };
         let (name, results): (_, &[T]) = match self.rng.below(8) {
-            0 => ("ioReadLine", &[T::Y, T::B]),
-            1 => ("ioReadAll", &[T::Y]),
+            0 => ("io.read-line", &[T::Y, T::B]),
+            1 => ("io.read-all", &[T::Y]),
             2 => {
                 texts(&mut self.rng, 1);
-                ("ioWriteOut", &[])
+                ("io.write-out", &[])
             }
             3 => {
                 texts(&mut self.rng, 1);
-                ("ioWriteErr", &[])
+                ("io.write-err", &[])
             }
-            4 => ("ioArgCount", &[T::I]),
+            4 => ("io.arg-count", &[T::I]),
             5 => {
                 code.push(i_(self.rng.below(4) as i64 - 1));
-                ("ioArg", &[T::Y, T::B])
+                ("io.arg", &[T::Y, T::B])
             }
             6 => {
                 texts(&mut self.rng, 1);
-                ("ioReadFile", &[T::Y, T::B])
+                ("io.read-file", &[T::Y, T::B])
             }
             _ => {
                 texts(&mut self.rng, 2);
-                ("ioWriteFile", &[T::B])
+                ("io.write-file", &[T::B])
             }
         };
         code.push(p_(name));
@@ -461,24 +461,24 @@ impl Gen {
         let callee = if self.rng.chance(70) { name } else { other };
         let recur = match self.rng.below(4) {
             0 => vec![w_(callee)],
-            1 => vec![w_(callee), i_(1), p_("addInt")],
+            1 => vec![w_(callee), i_(1), p_("int.add")],
             2 => vec![q_(vec![w_(callee)]), o_(Op::Call)],
             _ => vec![
                 i_(0),
                 o_(Op::Swap),
                 q_(vec![w_(callee)]),
                 o_(Op::Dip),
-                p_("addInt"),
+                p_("int.add"),
             ],
         };
-        let mut then = vec![i_(1), p_("subInt")];
+        let mut then = vec![i_(1), p_("int.sub")];
         then.extend(step);
         then.extend(fix);
         then.extend(recur);
         vec![
             o_(Op::Dup),
             i_(0),
-            p_("gtInt"),
+            p_("cmp.gt"),
             q_(then),
             q_(vec![]),
             o_(Op::If),

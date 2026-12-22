@@ -121,7 +121,7 @@ pub struct ProductionReport {
     /// `DUP`, `PICK`, a sequence or text literal, a quotation literal's
     /// captures, a capture read that is not its last, the inputs of a
     /// primitive handler that is not the default registry's, or the input of
-    /// the default `textToBytes` or `textFromBytes` (kept for undo). Moving
+    /// the default `text.to-bytes` or `text.from-bytes` (kept for undo). Moving
     /// a value copies nothing, so `set` and `push` on a sequence held once
     /// add zero. Not counted: the
     /// allocator moving a sequence when `push` grows it (amortised by `Vec`
@@ -155,7 +155,7 @@ enum ProductionMutant {
     /// a tail transfer, so the frame-end check of those captures is skipped.
     TailOutOfLinear,
     /// An index fault in a sequence or text primitive, or a range fault in
-    /// `textSlice`, is reported without its location.
+    /// `text.slice`, is reported without its location.
     DroppedFaultLocation,
     /// A text primitive runs with neither its guard nor a copy of its
     /// inputs, so a text fault reports the stack after the handler took
@@ -289,6 +289,8 @@ struct ProdCode {
     quotes: Vec<ProdQuote>,
     consts: Vec<ProdSlot>,
     names: Vec<String>,
+    /// Primitives the image names and the registry does not have.
+    unknown: Vec<PrimKey>,
 }
 
 /// How a primitive's inputs are kept for undo while its handler runs.
@@ -299,26 +301,25 @@ enum PrimGuard {
     CopyInputs,
     /// The default handler cannot fail once its inputs are validated.
     Infallible,
-    /// The default `at`/`set` handler of a sequence, or `textAt`: fails only
+    /// The default `at`/`set` handler of a sequence, or `text.at`: fails only
     /// on an index outside the sequence or text (first input), which is
     /// checked before the call.
     Index { width: usize },
     /// The default `push` handler: fails only if the sequence cannot grow by
     /// `bytes`, which is reserved before the call.
     Reserve { bytes: usize },
-    /// The default `textSlice`: fails only unless `0 <= start <= end <=
+    /// The default `text.slice`: fails only unless `0 <= start <= end <=
     /// length` (the second and third inputs against the first), which is
     /// checked before the call.
     Range,
-    /// The default `textConcat`: fails only if the lower text cannot grow by
+    /// The default `text.concat`: fails only if the lower text cannot grow by
     /// the length of the upper one, which is reserved before the call.
     Append,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ProdPrim {
     definition: PrimitiveDefinition,
-    signature: PrimitiveSignature,
     guard: PrimGuard,
 }
 
@@ -337,7 +338,7 @@ pub struct ProductionProgram {
     image_version: u64,
     words: Vec<ProdWord>,
     prims: Vec<ProdPrim>,
-    tags: Vec<(u64, Usage)>,
+    tags: &'static [(u64, Usage)],
     code: ProdCode,
 }
 
@@ -402,28 +403,22 @@ impl ProductionProgram {
             .definitions
             .iter()
             .map(|definition| ProdPrim {
-                definition: *definition,
-                signature: definition.signature(),
+                definition: definition.clone(),
                 guard: prim_guard(definition, &defaults),
             })
             .collect();
-        let mut tags: Vec<(u64, Usage)> = Vec::new();
-        for (tag, usage) in registry.value_tags() {
-            if !tags.iter().any(|(known, _)| known == tag) {
-                tags.push((*tag, *usage));
-            }
-        }
         let mut program = Self {
             image_version: image.image_version,
             words: Vec::new(),
             prims,
-            tags,
+            tags: registry.value_tags,
             code: ProdCode {
                 instrs: Vec::new(),
                 ranges: Vec::new(),
                 quotes: Vec::new(),
                 consts: Vec::new(),
                 names: Vec::new(),
+                unknown: Vec::new(),
             },
         };
         program.words = image
@@ -636,7 +631,7 @@ impl ProductionProgram {
 /// constant-time guard; anything else is treated as unknown.
 fn prim_guard(definition: &PrimitiveDefinition, defaults: &PrimitiveRegistry) -> PrimGuard {
     let is_default = defaults.definitions.iter().any(|default| {
-        default.name == definition.name
+        default.key == definition.key
             && matches!(
                 (default.body, definition.body),
                 (PrimitiveBody::Pure(default), PrimitiveBody::Pure(own))
@@ -648,20 +643,26 @@ fn prim_guard(definition: &PrimitiveDefinition, defaults: &PrimitiveRegistry) ->
     if !is_default {
         return PrimGuard::CopyInputs;
     }
-    match definition.name {
-        "intSeqLen" | "boolSeqLen" => PrimGuard::Infallible,
-        "intSeqAt" | "intSeqSet" => PrimGuard::Index { width: 8 },
-        "boolSeqAt" | "boolSeqSet" => PrimGuard::Index { width: 1 },
-        "intSeqPush" => PrimGuard::Reserve { bytes: 8 },
-        "boolSeqPush" => PrimGuard::Reserve { bytes: 1 },
-        // `textLen` cannot fail; `textEq` and `textLt` only compare.
-        "textLen" | "textEq" | "textLt" => PrimGuard::Infallible,
-        "textAt" => PrimGuard::Index { width: 1 },
-        "textSlice" => PrimGuard::Range,
-        "textConcat" => PrimGuard::Append,
-        // `textToBytes` and `textFromBytes` build a new value of the size of
+    // The bytes of one element of a default sequence.
+    let width = |element: &DataType| if *element == DataType::Int { 8 } else { 1 };
+    match &definition.key {
+        PrimKey::Seq(SeqOp::Len, _) => PrimGuard::Infallible,
+        PrimKey::Seq(SeqOp::At | SeqOp::Set, element) => PrimGuard::Index {
+            width: width(element),
+        },
+        PrimKey::Seq(SeqOp::Push, element) => PrimGuard::Reserve {
+            bytes: width(element),
+        },
+        // `text.len` cannot fail; `eq[Text]` and `text.lt` only compare.
+        PrimKey::Text(TextOp::Len | TextOp::Lt) | PrimKey::Eq(DataType::Text) => {
+            PrimGuard::Infallible
+        }
+        PrimKey::Text(TextOp::At) => PrimGuard::Index { width: 1 },
+        PrimKey::Text(TextOp::Slice) => PrimGuard::Range,
+        PrimKey::Text(TextOp::Concat) => PrimGuard::Append,
+        // `text.to-bytes` and `text.from-bytes` build a new value of the size of
         // their input, so either can fail to allocate after taking it, and
-        // `textFromBytes` also faults on an element outside 0 to 255. Their
+        // `text.from-bytes` also faults on an element outside 0 to 255. Their
         // input is copied for undo: the copy is the size of what the
         // handler reads anyway, so it does not change the order of their
         // cost. Every other default handler takes only scalars, which are
@@ -678,6 +679,7 @@ impl ProdCode {
             quotes: Vec::new(),
             consts: Vec::new(),
             names: Vec::new(),
+            unknown: Vec::new(),
         }
     }
 
@@ -770,17 +772,21 @@ impl ProdCode {
                 }
             }
             Op::Prim => {
-                let name = match instruction.operand.as_ref() {
-                    Some(Operand::Primitive(name)) => name.as_str(),
-                    _ => "",
+                let key = match instruction.operand.as_ref() {
+                    Some(Operand::Primitive(key)) => key,
+                    // `validate_image` refuses a `PRIM` without its operand.
+                    _ => return ProdInstr::UnknownPrim(u32::MAX),
                 };
                 match program
                     .prims
                     .iter()
-                    .position(|prim| prim.definition.name == name)
+                    .position(|prim| prim.definition.key == *key)
                 {
                     Some(index) => ProdInstr::Prim(index as u32),
-                    None => ProdInstr::UnknownPrim(self.name(name)),
+                    None => {
+                        self.unknown.push(key.clone());
+                        ProdInstr::UnknownPrim((self.unknown.len() - 1) as u32)
+                    }
                 }
             }
         }

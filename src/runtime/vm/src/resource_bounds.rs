@@ -53,9 +53,8 @@ fn measure_code(code: &[Instruction], depth: usize, size: &mut usize) -> Result<
             Some(Operand::Capture(index)) | Some(Operand::Depth(index)) => {
                 measure_add(size, unsigned_size(*index))?
             }
-            Some(Operand::Word(name)) | Some(Operand::Primitive(name)) => {
-                measure_bytes(name.len(), size)?;
-            }
+            Some(Operand::Word(name)) => measure_bytes(name.len(), size)?,
+            Some(Operand::Primitive(key)) => measure_bytes(key.to_string().len(), size)?,
             None => {}
         }
     }

@@ -189,7 +189,7 @@ fn copies_nothing(body: &str) -> Result<(), String> {
 }
 
 /// `set` and `push` on a sequence held once copy none of it, at 1e3, 1e4 and
-/// 1e5 elements. A read that keeps its sequence (`pick`, then `intSeqAt`,
+/// 1e5 elements. A read that keeps its sequence (`pick`, then `seq.at[Int]`,
 /// which consumes what it reads) copies the whole sequence each time, so the
 /// same check rejects it: that is the known-bad input showing the check can
 /// fail.
@@ -221,13 +221,13 @@ fn a_set_loop_on_a_captured_sequence_copies_nothing() {
     let words = [
         (
             "main",
-            "prim:intSeqEmpty roll:2 word:fill quote swap word:lp",
+            "prim:seq.empty[Int] roll:2 word:fill quote swap word:lp",
         ),
         programs::FILL,
         (
             "lp",
-            "dup pushi:0 prim:eqInt pushq:[ drop ] \
-             pushq:[ pushi:1 prim:subInt swap call pushi:0 pick:2 prim:intSeqSet \
+            "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+             pushq:[ pushi:1 prim:int.sub swap call pushi:0 pick:2 prim:seq.set[Int] \
                      quote swap word:lp ] if",
         ),
     ];
@@ -262,9 +262,9 @@ fn text_of(size: usize) -> Value {
     }
 }
 
-/// The guarded text primitives (`textAt`, `textSlice`, `textConcat`, and the
-/// infallible `textLen`, `textEq`, `textLt`) copy none of a text they take,
-/// at any size. `textToBytes` and `textFromBytes` copy their input for undo:
+/// The guarded text primitives (`text.at`, `text.slice`, `text.concat`, and the
+/// infallible `text.len`, `eq[Text]`, `text.lt`) copy none of a text they take,
+/// at any size. `text.to-bytes` and `text.from-bytes` copy their input for undo:
 /// that is the known-bad input showing the count can fail, and its size is
 /// what each handler reads anyway.
 #[test]
@@ -272,44 +272,44 @@ fn guarded_text_primitives_copy_nothing_at_any_size() {
     for size in [1_000, 100_000] {
         let int = |value: i64| Value::Int(value);
         for (code, stack, expected) in [
-            ("prim:textLen", vec![text_of(size)], vec![int(size as i64)]),
-            ("prim:textAt", vec![text_of(size), int(1)], vec![int(97)]),
+            ("prim:text.len", vec![text_of(size)], vec![int(size as i64)]),
+            ("prim:text.at", vec![text_of(size), int(1)], vec![int(97)]),
             (
-                "prim:textSlice",
+                "prim:text.slice",
                 vec![text_of(size), int(1), int(3)],
                 vec![text_of(2)],
             ),
             (
-                "prim:textConcat",
+                "prim:text.concat",
                 vec![text_of(size), text_of(1)],
                 vec![text_of(size + 1)],
             ),
             (
-                "prim:textEq",
+                "prim:eq[Text]",
                 vec![text_of(size), text_of(size)],
                 vec![Value::Bool(true)],
             ),
             (
-                "prim:textLt",
+                "prim:text.lt",
                 vec![text_of(size), text_of(size)],
                 vec![Value::Bool(false)],
             ),
         ] {
             assert_eq!(text_copies(code, stack), (0, expected), "{code} at {size}");
         }
-        let (copied, _) = text_copies("prim:textToBytes", vec![text_of(size)]);
-        assert_eq!(copied, size as u64, "textToBytes copies its input");
+        let (copied, _) = text_copies("prim:text.to-bytes", vec![text_of(size)]);
+        assert_eq!(copied, size as u64, "text.to-bytes copies its input");
         // A `Seq Int` of `size` elements holding 97 is 8 bytes an element;
-        // `textFromBytes` copies all of it and gives `size` bytes of `a`.
+        // `text.from-bytes` copies all of it and gives `size` bytes of `a`.
         let sequence = Value::PrimitiveValue {
             tag: 2,
             bytes: (0..size).flat_map(|_| 97_i64.to_le_bytes()).collect(),
         };
-        let (copied, stack) = text_copies("prim:textFromBytes", vec![sequence]);
-        assert_eq!(copied, 8 * size as u64, "textFromBytes copies its input");
+        let (copied, stack) = text_copies("prim:text.from-bytes", vec![sequence]);
+        assert_eq!(copied, 8 * size as u64, "text.from-bytes copies its input");
         assert!(
             stack == vec![text_of(size)],
-            "textFromBytes gives {size} bytes of a"
+            "text.from-bytes gives {size} bytes of a"
         );
     }
 }
@@ -347,13 +347,13 @@ fn the_vm_run_cli_runs_a_production_request_without_a_trace() {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     let deep = "[{\"op\":\"dup\"},{\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":0}},\
-        {\"op\":\"prim\",\"primitive\":\"eqInt\"},\
+        {\"op\":\"prim\",\"primitive\":\"eq[Int]\"},\
         {\"op\":\"push-quote\",\"quotation\":{\"kind\":\"quotation\",\"code\":[],\"captures\":[],\"consumed\":[]}},\
         {\"op\":\"push-quote\",\"quotation\":{\"kind\":\"quotation\",\"code\":[\
         {\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":1}},\
-        {\"op\":\"prim\",\"primitive\":\"subInt\"},{\"op\":\"call-word\",\"name\":\"main\"},\
+        {\"op\":\"prim\",\"primitive\":\"int.sub\"},{\"op\":\"call-word\",\"name\":\"main\"},\
         {\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":1}},\
-        {\"op\":\"prim\",\"primitive\":\"addInt\"}],\"captures\":[],\"consumed\":[]}},{\"op\":\"if\"}]";
+        {\"op\":\"prim\",\"primitive\":\"int.add\"}],\"captures\":[],\"consumed\":[]}},{\"op\":\"if\"}]";
     let request = format!(
         "{{\"request_id\":\"deep\",\"target_program\":{{\"format_version\":1,\"entry\":\"main\",\
          \"words\":[{{\"name\":\"main\",\"erased_word_type\":\"(--)\",\"code\":{deep},\

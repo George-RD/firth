@@ -201,7 +201,7 @@ private def splitFoldingReturn (bytes : Bytes) : Bytes × Bytes :=
 
 /-! ### A proof about an I/O program
 
-`prim ioReadAll prim ioWriteOut` writes all its input to standard output,
+`prim io.read-all prim io.write-out` writes all its input to standard output,
 whatever the input and the rest of the world, in two steps. -/
 
 theorem copy_runs {dictionary : Dictionary} {costs : CostTable} (start : State)

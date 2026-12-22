@@ -351,13 +351,15 @@ fn adapter_instruction(value: &Json, context: &str) -> Result<Instruction, Adapt
         }
         "prim" => {
             object(value, context, &["op", "primitive"])?;
-            (
-                Op::Prim,
-                Some(Operand::Primitive(nonempty_string(
-                    member(value, context, "primitive")?,
+            let spelling = nonempty_string(member(value, context, "primitive")?, context)?;
+            let Some(key) = PrimKey::parse(&spelling) else {
+                return Err(AdapterError::field(
+                    "invalid-request",
                     context,
-                )?)),
-            )
+                    "not a primitive key",
+                ));
+            };
+            (Op::Prim, Some(Operand::Primitive(key)))
         }
         bare => {
             object(value, context, &["op"])?;
