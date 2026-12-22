@@ -1431,9 +1431,12 @@ private def typeArgumentExplanation (inWord : String) (fault : TypeArgumentFault
         (s!"Nothing here says which type the {name} of `{type}` in `{type} match`{inWord} is.",
           s!"It is read from the value the match is on. Put the match in a word whose stack effect declares that value, as in `(forall ρ; ρ x:{type} ... -- ...)`, with each argument written out.") else
       -- Of the primitives only `seq.empty` takes no value that would say.
-      if fault.callee.startsWith "prim " then
+      if fault.callee == "prim seq.empty" then
         (s!"Nothing here says which type the {name} of {callee}{inWord} is.",
           s!"It is read from the values around the call. Make the sequence in a word whose stack effect declares its type, as in `: empty-texts (forall ρ; ρ -- ρ xs:Seq Text) prim seq.empty;`, or give it to a word that declares the type.") else
+      if fault.callee.startsWith "prim " then
+        (s!"Nothing here says which type the {name} of {callee}{inWord} is.",
+          s!"It is read from the values {callee} is given. Put it in a word whose stack effect declares them, as in `: same (forall ρ; ρ a:Int b:Int -- ρ c:Bool) prim = ;`, or run the quotation it is in on values of a known type.") else
       -- An operation of a declared type, as `Option.none`.
       if !owner.isEmpty && ((owner.splitOn ".").getLastD "").front.isUpper then
         (s!"Nothing here says which type the {name} of {callee}{inWord} is.",
@@ -1584,7 +1587,7 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"The program needs more than {Firth.Elaborator.maxInstances} instances of its generic words, and the call of `{at_}`{inWord} asks for one too many.",
         "Each choice of types, and of a `^linear` quotation or not, is an instance. Use fewer different types, or fewer `^linear` parameters in one word.")
   | "firth.type.type-size", _, _ =>
-      let limits := s!"the most is {maxTypeSize} names, counting each argument every time it is held, and arguments {maxTypeNesting} deep"
+      let limits := s!"the most is {maxTypeSize} names, counting each argument every time it is held and a name of more than 60 bytes once for each 60, and arguments {maxTypeNesting} deep"
       let at_ := (at_.splitOn "#").headD at_
       ((match diagnostic.typePlace with
         | some "" => s!"A type in the stack effect{(diagnostic.word.map (s!" of `{·}`")).getD ""} is too large: {limits}."

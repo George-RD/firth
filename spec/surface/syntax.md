@@ -465,6 +465,7 @@ through others, if a finite value of it exists.
 | `firth.syntax.definition-not-ended` | a `record` or `variant` starts before the `;` of the word before it |
 | `firth.type.composite-usage` | a usage is written on the type of a field or payload, or on a declared type or a sequence of one in a stack effect |
 | `firth.type.type-size` | the type of a field has more than 1024 parts, or arguments nested more than 32 deep |
+| `firth.type.name-too-long` | the name of a type, field or case has more than 65,536 bytes |
 | `firth.type.recursion-limit` | telling which types have a value takes too long, which only types with many parameters that go round in a cycle bring about |
 | `firth.syntax.refinement-in-type` | a refinement on a field, a payload, or a declared type in a stack effect |
 | `firth.syntax.record-literal` | `R { ... }` in a body: a record is made with `R.pack` |

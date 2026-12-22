@@ -423,7 +423,9 @@ declaration and each choice of which of its parameters have a value, as a least
 fixpoint, and so does not depend on how many instances the type leads to.
 
 A type of data has at most 1024 parts, itself and each argument counted each
-time it is held, and arguments at most 32 deep. A call that would make a larger
+time it is held, and arguments at most 32 deep. A part whose name has more than
+60 bytes counts once for each 60 begun, so that the name of an instance stays
+within the kernel's 65,536 bytes (`dec.declared-data`). A call that would make a larger
 one is refused (`firth.type.type-size`), inside a quotation too, and so are a
 stack effect and a declaration that name one. A generic word is refused itself
 when a type in it is too large whatever its variables stand for. When it is so
