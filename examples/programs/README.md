@@ -228,8 +228,8 @@ python3 tools/loop/firth_run.py run examples/programs/sequences.firth --entry su
 | `data-quotations.firth` | quotations that copy, drop, move and hold such values |
 
 `cases.json` has the cases whose values are numbers, Booleans, texts and
-sequences. `data.cases.json` has those that take or leave a record or a variant,
-written by field and case name, which `firth test` reads and the Python host
+sequences, with none but these on the stack at an expected fault.
+`data.cases.json` has those with a record or a variant there, written by field and case name, which `firth test` reads and the Python host
 does not. `data-planted.cases.json` expects wrong results, and `firth test` has
 to fail each.
 
