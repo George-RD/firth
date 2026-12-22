@@ -28,7 +28,7 @@ primitive's input and output types, the source text, and the `if` the
 checker refused, by the byte offset where it starts. -/
 structure Context where
   words : List WordDefinition
-  primitive : String → Option (List String × List String)
+  primitive : String → Option (List AType × List AType)
   external : String → Option (Nat × Nat) := fun _ => none
   source : String
   target : Nat
@@ -42,12 +42,12 @@ body so that `call`, `dip` and `if` can run it. -/
 structure Entry where
   label : String
   /-- The value's type, where the walk knows it. -/
-  type : Option String := none
+  type : Option AType := none
   own : Bool := true
   quotation : Option (List Item × Span) := none
   /-- For a quotation, the types of the locals where it was written: a
   local it names is that one, whatever the locals where it runs. -/
-  scope : List (String × String) := []
+  scope : List (String × AType) := []
   /-- The byte range of the source that pushed this value and nothing else,
   where there is one: a literal, a local, a quotation, or an operation with
   one result together with the source that pushed its inputs. -/
@@ -70,7 +70,7 @@ structure Walk where
   stack : List Entry
   locals : List String := []
   /-- The types of the locals in scope, where known. -/
-  localTypes : List (String × String) := []
+  localTypes : List (String × AType) := []
   inLocals : Bool := false
   reach : Option BranchReach := none
   /-- The values not pushed by the branch that it took, and how many more it
@@ -159,12 +159,11 @@ private def keepsRow (effect : StackEffect) : Bool :=
   | .row input _ :: _, .row output _ :: _ => input == output
   | _, _ => false
 
-/-- A stack effect's values with their types, written with their usage as
-the checker renders them (`World^linear`), so that they compare with a
-primitive's types and with the checker's stack. -/
-private def valueItems (items : List StackItem) : List (String × String) :=
+/-- A stack effect's values with their types, as the checker holds them, so
+that they compare with a primitive's types and with the checker's stack. -/
+private def valueItems (items : List StackItem) : List (String × AType) :=
   items.filterMap fun
-    | .value name type _ => some (name, type.name ++ if type.usage == .linear then "^linear" else "")
+    | .value name type _ => some (name, typeOfExpr type)
     | .row _ _ => none
 
 /-- Whether an operation's result of `type`, handed one local of that type,
@@ -175,8 +174,8 @@ stepped, and a truth value only when `prim and` or `prim or` did, as a flag
 is accumulated. Others need not be: `n 10 prim mod` is a digit of `n`,
 `xs i prim seq-int.at` an element read at `i`, and a word's Int result may
 be anything computed from its inputs. -/
-private def updates (operation type : String) : Bool :=
-  type.startsWith "Seq " ||
+private def updates (operation : String) (type : AType) : Bool :=
+  type.isSeq ||
     ["`prim +`", "`prim -`", "`prim and`", "`prim or`"].contains operation
 
 /-- The local a value stands for: the one that pushed it, or the one local
@@ -196,12 +195,12 @@ private def source (entry : Entry) : Option String :=
 reach below its own values when it takes one it did not push, or as its
 first reach past the bottom when it takes a value that is not there. Returns
 the values taken, top first. -/
-private def take (walk : Walk) (operation : String) (inputs : List String) (count : Nat)
-    (types : List String := []) (span : Option Span := none) : List Entry × Walk :=
+private def take (walk : Walk) (operation : String) (inputs : List DeclaredValue) (count : Nat)
+    (span : Option Span := none) : List Entry × Walk :=
   let taken := walk.stack.take count
   let ownTop := (walk.stack.takeWhile (·.own)).length
   let this : BranchReach :=
-    { operation, inputs, count, types
+    { operation, inputs, count
       own := (taken.takeWhile (·.own)).reverse.map (·.label)
       ownTypes := (taken.takeWhile (·.own)).reverse.map (·.type)
       below := (taken.dropWhile (·.own)).reverse.map (·.label)
@@ -237,27 +236,27 @@ more values of some type than it takes. Values in the wrong order
 but values of the wrong kind mean the walk, which hands values out by
 count, may have given this operation values meant for another, as when an
 argument is missing before it. Only concrete types are compared. -/
-private def misreads (taken : List Entry) (types : List String) : Bool :=
-  let concrete (type : String) := type.front.isUpper
-  let known := taken.filterMap fun entry => entry.type.filter concrete
-  types.all concrete && known.any fun type => known.count type > types.count type
+private def misreads (taken : List Entry) (types : List AType) : Bool :=
+  let known := taken.filterMap fun entry => entry.type.filter (·.isConcrete)
+  types.all (·.isConcrete) && known.any fun type => known.count type > types.count type
 
 /-- Marks the first operation handed values of the wrong kind: the reach the
 walk has after it can still be reported (it was recorded before, or it is
 that operation, which is then reported with the values it gets, as
 `true prim +` is), but a later one replacing it cannot. -/
-private def noteMisread (after : Walk) (taken : List Entry) (types : List String) : Walk :=
+private def noteMisread (after : Walk) (taken : List Entry) (types : List AType) : Walk :=
   if after.trusted.isNone && misreads taken types then
     { after with trusted := some after.reach }
   else after
 
 /-- Pushes values with their labels and types, bottom to top. -/
-private def pushTyped (walk : Walk) (values : List (String × Option String)) : Walk :=
+private def pushTyped (walk : Walk) (values : List (String × Option AType)) : Walk :=
   { walk with stack := values.reverse.map (fun (label, type) => { label, type }) ++ walk.stack }
 
-private def literalType : Firth.Elaborator.Literal → Option String
-  | .integer _ => some "Int"
-  | .boolean _ => some "Bool"
+/-- The type of an integer or truth-value literal, the ones the walk names. -/
+def literalType : Firth.Elaborator.Literal → Option AType
+  | .integer _ => some .int
+  | .boolean _ => some .bool
   | _ => none
 
 private def resultLabels (operation : String) (names : List String) : List String :=
@@ -271,9 +270,9 @@ private def ownValues (walk : Walk) : List String :=
 /-- Pushes an operation's results after it took `taken` (top first): a
 single result keeps where in the source it and its inputs were pushed. -/
 private def pushResults (context : Context) (walk : Walk) (operation : String)
-    (values : List (String × Option String)) (taken : List Entry) (span : Span) : Walk :=
+    (values : List (String × Option AType)) (taken : List Entry) (span : Span) : Walk :=
   let origin := if values.length == 1 then resultOrigin context.source taken span else none
-  let made (type : Option String) : Option Made := if values.length != 1 then none else
+  let made (type : Option AType) : Option Made := if values.length != 1 then none else
     some { operation, span, type
            locals := taken.reverse.filterMap fun entry => entry.localName.map (·, entry.type) }
   let resultOf : Made := { operation, span
@@ -281,16 +280,15 @@ private def pushResults (context : Context) (walk : Walk) (operation : String)
   { walk with stack := values.reverse.map (fun (label, type) =>
       { label, type, origin, made := made type, resultOf := some resultOf }) ++ walk.stack }
 
-/-- Whether values `taken` (top first) have a known plain type, at some
+/-- Whether values `taken` (top first) have a known concrete type, at some
 position, other than the one `types` (bottom to top) declares there. -/
-private def misfedAt (taken : List Entry) (types : List String) : Bool :=
-  let plain (type : String) := type.front.isUpper
+private def misfedAt (taken : List Entry) (types : List AType) : Bool :=
   (taken.reverse.zip types).any fun (entry, declared) =>
-    entry.type.any fun type => plain type && plain declared && type != declared
+    entry.type.any fun type => type.isConcrete && declared.isConcrete && type != declared
 
 /-- The values the operation at the context's target is handed, when every
 one of them is there. -/
-private def called (context : Context) (walk : Walk) (operation : String) (inputs : List String)
+private def called (context : Context) (walk : Walk) (operation : String) (inputs : List DeclaredValue)
     (count : Nat) (span : Span) : CallAccount :=
   let taken := (walk.stack.take count).reverse
   { operation, inputs, span
@@ -317,7 +315,7 @@ mutual
   quotation sees the locals of the block it is written in. The types of
   those locals are the ones in `scope`, recorded where it was written. -/
   partial def runQuotation (context : Context) (walk : Walk) (body : List Item)
-      (scope : List (String × String)) (within : String) : Outcome :=
+      (scope : List (String × AType)) (within : String) : Outcome :=
     match walkItems context { walk with nesting := walk.nesting + 1, localTypes := scope, within := some within } body with
     | .next after => .next { after with nesting := walk.nesting, localTypes := walk.localTypes, within := walk.within }
     | other => other
@@ -339,12 +337,12 @@ mutual
             if !keepsRow word.effect then .lost else
             let inputs := valueItems word.effect.input
             let outputs := valueItems word.effect.output
-            let described := inputs.map fun (n, t) => s!"{n}:{t}"
+            let described : List DeclaredValue := inputs.map fun (name, type) => { name := some name, type }
             if span.start.offset == context.target ||
                 (context.misfed && (misfedAt (walk.stack.take inputs.length) (inputs.map (·.2)) ||
                   walk.stack.length < inputs.length)) then
               .called (called context walk s!"`{name}`" described inputs.length span) else
-            let (taken, after) := take walk s!"`{name}`" described inputs.length (inputs.map (·.2)) (some span)
+            let (taken, after) := take walk s!"`{name}`" described inputs.length (some span)
             let walk := noteMisread after taken (inputs.map (·.2))
             .next (pushResults context walk s!"`{name}`" ((resultLabels s!"`{name}`" (outputs.map (·.1))).zip (outputs.map (some ·.2))) taken span)
         | none => match context.external name with
@@ -357,11 +355,12 @@ mutual
     | .primitive name span => match context.primitive name with
         | some (inputs, outputs) =>
             let operation := s!"`prim {name}`"
+            let described : List DeclaredValue := inputs.map fun type => { type }
             if span.start.offset == context.target ||
                 (context.misfed && (misfedAt (walk.stack.take inputs.length) inputs ||
                   walk.stack.length < inputs.length)) then
-              .called (called context walk operation inputs inputs.length span) else
-            let (taken, after) := take walk operation inputs inputs.length inputs (some span)
+              .called (called context walk operation described inputs.length span) else
+            let (taken, after) := take walk operation described inputs.length (some span)
             let walk := noteMisread after taken inputs
             .next (pushResults context walk operation ((resultLabels operation (List.replicate outputs.length "")).zip (outputs.map some)) taken span)
         | none => .lost
@@ -423,7 +422,7 @@ mutual
                              -- After a misread before the `if`, no reach in
                              -- its branches is reported.
                              trusted := below.trusted.map fun _ => none }
-              let branch (body : List Item) (scope : List (String × String)) : Option BranchAccount :=
+              let branch (body : List Item) (scope : List (String × AType)) : Option BranchAccount :=
                 match walkItems context { base with localTypes := scope } body with
                 -- After a misread, a later operation the branch reaches below
                 -- with may not be the mistake: its count is right, but the
@@ -617,9 +616,9 @@ def firstMisfed (context : Context) (word : WordDefinition) : Option CallAccount
 
 /-- A primitive's input and output types, bottom to top, from its scheme,
 when the scheme keeps the stack below its inputs as it is. -/
-def primitiveShape (scheme : Scheme) : Option (List String × List String) :=
+def primitiveShape (scheme : Scheme) : Option (List AType × List AType) :=
   let (inputs, below) := stackValues scheme.input
   let (outputs, after) := stackValues scheme.output
-  if below.isSome && below == after then some (inputs.map renderType, outputs.map renderType) else none
+  if below.isSome && below == after then some (inputs, outputs) else none
 
 end Firth.Elaborator.Account

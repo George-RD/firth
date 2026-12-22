@@ -227,13 +227,6 @@ private def PipelineDiagnostic.editConsulted : PipelineDiagnostic → List Strin
   | .assumes _ _ _ inner => inner.editConsulted
   | _ => []
 
-/-- A plain type as the walk writes it (`Int`, `World^linear`) as the
-checker's type, when it is one. -/
-private def plainType (type : String) : Option AType :=
-  if !type.front.isUpper || type.contains '[' then none
-  else if type.endsWith "^linear" then some (.ofLegacy (type.dropEnd 7).toString .linear)
-  else some (.ofLegacy type .many)
-
 /-- A checker error in a word whose body, followed as written, hands an
 earlier word or primitive a value it does not take (`Account.firstMisfed`),
 or one inside the reported span: reported at that operation instead. The checker infers a quotation's input
@@ -284,11 +277,9 @@ private def withFirstMisfed (config : PipelineConfig) (source : String)
              branchInput := none
              ifAccount := none } else
     let primitive := account.operation.startsWith "`prim "
-    -- A word's inputs are written `name:Type`, a primitive's as types.
-    let takes := if primitive then account.inputs
-      else account.inputs.map fun (input : String) => ":".intercalate ((input.splitOn ":").drop 1)
-    let wanted ← takes.mapM plainType
-    let got ← account.types.mapM fun (type : Option String) => type.bind plainType
+    let wanted := account.inputs.map (·.type)
+    let got ← account.types.mapM fun (type : Option AType) => type.filter (·.isConcrete)
+    if !wanted.all (·.isConcrete) then none else
     let stack (types : List AType) : AStack := types.foldl AStack.snoc (.row (.mvar 0))
     pure { diagnostic with
       code := if primitive then "firth.type.primitive-input-mismatch" else "firth.type.word-input-mismatch"
@@ -403,12 +394,12 @@ that type and nothing tells which is which. `none` when the types are not
 all plain types or do not fit. -/
 private def reordering (wanted got : List AType) (names labels texts : List String) :
     Option (List Nat × List (List String)) :=
-  let plain (type : AType) : Option String := match type with
-    | .con _ _ _ => some (renderType type)
-    | _ => none
   do
-    let wanted ← wanted.mapM plain
-    let got ← got.mapM plain
+    if !(wanted ++ got).all (·.isConcrete) then none else
+    let sameType (value input : Nat) : Bool :=
+      match got[value]?, wanted[input]? with
+      | some value, some input => value.sameShown input
+      | _, _ => false
     if wanted.length != got.length || texts.length != got.length then none else
     let indices := List.range got.length
     let named (input : Nat) (value : Nat) : Bool :=
@@ -419,21 +410,21 @@ private def reordering (wanted got : List AType) (names labels texts : List Stri
     let byName : List (Option Nat) := (List.range wanted.length).foldl (init := []) fun placed input =>
       let taken := placed.filterMap id
       placed ++ [indices.find? fun value =>
-        !taken.contains value && got[value]? == wanted[input]? && named input value]
+        !taken.contains value && sameType value input && named input value]
     let reserved := byName.filterMap id
     let order ← (List.range wanted.length).foldlM (init := ([] : List Nat)) fun order input => do
       match byName[input]? with
       | some (some value) => pure (order ++ [value])
       | _ =>
           let value ← indices.find? fun value =>
-            !order.contains value && !reserved.contains value && got[value]? == wanted[input]?
+            !order.contains value && !reserved.contains value && sameType value input
           pure (order ++ [value])
     let choices := (List.range wanted.length).map fun input =>
       match byName[input]? with
       | some (some value) => texts[value]?.toList
       | _ =>
           let open_ := indices.filter fun value =>
-            !reserved.contains value && got[value]? == wanted[input]?
+            !reserved.contains value && sameType value input
           let distinct := (open_.filterMap (texts[·]?)).eraseDups
           if distinct.length ≤ 1 then ((order[input]?).bind (texts[·]?)).toList else distinct
     pure (order, choices)
@@ -470,9 +461,9 @@ private def withCallAccount (config : PipelineConfig) (source : String)
         -- Inside a quotation the checker may not know a value's type yet
         -- (`?t27`) where the walk does, from the local or input it is.
         let got := (present.drop (present.length - wanted.length)).zip account.types |>.map fun
-          | (type@(.con _ _ _), _) => type
-          | (other, walked) => ((walked.bind plainType).getD other)
-        let names := account.inputs.map fun input => ((input.splitOn ":").head?).getD ""
+          | (type, walked) =>
+              if type.isConcrete then type else (walked.filter (·.isConcrete)).getD type
+        let names := account.inputs.map fun input => input.name.getD ""
         reordering wanted got names account.values (ranges.map fun (a, b) => collapse (bytesText source a b))
       let edit : Option CallEdit := do
         if !config.checkEdits then none else
@@ -749,23 +740,16 @@ private def shortEdit (config : PipelineConfig) (source : String) (word : WordDe
   let after ← itemsAfter account.span word.body
   let moved := after.take account.missing
   if moved.length != account.missing then none else
-  -- They are for its top inputs, in order. A word's inputs are written
-  -- `name:Type`, a primitive's as types.
-  let primitive := account.operation.startsWith "`prim "
-  let inputs := (account.inputs.drop (account.inputs.length - account.missing)).map fun input =>
-    if primitive then ("", input)
-    else (((input.splitOn ":").head?).getD "", ":".intercalate ((input.splitOn ":").drop 1))
+  -- They are for its top inputs, in order.
+  let inputs := account.inputs.drop (account.inputs.length - account.missing)
   let spans ← (moved.zip inputs).mapM fun
     -- The recheck below does not always reach the type checker: when
     -- erasure fails later in the edited word, typing never runs, so a literal
     -- of another type would pass it. Its type is compared here.
-    | (.literal literal at_, (_, type)) =>
-        let literalType := match literal.value with
-          | .integer _ => "Int"
-          | .boolean _ => "Bool"
-          | _ => ""
-        if literalType == type then some at_ else none
-    | (.word name at_, (input, _)) => if account.locals.contains name && name == input then some at_ else none
+    | (.literal literal at_, input) =>
+        if Account.literalType literal.value == some input.type then some at_ else none
+    | (.word name at_, input) =>
+        if account.locals.contains name && some name == input.name then some at_ else none
     | _ => none
   let last ← spans.getLast?
   let start := account.span.start.offset
@@ -793,8 +777,7 @@ private def unpushedEdit (config : PipelineConfig) (source : String) (word : Wor
   let present := account.present.length
   if account.types.length != present || account.presentSources.length != present then none else
   let types ← account.types.mapM id
-  let inputs := account.inputs.map fun input =>
-    (((input.splitOn ":").head?).getD "", ":".intercalate ((input.splitOn ":").drop 1))
+  let inputs := account.inputs.map fun input => (input.name.getD "", input.type)
   let inputNames := inputs.map (·.1)
   if inputs.length != present + account.missing || inputNames.eraseDups.length != inputNames.length then none else
   -- A local named like an input whose type the walk does not know could be
@@ -808,7 +791,7 @@ private def unpushedEdit (config : PipelineConfig) (source : String) (word : Wor
   -- are (counted up to 2) and one of them: the work grows with inputs times
   -- values, where listing every way would grow with their binomial.
   let values := ((List.range present).zip (types.zip account.presentSources)).toArray
-  let fits (name type : String) (j : Nat) : Bool := match values[j]? with
+  let fits (name : String) (type : AType) (j : Nat) : Bool := match values[j]? with
     | some (_, valueType, stands) =>
         let forOther := match stands with
           | some local_ => inputNames.contains local_ && local_ != name
@@ -1030,12 +1013,13 @@ private def missingEdit (config : PipelineConfig) (source : String)
   let span ← reach.span
   let pushed := reach.own.length
   if !reach.below.isEmpty || reach.missing + pushed != reach.count || pushed == 0 then none else
-  if reach.types.length != reach.count || reach.inputs.length != reach.count then none else
+  if reach.inputs.length != reach.count then none else
   let lacking := reach.missing
-  let inputNames := reach.inputs.map fun input => ((input.splitOn ":").head?).getD ""
-  let inputs := inputNames.zip reach.types
+  let inputNames := reach.inputs.map fun input => input.name.getD ""
+  let inputTypes := reach.inputs.map (·.type)
+  let inputs := inputNames.zip inputTypes
   -- The local of an input's name and type, in scope.
-  let named (name type : String) : Option (Option Nat × String) :=
+  let named (name : String) (type : AType) : Option (Option Nat × String) :=
     if reach.scope.lookup name == some (some type) then some (none, name) else none
   -- For each input, the pushed value for it (by its index, bottom to top)
   -- or the local to write.
@@ -1050,8 +1034,8 @@ private def missingEdit (config : PipelineConfig) (source : String)
       | some j => if reach.ownTypes[j]? == some (some type) then some (some j, name) else none
       | none => named name type
   let byType : Option (List (Option Nat × String)) := do
-    let asLast := reach.ownTypes == (reach.types.drop lacking).map some
-    let asFirst := reach.ownTypes == (reach.types.take pushed).map some
+    let asLast := reach.ownTypes == (inputTypes.drop lacking).map some
+    let asFirst := reach.ownTypes == (inputTypes.take pushed).map some
     if asLast == asFirst then none else
     let order : List (Option Nat) := if asLast
       then List.replicate lacking none ++ (List.range pushed).map some
@@ -1274,10 +1258,10 @@ private def checkLocalsEdits (config : PipelineConfig) (source : String) (words 
           -- edited word keeps typing from running. A name the stack effect
           -- declares holds the input of that name, which is the edit's point.
           let inputs := word.effect.input.filterMap fun
-            | .value _ type _ => some type.name
+            | .value _ type _ => some (typeOfTree type.tree .many)
             | .row _ _ => none
           let first := inputs.length - block.block.length
-          let editedType (name : String) : Option String :=
+          let editedType (name : String) : Option AType :=
             let binder := (block.renames.lookup name).getD name
             (block.block.idxOf? binder).bind fun j => inputs[first + j]?
           let typesKept := block.pairs.all fun (name, _, type) =>
