@@ -368,6 +368,30 @@ directly or through other words, is refused at the call
 rule serves the operations of declared types and every primitive with a type
 parameter.
 
+A primitive may have a type parameter, which always stands for data. A call of
+one instantiates it as a call of a generic word does, and the types its values
+have choose the parameter:
+
+| Primitive | Stack effect | Fault |
+| --- | --- | --- |
+| `prim =` | `T T -- Bool` | never |
+| `prim seq.empty` | `-- Seq T` | never |
+| `prim seq.len` | `Seq T -- Int` | never |
+| `prim seq.at` | `Seq T Int -- T` | the index is negative or not below the length |
+| `prim seq.push` | `Seq T T -- Seq T` | never |
+| `prim seq.set` | `Seq T Int T -- Seq T` | as `seq.at` |
+| `prim seq.slice` | `Seq T Int Int -- Seq T` | unless `0 <= start <= end <= length` |
+| `prim seq.concat` | `Seq T Seq T -- Seq T` | never |
+
+`prim =` compares two values of one type by what they hold: two sequences by
+their length and elements, two records by their fields, two variants by their
+case and payload. Nothing around the call of `prim seq.empty` need name a type,
+and then it is refused (`firth.type.undetermined-type-argument`). The kernel has
+one primitive for each type (`dec.generic-sequences`), and the elaborator names
+it once the parameter is known: `prim seq.at` on a `Seq Text` is `seq.at[Text]`.
+`prim seq-int.at` and the like, `prim seq-bool.at` and the like, and `prim
+text.eq` are the same primitives at one type.
+
 After every file of a program is checked, each choice of types and usages that
 the words without variables reach becomes a dictionary word, named as in
 `apply[Int,Bool,^many]`, whose type quantifies rows only. Every word that names
@@ -488,7 +512,7 @@ signature-provenance diagnostics are delegated to their own contracts.
 | `firth.type.undetermined-type-argument` | nothing at a call says what a type variable of the word called, or of a primitive, is |
 | `firth.type.conflicting-type-argument` | two inputs of a call need different types for one type variable |
 | `firth.type.quotation-type-argument` | a call would have a quotation's type for a type variable |
-| `firth.type.non-data-type-argument` | a call would have for a type variable a type that makes one of the callee's no type, as `Text` in `Seq T`, or `World` where the callee, itself or through another word, holds the value in a type |
+| `firth.type.non-data-type-argument` | a call would have for a type variable a type that makes one of the callee's no type, as `World` in `Seq T`, or `World` where the callee, itself or through another word, holds the value in a type |
 | `firth.linearity.type-argument-usage` | a call would have a type for a type variable with a usage that is not its own, as `Int^linear` or a `World` that is not `linear` |
 | `firth.linearity.type-argument-copied` | a call has `World` for a type variable of a word that copies or drops the value, itself or through another word |
 | `firth.type.polymorphic-recursion` | a generic word reaches itself again at a type that grows |

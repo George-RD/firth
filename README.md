@@ -61,6 +61,9 @@ What works, and where to check it:
   words (`examples/programs/callbacks.firth`). A word can bind type variables
   (`forall ρ T;`) and be used at every type its body allows
   (`examples/programs/generic-seqs.firth`).
+- **Data.** `record` and `variant` declarations, with type parameters and
+  recursion, `match` with an arm for every case, and sequences of any type of
+  data (`examples/programs/expression.firth`, `examples/programs/orders.firth`).
 - **Diagnostics.** The checker reports the first error in each word it
   checks, not just the first in the program, and names the word. Where it
   can, a hint states an edit the checker has applied and rechecked. A

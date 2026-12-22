@@ -89,9 +89,9 @@ In this step a data value holds no quotation and no linear value
   runners hold one of 500,000, which is the most a run within `MAX_FUEL` was
   found to build (`tools/loop/test_target_semantics_agreement.py`).
   Open:
-  - Source text has no name yet for a declared type, for a sequence type other
-    than `Seq Int` and `Seq Bool`, nor for the primitives at other types. That
-    is the elaborator's part (`todo.data-declarations-and-match`).
+  - Of the sequences, source text has a literal only for `Seq Int` and `Seq Bool`
+    (`todo.sequence-literals`). It names every type of data and the primitives at
+    each (`todo.data-declarations-and-match`).
   - `tools/loop/firth_run.py` passes the declarations on, but neither reads nor
     prints a value of a declared type: it refuses one. The `firth` command does
     both.

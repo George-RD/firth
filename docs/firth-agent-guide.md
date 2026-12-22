@@ -130,10 +130,10 @@ and a byte outside 0 to 255 trap with `primitive-fault`. A character literal
 byte, so `'a'` equals `"a" 0 prim text.at` but `'é'` (233) is not a byte of
 `"é"` (195 169).
 
-The guide's MVP profile permits source-visible `Int`, `Bool`, `Seq Int`,
-`Seq Bool` and `Text` values, plus the linear `World` that the input and
-output primitives (`prim io.*`, section 8.3) take and give back. The gate validates the same
-profile in the companion manifest.
+The guide's MVP profile permits source-visible `Int`, `Bool` and `Text` values,
+sequences, records and variants of them (sections 4.1 and 4.2), plus the linear `World` that the input and
+output primitives (`prim io.*`, section 8.3) take and give back. The companion
+manifest lists the part of it that the MVP corpus uses.
 
 ## 3. Stack effects
 
@@ -232,9 +232,11 @@ has no usage.
   type. A word that copies or drops its `T` cannot be used at `World`.
   A value declared `Int^linear` cannot be given for a `T`: write a word that
   declares it.
-- `Seq T` may be declared, for elements `Int` and `Bool`. No primitive works
-  on every sequence yet, so pass the ones for the element type as quotations:
+- `Seq T` is a sequence of any type of data, and `prim seq.len`, `prim seq.at`
+  and the others of section 4.1 work on every one:
   `examples/programs/generic-seqs.firth` has `map`, `fold` and `filter`.
+  A word that puts a `T` in a sequence, a record or a variant, or compares it
+  with `prim =`, cannot be used at `World`.
 - A generic word may call itself with its own type variables, not with
   a larger type such as `Seq T`.
 - A generic word cannot be the `--entry` of a run. Write a word that calls it.
@@ -303,6 +305,88 @@ For example, this word adds its two inputs:
 Its canonical structural prefix is `swap swap`, followed by `prim +` when the
 primitive consumes the selected values in that order. The source local names
 are not runtime names.
+
+### 4.1 Sequences of any type
+
+`Seq T` holds values of one type of data: `Seq Text`, `Seq (Seq Int)`, or a
+sequence of a type the program declares. These primitives take every one, and
+the type comes from the values on the stack:
+
+```text
+prim seq.empty        \ -- Seq T
+xs prim seq.len       \ Seq T -- Int
+xs i prim seq.at      \ Seq T Int -- T
+xs x prim seq.push    \ Seq T T -- Seq T
+xs i x prim seq.set   \ Seq T Int T -- Seq T
+xs s e prim seq.slice \ Seq T Int Int -- Seq T   (from s up to but not e)
+xs ys prim seq.concat \ Seq T Seq T -- Seq T
+a b prim =            \ T T -- Bool              (any type of data)
+```
+
+An index out of range is a `primitive-fault`. The literal `{ 1 2 }` holds only
+integers or Booleans, so make any other sequence with `prim seq.empty` and
+`prim seq.push`. `prim seq.empty` needs its type from what it is pushed with,
+passed to or returned as; when nothing says it, the report is
+`firth.type.undetermined-type-argument`.
+
+### 4.2 Records and variants
+
+A `record` has fields and a `variant` has cases, each with at most one payload.
+A declaration stands beside the words of a file, in any order, and ends at its
+`}` with no `;`:
+
+```text
+record Line { item:Text quantity:Int }
+record Order { id:Int lines:Seq Line }
+variant Option T { some:T none }
+variant Expr { number:Int add:Two }
+record Two { left:Expr right:Expr }
+
+: quantity-of (forall ρ; ρ lines:Seq Line i:Int -- ρ o:Option Int)
+  locals { lines i } {
+    i lines prim seq.len prim <
+    [ lines i prim seq.at Line.quantity Option.some ]
+    [ Option.none ] if
+  };
+
+: evaluate (forall ρ; ρ e:Expr -- ρ n:Int)
+  Expr match {
+    number [ ]
+    add { two } [ two Two.left evaluate two Two.right evaluate prim + ]
+  };
+```
+
+| Word | Takes and leaves |
+| --- | --- |
+| `Line.pack` | the fields in order, and leaves a `Line` |
+| `Line.unpack` | a `Line`, and leaves the fields in order |
+| `Line.item` | a `Line`, and leaves the field |
+| `Line.set-item` | a `Line` and a new value, and leaves the changed `Line` |
+| `Option.some`, `Option.none` | the payload if the case has one, and leaves the variant |
+| `Option.is-some` | an `Option T`, and leaves a `Bool` |
+
+- Each of these takes its record or variant off the stack. Name it with
+  `locals`, or `dup` it, to use it again: `l l Line.quantity 1 prim +
+  Line.set-quantity`.
+- A type's name starts with a capital letter, and a type parameter is one
+  capital letter. An argument follows with a space: `o:Option Int`,
+  `r:Result (Seq Int) Text`. There are no built-in `Option` or `Result`:
+  declare them, or import a file that exports them, as
+  `examples/programs/options.firth` does (`export Option;` offers the type with
+  its words).
+- A value of a declared type is one stack slot. It can be a field, an element or
+  a payload, and a type may hold itself (`Expr`).
+- `V match { ... }` takes the value on top of the stack. It has one arm for each
+  case, in any order, with no arm for the rest. An arm starts with the payload
+  on top of what was below the value; `some { x } [ ... ]` names it. All arms
+  leave the same types.
+- A field holds data, not a quotation or the `World`.
+- `firth run --stack` and case files write a record as an object of its fields,
+  `{"item": "pen", "quantity": 3}`, and a variant as an object of its case,
+  `{"some": {"value": 7}}` or `{"none": {}}`.
+
+`examples/programs/` has more: `orders.firth`, `expression.firth`,
+`trees.firth`, `sheet.firth` and `results.firth`.
 
 ## 5. Refinements and proof obligations
 
@@ -450,8 +534,9 @@ request.
 For each application:
 
 1. Write a source file containing only the syntax in this guide and primitive
-names permitted by the validated MVP Gamma profile (`Int`, `Bool`, `Seq Int`,
-`Seq Bool`, `Text`, and `World^linear` for input and output).
+names permitted by the validated MVP Gamma profile (`Int`, `Bool`, `Text`,
+`Seq T`, the types the program declares, and `World^linear` for input and
+output).
 2. Declare every word's complete boundary effect before writing its body.
 3. Run the validated elaboration adapter. Its logical contract is
 `firth.elaborate.v1`; a successful result is a checked word dictionary and

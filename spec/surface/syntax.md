@@ -50,8 +50,10 @@ whose value is the whole sequence, of type `Seq Int` or `Seq Bool`. Its
 elements must all be integers or all Booleans (`firth.syntax.mixed-sequence`),
 and each must be a literal token, not an item to run
 (`firth.syntax.invalid-sequence-element`). `{ }` is refused
-(`firth.syntax.empty-sequence`) because it has no element type; the empty
-sequences are `prim seq-int.empty` and `prim seq-bool.empty`. Elements may be
+(`firth.syntax.empty-sequence`) because it has no element type; an empty
+sequence is `prim seq.empty`, whose type comes from the values around it. A
+sequence of any other type of data is made from that one with `prim seq.push`
+(`todo.sequence-literals`). Elements may be
 negative, as integer literals may.
 
 A string literal `"..."` elaborates to one `lit c` of type `Text`, whose value
@@ -417,8 +419,8 @@ case `is-c`, and a field `f` beside a field `set-f`
 (`firth.type.operation-clash`).
 
 **Fields.** A field or payload is data: `Int`, `Bool`, `Text`, a declared type
-with its arguments, a type parameter of the declaration, or a sequence that a
-stack effect may name. It is no `World` or quotation, and
+with its arguments, a type parameter of the declaration, or a sequence of any of
+these. It is no `World` or quotation, and
 takes no usage and no refinement. A type may contain itself, directly or
 through others, if a finite value of it exists.
 
@@ -499,18 +501,18 @@ order, once (`firth.syntax.duplicate-type-variable`), and binds nothing else
 is refused with `firth.type.unbound-type-variable`, and one that is bound and
 is in no input with `firth.type.undetermined-type-variable`; an input that is
 a quotation counts, for the variables in its type. `Seq T` is a type, and a
-call has to choose a `T` whose sequence is one. Section 3.3 of
+call has to choose data for its `T`. Section 3.3 of
 `spec/types/type-system.md` says what a word with type variables means.
 
 A stack effect may declare only the types a program can make a value of:
-`Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, the effect type `World`,
-which the `io` primitives take and give back, a declared type with its
-arguments, a sequence of a declared type, and quotation types over these
-and over the word's type variables. A stack effect naming anything else, `Seq` with no element
-type, or the target spellings `SeqInt` and `SeqBool`, is refused with
-`firth.type.unknown-type` at that type (`dec.source-type-names`). So are,
-for now, applications the grammar reads but the language does not have yet,
-such as `Seq (Seq Int)` and `Seq Text`. `Seq (Int)` is `Seq Int`.
+`Int`, `Bool`, `Text`, a declared type with its arguments, a sequence of any of
+these or of another sequence, the effect type `World`, which the `io`
+primitives take and give back, and quotation types over these and over the
+word's type variables. A stack effect naming anything else, `Seq` with no
+element type, or the target spellings `SeqInt` and `SeqBool`, is refused with
+`firth.type.unknown-type` at that type (`dec.source-type-names`). So are
+`Seq World` and a sequence of quotations, since a sequence holds data. `Seq
+(Int)` is `Seq Int`.
 
 A declared type is written by any name that resolves to it, then an argument
 for each of its parameters: `o:Option Int`, `i:inv.Item`. An argument is data

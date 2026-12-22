@@ -11,36 +11,29 @@ A program declares records and variants and takes them apart with `match`
 
 ## State
 
-The front end is written on `claude/data-and-match`: the parser, names,
-imports and exports, the checks of declarations, the types of operations and
-matches, instances of generic types, and the lowering to the primitives of
-`dec.declared-data`, with a report for every refusal
-(`src/elaborator/FirthDataTest.lean`). `dec.data-and-match-syntax`
-has the syntax, and adds the operation `V.is-c`. Programs that use a declared type are checked and do not run
-yet. What is left needs the kernel's side (`todo.first-class-data`):
+A program declares records and variants, takes them apart with `match`, and
+holds them in sequences, and it runs on the VM, the Lean target semantics and
+the reference interpreter. `dec.data-and-match-syntax` has the syntax, and adds
+the operation `V.is-c`. `src/elaborator/FirthDataTest.lean` has a planted case
+for each refusal, and `examples/programs/` the examples below with expected
+results written by hand: `orders.firth`, `sheet.firth`, `expression.firth`,
+`trees.firth`, `options.firth`, `results.firth` and `data-quotations.firth`.
 
-- handing the declarations and the keys to the compiler and the reference
-  interpreter;
-- every criterion below that asks for a program to run, with its expected
-  results, among them those on quotations over records;
-- sequences of declared types beyond their stack effects, and the generic
-  `map`, `fold` and `filter` at a record;
-- the agent guide.
+The elaborator names the kernel's primitives (`dec.declared-data`,
+`dec.generic-sequences`) and gives the declarations of all files in `types`. A
+sequence holds any type of data, and `prim =` and the `prim seq.*` primitives
+work at every one (`spec/types/type-system.md` section 3.3).
 
-For the run, also check these, which the review of the front end found
-(they are no defects of it alone):
+What is left:
 
-- `firth check` on `variant Option T { some:T none } : f ( -- p:Option Int ) 1
-  Option.some;` stops with `elaborate: no target type for Option Int`, and on a
-  word that calls `Pt.pack` with `unknown primitive: node.make[Pt,0]`. Both have
-  to be accepted, and a warning in such a program shown.
-- Word types are written with the canonical names (`@Pt`, `Seq(@Pt)`), and the
-  answer has the `types` member of `dec.declared-data` section 1.4, from the
-  instances of all files. Test it against that record's example and with a word
-  that only passes a record on.
-- The kernel's check of a declaration (`Decls.fault?`) bounds how deep a type's
-  name nests and not how long it is, while the front end refuses a type of more
-  than 1024 parts.
+- `tools/loop/firth_run.py` neither reads nor prints a value of a declared type
+  (`todo.first-class-data`). The `firth` command does both.
+- A sequence of anything but integers or Booleans has no literal
+  (`todo.sequence-literals`), and a nested update names the record twice
+  (`todo.nested-record-update`).
+- The type of a quotation has no bound on its size
+  (`todo.quotation-type-size`).
+- The points below.
 
 Checking a file takes time quadratic in the number of declarations that lead to
 each other: a chain of 1000 records takes about a second and one of 3000 about
@@ -52,6 +45,11 @@ two.
 
 Reports that could still say more:
 
+- A match inside a quotation whose arms use a linear local is reported at the
+  `call` that runs the quotation, as a copy or drop of a linear value, and not
+  as `firth.linearity.match-arm-capture`, which the same match gets outside one.
+  A plain `if` has the same limit:
+  `[ locals { w v } { v Vt match { a [ w ] b [ w ] } } ] call`.
 - `t:Pair(Int Int)` in a stack effect asks for a `)`, and `Option::some` in a
   body gets the general hint about words.
 - A wrong number of type arguments is `firth.type.wrong-type-arity` in a
