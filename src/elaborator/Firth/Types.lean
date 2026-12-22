@@ -187,13 +187,23 @@ def maxTypeSize : Nat := 1024
 /-- How deep a type's arguments may nest, as in the kernel's names. -/
 def maxTypeNesting : Nat := 32
 
+/-- What a type's name counts for in its size: one for each 60 bytes begun. A
+part of a type adds at most four signs to the instance's name (`@`, brackets and
+a comma), so an instance of 1024 parts has a name of at most 65,536 bytes, which
+is what a declaration in the kernel may have (`dec.declared-data`). -/
+def nameSize (name : String) : Nat := max 1 ((name.utf8ByteSize + 59) / 60)
+
+/-- The most bytes the name of a type, field or case may have, by the same rule of the
+kernel. -/
+def maxMemberName : Nat := 65536
+
 /-- How many parts a type of data has and how deep its arguments nest, where
 `sizeOf` gives the two for the type each type variable stands for. The
 numbers are found without building that type. -/
 partial def AType.measure (type : AType) (sizeOf : String → Nat × Nat := fun _ => (1, 0)) : Nat × Nat :=
   match type with
-  | .con _ args _ =>
-      let (parts, nesting) := args.foldl (init := (1, 0)) fun (parts, nesting) arg =>
+  | .con name args _ =>
+      let (parts, nesting) := args.foldl (init := (nameSize name, 0)) fun (parts, nesting) arg =>
         let (more, deeper) := arg.measure sizeOf
         (parts + more, max nesting (deeper + 1))
       (parts, nesting)

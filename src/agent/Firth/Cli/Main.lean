@@ -87,7 +87,10 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         the starting stack the same way (default []): integers, true/false,
         strings (a Text, its UTF-8 bytes) or {\"bytes\": [...]} for a Text of
         any bytes, null (the value of Unit), and arrays of values of one type,
-        arrays among them (a Seq); a string with a lone surrogate escape names
+        arrays among them (a Seq). A record is an object of its fields,
+        {\"item\": \"pen\", \"quantity\": 3}, and a variant an object of its case,
+        whose payload is the field `value`: {\"some\": {\"value\": 7}}, or
+        {\"none\": {}} for a case without one. A string with a lone surrogate escape names
         no bytes and is refused. A Text
         result prints as a string when its bytes are UTF-8, otherwise as
         {\"bytes\": [...]}. It runs the VM only, not

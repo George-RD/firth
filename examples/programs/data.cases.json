@@ -3,6 +3,8 @@
   "comment": "Words that take or leave records and variants. `firth test` runs them; the Python host does not read such values. Expected results are written by hand.",
   "root": "../..",
   "cases": [
+    {"source": "orders.firth", "entry": "capped", "stack": [3], "expect_trap": "primitive-fault"},
+    {"source": "orders.firth", "entry": "last-item", "stack": [2], "expect_trap": "primitive-fault"},
     {"source": "results.firth", "entry": "divide", "stack": [7, 2], "expect": [{"ok": {"value": 3}}]},
     {"source": "results.firth", "entry": "divide", "stack": [7, 0], "expect": [{"error": {"value": 7}}]},
     {"source": "results.firth", "entry": "range", "stack": [3], "expect": [{"ok": {"value": [0, 1, 2]}}]},
