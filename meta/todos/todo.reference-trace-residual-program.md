@@ -69,3 +69,17 @@ build a list per character. The tests: `firth test`, under a memory limit of
 a few hundred megabytes, on a 4096-event run through one 4000-instruction
 body, and on a 4096-event run with a 4000-instruction quotation held on the
 stack throughout.
+
+**The reference half is done** (22 December 2026, with
+`todo.reference-world-cost`). A reference trace event is `index`, `stack` and
+`cost`; a quotation on its stack is `{"kind":"quotation"}` and a `World` is
+`{"kind":"world"}`. The final stack is whole. The duplicate-member scan reads
+bytes by position. `longRuns` in `src/agent/FirthCliTest.lean` runs, within 400
+MB each, the first test above and the reference alone on the second.
+
+**What is left is the VM's.** The second test does not pass through `firth
+test`: the VM's conformance trace still repeats the quotation's body in every
+event, passes the 64 MiB limit, and the case is a tool failure (69), with
+`firth` itself at 105 MB. To close: the VM's trace shows a quotation without its
+body too, and the second test runs through `firth test`. A text or a sequence
+on the stack is `todo.reference-text-cost`.

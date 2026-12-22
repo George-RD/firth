@@ -512,7 +512,7 @@ def validate_pure_world(reference: Any, target: Any, name: str) -> None:
         fail(f"{name}: effectful or malformed world observations are not supported by the portable comparison")
 
 
-REFERENCE_EVENT_FIELDS = frozenset({"index", "stack", "program", "cost"})
+REFERENCE_EVENT_FIELDS = frozenset({"index", "stack", "cost"})
 TARGET_EVENT_FIELDS = frozenset(
     {"index", "word", "pc", "stack", "cost", "kernel_cost", "image_version", "frames"})
 

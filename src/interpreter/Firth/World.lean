@@ -27,6 +27,27 @@ def bytesLt : Bytes → Bytes → Bool
       else if right.toNat < left.toNat then false
       else bytesLt lefts rights
 
+/-- The bytes written to a stream, in the order written: `bytes`. They are held
+last byte first, so that a write costs time in the bytes it adds and not in all
+those before it. That is the only difference from `Bytes`: `bytes` and
+`ofBytes` are inverse to each other, so two outputs are equal exactly when
+their bytes are, and a `Bytes` can be given where an `Output` is expected. -/
+structure Output where
+  reversed : Bytes
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+def Output.bytes (output : Output) : Bytes := output.reversed.reverse
+
+def Output.ofBytes (bytes : Bytes) : Output := ⟨bytes.reverse⟩
+
+instance : Coe Bytes Output := ⟨Output.ofBytes⟩
+
+/-- The output with `text` written after it. -/
+def Output.append (output : Output) (text : Bytes) : Output :=
+  ⟨text.reverseAux output.reversed⟩
+
+instance : HAppend Output Bytes Output := ⟨Output.append⟩
+
 /-- One file. `contents` is `none` for a name that exists but cannot be read
 (a directory, or a file the program may not open). -/
 structure FileEntry where
@@ -44,9 +65,9 @@ structure State where
   does not exist, and writing it creates it. -/
   files : List (Bytes × FileEntry)
   /-- Every byte written to standard output, in order. -/
-  stdout : Bytes
+  stdout : Output
   /-- Every byte written to standard error, in order. -/
-  stderr : Bytes
+  stderr : Output
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- A name a file can have: not empty and holding no zero byte. -/
@@ -125,6 +146,37 @@ def State.writeFile (world : State) (name contents : Bytes) : State × Bool :=
 /-! ### Facts about the model
 
 These say that the functions above mean what their comments say. -/
+
+@[simp] theorem Output.bytes_ofBytes (bytes : Bytes) : (ofBytes bytes).bytes = bytes := by
+  simp [Output.bytes, ofBytes]
+
+@[simp] theorem Output.ofBytes_bytes (output : Output) : ofBytes output.bytes = output := by
+  simp [Output.bytes, ofBytes]
+
+/-- Two outputs with the same bytes are the same output. -/
+theorem Output.bytes_inj {left right : Output} : left.bytes = right.bytes ↔ left = right := by
+  constructor
+  · intro same
+    rw [← ofBytes_bytes left, same, ofBytes_bytes]
+  · exact congrArg _
+
+@[simp] theorem Output.bytes_append (output : Output) (text : Bytes) :
+    (output ++ text).bytes = output.bytes ++ text := by
+  show (text.reverseAux output.reversed).reverse = output.reversed.reverse ++ text
+  simp [List.reverseAux_eq]
+
+/-- A write to standard output adds the bytes at its end and changes nothing
+else. -/
+theorem State.writeOut_spec (world : State) (text : Bytes) :
+    (world.writeOut text).stdout.bytes = world.stdout.bytes ++ text ∧
+      { world.writeOut text with stdout := world.stdout } = world :=
+  ⟨Output.bytes_append _ _, rfl⟩
+
+/-- The same for standard error. -/
+theorem State.writeErr_spec (world : State) (text : Bytes) :
+    (world.writeErr text).stderr.bytes = world.stderr.bytes ++ text ∧
+      { world.writeErr text with stderr := world.stderr } = world :=
+  ⟨Output.bytes_append _ _, rfl⟩
 
 /-- Reading a line loses no byte: the line and what follows are the input. -/
 theorem splitLine_append (bytes : Bytes) :

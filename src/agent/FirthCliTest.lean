@@ -34,6 +34,10 @@ rejected:
 * VM wrappers that leave a child in their process group, at the deadline or
   after answering, or ignore `SIGTERM`: the child (and the wrapper) must be
   gone afterwards. A child that leaves the group must not delay `firth`.
+* Runs of more than 4096 steps over a `World` with 1 MB of input, through a body
+  of 4000 instructions, and over a quotation of 4000 instructions: each has a
+  memory limit, which a trace that repeats any of them passes. And a world case
+  that writes 10,000 lines, with a time limit.
 * `qovf.cases.json`: an i64 overflow is a fault every executor agrees on, and
   cannot be judged with a quotation on the stack (69). Given to `classify`
   directly, a reference that succeeds where the VM and the target trap with a
@@ -1194,12 +1198,12 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   let elaboration ← Pipeline.elaborate loaded "unit"
   let compiled ← Pipeline.compile loaded elaboration "main" "unit"
   let dictionary ← Pipeline.checkedDictionary elaboration
-  let start := Firth.Agent.worldJson { stdin := [], args := [[97]], files := [], stdout := [], stderr := [] }
+  let start := Firth.Agent.worldJson { stdin := [], args := [[97]], files := [], stdout := .ofBytes [], stderr := .ofBytes [] }
   let request := Pipeline.vmRequest compiled [] defaultFuel "unit" start
   let vm ← Pipeline.runVm (← findVm none) request "unit"
   let target ← Pipeline.runTarget request "unit"
   let reference ← Pipeline.runReference dictionary "main" [] defaultFuel "unit" start
-  let left := Firth.Agent.worldJson { stdin := [], args := [[97]], files := [], stdout := [97, 10], stderr := [] }
+  let left := Firth.Agent.worldJson { stdin := [], args := [[97]], files := [], stdout := .ofBytes [97, 10], stderr := .ofBytes [] }
   expectThat counter "classify: a run over a world agrees, on the state it left"
     (match classify vm target reference "unit" defaultFuel true with
      | .agreed agreement => agreement.world == left
@@ -1674,8 +1678,113 @@ private def excerpts (counter : IO.Ref Nat) : IO Unit := do
     ((Render.excerpt (String.join (List.replicate 11 "x\n")) (11, 1) (some (11, 2))) ==
       [" 11 | x", "    | ^"])
 
-def main : IO UInt32 := do
+/-! ## The memory a long run needs
+
+A trace has an event for every step, up to 4096, so whatever an event repeats
+is held that many times. Each check below runs in a process of its own and is
+stopped as soon as its peak memory passes the limit. -/
+
+/-- The peak resident memory of a process in kB, from Linux's `/proc`; `none`
+once it has ended. -/
+private def peakKb (pid : UInt32) : IO (Option Nat) := do
+  let .ok status ← (IO.FS.readFile s!"/proc/{pid}/status").toBaseIO | return none
+  return (status.splitOn "\n").findSome? fun line =>
+    if line.startsWith "VmHWM:" then ((line.splitOn " ").filter (!·.isEmpty))[1]?.bind (·.toNat?)
+    else none
+
+/-- Runs a command that must exit with 0 within `limitMb` of memory, and within
+`limitMs` when it is given. The peak is read every 5 ms, and a process that
+passes a limit is killed. -/
+private def expectWithinMemory (counter : IO.Ref Nat) (name : String) (cmd : String)
+    (args : Array String) (limitMb : Nat) (limitMs : Option Nat := none) : IO Unit := do
+  let start ← IO.monoMsNow
+  let child ← IO.Process.spawn { cmd, args, cwd := ← checkoutRoot, stdin := .null, stdout := .null }
+  let mut peak := 0
+  let mut ended := none
+  repeat
+    if let some kb ← peakKb child.pid then peak := max peak kb
+    if peak > limitMb * 1024 then break
+    if limitMs.any (· < (← IO.monoMsNow) - start) then break
+    ended ← child.tryWait
+    if ended.isSome then break
+    IO.sleep 5
+  if ended.isNone then
+    child.kill
+    let _ ← child.wait
+  let elapsed := (← IO.monoMsNow) - start
+  let limits := s!"{limitMb} MB" ++ (limitMs.map (s!" and {·} ms")).getD ""
+  expectThat counter s!"{name}: exits with 0 within {limits}" (peak > 0 && ended == some 0)
+    (if ended.isNone then s!"  stopped at {peak / 1024} MB after {elapsed} ms" else s!"  exit status {ended}, peak {peak / 1024} MB")
+
+/-- What `firthCliTest reference-run world` and `reference-run quotation` do: a
+reference run of 4200 steps that holds, throughout, a `World` with 1 MB of
+standard input or a quotation of 4000 instructions. Each event shows only its
+kind, and the final stack shows it whole, as does the world observation. -/
+private def referenceRun (quotation : Bool) : IO UInt32 := do
+  let atoms := [Json.mkObj [("kind", .str "lit"),
+    ("value", Json.mkObj [("type", .str "int"), ("value", (1 : Json))])], Json.mkObj [("kind", .str "drop")]]
+  let repeated (times : Nat) : Json := .arr (List.replicate times atoms).flatten.toArray
+  let state := Json.mkObj [("args", .arr #[]), ("files", .arr #[]), ("stderr", .str ""),
+    ("stdin", .str (String.join (List.replicate 10000 ("".pushn 'a' 99 ++ "\n")))), ("stdout", .str "")]
+  let held := if quotation then
+      Json.mkObj [("kind", .str "quotation"), ("body", repeated 2000), ("usage", .str "many")]
+    else Json.mkObj [("kind", .str "world"), ("state", state)]
+  let gamma := ("gamma_version", Json.str Pipeline.gammaVersion)
+  let request := Json.mkObj [("request_id", .str "unit"), ("dictionary", .mkObj []), gamma,
+    ("initial_stack", .arr #[held]), ("fuel", (5000 : Json)),
+    ("checked_kernel", Json.mkObj [("checking_state", .str "checked"), ("proof_state", .str "available"),
+      gamma, ("program", repeated 2100)])]
+  let answer ← IO.ofExcept (Firth.ReferenceRun.runRequest request.compress >>= Json.parse)
+  let events := ((member answer "trace").bind asArray?).getD []
+  let marker := Json.mkObj [("kind", .str (if quotation then "quotation" else "world"))]
+  let shown (event : Json) : Bool :=
+    (((member event "stack").bind asArray?).getD []).head? == some marker
+  let ok := member answer "status" == some (.str "success") && events.length == 4096 &&
+    events.all shown && member answer "stack" == some (.arr #[held]) &&
+    member answer "world_observation" ==
+      some (Json.mkObj [("states", .arr (if quotation then #[] else #[state]))])
+  return if ok then 0 else 1
+
+/-- The runs above, and `firth test` on a program that runs a body of 4000
+instructions twice, each in the memory allowed. Then `firth test` on a program
+that writes 10,000 lines one at a time, which has a time limit too: when a write
+copied all the output before it, the case took 70 seconds. What it must write
+is made here, not by the program. A quotation of that size held
+on the stack is not run through `firth test`: the VM's own trace repeats it and
+passes the 64 MiB limit (`todo.reference-trace-residual-program`). -/
+private def longRuns (counter : IO.Ref Nat) : IO Unit := do
+  let build := (← checkoutRoot) / ".lake" / "build"
+  for (kind, held) in [("world", "a World with 1 MB of input"), ("quotation", "a quotation of 4000 instructions")] do
+    expectWithinMemory counter s!"4200 reference steps with {held} on the stack"
+      (← IO.appPath).toString #["reference-run", kind] 400
+  let base := build / "firth-cli-test-long-body"
+  IO.FS.writeFile (base.addExtension "firth")
+    (": pad (forall ρ; ρ -- ρ) " ++ String.join (List.replicate 2000 "0 drop ") ++
+      ";\n: main (forall ρ; ρ -- ρ n:Int^many) pad pad 5 ;\n")
+  IO.FS.writeFile (base.addExtension "cases.json")
+    ("{\"schema\": \"firth.cases.v1\", \"source\": \"firth-cli-test-long-body.firth\", " ++
+      "\"cases\": [{\"name\": \"long\", \"entry\": \"main\", \"stack\": [], \"expect\": [5]}]}\n")
+  expectWithinMemory counter "firth test of 8000 steps through a body of 4000 instructions"
+    (build / "bin" / "firth").toString #["test", (base.addExtension "cases.json").toString] 400
+  let text := String.join ((List.range 10000).map fun i =>
+    let digits := toString (i + 1)
+    "line ".pushn '0' (5 - digits.length) ++ digits ++ " of 10000\n")
+  -- A case file names a source in its own directory.
+  IO.FS.writeFile (build / "many-writes.firth")
+    (← IO.FS.readFile ((← checkoutRoot) / "src" / "agent" / "cli-fixtures" / "many-writes.firth"))
+  let cases := build / "firth-cli-test-many-writes.cases.json"
+  IO.FS.writeFile cases (Json.mkObj [("schema", .str "firth.cases.v1"),
+    ("source", .str "many-writes.firth"),
+    ("cases", .arr #[Json.mkObj [("name", .str "10,000 lines"), ("fuel", (1000000 : Json)),
+      ("world", Json.mkObj [("stdin", .str text)]),
+      ("expect_world", Json.mkObj [("stdout", .str text), ("stdin_rest", .str "")])]])]).compress
+  expectWithinMemory counter "firth test of a program that writes 10,000 lines"
+    (build / "bin" / "firth").toString #["test", cases.toString] 400 (some 15000)
+
+def main (args : List String) : IO UInt32 := do
+  if let ["reference-run", kind] := args then return ← referenceRun (kind == "quotation")
   let counter ← failures
+  longRuns counter
   diagnosticTexts counter
   generics counter
   runs counter

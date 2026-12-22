@@ -141,7 +141,7 @@ def outside : Firth.World.State :=
     files := [([97], { contents := some [104, 105], writable := true }),
       ([98], { contents := some [111], writable := false }),
       ([100], { contents := none, writable := true })]
-    stdout := [], stderr := [] }
+    stdout := .ofBytes [], stderr := .ofBytes [] }
 
 def stateAfter : Outcome → List Firth.World.State
   | .halted stack _ => stackWorlds stack
@@ -173,7 +173,7 @@ def runOver (code : List Instruction) (world : Firth.World.State := outside) (fu
 -- Writes append, each to its own stream.
 #guard runOver [.pushLiteral (txt [97]), .prim (.io .writeOut), .pushLiteral (txt [98]),
     .prim (.io .writeErr), .pushLiteral (txt [99]), .prim (.io .writeOut)] ==
-  ("halted [world] 6/6", [{ outside with stdout := [97, 99], stderr := [98] }])
+  ("halted [world] 6/6", [{ outside with stdout := .ofBytes [97, 99], stderr := .ofBytes [98] }])
 
 -- Two arguments; an index outside 0 and 1 gives `false`, not a fault.
 #guard runOver [.prim (.io .argCount)] == ("halted [world, 2] 1/1", [outside])
@@ -214,7 +214,7 @@ def runOver (code : List Instruction) (world : Firth.World.State := outside) (fu
 #guard runOver [.pushLiteral (.int 1), .prim (.io .writeOut)] ==
   ("type-fault [world, 1] 1/1", [outside])
 #guard runOver [.pushLiteral (txt [97]), .prim (.io .writeOut), .drop] ==
-  ("resource-fault [world] 2/2", [{ outside with stdout := [97] }])
+  ("resource-fault [world] 2/2", [{ outside with stdout := .ofBytes [97] }])
 #guard runMain [.prim (.io .readLine)] == "stack-fault [] 0/0"
 #guard runMain [.pushLiteral (.int 1), .prim (.io .readLine)] == "type-fault [1] 1/1"
 
@@ -260,14 +260,14 @@ def runDeep (bottom : List Instruction) (levels : Int) : String × List Firth.Wo
 -- 10/9 and the bottom 9/9, and a level that returns 2/2 more. At 254 levels
 -- the quotation gets the last frame, 256: 5 + 2540 + 9 + 508 in total.
 #guard runDeep [.pushQuote [] [] [], .dip] 254 ==
-  ("halted [world] 3062/2807", [{ outside with stdout := [97] }])
+  ("halted [world] 3062/2807", [{ outside with stdout := .ofBytes [97] }])
 -- At 255 it is refused one. The `World` `dip` took is on no stack, and the
 -- machine still holds it, with what was written: 5 + 2550 + 9.
 #guard runDeep [.pushQuote [] [] [], .dip] 255 ==
-  ("resource-fault/call-depth-exceeded [] 2564/2308", [{ outside with stdout := [97] }])
+  ("resource-fault/call-depth-exceeded [] 2564/2308", [{ outside with stdout := .ofBytes [97] }])
 -- The same where `call` took a quotation that captured it.
 #guard runDeep [.quote, .call] 255 ==
-  ("resource-fault/call-depth-exceeded [] 2564/2308", [{ outside with stdout := [97] }])
+  ("resource-fault/call-depth-exceeded [] 2564/2308", [{ outside with stdout := .ofBytes [97] }])
 
 /-- `down ( n -- )`: `dup 0 = [drop] [1 - down] if`. Both the `if` and the
 recursive call are last in their code, so they are tail transfers. -/

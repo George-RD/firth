@@ -101,7 +101,7 @@ theorem wrongLiteral_rejected : ¬ ImageRel names dictionary [entryOf wrongLiter
 /-! ### Worlds -/
 
 def worldBefore : Firth.World.State :=
-  { stdin := [104, 105], args := [], files := [], stdout := [97], stderr := [] }
+  { stdin := [104, 105], args := [], files := [], stdout := .ofBytes [97], stderr := .ofBytes [] }
 
 /-- `inc` run above a `World`: the real image keeps the state, and the first
 part of `compileWords_correct` covers the run. -/
@@ -126,9 +126,9 @@ theorem writeOut_as_writeErr_rejected {M} : ¬ ∃ r after,
       .world worldBefore] = some after ∧ ListRel (ValRel true M) r after := by
   intro ⟨_, r, ran, hr, hrel⟩
   cases ran
-  have hr' : r = [.world { worldBefore with stderr := [98] }] := by
+  have hr' : r = [.world { worldBefore with stderr := .ofBytes [98] }] := by
     have : tprim (.io .writeErr) [.primitiveValue Target.textTag (Target.textBytes [98]),
-        .world worldBefore] = some [.world { worldBefore with stderr := [98] }] := rfl
+        .world worldBefore] = some [.world { worldBefore with stderr := .ofBytes [98] }] := rfl
     rw [this] at hr
     cases hr
     rfl
@@ -198,7 +198,7 @@ theorem writeErr_image_rejected :
     ¬ ImageRel names sayDictionary [entryOf (sayCode (.io .writeErr))] := by
   intro hI
   obtain ⟨m, hrun⟩ : ∃ m, execute [entryOf (sayCode (.io .writeErr))] "inc" [.world worldBefore] 10 =
-      .halted [.world { worldBefore with stderr := [98] }] m := ⟨_, rfl⟩
+      .halted [.world { worldBefore with stderr := .ofBytes [98] }] m := ⟨_, rfl⟩
   obtain ⟨e, w, he, hw, hcode⟩ := hI "inc" ("inc", "inc") rfl
   simp [sayDictionary] at he
   subst he
@@ -213,7 +213,7 @@ theorem writeErr_image_rejected :
 /-- A write that drops the text already written is refused. -/
 theorem lostOutput_rejected {M} :
     ¬ ValRel true M (.world (worldBefore.writeOut [98]))
-      (.world { worldBefore with stdout := [98] }) :=
+      (.world { worldBefore with stdout := .ofBytes [98] }) :=
   changedState_rejected (by decide)
 
 /-- The copy exception is needed: the interpreter's untyped rules copy a

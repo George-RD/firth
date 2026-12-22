@@ -151,7 +151,7 @@ private def onlyMembers (label : String) (value : Json) (allowed : List String) 
     if !allowed.contains name then fail s!"{label}: unknown member `{name}`"
 
 private def noWorld : Firth.World.State :=
-  { stdin := [], args := [], files := [], stdout := [], stderr := [] }
+  { stdin := [], args := [], files := [], stdout := .ofBytes [], stderr := .ofBytes [] }
 
 /-- `value` with each member of `defaults` it leaves out, and nothing outside
 `allowed`. -/

@@ -36,8 +36,8 @@ def worldJson (world : State) : Json := Json.mkObj [
   ("stdin", textJson world.stdin),
   ("args", .arr (world.args.map textJson).toArray),
   ("files", .arr (world.files.map fileJson).toArray),
-  ("stdout", textJson world.stdout),
-  ("stderr", textJson world.stderr)]
+  ("stdout", textJson world.stdout.bytes),
+  ("stderr", textJson world.stderr.bytes)]
 
 /-- The members of an object, all of them among `allowed`. -/
 private def worldMembers (context : String) (allowed : List String) :
