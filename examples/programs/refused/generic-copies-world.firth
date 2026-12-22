@@ -1,0 +1,4 @@
+\ `both` copies its input, and a World value must be used exactly once.
+: both (forall ρ T; ρ a:T -- ρ a:T b:T) dup;
+
+: main (forall ρ; ρ w:World^linear -- ρ w:World^linear v:World^linear) both;

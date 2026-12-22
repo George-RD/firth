@@ -12,8 +12,8 @@ each branch is built with a `quote` and a `compose` for every local it uses,
 and the branch that runs pushes them back. Both branches are built each time
 round, though one of them is dropped.
 
-Measured on `examples/io/wc.firth` over 2,000 bytes on the production executor
-(branch `claude/shared-values`): 225,331 steps, about 112 a byte. `quote`
+Measured on `examples/io/wc.firth` over 2,000 bytes on the production executor:
+225,331 steps, about 112 a byte. `quote`
 (31,333), `compose` (31,333), `PUSH_CAPTURE` (21,314) and `PUSH_QUOTE`
 (19,333) are 46 per cent of them, and the `pick` or `roll` that brings each
 captured value to the top is another 14 per cent. On the 3 MB input the run

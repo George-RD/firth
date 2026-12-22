@@ -34,10 +34,6 @@ word. The list is `sourceTypes` in
   schemes of the world primitives (`send` threads all three), not written
   out by hand, so a new world primitive's types join the list with it.
 
-`dec.io-from-source` later removed `Handle`, `Bytes` and `send` with its table:
-the I/O primitives are surface primitives, and `World` is their only type that
-is not a data type.
-
 The kernel's `Unit` is not on the list. `defaultLiteralType` types the
 kernel's unit literal, but no source syntax produces that literal (the
 erasure never emits it) and no primitive takes or leaves a `Unit`, so a
@@ -157,3 +153,12 @@ where the list comes from, and that `World`, `Handle` and `Bytes` come from
 the world primitives' schemes. It amends section 3 of `spec/surface/syntax.md`
 and adds a row to section 5 of `spec/types/type-system.md`. It changes no
 kernel rule.
+
+Amended on 22 December 2026 by `dec.io-from-source`, which removed `send`,
+`Handle`, `Bytes` and `worldPrimitiveSchemes`. The I/O primitives are surface
+primitives, so the list comes from `surfacePrimitives` and
+`defaultLiteralType` alone, and `World` is its only type that is not data. The
+planted short list of `runSourceTypeTests` now leaves out `World`. The text
+above describes the language as it was on 11 October 2026. Quotation types,
+which `dec.quotation-parameter-rows` added, are built from the types on the
+list.

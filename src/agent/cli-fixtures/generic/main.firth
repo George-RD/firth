@@ -1,0 +1,3 @@
+import "words.firth";
+: main (forall ρ; ρ n:Int flag:Bool -- ρ a:Bool b:Bool n:Int)
+  both locals { n a b } { a b n keep } ;

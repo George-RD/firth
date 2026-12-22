@@ -209,6 +209,8 @@ def main(argv: list[str] | None = None) -> int:
                 result = {"status": "success", "command": "check",
                           "words": list(gate.checked_dictionary(response)),
                           "warnings": response.get("warnings", [])}
+                if generic := gate.generic_words(response):
+                    result["generic_words"] = generic
             else:
                 observation = gate.rebuild(
                     {"name": "application", "entry": args.entry,

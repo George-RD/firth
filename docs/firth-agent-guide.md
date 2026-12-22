@@ -42,7 +42,8 @@ Identifiers are case-sensitive ASCII names. A word name begins with a letter
 and may contain letters, digits, `-`, `?`, and `!`. Qualified names join word
 names with `.`. Row variables begin with `ρ`. Integers may be negative.
 Characters use single quotes. Strings use double quotes and the escapes `\\`,
-`\"`, `\n`, `\r`, and `\t`.
+`\"`, `\n`, `\r`, and `\t`. A character literal takes no escapes: write the
+number, `10` for a newline and `9` for a tab.
 
 A line comment begins with `\` and ends at the newline. A block comment begins
 with `(*` and ends at the first `*)`; block comments do not nest. Unterminated
@@ -162,14 +163,83 @@ The type language uses declared nominal base sorts and quotation types:
 ```text
 Usage       = many | linear
 BaseType    = Sort^Usage
-ValueType   = BaseType | [InputEffect -> OutputEffect]^Usage
+ValueType   = BaseType | [ StackType -- StackType ]^Usage
 StackType   = Row | StackType ValueType
 WordType    = forall Row...; StackType -> StackType
 ```
 
-The quotation form in `ValueType` is an internal checked scheme. It is not
-source syntax for a named boundary entry. In source, write a nominal type name
-for each boundary value and use brackets in a body to create quotation code.
+A word can take or return a quotation. Declare what the quotation takes and
+leaves, with a name for each value, and the usage of the quotation itself
+after the `]`:
+
+```text
+: each (forall ρ; ρ xs:Seq Int f:[ x:Int -- ] -- ρ) ...
+: fold (forall ρ; ρ xs:Seq Int acc:Int f:[ acc:Int x:Int -- acc:Int ] -- ρ r:Int) ...
+: adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ]) locals { n } { [ n prim + ] };
+```
+
+- In the body, push the quotation's inputs, then the quotation, then `call`:
+  `acc x f call`. Other values and locals may be on the stack; the elaborator
+  moves them out of the way. `examples/programs/README.md` gives the cost.
+- An input quotation runs on the caller's stack: `0 xs [ prim + ] each` adds
+  each element to the `0`. It must leave that stack with the same types in
+  the same places.
+- At a call, a quotation that takes or leaves other values is refused with
+  `firth.type.callback-mismatch`, which names the parameter. So is one that
+  needs a value below its inputs that is not there, like `[ prim + ] each` with
+  no starting value. One that changes the type of a value there, like
+  `0 xs [ drop 0 prim < ] each`, is refused with
+  `firth.type.callback-changes-stack`. One that uses
+  only some of the values fits when what it leaves alone is what the word
+  expects back: `[ ]` fits `f:[ x:Int -- y:Int ]`.
+- An output quotation runs on any stack. If it runs a quotation the word was
+  given, as `f g compose` does, it runs only on the word's row, so write the
+  row: `h:[ ρ x:Int -- ρ y:Int ]`.
+- A quotation left by another quotation has to take exactly the values its
+  declared type gives it if it runs a quotation that the word was given. Name
+  the ones it does not need and put them back first:
+  `[ drop [ locals { x } { x b f call drop } ] ]`.
+- Two quotations that an `if` chooses between have to take the same number of
+  values: `x c [ f ] [ [ locals { y } { y } ] ] if call`, not
+  `x c [ f ] [ [ ] ] if call`. To run a quotation inside another one, name it:
+  `[ x f call ] call`, not `x f [ call ] call`.
+- A returned quotation held in a local is checked for one stack. To run it
+  twice with another value below it the second time, pass it to a word that
+  declares it as an input: `1 q call 2 q call` is refused.
+- `^linear` on an input quotation means that the body uses it exactly once on
+  every path. Such a word takes any quotation, one that captured a linear
+  value included. An `if` branch cannot capture it as a local: keep it on the
+  stack under the condition, and use it in both branches. It cannot be an
+  output.
+
+A word can be written once for many types. Bind type variables after the row:
+each is one capital letter, with digits after it if you like (`T`, `U1`), and
+has no usage.
+
+```text
+: exchange (forall ρ A B; ρ a:A b:B -- ρ b:B a:A) swap;
+: apply (forall ρ T U; ρ x:T f:[ x:T -- y:U ]^linear -- ρ y:U) call;
+: twice-length (forall ρ; ρ t:Text -- ρ n:Int) [ prim text.len 2 prim * ] apply;
+```
+
+- Call it like any other word. The types come from the values on the stack,
+  so every type variable must be in an input (a quotation's type counts), and
+  no type is written at the call.
+- The body must work for every type: it may move, copy or drop a `T`, or hand
+  it to a quotation or to another generic word. `prim +` on a `T` is an error
+  in the word itself, even if every caller passes an `Int`.
+- A variable stands for a type of data or for `World`, not for a quotation's
+  type. A word that copies or drops its `T` cannot be used at `World`.
+  A value declared `Int^linear` cannot be given for a `T`: write a word that
+  declares it.
+- `Seq T` may be declared, for elements `Int` and `Bool`. No primitive works
+  on every sequence yet, so pass the ones for the element type as quotations:
+  `examples/programs/generic-seqs.firth` has `map`, `fold` and `filter`.
+- A generic word may call itself with its own type variables, not with
+  a larger type such as `Seq T`.
+- A generic word cannot be the `--entry` of a run. Write a word that calls it.
+  A compiler message may name one as `apply[Text,Int,^many]`: the word as
+  compiled for those types.
 
 `many` values may be duplicated or discarded. `linear` values may be moved or
 consumed exactly according to their checked ownership flow. There is no
@@ -304,7 +374,8 @@ A diagnostic body contains a stable code, severity, message key and parameters,
 location, cause, nullable expected and actual stack descriptions, ordered
 obligations, and optional proposed fixes. Diagnostic codes use one of the
 stable namespaces `type`, `linearity`, `refinement`, `elaboration`, `syntax`,
-`name`, `search`, or `protocol`, for example:
+`name`, `search`, `protocol`, or `internal` (a defect of the toolchain, not of the
+program), for example:
 
 ```text
 firth.type.stack-mismatch
@@ -455,12 +526,13 @@ branch is safe.
 
 A program is a word `( World^linear -- World^linear )`, or with an `Int` above
 the `World`: its exit status, from 0 to 63. `World` is linear, and the program
-must give it back. Copying it is refused with `firth.linearity.copy`, dropping
-it with `firth.linearity.unconsumed-resource`. Each `io` primitive takes the
+must give it back. `dup` or `drop` on it is refused with
+`firth.linearity.copy`, and a local that holds it and is never used with
+`firth.linearity.unconsumed-resource`. Each `io` primitive takes the
 `World` from below its arguments and leaves it below its results:
 
 ```text
-prim io.read-line   \ World -- World Text Bool        the next line with its \n; false at the end of input
+prim io.read-line   \ World -- World Text Bool        the next line with its \n, and true; see below
 prim io.read-all    \ World -- World Text             the rest of standard input
 prim io.write-out   \ World Text -- World             to standard output
 prim io.write-err   \ World Text -- World             to standard error
@@ -470,6 +542,11 @@ prim io.read-file   \ World Text -- World Text Bool   the whole file; false when
 prim io.write-file  \ World Text Text -- World Bool   name, then contents; false when it cannot be written
 ```
 
+`io.read-line` takes the unread input up to and including its first `\n`, or
+all of it if there is none. A last line without a `\n` is still a line, with
+`true`. The flag is `false` only when no input was left, and the text is then
+empty.
+
 **Keep the `World` on the stack and do not name it.** Bind the values above it
 with `locals`, and the primitives find it below. A local that holds the
 `World` can be used only once, and not inside an `if` branch, which must be
@@ -477,12 +554,21 @@ with `locals`, and the primitives find it below. A local that holds the
 as both do here. Both branches start with the same values (the `World` and
 the text), so the second one drops the empty text.
 
+A word can take a quotation that uses the `World`, when the quotation's type
+has it as an input and an output: `f:[ w:World^linear line:Text -- w:World^linear ]`
+is what `each-line` in `examples/io/cat-list.firth` runs on every line. Such a
+quotation captures no `World`, so it is `many` and may run any number of times.
+A generic word works at the `World` too: `examples/io/underline.firth` has a
+loop used at `World` and at `Text`.
+
 There is a second reason not to name it. The theorem that compiled code
-behaves as the reference interpreter does covers a run that holds the `World`
-unless the run quotes it: a `World` named as a local and used inside a
+behaves as the reference interpreter does covers a run that holds the `World`,
+unless the run goes past the target's 256-frame call depth or quotes the
+`World`: a `World` named as a local and used inside a
 quotation run by `call` or `dip`, or an explicit `quote`
 (`todo.compiler-linear-captures`). An `if` branch, and so the body of a
-recursive loop, takes the `World` from the stack and is covered.
+recursive loop, takes the `World` from the stack and is covered, unless the
+branch itself quotes it.
 
 `firth run` gives a program its real standard input, output, arguments and
 files, and `firth test` gives it scripted ones (`docs/getting-started.md`,

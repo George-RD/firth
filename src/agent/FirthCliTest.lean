@@ -198,6 +198,48 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "check --json success" ["check", "--json", "examples/mvp/double.firth"] 0
     (stdout := some "{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"main\"]}\n")
 
+/-- Generic words of an imported file (`dec.generic-words`): what `check` and
+`run` say names the word the source has, never an instance alone. -/
+private def generics (counter : IO.Ref Nat) : IO Unit := do
+  let dir := "src/agent/cli-fixtures/generic/"
+  let _ ← expectRun counter "check a library of generic words alone" ["check", dir ++ "words.firth"] 0
+    (stdout := some (dir ++ "words.firth: ok (3 generic words checked, 0 warnings)\n"))
+  -- `both` is used at `Bool` and `keep` at `Int`; `helper` is not used.
+  let _ ← expectRun counter "an unknown entry of a library of generic words" ["run", dir ++ "words.firth", "--entry", "nope"] 64
+    (stdout := some "") (stderr := some "firth: unknown entry word `nope`; every word the program defines is generic, and one is compiled only where another word calls it\nRun `firth help` for usage.\n")
+  let _ ← expectRun counter "check a program that imports generic words" ["check", dir ++ "main.firth"] 0
+    (stdout := some (dir ++ "main.firth: ok (1 word checked and compiled, 3 generic words checked and compiled as 2 instances, 0 warnings)\n"))
+  let _ ← expectRun counter "check --json lists generic words by name" ["check", "--json", dir ++ "main.firth"] 0
+    (stdout := some "{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"main\",\"both\",\"keep\",\"helper\"]}\n")
+  let _ ← expectRun counter "run a program that imports generic words" ["run", dir ++ "main.firth",
+    "--entry", "main", "--stack", "[7, true]"] 0 (stdout := some "[true, true, 7]\n")
+  let _ ← expectRun counter "run a generic word" ["run", dir ++ "main.firth", "--entry", "keep", "--stack", "[7]"] 64
+    (stdout := some "") (stderr := some "firth: `keep` is generic: it is compiled for the types a word calls it with, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... keep ... ;`\nRun `firth help` for usage.\n")
+  let _ ← expectRun counter "run an unknown entry beside generic words" ["run", dir ++ "main.firth", "--entry", "nope"] 64
+    (stdout := some "") (stderr := some "firth: unknown entry word `nope`; the program defines `main`\nRun `firth help` for usage.\n")
+  -- `both` is characters 72 to 75; `dup` is character 41 of line 2.
+  let _ ← expectRun counter "check a world given to an imported word that copies it" ["check", dir ++ "copies.firth"] 65
+    (stdout := some (lines [
+      dir ++ "copies.firth:2:72: error: `both` in `main` is used with `World^linear` for its `T`, but `both` copies or drops a value of that type (words.firth:2:41), and a `World^linear` value must be used exactly once.",
+      " 2 | : main (forall ρ; ρ w:World^linear -- ρ w:World^linear v:World^linear) both ;",
+      "   |                                                                        ^^^^",
+      "  word: main",
+      "  hint: Use a word that passes the value on exactly once on every path, or keep the `World^linear` value on the stack and let a quotation work on it there.",
+      "  code: firth.linearity.type-argument-copied",
+      "",
+      dir ++ "copies.firth: refused (1 error)"]))
+  let _ ← expectRun counter "check a generic word the compiler refuses" ["check", dir ++ "deep.firth"] 65
+    (stdout := some (lines [
+      dir ++ "deep.firth: error: the compiler refused `deep`, compiled as `deep[Int]`: target admission bound exceeded: quotation nesting depth 33 exceeds the target bound of 32",
+      "  word: deep",
+      "  code: firth.compile.target-bound-exceeded",
+      "",
+      dir ++ "deep.firth: refused (1 error)"]))
+  -- Planted: a generic word no word calls, wrong for every type but `Int`.
+  let unused ← expectRun counter "check an unused generic word with an error" ["check", dir ++ "unused.firth"] 65
+  expectThat counter "the error is in the generic word"
+    (unused.stdout.startsWith (dir ++ "unused.firth:1:39: error: `prim +` in `next` takes Int, Int")) unused.stdout
+
 /-- `firth run`. -/
 private def runs (counter : IO.Ref Nat) : IO Unit := do
   let root ← checkoutRoot
@@ -894,6 +936,27 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
     IO.sleep 50
   expectThat counter "an interrupted firth: its temporary directory is removed" left.isEmpty
     (toString (left.map (·.fileName)).toList)
+  -- A program has no time limit, so its VM must end with a killed `firth`.
+  -- The wrapper answers the check for `exec` and becomes the real VM. `env`
+  -- undoes signals this test was itself started with ignored.
+  let looping := tmp / "loop.firth"
+  IO.FS.writeFile looping ": main (w:World^linear -- w:World^linear) go;\n: go (forall ρ; ρ w:World^linear -- ρ w:World^linear) go;\n"
+  for signal in ["TERM", "INT", "HUP", "KILL"] do
+    let looper ← wrapper "looping" s!"[ $# -gt 1 ] || exit 64\necho $$ > {shq pidFile}\nexec {shq real} \"$@\"\n"
+    let running ← IO.Process.spawn { cmd := "env", cwd := root, stdout := .null, stderr := .null, args :=
+      #["--default-signal=TERM,INT,HUP", firthBin, "run", looping.toString, "--vm", looper.toString] }
+    let waited ← IO.monoMsNow
+    repeat
+      let started ← if ← pidFile.pathExists then IO.FS.readFile pidFile else pure ""
+      if started.endsWith "\n" || (← IO.monoMsNow) - waited ≥ 10000 then break
+      IO.sleep 20
+    let _ ← IO.Process.output { cmd := "kill", args := #[s!"-{signal}", toString running.pid] }
+    let _ ← running.wait
+    let stopped ← gone pidFile
+    if !stopped then
+      let _ ← IO.Process.output { cmd := "kill", args := #["-KILL", (← IO.FS.readFile pidFile).trimAscii.toString] }
+    expectThat counter s!"a program whose firth gets SIG{signal}: the VM is killed" stopped
+  IO.FS.removeFile looping
   -- A bare `--vm` name is the file in the current directory, not one found
   -- on `PATH`.
   IO.FS.createDirAll cwd
@@ -1009,9 +1072,24 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   expect "the file standard output is open on is not replaced"
     "printf 'x\\n' > \"$2/from\"; { echo before; \"$1\" run examples/io/copy.firth -- \"$2/from\" \"$2/both\"; echo after; } > \"$2/both\"; cat \"$2/both\"" 0
     "before\nx\nafter\n" ""
-  expect "a killed VM" "printf '#!/bin/sh\\nkill -KILL $$\\n' > \"$2/killed\"; chmod +x \"$2/killed\"; \"$1\" run examples/io/echo.firth --vm \"$2/killed\"" 137 "" ""
-  let ran ← shell scratch "printf '#!/bin/sh\\nexit 65\\n' > \"$2/old\"; chmod +x \"$2/old\"; \"$1\" run examples/io/echo.firth --vm \"$2/old\""
+  expect "a killed VM" "printf '#!/bin/sh\\n[ $# -gt 1 ] || exit 64\\nkill -KILL $$\\n' > \"$2/killed\"; chmod +x \"$2/killed\"; \"$1\" run examples/io/echo.firth --vm \"$2/killed\"" 137 "" ""
+  let ran ← shell scratch "printf '#!/bin/sh\\n[ $# -gt 1 ] || exit 64\\nexit 65\\n' > \"$2/old\"; chmod +x \"$2/old\"; \"$1\" run examples/io/echo.firth --vm \"$2/old\""
   expectThat counter "program: a VM that refuses the image is a tool failure" (ran.status == 69) s!"{ran.status} {ran.stderr}"
+  -- A VM from before `exec`: usage and status 2, which a program can return.
+  let ran ← shell scratch "printf '#!/bin/sh\\necho usage: firth-vm --smoke >&2\\nexit 2\\n' > \"$2/older\"; chmod +x \"$2/older\"; \"$1\" run examples/io/echo.firth --vm \"$2/older\" -- hi"
+  expectThat counter "program: a VM without exec is a tool failure that says how to build one"
+    (ran.status == 69 && ran.stdout == "" && (ran.stderr.splitOn "it has no `exec` command").length == 2 &&
+      (ran.stderr.splitOn "cargo build --release --locked").length == 2) s!"{ran.status} {ran.stderr}"
+  -- The longest arguments `firth` itself can be started with leave no room
+  -- for the shell's: from too long downwards until `firth` starts.
+  let ran ← shell scratch ("env -i \"PATH=$PATH\" sh -c 'ulimit -s 8192; firth=$1; shift; limit=$(getconf ARG_MAX)\n" ++
+    "a=$(printf \"%0100000d\" 0); n=$((limit / 100000)); while [ $n -gt 0 ]; do set -- \"$@\" $a; n=$((n - 1)); done\n" ++
+    "size=100000; status=126\n" ++
+    "while [ $status -eq 126 ] && [ $size -gt 0 ]; do\n" ++
+    "  \"$firth\" run examples/io/echo.firth -- \"$@\" $(printf \"%0${size}d\" 0) >/dev/null; status=$?\n" ++
+    "  size=$((size - 300))\ndone 2>/dev/null; exit $status' sh \"$1\"")
+  expectThat counter "program: arguments too long for the shell are a tool failure" (ran.status == 69)
+    s!"{ran.status} {ran.stdout.take 300} {ran.stderr.take 300}"
   expect "no temporary directory is left behind"
     "mkdir -p \"$2/tmp\"; TMPDIR=\"$2/tmp\" \"$1\" run examples/io/echo.firth -- a; ls \"$2/tmp\"" 0 "a\n" ""
   -- Usage errors and refusals, before anything runs.
@@ -1048,7 +1126,7 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "program: one byte more is refused by the compiler"
     (ran.status == 65 && ran.stdout == "0\nimage is 1048577 bytes\n") s!"{ran.status} {ran.stdout}"
   -- Scripted worlds.
-  for name in ["echo", "line-count", "copy", "wc", "decimal"] do
+  for name in ["echo", "line-count", "copy", "wc", "decimal", "cat-list", "underline"] do
     let _ ← expectRun counter s!"test examples/io/{name}" ["test", s!"examples/io/{name}.firth"] 0
   let planted ← expectRun counter "test planted worlds" ["test", "src/agent/cli-fixtures/world-planted.cases.json"] 66
   for line in [
@@ -1065,9 +1143,29 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
       "FAIL  planted status past 63: wrong exit status: expected 63, every executor returned 64",
       "FAIL  planted world for a word that takes none: invalid case: `pure-word` does not take the World, so the case needs a `stack`, not a `world`",
       "FAIL  planted stack for a program: invalid case: `fault` takes the World, so the case needs a `world`, not a `stack`",
+      "FAIL  planted entry that is not a program: invalid case: `not-a-program` takes a World but is not a program, which has the type `( World^linear -- World^linear )` or, to return an exit status, `( World^linear -- World^linear Int )`",
       "ok    refused drop: refused with firth.linearity.unconsumed-resource",
-      "15 cases: 3 passed, 12 failed, 0 disagreed, 0 tool failures"] do
+      "ok    output before a fault unchecked: every executor trapped with primitive-fault; it left stdout \"before\\n\", which the case does not check (it has no expect_world)",
+      "16 cases: 4 passed, 12 failed, 0 disagreed, 0 tool failures"] do
     expectThat counter s!"test planted worlds prints `{line}`" ((planted.stdout.splitOn "\n").contains line) planted.stdout
+  -- A stack no program leaves has no exit status, whatever the case expects,
+  -- even if every executor gave it.
+  let idle : Firth.World.State := default
+  let caseFor (status : Nat) : Cases.Case := { (default : Cases.Case) with
+    name := "planted", world := some idle, expect := .world idle status }
+  let left (stack : String) : Agreement := { (default : Agreement) with
+    stack := (Json.parse stack).toOption.getD .null, world := Firth.Agent.worldJson idle }
+  let world := "{\"kind\":\"world\"}"
+  let int (value : String) := "{\"kind\":\"literal\",\"literal\":" ++ s!"\{\"type\":\"int\",\"value\":{value}}}"
+  for (stack, status) in [(s!"[{world}]", 0), (s!"[{world},{int "3"}]", 3)] do
+    expectThat counter s!"judge: {stack} is status {status}" (judge (caseFor status) (left stack) matches .passed _)
+    expectThat counter s!"judge: {stack} is not status {status + 1}" (judge (caseFor (status + 1)) (left stack) matches .failed _)
+  for stack in ["null", "[]", s!"[{int "0"}]", s!"[{world},{world}]", s!"[{int "0"},{world}]",
+      s!"[{world},{int "true"}]", s!"[{world},{int "0"},{int "0"}]",
+      s!"[{world}," ++ "{\"kind\":\"literal\",\"literal\":{\"type\":\"bool\",\"value\":true}}]"] do
+    for status in [0, 1] do
+      expectThat counter s!"judge: {stack} is not status {status}, but a tool failure"
+        (judge (caseFor status) (left stack) matches .toolFailure _)
   -- A VM that reports another byte written, or another file: `6` for `5`, and
   -- a file `c` for `b`.
   for (name, edit, file, key) in [
@@ -1484,6 +1582,35 @@ private def followups (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "test in a directory whose name holds a line feed: one result line, one summary"
     ((nl.stdout.splitOn "\n").length == 3 && nl.stdout.startsWith "ok    " && (nl.stdout.splitOn "nl\\u000adir").length == 2)
     nl.stdout
+  -- U+2028 and a line feed in a directory name, in a located report and in an
+  -- error message.
+  let separator : System.FilePath := ".lake" / "build" / "firth-cli-test-followups" / "ls\u2028\nx"
+  IO.FS.createDirAll (root / separator)
+  IO.FS.writeFile (root / separator / "bad.firth") ": f ( n:Int -- r:Int ) nope ;\n"
+  let bad ← expectRun counter "check in a directory whose name holds U+2028" ["check", (separator / "bad.firth").toString] 65
+  expectThat counter "check in a directory whose name holds U+2028: the path is escaped"
+    ((bad.stdout.splitOn "ls\\u2028\\u000ax/bad.firth:1:24: error:").length == 2 && (bad.stdout.splitOn "\u2028").length == 1)
+    bad.stdout
+  let missing ← expectRun counter "check a missing file whose name holds U+2028" ["check", (separator / "none.firth").toString] 69
+  expectThat counter "check a missing file whose name holds U+2028: one line"
+    ((missing.stderr.splitOn "\n").length == 2 && missing.stderr.endsWith "ls\\u2028\\u000ax/none.firth: no such file\n")
+    missing.stderr
+  -- An escape character, a carriage return and U+2028 in a source file.
+  let raw := work / "raw.firth"
+  for (name, text) in [("a string", ": f ( -- t:Text ) \"a\x1b[2Kb\" ;\n"),
+      ("a word", ": f ( n:Int -- r:Int ) no\x1b[2Kpe ;\n"),
+      ("a name", ": f\x1b[2K ( n:Int -- r:Int ) nope ;\n"),
+      ("a type", ": f ( n:In\x1bt -- r:Int ) ;\n"),
+      ("a comment", ": f ( n:Int -- r:Int ) (* \x1b[2K\r\u2028 *) nope ;\n")] do
+    IO.FS.writeFile raw text
+    let ran ← firth ["check", raw.toString]
+    expectThat counter s!"check a source with an escape character in {name}: refused, and none is printed"
+      (ran.status == 65 && !(ran.stdout ++ ran.stderr).any fun c => c == '\x1b' || c == '\r' || c == '\u2028')
+      s!"{ran.status} {ran.stdout.quote} {ran.stderr.quote}"
+  -- The same in a message and a field of a report.
+  expectThat counter "located: control characters in a message and a field are escaped"
+    (Render.located "p.firth" none "error" none none "one\ntwo\x1b" [("hint", "a\rb")] ==
+      "p.firth: error: one\\u000atwo\\u001b\n  hint: a\\u000db")
   -- A production answer's `verification` must be the VM's labelled statement.
   for (name, sed) in [("null", "s/\"verification\":{[^}]*}/\"verification\":null/"),
       ("other-schema", "s/firth.vm-verification.v1/planted/")] do
@@ -1523,6 +1650,9 @@ private def excerpts (counter : IO.Ref Nat) : IO Unit := do
     (Render.excerpt "ab\ncd" (1, 2) (some (2, 1)) == [" 1 | ab", "   |  ^"])
   expectThat counter "excerpt: a column past the end of the line still gets a caret"
     (Render.excerpt "ab" (1, 3) (some (1, 3)) == [" 1 | ab", "   |   ^"])
+  -- U+2028 and a delete character, before the caret and under it.
+  expectThat counter "excerpt: characters a reader may take as a line break are escaped, and the caret allows for it"
+    (Render.excerpt "a\u2028b\x7fc" (1, 3) (some (1, 5)) == [" 1 | a\\u2028b\\u007fc", "   |        ^^^^^^^"])
   expectThat counter "excerpt: a line that does not exist shows nothing"
     (Render.excerpt "ab" (4, 1) none == [])
   expectThat counter "excerpt: a two-digit line number widens the gutter"
@@ -1700,6 +1830,7 @@ def main : IO UInt32 := do
   dataValues counter
   kernelExamples counter
   diagnosticTexts counter
+  generics counter
   runs counter
   tests counter
   vmProcesses counter

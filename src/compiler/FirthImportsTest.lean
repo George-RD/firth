@@ -258,13 +258,14 @@ def main : IO Unit := do
     fail s!"adapter: sources {sources}"
   -- A warning's range is in its word's own file, so the warning names that file.
   let deep (name : String) : String :=
-    s!": {name} ( a:Int^many b:Int^many c:Int^many d:Int^many e:Int^many -- ) locals \{ a b c d e } \{ } ;"
+    s!": {name} ( a:Int^many b:Int^many c:Int^many d:Int^many e:Int^many -- ) locals \{ a b c d e } \{ a b swap swap swap swap swap drop drop } ;"
   let warned := src "warned.firth" (deep "lib-deep" ++ "\nexport lib-deep;")
   let warnedMain := src "main.firth" ("import \"warned.firth\";\n" ++ deep "main-deep")
   let warnings ← match (← member (← elaborateJson warnedMain [warned]) "warnings").getArr? with
     | .ok values => pure values.toList
     | .error error => fail s!"adapter: warnings {error}"; pure []
-  -- Five locals give each word one `LOCAL_DEPTH` and one `STACK_JUGGLE`.
+  -- Five locals give each word one `LOCAL_DEPTH`, and five `swap`s written in
+  -- a row one `STACK_JUGGLE`.
   let warningPaths (warnings : List Lean.Json) :=
     warnings.map fun warning =>
       ((warning.getObjValAs? String "word").toOption, (warning.getObjValAs? String "code").toOption,

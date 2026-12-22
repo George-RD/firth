@@ -355,16 +355,22 @@ curation or publication.
 
 The chosen v0.1 annotation is a parenthesised effect at the word boundary:
 
-    stack-effect     = "(" , [ "forall" , row-name , { row-name } , ";" ] ,
+    stack-effect     = "(" , [ "forall" , binder , { binder } , ";" ] ,
                        stack-items , "--" , stack-items , ")" ;
+    binder           = row-name | type-variable ;
+    type-variable    = capital-letter , { digit } ;
     stack-items      = [ stack-item , { stack-item } ] ;
     stack-item       = row-name | ( word-name , ":" , type-expression ) ;
     type-expression  = type , [ "^" , ( "many" | "linear" ) ] ,
                        [ "{" , predicate , { "," , predicate } , "}" ] ;
-    type             = nullary-type
-                     | ( type-name - nullary-type ) , { type-argument } ;
+    type             = nullary-type | type-variable
+                     | ( type-name - nullary-type - type-variable ) , { type-argument }
+                     | quotation-type ;
+    quotation-type   = "[" , quotation-items , "--" , quotation-items , "]" ;
+    quotation-items  = [ row-name ] , { quotation-item } ;
+    quotation-item   = word-name , ":" , type , [ "^" , ( "many" | "linear" ) ] ;
     nullary-type     = "Int" | "Bool" | "Unit" | "Text" | "World" ;
-    type-argument    = type-name | "(" , type , ")" ;
+    type-argument    = type-name | quotation-type | "(" , type , ")" ;
 
 A type is a type name applied to its arguments, as in `Seq Int` or
 `Seq (Seq Int)`. The names in `nullary-type` take no arguments, so in
@@ -381,19 +387,51 @@ application of `dec.real-software-direction` section 2 (`Seq T` for any data
 type `T`, declared types by name) as the parser reads it; which applications
 are types is the checker's to decide, as follows.
 
+A type variable is one ASCII capital letter, then digits only: `T`, `A1`. The
+form is reserved, so no type has such a name (`dec.generic-words`). It takes
+no arguments and no usage (`firth.syntax.usage-on-type-variable`): it stands
+for a whole type, which has its own. `forall` binds it beside the rows, in any
+order, once (`firth.syntax.duplicate-type-variable`), and binds nothing else
+(`firth.syntax.invalid-type-binder`). One the effect uses and does not bind
+is refused with `firth.type.unbound-type-variable`, and one that is bound and
+is in no input with `firth.type.undetermined-type-variable`; an input that is
+a quotation counts, for the variables in its type. `Seq T` is a type, and a
+call has to choose a `T` whose sequence is one. Section 3.3 of
+`spec/types/type-system.md` says what a word with type variables means.
+
 A stack effect may declare only the types a program can make a value of:
-`Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, and the effect type `World`,
-which the `io` primitives take and give back. A stack effect naming anything else, `Seq` with no element
+`Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, the effect type `World`,
+which the `io` primitives take and give back, and quotation types over these
+and over the word's type variables. A stack effect naming anything else, `Seq` with no element
 type, or the target spellings `SeqInt` and `SeqBool`, is refused with
 `firth.type.unknown-type` at that type (`dec.source-type-names`). So are,
 for now, applications the grammar reads but the language does not have yet,
 such as `Seq (Seq Int)`, `Seq Text` and `Option Int`. `Seq (Int)` is
 `Seq Int`.
 
-Every row variable must be explicitly bound by the prenex `forall` clause. A
-row variable is written as a stack item by itself, for example
+An item whose value is a quotation has a quotation type: what the quotation
+takes and leaves, bottom to top, as in `f:[ x:Int -- y:Int ]`. A usage of the
+quotation itself is written after the `]`: `f:[ x:Int -- y:Int ]^linear`. Its
+items are named like the effect's own, and take no refinement
+(`firth.syntax.refinement-in-quotation-type`). A row may be written first on
+both sides, or on neither (`firth.syntax.misplaced-quotation-row`,
+`firth.syntax.one-sided-quotation-row`). One that names no row gets one
+(`dec.quotation-parameter-rows`):
+
+- in an input, the word's own row: the quotation runs on the caller's stack,
+  below its own inputs, and leaves it as it was. In a word with no row it
+  runs on the empty stack;
+- in an output, a row of its own: the quotation runs on any stack;
+- inside another quotation type, the row of the one around it.
+
+An input quotation type must name its row when the word binds two or more rows
+(`firth.syntax.ambiguous-quotation-row`).
+
+Every row variable that is written must be bound by the prenex `forall`
+clause. A row variable is written as a stack item by itself, for example
 `(forall ρ; ρ -- ρ x:Int^many)`. The semicolon terminates the prenex binder;
-row variables are bound there and nowhere inside a type. A signature with no
+row variables are bound there and nowhere inside a type, and one used in a
+quotation type is bound there too. A signature with no
 row variables may omit `forall`. Named value entries are
 documentation and refinement anchors; their order is bottom to top. `--`
 separates input and output rows. `^many` is the default and may be written
@@ -541,7 +579,8 @@ step lacks inputs, so the pair is exact. `quote` gives `(0, 1)`; `compose`
 combines the two pairs; `if` uses its branches' common effect. `call`, `dip`
 and `if` then move `S` by that effect, and fail when `S` holds fewer values
 than it takes rather than truncating. A quotation whose effect is not known
-(one passed in, or produced by a word) leaves `S` inexact from there on: a
+(`[ call ]`, or one chosen by an `if` whose
+branches leave quotations of different effects) leaves `S` inexact from there on: a
 later select or cleanup of a local fails with
 `firth.elaboration.untracked-local` rather than guess where the local is.
 

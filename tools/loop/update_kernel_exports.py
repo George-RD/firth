@@ -6,7 +6,9 @@ Every source listed in `src/exports/manifest.json` is exported by
 defining each word's kernel program next to its image `body_digest` (see
 `src/compiler/Firth/ExportLean.lean`). `src/exports/All.lean` imports them all
 and lists them for `FirthExportsTest`, which lowers every exported body again
-and fails unless it hashes to the recorded digest.
+and fails unless it hashes to the recorded digest. An entry's optional
+`instances` names instances of its generic words to export besides those it
+uses itself, as in `map[Int,Bool]` (`dec.generic-words`).
 
 Usage: python3 tools/loop/update_kernel_exports.py [--check]
 
@@ -37,30 +39,30 @@ PLANT_EDIT = ("{ n 0 prim < ", "{ n 1 prim < ")
 MODULE = re.compile(r"^[A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)*$")
 
 
-def load_manifest() -> list[tuple[str, str]]:
+def load_manifest() -> list[tuple[str, str, list[str]]]:
     entries = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    pairs: list[tuple[str, str]] = []
+    rows: list[tuple[str, str, list[str]]] = []
     for entry in entries:
-        if set(entry) != {"source", "module"}:
-            raise SystemExit(f"{MANIFEST}: each entry has exactly source and module")
+        if set(entry) - {"instances"} != {"source", "module"}:
+            raise SystemExit(f"{MANIFEST}: each entry has source, module and at most instances")
         source, module = entry["source"], entry["module"]
         if not MODULE.match(module) or module == "All":
             raise SystemExit(f"{MANIFEST}: invalid module name {module!r}")
         if not (ROOT / source).is_file():
             raise SystemExit(f"{MANIFEST}: missing source {source}")
-        pairs.append((source, module))
-    modules = [module for _, module in pairs]
+        rows.append((source, module, entry.get("instances", [])))
+    modules = [module for _, module, _ in rows]
     if len(set(modules)) != len(modules):
         raise SystemExit(f"{MANIFEST}: duplicate module name")
-    return pairs
+    return rows
 
 
 def module_path(module: str) -> Path:
     return EXPORTS.joinpath(*module.split(".")).with_suffix(".lean")
 
 
-def export(source: str, module: str) -> str:
-    result = subprocess.run([str(EXPORTER), source, module], cwd=ROOT,
+def export(source: str, module: str, instances: list[str] = []) -> str:
+    result = subprocess.run([str(EXPORTER), source, module, *instances], cwd=ROOT,
                             capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise SystemExit(f"firthExportLean failed for {source}:\n{result.stderr}")
@@ -119,9 +121,10 @@ def main() -> int:
     if not EXPORTER.is_file():
         print(f"missing {EXPORTER} (run `lake build` first)", file=sys.stderr)
         return 2
-    pairs = load_manifest()
-    wanted: dict[Path, str] = {module_path(module): export(source, module)
-                               for source, module in pairs}
+    entries = load_manifest()
+    pairs = [(source, module) for source, module, _ in entries]
+    wanted: dict[Path, str] = {module_path(module): export(source, module, instances)
+                               for source, module, instances in entries}
     wanted[EXPORTS / "All.lean"] = aggregate(pairs)
     present = {path for path in EXPORTS.rglob("*.lean")}
 

@@ -1,0 +1,35 @@
+\ Prints each argument with a line of `=` under it, as long as the argument:
+\   firth run underline.firth -- Notes "To do"
+\ It uses generic words at the `World`: `times` counts over the `World` to
+\ print and over a Text to build the line, and `apply` runs a quotation that
+\ captured the `World`.
+
+: main
+  (w:World^linear -- w:World^linear)
+  prim io.arg-count locals { n } { 0 n [ print-arg ] times };
+
+\ Runs f(... f(f(acc, i), i + 1) ..., n - 1).
+: times
+  (forall ρ T; ρ acc:T i:Int n:Int f:[ acc:T i:Int -- acc:T ] -- ρ acc:T)
+  locals { i n f }
+  { i n prim < [ i f call i 1 prim + n f times ] [ ] if };
+
+\ Runs f once, so f may hold a value that must be used exactly once.
+: apply
+  (forall ρ T U; ρ x:T f:[ x:T -- y:U ]^linear -- ρ y:U)
+  call;
+
+: print-arg
+  (forall ρ; ρ w:World^linear i:Int -- ρ w:World^linear)
+  prim io.arg [ locals { w name } { name [ locals { text } { w text print-underlined } ] apply } ]
+  [ drop ] if;
+
+: print-underlined
+  (forall ρ; ρ w:World^linear text:Text -- ρ w:World^linear)
+  locals { text }
+  { text prim io.write-out "\n" prim io.write-out
+    text rule prim io.write-out "\n" prim io.write-out };
+
+: rule
+  (forall ρ; ρ text:Text -- ρ line:Text)
+  prim text.len locals { n } { "" 0 n [ drop "=" prim text.concat ] times };

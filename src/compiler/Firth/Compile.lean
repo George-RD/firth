@@ -541,11 +541,11 @@ def compileRequest (request : Request) : Except String String := do
           correspond word.program entry.code entry.name
         match (request.words.zip entries).find? (fun pair => pair.1.name == request.entry) with
         | none => err s!"request.entry: unknown word {request.entry}"
-        | some (word, entry) =>
+        | some (_, entry) =>
             -- A bound on the whole program names the entry, having no one
             -- word to name.
             if let some detail := Target.imageViolation entries then
-              return failureJson request.requestId (.targetBoundExceeded word.name detail)
+              return failureJson request.requestId (.targetBoundExceeded request.entry detail)
             pure (successJson request.requestId entry
               ((request.words.map (·.name)).zip spans) entries request.source bound)
 

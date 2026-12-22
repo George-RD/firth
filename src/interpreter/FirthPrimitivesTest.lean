@@ -174,8 +174,9 @@ private def failing (gamma : Gamma) : List Prim :=
 
 #guard failing standardGamma == []
 
--- Every data primitive a program can name has a case, and every case is of one.
-#guard surfacePrimitives.all fun (_, key) => key matches .io _ || cases.any (·.key == key)
+-- Every primitive a program can name has a case, and every case is of one.
+-- Those of the I/O primitives are in `FirthWorldTest.lean`.
+#guard surfacePrimitives.all fun (_, key) => (key matches .io _) || cases.any (·.key == key)
 #guard cases.all fun test => surfacePrimitives.any (·.2 == test.key)
 
 -- Too few arguments, or one of another type, is no input.

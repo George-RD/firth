@@ -325,8 +325,7 @@ inductive PrimKey where
   | caseOf (type : String)
   | io (op : IoOp)
   /-- A name that is no key: what the elaborator gives a primitive name it
-  does not know, so that the checker can report it, and what it calls the
-  primitives only its environment has (`send`). `standardGamma` never has one,
+  does not know, so that the checker can report it. `standardGamma` never has one,
   the compiler refuses it, and it has no spelling: `parse` never gives one. -/
   | named (name : String)
   deriving DecidableEq, Repr
@@ -425,6 +424,17 @@ def reservedTypeNames : List String := ["Int", "Bool", "Unit", "Text", "Seq", "W
 /-- The name of a declared type, before its arguments. -/
 private def readDeclaredName (chars : List Char) : Option (String × List Char) :=
   (readName chars).filter fun (name, _) => !reservedTypeNames.contains name
+
+/-- Whether a type may be declared with this name. -/
+def isDeclaredTypeName (name : String) : Bool :=
+  match readDeclaredName name.toList with
+  | some (_, []) => true
+  | _ => false
+
+/-- The declared type `name`, at its arguments. -/
+def DataType.application (name : String) : List DataType → DataType
+  | [] => .named name
+  | arguments => .named (name ++ "(" ++ ",".intercalate (arguments.map DataType.render) ++ ")")
 
 mutual
   private def readType : Nat → List Char → Option (DataType × List Char)

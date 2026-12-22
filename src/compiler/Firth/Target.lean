@@ -22,8 +22,8 @@ namespace Firth.Compiler.Target
 /-!
 The target value and instruction algebras of §2. They are mutually recursive
 because a quotation is a value carrying code, and `PUSH_QUOTE` carries a
-quotation. `World` never appears in a compiled program: a run starts with one on
-its stack. It is present so the encoding is total over the frozen algebra.
+quotation. `World` never appears in a compiled program: a run is given one on
+its starting stack. It is present so the encoding is total over the frozen algebra.
 -/
 mutual
   inductive Value where
@@ -352,10 +352,11 @@ def maxImageBytes : Nat := 1024 * 1024
 
 /-- The first bound a whole image breaks, or `none`: the VM loads at most
 `maxInstructions` words, and at most `maxImageBytes` bytes. The bounds of each
-word's own code are `boundViolation`'s. -/
+word's own code are `boundViolation`'s. A program that uses its generic words
+at many types can pass either. -/
 def imageViolation (words : List WordEntry) : Option String :=
   if words.length > maxInstructions then
-    some s!"the program has {words.length} words, and an image holds at most {maxInstructions}"
+    some s!"the program has {words.length} words once compiled, and an image holds at most {maxInstructions}"
   else
     let size := (encodeImage words).size
     if size > maxImageBytes then

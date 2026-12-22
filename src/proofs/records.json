@@ -98,7 +98,7 @@
       {"module": "Programs.Division", "source": "examples/programs/division.firth", "word": "abs", "body_digest": "2b30e9cbd24c6890fd219a4a6a728d0eb27493ddf6671ce7666d57d30ed6d75f", "erased_type": "(forallρ;ρ,v0:Int^many--ρ,v0:Int^many)"},
       {"module": "Programs.Division", "source": "examples/programs/division.firth", "word": "gcd", "body_digest": "02faa60736f3ce65c199b567a013bc02da74785c92fd152bbaf0390fa20751ac", "erased_type": "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"}]},
   {
-    "evidence": "a5db0f554ced65ad43b5b407fe0390d8c040bab942c95a1a07c49ea396f205cb",
+    "evidence": "b35710ec48245062aeb1d9327f752ec56658f6690874cc5bd9691048e547d1c0",
     "theorem": "Firth.Proofs.Inventory.Allocate.allocate_batch_contract",
     "module": "proofs.Inventory.Allocate",
     "export": "Inventory.Allocator",
@@ -133,7 +133,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Target.allocate_batch_target",
     "target_module": "proofs.Inventory.Target",
     "target": {
-      "statement_digest": "a563d9844bc116173ef765bb6224b792882efc5188163a94bf3c07479eba5db1",
+      "statement_digest": "64785ce354db4d09a4b7b286d40ca403a9c397956da9e2b3a5cbf169c5eb8f1f",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
@@ -148,7 +148,7 @@
         {"word": "allocate-from", "target_word": "allocate_hfrom", "body_digest": "22ec33e053c45145986f7133e072bd718233f6e263e5944ff8917b1f5673049e"},
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "ea9e055dafad8d892df203a8833cdcc4d9e6aa323851daa26d531681a1e0a9d7"}]}},
   {
-    "evidence": "a14b495f91c870585ae5e29b7ad072bf85f00531a52ba4917fcdc992c67fd6ce",
+    "evidence": "dd4cfae4cbd118547a535782518c023f22df8eb8c880260c3d9853d733db8b1a",
     "theorem": "Firth.Proofs.Inventory.Host.allocate_batch_host_contract",
     "module": "proofs.Inventory.Host",
     "export": "Inventory.Allocator",
@@ -183,7 +183,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Target.allocate_batch_host_target",
     "target_module": "proofs.Inventory.Target",
     "target": {
-      "statement_digest": "215ef1de720bbc872f9c988cb5d8c2d052db9330b531846c3c87476d3710b1d9",
+      "statement_digest": "019f6e76085572f5c1ecf83a6f183aad5babec67c835cd386ae209ef465fae66",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
@@ -198,7 +198,7 @@
         {"word": "allocate-from", "target_word": "allocate_hfrom", "body_digest": "22ec33e053c45145986f7133e072bd718233f6e263e5944ff8917b1f5673049e"},
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "ea9e055dafad8d892df203a8833cdcc4d9e6aa323851daa26d531681a1e0a9d7"}]}},
   {
-    "evidence": "4a1f79baa791917b11f51bfcd449c51507f53d6727bb718e7c3093b0fc3aac1c",
+    "evidence": "e3973c3b7ac15172ce5e8485194753d745d50a0f1a70aca17d1e45b49773644a",
     "theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_contract",
     "module": "proofs.Inventory.Imported",
     "export": "Inventory.AllOrNothing",
@@ -233,7 +233,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_target",
     "target_module": "proofs.Inventory.Imported",
     "target": {
-      "statement_digest": "ec5cb91d5c8fa0965dd9fa6169457f1c80ba097e3d7ef103cf5ee5613dc2443a",
+      "statement_digest": "29b7d9b7a114c4529ebc6a70ca08de1d1489d8063d857e75a0012f2d05c4d2fe",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
@@ -249,7 +249,7 @@
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "ea9e055dafad8d892df203a8833cdcc4d9e6aa323851daa26d531681a1e0a9d7"},
         {"word": "reserve", "target_word": "reserve", "body_digest": "80b233fd40c84c2d4d1a5f05c70f9e0b2592a38f217e0748770f34bcf5a391d9"}]}},
   {
-    "evidence": "bd2655e4fb346179ef286d35ad5140aff34523b699b7a67e10201b33b7e8a45e",
+    "evidence": "6d76c7971619244633aebf5aa6227ceffa814d0aa0ec35398ffd69689dbb6564",
     "theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_host_contract",
     "module": "proofs.Inventory.Imported",
     "export": "Inventory.AllOrNothing",
@@ -284,7 +284,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_host_target",
     "target_module": "proofs.Inventory.Imported",
     "target": {
-      "statement_digest": "8d36e53f242591c6d3792eedbb8065eafed426fcadff7f21cf988377a3880dd4",
+      "statement_digest": "d0e9a7a8744521aedd8ca3876af044cdab156fdfb35d82486acce7938a09eff9",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
@@ -375,6 +375,14 @@
   {"module": "Programs.Factorial", "source": "examples/programs/factorial.firth", "word": "fact-acc", "body_digest": "15b31ff2ca998d28c4781ee84d8129976f118d518d09bc9432ce2319ad94b9ad", "erased_type": "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)", "status": "type_checked", "theorems": []},
   {"module": "Programs.Fib", "source": "examples/programs/fib.firth", "word": "fib", "body_digest": "95359a39588c7e61d8b54eed51c0eb528dac81f191f916200b1684b71f2a39aa", "erased_type": "(forallρ;ρ,v0:Int^many--ρ,v0:Int^many)", "status": "type_checked", "theorems": []},
   {"module": "Programs.Fib", "source": "examples/programs/fib.firth", "word": "fib-loop", "body_digest": "8a554648bc6c311630b4d3c6c6d857eb5088b5595501c53443f1c5e442910f11", "erased_type": "(forallρ;ρ,v0:Int^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)", "status": "type_checked", "theorems": []},
+  {"module": "Programs.GenericSeqs", "source": "examples/programs/generic-seqs.firth", "word": "fold[Int,Seq(Bool)]", "body_digest": "fd66cc8967a48cf85376c45c066f720d75b9b00c9002c3c6be1939cc71deac81", "erased_type": "(forallρ;ρ,v0:SeqInt^many,v1:SeqBool^many,v2:[ρ,v0:SeqInt^many--ρ,v0:Int^many]^many,v3:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Int^many]^many,v4:[ρ,v0:SeqBool^many,v1:Int^many--ρ,v0:SeqBool^many]^many--ρ,v0:SeqBool^many)", "status": "type_checked", "theorems": []},
+  {"module": "Programs.GenericSeqs", "source": "examples/programs/generic-seqs.firth", "word": "fold[Int,Seq(Int)]", "body_digest": "27953165c32d89aa895491891716c093352dd79293858219e13f085f39e2d284", "erased_type": "(forallρ;ρ,v0:SeqInt^many,v1:SeqInt^many,v2:[ρ,v0:SeqInt^many--ρ,v0:Int^many]^many,v3:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Int^many]^many,v4:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:SeqInt^many]^many--ρ,v0:SeqInt^many)", "status": "type_checked", "theorems": []},
+  {"module": "Programs.GenericSeqs", "source": "examples/programs/generic-seqs.firth", "word": "fold-from[Int,Seq(Bool)]", "body_digest": "337fd873939bfd455e473859f3688646afd71967e66c88af88ca49ae2372c1c0", "erased_type": "(forallρ;ρ,v0:SeqInt^many,v1:Int^many,v2:SeqBool^many,v3:[ρ,v0:SeqInt^many--ρ,v0:Int^many]^many,v4:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Int^many]^many,v5:[ρ,v0:SeqBool^many,v1:Int^many--ρ,v0:SeqBool^many]^many--ρ,v0:SeqBool^many)", "status": "type_checked", "theorems": []},
+  {"module": "Programs.GenericSeqs", "source": "examples/programs/generic-seqs.firth", "word": "fold-from[Int,Seq(Int)]", "body_digest": "2b50a0a1960fd674974507e87224095434281a64f09feae90d4f97b406703573", "erased_type": "(forallρ;ρ,v0:SeqInt^many,v1:Int^many,v2:SeqInt^many,v3:[ρ,v0:SeqInt^many--ρ,v0:Int^many]^many,v4:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Int^many]^many,v5:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:SeqInt^many]^many--ρ,v0:SeqInt^many)", "status": "type_checked", "theorems": []},
+  {"module": "Programs.GenericSeqs", "source": "examples/programs/generic-seqs.firth", "word": "map[Int,Bool]", "body_digest": "7be0d57809e5d43d63e5e36ea42a53b3e0071a5c0d02ae592975dd0600b2dd9f", "erased_type": "(forallρ;ρ,v0:SeqInt^many,v1:SeqBool^many,v2:[ρ,v0:SeqInt^many--ρ,v0:Int^many]^many,v3:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Int^many]^many,v4:[ρ,v0:SeqBool^many,v1:Bool^many--ρ,v0:SeqBool^many]^many,v5:[ρ,v0:Int^many--ρ,v0:Bool^many]^many--ρ,v0:SeqBool^many)", "status": "type_checked", "theorems": []},
+  {"module": "Programs.GenericSeqs", "source": "examples/programs/generic-seqs.firth", "word": "filter[Int]", "body_digest": "4f0e93eb55276a6b3d0fa14ac731c1949538dcd4f8598c7ee302c0a28d755245", "erased_type": "(forallρ;ρ,v0:SeqInt^many,v1:SeqInt^many,v2:[ρ,v0:SeqInt^many--ρ,v0:Int^many]^many,v3:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Int^many]^many,v4:[ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:SeqInt^many]^many,v5:[ρ,v0:Int^many--ρ,v0:Bool^many]^many--ρ,v0:SeqInt^many)", "status": "type_checked", "theorems": []},
+  {"module": "Programs.GenericSeqs", "source": "examples/programs/generic-seqs.firth", "word": "apply[Int,Int,^many]", "body_digest": "44602a999abbebedf7de0ae1318e4f57e3cb1d67e482a65f9657f7541f3fe4bb", "erased_type": "(forallρ;ρ,v0:Int^many,v1:[ρ,v0:Int^many--ρ,v0:Int^many]^many--ρ,v0:Int^many)", "status": "type_checked", "theorems": []},
+  {"module": "Programs.GenericSeqs", "source": "examples/programs/generic-seqs.firth", "word": "apply[World,World,^linear]", "body_digest": "44602a999abbebedf7de0ae1318e4f57e3cb1d67e482a65f9657f7541f3fe4bb", "erased_type": "(forallρ;ρ,v0:World^linear,v1:[ρ,v0:World^linear--ρ,v0:World^linear]^linear--ρ,v0:World^linear)", "status": "type_checked", "theorems": []},
   {"module": "Programs.Locals", "source": "examples/programs/locals.firth", "word": "fact", "body_digest": "7cad3a372591a9ac423d43f86500f1566b5be88dea9ffb3c704db68bbd49781b", "erased_type": "(forallρ;ρ,v0:Int^many--ρ,v0:Int^many)", "status": "type_checked", "theorems": []},
   {"module": "Programs.Locals", "source": "examples/programs/locals.firth", "word": "fib-loop", "body_digest": "7399f4acb6cacd927e88297bde120163aa57741114a22f2dbb1a7bdb2f137ec6", "erased_type": "(forallρ;ρ,v0:Int^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)", "status": "type_checked", "theorems": []},
   {"module": "Programs.Locals", "source": "examples/programs/locals.firth", "word": "fib", "body_digest": "d5c046984b9b65877e14450005ecb051cfa8691d88c985561d76d84db361a1fc", "erased_type": "(forallρ;ρ,v0:Int^many--ρ,v0:Int^many)", "status": "type_checked", "theorems": []},

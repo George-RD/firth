@@ -3,6 +3,7 @@ import exports.Programs.Booleans
 import exports.Programs.Division
 import exports.Programs.Factorial
 import exports.Programs.Fib
+import exports.Programs.GenericSeqs
 import exports.Programs.Locals
 import exports.Programs.Quotations
 import exports.Programs.Sequences
@@ -27,6 +28,7 @@ def all : List (String × String × List (String × Firth.Interpreter.Program ×
   ("Programs.Division", "examples/programs/division.firth", Firth.Exports.Programs.Division.words),
   ("Programs.Factorial", "examples/programs/factorial.firth", Firth.Exports.Programs.Factorial.words),
   ("Programs.Fib", "examples/programs/fib.firth", Firth.Exports.Programs.Fib.words),
+  ("Programs.GenericSeqs", "examples/programs/generic-seqs.firth", Firth.Exports.Programs.GenericSeqs.words),
   ("Programs.Locals", "examples/programs/locals.firth", Firth.Exports.Programs.Locals.words),
   ("Programs.Quotations", "examples/programs/quotations.firth", Firth.Exports.Programs.Quotations.words),
   ("Programs.Sequences", "examples/programs/sequences.firth", Firth.Exports.Programs.Sequences.words),
