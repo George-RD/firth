@@ -84,16 +84,21 @@ The work lands in five stages; this todo stays open until the last.
   the eight primitives. `ValRel` relates a `World` to one with the same state,
   and `compileWords_correct` and `TargetHolds` cover a run that holds a
   `World`, except one that quotes it (`todo.compiler-linear-captures`) or, in
-  an untyped program, copies or discards it (`typed_no_world_copy`).
+  a program the kernel does not type, copies or discards it
+  (`typed_no_world_copy`).
   `io_agree` proves each primitive agrees with the reference's delta. IO-4
   adds them to `surfacePrimitives` and must then extend `prim_agree` with
-  `io_prim_agree`; the proof does not build until it does.
+  `io_prim_agree`; the proof does not build until it does. IO-4 also adds a
+  planted I/O miscompile of a whole image (standard error for standard
+  output), which cannot be stated while no source name lowers to an I/O
+  primitive.
 - IO-4, from source: the primitives are `prim io.read-line`, `io.read-all`,
   `io.write-out`, `io.write-err`, `io.arg-count`, `io.arg`, `io.read-file` and
   `io.write-file`; `send`, `Handle` and `Bytes` are gone (`dec.io-from-source`).
   `firth run` runs a program on the real host, and `firth test` runs `world`
   cases on the VM, the Lean target semantics and the reference, which must
-  leave the same state byte for byte. `prim_agree` covers all 39 primitives.
+  leave the same state byte for byte. `prim_agree` covers all 39 primitives,
+  and `LoweringMutants.lean` plants the miscompile above.
   Examples with hand-written cases are in `examples/io/` (echo, a line counter,
   a file copy, `wc`, decimal numbers). Left open by it:
   - A case is run through one `vm-run` request of at most 1 MiB, program and
@@ -105,7 +110,11 @@ The work lands in five stages; this todo stays open until the last.
 - IO-5, open: the differential comparison on scripted worlds, and the
   production executor, which `firth run` uses, against the conformance executor
   on the `examples/io/` cases (`check_vm_executor_agreement.py` reads only
-  cases with a stack).
+  cases with a stack). The Lean target runner and the VM differ in one known
+  case: when `if` faults because a branch captured the `World`, the VM's
+  `world_observation` holds the state and the Lean runner's is empty. Only an
+  ill-typed image reaches it. The comparison either excludes it by name or the
+  Lean fault keeps the branches.
 
 - The linearity theorems reach the I/O primitives under `defaultGamma`'s names
   only (`todo.linearity-contract-registries`).
