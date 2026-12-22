@@ -14,8 +14,11 @@
     {"name": "replacing adds no name and no slot", "source": "table.firth", "entry": "table.put",
      "stack": [" i", [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 1], "i", 9],
      "expect": [" i", [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 9]]},
-    {"name": "five names, before the table grows", "entry": "fill-and-look", "stack": [5], "expect": [5, 5]},
-    {"name": "six names, when it first grows", "entry": "fill-and-look", "stack": [6], "expect": [6, 6]},
-    {"name": "fifty names, after four growths", "entry": "fill-and-look", "stack": [50], "fuel": 1000000, "expect": [50, 50]}
+    {"name": "five names", "entry": "fill-and-look", "stack": [5], "expect": [5, 5]},
+    {"name": "six names", "entry": "fill-and-look", "stack": [6], "expect": [6, 6]},
+    {"name": "fifty names", "entry": "fill-and-look", "stack": [50], "fuel": 1000000, "expect": [50, 50]},
+    {"name": "five names fit in 8 slots", "entry": "length-with", "stack": [5], "expect": [25]},
+    {"name": "the sixth fills three quarters and doubles them", "entry": "length-with", "stack": [6], "expect": [49]},
+    {"name": "fifty names have doubled them four times, to 128", "entry": "length-with", "stack": [50], "fuel": 1000000, "expect": [385]}
   ]
 }

@@ -40,6 +40,7 @@
     {"entry": "checked.remainder", "stack": [-7, 2], "expect": [-1]},
     {"entry": "checked.remainder", "stack": [7, -2], "expect": [1]},
     {"entry": "checked.remainder", "stack": [-9223372036854775808, -1], "expect": [0]},
-    {"entry": "checked.remainder", "stack": [-1, -9223372036854775808], "expect": [-1]}
+    {"entry": "checked.remainder", "stack": [-1, -9223372036854775808], "expect": [-1]},
+    {"entry": "checked.remainder", "stack": [7, 0], "expect_trap": "primitive-fault"}
   ]
 }
