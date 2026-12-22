@@ -6,9 +6,10 @@
 \ and stops in `names`, and its value. A slot whose name stops at 0 is free, so
 \ a name must have at least one byte.
 \
-\ `get` and `put` look at about two slots each, whatever the size. Reading one
-\ integer of `slots` copies the whole of it, though, so the time of either
-\ still grows with the size of the table
+\ `get` and `put` look at about two slots each, whatever the size, and the
+\ slots double as they fill up. Reading one integer of `slots` copies the whole
+\ of it, though, so the time of either still grows with the size of the table,
+\ and building one grows with the square
 \ (`meta/todos/todo.seq-read-without-copy.md`).
 export table.empty table.get table.put;
 
