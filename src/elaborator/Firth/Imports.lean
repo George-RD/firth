@@ -146,8 +146,16 @@ private def collisions (loaded : List LoadedFile) : List (String × List ParseEr
           cause := .validation, files := [other] }
     let fresh := own.filter fun (key, _) => !brought.any (·.1 == key)
     (closures ++ [(file.source.path, brought ++ fresh.map fun (key, _) => (key, file.source.path))],
-      errors ++ [(file.source.path, found)])
+      errors ++ [(file.source.path, found.filter (!repeats found ·))])
   (loaded.foldl step ([], [])).2
+where
+  /-- Whether `error` is about an operation of a type that another of `errors`
+  reports for the same files. -/
+  repeats (errors : List ParseError) (error : ParseError) : Bool :=
+    errors.any fun type => type.primary == error.primary && type.files == error.files &&
+      match type.actual, error.actual with
+      | some key, some operation => operation.startsWith (key ++ ".")
+      | _, _ => false
 
 /-- What a loaded file gives the files that import it, where `imported` is
 what its own imports give it. Its words come with their stack effects, whose
