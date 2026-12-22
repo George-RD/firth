@@ -164,12 +164,18 @@ decimal.parse ( t:Text -- number:Result Int DecimalError )   \ optional -, then 
 \ ---- std:map.firth
 record Entry K V { key:K value:V }     \ and the type Map K V; Map.empty is an empty map
 map.get ( m:Map Text V key:Text -- value:Option V )
+map.has? ( m:Map Text V key:Text -- r:Bool )
 map.put ( m:Map Text V key:Text value:V -- m:Map Text V )   \ adds or replaces
+map.update ( m:Map Text V key:Text absent:V change:[ v:V -- v:V ] -- m:Map Text V )   \ changes the value, or absent for a new key
 map.remove ( m:Map Text V key:Text -- m:Map Text V )
 map.get-by ( m:Map K V key:K before:[ a:K b:K -- r:Bool ] -- value:Option V )   \ the -by words are for keys of any type
 map.put-by ( m:Map K V key:K value:V before:[ a:K b:K -- r:Bool ] -- m:Map K V )
+map.update-by ( m:Map K V key:K absent:V change:[ v:V -- v:V ] before:[ a:K b:K -- r:Bool ] -- m:Map K V )
 map.remove-by ( m:Map K V key:K before:[ a:K b:K -- r:Bool ] -- m:Map K V )
+map.size ( m:Map K V -- n:Int )
+map.fold ( m:Map K V acc:U f:[ acc:U key:K value:V -- acc:U ] -- acc:U )   \ in the order of the keys
 map.entries ( m:Map K V -- entries:Seq (Entry K V) )   \ in the order of the keys
+map.from-entries ( entries:Seq (Entry Text V) -- m:Map Text V )   \ the later of two with one key counts
 
 \ ---- std:core.firth
 core.min-int ( first:Int second:Int -- smaller:Int )
@@ -181,6 +187,21 @@ What a word works on comes first and a quotation last:
 names `Option` imports `std:option.firth` itself. No file of yours can define a
 word or a type with the same full name as one in a library file that the program
 uses. A wrong name after `std:` is reported with the files there are.
+
+This counts the words of a text. `map.update` is also the way to collect values
+in a sequence for each key: after a `map.get` the map still holds the sequence,
+so a push on it copies all of it.
+
+```text
+import "std:map.firth";
+import "std:sequence.firth";
+import "std:text.firth";
+
+: count-words
+  (forall ρ; ρ t:Text -- ρ counts:Map Text Int)
+  text.words Map.empty
+  [ locals { counts word } { counts word 0 [ 1 prim + ] map.update } ] seq.fold;
+```
 
 ```text
 \ lib/math.firth

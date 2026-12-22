@@ -18,10 +18,10 @@ import "result.firth";
 export seq.each seq.fold seq.try-fold seq.map seq.filter seq.find seq.any?
   seq.all? seq.range seq.take seq.skip seq.reverse seq.zip-with seq.sort;
 
-\ What `seq.merge` has still to take: the items from place `at` on.
-record UnreadPart T { items:Seq T at:Int }
-
 vocab seq {
+  \ What `seq.merge` has still to take: the items from place `at` on.
+  record Unread T { items:Seq T at:Int }
+
   \ Runs `f` on each element in turn.
   : each
     (forall ρ T; ρ xs:Seq T f:[ x:T -- ] -- ρ)
@@ -119,7 +119,9 @@ vocab seq {
     (forall ρ T; ρ xs:Seq T n:Int -- ρ ys:Seq T)
     locals { xs n } { xs 0 xs n cut prim seq.slice };
 
-  \ What `seq.take` leaves out.
+  \ What `seq.take` leaves out. It copies the rest, so a loop that goes through
+  \ a sequence uses `seq.each`, `seq.fold` or a place that it counts up, and
+  \ not a `skip` on every turn.
   : skip
     (forall ρ T; ρ xs:Seq T n:Int -- ρ ys:Seq T)
     locals { xs n } { xs xs n cut xs prim seq.len prim seq.slice };
@@ -164,11 +166,11 @@ vocab seq {
   : merge
     (forall ρ T; ρ xs:Seq T ys:Seq T before:[ a:T b:T -- r:Bool ] -- ρ zs:Seq T)
     locals { xs ys before }
-    { prim seq.empty xs 0 UnreadPart.pack ys 0 UnreadPart.pack before merge-from };
+    { prim seq.empty xs 0 Unread.pack ys 0 Unread.pack before merge-from };
 
   \ Adds the rest of `xs` and of `ys` to `zs`.
   : merge-from
-    (forall ρ T; ρ zs:Seq T xs:UnreadPart T ys:UnreadPart T
+    (forall ρ T; ρ zs:Seq T xs:Unread T ys:Unread T
       before:[ a:T b:T -- r:Bool ] -- ρ zs:Seq T)
     locals { zs xs ys before }
     { zs xs ys before  xs unread? ys unread? prim and
@@ -179,7 +181,7 @@ vocab seq {
   \ An element of `ys` goes first only when it must, so equal elements keep
   \ their order.
   : merge-next
-    (forall ρ T; ρ zs:Seq T xs:UnreadPart T ys:UnreadPart T
+    (forall ρ T; ρ zs:Seq T xs:Unread T ys:Unread T
       before:[ a:T b:T -- r:Bool ] -- ρ zs:Seq T)
     locals { zs xs ys before }
     { zs xs ys  ys next xs next before call
@@ -187,28 +189,28 @@ vocab seq {
       before merge-from };
 
   : take-from-xs
-    (forall ρ T; ρ zs:Seq T xs:UnreadPart T ys:UnreadPart T
-      -- ρ zs:Seq T xs:UnreadPart T ys:UnreadPart T)
+    (forall ρ T; ρ zs:Seq T xs:Unread T ys:Unread T
+      -- ρ zs:Seq T xs:Unread T ys:Unread T)
     locals { zs xs ys } { zs xs next prim seq.push xs after-next ys };
 
   : take-from-ys
-    (forall ρ T; ρ zs:Seq T xs:UnreadPart T ys:UnreadPart T
-      -- ρ zs:Seq T xs:UnreadPart T ys:UnreadPart T)
+    (forall ρ T; ρ zs:Seq T xs:Unread T ys:Unread T
+      -- ρ zs:Seq T xs:Unread T ys:Unread T)
     locals { zs xs ys } { zs ys next prim seq.push xs ys after-next };
 
   : unread?
-    (forall ρ T; ρ xs:UnreadPart T -- ρ r:Bool)
-    UnreadPart.unpack locals { items at } { at items prim seq.len prim < };
+    (forall ρ T; ρ xs:Unread T -- ρ r:Bool)
+    Unread.unpack locals { items at } { at items prim seq.len prim < };
 
   : next
-    (forall ρ T; ρ xs:UnreadPart T -- ρ x:T)
-    UnreadPart.unpack prim seq.at;
+    (forall ρ T; ρ xs:Unread T -- ρ x:T)
+    Unread.unpack prim seq.at;
 
   : after-next
-    (forall ρ T; ρ xs:UnreadPart T -- ρ xs:UnreadPart T)
-    UnreadPart.unpack 1 prim + UnreadPart.pack;
+    (forall ρ T; ρ xs:Unread T -- ρ xs:Unread T)
+    Unread.unpack 1 prim + Unread.pack;
 
   : rest
-    (forall ρ T; ρ xs:UnreadPart T -- ρ xs:Seq T)
-    UnreadPart.unpack skip;
+    (forall ρ T; ρ xs:Unread T -- ρ xs:Seq T)
+    Unread.unpack skip;
 }
