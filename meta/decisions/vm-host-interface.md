@@ -40,7 +40,8 @@ a program"; this record says what was chosen and why.
    process's descriptors themselves, since the standard library's handles call
    a write to an unwritable one a success. A descriptor closed before the start
    is the exception: Rust's runtime has put the null device there, and nothing
-   tells it from a null device the caller chose.
+   tells it afterwards from a null device the caller chose. Code that runs
+   before the runtime could, and needs `unsafe`, which the crate forbids.
 6. The real host replaces a file by writing a new one and renaming it. A
    failed write then leaves the old contents, which is what the reference says
    of a write that returns `false`. What is not a regular file is written to

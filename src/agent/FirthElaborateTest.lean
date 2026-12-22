@@ -124,9 +124,13 @@ def main : IO Unit := do
   expectError "unsupported language version"
     "{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\"\",\
       \"language_version\":\"0.2\",\"gamma_version\":\"0.13\"}"
-  expectError "unsupported gamma version"
-    "{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\"\",\
-      \"language_version\":\"0.1\",\"gamma_version\":\"0.14\"}"
+  for version in ["0.10", "0.11", "0.12", "0.14"] do
+    match runRequest ("{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\"\",\
+        \"language_version\":\"0.1\",\"gamma_version\":\"" ++ version ++ "\"}") with
+    | .ok output => fail s!"gamma version {version}: accepted an invalid request\n{output}"
+    | .error error =>
+        if error != "request: unsupported gamma version" then
+          fail s!"gamma version {version}: refused for {error}"
 
 end Firth.ElaborateTest
 

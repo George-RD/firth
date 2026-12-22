@@ -140,8 +140,9 @@ def main : IO Unit := do
   expectError "unchecked kernel"
     "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.13\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.13\",\"fuel\":1}"
   -- Gamma 0.9 ran on unbounded integers; a request for it is refused rather
-  -- than run under the checked registry (`dec.int64-arithmetic`).
-  for version in ["0.9", "0.14"] do
+  -- than run under the checked registry (`dec.int64-arithmetic`). So is one for
+  -- any other registry than this one, older or newer.
+  for version in ["0.9", "0.10", "0.11", "0.12", "0.14"] do
     expectRefused s!"unsupported Gamma {version}"
       ("{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"" ++
         version ++ "\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"" ++

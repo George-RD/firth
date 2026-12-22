@@ -41,7 +41,7 @@ fn file_id(_: &std::fs::Metadata) -> Option<FileId> {
 /// of `std::io` report success for a descriptor that cannot be written, and
 /// the bytes are gone.
 #[cfg(unix)]
-pub fn standard_stream(stream: Stream) -> std::io::Result<std::fs::File> {
+fn standard_stream(stream: Stream) -> std::io::Result<std::fs::File> {
     use std::os::fd::AsFd;
     let descriptor = match stream {
         Stream::Out => std::io::stdout().as_fd().try_clone_to_owned(),
@@ -70,7 +70,7 @@ impl RealHost<std::fs::File, std::fs::File, std::fs::File> {
 /// Off Unix, the handles of the standard library.
 #[cfg(not(unix))]
 #[allow(clippy::unnecessary_wraps)]
-pub fn standard_stream(stream: Stream) -> std::io::Result<Box<dyn std::io::Write>> {
+fn standard_stream(stream: Stream) -> std::io::Result<Box<dyn std::io::Write>> {
     Ok(match stream {
         Stream::Out => Box::new(std::io::stdout()),
         Stream::Err => Box::new(std::io::stderr()),
