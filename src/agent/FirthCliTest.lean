@@ -1303,7 +1303,7 @@ private def standardLibrary (counter : IO.Ref Nat) : IO Unit := do
       s!"  code: {code}",
       "",
       "wrong.firth: refused (1 error)"]) ""
-  let holds := "Its files are `std:bytes.firth`, `std:checked.firth`, `std:core.firth`, `std:decimal.firth`, `std:option.firth`, `std:result.firth`, `std:sequence.firth`, `std:text.firth`."
+  let holds := "Its files are `std:bytes.firth`, `std:checked.firth`, `std:core.firth`, `std:decimal.firth`, `std:map.firth`, `std:option.firth`, `std:result.firth`, `std:sequence.firth`, `std:text.firth`."
   refused "a wrong library name lists the files" "std:decmal.firth"
     "The standard library has no file `std:decmal.firth`." holds "firth.name.import-not-found"
   let form := "After `std:` comes the file's path from the library's own directory, as in `import \"std:core.firth\";`: no `/` at the start, and no `..` that leaves the library. "
