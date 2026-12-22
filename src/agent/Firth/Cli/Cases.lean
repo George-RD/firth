@@ -26,7 +26,9 @@ A case file is JSON, written by hand and kept beside the program it tests:
 Top-level members: `schema` (required), `cases` (required, at least one),
 `source` (the default source of every case), `root` (the source root that
 imports resolve under; default: the case file's directory) and `comment`
-(ignored). Paths are relative to the case file's directory.
+(ignored). Paths are relative to the case file's directory as named: a
+symlinked case file is not followed (only the earlier `firth.tests.v1` format
+resolves it, as `firth_run.py` does).
 
 A case has `entry` and `stack` (bottom to top, as `firth run --stack`), an
 optional `name` (unique in the file, with no control characters or line separators; without one, the
@@ -167,7 +169,7 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
     | _ => fail s!"{label}: give only one of `expect`, `expect_trap` or `expect_error`"
   let (name, generated) ← match ← str s!"{label}.name" (member value "name") with
     | some name => pure (name, false)
-    | none => pure (s!"{source} {entry} {Firth.Cli.Pipeline.printable stack.compress}", true)
+    | none => pure (s!"{source.take 256} {entry.take 256} {(Firth.Cli.Pipeline.printable stack.compress).take 256}", true)
   pure ({ name, source, entry, stack, fuel, expect }, generated)
 
 /-- Decodes a case file's text. `dir` is the case file's directory, as a path
