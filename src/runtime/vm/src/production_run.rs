@@ -460,7 +460,19 @@ impl ProdMachine<'_, '_> {
         }
         #[cfg(test)]
         let last = last || self.mutant == Some(ProductionMutant::AlwaysMove);
-        let moved = last || matches!(slot, ProdSlot::World) || self.usage(slot) == Usage::Linear;
+        let linear = matches!(slot, ProdSlot::World) || self.usage(slot) == Usage::Linear;
+        let moved = last || linear;
+        // A linear value is never copied. A quotation that owns one is held
+        // once always, so this is a bug in the executor if it is reached, and
+        // the run stops rather than go on with two.
+        if linear
+            && frame
+                .quote
+                .as_ref()
+                .is_some_and(|quote| Rc::strong_count(quote) > 1)
+        {
+            return Err(self.trap(VmError::ResourceFault));
+        }
         self.room(1)?;
         #[cfg(test)]
         let kernel = self.mutant == Some(ProductionMutant::ChargedCapture);
@@ -471,7 +483,7 @@ impl ProdMachine<'_, '_> {
             return Err(Halt::Trap(VmError::StackFault, None));
         };
         // A capture leaves its quotation only if nothing else holds the
-        // quotation. One that owns a linear capture is held once always.
+        // quotation, as for every linear one (above).
         #[cfg(test)]
         if self.mutant == Some(ProductionMutant::AlwaysMove) {
             Rc::make_mut(quote);
@@ -702,13 +714,18 @@ impl ProdMachine<'_, '_> {
         }
         self.charge(definition.cost, true);
         self.cost.primitives += 1;
-        if !unguarded && (prim.guard == PrimGuard::KeepInputs || prim.guard.writes() && shared) {
+        let keep = prim.guard == PrimGuard::KeepInputs || prim.guard.writes() && shared;
+        #[cfg(test)]
+        let keep =
+            keep && !(self.mutant == Some(ProductionMutant::LostInputs) && prim.guard.writes());
+        if !unguarded && keep {
             self.undo.extend(self.stack[base..].iter().cloned());
         }
         #[cfg(test)]
-        let written =
-            (self.mutant == Some(ProductionMutant::WriteThrough) && prim.guard.writes() && shared)
-                .then(|| self.stack[base].clone());
+        let written = (matches!(self.mutant, Some(ProductionMutant::WriteThrough(_)))
+            && prim.guard.writes()
+            && shared)
+            .then(|| self.stack[base].clone());
         let mut context = PrimitiveContext {
             key: &definition.key,
             stack: ContextStack::Production {
@@ -740,8 +757,10 @@ impl ProdMachine<'_, '_> {
         // write to it copy.
         self.undo.clear();
         #[cfg(test)]
-        if let Some(written) = written {
-            self.write_through(&written);
+        if let Some(ProductionMutant::WriteThrough(site)) = self.mutant
+            && let Some(written) = written
+        {
+            self.write_through(site, &written);
         }
         Ok(())
     }
@@ -759,10 +778,10 @@ impl ProdMachine<'_, '_> {
     }
 
     /// `ProductionMutant::WriteThrough`: the value just written also
-    /// replaces every other copy, on the stack or inside a sequence on it, of
-    /// the value it was made from.
+    /// replaces the copies at `site` of the value it was made from, on their
+    /// own, in a sequence or in a quotation's captures.
     #[cfg(test)]
-    fn write_through(&mut self, written: &ProdSlot) {
+    fn write_through(&mut self, site: CopySite, written: &ProdSlot) {
         fn same(left: &ProdSlot, right: &ProdSlot) -> bool {
             match (left, right) {
                 (ProdSlot::Text(left), ProdSlot::Text(right)) => Rc::ptr_eq(left, right),
@@ -770,20 +789,58 @@ impl ProdMachine<'_, '_> {
                 _ => false,
             }
         }
-        fn replace(slot: &mut ProdSlot, written: &ProdSlot, result: &ProdSlot) {
-            if same(slot, written) {
-                *slot = result.clone();
-            } else if let ProdSlot::Seq(items) = slot
-                && let ProdSeq::Items { items, .. } = Rc::make_mut(items)
-            {
-                for item in items {
-                    replace(item, written, result);
+        fn replace(slot: &mut ProdSlot, old: &ProdSlot, new: &ProdSlot) {
+            if same(slot, old) {
+                *slot = new.clone();
+                return;
+            }
+            match slot {
+                ProdSlot::Seq(items) => {
+                    if let ProdSeq::Items { items, .. } = Rc::make_mut(items) {
+                        for item in items {
+                            replace(item, old, new);
+                        }
+                    }
                 }
+                ProdSlot::Dyn(quote) => {
+                    for slot in &mut Rc::make_mut(quote).captures {
+                        replace(slot, old, new);
+                    }
+                }
+                _ => {}
             }
         }
-        if let Some((result, below)) = self.stack.split_last_mut() {
-            for slot in below {
-                replace(slot, written, result);
+        let Some(new) = self.stack.last().cloned() else {
+            return;
+        };
+        match site {
+            CopySite::Stack => self
+                .stack
+                .iter_mut()
+                .for_each(|slot| replace(slot, written, &new)),
+            CopySite::Dips => self
+                .dips
+                .iter_mut()
+                .for_each(|slot| replace(slot, written, &new)),
+            CopySite::Captures => {
+                let frames = self.frames.iter_mut().chain([&mut self.current]);
+                for quote in frames.filter_map(|frame| frame.quote.as_mut()) {
+                    for slot in &mut Rc::make_mut(quote).captures {
+                        replace(slot, written, &new);
+                    }
+                }
+            }
+            CopySite::Literals => {
+                for slot in &mut self.code.consts {
+                    replace(slot, written, &new);
+                }
+                for quote in &mut self.code.quotes {
+                    if let Some(captured) = &mut quote.captured {
+                        for slot in &mut Rc::make_mut(captured).captures {
+                            replace(slot, written, &new);
+                        }
+                    }
+                }
             }
         }
     }
@@ -860,8 +917,7 @@ impl ProdMachine<'_, '_> {
                     .get(base + 1)
                     .and_then(ProdSlot::data_len)
                     .unwrap_or(0);
-                if self.stack[base].grow(upper).is_err()
-                {
+                if self.stack[base].grow(upper).is_err() {
                     return Err(self.trap(VmError::AllocationFailure));
                 }
             }

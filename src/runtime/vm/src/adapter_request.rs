@@ -19,7 +19,9 @@ fn adapter_literal(literal: &Json, context: &str) -> Result<Value, AdapterError>
             let element = string(member(literal, context, "element")?, context)?;
             match PrimKey::parse(&alloc::format!("eq[{element}]")) {
                 Some(PrimKey::Eq(DataType::Int | DataType::Bool)) => {
-                    return Err(invalid("a sequence of Int or Bool has a type name of its own"));
+                    return Err(invalid(
+                        "a sequence of Int or Bool has a type name of its own",
+                    ));
                 }
                 Some(PrimKey::Eq(element)) if type_declared(&element) => sequence(element),
                 _ => return Err(invalid("unknown element type")),

@@ -27,8 +27,16 @@ fn every_operation_of_a_sequence_at_nested_types() {
         ),
         (vec![t()], "prim:seq.len[Text]", Ok(vec![int(3)])),
         (vec![r()], "prim:seq.len[Seq(Int)]", Ok(vec![int(3)])),
-        (vec![t(), int(2)], "prim:seq.at[Text]", Ok(vec![text(b"\xff")])),
-        (vec![r(), int(0)], "prim:seq.at[Seq(Int)]", Ok(vec![seq_int(&[1, 2])])),
+        (
+            vec![t(), int(2)],
+            "prim:seq.at[Text]",
+            Ok(vec![text(b"\xff")]),
+        ),
+        (
+            vec![r(), int(0)],
+            "prim:seq.at[Seq(Int)]",
+            Ok(vec![seq_int(&[1, 2])]),
+        ),
         (vec![r(), int(3)], "prim:seq.at[Seq(Int)]", fault()),
         (vec![r(), int(-1)], "prim:seq.at[Seq(Int)]", fault()),
         (
@@ -36,17 +44,41 @@ fn every_operation_of_a_sequence_at_nested_types() {
             "prim:seq.set[Seq(Int)]",
             Ok(vec![rows(&[&[1, 2], &[9], &[3]])]),
         ),
-        (vec![r(), int(3), seq_int(&[9])], "prim:seq.set[Seq(Int)]", fault()),
+        (
+            vec![r(), int(3), seq_int(&[9])],
+            "prim:seq.set[Seq(Int)]",
+            fault(),
+        ),
         (
             vec![rows(&[&[1]]), seq_int(&[2])],
             "prim:seq.push[Seq(Int)]",
             Ok(vec![rows(&[&[1], &[2]])]),
         ),
-        (vec![r(), int(1), int(3)], "prim:seq.slice[Seq(Int)]", Ok(vec![rows(&[&[], &[3]])])),
-        (vec![r(), int(3), int(3)], "prim:seq.slice[Seq(Int)]", Ok(vec![rows(&[])])),
-        (vec![r(), int(2), int(1)], "prim:seq.slice[Seq(Int)]", fault()),
-        (vec![r(), int(0), int(4)], "prim:seq.slice[Seq(Int)]", fault()),
-        (vec![r(), int(-1), int(1)], "prim:seq.slice[Seq(Int)]", fault()),
+        (
+            vec![r(), int(1), int(3)],
+            "prim:seq.slice[Seq(Int)]",
+            Ok(vec![rows(&[&[], &[3]])]),
+        ),
+        (
+            vec![r(), int(3), int(3)],
+            "prim:seq.slice[Seq(Int)]",
+            Ok(vec![rows(&[])]),
+        ),
+        (
+            vec![r(), int(2), int(1)],
+            "prim:seq.slice[Seq(Int)]",
+            fault(),
+        ),
+        (
+            vec![r(), int(0), int(4)],
+            "prim:seq.slice[Seq(Int)]",
+            fault(),
+        ),
+        (
+            vec![r(), int(-1), int(1)],
+            "prim:seq.slice[Seq(Int)]",
+            fault(),
+        ),
         (
             vec![seq_int(&[1, 2, 3, 4]), int(1), int(3)],
             "prim:seq.slice[Int]",
@@ -67,7 +99,11 @@ fn every_operation_of_a_sequence_at_nested_types() {
             "prim:seq.concat[Int]",
             Ok(vec![seq_int(&[1, 2, 3])]),
         ),
-        (vec![r(), r()], "prim:eq[Seq(Seq(Int))]", Ok(vec![Value::Bool(true)])),
+        (
+            vec![r(), r()],
+            "prim:eq[Seq(Seq(Int))]",
+            Ok(vec![Value::Bool(true)]),
+        ),
         // Equal but for an item inside, an item more, and the last item.
         (
             vec![r(), rows(&[&[1, 9], &[], &[3]])],
@@ -79,18 +115,42 @@ fn every_operation_of_a_sequence_at_nested_types() {
             "prim:eq[Seq(Seq(Int))]",
             Ok(vec![Value::Bool(false)]),
         ),
-        (vec![t(), t()], "prim:eq[Seq(Text)]", Ok(vec![Value::Bool(true)])),
-        (vec![Value::Unit, Value::Unit], "prim:eq[Unit]", Ok(vec![Value::Bool(true)])),
+        (
+            vec![t(), t()],
+            "prim:eq[Seq(Text)]",
+            Ok(vec![Value::Bool(true)]),
+        ),
+        (
+            vec![Value::Unit, Value::Unit],
+            "prim:eq[Unit]",
+            Ok(vec![Value::Bool(true)]),
+        ),
         (
             vec![Value::Bool(true), Value::Bool(false)],
             "prim:eq[Bool]",
             Ok(vec![Value::Bool(false)]),
         ),
         // Another element type is a type fault, for an empty sequence too.
-        (vec![seq_text(&[])], "prim:seq.len[Seq(Int)]", Err(VmError::TypeFault)),
-        (vec![rows(&[])], "prim:seq.len[Int]", Err(VmError::TypeFault)),
-        (vec![seq_int(&[])], "prim:seq.len[Bool]", Err(VmError::TypeFault)),
-        (vec![t(), int(1)], "prim:seq.push[Text]", Err(VmError::TypeFault)),
+        (
+            vec![seq_text(&[])],
+            "prim:seq.len[Seq(Int)]",
+            Err(VmError::TypeFault),
+        ),
+        (
+            vec![rows(&[])],
+            "prim:seq.len[Int]",
+            Err(VmError::TypeFault),
+        ),
+        (
+            vec![seq_int(&[])],
+            "prim:seq.len[Bool]",
+            Err(VmError::TypeFault),
+        ),
+        (
+            vec![t(), int(1)],
+            "prim:seq.push[Text]",
+            Err(VmError::TypeFault),
+        ),
         // No type is declared, so no family is at a named one.
         (
             vec![],
@@ -159,7 +219,10 @@ fn a_write_through_a_shared_element_is_found() {
     };
     let right = vec![rows(&[&[1, 2], &[3]]), seq_int(&[9, 2])];
     assert_eq!(run(None), right);
-    assert_ne!(run(Some(ProductionMutant::WriteThrough)), right);
+    assert_ne!(
+        run(Some(ProductionMutant::WriteThrough(CopySite::Stack))),
+        right
+    );
 }
 
 /// What the production executor copies at nested types: a reference for each
@@ -200,7 +263,10 @@ fn nested_writes_copy_references_only() {
         ("dup pushi:1 pushi:2 prim:seq.slice[Text]", 16),
         ("dup prim:seq.empty[Text] prim:seq.concat[Text]", 3 * 16),
         // The sequence keeps the text, so changing it copies the text.
-        ("dup pushi:0 prim:seq.at[Text] pushv:text:61 prim:text.concat", 1000),
+        (
+            "dup pushi:0 prim:seq.at[Text] pushv:text:61 prim:text.concat",
+            1000,
+        ),
     ] {
         assert_eq!(copied(code, texts()), bytes, "{code}");
     }
@@ -223,7 +289,10 @@ fn data_values_have_the_specified_encoding() {
         (seq_bool(&[true, false]), vec![6, 4, 1, 2, 1, 0]),
         (seq_text(&[b"a", b""]), vec![6, 4, 3, 2, 1, 0x61, 0]),
         (rows(&[&[1], &[]]), vec![6, 4, 4, 0, 2, 1, 2, 0]),
-        (seq_of(DataType::Unit, vec![Value::Unit]), vec![6, 4, 2, 1, 0]),
+        (
+            seq_of(DataType::Unit, vec![Value::Unit]),
+            vec![6, 4, 2, 1, 0],
+        ),
     ] {
         assert_eq!(encoded(&value), bytes, "{value:?}");
         let mut size = 0;
@@ -266,7 +335,12 @@ fn malformed_data_is_refused() {
         (nested(MAX_VALUE_TYPE_NESTING + 1), VmError::NestingLimit),
         (nested(1 << 20), VmError::NestingLimit),
     ] {
-        assert_eq!(decode_literal(&mut Reader::new(&bytes)), Err(error), "{:?}", &bytes[..6.min(bytes.len())]);
+        assert_eq!(
+            decode_literal(&mut Reader::new(&bytes)),
+            Err(error),
+            "{:?}",
+            &bytes[..6.min(bytes.len())]
+        );
     }
     let deepest = nested(MAX_VALUE_TYPE_NESTING);
     assert!(decode_literal(&mut Reader::new(&deepest)).is_ok());
@@ -276,22 +350,26 @@ fn malformed_data_is_refused() {
 /// a value has can hold. One more has no key.
 #[test]
 fn the_deepest_type_goes_through_every_form() {
-    let element = |depth: usize| {
-        format!("{}Int{}", "Seq(".repeat(depth), ")".repeat(depth))
-    };
+    let element = |depth: usize| format!("{}Int{}", "Seq(".repeat(depth), ")".repeat(depth));
     let deepest = element(MAX_NESTING);
     let code = format!("prim:seq.empty[{deepest}]");
     let stack = run_data(&[], &code).expect("runs");
     let [value] = &stack[..] else {
         panic!("one value")
     };
-    assert_eq!(run_data(&stack, &format!("prim:seq.len[{deepest}]")), Ok(vec![Value::Int(0)]));
+    assert_eq!(
+        run_data(&stack, &format!("prim:seq.len[{deepest}]")),
+        Ok(vec![Value::Int(0)])
+    );
     let bytes = encoded(value);
     assert_eq!(decode_literal(&mut Reader::new(&bytes)), Ok(value.clone()));
     let json = value_json(value, &default_registry());
     let literal = json.member("literal").expect("a literal");
     assert_eq!(adapter_literal(literal, "value").ok(), Some(value.clone()));
-    assert_eq!(PrimKey::parse(&format!("seq.empty[{}]", element(MAX_NESTING + 1))), None);
+    assert_eq!(
+        PrimKey::parse(&format!("seq.empty[{}]", element(MAX_NESTING + 1))),
+        None
+    );
 }
 
 #[test]
@@ -304,7 +382,10 @@ fn the_json_form_goes_both_ways() {
             seq_text(&[b"a", b"\xff"]),
             r#"{"type":"seq","element":"Text","value":["a",{"bytes":[255]}]}"#,
         ),
-        (seq_text(&[]), r#"{"type":"seq","element":"Text","value":[]}"#),
+        (
+            seq_text(&[]),
+            r#"{"type":"seq","element":"Text","value":[]}"#,
+        ),
         (
             rows(&[&[1], &[]]),
             r#"{"type":"seq","element":"Seq(Int)","value":[[1],[]]}"#,
@@ -315,7 +396,11 @@ fn the_json_form_goes_both_ways() {
         ),
     ] {
         let parsed = parse_json(json).expect("JSON");
-        assert_eq!(adapter_literal(&parsed, "value").ok(), Some(value.clone()), "{json}");
+        assert_eq!(
+            adapter_literal(&parsed, "value").ok(),
+            Some(value.clone()),
+            "{json}"
+        );
         let whole = format!(r#"{{"kind":"literal","literal":{json}}}"#);
         let whole = parse_json(&whole).expect("JSON");
         assert_eq!(value_json(&value, &default_registry()), whole);

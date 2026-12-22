@@ -248,10 +248,7 @@ fn unshare_data(slot: ProdSlot) -> Option<Value> {
             ProdSeq::Bools(items) => SeqValue::Bools(items),
             ProdSeq::Items { element, items } => SeqValue::Items {
                 element,
-                items: items
-                    .into_iter()
-                    .map(unshare_data)
-                    .collect::<Option<_>>()?,
+                items: items.into_iter().map(unshare_data).collect::<Option<_>>()?,
             },
         }),
         _ => return None,

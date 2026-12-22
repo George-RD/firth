@@ -123,7 +123,9 @@ pub struct ProductionReport {
     /// a unit counts as 16 bytes, the size of the reference that is copied. Copying or reading a
     /// value (`DUP`, `PICK`, a literal, a capture) shares it and adds zero,
     /// and so does writing to a value held once. Not counted: the bytes a
-    /// primitive reads or writes to build its result, the allocator moving a
+    /// primitive reads or writes to build its result, the lists of captures
+    /// and code ranges that `COMPOSE` copies when it extends a shared
+    /// quotation (not the bytes the captures hold), the allocator moving a
     /// value that grows (amortised by `Vec` growth), and turning the final
     /// stack into `stack`. A measure of copying, not part of the cost model.
     pub copied_bytes: u64,
@@ -171,8 +173,14 @@ enum ProductionMutant {
     /// `IF` checks only the selected branch for linearity, not both.
     SelectedBranchOnly,
     /// A write to a shared sequence or text also changes the other copies of
-    /// it on the stack.
-    WriteThrough,
+    /// it that are held in one place.
+    WriteThrough(CopySite),
+    /// A linear quotation literal, or one from the initial stack, is copied
+    /// one level deep, so a linear quotation nested in it stays shared.
+    ShallowLiteral,
+    /// The inputs of a write to a shared value are not kept for undo, so they
+    /// are lost when the bytes cannot be copied.
+    LostInputs,
     /// `DUP` and `PICK` copy the bytes of a sequence or text instead of
     /// sharing them. The results stay right, so only the copied bytes show it.
     CopiedBytes,
@@ -191,6 +199,19 @@ enum ResourceSite {
     LinearOrigin,
     /// `IF` with a linear branch.
     LinearIf,
+}
+
+/// Where the copies are that `WriteThrough` changes.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CopySite {
+    Stack,
+    /// Values set aside by `dip`.
+    Dips,
+    /// The captures of the running frame and its callers.
+    Captures,
+    /// The program's literals.
+    Literals,
 }
 
 /// One stack value inside the production executor. Scalars and sequences are
@@ -230,8 +251,9 @@ enum ProdSlot {
 /// renumber them in the conformance executor; segments with no code are left
 /// out, since they add nothing to the composed code.
 ///
-/// A quotation that owns a linear capture is held once: `DUP` and `PICK`
-/// refuse it, and its literal is pushed as a new one each time.
+/// A quotation that owns a linear capture, its own or one nested in it, is
+/// held once: `DUP` and `PICK` refuse it, and its literal is pushed as a new
+/// one each time (`unshared`).
 #[derive(Debug, Clone)]
 struct DynQuote {
     segments: Vec<Segment>,
@@ -329,6 +351,24 @@ struct ProdCode {
     unknown: Vec<PrimKey>,
     /// The primitives the code uses, each once.
     prims: Vec<Rc<ProdPrim>>,
+    /// `ProductionMutant::ShallowLiteral`.
+    #[cfg(test)]
+    shallow: bool,
+}
+
+/// A copy of `slot` that shares nothing linear: every quotation in it that
+/// owns a linear capture is a new one, since the frame that runs it marks the
+/// linear captures it has taken. The rest is shared. It is for literals and
+/// values from outside the run, whose nesting `MAX_NESTING` bounds.
+fn unshared(slot: &ProdSlot) -> ProdSlot {
+    match slot {
+        ProdSlot::Dyn(quote) if quote.linear => ProdSlot::Dyn(Rc::new(DynQuote {
+            segments: quote.segments.clone(),
+            captures: quote.captures.iter().map(unshared).collect(),
+            linear: true,
+        })),
+        slot => slot.clone(),
+    }
 }
 
 /// How a primitive's inputs survive a handler that fails after taking them.
@@ -594,6 +634,10 @@ impl ProductionProgram {
             None => &mut no_world,
         };
         let mut code = self.code.clone();
+        #[cfg(test)]
+        {
+            code.shallow = mutant == Some(ProductionMutant::ShallowLiteral);
+        }
         let mut stack = Vec::new();
         if stack.try_reserve(initial_stack.len()).is_err() {
             return refused(VmError::AllocationFailure);
@@ -733,15 +777,16 @@ impl ProductionProgram {
 /// handler that is the default registry's own, for the same name, gets a
 /// constant-time guard; anything else is treated as unknown.
 fn prim_guard(definition: &PrimitiveDefinition) -> PrimGuard {
-    let is_default = default_registry().find(&definition.key).is_some_and(|default| {
-        matches!(
+    let is_default = default_registry()
+        .find(&definition.key)
+        .is_some_and(|default| {
+            matches!(
                 (default.body, definition.body),
                 (PrimitiveBody::Pure(default), PrimitiveBody::Pure(own))
                     if core::ptr::fn_addr_eq(default, own)
-            )
-            && default.input == definition.input
-            && default.output == definition.output
-    });
+            ) && default.input == definition.input
+                && default.output == definition.output
+        });
     if !is_default {
         return PrimGuard::KeepInputs;
     }
@@ -774,6 +819,8 @@ impl ProdCode {
             names: Vec::new(),
             unknown: Vec::new(),
             prims: Vec::new(),
+            #[cfg(test)]
+            shallow: false,
         }
     }
 
@@ -944,9 +991,11 @@ impl ProdCode {
         let quote = &self.quotes[id as usize];
         match &quote.captured {
             None => ProdSlot::Quote(id),
-            // The frame that runs it marks the linear captures it has taken.
-            Some(captured) if quote.linear => ProdSlot::Dyn(Rc::new((**captured).clone())),
-            Some(captured) => ProdSlot::Dyn(Rc::clone(captured)),
+            #[cfg(test)]
+            Some(captured) if quote.linear && self.shallow => {
+                ProdSlot::Dyn(Rc::new((**captured).clone()))
+            }
+            Some(captured) => unshared(&ProdSlot::Dyn(Rc::clone(captured))),
         }
     }
 

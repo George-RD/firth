@@ -286,7 +286,10 @@ fn seq_of(element: DataType, items: Vec<Value>) -> Value {
 }
 
 fn seq_text(items: &[&[u8]]) -> Value {
-    seq_of(DataType::Text, items.iter().map(|item| text(item)).collect())
+    seq_of(
+        DataType::Text,
+        items.iter().map(|item| text(item)).collect(),
+    )
 }
 
 /// A `Seq Seq Int`.

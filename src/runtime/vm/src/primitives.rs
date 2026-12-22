@@ -139,9 +139,7 @@ fn seq_empty(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 fn seq_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let index = context.pop_int()?;
     let items = context.pop_run::<ProdSeq>()?;
-    let item = items
-        .get(position(index)?)
-        .ok_or(VmError::PrimitiveFault)?;
+    let item = items.get(position(index)?).ok_or(VmError::PrimitiveFault)?;
     // The sequence goes first, so that an item of one held once is held once.
     drop(items);
     context.push_slot(item)
@@ -178,9 +176,7 @@ fn data_eq(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 fn text_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let index = context.pop_int()?;
     let bytes = context.pop_run::<Vec<u8>>()?;
-    let byte = *bytes
-        .get(position(index)?)
-        .ok_or(VmError::PrimitiveFault)?;
+    let byte = *bytes.get(position(index)?).ok_or(VmError::PrimitiveFault)?;
     context.push_int(i64::from(byte))
 }
 
@@ -246,12 +242,7 @@ fn data_family(key: &PrimKey) -> Option<PrimitiveDefinition> {
     let item = PrimitiveType::Data(data_type.clone());
     let seq = PrimitiveType::Data(DataType::Seq(Box::new(data_type.clone())));
     let pure = |handler: PrimitiveHandler, input: &[PrimitiveType], output: PrimitiveType| {
-        definition(
-            key.clone(),
-            PrimitiveBody::Pure(handler),
-            input,
-            &[output],
-        )
+        definition(key.clone(), PrimitiveBody::Pure(handler), input, &[output])
     };
     Some(match key {
         PrimKey::Seq(op, _) => match op {

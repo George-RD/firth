@@ -483,11 +483,7 @@ impl PrimitiveContext<'_> {
     /// `value`, held by nothing else and with room for `additional` more
     /// units, to be changed. One that another value holds too is copied
     /// first, so that value does not change.
-    fn held_once<T: Run>(
-        &mut self,
-        mut value: Rc<T>,
-        additional: usize,
-    ) -> Result<Rc<T>, VmError> {
+    fn held_once<T: Run>(&mut self, mut value: Rc<T>, additional: usize) -> Result<Rc<T>, VmError> {
         if let Some(own) = Rc::get_mut(&mut value) {
             own.grow(additional)?;
             return Ok(value);
@@ -522,6 +518,10 @@ impl PrimitiveContext<'_> {
         end: usize,
         capacity: usize,
     ) -> Result<Rc<T>, VmError> {
+        #[cfg(all(test, feature = "std"))]
+        if NO_MEMORY.with(core::cell::Cell::get) {
+            return Err(VmError::AllocationFailure);
+        }
         let copy = value.copy_range(start, end, capacity)?;
         if let ContextStack::Production { copied, .. } = &mut self.stack {
             let bytes = (end - start).saturating_mul(value.width());
