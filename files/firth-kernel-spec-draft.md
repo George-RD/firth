@@ -142,7 +142,9 @@ re-proved for the new `Γ`. The keys likewise changed only how `Γ` names and
 states its primitives; progress, preservation and the linearity theorems are
 proved for it once, for each of the two shapes of primitive, over data values
 and over the `World` (`Primitives.lean`, `PrimitiveSafety.lean`,
-`Linearity.lean`). The sequences of any type changed `Γ` alone in the same way.
+`Linearity.lean`). The sequences of any type changed `Γ` alone in the
+same way: its data values, their types and its primitives. The target's
+encoding of a data value changed with them.
 
 A `World` value carries the state of the outside it stands for: the standard
 input not yet read, the program's arguments, the files, and every byte

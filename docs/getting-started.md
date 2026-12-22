@@ -274,7 +274,7 @@ Unknown or duplicate members, a case with no expected outcome or with two, a
 number with a fraction or an exponent (`1.0`, `1e3`), a stack or expected
 stack that is not booleans, signed 64-bit integers, strings, `{"bytes":
 [...]}` (a `Text`), `null` (the value of `Unit`) or arrays of values of one
-type, arrays among them, a string with a lone surrogate
+type (arrays among them, nested at most 33 deep), a string with a lone surrogate
 escape (it names no bytes), and a file over 1 MiB make the case file
 malformed: `firth test` exits 64 and runs nothing. A case that is well formed but does not fit its program (an
 unknown entry, a stack of the wrong type for the entry) is a failed case,

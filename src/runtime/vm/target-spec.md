@@ -223,8 +223,8 @@ target `i64` values:
 | `prim text.to-bytes` | `PRIM text.to-bytes` | `Text -- Seq Int`; the bytes, each from 0 to 255. |
 | `prim text.from-bytes` | `PRIM text.from-bytes` | `Seq Int -- Text`; the text with these bytes. An element outside 0 to 255 is a `primitive-fault`. |
 
-The families have a primitive at each data type `T`. None of them faults
-except where the table says so:
+The families have a primitive at each data type `T` that has no declared type
+(`@N`) in it. None of them faults except where the table says so:
 
 | Target | Effect |
 | --- | --- |

@@ -1832,8 +1832,7 @@ private def kernelExamples (counter : IO.Ref Nat) : IO Unit := do
       let production ← Pipeline.runVm vm
         (Pipeline.vmProductionRequest compiled stack 100000 "unit") "unit"
       expectThat counter s!"{name}, on the production executor"
-        (member production "status" == member vmRun "status" &&
-          (member vmRun "status" != some (.str "success") || member production "stack" == member vmRun "stack"))
+        (["status", "trap", "stack"].all fun field => member production field == member vmRun field)
         production.compress
       if entry == "kept" || entry == "changed" then
         let (outcome, _) := judged (.stack (← IO.ofExcept (Json.parse planted)))

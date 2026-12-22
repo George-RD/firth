@@ -597,7 +597,9 @@ def PrimKey.tooDeep (spelling : String) : Bool :=
         let arguments := if named then '@' :: arguments else arguments
         match skipType (2 * spelling.length + 2) [] arguments with
         | some rest =>
-            (PrimKey.parse (String.ofList head ++ (if named then "[T" else "[Int") ++ String.ofList rest)).isSome
+            -- A name in place would join on to name characters that follow.
+            (PrimKey.parse (String.ofList head ++ (if named then "[T(Int)" else "[Seq(Int)") ++
+              String.ofList rest)).isSome
         | none => false
     | _ => false
 
@@ -630,6 +632,7 @@ def PrimKey.ofSpelling (spelling : String) : PrimKey :=
       "eq[" ++ deep "Int", "eq[" ++ deep "Int" ++ "]]", "eq[" ++ deep "Zap" ++ "]", "eq[" ++ deep "@Int" ++ "]",
       "eq[" ++ deep "Int,Int" ++ "]", "eq[" ++ deep "Int" ++ ")]", "eq[" ++ deep "" ++ "]",
       "eq[" ++ pair ++ "]", "eq[ " ++ deep "Int" ++ "]", "node.make[" ++ deep "Int" ++ ",0]",
+      "node.case[Box(" ++ deep "Int" ++ ")I]", "node.make[Box(" ++ deep "Int" ++ ")0,1]",
       "node.make[Box(" ++ deep "Int" ++ ")]", "node.make[Box(" ++ deep "Int" ++ "),00]",
       "node.zap[Box(" ++ deep "Int" ++ "),0]", "int.add[" ++ deep "Int" ++ "]"].all
     fun key => !PrimKey.tooDeep key

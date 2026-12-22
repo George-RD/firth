@@ -10,4 +10,11 @@ one takes a quotation that holds it.
 
 `lake exe firthCliTest` compiles each case and runs it on the VM, on the Lean
 target semantics and on the reference interpreter, which must agree and give
-the expected result.
+the expected result. It needs the `firth` command and the VM, so from a new
+checkout:
+
+```sh
+lake build firth firthCliTest
+(cd src/runtime/vm && cargo build --release --locked)
+.lake/build/bin/firthCliTest
+```

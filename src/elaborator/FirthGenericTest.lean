@@ -366,8 +366,8 @@ private def runTamperedTests : IO Unit := do
 
 /-- The language has none yet, so two are added here: `prim seq.at` at any
 element type, and `prim seq.empty`, whose type only what follows can say.
-Each has a key at `Int` and one at `Bool`, which is what an instance is checked
-again under. -/
+An instance is checked again under its key, which `seq.at` has at `Int` and
+`Bool` and `seq.empty` at `Int`. -/
 private def runPrimitiveTests : IO Unit := do
   let at_ (type : AType) : Scheme :=
     { rowVariables := ["ρ"], input := .snoc (.snoc (.row (.rigid "ρ")) (seq type)) int
