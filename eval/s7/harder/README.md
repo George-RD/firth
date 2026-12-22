@@ -85,11 +85,14 @@ in and reads back.
   tier. It reuses the MVP harness's runners, comparison, sandbox and
   diagnostics. Scoring records the hashes of the task set and the scorer as
   they were imported, and refuses if they or the Firth tree change while it
-  runs. Each Firth answer runs as `answer.firth` in its own source root,
-  beside a copy of `stdlib/`. So `import "stdlib/core.firth";` works, the
-  Firth prompt shows the library, and the library's files are among the
-  hashes (since the scored run of 11 October 2026, whose answers ran alone
-  and could import nothing). Every task's input and output names are valid
+  runs. Each Firth answer runs as `answer.firth`, alone in its own source
+  root, and imports the standard library by its `std:` names, as in
+  `import "std:core.firth";` (`dec.standard-library-imports`). The Firth
+  prompt shows the library and those names, and the library's files are among
+  the hashes. The answers of the scored run of 11 October 2026 could import
+  nothing. The prompts pinned in `runs/2026-10-12-calibration4/` give the
+  path of a copy, `stdlib/core.firth`, which the tier staged at that commit
+  and no longer does. Every task's input and output names are valid
   in both Firth and Python (no `_`, no `-`), so both arms see the same
   names. Python answers run in the harness's sandbox, which needs root.
   The sandbox's own scan for copies of hidden files knows only the MVP

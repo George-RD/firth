@@ -1,0 +1,2 @@
+import "../../../stdlib/core.firth";
+: main (forall ρ; ρ a:Int b:Int -- ρ r:Int) core.min-int;

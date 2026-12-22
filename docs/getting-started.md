@@ -94,7 +94,9 @@ That is what `check` prints if the body had an extra `prim +`
 (`41 1 prim + prim +;`); it exits with status 65.
 
 Lines and columns start at 1 and count characters, not bytes. Warnings are
-printed the same way and do not fail the check. A compiler refusal has no
+printed the same way and do not fail the check. Those of the files a program
+imports are only counted, in one line that gives the command that shows them;
+`--json` has them all. A compiler refusal has no
 source position yet (`todo.compile-error-location`): it is printed as
 `<file>: error: the compiler refused `<word>`: <message>`, with the word and
 the code, and no line, caret or hint.
@@ -110,7 +112,11 @@ diagnostics' Python repr.
 
 A program with imports is loaded from the source file's directory. `--root DIR`
 (accepted by `check`, `run` and `test`) names another source root, for imports
-that use `..` to reach files above it.
+that use `..` to reach files above it. A path that starts with `std:` names a
+file of the standard library, whatever the root: `import "std:decimal.firth";`.
+The library is the `stdlib` directory of the checkout `firth` was built in;
+`--stdlib DIR` names another. A file of it is imported only by its `std:` name,
+not by a relative path.
 
 ## Inputs, multiple words and branches
 
@@ -318,7 +324,7 @@ to return an exit status from 0 to 63. This one is
 `examples/io/line-count.firth` without its comments:
 
 ```firth
-import "decimal.firth";
+import "std:decimal.firth";
 
 : main
   (w:World^linear -- w:World^linear)
@@ -402,7 +408,7 @@ as success.
 | 65 | the checker or the compiler refused the program |
 | 66 | `test`: a case failed, including an invalid case (an unknown entry or a stack of the wrong type for it) and fuel that ran out |
 | 67 | `test`: the executors disagreed on a case |
-| 69 | tool failure: a file or case file could not be read, the VM is missing or failed (its message is shown after `firth-vm:`), did not answer within 60 seconds or gave an answer or error output over 64 MiB, no temporary directory could be made, an executor's answer was malformed, a run the comparison cannot judge, or an internal error |
+| 69 | tool failure: a file or case file could not be read, a program imports from a standard library that is not there, the VM is missing or failed (its message is shown after `firth-vm:`), did not answer within 60 seconds or gave an answer or error output over 64 MiB, no temporary directory could be made, an executor's answer was malformed, a run the comparison cannot judge, or an internal error |
 | 70 | `run`: the program trapped, reached a limit (the `--fuel` step limit, or the VM's frame or stack budget) or returned a status outside 0 to 63 |
 | 74 | `run`: a host error: standard input, output or error, or memory, failed under a program |
 | 141 | a write to standard output failed because it was closed, for example when the output is piped into `head`; a command that writes nothing there, such as a `run` that traps, keeps its own status |
@@ -521,8 +527,9 @@ execution-trace equivalence.
 | Input and output | Standard input, output and error, arguments and whole files, through the linear `World` and the `prim io.*` primitives (see "Programs with input and output"). No network, directories, clock or appending to a file | `examples/io/*.cases.json`; `refused/drop-world.firth`, `refused/dup-world.firth`; `firthCliTest`; `FirthWorldTest.lean`; `tests_host_real.rs` and `tests/exec.rs` for real files and streams |
 | Source refinement annotations `{...}` | Rejected with `firth.refinement.unsupported-source` until source predicates and bodies are translated and checked, even when the annotation happens to be true | `check_trust_boundaries.py` (`firth.refinement.unsupported-source`); `FirthPipelineTest.lean` (code, span and word of the refusal) |
 | Linear values | The `World`, and a quotation that captured it, which a word may take as a `^linear` input. The compiler theorem does not cover a run that captures the `World` (`todo.compiler-linear-captures`). Pushed linear quotation values in kernel input are not supported, and are rejected rather than erased | `underline.firth` cases in `examples/io/`; `check_compiler_admission.py` (linear kernel cases and a forged linear quotation push) |
-| Multi-file programs | `import "path.firth";` first in a file, then `export name ...;` to offer words; paths are relative to the importing file and stay inside the source root; an importer sees the exported words of its direct imports only; one program is one dictionary, so two files defining one name are refused; files load imports first, the root last, and cycles are refused | `FirthImportsTest.lean` (load order, a known-bad program for each import refusal, the loader's source-root refusals, the compiler's binding of imported files); `examples/inventory/policy_change.py` (both clients import `allocator.firth`); `test_firth_run.py` (`test_a_suite_source_resolves_its_imports_under_the_given_root`); `test_mvp_agent_gate.py` (`test_rebuild_passes_imported_files_to_elaborate_and_compile`) |
-| Core vocabulary | `stdlib/core.firth` exports its words (`export core.identity ...`); a program imports it by a relative path and then writes `use core;`. It is not automatically imported. `core.min-int` and `core.max-int` leave the smaller and the larger of two integers | `core.min-int` and `core.max-int` cases in `cases.json`, with contracts proved in `src/proofs/Stdlib/Core.lean`; `FirthPipelineTest.lean` (elaborates `stdlib/core.firth` and checks each word's lowered body); `refused/core-not-imported.firth`; the `use` and `use as` cases in `FirthImportsTest.lean` import a vocabulary of the same shape, not `stdlib/core.firth` itself |
+| Multi-file programs | `import "path.firth";` first in a file, then `export name ...;` to offer words; paths are relative to the importing file and stay inside the source root, or start with `std:` for a file of the standard library; an importer sees the exported words of its direct imports only; one program is one dictionary, so two files defining one name are refused; files load imports first, the root last, and cycles are refused | `FirthImportsTest.lean` (load order, a known-bad program for each import refusal, the loader's source-root refusals, the standard library's names and directory, the compiler's binding of imported files); `examples/inventory/policy_change.py` (both clients import `allocator.firth`); `test_firth_run.py` (`test_a_suite_source_resolves_its_imports_under_the_given_root`); `test_mvp_agent_gate.py` (`test_rebuild_passes_imported_files_to_elaborate_and_compile`) |
+| Core vocabulary | `stdlib/core.firth` exports its words (`export core.identity ...`); a program imports it with `import "std:core.firth";` and may then write `use core;`. It is not automatically imported. `core.min-int` and `core.max-int` leave the smaller and the larger of two integers | `core.min-int` and `core.max-int` cases in `cases.json`, with contracts proved in `src/proofs/Stdlib/Core.lean`; `FirthPipelineTest.lean` (elaborates `stdlib/core.firth` and checks each word's lowered body); `refused/core-not-imported.firth`; the `use` and `use as` cases in `FirthImportsTest.lean` import a vocabulary of the same shape, not `stdlib/core.firth` itself |
+| Decimal text | `stdlib/decimal.firth`, imported with `import "std:decimal.firth";`: `decimal.show` writes an `Int`, and `decimal.parse` leaves the value and two flags, false for a text that is no number and for a number no `Int` can hold | `stdlib/decimal.cases.json`; `firthCliTest` (a program outside the checkout imports it) |
 | General-purpose standard library, package manager, editor language server | Future work | Not applicable: nothing is offered |
 
 In the "Checked by" column, a `.firth` name, unless another check is named
