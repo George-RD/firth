@@ -1,10 +1,12 @@
+import elaborator.Firth.TypeSyntax
+
 /-!
 # The checker's types
 
 The stack-effect checker's types are trees (`todo.type-expression-trees`): a
 type constructor applied to its arguments (`Int`, `Seq Int`), a quotation
 type, or a variable the checker solves. They are built from the source's
-`TypeTree`s by `StackEffect.stackFromItems`.
+`TypeTree`s by `typeOfTree`.
 
 Two encodings keep the bytes other components see as they were when every
 type was a name:
@@ -86,6 +88,17 @@ def ofLegacy (name : String) (usage : AUsage) : AType :=
   | ["Seq", element] => .seq (.con element [] .many) usage
   | _ => .con name [] usage
 
+/-- Whether the type is a constructor applied to its arguments, so what it is
+is known: not a type the checker has still to solve, nor a quotation. -/
+def isConcrete : AType → Bool
+  | .con .. => true
+  | _ => false
+
+/-- Whether the type is a sequence, whatever its elements. -/
+def isSeq : AType → Bool
+  | .con "Seq" _ _ => true
+  | _ => false
+
 end AType
 
 private def renderUsage : AUsage → String
@@ -119,6 +132,38 @@ mutual
     | .row row => renderRow row
     | .snoc .empty value => renderType value
     | .snoc rest value => renderStack rest ++ " " ++ renderType value
+end
+
+/-- Whether a reader sees two usages as one: `linear` is written, and
+`many`, like a usage not solved yet, is not. -/
+private def AUsage.sameShown (left right : AUsage) : Bool :=
+  (left == .linear) == (right == .linear)
+
+mutual
+  /-- Whether two types read the same in a report: equal as trees, except
+  that a usage counts only as `linear` or not, since a usage the checker has
+  not solved is shown as `many`. A report must not say that two values differ
+  and then write one type for both. -/
+  partial def AType.sameShown : AType → AType → Bool
+    | .con left leftArgs leftUsage, .con right rightArgs rightUsage =>
+        left == right && leftArgs.length == rightArgs.length &&
+          (leftArgs.zip rightArgs).all (fun (left, right) => left.sameShown right) &&
+          leftUsage.sameShown rightUsage
+    | .quotation leftInput leftOutput leftUsage, .quotation rightInput rightOutput rightUsage =>
+        leftInput.sameShown rightInput && leftOutput.sameShown rightOutput &&
+          leftUsage.sameShown rightUsage
+    | .mvar left leftUsage, .mvar right rightUsage =>
+        left == right && leftUsage.sameShown rightUsage
+    | _, _ => false
+
+  /-- `AType.sameShown` for stacks. Rows not solved yet all read `..`. -/
+  partial def AStack.sameShown : AStack → AStack → Bool
+    | .empty, .empty => true
+    | .row (.rigid left), .row (.rigid right) => left == right
+    | .row (.mvar _), .row (.mvar _) => true
+    | .snoc leftRest left, .snoc rightRest right =>
+        leftRest.sameShown rightRest && left.sameShown right
+    | _, _ => false
 end
 
 open Std in
@@ -161,5 +206,32 @@ end
 
 instance : Repr AType := ⟨reprAType⟩
 instance : Repr AStack := ⟨reprAStack⟩
+
+/-- The checker's type for a type the source writes, with `usage` for the
+whole value. An argument's usage is `many`: a usage is written only after the
+whole type of a stack item. -/
+partial def typeOfTree (tree : TypeTree) (usage : AUsage) : AType :=
+  match tree with
+  | .name written _ => .con written [] usage
+  | .app head _ args _ => .con head (args.map (typeOfTree · .many)) usage
+
+/-- The checker's type for a stack item's type, with its own usage. -/
+def typeOfExpr (type : TypeExpr) : AType :=
+  typeOfTree type.tree (match type.usage with | .many => .many | .linear => .linear)
+
+/-- A value an operation declares that it takes: its type, and its name when
+the operation is a word, whose stack effect names it. A primitive's inputs
+have no names. -/
+structure DeclaredValue where
+  name : Option String := none
+  type : AType
+  deriving Repr, BEq
+
+/-- The value as a stack effect writes it: `xs:Seq Int`, or `Seq Int` for a
+primitive's. -/
+def DeclaredValue.render (value : DeclaredValue) : String :=
+  match value.name with
+  | some name => s!"{name}:{renderType value.type}"
+  | none => renderType value.type
 
 end Firth.Elaborator.StackEffect

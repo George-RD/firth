@@ -57,8 +57,8 @@ a program"; this record says what was chosen and why.
      `main` unless named. The declared type decides whether there is a status,
      not what is left on the stack, so a program cannot return one by accident.
    - A program's status is 0 to 63. 64 and up are the tool's, so a script can
-     tell a program that said no from one that could not run; 64, 65, 69, 70
-     and 74 have the meanings of `sysexits.h`. A larger status is a failure,
+     tell a program that said no from one that could not run; 64, 65 and 74
+     are those of `sysexits.h`. A larger status is a failure,
      not cut to eight bits, which would turn 256 into success. Reaching a limit
      shares 70 with a trap: in both the program did not finish.
    - 141 is what a shell reports for a program ended by a closed pipe. It is
