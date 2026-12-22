@@ -49,12 +49,12 @@ def distanceCost (x y : Int) : Nat := if x - y < 0 then 11 else 8
 
 theorem distance_neg (x y : Int) (tail : Stack) (h : x - y < 0) (hr : InInt64 (x - y))
     (hr2 : InInt64 (0 - (x - y))) :
-    R (.cons (.word "distance") .empty) (.literal (.int y) :: .literal (.int x) :: tail)
+    R (.cons (.word "distance..examples!inventory!allocator") .empty) (.literal (.int y) :: .literal (.int x) :: tail)
       (.literal (.int (0 - (x - y))) :: tail) 11 11 := by
   runs_unfold
 
 theorem distance_nonneg (x y : Int) (tail : Stack) (h : ¬ x - y < 0) (hr : InInt64 (x - y)) :
-    R (.cons (.word "distance") .empty) (.literal (.int y) :: .literal (.int x) :: tail)
+    R (.cons (.word "distance..examples!inventory!allocator") .empty) (.literal (.int y) :: .literal (.int x) :: tail)
       (.literal (.int (x - y)) :: tail) 8 8 := by
   runs_unfold
 
@@ -70,7 +70,7 @@ theorem absDiff_eq_zero (x y : Int) : absDiff x y = 0 ↔ x = y := by
 /-- `distance` on two ID parts leaves their distance. -/
 theorem distance {x y : Int} (hx : 0 ≤ x ∧ x < partLimit) (hy : 0 ≤ y ∧ y < partLimit)
     (tail : Stack) :
-    R (.cons (.word "distance") .empty) (.literal (.int y) :: .literal (.int x) :: tail)
+    R (.cons (.word "distance..examples!inventory!allocator") .empty) (.literal (.int y) :: .literal (.int x) :: tail)
       (.literal (.int (absDiff x y)) :: tail) (distanceCost x y) (distanceCost x y) := by
   simp only [partLimit] at hx hy
   by_cases h : x - y < 0
@@ -105,7 +105,7 @@ theorem part_distance {ids : List Int} {p q k : Int} {a b : Int}
     (ha : ids[(p + k).toNat]? = some a) (hb : ids[(q + k).toNat]? = some b)
     (hA : 0 ≤ a ∧ a < partLimit) (hB : 0 ≤ b ∧ b < partLimit)
     (hp : InInt64 (p + k)) (hq : InInt64 (q + k)) (tail : Stack) :
-    R (.cons (.word "part-distance") .empty)
+    R (.cons (.word "part-distance..examples!inventory!allocator") .empty)
       (.literal (.int k) :: .literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
       (.literal (.int (absDiff a b)) :: tail) (11 + distanceCost a b) (11 + distanceCost a b) := by
   leaf_chain
@@ -149,7 +149,7 @@ theorem same_id_first_differs {ids : List Int} {p q : Int} {a0 b0 : Int}
     (hA0 : 0 ≤ a0 ∧ a0 < partLimit) (hB0 : 0 ≤ b0 ∧ b0 < partLimit)
     (hpr : InInt64 (p + 0)) (hqr : InInt64 (q + 0))
     (hCond : decide (absDiff a0 b0 = 0) = false) (tail : Stack) :
-    R (.cons (.word "same-id") .empty)
+    R (.cons (.word "same-id..examples!inventory!allocator") .empty)
       (.literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
       (.literal (.bool false) :: tail) (31 + distanceCost a0 b0) (31 + distanceCost a0 b0) := by
   have pd0 := part_distance hp0 hq0 ha0 hb0 hA0 hB0 hpr hqr
@@ -174,7 +174,7 @@ structure PartsAt (ids : List Int) (p q k : Int) (a b : Int) : Prop where
   hqr : InInt64 (q + k)
 
 theorem PartsAt.run {ids : List Int} {p q k a b : Int} (h : PartsAt ids p q k a b) (tail : Stack) :
-    R (.cons (.word "part-distance") .empty)
+    R (.cons (.word "part-distance..examples!inventory!allocator") .empty)
       (.literal (.int k) :: .literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
       (.literal (.int (absDiff a b)) :: tail) (11 + distanceCost a b) (11 + distanceCost a b) :=
   part_distance h.hp h.hq h.ha h.hb h.hA h.hB h.hpr h.hqr tail
@@ -184,7 +184,7 @@ theorem same_id_first_equal {ids : List Int} {p q : Int} {a0 b0 a1 b1 a2 b2 a3 b
     (h0 : PartsAt ids p q 0 a0 b0) (h1 : PartsAt ids p q 1 a1 b1)
     (h2 : PartsAt ids p q 2 a2 b2) (h3 : PartsAt ids p q 3 a3 b3)
     (hCond : decide (absDiff a0 b0 = 0) = true) (tail : Stack) :
-    R (.cons (.word "same-id") .empty)
+    R (.cons (.word "same-id..examples!inventory!allocator") .empty)
       (.literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
       (.literal (.bool (decide (absDiff a1 b1 + absDiff a2 b2 + absDiff a3 b3 = 0))) :: tail)
       (82 + distanceCost a0 b0 + distanceCost a1 b1 + distanceCost a2 b2 + distanceCost a3 b3)
@@ -237,7 +237,7 @@ within 123 transitions at a cost of 120 when their first parts agree, and 42
 otherwise. -/
 theorem same_id {ids : List Int} (hIds : IdParts ids) (hLen : ids.length < indexLimit)
     {p q : Nat} (hp : p + 3 < ids.length) (hq : q + 3 < ids.length) (tail : Stack) :
-    ∃ found, RW (.cons (.word "same-id") .empty)
+    ∃ found, RW (.cons (.word "same-id..examples!inventory!allocator") .empty)
       (.literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
       (.literal (.bool found) :: tail)
       (if ids.getD p 0 = ids.getD q 0 then 123 else 42)
@@ -317,9 +317,9 @@ abbrev args (ids : List Int) (p q : Int) (tail : Stack) : Stack :=
 
 /-- `q` is inside the sequence and the IDs at `p` and `q` are equal. -/
 theorem repeat_from_same (hShort : ids.length < 2 ^ 63) (hCond : decide (q < ids.length) = true)
-    (hSame : R (.cons (.word "same-id") .empty)
+    (hSame : R (.cons (.word "same-id..examples!inventory!allocator") .empty)
       (args ids p q (args ids p q tail)) (.literal (.bool true) :: args ids p q tail) s₁ c₁) :
-    R (.cons (.word "repeat-from") .empty)
+    R (.cons (.word "repeat-from..examples!inventory!allocator") .empty)
       (.literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
       (.literal (.bool true) :: tail) (42 + s₁) (39 + c₁) := by
   word_chain
@@ -327,12 +327,12 @@ theorem repeat_from_same (hShort : ids.length < 2 ^ 63) (hCond : decide (q < ids
 /-- `q` is inside the sequence and the IDs differ: go on with `q + 4`. -/
 theorem repeat_from_next (hShort : ids.length < 2 ^ 63) (hCond : decide (q < ids.length) = true)
     (hq0 : 0 ≤ q) (hqBig : q < 4611686018427387904)
-    (hSame : R (.cons (.word "same-id") .empty)
+    (hSame : R (.cons (.word "same-id..examples!inventory!allocator") .empty)
       (args ids p q (args ids p q tail)) (.literal (.bool false) :: args ids p q tail) s₁ c₁)
-    (hRec : R (.cons (.word "repeat-from") .empty)
+    (hRec : R (.cons (.word "repeat-from..examples!inventory!allocator") .empty)
       (.literal (.int (q + 4)) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
       (.literal (.bool found) :: tail) s₂ c₂) :
-    R (.cons (.word "repeat-from") .empty)
+    R (.cons (.word "repeat-from..examples!inventory!allocator") .empty)
       (.literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
       (.literal (.bool found) :: tail) (49 + s₁ + s₂) (43 + c₁ + c₂) := by
   word_chain
@@ -341,10 +341,10 @@ theorem repeat_from_next (hShort : ids.length < 2 ^ 63) (hCond : decide (q < ids
 theorem repeat_from_row (hShort : ids.length < 2 ^ 63) (hCond : decide (q < ids.length) = false)
     (hCond2 : decide (p + 8 < ids.length) = true)
     (hp0 : 0 ≤ p) (hpBig : p < 4611686018427387904)
-    (hRec : R (.cons (.word "repeat-from") .empty)
+    (hRec : R (.cons (.word "repeat-from..examples!inventory!allocator") .empty)
       (.literal (.int (p + 8)) :: .literal (.int (p + 4)) :: .literal (.intSeq ids) :: tail)
       (.literal (.bool found) :: tail) s₂ c₂) :
-    R (.cons (.word "repeat-from") .empty)
+    R (.cons (.word "repeat-from..examples!inventory!allocator") .empty)
       (.literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
       (.literal (.bool found) :: tail) (49 + s₂) (45 + c₂) := by
   word_chain
@@ -353,7 +353,7 @@ theorem repeat_from_row (hShort : ids.length < 2 ^ 63) (hCond : decide (q < ids.
 theorem repeat_from_done (hShort : ids.length < 2 ^ 63) (hCond : decide (q < ids.length) = false)
     (hCond2 : decide (p + 8 < ids.length) = false) (hp0 : 0 ≤ p)
     (hpBig : p < 4611686018427387904) :
-    R (.cons (.word "repeat-from") .empty)
+    R (.cons (.word "repeat-from..examples!inventory!allocator") .empty)
       (.literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
       (.literal (.bool false) :: tail) 41 39 := by
   word_chain
@@ -385,7 +385,7 @@ def scanBound (perPair perRow finish length p q : Nat) : Nat :=
 /-- What `repeat-from` does at one scan position. -/
 def RepeatSpec (ids : List Int) (pq : Nat × Nat) : Prop :=
   pq.1 % 4 = 0 → pq.2 % 4 = 0 → pq.1 < pq.2 → pq.2 ≤ ids.length + 4 → ∀ tail : Stack,
-    ∃ found, RW (.cons (.word "repeat-from") .empty)
+    ∃ found, RW (.cons (.word "repeat-from..examples!inventory!allocator") .empty)
       (.literal (.int pq.2) :: .literal (.int pq.1) :: .literal (.intSeq ids) :: tail)
       (.literal (.bool found) :: tail)
       (scanBound 172 49 41 ids.length pq.1 pq.2) (scanBound 163 45 39 ids.length pq.1 pq.2) ∧
@@ -416,7 +416,7 @@ theorem repeat_from {ids : List Int} (hIds : IdParts ids) (hLen : ids.length < i
     | false =>
       obtain ⟨found, ⟨s₂, c₂, hRest, hs₂, hc₂⟩, hRestIff⟩ :=
         ih (p, q + 4) (by simp only [scanSize]; omega) hp (by omega) (by omega) (by omega) tail
-      have hRest' : R (.cons (.word "repeat-from") .empty)
+      have hRest' : R (.cons (.word "repeat-from..examples!inventory!allocator") .empty)
           (.literal (.int ((q : Int) + 4)) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
           (.literal (.bool found) :: tail) s₂ c₂ := hRest.congr_stacks (by simp) rfl
       refine ⟨found, ⟨_, _, repeat_from_next (by omega) hCond (by omega) (by omega) hSame hRest', ?_, ?_⟩, ?_⟩
@@ -441,7 +441,7 @@ theorem repeat_from {ids : List Int} (hIds : IdParts ids) (hLen : ids.length < i
       obtain ⟨found, ⟨s₂, c₂, hRest, hs₂, hc₂⟩, hRestIff⟩ :=
         ih (p + 4, p + 8) (by simp only [scanSize]; omega) (by omega) (by omega) (by omega)
           (by omega) tail
-      have hRest' : R (.cons (.word "repeat-from") .empty)
+      have hRest' : R (.cons (.word "repeat-from..examples!inventory!allocator") .empty)
           (.literal (.int ((p : Int) + 8)) :: .literal (.int ((p : Int) + 4)) ::
             .literal (.intSeq ids) :: tail)
           (.literal (.bool found) :: tail) s₂ c₂ := hRest.congr_stacks (by simp) rfl
@@ -495,18 +495,18 @@ theorem scanBound_start (perPair perRow finish n : Nat) :
 `163·n(n−1)/2 + 45n + 42`, and no arithmetic leaves i64. -/
 theorem has_repeat (ids : List Int) (n : Nat) (hn : ids.length = 4 * n) (hIds : IdParts ids)
     (hSize : n < 2 ^ 32) (tail : Stack) :
-    ∃ found, RW (.cons (.word "has-repeat") .empty)
+    ∃ found, RW (.cons (.word "has-repeat..examples!inventory!allocator") .empty)
       (.literal (.intSeq ids) :: tail) (.literal (.bool found) :: tail)
       (172 * tri n + 49 * n + 44) (163 * tri n + 45 * n + 42) ∧
       (found = true ↔ HasRepeat ids n) := by
   obtain ⟨found, ⟨steps, cost, hRun, hs, hc⟩, hIff⟩ :=
     repeat_from hIds (by simp only [indexLimit]; omega) (by omega) (0, 4) rfl rfl (by decide)
       (by omega) tail
-  have hRun' : R (.cons (.word "repeat-from") .empty)
+  have hRun' : R (.cons (.word "repeat-from..examples!inventory!allocator") .empty)
       (.literal (.int 4) :: .literal (.int 0) :: .literal (.intSeq ids) :: tail)
       (.literal (.bool found) :: tail) steps cost := hRun.congr_stacks (by simp) rfl
   simp only [hn, scanBound_start] at hs hc
-  refine ⟨found, ⟨_, _, runs_word «has-repeat».entry <|
+  refine ⟨found, ⟨_, _, runs_word «has-repeat..examples!inventory!allocator».entry <|
     runs_cons (runs_literal_int 0 _) <| runs_cons (runs_literal_int 4 _) <|
     runs_cons hRun' (runs_empty _), by simp; omega, by simp; omega⟩, ?_⟩
   rw [hIff]

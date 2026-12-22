@@ -57,28 +57,28 @@ abbrev oneOut (left allocated reason : Int) (tail : Stack) : Stack :=
   .literal (.int reason) :: .literal (.int allocated) :: .literal (.int left) :: tail
 
 theorem one_empty (hCond : decide (remaining = 0) = true) :
-    R (.cons (.word "allocate-one") .empty) (oneIn remaining requested whole tail)
+    R (.cons (.word "allocate-one..examples!inventory!allocator") .empty) (oneIn remaining requested whole tail)
       (oneOut 0 0 2 tail) 19 19 := by
   word_chain
 
 theorem one_fits (hCond : decide (remaining = 0) = false)
     (hCond2 : decide (requested < remaining + 1) = true)
     (hr : 0 ≤ remaining ∧ remaining ≤ 1000000) (hq : 1 ≤ requested ∧ requested ≤ 1000000) :
-    R (.cons (.word "allocate-one") .empty) (oneIn remaining requested whole tail)
+    R (.cons (.word "allocate-one..examples!inventory!allocator") .empty) (oneIn remaining requested whole tail)
       (oneOut (remaining - requested) requested 0 tail) 46 41 := by
   word_chain
 
 theorem one_whole (hCond : decide (remaining = 0) = false)
     (hCond2 : decide (requested < remaining + 1) = false) (hCond3 : whole = true)
     (hr : 0 ≤ remaining ∧ remaining ≤ 1000000) :
-    R (.cons (.word "allocate-one") .empty) (oneIn remaining requested whole tail)
+    R (.cons (.word "allocate-one..examples!inventory!allocator") .empty) (oneIn remaining requested whole tail)
       (oneOut remaining 0 3 tail) 54 48 := by
   word_chain
 
 theorem one_partial (hCond : decide (remaining = 0) = false)
     (hCond2 : decide (requested < remaining + 1) = false) (hCond3 : whole = false)
     (hr : 0 ≤ remaining ∧ remaining ≤ 1000000) :
-    R (.cons (.word "allocate-one") .empty) (oneIn remaining requested whole tail)
+    R (.cons (.word "allocate-one..examples!inventory!allocator") .empty) (oneIn remaining requested whole tail)
       (oneOut 0 remaining 1 tail) 55 49 := by
   word_chain
 
@@ -87,7 +87,7 @@ open Firth.Proofs.Inventory.Spec in
 and the reason, within 55 transitions at a cost of 49. -/
 theorem allocate_one (hr : 0 ≤ remaining ∧ remaining ≤ 1000000)
     (hq : 1 ≤ requested ∧ requested ≤ 1000000) :
-    RW (.cons (.word "allocate-one") .empty) (oneIn remaining requested whole tail)
+    RW (.cons (.word "allocate-one..examples!inventory!allocator") .empty) (oneIn remaining requested whole tail)
       (oneOut (allocateOne whole remaining requested).1 (allocateOne whole remaining requested).2.1
         (allocateOne whole remaining requested).2.2 tail) 55 49 := by
   by_cases h0 : remaining = 0
@@ -131,7 +131,7 @@ abbrev saved (qs : List Int) (whole : Bool) (i : Int) (taken reasons : List Int)
     .literal (.int i) :: .literal (.intSeq qs) :: tail
 
 theorem from_done (hShort : qs.length < 2 ^ 63) (hCond : decide (i < qs.length) = false) :
-    R (.cons (.word "allocate-from") .empty) (fromIn qs whole remaining i taken reasons tail)
+    R (.cons (.word "allocate-from..examples!inventory!allocator") .empty) (fromIn qs whole remaining i taken reasons tail)
       (fromOut remaining taken reasons tail) 41 38 := by
   word_chain
 
@@ -139,12 +139,12 @@ theorem from_step {q left amount reason : Int} {s₁ c₁ s₂ c₂ : Nat} {left
     {allocated codes : List Int}
     (hShort : qs.length < 2 ^ 63) (hCond : decide (i < qs.length) = true) (hi : 0 ≤ i)
     (hiBig : i < 1000) (hq : qs[i.toNat]? = some q)
-    (hOne : R (.cons (.word "allocate-one") .empty) (oneIn remaining q whole (saved qs whole i taken reasons tail))
+    (hOne : R (.cons (.word "allocate-one..examples!inventory!allocator") .empty) (oneIn remaining q whole (saved qs whole i taken reasons tail))
       (oneOut left amount reason (saved qs whole i taken reasons tail)) s₁ c₁)
-    (hRec : R (.cons (.word "allocate-from") .empty)
+    (hRec : R (.cons (.word "allocate-from..examples!inventory!allocator") .empty)
       (fromIn qs whole left (i + 1) (taken ++ [amount]) (reasons ++ [reason]) tail)
       (fromOut left' allocated codes tail) s₂ c₂) :
-    R (.cons (.word "allocate-from") .empty) (fromIn qs whole remaining i taken reasons tail)
+    R (.cons (.word "allocate-from..examples!inventory!allocator") .empty) (fromIn qs whole remaining i taken reasons tail)
       (fromOut left' allocated codes tail) (58 + s₁ + s₂) (52 + c₁ + c₂) := by
   have hAt : R (.cons (.prim (.seq .at .int)) .empty)
       (.literal (.int i) :: .literal (.intSeq qs) :: .literal (.int remaining) ::
@@ -168,7 +168,7 @@ theorem allocate_from (qs : List Int) (whole : Bool) (hLen : qs.length ≤ 64)
     (hQs : ∀ q ∈ qs, 1 ≤ q ∧ q ≤ 1000000) (n : Nat) :
     ∀ (i : Nat) (remaining : Int) (taken reasons : List Int) (tail : Stack),
       qs.length - i = n → i ≤ qs.length → 0 ≤ remaining ∧ remaining ≤ 1000000 →
-      RW (.cons (.word "allocate-from") .empty)
+      RW (.cons (.word "allocate-from..examples!inventory!allocator") .empty)
         (fromIn qs whole remaining i taken reasons tail)
         (fromOut (allocateAll whole remaining (qs.drop i)).1
           (taken ++ (allocateAll whole remaining (qs.drop i)).2.1)
@@ -226,19 +226,19 @@ section Range
 variable {qs : List Int} {i q : Int} {tail : Stack}
 
 theorem qr_done (hShort : qs.length < 2 ^ 63) (hCond : decide (i < qs.length) = false) :
-    R (.cons (.word "quantities-in-range-from") .empty)
+    R (.cons (.word "quantities-in-range-from..examples!inventory!allocator") .empty)
       (.literal (.int i) :: .literal (.intSeq qs) :: tail) (.literal (.bool true) :: tail) 15 15 := by
   word_chain
 
 theorem qr_low (hShort : qs.length < 2 ^ 63) (hCond : decide (i < qs.length) = true) (hi : 0 ≤ i) (hAt : qs[i.toNat]? = some q)
     (hCond2 : decide (0 < q) = false) :
-    R (.cons (.word "quantities-in-range-from") .empty)
+    R (.cons (.word "quantities-in-range-from..examples!inventory!allocator") .empty)
       (.literal (.int i) :: .literal (.intSeq qs) :: tail) (.literal (.bool false) :: tail) 31 29 := by
   at_chain
 
 theorem qr_high (hShort : qs.length < 2 ^ 63) (hCond : decide (i < qs.length) = true) (hi : 0 ≤ i) (hAt : qs[i.toNat]? = some q)
     (hCond2 : decide (0 < q) = true) (hCond3 : decide (q < 1000001) = false) :
-    R (.cons (.word "quantities-in-range-from") .empty)
+    R (.cons (.word "quantities-in-range-from..examples!inventory!allocator") .empty)
       (.literal (.int i) :: .literal (.intSeq qs) :: tail) (.literal (.bool false) :: tail) 47 43 := by
   at_chain
 
@@ -246,9 +246,9 @@ theorem qr_next {ok : Bool} {s₁ c₁ : Nat} (hShort : qs.length < 2 ^ 63)
     (hCond : decide (i < qs.length) = true) (hi : 0 ≤ i)
     (hiBig : i < 1000) (hAt : qs[i.toNat]? = some q)
     (hCond2 : decide (0 < q) = true) (hCond3 : decide (q < 1000001) = true)
-    (hRec : R (.cons (.word "quantities-in-range-from") .empty)
+    (hRec : R (.cons (.word "quantities-in-range-from..examples!inventory!allocator") .empty)
       (.literal (.int (i + 1)) :: .literal (.intSeq qs) :: tail) (.literal (.bool ok) :: tail) s₁ c₁) :
-    R (.cons (.word "quantities-in-range-from") .empty)
+    R (.cons (.word "quantities-in-range-from..examples!inventory!allocator") .empty)
       (.literal (.int i) :: .literal (.intSeq qs) :: tail) (.literal (.bool ok) :: tail)
       (52 + s₁) (46 + c₁) := by
   at_chain
@@ -259,7 +259,7 @@ def QuantitiesFrom (qs : List Int) (i : Nat) : Prop :=
 
 theorem quantities_in_range_from (qs : List Int) (hLen : qs.length ≤ 64) (m : Nat) :
     ∀ (i : Nat) (tail : Stack), qs.length - i = m →
-      ∃ ok, RW (.cons (.word "quantities-in-range-from") .empty)
+      ∃ ok, RW (.cons (.word "quantities-in-range-from..examples!inventory!allocator") .empty)
         (.literal (.int i) :: .literal (.intSeq qs) :: tail) (.literal (.bool ok) :: tail)
         (15 + 52 * m) (15 + 46 * m) ∧ (ok = true ↔ QuantitiesFrom qs i) := by
   induction m with
@@ -304,28 +304,28 @@ abbrev rangeIn (available : Int) (qs : List Int) (tail : Stack) : Stack :=
   .literal (.intSeq qs) :: .literal (.int available) :: tail
 
 theorem ir_negative (hCond : decide (-1 < available) = false) :
-    R (.cons (.word "in-range") .empty) (rangeIn available qs tail)
+    R (.cons (.word "in-range..examples!inventory!allocator") .empty) (rangeIn available qs tail)
       (.literal (.bool false) :: tail) 14 14 := by
   word_chain
 
 theorem ir_large (hCond : decide (-1 < available) = true)
     (hCond2 : decide (available < 1000001) = false) :
-    R (.cons (.word "in-range") .empty) (rangeIn available qs tail)
+    R (.cons (.word "in-range..examples!inventory!allocator") .empty) (rangeIn available qs tail)
       (.literal (.bool false) :: tail) 25 23 := by
   word_chain
 
 theorem ir_long (hShort : qs.length < 2 ^ 63) (hCond : decide (-1 < available) = true)
     (hCond2 : decide (available < 1000001) = true) (hCond3 : decide ((qs.length : Int) < 65) = false) :
-    R (.cons (.word "in-range") .empty) (rangeIn available qs tail)
+    R (.cons (.word "in-range..examples!inventory!allocator") .empty) (rangeIn available qs tail)
       (.literal (.bool false) :: tail) 36 33 := by
   word_chain
 
 theorem ir_scan {ok : Bool} {s₁ c₁ : Nat} (hShort : qs.length < 2 ^ 63)
     (hCond : decide (-1 < available) = true)
     (hCond2 : decide (available < 1000001) = true) (hCond3 : decide ((qs.length : Int) < 65) = true)
-    (hScan : R (.cons (.word "quantities-in-range-from") .empty)
+    (hScan : R (.cons (.word "quantities-in-range-from..examples!inventory!allocator") .empty)
       (.literal (.int 0) :: .literal (.intSeq qs) :: tail) (.literal (.bool ok) :: tail) s₁ c₁) :
-    R (.cons (.word "in-range") .empty) (rangeIn available qs tail)
+    R (.cons (.word "in-range..examples!inventory!allocator") .empty) (rangeIn available qs tail)
       (.literal (.bool ok) :: tail) (37 + s₁) (33 + c₁) := by
   word_chain
 
@@ -344,7 +344,7 @@ theorem quantitiesFrom_zero (qs : List Int) :
 quantities runs only when the count is at most 64, so the bound is in the count.
 It takes the count of any quantity sequence shorter than 2^63. -/
 theorem in_range (available : Int) (qs : List Int) (hShort : qs.length < 2 ^ 63) (tail : Stack) :
-    ∃ ok, RW (.cons (.word "in-range") .empty) (rangeIn available qs tail)
+    ∃ ok, RW (.cons (.word "in-range..examples!inventory!allocator") .empty) (rangeIn available qs tail)
       (.literal (.bool ok) :: tail) (52 + 52 * qs.length) (48 + 46 * qs.length) ∧
       (ok = true ↔ Spec.InRange available qs) := by
   by_cases h0 : -1 < available
@@ -402,7 +402,7 @@ macro "body_chain" : tactic => `(tactic| (
   all_goals try runs_arith))
 
 theorem batch_out_of_range {s₁ c₁ : Nat}
-    (hRange : R (.cons (.word "in-range") .empty)
+    (hRange : R (.cons (.word "in-range..examples!inventory!allocator") .empty)
       (rangeIn available qs (batchIn available whole ids qs tail))
       (.literal (.bool false) :: batchIn available whole ids qs tail) s₁ c₁) :
     R «allocate-batch».body (batchIn available whole ids qs tail)
@@ -410,10 +410,10 @@ theorem batch_out_of_range {s₁ c₁ : Nat}
   body_chain
 
 theorem batch_repeat {s₁ c₁ s₂ c₂ : Nat}
-    (hRange : R (.cons (.word "in-range") .empty)
+    (hRange : R (.cons (.word "in-range..examples!inventory!allocator") .empty)
       (rangeIn available qs (batchIn available whole ids qs tail))
       (.literal (.bool true) :: batchIn available whole ids qs tail) s₁ c₁)
-    (hRepeat : R (.cons (.word "has-repeat") .empty)
+    (hRepeat : R (.cons (.word "has-repeat..examples!inventory!allocator") .empty)
       (.literal (.intSeq ids) :: kept available whole qs tail)
       (.literal (.bool true) :: kept available whole qs tail) s₂ c₂) :
     R «allocate-batch».body (batchIn available whole ids qs tail)
@@ -421,13 +421,13 @@ theorem batch_repeat {s₁ c₁ s₂ c₂ : Nat}
   body_chain
 
 theorem batch_allocate {s₁ c₁ s₂ c₂ s₃ c₃ : Nat} {left : Int} {allocated reasons : List Int}
-    (hRange : R (.cons (.word "in-range") .empty)
+    (hRange : R (.cons (.word "in-range..examples!inventory!allocator") .empty)
       (rangeIn available qs (batchIn available whole ids qs tail))
       (.literal (.bool true) :: batchIn available whole ids qs tail) s₁ c₁)
-    (hRepeat : R (.cons (.word "has-repeat") .empty)
+    (hRepeat : R (.cons (.word "has-repeat..examples!inventory!allocator") .empty)
       (.literal (.intSeq ids) :: kept available whole qs tail)
       (.literal (.bool false) :: kept available whole qs tail) s₂ c₂)
-    (hFrom : R (.cons (.word "allocate-from") .empty)
+    (hFrom : R (.cons (.word "allocate-from..examples!inventory!allocator") .empty)
       (fromIn qs whole available 0 [] [] (.literal (.int 0) :: tail))
       (fromOut left allocated reasons (.literal (.int 0) :: tail)) s₃ c₃) :
     R «allocate-batch».body (batchIn available whole ids qs tail)
