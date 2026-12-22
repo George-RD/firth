@@ -1753,9 +1753,12 @@ private def longRuns (counter : IO.Ref Nat) : IO Unit := do
   let text := String.join ((List.range 10000).map fun i =>
     let digits := toString (i + 1)
     "line ".pushn '0' (5 - digits.length) ++ digits ++ " of 10000\n")
+  -- A case file names a source in its own directory.
+  IO.FS.writeFile (build / "many-writes.firth")
+    (← IO.FS.readFile ((← checkoutRoot) / "src" / "agent" / "cli-fixtures" / "many-writes.firth"))
   let cases := build / "firth-cli-test-many-writes.cases.json"
   IO.FS.writeFile cases (Json.mkObj [("schema", .str "firth.cases.v1"),
-    ("source", .str "../../src/agent/cli-fixtures/many-writes.firth"),
+    ("source", .str "many-writes.firth"),
     ("cases", .arr #[Json.mkObj [("name", .str "10,000 lines"), ("fuel", (1000000 : Json)),
       ("world", Json.mkObj [("stdin", .str text)]),
       ("expect_world", Json.mkObj [("stdout", .str text), ("stdin_rest", .str "")])]])]).compress
