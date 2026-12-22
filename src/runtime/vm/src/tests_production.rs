@@ -1058,7 +1058,7 @@ fn the_production_executor_agrees_with_the_conformance_executor_on_the_corpus() 
     // `deep 200` and the 2000-element sum are inside the conformance
     // executor's bounds; nothing in the corpus is compared one-sidedly.
     assert!(one_sided.is_empty(), "{one_sided:?}");
-    assert_eq!(corpus.len(), 145);
+    assert_eq!(corpus.len(), 151);
 }
 
 #[test]
@@ -1111,7 +1111,7 @@ fn the_corpus_covers_faults_fuel_and_quotation_results() {
     }
 }
 
-const MUTANTS: [ProductionMutant; 14] = [
+const MUTANTS: [ProductionMutant; 18] = [
     ProductionMutant::ShallowRoll,
     ProductionMutant::ChargedCapture,
     ProductionMutant::AlwaysMove,
@@ -1125,7 +1125,11 @@ const MUTANTS: [ProductionMutant; 14] = [
     ProductionMutant::SkippedLinearDrop,
     ProductionMutant::SelectedBranchOnly,
     ProductionMutant::UnguardedText,
-    ProductionMutant::WriteThrough,
+    ProductionMutant::WriteThrough(CopySite::Stack),
+    ProductionMutant::WriteThrough(CopySite::Dips),
+    ProductionMutant::WriteThrough(CopySite::Captures),
+    ProductionMutant::WriteThrough(CopySite::Literals),
+    ProductionMutant::ShallowLiteral,
 ];
 
 /// Planted defects (AGENTS.md rule 9): with any one, the corpus

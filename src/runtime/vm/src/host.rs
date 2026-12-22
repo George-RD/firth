@@ -481,7 +481,8 @@ enum IoMutant {
 
 #[cfg(all(test, feature = "std"))]
 std::thread_local! {
-    /// Every `append_bytes` fails, as when memory has run out.
+    /// Every `append_bytes`, and every copy of a shared value's bytes, fails,
+    /// as when memory has run out.
     static NO_MEMORY: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
     static IO_MUTANT: core::cell::Cell<Option<IoMutant>> = const { core::cell::Cell::new(None) };
 }

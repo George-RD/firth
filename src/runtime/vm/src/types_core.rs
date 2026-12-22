@@ -585,6 +585,10 @@ impl PrimitiveContext<'_> {
 
     /// A counted copy of `bytes`, with room for `capacity`.
     fn copy_of(&mut self, bytes: &[u8], capacity: usize) -> Result<Vec<u8>, VmError> {
+        #[cfg(all(test, feature = "std"))]
+        if NO_MEMORY.with(core::cell::Cell::get) {
+            return Err(VmError::AllocationFailure);
+        }
         let mut copy = Vec::new();
         reserve(&mut copy, capacity)?;
         copy.extend_from_slice(bytes);

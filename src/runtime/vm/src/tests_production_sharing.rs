@@ -10,6 +10,16 @@ fn seq_bool(values: &[bool]) -> Value {
     }
 }
 
+/// A quotation that calls the quotation it captures, which has the body
+/// `inner` and owns a linear value.
+fn nested_linear(inner: Vec<Instruction>) -> Quotation {
+    Quotation {
+        code: vec![push_capture(0), instruction(Op::Call, None)],
+        captures: vec![Value::Quotation(linear_quote(inner))],
+        consumed: vec![false],
+    }
+}
+
 /// Programs that copy a value, change one copy and leave both on the stack.
 /// They are part of `production_corpus`, so each also runs on the conformance
 /// executor, which shares nothing.
@@ -107,6 +117,63 @@ fn sharing_corpus() -> Vec<ProductionCase> {
         ints(),
         Some(vec![seq_int(&[1, 2]), seq_int(&[9, 2])]),
     ));
+    // A copy that `dip` has set aside stays as it was.
+    cases.push(of(
+        "shared-dip",
+        "dup pushq:[ pushi:0 pushi:9 prim:intSeqSet ] dip",
+        vec![seq_int(&[1])],
+        vec![seq_int(&[9]), seq_int(&[1])],
+    ));
+    // A capture is read, the copy written to, and the capture read again.
+    cases.push(raw_case(
+        "shared-capture-reread",
+        main_image(vec![
+            instruction(
+                Op::PushQuote,
+                Some(Operand::Quote(Quotation {
+                    code: vec![
+                        push_capture(0),
+                        i_(0),
+                        i_(9),
+                        p_("intSeqSet"),
+                        push_capture(0),
+                    ],
+                    captures: vec![seq_int(&[1])],
+                    consumed: vec![false],
+                })),
+            ),
+            instruction(Op::Call, None),
+        ]),
+        vec![],
+        vec![seq_int(&[9]), seq_int(&[1])],
+    ));
+    // A linear value owned by a quotation that a literal, or a quotation of
+    // the initial stack, captures. It is moved out once, and left on the
+    // stack, which is a fault at the end of the run; a second read of it is
+    // a fault where it stands.
+    for (name, literal) in [("literal", true), ("initial", false)] {
+        let quote = |reads: usize| nested_linear(vec![push_capture(0); reads]);
+        let build = |reads: usize| {
+            let (mut code, mut stack) = (vec![instruction(Op::Call, None), i_(1)], vec![]);
+            if literal {
+                code.insert(
+                    0,
+                    instruction(Op::PushQuote, Some(Operand::Quote(quote(reads)))),
+                );
+            } else {
+                stack.push(Value::Quotation(quote(reads)));
+            }
+            raw_case(
+                &alloc::format!("nested-linear-{name}-{reads}"),
+                main_image(code),
+                stack,
+                vec![],
+            )
+            .traps("resource-fault")
+        };
+        cases.push(build(1).leaving(vec![linear(), Value::Int(1)]));
+        cases.push(build(2).at("main", 1).leaving(vec![linear()]));
+    }
     // A fault after a shared value was taken leaves it on the stack.
     cases.push(
         case(
@@ -299,6 +366,106 @@ fn reads_of_a_kept_value_copy_nothing() {
     }
 }
 
+/// If a quotation that owns a linear value were ever shared, reading the
+/// value would stop the run where it stands, not go on with a second one.
+#[test]
+fn a_shared_linear_capture_is_never_copied() {
+    let program = ProductionProgram::load(
+        &main_image(vec![
+            instruction(
+                Op::PushQuote,
+                Some(Operand::Quote(nested_linear(vec![push_capture(0); 2]))),
+            ),
+            instruction(Op::Call, None),
+        ]),
+        &default_registry(),
+    )
+    .expect("loads");
+    let run = |mutant| {
+        program.run_configured(
+            "main",
+            Vec::new(),
+            ProductionLimits::default(),
+            None,
+            mutant,
+        )
+    };
+    assert_eq!(run(None).stack, [linear()]);
+    let shared = run(Some(ProductionMutant::ShallowLiteral));
+    assert!(matches!(
+        shared.status,
+        ProductionStatus::Trap {
+            error: VmError::ResourceFault,
+            location: Some(_),
+        }
+    ));
+    assert_eq!(shared.stack, []);
+}
+
+/// When the bytes of a shared value cannot be copied, the write to it is an
+/// allocation failure that is not charged, and the stack is as it was before
+/// it. The instructions before the primitive cost one each.
+#[test]
+fn a_write_whose_copy_fails_leaves_its_inputs() {
+    let int = Value::Int;
+    let run = |code: &str, value: &Value, mutant| {
+        let program =
+            ProductionProgram::load(&production_image(&[("main", code)]), &default_registry())
+                .expect("loads");
+        NO_MEMORY.with(|failing| failing.set(true));
+        let report = program.run_configured(
+            "main",
+            vec![value.clone()],
+            ProductionLimits::default(),
+            None,
+            mutant,
+        );
+        NO_MEMORY.with(|failing| failing.set(false));
+        report
+    };
+    for (code, value, operands) in [
+        (
+            "dup pushi:0 pushi:9 prim:intSeqSet",
+            seq_int(&[1, 2]),
+            vec![int(0), int(9)],
+        ),
+        (
+            "dup pushi:9 prim:intSeqPush",
+            seq_int(&[1, 2]),
+            vec![int(9)],
+        ),
+        (
+            "dup pushv:primitive:4:21 prim:textConcat",
+            text(b"ab"),
+            vec![text(b"!")],
+        ),
+        (
+            "dup pushi:0 pushi:1 prim:textSlice",
+            text(b"ab"),
+            vec![int(0), int(1)],
+        ),
+    ] {
+        let steps = 1 + operands.len();
+        let mut stack = vec![value.clone(), value.clone()];
+        stack.extend(operands);
+        let report = run(code, &value, None);
+        let ProductionStatus::Trap {
+            error: VmError::AllocationFailure,
+            location: Some(location),
+        } = &report.status
+        else {
+            panic!("{code}: {:?}", report.status);
+        };
+        assert_eq!(location.pc, steps, "{code}");
+        assert_eq!(report.stack, stack, "{code}");
+        assert_eq!(report.cost.steps, steps as u64, "{code}");
+        assert_eq!(report.cost.kernel, steps as u64, "{code}");
+        assert_eq!(report.cost.primitives, 0, "{code}");
+        let lost = run(code, &value, Some(ProductionMutant::LostInputs));
+        assert_ne!(lost.stack, stack, "lost inputs are not detected: {code}");
+    }
+}
+
 /// `copied_bytes` counts each copy the design makes. A 10-element sequence is
 /// 80 bytes. Writing to a literal copies it once, since the program keeps the
 /// literal, and writing again to the result does not. The captures of a literal
@@ -317,7 +484,10 @@ fn copied_bytes_counts_the_writes_to_shared_values() {
             ),
         ]
     };
-    let run = |code: Vec<Instruction>| {
+    let mut written = (0..10).collect::<Vec<_>>();
+    written[0] = 9;
+    let written = seq_int(&written);
+    let run = |code: Vec<Instruction>, expected: &[&Value]| {
         let report = execute_production(
             &main_image(code),
             "main",
@@ -326,14 +496,21 @@ fn copied_bytes_counts_the_writes_to_shared_values() {
             ProductionLimits::default(),
         );
         assert_eq!(report.status, ProductionStatus::Complete);
+        assert_eq!(report.stack.iter().collect::<Vec<_>>(), expected);
         report.copied_bytes
     };
     let literal = || instruction(Op::PushLiteral, Some(Operand::Literal(sequence.clone())));
-    assert_eq!(run(vec![literal(), instruction(Op::Dup, None)]), 0);
+    assert_eq!(
+        run(
+            vec![literal(), instruction(Op::Dup, None)],
+            &[&sequence, &sequence]
+        ),
+        0
+    );
     let mut twice = vec![literal()];
     twice.extend(set());
     twice.extend(set());
-    assert_eq!(run(twice), 80);
+    assert_eq!(run(twice, &[&written]), 80);
     let mut body = vec![push_capture(0)];
     body.extend(set());
     body.push(push_capture(0));
@@ -343,13 +520,13 @@ fn copied_bytes_counts_the_writes_to_shared_values() {
             Op::PushQuote,
             Some(Operand::Quote(Quotation {
                 code: body,
-                captures: vec![sequence],
+                captures: vec![sequence.clone()],
                 consumed: vec![false],
             })),
         ),
         instruction(Op::Call, None),
     ];
-    assert_eq!(run(quoted), 160);
+    assert_eq!(run(quoted, &[&written, &written]), 160);
 }
 
 /// A loaded program runs again from the same literals, whatever the run
