@@ -43,35 +43,57 @@ fn consume_allocation_budget(machine: &mut Machine) -> Result<(), VmError> {
     Ok(())
 }
 
-fn empty_machine() -> Machine {
+/// A machine about to run its first instruction.
+fn new_machine<'h>(
+    initial_stack: Vec<Value>,
+    fuel: u64,
+    allocation_budget: Option<usize>,
+    host: &'h mut (dyn Host + 'h),
+) -> Machine<'h> {
     Machine {
-        stack: Vec::new(),
-        world: WorldState::new(),
-        fuel: 0,
+        stack: initial_stack
+            .into_iter()
+            .map(|value| match value {
+                Value::World => Slot::WorldMarker,
+                value => Slot::Value(value),
+            })
+            .collect(),
+        host,
+        io_ops: 0,
+        fuel,
         cost: empty_cost(),
         trace: Vec::new(),
         location: None,
         linear_quotes: Vec::new(),
         frames: Vec::new(),
-        allocation_budget: None,
+        allocation_budget,
     }
 }
 
-fn diagnostic_trap(error: VmError, state: Machine) -> ExecutionOutcome {
-    let stack = state
-        .stack
-        .into_iter()
-        .filter_map(|slot| match slot {
-            Slot::Value(value) => Some(value),
-            Slot::WorldMarker => None,
-        })
-        .collect();
+/// The trap of a run refused before its first instruction.
+fn refused_trap(error: VmError) -> ExecutionOutcome {
+    diagnostic_trap(
+        error,
+        new_machine(Vec::new(), 0, None, &mut ScriptedHost::default()),
+    )
+}
+
+/// The value a slot is reported as.
+fn slot_value(slot: Slot) -> Value {
+    match slot {
+        Slot::Value(value) => value,
+        Slot::WorldMarker => Value::World,
+    }
+}
+
+fn diagnostic_trap(error: VmError, state: Machine<'_>) -> ExecutionOutcome {
+    let stack = state.stack.into_iter().map(slot_value).collect();
     ExecutionOutcome::Trap(Trap {
         code: error.stable_code(),
         error,
         location: state.location,
         stack,
-        world: state.world,
+        io_ops: state.io_ops,
         cost: state.cost,
         trace: state.trace,
         frames: state.frames,
@@ -84,9 +106,11 @@ enum Slot {
     WorldMarker,
 }
 
-struct Machine {
+struct Machine<'h> {
     stack: Vec<Slot>,
-    world: WorldState,
+    host: &'h mut (dyn Host + 'h),
+    /// Calls of the host so far. No rollback restores it: an effect stands.
+    io_ops: u64,
     fuel: u64,
     cost: CostReport,
     trace: Vec<TraceEvent>,
@@ -99,10 +123,11 @@ struct Machine {
 /// Enough of the machine to undo one instruction. The append-only vectors
 /// (cost steps, trace, linear-quote origins, frames) are restored by
 /// truncation, so taking and restoring a checkpoint costs O(stack) rather than
-/// a copy of the whole trace at every step.
+/// a copy of the whole trace at every step. It holds nothing of the host: an
+/// effect cannot be undone, so an instruction rolled back after a nested one
+/// had an effect leaves that effect in place.
 struct Checkpoint {
     stack: Vec<Slot>,
-    world: WorldState,
     fuel: u64,
     cost_total: u64,
     cost_instructions: u64,
@@ -120,7 +145,6 @@ struct Checkpoint {
 fn checkpoint(machine: &Machine) -> Checkpoint {
     Checkpoint {
         stack: machine.stack.clone(),
-        world: machine.world.clone(),
         fuel: machine.fuel,
         cost_total: machine.cost.total,
         cost_instructions: machine.cost.instructions,
@@ -142,7 +166,6 @@ fn checkpoint(machine: &Machine) -> Checkpoint {
 
 fn rollback(machine: &mut Machine, checkpoint: Checkpoint) {
     machine.stack = checkpoint.stack;
-    machine.world = checkpoint.world;
     machine.fuel = checkpoint.fuel;
     machine.cost.total = checkpoint.cost_total;
     machine.cost.instructions = checkpoint.cost_instructions;
@@ -227,19 +250,12 @@ fn charge(
         word: String::from(current_word),
         pc,
         image_version: image.image_version,
-        stack: machine
-            .stack
-            .iter()
-            .filter_map(|slot| match slot {
-                Slot::Value(value) => Some(value.clone()),
-                Slot::WorldMarker => None,
-            })
-            .collect(),
+        stack: machine.stack.iter().cloned().map(slot_value).collect(),
         cost,
         kernel_cost,
         format_version: image.format_version,
         gamma_version: image.gamma_version,
-        world_observation: machine.world.observation.clone(),
+        io_ops: machine.io_ops,
         frames: machine.frames.clone(),
     });
     Ok(())

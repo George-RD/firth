@@ -45,6 +45,7 @@ enum T {
     I,
     B,
     S,
+    Y,
     Q,
     W,
     X,
@@ -131,14 +132,14 @@ impl Gen {
                 o_(Op::Dip),
                 o_(Op::If),
                 p_("addInt"),
-                p_("notBool"),
+                p_("ioReadLine"),
                 w_("a"),
             ];
             code.push(noise[self.rng.below(noise.len() as u64) as usize].clone());
             *st = vec![T::X; st.len()];
             return;
         }
-        match self.rng.below(25) {
+        match self.rng.below(28) {
             // A literal quotation that owns a linear capture its body
             // never reads, called: the run must trap `resource-fault`
             // when that frame ends, also when its last instruction is a
@@ -316,14 +317,22 @@ impl Gen {
                     }
                 }
             }
-            19 | 20 if top == Some(T::W) => {
-                // World quote call / World quote [ ... ] compose call, where
-                // the second body runs above the World.
+            // An effect, wherever the World is: brought to the top first.
+            19 | 25..28 if st.contains(&T::W) => {
+                let at = st.iter().position(|t| *t == T::W).unwrap();
+                let depth = st.len() - 1 - at;
+                code.push(ins(Op::Roll, Some(Operand::Depth(depth as u64))));
+                st.remove(at);
+                st.push(T::W);
+                self.effect(code, st);
+            }
+            20 if top == Some(T::W) => {
+                // World quote call / World quote [ effect ] compose call
                 code.push(o_(Op::Quote));
-                if depth < 4 && self.rng.chance(50) {
-                    let len = 1 + self.rng.below(3);
-                    let body = self.body(st, &mut Vec::new(), depth + 1, len);
-                    code.push(q_(body));
+                if self.rng.chance(50) {
+                    let mut effect = Vec::new();
+                    self.effect(&mut effect, st);
+                    code.push(q_(effect));
                     code.push(o_(Op::Compose));
                 }
                 code.push(o_(Op::Call));
@@ -342,6 +351,49 @@ impl Gen {
                 st.push(T::I);
             }
         }
+    }
+
+    // One I/O primitive, with its arguments, from a stack with the World
+    // on top.
+    fn effect(&mut self, code: &mut Vec<Instruction>, st: &mut Vec<T>) {
+        let names: [&[u8]; 5] = [b"f", b"ro", b"secret", b"new", b""];
+        let mut texts = |rng: &mut Rng, count: usize| {
+            for _ in 0..count {
+                code.push(ins(
+                    Op::PushLiteral,
+                    Some(Operand::Literal(text(
+                        names[rng.below(names.len() as u64) as usize],
+                    ))),
+                ));
+            }
+        };
+        let (name, results): (_, &[T]) = match self.rng.below(8) {
+            0 => ("ioReadLine", &[T::Y, T::B]),
+            1 => ("ioReadAll", &[T::Y]),
+            2 => {
+                texts(&mut self.rng, 1);
+                ("ioWriteOut", &[])
+            }
+            3 => {
+                texts(&mut self.rng, 1);
+                ("ioWriteErr", &[])
+            }
+            4 => ("ioArgCount", &[T::I]),
+            5 => {
+                code.push(i_(self.rng.below(4) as i64 - 1));
+                ("ioArg", &[T::Y, T::B])
+            }
+            6 => {
+                texts(&mut self.rng, 1);
+                ("ioReadFile", &[T::Y, T::B])
+            }
+            _ => {
+                texts(&mut self.rng, 2);
+                ("ioWriteFile", &[T::B])
+            }
+        };
+        code.push(p_(name));
+        st.extend(results);
     }
 
     // Pushes a quotation whose body runs from `st`; leaves its result in
@@ -434,6 +486,25 @@ impl Gen {
     }
 }
 
+/// The world a generated program starts from.
+fn fuzz_world() -> WorldState {
+    let file = |contents: Option<&[u8]>, writable| FileEntry {
+        contents: contents.map(<[u8]>::to_vec),
+        writable,
+    };
+    WorldState {
+        stdin: b"a\n\n\xffb\r\nc".to_vec(),
+        args: vec![b"x".to_vec(), b"-y".to_vec()],
+        files: [
+            (b"f".to_vec(), file(Some(b"1\n"), true)),
+            (b"ro".to_vec(), file(Some(b"2"), false)),
+            (b"secret".to_vec(), file(None, true)),
+        ]
+        .into(),
+        ..WorldState::default()
+    }
+}
+
 /// Runs `cases` generated programs from `seed` on both executors, the
 /// production one with `mutant` planted. Returns the cases that
 /// disagree and how many ran to completion.
@@ -451,10 +522,13 @@ fn fuzz_structured(seed: u64, cases: u64, mutant: Option<ProductionMutant>) -> (
             stack.push(Value::Int(g.rng.below(6) as i64));
             st.push(T::I);
         }
-        if g.rng.chance(35) {
+        let mut reference_host = None;
+        if g.rng.chance(40) {
             stack.push(Value::World);
             st.push(T::W);
+            reference_host = Some(ScriptedHost::new(fuzz_world()));
         }
+        let mut host = reference_host.clone();
         let len = 3 + g.rng.below(14);
         let main = g.body(&mut st, &mut Vec::new(), 0, len);
         let image = fixture_image(vec![
@@ -463,17 +537,37 @@ fn fuzz_structured(seed: u64, cases: u64, mutant: Option<ProductionMutant>) -> (
             fixture_word("main", main),
         ]);
         let fuel = [5_u64, 50, 500, 2000][g.rng.below(4) as usize];
-        let conformance =
-            conformance_diagnostic_entry(&image, "main", stack.clone(), fuel, &registry, None);
+        let conformance = conformance_diagnostic_entry(
+            &image,
+            "main",
+            stack.clone(),
+            fuel,
+            &registry,
+            None,
+            reference_host.as_mut().map(|host| host as &mut dyn Host),
+        );
         if matches!(conformance, ExecutionOutcome::Complete(_)) {
             complete += 1;
         }
         let stack_copy = stack.clone();
         let production = match ProductionProgram::load(&image, &registry) {
-            Ok(program) => program.run_configured("main", stack, limits_for_fuel(fuel), mutant),
+            Ok(program) => program.run_configured(
+                "main",
+                stack,
+                limits_for_fuel(fuel),
+                host.as_mut().map(|host| host as &mut dyn Host),
+                mutant,
+            ),
             Err(error) => refused(error),
         };
-        if let Err(mismatch) = compare_production(&conformance, &production, false) {
+        let verdict = compare_production(&conformance, &production, false).and_then(|_| {
+            same(
+                "world",
+                reference_host.map(ScriptedHost::into_state),
+                host.map(ScriptedHost::into_state),
+            )
+        });
+        if let Err(mismatch) = verdict {
             // Enough to replay the case: every word, the initial stack
             // and the fuel.
             failures.push(alloc::format!(

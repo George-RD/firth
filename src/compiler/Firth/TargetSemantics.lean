@@ -42,10 +42,12 @@ reaches them is reported as `unsupported` rather than given a meaning here:
   the VM refuses by remembering its origin. The compiler never emits one: every
   quotation it lowers has no captures.
 
-The I/O primitives of the kernel's `Γ` are in neither this file nor the VM's
-registry, and no source program can name them yet
-(`Interpreter.surfacePrimitives`). Like any other name the registry lacks, they
-trap here as `unknown-primitive` (`todo.world-io`).
+The I/O primitives of the kernel's `Γ` are not in this file, and no source
+program can name them yet (`Interpreter.surfacePrimitives`). The VM runs them
+over a host. Here they trap as `unknown-primitive`, like any other name this
+registry lacks. For the same reason the VM keeps a `World` in the final stack
+it reports, which is how a program hands it back, and `terminalStack` below
+still drops it (`todo.world-io`, stage IO-3).
 
 Allocation failure, traces, residual frame rendering and image replacement are
 host concerns of the VM and are not modelled.
@@ -121,7 +123,7 @@ def isLiteral : Value → Bool
 
 /-! ## Primitives
 
-The registry the compiler can target: target Gamma version 11 without the
+The registry the compiler can target: target Gamma version 12 without the
 `World` primitives. Each entry lists its operand kinds bottom-first and acts
 on the top-first stack. Every primitive costs one unit, the text primitives
 included, whatever the length of their operands. -/
