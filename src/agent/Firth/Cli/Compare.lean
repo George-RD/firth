@@ -158,7 +158,7 @@ def validatePortableStack (stack : Json) (label : String) : Except String Unit :
 
 /-- Port of `validate_pure_world`. -/
 def validatePureWorld (reference target : Json) (name : String) : Except String Unit := do
-  let referencePure := hasExactly reference ["ids"] && member reference "ids" == some (.arr #[])
+  let referencePure := hasExactly reference ["states"] && member reference "states" == some (.arr #[])
   let targetPure := hasExactly target ["bytes"] &&
     (match (member target "bytes").bind asArray? with
      | some [byte] => asInt? byte == some 0
@@ -438,9 +438,7 @@ The bound is necessary for the asymmetry, not sufficient: a reference that
 went wrong while charging less than the VM's kernel cost is still called
 inconclusive. On a VM trap the VM's kernel cost includes the faulting
 instruction, which the reference never charges, so a tighter bound (less
-that instruction's kernel charge) is also sound there; it is not applied.
-For example, `qovf.firth` at fuel 4 is inconclusive, where at the default
-fuel it is a disagreement. -/
+that instruction's kernel charge) is also sound there; it is not applied. -/
 def referenceAloneExhausted (vm target reference : Json) (fuel : Nat) : Bool :=
   exhaustedRun reference && !exhaustedRun vm && !exhaustedRun target &&
     (((member reference "cost").bind (member · "steps")).bind asInt? == some (Int.ofNat fuel)) &&

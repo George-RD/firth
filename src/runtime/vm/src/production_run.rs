@@ -691,9 +691,7 @@ impl ProdMachine<'_> {
                 slot => Slot::Value(self.code.export(slot)),
             });
         }
-        let mut context = PrimitiveContext {
-            stack: &mut taken,
-        };
+        let mut context = PrimitiveContext { stack: &mut taken };
         let result = (definition.handler)(&mut context).map_err(|error| match error {
             VmError::StackFault
             | VmError::TypeFault
