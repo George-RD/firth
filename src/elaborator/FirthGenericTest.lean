@@ -392,6 +392,17 @@ private def runPrimitiveTests : IO Unit := do
          ("n", ["seq.empty[Int]"])] "each primitive at its type"
   | .ok _ => fail "one file was expected"
   | .error reports => fail s!"generic primitives were refused: {repr reports}"
+  -- An instance is rechecked under the name it was given: this environment has
+  -- no `seq-int.at` to find instead.
+  let spelled : Env := { env with
+    primitive := fun callee => if callee.startsWith "seq-" then none else env.primitive callee }
+  match built (main? (": first (forall ρ T; ρ xs:Seq T -- ρ x:T) 0 prim seq.at ;\n" ++
+      ": m (forall ρ; ρ xs:Seq Int -- ρ x:Int) first ;")) spelled erasure with
+  | .ok [(_, program)] =>
+      expectEq (program.words.map fun word => (word.name, primitives word.program))
+        [("first[Int]", ["seq.at[Int]"]), ("m", [])] "a primitive found by its key"
+  | .ok _ => fail "one file was expected"
+  | .error reports => fail s!"a primitive known only by its key was refused: {repr reports}"
   match built (main? ": m (forall ρ; ρ -- ρ) prim seq.empty drop ;") env erasure with
   | .error [report] =>
       expectEq report

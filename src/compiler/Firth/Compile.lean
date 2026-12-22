@@ -247,8 +247,9 @@ private def pairWords (words : List RequestWord) (types : List (String × WordTy
         spans := spans ++ [word.spans]
   pure (checked, spans)
 
-/-- Decodes a `firth.checked-kernel.v1` request. -/
-def decodeRequest (value : Json) : Except String Request := do
+/-- The members of a request and its id, once the envelope is right: the member
+names, the id and the versions. -/
+private def decodeEnvelope (value : Json) : Except String (List (String × Json) × String) := do
   let values ← object "request" value
     ["request_id", "checked_words", "erased_word_types", "gamma_version", "target_version"]
     ["entry", "source"]
@@ -257,6 +258,11 @@ def decodeRequest (value : Json) : Except String Request := do
     err "request: unsupported gamma version"
   if (← reqStr "request" "target_version" values) != targetVersion then
     err "request: unsupported target version"
+  pure (values, requestId)
+
+/-- Decodes a `firth.checked-kernel.v1` request. -/
+def decodeRequest (value : Json) : Except String Request := do
+  let (values, requestId) ← decodeEnvelope value
   let rec decodeWords : List Json → Except String (List RequestWord)
     | [] => pure []
     | item :: rest => do pure ((← decodeCheckedWord item) :: (← decodeWords rest))
@@ -567,15 +573,13 @@ private partial def tooDeepType? : Json → Option String
         | some (.str _), some (.str spelling) => if tooDeep spelling then some spelling else none
         | _, _ => none
       let here := if members.get? "kind" == some (.str "prim") then named "kind" "name" Firth.Interpreter.PrimKey.tooDeep
-        else named "type" "element" fun spelling =>
-          Firth.Interpreter.maxTypeNesting < Firth.Interpreter.spellingNesting spelling
+        else named "type" "element" Firth.Interpreter.DataType.tooDeep
       here.or (members.foldl (fun found _ value => found.or (tooDeepType? value)) none)
   | _ => none
 
-/-- `firth.compile.type-too-deep` for a request that is otherwise read this
-far, with the word that holds the type. -/
-private def tooDeepRequest? (json : Json) : Option String := do
-  let .str requestId ← (json.getObjVal? "request_id").toOption | none
+/-- `firth.compile.type-too-deep` for a request whose envelope is right, with
+the word that holds the type. -/
+private def tooDeepRequest? (json : Json) (requestId : String) : Option String := do
   let .arr words ← (json.getObjVal? "checked_words").toOption | none
   words.findSome? fun word => do
     let .str name ← (word.getObjVal? "name").toOption | none
@@ -588,7 +592,8 @@ def runRequest (input : String) : Except String String := do
   let json ← match Json.parse input with
     | .ok value => pure value
     | .error error => err s!"malformed JSON: {error}"
-  match tooDeepRequest? json with
+  let (_, requestId) ← decodeEnvelope json
+  match tooDeepRequest? json requestId with
   | some response => pure response
   | none => compileRequest (← decodeRequest json)
 

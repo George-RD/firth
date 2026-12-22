@@ -637,6 +637,12 @@ private def allocateRows : List String → InferM (List (String × AStack))
       let tail ← allocateRows rest
       pure ((name, row) :: tail)
 
+/-- What `env` calls a primitive, and its type: by its key's spelling
+(`seq.at[Int]`), which is how monomorphisation names one at chosen types, or by
+its source name (`seq-int.at`). -/
+private def primitiveOf (env : Env) (key : Firth.Interpreter.PrimKey) : Option (String × Scheme) :=
+  [key.render, key.surfaceName].findSome? fun name => (env.primitive name).map (name, ·)
+
 /-- The scheme's effect at a call: fresh rows, types and usages for the ones
 it quantifies, which the values at the call then decide. -/
 private def instantiate (scheme : Scheme) : InferM (Effect × Substitution) := do
@@ -921,11 +927,11 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
               | _ => throw diagnostic
           let state ← get
           pure (resolveStack state effect.output)
-  | .prim key => match env.primitive key.surfaceName with
+  | .prim key => match primitiveOf env key with
       | none => failAt "firth.name.unknown-primitive" span current
-      | some scheme => do
+      | some (name, scheme) => do
           let (effect, into) ← instantiate scheme
-          recordSite key.surfaceName true scheme into span
+          recordSite name true scheme into span
           unifyWhole "firth.type.primitive-input-mismatch" span current effect.input current
           let state ← get
           pure (resolveStack state effect.output)

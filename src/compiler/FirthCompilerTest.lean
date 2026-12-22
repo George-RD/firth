@@ -410,6 +410,18 @@ private def directAdmissionTests : IO Unit := do
           (" in a quotation", dropped (quotation (atom depth)))] do
         expectContains s!"{name}{place} at a type {depth} deep" input
           "\"compile_error\":{\"code\":\"firth.compile.type-too-deep\",\"word\":\"deep\","
+  -- Depth is the report only where nothing else is wrong with the spelling, and
+  -- only once the request's envelope is right.
+  for name in ["seq.zap[" ++ spelled 40 ++ "]", "eq[" ++ "".pushn '(' 40 ++ "]", "eq[" ++ spelled 40] do
+    expectContains s!"{name}" (dropped ("{\"kind\":\"prim\",\"name\":\"" ++ name ++ "\"}"))
+      "\"code\":\"firth.compile.unknown-primitive\""
+  for (member, wrong, message) in [
+      ("\"gamma_version\":\"0.14\"", "\"gamma_version\":\"0.13\"", "request: unsupported gamma version"),
+      ("\"target_version\":\"0.1\"", "\"target_version\":\"0.2\"", "request: unsupported target version"),
+      ("\"gamma_version\"", "\"other\":0,\"gamma_version\"", "unknown member")] do
+    match Compile.runRequest ((dropped (key 40)).replace member wrong) with
+    | .ok output => fail s!"a too deep key hid a wrong envelope ({wrong}): {output}"
+    | .error error => if !error.contains message then fail s!"expected {message}, got {error}"
 
 /-- The target runner takes no value the VM would refuse. -/
 private def targetValueTests : IO Unit := do
