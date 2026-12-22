@@ -122,12 +122,24 @@ def main : IO Unit := do
   expectContains "fuel trap"
     (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":7}}]" 0)
     "\"trap\":\"fuel-exhausted\""
+  -- A step that faults needs fuel like any other: a budget spent just before
+  -- it is `fuel-exhausted`, with the same stack and cost, and one more unit
+  -- reaches the fault. A finished program needs no fuel.
+  for (name, atoms, before, code) in [
+      ("an overflow", "{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":9223372036854775807}},{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":1}},{\"kind\":\"prim\",\"name\":\"+\"}", 2, "primitive-fault"),
+      ("a zero divisor", "{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":7}},{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":0}},{\"kind\":\"prim\",\"name\":\"div\"}", 2, "primitive-fault"),
+      ("a stack underflow", "{\"kind\":\"drop\"}", 0, "stack-fault")] do
+    for (fuel, trap) in [(before, "fuel-exhausted"), (before + 1, code)] do
+      expectContains s!"{name} on {fuel} steps" (validRequest ("[" ++ atoms ++ "]") fuel)
+        s!"\"cost\":\{\"steps\":{before},\"total\":{before}},\"trap\":\"{trap}\""
+  expectContains "a finished program needs no fuel" (validRequest "[]" 0) "\"status\":\"success\""
   expectError "malformed JSON" "{"
   expectError "unchecked kernel"
     "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.12\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.12\",\"fuel\":1}"
   -- Gamma 0.9 ran on unbounded integers; a request for it is refused rather
-  -- than run under the checked registry (`dec.int64-arithmetic`).
-  for version in ["0.9", "0.13"] do
+  -- than run under the checked registry (`dec.int64-arithmetic`). So is one for
+  -- any other registry than this one, older or newer.
+  for version in ["0.9", "0.10", "0.11", "0.13"] do
     expectRefused s!"unsupported Gamma {version}"
       ("{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"" ++
         version ++ "\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"" ++
@@ -163,6 +175,10 @@ def main : IO Unit := do
     (request (prim "seq-int.len" |> fun atom => "[" ++ atom ++ "]")
       "[{\"kind\":\"literal\",\"literal\":{\"type\":\"seq-int\",\"value\":[7,8,9]}}]")
     ("\"status\":\"success\",\"stack\":[" ++ int "3" ++ "]")
+  expectContains "a Boolean sequence length is an Int"
+    (request ("[" ++ prim "seq-bool.len" ++ "]")
+      "[{\"kind\":\"literal\",\"literal\":{\"type\":\"seq-bool\",\"value\":[true,false]}}]")
+    ("\"status\":\"success\",\"stack\":[" ++ int "2" ++ "]")
   -- Integer literals and starting values outside the range are refused, as
   -- the compiler and the target request check refuse them; the bounds
   -- themselves are accepted.

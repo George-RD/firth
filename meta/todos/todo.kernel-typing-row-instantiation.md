@@ -95,8 +95,9 @@ criterion. The todo stays open: the last criterion is for its own PR.
   dictionary), `inc_over_world_typed` (a linear `World` beneath the
   arguments) and `twice_called_deeper` (a word whose signature holds a
   quotation type, called under a deeper stack). The planted ill-typed programs `true 1 prim addInt`,
-  `true 1 prim +`, `make-world dup` and `true inc` are refuted by proofs
-  (`trueOneAddInt_untyped`, `trueOnePlus_untyped`, `makeWorldDup_untyped`,
+  `true 1 prim +`, `make-world dup` (since `dec.world-primitives`,
+  `prim ioReadAll drop dup`) and `true inc` are refuted by proofs
+  (`trueOneAddInt_untyped`, `trueOnePlus_untyped`, `worldDup_untyped`,
   `trueInc_untyped`). The (QUOTE) reading is settled by
   `dec.kernel-row-instantiation` and written into the specification's
   (QUOTE) as "for any Σ'".

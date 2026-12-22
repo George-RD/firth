@@ -686,7 +686,8 @@ the reference has no answer, it does this:
   leads nowhere gives `false`. A file without write permission gives `false`.
 - That replacement has costs. The new file belongs to whoever runs the
   program; where that changes the owner or the group, the set-user-ID and
-  set-group-ID bits are dropped. Other hard links to the old file keep the old
+  set-group-ID bits are dropped. (The system may drop them in other cases too,
+  as it does when an unprivileged user writes to such a file.) Other hard links to the old file keep the old
   contents. Access control lists and extended attributes are lost. A file that
   may be written in a directory that may not gives `false`. Nothing is forced
   to the disk (`fsync`), so a crash of the system can lose the new contents. A

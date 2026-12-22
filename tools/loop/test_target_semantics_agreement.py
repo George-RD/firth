@@ -226,6 +226,23 @@ class LiveAgreement(unittest.TestCase):
         self.assertEqual(done.stdout, "")
         self.assertIn("body_digest", done.stderr)
 
+    def test_the_runner_refuses_every_other_registry(self) -> None:
+        import subprocess
+        for field, versions, reason in (
+                ("request", ("0.10", "0.11", "0.13"), "unsupported gamma version"),
+                ("image", (10, 11, 13), "unsupported target registry version")):
+            for version in versions:
+                request = {"request_id": "p", "gamma_version": "0.12", "fuel": 10,
+                           "initial_stack": [], "image": {"image_version": 1, "gamma_version": 12},
+                           "target_program": {"format_version": 1, "entry": "w", "words": []}}
+                (request if field == "request" else request["image"])["gamma_version"] = version
+                done = subprocess.run([str(BINARIES[0])], input=json.dumps(request), text=True,
+                                      capture_output=True, check=False,
+                                      timeout=gate.ADAPTER_TIMEOUT_SECONDS)
+                with self.subTest(field=field, version=version):
+                    self.assertEqual(done.returncode, 1)
+                    self.assertIn(f"{field}.gamma_version: {reason}", done.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

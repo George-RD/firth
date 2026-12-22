@@ -376,10 +376,6 @@ fn a_standard_stream_open_in_the_wrong_mode_is_a_host_error() {
         message.starts_with("firth: host-error on standard output: "),
         "{message}"
     );
-    let output = command(&["--smoke"])
-        .stdout(read_only())
-        .output_with_stdout();
-    assert_eq!(output.status.code(), Some(69));
 
     let err = scratch.image(
         PLAIN,

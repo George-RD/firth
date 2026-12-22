@@ -415,3 +415,20 @@ fn vm_run_accepts_a_request_exactly_at_the_fuel_bound_and_refuses_the_next() {
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
+
+/// Bytes a descriptor refuses are not reported as written. The other tests
+/// give the command a pipe.
+#[cfg(unix)]
+#[test]
+fn an_answer_no_one_can_write_is_a_tool_failure() {
+    let scratch = Scratch::new("read-only-output");
+    let image = scratch.write("smoke.image", &firth_vm::smoke_image());
+    for args in [&["--smoke"][..], &["run", &image]] {
+        let status = Command::new(env!("CARGO_BIN_EXE_firth-vm"))
+            .args(args)
+            .stdout(std::fs::File::open(&image).expect("a file open for reading"))
+            .status()
+            .expect("CLI starts");
+        assert_eq!(status.code(), Some(69), "{args:?}");
+    }
+}

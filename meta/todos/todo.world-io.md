@@ -94,6 +94,16 @@ The work lands in five stages; this todo stays open until the last.
   `docs/firth-agent-guide.md` must then say that a reported stack shows
   `World` as `world` (it says the token is not an observable value) and list
   `host-error` among the traps.
+  IO-4 must also fix the order of usages in `gammaErasure`
+  (`ElaborateAdapter.lean`). `stackUsages` and `schemeUsages` list a
+  primitive's usages bottom first, but erasure (`applySignature`) and the
+  signatures of words read them top first. No primitive a source program can
+  name today mixes linear and `many` values, so nothing shows it yet. Every
+  I/O primitive with an argument or a result beside the `World` does: after
+  `prim io.read-line` erasure would take the flag for the linear value and
+  the `World` for a `many` one. The type checker reads the order correctly.
+  The test: a program that uses `ioReadLine`'s flag and passes its `World`
+  on is accepted, and fails with the order as it is now.
 - IO-5, open: the differential comparison on scripted worlds. It should
   generate typed programs only: on an ill-typed one that copies, drops or
   hides a `World`, the reference carries on and the VM traps.

@@ -65,15 +65,14 @@ fn answer(text: &str, status: u8) -> u8 {
 }
 
 /// `std::io::stdout` would report bytes as written that a descriptor open
-/// only for reading refused.
-#[cfg(feature = "std")]
+/// only for reading refused, so on Unix the descriptor itself is written.
 fn write_output(bytes: &[u8]) -> std::io::Result<()> {
-    let mut output = firth_vm::standard_stream(firth_vm::Stream::Out)?;
-    output.write_all(bytes).and_then(|()| output.flush())
-}
-
-#[cfg(not(feature = "std"))]
-fn write_output(bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    let mut output = {
+        use std::os::fd::AsFd;
+        File::from(std::io::stdout().as_fd().try_clone_to_owned()?)
+    };
+    #[cfg(not(unix))]
     let mut output = std::io::stdout().lock();
     output.write_all(bytes).and_then(|()| output.flush())
 }
