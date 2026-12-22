@@ -1531,7 +1531,7 @@ private def NonWord : Item → Prop
 unused locals sitting on top of it. -/
 def itemSpan : Item → Span
   | .literal _ span | .word _ span | .atom _ span | .primitive _ span
-  | .quotation _ span | .locals _ _ span => span
+  | .quotation _ span | .locals _ _ span | .matchOn _ _ _ span => span
 
 def takesValues : Item → Bool
   | .atom .. | .word .. | .primitive .. => true
@@ -2171,6 +2171,8 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                 program := bodyRun.program
                 final := bodyRun.final
                 evidence := .locals uniqueEq binding.evidence bodyRun.evidence }
+      -- Name resolution wrote every match as the kernel's `if`s.
+      | .matchOn _ _ _ span => .error (.unsupportedAtom "match" span)
 
     | .localBody items slots visible after => match items with
       | [] =>
@@ -2187,6 +2189,7 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
               (slots.head?.getD { id := 0, name := "local", usage := .many, origin := emptySpan })
           .error (.untrackedStack unused.name unused.origin state.lostAt)
       | item :: rest => match item with
+        | .matchOn _ _ _ span => .error (.unsupportedAtom "match" span)
         | .word name localSpan =>
           if activeEq : slots.any (fun slot => slot.name == name) || visible.contains name then
             if untrackedEq : state.untracked = true then .error (.untrackedStack name localSpan state.lostAt) else

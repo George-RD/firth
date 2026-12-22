@@ -1,3 +1,4 @@
+import agent.Firth.Agent.DataDiagnostics
 import agent.Firth.Agent.DiagnosticEnvelope
 import agent.Firth.Agent.WorldPrimitives
 import elaborator.Firth.Parser
@@ -154,7 +155,11 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
           if error.code == "firth.syntax.unexpected-eof" then s!"The input ends here{expected}."
           else s!"This is not valid here ({(lastSegment error.code).replace "-" " "}){expected}."
     (message, definitionShape)
-  let (message, hint) := match error.code with
+  let written := error.actual.getD "name"
+  let generatedNote := if (written.splitOn ".").any (·.front.isUpper) then
+      "A record `R` declares `R` and the words `R.pack`, `R.unpack`, and `R.f` and `R.set-f` for each field `f`; a variant `V` declares `V` and `V.c` for each case `c`. " else ""
+  let (message, hint) := if let some explanation := declarationExplanation error then explanation else
+    match error.code with
     | "firth.name.unresolved" =>
         match error.actual, error.effectInputs ++ error.effectOutputs with
         | some name, _ :: _ =>
@@ -194,6 +199,9 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
           s!"A `locals` block takes one value off the stack for each name, the last name from the top, so the names must follow the stack effect's inputs from left to right.{plainFix}{String.join reachingFix}{String.join uncheckedFix} Swapping values with `swap` would not help, because the names are what is wrong.")
     | "firth.name.not-exported" =>
         let file := error.files.head?.getD "the imported file"
+        if ((written.splitOn ".").getLastD "").front.isUpper then
+          (s!"The type {actual} is declared in `{file}`, which does not export it.",
+            s!"A file that imports `{file}` can name only the types it exports. Write `export {error.expected.getD written};` there, which exports the type's operations too.") else
         (s!"{actual} is defined in `{file}`, which does not export it.",
           s!"A file offers only the words its `export` declarations list to the files that import it. Add the word to one in `{file}`, as in `export {error.expected.getD (error.actual.getD "name")};`, or use a word it exports.")
     | "firth.name.import-not-found" =>
@@ -220,7 +228,7 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
         match error.files with
         | [] =>
             (s!"{actual} is defined more than once in this file. A program has one word, and one vocabulary, of each name.",
-              "Rename one of the definitions, or delete the one you do not want. Words of the same name in different vocabularies are allowed, since each gets its vocabulary's prefix.")
+              generatedNote ++ "Rename one of the definitions, or delete the one you do not want. Words of the same name in different vocabularies are allowed, since each gets its vocabulary's prefix.")
         | [other] =>
             (s!"{actual} is also defined in `{other}`, which this file imports. A program has one word of each name, whichever file defines it.",
               s!"Rename one of the two words, or put one file's words in a vocabulary (`vocab name \{ ... }`), which gives them the keys `name.{error.actual.getD "word"}`.")
@@ -241,7 +249,10 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
           "Pass values to an operation by pushing them in the order it takes them, with no grouping: write `n 1 prim +`, not `(n 1 prim +)`, and `xs i 1 prim + f`, not `xs (i 1 prim +) f`. To keep code to run later, quote it with `[ ... ]`. A comment is written `(* ... *)`, or `\\` to the end of the line.")
     | "firth.syntax.definition-ended-early" =>
         let opened := if error.expected == some "]" then "a quotation opened with `[`"
-          else "a `locals` body opened with `{`"
+          else if error.listed.isEmpty then "a `locals` body opened with `{`"
+          else "a `match` opened with `{`"
+        let closers := if error.listed.isEmpty then "`]` for a quotation and `}` for a `locals` body, as in `... ] if };`"
+          else "`]` for a quotation and `}` for a `match` or a `locals` body, as in `... ] };`"
         let hint := match error.closedBy with
           -- The brackets after this `;` already close what it left open.
           | some (closer, span, .delete) =>
@@ -251,7 +262,7 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
           | some (closer, span, .endAfterBody) =>
               s!"A `;` in a word's body always ends the word. The brackets after this `;` close everything still open, up to the `{closer}` on line {span.start.line}, and the body goes on after it with no `;` to end the word, so delete this `;` and end the word with `;` after its last item."
           | none =>
-              s!"A `;` in a word's body always ends the word. Close each open bracket first, innermost first: `]` for a quotation and `}` for a `locals` body, as in `... ] if };`. Here the next one to close is `{(error.expected.getD "]")}`."
+              s!"A `;` in a word's body always ends the word. Close each open bracket first, innermost first: {closers}. Here the next one to close is `{(error.expected.getD "]")}`."
         (s!"`;` ends the definition here, but {opened} is still open.", hint)
     | "firth.syntax.invalid-item" =>
         (s!"{error.actual.map (s!"`{·}`") |>.getD "This"} cannot start an item in a word's body.", definitionShape)
@@ -1363,6 +1374,12 @@ private def typeArgumentExplanation (inWord : String) (fault : TypeArgumentFault
   let inWord := if fault.via.isEmpty then inWord else ""
   match fault.reason with
   | .undetermined =>
+      let segments := fault.callee.splitOn "."
+      let owner := ".".intercalate segments.dropLast
+      -- An operation of a declared type, as `Option.none`.
+      if ((owner.splitOn ".").getLastD "").front.isUpper then
+        (s!"Nothing here says which type the {name} of {callee}{inWord} is.",
+          s!"It is read from the values around the call. Make the value in a word whose stack effect declares its type, as in `(forall ρ; ρ -- ρ x:{owner} ...)`, with each argument written out.") else
       (s!"{callee}{inWord} is generic, and nothing here says which type its {name} is.",
         s!"The types of a generic word are read from the values it is given. Here {name} is only in the type of a quotation that takes or leaves any type, as `[ drop ]` does. Put the code in a word that declares the type, as in `: ignore (forall ρ; ρ x:Int -- ρ) drop;`, and pass `[ ignore ]`.")
   | .conflicting first second other =>
@@ -1387,7 +1404,7 @@ private def typeArgumentExplanation (inWord : String) (fault : TypeArgumentFault
           "A type variable stands for a type of data or for `World`. Write a word that declares this type instead.")
       else
         (s!"{callee}{inWord} would have {type} for its {name}, which makes `{renderType used}`, and that is not a type.{path}",
-          "A sequence holds `Int` or `Bool`.")
+          "The argument of a type is data: `Int`, `Bool`, `Text`, a sequence, a record or a variant. A sequence holds `Int`, `Bool`, a record or a variant.")
   | .growing =>
       (s!"{callee}{inWord} is called with {type} for its {name}, on a path that leads back to the same word, so each turn would need the word at a larger type, without end.",
         s!"When a generic word calls itself, directly or through others, each type it passes on must be one of its own type variables alone or a type without any.")
@@ -1466,7 +1483,7 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"`if`{inWord} needs a Bool condition under its two quotations, but the stack before it is {before}.",
         "Write `condition [ then-branch ] [ else-branch ] if`, where the condition is Bool, for example from `prim <` or `prim =`.")
   | "firth.type.unknown-type", _, _ =>
-      let types := s!"The types a stack effect can declare are {listing ((sourceTypes.take 5).map (s!"`{·}`"))}, and {listing ((sourceTypes.drop 5).map (s!"`{·}`"))} for effects. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`. A word for any type binds a type variable, one capital letter with digits after it if any, as in `(forall ρ T; ρ x:T -- ρ y:T)`, and may declare `Seq T`."
+      let types := s!"The types a stack effect can declare are {listing ((sourceTypes.take 5).map (s!"`{·}`"))}, and {listing ((sourceTypes.drop 5).map (s!"`{·}`"))} for effects. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`. A word for any type binds a type variable, one capital letter with digits after it if any, as in `(forall ρ T; ρ x:T -- ρ y:T)`, and may declare `Seq T`. A `record` or `variant` that this file declares, or that a file it imports exports, is a type by its name."
       let place := match diagnostic.word with
         | some word => s!" in the stack effect of `{word}`"
         | none => ""
@@ -1474,7 +1491,14 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       | some .bareSeq =>
           (s!"`{at_}`{place} needs its element type.", s!"Write `Seq Int` or `Seq Bool`. {types}")
       -- `Seq` is the one constructor that takes an argument.
-      | some .notAdmitted | some .wrongArity =>
+      | some reason@(.notAdmitted) | some reason@(.wrongArity) =>
+          if !at_.startsWith "Seq" then
+            if reason matches .wrongArity then
+              (s!"`{at_}`{place} is not a type: `{(at_.splitOn " ").headD at_}` takes another number of arguments.",
+                "Write one type for each parameter its declaration has. An argument that has arguments goes in parentheses, as in `Option (Seq Int)`.")
+            else (s!"`{at_}`{place} is not a type: its argument is not data.",
+              "The world and quotations cannot be held in a record or variant, or be the argument of one. Pass them on the stack beside it.")
+          else
           (s!"`{at_}`{place} is not a type: a sequence holds `Int` or `Bool`.", types)
       | some .unknownName | none => (s!"`{at_}`{place} is not a type.", types)
   | "firth.type.unbound-type-variable", _, _ =>
@@ -1486,6 +1510,9 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
   | "firth.type.instance-limit", _, _ =>
       (s!"The program needs more than {Firth.Elaborator.maxInstances} instances of its generic words, and the call of `{at_}`{inWord} asks for one too many.",
         "Each choice of types, and of a `^linear` quotation or not, is an instance. Use fewer different types, or fewer `^linear` parameters in one word.")
+  | "firth.type.type-nesting", _, _ =>
+      (s!"The type `{at_}`{inWord} is used at arguments nested more than {Firth.Elaborator.maxTypeNesting} deep.",
+        "Declare a record or variant for an inner part of the type, which counts as one name.")
   | "firth.type.expected-quotation", _, _ =>
       (s!"`{at_}`{inWord} needs a quotation, but the stack before it is {before}.",
         "Put a `[ ... ]` quotation where the operation expects one.")
@@ -1719,11 +1746,29 @@ private def withAssumes (word : String) (callees edits : List String) (envelope 
       | _ => envelope
   | _ => envelope
 
+/-- A match the type checker refused, said of its arms. -/
+private def matchEnvelope (context : EmissionContext) (word : String)
+    (fault : Firth.Elaborator.MatchFault) : Envelope :=
+  let (message, hint) := matchExplanation word fault
+  envelope context {
+    code := fault.code
+    severity := "error"
+    messageKey := messageKey fault.code
+    messageParams := .mkObj ([("type", .str fault.type)] ++
+      (fault.arm.map fun arm => ("name", .str arm)).toList ++
+      (if word.isEmpty then [] else [("word", .str word)]) ++
+      [("message", .str message), ("hint", .str hint)])
+    location := locationFromSpan context.source fault.primary
+    cause := { kind := "type-checking" }
+    expectedStack := none
+    actualStack := none }
+
 private def pipelineDiagnosticEnvelope (context : EmissionContext) :
     Firth.Elaborator.PipelineDiagnostic → Envelope
   | .parse error => parserEnvelope context error
   | .erasure word error => erasureEnvelope context error word
   | .stackEffect diagnostic => stackEffectEnvelope context diagnostic
+  | .matched word fault => matchEnvelope context word fault
   | .unchecked word callee span => uncheckedEnvelope context word callee span
   | .assumes word callees edits inner => withAssumes word callees edits (pipelineDiagnosticEnvelope context inner)
 
@@ -1985,7 +2030,7 @@ def elaborateSources (context : EmissionContext) (root : Firth.Elaborator.Source
     Except (List Envelope) (List (Firth.Elaborator.Source × Firth.Elaborator.CheckedProgram)) :=
   let contextFor (source : Firth.Elaborator.Source) : EmissionContext :=
     if source.path == root.path then context else { context with source := .path source.path }
-  let check (source : Firth.Elaborator.Source) (imported : List Firth.Elaborator.ImportedWord) :
+  let check (source : Firth.Elaborator.Source) (imported : Firth.Elaborator.ImportedNames) :
       Except (List Envelope) Firth.Elaborator.CheckedProgram :=
     match elaboratePipeline (contextFor source) source.text { config with imported } with
     | .success program => .ok program

@@ -3,6 +3,8 @@ import elaborator.Firth.Names
 import elaborator.Firth.Erasure
 import elaborator.Firth.StackEffect
 import elaborator.Firth.Account
+import elaborator.Firth.Declarations
+import Std.Data.HashMap
 
 namespace Firth.Elaborator
 
@@ -23,18 +25,32 @@ structure CheckedWord where
   boundary : Span := emptySpan
   deriving Repr, BEq
 
+/-- A declared type at the types a program uses it at: a `TypeDecl` of the
+kernel (`dec.declared-data`). `name` is its canonical name, `Tree(Int)`, and
+each field has the spelling of its type, `Seq(@Tree(Int))`. -/
+structure TypeInstance where
+  name : String
+  cases : List (String × List (String × String))
+  deriving Repr, BEq
+
 /-- The checked words of a file. As `elaborateWith` leaves it, `words` holds
 the generic words too, each checked once for every type; `monomorphise` moves
-those to `generic` and puts their instances in their place. -/
+those to `generic` and puts their instances in their place. `types` are the
+types the file declares, and `instances`, which `monomorphise` fills, each of
+those at each choice of arguments the program reaches. -/
 structure CheckedProgram where
   words : List CheckedWord
   generic : List CheckedWord := []
+  types : List DeclaredType := []
+  instances : List TypeInstance := []
   deriving Repr, BEq
 
 inductive PipelineDiagnostic where
   | parse (error : ParseError)
   | erasure (word : String) (error : ErasureError)
   | stackEffect (diagnostic : StackEffect.Diagnostic)
+  /-- A `match` in `word` that the checker refused. -/
+  | matched (word : String) (fault : MatchFault)
   /-- `word` was not type-checked: at `span` it calls `callee`, whose
   declared effect is not a type scheme, so there is nothing to check the
   call against. -/
@@ -55,6 +71,12 @@ structure ImportedWord where
   exported : Bool
   source : String
 
+/-- What a file's direct imports give it: their words, and their types with
+those these are made of. -/
+structure ImportedNames where
+  words : List ImportedWord := []
+  types : List ImportedType := []
+
 structure PipelineConfig where
   erasureEnv : EffectEnv := {}
   typingEnv : Env := { literal := defaultLiteralType, typeInfo := some sourceTypeTable }
@@ -67,11 +89,15 @@ structure PipelineConfig where
   /-- Whether a hint's edit is applied and checked before it is offered
   (`withCallAccount`, `checkLocalsEdits`). -/
   checkEdits : Bool := true
-  /-- The words of the files this file imports directly
-  (`dec.multi-file-imports`). Their declared effects join the environments
-  for the exported ones; the rest only let a reference to one be reported
-  as not exported. -/
-  imported : List ImportedWord := []
+  /-- The words and types of the files this file imports directly
+  (`dec.multi-file-imports`). The declared effects of the exported words join
+  the environments; the rest only let a reference to one be reported as not
+  exported. -/
+  imported : ImportedNames := {}
+  /-- The declared types the file can hold, its own and those of its imports,
+  and the words they generate. Filled by `elaborateWith`. -/
+  types : List DeclaredType := []
+  generated : List WordDefinition := []
 
 inductive ElaborationResult where
   | success (program : CheckedProgram)
@@ -127,25 +153,45 @@ define outside the program stay external, and the imported words are
 candidates as `resolveEach` says, so a word an import does not export is
 never resolved through the environment. -/
 private def resolveFile (config : PipelineConfig) (declarations : List Declaration) :
-    Except ParseError (List (WordDefinition × Option ParseError) × Option ParseError) :=
-  resolveEach declarations
-    (fun name => (config.erasureEnv.word name).isSome && !config.imported.any (·.name == name))
-    (config.imported.map fun word => { name := word.name, exported := word.exported, source := word.source })
+    Except ParseError (List (WordDefinition × Option ParseError) × Option ParseError) := do
+  let (words, stop) ← resolveEach declarations
+    (fun name => (config.erasureEnv.word name).isSome && !config.imported.words.any (·.name == name) &&
+      !config.generated.any (·.name == name))
+    (config.imported.words.map fun word => { name := word.name, exported := word.exported, source := word.source })
+    config.imported.types
+  -- Each `match` is written as the `if`s it means before anything else reads
+  -- the body.
+  pure (words.map fun
+    | (word, none) => match writeMatches config.types word.body with
+        | .ok (body, matches_) => ({ word with body, matches_ }, none)
+        | .error error => (word, some error)
+    | refused => refused, stop)
 
-/-- `config` with the declared effects of the words its imports export in
-its environments, for erasure and for typing. -/
-private def withImportedEffects (config : PipelineConfig) : PipelineConfig :=
-  let exported := config.imported.filter (·.exported)
+/-- `config` with the types the file declares, `own`, and those its imports
+bring; and with the declared effects of the words its imports export, and of
+the operations the types generate, in its environments, for erasure and for
+typing. -/
+private def withDeclarations (config : PipelineConfig) (own : List DeclaredType) : PipelineConfig :=
+  let types := own ++ config.imported.types.map (·.type)
+  let generated := types.flatMap generatedWords
+  let effects := (config.imported.words.filter (·.exported)).map (fun word => (word.name, word.effect)) ++
+    generated.map fun word => (word.name, word.effect)
+  let known : Std.HashMap String (Signature × Option Scheme) := effects.foldl (init := {})
+    fun known (name, effect) =>
+      if known.contains name then known
+      else known.insert name (signatureOfEffect effect, (schemeOfEffect effect).toOption)
   { config with
+    types, generated
     erasureEnv := { config.erasureEnv with
       word := fun name =>
-        match exported.find? (·.name == name) with
-        | some word => some (signatureOfEffect word.effect)
+        match known.get? name with
+        | some (signature, _) => some signature
         | none => config.erasureEnv.word name }
     typingEnv := { config.typingEnv with
+      typeInfo := config.typingEnv.typeInfo.map (typeTable · types)
       word := fun name =>
-        match exported.find? (·.name == name) with
-        | some word => (schemeOfEffect word.effect).toOption
+        match known.get? name with
+        | some (_, scheme) => scheme
         | none => config.typingEnv.word name } }
 
 /-- Source refinement annotations are not checked: nothing translates them
@@ -166,7 +212,7 @@ only: it never changes what is accepted. -/
 private def accountFor (config : PipelineConfig) (source : String)
     (words : List WordDefinition) (span : Span) : Option IfAccount :=
   Account.ofIf {
-    words
+    words := words ++ config.generated
     primitive := fun name => (config.typingEnv.primitive name).bind Account.primitiveShape
     external := fun name => (config.erasureEnv.word name).bind fun signature =>
       if !signature.rowPreserving then none else some
@@ -197,6 +243,7 @@ def PipelineDiagnostic.span? : PipelineDiagnostic → Option Span
   | .parse error => some error.primary
   | .erasure _ error => some (erasureSpan error)
   | .stackEffect diagnostic => some diagnostic.primary
+  | .matched _ fault => some fault.primary
   | .unchecked _ _ span => some span
   | .assumes _ _ _ inner => inner.span?
 
@@ -206,6 +253,9 @@ private def PipelineDiagnostic.stage : PipelineDiagnostic → Nat
   | .parse _ | .unchecked .. => 0
   | .erasure .. => 1
   | .stackEffect _ => 2
+  | .matched _ fault => match fault.reason with
+      | .depth .. => 1
+      | _ => 2
   | .assumes _ _ _ inner => inner.stage
 
 /-- The end of the `locals` block that binds the name at `span`, if one in
@@ -270,7 +320,7 @@ private def withFirstMisfed (config : PipelineConfig) (source : String)
     let name ← diagnostic.word
     let word ← words.find? fun (word : WordDefinition) => word.name == name
     let account ← Account.firstMisfed {
-      words
+      words := words ++ config.generated
       primitive := fun name => (config.typingEnv.primitive name).bind Account.primitiveShape
       external := fun name => (config.erasureEnv.word name).bind fun signature =>
         if !signature.rowPreserving then none else some
@@ -467,7 +517,7 @@ private def withCallAccount (config : PipelineConfig) (source : String)
       if diagnostic.code != "firth.type.word-input-mismatch" &&
           diagnostic.code != "firth.type.primitive-input-mismatch" then .stackEffect diagnostic else
       let account := Account.ofCall {
-        words
+        words := words ++ config.generated
         primitive := fun name => (config.typingEnv.primitive name).bind Account.primitiveShape
         external := fun name => (config.erasureEnv.word name).bind fun signature =>
           if !signature.rowPreserving then none else some
@@ -587,6 +637,7 @@ private def checkCallEdit (config : PipelineConfig) (source : String) (word : Wo
 its span and the locals bound around it. -/
 private partial def leafItems (bound : List String) : List Item → List (Item × Span × List String)
   | [] => []
+  | .matchOn .. :: rest => leafItems bound rest
   | .quotation inner _ :: rest => leafItems bound inner ++ leafItems bound rest
   | .locals names inner _ :: rest =>
       leafItems (names.map (·.name) ++ bound) inner ++ leafItems bound rest
@@ -599,6 +650,7 @@ private partial def leafItems (bound : List String) : List Item → List (Item �
 `locals` blocks as well as the items inside them. -/
 private partial def everyItem : List Item → List (Item × Span)
   | [] => []
+  | item@(.matchOn _ _ _ span) :: rest => (item, span) :: everyItem rest
   | item@(.quotation inner span) :: rest => (item, span) :: everyItem inner ++ everyItem rest
   | item@(.locals _ inner span) :: rest => (item, span) :: everyItem inner ++ everyItem rest
   | item@(.literal _ span) :: rest => (item, span) :: everyItem rest
@@ -606,6 +658,7 @@ private partial def everyItem : List Item → List (Item × Span)
   | item@(.atom _ span) :: rest => (item, span) :: everyItem rest
   | item@(.primitive _ span) :: rest => (item, span) :: everyItem rest
 
+mutual
 /-- An item without its spans: two edited bodies with the same shapes are
 the same program, whatever their spacing and comments. -/
 private partial def itemShape : Item → String
@@ -616,6 +669,11 @@ private partial def itemShape : Item → String
   | .quotation inner _ => "[ " ++ " ".intercalate (inner.map itemShape) ++ " ]"
   | .locals names inner _ =>
       "locals { " ++ " ".intercalate (names.map (·.name)) ++ " } { " ++ " ".intercalate (inner.map itemShape) ++ " }"
+  | .matchOn type arms _ _ => s!"m {type.name} \{ " ++ " ".intercalate (arms.map armShape) ++ " }"
+
+private partial def armShape (arm : LocatedName × List Item × Span × Span) : String :=
+  arm.1.name ++ " [ " ++ " ".intercalate (arm.2.1.map itemShape) ++ " ]"
+end
 
 /-- The definition that starts at byte `start`, in a vocabulary or not. -/
 private partial def wordAt (start : Nat) : List Declaration → Option WordDefinition
@@ -911,7 +969,7 @@ private def withShortCall (config : PipelineConfig) (source : String)
       | none => .stackEffect diagnostic
   | .erasure name (.effectUnderflow operation span none short) =>
       let account := Account.ofShortCall {
-        words
+        words := words ++ config.generated
         primitive := fun name => (config.typingEnv.primitive name).bind Account.primitiveShape
         external := fun name => (config.erasureEnv.word name).bind fun signature =>
           if !signature.rowPreserving then none else some
@@ -1338,6 +1396,9 @@ private def checkWord (config : PipelineConfig) (source : String)
   match unknownType typing word.effect with
   | some diagnostic => .refused [.stackEffect (namedUnknownType word diagnostic)]
   | none =>
+  match declaredSuffix config.types word.effect with
+  | some error => .refused [.parse error]
+  | none =>
   match resolution with
   | some error => .refused [.parse error]
   | none =>
@@ -1355,7 +1416,9 @@ private def checkWord (config : PipelineConfig) (source : String)
   | some (callee, span), .ok _ => .skipped callee span
   | none, _ =>
   match erase env word.effect word.body with
-  | .error error => .refused [withShortCall config source words word
+  | .error error =>
+      if let some fault := matchErasureFault word.matches_ error then .refused [.matched word.name fault] else
+      .refused [withShortCall config source words word
       (withBranchEdit config source (withAccount config source words (.erasure word.name error)))]
   | .ok erased =>
   match schemeIn typing word.effect with
@@ -1364,6 +1427,7 @@ private def checkWord (config : PipelineConfig) (source : String)
   match checkSites typing declared erased.program word.effect.span with
   | .error diagnostic =>
       let diagnostic := withFirstMisfed config source words { diagnostic with word := some word.name }
+      if let some fault := matchTypeFault word.matches_ diagnostic then .refused [.matched word.name fault] else
       .refused [withShortCall config source words word (withConditionEdit config source words word (withExtraValue config source word (withCallAccount config source words
         (withBranchEdit config source (withAccount config source words (.stackEffect diagnostic))))))]
   | .ok found =>
@@ -1458,13 +1522,19 @@ one error per word, so a mistake is reported where it is made and not again
 at every later operation it upsets. A word that calls one whose declared
 effect is no type scheme is not type-checked, and is reported as unchecked. -/
 def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResult :=
-  let config := withImportedEffects config
   match parse source with
   | .failure errors => .failure (errors.map PipelineDiagnostic.parse)
   | .success file =>
+      let (own, misnamed) := resolveTypes file.declarations config.imported.types
+      let config := withDeclarations config own
+      -- A declaration that is no type is reported before any word is
+      -- checked: what a word does with its values depends on it.
+      let refusedTypes := if !misnamed.isEmpty then misnamed else
+        checkTypes (config.typingEnv.typeInfo.getD fun _ => none) config.types own
       match resolveFile config file.declarations with
       | .error error => .failure [.parse error]
       | .ok (resolved, stop) =>
+          if !refusedTypes.isEmpty then .failure (refusedTypes.map PipelineDiagnostic.parse) else
           let words := resolved.map (·.1)
           let written := collectWords file.declarations
           -- Every word's declared effect, those after a bad `use` included:
@@ -1553,15 +1623,15 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
             | .checked word => some word
             | _ => none)
           let tail := growing ++ (stop.map PipelineDiagnostic.parse).toList ++
-            (checkExports file.declarations).map PipelineDiagnostic.parse
+            (checkExports file.declarations config.imported.types).map PipelineDiagnostic.parse
           if !(errors ++ tail).isEmpty then .failure (errors ++ tail)
-          else if words.isEmpty then
+          else if words.isEmpty && own.isEmpty then
             .failure [.parse { code := "firth.elaboration.empty-program"
                                primary := file.span, cause := .validation }]
           else
             .success { words := outcomes.filterMap fun
               | .checked word => some word
-              | _ => none }
+              | _ => none, types := own }
 
 def elaborate (source : String) : ElaborationResult := elaborateWith {} source
 

@@ -77,6 +77,9 @@ structure ParseError where
   `firth.name.import-failed`, and the files around the cycle, starting and
   ending with this one, for `firth.name.import-cycle`. Empty otherwise. -/
   files : List String := []
+  /-- Names the report lists: the cases a `match` leaves out, or the fields
+  or cases a type has where the source names another. Empty otherwise. -/
+  listed : List String := []
   deriving Repr, BEq
 
 structure Located (α : Type) where
@@ -132,6 +135,12 @@ inductive Item where
   | primitive (name : String) (span : Span)
   | quotation (items : List Item) (span : Span)
   | locals (names : List LocatedName) (items : List Item) (span : Span)
+  /-- `V match { c [ body ] ... }`. Each arm is its case's name, its body
+  with the span of the body's brackets, and the span of the whole arm. Name
+  resolution makes it the kernel's `if`s (`Declarations.lean`), so nothing
+  after that meets one. `keyword` runs from the type's name to `match`. -/
+  | matchOn (type : LocatedName) (arms : List (LocatedName × List Item × Span × Span))
+      (keyword span : Span)
   deriving Repr, BEq, Nonempty
 
 structure UseDecl where
@@ -147,10 +156,48 @@ structure ImportDecl where
   span : Span
   deriving Repr, BEq
 
+/-- A `match` in a body that has been written as `if`s: its type, where
+`V match` is written, and each arm's case and place, in the order the type
+declares its cases. For reports. -/
+structure MatchInfo where
+  type : String
+  keyword : Span
+  span : Span
+  arms : List (String × Span)
+  deriving Repr, BEq
+
 structure WordDefinition where
   name : String
   effect : StackEffect
   body : List Item
+  span : Span
+  /-- The matches of the body, once name resolution has written them out. -/
+  matches_ : List MatchInfo := []
+  deriving Repr, BEq
+
+inductive TypeKind where
+  | record | variant
+  deriving Repr, BEq
+
+/-- How the source writes a kind of type. -/
+def TypeKind.keyword : TypeKind → String
+  | .record => "record"
+  | .variant => "variant"
+
+/-- A field of a record, which always has a type, or a case of a variant,
+which has one when it has a payload. -/
+structure MemberDecl where
+  name : LocatedName
+  type : Option TypeExpr
+  deriving Repr, BEq
+
+/-- `record Name A B { f:Type ... }` or `variant Name A { c:Type d ... }`
+(`dec.typed-records-and-variants`). -/
+structure TypeDecl where
+  kind : TypeKind
+  name : LocatedName
+  params : List LocatedName
+  members : List MemberDecl
   span : Span
   deriving Repr, BEq
 
@@ -160,6 +207,7 @@ inductive Declaration where
   | «export» (names : List LocatedName) (span : Span)
   | use (decl : UseDecl)
   | word (decl : WordDefinition)
+  | type (decl : TypeDecl)
   | vocabulary (name : String) (declarations : List Declaration) (span : Span)
   deriving Repr, BEq
 
@@ -222,6 +270,8 @@ private def isRowName (s : String) : Bool :=
 private def reserved (s : String) : Bool :=
   ["true", "false", "many", "linear", "forall", "vocab", "use", "as", "import", "export", "locals", "prim",
    "dup", "drop", "swap", "pick", "roll", "dip", "call", "compose", "quote", "if"].contains s
+/-- Whether `name` is a word of the language, which no definition can have. -/
+def reservedWord (name : String) : Bool := reserved name
 private def validWordName (s : String) : Bool := isWordName s && !reserved s
 
 private def validQualifiedName (s : String) : Bool :=
@@ -842,17 +892,26 @@ whether a `;` then ends the word before the next declaration or the end of
 the input, whether nothing follows that bracket, or whether the body goes on. -/
 private def closesAll (tokens : Array Token) (start : Nat) (pending : List String) :
     Option (String × Span × EarlyEndFix) :=
+  -- A declaration's keyword. `record` and `variant` are ordinary names in a
+  -- body, so they count only with a type's name and a brace after them.
+  let startsDeclaration (i : Nat) : Bool :=
+    match (tokens[i]?.map (·.kind) : Option TokenKind) with
+    | some (.symbol ":") => true
+    | some (.identifier name) =>
+        ["use", "vocab", "import", "export"].contains name ||
+          (["record", "variant"].contains name &&
+            match (((tokens.toList.drop (i + 1)).dropWhile (·.kind matches .identifier _)).map (·.kind) : List TokenKind) with
+            | .symbol "{" :: .identifier _ :: _ => tokens[i + 1]?.any (·.kind matches .identifier _)
+            | _ => false)
+    | _ => false
   let atDeclarationEnd (i : Nat) : Bool :=
     match tokens[i]? with
     | none => true
     -- A `}` here closes the enclosing vocabulary.
-    | some t => t.kind == .symbol ":" || t.kind == .symbol "}" || t.kind == .identifier "use"
-        || t.kind == .identifier "vocab" || t.kind == .identifier "import" || t.kind == .identifier "export"
+    | some t => t.kind == .symbol "}" || startsDeclaration i
   -- A `;` ends the word only outside every bracket opened after the closer.
   let ended (i : Nat) : Bool :=
-    let rest := (tokens.toList.drop i).takeWhile fun t =>
-      t.kind != .symbol ":" && t.kind != .identifier "use" && t.kind != .identifier "vocab"
-        && t.kind != .identifier "import" && t.kind != .identifier "export"
+    let rest := ((tokens.toList.zipIdx.drop i).takeWhile fun (_, j) => !startsDeclaration j).map (·.1)
     -- A closer at depth 0 leaves the word's scope (a vocabulary's `}`), so no
     -- `;` after it can end the word.
     let step (state : Nat × Bool × Bool) (t : Token) : Nat × Bool × Bool :=
@@ -886,6 +945,28 @@ private def closesAll (tokens : Array Token) (start : Nat) (pending : List Strin
         | _ => go fuel (i + 1) nested pending
   go (tokens.size - start) start [] pending
 
+/-- Whether the tokens from `p` are `{` and something no sequence literal
+starts with: where `match` comes before it, the arms of a match. -/
+private def opensArms (p : Parser) : Bool :=
+  (current p).any (isSymbol "{") && match current (bump p) with
+    | some t => !isSymbol "}" t && (literalOf t.kind).isNone
+    | none => false
+
+/-- Whether what follows a `match` that names no type is a match as other
+languages write it, `match x { ... }` or `match x with | ...`, and not the
+call of a word named `match`: names, literals and parentheses, and then arms
+or a symbol no item starts with. -/
+private partial def matchBeforeValue (p : Parser) (first : Bool := true) : Bool :=
+  match current p with
+  | some t => match t.kind with
+    | .identifier name =>
+        !(["locals", "prim"].contains name) && matchBeforeValue (bump p) false
+    | .integer _ | .string _ | .character _ | .symbol "(" | .symbol ")" => matchBeforeValue (bump p) false
+    | .symbol "{" => !first && opensArms p
+    | .symbol "|" | .symbol "=" => true
+    | _ => false
+  | none => false
+
 mutual
 /-- `outer` lists the closers of the brackets around this one, innermost
 first, ending with the definition's `;`. -/
@@ -911,13 +992,60 @@ private partial def parseItem (p : Parser) (outer : List String := []) : Except 
       | .symbol "[" => parseItems (bump p) "]" outer |>.map (fun (xs, after, close) => (.quotation xs (mkSpan t.span.start close.stop), after))
       | .identifier "prim" => parsePrimitiveName (bump p) |>.map (fun (n, s, after) => (.primitive n (mkSpan t.span.start s.stop), after))
       | .identifier "locals" => parseLocals p t outer
+      | .identifier "match" =>
+          if opensArms (bump p) then .error (err "firth.syntax.match-without-type" t.span .grammar)
+          else if matchBeforeValue (bump p) then .error (err "firth.syntax.match-before-value" t.span .grammar)
+          else .ok (.word "match" t.span, bump p)
       | .symbol "{" => parseSequence p t
       | .identifier name => if name ∈ ["dup", "drop", "swap", "dip", "call", "compose", "quote", "if"] then .ok ((.atom name t.span), bump p) else
-          parseName p true |>.map (fun (n, s, after) => (.word n s, after))
+          parseName p true >>= fun (n, s, after) => match current after with
+            | some next =>
+                if next.kind == .identifier "match" && opensArms (bump after) then
+                  parseArms (bump (bump after)) { name := n, span := s } (mkSpan s.start next.span.stop) outer []
+                else if n.front.isUpper && opensArms after then
+                  .error (err "firth.syntax.record-literal" (mkSpan s.start next.span.stop) .grammar none (some n))
+                else .ok (.word n s, after)
+            | none => .ok (.word n s, after)
       -- Parentheses only enclose a stack effect.
       | .symbol "(" | .symbol ")" => .error (err "firth.syntax.parenthesis-in-body" t.span .grammar none (some (kindText t.kind)))
       | .symbol text => .error (err "firth.syntax.invalid-item" t.span .grammar none (some text))
       | _ => .error (err "firth.syntax.invalid-item" t.span .grammar)
+/-- The arms of a match after its `{`, up to its `}`: each a case and the
+body to run for it, in brackets. -/
+private partial def parseArms (p : Parser) (type : LocatedName) (keyword : Span) (outer : List String)
+    (arms : List (LocatedName × List Item × Span × Span)) : Except ParseError (Item × Parser) :=
+  match current p with
+  | none => expected p "}"
+  | some t => match t.kind with
+    | .symbol "}" =>
+        .ok (.matchOn type arms.reverse keyword (mkSpan keyword.start t.span.stop), bump p)
+    | .symbol "_" => .error (err "firth.syntax.wildcard-arm" t.span .grammar none (some type.name))
+    | .symbol ";" => .error { err "firth.syntax.definition-ended-early" t.span .delimiter (some "}") (some ";") with
+        closedBy := closesAll p.tokens (p.index + 1) (("}" :: outer).filter (· != ";")), listed := ["match"] }
+    | .symbol "," | .symbol "|" =>
+        .error (err "firth.syntax.arm-separator" t.span .grammar none (some (kindText t.kind)))
+    | .identifier name =>
+        let arm : LocatedName := { name, span := t.span }
+        if name.contains '.' then
+          .error (err "firth.syntax.qualified-case" t.span .validation
+            (some ((name.splitOn ".").getLastD name)) (some name)) else
+        match current (bump p) with
+        | some next => match next.kind with
+          | .symbol "[" =>
+              parseItems (bump (bump p)) "]" ("}" :: outer) >>= fun (body, after, close) =>
+                parseArms after type keyword outer
+                  ((arm, body, mkSpan next.span.start close.stop, mkSpan t.span.start close.stop) :: arms)
+          -- `some(v) => ...` and `some v -> ...`, as other languages bind a
+          -- payload, and `some => ...`.
+          | .symbol "(" | .identifier _ =>
+              .error (err "firth.syntax.arm-binding" (mkSpan t.span.start next.span.stop) .grammar none (some name))
+          | .symbol other =>
+              .error (err "firth.syntax.arm-body" next.span .grammar none (some other) |> fun e => { e with listed := [name] })
+          | _ => .error (err "firth.syntax.arm-body" next.span .grammar none (some (kindText next.kind)) |>
+              fun e => { e with listed := [name] })
+        | none => expected (bump p) "["
+    | other => .error (err "firth.syntax.malformed-match" t.span .grammar (some "case [ body ]") (some (kindText other)))
+
 /-- `{ 1 2 3 }` or `{ true false }`: every element a literal of one type. An
 empty sequence has no element type here; it is written `prim seq-int.empty`. -/
 private partial def parseSequence (p : Parser) (start : Token) : Except ParseError (Item × Parser) :=
@@ -969,6 +1097,76 @@ private partial def parseExportNames (p : Parser) (acc : List LocatedName) :
       else parseName p true >>= fun (n, s, after) => parseExportNames after ({ name := n, span := s } :: acc)
   | none => expected p ";"
 
+/-- The parameters of a type declaration, up to its `{`. -/
+private partial def parseTypeParams (p : Parser) (type : LocatedName) (acc : List LocatedName) :
+    Except ParseError (List LocatedName × Parser) :=
+  match current p with
+  | some t => match t.kind with
+    | .symbol "{" => .ok (acc.reverse, bump p)
+    | .identifier name =>
+        if !isTypeVariable name then
+          .error (err "firth.syntax.invalid-type-parameter" t.span .validation (some type.name) (some name))
+        else if acc.any (·.name == name) then
+          .error (err "firth.type.duplicate-type-parameter" t.span .validation (some type.name) (some name))
+        else parseTypeParams (bump p) type ({ name, span := t.span } :: acc)
+    | other => .error (err "firth.syntax.malformed-type-declaration" t.span .grammar (some "{") (some (kindText other)))
+  | none => expected p "{"
+
+/-- The names of the types a program does not declare. A case written
+beside one of them, as in `variant Shape { circle Int }`, was meant to have
+it as its payload. -/
+private def builtInTypes : List String :=
+  ["Int", "Bool", "Seq", "Unit", "Text", "World", "Handle", "Bytes"]
+
+/-- The members of a type declaration, up to its `}`. -/
+private partial def parseMembers (p : Parser) (kind : TypeKind) (type : LocatedName)
+    (params : List String) (acc : List MemberDecl) : Except ParseError (List MemberDecl × Parser × Span) :=
+  let separator (t : Token) (text : String) : Except ParseError (List MemberDecl × Parser × Span) :=
+    .error (err "firth.syntax.member-separator" t.span .grammar (some kind.keyword) (some text))
+  match current p with
+  | none => expected p "}"
+  | some t => match t.kind with
+    | .symbol "}" => .ok (acc.reverse, bump p, t.span)
+    | .symbol "," | .symbol ";" | .symbol "|" => separator t (kindText t.kind)
+    | .identifier name =>
+        if !isWordName name then
+          .error (err "firth.syntax.invalid-name" t.span .validation (some (if kind == .record then "field name" else "case name")) (some name))
+        else
+        let member (type : Option TypeExpr) : MemberDecl := { name := { name, span := t.span }, type }
+        match current (bump p) with
+        | some colon =>
+            if isSymbol ":" colon then
+              parseType [] (bump (bump p)) >>= fun (written, after) =>
+                parseMembers after kind type params (member (some written) :: acc)
+            else if kind == .record then
+              .error (err "firth.syntax.field-without-type" t.span .grammar none (some name))
+            else if isSymbol "(" colon || isSymbol "{" colon || isSymbol "[" colon then
+              .error (err "firth.syntax.malformed-payload" (mkSpan t.span.start colon.span.stop) .grammar none (some name))
+            else if builtInTypes.contains name || params.contains name then
+              .error (err "firth.syntax.malformed-payload" t.span .grammar
+                ((acc.head?.filter (·.type.isNone)).map (·.name.name)) (some name))
+            else parseMembers (bump p) kind type params (member none :: acc)
+        | none => expected (bump p) "}"
+    | other => .error (err "firth.syntax.malformed-type-declaration" t.span .grammar
+        (some (if kind == .record then "a field, as in `id:Int`" else "a case, as in `some:Int` or `none`"))
+        (some (kindText other)))
+
+/-- A `record` or `variant` declaration from its keyword, at `t`. -/
+private def parseTypeDecl (p : Parser) (t : Token) (kind : TypeKind) : Except ParseError (TypeDecl × Parser) :=
+  takeIdent (bump p) >>= fun (name, span, q) =>
+    if !isWordName name then
+      .error (err "firth.syntax.invalid-name" span .validation (some "type name") (some name))
+    else if !name.front.isUpper then
+      .error (err "firth.type.type-name-case" span .validation
+        (some (name.capitalize)) (some name))
+    else if builtInTypes.contains name || isTypeVariable name then
+      .error (err "firth.type.reserved-type-name" span .validation (some kind.keyword) (some name))
+    else
+      let type : LocatedName := { name, span }
+      parseTypeParams q type [] >>= fun (params, r) =>
+        parseMembers r kind type (params.map (·.name)) [] |>.map fun (members, after, close) =>
+          ({ kind, name := type, params, members, span := mkSpan t.span.start close.stop }, after)
+
 /-- `importsOpen` is whether an `import` may still come here: only at the top
 level, before any other declaration. -/
 private partial def parseDeclarations (p : Parser) (closing : Option String) (importsOpen : Bool := false) :
@@ -994,6 +1192,12 @@ private partial def parseDeclarations (p : Parser) (closing : Option String) (im
     | .identifier "vocab" => if closing.isSome then .error (err "firth.syntax.nested-vocabulary" t.span .validation)
         else parseName (bump p) false >>= fun (n, ns, p1) => takeSymbol p1 "{" >>= fun p2 => parseDeclarations p2 (some "}") >>= fun (ds, p3, close) => parseDeclarations p3 closing |>.map (fun (outer, r, outerClose) => (.vocabulary n ds (mkSpan t.span.start (close.map (·.stop) |>.getD ns.stop)) :: outer, r, outerClose))
     | .symbol ":" => parseName (bump p) false >>= fun (n, _, p1) => parseStackEffect p1 >>= fun (effect, p2) => parseItems p2 ";" >>= fun (body, p3, close) => parseDeclarations p3 closing |>.map (fun (ds, r, outerClose) => (.word { name := n, effect, body, span := mkSpan t.span.start close.stop } :: ds, r, outerClose))
+    | .identifier "record" => parseTypeDecl p t .record >>= fun (decl, p1) =>
+        parseDeclarations p1 closing |>.map fun (ds, r, close) => (.type decl :: ds, r, close)
+    | .identifier "variant" => parseTypeDecl p t .variant >>= fun (decl, p1) =>
+        parseDeclarations p1 closing |>.map fun (ds, r, close) => (.type decl :: ds, r, close)
+    | .identifier name => .error (err "firth.syntax.invalid-declaration" t.span .grammar none
+        (if ["struct", "type", "enum", "data", "union", "fn", "def", "let"].contains name then some name else none))
     | _ => .error (err "firth.syntax.invalid-declaration" t.span .grammar)
 
 /-- The first name written with a `_` touching it, as in `white_took` or

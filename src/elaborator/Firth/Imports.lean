@@ -126,8 +126,9 @@ private def collisions (loaded : List LoadedFile) : List (String × List ParseEr
   let step (done : List (String × List (String × String)) × List (String × List ParseError))
       (file : LoadedFile) :=
     let (closures, errors) := done
-    let own := match file.declarations with
-      | some declarations => collectWords declarations
+    let own : List (String × Span) := match file.declarations with
+      | some declarations => (collectWords declarations).map (fun word => (word.name, word.span)) ++
+          typeKeys declarations
       | none => []
     let (brought, found) := file.imports.foldl (init := (([] : List (String × String)), ([] : List ParseError)))
       fun (brought, found) (decl, path) =>
@@ -139,24 +140,49 @@ private def collisions (loaded : List LoadedFile) : List (String × List ParseEr
               else (brought, found ++ [{ code := "firth.name.duplicate-canonical", primary := decl.span
                                          actual := some key, cause := .validation, files := [other, source] }])
           | none => (brought ++ [(key, source)], found)
-    let found := found ++ own.filterMap fun word =>
-      (brought.find? (·.1 == word.name)).map fun (_, other) =>
-        { code := "firth.name.duplicate-canonical", primary := word.span, actual := some word.name
+    let found := found ++ own.filterMap fun (key, span) =>
+      (brought.find? (·.1 == key)).map fun (_, other) =>
+        { code := "firth.name.duplicate-canonical", primary := span, actual := some key
           cause := .validation, files := [other] }
-    let fresh := own.filter fun word => !brought.any (·.1 == word.name)
-    (closures ++ [(file.source.path, brought ++ fresh.map (·.name, file.source.path))],
+    let fresh := own.filter fun (key, _) => !brought.any (·.1 == key)
+    (closures ++ [(file.source.path, brought ++ fresh.map fun (key, _) => (key, file.source.path))],
       errors ++ [(file.source.path, found)])
   (loaded.foldl step ([], [])).2
 
-/-- The words of a loaded file as its importers see them. -/
-def importedWords (file : LoadedFile) : List ImportedWord :=
+/-- What a loaded file gives the files that import it, where `imported` is
+what its own imports give it. Its words come with their stack effects, whose
+types have their canonical keys. Its types come with every type they are made
+of, those of other files included, which an importer can hold and pass on but
+not name; the ones the file lists in an `export`, its own or imported, can be
+named. -/
+def interfaceOf (file : LoadedFile) (imported : ImportedNames) : ImportedNames :=
   match file.declarations with
-  | none => []
+  | none => {}
   | some declarations =>
       let exported := (exportedNames declarations).map (·.name)
-      (collectWords declarations).map fun word =>
-        { name := word.name, effect := word.effect, exported := exported.contains word.name
-          source := file.source.path }
+      let words : List WordDefinition := match resolveEach declarations (fun _ => true)
+          (imported.words.map fun word => { name := word.name, exported := word.exported, source := word.source })
+          imported.types with
+        | .ok (words, _) => words.map (·.1)
+        | .error _ => []
+      { words := words.map fun word =>
+          { name := word.name, effect := word.effect, exported := exported.contains word.name
+            source := file.source.path }
+        types := ((resolveTypes declarations imported.types).1.map fun type =>
+            { type, exported := exported.contains type.key, via := file.source.path, source := file.source.path }) ++
+          imported.types.map fun type =>
+            { type with exported := type.exported && exported.contains type.type.key, via := file.source.path } }
+
+/-- What several files give a file that imports them all. A type two of them
+bring is one type, which can be named when either exports it. -/
+def joinInterfaces (interfaces : List ImportedNames) : ImportedNames :=
+  { words := interfaces.flatMap (·.words)
+    types := (interfaces.flatMap (·.types)).foldl (init := []) fun types type =>
+      match types.find? (·.type.key == type.type.key) with
+      | none => types ++ [type]
+      | some earlier =>
+          if earlier.exported || !type.exported then types
+          else types.map fun other => if other.type.key == type.type.key then type else other }
 
 /-- Checks a program file by file in load order. `check` checks one file
 against the words of its direct imports, as `elaborateWith` does, and
@@ -166,27 +192,28 @@ even for collisions, and is refused with `firth.name.import-failed` at each
 such import; a file whose program holds a key twice is refused with the
 collision. Every other file is checked. The program is accepted with each file's checked words, in load
 order, when every file is. -/
-def elaborateProgram {α : Type} (check : Source → List ImportedWord → Except (List α) CheckedProgram)
+def elaborateProgram {α : Type} (check : Source → ImportedNames → Except (List α) CheckedProgram)
     (report : Source → ParseError → α) (root : Source) (files : List Source) :
     Except (List α) (List (Source × CheckedProgram)) :=
   let loaded := loadProgram root files
   let clashes := collisions loaded
-  let outcomes := loaded.foldl (init := ([] : List (Source × Except (List α) CheckedProgram)))
-    fun outcomes file =>
+  let (outcomes, _) := loaded.foldl
+    (init := (([] : List (Source × Except (List α) CheckedProgram)), ([] : List (String × ImportedNames))))
+    fun (outcomes, interfaces) file =>
       let clash := ((clashes.find? (·.1 == file.source.path)).map (·.2)).getD []
       let refused := file.imports.filter fun (_, path) =>
         outcomes.any fun (source, outcome) => source.path == path && outcome matches .error _
+      let imported := joinInterfaces (file.imports.filterMap fun (_, path) => interfaces.lookup path)
       let outcome : Except (List α) CheckedProgram :=
         if !file.errors.isEmpty then .error ((file.errors ++ clash).map (report file.source))
         else if !refused.isEmpty then
           .error (refused.map fun (decl, path) => report file.source
             (importError "firth.name.import-failed" decl [path]))
         else if !clash.isEmpty then .error (clash.map (report file.source))
-        else
-          let imported := file.imports.flatMap fun (_, path) =>
-            ((loaded.find? (·.source.path == path)).map importedWords).getD []
-          check file.source imported
-      outcomes ++ [(file.source, outcome)]
+        else check file.source imported
+      -- Only the interface of a file that was accepted is read.
+      (outcomes ++ [(file.source, outcome)], interfaces ++ [(file.source.path,
+        if outcome matches .ok _ then interfaceOf file imported else {})])
   match outcomes.flatMap (fun (_, outcome) => match outcome with | .error diagnostics => diagnostics | .ok _ => []) with
   | [] => .ok (outcomes.filterMap fun (source, outcome) => match outcome with
       | .ok program => some (source, program)

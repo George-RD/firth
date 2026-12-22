@@ -261,8 +261,18 @@ def literalType : Firth.Elaborator.Literal → Option AType
 
 private def resultLabels (operation : String) (names : List String) : List String :=
   match names with
-  | [_] => [s!"the result of {operation}"]
+  -- What an arm of a match starts with (`payloadWord`).
+  | [_] => if operation.endsWith "#value`" then
+      [s!"the payload of `{((operation.splitOn "#").headD "").splitOn "." |>.getLastD ""}`"]
+    else [s!"the result of {operation}"]
   | _ => names.map (s!"the output `{·}` of {operation}")
+
+/-- What the `if` at `span` leaves: a match is `if`s by now, each at one of
+its arms. -/
+private def resultOfIf (context : Context) (span : Span) : String :=
+  match context.words.findSome? fun word => word.matches_.find? fun info => info.arms.any (·.2 == span) with
+  | some info => s!"the result of `{info.type} match`"
+  | none => "the result of an `if`"
 
 private def ownValues (walk : Walk) : List String :=
   (walk.stack.takeWhile (·.own)).reverse.map (·.label)
@@ -559,7 +569,7 @@ mutual
                                     -- Two results of an `if` look alike
                                     -- but may stand for different locals.
                                     stands := if onTrue.stands == onFalse.stands then onTrue.stands else none }
-                    else { label := "the result of an `if`", own := onTrue.own,
+                    else { label := resultOfIf context span, own := onTrue.own,
                            type := if onTrue.type == onFalse.type then onTrue.type else none
                            stands := if source onTrue == source onFalse then source onTrue else none }
                   -- A reach both paths still trust is trusted merged.
@@ -584,6 +594,8 @@ mutual
               | _, _ => .lost
         | _ => .lost
     | .atom _ _ => .lost
+    -- Written out as `if`s before a walk starts.
+    | .matchOn .. => .lost
 end
 
 /-- The account of the `if` starting at `context.target` in `word`, if the

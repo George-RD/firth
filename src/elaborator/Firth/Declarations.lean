@@ -1,0 +1,440 @@
+import elaborator.Firth.Names
+import elaborator.Firth.StackEffect
+
+/-!
+# Records, variants and `match`
+
+What a type declaration means to the checker (`dec.typed-records-and-variants`,
+`dec.declared-data`):
+
+- `checkTypes` refuses a declaration that is no type;
+- `generatedWords` gives the operations it generates, as words with stack
+  effects, so names, erasure and the checker treat a call of `Item.qty` as
+  they treat a call of any word;
+- `typeTable` lets a stack effect name it;
+- `writeMatches` writes a `match` as the `if`s it means, before erasure, and
+  records which `if` belongs to which arm (`MatchInfo`), so that
+  `matchFault` can say of an error at one of them what the author wrote.
+
+`DataLowering.lean` then writes the operations as the kernel's primitives.
+-/
+
+namespace Firth.Elaborator
+
+open Firth.Elaborator.StackEffect
+
+/-! ## Types in stack effects -/
+
+/-- The types whose values are no data: a field, a payload or an argument of
+a declared type may not have one. -/
+def effectTypes : List String := ["World", "Handle", "Bytes"]
+
+/-- `base` with the declared types, each taking as many arguments as its
+declaration has parameters, all of them data, and with `Seq` of one. -/
+def typeTable (base : String → Option TypeInfo) (types : List DeclaredType) :
+    String → Option TypeInfo := fun name =>
+  let isDeclared (name : String) := types.any (·.key == name)
+  match types.find? (·.key == name) with
+  | some type => some {
+      arity := type.params.length
+      admits := fun arguments => arguments.all fun
+        | .con head _ _ => !effectTypes.contains head
+        | .quotation .. => false
+        | .var _ | .mvar .. => true }
+  | none => (base name).map fun info =>
+      if name != "Seq" then info else
+        { info with admits := fun arguments => info.admits arguments ||
+            match arguments with
+            | [.con head _ _] => isDeclared head
+            | _ => false }
+
+/-- Whether a declared type is part of `tree`, outside a quotation's type. -/
+private partial def namesDeclared (types : List DeclaredType) : TypeTree → Bool
+  | .name name _ => types.any (·.key == name)
+  | .app head _ args _ => types.any (·.key == head) || args.any (namesDeclared types)
+  | .quotation .. => false
+
+/-- A usage or a refinement written on a declared type, or on a sequence of
+one, in a stack effect. Such a value may always be copied and dropped, so a
+usage has nothing to say. -/
+partial def declaredSuffix (types : List DeclaredType) (effect : StackEffect) : Option ParseError :=
+  let report (code : String) (tree : TypeTree) (primary : Span) : ParseError :=
+    { code, primary, actual := some tree.render, cause := .validation }
+  let rec inTree : TypeTree → Option ParseError
+    | .quotation input output _ => (input ++ output).findSome? fun
+        | .value _ type usage span =>
+            if namesDeclared types type && (usage == .linear || span.stop != type.span.stop) then
+              some (report "firth.type.composite-usage" type { start := type.span.stop, stop := span.stop })
+            else inTree type
+        | .row .. => none
+    | _ => none
+  (effect.input ++ effect.output).findSome? fun
+    | .value _ type _ =>
+        if !namesDeclared types type.tree then inTree type.tree
+        else match type.refinements with
+          | refinement :: _ => some (report "firth.syntax.refinement-in-type" type.tree refinement.span)
+          | [] =>
+              if type.span.stop != type.tree.span.stop then
+                some (report "firth.type.composite-usage" type.tree
+                  { start := type.tree.span.stop, stop := type.span.stop })
+              else none
+    | .row .. => none
+
+/-! ## Declarations -/
+
+/-- The checker's type for a field. -/
+def fieldType (type : TypeExpr) : AType := typeOfTree type.tree .many
+
+/-- What `type`'s cases hold when its parameters stand for `arguments`. -/
+def DeclaredType.casesAt (type : DeclaredType) (arguments : List AType) :
+    List (String × List (String × AType)) :=
+  let into : Substitution := { types := type.params.zip arguments }
+  type.cases.map fun «case» =>
+    (case.name.name, case.fields.map fun (name, written) => (name.name, into.type (fieldType written)))
+
+/-- The declared types in a type, each applied to its arguments, itself
+first. -/
+partial def declaredIn (types : List DeclaredType) : AType → List (DeclaredType × List AType)
+  | .con name args _ =>
+      ((types.find? (·.key == name)).map (·, args)).toList ++ args.flatMap (declaredIn types)
+  | .quotation input output _ =>
+      ((stackValues input).1 ++ (stackValues output).1).flatMap (declaredIn types)
+  | .var _ | .mvar .. => []
+
+/-- Every declared type that a value of one of `start` may hold, `start`
+included, in the order they are met. It is finite: `checkTypes` refuses a
+type that recurses at ever larger arguments. Only the first `limit` are
+found. -/
+partial def reachableTypes (types : List DeclaredType) (start : List (DeclaredType × List AType))
+    (limit : Nat := 4096) : List (DeclaredType × List AType) :=
+  let rec go (found : Nat) (seen : List (String × List AType)) (done : List (DeclaredType × List AType)) :
+      List (DeclaredType × List AType) → List (DeclaredType × List AType)
+    | [] => done.reverse
+    | (type, args) :: rest =>
+        if seen.contains (type.key, args) then go found seen done rest else
+        if found ≥ limit then done.reverse else
+        let held := (type.casesAt args).flatMap fun (_, fields) =>
+          fields.flatMap fun (_, held) => declaredIn types held
+        go (found + 1) ((type.key, args) :: seen) ((type, args) :: done) (held ++ rest)
+  go 0 [] [] start
+
+/-- The declared types with a finite value, among `reached`: the least set
+with each type that has a case whose every field is of such a type, or of one
+that is not declared (a sequence may be empty). -/
+private def inhabited (types : List DeclaredType) (reached : List (DeclaredType × List AType)) :
+    List (String × List AType) :=
+  let step (known : List (String × List AType)) : List (String × List AType) :=
+    (reached.filter fun (type, args) => (type.casesAt args).any fun (_, fields) =>
+      fields.all fun (_, field) => match field with
+        | .con name args _ => !types.any (·.key == name) || known.contains (name, args)
+        | _ => true).map fun (type, args) => (type.key, args)
+  (List.range (reached.length + 1)).foldl (fun known _ => step known) []
+
+/-- The keys of the declared types that a declaration's fields name, and
+those that these name, and so on. -/
+private def mentions (types : List DeclaredType) (key : String) : List String :=
+  let direct (key : String) : List String :=
+    ((types.find? (·.key == key)).map fun type => type.cases.flatMap fun «case» =>
+      case.fields.flatMap fun (_, field) => (declaredIn types (fieldType field)).map (·.1.key)).getD []
+  let rec go : Nat → List String → List String → List String
+    | 0, seen, _ => seen
+    | fuel + 1, seen, frontier =>
+        let next := (frontier.flatMap direct).eraseDups.filter (!seen.contains ·)
+        if next.isEmpty then seen else go fuel (seen ++ next) next
+  go types.length [] [key]
+
+/-- The parts of a type as written, itself first. -/
+private partial def treeParts : TypeTree → List TypeTree
+  | tree@(.app _ _ args _) => tree :: args.flatMap treeParts
+  | tree => [tree]
+
+/-- What is wrong with the type of a field or payload, if anything. -/
+private def fieldFault (table : String → Option TypeInfo) (type : DeclaredType)
+    (field : LocatedName) (written : TypeExpr) : Option ParseError :=
+  let kind := type.kind.keyword
+  let report (code : String) (primary : Span) (tree : TypeTree) (listed : List String := []) : ParseError :=
+    { code, primary, actual := some tree.render, expected := some kind, cause := .validation, listed }
+  let parts := treeParts written.tree
+  if let some refinement := written.refinements.head? then
+    some (report "firth.syntax.refinement-in-type" refinement.span written.tree) else
+  -- A field that is no data is one whatever its usage.
+  if let some part := parts.find? fun
+      | .quotation .. => true
+      | .name name _ | .app name _ _ _ => effectTypes.contains name then
+    if part == written.tree then some (report "firth.type.non-data-field" written.span part)
+    else some (report "firth.type.non-data-type-argument" part.span part) else
+  if written.usage == .linear then
+    some (report "firth.type.linear-field" written.span written.tree [field.name]) else
+  if let some part := parts.find? fun
+      | .name name _ => isTypeVariable name && !type.params.contains name
+      | _ => false then
+    some { report "firth.type.unknown-type-parameter" part.span part type.params with
+             expected := some type.key } else
+  (unknownPart table written.tree).map fun (part, reason) => match reason with
+    | .wrongArity => typeArity part
+    | _ => report "firth.type.unknown-type" part.span part
+where
+  typeArity (part : TypeTree) : ParseError :=
+    { code := "firth.type.wrong-type-arity", primary := part.span, actual := some part.render
+      cause := .validation
+      expected := (part.head?.bind table).map fun info => toString info.arity }
+
+/-- What is wrong with the types a file declares, `own`, where `types` are
+all it can hold. -/
+def checkTypes (table : String → Option TypeInfo) (types own : List DeclaredType) : List ParseError :=
+  let report (code : String) (primary : Span) (actual : String) (expected : Option String := none)
+      (listed : List String := []) : ParseError :=
+    { code, primary, actual := some actual, expected, cause := .validation, listed }
+  let single := own.flatMap fun type =>
+    let kind := type.kind.keyword
+    let members : List LocatedName := match type.kind with
+      | .record => type.fields.map (·.1)
+      | .variant => type.cases.map (·.name)
+    let size := match type.kind, members with
+      | .record, [] => [report "firth.type.empty-record" type.name.span type.name.name]
+      | .variant, [] => [report "firth.type.too-few-cases" type.name.span type.name.name]
+      | .variant, [only] => [report "firth.type.too-few-cases" type.name.span type.name.name (some only.name)]
+      | _, _ => []
+    let names := (members.foldl (init := (([] : List String), ([] : List ParseError)))
+      fun (seen, errors) name =>
+        if ["pack", "unpack", "seq"].contains name.name || reservedWord name.name ||
+            (type.kind == .record && name.name.startsWith "set-") then
+          (seen, errors ++ [report "firth.type.reserved-field-name" name.span name.name (some kind)])
+        else if seen.contains name.name then
+          (seen, errors ++ [report (if type.kind == .record then "firth.type.duplicate-field"
+            else "firth.type.duplicate-case") name.span name.name (some type.key)])
+        else (name.name :: seen, errors)).2
+    let fields := type.cases.flatMap fun «case» => case.fields.filterMap fun (name, written) =>
+      fieldFault table type (if type.kind == .record then name else case.name) written
+    size ++ names ++ fields
+  if !single.isEmpty then single else
+  -- What a type holds is only followed once every declaration is one.
+  let growing := own.filterMap fun type => type.cases.findSome? fun «case» =>
+    case.fields.findSome? fun (_, written) => (treeParts written.tree).findSome? fun part => do
+      let head ← part.head?
+      if !(head == type.key || (mentions types head).contains type.key) then none else
+      let .con _ args _ := typeOfTree part .many | none
+      if args.any fun argument => argument.hasVariable && !(argument matches .var _) then
+        some (report "firth.type.non-regular-recursive-type" part.span part.render (some type.key))
+      else none
+  if !growing.isEmpty then growing else
+  own.filterMap fun type =>
+    let args := type.params.map AType.var
+    if (inhabited types (reachableTypes types [(type, args)])).contains (type.key, args) then none
+    else some (report "firth.type.uninhabited-type" type.name.span type.name.name (some type.kind.keyword)
+      (type.members))
+
+/-! ## The operations a declaration generates -/
+
+/-- What an operation on a declared type does. -/
+inductive TypeOperation where
+  /-- `R.pack` and `V.c`: a value of a case from its fields. -/
+  | make («case» : Nat)
+  /-- `R.f`, and what an arm of a `match` starts with: a field of a value. -/
+  | get («case» field : Nat)
+  /-- `R.set-f`: the value with a field replaced. -/
+  | put («case» field : Nat)
+  /-- `R.unpack`: every field of a record, in order. -/
+  | unpack
+  /-- What a `match` tests: which case a value is. -/
+  | caseOf
+  deriving Repr, BEq
+
+/-- The word that says which case a value of a type is. No source can write
+it, since a name has no `#`. -/
+def caseWord (key : String) : String := key ++ "#case"
+
+/-- The word that takes the payload out of a value of a case. -/
+def payloadWord (key «case» : String) : String := s!"{key}.{«case»}#value"
+
+/-- The operations a declared type generates, by the words that name them. -/
+def DeclaredType.generated (type : DeclaredType) : List (String × TypeOperation) :=
+  match type.kind with
+  | .record =>
+      (type.key ++ ".pack", .make 0) :: (type.key ++ ".unpack", .unpack) ::
+        type.fields.zipIdx.flatMap fun ((name, _), field) =>
+          [(s!"{type.key}.{name.name}", .get 0 field), (s!"{type.key}.set-{name.name}", .put 0 field)]
+  | .variant =>
+      (caseWord type.key, .caseOf) :: type.cases.zipIdx.flatMap fun («case», index) =>
+        (s!"{type.key}.{case.name.name}", .make index) ::
+          (if case.fields.isEmpty then [] else [(payloadWord type.key case.name.name, .get index 0)])
+
+/-- The type applied to its own parameters, as its operations declare it. -/
+private def DeclaredType.selfTree (type : DeclaredType) : TypeTree :=
+  let span := type.name.span
+  if type.params.isEmpty then .name type.key span
+  else .app type.key span (type.params.map (.name · span)) span
+
+/-- The words a declared type generates, with their stack effects and no
+bodies: `Option.some (forall ρ T; ρ value:T -- ρ option:Option T)`. -/
+def generatedWords (type : DeclaredType) : List WordDefinition :=
+  let span := type.name.span
+  let value (name : String) (tree : TypeTree) : StackItem := .value name { tree, span } span
+  let self := value type.name.name.decapitalize type.selfTree
+  type.generated.map fun (name, operation) =>
+    let fields (index : Nat) : List StackItem := ((type.cases[index]?.map (·.fields)).getD []).map
+      fun (name, written) => value name.name written.tree
+    let (input, output) := match operation with
+      | .make index => (fields index, [self])
+      | .get index field => ([self], (fields index)[field]?.toList)
+      | .put index field => (self :: (fields index)[field]?.toList, [self])
+      | .unpack => ([self], fields 0)
+      | .caseOf => ([self], [value "case" (.name "Int" span)])
+    { name, body := [], span
+      effect := {
+        rowBinders := [{ name := "ρ", span }]
+        typeBinders := type.params.map ({ name := ·, span })
+        rows := ["ρ", "ρ"]
+        input := .row "ρ" span :: input
+        output := .row "ρ" span :: output
+        span } }
+
+/-! ## `match` -/
+
+/-- What is wrong with a `match` before any type is checked: its type is no
+variant, or its arms are not one for each case. -/
+private def armsFault (type : DeclaredType) (written : LocatedName)
+    (arms : List (LocatedName × List Item × Span × Span)) (keyword : Span) : Option ParseError :=
+  let report (code : String) (primary : Span) (actual : String) (listed : List String)
+      (expected : Option String := none) : ParseError :=
+    { code, primary, actual := some actual, expected, cause := .validation, listed }
+  if type.kind == .record then
+    some (report "firth.type.match-not-type" written.span type.key type.operations (some "record")) else
+  let names := arms.map (·.1)
+  let missing := type.members.filter fun name => !names.any (·.name == name)
+  if let some unknown := names.find? (!type.members.contains ·.name) then
+    some (report "firth.type.match-unknown-case" unknown.span unknown.name type.members
+      -- The one case left out is the one it stands for.
+      (match missing with | [only] => some only | _ => none)) else
+  if let some (again, _) := names.zipIdx.find? fun (name, index) =>
+      (names.take index).any (·.name == name.name) then
+    some (report "firth.type.match-duplicate-case" again.span again.name type.members) else
+  if !missing.isEmpty then
+    some (report "firth.type.match-non-exhaustive" keyword type.key missing) else none
+
+/-- The `if`s a `match` means (`dec.declared-data`): the last case declared
+is tested first and the first case is what is left. Each arm runs on the
+value, and takes the payload out of it or drops it.
+
+    dup V#case n prim = [ ARMₙ ] [ dup V#case n-1 prim = … [ ARM₀ ] if ] if
+
+An `if` has the span of the arm that it runs when its test holds, and the
+quotation of the tests after it the span of the next arm; the first test has
+the span of `V match`. So an error at any of them is told apart from the
+others, and from the author's own words. -/
+private def matchItems (type : DeclaredType) (arms : List (DeclaredCase × List Item × Span × Span))
+    (keyword : Span) : List Item :=
+  let enter («case» : DeclaredCase) (span : Span) : Item :=
+    if case.fields.isEmpty then .atom "drop" span else .word (payloadWord type.key case.name.name) span
+  match arms.zipIdx with
+  | [] => []
+  | ((first, body, _, firstSpan), _) :: rest =>
+      let (items, _) := rest.foldl (init := (enter first firstSpan :: body, firstSpan))
+        fun (others, othersSpan) ((«case», body, bodySpan, span), index) =>
+          let test := if index + 1 == arms.length then keyword else span
+          ([.atom "dup" test, .word (caseWord type.key) test,
+            .literal { span := test, value := .integer index } test, .primitive "=" test,
+            .quotation (enter case span :: body) bodySpan, .quotation others othersSpan, .atom "if" span],
+           span)
+      items
+
+/-- `items` with every `match` written as `if`s, and what each was. -/
+partial def writeMatches (types : List DeclaredType) :
+    List Item → Except ParseError (List Item × List MatchInfo)
+  | [] => pure ([], [])
+  | item :: rest => do
+      let (written, found) ← match item with
+        | .quotation body span => do
+            let (body, found) ← writeMatches types body
+            pure ([Item.quotation body span], found)
+        | .locals names body span => do
+            let (body, found) ← writeMatches types body
+            pure ([Item.locals names body span], found)
+        | .matchOn name arms keyword span => do
+            let some type := types.find? (·.key == name.name)
+              | throw { code := "firth.type.match-not-type", primary := name.span
+                        actual := some name.name, cause := .validation }
+            if let some error := armsFault type name arms keyword then throw error
+            let mut found : List MatchInfo := []
+            let mut bodies : List (DeclaredCase × List Item × Span × Span) := []
+            for «case» in type.cases do
+              if let some (_, body, bodySpan, armSpan) := arms.find? (·.1.name == case.name.name) then
+                let (body, inside) ← writeMatches types body
+                found := found ++ inside
+                bodies := bodies ++ [(case, body, bodySpan, armSpan)]
+            pure (matchItems type bodies keyword,
+              { type := type.key, keyword, span
+                arms := bodies.map fun («case», _, _, span) => (case.name.name, span) } :: found)
+        | other => pure ([other], [])
+      let (rest, others) ← writeMatches types rest
+      pure (written ++ rest, found ++ others)
+
+/-- What the checker found wrong with a `match`. -/
+inductive MatchReason where
+  /-- The value is not of the match's type. `none` when there is none. -/
+  | notVariant (actual : Option AType)
+  /-- One arm leaves another stack than the arms `others`, which agree. -/
+  | leaves (others : List String) (this that : AStack)
+  /-- One arm changes the depth of the stack by another number of values than
+  the arms `others` do. The payload is not counted: what each changes is
+  what its body leaves less what it takes from below it. -/
+  | depth (others : List String) (this that : Int)
+  /-- The arms `arms` take a stack that is not there. Each stack has the
+  match's value on top. -/
+  | takes (arms : List String) (needed present : AStack)
+  deriving Repr, BEq
+
+structure MatchFault where
+  type : String
+  /-- The arm the report is at, if it is at one. -/
+  arm : Option String := none
+  reason : MatchReason
+  primary : Span
+  deriving Repr, BEq
+
+def MatchFault.code (fault : MatchFault) : String :=
+  match fault.reason with
+  | .notVariant _ => "firth.type.match-not-variant"
+  | .leaves .. | .depth .. => "firth.type.match-arm-mismatch"
+  | .takes .. => "firth.type.match-arm-input"
+
+/-- The arm whose `if` is at `span`, with its match and the names of the arms
+that `if` runs when its test fails. -/
+private def armAt (matches_ : List MatchInfo) (span : Span) : Option (MatchInfo × String × List String) :=
+  matches_.findSome? fun info => info.arms.zipIdx.findSome? fun ((name, at_), index) =>
+    if at_ == span then some (info, name, (info.arms.take index).map (·.1)) else none
+
+/-- Where the payload is counted, an arm with one leaves it to its body. -/
+private def armDepth (effect : Nat × Nat) : Int := (effect.2 : Int) - (effect.1 : Int) + 1
+
+/-- An erasure error at a part of a `match` the author did not write. -/
+def matchErasureFault (matches_ : List MatchInfo) : ErasureError → Option MatchFault
+  | .branchShape span onTrue onFalse .. => do
+      let (info, arm, others) ← armAt matches_ span
+      some { type := info.type, arm := some arm, primary := span
+             reason := .depth others (armDepth onTrue) (armDepth onFalse) }
+  | .effectUnderflow _ span .. | .missingStackValue span _ | .hiddenLocal _ span => do
+      let info ← matches_.find? (·.keyword == span)
+      some { type := info.type, primary := span, reason := .notVariant none }
+  | _ => none
+
+/-- A checker error at a part of a `match` the author did not write. -/
+def matchTypeFault (matches_ : List MatchInfo) (diagnostic : StackEffect.Diagnostic) : Option MatchFault :=
+  match matches_.find? (·.keyword == diagnostic.primary) with
+  | some info =>
+      let actual := (diagnostic.actual.getD diagnostic.state)
+      let top := match actual with
+        | .snoc _ value => some value
+        | _ => none
+      some { type := info.type, primary := diagnostic.primary, reason := .notVariant top }
+  | none => do
+      let (info, arm, others) ← armAt matches_ diagnostic.primary
+      let fault (reason : MatchReason) : MatchFault :=
+        { type := info.type, arm := some arm, primary := diagnostic.primary, reason }
+      match diagnostic.branchOutputs, diagnostic.branchInput with
+      | some (this, that), _ => some (fault (.leaves others this that))
+      | none, some (onTrue, takes) =>
+          some (fault (.takes (if onTrue then [arm] else others) takes diagnostic.state))
+      | none, none => none
+
+end Firth.Elaborator
