@@ -27,7 +27,7 @@ class ManifestTests(unittest.TestCase):
 
     def test_instances_that_are_not_a_list_of_names_are_refused(self) -> None:
         for bad in ("map[Int,Int]", None, {"map": 1}, [1], ["map[Int,Int]", None]):
-            with self.subTest(bad=bad), self.assertRaisesRegex(SystemExit, "not a list of names"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(SystemExit, "the instances of Programs.GenericSeqs are not a list of names"):
                 self.load(instances=bad)
 
 

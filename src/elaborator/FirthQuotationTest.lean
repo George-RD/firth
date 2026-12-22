@@ -442,6 +442,9 @@ private def runWarningTests : IO Unit := do
         ("locals { a b f } { a b swap swap swap swap swap f call prim + }", ["STACK_JUGGLE"]),
         -- Five values bound by one block, and moved for each use.
         ("7 8 locals { a b f c d } { a b prim + c prim + d prim + a prim - b prim - f call }", ["LOCAL_DEPTH"]),
+        -- A run goes on into a block and past its end.
+        ("locals { a b f } { a b swap swap swap locals { c } { dup drop c prim + } }", ["STACK_JUGGLE"]),
+        ("locals { a b f } { a b locals { c } { c swap swap swap } swap swap prim + }", ["STACK_JUGGLE"]),
         -- Four are allowed, and a word between them starts again.
         ("locals { a b f } { a b swap swap swap swap f call prim + }", []) ] do
     match elaborateWith agentConfig s!": w (forall ρ; ρ a:Int b:Int f:[ x:Int -- y:Int ] -- ρ r:Int) {body} ;" with

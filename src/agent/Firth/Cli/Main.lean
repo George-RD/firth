@@ -55,8 +55,9 @@ check   Checks the program and every file it imports, then compiles every
         stack where it has them. A compiler refusal has no position yet: it
         names the file and word, the message and the code. Warnings do not
         fail the check. A generic word (one with type variables, or a
-        `^linear` quotation parameter) is checked once, for whatever type a
-        caller may choose, and compiled at the types the program uses it at.
+        `^linear` quotation parameter) is checked once, for whatever type
+        or quotation usage a caller may choose, and compiled for each choice
+        the program makes.
         --json prints, compact on one line on stdout, the checker's answer
         (its diagnostic envelopes) or the compiler's answer (its
         compile_error) unchanged, or on success
