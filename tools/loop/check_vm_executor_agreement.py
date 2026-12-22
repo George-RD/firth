@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Run the compiled examples through both VM executors and check them.
 
-The cases come from five sources:
+The cases come from six sources:
 
 - each case of `examples/programs/cases.json`;
+- each case of the `examples/io/*.cases.json` files, whose runs over a scripted
+  world must also leave the state its `expect_world` gives;
 - each case of the `examples/mvp/*.tests.json` files;
 - each MVP application in `tools/loop/mvp_agent_manifest.toml`, with the
   result written in `APPLICATION_RESULTS` below;
@@ -62,6 +64,7 @@ sys.path.insert(0, str(HERE))
 import mvp_agent_gate as gate  # noqa: E402
 
 PROGRAMS = ROOT / "examples" / "programs"
+IO = ROOT / "examples" / "io"
 MVP = ROOT / "examples" / "mvp"
 S5_SPEC = ROOT / "examples" / "s5" / "protocol-handler.spec.toml"
 INVENTORY = ROOT / "examples" / "inventory"
@@ -135,9 +138,15 @@ class Compiler:
         if isinstance(program, gate.GateError):
             raise program
         elaboration, target_program = program
-        initial_stack = gate.initial_values(case["stack"])
-        gate.validate_initial_stack(elaboration, case["entry"], initial_stack)
+        world = {}
+        if "world" in case:
+            # The entry starts with the `World` alone, stated in `world`.
+            initial_stack, world = [], {"world": whole_world(case["world"])}
+        else:
+            initial_stack = gate.initial_values(case["stack"])
+            gate.validate_initial_stack(elaboration, case["entry"], initial_stack)
         return {
+            **world,
             "request_id": "case",
             "target_program": target_program,
             "initial_stack": initial_stack,
@@ -145,6 +154,32 @@ class Compiler:
             "gamma_version": gate.GAMMA_VERSION,
             "fuel": case.get("fuel", gate.FUEL),
         }
+
+
+def whole_world(world: dict[str, Any]) -> dict[str, Any]:
+    """The state a case's `world` starts with (docs/getting-started.md,
+    "Programs with input and output"): a member left out is empty."""
+    return {"stdin": "", "args": [], "files": [], "stdout": "", "stderr": "", **world}
+
+
+def check_world(case: dict[str, Any], production: dict[str, Any]) -> str:
+    """The state and the exit status that `expect_world` gives. A member left
+    out is what a program that does nothing leaves."""
+    expected = dict(case["expect_world"])
+    status = expected.pop("status", 0)
+    if "stdin_rest" in expected:
+        expected["stdin"] = expected.pop("stdin_rest")
+    want = {"states": [{**whole_world(case["world"]), **expected}]}
+    if production["status"] != "success":
+        raise Mismatch(f"expected status {status}, production ended {production['status']}")
+    if gate._canonical(production["world_observation"]) != gate._canonical(want):
+        raise Mismatch(f"expected world {want}, production left {production['world_observation']}")
+    world, *rest = production["stack"] or [None]
+    # A program that returns no status has status 0.
+    if world != {"kind": "world"} or gate._canonical(rest) not in (
+            gate._canonical(gate.initial_values([status])), *(["[]"] if status == 0 else [])):
+        raise Mismatch(f"expected status {status}, production left the stack {production['stack']}")
+    return f"status {status} and the written world"
 
 
 def production_request(request: dict[str, Any]) -> dict[str, Any]:
@@ -180,6 +215,8 @@ def compare(conformance: dict[str, Any], production: dict[str, Any]) -> None:
 
 def check_expected(case: dict[str, Any], production: dict[str, Any]) -> str:
     """Raises `Mismatch` unless the production result is the written one."""
+    if "world" in case:
+        return check_world(case, production)
     if "inventory" in case:
         return check_inventory(case, production)
     if "expect_kernel_cost" in case and production["cost"]["kernel"] != case["expect_kernel_cost"]:
@@ -266,6 +303,18 @@ def self_test() -> None:
         planted.append(True)
     else:
         raise SystemExit("self-test: a wrong inventory answer was accepted")
+    io_case = {"world": {"stdin": "a"}, "expect_world": {"stdout": "b", "stdin_rest": "", "status": 1}}
+    io_run = {**production, "stack": [{"kind": "world"}, *gate.initial_values([1])], "world_observation": {
+        "states": [{"stdin": "", "args": [], "files": [], "stdout": "b", "stderr": ""}]}}
+    check_expected(io_case, io_run)
+    for change in ({"stdout": "c"}, {"stdin_rest": "a"}, {"stderr": "b"}, {"status": 0},
+                   {"files": [{"name": "a", "contents": ""}]}):
+        try:
+            check_expected({**io_case, "expect_world": {**io_case["expect_world"], **change}}, io_run)
+        except Mismatch:
+            planted.append(True)
+            continue
+        raise SystemExit("self-test: a wrong world or status was accepted")
     double = next(program for program in MVP_PROGRAMS if program[0] == "double.firth")
     try:
         check_expected({"expect": double[3]}, production)
@@ -338,6 +387,11 @@ def cases() -> list[dict[str, Any]]:
     for case in json.loads((PROGRAMS / "cases.json").read_text(encoding="utf-8"))["cases"]:
         found.append({**case, "path": PROGRAMS / case["source"],
                       "label": f"programs/{case['source']} {case['entry']} {json.dumps(case['stack'])}"})
+    for tests in sorted(IO.glob("*.cases.json")):
+        suite = json.loads(tests.read_text(encoding="utf-8"))
+        for index, case in enumerate(suite["cases"]):
+            found.append({"entry": "main", **case, "path": IO / suite["source"],
+                          "label": f"io/{suite['source']} {case.get('name', index)}"})
     for tests in sorted(MVP.glob("*.tests.json")):
         suite = json.loads(tests.read_text(encoding="utf-8"))
         for case in suite["cases"]:

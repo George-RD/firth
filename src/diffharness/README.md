@@ -132,9 +132,10 @@ compiler-correctness proof. Generation uses typed fragment constructors, not
 an unrestricted grammar or a full kernel-term generator. Coverage counters
 count generated features, not semantic coverage or proof coverage. The trace
 comparison covers kernel-charged steps and scalar stacks only: there is no
-claim of equivalence for residual programs, quotation-valued stacks, linear
-World/effectful behaviour, returned quotations, general I/O, recursive-program
-generation, source refinement proofs or negative target-bytecode fuzzing.
+claim of equivalence for residual programs, quotation-valued stacks, returned
+quotations, source refinement proofs or negative target-bytecode fuzzing.
+`harness.py` generates neither recursion nor programs that use the `World`;
+`worlds.py`, below, does.
 Existing trust-boundary and VM suites remain separate gates.
 
 The unit suite deliberately uses fake Python subprocess adapters to test the
@@ -145,6 +146,63 @@ seeded source campaign and retains its diagnostics and failure artefacts.
 the real adapters, shrinks it and replays both original and reduced records.
 It requires explicit non-passing exhaustion and matching toolchain identities;
 these expected failures are not counted as successful language executions.
+
+## Programs that use the World
+
+`worlds.py` is the same campaign for programs with input and output:
+
+```sh
+python3 src/diffharness/worlds.py run --seed 0 --seed 1 --seed 20260909 --cases 24
+python3 src/diffharness/worlds.py replay .firth-differential/seed-.../original.json
+python3 src/diffharness/worlds.py shrink .firth-differential/seed-.../original.json
+python3 src/diffharness/worlds.py plant write-to-other-stream
+python3 tools/loop/test_worlds.py
+```
+
+A case is a program and the world it starts in. The input is empty, or up to
+four lines with or without a last newline, with `\r`, zero bytes, bytes that
+are not UTF-8 and a line of 300 bytes. There are up to three arguments, some
+empty, and up to four files: readable, read-only, unreadable, or neither
+readable nor writable. Programs use the eight `prim io.*` primitives, with
+names and indices that are right, wrong or invalid, between integer and text
+steps. They do so under `call`, `dip`, `compose`, `quote`, `if`, locals that
+hold the `World`, a generic word given a quotation that captured it, a word of
+their own, and recursion: over the lines of the input, over the arguments and
+over a count, with the recursive call last or not. Only typed programs are
+generated.
+
+Each program runs on four executors: the reference interpreter, the VM's
+conformance and production executors, and the Lean target semantics. They are
+compared as the gate, `firth test` and `check_vm_executor_agreement.py` compare
+them, and must leave the same state of the world: the unread input, the
+arguments, every file and both outputs. `World` and `Meaning` in `worlds.py` are the
+oracle, written from the I/O table of `files/firth-kernel-spec-draft.md`
+section 3 and from `target-spec.md`. All four must match its state and its
+stack; at a fault, its state and the operands of the faulting primitive. The
+classes added are `world-mismatch` (the reference and the conformance executor),
+`production-mismatch`, `semantics-mismatch` and `real-host-mismatch`. The
+detail of each names the executors that the oracle finds wrong.
+
+**The real host.** Every second program returns an exit status. When a new
+directory can hold its world, `firth run` runs it there, and the exit status,
+both streams and every file are compared with the oracle (feature `real-host`
+in the summary). Left out are programs that use a path or `.` as a name, ones
+with an argument that is not UTF-8, which `firth run` changes
+(`docs/getting-started.md`), and ones that write an unreadable file, which the
+real host leaves unreadable (`target-spec.md`, "Real host"). As root, for whom
+modes do not hold, cases with an unreadable or read-only file are left out too.
+
+**Planted bugs.** `plant` gives executors a changed program while the oracle
+reads the unchanged one. `read-drops-newline` and `write-to-other-stream`
+change it for all four, and must be an `oracle-mismatch`;
+`production-write-to-other-stream` for the production executor only, and must
+be a `production-mismatch`. `tools/loop/test_worlds.py` plays the executors
+itself, with six bugs in the state (a failed write that changes the file is
+one), in all four and in each alone.
+
+**What the specification leaves open.** The table says that `io.write-file`
+adds a file, but not that a file the program added can be written again. All
+four executors let it, and the oracle expects that.
 
 ## Locals erasure
 

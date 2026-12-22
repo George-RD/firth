@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, ClassVar, Iterator
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "loop"))
@@ -110,6 +110,7 @@ class Step:
 
 @dataclasses.dataclass(frozen=True)
 class Case:
+    generator: ClassVar[str] = VERSION
     seed: int
     index: int
     steps: tuple[Step, ...]
@@ -163,6 +164,9 @@ class Case:
         return (int(self.unused), len(self.steps), len(self.prefix),
                 abs(self.value) + int(self.flag) + sum(abs(int(x)) for x in self.prefix)
                 + sum(abs(s.a) + abs(s.b) + int(s.flag) for s in self.steps))
+
+    def reductions(self) -> Iterator[Case]:
+        return reductions(self)
 
     def payload(self) -> dict[str, Any]:
         return {"seed": self.seed, "index": self.index,
@@ -434,7 +438,9 @@ def invoke(command: tuple[str, ...], request: dict[str, Any], cwd: Path,
     return record
 
 
-def compare(reference: Any, target: Any, fuel: int) -> Result:
+def compare(reference: Any, target: Any, fuel: int, worlds: bool = False) -> Result:
+    """Compare the reference with the conformance VM. With `worlds` both were
+    given a world, and must leave it in the same state (`worlds.py`)."""
     required = {"status", "trap", "stack", "trace", "cost", "world_observation"}
     for side, observation in (("reference", reference), ("target", target)):
         if not isinstance(observation, dict) or not required <= observation.keys():
@@ -453,12 +459,13 @@ def compare(reference: Any, target: Any, fuel: int) -> Result:
         # signed 64-bit range, so a fault on one side only is a mismatch.
         # Whether the fault was due is the oracle's call (`judge`).
         if traps == ("primitive-fault", "primitive-fault"):
-            return both_faulted(reference, target, fuel)
+            return both_faulted(reference, target, fuel, worlds)
         return Result("runtime-trap" if traps[0] == traps[1] else "trap-mismatch", traps=traps)
     try:
         for side, observation in (("reference", reference), ("target", target)):
-            gate.validate_portable_stack(observation["stack"], side)
-        gate.validate_pure_world(reference["world_observation"], target["world_observation"], "case")
+            gate.validate_portable_stack(observation["stack"], side, worlds)
+        if not worlds:
+            gate.validate_pure_world(reference["world_observation"], target["world_observation"], "case")
         # Validate costs and traces before giving a more specific mismatch code.
         for side, observation, keys in (("reference", reference, ("total", "steps")),
                                         ("target", target, ("total", "kernel", "steps"))):
@@ -473,12 +480,14 @@ def compare(reference: Any, target: Any, fuel: int) -> Result:
         return Result("invalid-observation", detail=str(error))
     if reference["stack"] != target["stack"]:
         return Result("stack-mismatch")
+    if worlds and (different := world_difference(reference, target)):
+        return different
     if reference["cost"]["total"] != target["cost"]["kernel"]:
         return Result("kernel-cost-mismatch")
     # The gate's comparison also aligns the two traces event by event; a
     # projected event whose charge or stack differs is its own failure class.
     try:
-        trace_comparison = gate.compare(reference, target, "case", fuel)
+        trace_comparison = gate.compare(reference, target, "case", fuel, worlds=worlds)
     except gate.TraceMismatch as error:
         return Result("trace-mismatch", detail=str(error))
     except gate.GateError as error:
@@ -486,7 +495,20 @@ def compare(reference: Any, target: Any, fuel: int) -> Result:
     return Result("agreement", trace_comparison=trace_comparison)
 
 
-def both_faulted(reference: dict[str, Any], target: dict[str, Any], fuel: int) -> Result:
+def world_difference(reference: dict[str, Any], target: dict[str, Any],
+                     traps: tuple[str | None, str | None] = (None, None)) -> Result | None:
+    """The failure of two runs that did not leave one world in one state."""
+    try:
+        gate.validate_worlds(reference["world_observation"], target["world_observation"], "case")
+    except gate.WorldMismatch as error:
+        return Result("world-mismatch", detail=str(error), traps=traps)
+    except gate.GateError as error:
+        return Result("invalid-observation", detail=str(error), traps=traps)
+    return None
+
+
+def both_faulted(reference: dict[str, Any], target: dict[str, Any], fuel: int,
+                 worlds: bool = False) -> Result:
     """Both hosts faulted: compare them up to the fault as for a success.
 
     The stack at the fault alone cannot tell a fault at the right step from
@@ -497,6 +519,8 @@ def both_faulted(reference: dict[str, Any], target: dict[str, Any], fuel: int) -
     traps = ("primitive-fault", "primitive-fault")
     if reference["stack"] != target["stack"]:
         return Result("stack-mismatch", traps=traps)
+    if worlds and (different := world_difference(reference, target, traps)):
+        return different
     try:
         lined_up = gate.without_faulting_step(target, "case")
         cost = reference["cost"]
@@ -508,7 +532,8 @@ def both_faulted(reference: dict[str, Any], target: dict[str, Any], fuel: int) -
     if cost["total"] != lined_up["cost"]["kernel"]:
         return Result("kernel-cost-mismatch", traps=traps)
     try:
-        trace_comparison = gate.compare(reference, target, "case", fuel, expected_trap="primitive-fault")
+        trace_comparison = gate.compare(reference, target, "case", fuel, expected_trap="primitive-fault",
+                                        worlds=worlds)
     except gate.TraceMismatch as error:
         return Result("trace-mismatch", detail=str(error), traps=traps)
     except gate.GateError as error:
@@ -651,7 +676,7 @@ def shrink(case: Case, result: Result, execute: Callable[[Case], Result], budget
     signature = result.signature
     while True:
         changed = False
-        for candidate in reductions(case):
+        for candidate in case.reductions():
             if candidate.complexity >= case.complexity:
                 continue
             if attempts >= budget:
@@ -667,12 +692,13 @@ def shrink(case: Case, result: Result, execute: Callable[[Case], Result], budget
             return case, result, {"attempts": attempts, "accepted": accepted, "stop": "fixed-point"}
 
 
-def identities() -> dict[str, Any]:
+def identities(profile: Profile | None = None) -> dict[str, Any]:
     files = {
         "driver": Path(__file__), "portable-gate": ROOT / "tools/loop/mvp_agent_gate.py",
         "lean-toolchain": ROOT / "lean-toolchain", "rust-toolchain": ROOT / "rust-toolchain.toml",
         "lake-lock": ROOT / "lake-manifest.json", "cargo-lock": ROOT / "src/runtime/vm/Cargo.lock",
         **{name: gate.LEAN_BIN / name for name in gate.LEAN_ADAPTERS}, "vm": gate.VM_BINARY,
+        **(profile.files if profile else {}),
     }
     try:
         hashes = {name: sha256(path.read_bytes()) for name, path in files.items()}
@@ -681,25 +707,26 @@ def identities() -> dict[str, Any]:
     except (OSError, subprocess.TimeoutExpired) as error:
         raise HarnessError(f"cannot establish toolchain identities: {error}") from error
     return {"sha256": hashes, "git_revision": head.stdout.strip() if head.returncode == 0 else None,
-            "python": sys.version.split()[0], "generator": VERSION}
+            "python": sys.version.split()[0],
+            "generator": profile.case.generator if profile else VERSION}
 
 
 def failure_record(case: Case, result: Result, toolchain: dict) -> dict[str, Any]:
-    return {"schema": SCHEMA, "generator": VERSION, "case": case.payload(),
+    return {"schema": SCHEMA, "generator": case.generator, "case": case.payload(),
             "source": case.source, "source_sha256": sha256(case.source.encode()),
             "entry": "main", "initial_stack": case.stack, "features": case.features,
             "toolchain": toolchain, "result": {**dataclasses.asdict(result), "traps": list(result.traps)}}
 
 
-def load_failure(path: Path) -> tuple[dict, Case]:
+def load_failure(path: Path, case_type: type[Case] = Case) -> tuple[dict, Case]:
     with path.open("rb") as stream:
         data = stream.read(MAX_ARTIFACT + 1)
     if len(data) > MAX_ARTIFACT:
         raise HarnessError("failure artefact exceeds its size bound")
     record = strict_json(data.decode("utf-8"))
-    if not isinstance(record, dict) or record.get("schema") != SCHEMA or record.get("generator") != VERSION:
+    if not isinstance(record, dict) or record.get("schema") != SCHEMA or record.get("generator") != case_type.generator:
         raise HarnessError("unsupported failure artefact schema/generator")
-    case = Case.from_payload(record.get("case"))
+    case = case_type.from_payload(record.get("case"))
     if record.get("source") != case.source or record.get("source_sha256") != sha256(case.source.encode()) \
             or record.get("entry") != "main" or record.get("initial_stack") != case.stack:
         raise HarnessError("failure source/input does not match the saved recipe")
@@ -728,14 +755,30 @@ def save_failure(directory: Path, name: str, record: dict) -> Path:
     return destination
 
 
-def parser() -> argparse.ArgumentParser:
+@dataclasses.dataclass(frozen=True)
+class Profile:
+    """What a campaign generates and runs. `worlds.py` has the other one."""
+    case: type
+    generate: Callable[[int, int, int, int], Any]
+    executor: Callable[[], Callable[[Any], Result]]
+    scope: str
+    fuel: int = 4096
+    # Other files whose digests identify the campaign.
+    files: dict[str, Path] = dataclasses.field(default_factory=dict)
+
+
+PURE = Profile(Case, generate, lambda: Executor(),
+               "bounded pure source campaign; not compiler proof or sustained S2 evidence")
+
+
+def parser(profile: Profile = PURE) -> argparse.ArgumentParser:
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="build and execute a finite seeded matrix")
     run.add_argument("--seed", type=int, action="append")
     run.add_argument("--cases", type=int, default=24, help="cases per seed, 1 to 512")
     run.add_argument("--size", type=int, default=6, help="maximum generated fragments, 1 to 24")
-    run.add_argument("--fuel", type=int, default=4096)
+    run.add_argument("--fuel", type=int, default=profile.fuel)
     for name in ("replay", "shrink"):
         command = commands.add_parser(name, help=f"{name} a saved failure using rebuilt local adapters")
         command.add_argument("artifact", type=Path)
@@ -746,8 +789,8 @@ def parser() -> argparse.ArgumentParser:
     return cli
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = parser().parse_args(argv)
+def main(argv: list[str] | None = None, profile: Profile = PURE) -> int:
+    args = parser(profile).parse_args(argv)
     try:
         bounded_int(args.shrink_steps, 0, 256, "shrink budget")
         saved = None
@@ -756,16 +799,16 @@ def main(argv: list[str] | None = None) -> int:
             seeds = list(dict.fromkeys(args.seed if args.seed is not None else [0, 1, 20260909]))
             if len(seeds) > 16:
                 raise HarnessError("at most 16 seeds are supported per run")
-            cases = [generate(seed, index, args.size, args.fuel) for seed in seeds for index in range(args.cases)]
+            cases = [profile.generate(seed, index, args.size, args.fuel) for seed in seeds for index in range(args.cases)]
         else:
-            saved, case = load_failure(args.artifact)
+            saved, case = load_failure(args.artifact, profile.case)
             cases = [case]
         gate.build_toolchain()
-        toolchain = identities()
+        toolchain = identities(profile)
         drift = saved is not None and saved["toolchain"] != toolchain
         if drift and not args.allow_toolchain_drift:
             raise HarnessError("toolchain identity changed; use --allow-toolchain-drift for an explicitly non-identical replay")
-        execute = Executor()
+        execute = profile.executor()
         counts: dict[str, int] = {}
         coverage: dict[str, int] = {}
         trace_comparisons: dict[str, int] = {}
@@ -804,7 +847,7 @@ def main(argv: list[str] | None = None) -> int:
                    "trace_comparisons": trace_comparisons,
                    "toolchain": toolchain, "toolchain_drift": drift, "artifacts": artifacts,
                    "replay_signature_matches": replay_matches,
-                   "scope": "bounded pure source campaign; not compiler proof or sustained S2 evidence"}
+                   "scope": profile.scope}
         args.artifacts.mkdir(parents=True, exist_ok=True)
         # A unique summary also retains identities for an entirely successful run.
         with tempfile.NamedTemporaryFile(mode="w", suffix=".json", prefix="summary-", dir=args.artifacts,
