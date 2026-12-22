@@ -71,7 +71,7 @@ LANGUAGE_VERSION = "0.1"
 GAMMA_VERSION = "0.13"
 TARGET_VERSION = "0.1"
 IMAGE_FORMAT_VERSION = 1
-TARGET_GAMMA_VERSION = 12
+TARGET_GAMMA_VERSION = 13
 # The VM adapter refuses a larger budget (`firth_vm::MAX_FUEL`), so every
 # caller of this module shares one bound. `FUEL` is the default budget.
 MAX_FUEL = 1_000_000
