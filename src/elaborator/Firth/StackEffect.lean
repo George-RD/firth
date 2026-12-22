@@ -705,14 +705,6 @@ def check (env : Env) (scheme : Scheme) (program : KernelProgram)
   (checkOnce env scheme program boundary).mapError fun diagnostic =>
     { diagnostic with closedCall := closedCallFor env scheme program boundary diagnostic }
 
-/-- The checker's type for a type the source writes, with `usage` for the
-whole value. An argument's usage is `many`: a usage is written only after the
-whole type of a stack item. -/
-partial def typeOfTree (tree : TypeTree) (usage : AUsage) : AType :=
-  match tree with
-  | .name written _ => .con written [] usage
-  | .app head _ args _ => .con head (args.map (typeOfTree · .many)) usage
-
 private def stackFromItems (bound : List String)
     (items : List StackItem) : Except Diagnostic AStack :=
   let fail span := .error {
@@ -723,8 +715,7 @@ private def stackFromItems (bound : List String)
     | [] => .ok stack
     | .row _ span :: _ => fail span
     | .value _ type _ :: rest =>
-        let usage := match type.usage with | .many => AUsage.many | .linear => AUsage.linear
-        values (.snoc stack (typeOfTree type.tree usage)) rest
+        values (.snoc stack (typeOfExpr type)) rest
   let rec misplacedRow : List StackItem → Option Span
     | [] => none
     | .row _ span :: _ => some span

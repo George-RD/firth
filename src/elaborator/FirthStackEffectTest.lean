@@ -205,6 +205,28 @@ private def runTypeTreeTests : IO Unit := do
   expectEq (renderType seqInt) "Seq Int" "Seq Int rendered"
   expectEq (renderType (.con "Seq" [seqBool] .linear)) "Seq (Seq Bool)^linear" "Seq (Seq Bool) rendered"
 
+  -- `sameShown` is what a report means by one type: it tells apart exactly
+  -- the types a reader sees written differently. The pairs marked `true` but
+  -- unequal are the ones a plain `==` (the planted bug) gets wrong.
+  let quotationOver (row : Row) (output : AType) : AType :=
+    .quotation (stack (.row row) [intType]) (stack (.row row) [output]) .many
+  let shownPairs : List (AType × AType × Bool) := [
+    (seqInt, seqInt, true), (seqInt, seqBool, false), (seqInt, intType, false),
+    (intType, .con "Int" [] (.mvar 3), true), (intType, .con "Int" [] .linear, false),
+    (.con "Seq" [seqInt] .many, seqInt, false),
+    (.con "Seq" [seqInt] .many, .con "Seq" [seqBool] .many, false),
+    (.mvar 1 .many, .mvar 1 (.mvar 4), true), (.mvar 1 .many, .mvar 2 .many, false),
+    (quotationOver (.mvar 1) intType, quotationOver (.mvar 2) intType, true),
+    (quotationOver (.mvar 1) intType, quotationOver (.mvar 1) boolType, false),
+    (quotationOver (.rigid "ρ") intType, quotationOver (.rigid "σ") intType, false),
+    (quotationOver (.rigid "ρ") intType, quotationOver (.mvar 1) intType, false)]
+  for (left, right, same) in shownPairs do
+    expectEq (left.sameShown right) same s!"{renderType left} and {renderType right} read the same"
+    expectEq (right.sameShown left) same s!"{renderType right} and {renderType left} read the same"
+    expectEq (renderType left == renderType right) same s!"{renderType left} and {renderType right} as written"
+  expectEq (shownPairs.countP fun (left, right, same) => same && left != right) 3
+    "pairs only `sameShown` takes as one"
+
   -- `lean_repr`, the text S7 authors see, prints a type with a legacy name
   -- as the old `base` constructor did, line breaks included. Written out
   -- from what main printed before trees (a diagnostic's `lean_repr`).

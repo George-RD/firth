@@ -89,11 +89,10 @@ def worldPrimitiveSchemes : List (String × Firth.Elaborator.StackEffect.Scheme)
         (.con "Handle" [] .linear)) (.con "Bytes" [] .linear)
       output := .snoc row (.con "World" [] .linear) })]
 
-/-- The names of the types in a scheme stack that have one
-(`AType.legacyName?`), bottom to top. -/
-private def stackBaseNames : Firth.Elaborator.StackEffect.AStack → List String
-  | .snoc rest value => stackBaseNames rest ++ value.legacyName?.toList
-  | .empty | .row _ => []
+open Firth.Elaborator.StackEffect in
+/-- The types in a scheme stack, bottom to top, each without its usage. -/
+private def stackTypes (stack : AStack) : List AType :=
+  (stackValues stack).1.map (·.withUsage .many)
 
 /-- The base types a source stack effect may declare: the five value types a
 literal or a surface primitive gives (`Int`, `Bool`, `Seq Int`, `Seq Bool`,
@@ -102,9 +101,11 @@ then the nominal types `worldPrimitiveSchemes` threads (`World`, `Handle`,
 `Bytes`). The kernel's `Unit` is not one: no literal or primitive a program
 can write gives a `Unit` value (`dec.source-type-names`). -/
 def sourceTypes : List String :=
-  ["Int", "Bool", "Seq Int", "Seq Bool", "Text"] ++
-    (worldPrimitiveSchemes.flatMap fun entry =>
-      stackBaseNames entry.2.input ++ stackBaseNames entry.2.output).eraseDups
+  let types : List Firth.Elaborator.StackEffect.AType :=
+    [.int, .bool, .seq .int, .seq .bool, .text] ++
+      (worldPrimitiveSchemes.flatMap fun entry =>
+        stackTypes entry.2.input ++ stackTypes entry.2.output).eraseDups
+  types.map Firth.Elaborator.StackEffect.renderType
 
 /-- The schemes are for exactly the `worldPrimitives`, in order: a scheme
 added without its name, or a name without its scheme, fails to build here. -/
@@ -165,10 +166,10 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
                 primitiveList ++ ". " ++ definitionShape)
     | "firth.name.locals-order" =>
         let names (list : List String) : String := s!"`locals \{ {" ".intercalate list} }`"
-        let received (pairs : List (String × String × String)) : String :=
+        let received (pairs : List (String × String × Firth.Elaborator.StackEffect.AType)) : String :=
           ", ".intercalate (pairs.map fun (name, input, type) =>
-            if name == input then s!"`{name}` the value named `{input}` ({type})"
-            else s!"`{name}` the value the stack effect calls `{input}` ({type})")
+            if name == input then s!"`{name}` the value named `{input}` ({Firth.Elaborator.StackEffect.renderType type})"
+            else s!"`{name}` the value the stack effect calls `{input}` ({Firth.Elaborator.StackEffect.renderType type})")
         let described := error.localsBlocks.map fun block =>
           s!"{names (block.pairs.map (·.1))} in `{block.word}` gives {received block.pairs}"
         -- Every edit stated here was applied to the word and checked by
@@ -270,7 +271,10 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
         let type := error.actual.getD "Int"
         -- `Seq` alone, or over anything but `Int` or `Bool`, is no type
         -- either, so the example gives the two that are.
-        let shown := if type == "Seq" || (type.startsWith "Seq " && !sourceTypes.contains type) then "`name:Seq Int` or `name:Seq Bool`"
+        let notSequence := error.unnamedType.any fun tree => tree.head == "Seq" &&
+          (Firth.Elaborator.StackEffect.unknownPart
+            Firth.Elaborator.StackEffect.sourceTypeTable tree).isSome
+        let shown := if notSequence then "`name:Seq Int` or `name:Seq Bool`"
           else s!"`{error.expected.getD s!"name:{type}"}`"
         (s!"`{type}` here is a type with no name: every item in a stack effect is written `name:Type`.",
           s!"Give it a name, as in {shown}. Any name will do: stack-effect names only document the stack.")
@@ -334,7 +338,7 @@ not there is explained by the operation that takes it; branches that leave
 different numbers of values, by what each leaves. `none` when the account
 adds nothing, as when the branches differ only in types. -/
 private def accountExplanation (word : String) (account : Firth.Elaborator.IfAccount)
-    (cannotRun : Option (Bool × List String) := none) : Option (String × String) :=
+    (cannotRun : Option (Bool × List Firth.Elaborator.StackEffect.AType) := none) : Option (String × String) :=
   let inWord := if word.isEmpty then "" else s!" in `{word}`"
   let which := s!"the `if`{inWord} whose true branch is `{account.trueSource}`"
   let noEvening := "Adding a `drop` or pushing values to even out the branches would only move the mistake."
@@ -356,16 +360,17 @@ private def accountExplanation (word : String) (account : Firth.Elaborator.IfAcc
   let wrongValues : Option (String × Firth.Elaborator.BranchReach) := cannotRun.bind fun (onTrueBranch, below) =>
     let name := if onTrueBranch then "true" else "false"
     let branch := if onTrueBranch then account.onTrue else account.onFalse
-    let top (list : List String) (count : Nat) := list.drop (list.length - count)
     let blamed (reach : Firth.Elaborator.BranchReach) : Bool :=
       let count := reach.below.length
-      reach.missing == 0 && reach.types.length == reach.count && count > 0 &&
-        count ≤ below.length && reach.types.take count != top below count
+      reach.missing == 0 && reach.inputs.length == reach.count && count > 0 &&
+        count ≤ below.length &&
+        ((reach.inputs.take count).zip (below.drop (below.length - count))).any fun (input, there) =>
+          !input.type.sameShown there
     (branch.reach.filter blamed).map (name, ·)
   match wrongValues with
   | some (name, reach) =>
       let takes := if reach.inputs.isEmpty then s!"takes {valueCount reach.count}"
-        else s!"takes {valueCount reach.count} ({", ".intercalate reach.inputs}, bottom to top)"
+        else s!"takes {valueCount reach.count} ({", ".intercalate (reach.inputs.map (·.render))}, bottom to top)"
       let gets := (reach.below.map (s!"{·} from below the `if`")) ++ reach.own
       some (s!"{place name}, {reach.operation} {takes}. It gets, bottom to top, {listing gets}.",
         s!"Both branches start from the stack below the `if`, so a value {reach.operation} takes from there must be the one it expects at that position. Check that it gets the values it should, in its order, and push the ones it should use inside the branch, for example by writing the locals that hold them.")
@@ -373,7 +378,7 @@ private def accountExplanation (word : String) (account : Firth.Elaborator.IfAcc
   match short "true" account.onTrue <|> short "false" account.onFalse with
   | some (name, reach) =>
       let needs := if reach.inputs.isEmpty then s!"needs {valueCount reach.count}"
-        else s!"needs {valueCount reach.count} ({", ".intercalate reach.inputs})"
+        else s!"needs {valueCount reach.count} ({", ".intercalate (reach.inputs.map (·.render))})"
       let own := if reach.own.isEmpty then "has pushed nothing before it"
         else s!"has pushed only {valueCount reach.own.length} before it ({listing reach.own})"
       let why := if reach.inLocals then "everything the word was given is bound to locals or already used"
@@ -393,7 +398,7 @@ private def accountExplanation (word : String) (account : Firth.Elaborator.IfAcc
       let hint := if reach.inputs.isEmpty then
           s!"Check whether {reach.operation} belongs in this branch: the values it would work on are not there. Remove it, or push the values it should work on first. {noEvening}"
         else if reach.own.isEmpty then
-          s!"Push every value {reach.operation} takes inside the branch, just before it and in this order: {", ".intercalate reach.inputs}, for example by writing the locals that hold them. If {reach.operation} should not be in this branch, remove it. {noEvening}"
+          s!"Push every value {reach.operation} takes inside the branch, just before it and in this order: {", ".intercalate (reach.inputs.map (·.render))}, for example by writing the locals that hold them. If {reach.operation} should not be in this branch, remove it. {noEvening}"
         else
           -- The branch's own values are the top of what the operation
           -- takes, but which inputs the author left out is told by their
@@ -407,16 +412,18 @@ private def accountExplanation (word : String) (account : Firth.Elaborator.IfAcc
           let lacking := reach.count - pushed
           let one := pushed == 1
           -- The ways to fit `own` in order among `inputs`, counted up to 2.
-          let rec fits : List (Option String) → List String → Nat
+          let rec fits : List (Option Firth.Elaborator.StackEffect.AType) →
+              List Firth.Elaborator.StackEffect.AType → Nat
             | [], _ => 1
             | _ :: _, [] => 0
             | own@(value :: rest), input :: inputs =>
                 let here := if value == some input then fits rest inputs else 0
                 if here ≥ 2 then 2 else min 2 (here + fits own inputs)
-          let unique := reach.types.length == reach.count && fits reach.ownTypes reach.types == 1
-          let asLast := unique && reach.ownTypes == (reach.types.drop lacking).map some
-          let asFirst := unique && reach.ownTypes == (reach.types.take pushed).map some
-          let order := s!"Make the branch push, just before {reach.operation}, exactly the values it takes, in this order: {", ".intercalate reach.inputs}. The branch already pushes {listing reach.own}"
+          let inputTypes := reach.inputs.map (·.type)
+          let unique := inputTypes.length == reach.count && fits reach.ownTypes inputTypes == 1
+          let asLast := unique && reach.ownTypes == (inputTypes.drop lacking).map some
+          let asFirst := unique && reach.ownTypes == (inputTypes.take pushed).map some
+          let order := s!"Make the branch push, just before {reach.operation}, exactly the values it takes, in this order: {", ".intercalate (reach.inputs.map (·.render))}. The branch already pushes {listing reach.own}"
           let keep := s!"keep {if one then "it" else "each"} where it has that type and replace it where it does not"
           let them := if one then "it" else "them"
           -- Checked by the pipeline (`missingEdit`): the inputs lacking
@@ -440,16 +447,16 @@ private def accountExplanation (word : String) (account : Firth.Elaborator.IfAcc
                 | none => label
               let lacks := if names.isEmpty then "" else
                 s!", and write the {if names.length == 1 then "local" else "locals"} {listing (names.map (s!"`{·}`"))} for the {if names.length == 1 then "input" else "inputs"} it does not push"
-              s!"Make the branch push, just before {reach.operation}, exactly the values it takes, in this order: {", ".intercalate reach.inputs}. The branch already pushes, bottom to top, {listing described}, which by their names are for inputs in another order. Push each in its input's place{lacks}: write `{replacement}` in place of `{written}` {editPlace line column}.{editOutcome word after} {tail}"
+              s!"Make the branch push, just before {reach.operation}, exactly the values it takes, in this order: {", ".intercalate (reach.inputs.map (·.render))}. The branch already pushes, bottom to top, {listing described}, which by their names are for inputs in another order. Push each in its input's place{lacks}: write `{replacement}` in place of `{written}` {editPlace line column}.{editOutcome word after} {tail}"
           | _ =>
           if asLast then
             match named true with
-            | some named => s!"{order}, in the place of the last {count pushed} ({", ".intercalate (reach.inputs.drop lacking)}). Push the first {count lacking} ({", ".intercalate (reach.inputs.take lacking)}) before {them} {named} {tail}"
-            | none => s!"{order}, in the place of the last {count pushed} ({", ".intercalate (reach.inputs.drop lacking)}): {keep}. Then push the first {count lacking} ({", ".intercalate (reach.inputs.take lacking)}) before {them}, {locals}. {tail}"
+            | some named => s!"{order}, in the place of the last {count pushed} ({", ".intercalate ((reach.inputs.drop lacking).map (·.render))}). Push the first {count lacking} ({", ".intercalate ((reach.inputs.take lacking).map (·.render))}) before {them} {named} {tail}"
+            | none => s!"{order}, in the place of the last {count pushed} ({", ".intercalate ((reach.inputs.drop lacking).map (·.render))}): {keep}. Then push the first {count lacking} ({", ".intercalate ((reach.inputs.take lacking).map (·.render))}) before {them}, {locals}. {tail}"
           else if asFirst then
             match named false with
-            | some named => s!"{order}, in the place of the first {count pushed} ({", ".intercalate (reach.inputs.take pushed)}). Push the last {count lacking} ({", ".intercalate (reach.inputs.drop pushed)}) after {them} {named} {tail}"
-            | none => s!"{order}, in the place of the first {count pushed} ({", ".intercalate (reach.inputs.take pushed)}): {keep}. Then push the last {count lacking} ({", ".intercalate (reach.inputs.drop pushed)}) after {them}, {locals}. {tail}"
+            | some named => s!"{order}, in the place of the first {count pushed} ({", ".intercalate ((reach.inputs.take pushed).map (·.render))}). Push the last {count lacking} ({", ".intercalate ((reach.inputs.drop pushed).map (·.render))}) after {them} {named} {tail}"
+            | none => s!"{order}, in the place of the first {count pushed} ({", ".intercalate ((reach.inputs.take pushed).map (·.render))}): {keep}. Then push the last {count lacking} ({", ".intercalate ((reach.inputs.drop pushed).map (·.render))}) after {them}, {locals}. {tail}"
           else
             s!"{order}: keep {if one then "it" else "each"} in its place where it is one of these and replace it where it is not, and push the other {count lacking} in {if lacking == 1 then "its place" else "their places"}, {locals}. {tail}"
       let inside := match reach.within, reach.nested with
@@ -579,6 +586,7 @@ private def declaredInputsText (word : String) (inputs : Firth.Elaborator.Declar
   let declared := if inputs.declared == 0 then "no inputs" else count inputs.declared
   s!"`{word}` declares {declared}, but its body takes {if inputs.exact then "" else "at least "}{count inputs.takes}"
 
+open Firth.Elaborator.StackEffect in
 /-- The message and hint for a word or primitive handed fewer values than it
 takes, as the body is written (`CallAccount.missing`): what it takes, the
 values it gets by source, and, when the pipeline found and checked one, the
@@ -586,16 +594,18 @@ edit that moves the values written just after it to before it, or that
 writes the locals named like the inputs missing. -/
 private def shortExplanation (inWord : String) (word : Option String)
     (account : Firth.Elaborator.CallAccount) : String × String :=
+  let takesAll := account.inputs.map (·.render)
   let count := account.present.length + account.missing
   let takes := match operationRoles account.operation with
     | some roles =>
         if roles.length == account.inputs.length then
-          listing ((roles.zip account.inputs).map fun ((role, type) : String × String) => s!"{role} ({type})")
-        else ", ".intercalate account.inputs
-    | none => ", ".intercalate account.inputs
+          listing ((roles.zip account.inputs).map fun ((role, input) : String × DeclaredValue) => s!"{role} ({input.render})")
+        else ", ".intercalate takesAll
+    | none => ", ".intercalate takesAll
   let typed := (account.present.zip (account.types ++ List.replicate account.present.length none)).map
-    fun ((label, type) : String × Option String) => match type.filter (fun type => !type.startsWith "?" && !type.startsWith "[") with
-      | some type => s!"{label} ({type})"
+    fun ((label, type) : String × Option Firth.Elaborator.StackEffect.AType) =>
+      match type.filter (·.isConcrete) with
+      | some type => s!"{label} ({Firth.Elaborator.StackEffect.renderType type})"
       | none => label
   let gets := match account.present.length with
     | 0 => "but nothing is on the stack before it"
@@ -616,8 +626,8 @@ private def shortExplanation (inWord : String) (word : Option String)
           -- Checked by the pipeline (`unpushedEdit`): each input missing
           -- is named like a local of its type, and the values present fill
           -- the others in one way alone.
-          let missing := account.inputs.filter fun input =>
-            edit.pushedLocals.contains (((input.splitOn ":").head?).getD "")
+          let missing := (account.inputs.filter fun input =>
+            input.name.any edit.pushedLocals.contains).map (·.render)
           let one := edit.pushedLocals.length == 1
           let named := listing (edit.pushedLocals.map (s!"`{·}`"))
           if edit.movedLocals == edit.pushedLocals then
@@ -872,7 +882,7 @@ open Firth.Elaborator.StackEffect in
 private def firstDifference (expected actual : List AType) : Option (Nat × AType × AType) :=
   let rec go (depth : Nat) : List AType → List AType → Option (Nat × AType × AType)
     | expectedTop :: expectedRest, actualTop :: actualRest =>
-        if renderType expectedTop == renderType actualTop then go (depth + 1) expectedRest actualRest
+        if expectedTop.sameShown actualTop then go (depth + 1) expectedRest actualRest
         else some (depth, expectedTop, actualTop)
     | _, _ => none
   go 0 expected.reverse actual.reverse
@@ -888,12 +898,13 @@ private def depthsFromTop (first last : Nat) : String :=
   if first == last then ordinalFromTop first
   else s!"values {first + 1} to {last + 1} from the top"
 
-/-- Rendered types as runs of one type, from the bottom: the type and how
-many values in a row have it. Values of one type in a row cannot be told
-apart by type. -/
-private def typeRuns (types : List String) : List (String × Nat) :=
+open Firth.Elaborator.StackEffect in
+/-- Types as runs of one type, from the bottom: the type and how many values
+in a row have it, types that read the same being one. Values of one type in a
+row cannot be told apart by type. -/
+private def typeRuns (types : List AType) : List (AType × Nat) :=
   types.foldr (init := []) fun type runs => match runs with
-    | (other, count) :: rest => if other == type then (type, count + 1) :: rest else (type, 1) :: runs
+    | (other, count) :: rest => if other.sameShown type then (type, count + 1) :: rest else (type, 1) :: runs
     | [] => [(type, 1)]
 
 /-- How the values a signature declares sit, in order and by type, among
@@ -906,26 +917,29 @@ private inductive Placement
   | unique (kept : List Nat)
   | several
 
+open Firth.Elaborator.StackEffect in
 /-- How many of the declared values from position `j` on have type `type`,
 at most `count`. -/
-private def declaredFit (declared : Array String) (type : String) (count j : Nat) : Nat :=
-  ((List.range count).takeWhile fun k => declared[j + k]? == some type).length
+private def declaredFit (declared : Array AType) (type : AType) (count j : Nat) : Nat :=
+  ((List.range count).takeWhile fun k => declared[j + k]?.any (·.sameShown type)).length
 
-private def keptPerRun (declared : Array String) (j : Nat) :
-    List (String × Nat) → List (Array Nat) → List Nat
+open Firth.Elaborator.StackEffect in
+private def keptPerRun (declared : Array AType) (j : Nat) :
+    List (AType × Nat) → List (Array Nat) → List Nat
   | (type, count) :: runs, next :: nexts =>
       let k := ((List.range (declaredFit declared type count j + 1)).find? fun k =>
         next.getD (j + k) 0 > 0).getD 0
       k :: keptPerRun declared (j + k) runs nexts
   | _, _ => []
 
-private def placeDeclared (declared : List String) (runs : List (String × Nat)) : Placement :=
+open Firth.Elaborator.StackEffect in
+private def placeDeclared (declared : List AType) (runs : List (AType × Nat)) : Placement :=
   let m := declared.length
   let wanted := declared.toArray
   -- A row per suffix of the runs: at `j`, the ways the declared values from
   -- `j` on sit in those runs, counted up to 2.
   let last : Array Nat := (Array.range (m + 1)).map fun j => if j == m then 1 else 0
-  let step (run : String × Nat) (next : Array Nat) : Array Nat :=
+  let step (run : AType × Nat) (next : Array Nat) : Array Nat :=
     (Array.range (m + 1)).map fun j =>
       min 2 (((List.range (declaredFit wanted run.1 run.2 j + 1)).map fun k => next.getD (j + k) 0).sum)
   let rows := runs.foldr (init := [last]) fun run rows => match rows with
@@ -948,14 +962,14 @@ private def extraValuesHint (declared left : List AType) : String :=
   let onTop := s!"The body leaves {plural extra "extra value"} on top ({renderValues (left.drop declared.length)}). Consume or `drop` {them} before the end of the word, or declare {them} in the signature's output."
   let unknown := s!"The body leaves {plural extra "value"} more than declared, and the types do not tell which {if extra == 1 then "one is" else "ones are"} extra. Find the {if extra == 1 then "value" else "values"} the word should not leave and consume {them} before the end of the word, or declare {them} in the signature's output."
   if declared.isEmpty then onTop else
-  let runs := typeRuns (left.map renderType)
-  match placeDeclared (declared.map renderType) runs with
+  let runs := typeRuns left
+  match placeDeclared declared runs with
   | .missing =>
       s!"The body leaves {plural extra "value"} more than declared, and the declared values are not among them in order, so some types differ too. Compare the declared output with the body's result value by value."
   | .several => unknown
   | .unique kept =>
       -- Each run from the bottom: its type, size, first index and extras.
-      let (_, spans) := (runs.zip kept).foldl (init := (0, ([] : List (String × Nat × Nat × Nat))))
+      let (_, spans) := (runs.zip kept).foldl (init := (0, ([] : List (AType × Nat × Nat × Nat))))
         fun (start, spans) ((type, count), keptHere) =>
           (start + count, spans ++ [(type, count, start, count - keptHere)])
       let extras := spans.filter fun (_, _, _, extraHere) => extraHere > 0
@@ -966,7 +980,7 @@ private def extraValuesHint (declared left : List AType) : String :=
       let n := left.length
       -- From the top, runs that are wholly extra and next to each other
       -- are one group; a run only partly extra is a group of its own.
-      let groups := extras.reverse.foldl (init := ([] : List (Bool × List String × Nat × Nat × Nat)))
+      let groups := extras.reverse.foldl (init := ([] : List (Bool × List AType × Nat × Nat × Nat)))
         fun groups (type, count, start, extraHere) =>
           let whole := extraHere == count
           match groups with
@@ -976,13 +990,13 @@ private def extraValuesHint (declared left : List AType) : String :=
           | _ => (whole, List.replicate count type, start, start + count - 1, extraHere) :: groups
       let described := groups.reverse.map fun (whole, types, low, high, size) =>
         let place := depthsFromTop (n - 1 - high) (n - 1 - low)
-        if whole then s!"{place} ({" ".intercalate types})"
-        else s!"{size} of the {types.length} {(types.head?).getD "?"} values, {place}"
+        if whole then s!"{place} ({renderValues types})"
+        else s!"{size} of the {types.length} {(types.head?.map renderType).getD "?"} values, {place}"
       if partialRun then
         -- All the values are of one type: naming the run adds nothing.
         if runs.length == 1 then
           let extraTypes := extras.flatMap fun (type, _, _, extraHere) => List.replicate extraHere type
-          s!"The body leaves {plural extra "value"} more than declared ({" ".intercalate extraTypes}), and the types do not tell which {if extra == 1 then "one is" else "ones are"} extra. Find the {if extra == 1 then "value" else "values"} the word should not leave and consume {them} before the end of the word, or declare {them} in the signature's output."
+          s!"The body leaves {plural extra "value"} more than declared ({renderValues extraTypes}), and the types do not tell which {if extra == 1 then "one is" else "ones are"} extra. Find the {if extra == 1 then "value" else "values"} the word should not leave and consume {them} before the end of the word, or declare {them} in the signature's output."
         else
           -- When every run with no extra value in it is above every run
           -- with one, the values above those runs are declared ones and
@@ -1028,9 +1042,10 @@ open Firth.Elaborator.StackEffect in
 /-- A value an author can push to stand for one of type `type`, if there is
 an obvious one. -/
 private def exampleValue (type : AType) : Option String :=
-  match renderType type with
-  | "Int" => some "0"
-  | "Bool" => some "false"
+  match type with
+  | .con "Int" [] .linear | .con "Bool" [] .linear => none
+  | .con "Int" [] _ => some "0"
+  | .con "Bool" [] _ => some "false"
   | _ => none
 
 open Firth.Elaborator.StackEffect in
@@ -1101,14 +1116,13 @@ private def callExplanation (inWord : String) (word : Option String) (wanted pre
   let account ← account
   let count := wanted.length
   if account.values.length != count || present.length < count then none else
-  let got := (present.drop (present.length - count)).map renderType
-  let plain (type : String) := !type.startsWith "?" && !type.startsWith "["
+  let got := present.drop (present.length - count)
   -- The walk and the checker must agree on every type both know.
   if (got.zip account.types).any (fun (checked, walked) =>
-      walked.any fun walked => plain checked && plain walked && checked != walked) then none else
+      walked.any fun walked => checked.isConcrete && walked.isConcrete && !checked.sameShown walked) then none else
   let typed := (account.values.zip (got.zip account.types)).map fun (label, checked, walked) =>
-    match (if plain checked then some checked else walked.filter plain) with
-    | some type => s!"{label} ({type})"
+    match (if checked.isConcrete then some checked else walked.filter (·.isConcrete)) with
+    | some type => s!"{label} ({renderType type})"
     | none => label
   -- A word the environment defines outside the file has no names for its
   -- inputs in the account; its types are the checker's.
@@ -1116,10 +1130,10 @@ private def callExplanation (inWord : String) (word : Option String) (wanted pre
       match operationRoles account.operation with
       | some roles =>
           if roles.length == account.inputs.length then
-            some s!"takes {listing ((roles.zip account.inputs).map fun (role, type) => s!"{role} ({type})")}"
-          else some s!"takes {", ".intercalate account.inputs}"
-      | none => some s!"takes {", ".intercalate account.inputs}"
-    else if (wanted.map renderType).all plain then some s!"takes {", ".intercalate (wanted.map renderType)}"
+            some s!"takes {listing ((roles.zip account.inputs).map fun (role, input) => s!"{role} ({input.render})")}"
+          else some s!"takes {", ".intercalate (account.inputs.map (·.render))}"
+      | none => some s!"takes {", ".intercalate (account.inputs.map (·.render))}"
+    else if wanted.all (·.isConcrete) then some s!"takes {", ".intercalate (wanted.map renderType)}"
     else none
   let message := s!"{account.operation}{inWord} {takes}, bottom to top, but here it gets, bottom to top, {listing typed}."
   match account.edit with
@@ -1141,19 +1155,18 @@ private def callExplanation (inWord : String) (word : Option String) (wanted pre
       pure (message, s!"These are the values {account.operation} takes, in another order. To push them in its order, write `{edit.replacement}` in place of `{edit.written}` {editPlace edit.line edit.column}.{outcome}")
   | none =>
       if !account.assignment.isEmpty then
-        let name (input : String) := ((input.splitOn ":").head?).getD input
         -- A primitive's inputs are told by what they are for, where the
         -- types alone repeat.
         let roles := operationRoles account.operation
-        let roleOf (i : Nat) (input : String) : String :=
+        let roleOf (i : Nat) (input : Firth.Elaborator.StackEffect.DeclaredValue) : String :=
           match roles.bind (·[i]?) with
           | some role => role
-          | none => s!"`{name input}`"
+          | none => s!"`{input.name.getD input.render}`"
         let quoted (texts : List String) := listing (texts.map (s!"`{·}`"))
         -- Inputs that could take the same values are one group, told where
         -- the first of them is.
         let parts := account.assignment.foldl (init := (([], []) : List String × List (List String)))
-          fun (parts, seen) ((_, choices) : String × List String) =>
+          fun (parts, seen) ((_, choices) : Firth.Elaborator.StackEffect.DeclaredValue × List String) =>
             if choices.length ≤ 1 then
               (parts, seen)
             else if seen.contains choices then (parts, seen)
@@ -1259,11 +1272,13 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       let place := match diagnostic.word with
         | some word => s!" in the stack effect of `{word}`"
         | none => ""
-      if at_ == "Seq" then
-        (s!"`Seq`{place} needs its element type.", s!"Write `Seq Int` or `Seq Bool`. {types}")
-      else if at_.startsWith "Seq " then
-        (s!"`{at_}`{place} is not a type: a sequence holds `Int` or `Bool`.", types)
-      else (s!"`{at_}`{place} is not a type.", types)
+      match diagnostic.unknownReason with
+      | some .bareSeq =>
+          (s!"`{at_}`{place} needs its element type.", s!"Write `Seq Int` or `Seq Bool`. {types}")
+      -- `Seq` is the one constructor that takes an argument.
+      | some .notAdmitted | some .wrongArity =>
+          (s!"`{at_}`{place} is not a type: a sequence holds `Int` or `Bool`.", types)
+      | some .unknownName | none => (s!"`{at_}`{place} is not a type.", types)
   | "firth.type.expected-quotation", _, _ =>
       (s!"`{at_}`{inWord} needs a quotation, but the stack before it is {before}.",
         "Put a `[ ... ]` quotation where the operation expects one.")
@@ -1271,7 +1286,7 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       match diagnostic.ifAccount.bind fun account =>
           accountExplanation (diagnostic.word.getD "") account
             (diagnostic.branchInput.map fun (onTrueBranch, _) =>
-              (onTrueBranch, (stackValues diagnostic.state).1.map renderType)) with
+              (onTrueBranch, (stackValues diagnostic.state).1)) with
       | some explanation => explanation
       | none =>
       match diagnostic.branchOutputs, diagnostic.branchInput with

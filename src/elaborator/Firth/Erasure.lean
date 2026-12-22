@@ -1,9 +1,11 @@
 import elaborator.Firth.Parser
+import elaborator.Firth.Types
 import Firth.Interpreter
 
 namespace Firth.Elaborator
 
 open Firth.Interpreter
+open Firth.Elaborator.StackEffect (AType DeclaredValue)
 
 structure LocatedKernel where
   span : Span
@@ -43,19 +45,16 @@ push itself. Values are named by the source that pushed them, such as `xs`,
 structure BranchReach where
   /-- The operation, as written: `check-pair`, `prim seq-int.push`, `swap`. -/
   operation : String
-  /-- What it takes, bottom to top: a word's declared inputs (`xs:Seq Int`),
-  a primitive's input types, or nothing for a stack atom. -/
-  inputs : List String := []
-  /-- The types it declares for what it takes, bottom to top, when it
-  declares them: a word's or a primitive's. Empty for a stack atom, which
-  takes values of any type. -/
-  types : List String := []
+  /-- What it declares that it takes, bottom to top: a word's inputs
+  (`xs:Seq Int`) or a primitive's. Empty for a stack atom, which takes values
+  of any type. -/
+  inputs : List DeclaredValue := []
   count : Nat
   /-- The branch's own values it found, bottom to top. -/
   own : List String := []
   /-- Their types, where the walk knows them: a literal's, a local's or
   input's declared type, a word's or primitive's declared output type. -/
-  ownTypes : List (Option String) := []
+  ownTypes : List (Option AType) := []
   /-- The values from below the `if` it takes, bottom to top. -/
   below : List String := []
   /-- How many more it takes that are not there at all. -/
@@ -76,7 +75,7 @@ structure BranchReach where
   ownOrigins : List (Option (Nat × Nat)) := []
   /-- The locals in scope there, innermost first, with their types where
   known. -/
-  scope : List (String × Option String) := []
+  scope : List (String × Option AType) := []
   /-- For each of the branch's own values it takes, bottom to top, the local
   it stands for, where there is one: the local that pushed it, or the one
   local of its type an operation computed it from. -/
@@ -89,8 +88,8 @@ with their types where known), and the type of the value. Diagnostics only. -/
 structure Made where
   operation : String
   span : Span
-  locals : List (String × Option String) := []
-  type : Option String := none
+  locals : List (String × Option AType) := []
+  type : Option AType := none
   deriving Repr, BEq
 
 /-- What one branch of an `if` does, value by value. Diagnostics only. -/
@@ -223,12 +222,12 @@ structure CallAccount where
   /-- Where it is in the source. -/
   span : Span
   /-- What it takes, bottom to top: a word's declared inputs (`xs:Seq Int`)
-  or a primitive's input types. -/
-  inputs : List String := []
+  or a primitive's. -/
+  inputs : List DeclaredValue := []
   /-- The values it gets, bottom to top. -/
   values : List String := []
   /-- Their types, where the walk knows them. -/
-  types : List (Option String) := []
+  types : List (Option AType) := []
   /-- How many of the values it takes are not on the stack as the body is
   written: `values` is then empty, and `present` names the ones that are,
   bottom to top, with their types in `types`. -/
@@ -237,7 +236,7 @@ structure CallAccount where
   /-- The locals in scope where it is written. -/
   locals : List String := []
   /-- Their types, where the walk knows them. -/
-  localTypes : List (String × String) := []
+  localTypes : List (String × AType) := []
   /-- The byte ranges of source that pushed each value, bottom to top, when
   each value was pushed by its own piece of source, one after another, just
   before the operation. -/
@@ -256,7 +255,7 @@ structure CallAccount where
   names do not say which input each is for: for each input, bottom to top,
   the source that pushed the value for it where that is certain, and
   otherwise the sources that could have pushed it. Diagnostics only. -/
-  assignment : List (String × List String) := []
+  assignment : List (DeclaredValue × List String) := []
   /-- When the inputs missing can only have been meant to come from the
   word's caller (`DeclaredInputs`). Filled by the agent's diagnostics. -/
   declaredInputs : Option DeclaredInputs := none
