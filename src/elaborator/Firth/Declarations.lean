@@ -382,6 +382,9 @@ inductive MatchReason where
   /-- The arms `arms` take a stack that is not there. Each stack has the
   match's value on top. -/
   | takes (arms : List String) (needed present : AStack)
+  /-- An arm uses a value that must be used exactly once and that it can only
+  have from a local or a parameter: `name`, when it is known. -/
+  | captures (name : Option String)
   deriving Repr, BEq
 
 structure MatchFault where
@@ -397,6 +400,7 @@ def MatchFault.code (fault : MatchFault) : String :=
   | .notVariant _ => "firth.type.match-not-variant"
   | .leaves .. | .depth .. => "firth.type.match-arm-mismatch"
   | .takes .. => "firth.type.match-arm-input"
+  | .captures _ => "firth.linearity.match-arm-capture"
 
 /-- The arm whose `if` is at `span`, with its match and the names of the arms
 that `if` runs when its test fails. -/
@@ -416,6 +420,14 @@ def matchErasureFault (matches_ : List MatchInfo) : ErasureError → Option Matc
   | .effectUnderflow _ span .. | .missingStackValue span _ | .hiddenLocal _ span => do
       let info ← matches_.find? (·.keyword == span)
       some { type := info.type, primary := span, reason := .notVariant none }
+  -- A linear local used once in each of two arms of one match.
+  | .linearCopy name span (some first) _ => matches_.findSome? fun info => do
+      let within (at_ : Span) := info.arms.find? fun (_, arm) =>
+        arm.start.offset ≤ at_.start.offset && at_.stop.offset ≤ arm.stop.offset
+      let (one, _) ← within first
+      let (other, _) ← within span
+      if one == other then none
+      else some { type := info.type, arm := some other, primary := span, reason := .captures (some name) }
   | _ => none
 
 /-- A checker error at a part of a `match` the author did not write. -/
@@ -435,6 +447,9 @@ def matchTypeFault (matches_ : List MatchInfo) (diagnostic : StackEffect.Diagnos
       | some (this, that), _ => some (fault (.leaves others this that))
       | none, some (onTrue, takes) =>
           some (fault (.takes (if onTrue then [arm] else others) takes diagnostic.state))
-      | none, none => none
+      | none, none =>
+          if diagnostic.code == "firth.linearity.usage-mismatch" then
+            some (fault (.captures diagnostic.linearQuotations.head?))
+          else none
 
 end Firth.Elaborator

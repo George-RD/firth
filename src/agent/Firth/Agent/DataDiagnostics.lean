@@ -64,7 +64,13 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
       else (s!"`{written}` does not start a declaration.",
         s!"A type with fields is declared with `record`, and one with cases with `variant`. {recordShape} {variantShape}")
   | "firth.syntax.match-without-type" =>
+      if let some type := error.actual then
+        some_ s!"`match` is a word of its own, not an operation of `{type}`." s!"Write `{type} match \{ ... }`, with a space. {matchShape}" else
       some_ "This `match` does not say which variant it is on." s!"Write the variant's name before `match`. {matchShape}"
+  | "firth.syntax.expected-name" =>
+      if written == "<" then
+        some_ "`<` does not start the arguments of a type here." "Write them after the type's name with spaces and no brackets, as in `o:Option Int` or `p:Pair Int (Seq Int)`."
+      else none
   | "firth.syntax.match-before-value" =>
       some_ "`match` comes after the value here, not before it." matchShape
   | "firth.syntax.record-literal" =>
@@ -103,7 +109,7 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
   | "firth.syntax.malformed-payload" =>
       let shown := match error.expected with
         | some before => s!"`{before}:{written}`"
-        | none => s!"`{written}:Int`"
+        | none => if written.front.isUpper then "`circle:Int`" else s!"`{written}:Int`"
       some_ s!"{actual} here is not a case, or a case with its payload."
         s!"Write the payload's type after a `:`, as in {shown}. A case holds one value at most: for more, declare a record and make it the payload."
   | "firth.type.type-name-case" =>
@@ -274,6 +280,10 @@ def matchExplanation (word : String) (fault : MatchFault) : String × String :=
               "Check what the body does with the payload, which is on top of the stack when it starts.")
           else beneath arms (text (below needed)) (text (below present))
       | _, _ => beneath arms (text (below needed)) (text (below present))
+  | .captures name =>
+      let value := (name.map (s!"`{·}`")).getD "a value"
+      (s!"The arms of `{type} match`{inWord} cannot take {value} from a local: it must be used exactly once.",
+        "Leave it on the stack under the matched value and out of the `locals` around the match. Every arm then starts with it there, under the payload, and uses it once.")
 where
   beneath (arms : List String) (needed present : String) : String × String :=
     let inWord := if word.isEmpty then "" else s!" in `{word}`"

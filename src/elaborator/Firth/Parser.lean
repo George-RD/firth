@@ -1000,8 +1000,13 @@ private partial def parseItem (p : Parser) (outer : List String := []) : Except 
       | .identifier name => if name ∈ ["dup", "drop", "swap", "dip", "call", "compose", "quote", "if"] then .ok ((.atom name t.span), bump p) else
           parseName p true >>= fun (n, s, after) => match current after with
             | some next =>
-                if next.kind == .identifier "match" && opensArms (bump after) then
+                if next.kind == .identifier "match" && (opensArms (bump after) ||
+                    -- `V match { }`: no sequence is empty, so this is a match with no arms.
+                    (n.front.isUpper && (current (bump after)).any (isSymbol "{") &&
+                      (current (bump (bump after))).any (isSymbol "}"))) then
                   parseArms (bump (bump after)) { name := n, span := s } (mkSpan s.start next.span.stop) outer []
+                else if n.endsWith ".match" && opensArms after then
+                  .error (err "firth.syntax.match-without-type" s .grammar none (some ((n.dropEnd 6).toString)))
                 else if n.front.isUpper && opensArms after then
                   .error (err "firth.syntax.record-literal" (mkSpan s.start next.span.stop) .grammar none (some n))
                 else .ok (.word n s, after)

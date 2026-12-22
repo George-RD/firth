@@ -192,6 +192,15 @@ private def refusals : List Refusal :=
     ⟨item ++ option ++ ": g (forall ρ; ρ i:Item -- ρ n:Int) Option match { some [ ] none [ 0 ] } ;",
       "firth.type.match-not-variant", "Option match", ["type `Item`, not `Option`"]⟩,
     ⟨option ++ ": g ( -- n:Int ) Option match { some [ ] none [ 0 ] } ;", "firth.type.match-not-variant", "Option match", ["the stack is empty"]⟩,
+    ⟨c "Color match { }", "firth.type.match-non-exhaustive", "Color match", ["`red`, `green` and `blue`"]⟩,
+    ⟨g "Option.match { some [ ] none [ 0 ] }", "firth.syntax.match-without-type", "Option.match", ["`Option match { ... }`"]⟩,
+    ⟨"variant Sh { circle:Int rect:Int Int }" ++ f, "firth.syntax.malformed-payload", "Int", ["for more, declare a record"]⟩,
+    ⟨option ++ ": g (forall ρ; ρ o:Option<Int> -- ρ) drop ;", "firth.syntax.expected-name", "<", ["`o:Option Int`"]⟩,
+    -- A value that must be used once cannot be a local the arms share.
+    ⟨option ++ ": g (forall ρ; ρ w:World^linear o:Option Int -- ρ w:World^linear n:Int) locals { w o } { o Option match { some [ w swap ] none [ w 2 ] } } ;",
+      "firth.linearity.match-arm-capture", "some [ w swap ]", ["`w` from a local", "on the stack under the matched value"]⟩,
+    ⟨option ++ ": g (forall ρ; ρ o:Option Int h:[ ρ n:Int -- ρ n:Int ]^linear -- ρ n:Int) locals { o h } { o Option match { some [ h call ] none [ 2 ] } } ;",
+      "firth.linearity.match-arm-capture", "none [ 2 ]", ["`h` from a local"]⟩,
     -- An error inside an arm is reported there.
     ⟨g "Option match { some [ true prim + ] none [ 0 ] }", "firth.type.primitive-input-mismatch", "prim +", ["the payload of `some`"]⟩,
     ⟨g "Option match { some [ missing ] none [ 0 ] }", "firth.name.unresolved", "missing", ["`missing`"]⟩ ]
