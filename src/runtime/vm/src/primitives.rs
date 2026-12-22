@@ -138,8 +138,7 @@ fn int_seq_set(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     let value = context.pop_int()?;
     let index = context.pop_int()?;
     let mut bytes = context.take_payload(SEQ_INT_TAG)?;
-    element_mut(context.writable(&mut bytes, 0)?, index, 8)?
-        .copy_from_slice(&value.to_le_bytes());
+    element_mut(context.writable(&mut bytes, 0)?, index, 8)?.copy_from_slice(&value.to_le_bytes());
     context.push_payload(SEQ_INT_TAG, bytes)
 }
 

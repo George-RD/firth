@@ -1,6 +1,7 @@
 // A seeded differential fuzzer: type-directed programs that mostly run
 // (recursion in tail, non-tail, `call` and `dip` forms, captures read
-// once or twice, `quote` and `compose` closures, `if`, World), compared
+// once or twice, `quote` and `compose` closures, `if`, World, sequences and
+// texts copied and then written to), compared
 // on both executors. Adapted from a reviewer's fuzzer for PR #266. The
 // seeds and the case count are fixed, so a run is deterministic and
 // depends on no clock.
@@ -45,6 +46,8 @@ enum T {
     I,
     B,
     S,
+    /// A `Seq Bool`.
+    L,
     Y,
     Q,
     W,
@@ -139,7 +142,7 @@ impl Gen {
             *st = vec![T::X; st.len()];
             return;
         }
-        match self.rng.below(28) {
+        match self.rng.below(36) {
             // A literal quotation that owns a linear capture its body
             // never reads, called: the run must trap `resource-fault`
             // when that frame ends, also when its last instruction is a
@@ -346,11 +349,76 @@ impl Gen {
                 st.pop();
                 *st = vec![T::X; st.len()];
             }
+            // A sequence or text made, or one already there copied; then one
+            // of the two copies is written to or read, and the other stays.
+            28..=35 => self.share_and_use(code, st),
             _ => {
                 code.push(i_(self.rng.below(3) as i64));
                 st.push(T::I);
             }
         }
+    }
+
+    // Leaves the copies on the stack, so a write that reaches the wrong one
+    // shows in the result.
+    fn share_and_use(&mut self, code: &mut Vec<Instruction>, st: &mut Vec<T>) {
+        let held = st
+            .iter()
+            .rev()
+            .position(|t| matches!(t, T::S | T::L | T::Y));
+        let kind = match held {
+            Some(depth) if self.rng.chance(70) => {
+                code.push(ins(Op::Pick, Some(Operand::Depth(depth as u64))));
+                st[st.len() - 1 - depth]
+            }
+            _ => {
+                let length = 1 + self.rng.below(3) as usize;
+                let (kind, value) = match self.rng.below(3) {
+                    0 => (T::S, seq_int(&vec![65; length])),
+                    1 => (T::L, seq_bool(&vec![true; length])),
+                    _ => (T::Y, text(&vec![b'a'; length])),
+                };
+                code.push(ins(Op::PushLiteral, Some(Operand::Literal(value))));
+                st.push(kind);
+                code.push(o_(Op::Dup));
+                kind
+            }
+        };
+        st.push(kind);
+        if self.rng.chance(30) {
+            // The value below is the one used.
+            code.push(o_(Op::Swap));
+            let n = st.len();
+            st.swap(n - 1, n - 2);
+            if st[n - 1] != kind {
+                return;
+            }
+        }
+        let index = i_(self.rng.below(8) as i64 / 3);
+        let (operands, name, result) = match (kind, self.rng.below(7)) {
+            (T::S, 0 | 1) => (vec![index, i_(66)], "intSeqSet", T::S),
+            (T::S, 2 | 3) => (vec![i_(67)], "intSeqPush", T::S),
+            (T::S, 4) => (vec![], "textFromBytes", T::Y),
+            (T::S, 5) => (vec![index], "intSeqAt", T::I),
+            (T::S, _) => (vec![], "intSeqLen", T::I),
+            (T::L, 0..=2) => (vec![index, b_(false)], "boolSeqSet", T::L),
+            (T::L, 3 | 4) => (vec![b_(false)], "boolSeqPush", T::L),
+            (T::L, 5) => (vec![index], "boolSeqAt", T::B),
+            (T::L, _) => (vec![], "boolSeqLen", T::I),
+            (_, 0 | 1) => {
+                let other = ins(Op::PushLiteral, Some(Operand::Literal(text(b"!"))));
+                (vec![other], "textConcat", T::Y)
+            }
+            (_, 2) => (vec![o_(Op::Dup)], "textConcat", T::Y),
+            (_, 3) => (vec![i_(1), i_(2)], "textSlice", T::Y),
+            (_, 4) => (vec![], "textToBytes", T::S),
+            (_, 5) => (vec![index], "textAt", T::I),
+            (_, _) => (vec![o_(Op::Dup)], "textLt", T::B),
+        };
+        code.extend(operands);
+        code.push(p_(name));
+        st.pop();
+        st.push(result);
     }
 
     // One I/O primitive, with its arguments, from a stack with the World
@@ -622,9 +690,7 @@ fn seeded_structured_programs_agree_on_both_executors() {
 /// generator never reads a linear capture twice, pushes a linear literal
 /// twice from one origin or gives `IF` a linear branch, so it cannot
 /// reach those sites (0 failing programs on either seed); the corpus
-/// rejects each of them. `UnguardedText` is excluded too: the generator
-/// makes no text values, so it never runs a text primitive; the corpus's
-/// text fault cases reject it.
+/// rejects each of them.
 #[test]
 fn the_seeded_fuzzer_rejects_every_planted_defect() {
     let missed = on_fuzz_stack(|| {
@@ -633,9 +699,7 @@ fn the_seeded_fuzzer_rejects_every_planted_defect() {
             .filter(|mutant| {
                 !matches!(
                     mutant,
-                    ProductionMutant::DroppedSiteLocation(_)
-                        | ProductionMutant::SelectedBranchOnly
-                        | ProductionMutant::UnguardedText
+                    ProductionMutant::DroppedSiteLocation(_) | ProductionMutant::SelectedBranchOnly
                 )
             })
             .filter(|mutant| {

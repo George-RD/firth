@@ -346,11 +346,11 @@ impl ProdMachine<'_, '_> {
                 let value = self.pop();
                 let linear = self.usage(&value) == Usage::Linear;
                 self.stack.push(ProdSlot::Dyn(Rc::new(DynQuote {
-                    segments: vec![Segment {
+                    segments: with_room(Segment {
                         range: QUOTE_RANGE,
                         base: 0,
-                    }],
-                    captures: vec![value],
+                    }),
+                    captures: with_room(value),
                     linear,
                 })));
             }
@@ -708,10 +708,9 @@ impl ProdMachine<'_, '_> {
             self.undo.extend(self.stack[base..].iter().cloned());
         }
         #[cfg(test)]
-        let written = (self.mutant == Some(ProductionMutant::WriteThrough)
-            && prim.guard.writes()
-            && shared)
-            .then(|| self.stack[base].clone());
+        let written =
+            (self.mutant == Some(ProductionMutant::WriteThrough) && prim.guard.writes() && shared)
+                .then(|| self.stack[base].clone());
         let mut context = PrimitiveContext {
             stack: ContextStack::Production {
                 stack: &mut self.stack,
@@ -916,4 +915,12 @@ fn prod_slot_matches_type(slot: &ProdSlot, kind: PrimitiveType) -> bool {
         PrimitiveType::World => matches!(slot, ProdSlot::World),
         PrimitiveType::Any => true,
     }
+}
+
+/// `value` alone, with room for the three more that the first growth of a
+/// vector would give: a quotation built by `QUOTE` is usually composed next.
+fn with_room<T>(value: T) -> Vec<T> {
+    let mut values = Vec::with_capacity(4);
+    values.push(value);
+    values
 }
