@@ -1376,6 +1376,20 @@ private def checkWord (config : PipelineConfig) (source : String)
           needs := found.needs
           boundary := word.effect.span }
 
+/-- A warning for each local that hides a word of the file or of its imports,
+with the word that binds it. -/
+private def hiddenWords (config : PipelineConfig) (written : List WordDefinition)
+    (declarations : List Declaration) : List (String × LintWarning) :=
+  let imported := config.imported.filter (·.exported)
+  (localsHidingWords (written.map (·.name) ++ imported.map (·.name)) declarations).filterMap
+    fun (word, bound, key) =>
+      let hides : Option HiddenWord := match written.find? (·.name == key) with
+        | some hidden => some { localName := bound.name, word := key, line := hidden.span.start.line }
+        | none => (imported.find? (·.name == key)).map fun hidden =>
+            { localName := bound.name, word := key, source := some hidden.source
+              line := hidden.effect.span.start.line }
+      hides.map fun hides => (word, { code := "LOCAL_HIDES_WORD", span := bound.span, hides := some hides })
+
 /-- The generic words of a file that call themselves, directly or through
 others, at a type that grows each time: a report at each call on such a path
 that passes on neither a type variable as it is nor a type with none. Every
@@ -1559,8 +1573,10 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
             .failure [.parse { code := "firth.elaboration.empty-program"
                                primary := file.span, cause := .validation }]
           else
+            let hidden := hiddenWords config written file.declarations
             .success { words := outcomes.filterMap fun
-              | .checked word => some word
+              | .checked word => some { word with warnings := word.warnings ++
+                  (hidden.filter (·.1 == word.name)).map (·.2) }
               | _ => none }
 
 def elaborate (source : String) : ElaborationResult := elaborateWith {} source

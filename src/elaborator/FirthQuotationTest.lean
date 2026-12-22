@@ -440,9 +440,11 @@ private def runWarningTests : IO Unit := do
       -- One stack operation at most in a row, and many moves once erased.
       [ ("locals { a b f } { a f call b f call prim + a prim + b prim + }", []),
         ("locals { a b f } { a b swap swap swap swap swap f call prim + }", ["STACK_JUGGLE"]),
+        -- Five values bound by one block, and moved for each use.
+        ("7 8 locals { a b f c d } { a b prim + c prim + d prim + a prim - b prim - f call }", ["LOCAL_DEPTH"]),
         -- Four are allowed, and a word between them starts again.
         ("locals { a b f } { a b swap swap swap swap f call prim + }", []) ] do
-    match elaborateWith agentConfig s!": f (forall ρ; ρ a:Int b:Int f:[ x:Int -- y:Int ] -- ρ r:Int) {body} ;" with
+    match elaborateWith agentConfig s!": w (forall ρ; ρ a:Int b:Int f:[ x:Int -- y:Int ] -- ρ r:Int) {body} ;" with
     | .success program =>
         expectEq (program.words.flatMap (·.warnings.map (·.code))) expected s!"warnings of {body}"
     | result => fail s!"{body} was refused: {repr result}"

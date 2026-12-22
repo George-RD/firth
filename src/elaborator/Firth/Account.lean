@@ -293,13 +293,25 @@ private partial def choose (chosen : List (String × AType)) : AType → AType �
       else none
   | _, _ => none
 
+/-- What a quotation whose type is known, one the word was given, makes the
+type variables that the word called declares in the types of a quotation. -/
+private def chooseFromQuotation (chosen : List (String × AType)) : AType → AType → Option (List (String × AType))
+  | .quotation input output _, .quotation givenInput givenOutput _ => do
+      let sides := [(input, givenInput), (output, givenOutput)]
+      sides.foldlM (init := chosen) fun chosen (declared, given) => do
+        let (declared, given) := ((stackValues declared).1, (stackValues given).1)
+        if declared.length != given.length then none else
+        (declared.zip given).foldlM (init := chosen) fun chosen (declared, given) =>
+          if given.isKnown then choose chosen declared given else none
+  | _, _ => none
+
 /-- The types the values `taken` (top first) choose for the type variables of
 a word that declares `types` (bottom to top), and whether some value whose
 type is known does not fit. -/
 private def chosenBy (taken : List Entry) (types : List AType) : List (String × AType) × Bool :=
   (taken.reverse.zip types).foldl (init := ([], false)) fun (chosen, misfed) (entry, declared) =>
     match entry.type.filter fun type => type.isKnown && declared.isKnown with
-    | none => (chosen, misfed)
+    | none => ((entry.type.bind (chooseFromQuotation chosen declared)).getD chosen, misfed)
     | some type => match choose chosen declared type with
         | some chosen => (chosen, misfed)
         | none => (chosen, true)

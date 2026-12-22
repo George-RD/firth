@@ -180,8 +180,9 @@ row in `forall`:
 : exchange (forall ρ A B; ρ a:A b:B -- ρ b:B a:A) swap ;
 ```
 
-A call reads the types from the stack. `firth check` checks such a word for
-every type, even one no other word calls, and compiles it for the types used.
+A call reads the types from the stack. `firth check` checks such a word
+once, for whatever type a caller may choose, even when no other word calls it,
+and compiles it for the types used.
 `--entry` cannot name it, since only a call says what its types are.
 `examples/programs/generic.firth` uses `map`, `fold` and `filter` from
 `generic-seqs.firth` this way:

@@ -202,7 +202,7 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
           "An import path is relative to the directory of the file that imports it, with `/` between directories and `..` for the directory above. Check the path and the file's name.")
     | "firth.name.import-path" =>
         (s!"{actual} is not an import path.",
-          "An import path is relative to the directory of the file that imports it, as in `import \"lib/core.firth\";`. It separates directories with `/`, uses only letters, digits, `.`, `_` and `-` in each part, ends in a `.firth` file name, and stays inside the source root: `..` cannot climb above it.")
+          "An import path is relative to the directory of the file that imports it, as in `import \"lib/core.firth\";`. It separates directories with `/`, uses only letters, digits, `.`, `_` and `-` in each part, ends in a `.firth` file name, and stays inside the source root: `..` cannot climb above it. If the file is above the root, which is the directory of the file checked unless it is given, name a directory that holds both with `--root DIR`.")
     | "firth.name.duplicate-import" =>
         let target := (error.files.head?.map (s!"`{·}`")).getD actual
         (s!"This file imports {target} more than once, here as {actual}.", "Delete all but one of the imports of that file.")
@@ -879,6 +879,7 @@ private def stableWarningCode (code : String) : String :=
   match code with
   | "LOCAL_DEPTH" => "firth.elaboration.local-depth"
   | "STACK_JUGGLE" => "firth.elaboration.stack-juggle"
+  | "LOCAL_HIDES_WORD" => "firth.elaboration.local-hides-word"
   | _ => "firth.elaboration.warning"
 
 /-- The diagnostic code of a lint warning the erasure reports as `code`. -/
@@ -886,8 +887,17 @@ def warningDiagnosticCode (code : String) : String := stableWarningCode code
 
 /-- A plain-language sentence and a hint for a lint warning the erasure
 reports as `code` in `word`. A warning never refuses a program. -/
-def warningExplanation (code word : String) : String × String :=
+def warningExplanation (code word : String) (hides : Option Firth.Elaborator.HiddenWord := none) : String × String :=
   match code with
+  | "LOCAL_HIDES_WORD" =>
+      let (bound, hidden, place) := match hides with
+        | some hides => (s!"local `{hides.localName}`", s!"the word `{hides.word}`",
+            match hides.source with
+            | some path => s!" (`{path}`, line {hides.line})"
+            | none => s!" (line {hides.line})")
+        | none => ("local", "a word", "")
+      (s!"The {bound} in `{word}` hides {hidden}{place}: in its block, the name is the local's value and does not call the word.",
+       "If the body means to call the word, or to keep a reader from thinking it does, give the local another name.")
   | "LOCAL_DEPTH" =>
       (s!"This `locals` block in `{word}` binds more than four names.",
        "A word that needs this many named values is often clearer when split into smaller words.")

@@ -22,7 +22,8 @@ is measured and not the canonical encoding, and how the sizes of the two
 compare has not been measured. The JSON of the program is not the whole request either: a program
 within a few hundred bytes of 1 MiB compiles, and the VM then refuses the
 request as `input-too-large`, as it does with a large initial stack
-(criterion (b)). The text below describes the state before that.
+(criterion (b)). `firth run` and `firth test` measure the whole request before
+they start the VM, and say how large it is and that the starting stack counts. The text below describes the state before that.
 
 - The VM's admission (`validate_image_resource_bounds` in
   `src/runtime/vm/src/resource_bounds.rs`, called by `validate_image`)

@@ -286,7 +286,9 @@ Named locals are pure sugar. They do not create variables or an environment.
 `locals {a b} { a b prim + }` selects the declared stack entries, emits the
 canonical structural operations, and then checks the resulting kernel program.
 A `many` local selected several times is copied with `dup`. A linear local must
-be selected exactly once. Unused declared locals are explicitly focused and
+be selected exactly once. A local hides a word of the same name in its block:
+the name is then the value, and `firth check` warns
+(`firth.elaboration.local-hides-word`). Unused declared locals are explicitly focused and
 dropped only when their usage permits it.
 
 For example, this word adds its two inputs:

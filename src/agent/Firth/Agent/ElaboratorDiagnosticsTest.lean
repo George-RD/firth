@@ -378,6 +378,10 @@ private def runGenericMessageTests : IO Unit := do
     (": find (forall ρ T; ρ xs:Seq T at:[ xs:Seq T i:Int -- x:T ] p:[ x:T -- b:Bool ] -- ρ b:Bool) locals { xs at p } { xs 0 at call p call } ;\n: m (forall ρ; ρ xs:Seq Int -- ρ b:Bool) [ prim seq-bool.at ] [ prim not ] find ;",
       "firth.type.callback-mismatch",
       "`find` in `m` declares `at` as a quotation that takes Seq Int Int and leaves Int, but the one it is given takes Seq Bool Int and leaves Bool.", ""),
+    -- `U` is known only from the type of `g`.
+    (": conv (forall ρ T U; ρ x:T f:[ x:T -- y:U ] -- ρ y:U) call ;\n: bad (forall ρ; ρ a:Int g:[ x:Int -- y:Bool ] -- ρ r:Int) locals { a g } { a 0 prim < [ a ] [ a g conv a prim + ] if } ;",
+      "firth.type.primitive-input-mismatch",
+      "`prim +` in `bad` takes Int, Int, bottom to top, but here it gets, bottom to top, the result of `conv` (Bool) and `a` (Int).", ""),
     (": bad (forall ρ; ρ x:t -- ρ y:t) ;", "firth.type.unknown-type", "", "binds a type variable, one capital letter"),
     (": bad (forall ρ; ρ x:T -- ρ y:T) ;",
       "firth.type.unbound-type-variable",
@@ -413,6 +417,17 @@ private def runGenericMessageTests : IO Unit := do
               fail s!"generic message: an instance's name in the message for {source}: {text "message"}"
         | .error error => fail error
     | _ => fail s!"generic message: expected a refusal for {source}"
+
+/-- What `firth check` says of a local that hides a word, and of an import
+above the source root. -/
+private def runHiddenWordTest : IO Unit := do
+  let hides := { localName := "kind", word := "ast.kind", source := some "lib/ast.firth", line := 3 }
+  expectEqual "a hidden word" (warningExplanation "LOCAL_HIDES_WORD" "a" (some hides)).1
+    "The local `kind` in `a` hides the word `ast.kind` (`lib/ast.firth`, line 3): in its block, the name is the local's value and does not call the word."
+  expectEqual "its code" (warningDiagnosticCode "LOCAL_HIDES_WORD") "firth.elaboration.local-hides-word"
+  let climbs := encodeParseError (context "root") {
+    code := "firth.name.import-path", primary := span 1 1 2, actual := some "../lib.firth", cause := .validation }
+  if !climbs.contains "`--root DIR`" then fail s!"the hint does not name --root: {climbs}"
 
 /-- What `expected` shows for a quotation refused by a generic word is what
 the message says the word takes there. -/
@@ -2574,6 +2589,7 @@ private def runMessageTests : IO Unit := do
   runQuotationMessageTests
   runGenericMessageTests
   runGenericExpectedTest
+  runHiddenWordTest
 
 def runElaboratorDiagnosticTests : IO Unit := do
   let parseError : ParseError := {

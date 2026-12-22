@@ -66,8 +66,12 @@ ordinary word. Proof records, exports and reports have to name those words.
 
    where a declared name is an ASCII letter, then letters, digits, `-`, `?`,
    `!` and `.`, and is none of `Int`, `Bool`, `Unit`, `Text`, `Seq` and
-   `World`. This is the spelling of a type in a primitive's key too, so one
-   function writes both. There are no spaces, the types first in the order of the `forall`, then one
+   `World`. These are the names the grammar gives a meaning of its own.
+   `Handle` and `Bytes` are not among them, since neither can be an argument;
+   a declaration that takes either name is refused where it is made
+   (`firth.type.reserved-type-name`, `dec.typed-records-and-variants`). This is
+   the spelling of a type in a primitive's key too, so one function writes
+   both. There are no spaces, the types first in the order of the `forall`, then one
    usage for each `^linear` quotation input, bottom to top: `map[Int,Bool]`,
    `apply[Int,Int,^many]`. No source word can have such a name. Reports name
    the word as the source has it, and an instance only beside it. The export

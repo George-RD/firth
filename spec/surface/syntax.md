@@ -601,9 +601,11 @@ expansion of a nested body is then used as the body of its enclosing quotation
 or local expansion.
 
 The linter reports `LOCAL_DEPTH` when a local block declares more than four
-names and `STACK_JUGGLE` when its expansion contains more than four
-consecutive structural atoms (`dup`, `drop`, `swap`, `pick`, `roll`, `dip`). These are
-warnings, not typing rules. Splitting the word is recommended.
+names, and `STACK_JUGGLE` when a body, outside its quotations, has more than
+four stack operations (`dup`, `drop`, `swap`, `dip`) in a row as written; how a
+local's value is moved does not count. It reports `LOCAL_HIDES_WORD` at a local
+with the name of a word that the body could otherwise call by that name, and
+names the word's file and line. These are warnings, not typing rules.
 
 ## 6. Worked elaborations
 
