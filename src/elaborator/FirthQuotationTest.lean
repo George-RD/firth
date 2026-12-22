@@ -116,11 +116,10 @@ private def runRefusalTests : IO Unit := do
         (": a (forall ρ; ρ b:Bool xs:Seq Int -- ρ r:Int) [ drop drop 1 ] each ;",
           ("firth.type.callback-changes-stack", some "f", [])),
         -- A quotation that captured a linear value, where one that may be
-        -- used many times is declared, and the reverse.
+        -- used many times is declared. (The reverse is accepted:
+        -- `FirthGenericTest`.)
         (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { g } { 1 [ g call ] apply } ;",
           ("firth.linearity.callback-captures-linear", some "f", ["g"])),
-        (": a (forall ρ; ρ x:Int -- ρ r:Int) [ 1 prim + ] once ;",
-          ("firth.linearity.callback-not-linear", some "f", [])),
         -- A linear quotation used twice, or not at all, as a local.
         (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { g } { 1 g call g call } ;",
           ("erasure copy", some "g", [])),

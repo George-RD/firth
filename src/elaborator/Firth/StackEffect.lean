@@ -1252,8 +1252,11 @@ def badVariable (effect : StackEffect) : Option Diagnostic :=
 /-- The first declared type in `effect` that `env` does not know, as a
 `firth.type.unknown-type` diagnostic at the part of it that is not known,
 written as the source writes it as the subject. When that part is the whole
-type, the report covers the usage and refinement written after it too. -/
+type, the report covers the usage and refinement written after it too. A type
+variable the effect does not bind, or no input decides, comes first
+(`badVariable`). -/
 def unknownType (env : Env) (effect : StackEffect) : Option Diagnostic :=
+  (badVariable effect).orElse fun _ =>
   match env.typeInfo with
   | none => none
   | some table => (effect.input ++ effect.output).findSome? fun item =>

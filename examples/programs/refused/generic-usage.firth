@@ -1,0 +1,2 @@
+\ The type a call chooses has its own usage.
+: same (forall ρ T; ρ a:T^linear -- ρ a:T) ;

@@ -1,0 +1,2 @@
+\ Checked for every type, though no word calls it: `T` need not be `Int`.
+: next (forall ρ T; ρ x:T -- ρ y:T) 1 prim +;

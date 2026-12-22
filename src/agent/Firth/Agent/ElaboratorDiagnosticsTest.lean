@@ -231,12 +231,8 @@ private def runQuotationMessageTests : IO Unit := do
       "only when it leaves the same types in the same places"),
     (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { g } { 1 [ g call ] apply } ;",
       "firth.linearity.callback-captures-linear",
-      "`apply` in `a` is given a quotation for `f` that captured a value that must be used exactly once, but `apply` may run `f` any number of times, or never.",
+      "`apply` in `a` is given a quotation for `f` that must be used exactly once: it is a `^linear` parameter, or captured one or another linear value, but `apply` may run `f` any number of times, or never.",
       "use a word that declares its quotation `^linear`"),
-    (": a (forall ρ; ρ x:Int -- ρ r:Int) [ 1 prim + ] once ;",
-      "firth.linearity.callback-not-linear",
-      "`once` in `a` declares `f` `^linear`, and the quotation it is given is not linear.",
-      "For now a `^linear` quotation parameter takes only a quotation that captured a linear value."),
     (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear b:Bool -- ρ r:Int) [ 1 swap call ] [ 2 ] if ;",
       "firth.type.branch-mismatch",
       "The two branches of `if` in `a` leave different stacks. Below the condition and the two quotations the stack is ρ [ ρ Int -- ρ Int ]^linear; the true branch leaves ρ Int and the false branch leaves ρ [ ρ Int -- ρ Int ]^linear Int.",
@@ -1757,7 +1753,7 @@ mutual
     | .con name args _ => [name ++ String.join (args.map fun arg =>
         " " ++ " ".intercalate (typeBaseNames arg))]
     | .quotation input output _ => stackBaseNamesDeep input ++ stackBaseNamesDeep output
-    | .mvar _ _ => []
+    | .mvar _ _ | .var _ => []
   private partial def stackBaseNamesDeep : Firth.Elaborator.StackEffect.AStack → List String
     | .snoc rest type => stackBaseNamesDeep rest ++ typeBaseNames type
     | _ => []

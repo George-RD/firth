@@ -735,7 +735,12 @@ private def erasureDiagnostic (word : String) : Firth.Elaborator.ErasureError â†
         | none => namedParams name
       { code := "firth.linearity.copy", cause := "linearity", params, span }
   | .linearUnused name span =>
-      { code := "firth.linearity.unconsumed-resource", cause := "linearity", params := namedParams name, span }
+      { code := "firth.linearity.unconsumed-resource", cause := "linearity", span
+        params :=
+          let inWord := if word.isEmpty then "" else s!" in `{word}`"
+          (namedParams name).mergeObj (.mkObj ([("message", Json.str s!"`{name}`{inWord} is given a value that must be used exactly once, where it takes one it may copy or drop."),
+            ("hint", .str "Such a value is one of the world, a handle, a quotation that captured one, or a `^linear` parameter of this word. Pass it to a word that declares it `^linear`, or use it here, exactly once on every path.")] ++
+            if word.isEmpty then [] else [("word", .str word)])) }
   | .unresolvedEffect name span =>
       { code := "firth.name.unresolved-effect", cause := "name-resolution", params := namedParams name, span }
   | .effectUnderflow name span account short =>
@@ -755,7 +760,12 @@ private def erasureDiagnostic (word : String) : Firth.Elaborator.ErasureError â†
         | none, none => namedParams name
       { code := "firth.type.stack-underflow", cause := "type-checking", params, span }
   | .usageMismatch name span =>
-      { code := "firth.linearity.usage-mismatch", cause := "linearity", params := namedParams name, span }
+      { code := "firth.linearity.usage-mismatch", cause := "linearity", span
+        params :=
+          let inWord := if word.isEmpty then "" else s!" in `{word}`"
+          (namedParams name).mergeObj (.mkObj ([("message", Json.str s!"`{name}`{inWord} is given a value that must be used exactly once, where it takes one it may copy or drop."),
+            ("hint", .str "Such a value is one of the world, a handle, a quotation that captured one, or a `^linear` parameter of this word. Pass it to a word that declares it `^linear`, or use it here, exactly once on every path.")] ++
+            if word.isEmpty then [] else [("word", .str word)])) }
   | .unsupportedLiteral span =>
       { code := "firth.elaboration.unsupported-literal", cause := "elaboration", params := .mkObj [], span }
   | .unsupportedAtom name span =>
@@ -1436,6 +1446,14 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
         s!"Define it with `: {at_} (forall Ï; Ï in:Int^many -- Ï out:Int^many) ...;` or fix the spelling. Primitives are written with `prim`: {primitiveList}.")
   | "firth.name.unknown-primitive", _, _ =>
       (s!"`{at_}`{inWord} is not a primitive.", availablePrimitives)
+  | "firth.linearity.usage-mismatch", some _, some _ =>
+      if diagnostic.subject.isSome then
+        (s!"`{at_}`{inWord} copies or drops a value that must be used exactly once.",
+          "Linear values cannot be duplicated or dropped; pass them on instead.")
+      else
+        (s!"`{diagnostic.word.getD "this word"}` declares that it leaves {(diagnostic.expected.map renderStack).getD "?"} but its body leaves {(diagnostic.actual.map renderStack).getD "?"}, and one of these must be used exactly once where the other may be copied and dropped.",
+          if diagnostic.linearQuotations.isEmpty then "Declare the output with the usage of the value the body leaves: `^linear` for one that must be used exactly once."
+          else "A `^linear` quotation parameter, or a quotation made from one, cannot be an output: each call chooses the parameter's usage, and an output has one usage. Run it here instead.")
   | "firth.linearity.usage-mismatch", _, _ =>
       (s!"`{at_}`{inWord} copies or drops a value that must be used exactly once.",
         "Linear values cannot be duplicated or dropped; pass them on instead.")

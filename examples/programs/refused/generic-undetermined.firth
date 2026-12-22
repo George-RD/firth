@@ -1,0 +1,4 @@
+\ `T` is only in the type of a quotation, and `[ drop ]` takes any type.
+: ignore (forall ρ T; ρ f:[ x:T -- ] -- ρ) drop;
+
+: main (forall ρ; ρ -- ρ) [ drop ] ignore;

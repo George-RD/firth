@@ -185,9 +185,9 @@ a generic word naming one. `files` are its files in load order, each checked
 their words. `wanted` names instances to make whether or not the program
 reaches them (`readInstanceName`), for a library that calls none itself.
 Refused with reports, each in one of the files, when a call chooses a type its
-callee cannot be used at, or when there are more than `maxInstances`. -/
+callee cannot be used at, or when there are more than `limit`. -/
 def monomorphise (env : Env) (files : List (Source × CheckedProgram))
-    (wanted : List (String × List AType × List AUsage) := []) :
+    (wanted : List (String × List AType × List AUsage) := []) (limit : Nat := maxInstances) :
     Except (List (Source × PipelineDiagnostic)) (List (Source × CheckedProgram)) := do
   let all : List (Nat × Source × CheckedWord) := files.zipIdx.flatMap fun ((source, program), file) =>
     program.words.map fun word => (file, source, word)
@@ -240,7 +240,7 @@ def monomorphise (env : Env) (files : List (Source × CheckedProgram))
           code := fault.reason.code, primary := request.root.span, state := .empty
           subject := some ((request.via ++ [request.callee]).headD request.callee)
           typeArgument := some { fault with via := request.via } }
-    if made.size ≥ maxInstances then
+    if made.size ≥ limit then
       throw <| refusal request.root {
           code := "firth.type.instance-limit", primary := request.root.span, state := .empty
           subject := some ((request.via ++ [request.callee]).headD request.callee) }
