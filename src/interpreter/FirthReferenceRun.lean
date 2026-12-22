@@ -248,13 +248,23 @@ steps still run and are charged; only their entries are not kept, so the
 output stays bounded whatever the fuel budget. -/
 def traceLimit : Nat := 4096
 
+/-- Runs a request. Every step needs a unit of fuel, a step that faults
+included: a budget spent when a step is still to be taken is
+`fuel-exhausted`, whether or not that step would have faulted, as on the VM
+and the target semantics, which check their fuel before they validate an
+instruction. A finished program needs none. -/
 private def execute (request : Request) : Execution :=
   let rec go (fuel : Nat) (config : Config) (trace : List TraceEntry) (steps cost : Nat) : Execution :=
+    -- A function, so that the trace is reversed once, when the run ends.
+    let exhausted (_ : Unit) : Execution :=
+      { status := "trap", trap := some "fuel-exhausted", config, trace := trace.reverse, steps, cost }
     match step request.gamma request.dictionary defaultCosts config with
     | .terminal final => { status := "success", trap := none, config := final, trace := trace.reverse, steps, cost }
-    | .stuck final => { status := "trap", trap := some (trap request.gamma request.dictionary final), config := final, trace := trace.reverse, steps, cost }
+    | .stuck final => match fuel with
+      | 0 => exhausted ()
+      | _ + 1 => { status := "trap", trap := some (trap request.gamma request.dictionary final), config := final, trace := trace.reverse, steps, cost }
     | .stepped next charge => match fuel with
-      | 0 => { status := "trap", trap := some "fuel-exhausted", config, trace := trace.reverse, steps, cost }
+      | 0 => exhausted ()
       | fuel + 1 =>
         let trace := if steps < traceLimit then { config, cost := charge } :: trace else trace
         go fuel next trace (steps + 1) (cost + charge)
