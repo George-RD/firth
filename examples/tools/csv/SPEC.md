@@ -38,8 +38,9 @@ The format is RFC 4180, with these points settled.
    or at the end of the input. One input may mix the two line endings. The last
    record may end with or without one, and the end of the input straight after a
    line ending starts no record.
-3. A line with no bytes before its line ending is an empty line. It is skipped,
-   also before the header. A line that holds only `""`, a space, a comma or a CR
+3. Where a record could start, a line with no bytes before its line ending is an
+   empty line. It is skipped, also before the header. Inside quotes there are no
+   empty lines: every line ending there is data (rule 4). A line that holds only `""`, a space, a comma or a CR
    without LF is not an empty line.
 4. A field whose first byte is `"` is quoted. It runs to the next `"` that is
    not doubled. Inside it `""` means one quote, and commas, CR and LF are data,

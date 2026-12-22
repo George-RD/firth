@@ -142,7 +142,10 @@ the start of `PATH`, exactly as it was given, up to the end of the first segment
 that has no value. So `a.b.c` on `{"a":{}}` gives `json: no value at a.b`. The
 dot after that segment is left out. If the segment is empty and first, `PREFIX`
 is empty and the message ends with the space after `at`. The bytes of `PATH` are
-written as they are, even a line feed or bytes that are not UTF-8.
+written as the program receives them, even a line feed or bytes that are not
+UTF-8. (`firth run` passes its arguments as UTF-8, so a byte that is not UTF-8
+is already U+FFFD when it reaches the program. A case's `args`, and `firth-vm
+exec`, pass the byte itself.)
 
 ## Printing
 

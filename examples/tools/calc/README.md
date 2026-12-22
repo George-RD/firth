@@ -10,8 +10,8 @@ firth test examples/tools/calc/calc.cases.json
 
 The first prints `4500`. The second runs the 52 cases on the three executors
 and takes several minutes. `calc.cases.json` was written from `SPEC.md` before
-the program was. `planted.cases.json` holds a wrong expected value, which CI
-checks is refused.
+the program was. `planted.cases.json` has a case with a wrong expected value; CI
+checks that this case fails.
 
 | File | What it holds |
 | --- | --- |
