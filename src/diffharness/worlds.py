@@ -620,7 +620,8 @@ def generate(seed: int, index: int, size: int = 6, fuel: int = FUEL) -> Case:
     h.bounded_int(size, 1, 24, "size")
     rng = random.Random(int.from_bytes(hashlib.sha256(f"{VERSION}:{seed}:{index}".encode()).digest(), "big"))
     world = random_world(rng)
-    budget = [min(MAX_STEPS, 3 * size) - size]
+    # What is left for the steps inside others, less one for the last `out`.
+    budget = [min(MAX_STEPS - 1, 3 * size) - size]
     # One rotating step gives every step a place in each block of cases, and
     # the program always ends by showing what it holds.
     rotating = (*IO, *CONTROL)

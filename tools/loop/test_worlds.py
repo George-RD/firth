@@ -131,6 +131,11 @@ class GenerationTests(unittest.TestCase):
                 restored = w.Case.from_payload(json.loads(json.dumps(made.payload())))
                 self.assertEqual((restored, restored.source), (made, made.source))
 
+    def test_every_size_stays_within_the_bounds(self):
+        for size in range(1, 25):
+            for index in range(24):
+                w.generate(0, index, size)  # validates
+
     def test_the_ci_campaign_covers_every_step_and_outcome(self):
         cases = [w.generate(seed, index) for seed in (0, 1, 20260909) for index in range(24)]
         features = {feature for made in cases for feature in made.features}
