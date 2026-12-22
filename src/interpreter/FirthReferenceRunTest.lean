@@ -129,8 +129,8 @@ def main : IO Unit := do
   -- it is `fuel-exhausted`, with the same stack and cost, and one more unit
   -- reaches the fault. A finished program needs no fuel.
   for (name, atoms, before, code) in [
-      ("an overflow", "{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":9223372036854775807}},{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":1}},{\"kind\":\"prim\",\"name\":\"+\"}", 2, "primitive-fault"),
-      ("a zero divisor", "{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":7}},{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":0}},{\"kind\":\"prim\",\"name\":\"div\"}", 2, "primitive-fault"),
+      ("an overflow", "{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":9223372036854775807}},{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":1}},{\"kind\":\"prim\",\"name\":\"int.add\"}", 2, "primitive-fault"),
+      ("a zero divisor", "{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":7}},{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":0}},{\"kind\":\"prim\",\"name\":\"int.div\"}", 2, "primitive-fault"),
       ("a stack underflow", "{\"kind\":\"drop\"}", 0, "stack-fault")] do
     for (fuel, trap) in [(before, "fuel-exhausted"), (before + 1, code)] do
       expectContains s!"{name} on {fuel} steps" (validRequest ("[" ++ atoms ++ "]") fuel)
@@ -178,7 +178,7 @@ def main : IO Unit := do
       "[{\"kind\":\"literal\",\"literal\":{\"type\":\"seq-int\",\"value\":[7,8,9]}}]")
     ("\"status\":\"success\",\"stack\":[" ++ int "3" ++ "]")
   expectContains "a Boolean sequence length is an Int"
-    (request ("[" ++ prim "seq-bool.len" ++ "]")
+    (request ("[" ++ prim "seq.len[Bool]" ++ "]")
       "[{\"kind\":\"literal\",\"literal\":{\"type\":\"seq-bool\",\"value\":[true,false]}}]")
     ("\"status\":\"success\",\"stack\":[" ++ int "2" ++ "]")
   -- Integer literals and starting values outside the range are refused, as
