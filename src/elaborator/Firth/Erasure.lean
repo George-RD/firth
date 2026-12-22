@@ -55,6 +55,12 @@ structure Signature where
   says, top first like `input` and `output`; either list may be shorter. -/
   inputShapes : List (Option QuotationShape) := []
   outputShapes : List (Option QuotationShape) := []
+  /-- For each input and output whose type is a type variable, that variable;
+  either list may be shorter. The usage in `input` or `output` is then `many`,
+  which such an input is not held to: a linear value may stand for it, and
+  whether the word may be used at its type is the type checker's to say. -/
+  inputVariables : List (Option String) := []
+  outputVariables : List (Option String) := []
   /-- Whether the effect keeps the rest of the stack, as `ρ ... -- ρ ...`
   does. One that does not, like `ρ -- ρ2`, can leave a stack of any depth,
   so its input and output counts do not give the depth it leaves. -/
@@ -476,7 +482,7 @@ def Carried.entry (value : Carried) : StackEntry :=
 
 def located (span : Span) (atom : Atom) : LocatedKernel := { span, atom }
 
-private def emptySpan : Span :=
+def emptySpan : Span :=
   { start := { offset := 0, line := 1, column := 1 }, stop := { offset := 0, line := 1, column := 1 } }
 
 private instance : Inhabited ErasureError := ⟨.missingStackValue emptySpan none⟩
@@ -781,6 +787,23 @@ def rowValues (signature : Signature) (stack : List StackEntry) : Option Nat :=
           max most (((shape.filter (·.anchored)).bind (extraInputs · entry)).getD 0))
       else none
 
+/-- Whether a word called on `stack` is given a linear value for an input
+that takes a value it may copy. An input of a variable type is not one. -/
+def usageClash (signature : Signature) (stack : List StackEntry) : Bool :=
+  (signature.input.zipIdx.zip (stack.take signature.input.length)).any
+    fun ((expected, index), actual) => expected == .many && actual.usage == .linear &&
+      (signature.inputVariables[index]?).join.isNone
+
+/-- The usage of the output at `index`, declared as `declared`: of an output
+of a variable type, the usage of the value given for that type. -/
+def outputUsage (signature : Signature) (stack : List StackEntry) (declared : Usage) (index : Nat) :
+    Usage :=
+  match (signature.outputVariables[index]?).join with
+  | none => declared
+  | some name =>
+      if (signature.inputVariables.zip stack).any fun (given, entry) =>
+        given == some name && entry.usage == .linear then .linear else declared
+
 /-- The entries a word leaves for its outputs when it is called on `stack`,
 top first. A quotation among them has the effect its type declares. One at
 the word's own row is anchored, and takes what that row starts with too. One
@@ -793,7 +816,7 @@ def outputEntries (signature : Signature) (stack : List StackEntry) : List Stack
           (rowValues signature stack).bind fun extra =>
             shape.effect.map fun (takes, leaves) => (takes + extra, leaves + extra)
         { usage, effect, exact := shape.exact, anchored := shape.anchored }
-    | none => { usage }
+    | none => { usage := outputUsage signature stack usage index }
 
 private def initialState (effect : StackEffect) : State :=
   let row := rowOfItems effect.input
@@ -1131,8 +1154,7 @@ inductive AppliesSignature (signature : Signature) (state : State) : State → P
   | apply
       (enough : signature.input.length ≤ state.stack.length)
       (clear : hiddenIn signature.input.length state.stack = none)
-      (compatible : (signature.input.zip (state.stack.take signature.input.length)).any
-        (fun (expected, actual) => expected == .many && actual.usage == .linear) = false) :
+      (compatible : usageClash signature state.stack = false) :
       AppliesSignature signature state
         { state with
           stack := outputEntries signature state.stack ++ state.stack.drop signature.input.length
@@ -1674,8 +1696,7 @@ private def applySignatureWithProof (name : String) (span : Span) (signature : S
   else match clearEq : hiddenIn signature.input.length state.stack with
   | some slot => .error (.hiddenLocal slot.name span)
   | none =>
-    let bad := (signature.input.zip (state.stack.take signature.input.length)).any
-      (fun (expected, actual) => expected == .many && actual.usage == .linear)
+    let bad := usageClash signature state.stack
     if mismatch : bad = true then .error (.usageMismatch name span)
     else
       let next := { state with

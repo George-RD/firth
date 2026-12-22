@@ -125,15 +125,20 @@ structure ExportedWord where
 /-- Elaborates `sourceText`, with `files` the files it imports
 (`dec.multi-file-imports`), and accepts its dictionary exactly as the compile
 adapter's source binding does, returning every word in load order: each
-imported file's words, then the source's own, in declaration order. -/
-def exportedWords (sourcePath sourceText : String) (files : List Firth.Elaborator.Source := []) :
+imported file's words, then the source's own, in declaration order. A generic
+word has no program of its own (`dec.generic-words`): the instances the
+program reaches are exported in its place, and those `instances` names
+(`map[Int,Bool]`), for a library that calls none. -/
+def exportedWords (sourcePath sourceText : String) (files : List Firth.Elaborator.Source := [])
+    (instances : List String := []) :
     Except String (List ExportedWord) := do
   let request := Json.mkObj ([("request_id", Json.str "kernel-export"), ("source_path", Json.str sourcePath),
     ("source_text", Json.str sourceText),
     ("language_version", Json.str Firth.Agent.Elaborate.languageVersion),
     ("gamma_version", Json.str Compile.gammaVersion)] ++
-    if files.isEmpty then [] else [("files", Json.arr (files.map fun file =>
-      Json.mkObj [("source_path", Json.str file.path), ("source_text", Json.str file.text)]).toArray)])
+    (if files.isEmpty then [] else [("files", Json.arr (files.map fun file =>
+      Json.mkObj [("source_path", Json.str file.path), ("source_text", Json.str file.text)]).toArray)]) ++
+    if instances.isEmpty then [] else [("instances", Json.arr (instances.map Json.str).toArray)])
   let response ← Json.parse (← Firth.Agent.Elaborate.runRequest request.compress)
   if response.getObjValD "status" != "success" then
     err s!"{sourcePath}: elaboration failed; nothing is exported\n{response.compress}"
@@ -158,12 +163,14 @@ def exportedWords (sourcePath sourceText : String) (files : List Firth.Elaborato
 
 /-- The generated module for `sourcePath`, whose contents are `sourceText`.
 `files` are the files it imports, with `rootPath` its own path relative to
-the same source root; a source without imports needs neither. -/
+the same source root; a source without imports needs neither. `instances` are
+instances of its generic words to export besides those it reaches. -/
 def exportModule (sourcePath sourceText moduleName : String)
-    (files : List Firth.Elaborator.Source := []) (rootPath : String := sourcePath) :
+    (files : List Firth.Elaborator.Source := []) (rootPath : String := sourcePath)
+    (instances : List String := []) :
     Except String String := do
   if !validModule moduleName then err s!"invalid export module name: {moduleName}"
-  let words ← exportedWords (if files.isEmpty then sourcePath else rootPath) sourceText files
+  let words ← exportedWords (if files.isEmpty then sourcePath else rootPath) sourceText files instances
   let imported := if files.isEmpty then "" else
     let rows := files.map fun file =>
       s!"  ({quote file.path}, {quote (Digest.hexOfString file.text)})"
@@ -249,14 +256,15 @@ def sourceLocation (sourcePath : String) : String × String :=
     then ((path.parent.getD ".").toString, path.fileName.getD sourcePath)
     else (".", (Firth.Elaborator.resolveImportPath "" sourcePath).getD sourcePath)
 
-/-- `firthExportLean SOURCE MODULE`: prints the module for `SOURCE`. -/
+/-- `firthExportLean SOURCE MODULE [INSTANCE...]`: prints the module for
+`SOURCE`, with the named instances of its generic words. -/
 def main (args : List String) : IO UInt32 := do
   match args with
-  | [sourcePath, moduleName] =>
+  | sourcePath :: moduleName :: instances =>
       -- The source and the files it imports.
       let (root, relative) := sourceLocation sourcePath
       let (main, files) ← Firth.Agent.Sources.load root relative
-      match exportModule sourcePath main.text moduleName files main.path with
+      match exportModule sourcePath main.text moduleName files main.path instances with
       | .ok text =>
           IO.print text
           pure 0
@@ -264,7 +272,7 @@ def main (args : List String) : IO UInt32 := do
           IO.eprintln message
           pure 1
   | _ =>
-      IO.eprintln "usage: firthExportLean SOURCE MODULE"
+      IO.eprintln "usage: firthExportLean SOURCE MODULE [INSTANCE...]"
       pure 2
 
 end Firth.Compiler.ExportLean

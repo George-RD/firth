@@ -344,7 +344,7 @@ mutual
               .called (called context walk s!"`{name}`" described inputs.length span) else
             let (taken, after) := take walk s!"`{name}`" described inputs.length (some span)
             let walk := noteMisread after taken (inputs.map (·.2))
-            .next (pushResults context walk s!"`{name}`" ((resultLabels s!"`{name}`" (outputs.map (·.1))).zip (outputs.map (some ·.2))) taken span)
+            .next (pushResults context walk s!"`{name}`" ((resultLabels s!"`{name}`" (outputs.map (·.1))).zip (outputs.map fun (_, type) => if type.hasVariable then none else some type)) taken span)
         | none => match context.external name with
           | some (inputs, outputs) =>
               if span.start.offset == context.target then

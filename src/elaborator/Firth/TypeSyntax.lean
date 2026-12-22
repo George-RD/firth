@@ -123,6 +123,23 @@ partial def withRow (row : Option String) : TypeTree → TypeTree
 
 end TypeTree
 
+/-- Whether `name` has the form of a type variable: one ASCII capital letter,
+then digits only, as in `T` or `A1`. No type has a name of this form
+(`dec.generic-words`), so a variable that is not bound and a type that does
+not exist are told apart. -/
+def isTypeVariable (name : String) : Bool :=
+  match name.toList with
+  | first :: rest => 'A' ≤ first && first ≤ 'Z' && rest.all (fun c => '0' ≤ c && c ≤ '9')
+  | [] => false
+
+/-- The type variables written in a type, in the order they first appear. -/
+partial def TypeTree.typeVariables : TypeTree → List (String × Span)
+  | .name written span => if isTypeVariable written then [(written, span)] else []
+  | .app _ _ args _ => args.flatMap typeVariables
+  | .quotation input output _ => (input ++ output).flatMap fun
+      | .row .. => []
+      | .value _ type _ _ => type.typeVariables
+
 /-- The type of a stack item: the tree, its usage, and any refinement
 written after it. The usage and the refinement apply to the whole type. -/
 structure TypeExpr where
