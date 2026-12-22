@@ -458,10 +458,11 @@ private def runResultTests : IO Unit := do
   -- The two instances of a word with a `^linear` parameter: one given a
   -- quotation that captured the world, which it leaves in place of its input,
   -- and one that captured nothing, 5 + 1.
+  let world : Value := .world { (default : Firth.World.State) with stdin := [3] }
   let once := ": once (forall ρ T; ρ x:Int f:[ x:Int -- y:T ]^linear -- ρ y:T) call ;\n"
   expectEq (← run? (once ++ ": f (forall ρ; ρ w:World^linear x:Int -- ρ w:World^linear) locals { w x } { x [ drop w ] once } ;")
-      "f" [.literal (.int 9), .world 3, .literal (.int 5)])
-    [.literal (.int 9), .world 3] "a quotation that captured the world"
+      "f" [.literal (.int 9), world, .literal (.int 5)])
+    [.literal (.int 9), world] "a quotation that captured the world"
   expectEq (← run? (once ++ ": f (forall ρ; ρ x:Int -- ρ y:Int) [ 1 prim + ] once ;") "f" [.literal (.int 5)])
     [.literal (.int 6)] "a `many` quotation"
 

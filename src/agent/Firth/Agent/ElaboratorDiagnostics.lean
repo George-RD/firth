@@ -1031,7 +1031,7 @@ private def placeDeclared (declared : List AType) (runs : List (AType × Nat)) :
 
 open Firth.Elaborator.StackEffect in
 private def isLinear : AType → Bool
-  | .con _ _ .linear | .quotation _ _ .linear => true
+  | .con _ _ .linear | .quotation _ _ .linear | .quotation _ _ (.param _) => true
   | _ => false
 
 open Firth.Elaborator.StackEffect in
