@@ -382,7 +382,14 @@ declaration. A type may contain itself, but in its own declaration, directly or
 through other types, each of its arguments is a type parameter alone or a type
 with none (`firth.type.non-regular-recursive-type`). And a finite value of the
 type exists, where a sequence may be empty
-(`firth.type.uninhabited-type`).
+(`firth.type.uninhabited-type`). Whether one does is decided for each
+declaration and each choice of which of its parameters have a value, as a least
+fixpoint, and so does not depend on how many instances the type leads to.
+
+A type of data has at most 1024 parts, itself and each argument counted each
+time it is held, and arguments at most 32 deep. A call that would make a larger
+one is refused (`firth.type.type-size`), and so is a declaration with a field
+that has one.
 
 (MATCH) `V T₁ … Tₘ match { … }`, for a variant with cases `c₀ … cₙ`:
 
@@ -395,7 +402,7 @@ V match { … } : ρ (V T₁ … Tₘ) -> Σ
 The rule is derived. A match is written with the kernel's `if`, and the
 programs of the arms are its branches, so (IF) is what checks them, `many`
 branches included. An error at one of these `if`s is reported as an error of
-the arm the author wrote.
+the arm the author wrote (`spec/surface/syntax.md` section 4.1).
 
 After the instances of section 3.3, each application the program reaches
 becomes a closed declaration (`dec.declared-data`), each operation becomes the
@@ -473,12 +480,13 @@ signature-provenance diagnostics are delegated to their own contracts.
 | `firth.type.instance-limit` | a program needs more than 4096 instances |
 | `firth.internal.instance-recheck` | an instance, or a word that calls one, was refused although the word in the source was accepted: a defect of the elaborator |
 | `firth.type.branch-mismatch` | `if` branch effects differ |
-| `firth.type.match-not-variant` | the value a match is on is not of its variant, or there is none |
+| `firth.type.match-not-variant` | the value a match is on is not of its variant, or is linear, or there is none |
 | `firth.type.match-arm-mismatch` | the arms of a match leave different stacks |
-| `firth.type.match-arm-input` | an arm needs other values below the matched one, or another payload, than the match has |
+| `firth.type.match-arm-input` | an operation of an arm finds the stack empty, or arms in a quotation take different values |
 | `firth.linearity.match-arm-capture` | an arm uses a linear local from around the match |
 | `firth.type.composite-usage` | a usage is written on a declared type or a sequence of one |
-| `firth.type.type-nesting` | an instance of a declared type nests its arguments more than 32 deep |
+| `firth.type.match-nesting` | quotations around and inside a match nest deeper than a word may have them |
+| `firth.type.type-size` | a type of data has more than 1024 parts or arguments more than 32 deep |
 | `firth.type.stack-underflow` | an atom lacks a required stack entry |
 | `firth.type.unknown-literal` | a literal has no declaration in `Γ` |
 | `firth.type.unknown-type` | a stack effect names a type that is not a declared sort a program can make a value of (`dec.source-type-names`) |

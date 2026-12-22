@@ -40,10 +40,48 @@ variant Option T { some:T none }
 3. Every case has exactly one arm, in any order. There is no arm for every
    other case, so a case added to a variant is an error at each match that does
    not handle it.
-4. `match` is written as the kernel's `if`s of `dec.declared-data` section 2
-   before locals are erased. The arms get no rule of their own.
+4. `match` is written as the kernel's `if`s before locals are erased. The arms
+   get no rule of their own. The `if`s are a balanced tree (next section).
 5. The form of an arm is the whole meaning of its case: no nested patterns and
    no guards.
+
+### The lowering of `match`
+
+`dec.declared-data` section 2 lowers a match to a chain: the last case is
+compared with `prim =`, and the other quotation tests the one before it. This
+record replaces the chain with a tree. The cases, in the order declared, are
+split in half, the index of the value's case is compared with the first of the
+later half by `prim <`, and each half is split again until one case is left:
+
+    dup prim case m prim < [ the cases before m ] [ the cases from m on ] if
+
+A match on two cases is one test, as before. One on `n` cases nests at most
+`⌈log₂ n⌉` quotations and makes as many tests, where the chain had `n - 1` of
+both. The compiler takes a word whose quotations nest at most 32 deep, so a
+chain could not have run a variant of 40 cases. The tree needs 6 levels for
+it. A match that still passes the bound, inside other quotations, is refused
+where it is written (`firth.type.match-nesting`).
+
+The rest of section 2 of that record stays: its primitives, the typing by (IF),
+and the arms starting with the payload or a `drop`. The reference interpreter
+and the VM need nothing new, since `prim <` is there.
+
+Measured with `firth check` on one word with four locals, each used in every
+arm, on a machine with other work on its 4 cores (one run each): 20 cases took
+2.8 s with the chain and 2.3 s with the tree, 30 cases 6.4 s and 5.3 s. So the
+shape was the smaller part of the cost. The larger was the checker's
+substitution, an association list, which is now a hash map: with both, 20
+cases take 0.3 s, 30 take 0.6 s and 100 take 1.9 s, where 100 took more than a
+minute before.
+
+### Bounds on declared types
+
+Which declarations have a value is decided once for a file, as a least fixpoint
+over the declarations and which of their parameters have one. Following the
+instances instead took time exponential in the number of declarations. A type
+of data has at most 1024 parts and arguments at most 32 deep
+(`firth.type.type-size`), since a chain of calls can double a type at each step.
+The kernel's own check of a declaration bounds only the depth.
 
 ### Four points
 
@@ -78,16 +116,20 @@ variant Option T { some:T none }
 The codes that `dec.typed-records-and-variants` and
 `todo.data-declarations-and-match` do not name are, for declarations:
 `firth.type.operation-clash`, `firth.type.duplicate-type-parameter`,
-`firth.type.type-nesting`, and `firth.syntax.invalid-type-parameter`,
-`malformed-type-declaration`, `member-separator`, `field-without-type`,
-`malformed-payload` and `record-literal`. For names: `firth.name.type-as-word`,
+`firth.type.type-size`, `firth.type.recursion-limit`, and
+`firth.syntax.invalid-type-parameter`, `malformed-type-declaration`,
+`member-separator`, `field-without-type`, `type-without-field`,
+`bracketed-type`, `malformed-payload`, `type-not-closed`,
+`definition-not-ended` and `record-literal`. For names:
+`firth.name.type-as-word`,
 `firth.name.field-of-local` and `firth.name.export-operation`. For matches:
 `firth.type.match-not-type`, `firth.type.match-no-payload`,
-`firth.type.match-arm-input`, `firth.linearity.match-arm-capture`, and
+`firth.type.match-arm-input`, `firth.type.match-nesting`,
+`firth.linearity.match-arm-capture`, and
 `firth.syntax.match-without-type`, `match-before-value`, `wildcard-arm`,
 `arm-separator`, `qualified-case`, `arm-binding`, `empty-arm-binder`,
-`arm-binder-names`, `arm-body` and `malformed-match`. Each has a planted case
-in `src/elaborator/FirthDataTest.lean`, and `spec/surface/syntax.md` sections
+`arm-binder-names`, `arm-body`, `literal-arm` and `malformed-match`. Each has a
+planted case in `src/elaborator/FirthDataTest.lean`, and `spec/surface/syntax.md` sections
 2.2 and 4.1 and `spec/types/type-system.md` section 5 say when each is given.
 
 A wrong number of type arguments is `firth.type.wrong-type-arity` in a
@@ -109,10 +151,19 @@ existing tests fix it.
 - `V.is-c` adds a name for each case to those a vocabulary cannot use.
 - An arm has two forms. The second saves the word `locals` and a pair of
   brackets at each arm that names its payload.
-- A match on `n` cases tests up to `n - 1` of them, the last one declared first.
+- The kernel program of a match no longer shows one test for each case, and the
+  case tested first is one in the middle. A proof about a word with a match
+  follows the tree.
+- A match gives no case an earlier test than the others. With the chain, an
+  author could have put the common case where one test reaches it.
 
 ## Rejected
 
+- **The chain of `dec.declared-data`.** It is the simpler program, and each test
+  names one case. It nests as deep as the variant has cases, against a bound of
+  32 in the target, and under `locals` each level captures the locals again. To
+  move to a tree later would change every kernel program with a match, and the
+  proofs about them.
 - **`match x { some(v) => ... }`.** It is what models write first, and the
   reports for its parts show the form here. A value before its operation is how
   everything else in Firth is written, and names would need a rule for scope

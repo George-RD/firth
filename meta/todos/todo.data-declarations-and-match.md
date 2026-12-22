@@ -27,6 +27,29 @@ yet. What is left needs the kernel's side (`todo.first-class-data`):
   `map`, `fold` and `filter` at a record;
 - the agent guide.
 
+For the run, also check these, which the review of the front end found
+(they are no defects of it alone):
+
+- `firth check` on `variant Option T { some:T none } : f ( -- p:Option Int ) 1
+  Option.some;` stops with `elaborate: no target type for Option Int`, and on a
+  word that calls `Pt.pack` with `unknown primitive: node.make[Pt,0]`. Both have
+  to be accepted, and a warning in such a program shown.
+- Word types are written with the canonical names (`@Pt`, `Seq(@Pt)`), and the
+  answer has the `types` member of `dec.declared-data` section 1.4, from the
+  instances of all files. Test it against that record's example and with a word
+  that only passes a record on.
+- The kernel's check of a declaration (`Decls.fault?`) bounds how deep a type's
+  name nests and not how long it is, while the front end refuses a type of more
+  than 1024 parts.
+
+Reports that could still say more:
+
+- `t:Pair(Int Int)` in a stack effect asks for a `)`, and `Option::some` in a
+  body gets the general hint about words.
+- A wrong number of type arguments is `firth.type.wrong-type-arity` in a
+  declaration and `firth.type.unknown-type` in a stack effect; both give the
+  number.
+
 ## Acceptance criteria
 
 - `record` and `variant` declarations with the syntax, naming rules and

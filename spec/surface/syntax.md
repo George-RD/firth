@@ -437,7 +437,14 @@ through others, if a finite value of it exists.
 | `firth.syntax.malformed-type-declaration` | what stands there or among the members cannot be read as either |
 | `firth.syntax.member-separator` | `,`, `;` or `|` between fields or cases |
 | `firth.syntax.field-without-type` | a field has no `:` and type |
-| `firth.syntax.malformed-payload` | a payload is written without its `:`, or a case has two |
+| `firth.syntax.malformed-payload` | a payload is written without its `:`, or a case has two; a case may not have the name of a type the file can use |
+| `firth.syntax.type-without-field` | a type stands where a field's name should, as in `Int a` |
+| `firth.syntax.bracketed-type` | the type of a field or payload is in brackets, as in `rect:(Int Int)` |
+| `firth.syntax.type-not-closed` | another declaration starts before the `}` |
+| `firth.syntax.definition-not-ended` | a `record` or `variant` starts before the `;` of the word before it |
+| `firth.type.composite-usage` | a usage is written on a declared type, or on a sequence of one |
+| `firth.type.type-size` | the type of a field has more than 1024 parts, or arguments nested more than 32 deep |
+| `firth.type.recursion-limit` | telling which types have a value takes too long, which only types with many parameters that go round in a cycle bring about |
 | `firth.syntax.refinement-in-type` | a refinement on a field, a payload, or a declared type in a stack effect |
 | `firth.syntax.record-literal` | `R { ... }` in a body: a record is made with `R.pack` |
 
@@ -596,15 +603,27 @@ Every case has one arm, in any order, and there is no arm for all other cases.
 To ask only whether a value is of one case, use `V.is-c`. All arms have the
 same effect on the stack, as the branches of an `if` do.
 
-A match erases to the kernel's `if` before locals are erased. For cases
-`c₀ … cₙ` in the order declared, with `case` the primitive that gives the index
-of a value's case (`dec.declared-data`):
+A match erases to the kernel's `if` before locals are erased. The cases, in the
+order declared, are halved until one is left, whatever order the arms are
+written in. `MATCH l h` stands for the cases from `cₗ` up to but not including
+`cₕ`, `case` for the primitive that gives the index of a value's case
+(`dec.declared-data`), and `m` for `l + ⌊(h - l) / 2⌋`:
 
-    dup prim case n prim = [ ARMₙ ] [ dup prim case n-1 prim = [ ARMₙ₋₁ ] [ … [ ARM₀ ] … ] if ] if
+    MATCH l h = dup prim case m prim < [ MATCH l m ] [ MATCH m h ] if
+    MATCH k (k+1) = ARMₖ
 
-`ARMₖ` is `drop` for a case with no payload, or the primitive that reads the
-payload, and then the arm's body. `V.is-c` is `prim case k prim =`, where `k`
-is the index of `c`.
+and `V match { ... }` on `n` cases is `MATCH 0 n`. `ARMₖ` is `drop` for a case
+with no payload, or the primitive that reads the payload, and then the arm's
+body. So a match on two cases is one test, and one on `n` cases tests, and
+nests, at most `⌈log₂ n⌉` deep. A word nests quotations at most 32 deep, and a
+match around or inside which one is deeper is refused
+(`firth.type.match-nesting`). `V.is-c` is `prim case k prim =`, where `k` is
+the index of `c`.
+
+An error among these `if`s is reported as one of the match. Each arm is
+checked in the match's place, in the order written, and the first that fails
+there is reported, where it fails. When none does, the first arm that leaves
+another stack than most arms do is.
 
 Since each arm becomes a quotation the kernel can discard, an arm may not use
 a linear local from around the match (`firth.linearity.match-arm-capture`).
@@ -622,7 +641,8 @@ it.
 | `firth.syntax.empty-arm-binder` | an arm's braces are empty |
 | `firth.syntax.arm-binder-names` | an arm's braces hold more than one name |
 | `firth.syntax.arm-body` | no body in brackets follows the case, or the name in braces |
-| `firth.syntax.malformed-match` | something that is no name starts an arm |
+| `firth.syntax.literal-arm` | a literal stands where an arm's case should, as in `Bool match { true [ ... ] ... }` |
+| `firth.syntax.malformed-match` | something else that is no name starts an arm |
 | `firth.type.match-not-type` | the name before `match` is no variant |
 | `firth.type.match-unknown-case` | an arm names a case the variant does not have, `else` included |
 | `firth.type.match-duplicate-case` | a case has two arms |
