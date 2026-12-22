@@ -308,6 +308,234 @@ fn output_that_cannot_be_written_is_a_host_error() {
     );
 }
 
+/// Text as a `pushv` operand.
+fn push(text: &str) -> String {
+    let hex: String = text.bytes().map(|byte| format!("{byte:02x}")).collect();
+    format!("pushv:primitive:4:{hex}")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_trap_and_a_lost_output_are_both_reported() {
+    let scratch = Scratch::new("trap-full");
+    let main = format!(
+        "{} prim:io.write-out pushi:1 pushi:0 prim:int.div drop",
+        push("x")
+    );
+    let image = scratch.image(PLAIN, &[("main", &main)]);
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .expect("/dev/full");
+    let output = command(&["exec", &image])
+        .stdout(full)
+        .spawn()
+        .and_then(std::process::Child::wait_with_output)
+        .expect("firth-vm runs");
+    assert_eq!(output.status.code(), Some(74));
+    let message = String::from_utf8(output.stderr).expect("UTF-8");
+    let lines: Vec<_> = message.lines().collect();
+    assert_eq!(lines.len(), 2, "{message}");
+    assert_eq!(lines[0], "firth: primitive-fault at main@4");
+    assert!(
+        lines[1].starts_with("firth: host-error on standard output: "),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_message_is_one_line_whatever_the_names_in_it() {
+    let output = run(&["exec", "/nonexistent/a\nb"], b"");
+    assert_eq!(output.status.code(), Some(64));
+    let message = String::from_utf8(output.stderr).expect("UTF-8");
+    assert_eq!(message.lines().count(), 1, "{message}");
+    assert!(message.contains("/nonexistent/a\\nb"), "{message}");
+}
+
+/// A descriptor open the wrong way round loses every byte. The standard
+/// library's own handles call that success.
+#[cfg(unix)]
+#[test]
+fn a_standard_stream_open_in_the_wrong_mode_is_a_host_error() {
+    let scratch = Scratch::new("mode");
+    let file = scratch.file("file", b"kept");
+    let read_only = || std::fs::File::open(&file).expect("the file");
+    let write_only = || {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&file)
+            .expect("the file")
+    };
+    let out = scratch.image(
+        PLAIN,
+        &[("main", &format!("{} prim:io.write-out", push("x")))],
+    );
+    let output = command(&["exec", &out])
+        .stdout(read_only())
+        .output_with_stdout();
+    assert_eq!(output.status.code(), Some(74));
+    let message = String::from_utf8(output.stderr).expect("UTF-8");
+    assert!(
+        message.starts_with("firth: host-error on standard output: "),
+        "{message}"
+    );
+    let output = command(&["--smoke"])
+        .stdout(read_only())
+        .output_with_stdout();
+    assert_eq!(output.status.code(), Some(69));
+
+    let err = scratch.image(
+        PLAIN,
+        &[("main", &format!("{} prim:io.write-err", push("x")))],
+    );
+    let output = command(&["exec", &err])
+        .stderr(read_only())
+        .output_with_stdout();
+    assert_eq!(output.status.code(), Some(74));
+
+    let cat = scratch.image(PLAIN, &[("main", CAT)]);
+    let output = command(&["exec", &cat])
+        .stdin(write_only())
+        .output_with_stdout();
+    assert_eq!(output.status.code(), Some(74));
+    let message = String::from_utf8(output.stderr).expect("UTF-8");
+    assert!(
+        message.starts_with("firth: host-error/io at main@0: "),
+        "{message}"
+    );
+    assert_eq!(std::fs::read(&file).expect("the file"), b"kept");
+}
+
+/// `Command::output` would put pipes in place of the streams a test chose.
+trait OutputWithStdout {
+    fn output_with_stdout(&mut self) -> Output;
+}
+
+impl OutputWithStdout for Command {
+    fn output_with_stdout(&mut self) -> Output {
+        self.spawn()
+            .and_then(std::process::Child::wait_with_output)
+            .expect("firth-vm runs")
+    }
+}
+
+/// The exception `target-spec.md` states: Rust's runtime opens the null
+/// device in the place of a descriptor closed before the start, and the
+/// program cannot tell that from a caller who chose the null device.
+#[cfg(unix)]
+#[test]
+fn a_stream_closed_before_the_start_is_the_null_device() {
+    let scratch = Scratch::new("closed-before");
+    let image = scratch.image(
+        PLAIN,
+        &[(
+            "main",
+            "prim:io.read-all prim:io.write-out pushv:primitive:4:78 prim:io.write-err",
+        )],
+    );
+    let output = Command::new("sh")
+        .args(["-c", "\"$0\" exec \"$1\" <&- >&- 2>&-; echo $?"])
+        .args([env!("CARGO_BIN_EXE_firth-vm"), &image])
+        .output()
+        .expect("sh runs");
+    assert_eq!(output.stdout, b"0\n");
+}
+
+/// A program that writes the file its own standard output or standard error
+/// goes to writes to the stream: nothing written before or after is lost, and
+/// neither is what the file held.
+#[cfg(unix)]
+#[test]
+fn writing_the_file_a_stream_goes_to_writes_to_the_stream() {
+    let scratch = Scratch::new("own-output");
+    for (name, primitive) in [("out", "io.write-out"), ("err", "io.write-err")] {
+        let main = format!(
+            "{a} prim:{primitive} pushi:0 prim:io.arg drop {b} prim:io.write-file \
+             pushq:[ {c} prim:{primitive} pushi:1 ] pushq:[ pushi:0 ] if",
+            a = push("A\n"),
+            b = push("B\n"),
+            c = push("C\n"),
+        );
+        let image = scratch.image(STATUS, &[("main", &main)]);
+        let log = scratch.file(name, b"prior\n");
+        let device = format!("/dev/std{name}");
+        // The file under its own name, and as the system names the stream.
+        for (path, expected) in [
+            (&log, "prior\nA\nB\nC\n"),
+            (&device, "prior\nA\nB\nC\nA\nB\nC\n"),
+        ] {
+            let stream = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&log)
+                .expect("the file");
+            let mut command = command(&["exec", &image, "--", path]);
+            if name == "out" {
+                command.stdout(stream);
+            } else {
+                command.stderr(stream);
+            }
+            let output = command.output_with_stdout();
+            assert_eq!(output.status.code(), Some(1), "{path}");
+            assert_eq!(std::fs::read_to_string(&log).expect("the file"), expected);
+        }
+    }
+    // Through a pipe the bytes keep their order too.
+    let main = format!(
+        "{} prim:io.write-out {} {} prim:io.write-file drop {} prim:io.write-out",
+        push("A"),
+        push("/dev/stdout"),
+        push("B"),
+        push("C")
+    );
+    assert_ends(&run_main("own-pipe", PLAIN, &main, b""), 0, b"ABC", "");
+}
+
+/// Opening a named pipe waits for its other end, and whoever holds that may
+/// be waiting for what the program has written.
+#[cfg(unix)]
+#[test]
+fn a_prompt_is_seen_before_the_program_waits_for_a_named_pipe() {
+    let scratch = Scratch::new("pipes");
+    let pipe = scratch.0.join("pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.expect("mkfifo starts").success());
+    let prompt = push("? ");
+    let reads = format!(
+        "{prompt} prim:io.write-out pushi:0 prim:io.arg drop prim:io.read-file drop prim:io.write-out"
+    );
+    let writes = format!(
+        "{prompt} prim:io.write-out pushi:0 prim:io.arg drop {} prim:io.write-file drop",
+        push("me\n")
+    );
+    for (main, answers) in [(reads, true), (writes, false)] {
+        let image = scratch.image(PLAIN, &[("main", &main)]);
+        let mut child = command(&["exec", &image, "--", pipe.to_str().expect("a UTF-8 path")])
+            .spawn()
+            .expect("firth-vm starts");
+        let mut stdout = child.stdout.take().expect("stdout");
+        let (seen, prompt) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut first = [0; 2];
+            stdout.read_exact(&mut first).expect("a prompt");
+            seen.send(first).expect("the test waits");
+            let mut rest = Vec::new();
+            stdout.read_to_end(&mut rest).expect("the rest");
+            rest
+        });
+        let prompt = prompt.recv_timeout(std::time::Duration::from_secs(20));
+        // The other end of the pipe, in any case, so that both processes end.
+        if answers {
+            std::fs::write(&pipe, b"me\n").expect("the pipe");
+        } else {
+            assert_eq!(std::fs::read(&pipe).expect("the pipe"), b"me\n");
+        }
+        assert_eq!(child.wait().expect("firth-vm ends").code(), Some(0));
+        let rest = reader.join().expect("reader");
+        assert_eq!(rest, if answers { &b"me\n"[..] } else { b"" });
+        assert_eq!(prompt, Ok(*b"? "), "reads: {answers}");
+    }
+}
+
 /// The prompt has no newline and its reader answers only once it has seen
 /// it, so a host that kept it back would leave both sides waiting.
 #[test]

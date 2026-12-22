@@ -409,6 +409,91 @@ fn room_for_the_results_is_reserved_before_the_effect() {
     assert!(!wrong.is_empty(), "the planted defect was not noticed");
 }
 
+/// The exception to that rule: a failure after an effect inside a called
+/// quotation is rolled back to the call. The stack is then the one before
+/// the call, and `io_ops` alone tells that the outside has changed.
+#[test]
+fn a_rolled_back_call_reports_the_effect_it_cannot_undo() {
+    let body = vec![prim("io.write-out"), push_text(b"xx"), prim("io.write-out")];
+    let image = main_image(vec![
+        instruction(
+            Op::PushQuote,
+            Some(Operand::Quote(Quotation {
+                code: body,
+                consumed: Vec::new(),
+                captures: Vec::new(),
+            })),
+        ),
+        instruction(Op::Call, None),
+    ]);
+    let mut seen = 0;
+    for budget in 0..16 {
+        let mut host = ScriptedHost::default();
+        let outcome = conformance_diagnostic_entry(
+            &image,
+            "main",
+            vec![Value::World, text(b"once")],
+            16,
+            &default_registry(),
+            Some(budget),
+            Some(&mut host),
+        );
+        let stdout = host.into_state().stdout;
+        if let ExecutionOutcome::Trap(trap) = outcome
+            && stdout == b"once"
+        {
+            assert_eq!(trap.error, VmError::AllocationFailure);
+            assert_eq!(trap.location.map(|at| at.pc), Some(1));
+            assert_eq!(trap.stack[..2], [Value::World, text(b"once")]);
+            assert_eq!(trap.stack.len(), 3);
+            assert_eq!(trap.io_ops, 1);
+            seen += 1;
+        }
+    }
+    assert!(seen > 0, "no budget failed between the two writes");
+}
+
+/// Memory that runs out while the host copies bytes is the host's failure,
+/// for every primitive that copies: the host was called.
+#[test]
+fn memory_the_host_lacks_is_a_host_error() {
+    let world = WorldState {
+        stdin: b"x\n".to_vec(),
+        args: vec![b"a".to_vec()],
+        files: [(
+            b"f".to_vec(),
+            FileEntry {
+                contents: Some(b"y".to_vec()),
+                writable: true,
+            },
+        )]
+        .into(),
+        ..WorldState::default()
+    };
+    let zero = instruction(Op::PushLiteral, Some(Operand::Literal(Value::Int(0))));
+    for code in [
+        vec![prim("io.read-line")],
+        vec![prim("io.read-all")],
+        vec![zero, prim("io.arg")],
+        vec![push_text(b"f"), prim("io.read-file")],
+        vec![push_text(b"z"), prim("io.write-out")],
+        vec![push_text(b"f"), push_text(b"z"), prim("io.write-file")],
+    ] {
+        let host = ScriptedHost::new(world.clone());
+        NO_MEMORY.with(|failing| failing.set(true));
+        let reports = run_on_both(&code, &host);
+        NO_MEMORY.with(|failing| failing.set(false));
+        for (report, _) in reports {
+            let ProductionStatus::Trap { error, .. } = &report.status else {
+                panic!("expected a trap, got {:?}", report.status)
+            };
+            assert_eq!(*error, VmError::HostError(HostError::Allocation));
+            assert_eq!(report.io_ops, 1);
+            assert_eq!(report.stack.len(), code.len());
+        }
+    }
+}
+
 /// A host that fails ends the run with a trap of its own class, charged and
 /// located, with the stack as it was. What was written before stays written.
 #[test]

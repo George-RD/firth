@@ -57,15 +57,25 @@ fn run(args: &[OsString]) -> u8 {
 /// Writes `text` to standard output and returns `status`, or the status that
 /// says the text was lost. (`println!` would panic.)
 fn answer(text: &str, status: u8) -> u8 {
-    let mut output = std::io::stdout().lock();
-    match output
-        .write_all(text.as_bytes())
-        .and_then(|()| output.flush())
-    {
+    match write_output(text.as_bytes()) {
         Ok(()) => status,
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => EXIT_OUTPUT_CLOSED,
         Err(_) => EXIT_TOOL_FAILURE,
     }
+}
+
+/// `std::io::stdout` would report bytes as written that a descriptor open
+/// only for reading refused.
+#[cfg(feature = "std")]
+fn write_output(bytes: &[u8]) -> std::io::Result<()> {
+    let mut output = firth_vm::standard_stream(firth_vm::Stream::Out)?;
+    output.write_all(bytes).and_then(|()| output.flush())
+}
+
+#[cfg(not(feature = "std"))]
+fn write_output(bytes: &[u8]) -> std::io::Result<()> {
+    let mut output = std::io::stdout().lock();
+    output.write_all(bytes).and_then(|()| output.flush())
 }
 
 /// Writes one line to standard error and returns `status`. When standard
