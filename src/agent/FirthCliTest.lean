@@ -34,10 +34,12 @@ rejected:
 * VM wrappers that leave a child in their process group, at the deadline or
   after answering, or ignore `SIGTERM`: the child (and the wrapper) must be
   gone afterwards. A child that leaves the group must not delay `firth`.
-* `qovf.cases.json`: the VM and the target trap with a quotation on the
-  stack and the reference does not: a disagreement (67), not a tool failure;
-  and the reference alone out of fuel having charged more than the VM's
-  kernel cost: a disagreement, not inconclusive.
+* `qovf.cases.json`: an i64 overflow is a fault every executor agrees on, and
+  cannot be judged with a quotation on the stack (69). Given to `classify`
+  directly, a reference that succeeds where the VM and the target trap with a
+  quotation on the stack is a disagreement, not a tool failure; and so is the
+  reference alone out of fuel having charged more than the VM's
+  kernel cost, which is not inconclusive.
 -/
 
 open Lean
@@ -354,12 +356,26 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
       "ERROR expects the fault: tool failure: expects the fault: a final stack holds a quotation; body/capture equivalence is not implemented",
       "ERROR expects a stack: tool failure: expects a stack: a final stack holds a quotation; body/capture equivalence is not implemented",
       "2 cases: 0 passed, 0 failed, 0 disagreed, 2 tool failures"]))
-  -- The VM and the target trap with a quotation on the stack, the reference
-  -- does not: a disagreement, not a run the comparison cannot judge.
-  let qovf ← expectRun counter "test a disagreement with a quotation on the stack" ["test", "src/agent/cli-fixtures/qovf.cases.json"] 67
-  expectThat counter "test a disagreement with a quotation on the stack is a DIFF"
-    ((qovf.stdout.splitOn "\n").any (·.startsWith "DIFF  overflow with a quotation: the executors disagree: overflow with a quotation: the VM stopped with \"trap\" \"primitive-fault\", the reference with \"success\" null") &&
-     (qovf.stdout.splitOn "\n").contains "1 case: 0 passed, 0 failed, 1 disagreed, 0 tool failures") qovf.stdout
+  -- An i64 overflow faults on every executor (`dec.int64-arithmetic`): a
+  -- passing case, unless a quotation on the stack keeps it from being judged.
+  let _ ← expectRun counter "test an overflow, without and with a quotation on the stack" ["test", "src/agent/cli-fixtures/qovf.cases.json"] 69
+    (stdout := some (lines [
+      "ok    overflow: every executor trapped with primitive-fault",
+      "ERROR overflow with a quotation: tool failure: overflow with a quotation: a final stack holds a quotation; body/capture equivalence is not implemented",
+      "2 cases: 1 passed, 0 failed, 0 disagreed, 1 tool failure"]))
+  -- The overflow cases of `examples/programs/cases.json`, with the stack at the
+  -- trap worked out by hand from the source: the faulting primitive's operands
+  -- are still there. 21! leaves i64 at its last product but two, 21*20*...*4
+  -- times 3.
+  for (file, entry, stack, atTrap) in [
+      ("factorial", "fact", "[21]", "[8515157028618240000, 3]"),
+      ("division", "divmod", "[-9223372036854775808, -1]",
+        "[-9223372036854775808, -1, -9223372036854775808, -1]"),
+      ("signed", "diff", "[0, -9223372036854775808]", "[0, -9223372036854775808]"),
+      ("signed", "diff", "[9223372036854775807, -1]", "[9223372036854775807, -1]")] do
+    let _ ← expectRun counter s!"run {entry} {stack} overflows" ["run", s!"examples/programs/{file}.firth",
+      "--entry", entry, "--stack", stack] 70 (stdout := some "")
+      (stderr := some s!"examples/programs/{file}.firth: `{entry}` trapped with primitive-fault\n  stack at the trap, bottom to top: {atTrap}\n")
   let _ ← expectRun counter "run a trap with a quotation on the stack" ["run", "src/agent/cli-fixtures/qtrap.firth",
     "--entry", "main"] 70 (stdout := some "")
     (stderr := some "src/agent/cli-fixtures/qtrap.firth: `main` trapped with primitive-fault\n  stack at the trap, bottom to top: [\"<quotation>\", 1, 0]\n")
@@ -931,7 +947,7 @@ private def commands (counter : IO.Ref Nat) : IO Unit := do
       fun text => (help.stdout.splitOn text).length > 1) help.stdout
   let _ ← expectRun counter "--help" ["--help"] 0
   let _ ← expectRun counter "--version" ["--version"] 0
-    (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.9, target 0.1)\n")
+    (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.12, target 0.1)\n")
   let _ ← expectRun counter "no command" [] 64 (stdout := some "")
   let _ ← expectRun counter "unknown command" ["build", "x.firth"] 64 (stdout := some "")
   let _ ← expectRun counter "unknown option" ["check", "--stack", "[]", "x.firth"] 64 (stdout := some "")
@@ -1111,6 +1127,9 @@ private def classification (counter : IO.Ref Nat) : IO Unit := do
     (classify qv qt qr "unit" defaultFuel matches .unsupported _)
   expectThat counter "classify: qtrap with the reference trapping with another code is a disagreement"
     (classify qv qt (qr.setObjVal! "trap" (.str "stack-fault")) "unit" defaultFuel matches .disagreed _)
+  expectThat counter "classify: qtrap with the reference succeeding is a disagreement"
+    (classify qv qt (qr.setObjVal! "status" (.str "success") |>.setObjVal! "trap" .null) "unit" defaultFuel
+      matches .disagreed _)
   -- Executor answers are read as the gate reads them.
   for (name, text) in [("an exponent", "{\"request_id\":\"r\",\"n\":2e0}"),
       ("a fraction", "{\"request_id\":\"r\",\"n\":2.0}"),

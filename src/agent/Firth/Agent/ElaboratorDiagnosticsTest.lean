@@ -1235,8 +1235,8 @@ private def runCallAccountTests : IO Unit := do
   -- types from the checker's scheme, not only a count (Codex on #171).
   let nthScheme : Firth.Elaborator.StackEffect.Scheme :=
     { rowVariables := ["ρ"]
-      input := .snoc (.snoc (.row (.rigid "ρ")) (.base "Seq Int" .many)) (.base "Int" .many)
-      output := .snoc (.row (.rigid "ρ")) (.base "Int" .many) }
+      input := .snoc (.snoc (.row (.rigid "ρ")) (.con "Seq" [.con "Int" [] .many] .many)) (.con "Int" [] .many)
+      output := .snoc (.row (.rigid "ρ")) (.con "Int" [] .many) }
   let externalConfig : Firth.Elaborator.PipelineConfig :=
     { erasureEnv := { Elaborate.gammaErasure with
         word := fun name => if name == "nth" then some { input := [.many, .many], output := [.many] } else none }
@@ -1260,7 +1260,7 @@ private def runCallAccountTests : IO Unit := do
         word := fun name => if name == "seven" then some { input := [], output := [.many] } else none }
       typingEnv := { Elaborate.gammaTyping with
         word := fun name => if name == "seven" then
-          some { rowVariables := ["ρ"], input := .row (.rigid "ρ"), output := .snoc (.row (.rigid "ρ")) (.base "Int" .many) }
+          some { rowVariables := ["ρ"], input := .row (.rigid "ρ"), output := .snoc (.row (.rigid "ρ")) (.con "Int" [] .many) }
           else none } }
   match elaboratePipeline pipelineContext ": g (forall ρ; ρ n:Int^many m:Int^many -- ρ r:Int^many) prim - ;\n: f (forall ρ; ρ n:Int^many -- ρ r:Int^many) locals { n } { seven locals { m } { 5 g } } ;\n" sevenConfig with
   | .failure [envelope] =>
@@ -1675,8 +1675,13 @@ private def runPrimitiveRolesTests : IO Unit := do
           fail s!"primitive roles: `{surface}` repeats an input type beside another but has no roles"
 
 mutual
+  /-- A type as a stack effect writes it, `Seq Int` for a sequence: written
+  out here, not read from the elaborator, so that the comparison with
+  `sourceTypes` does not rest on the code it checks. -/
   private partial def typeBaseNames : Firth.Elaborator.StackEffect.AType → List String
-    | .base name _ => [name]
+    | .con name [] _ => [name]
+    | .con name args _ => [name ++ String.join (args.map fun arg =>
+        " " ++ " ".intercalate (typeBaseNames arg))]
     | .quotation input output _ => stackBaseNamesDeep input ++ stackBaseNamesDeep output
     | .mvar _ _ => []
   private partial def stackBaseNamesDeep : Firth.Elaborator.StackEffect.AStack → List String
@@ -1932,6 +1937,82 @@ private def runSourceTypeTests : IO Unit := do
     let (code, message, _, _, _) := report source
     unless code == "accepted" do
       fail s!"source types: `{type}` was refused: {code} {message}"
+  -- Types as trees (`todo.type-expression-trees`): a type application is
+  -- read whole, so a sequence of sequences and a made-up type applied to a
+  -- known one reach the type check and get its report, at the type.
+  expectReport "a sequence of sequences" ": main ( s:Seq (Seq Int) -- n:Int ) drop 0 ;"
+    "firth.type.unknown-type"
+    "`Seq (Seq Int)` in the stack effect of `main` is not a type: a sequence holds `Int` or `Bool`."
+    typeHint 1 12
+  expectReport "a sequence of text" ": main ( s:Seq Text -- n:Int ) drop 0 ;"
+    "firth.type.unknown-type"
+    "`Seq Text` in the stack effect of `main` is not a type: a sequence holds `Int` or `Bool`."
+    typeHint 1 12
+  expectReport "a made-up type applied to a known one" ": main ( s:Option Int -- n:Int ) drop 0 ;"
+    "firth.type.unknown-type" "`Option Int` in the stack effect of `main` is not a type." typeHint 1 12
+  expectReport "a sequence with two element types" ": main ( s:Seq Int Bool -- n:Int ) drop 0 ;"
+    "firth.type.unknown-type"
+    "`Seq Int Bool` in the stack effect of `main` is not a type: a sequence holds `Int` or `Bool`."
+    typeHint 1 12
+  -- Planted: the report main gave for the sequence of sequences (at
+  -- 62d0b44), at the inner `(`, fails the check.
+  if (mismatch ("firth.syntax.expected-name", "Unexpected `(`, expected `name`.",
+      "A definition looks like `: name (forall ρ; ρ n:Int^many -- ρ r:Int^many) body;`.", 1, 16)
+      "firth.type.unknown-type"
+      "`Seq (Seq Int)` in the stack effect of `main` is not a type: a sequence holds `Int` or `Bool`."
+      typeHint 1 12).isNone then
+    fail "source types: the old report for `Seq (Seq Int)` passes the check"
+  -- A grouped element is the element: `Seq (Int)` is `Seq Int`.
+  for (grouped, plain) in [("Seq (Int)", "Seq Int"), ("Seq ( Bool )", "Seq Bool")] do
+    let (code, message, _, _, _) := report s!": main ( s:{grouped} -- t:{plain} ) ;"
+    unless code == "accepted" do
+      fail s!"source types: `{grouped}` was refused: {code} {message}"
+  -- A usage inside a type argument is refused where it is written, and the
+  -- hint's form, applied, checks.
+  let inner := ": main ( s:Seq (Int^linear) -- s:Seq Int^linear ) ;"
+  expectReport "a usage inside a type argument" inner
+    "firth.syntax.usage-in-type-argument"
+    "`^linear` is written inside a type argument, but a usage belongs to a whole stack item."
+    "Write the usage once, after the item's whole type, as in `xs:Seq Int^linear`" 1 20
+  let (movedCode, movedMessage, _, _, _) := report (inner.replace "(Int^linear)" "Int^linear")
+  unless movedCode == "accepted" do
+    fail s!"a usage inside a type argument: moved after the type, the program is refused: {movedCode} {movedMessage}"
+  -- An unclosed group is refused at the token where its `)` is missing.
+  expectReport "an unclosed group" ": main ( s:Seq (Seq Int -- n:Int ) drop 0 ;"
+    "firth.syntax.unexpected-token" "Unexpected `--`, expected `)`." "" 1 25
+  -- The type table and the agent's `sourceTypes` agree: the default
+  -- pipeline accepts each listed type and refuses each candidate outside
+  -- the list. Planted tables, one with `Unit`, one without `Bytes` and one
+  -- whose `Seq` holds anything, are each caught.
+  let refusedCandidates := ["Unit", "Foo", "Seq", "Seq Text", "Seq World", "Seq Handle",
+    "Seq Bytes", "Seq Unit", "Seq (Seq Int)", "Seq (Seq Bool)", "Option Int", "Seq Int Bool", "SeqInt"]
+  let acceptedUnder (table : String → Option Firth.Elaborator.StackEffect.TypeInfo) (type : String) : Bool :=
+    let config : Firth.Elaborator.PipelineConfig :=
+      { erasureEnv := Elaborate.gammaErasure,
+        typingEnv := { Elaborate.gammaTyping with typeInfo := some table } }
+    match elaboratePipeline pipelineContext s!": keep ( x:{type}^linear -- x:{type}^linear ) ;" config with
+    | .failure _ => false
+    | _ => true
+  -- What a table gets wrong: listed types it refuses, then candidates it
+  -- accepts.
+  let tableGaps (table : String → Option Firth.Elaborator.StackEffect.TypeInfo) : List String × List String :=
+    (sourceTypes.filter (!acceptedUnder table ·), refusedCandidates.filter (acceptedUnder table ·))
+  let tableGapsFound := tableGaps Firth.Elaborator.StackEffect.sourceTypeTable
+  unless tableGapsFound.1.isEmpty && tableGapsFound.2.isEmpty do
+    fail s!"source types: the type table refuses {tableGapsFound.1} and accepts {tableGapsFound.2}"
+  let withUnit : String → Option Firth.Elaborator.StackEffect.TypeInfo := fun name =>
+    if name == "Unit" then some { arity := 0 } else Firth.Elaborator.StackEffect.sourceTypeTable name
+  unless (tableGaps withUnit).2 == ["Unit"] do
+    fail "source types: a table with `Unit` was not caught"
+  let withoutBytes : String → Option Firth.Elaborator.StackEffect.TypeInfo := fun name =>
+    if name == "Bytes" then none else Firth.Elaborator.StackEffect.sourceTypeTable name
+  unless (tableGaps withoutBytes).1 == ["Bytes"] do
+    fail "source types: a table without `Bytes` was not caught"
+  let anySeq : String → Option Firth.Elaborator.StackEffect.TypeInfo := fun name =>
+    if name == "Seq" then some { arity := 1 } else Firth.Elaborator.StackEffect.sourceTypeTable name
+  unless (tableGaps anySeq).2 == ["Seq Text", "Seq World", "Seq Handle", "Seq Bytes",
+      "Seq (Seq Int)", "Seq (Seq Bool)"] do
+    fail s!"source types: a table whose `Seq` holds anything was not caught: {(tableGaps anySeq).2}"
 
 /-- `locals` blocks bound out of order: what the report says, and the edits
 its hint gives, applied and run. -/
@@ -2297,13 +2378,13 @@ def runElaboratorDiagnosticTests : IO Unit := do
   else fail "erasure warning adapter did not preserve warning severity"
 
   let intStack : Firth.Elaborator.StackEffect.AStack :=
-    .snoc .empty (.base "Int" .many)
+    .snoc .empty (.con "Int" [] .many)
   let stackDiagnostic : Firth.Elaborator.StackEffect.Diagnostic := {
     code := "firth.type.stack-mismatch"
     primary := span 4 2 5
     state := intStack
-    expected := some (.snoc .empty (.base "Bool" .many))
-    actual := some (.snoc .empty (.base "Int" .many)) }
+    expected := some (.snoc .empty (.con "Bool" [] .many))
+    actual := some (.snoc .empty (.con "Int" [] .many)) }
   let stackJson := encodeStackEffectDiagnostic (context "stack-1") stackDiagnostic
   expectValidCode "stack-effect adapter" "firth.type.stack-mismatch" stackJson
   expectCauseState "stack-effect adapter pre-atom state" stackJson intStack
@@ -2313,7 +2394,7 @@ def runElaboratorDiagnosticTests : IO Unit := do
 
   let hole : Firth.Elaborator.StackEffect.TypedHole := {
     span := span 5 6 7
-    state := .snoc (.row (.rigid "rho")) (.base "Int" .many) }
+    state := .snoc (.row (.rigid "rho")) (.con "Int" [] .many) }
   let holeJson := encodeTypedHole (context "hole-1") "h-1" hole
   match validate holeJson with
   | .ok envelope => expectEqual "typed-hole adapter kind" envelope.payloadKind "typed_hole"
@@ -3273,9 +3354,9 @@ def runElaboratorDiagnosticTests : IO Unit := do
   let row : Firth.Elaborator.StackEffect.AStack := .row (.rigid "ρ")
   expectEqual "send typing" (Elaborate.gammaTyping.primitive "send")
     (some { rowVariables := ["ρ"]
-            input := .snoc (.snoc (.snoc row (.base "World" .linear))
-              (.base "Handle" .linear)) (.base "Bytes" .linear)
-            output := .snoc row (.base "World" .linear) })
+            input := .snoc (.snoc (.snoc row (.con "World" [] .linear))
+              (.con "Handle" [] .linear)) (.con "Bytes" [] .linear)
+            output := .snoc row (.con "World" [] .linear) })
   expectEqual "send erasure" (Elaborate.gammaErasure.primitive "send")
     (some { input := [.linear, .linear, .linear], output := [.linear] })
   let listsEvery (label emitted : String) : IO Unit := do

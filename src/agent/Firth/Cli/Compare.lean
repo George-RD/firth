@@ -435,9 +435,7 @@ The bound is necessary for the asymmetry, not sufficient: a reference that
 went wrong while charging less than the VM's kernel cost is still called
 inconclusive. On a VM trap the VM's kernel cost includes the faulting
 instruction, which the reference never charges, so a tighter bound (less
-that instruction's kernel charge) is also sound there; it is not applied.
-For example, `qovf.firth` at fuel 4 is inconclusive, where at the default
-fuel it is a disagreement. -/
+that instruction's kernel charge) is also sound there; it is not applied. -/
 def referenceAloneExhausted (vm target reference : Json) (fuel : Nat) : Bool :=
   exhaustedRun reference && !exhaustedRun vm && !exhaustedRun target &&
     (((member reference "cost").bind (member · "steps")).bind asInt? == some (Int.ofNat fuel)) &&

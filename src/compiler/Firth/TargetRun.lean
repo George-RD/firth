@@ -38,7 +38,7 @@ open Firth.Compiler.TargetSemantics
 def gammaVersion : String := "0.12"
 
 /-- The target registry version (`GAMMA_VERSION` in the VM). -/
-def targetGammaVersion : Nat := 10
+def targetGammaVersion : Nat := 12
 
 /-- The frozen target image format version. -/
 def formatVersion : Nat := 1

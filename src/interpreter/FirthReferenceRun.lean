@@ -39,15 +39,6 @@ private def nat (context : String) : Json → Except String Nat
   | value => match value.getNat? with | .ok value => pure value | .error _ => err s!"{context}: expected nat"
 private def integer (context : String) : Json → Except String Int
   | value => match value.getInt? with | .ok value => pure value | .error _ => err s!"{context}: expected int"
-/-- An integer in the signed 64-bit range. The runner refuses any other, in a
-program literal, a sequence literal or a starting value, as the target does
-(the compiler's `firth.compile.unsupported-literal` and the target request
-check in `TargetRun.lean`), so no run starts from a value no VM run can hold
-(`dec.int64-arithmetic`). -/
-private def int64 (context : String) (value : Json) : Except String Int := do
-  let number ← integer context value
-  if Firth.Logic.InInt64 number then pure number
-  else err s!"{context}: integer outside the signed 64-bit range"
 private def bool (context : String) : Json → Except String Bool
   | .bool value => pure value | _ => err s!"{context}: expected bool"
 private def array (context : String) : Json → Except String (List Json)
@@ -64,12 +55,12 @@ private def usage : Json → Except String Usage
 private def literal (value : Json) : Except String Literal := do
   let values ← object "literal" value ["type", "value"] ["type"]
   match ← reqStr "literal" "type" values with
-  | "int" => .int <$> int64 "literal.value" (← required "literal" "value" values)
+  | "int" => .int <$> integer "literal.value" (← required "literal" "value" values)
   | "bool" => .bool <$> bool "literal.value" (← required "literal" "value" values)
   | "unit" => if (field "value" values).isSome then err "unit has value" else pure .unit
   | "seq-int" => do
       let items ← array "literal.value" (← required "literal" "value" values)
-      .intSeq <$> items.mapM (int64 "literal.value[]")
+      .intSeq <$> items.mapM (integer "literal.value[]")
   | "seq-bool" => do
       let items ← array "literal.value" (← required "literal" "value" values)
       .boolSeq <$> items.mapM (bool "literal.value[]")
@@ -82,7 +73,10 @@ mutual
   This is public so the compile adapter can decode a checked-kernel record
   with exactly the decoder the reference interpreter uses. Two adapters that
   disagreed about which programs are well formed would make a differential
-  comparison meaningless. -/
+  comparison meaningless. Integers are not range-checked here: the compiler
+  refuses an out-of-range literal itself, naming the word that holds it
+  (`firth.compile.unsupported-literal`), and the runner refuses one in
+  `decodeRequest`. -/
   partial def decodeProgram (value : Json) : Except String Program := do
     let items ← array "program" value
     let rec go : List Json → Except String Program
@@ -157,6 +151,21 @@ private def decodeDictionary (value : Json) : Except String (Dictionary × List 
   let dictionary : Dictionary := fun name => entries.find? (fun (entry, _) => entry == name) |>.map (·.2)
   pure (dictionary, entries.map (fun (_, entry) => entry.body))
 
+/-- Refuses a literal holding an integer outside the signed 64-bit range, as the
+target does (the compiler's `firth.compile.unsupported-literal` and the target
+request check in `TargetRun.lean`), so no run starts from a value no VM run can
+hold (`dec.int64-arithmetic`). -/
+private def validateLiteral : Literal → Except String Unit
+  | .int value => check value
+  | .intSeq values => values.forM check
+  | .bool _ | .unit | .boolSeq _ | .text _ => pure ()
+where
+  check (value : Int) : Except String Unit :=
+    if Firth.Logic.InInt64 value then pure ()
+    else err s!"literal {value}: integer outside the signed 64-bit range"
+
+/- What `decodeRequest` requires of every program and value it runs, at any
+quotation depth: words and primitives exist, and integers are in range. -/
 mutual
   private partial def validateProgram (gamma : Gamma) (dictionary : Dictionary) : Program → Except String Unit
     | .empty => pure ()
@@ -164,9 +173,11 @@ mutual
         validateAtom gamma dictionary head
         validateProgram gamma dictionary tail
   private partial def validateValue (gamma : Gamma) (dictionary : Dictionary) : Value → Except String Unit
-    | .literal _ | .world _ => pure ()
+    | .literal value => validateLiteral value
+    | .world _ => pure ()
     | .quotation body _ => validateProgram gamma dictionary body
   private partial def validateAtom (gamma : Gamma) (dictionary : Dictionary) : Atom → Except String Unit
+    | .lit value => validateLiteral value
     | .push value => validateValue gamma dictionary value
     | .quotation body => validateProgram gamma dictionary body
     | .word name => if dictionary name |>.isSome then pure () else err s!"unknown dictionary word {name}"
@@ -177,7 +188,7 @@ end
 /-- Decodes a run request. The runner executes under `Firth.Logic.int64Gamma`
 (`Firth/Registries.lean`): every primitive whose result can leave the signed
 64-bit range faults there, as the VM's does, and every integer literal and
-starting value outside that range is refused (`int64`). Gamma 0.10 is the first
+starting value outside that range is refused (`validateLiteral`). Gamma 0.10 is the first
 version run this way; a request for an earlier version, whose integers were
 unbounded, is refused rather than run differently. -/
 private def decodeRequest (value : Json) : Except String Request := do

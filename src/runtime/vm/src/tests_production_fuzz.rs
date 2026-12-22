@@ -611,8 +611,8 @@ fn seeded_structured_programs_agree_on_both_executors() {
         (failures, complete)
     });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    // The generator writes programs that run, not only faults: about
-    // 43% of the 4,000 cases complete.
+    // The generator writes programs that run, not only faults: more than
+    // 30% of the 4,000 cases complete.
     assert!(complete * 10 > 3 * 2 * FUZZ_CASES, "{complete} complete");
 }
 
