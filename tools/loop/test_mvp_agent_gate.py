@@ -401,7 +401,7 @@ class ExecutionWiringTests(unittest.TestCase):
         at_fault = values + self.gate.initial_values([2])
         reference.update(status="trap", trap="primitive-fault", stack=at_fault,
                          cost={"total": 1, "steps": 1},
-                         trace=[{"index": 0, "stack": values, "program": [], "cost": 1}])
+                         trace=[{"index": 0, "stack": values, "cost": 1}])
 
         def event(index, stack):
             return {"index": index, "word": "third", "pc": index, "stack": stack, "cost": 1,
@@ -605,7 +605,7 @@ class ExecutionWiringTests(unittest.TestCase):
         }
         literal = {"kind": "literal", "literal": {"type": "int", "value": 42}}
         reference = {"status": "success", "trap": None, "stack": [literal],
-                     "trace": [{"index": 0, "stack": [], "program": main["program"], "cost": 1}],
+                     "trace": [{"index": 0, "stack": [], "cost": 1}],
                      "cost": {"total": 1, "steps": 1}, "world_observation": {"states": []}}
         target = {"status": "success", "trap": None, "trap_subcode": None, "stack": [literal],
                   "trace": [{"index": 0, "word": "main", "pc": 0, "stack": [], "cost": 1,

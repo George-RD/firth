@@ -233,7 +233,7 @@ def compareWorlds (observations : List (String × Json)) (name : String) (worlds
     | true, _ => fail s!"{name}: the {side} ended with {states.length} worlds, not one"
   pure ((first.map (·.2)).getD .null)
 
-def referenceEventFields : List String := ["index", "stack", "program", "cost"]
+def referenceEventFields : List String := ["index", "stack", "cost"]
 def targetEventFields : List String :=
   ["index", "word", "pc", "stack", "cost", "kernel_cost", "image_version", "frames"]
 

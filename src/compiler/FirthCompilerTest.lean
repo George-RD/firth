@@ -110,7 +110,7 @@ private def encodingWitnesses : IO Unit := do
   -- The state is the model's; the image format has the marker alone.
   expectEqual "world tag" "05" (Digest.toHex (Target.canonicalValue (.world default)))
   expectEqual "world tag, whatever the state" "05" (Digest.toHex (Target.canonicalValue
-    (.world { stdin := [104], args := [[97]], files := [], stdout := [98], stderr := [99] })))
+    (.world { stdin := [104], args := [[97]], files := [], stdout := .ofBytes [98], stderr := .ofBytes [99] })))
   expectEqual "quotation then call" "0201010000120006"
     (Digest.toHex (Target.canonicalCode [.pushQuote [.pushLiteral (.int 9)] [] [], .call]))
   -- §7 order: code, capture count, consumed bitmap, then each capture.

@@ -366,7 +366,8 @@ def ioPrim : IoOp → IoPrim
       { inputs := [.text, .text], outputs := [.bool],
         eval := fun
           | world, [.text contents, .text name] =>
-              some ((world.writeFile name contents).1, [.bool (world.writeFile name contents).2])
+              let written := world.writeFile name contents
+              some (written.1, [.bool written.2])
           | _, _ => none }
 
 /-! ## The registry -/
