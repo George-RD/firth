@@ -197,7 +197,9 @@ in the summary). Left out are cases whose world starts with something already
 written, with a path or `.` as a file name, ones with a zero byte in an argument, which
 no system passes, and ones that
 write an unreadable file, which the real host leaves unreadable
-(`target-spec.md`, "Real host"). As root, for whom modes do not hold, cases
+(`target-spec.md`, "Real host"). Where there is no `/proc/self/cmdline`, such as
+on macOS, cases with an argument that is not UTF-8 or holds U+FFFD are left out,
+since `firth run` refuses them. As root, for whom modes do not hold, cases
 with an unreadable or read-only file are left out too.
 
 **Planted bugs.** `plant` gives executors a changed program while the oracle

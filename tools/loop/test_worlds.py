@@ -225,8 +225,16 @@ class GenerationTests(unittest.TestCase):
             self.assertFalse(w.runs_on_the_real_host(case(S("write-file", s=b"secret"), status=True)))
             self.assertFalse(w.runs_on_the_real_host(case(S("read-file", s=b"/etc/passwd"), status=True)))
             self.assertFalse(w.runs_on_the_real_host(case(S("write-file", s=b".."), status=True)))
-            self.assertTrue(w.runs_on_the_real_host(case(S("out"), status=True, args=(b"\xff",))))
+            with patch.object(w, "COMMAND_LINE", Path(__file__)):  # any file that is there
+                self.assertTrue(w.runs_on_the_real_host(case(S("out"), status=True, args=(b"\xff",))))
             self.assertFalse(w.runs_on_the_real_host(case(S("out"), status=True, args=(b"a\x00",))))
+            # A system without /proc, where `firth run` refuses these two.
+            with patch.object(w, "COMMAND_LINE", Path("/no/such/file")):
+                for arg, runs in ((b"\xff", False), ("a\ufffd".encode(), False), ("é".encode(), True), (b"", True)):
+                    self.assertEqual(w.runs_on_the_real_host(case(S("out"), status=True, args=(arg,))), runs, arg)
+                self.assertEqual([w.runs_on_the_real_host(made) for made in w.fixed()], [True] * 5 + [False])
+            with patch.object(w, "COMMAND_LINE", Path(__file__)):
+                self.assertTrue(all(map(w.runs_on_the_real_host, w.fixed())))
             for written in ({"stdout": b"pre"}, {"stderr": b"pre"}):
                 self.assertFalse(w.runs_on_the_real_host(case(S("out"), status=True, **written)))
             # A file that the program never uses is written too.
@@ -396,6 +404,23 @@ class PlantedBugTests(unittest.TestCase):
             self.assertEqual(h.load_failure(path, w.Case)[1], small)
             with self.assertRaises(h.HarnessError):
                 h.load_failure(path)  # a world's artefact is not a pure one
+
+    def test_a_smaller_case_that_is_too_much_work_is_skipped(self):
+        # The fault comes before the loops, so without the division they run.
+        loops = S("each-arg", body=(S("each-arg", body=(S("out"),)),))
+        made = case(S("out-text", s=b"x"), S("div", 0), loops, args=(b"",) * 1000)
+        wrong = judged(case(S("read-line"), S("err")), dict.fromkeys(SIDES, OtherStream))
+
+        def execute(candidate):
+            candidate.expected  # as the campaign asks it, before it runs anything
+            return wrong
+        too_much = case(S("out-text", s=b"x"), loops, args=(b"",) * 1000)
+        with self.assertRaises(h.TooMuchWork):
+            execute(too_much)
+        with self.assertRaises(h.TooMuchWork):
+            w.Executor()(too_much)
+        small, _, report = h.shrink(made, wrong, execute, 256)
+        self.assertEqual((small.steps, report["stop"]), ((), "budget-exhausted"))
 
     def test_a_wrong_real_host_is_caught(self):
         # A script plays `firth run`: it does what the program should, then one
