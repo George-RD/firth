@@ -6,7 +6,7 @@ with the program logic in `src/interpreter/Firth/ProgramLogic.lean`.
 A proof states a `Runs` fact about an exported word or body:
 
 ```lean
-Runs adapterGamma dictionary defaultCosts program before after steps cost
+Runs int64Gamma dictionary defaultCosts program before after steps cost
 ```
 
 says that `program`, started on `before` and followed by anything, finishes on
@@ -31,12 +31,15 @@ Also in the library:
   equation;
 - `runs_intSeq_at_int` and `runs_boolSeq_at_int`, for an index computed as an
   `Int`;
-- `int64Gamma`, the registry with `+`, `-`, `*` and `div` faulting outside i64
-  as the VM's do. The literal lemmas and the comparison, `mod` and sequence
-  primitive lemmas hold under either registry (`[ReferenceRegistry gamma]`);
-  for the arithmetic, use `runs_add_int64` and friends, and `runs_div_int64`,
-  which also needs a nonzero divisor. `Runs.of_int64` gives the same
-  fact under the reference registry, now with no overflow on the way;
+- `int64Gamma`, the reference runner's registry, with `+`, `-`, `*`, `div`,
+  `text.len`, `seq-int.len` and `seq-bool.len` faulting on a result outside
+  i64 as the VM's do (`dec.int64-arithmetic`). The literal lemmas and the
+  comparison, `mod` and sequence access lemmas hold under it and under the
+  unbounded `adapterGamma` (`[ReferenceRegistry gamma]`); for the checked
+  primitives, use `runs_add_int64` and friends, `runs_div_int64`, which also
+  needs a nonzero divisor, and `runs_text_len_int64`,
+  `runs_intSeq_len_int64` and `runs_boolSeq_len_int64`, which need the
+  length in i64. `Runs.of_int64` gives the same fact under `adapterGamma`;
 - tactics: `runs_chain` proves a straight-line body one atom at a time,
   `runs_unfold` does the same through one word call, and `runs_arith` closes
   the step and cost arithmetic under `defaultCosts`. Word calls inside a
@@ -108,8 +111,10 @@ names the word. It also refuses an entry when:
   other than `propext`, `Classical.choice` and `Quot.sound`. This refuses
   `sorryAx` and the auxiliary axioms that proofs by compiled evaluation
   (Lean's native decision tactic) declare;
-- the registry is not `adapterGamma` or `int64Gamma` itself (a definition
-  equal to one of them is refused too);
+- the registry is not `int64Gamma` itself (a definition equal to it is
+  refused too, and so is the unbounded `adapterGamma`, under which a record
+  could certify a result that overflows where the reference runner and the
+  VM trap);
 - the module's source file is gone, since its `.olean` may be stale.
 
 Coverage comes from the declared word alone: the record covers that word and
@@ -165,7 +170,7 @@ accepts it only for a contract under `int64Gamma` and the default costs, and
 only when its statement is definitionally
 
 ```lean
-TargetHolds contract <export>.dictionary (exportPrograms <export>.words) "<word>" <export>.«word».body
+TargetHolds contract (exportPrograms <export>.words) "<word>"
 ```
 
 (`src/compiler/Firth/ContractTarget.lean`): for every image that publishes
@@ -173,9 +178,9 @@ each exported word under the target name `nameMapOf` gives it, as the code
 `lowerProgram` lowers its body to, running the word from a stack that stands
 for the contract's input, with at least the step bound as fuel, halts with a
 stack that stands for its output at a kernel cost within the cost bound,
-unless the target exceeds its call-depth bound or takes the length of a
-sequence of 2^63 or more elements. `targetHolds_of_holds` proves it from the
-contract, so an export only shows that its dictionary gives each word its body.
+unless the target exceeds its call-depth bound. `targetHolds_of_holds`
+proves it from the contract and a proof that the export's dictionary gives
+each word its body.
 The record then lists that image: each word, its target name and its body
 digest, which the audit recomputes by lowering the exported program. A refused
 target theorem refuses the whole contract. `examples/inventory/run_cases.py`

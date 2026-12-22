@@ -103,9 +103,9 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   answers read as the gate reads them (duplicate members refused, integers
   only). Wrong results (`FAIL`), disagreements (`DIFF`, with each executor's
   result) and tool failures (`ERROR`) are reported apart; fuel that runs out
-  is inconclusive (`FAIL`) in three cases only: every executor ran out; the
-  budget ends at a faulting step (the VM and the target out of fuel, the
-  reference at a fault having spent the whole budget); or only the reference
+  is inconclusive (`FAIL`) in two cases only: every executor ran out (since
+  #276 that covers a budget that ends just before a faulting step, where the
+  reference used to reach the fault); or only the reference
   ran out, having spent the whole budget and charged no more than the VM's
   kernel cost, while the VM and the target semantics agree. A run the comparison cannot judge (a quotation on a final
   stack, a fault after the VM's 4096-event trace limit) is a tool failure.
@@ -188,11 +188,20 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   (measured 17 December 2026). Under `firth run` it reaches depth 300 and
   beyond (`[45150]` on `[300]`). See `todo.reference-trace-residual-program`.
 - Open, small (review of 8ba627c): answer validation still accepts a null
-  `trap_subcode` on a trap, junk quotation envelopes on a trap stack, a trap
-  named `fuel-exhausted` from the production executor, and any
-  `verification` object. A VM trace event's `word`, `pc`, `image_version`
-  and `frames` are not type-checked, and a malformed value in a trace stack
-  gives a disagreement (67) rather than a tool failure (69).
+  `trap_subcode` on a trap, junk quotation envelopes on a trap stack, and a
+  trap named `fuel-exhausted` from the production executor. A VM trace
+  event's `word`, `pc`, `image_version` and `frames` are not type-checked,
+  and a malformed non-quotation value in a trace stack (as opposed to the
+  final stack, which `expectRun` validates since the #267 follow-ups) gives
+  a disagreement (67) rather than a tool failure (69); a trace holding a
+  quotation is not compared, so a junk quotation envelope there is never
+  examined. The production
+  `verification` must be an object with the `firth.vm-verification.v1`
+  schema; its other members are not checked. Under `firth test`, an
+  out-of-range integer on a final stack is left to the comparison, which
+  reports a disagreement; `firth run` refuses it (69). The Python MVP gate
+  still judges a truncated trace by 4096 events alone, so it labels a run of
+  exactly 4096 steps as a prefix where `firth test` compares it in full.
 - Open: the VM has no memory limit (`target-spec.md`), so a run that builds
   ever larger values ends with the system's out-of-memory kill rather than a
   status. `firth` could cap the VM's address space in `vmScript` (`ulimit

@@ -53,9 +53,8 @@ INT64 = range(-(2**63), 2**63)
 # (the partial branch) when the bound was proved; since #213 the partial
 # branch costs 192 and insufficient-stock 191, so it holds with that slack. At
 # n = 64 that is 341,701. It is proved for the reference interpreter
-# (`batchCost` and `allocate_batch_reference` in
-# src/proofs/Inventory/Allocate.lean) and measured by measure_cost.py. Every
-# corpus run is checked against it. tools/loop/check_cost_bound.py checks this
+# (`batchCost` and `allocate_batch` in src/proofs/Inventory/Allocate.lean) and
+# measured by measure_cost.py. Every corpus run is checked against it. tools/loop/check_cost_bound.py checks this
 # function equals Lean's `batchCost` for 0 to 64 requests and every corpus size.
 # Fuel counts instructions, not cost: the target theorem
 # (src/proofs/Inventory/Target.lean) needs at least the proved step bound,

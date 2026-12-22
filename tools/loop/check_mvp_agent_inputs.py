@@ -148,8 +148,8 @@ def main() -> int:
         gamma = data.get("gamma")
         if not isinstance(gamma, dict):
             fail("gamma: expected a table")
-        if gamma.get("version") != "0.9" or gamma.get("portable") is not True:
-            fail("gamma: expected portable version 0.9")
+        if gamma.get("version") != "0.10" or gamma.get("portable") is not True:
+            fail("gamma: expected portable version 0.10")
         if gamma.get("primitives") != ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "send"]:
             fail("gamma.primitives: unexpected profile")
         if gamma.get("values") != ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "Handle", "Bytes", "World"]:
@@ -159,17 +159,17 @@ def main() -> int:
         if gamma.get("primitive") != {
             "+": {
                 "effect": "Int^many Int^many -- Int^many",
-                "transition": "deterministic-integer-addition",
+                "transition": "deterministic-integer-addition-faulting-outside-i64",
                 "observation": "pure",
             },
             "-": {
                 "effect": "Int^many Int^many -- Int^many",
-                "transition": "deterministic-integer-subtraction",
+                "transition": "deterministic-integer-subtraction-faulting-outside-i64",
                 "observation": "pure",
             },
             "*": {
                 "effect": "Int^many Int^many -- Int^many",
-                "transition": "deterministic-integer-multiplication",
+                "transition": "deterministic-integer-multiplication-faulting-outside-i64",
                 "observation": "pure",
             },
             "<": {
@@ -199,7 +199,7 @@ def main() -> int:
             },
             "div": {
                 "effect": "Int^many Int^many -- Int^many",
-                "transition": "deterministic-euclidean-division-faulting-on-zero-divisor",
+                "transition": "deterministic-euclidean-division-faulting-on-zero-divisor-or-outside-i64",
                 "observation": "pure",
             },
             "mod": {
@@ -229,7 +229,7 @@ def main() -> int:
             },
             "seq-int.len": {
                 "effect": "Seq Int^many -- Int^many",
-                "transition": "deterministic-sequence-length",
+                "transition": "deterministic-sequence-length-faulting-outside-i64",
                 "observation": "pure",
             },
             "seq-int.at": {
@@ -254,7 +254,7 @@ def main() -> int:
             },
             "seq-bool.len": {
                 "effect": "Seq Bool^many -- Int^many",
-                "transition": "deterministic-sequence-length",
+                "transition": "deterministic-sequence-length-faulting-outside-i64",
                 "observation": "pure",
             },
             "seq-bool.at": {
@@ -274,7 +274,7 @@ def main() -> int:
             },
             "text.len": {
                 "effect": "Text^many -- Int^many",
-                "transition": "deterministic-text-byte-length",
+                "transition": "deterministic-text-byte-length-faulting-outside-i64",
                 "observation": "pure",
             },
             "text.at": {

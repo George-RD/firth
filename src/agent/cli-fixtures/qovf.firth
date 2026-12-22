@@ -1,6 +1,6 @@
-\ Overflows with a quotation on its stack: `[ 1 ]` is pushed, then the
-\ largest Int plus 1. The VM and the target semantics trap; the reference
-\ interpreter, whose integers are unbounded (the split `dec.int64-arithmetic`
-\ keeps), does not. That is a disagreement, and must be reported as one
-\ before the quotation makes the run one the comparison cannot judge.
+\ An integer overflow, the largest Int plus 1, faults on every executor: the
+\ reference interpreter runs under the checked 64-bit registry, as the VM does
+\ (`dec.int64-arithmetic`). `main` overflows with the quotation `[ 1 ]` on its
+\ stack, which the comparison cannot judge; `plain` overflows without one.
 : main ( -- n:Int^many ) [ 1 ] 9223372036854775807 1 prim + swap drop ;
+: plain ( -- n:Int^many ) 9223372036854775807 1 prim + ;

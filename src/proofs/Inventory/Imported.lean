@@ -58,13 +58,11 @@ theorem allocate_batch_member : ("allocate-batch", «allocate-batch».body) ∈ 
   simp [exportPrograms, words]
 
 theorem allocate_batch_target :
-    TargetHolds Allocate.allocateBatchContract dictionary (exportPrograms words) "allocate-batch"
-      «allocate-batch».body :=
+    TargetHolds Allocate.allocateBatchContract (exportPrograms words) "allocate-batch" :=
   targetHolds_of_holds allocate_batch_contract dictionary_bodies allocate_batch_member
 
 theorem allocate_batch_host_target :
-    TargetHolds Host.allocateBatchHostContract dictionary (exportPrograms words) "allocate-batch"
-      «allocate-batch».body :=
+    TargetHolds Host.allocateBatchHostContract (exportPrograms words) "allocate-batch" :=
   targetHolds_of_holds allocate_batch_host_contract dictionary_bodies allocate_batch_member
 
 end Firth.Proofs.Inventory.Imported

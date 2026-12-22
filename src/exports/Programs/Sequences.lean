@@ -10,8 +10,8 @@ compiler accepted, and `bodyDigest` is the `body_digest` of that program in the
 VM image. `FirthExportsTest` lowers every `body` again and fails unless it
 hashes to `bodyDigest`.
 
-`dictionary`, `Firth.ReferenceRun.adapterGamma` and `defaultCosts` are exactly
-what the reference runner executes these words with.
+`dictionary`, `Firth.Logic.int64Gamma` and `defaultCosts` are exactly what the
+reference runner executes these words with.
 -/
 
 namespace Firth.Exports.Programs.Sequences

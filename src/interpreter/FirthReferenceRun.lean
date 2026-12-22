@@ -1,4 +1,5 @@
 import Firth.Interpreter
+import Firth.Registries
 import agent.Firth.Agent.JsonMembers
 import Lean.Data.Json
 
@@ -71,7 +72,10 @@ mutual
   This is public so the compile adapter can decode a checked-kernel record
   with exactly the decoder the reference interpreter uses. Two adapters that
   disagreed about which programs are well formed would make a differential
-  comparison meaningless. -/
+  comparison meaningless. Integers are not range-checked here: the compiler
+  refuses an out-of-range literal itself, naming the word that holds it
+  (`firth.compile.unsupported-literal`), and the runner refuses one in
+  `decodeRequest`. -/
   partial def decodeProgram (value : Json) : Except String Program := do
     let items ← array "program" value
     let rec go : List Json → Except String Program
@@ -123,19 +127,6 @@ private def marker (context : String) (values : List (String × Json)) : Except 
   if (← reqStr context "checking_state" values) != "checked" then err s!"{context}: checking unavailable"
   if (← reqStr context "proof_state" values) != "available" then err s!"{context}: proof unavailable"
 
-/-- The primitive registry the reference runner executes under: kernel
-programs name primitives by their surface names (`+`, `seq-int.at`), and this
-resolves each through `surfacePrimitives` to its `defaultGamma` entry.
-
-Public so that a kernel program exported to Lean (`src/exports/`) is reasoned
-about under exactly the registry the runner uses. -/
-def adapterGamma : Gamma :=
-  { defaultGamma with
-    primitive := fun primitive =>
-      match kernelPrimitive primitive with
-      | some kernel => defaultGamma.primitive kernel
-      | none => none }
-
 /-- The type every dictionary entry carries in the reference runner. `step`
 and `run` never read an entry's type, only its body; typing was already
 checked by the elaborator and is rechecked by the compiler. -/
@@ -159,6 +150,21 @@ private def decodeDictionary (value : Json) : Except String (Dictionary × List 
   let dictionary : Dictionary := fun name => entries.find? (fun (entry, _) => entry == name) |>.map (·.2)
   pure (dictionary, entries.map (fun (_, entry) => entry.body))
 
+/-- Refuses a literal holding an integer outside the signed 64-bit range, as the
+target does (the compiler's `firth.compile.unsupported-literal` and the target
+request check in `TargetRun.lean`), so no run starts from a value no VM run can
+hold (`dec.int64-arithmetic`). -/
+private def validateLiteral : Literal → Except String Unit
+  | .int value => check value
+  | .intSeq values => values.forM check
+  | .bool _ | .unit | .boolSeq _ | .text _ => pure ()
+where
+  check (value : Int) : Except String Unit :=
+    if Firth.Logic.InInt64 value then pure ()
+    else err s!"literal {value}: integer outside the signed 64-bit range"
+
+/- What `decodeRequest` requires of every program and value it runs, at any
+quotation depth: words and primitives exist, and integers are in range. -/
 mutual
   private partial def validateProgram (gamma : Gamma) (dictionary : Dictionary) : Program → Except String Unit
     | .empty => pure ()
@@ -166,9 +172,11 @@ mutual
         validateAtom gamma dictionary head
         validateProgram gamma dictionary tail
   private partial def validateValue (gamma : Gamma) (dictionary : Dictionary) : Value → Except String Unit
-    | .literal _ | .world _ => pure ()
+    | .literal value => validateLiteral value
+    | .world _ => pure ()
     | .quotation body _ => validateProgram gamma dictionary body
   private partial def validateAtom (gamma : Gamma) (dictionary : Dictionary) : Atom → Except String Unit
+    | .lit value => validateLiteral value
     | .push value => validateValue gamma dictionary value
     | .quotation body => validateProgram gamma dictionary body
     | .word name => if dictionary name |>.isSome then pure () else err s!"unknown dictionary word {name}"
@@ -176,13 +184,19 @@ mutual
     | _ => pure ()
 end
 
+/-- Decodes a run request. The runner executes under `Firth.Logic.int64Gamma`
+(`Firth/Registries.lean`): every primitive whose result can leave the signed
+64-bit range faults there, as the VM's does, and every integer literal and
+starting value outside that range is refused (`validateLiteral`). Gamma 0.10 is the first
+version run this way; a request for an earlier version, whose integers were
+unbounded, is refused rather than run differently. -/
 private def decodeRequest (value : Json) : Except String Request := do
   let values ← object "request" value
     ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel"]
     ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel"]
   let requestId ← nonempty "request_id" =<< reqStr "request" "request_id" values
   let version ← reqStr "request" "gamma_version" values
-  if version != "0.9" then err "unsupported gamma version"
+  if version != "0.10" then err "unsupported gamma version"
   let kernel ← object "checked_kernel" (← required "request" "checked_kernel" values)
     ["checking_state", "proof_state", "gamma_version", "program"]
     ["checking_state", "proof_state", "gamma_version", "program"]
@@ -199,14 +213,14 @@ private def decodeRequest (value : Json) : Except String Request := do
   let rec validateStack : Stack → Except String Unit
     | [] => pure ()
     | value :: rest => do
-        validateValue adapterGamma dictionary value
+        validateValue Firth.Logic.int64Gamma dictionary value
         validateStack rest
   validateStack initialStack
-  validateProgram adapterGamma dictionary body
+  validateProgram Firth.Logic.int64Gamma dictionary body
   for dictionaryBody in dictionaryBodies do
-    validateProgram adapterGamma dictionary dictionaryBody
+    validateProgram Firth.Logic.int64Gamma dictionary dictionaryBody
   let fuel ← reqNat "request" "fuel" values
-  pure { requestId, program := body, stack := initialStack, dictionary, gamma := adapterGamma, fuel }
+  pure { requestId, program := body, stack := initialStack, dictionary, gamma := Firth.Logic.int64Gamma, fuel }
 
 private structure TraceEntry where
   config : Config
@@ -230,13 +244,23 @@ steps still run and are charged; only their entries are not kept, so the
 output stays bounded whatever the fuel budget. -/
 def traceLimit : Nat := 4096
 
+/-- Runs a request. Every step needs a unit of fuel, a step that faults
+included: a budget spent when a step is still to be taken is
+`fuel-exhausted`, whether or not that step would have faulted, as on the VM
+and the target semantics, which check their fuel before they validate an
+instruction. A finished program needs none. -/
 private def execute (request : Request) : Execution :=
   let rec go (fuel : Nat) (config : Config) (trace : List TraceEntry) (steps cost : Nat) : Execution :=
+    -- A function, so that the trace is reversed once, when the run ends.
+    let exhausted (_ : Unit) : Execution :=
+      { status := "trap", trap := some "fuel-exhausted", config, trace := trace.reverse, steps, cost }
     match step request.gamma request.dictionary defaultCosts config with
     | .terminal final => { status := "success", trap := none, config := final, trace := trace.reverse, steps, cost }
-    | .stuck final => { status := "trap", trap := some (trap request.gamma request.dictionary final), config := final, trace := trace.reverse, steps, cost }
+    | .stuck final => match fuel with
+      | 0 => exhausted ()
+      | _ + 1 => { status := "trap", trap := some (trap request.gamma request.dictionary final), config := final, trace := trace.reverse, steps, cost }
     | .stepped next charge => match fuel with
-      | 0 => { status := "trap", trap := some "fuel-exhausted", config, trace := trace.reverse, steps, cost }
+      | 0 => exhausted ()
       | fuel + 1 =>
         let trace := if steps < traceLimit then { config, cost := charge } :: trace else trace
         go fuel next trace (steps + 1) (cost + charge)

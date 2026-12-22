@@ -25,7 +25,7 @@ and refuses the whole run unless, for every contract:
   `Quot.sound`. `sorryAx`, `Lean.ofReduceBool` (what compiled-evaluation proofs use),
   `Lean.trustCompiler` and every other constant declared without a proof are
   refused;
-* `gamma` is `adapterGamma` or `int64Gamma`, `costs` is a `CostTable`, the
+* `gamma` is `int64Gamma`, `costs` is a `CostTable`, the
   contract is a `WordContract`, and the export and word exist;
 * Lean's definitional equality (`isDefEq`) says the theorem's statement is that
   statement. A statement with an extra hypothesis, a disjunction, another
@@ -36,8 +36,7 @@ which carries the contract to the target semantics. The audit accepts it only
 under `int64Gamma` and the default costs, with the same checks on its module,
 kind and axioms, and only when its statement is definitionally
 
-    TargetHolds contract <export>.dictionary (exportPrograms <export>.words)
-      "<word>" <export>.«word».body
+    TargetHolds contract (exportPrograms <export>.words) "<word>"
 
 (`compiler/Firth/ContractTarget.lean`). The record then names the image that
 statement is about: each exported word, the target name `nameMapOf` gives it
@@ -78,9 +77,12 @@ that Lean's own standard library and every `simp`, `omega` or `decide` proof
 use. -/
 def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 
-/-- The registries a contract may run under. Any other `Gamma` could give a
-primitive another meaning. -/
-def allowedGammas : List Name := [``Firth.ReferenceRun.adapterGamma, ``Firth.Logic.int64Gamma]
+/-- The registries a contract may run under: `int64Gamma`, the one the
+reference runner executes under (`dec.int64-arithmetic`). Any other `Gamma`
+could give a primitive another meaning. `adapterGamma` computes on unbounded
+integers, so a contract under it could certify a result the runner and the VM
+refuse as an overflow. -/
+def allowedGammas : List Name := [``Firth.Logic.int64Gamma]
 
 structure Contract where
   theoremName : Name
@@ -333,7 +335,7 @@ private def pp (e : Expr) : MetaM String := do
 theorem's own type, and the contract's fields as printed. -/
 def statementOf (contract : Contract) (theoremType : Expr) : MetaM (Expr × Statement) := do
   unless allowedGammas.contains contract.gamma do
-    throwError "{contract.gamma} is not a reference registry (adapterGamma or int64Gamma)"
+    throwError "{contract.gamma} is not a reference registry (int64Gamma)"
   let gamma ← constOfType contract.gamma ``Firth.Interpreter.Gamma "registry"
   let costs ← constOfType contract.costs ``Firth.Interpreter.CostTable "cost table"
   let wordContract ← constOfType contract.contract ``Firth.Logic.WordContract "contract"
@@ -365,9 +367,9 @@ def targetStatementOf (contract : Contract) (theoremType : Expr) : MetaM Expr :=
     throwError "a target theorem needs the contract under int64Gamma and defaultCosts"
   let base := moduleBase contract.exportModule
   let expected := mkAppN (mkConst ``Firth.Compiler.ContractTarget.TargetHolds)
-    #[mkConst contract.contract, mkConst (Name.str base "dictionary"),
+    #[mkConst contract.contract,
       mkApp (mkConst ``Firth.Compiler.ContractTarget.exportPrograms) (mkConst (Name.str base "words")),
-      toExpr contract.word, mkConst (Name.str (Name.str base contract.word) "body")]
+      toExpr contract.word]
   check expected
   unless ← withTransparency .default (isDefEq theoremType expected) do
     throwError "its target statement is not {← ppExpr expected}"
