@@ -79,9 +79,15 @@ The work lands in five stages; this todo stays open until the last.
   - A `vm-run` request is at most 1 MiB, so a scripted world is too.
   - The real host reads a whole file, and the real standard input, into memory
     with no limit of its own; `/dev/zero` ends in a host error or a kill.
-- IO-3, open: the state in the Lean target semantics and in the compiler
-  proof. The target semantics also leaves `World` out of the final stack it
-  reports, which the VM no longer does.
+- IO-3, the compiler proof: `Target.Value.world` carries the state in the Lean
+  target semantics (its image bytes stay the one marker byte), which now has
+  the eight primitives. `ValRel` relates a `World` to one with the same state,
+  and `compileWords_correct` and `TargetHolds` cover a run that holds a
+  `World`, except one that quotes it (`todo.compiler-linear-captures`) or, in
+  an untyped program, copies or discards it (`typed_no_world_copy`).
+  `io_agree` proves each primitive agrees with the reference's delta. IO-4
+  adds them to `surfacePrimitives` and must then extend `prim_agree` with
+  `io_prim_agree`; the proof does not build until it does.
 - IO-4, open: source names, `send`, `Handle` and `Bytes`, the entry
   convention of `firth run` and `firth test`, and the examples. Until then no
   source program and no reference-runner request can name an I/O primitive.

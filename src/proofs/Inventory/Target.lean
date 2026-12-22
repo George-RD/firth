@@ -12,7 +12,8 @@ contract's input, given at least the contract's step bound as fuel, the target
 halts with a stack that stands for the contract's output at a kernel cost
 within the contract's cost bound, unless it exceeds its 256-frame call-depth
 bound. The contracts assume fewer than 2^63 quantities, so every length the run
-takes is an i64; no other exception is needed (`dec.int64-arithmetic`). The
+takes is an i64 (`dec.int64-arithmetic`), and neither stack holds a `World`
+unless the caller's own values below it do; no other exception is needed. The
 step bound grows with the number of requests and the contract does not cap it;
 the spec's limit of 64 requests is checked by the host. Up to 64 requests the
 step bound is at most 361,269, inside the 1,000,000 fuel the inventory cases

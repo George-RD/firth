@@ -30,25 +30,28 @@ which it charges, validates and traps:
   `call-depth-exceeded`; a tail transfer enters none.
 * A frame entered by `CALL` or `DIP` must have consumed its linear captures
   when it ends; `DIP` then restores the value it protected.
-* At the end, `World` markers are removed from the stack and any other linear
-  value left is a `resource-fault`.
+* At the end, a `World` may be left on the stack, which is how a program hands
+  it back; any other linear value left is a `resource-fault`.
 
-Three things the VM does are outside this file, and an image or run that
-reaches them is refused rather than given a meaning here:
+A `World` here carries the state of the outside (`Firth.World.State`), as in
+the reference interpreter, and the I/O primitives apply the same functions of
+`Firth/World.lean` to it. In the VM the value is a marker and the state is the
+host's. The two forms of the state differ in where it lives, not in what a
+program can see, as long as a run has one `World`: nothing here makes one, and
+`DUP`, `DROP` and `PICK` refuse to copy or discard one.
+
+Two things the VM does are outside this file, and an image or run that
+reaches them is refused or reported as `unsupported` rather than given a
+meaning here:
 
 * image admission (decoding, digests, structural bounds). The semantics starts
   from an admitted image, as `execute_report_entry` does after `validate_image`;
 * `PUSH_QUOTE` of a quotation owning a linear capture, whose second execution
   the VM refuses by remembering its origin. The compiler never emits one: every
-  quotation it lowers has no captures;
-* the I/O primitives of the kernel's `Γ`, which no source program can name yet
-  (`Interpreter.surfacePrimitives`). The VM runs them over a host, and here
-  they are `unknown-primitive`, like any other name this registry lacks. For
-  the same reason the VM keeps a `World` in the final stack it reports, which
-  is how a program hands it back, and `terminalStack` below still drops it
-  (`todo.world-io`, stage IO-3).
+  quotation it lowers has no captures.
 
-Allocation failure, traces, residual frame rendering and image replacement are
+A host that fails has no counterpart here: these runs are over a stated
+world. Allocation failure, traces, residual frame rendering and image replacement are
 host concerns of the VM and are not modelled.
 
 Stacks are top-first, as in the reference interpreter.
@@ -66,7 +69,7 @@ not declare `many`, or a quotation owning a linear capture (§2). -/
 def linearValue : Value → Bool
   | .quotation _ captures _ => linearValues captures
   | .primitiveValue tag _ => !(tag == seqIntTag || tag == seqBoolTag || tag == textTag)
-  | .world => true
+  | .world _ => true
   | .int _ | .bool _ | .bytes _ => false
 
 def linearValues : List Value → Bool
@@ -122,10 +125,10 @@ def isLiteral : Value → Bool
 
 /-! ## Primitives
 
-The registry the compiler can target: target Gamma version 12 without the
-`World` primitives. Each entry lists its operand kinds bottom-first and acts
-on the top-first stack. Every primitive costs one unit, the text primitives
-included, whatever the length of their operands. -/
+The registry the compiler can target: the pure primitives of target Gamma version 12
+and the eight I/O primitives. Each entry lists its operand kinds bottom-first
+and acts on the top-first stack. Every primitive costs one unit, the text and
+I/O primitives included, whatever number of bytes they move. -/
 
 inductive Kind where
   | int
@@ -133,6 +136,7 @@ inductive Kind where
   | intSeq
   | boolSeq
   | text
+  | world
   deriving BEq, DecidableEq, Repr
 
 def hasKind : Kind → Value → Bool
@@ -141,6 +145,7 @@ def hasKind : Kind → Value → Bool
   | .intSeq, .primitiveValue tag _ => tag == seqIntTag
   | .boolSeq, .primitiveValue tag _ => tag == seqBoolTag
   | .text, .primitiveValue tag _ => tag == textTag
+  | .world, .world _ => true
   | _, _ => false
 
 /-- An `i64` result, or a primitive fault. -/
@@ -235,6 +240,30 @@ def seqPairOp (f : ByteArray → ByteArray → List Value → Option (List Value
   | .primitiveValue _ right :: .primitiveValue _ left :: rest => f left right rest
   | _ => none
 
+/-! The `World` lies under an I/O primitive's arguments. -/
+
+def worldOp (f : Firth.World.State → List Value → Option (List Value)) :
+    List Value → Option (List Value)
+  | .world world :: rest => f world rest
+  | _ => none
+
+def worldIntOp (f : Firth.World.State → Int → List Value → Option (List Value)) :
+    List Value → Option (List Value)
+  | .int value :: .world world :: rest => f world value rest
+  | _ => none
+
+def worldTextOp (f : Firth.World.State → ByteArray → List Value → Option (List Value)) :
+    List Value → Option (List Value)
+  | .primitiveValue _ bytes :: .world world :: rest => f world bytes rest
+  | _ => none
+
+def worldTextPairOp
+    (f : Firth.World.State → ByteArray → ByteArray → List Value → Option (List Value)) :
+    List Value → Option (List Value)
+  | .primitiveValue _ upper :: .primitiveValue _ lower :: .world world :: rest =>
+      f world lower upper rest
+  | _ => none
+
 /-- One primitive's transition on an already validated stack, or `none` for a
 primitive fault. -/
 def primitiveDelta : String → List Value → Option (List Value)
@@ -284,6 +313,27 @@ def primitiveDelta : String → List Value → Option (List Value)
       some (intSeqValue ((decodeText bytes).map fun byte => (byte.toNat : Int)) :: rest)
   | "textFromBytes" => seqOp fun bytes rest =>
       (bytesOfIntegers (decodeSeqInt bytes)).map fun bytes => textValue bytes :: rest
+  | "ioReadLine" => worldOp fun world rest =>
+      let (world, line, ok) := world.readLine
+      some (.bool ok :: textValue line :: .world world :: rest)
+  | "ioReadAll" => worldOp fun world rest =>
+      let (world, text) := world.readAll
+      some (textValue text :: .world world :: rest)
+  | "ioWriteOut" => worldTextOp fun world text rest =>
+      some (.world (world.writeOut (decodeText text)) :: rest)
+  | "ioWriteErr" => worldTextOp fun world text rest =>
+      some (.world (world.writeErr (decodeText text)) :: rest)
+  | "ioArgCount" => worldOp fun world rest =>
+      world.argCount.map fun count => .int count :: .world world :: rest
+  | "ioArg" => worldIntOp fun world index rest =>
+      let (argument, ok) := world.arg index
+      some (.bool ok :: textValue argument :: .world world :: rest)
+  | "ioReadFile" => worldTextOp fun world name rest =>
+      let (contents, ok) := world.readFile (decodeText name)
+      some (.bool ok :: textValue contents :: .world world :: rest)
+  | "ioWriteFile" => worldTextPairOp fun world name contents rest =>
+      let (world, ok) := world.writeFile (decodeText name) (decodeText contents)
+      some (.bool ok :: .world world :: rest)
   | _ => fun _ => none
 
 /-- The operand kinds of each registry primitive, bottom-first. -/
@@ -305,6 +355,10 @@ def primitiveInputs : String → Option (List Kind)
   | "textSlice" => some [.text, .int, .int]
   | "textConcat" | "textEq" | "textLt" => some [.text, .text]
   | "textFromBytes" => some [.intSeq]
+  | "ioReadLine" | "ioReadAll" | "ioArgCount" => some [.world]
+  | "ioWriteOut" | "ioWriteErr" | "ioReadFile" => some [.world, .text]
+  | "ioArg" => some [.world, .int]
+  | "ioWriteFile" => some [.world, .text, .text]
   | _ => none
 
 /-- The registry cost of a primitive (`kappa_vm`, §5). -/
@@ -421,14 +475,14 @@ def validate (instruction : Instruction) (stack : List Value) (captures : List V
       match stack with
       | [] => some .stackFault
       | .quotation .. :: _ => none
-      | .world :: _ => some .resourceFault
+      | .world _ :: _ => some .resourceFault
       | _ :: _ => some .typeFault
   | .dip =>
       match stack with
       | top :: _ :: _ =>
           match top with
           | .quotation .. => none
-          | .world => some .resourceFault
+          | .world _ => some .resourceFault
           | _ => some .typeFault
       | _ => some .stackFault
   | .compose =>
@@ -500,11 +554,11 @@ def unwind : List Value → List Frame → Except (List Value × List Frame) (Li
             if owesCapture frame.captures frame.consumed then .error (stack, frame :: callers)
             else unwind (saved :: stack) callers
 
-/-- The reported final stack: `World` markers removed, and nothing else
-linear left (§4). -/
+/-- The reported final stack: a `World` stays, and nothing else linear may be
+left (§4). -/
 def terminalStack : List Value → Option (List Value)
   | [] => some []
-  | .world :: rest => terminalStack rest
+  | .world state :: rest => (terminalStack rest).map (.world state :: ·)
   | value :: rest => if linearValue value then none else (terminalStack rest).map (value :: ·)
 
 /-- A frame running a quotation or a word body. -/
@@ -669,6 +723,29 @@ def execute (image : List WordEntry) (entry : String) (stack : List Value) (fuel
   match image.find? (·.name == entry) with
   | none => .trapped .unknownWord { stack, frames := [], fuel, cost := {} }
   | some word => run image fuel (start word stack fuel)
+
+/-! ## The worlds a run left -/
+
+mutual
+/-- The state of every `World` a value holds, itself or in a capture. -/
+def valueWorlds : Value → List Firth.World.State
+  | .world state => [state]
+  | .quotation _ captures _ => stackWorlds captures
+  | .int _ | .bool _ | .bytes _ | .primitiveValue .. => []
+
+def stackWorlds : List Value → List Firth.World.State
+  | [] => []
+  | value :: rest => valueWorlds value ++ stackWorlds rest
+end
+
+/-- The state of every `World` a machine still holds: on its stack, in a
+frame's captures, or saved by a `DIP`. A run that starts with one `World` and
+stops on a trap may hold it in any of the three. -/
+def machineWorlds (machine : Machine) : List Firth.World.State :=
+  stackWorlds machine.stack ++ machine.frames.flatMap fun frame =>
+    stackWorlds frame.captures ++ match frame.exit with
+      | .dip saved => valueWorlds saved
+      | .halt | .plain | .checked => []
 
 /-! ## Fuel bounds every run -/
 
