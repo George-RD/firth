@@ -159,7 +159,8 @@ name ::= an ASCII letter, then ASCII letters, digits, "-", "?", "!" and "."
 c, i ::= a decimal number below 2^32, with no leading zero
 ```
 
-There are no spaces, and parentheses nest at most 32 deep. Any other operand
+There are no spaces, and parentheses nest at most 32 deep. The name in `N` is
+none of `Int`, `Bool`, `Unit`, `Text`, `Seq` and `World`. Any other operand
 is a `malformed-instruction`, refused when the image is decoded and, in an
 adapter request, as an `invalid-request`. A key the registry does not have is
 well formed and an `unknown-primitive`. The grammar already has the keys of

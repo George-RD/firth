@@ -127,6 +127,23 @@ const SEQ_KEYS: &[(&str, SeqOp)] = &[
 /// recurses once for each, and an image may be hostile.
 const MAX_TYPE_NESTING: usize = MAX_NESTING;
 
+/// The names no declared type can have: those of the built-in types, `World`
+/// included, which is no data type.
+const RESERVED_TYPE_NAMES: &[&str] = &["Int", "Bool", "Unit", "Text", "Seq", "World"];
+
+impl DataType {
+    /// How deep the type nests, counted without recursion.
+    fn nesting(&self) -> usize {
+        let mut depth = 0;
+        let mut data_type = self;
+        while let Self::Seq(element) = data_type {
+            depth += 1;
+            data_type = element;
+        }
+        depth
+    }
+}
+
 impl core::fmt::Display for DataType {
     fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -165,6 +182,19 @@ impl core::fmt::Display for PrimKey {
 }
 
 impl PrimKey {
+    /// The spelling, or `None` for a key that is not what its spelling reads
+    /// back as: the fields are public, so a caller can build `CaseOf("x y")`
+    /// or a type nested too deep to render.
+    fn spelling(&self) -> Option<String> {
+        if let Self::Eq(data_type) | Self::Seq(_, data_type) = self
+            && data_type.nesting() > MAX_TYPE_NESTING
+        {
+            return None;
+        }
+        let spelling = self.to_string();
+        (Self::parse(&spelling).as_ref() == Some(self)).then_some(spelling)
+    }
+
     /// The key `spelling` names, or `None` for any text that is not the one
     /// spelling of a key.
     pub fn parse(spelling: &str) -> Option<Self> {
@@ -257,7 +287,9 @@ impl<'a> KeyReader<'a> {
     /// The canonical name of a declared type, checked and kept as written.
     fn type_name(&mut self) -> Option<String> {
         let start = self.rest;
-        self.name()?;
+        if RESERVED_TYPE_NAMES.contains(&self.name()?) {
+            return None;
+        }
         if self.eat('(').is_some() {
             self.data_type()?;
             while self.eat(',').is_some() {

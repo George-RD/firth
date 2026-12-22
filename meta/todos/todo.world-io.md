@@ -92,9 +92,13 @@ The work lands in five stages; this todo stays open until the last.
   `World`, except one that quotes it (`todo.compiler-linear-captures`) or, in
   a program the kernel does not type, copies or discards it
   (`typed_no_world_copy`).
-  `prim_agree` covers them with the rest, so a kernel program that names an
-  `io.*` key compiles and the theorem holds of it. IO-4 adds their source
-  names to `surfacePrimitives`, and a planted I/O miscompile of a whole image
+  `prim_agree` covers them with the rest, and so do the theorems about lowered
+  code. `compileWords` still refuses a program that names an `io.*` key: it
+  rechecks the types in the elaborator's environment, which finds a primitive
+  by its source name, and these have none. So `compileWords_correct` says
+  nothing of such a program yet. `directAdmissionTests`
+  (`FirthCompilerTest.lean`) pins the refusal, and IO-4 changes it. IO-4 adds
+  their source names to `surfacePrimitives`, and a planted I/O miscompile of a whole image
   (standard error for standard output); today's planted case is one
   primitive.
 - IO-4, open: source names, `send`, `Handle` and `Bytes`, the entry

@@ -325,6 +325,27 @@ private def directAdmissionTests : IO Unit := do
   match Lowering.compileWords [valid] with
   | .ok [_] => pure ()
   | _ => fail "a valid direct kernel did not compile"
+  -- A well-typed program that names an I/O key lowers, and is refused at the
+  -- recheck, which knows a primitive by its source name. IO-4 of
+  -- `todo.world-io` gives these keys names and changes this. The same program
+  -- with a primitive that has a name compiles.
+  let naming (key : Firth.Interpreter.PrimKey)
+      (input output : List Firth.Elaborator.StackEffect.AType) : Lowering.CheckedWord :=
+    { name := "keyed", scheme := { rowVariables := [], input := .mk none input, output := .mk none output }
+      program := .cons (.prim key) .empty }
+  let world : Firth.Elaborator.StackEffect.AType := .base "World" .linear
+  let text : Firth.Elaborator.StackEffect.AType := .base "Text" .many
+  let writeOut := naming (.io .writeOut) [world, text] [world]
+  match Lowering.lowerProgram { word := "keyed", words := [] } writeOut.program with
+  | .ok [.prim (.io .writeOut)] => pure ()
+  | _ => fail "an I/O key did not lower to itself"
+  match Lowering.compileWords [writeOut] with
+  | .error (.checkingFailed "keyed" "firth.name.unknown-primitive") => pure ()
+  | .error error => fail s!"wrong refusal of an I/O key: {repr error}"
+  | .ok _ => fail "compileWords accepted an I/O key: update todo.world-io"
+  match Lowering.compileWords [naming (.eq .text) [text, text] [.base "Bool" .many]] with
+  | .ok [_] => pure ()
+  | _ => fail "a primitive with a source name did not compile"
 
 /-- Debug metadata reaches every nesting level, and source spans travel with
 it only when a source is bound. -/

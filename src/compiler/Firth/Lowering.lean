@@ -168,8 +168,10 @@ def lowerLiteral (context : Context) : Literal → Except CompileError Target.Va
       -- A text is the registry's primitive value `text`: its bytes.
       .ok (.primitiveValue Target.textTag (Target.textBytes bytes))
 
-/-- The target runs every primitive of `standardGamma`, under the same key, so
-the two hosts accept exactly the same programs. The `worldPrimitives` (`send`)
+/-- The target runs every primitive of `standardGamma`, under the same key.
+`compileWords` accepts fewer: it rechecks types in the elaborator's
+environment, which has only the primitives with a source name, so it refuses
+the I/O keys until `todo.world-io` (IO-4) names them. The `worldPrimitives` (`send`)
 are declared by the language registry but have no implementation, so they are
 refused here rather than lowered to something that would run. -/
 def lowerPrimitive (context : Context) (key : PrimKey) :

@@ -23,7 +23,9 @@ reads it back and refuses any other spelling. The VM has the same grammar in
     name ::= a letter, then letters, digits, "-", "?", "!" and "."
     c, i ::= a decimal number below 2^32
 
-There are no spaces, and parentheses nest at most `maxTypeNesting` deep. The grammar is complete for `todo.first-class-data`;
+There are no spaces, and parentheses nest at most `maxTypeNesting` deep. The
+name in `N` is not one of `reservedTypeNames`: `Int`, `Bool`, `Unit`, `Text`,
+`Seq` and `World`. The grammar is complete for `todo.first-class-data`;
 which keys `Γ` has is `standardGamma` in `Firth/Primitives.lean`, and a key it
 does not have is an unknown primitive.
 -/
@@ -218,6 +220,14 @@ private def readName : List Char → Option (String × List Char)
       else none
   | [] => none
 
+/-- The names no declared type can have: those of the built-in types, `World`
+included, which is no data type. -/
+def reservedTypeNames : List String := ["Int", "Bool", "Unit", "Text", "Seq", "World"]
+
+/-- The name of a declared type, before its arguments. -/
+private def readDeclaredName (chars : List Char) : Option (String × List Char) :=
+  (readName chars).filter fun (name, _) => !reservedTypeNames.contains name
+
 mutual
   private def readType : Nat → List Char → Option (DataType × List Char)
     | 0, _ => none
@@ -237,7 +247,7 @@ mutual
   private def readTypeName : Nat → List Char → Option (String × List Char)
     | 0, _ => none
     | fuel + 1, chars => do
-        match ← readName chars with
+        match ← readDeclaredName chars with
         | (name, '(' :: rest) =>
             let (arguments, rest) ← readTypes fuel rest
             some (name ++ "(" ++ arguments ++ ")", rest)
@@ -342,6 +352,9 @@ def PrimKey.ofSpelling (spelling : String) : PrimKey :=
 #guard PrimKey.parse "node.put[Request,2,10]" == some (.node (.put 10) "Request" 2)
 #guard PrimKey.parse "node.make[Outcome,1]" == some (.node .make "Outcome" 1)
 #guard PrimKey.parse "node.case[Outcome]" == some (.caseOf "Outcome")
+-- A name that begins with a reserved one is another name.
+#guard PrimKey.parse "eq[@Integer]" == some (.eq (.named "Integer"))
+#guard PrimKey.parse "eq[@inv.Int]" == some (.eq (.named "inv.Int"))
 #guard PrimKey.parse "seq.at[Seq(Int)]" == some (.seq .at (.seq .int))
 
 /- Any other spelling is refused: a space, a kernel or source name, `World` as
@@ -356,7 +369,9 @@ def PrimKey.refusedSpellings : List String :=
    "node.make[@Request,0]", "node.make[Request,0,0]", "node.make[Request,00]",
    "node.make[Request,+1]", "node.make[Request,4294967296]", "node.get[Request,0]",
    "node.get[Request,0,1", "node.get[Request,0,01]", "node.get[Pair(Int, Text),0,1]",
-   "node.case[Request,0]", "node.case[1Request]", "io.send", "world.make", "[Int]"]
+   "node.case[Request,0]", "node.case[1Request]", "eq[@Int]", "eq[@Bool]", "eq[@Unit]",
+   "eq[@Text]", "eq[@Seq]", "eq[@World]", "seq.at[@Seq(Int)]", "seq.at[Seq(@World)]",
+   "eq[@Pair(@Int,Text)]", "node.make[Int,0]", "node.get[World,0,0]", "node.case[Seq(Int)]", "io.send", "world.make", "[Int]"]
 
 /-- `eq[Seq(…Seq(Int)…)]` with `depth` parentheses. -/
 private def nestedSpelling (depth : Nat) : String :=

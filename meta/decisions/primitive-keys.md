@@ -38,23 +38,31 @@ second with checked integers and the one every run and recorded proof uses.
    exports use it. `PrimKey.parse` refuses any other text; so does the VM's
    own reader (`src/runtime/vm/src/prim_key.rs`), at decode and at the JSON
    boundary. Type spellings nest at most 32 deep, because an image may be
-   hostile and the VM reads them by recursion.
-3. **The grammar is wider than the registry.** It has every key of
+   hostile and the VM reads them by recursion. The compiler refuses a type
+   nested deeper with its own diagnostic, so that no program compiles to an
+   image the VM cannot read. Today's registry has no key that reaches the
+   limit; the refusal comes with the sequence operations at every type
+   (`todo.first-class-data`).
+3. **Reserved names.** `Int`, `Bool`, `Unit`, `Text`, `Seq` and `World` name no
+   declared type. Both readers refuse them where the grammar has the name of
+   one: after `@`, and in a `node.*` key. `eq[@Int]` cannot be taken for
+   `eq[Int]`, and `World`, which is no data type, cannot be spelt as one.
+4. **The grammar is wider than the registry.** It has every key of
    `todo.first-class-data`, sequences of any type and declared types
    included, so the spelling is settled once. The registry has the 31
    primitives source can name and the eight I/O primitives. Any other key is
    an unknown primitive.
-4. **Framed primitives.** A `PrimitiveSpec` has the types of its operands and
+5. **Framed primitives.** A `PrimitiveSpec` has the types of its operands and
    results and a function from the operands to the results. The step applies
    it above a frame it cannot see.
-5. **One registry.** `standardGamma` is checked as `dec.int64-arithmetic`
+6. **One registry.** `standardGamma` is checked as `dec.int64-arithmetic`
    says. `int64Gamma` stays as its name in the program logic, because the
    proof records allow registries by name. `defaultGamma` and `adapterGamma`
    are gone.
-6. **Two shapes.** A primitive works on data values (`DataPrim`) or on the
+7. **Two shapes.** A primitive works on data values (`DataPrim`) or on the
    `World` (`IoPrim`). Preservation, totality, the linear tag lift and the
    compiler's agreement are proved once for each shape.
-7. **Source names stay.** `surfacePrimitives` maps each to its key. No source
+8. **Source names stay.** `surfacePrimitives` maps each to its key. No source
    program changes. The I/O primitives have keys and no source name yet
    (`todo.world-io`, IO-4).
 
@@ -63,9 +71,14 @@ result. The metatheory is re-proved for the new `Γ` in the same PR.
 
 ## Consequences
 
-- Every body digest changes once, because the spelling of a primitive is part
-  of an image, and with them the exports and the ten proof records. No
-  contract text changed. The reference's version moves to 0.13 and the
+- The body digest of a word whose own body names a primitive changes once,
+  because the spelling is part of an image: 62 of the 88 exported words. A
+  body that only calls other words keeps its digest. The ten proof records
+  change with their statements or the words they cover. The ten claims and
+  `contracts.json` are the same. Four recorded preconditions (`sum-to`, `abs`,
+  `divmod`, `gcd`) print `InInt64` in its new namespace, with the same
+  definition, and `core.min-int` and `core.max-int` now also use
+  `Classical.choice`, which is allowed. The reference's version moves to 0.13 and the
   target's to 13, so a request or image with the old names is refused.
 - The Lean target semantics runs the same function of data values as the
   reference, through an encoding of values that `ValRel` relates, so their
@@ -75,9 +88,13 @@ result. The metatheory is re-proved for the new `Γ` in the same PR.
   (`src/interpreter/FirthPrimitivesTest.lean`,
   `src/compiler/Firth/TargetSemanticsExamples.lean`) and by the VM, which has
   its own code for each.
-- An image whose `PRIM` operand is not a key is malformed in the VM. The Lean
-  target runner reads such a name as a key no registry has, so it reports an
-  unknown primitive. Neither runs it.
+- An image whose `PRIM` operand is not a key is malformed. The VM and the Lean
+  target runner refuse it before the first step, whether or not a run would
+  reach the instruction.
+- The linearity theorems now cover the primitive steps of the registry
+  programs run under, which lifts the limit `dec.world-primitives` states
+  under Consequences. The kernel names in earlier records (`ioArgCount`,
+  `leInt`) are a record of their time: those primitives are now named by keys.
 
 ## Rejected
 

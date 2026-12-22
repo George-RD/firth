@@ -46,6 +46,18 @@ const REFUSED_KEYS: &[&str] = &[
     "node.get[Pair(Int, Text),0,1]",
     "node.case[Request,0]",
     "node.case[1Request]",
+    "eq[@Int]",
+    "eq[@Bool]",
+    "eq[@Unit]",
+    "eq[@Text]",
+    "eq[@Seq]",
+    "eq[@World]",
+    "seq.at[@Seq(Int)]",
+    "seq.at[Seq(@World)]",
+    "eq[@Pair(@Int,Text)]",
+    "node.make[Int,0]",
+    "node.get[World,0,0]",
+    "node.case[Seq(Int)]",
     "io.send",
     "world.make",
     "[Int]",
@@ -68,6 +80,15 @@ fn every_shape_of_key_reads_back_from_its_spelling() {
         (
             "eq[@inv.Request]",
             PrimKey::Eq(DataType::Named(String::from("inv.Request"))),
+        ),
+        // A name that begins with a reserved one is another name.
+        (
+            "eq[@Integer]",
+            PrimKey::Eq(DataType::Named(String::from("Integer"))),
+        ),
+        (
+            "eq[@inv.Int]",
+            PrimKey::Eq(DataType::Named(String::from("inv.Int"))),
         ),
         ("seq.at[Int]", PrimKey::Seq(SeqOp::At, DataType::Int)),
         (
@@ -160,6 +181,60 @@ fn an_image_with_another_spelling_is_refused() {
             image_naming(spelling),
             Err(VmError::InvalidPrimitiveKey),
             "{spelling:?}"
+        );
+    }
+}
+
+/// An image a Rust caller builds is held to the same keys as a decoded one: a
+/// key that is not what its spelling reads back as is refused, and one with a
+/// type nested too deep is refused before it is rendered.
+#[test]
+fn an_image_built_with_a_key_that_has_no_spelling_is_refused() {
+    let image_of = |key: PrimKey| {
+        let code = vec![Instruction {
+            op: Op::Prim,
+            operand: Some(Operand::Primitive(key)),
+        }];
+        seal_image(
+            1,
+            vec![WordEntry {
+                name: String::from("main"),
+                erased_word_type: String::from("(--)"),
+                body_digest: body_digest(&code),
+                code,
+                kernel_evidence_digest: evidence_digest(b"kernel"),
+                refinement_evidence_digest: evidence_digest(b"refinement"),
+                generation: 0,
+            }],
+        )
+    };
+    let nested =
+        |depth| (0..depth).fold(DataType::Int, |element, _| DataType::Seq(Box::new(element)));
+    let named = |name: &str| DataType::Named(String::from(name));
+    for key in [
+        PrimKey::Seq(SeqOp::At, DataType::Int),
+        PrimKey::Eq(nested(32)),
+        PrimKey::CaseOf(String::from("Outcome")),
+    ] {
+        let image = image_of(key);
+        assert_eq!(validate_image(&image), Ok(()));
+        assert_eq!(decode(&encode_image(&image)), Ok(image));
+    }
+    for key in [
+        PrimKey::CaseOf(String::from("x y")),
+        PrimKey::CaseOf(String::new()),
+        PrimKey::Eq(named("A]\n")),
+        PrimKey::Eq(named("Int")),
+        PrimKey::Seq(SeqOp::At, named("Pair(Int),Text")),
+        PrimKey::Eq(nested(33)),
+        PrimKey::Seq(SeqOp::Len, nested(2_000)),
+    ] {
+        let image = image_of(key);
+        assert_eq!(validate_image(&image), Err(VmError::InvalidPrimitiveKey));
+        assert!(ImageStore::new(image.clone()).is_err());
+        assert_eq!(
+            validate_code_structure(&image.words[0].code, 0),
+            Err(VmError::InvalidPrimitiveKey)
         );
     }
 }

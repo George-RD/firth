@@ -53,13 +53,13 @@ role = "instructionJson, codeJson and wordJson write the image as JSON. Each wor
 
 [[trusted_components.parts]]
 id = "canonical-code"
-paths = ["src/compiler/Firth/Target.lean", "src/runtime/vm/src/encoding.rs"]
-role = "Trusted assumptions, not proved: Target.canonicalCode in Lean and canonical_code in Rust agree and are injective on code, and SHA-256 is collision resistant. Only under them does an equal body_digest stand for equal code; the image match rests on them, the target theorem does not."
+paths = ["src/compiler/Firth/Target.lean", "src/interpreter/Firth/Data.lean", "src/runtime/vm/src/encoding.rs", "src/runtime/vm/src/prim_key.rs"]
+role = "Trusted assumptions, not proved: Target.canonicalCode in Lean and canonical_code in Rust agree and are injective on code whose PRIM operands are keys that PrimKey.parse reads back from their spelling, and SHA-256 is collision resistant. Only under them does an equal body_digest stand for equal code; the image match rests on them, the target theorem does not. The spelling of a key is part of the encoding, and PrimKey.render in Lean and Display in Rust are trusted to agree on it. Other keys can share a spelling (PrimKey.named with the text int.add) and no image holds one: lowerPrimitive emits only keys of standardGamma, each of which reads back, and the VM refuses an image whose key does not."
 
 [[trusted_components.parts]]
 id = "rust-decoder"
-paths = ["src/runtime/vm/src/adapter.rs"]
-role = "adapter_code and adapter_word_entry decode the JSON image into the instructions the VM runs."
+paths = ["src/runtime/vm/src/adapter.rs", "src/runtime/vm/src/prim_key.rs"]
+role = "adapter_code and adapter_word_entry decode the JSON image into the instructions the VM runs. PrimKey::parse reads each primitive's key and is trusted to give the key PrimKey.parse in src/interpreter/Firth/Data.lean gives for the same spelling."
 
 [[trusted_components.parts]]
 id = "vm-image-admission"

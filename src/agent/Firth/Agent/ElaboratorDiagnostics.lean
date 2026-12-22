@@ -80,7 +80,7 @@ private def definitionShape : String :=
 linear `World` past a `Handle` and `Bytes`. This is the one table of their
 schemes: `ElaborateAdapter.gammaTyping` and `gammaErasure` read their
 signatures from it. Its names are `worldPrimitives`
-(`worldPrimitiveSchemes_names`), which `Lowering.targetPrimitive` refuses. -/
+(`worldPrimitiveSchemes_names`), which `Lowering.lowerPrimitive` refuses. -/
 def worldPrimitiveSchemes : List (String × Firth.Elaborator.StackEffect.Scheme) :=
   let row : Firth.Elaborator.StackEffect.AStack := .row (.rigid "ρ")
   [("send",
