@@ -474,6 +474,13 @@ with `locals`, and the primitives find it below. A local that holds the
 as both do here. Both branches start with the same values (the `World` and
 the text), so the second one drops the empty text.
 
+There is a second reason not to name it. The theorem that compiled code
+behaves as the reference interpreter does covers a run that holds the `World`
+unless the run quotes it: a `World` named as a local and used inside a
+quotation run by `call` or `dip`, or an explicit `quote`
+(`todo.compiler-linear-captures`). An `if` branch, and so the body of a
+recursive loop, takes the `World` from the stack and is covered.
+
 `firth run` gives a program its real standard input, output, arguments and
 files, and `firth test` gives it scripted ones (`docs/getting-started.md`,
 "Programs with input and output"). `examples/io/` has complete programs, and

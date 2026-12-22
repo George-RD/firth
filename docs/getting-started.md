@@ -304,7 +304,11 @@ import "decimal.firth";
 
 The `World` stays on the stack, below the values each primitive takes and
 returns, and is never named (`docs/firth-agent-guide.md` section 8.3 lists the
-eight `prim io.*` primitives). Run it like any other command:
+eight `prim io.*` primitives). Naming it and using it inside a quotation run
+by `call` or `dip`, or an explicit `quote`, would also leave the program
+outside the compiler theorem (`todo.compiler-linear-captures`); an `if` branch
+or a recursive body takes it from the stack and is covered. Run the program
+like any other command:
 
 ```sh
 echo hello | firth run examples/io/wc.firth

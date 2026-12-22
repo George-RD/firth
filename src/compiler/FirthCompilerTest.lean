@@ -457,12 +457,20 @@ def main : IO Unit := do
       \"proof_state\":\"deferred\",\"program\":[]}],\"erased_word_types\":[{\"word\":\"w\",\"type\":"
       ++ scheme "{\"row\":null,\"items\":[]}"
       ++ "}],\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}")
-  expectError "unsupported gamma version"
-    (("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],"
-      ++ "\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}"))
-  expectError "unsupported target version"
-    (("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],"
-      ++ "\"gamma_version\":\"0.12\",\"target_version\":\"0.2\"}"))
+  -- An accepted request with only a version changed, and refused for it.
+  let versioned := request "w" "[]" (scheme "{\"row\":null,\"items\":[]}")
+  match Compile.runRequest versioned with
+  | .ok _ => pure ()
+  | .error message => fail s!"supported versions: refused\n{message}"
+  for (member, current, other, expected) in [
+      ("gamma_version", "0.12", "0.13", "request: unsupported gamma version"),
+      ("target_version", "0.1", "0.2", "request: unsupported target version")] do
+    let changed := versioned.replace s!"\"{member}\":\"{current}\"" s!"\"{member}\":\"{other}\""
+    match Compile.runRequest changed with
+    | .ok _ => fail s!"{member} {other}: accepted"
+    | .error message =>
+        unless (message.splitOn expected).length > 1 do
+          fail s!"{member} {other}: refused for another reason\n{message}"
   expectError "empty request id"
     ((request "w" "[]" (scheme "{\"row\":null,\"items\":[]}")).replace "\"r1\"" "\"\"")
   expectError "unknown request member"
