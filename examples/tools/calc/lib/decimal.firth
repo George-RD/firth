@@ -61,12 +61,12 @@ vocab decimal {
           [ t i 1 prim + stop value fits b '0' prim - append-digit digits ]
           [ 0 false true ] if } ] if };
 
-  \ `value * 10 - d`, or 0 and false.
+  \ `value * 10 - d`, or 0 and false. It fits when `value` is at least the
+  \ least `Int` plus `d`, divided by 10 and rounded up; `prim div` rounds
+  \ down, so 9 is added first.
   : append-digit
     (forall ρ; ρ value:Int fits:Bool d:Int -- ρ value:Int fits:Bool)
     locals { value fits d }
-    { fits
-      [ value 10 checked.mul locals { tens ok }
-        { ok [ tens d checked.sub ] [ 0 false ] if } ]
-      [ 0 false ] if };
+    { fits value -9223372036854775808 9 prim + d prim + 10 prim div prim >= prim and
+      [ value 10 prim * d prim - true ] [ 0 false ] if };
 }

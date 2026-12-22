@@ -1,9 +1,8 @@
 \ An expression calculator:  firth run calc.firth < sums.txt
 \ SPEC.md beside this file says what it does.
 \
-\ Each line is read twice. The first pass looks for a byte that starts no
-\ token. The second is a recursive-descent parser, with a word for each rule
-\ of the grammar, which works out values as it goes.
+\ Each line goes once through a recursive-descent parser, with a word for each
+\ rule of the grammar, which works out values as it goes.
 \
 \ The parser's state is one `Seq Int`, called `at` or `now`: the kind, start
 \ and stop of the token it is looking at, and then the fault of the line so
@@ -13,6 +12,8 @@
 \ - A syntax error (`reject`) replaces any other fault, and leaves the parser
 \   `stuck`: at a kind of token that no rule takes and `advance` never leaves,
 \   so every rule that is still open ends there.
+\ - A byte that starts no token comes before both, wherever it is, so `reject`
+\   looks for one in the rest of the line.
 import "lib/checked.firth";
 import "lib/decimal.firth";
 import "lib/table.firth";
@@ -61,7 +62,7 @@ import "tokens.firth";
 : calculate
   (forall ρ; ρ names:Text slots:Seq Int line:Text
     -- ρ names:Text slots:Seq Int output:Text problem:Text)
-  first-token locals { at }
+  { 0 0 0 0 0 0 } advance locals { at }
   { at kind token.end prim =
     [ drop "" "" ]
     [ at assignment? [ at assign ] [ at print ] if ] if };
@@ -107,19 +108,6 @@ import "tokens.firth";
 : division-by-zero (forall ρ; ρ -- ρ fault:Int) 6;
 : overflow (forall ρ; ρ -- ρ fault:Int) 7;
 
-\ The state at the first token, or stuck at the first bad byte of the line.
-: first-token
-  (forall ρ; ρ line:Text -- ρ line:Text at:Seq Int)
-  { 0 0 0 0 0 0 } first-bad;
-
-: first-bad
-  (forall ρ; ρ line:Text at:Seq Int -- ρ line:Text at:Seq Int)
-  advance locals { at }
-  { at kind token.bad prim =
-    [ at unexpected-character reject ]
-    [ at kind token.end prim =
-      [ { 0 0 0 0 0 0 } advance ] [ at first-bad ] if ] if };
-
 \ Moves on to the next token.
 : advance
   (forall ρ; ρ line:Text at:Seq Int -- ρ line:Text at:Seq Int)
@@ -136,16 +124,27 @@ import "tokens.firth";
   locals { line at } { line at start at stop prim text.slice };
 
 : unexpected
-  (forall ρ; ρ at:Seq Int -- ρ at:Seq Int)
+  (forall ρ; ρ line:Text at:Seq Int -- ρ line:Text at:Seq Int)
   locals { at }
   { at at kind token.end prim = [ unexpected-end ] [ unexpected-token ] if
     reject };
 
 : reject
-  (forall ρ; ρ at:Seq Int fault:Int -- ρ at:Seq Int)
+  (forall ρ; ρ line:Text at:Seq Int fault:Int -- ρ line:Text at:Seq Int)
   locals { at new-fault }
   { at kind stuck prim =
-    [ at ] [ at new-fault at blame 0 stuck prim seq-int.set ] if };
+    [ at ]
+    [ at bad-or-end locals { last }
+      { at last kind token.bad prim =
+        [ unexpected-character last ] [ new-fault at ] if blame
+        0 stuck prim seq-int.set } ] if };
+
+\ The first bad token of the rest of the line, or else its end.
+: bad-or-end
+  (forall ρ; ρ line:Text at:Seq Int -- ρ line:Text at:Seq Int)
+  locals { at }
+  { at kind token.bad prim = at kind token.end prim = prim or
+    [ at ] [ at advance bad-or-end ] if };
 
 \ Notes a fault in a value, unless it is `none` or is not the first.
 : record

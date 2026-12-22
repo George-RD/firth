@@ -39,7 +39,19 @@ vocab token {
     { b number in-run? [ number ]
       [ b name in-run? [ name ]
         [ b end prim = b '#' prim = prim or [ end ]
-          [ b "+-*/%()<>=!" bytes.one-of? [ b ] [ bad ] if ] if ] if ] if };
+          [ b symbol? [ b ] [ bad ] if ] if ] if ] if };
+
+  \ One of `( ) * +`, `< = >`, `!`, `%`, `-` and `/`; the first two groups are
+  \ consecutive bytes.
+  : symbol?
+    (forall ρ; ρ b:Int -- ρ r:Bool)
+    locals { b }
+    { b '(' '+' bytes.between? b takes-equals? prim or
+      b '%' prim = prim or b '-' prim = prim or b '/' prim = prim or };
+
+  : takes-equals?
+    (forall ρ; ρ b:Int -- ρ r:Bool)
+    locals { b } { b '<' '>' bytes.between? b '!' prim = prim or };
 
   \ Where the token that starts at `start` stops, and its kind in full.
   : finish
@@ -52,7 +64,7 @@ vocab token {
   : finish-symbol
     (forall ρ; ρ line:Text next:Int kind:Int -- ρ line:Text kind:Int stop:Int)
     locals { next kind }
-    { next byte-at '=' prim = kind "=!<>" bytes.one-of? prim and
+    { next byte-at '=' prim = kind takes-equals? prim and
       [ kind or-equal next 1 prim + ]
       [ kind '!' prim = [ bad ] [ kind ] if next ] if };
 

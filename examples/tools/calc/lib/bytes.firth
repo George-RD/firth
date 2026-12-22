@@ -1,5 +1,5 @@
 \ Classes of ASCII bytes.
-export bytes.digit? bytes.letter? bytes.blank? bytes.one-of?;
+export bytes.between? bytes.digit? bytes.letter? bytes.blank?;
 
 vocab bytes {
   : between?
@@ -18,17 +18,4 @@ vocab bytes {
   : blank?
     (forall ρ; ρ b:Int -- ρ r:Bool)
     locals { b } { b ' ' prim = b 9 prim = prim or b 13 prim = prim or };
-
-  \ Whether `b` is one of the bytes of `set`.
-  : one-of?
-    (forall ρ; ρ b:Int set:Text -- ρ r:Bool)
-    locals { b set } { b set 0 set prim text.len one-of-from? };
-
-  : one-of-from?
-    (forall ρ; ρ b:Int set:Text i:Int stop:Int -- ρ r:Bool)
-    locals { b set i stop }
-    { i stop prim =
-      [ false ]
-      [ set i prim text.at b prim =
-        [ true ] [ b set i 1 prim + stop one-of-from? ] if ] if };
 }
