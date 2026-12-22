@@ -16,6 +16,10 @@ sequence). A cost bound proved or measured over kernel cost therefore says
 nothing about the time or memory a program that handles long texts or
 sequences needs.
 
+Since `dec.generic-sequences` a sequence can hold shared sequences, so `eq[T]`
+and writing a result out can also take time in proportion to a value written
+out, which is exponential in the steps that built it.
+
 Fuel does not bound memory. `dup compose` doubles a quotation's code in two
 steps: the VM's `step_compose` copies the right code after the left, and the
 reference builds `p ++ q`. The captures are joined the same way, and a

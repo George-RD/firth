@@ -45,18 +45,6 @@ private def intTerm (value : Int) : String :=
 private def listTerm (items : List String) : String :=
   "[" ++ ", ".intercalate items ++ "]"
 
-private def literalTerm : Literal → String
-  | .int value => s!"(.int {intTerm value})"
-  | .bool value => s!"(.bool {value})"
-  | .unit => ".unit"
-  | .intSeq values => s!"(.intSeq {listTerm (values.map intTerm)})"
-  | .boolSeq values => s!"(.boolSeq {listTerm (values.map toString)})"
-  | .text bytes => s!"(.text {listTerm (bytes.map fun byte => toString byte.toNat)})"
-
-private def usageTerm : Usage → String
-  | .many => ".many"
-  | .linear => ".linear"
-
 /-- The last part of an enumeration constructor's name. -/
 private def constructor [Repr α] (value : α) : String :=
   "." ++ (reprStr value |>.splitOn ".").getLastD ""
@@ -65,6 +53,25 @@ private def dataTypeTerm : DataType → String
   | .seq element => s!"(.seq {dataTypeTerm element})"
   | .named name => s!"(.named {quote name})"
   | base => constructor base
+
+private partial def literalTerm : Literal → String
+  | .int value => s!"(.int {intTerm value})"
+  | .bool value => s!"(.bool {value})"
+  | .unit => ".unit"
+  | .text bytes => s!"(.text {listTerm (bytes.map fun byte => toString byte.toNat)})"
+  | .seq .int items => s!"(.intSeq {listTerm (items.map scalar)})"
+  | .seq .bool items => s!"(.boolSeq {listTerm (items.map scalar)})"
+  | .seq element items => s!"(.seq {dataTypeTerm element} {listTerm (items.map literalTerm)})"
+where
+  /-- An item of `intSeq` or `boolSeq`, which take the bare values. -/
+  scalar : Literal → String
+    | .int value => intTerm value
+    | .bool value => toString value
+    | other => literalTerm other
+
+private def usageTerm : Usage → String
+  | .many => ".many"
+  | .linear => ".linear"
 
 private def nodeOpTerm : NodeOp → String
   | .make => ".make"

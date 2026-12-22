@@ -34,6 +34,10 @@ rejected:
 * VM wrappers that leave a child in their process group, at the deadline or
   after answering, or ignore `SIGTERM`: the child (and the wrapper) must be
   gone afterwards. A child that leaves the group must not delay `firth`.
+* Runs of more than 4096 steps over a `World` with 1 MB of input, through a body
+  of 4000 instructions, and over a quotation of 4000 instructions: each has a
+  memory limit, which a trace that repeats any of them passes. And a world case
+  that writes 10,000 lines, with a time limit.
 * `qovf.cases.json`: an i64 overflow is a fault every executor agrees on, and
   cannot be judged with a quotation on the stack (69). Given to `classify`
   directly, a reference that succeeds where the VM and the target trap with a
@@ -43,6 +47,7 @@ rejected:
 -/
 
 open Lean
+open Firth
 open Firth.Cli
 open Firth.Agent.Sources (checkout)
 open Firth.Cli.Compare
@@ -679,7 +684,7 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
       ("a byte that is not an integer", "[{\"bytes\": [true]}]")] do
     let _ ← expectRun counter s!"run with Text bytes holding {label} is refused" ["run", text,
       "--entry", "len", "--stack", value] 64 (stdout := some "")
-      (stderr := some "firth: --stack: initial stack: use booleans, signed 64-bit integers, arrays of one of those, strings, or {\"bytes\": [...]} with bytes from 0 to 255\nRun `firth help` for usage.\n")
+      (stderr := some "firth: --stack: initial stack: use booleans, signed 64-bit integers, strings, {\"bytes\": [...]} with bytes from 0 to 255, null, or arrays of values of one of those types or of arrays\nRun `firth help` for usage.\n")
   let _ ← expectRun counter "run with a Text where an Int is declared" ["run", "examples/mvp/double.firth",
     "--entry", "main", "--stack", "[\"hi\"]"] 64 (stdout := some "")
     (stderr := some "firth: entry main: initial stack type mismatch; the input is declared as `Int`, but the case gives `Text`\nRun `firth help` for usage.\n")
@@ -1198,12 +1203,12 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   let elaboration ← Pipeline.elaborate loaded "unit"
   let compiled ← Pipeline.compile loaded elaboration "main" "unit"
   let dictionary ← Pipeline.checkedDictionary elaboration
-  let start := Firth.Agent.worldJson { stdin := [], args := [[97]], files := [], stdout := [], stderr := [] }
+  let start := Firth.Agent.worldJson { stdin := [], args := [[97]], files := [], stdout := .ofBytes [], stderr := .ofBytes [] }
   let request := Pipeline.vmRequest compiled [] defaultFuel "unit" start
   let vm ← Pipeline.runVm (← findVm none) request "unit"
   let target ← Pipeline.runTarget request "unit"
   let reference ← Pipeline.runReference dictionary "main" [] defaultFuel "unit" start
-  let left := Firth.Agent.worldJson { stdin := [], args := [[97]], files := [], stdout := [97, 10], stderr := [] }
+  let left := Firth.Agent.worldJson { stdin := [], args := [[97]], files := [], stdout := .ofBytes [97, 10], stderr := .ofBytes [] }
   expectThat counter "classify: a run over a world agrees, on the state it left"
     (match classify vm target reference "unit" defaultFuel true with
      | .agreed agreement => agreement.world == left
@@ -1378,7 +1383,7 @@ private def commands (counter : IO.Ref Nat) : IO Unit := do
       fun text => (help.stdout.splitOn text).length > 1) help.stdout
   let _ ← expectRun counter "--help" ["--help"] 0
   let _ ← expectRun counter "--version" ["--version"] 0
-    (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.13, target 0.1)\n")
+    (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.14, target 0.1)\n")
   let _ ← expectRun counter "no command" [] 64 (stdout := some "")
   let _ ← expectRun counter "unknown command" ["build", "x.firth"] 64 (stdout := some "")
   let _ ← expectRun counter "unknown option" ["check", "--stack", "[]", "x.firth"] 64 (stdout := some "")
@@ -1637,15 +1642,15 @@ private def caseFormat (counter : IO.Ref Nat) : IO Unit := do
     ("{\"schema\":\"firth.cases.v1\",\"comment\":\"" ++ String.ofList (List.replicate (1024 * 1024) 'x') ++
       "\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[],\"expect\":[1]}]}")
   expectThat counter "case file: an expected stack that is not portable is named as the expected stack"
-    (decode "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[],\"expect\":[null]}]}" matches
-      .error "cases[0].expect: use booleans, signed 64-bit integers, arrays of one of those, strings, or {\"bytes\": [...]} with bytes from 0 to 255")
+    (decode "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[],\"expect\":[[1,true]]}]}" matches
+      .error "cases[0].expect: use booleans, signed 64-bit integers, strings, {\"bytes\": [...]} with bytes from 0 to 255, null, or arrays of values of one of those types or of arrays")
   -- A Text in an expected stack is accepted; `text.cases.json` checks what
   -- it is compared as.
   expectThat counter "case file: a Text in an expected stack is accepted"
     (decode "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[\"x\"],\"expect\":[{\"bytes\":[120]}]}]}" matches .ok _)
   expectThat counter "case file: a stack that is not portable is named as the stack"
-    (decode "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[null],\"expect\":[1]}]}" matches
-      .error "cases[0].stack: use booleans, signed 64-bit integers, arrays of one of those, strings, or {\"bytes\": [...]} with bytes from 0 to 255")
+    (decode "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[[[1],2]],\"expect\":[1]}]}" matches
+      .error "cases[0].stack: use booleans, signed 64-bit integers, strings, {\"bytes\": [...]} with bytes from 0 to 255, null, or arrays of values of one of those types or of arrays")
   let legacy := decode "{\"schema\":\"firth.tests.v1\",\"source\":\"p.firth\",\"cases\":[{\"name\":\"a\",\"entry\":\"m\",\"stack\":[1],\"expected_stack\":[2]}]}"
   let legacyRead : Bool := match legacy with
     | .ok suite => suite.cases.all (fun c => c.expect matches .stack _)
@@ -1807,8 +1812,280 @@ private def excerpts (counter : IO.Ref Nat) : IO Unit := do
     ((Render.excerpt (String.join (List.replicate 11 "x\n")) (11, 1) (some (11, 2))) ==
       [" 11 | x", "    | ^"])
 
-def main : IO UInt32 := do
+/-- The JSON forms of data values (`DataJson.lean`). Every text is written by
+hand. The planted reader that gives each item a type of its own is what the
+readers must not be: it takes the rows of two types that they refuse. -/
+private def dataValues (counter : IO.Ref Nat) : IO Unit := do
+  let parsed (text : String) : IO Json := IO.ofExcept (Json.parse text)
+  let hi : Interpreter.Literal := .text [104, 105]
+  let raw : Interpreter.Literal := .text [255]
+  let intRow (values : List Int) : Interpreter.Literal := .seq .int (values.map .int)
+  for (name, value, text) in
+      [("an integer", (.int (-3) : Interpreter.Literal), "{\"type\":\"int\",\"value\":-3}"),
+       ("unit", .unit, "{\"type\":\"unit\"}"),
+       ("no booleans", .seq .bool [], "{\"type\":\"seq-bool\",\"value\":[]}"),
+       ("texts", .seq .text [hi, raw, .text []],
+        "{\"type\":\"seq\",\"element\":\"Text\",\"value\":[\"hi\",{\"bytes\":[255]},\"\"]}"),
+       ("no texts", .seq .text [], "{\"type\":\"seq\",\"element\":\"Text\",\"value\":[]}"),
+       ("units", .seq .unit [.unit, .unit], "{\"type\":\"seq\",\"element\":\"Unit\",\"value\":[null,null]}"),
+       ("rows", .seq (.seq .int) [intRow [1, 2], intRow []],
+        "{\"type\":\"seq\",\"element\":\"Seq(Int)\",\"value\":[[1,2],[]]}"),
+       ("rows of texts", .seq (.seq .text) [.seq .text [hi], .seq .text []],
+        "{\"type\":\"seq\",\"element\":\"Seq(Text)\",\"value\":[[\"hi\"],[]]}")] do
+    let json ← parsed text
+    expectThat counter s!"data JSON: {name} is written so" (Firth.Agent.literalJson value == json)
+      (Firth.Agent.literalJson value).compress
+    expectThat counter s!"data JSON: {name} is read back"
+      (match Firth.Agent.decodeLiteral "v" json with | .ok read => read == value | .error _ => false)
+  for (name, text, error) in
+      [("an item of another type", "{\"type\":\"seq\",\"element\":\"Text\",\"value\":[\"a\",1]}",
+        "v.value[]: expected a string or an object with exactly the member bytes"),
+       ("a row of another type", "{\"type\":\"seq\",\"element\":\"Seq(Int)\",\"value\":[[1],[true]]}",
+        "v.value[][]: expected an integer"),
+       ("an item that is no row", "{\"type\":\"seq\",\"element\":\"Seq(Int)\",\"value\":[1]}",
+        "v.value[]: expected an array of Int"),
+       ("a unit that is not null", "{\"type\":\"seq\",\"element\":\"Unit\",\"value\":[0]}",
+        "v.value[]: expected null, the one value of Unit"),
+       ("no element type", "{\"type\":\"seq\",\"value\":[]}", "v: missing element"),
+       ("an element type as source writes it", "{\"type\":\"seq\",\"element\":\"Seq Int\",\"value\":[]}",
+        "v.element: not the spelling of a type"),
+       ("an undeclared element type", "{\"type\":\"seq\",\"element\":\"Row\",\"value\":[]}",
+        "v.element: not the spelling of a type"),
+       ("the long form of a sequence of integers", "{\"type\":\"seq\",\"element\":\"Int\",\"value\":[1]}",
+        "v: a sequence of Int is written seq-int"),
+       ("unit with a value", "{\"type\":\"unit\",\"value\":null}", "v: unit has value"),
+       ("an unknown field", "{\"type\":\"seq-int\",\"element\":\"Int\",\"value\":[1]}", "v: unknown field"),
+       ("an unknown type", "{\"type\":\"row\",\"value\":[]}", "v: unsupported literal type row")] do
+    let read := Firth.Agent.decodeLiteral "v" (← parsed text)
+    expectThat counter s!"data JSON: {name} is refused"
+      (match read with | .error found => found == error | .ok _ => false)
+      (match read with | .error found => found | .ok _ => "it was read")
+  -- What a person writes, with the type its position declares, if any.
+  let rows : Interpreter.DataType := .seq (.seq .int)
+  for (name, declared, text, value) in
+      [("rows, the first with no item", (none : Option Interpreter.DataType), "[[],[1]]",
+        (some (.seq (.seq .int) [intRow [], intRow [1]]) : Option Interpreter.Literal)),
+       ("rows of rows, their type said in two places", none, "[[],[[],[true]]]",
+        some (.seq (.seq (.seq .bool)) [.seq (.seq .bool) [], .seq (.seq .bool) [.seq .bool [], .seq .bool [.bool true]]])),
+       ("texts", none, "[\"hi\",{\"bytes\":[255]}]", some (.seq .text [hi, raw])),
+       ("units", none, "[null]", some (.seq .unit [.unit])),
+       ("an array with no item", none, "[]", some (intRow [])),
+       ("an array with no item where rows are declared", some rows, "[]", some (.seq (.seq .int) [])),
+       ("rows with no item where rows of texts are declared", some (.seq (.seq .text)), "[[]]",
+        some (.seq (.seq .text) [.seq .text []])),
+       ("integers where rows are declared, which keep their type", some rows, "[1]", some (intRow [1])),
+       ("values of two types", none, "[1,true]", none),
+       ("rows of two types", none, "[[1],[\"a\"]]", none),
+       ("a row and an integer", none, "[[1],2]", none),
+       ("an integer past the 64-bit range in a row", none, "[[9223372036854775808]]", none),
+       ("33 arrays, the deepest value", none, "".pushn '[' 33 |>.pushn ']' 33,
+        some ((List.range 32).foldl (fun inner _ => .seq inner.dataType [inner]) (intRow []))),
+       ("34 arrays", none, "".pushn '[' 34 |>.pushn ']' 34, none)] do
+    let read := Firth.Agent.readPlainData "v" (← parsed text) declared
+    expectThat counter s!"plain data: {name}"
+      (match read, value with | .ok read, some value => read == value | .error _, none => true | _, _ => false)
+      (match read with | .error error => error | .ok read => (Firth.Agent.literalJson read).compress)
+  let planted (json : Json) : Bool :=
+    match json with
+    | .arr items => items.all fun item => (Firth.Agent.readPlainData "v" item).toOption.isSome
+    | _ => false
+  expectThat counter "plain data: a reader that types each item alone takes rows of two types"
+    (planted (← parsed "[[1],[\"a\"]]"))
+  for (name, type) in [("Unit", some (.unit : Interpreter.DataType)), ("Seq Bool", some (.seq .bool)),
+      ("Seq (Seq (Seq Text))", some (.seq (.seq (.seq .text)))), ("Seq (Int)", none),
+      ("Seq Seq Int", none), ("Seq (Seq Int", none), ("SeqInt", none), ("World", none)] do
+    expectThat counter s!"data types: `{name}` is {if type.isSome then "a data type" else "none"}"
+      (Firth.Agent.parseSourceDataName name == type)
+  -- The entry's declared input decides what an array with no item holds, and
+  -- a value of another type is refused in the source's own spelling.
+  let elaboration ← parsed ("{\"erased_word_types\":[{\"word\":\"w\",\"type\":{\"input\":{\"row\":null,\"items\":" ++
+    "[{\"kind\":\"base\",\"name\":\"Seq (Seq Text)\",\"usage\":\"many\"}]}}}]}")
+  let start (text : String) : IO (Except String (List Json)) := do
+    return Pipeline.initialValues (← parsed text) >>= Pipeline.validateInitialStack elaboration "w"
+  let given ← start "[[[]]]"
+  expectThat counter "starting stack: an array with no item takes the declared type"
+    (match given with
+     | .ok [value] => value.compress ==
+         "{\"kind\":\"literal\",\"literal\":{\"element\":\"Seq(Text)\",\"type\":\"seq\",\"value\":[[]]}}"
+     | _ => false)
+    (match given with | .ok values => (Json.arr values.toArray).compress | .error error => error)
+  let wrong ← start "[[[1]]]"
+  expectThat counter "starting stack: rows of another type are refused"
+    (match wrong with
+     | .error error => error ==
+         "entry w: initial stack type mismatch; the input is declared as `Seq (Seq Text)`, but the case gives `Seq (Seq Int)`"
+     | .ok _ => false)
+    (match wrong with | .ok _ => "accepted" | .error error => error)
+
+/-- The kernel programs of `examples/kernel`, whose values have types that no
+source text can name yet: each case compiled, run on the three executors and
+compared with the result written by hand in the file. Planted: an expected
+result with one value changed, and a program that takes a text out of rows,
+which the compiler's recheck must refuse. -/
+private def kernelExamples (counter : IO.Ref Nat) : IO Unit := do
+  let vm ← findVm none
+  let root ← checkoutRoot
+  let compile (program : Json) (entry : String) : IO Json := do
+    let request := Json.mkObj [("request_id", .str "unit"), ("entry", .str entry),
+      ("checked_words", (member program "checked_words").getD .null),
+      ("erased_word_types", (member program "erased_word_types").getD .null),
+      ("gamma_version", .str Pipeline.gammaVersion), ("target_version", .str Pipeline.targetVersion)]
+    IO.ofExcept (Compiler.Compile.runRequest request.compress >>= Json.parse)
+  for (file, count, key, wrongKey, planted) in
+      [("rows", 9, "seq.at[Seq(Int)]", "seq.at[Text]", "[[9,2,3],[1,2,4]]"),
+       ("texts", 7, "seq.at[Text]", "seq.at[Int]", "[\"zz\",\"abc\"]")] do
+    let text ← IO.FS.readFile (root / "examples" / "kernel" / s!"{file}.json")
+    let program ← IO.ofExcept (Json.parse text)
+    let cases := ((member program "cases").bind asArray?).getD []
+    expectThat counter s!"kernel example {file}: {count} cases" (cases.length == count)
+    let dictionary ← Pipeline.checkedDictionary program
+    for case in cases do
+      let some entry := (member case "entry").bind asStr? | throw <| IO.userError s!"{file}: no entry"
+      let given := (member case "stack").getD .null
+      let name := s!"kernel example {file}: {entry} {given.compress}"
+      let some expect := ((member case "expect").map Cases.Expectation.stack).or
+          (((member case "expect_trap").bind asStr?).map Cases.Expectation.trap)
+        | throw <| IO.userError s!"{name}: no expected result"
+      let compiled ← compile program entry
+      let stack ← IO.ofExcept (Pipeline.initialValues given >>= Pipeline.validateInitialStack program entry)
+      let request := Pipeline.vmRequest compiled stack defaultFuel "unit"
+      let vmRun ← Pipeline.runVm vm request "unit"
+      let target ← Pipeline.runTarget request "unit"
+      let reference ← Pipeline.runReference dictionary entry stack defaultFuel "unit"
+      let judged (expect : Cases.Expectation) : Outcome × String :=
+        match classify vmRun target reference name defaultFuel with
+        | .agreed agreement =>
+            let outcome := judge { name, source := "", entry, stack := given, world := none,
+                                   fuel := defaultFuel, expect } agreement
+            (outcome, match outcome with | .passed detail | .failed detail => detail | _ => "")
+        | .disagreed reason | .unsupported reason | .exhausted reason => (.toolFailure reason, reason)
+      let (outcome, detail) := judged expect
+      expectThat counter name (outcome matches .passed _) detail
+      -- `firth run` uses the VM's production executor.
+      let production ← Pipeline.runVm vm
+        (Pipeline.vmProductionRequest compiled stack 100000 "unit") "unit"
+      expectThat counter s!"{name}, on the production executor"
+        (["status", "trap", "stack"].all fun field => member production field == member vmRun field)
+        production.compress
+      if entry == "kept" || entry == "changed" then
+        let (outcome, _) := judged (.stack (← IO.ofExcept (Json.parse planted)))
+        expectThat counter s!"{name}: a planted result is a wrong result" (outcome matches .failed _)
+    -- The planted key is well formed, and wrong only in its element type.
+    let wrong ← IO.ofExcept (Json.parse (text.replace key wrongKey))
+    let refused ← compile wrong "equal"
+    expectThat counter s!"kernel example {file}: `{wrongKey}` in place of `{key}` is refused"
+      ((member refused "compile_error").bind (member · "code") == some (.str "firth.compile.typecheck-failed"))
+      refused.compress
+
+/-! ## The memory a long run needs
+
+A trace has an event for every step, up to 4096, so whatever an event repeats
+is held that many times. Each check below runs in a process of its own and is
+stopped as soon as its peak memory passes the limit. -/
+
+/-- The peak resident memory of a process in kB, from Linux's `/proc`; `none`
+once it has ended. -/
+private def peakKb (pid : UInt32) : IO (Option Nat) := do
+  let .ok status ← (IO.FS.readFile s!"/proc/{pid}/status").toBaseIO | return none
+  return (status.splitOn "\n").findSome? fun line =>
+    if line.startsWith "VmHWM:" then ((line.splitOn " ").filter (!·.isEmpty))[1]?.bind (·.toNat?)
+    else none
+
+/-- Runs a command that must exit with 0 within `limitMb` of memory, and within
+`limitMs` when it is given. The peak is read every 5 ms, and a process that
+passes a limit is killed. -/
+private def expectWithinMemory (counter : IO.Ref Nat) (name : String) (cmd : String)
+    (args : Array String) (limitMb : Nat) (limitMs : Option Nat := none) : IO Unit := do
+  let start ← IO.monoMsNow
+  let child ← IO.Process.spawn { cmd, args, cwd := ← checkoutRoot, stdin := .null, stdout := .null }
+  let mut peak := 0
+  let mut ended := none
+  repeat
+    if let some kb ← peakKb child.pid then peak := max peak kb
+    if peak > limitMb * 1024 then break
+    if limitMs.any (· < (← IO.monoMsNow) - start) then break
+    ended ← child.tryWait
+    if ended.isSome then break
+    IO.sleep 5
+  if ended.isNone then
+    child.kill
+    let _ ← child.wait
+  let elapsed := (← IO.monoMsNow) - start
+  let limits := s!"{limitMb} MB" ++ (limitMs.map (s!" and {·} ms")).getD ""
+  expectThat counter s!"{name}: exits with 0 within {limits}" (peak > 0 && ended == some 0)
+    (if ended.isNone then s!"  stopped at {peak / 1024} MB after {elapsed} ms" else s!"  exit status {ended}, peak {peak / 1024} MB")
+
+/-- What `firthCliTest reference-run world` and `reference-run quotation` do: a
+reference run of 4200 steps that holds, throughout, a `World` with 1 MB of
+standard input or a quotation of 4000 instructions. Each event shows only its
+kind, and the final stack shows it whole, as does the world observation. -/
+private def referenceRun (quotation : Bool) : IO UInt32 := do
+  let atoms := [Json.mkObj [("kind", .str "lit"),
+    ("value", Json.mkObj [("type", .str "int"), ("value", (1 : Json))])], Json.mkObj [("kind", .str "drop")]]
+  let repeated (times : Nat) : Json := .arr (List.replicate times atoms).flatten.toArray
+  let state := Json.mkObj [("args", .arr #[]), ("files", .arr #[]), ("stderr", .str ""),
+    ("stdin", .str (String.join (List.replicate 10000 ("".pushn 'a' 99 ++ "\n")))), ("stdout", .str "")]
+  let held := if quotation then
+      Json.mkObj [("kind", .str "quotation"), ("body", repeated 2000), ("usage", .str "many")]
+    else Json.mkObj [("kind", .str "world"), ("state", state)]
+  let gamma := ("gamma_version", Json.str Pipeline.gammaVersion)
+  let request := Json.mkObj [("request_id", .str "unit"), ("dictionary", .mkObj []), gamma,
+    ("initial_stack", .arr #[held]), ("fuel", (5000 : Json)),
+    ("checked_kernel", Json.mkObj [("checking_state", .str "checked"), ("proof_state", .str "available"),
+      gamma, ("program", repeated 2100)])]
+  let answer ← IO.ofExcept (Firth.ReferenceRun.runRequest request.compress >>= Json.parse)
+  let events := ((member answer "trace").bind asArray?).getD []
+  let marker := Json.mkObj [("kind", .str (if quotation then "quotation" else "world"))]
+  let shown (event : Json) : Bool :=
+    (((member event "stack").bind asArray?).getD []).head? == some marker
+  let ok := member answer "status" == some (.str "success") && events.length == 4096 &&
+    events.all shown && member answer "stack" == some (.arr #[held]) &&
+    member answer "world_observation" ==
+      some (Json.mkObj [("states", .arr (if quotation then #[] else #[state]))])
+  return if ok then 0 else 1
+
+/-- The runs above, and `firth test` on a program that runs a body of 4000
+instructions twice, each in the memory allowed. Then `firth test` on a program
+that writes 10,000 lines one at a time, which has a time limit too: when a write
+copied all the output before it, the case took 70 seconds. What it must write
+is made here, not by the program. A quotation of that size held
+on the stack is not run through `firth test`: the VM's own trace repeats it and
+passes the 64 MiB limit (`todo.reference-trace-residual-program`). -/
+private def longRuns (counter : IO.Ref Nat) : IO Unit := do
+  let build := (← checkoutRoot) / ".lake" / "build"
+  for (kind, held) in [("world", "a World with 1 MB of input"), ("quotation", "a quotation of 4000 instructions")] do
+    expectWithinMemory counter s!"4200 reference steps with {held} on the stack"
+      (← IO.appPath).toString #["reference-run", kind] 400
+  let base := build / "firth-cli-test-long-body"
+  IO.FS.writeFile (base.addExtension "firth")
+    (": pad (forall ρ; ρ -- ρ) " ++ String.join (List.replicate 2000 "0 drop ") ++
+      ";\n: main (forall ρ; ρ -- ρ n:Int^many) pad pad 5 ;\n")
+  IO.FS.writeFile (base.addExtension "cases.json")
+    ("{\"schema\": \"firth.cases.v1\", \"source\": \"firth-cli-test-long-body.firth\", " ++
+      "\"cases\": [{\"name\": \"long\", \"entry\": \"main\", \"stack\": [], \"expect\": [5]}]}\n")
+  expectWithinMemory counter "firth test of 8000 steps through a body of 4000 instructions"
+    (build / "bin" / "firth").toString #["test", (base.addExtension "cases.json").toString] 400
+  let text := String.join ((List.range 10000).map fun i =>
+    let digits := toString (i + 1)
+    "line ".pushn '0' (5 - digits.length) ++ digits ++ " of 10000\n")
+  -- A case file names a source in its own directory.
+  IO.FS.writeFile (build / "many-writes.firth")
+    (← IO.FS.readFile ((← checkoutRoot) / "src" / "agent" / "cli-fixtures" / "many-writes.firth"))
+  let cases := build / "firth-cli-test-many-writes.cases.json"
+  IO.FS.writeFile cases (Json.mkObj [("schema", .str "firth.cases.v1"),
+    ("source", .str "many-writes.firth"),
+    ("cases", .arr #[Json.mkObj [("name", .str "10,000 lines"), ("fuel", (1000000 : Json)),
+      ("world", Json.mkObj [("stdin", .str text)]),
+      ("expect_world", Json.mkObj [("stdout", .str text), ("stdin_rest", .str "")])]])]).compress
+  expectWithinMemory counter "firth test of a program that writes 10,000 lines"
+    (build / "bin" / "firth").toString #["test", cases.toString] 400 (some 15000)
+
+def main (args : List String) : IO UInt32 := do
+  if let ["reference-run", kind] := args then return ← referenceRun (kind == "quotation")
   let counter ← failures
+  longRuns counter
+  dataValues counter
+  kernelExamples counter
   diagnosticTexts counter
   generics counter
   runs counter

@@ -11,12 +11,11 @@ faults on the target (by a failed operand check or a primitive fault), with no
 exception.
 
 Both sides apply the same function to data, so what is proved is the rest: the
-target reads back from the encodings exactly the data the interpreter's values
-hold, its operand checks pass where the interpreter computes, and the results
+target reads back exactly the data the interpreter's values hold, its operand checks pass where the interpreter computes, and the results
 it writes stand for the interpreter's. That is one argument for the data
 primitives and one for the I/O primitives, whatever the primitive. It uses
-their soundness (`dataPrim_sound`, `ioPrim_sound`), which says that a result
-has a declared type and is in range, so that it has an encoding.
+their soundness (`dataPrim_sound`, `ioPrim_sound`), which says that a result is
+well typed and in range, so that a target value stands for it.
 
 Part of step 3 of `todo.compiler-vm-agreement-proof`.
 -/
@@ -48,54 +47,35 @@ def PrimAgree (W : Bool) (M : List (String × String)) (key : PrimKey) (s : List
 /-! ## Data and its encoding -/
 
 /-- A literal and the value that stands for it: the target reads the literal
-back, and it is in range. -/
+back, and it is well typed and in range. -/
 theorem readLiteral_rel {W M literal value} (h : ValRel W M (.literal literal) value) :
-    readLiteral value = some literal ∧ literal.InRange := by
+    readLiteral value = some literal ∧ literal.WellTyped ∧ literal.InRange := by
   cases h with
-  | int range => exact ⟨rfl, (isInt64_iff _).mp range⟩
-  | bool => exact ⟨rfl, trivial⟩
-  | intSeq range =>
-      refine ⟨?_, fun element member => (isInt64_iff _).mp (List.all_eq_true.mp range _ member)⟩
-      show some (Literal.intSeq (decodeSeqInt _)) = _
-      rw [decodeSeqInt_encode _ range]
-  | boolSeq =>
-      refine ⟨?_, trivial⟩
-      show some (Literal.boolSeq (decodeSeqBool _)) = _
-      rw [decodeSeqBool_encode]
-  | text => exact ⟨rfl, trivial⟩
+  | int range => exact ⟨rfl, by simp, Literal.inRange_int.mpr ((isInt64_iff _).mp range)⟩
+  | bool => exact ⟨rfl, by simp, by simp⟩
+  | data _ typed range => exact ⟨rfl, typed, range⟩
 
-/-- A literal in range that is not `unit` has a target value, which stands for
-it. -/
-theorem writeLiteral_rel {W M} {literal : Literal} (range : literal.InRange)
-    (known : literal.dataType ≠ .unit) :
-    ∃ value, writeLiteral literal = some value ∧ ValRel W M (.literal literal) value := by
+/-- A well-typed literal in range has a target value, which stands for it. -/
+theorem writeLiteral_rel {W M} {literal : Literal} (typed : literal.WellTyped)
+    (range : literal.InRange) : ValRel W M (.literal literal) (writeLiteral literal) := by
   cases literal with
-  | int => exact ⟨_, rfl, .int ((isInt64_iff _).mpr range)⟩
-  | bool => exact ⟨_, rfl, .bool⟩
-  | unit => exact absurd rfl known
-  | intSeq =>
-      exact ⟨_, rfl, .intSeq (List.all_eq_true.mpr fun _ member =>
-        (isInt64_iff _).mpr (range _ member))⟩
-  | boolSeq => exact ⟨_, rfl, .boolSeq⟩
-  | text => exact ⟨_, rfl, .text⟩
+  | int => exact .int ((isInt64_iff _).mpr (Literal.inRange_int.mp range))
+  | bool => exact .bool
+  | _ => exact .data rfl typed range
 
 theorem writeLiterals_rel {W M} : ∀ {literals : List Literal},
-    (∀ literal ∈ literals, literal.InRange) → .unit ∉ literals.map Literal.dataType →
-    ∃ values, writeLiterals literals = some values ∧
-      ListRel (ValRel W M) (literals.map .literal) values
-  | [], _, _ => ⟨[], rfl, .nil⟩
-  | literal :: literals, range, known => by
-      simp only [List.map_cons, List.mem_cons, not_or] at known
-      obtain ⟨value, written, related⟩ :=
-        writeLiteral_rel (W := W) (M := M) (range literal (.head _)) (Ne.symm known.1)
-      obtain ⟨values, writtenAll, relatedAll⟩ := writeLiterals_rel (W := W) (M := M)
-        (fun literal member => range literal (.tail _ member)) known.2
-      exact ⟨value :: values, by simp [writeLiterals, written, writtenAll],
-        .cons related relatedAll⟩
+    (∀ literal ∈ literals, literal.WellTyped) → (∀ literal ∈ literals, literal.InRange) →
+    ListRel (ValRel W M) (literals.map .literal) (literals.map writeLiteral)
+  | [], _, _ => .nil
+  | literal :: _, typed, range =>
+      .cons (writeLiteral_rel (typed literal (.head _)) (range literal (.head _)))
+        (writeLiterals_rel (fun literal member => typed literal (.tail _ member))
+          fun literal member => range literal (.tail _ member))
 
 theorem readLiterals_rel {W M a a'} (h : ListRel (ValRel W M) a a') :
     readLiterals a' = literals? a ∧
-      ∀ literals, literals? a = some literals → ∀ literal ∈ literals, literal.InRange := by
+      ∀ literals, literals? a = some literals →
+        ∀ literal ∈ literals, literal.WellTyped ∧ literal.InRange := by
   induction h with
   | nil => exact ⟨rfl, by rintro _ ⟨⟩ _ ⟨⟩⟩
   | @cons value value' values values' head _ ih =>
@@ -225,23 +205,6 @@ theorem tprim_short {key : PrimKey} {kinds : List Kind} {s : List TValue}
 
 /-! ## Agreement -/
 
-/-- No primitive gives a `unit`, which has no target value. -/
-theorem dataPrim_no_unit {key : PrimKey} {primitive : DataPrim}
-    (h : dataPrim key = some primitive) : .unit ∉ primitive.outputs := by
-  unfold dataPrim at h
-  split at h
-  · cases h; simp [Firth.Interpreter.intPrim]
-  · cases h; simp [Firth.Interpreter.cmpPrim]
-  · rename_i op; cases h; cases op <;> simp [Firth.Interpreter.boolPrim]
-  · unfold Firth.Interpreter.eqPrim at h; split at h <;> cases h <;> simp
-  · unfold Firth.Interpreter.intSeqPrim at h; split at h <;> cases h <;> simp
-  · unfold Firth.Interpreter.boolSeqPrim at h; split at h <;> cases h <;> simp
-  · rename_i op; cases h; cases op <;> simp [Firth.Interpreter.textPrim]
-  · cases h
-
-theorem ioPrim_no_unit (op : Firth.Interpreter.IoOp) : .unit ∉ (ioPrim op).outputs := by
-  cases op <;> simp [ioPrim]
-
 theorem data_agree {W M key primitive s s'} (found : dataPrim key = some primitive)
     (hs : ListRel (ValRel W M) s s') : PrimAgree W M key s s' := by
   have sound := Firth.Interpreter.dataPrim_sound found
@@ -258,7 +221,7 @@ theorem data_agree {W M key primitive s s'} (found : dataPrim key = some primiti
       | some arguments =>
           match primitive.eval arguments with
           | none => none
-          | some results => (writeLiterals results).map (· ++ s'.drop primitive.inputs.length) := by
+          | some results => some (results.map writeLiteral ++ s'.drop primitive.inputs.length) := by
     unfold primitiveDelta; split
     · cases found
     · rw [found]; rfl
@@ -291,15 +254,15 @@ theorem data_agree {W M key primitive s s'} (found : dataPrim key = some primiti
         | some results =>
             refine ⟨?_, by rintro ⟨⟩⟩
             rintro _ ⟨⟩
-            obtain ⟨values, written, related⟩ := writeLiterals_rel (W := W) (M := M)
-              (sound.inRange computed (range _ literals))
-              (sound.outputs computed ▸ dataPrim_no_unit found)
+            have related := writeLiterals_rel (W := W) (M := M)
+              (sound.outputs computed fun literal member => (range _ literals literal member).1).2
+              (sound.inRange computed fun literal member => (range _ literals literal member).2)
             have checked : validate (.prim key) (top' ++ rest') [] [] = none := by
               refine validate_prim_ok known (by simpa using length) ?_
               rw [← sound.inputs computed]
               exact kinds_of_literals (read.trans literals)
-            refine ⟨values ++ rest', ?_, listRel_append related relRest⟩
-            simp only [tprim, checked, run, computed, written, Option.map_some]
+            refine ⟨results.map writeLiteral ++ rest', ?_, listRel_append related relRest⟩
+            simp only [tprim, checked, run, computed]
 
 theorem io_agree {W M op s s'} (hs : ListRel (ValRel W M) s s') : PrimAgree W M (.io op) s s' := by
   have sound := Firth.Interpreter.ioPrim_sound op
@@ -311,8 +274,8 @@ theorem io_agree {W M op s s'} (hs : ListRel (ValRel W M) s s') : PrimAgree W M 
       | some (arguments, state) =>
           match (ioPrim op).eval state arguments with
           | none => none
-          | some (state, results) => (writeLiterals results).map
-              (· ++ .world state :: s'.drop ((ioPrim op).inputs.length + 1)) := rfl
+          | some (state, results) => some (results.map writeLiteral ++
+              .world state :: s'.drop ((ioPrim op).inputs.length + 1)) := rfl
   have none_of (h : primitiveDelta (.io op) s' = none) : tprim (.io op) s' = none := by
     unfold tprim; split
     · rfl
@@ -345,14 +308,14 @@ theorem io_agree {W M op s s'} (hs : ListRel (ValRel W M) s s') : PrimAgree W M 
             obtain ⟨after, results⟩ := result
             refine ⟨?_, by rintro ⟨⟩⟩
             rintro _ ⟨⟩
-            obtain ⟨values, written, related⟩ := writeLiterals_rel (W := W) (M := M)
-              (sound.inRange computed) (sound.outputs computed ▸ ioPrim_no_unit op)
+            have related := writeLiterals_rel (W := W) (M := M)
+              (sound.outputs computed).2 (sound.inRange computed)
             have checked : validate (.prim (.io op)) (top' ++ rest') [] [] = none := by
               refine validate_prim_ok known (by simpa using length) ?_
               rw [← sound.inputs computed]
               exact kinds_on_world (read.trans literals)
-            refine ⟨values ++ .world after :: rest', ?_, ?_⟩
-            · simp only [tprim, checked, run, computed, written, Option.map_some]
+            refine ⟨results.map writeLiteral ++ .world after :: rest', ?_, ?_⟩
+            · simp only [tprim, checked, run, computed]
             · simp only [List.append_assoc, List.singleton_append]
               exact listRel_append related (.cons (.world (allowed _ _ literals)) relRest)
 

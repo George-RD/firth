@@ -13,16 +13,6 @@ fn production_image<S: AsRef<str>>(words: &[(&str, S)]) -> Image {
         .image
 }
 
-fn seq_int(values: &[i64]) -> Value {
-    Value::PrimitiveValue {
-        tag: SEQ_INT_TAG,
-        bytes: values
-            .iter()
-            .flat_map(|value| value.to_le_bytes())
-            .collect(),
-    }
-}
-
 // `text(bytes)` is the helper in `tests_text.rs`.
 
 /// One corpus case: an image, an entry, an initial stack and, where one
@@ -431,7 +421,7 @@ fn production_corpus() -> Vec<ProductionCase> {
             "world-under-dip",
             &[(
                 "main",
-                "pushq:[ pushv:primitive:4:6869 prim:io.write-out ] dip prim:io.read-all",
+                "pushq:[ pushv:text:6869 prim:io.write-out ] dip prim:io.read-all",
             )],
             vec![],
             None,
@@ -445,7 +435,7 @@ fn production_corpus() -> Vec<ProductionCase> {
             "world-effect-before-a-fault",
             &[
                 ("main", "word:say pushi:1 pushi:0 prim:int.div"),
-                ("say", "pushv:primitive:4:6869 prim:io.write-err"),
+                ("say", "pushv:text:6869 prim:io.write-err"),
             ],
             vec![],
             None,
@@ -770,7 +760,7 @@ fn production_corpus() -> Vec<ProductionCase> {
     // Text: each of the eight primitives once, with results worked out
     // by hand from their meaning. `héllo` is the UTF-8 bytes
     // 68 c3 a9 6c 6c 6f (`é` is c3 a9).
-    let hello = "pushv:primitive:4:68c3a96c6c6f";
+    let hello = "pushv:text:68c3a96c6c6f";
     for (name, code, expected) in [
         ("text-len", format!("{hello} prim:text.len"), Value::Int(6)),
         (
@@ -790,42 +780,42 @@ fn production_corpus() -> Vec<ProductionCase> {
         ),
         (
             "text-concat",
-            String::from("pushv:primitive:4:6869 pushv:primitive:4:21 prim:text.concat"),
+            String::from("pushv:text:6869 pushv:text:21 prim:text.concat"),
             text(b"hi!"),
         ),
         (
             "text-concat-dup",
-            String::from("pushv:primitive:4:6162 dup prim:text.concat"),
+            String::from("pushv:text:6162 dup prim:text.concat"),
             text(b"abab"),
         ),
         (
             "text-eq",
-            String::from("pushv:primitive:4:6162 pushv:primitive:4:6162 prim:eq[Text]"),
+            String::from("pushv:text:6162 pushv:text:6162 prim:eq[Text]"),
             Value::Bool(true),
         ),
         (
             "text-eq-prefix",
-            String::from("pushv:primitive:4:6162 pushv:primitive:4:61 prim:eq[Text]"),
+            String::from("pushv:text:6162 pushv:text:61 prim:eq[Text]"),
             Value::Bool(false),
         ),
         (
             "text-lt-first-byte-decides",
-            String::from("pushv:primitive:4:6162 pushv:primitive:4:62 prim:text.lt"),
+            String::from("pushv:text:6162 pushv:text:62 prim:text.lt"),
             Value::Bool(true),
         ),
         (
             "text-lt-proper-prefix-first",
-            String::from("pushv:primitive:4:6162 pushv:primitive:4:616263 prim:text.lt"),
+            String::from("pushv:text:6162 pushv:text:616263 prim:text.lt"),
             Value::Bool(true),
         ),
         (
             "text-lt-unsigned",
-            String::from("pushv:primitive:4:80 pushv:primitive:4:7f prim:text.lt"),
+            String::from("pushv:text:80 pushv:text:7f prim:text.lt"),
             Value::Bool(false),
         ),
         (
             "text-to-bytes",
-            String::from("pushv:primitive:4:68c3a9 prim:text.to-bytes"),
+            String::from("pushv:text:68c3a9 prim:text.to-bytes"),
             seq_int(&[104, 195, 169]),
         ),
         (
@@ -842,7 +832,7 @@ fn production_corpus() -> Vec<ProductionCase> {
     // A text kept below a read is untouched by it.
     cases.push(case(
         "text-at-keeps-text",
-        &[("main", "pushv:primitive:4:6869 dup pushi:0 prim:text.at")],
+        &[("main", "pushv:text:6869 dup pushi:0 prim:text.at")],
         vec![],
         Some(vec![text(b"hi"), Value::Int(104)]),
     ));
@@ -852,10 +842,7 @@ fn production_corpus() -> Vec<ProductionCase> {
     cases.push(
         case(
             "text-at-past-end",
-            &[(
-                "main",
-                "pushi:1 pushv:primitive:4:6869 pushi:2 prim:text.at",
-            )],
+            &[("main", "pushi:1 pushv:text:6869 pushi:2 prim:text.at")],
             vec![],
             None,
         )
@@ -866,7 +853,7 @@ fn production_corpus() -> Vec<ProductionCase> {
     cases.push(
         case(
             "text-at-negative",
-            &[("main", "pushv:primitive:4:6869 pushi:-1 prim:text.at")],
+            &[("main", "pushv:text:6869 pushi:-1 prim:text.at")],
             vec![],
             None,
         )
@@ -879,7 +866,7 @@ fn production_corpus() -> Vec<ProductionCase> {
             "text-slice-start-after-end",
             &[(
                 "main",
-                "pushi:1 pushv:primitive:4:68c3a96c6c6f pushi:3 pushi:1 prim:text.slice",
+                "pushi:1 pushv:text:68c3a96c6c6f pushi:3 pushi:1 prim:text.slice",
             )],
             vec![],
             None,
@@ -896,10 +883,7 @@ fn production_corpus() -> Vec<ProductionCase> {
     cases.push(
         case(
             "text-slice-end-past-length",
-            &[(
-                "main",
-                "pushv:primitive:4:6869 pushi:0 pushi:3 prim:text.slice",
-            )],
+            &[("main", "pushv:text:6869 pushi:0 pushi:3 prim:text.slice")],
             vec![],
             None,
         )
@@ -911,7 +895,7 @@ fn production_corpus() -> Vec<ProductionCase> {
         case(
             "text-slice-in-word",
             &[
-                ("main", "pushi:7 pushv:primitive:4:6869 word:cut pushi:8"),
+                ("main", "pushi:7 pushv:text:6869 word:cut pushi:8"),
                 ("cut", "pushi:2 pushi:1 prim:text.slice"),
             ],
             vec![],
@@ -971,7 +955,7 @@ fn production_corpus() -> Vec<ProductionCase> {
     cases.push(
         case(
             "int-seq-len-of-text",
-            &[("main", "pushv:primitive:4:61 prim:seq.len[Int]")],
+            &[("main", "pushv:text:61 prim:seq.len[Int]")],
             vec![],
             None,
         )
@@ -1090,7 +1074,7 @@ fn the_production_executor_agrees_with_the_conformance_executor_on_the_corpus() 
     // `deep 200` and the 2000-element sum are inside the conformance
     // executor's bounds; nothing in the corpus is compared one-sidedly.
     assert!(one_sided.is_empty(), "{one_sided:?}");
-    assert_eq!(corpus.len(), 154);
+    assert_eq!(corpus.len(), 208);
 }
 
 #[test]
@@ -1325,12 +1309,12 @@ fn vm_run_refuses_mixed_or_unknown_executor_members() {
     assert_eq!(member_str(&trap, "trap"), "stack-fault");
 }
 
-/// The documented default budgets (32 MiB of frames, 160 MiB of slots at
+/// The documented default budgets (32 MiB of frames, 64 MiB of slots at
 /// their final size) rest on these sizes.
 #[test]
 fn production_frames_and_slots_have_the_documented_sizes() {
     assert!(core::mem::size_of::<ProdFrame>() <= 32);
-    assert!(core::mem::size_of::<ProdSlot>() <= 40);
+    assert!(core::mem::size_of::<ProdSlot>() <= 16);
 }
 
 const VERIFICATION: &str = "{\"schema\":\"firth.vm-verification.v1\",\

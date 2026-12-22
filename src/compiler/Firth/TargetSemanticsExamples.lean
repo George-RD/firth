@@ -10,12 +10,20 @@ kernel cost 0 for `PUSH_CAPTURE` and word entries. -/
 namespace Firth.Compiler.TargetSemanticsExamples
 open Firth.Compiler.Target Firth.Compiler.TargetSemantics
 
+/-- An item is shown without its type; a sequence says its own. -/
+partial def renderData : Firth.Interpreter.Literal → String
+  | .int value => toString value
+  | .bool value => toString value
+  | .unit => "unit"
+  | .text bytes => s!"text{bytes}"
+  | .seq element items => s!"{element.render}{items.map renderData}"
+
 def render : Value → String
   | .int value => toString value
   | .bool value => toString value
   | .world _ => "world"
   | .quotation .. => "quotation"
-  | .primitiveValue 4 bytes => s!"text{bytes.data.toList}"
+  | .data literal => renderData literal
   | .primitiveValue tag bytes => s!"primitive{tag}:{bytes.size}"
   | .bytes bytes => s!"bytes:{bytes.size}"
 
@@ -29,7 +37,7 @@ def summary : Outcome → String
   | .outOfBound _ => "out-of-bound"
 
 /-- A text literal with these bytes. -/
-def txt (bytes : List UInt8) : Value := .primitiveValue 4 ⟨bytes.toArray⟩
+def txt (bytes : List UInt8) : Value := .data (.text bytes)
 
 def word (name : String) (code : List Instruction) : WordEntry :=
   { name, erasedWordType := "", code, kernelEvidenceDigest := .empty,
@@ -83,9 +91,40 @@ def runMain (code : List Instruction) (stack : List Value := []) (fuel : Nat := 
 #guard runMain [.prim (.seq .empty .int), .pushLiteral (.int 5), .prim (.seq .push .int),
     .pushLiteral (.int 0), .prim (.seq .at .int)] == "halted [5] 5/5"
 #guard runMain [.prim (.seq .empty .int), .pushLiteral (.int 0), .prim (.seq .at .int)] ==
-  "primitive-fault [primitive2:0, 0] 3/3"
+  "primitive-fault [Int[], 0] 3/3"
 
--- Texts (tag 4). `héllo` is the six UTF-8 bytes 104 195 169 108 108 111.
+-- Texts. `héllo` is the six UTF-8 bytes 104 195 169 108 108 111.
+/-! Sequences at any element type: a sequence of texts and one of sequences. -/
+
+/-- A `Seq Text` literal, each text given by its bytes. -/
+def txts (items : List (List UInt8)) : Value := .data (.seq .text (items.map .text))
+/-- A `Seq Seq Int` literal. -/
+def rows (items : List (List Int)) : Value := .data (.seq (.seq .int) (items.map .intSeq))
+
+#guard runMain [.prim (.seq .empty .text), .pushLiteral (txt [104, 105]), .prim (.seq .push .text),
+    .dup, .pushLiteral (.int 0), .prim (.seq .at .text)] ==
+  "halted [Text[text[104, 105]], text[104, 105]] 6/6"
+-- The row taken out and changed; the sequence it came from is as it was.
+#guard runMain [.pushLiteral (rows [[1, 2], [3]]), .dup, .pushLiteral (.int 0),
+    .prim (.seq .at (.seq .int)), .pushLiteral (.int 0), .pushLiteral (.int 9),
+    .prim (.seq .set .int)] == "halted [Seq(Int)[Int[1, 2], Int[3]], Int[9, 2]] 7/7"
+#guard runMain [.pushLiteral (txts [[97], [98], [99]]), .pushLiteral (.int 1), .pushLiteral (.int 3),
+    .prim (.seq .slice .text)] == "halted [Text[text[98], text[99]]] 4/4"
+#guard runMain [.pushLiteral (txts [[97]]), .pushLiteral (.int 0), .pushLiteral (.int 2),
+    .prim (.seq .slice .text)] == "primitive-fault [Text[text[97]], 0, 2] 4/4"
+#guard runMain [.pushLiteral (rows [[1]]), .pushLiteral (rows [[], [2]]),
+    .prim (.seq .concat (.seq .int))] == "halted [Seq(Int)[Int[1], Int[], Int[2]]] 3/3"
+#guard runMain [.pushLiteral (rows [[1], [2]]), .pushLiteral (rows [[1], [3]]),
+    .prim (.eq (.seq (.seq .int)))] == "halted [false] 3/3"
+#guard runMain [.pushLiteral (.data .unit), .dup, .prim (.eq .unit)] == "halted [true] 3/3"
+-- An empty sequence has one type.
+#guard runMain [.prim (.seq .empty .text), .prim (.seq .len .int)] == "type-fault [Text[]] 1/1"
+-- A type nobody declared has no family.
+#guard runMain [.prim (.seq .empty (.named "Request"))] == "unknown-primitive [] 0/0"
+-- A literal with an item of another type is no literal.
+#guard !isLiteral (.data (.seq .text [.int 1])) && !isLiteral (.data (.seq .int [.int (2 ^ 63)])) &&
+  !isLiteral (.data (.int 1)) && isLiteral (txts [[97]])
+
 -- Each text primitive costs one unit, whatever the length.
 #guard runMain [.pushLiteral (txt [104, 195, 169, 108, 108, 111]), .prim (.text .len)] ==
   "halted [6] 2/2"
@@ -118,14 +157,14 @@ def runMain (code : List Instruction) (stack : List Value := []) (fuel : Nat := 
   "halted [true] 3/3"
 #guard runMain [.pushLiteral (txt [97, 0]), .pushLiteral (txt [97]), .prim (.text .lt)] ==
   "halted [false] 3/3"
--- `to-bytes` gives a `Seq Int` of 8-byte elements; `from-bytes` faults on 256.
-#guard runMain [.pushLiteral (txt [0, 255]), .prim (.text .toBytes)] == "halted [primitive2:16] 2/2"
+-- `to-bytes` gives the bytes as a `Seq Int`; `from-bytes` faults on 256.
+#guard runMain [.pushLiteral (txt [0, 255]), .prim (.text .toBytes)] == "halted [Int[0, 255]] 2/2"
 #guard runMain [.pushLiteral (txt [0, 255]), .prim (.text .toBytes), .prim (.text .fromBytes)] ==
   "halted [text[0, 255]] 3/3"
 #guard runMain [.prim (.seq .empty .int), .pushLiteral (.int 256), .prim (.seq .push .int),
-    .prim (.text .fromBytes)] == "primitive-fault [primitive2:8] 4/4"
+    .prim (.text .fromBytes)] == "primitive-fault [Int[256]] 4/4"
 #guard runMain [.prim (.seq .empty .int), .pushLiteral (.int (-1)), .prim (.seq .push .int),
-    .prim (.text .fromBytes)] == "primitive-fault [primitive2:8] 4/4"
+    .prim (.text .fromBytes)] == "primitive-fault [Int[-1]] 4/4"
 -- A text primitive given another kind of value is a type fault, not charged.
 #guard runMain [.pushLiteral (.int 1), .prim (.text .len)] == "type-fault [1] 1/1"
 
@@ -141,7 +180,7 @@ def outside : Firth.World.State :=
     files := [([97], { contents := some [104, 105], writable := true }),
       ([98], { contents := some [111], writable := false }),
       ([100], { contents := none, writable := true })]
-    stdout := [], stderr := [] }
+    stdout := .ofBytes [], stderr := .ofBytes [] }
 
 def stateAfter : Outcome → List Firth.World.State
   | .halted stack _ => stackWorlds stack
@@ -173,7 +212,7 @@ def runOver (code : List Instruction) (world : Firth.World.State := outside) (fu
 -- Writes append, each to its own stream.
 #guard runOver [.pushLiteral (txt [97]), .prim (.io .writeOut), .pushLiteral (txt [98]),
     .prim (.io .writeErr), .pushLiteral (txt [99]), .prim (.io .writeOut)] ==
-  ("halted [world] 6/6", [{ outside with stdout := [97, 99], stderr := [98] }])
+  ("halted [world] 6/6", [{ outside with stdout := .ofBytes [97, 99], stderr := .ofBytes [98] }])
 
 -- Two arguments; an index outside 0 and 1 gives `false`, not a fault.
 #guard runOver [.prim (.io .argCount)] == ("halted [world, 2] 1/1", [outside])
@@ -214,7 +253,7 @@ def runOver (code : List Instruction) (world : Firth.World.State := outside) (fu
 #guard runOver [.pushLiteral (.int 1), .prim (.io .writeOut)] ==
   ("type-fault [world, 1] 1/1", [outside])
 #guard runOver [.pushLiteral (txt [97]), .prim (.io .writeOut), .drop] ==
-  ("resource-fault [world] 2/2", [{ outside with stdout := [97] }])
+  ("resource-fault [world] 2/2", [{ outside with stdout := .ofBytes [97] }])
 #guard runMain [.prim (.io .readLine)] == "stack-fault [] 0/0"
 #guard runMain [.pushLiteral (.int 1), .prim (.io .readLine)] == "type-fault [1] 1/1"
 
@@ -260,14 +299,14 @@ def runDeep (bottom : List Instruction) (levels : Int) : String × List Firth.Wo
 -- 10/9 and the bottom 9/9, and a level that returns 2/2 more. At 254 levels
 -- the quotation gets the last frame, 256: 5 + 2540 + 9 + 508 in total.
 #guard runDeep [.pushQuote [] [] [], .dip] 254 ==
-  ("halted [world] 3062/2807", [{ outside with stdout := [97] }])
+  ("halted [world] 3062/2807", [{ outside with stdout := .ofBytes [97] }])
 -- At 255 it is refused one. The `World` `dip` took is on no stack, and the
 -- machine still holds it, with what was written: 5 + 2550 + 9.
 #guard runDeep [.pushQuote [] [] [], .dip] 255 ==
-  ("resource-fault/call-depth-exceeded [] 2564/2308", [{ outside with stdout := [97] }])
+  ("resource-fault/call-depth-exceeded [] 2564/2308", [{ outside with stdout := .ofBytes [97] }])
 -- The same where `call` took a quotation that captured it.
 #guard runDeep [.quote, .call] 255 ==
-  ("resource-fault/call-depth-exceeded [] 2564/2308", [{ outside with stdout := [97] }])
+  ("resource-fault/call-depth-exceeded [] 2564/2308", [{ outside with stdout := .ofBytes [97] }])
 
 /-- `down ( n -- )`: `dup 0 = [drop] [1 - down] if`. Both the `if` and the
 recursive call are last in their code, so they are tail transfers. -/

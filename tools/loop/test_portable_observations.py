@@ -86,7 +86,7 @@ class PortableObservationTests(unittest.TestCase):
         for value in ({"kind": "world"}, {"kind": "bytes", "value": "00"},
                       {"kind": "primitive", "tag": 1, "value": "00"},
                       {"kind": "unknown"}, {"kind": []},
-                      literal("nat", 1), {"kind": "literal", "literal": {"type": "unit"}},
+                      literal("nat", 1), {"kind": "literal", "literal": {"type": "row", "value": []}},
                       literal("unknown", 1), literal([], 1)):
             self.assert_invalid_value(value, "unsupported.*value|unsupported.*literal")
 
@@ -167,8 +167,8 @@ class PortableObservationTests(unittest.TestCase):
             gate.compare(reference, target, "trace", fuel=0)
 
 
-def reference_event(index: int, stack: list, cost: int, program: list | None = None) -> dict:
-    return {"index": index, "stack": stack, "program": program or [], "cost": cost}
+def reference_event(index: int, stack: list, cost: int) -> dict:
+    return {"index": index, "stack": stack, "cost": cost}
 
 
 def target_event(index: int, stack: list, cost: int, kernel_cost: int, word: str = "main",
@@ -282,11 +282,14 @@ class TraceComparisonTests(unittest.TestCase):
             with self.subTest(extra=extra):
                 with self.assertRaises(gate.GateError):
                     gate.compare(*traced([reference_event(0, [], 1)], [extra]), "malformed")
-        for bad in ({"index": 0, "stack": [], "cost": 1}, {**reference_event(0, [], 1), "cost": -1},
+        # A `program` member is the old event form, which repeated the residual
+        # program in every event.
+        for bad in ({"index": 0, "stack": []}, {**reference_event(0, [], 1), "program": []},
+                    {**reference_event(0, [], 1), "cost": -1},
                     {**reference_event(0, [], 1), "index": 1}):
             with self.subTest(bad=bad):
                 with self.assertRaises(gate.GateError):
-                    gate.compare(*traced([bad], [good]), "malformed")
+                    gate.compare(*traced([bad], [good], total=1), "malformed")
         # Malformed stack values inside a projected event are refused too.
         with self.assertRaisesRegex(gate.GateError, "trace\\[0\\]"):
             gate.compare(*traced([reference_event(0, [{"kind": "literal", "literal": {"type": "int", "value": True}}], 1)],

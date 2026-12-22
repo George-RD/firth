@@ -189,7 +189,7 @@ fn a_trap_is_reported_after_the_programs_own_bytes() {
     let output = run_main(
         "trap",
         PLAIN,
-        "pushv:primitive:4:6869 prim:io.write-out pushi:1 pushi:0 prim:int.div drop",
+        "pushv:text:6869 prim:io.write-out pushi:1 pushi:0 prim:int.div drop",
         b"",
     );
     assert_ends(&output, 70, b"hi", "firth: primitive-fault at main@4\n");
@@ -253,7 +253,7 @@ fn a_closed_standard_output_ends_the_program_quietly() {
     let scratch = Scratch::new("closed");
     let image = scratch.image(
         PLAIN,
-        &[("main", "pushv:primitive:4:790a prim:io.write-out word:main")],
+        &[("main", "pushv:text:790a prim:io.write-out word:main")],
     );
     let mut child = command(&["exec", &image]).spawn().expect("firth-vm starts");
     let mut first = [0; 2];
@@ -265,10 +265,7 @@ fn a_closed_standard_output_ends_the_program_quietly() {
     assert_ends(&output, 141, b"", "");
 
     // A program that ends before its buffer is full finds out at the end.
-    let image = scratch.image(
-        PLAIN,
-        &[("main", "pushv:primitive:4:790a prim:io.write-out")],
-    );
+    let image = scratch.image(PLAIN, &[("main", "pushv:text:790a prim:io.write-out")]);
     let smoke = scratch.file("smoke.image", &firth_vm::smoke_image());
     for args in [&["exec", &image][..], &["run", &smoke], &["--smoke"]] {
         let (reader, writer) = std::io::pipe().expect("a pipe");
@@ -289,7 +286,7 @@ fn output_that_cannot_be_written_is_a_host_error() {
     let scratch = Scratch::new("full");
     let image = scratch.image(
         STATUS,
-        &[("main", "pushv:primitive:4:790a prim:io.write-out pushi:5")],
+        &[("main", "pushv:text:790a prim:io.write-out pushi:5")],
     );
     let full = std::fs::OpenOptions::new()
         .write(true)
@@ -311,7 +308,7 @@ fn output_that_cannot_be_written_is_a_host_error() {
 /// Text as a `pushv` operand.
 fn push(text: &str) -> String {
     let hex: String = text.bytes().map(|byte| format!("{byte:02x}")).collect();
-    format!("pushv:primitive:4:{hex}")
+    format!("pushv:text:{hex}")
 }
 
 #[cfg(target_os = "linux")]
@@ -460,7 +457,7 @@ fn a_stream_closed_before_the_start_is_the_null_device() {
         PLAIN,
         &[(
             "main",
-            "prim:io.read-all prim:io.write-out pushv:primitive:4:78 prim:io.write-err",
+            "prim:io.read-all prim:io.write-out pushv:text:78 prim:io.write-err",
         )],
     );
     let output = Command::new("sh")
@@ -575,7 +572,7 @@ fn a_prompt_is_seen_before_the_program_waits_for_the_answer() {
         PLAIN,
         &[(
             "main",
-            "pushv:primitive:4:3f20 prim:io.write-out prim:io.read-line drop prim:io.write-out",
+            "pushv:text:3f20 prim:io.write-out prim:io.read-line drop prim:io.write-out",
         )],
     );
     let mut child = command(&["exec", &image]).spawn().expect("firth-vm starts");

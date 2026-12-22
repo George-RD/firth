@@ -2,6 +2,95 @@
 // values, the request envelope and its bounds, and the seal-encode-decode
 // round trip that hands every structural rule to the trusted decoder.
 
+/// A data value with its type, in the form both hosts share
+/// (`src/agent/Firth/Agent/DataJson.lean`). A sequence of integers or booleans
+/// has its own type name, and only that one, so each value has one spelling.
+fn adapter_literal(literal: &Json, context: &str) -> Result<Value, AdapterError> {
+    let invalid = |detail| AdapterError::field("invalid-request", context, detail);
+    let literal_type = string(member(literal, context, "type")?, context)?;
+    let sequence = |element| DataType::Seq(Arc::new(element));
+    let data_type = match literal_type.as_str() {
+        "unit" => {
+            object(literal, context, &["type"])?;
+            return Ok(Value::Unit);
+        }
+        "seq" => {
+            object(literal, context, &["type", "element", "value"])?;
+            let element = string(member(literal, context, "element")?, context)?;
+            match PrimKey::parse(&alloc::format!("eq[{element}]")) {
+                Some(PrimKey::Eq(DataType::Int | DataType::Bool)) => {
+                    return Err(invalid(
+                        "a sequence of Int or Bool has a type name of its own",
+                    ));
+                }
+                Some(PrimKey::Eq(element)) if type_declared(&element) => sequence(element),
+                _ => return Err(invalid("unknown element type")),
+            }
+        }
+        "int" => DataType::Int,
+        "bool" => DataType::Bool,
+        "text" => DataType::Text,
+        "seq-int" => sequence(DataType::Int),
+        "seq-bool" => sequence(DataType::Bool),
+        _ => return Err(invalid("unknown literal type")),
+    };
+    if literal_type != "seq" {
+        object(literal, context, &["type", "value"])?;
+    }
+    adapter_data(member(literal, context, "value")?, &data_type, context)
+}
+
+/// A data value whose type is known from the outside.
+fn adapter_data(value: &Json, data_type: &DataType, context: &str) -> Result<Value, AdapterError> {
+    let expected = |detail| Err(AdapterError::field("invalid-request", context, detail));
+    match data_type {
+        DataType::Int => integer(value, context).map(Value::Int),
+        DataType::Bool => match value {
+            Json::Bool(flag) => Ok(Value::Bool(*flag)),
+            _ => expected("expected boolean"),
+        },
+        DataType::Unit => match value {
+            Json::Null => Ok(Value::Unit),
+            _ => expected("expected null"),
+        },
+        DataType::Text => adapter_text(value, context).map(Value::Text),
+        DataType::Seq(element) => {
+            let Json::Array(items) = value else {
+                return expected("expected array");
+            };
+            Ok(Value::Seq(match &**element {
+                DataType::Int => SeqValue::Ints(
+                    items
+                        .iter()
+                        .map(|item| integer(item, context))
+                        .collect::<Result<_, _>>()?,
+                ),
+                DataType::Bool => SeqValue::Bools(
+                    items
+                        .iter()
+                        .map(|item| match item {
+                            Json::Bool(flag) => Ok(*flag),
+                            _ => Err(AdapterError::field(
+                                "invalid-request",
+                                context,
+                                "expected boolean",
+                            )),
+                        })
+                        .collect::<Result<_, _>>()?,
+                ),
+                element => SeqValue::Items {
+                    element: element.clone(),
+                    items: items
+                        .iter()
+                        .map(|item| adapter_data(item, element, context))
+                        .collect::<Result<_, _>>()?,
+                },
+            }))
+        }
+        DataType::Named(_) => expected("unknown type"),
+    }
+}
+
 /// The bytes of a portable text: a JSON string stands for its UTF-8 bytes,
 /// and `{"bytes": [...]}` lists any bytes; it is the only form for bytes that
 /// are not valid UTF-8.
@@ -44,99 +133,14 @@ fn adapter_text(value: &Json, context: &str) -> Result<Vec<u8>, AdapterError> {
 /// A value the reference adapter can also carry, so the same `initial_stack`
 /// may be sent to both hosts.
 ///
-/// The frozen kernel's `unit` literal has no v0.1 target representation, and a
-/// kernel-shaped quotation would have to be lowered first, which is the
-/// compiler's job and not this adapter's. Both are refused rather than
-/// approximated.
+/// A kernel-shaped quotation would have to be lowered first, which is the
+/// compiler's job and not this adapter's, so it is refused.
 fn adapter_reference_value(value: &Json, context: &str) -> Result<Value, AdapterError> {
     let kind = string(member(value, context, "kind")?, context)?;
     match kind.as_str() {
         "literal" => {
             object(value, context, &["kind", "literal"])?;
-            let literal = member(value, context, "literal")?;
-            let literal_type = string(member(literal, context, "type")?, context)?;
-            match literal_type.as_str() {
-                "int" => {
-                    object(literal, context, &["type", "value"])?;
-                    integer(member(literal, context, "value")?, context).map(Value::Int)
-                }
-                "bool" => {
-                    object(literal, context, &["type", "value"])?;
-                    match member(literal, context, "value")? {
-                        Json::Bool(flag) => Ok(Value::Bool(*flag)),
-                        _ => Err(AdapterError::field(
-                            "invalid-request",
-                            context,
-                            "expected boolean",
-                        )),
-                    }
-                }
-                "seq-int" => {
-                    object(literal, context, &["type", "value"])?;
-                    let Json::Array(items) = member(literal, context, "value")? else {
-                        return Err(AdapterError::field(
-                            "invalid-request",
-                            context,
-                            "expected array",
-                        ));
-                    };
-                    let mut bytes = Vec::new();
-                    for item in items {
-                        let number = integer(item, context)?;
-                        bytes.extend_from_slice(&number.to_le_bytes());
-                    }
-                    Ok(Value::PrimitiveValue {
-                        tag: SEQ_INT_TAG,
-                        bytes,
-                    })
-                }
-                "seq-bool" => {
-                    object(literal, context, &["type", "value"])?;
-                    let Json::Array(items) = member(literal, context, "value")? else {
-                        return Err(AdapterError::field(
-                            "invalid-request",
-                            context,
-                            "expected array",
-                        ));
-                    };
-                    let mut bytes = Vec::new();
-                    for item in items {
-                        match item {
-                            Json::Bool(flag) => bytes.push(u8::from(*flag)),
-                            _ => {
-                                return Err(AdapterError::field(
-                                    "invalid-request",
-                                    context,
-                                    "expected boolean",
-                                ));
-                            }
-                        }
-                    }
-                    Ok(Value::PrimitiveValue {
-                        tag: SEQ_BOOL_TAG,
-                        bytes,
-                    })
-                }
-                "text" => {
-                    object(literal, context, &["type", "value"])?;
-                    adapter_text(member(literal, context, "value")?, context).map(|bytes| {
-                        Value::PrimitiveValue {
-                            tag: TEXT_TAG,
-                            bytes,
-                        }
-                    })
-                }
-                "unit" => Err(AdapterError::field(
-                    "unsupported-value",
-                    context,
-                    "the unit literal has no v0.1 target representation",
-                )),
-                _ => Err(AdapterError::field(
-                    "invalid-request",
-                    context,
-                    "unknown literal type",
-                )),
-            }
+            adapter_literal(member(value, context, "literal")?, context)
         }
         "quotation" => Err(AdapterError::field(
             "unsupported-value",

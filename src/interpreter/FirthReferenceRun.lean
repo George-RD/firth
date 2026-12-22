@@ -1,5 +1,6 @@
 import Firth.Primitives
 import agent.Firth.Agent.JsonMembers
+import agent.Firth.Agent.DataJson
 import agent.Firth.Agent.WorldJson
 import Lean.Data.Json
 
@@ -51,20 +52,8 @@ private def reqNat (context name : String) (values : List (String × Json)) : Ex
 private def usage : Json → Except String Usage
   | .str "many" => pure .many | .str "linear" => pure .linear | _ => err "invalid usage"
 
-private def literal (value : Json) : Except String Literal := do
-  let values ← object "literal" value ["type", "value"] ["type"]
-  match ← reqStr "literal" "type" values with
-  | "int" => .int <$> integer "literal.value" (← required "literal" "value" values)
-  | "bool" => .bool <$> bool "literal.value" (← required "literal" "value" values)
-  | "unit" => if (field "value" values).isSome then err "unit has value" else pure .unit
-  | "seq-int" => do
-      let items ← array "literal.value" (← required "literal" "value" values)
-      .intSeq <$> items.mapM (integer "literal.value[]")
-  | "seq-bool" => do
-      let items ← array "literal.value" (← required "literal" "value" values)
-      .boolSeq <$> items.mapM (bool "literal.value[]")
-  | "text" => .text <$> Firth.Agent.decodeTextJson "literal.value" (← required "literal" "value" values)
-  | kind => err s!"unsupported literal type {kind}"
+private def literal (value : Json) : Except String Literal :=
+  Firth.Agent.decodeLiteral "literal" value
 
 mutual
   /-- Decodes the canonical JSON encoding of a kernel program.
@@ -154,14 +143,10 @@ private def decodeDictionary (value : Json) : Except String (Dictionary × List 
 target does (the compiler's `firth.compile.unsupported-literal` and the target
 request check in `TargetRun.lean`), so no run starts from a value no VM run can
 hold (`dec.int64-arithmetic`). -/
-private def validateLiteral : Literal → Except String Unit
-  | .int value => check value
-  | .intSeq values => values.forM check
-  | .bool _ | .unit | .boolSeq _ | .text _ => pure ()
-where
-  check (value : Int) : Except String Unit :=
-    if Firth.Logic.InInt64 value then pure ()
-    else err s!"literal {value}: integer outside the signed 64-bit range"
+private def validateLiteral (literal : Literal) : Except String Unit :=
+  match literal.firstOutOfRange with
+  | none => pure ()
+  | some value => err s!"literal {value}: integer outside the signed 64-bit range"
 
 /- What `decodeRequest` requires of every program and value it runs, at any
 quotation depth: words and primitives exist, and integers are in range. -/
@@ -196,7 +181,7 @@ private def decodeRequest (value : Json) : Except String Request := do
     ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel"]
   let requestId ← nonempty "request_id" =<< reqStr "request" "request_id" values
   let version ← reqStr "request" "gamma_version" values
-  if version != "0.13" then err "unsupported gamma version"
+  if version != "0.14" then err "unsupported gamma version"
   let kernel ← object "checked_kernel" (← required "request" "checked_kernel" values)
     ["checking_state", "proof_state", "gamma_version", "program"]
     ["checking_state", "proof_state", "gamma_version", "program"]
@@ -232,8 +217,9 @@ private def decodeRequest (value : Json) : Except String Request := do
   let fuel ← reqNat "request" "fuel" values
   pure { requestId, program := body, stack := initialStack, dictionary, gamma := Firth.Logic.int64Gamma, fuel }
 
+/-- One recorded step: the stack before it, and its charge. -/
 private structure TraceEntry where
-  config : Config
+  stack : Stack
   cost : Nat
 private structure Execution where
   status : String
@@ -272,7 +258,7 @@ private def execute (request : Request) : Execution :=
     | .stepped next charge => match fuel with
       | 0 => exhausted ()
       | fuel + 1 =>
-        let trace := if steps < traceLimit then { config, cost := charge } :: trace else trace
+        let trace := if steps < traceLimit then { stack := config.stack, cost := charge } :: trace else trace
         go fuel next trace (steps + 1) (cost + charge)
   go request.fuel { stack := request.stack, program := request.program } [] 0 0
 
@@ -280,19 +266,16 @@ private def quote (value : String) : String := (Json.str value).compress
 private def obj (values : List (String × String)) : String := "{" ++ String.intercalate "," (values.map fun (key, value) => quote key ++ ":" ++ value) ++ "}"
 private def arr (values : List String) : String := "[" ++ String.intercalate "," values ++ "]"
 private def number (value : Nat) : String := toString value
-/- `states` is false in a trace, where a `World` is shown without its state:
-the state holds the whole input and output, and a trace has a stack for every
-step. -/
 mutual
-  private def programJson (states : Bool) : Program → String
+  private def programJson : Program → String
     | .empty => arr []
-    | .cons head tail => arr (atomJson states head :: atomsJson states tail)
-  private def atomsJson (states : Bool) : Program → List String
-    | .empty => [] | .cons head tail => atomJson states head :: atomsJson states tail
-  private def atomJson (states : Bool) : Atom → String
-    | .lit value => obj [("kind", quote "lit"), ("value", literalJson value)]
-    | .push value => obj [("kind", quote "push"), ("value", valueJson states value)]
-    | .quotation body => obj [("kind", quote "quotation"), ("body", programJson states body)]
+    | .cons head tail => arr (atomJson head :: atomsJson tail)
+  private def atomsJson : Program → List String
+    | .empty => [] | .cons head tail => atomJson head :: atomsJson tail
+  private def atomJson : Atom → String
+    | .lit value => obj [("kind", quote "lit"), ("value", (Firth.Agent.literalJson value).compress)]
+    | .push value => obj [("kind", quote "push"), ("value", valueJson value)]
+    | .quotation body => obj [("kind", quote "quotation"), ("body", programJson body)]
     | .dup => obj [("kind", quote "dup")] | .drop => obj [("kind", quote "drop")] | .swap => obj [("kind", quote "swap")]
     | .pick depth => obj [("kind", quote "pick"), ("depth", number depth)]
     | .roll depth => obj [("kind", quote "roll"), ("depth", number depth)]
@@ -300,29 +283,28 @@ mutual
     | .quote => obj [("kind", quote "quote")] | .ifThenElse => obj [("kind", quote "if")]
     | .word name => obj [("kind", quote "word"), ("name", quote name)]
     | .prim key => obj [("kind", quote "prim"), ("name", quote key.render)]
-  private def literalJson : Literal → String
-    | .int value => obj [("type", quote "int"), ("value", toString value)]
-    | .bool value => obj [("type", quote "bool"), ("value", if value then "true" else "false")]
-    | .unit => obj [("type", quote "unit")]
-    | .intSeq values => obj [("type", quote "seq-int"), ("value", arr (values.map toString))]
-    | .boolSeq values => obj [("type", quote "seq-bool"),
-        ("value", arr (values.map fun value => if value then "true" else "false"))]
-    | .text bytes => obj [("type", quote "text"), ("value", (Firth.Agent.textJson bytes).compress)]
-  private def valueJson (states : Bool) : Value → String
-    | .literal value => obj [("kind", quote "literal"), ("literal", literalJson value)]
-    | .quotation body usage => obj [("kind", quote "quotation"), ("body", programJson states body),
+  private def valueJson : Value → String
+    | .literal value => obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson value).compress)]
+    | .quotation body usage => obj [("kind", quote "quotation"), ("body", programJson body),
         ("usage", quote (match usage with | .many => "many" | .linear => "linear"))]
-    | .world state => obj (("kind", quote "world") ::
-        if states then [("state", (Firth.Agent.worldJson state).compress)] else [])
+    | .world state => obj [("kind", quote "world"), ("state", (Firth.Agent.worldJson state).compress)]
 end
-private def stackJson (states : Bool) (stack : Stack) : String :=
-  arr (stack.reverse.map (valueJson states))
+private def stackJson (stack : Stack) : String := arr (stack.reverse.map valueJson)
+/-- A value as a trace event shows it. A quotation is without its body and a
+`World` without its state, since an event is written for every step and would
+repeat them each time. No reader of a trace compares a quotation's body, and
+the final stack and `world_observation` give both whole. A literal is whole:
+the comparison with the VM's trace reads it. -/
+private def traceValueJson : Value → String
+  | .literal value => valueJson (.literal value)
+  | .quotation _ _ => obj [("kind", quote "quotation")]
+  | .world _ => obj [("kind", quote "world")]
 private def traceJson (trace : List TraceEntry) : String :=
   arr ((trace.zip (List.range trace.length)).map (fun item =>
     let traceEntry := item.1
     let index := item.2
-    obj [("index", number index), ("stack", stackJson false traceEntry.config.stack),
-      ("program", programJson false traceEntry.config.program), ("cost", number traceEntry.cost)]))
+    obj [("index", number index), ("stack", arr (traceEntry.stack.reverse.map traceValueJson)),
+      ("cost", number traceEntry.cost)]))
 /-- The state of every World the configuration still holds, on the stack or
 captured. A run holds at most the one it started with. -/
 private def worldObservationJson (config : Config) : String :=
@@ -330,7 +312,7 @@ private def worldObservationJson (config : Config) : String :=
     fun state => (Firth.Agent.worldJson state).compress))]
 private def output (request : Request) (execution : Execution) : String := obj [
   ("request_id", quote request.requestId), ("status", quote execution.status),
-  ("stack", stackJson true execution.config.stack), ("trace", traceJson execution.trace),
+  ("stack", stackJson execution.config.stack), ("trace", traceJson execution.trace),
   ("cost", obj [("steps", number execution.steps), ("total", number execution.cost)]),
   ("trap", match execution.trap with | none => "null" | some value => quote value),
   ("world_observation", worldObservationJson execution.config)]

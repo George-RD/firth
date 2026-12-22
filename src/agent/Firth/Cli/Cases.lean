@@ -70,8 +70,9 @@ for bytes that are not UTF-8. The outcome is one of:
 
 Unknown and duplicate members are refused, as is a case with no expected
 outcome or with two, a number with a fraction or an exponent, a stack or
-expected stack that is not booleans, signed 64-bit integers, arrays of one of
-those, strings or `{"bytes": [...]}` (a Text), and a file over 1 MiB. Each of these makes the whole file malformed, so
+expected stack that is not booleans, signed 64-bit integers, strings,
+`{"bytes": [...]}` (a Text), `null` (the value of Unit) or arrays of values of
+one type, arrays among them, and a file over 1 MiB. Each of these makes the whole file malformed, so
 no case runs. The earlier suite format `firth.tests.v1` (`source`,
 and cases with `name`, `entry`, `stack`, `expected_stack`) is read too, each
 case meaning `expect`.
@@ -151,7 +152,7 @@ private def onlyMembers (label : String) (value : Json) (allowed : List String) 
     if !allowed.contains name then fail s!"{label}: unknown member `{name}`"
 
 private def noWorld : Firth.World.State :=
-  { stdin := [], args := [], files := [], stdout := [], stderr := [] }
+  { stdin := [], args := [], files := [], stdout := .ofBytes [], stderr := .ofBytes [] }
 
 /-- `value` with each member of `defaults` it leaves out, and nothing outside
 `allowed`. -/

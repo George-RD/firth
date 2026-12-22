@@ -28,7 +28,7 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--root", type=Path, help="source root for imports (default: the source's directory)")
     run.add_argument("--stdlib", type=Path, help="the standard library, for `std:` imports (default: this checkout's stdlib)")
     run.add_argument("--entry", required=True, help="source word name, for example main or app.main")
-    run.add_argument("--stack", default="[]", help="JSON array, bottom to top, of integers, booleans, arrays of either, and strings (or {\"bytes\": [...]}) for Text")
+    run.add_argument("--stack", default="[]", help="JSON array, bottom to top, of integers, booleans, strings (or {\"bytes\": [...]}) for Text, null for Unit, and arrays of values of one type, arrays among them")
     run.add_argument("--fuel", type=int, default=gate.FUEL,
                      help=f"finite step budget, 0 to {gate.MAX_FUEL}")
     test = commands.add_parser("test", help="compare saved input/output cases on both hosts")
@@ -45,18 +45,18 @@ def parse_stack(text: str) -> list:
     cannot represent as a bounded portable input, including nesting deep
     enough to exhaust the decoder's recursion."""
     try:
-        return json.loads(text)
+        return json.loads(text, object_pairs_hook=lambda pairs: unique_members(pairs, "stack"))
     except (ValueError, RecursionError) as error:
         gate.fail(f"stack: not an accepted JSON array ({type(error).__name__})")
     raise AssertionError("unreachable")
 
 
-def suite_object(pairs: list[tuple[str, object]]) -> dict:
+def unique_members(pairs: list[tuple[str, object]], label: str = "suite") -> dict:
     """Reject ambiguous JSON rather than accepting its last duplicate member."""
     result = {}
     for key, value in pairs:
         if key in result:
-            gate.fail(f"suite: duplicate JSON member {key!r}")
+            gate.fail(f"{label}: duplicate JSON member {key!r}")
         result[key] = value
     return result
 
@@ -77,7 +77,7 @@ def load_suite(path: Path) -> tuple[Path, list[dict]]:
     if len(raw) > MAX_SUITE_BYTES:
         gate.fail(f"suite: exceeds {MAX_SUITE_BYTES} bytes")
     try:
-        suite = json.loads(raw.decode("utf-8"), object_pairs_hook=suite_object,
+        suite = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_members,
                            parse_constant=suite_constant)
     except (ValueError, RecursionError) as error:
         gate.fail(f"suite: invalid JSON ({type(error).__name__})")
@@ -194,7 +194,7 @@ def test_suite(path: Path, fuel: int, root: Path | None = None, stdlib: Path | N
                     workspace, stack=case["stack"], fuel=fuel,
                 )
                 gate.validate_portable_stack(observation["stack"], f"case {index} result")
-                result.update(stack=[value["literal"]["value"] for value in observation["stack"]],
+                result.update(stack=gate.plain_values(observation["stack"]),
                               kernel_cost=observation["kernel_cost"],
                               vm_cost=observation["cost"],
                               trace_comparison=observation["trace_comparison"])
@@ -250,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
                     workspace, stack=stack, fuel=args.fuel,
                 )
                 gate.validate_portable_stack(observation["stack"], "result")
-                values = [value["literal"]["value"] for value in observation["stack"]]
+                values = gate.plain_values(observation["stack"])
                 result = {"status": "success", "command": "run", "entry": observation["entry"],
                           "stack": values, "words": observation["words"], "fuel": observation["fuel"],
                           "kernel_cost": observation["kernel_cost"], "vm_cost": observation["cost"],

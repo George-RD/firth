@@ -78,7 +78,7 @@ private def elaborateRequest (root : Source) (files : List Source) : String :=
   "{\"request_id\":\"r1\",\"source_path\":" ++ (Lean.Json.str root.path).compress
     ++ ",\"source_text\":" ++ (Lean.Json.str root.text).compress
     ++ ",\"files\":[" ++ ",".intercalate (files.map file) ++ "]"
-    ++ ",\"language_version\":\"0.1\",\"gamma_version\":\"0.13\"}"
+    ++ ",\"language_version\":\"0.1\",\"gamma_version\":\"0.14\"}"
 
 private def elaborateJson (root : Source) (files : List Source) : IO (List (String × Lean.Json)) := do
   match Firth.Agent.Elaborate.runRequest (elaborateRequest root files) with
@@ -103,7 +103,7 @@ private def compileWith (root : Source) (files boundFiles : List Source) (entry 
   let request := "{\"request_id\":\"r1\",\"entry\":" ++ (Lean.Json.str entry).compress
     ++ ",\"checked_words\":" ++ (← member elaboration "checked_words").compress
     ++ ",\"erased_word_types\":" ++ (← member elaboration "erased_word_types").compress
-    ++ ",\"gamma_version\":\"0.13\",\"target_version\":\"0.1\",\"source\":{\"source_path\":"
+    ++ ",\"gamma_version\":\"0.14\",\"target_version\":\"0.1\",\"source\":{\"source_path\":"
     ++ (Lean.Json.str root.path).compress ++ ",\"source_text\":" ++ (Lean.Json.str root.text).compress
     ++ ",\"files\":[" ++ ",".intercalate (boundFiles.map file) ++ "],\"language_version\":\"0.1\"}}"
   match Firth.Compiler.Compile.runRequest request with

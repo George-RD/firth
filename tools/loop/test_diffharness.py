@@ -80,7 +80,7 @@ class GenerationTests(unittest.TestCase):
     def test_invalid_recipes_are_refused(self):
         recipe = h.generate(0, 0).payload()
         mutations = ({"extra": "x"}, {"flag": 1}, {"value": False}, {"unused": 1},
-                     {"prefix": [2**63]}, {"prefix": [None]}, {"prefix": [1] * 5},
+                     {"prefix": [2**63]}, {"prefix": [[1, True]]}, {"prefix": [1] * 5},
                      {"steps": {}}, {"steps": [{"op": "eval", "a": 0, "b": 0, "flag": False}]},
                      {"steps": [{"op": [], "a": 0, "b": 0, "flag": False}]},
                      {"steps": [{"op": "add", "a": True, "b": 0, "flag": False}]},
@@ -92,9 +92,8 @@ class GenerationTests(unittest.TestCase):
                 h.Case.from_payload({**recipe, **mutation})
 
 
-def reference_event(index, stack, cost=1, next_primitive=None):
-    program = [] if next_primitive is None else [{"kind": "prim", "name": next_primitive}]
-    return {"index": index, "stack": stack, "program": program, "cost": cost}
+def reference_event(index, stack, cost=1):
+    return {"index": index, "stack": stack, "cost": cost}
 
 
 def target_event(index, stack, kernel_cost=1):
@@ -117,7 +116,7 @@ def judged(case, reference_side, target_side, faulting="+"):
         target.update(trace=[target_event(0, h.encode(target_side[1]))],
                       cost={"total": 1, "kernel": 1, "steps": 1})
         if reference_side[0] == "success":
-            reference.update(trace=[reference_event(0, h.encode(target_side[1]), next_primitive=faulting)],
+            reference.update(trace=[reference_event(0, h.encode(target_side[1]))],
                              cost={"total": 1, "steps": 1})
     result = h.compare(reference, target, 4096)
     return result.kind, h.judge(case, reference, target, result).kind
@@ -352,7 +351,7 @@ class ComparisonTests(unittest.TestCase):
         reference, target = observations()
         reference["stack"] = [{"kind": "literal", "literal": {"type": "int", "value": h.MAX_INT + 1}}]
         operands = h.encode([h.MAX_INT, 1])
-        reference.update(trace=[reference_event(0, operands, next_primitive="+")], cost={"total": 1, "steps": 1})
+        reference.update(trace=[reference_event(0, operands)], cost={"total": 1, "steps": 1})
         target.update(status="trap", trap="primitive-fault", stack=operands, trace=[target_event(0, operands)],
                       cost={"total": 1, "kernel": 1, "steps": 1})
         self.assertEqual(h.compare(reference, target, 8).kind, "trap-mismatch")
@@ -447,7 +446,7 @@ class ComparisonTests(unittest.TestCase):
         case = case_of(h.MAX_INT, h.Step("div", 1), h.Step("add", 1))
         self.assertEqual(h.expected(case), ("trap", [h.MAX_INT, 1]))
         reference_trace = [reference_event(0, []), reference_event(1, top),
-                           reference_event(2, both, next_primitive="div"), reference_event(3, top)]
+                           reference_event(2, both), reference_event(3, top)]
 
         def overflowed(target_trace):
             reference, target = observations()
@@ -467,9 +466,9 @@ class ComparisonTests(unittest.TestCase):
     def test_per_event_trace_differences_have_their_own_failure_class(self):
         one, two = h.gate.initial_values([1, 2])
         reference, target = observations()
-        reference["trace"] = [{"index": 0, "stack": [], "program": [], "cost": 1},
-                              {"index": 1, "stack": [one], "program": [], "cost": 1},
-                              {"index": 2, "stack": [], "program": [], "cost": 1}]
+        reference["trace"] = [{"index": 0, "stack": [], "cost": 1},
+                              {"index": 1, "stack": [one], "cost": 1},
+                              {"index": 2, "stack": [], "cost": 1}]
         target["trace"] = [{"index": 0, "word": "main", "pc": 0, "stack": [], "cost": 1, "kernel_cost": 1,
                             "image_version": 1, "frames": []},
                            {"index": 1, "word": "main", "pc": 1, "stack": [two], "cost": 1, "kernel_cost": 1,
@@ -595,7 +594,7 @@ else:
     if sys.argv[2]=="malformed": response.pop("stack")
   elif sys.argv[2]=="trap":
     # The reference runs on through the step at which the VM faults.
-    response.update(cost={"total":1,"steps":1},trace=[{"index":0,"stack":stack,"program":[],"cost":1}])
+    response.update(cost={"total":1,"steps":1},trace=[{"index":0,"stack":stack,"cost":1}])
 print(json.dumps(response))
 ''', encoding="utf-8")
         return {stage: (sys.executable, "-S", str(path), stage, target_mode, compiler_mode, elaborate_mode)

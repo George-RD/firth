@@ -231,7 +231,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `literal-sum`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "86da74cfaba60da5bed303d411c6098733ff7582ec5c664d0ec6f48b8476a642"
+def bodyDigest : String := "6698c9ceae8790f258567a8ec783fcbd44968a38a6caab223c1b47724dcec721"
 
 /-- The erased word type the image records for `literal-sum`. -/
 def erasedType : String := "(forallρ;ρ--ρ,v0:Int^many)"
@@ -249,7 +249,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `literal-mask`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "10c2a85eaf952117dd5ce924dd1b858587ab836f1e4f26f32eed2641cf2ee697"
+def bodyDigest : String := "4c150d09ceeb59d029eeb7116cd89f1b751177fd67cc2a09dd27242e7e621d79"
 
 /-- The erased word type the image records for `literal-mask`. -/
 def erasedType : String := "(forallρ;ρ--ρ,v0:SeqBool^many)"

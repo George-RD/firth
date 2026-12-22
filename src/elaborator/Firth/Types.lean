@@ -323,7 +323,7 @@ partial def dataType? : AType → Option Firth.Interpreter.DataType
       | "Unit", [] => some .unit
       | "Text", [] => some .text
       | "Seq", [element] => some (.seq element)
-      | name, args => if reservedTypeNames.contains name then none else some (.declared name args)
+      | name, args => if reservedTypeNames.contains name then none else some (.application name args)
   | _ => none
 
 /-- The spelling of a type in the name of an instance of a generic word

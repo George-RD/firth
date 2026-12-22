@@ -1,4 +1,5 @@
 import compiler.Firth.Compile
+import compiler.Firth.TargetRun
 
 namespace Firth.CompilerTest
 
@@ -47,13 +48,13 @@ private def request (name program : String) (type : String := scheme intOutput) 
   "{\"request_id\":\"r1\",\"checked_words\":[{\"name\":\"" ++ name
     ++ "\",\"checking_state\":\"checked\",\"proof_state\":\"available\",\"program\":" ++ program
     ++ "}],\"erased_word_types\":[{\"word\":\"" ++ name ++ "\",\"type\":" ++ type
-    ++ "}],\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"
+    ++ "}],\"gamma_version\":\"0.14\",\"target_version\":\"0.1\"}"
 
 /-- A source-bound request for a single word named `main`, whose kernel body
 and type must match the re-elaboration of `source`. -/
 private def sourceRequest (source program : String) (type : String := scheme intOutput) : String :=
-  (request "main" program type).replace "\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"
-    ("\"gamma_version\":\"0.13\",\"target_version\":\"0.1\",\"source\":{\"source_path\":\"test.firth\","
+  (request "main" program type).replace "\"gamma_version\":\"0.14\",\"target_version\":\"0.1\"}"
+    ("\"gamma_version\":\"0.14\",\"target_version\":\"0.1\",\"source\":{\"source_path\":\"test.firth\","
       ++ "\"source_text\":" ++ (Lean.Json.str source).compress ++ ",\"language_version\":\"0.1\"}}")
 
 /-- Inserts a `spans` member into the single checked word of a request. -/
@@ -109,7 +110,7 @@ private def encodingWitnesses : IO Unit := do
   -- The state is the model's; the image format has the marker alone.
   expectEqual "world tag" "05" (Digest.toHex (Target.canonicalValue (.world default)))
   expectEqual "world tag, whatever the state" "05" (Digest.toHex (Target.canonicalValue
-    (.world { stdin := [104], args := [[97]], files := [], stdout := [98], stderr := [99] })))
+    (.world { stdin := [104], args := [[97]], files := [], stdout := .ofBytes [98], stderr := .ofBytes [99] })))
   expectEqual "quotation then call" "0201010000120006"
     (Digest.toHex (Target.canonicalCode [.pushQuote [.pushLiteral (.int 9)] [] [], .call]))
   -- §7 order: code, capture count, consumed bitmap, then each capture.
@@ -172,7 +173,7 @@ private def imageBounds : IO Unit := do
         ++ (if index == 0 then first ++ ",{\"kind\":\"drop\"}," else "") ++ literal 1 ++ "]}"
     let types := names.map fun name => "{\"word\":\"" ++ name ++ "\",\"type\":" ++ scheme intOutput ++ "}"
     "{\"request_id\":\"r1\",\"checked_words\":[" ++ ",".intercalate words ++ "],\"erased_word_types\":["
-      ++ ",".intercalate types ++ "],\"entry\":\"w0\",\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"
+      ++ ",".intercalate types ++ "],\"entry\":\"w0\",\"gamma_version\":\"0.14\",\"target_version\":\"0.1\"}"
   let text (length : Nat) := "{\"kind\":\"lit\",\"value\":{\"type\":\"text\",\"value\":\"" ++ "".pushn 'a' length ++ "\"}}"
   expectContains "4097 words are refused" (programOf 4097 (literal 1))
     "the program has 4097 words once compiled, and an image holds at most 4096"
@@ -306,7 +307,7 @@ private def entrySelectionTests : IO Unit := do
     (if reverse then helperWord ++ "," ++ mainWord else mainWord ++ "," ++ helperWord) ++
     "],\"erased_word_types\":[{\"word\":\"main\",\"type\":" ++ scheme intOutput ++
     "},{\"word\":\"helper-word\",\"type\":" ++ scheme intOutput ++
-    "}],\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"
+    "}],\"gamma_version\":\"0.14\",\"target_version\":\"0.1\"}"
   for reverse in [false, true] do
     expectContains "explicit entry is independent of source order" (multi reverse)
       "\"entry\":\"main\""
@@ -360,6 +361,87 @@ private def directAdmissionTests : IO Unit := do
   match Lowering.compileWords [naming (.io .writeOut) [text] [world]] with
   | .error (.checkingFailed "keyed" _) => pure ()
   | _ => fail "an I/O key without its World compiled"
+  match Lowering.compileWords [naming (.eq .text) [text, text] [.base "Bool" .many]] with
+  | .ok [_] => pure ()
+  | _ => fail "a primitive with a source name did not compile"
+  -- So does one of a family at a type no source name covers.
+  let int : WordType.ValueType := .base "Int" .many
+  match Lowering.compileWords [naming (.seq .at .text) [.base "Seq Text" .many, int] [text]] with
+  | .error (.invalidWordType "keyed" _) => pure ()  -- `PR-7` gives word types these names
+  | _ => fail "a word type that holds a Seq Text has a target spelling: test the compile here"
+  let rows : Firth.Interpreter.Literal := .seq (.seq .int) [.intSeq [1, 2], .intSeq [3]]
+  let inside (atoms : List Firth.Interpreter.Atom) (output : WordType.ValueType) : Lowering.CheckedWord :=
+    { name := "inside", scheme := { rowVariables := [], input := .mk none [], output := .mk none [output] }
+      program := atoms.foldr .cons .empty }
+  let row : List Firth.Interpreter.Atom := [.lit rows, .lit (.int 1), .prim (.seq .at (.seq .int))]
+  match Lowering.compileWords [inside row (.base "Seq Int" .many)] with
+  | .ok [_] => pure ()
+  | .error error => fail s!"a nested sequence did not compile: {repr error}"
+  | .ok _ => fail "a nested sequence did not compile to one word"
+  -- The recheck knows the element type: a row is no text and no integer.
+  for wrong in [text, int] do
+    match Lowering.compileWords [inside row wrong] with
+    | .error (.checkingFailed "inside" _) => pure ()
+    | _ => fail "the recheck took a row for another type"
+  -- A type the VM could not read back is refused by name, at the first depth
+  -- past its bound: 32 for a primitive's, 33 for a literal's.
+  let nested (depth : Nat) : Firth.Interpreter.DataType :=
+    (List.replicate depth ()).foldl (fun type _ => .seq type) .int
+  let depthOf (atom : Firth.Interpreter.Atom) := match Lowering.compileWords [inside [atom, .drop, .lit (.int 0)] int] with
+    | .ok _ => "ok"
+    | .error error => error.code
+  for (atom, expected) in [
+      (Firth.Interpreter.Atom.prim (.seq .empty (nested 32)), "ok"),
+      (.prim (.seq .empty (nested 33)), "firth.compile.type-too-deep"),
+      (.lit (.seq (nested 32) []), "ok"),
+      (.lit (.seq (nested 33) []), "firth.compile.type-too-deep")] do
+    if depthOf atom != expected then fail s!"expected {expected}, got {depthOf atom}"
+  -- A request says so too, at the first depth past either bound and far past
+  -- it, whatever else is wrong with it.
+  let spelled (depth : Nat) := "".pushn '(' depth |>.replace "(" "Seq(" |> (· ++ "Text" ++ "".pushn ')' depth)
+  let dropped (atom : String) := request "deep" ("[" ++ atom ++ ",{\"kind\":\"drop\"}," ++ literal 0 ++ "]")
+  let key (depth : Nat) := "{\"kind\":\"prim\",\"name\":\"seq.empty[" ++ spelled depth ++ "]\"}"
+  let empty (depth : Nat) :=
+    "{\"kind\":\"lit\",\"value\":{\"type\":\"seq\",\"element\":\"" ++ spelled depth ++ "\",\"value\":[]}}"
+  for (name, atom) in [("a key", key), ("a literal", empty)] do
+    expectContains s!"{name} at the deepest type compiles" (dropped (atom 32)) "\"status\":\"success\""
+    for depth in [33, 5000] do
+      for (place, input) in [("", dropped (atom depth)),
+          (" in a quotation", dropped (quotation (atom depth)))] do
+        expectContains s!"{name}{place} at a type {depth} deep" input
+          "\"compile_error\":{\"code\":\"firth.compile.type-too-deep\",\"word\":\"deep\","
+  -- Depth is the report only where nothing else is wrong with the spelling, and
+  -- only once the request's envelope is right.
+  for name in ["seq.zap[" ++ spelled 40 ++ "]", "eq[" ++ "".pushn '(' 40 ++ "]", "eq[" ++ spelled 40] do
+    expectContains s!"{name}" (dropped ("{\"kind\":\"prim\",\"name\":\"" ++ name ++ "\"}"))
+      "\"code\":\"firth.compile.unknown-primitive\""
+  for (member, wrong, message) in [
+      ("\"gamma_version\":\"0.14\"", "\"gamma_version\":\"0.13\"", "request: unsupported gamma version"),
+      ("\"target_version\":\"0.1\"", "\"target_version\":\"0.2\"", "request: unsupported target version"),
+      ("\"gamma_version\"", "\"other\":0,\"gamma_version\"", "unknown member")] do
+    match Compile.runRequest ((dropped (key 40)).replace member wrong) with
+    | .ok output => fail s!"a too deep key hid a wrong envelope ({wrong}): {output}"
+    | .error error => if !error.contains message then fail s!"expected {message}, got {error}"
+
+/-- The target runner takes no value the VM would refuse. -/
+private def targetValueTests : IO Unit := do
+  let compiled ← IO.ofExcept (Compile.runRequest (request "main" ("[" ++ literal 0 ++ "]")) >>= Lean.Json.parse)
+  let program ← IO.ofExcept (compiled.getObjVal? "target_program")
+  let run (value : String) := TargetRun.runRequest
+    ("{\"request_id\":\"r\",\"target_program\":" ++ program.compress
+      ++ ",\"initial_stack\":[{\"kind\":\"literal\",\"literal\":" ++ value ++ "}],"
+      ++ "\"image\":{\"image_version\":1,\"gamma_version\":14},\"gamma_version\":\"0.14\",\"fuel\":10}")
+  let seq (element value : String) :=
+    "{\"type\":\"seq\",\"element\":\"" ++ element ++ "\",\"value\":" ++ value ++ "}"
+  match run (seq "Text" "[]") with
+  | .ok _ => pure ()
+  | .error error => fail s!"an empty sequence of texts was refused: {error}"
+  for (element, value) in [("@R", "[]"), ("Seq(@R)", "[[]]")] do
+    match run (seq element value) with
+    | .ok output => fail s!"a starting sequence of {element} ran: {output}"
+    | .error error =>
+        if !error.contains s!"{element} has a type that is not declared" then
+          fail s!"a starting sequence of {element} was refused for {error}"
 
 /-- Debug metadata reaches every nesting level, and source spans travel with
 it only when a source is bound. -/
@@ -435,6 +517,7 @@ def main : IO Unit := do
   directAdmissionTests
   debugLocationTests
   targetBoundTests
+  targetValueTests
 
   expectContains "literal compiles" (request "literal-int" ("[" ++ literal 42 ++ "]"))
     "\"status\":\"success\""
@@ -461,10 +544,15 @@ def main : IO Unit := do
   expectContains "i64 max literal compiles"
     (request "max" ("[" ++ literal 9223372036854775807 ++ "]")) "\"status\":\"success\""
 
+  expectContains "a unit literal compiles"
+    (request "u" ("[{\"kind\":\"lit\",\"value\":{\"type\":\"unit\"}},{\"kind\":\"drop\"}," ++ literal 0 ++ "]"))
+    "\"status\":\"success\""
+
   -- Fail-closed cases. Each is reported as a structured compile failure, not
   -- as a target program that would run.
-  expectContains "unit literal has no target value"
-    (request "u" "[{\"kind\":\"lit\",\"value\":{\"type\":\"unit\"}}]")
+  expectContains "a row with an integer above i64 max is refused"
+    (request "row" ("[{\"kind\":\"lit\",\"value\":{\"type\":\"seq\",\"element\":\"Seq(Int)\","
+      ++ "\"value\":[[],[1,9223372036854775808]]}},{\"kind\":\"drop\"}," ++ literal 0 ++ "]"))
     "firth.compile.unsupported-literal"
   expectContains "nat literal above i64 max is refused"
     (request "big" ("[" ++ literal 9223372036854775808 ++ "]"))
@@ -489,34 +577,34 @@ def main : IO Unit := do
   expectError "malformed JSON" "{"
   expectError "duplicate JSON member"
     "{\"request_id\":\"r1\",\"request_id\":\"r2\",\"checked_words\":[],\"erased_word_types\":[],\
-      \"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"
+      \"gamma_version\":\"0.14\",\"target_version\":\"0.1\"}"
   expectError "unchecked word"
     ("{\"request_id\":\"r1\",\"checked_words\":[{\"name\":\"w\",\"checking_state\":\"unchecked\",\
       \"proof_state\":\"available\",\"program\":[]}],\"erased_word_types\":[{\"word\":\"w\",\"type\":"
       ++ scheme "{\"row\":null,\"items\":[]}"
-      ++ "}],\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}")
+      ++ "}],\"gamma_version\":\"0.14\",\"target_version\":\"0.1\"}")
   expectError "unavailable proof"
     ("{\"request_id\":\"r1\",\"checked_words\":[{\"name\":\"w\",\"checking_state\":\"checked\",\
       \"proof_state\":\"deferred\",\"program\":[]}],\"erased_word_types\":[{\"word\":\"w\",\"type\":"
       ++ scheme "{\"row\":null,\"items\":[]}"
-      ++ "}],\"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}")
-  for version in ["0.10", "0.11", "0.12", "0.14"] do
+      ++ "}],\"gamma_version\":\"0.14\",\"target_version\":\"0.1\"}")
+  for version in ["0.10", "0.11", "0.12", "0.13", "0.15"] do
     expectRefused s!"unsupported gamma version {version}"
       ("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],\"gamma_version\":\""
         ++ version ++ "\",\"target_version\":\"0.1\"}")
       "request: unsupported gamma version"
   expectRefused "unsupported target version"
     (("{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],"
-      ++ "\"gamma_version\":\"0.13\",\"target_version\":\"0.2\"}"))
+      ++ "\"gamma_version\":\"0.14\",\"target_version\":\"0.2\"}"))
     "request: unsupported target version"
   expectError "empty request id"
     ((request "w" "[]" (scheme "{\"row\":null,\"items\":[]}")).replace "\"r1\"" "\"\"")
   expectError "unknown request member"
     ((request "w" "[]" (scheme "{\"row\":null,\"items\":[]}")).replace
-      "\"gamma_version\":\"0.13\"" "\"extra\":1,\"gamma_version\":\"0.13\"")
+      "\"gamma_version\":\"0.14\"" "\"extra\":1,\"gamma_version\":\"0.14\"")
   expectError "no checked words"
     "{\"request_id\":\"r1\",\"checked_words\":[],\"erased_word_types\":[],\
-      \"gamma_version\":\"0.13\",\"target_version\":\"0.1\"}"
+      \"gamma_version\":\"0.14\",\"target_version\":\"0.1\"}"
   expectError "erased word type missing for a checked word"
     ((request "w" "[]" (scheme "{\"row\":null,\"items\":[]}")).replace "\"word\":\"w\"" "\"word\":\"other\"")
   expectError "unknown atom kind"

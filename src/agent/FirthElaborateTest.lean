@@ -30,7 +30,7 @@ so a test can hold a real multi-line definition. -/
 private def request (source : String) : String :=
   "{\"request_id\":\"r1\",\"source_path\":\"test.firth\",\"source_text\":"
     ++ (Lean.Json.str source).compress
-    ++ ",\"language_version\":\"0.1\",\"gamma_version\":\"0.13\"}"
+    ++ ",\"language_version\":\"0.1\",\"gamma_version\":\"0.14\"}"
 
 private def literalInt : String :=
   ": literal-int\n  ( -- result:Int^many )\n  42;\n"
@@ -101,7 +101,7 @@ def main : IO Unit := do
   expectMissing "no generic words, no list of them" (request increment) "\"generic_words\""
   let asking (instances : String) : String :=
     "{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\": id (forall ρ T; ρ a:T -- ρ b:T) ;\"," ++
-      "\"language_version\":\"0.1\",\"gamma_version\":\"0.13\",\"instances\":" ++ instances ++ "}"
+      "\"language_version\":\"0.1\",\"gamma_version\":\"0.14\",\"instances\":" ++ instances ++ "}"
   expectContains "an instance asked for by name" (asking "[\"id[Text]\"]") "\"word\":\"id[Text]\""
   -- Spelt otherwise, of no generic word, or with too many types.
   for bad in ["[\"id[ Text]\"]", "[\"no[Text]\"]", "[\"id[Text,Int]\"]", "[\"id\"]", "[1]", "{}",
@@ -128,7 +128,7 @@ def main : IO Unit := do
     "\"checking_state\":\"checked\",\"proof_state\":\"available\",\"program\":[]}],\"erased_word_types\":[{\"word\":\"id[Int]\",\"type\":" ++
     "{\"row_variables\":[\"ρ\"],\"input\":{\"row\":\"ρ\",\"items\":[{\"kind\":\"base\",\"name\":\"Int\",\"usage\":\"many\"}]}," ++
     "\"output\":{\"row\":\"ρ\",\"items\":[{\"kind\":\"base\",\"name\":\"Int\",\"usage\":\"many\"}]}}}]," ++
-    "\"gamma_version\":\"0.13\",\"target_version\":\"0.1\",\"source\":{\"source_path\":\"t\"," ++
+    "\"gamma_version\":\"0.14\",\"target_version\":\"0.1\",\"source\":{\"source_path\":\"t\"," ++
     "\"source_text\":\": id (forall ρ T; ρ a:T -- ρ b:T) ;\",\"language_version\":\"0.1\""
   match Firth.Compiler.Compile.runRequest (kernel ++ ",\"instances\":[\"id[Int]\"]}}") with
   | .ok output => if !output.contains "\"status\":\"success\"" then fail s!"an instance was not compiled: {output}"
@@ -141,7 +141,7 @@ def main : IO Unit := do
   -- and by `use` too, and none for a name that would call nothing.
   let asked (source : String) : String :=
     "{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":" ++ (Lean.Json.str source).compress ++
-      ",\"language_version\":\"0.1\",\"gamma_version\":\"0.13\"}"
+      ",\"language_version\":\"0.1\",\"gamma_version\":\"0.14\"}"
   let kind := ": kind ( -- r:Int ) 1;\n"
   let binds := ": a (forall ρ; ρ x:Int -- ρ r:Int) locals { kind } { kind };"
   let hides (word : String) := "\"hides\":{\"local\":\"kind\",\"word\":\"" ++ word ++ "\",\"source_path\":\"t\",\"line\":1}"
@@ -161,37 +161,37 @@ def main : IO Unit := do
   expectError "malformed JSON" "{"
   expectError "duplicate JSON member"
     "{\"request_id\":\"a\",\"request_id\":\"b\",\"source_path\":\"t\",\"source_text\":\"\",\
-      \"language_version\":\"0.1\",\"gamma_version\":\"0.13\"}"
+      \"language_version\":\"0.1\",\"gamma_version\":\"0.14\"}"
   expectError "unknown member"
     "{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\"\",\"extra\":1,\
-      \"language_version\":\"0.1\",\"gamma_version\":\"0.13\"}"
+      \"language_version\":\"0.1\",\"gamma_version\":\"0.14\"}"
   -- Every Lean adapter reads its request through the same member scanner,
   -- which refuses a `\u` escape of a lone surrogate (Lean's own decoder
   -- would read it as U+FFFD). Here the escapes are in `source_text`.
   for (name, escape) in [("high", "\\ud800"), ("low", "\\udc00"), ("high then letter", "\\ud800A")] do
     expectError s!"a lone {name} surrogate escape in the source is refused"
       ("{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\"" ++ escape ++
-        "\",\"language_version\":\"0.1\",\"gamma_version\":\"0.13\"}")
+        "\",\"language_version\":\"0.1\",\"gamma_version\":\"0.14\"}")
   -- The pair is U+1F600, the bytes 240 159 152 128, so the literal is a
   -- four-byte text.
   expectContains "an escaped surrogate pair in the source is its character"
     ("{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":" ++
       "\": smile ( -- t:Text^many ) \\\"\\ud83d\\ude00\\\" ;\"," ++
-      "\"language_version\":\"0.1\",\"gamma_version\":\"0.13\"}")
+      "\"language_version\":\"0.1\",\"gamma_version\":\"0.14\"}")
     "{\"type\":\"text\",\"value\":\"😀\"}"
   expectError "missing member"
     "{\"request_id\":\"a\",\"source_path\":\"t\",\"language_version\":\"0.1\",\
-      \"gamma_version\":\"0.13\"}"
+      \"gamma_version\":\"0.14\"}"
   expectError "empty request id"
     "{\"request_id\":\"\",\"source_path\":\"t\",\"source_text\":\"\",\
-      \"language_version\":\"0.1\",\"gamma_version\":\"0.13\"}"
+      \"language_version\":\"0.1\",\"gamma_version\":\"0.14\"}"
   expectError "empty source path"
     "{\"request_id\":\"a\",\"source_path\":\"\",\"source_text\":\"\",\
-      \"language_version\":\"0.1\",\"gamma_version\":\"0.13\"}"
+      \"language_version\":\"0.1\",\"gamma_version\":\"0.14\"}"
   expectError "unsupported language version"
     "{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\"\",\
-      \"language_version\":\"0.2\",\"gamma_version\":\"0.13\"}"
-  for version in ["0.10", "0.11", "0.12", "0.14"] do
+      \"language_version\":\"0.2\",\"gamma_version\":\"0.14\"}"
+  for version in ["0.10", "0.11", "0.12", "0.13", "0.15"] do
     match runRequest ("{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\"\",\
         \"language_version\":\"0.1\",\"gamma_version\":\"" ++ version ++ "\"}") with
     | .ok output => fail s!"gamma version {version}: accepted an invalid request\n{output}"

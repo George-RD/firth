@@ -269,10 +269,7 @@ impl IoSlot for Slot {
 
     fn as_text(&self) -> Option<&[u8]> {
         match self {
-            Slot::Value(Value::PrimitiveValue {
-                tag: TEXT_TAG,
-                bytes,
-            }) => Some(bytes),
+            Slot::Value(Value::Text(bytes)) => Some(bytes),
             _ => None,
         }
     }
@@ -286,10 +283,7 @@ impl IoSlot for Slot {
     }
 
     fn of_text(bytes: Vec<u8>) -> Self {
-        Slot::Value(Value::PrimitiveValue {
-            tag: TEXT_TAG,
-            bytes,
-        })
+        Slot::Value(Value::Text(bytes))
     }
 }
 
@@ -307,10 +301,7 @@ impl IoSlot for ProdSlot {
 
     fn as_text(&self) -> Option<&[u8]> {
         match self {
-            ProdSlot::Prim {
-                tag: TEXT_TAG,
-                bytes,
-            } => Some(bytes),
+            ProdSlot::Text(bytes) => Some(bytes),
             _ => None,
         }
     }
@@ -324,10 +315,7 @@ impl IoSlot for ProdSlot {
     }
 
     fn of_text(bytes: Vec<u8>) -> Self {
-        ProdSlot::Prim {
-            tag: TEXT_TAG,
-            bytes: Rc::new(bytes),
-        }
+        ProdSlot::Text(Rc::new(bytes))
     }
 }
 

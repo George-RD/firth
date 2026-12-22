@@ -25,8 +25,8 @@ private def expectRefused (name input needle : String) : IO Unit := do
       if error.contains needle then pure () else fail s!"{name}: refused for another reason: {error}"
 
 private def request (program stack : String) (fuel : Nat := 8) : String :=
-  "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.13\",\"program\":"
-    ++ program ++ "},\"initial_stack\":" ++ stack ++ ",\"dictionary\":{},\"gamma_version\":\"0.13\",\"fuel\":"
+  "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"0.14\",\"program\":"
+    ++ program ++ "},\"initial_stack\":" ++ stack ++ ",\"dictionary\":{},\"gamma_version\":\"0.14\",\"fuel\":"
     ++ toString fuel ++ "}"
 
 private def validRequest (program : String) (fuel : Nat := 8) : String :=
@@ -37,6 +37,28 @@ private def dictionaryRequest (program body : String) : String :=
   (validRequest program).replace "\"dictionary\":{}"
     ("\"dictionary\":{\"w\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"program\":" ++
       body ++ "}}")
+
+/-- 10,000 writes of 20 bytes to each stream: 24 ms when this was written, and 38
+seconds when a write copied all the output before it. The limit leaves room for
+a busy machine and still tells the two apart. -/
+private def outputCost : IO Unit := do
+  let line := "a line of 20 bytes.\n".toUTF8.toList
+  let writes (operation : Firth.Interpreter.IoOp)
+      (start : Firth.Interpreter.Stack) : Option Firth.Interpreter.Stack :=
+    (List.range 10000).foldl (fun stack _ => stack.bind fun s =>
+      (Firth.Interpreter.standardPrimitive (.io operation)).bind (·.delta (.literal (.text line) :: s))) (some start)
+  let before ← IO.monoMsNow
+  let some [.world world] := writes .writeOut
+      [.world { stdin := [], args := [], files := [], stdout := .ofBytes [], stderr := .ofBytes [] }]
+        >>= writes .writeErr
+    | fail "a write did not leave the World"
+  let elapsed := (← IO.monoMsNow) - before
+  if elapsed ≥ 5000 then fail s!"10,000 writes to each stream took {elapsed} ms"
+  let expected := String.join (List.replicate 10000 "a line of 20 bytes.\n")
+  let state := (Firth.Agent.worldJson world)
+  if state != Lean.Json.mkObj [("args", .arr #[]), ("files", .arr #[]), ("stdin", .str ""),
+      ("stdout", .str expected), ("stderr", .str expected)] then
+    fail "the bytes written are not the ones observed"
 
 def main : IO Unit := do
   expectContains "literal execution" (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":7}}]")
@@ -138,11 +160,11 @@ def main : IO Unit := do
   expectContains "a finished program needs no fuel" (validRequest "[]" 0) "\"status\":\"success\""
   expectError "malformed JSON" "{"
   expectError "unchecked kernel"
-    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.13\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.13\",\"fuel\":1}"
+    "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.14\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.14\",\"fuel\":1}"
   -- Gamma 0.9 ran on unbounded integers; a request for it is refused rather
   -- than run under the checked registry (`dec.int64-arithmetic`). So is one for
   -- any other registry than this one, older or newer.
-  for version in ["0.9", "0.10", "0.11", "0.12", "0.14"] do
+  for version in ["0.9", "0.10", "0.11", "0.12", "0.13", "0.15"] do
     expectRefused s!"unsupported Gamma {version}"
       ("{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"gamma_version\":\"" ++
         version ++ "\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"" ++
@@ -289,9 +311,30 @@ def main : IO Unit := do
       expectRefused s!"a World{place} in a starting quotation stated {usage}"
         (request "[{\"kind\":\"dup\"}]" ("[" ++ starting usage atom ++ "]"))
         "inside a starting quotation"
+  -- A type nobody declared has no value, and an empty sequence of it has no
+  -- item that would show it.
+  for (element, value) in [("@R", "[]"), ("Seq(@R)", "[[]]")] do
+    let absent := "{\"type\":\"seq\",\"element\":\"" ++ element ++ "\",\"value\":" ++ value ++ "}"
+    expectRefused s!"a starting sequence of {element}"
+      (request "[{\"kind\":\"drop\"}]" ("[{\"kind\":\"literal\",\"literal\":" ++ absent ++ "}]"))
+      s!"literal.element: {element} has a type that is not declared"
+    expectRefused s!"a literal sequence of {element}"
+      (validRequest ("[{\"kind\":\"lit\",\"value\":" ++ absent ++ "}]"))
+      s!"literal.element: {element} has a type that is not declared"
   expectContains "a starting quotation without a World is accepted"
     (request "[{\"kind\":\"call\"}]" ("[" ++ starting "many" (lit "7") ++ "]"))
     ("\"status\":\"success\",\"stack\":[" ++ int "7" ++ "]")
+
+  -- A trace event shows a World without its state and a quotation without its
+  -- body, and has no residual program; the final stack is whole. By hand: with
+  -- the World on the stack, `[7]` is pushed and dropped.
+  expectContains "a trace event repeats no state, body or program"
+    (request ("[{\"kind\":\"quotation\",\"body\":[" ++ lit "7" ++ "]},{\"kind\":\"drop\"}]")
+      ("[" ++ world empty ++ "]"))
+    ("\"stack\":[" ++ world empty ++ "],\"trace\":[" ++
+      "{\"index\":0,\"stack\":[{\"kind\":\"world\"}],\"cost\":1}," ++
+      "{\"index\":1,\"stack\":[{\"kind\":\"world\"},{\"kind\":\"quotation\"}],\"cost\":1}]")
+  outputCost
 
 end Firth.ReferenceRunTest
 
