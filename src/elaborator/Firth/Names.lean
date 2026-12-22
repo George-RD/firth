@@ -227,7 +227,7 @@ private def misorderedInputLocals (word : WordDefinition) (written : List Item) 
   | .locals names _ _ :: _ =>
       if (names.map (·.name)).eraseDups.length != names.length then none else
       let inputs := word.effect.input.filterMap fun
-        | .value name type _ => some (name, type.name)
+        | .value name type _ => some (name, StackEffect.typeOfTree type.tree .many)
         | .row _ _ => none
       if names.length > inputs.length then none else
       let start := inputs.length - names.length

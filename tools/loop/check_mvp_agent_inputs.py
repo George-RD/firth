@@ -159,17 +159,17 @@ def main() -> int:
         if gamma.get("primitive") != {
             "+": {
                 "effect": "Int^many Int^many -- Int^many",
-                "transition": "deterministic-integer-addition",
+                "transition": "deterministic-integer-addition-faulting-outside-i64",
                 "observation": "pure",
             },
             "-": {
                 "effect": "Int^many Int^many -- Int^many",
-                "transition": "deterministic-integer-subtraction",
+                "transition": "deterministic-integer-subtraction-faulting-outside-i64",
                 "observation": "pure",
             },
             "*": {
                 "effect": "Int^many Int^many -- Int^many",
-                "transition": "deterministic-integer-multiplication",
+                "transition": "deterministic-integer-multiplication-faulting-outside-i64",
                 "observation": "pure",
             },
             "<": {
@@ -199,7 +199,7 @@ def main() -> int:
             },
             "div": {
                 "effect": "Int^many Int^many -- Int^many",
-                "transition": "deterministic-euclidean-division-faulting-on-zero-divisor",
+                "transition": "deterministic-euclidean-division-faulting-on-zero-divisor-or-outside-i64",
                 "observation": "pure",
             },
             "mod": {
@@ -229,7 +229,7 @@ def main() -> int:
             },
             "seq-int.len": {
                 "effect": "Seq Int^many -- Int^many",
-                "transition": "deterministic-sequence-length",
+                "transition": "deterministic-sequence-length-faulting-outside-i64",
                 "observation": "pure",
             },
             "seq-int.at": {
@@ -254,7 +254,7 @@ def main() -> int:
             },
             "seq-bool.len": {
                 "effect": "Seq Bool^many -- Int^many",
-                "transition": "deterministic-sequence-length",
+                "transition": "deterministic-sequence-length-faulting-outside-i64",
                 "observation": "pure",
             },
             "seq-bool.at": {
@@ -274,7 +274,7 @@ def main() -> int:
             },
             "text.len": {
                 "effect": "Text^many -- Int^many",
-                "transition": "deterministic-text-byte-length",
+                "transition": "deterministic-text-byte-length-faulting-outside-i64",
                 "observation": "pure",
             },
             "text.at": {

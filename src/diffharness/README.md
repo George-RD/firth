@@ -63,8 +63,9 @@ Two outcomes pass, each only when both hosts match the oracle:
   holds the operands both hosts hold at the `+`, and is a
   `kernel-cost-mismatch`.
 
-A fault on one host only, an overflow the reference runs past included, is a
-`trap-mismatch`, and the oracle then names the host that is wrong. Before
+A fault on one host only, an overflow the reference runs past included, never
+passes: `compare` calls it a `trap-mismatch`, and the case is then reported as
+`oracle-mismatch`, naming the host that is wrong. Before
 `dec.int64-arithmetic` the reference's integers were unbounded and such a run
 passed as `expected-portable-overflow`; that class is retired.
 

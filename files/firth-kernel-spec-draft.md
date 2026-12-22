@@ -108,8 +108,9 @@ The reference interpreter runs programs under `int64Gamma`
 `+`, `-`, `*` and `div` faulting where the result leaves the signed 64-bit
 range (for `div`, only `-2^63 div -1`) and `text.len`, `seq-int.len` and
 `seq-bool.len` faulting on a length that is not below 2^63, as the VM's do.
-The reference runner refuses an integer literal or starting value outside
-that range. Adding `Text` changed `Γ` only, under `dec.real-software-direction`:
+The reference runner refuses a request holding an integer outside that range
+anywhere: in the program, the starting stack or a dictionary body, at any
+quotation depth, and as an element of a sequence. Adding `Text` changed `Γ` only, under `dec.real-software-direction`:
 no atom, reduction rule or typing rule changed, and the metatheory below is
 re-proved for the new `Γ`. Checking the sequence lengths in `int64Gamma`
 likewise changed `Γ` only; progress and preservation are re-proved for it
