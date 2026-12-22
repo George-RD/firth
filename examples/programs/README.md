@@ -269,12 +269,14 @@ echo hello | firth run examples/io/wc.firth
 (`Int Int -- Int`), the smaller and the larger of two integers. Their
 contracts are proved for every pair of integers
 (`src/proofs/Stdlib/Core.lean`). `allocate.firth` imports the file with
-`import "../../stdlib/core.firth";` and calls `core.min-int`. That path
-leaves `examples/programs/`, so name the repository as the source root:
+`import "std:core.firth";` and calls `core.min-int`:
 
 ```sh
-python3 tools/loop/firth_run.py run examples/programs/allocate.firth --root . --entry allocate --stack '[5, 7, false]'
+python3 tools/loop/firth_run.py run examples/programs/allocate.firth --entry allocate --stack '[5, 7, false]'
 ```
+
+`stdlib/decimal.firth` turns an `Int` into `Text` and back; its cases are in
+`stdlib/decimal.cases.json`. The `std:` names work from any directory.
 
 ## Limits
 

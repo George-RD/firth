@@ -140,8 +140,9 @@ below.
 | `firth.name.unresolved` | a use target, qualified or unqualified reference, or `export` name has no candidate (an `export` name must be a word the file defines) |
 | `firth.name.not-exported` | a reference names a word that a directly imported file defines but does not export; the message names the file |
 | `firth.name.duplicate-export` | an `export` lists one name twice |
-| `firth.name.import-path` | an import path is absolute, has an empty segment or a character outside the allowed set, does not end in `.firth`, or climbs above the source root |
-| `firth.name.import-not-found` | an import names a file that was not supplied |
+| `firth.name.import-path` | an import path is absolute, has an empty segment or a character outside the allowed set, does not end in `.firth`, climbs above the source root or, for a file of the standard library, out of the library, or starts with a prefix other than `std:` |
+| `firth.name.import-not-found` | an import names a file that was not supplied; for a `std:` name the message lists the library's files |
+| `firth.name.import-library` | a relative import path reaches a file of the standard library; the message gives its `std:` name |
 | `firth.name.duplicate-import` | two imports in one file name one normalised path |
 | `firth.name.import-cycle` | an import reaches a file still being loaded; the message lists the files around the cycle |
 | `firth.name.import-failed` | an imported file was refused, so the importer is not checked |
@@ -180,6 +181,15 @@ An import path is `/`-separated segments of ASCII letters, digits, `.`, `_` and
 `.` segments are dropped and `..` goes up one directory. The resolved path must
 stay inside the source root, the directory of the root file unless the caller
 names another. Two imports of one normalised path in one file are refused.
+
+An import path that starts with `std:` names a file of the standard library
+that comes with the toolchain. The rest is a path under the same rules,
+relative to the library's own directory, which it must not leave:
+`std:decimal.firth`. No other prefix is accepted. In a library file a relative
+path names another file of the library. The normalised path of a library file is
+`std:` and its path in the library, wherever that is, and it is that file's path
+in every diagnostic, request and record. A library file has no other path: a
+relative import that reaches one from the source root is refused.
 
 The program is the root file and every file it imports, transitively. Each file
 is loaded once, however many paths reach it. The load order is the post-order of

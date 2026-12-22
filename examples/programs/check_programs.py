@@ -18,8 +18,8 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-# Imports resolve against the repository root, so an example can import
-# `stdlib/core.firth` as `../../stdlib/core.firth`.
+# The source root is the repository, so a case can name a source such as
+# `../../stdlib/core.firth`.
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "loop"))
 

@@ -14,8 +14,8 @@
 \   so every rule that is still open ends there.
 \ - A byte that starts no token comes before both, wherever it is, so `reject`
 \   looks for one in the rest of the line.
+import "std:decimal.firth";
 import "lib/checked.firth";
-import "lib/decimal.firth";
 import "lib/table.firth";
 import "tokens.firth";
 
@@ -26,17 +26,17 @@ import "tokens.firth";
   [ "calc: takes no arguments; it reads expressions from standard input\n"
     prim io.write-err 2 ] if;
 
-\ The lines from line `number` on, given the variables and the status so far.
+\ The lines from line `line-number` on, given the variables and the status so far.
 : lines
-  (forall ρ; ρ w:World^linear names:Text slots:Seq Int number:Int status:Int
+  (forall ρ; ρ w:World^linear names:Text slots:Seq Int line-number:Int status:Int
     -- ρ w:World^linear status:Int)
-  locals { names slots number status }
+  locals { names slots line-number status }
   { prim io.read-line locals { line more }
     { names slots line more
       [ with-newline calculate locals { new-names new-slots output problem }
         { output prim io.write-out
-          problem number status report locals { new-status }
-          { new-names new-slots number 1 prim + new-status lines } } ]
+          problem line-number status report locals { new-status }
+          { new-names new-slots line-number 1 prim + new-status lines } } ]
       [ drop drop drop status ] if } };
 
 : with-newline
@@ -47,12 +47,12 @@ import "tokens.firth";
 
 \ Writes the problem of a line, if it has one. The status is then 1.
 : report
-  (forall ρ; ρ w:World^linear problem:Text number:Int status:Int
+  (forall ρ; ρ w:World^linear problem:Text line-number:Int status:Int
     -- ρ w:World^linear status:Int)
-  locals { problem number status }
+  locals { problem line-number status }
   { problem "" prim text.eq
     [ status ]
-    [ "calc: " number decimal.show prim text.concat ":" prim text.concat
+    [ "calc: " line-number decimal.show prim text.concat ":" prim text.concat
       problem prim text.concat "\n" prim text.concat prim io.write-err 1 ] if };
 
 \ ---- One line

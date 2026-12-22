@@ -77,10 +77,34 @@ structure Request where
   not a word calls them (`dec.generic-words`), as `map[Int,Bool]`: how the
   exporter reaches a library's. -/
   instances : List String := []
+  /-- What the loader says of the standard library, for the messages of import
+  errors (`dec.standard-library-imports`). -/
+  library : Library := {}
+
+/-- Decodes the optional `library` member: `files`, the library's files, and
+`reached`, the paths under the source root that are files of it. -/
+private def decodeLibrary (values : List (String × Json)) : Except String Library := do
+  let context := "request.library"
+  let some value := field "library" values | pure {}
+  let libraryPath (path : String) : Except String String :=
+    if inLibrary path && normalisedPath path then pure path
+    else err s!"{context}: {path} is not the path of a standard library file"
+  let items (name : String) (members : List (String × Json)) : Except String (List Json) :=
+    match field name members with
+    | some (.arr items) => pure items.toList
+    | _ => err s!"{context}.{name}: expected array"
+  let members ← object context value ["files", "reached"]
+  pure { files := ← (← items "files" members).mapM fun
+           | .str path => libraryPath path
+           | _ => err s!"{context}.files: expected strings"
+         reached := ← (← items "reached" members).mapM fun item => do
+           let entry ← object s!"{context}.reached" item ["source_path", "library_path"]
+           pure (← reqStr s!"{context}.reached" "source_path" entry,
+             ← libraryPath (← reqStr s!"{context}.reached" "library_path" entry)) }
 
 /-- Decodes the optional `files` member of a source envelope: an array of
 `{source_path, source_text}`, each path normalised relative to the source
-root, none repeated and none the root file's own `rootPath`. When it names
+root or that of a standard library file (`std:`), none repeated and none the root file's own `rootPath`. When it names
 any file, `rootPath` must be normalised too, since imports resolve against it. -/
 def decodeFiles (context rootPath : String) (values : List (String × Json)) :
     Except String (List Source) := do
@@ -105,7 +129,7 @@ def decodeFiles (context rootPath : String) (values : List (String × Json)) :
 def decodeRequest (value : Json) : Except String Request := do
   let values ← fields "request" value
   let required := ["request_id", "source_path", "source_text", "language_version", "gamma_version"]
-  if values.any (fun (key, _) => !(required ++ ["files", "instances"]).contains key) then
+  if values.any (fun (key, _) => !(required ++ ["files", "instances", "library"]).contains key) then
     err "request: unknown member"
   if required.any (fun key => (field key values).isNone) then
     err "request: missing member"
@@ -118,6 +142,7 @@ def decodeRequest (value : Json) : Except String Request := do
          sourcePath
          sourceText := ← reqStr "request" "source_text" values
          files := ← decodeFiles "request" sourcePath values
+         library := ← decodeLibrary values
          instances := ← match field "instances" values with
            | none => pure []
            | some (.arr items) => items.toList.mapM fun
@@ -436,7 +461,7 @@ def runRequest (input : String) : Except String String := do
     | some wanted => pure wanted
     | none => err s!"request.instances: {name} is not the name of an instance"
   match elaborateSources context { path := request.sourcePath, text := request.sourceText }
-      request.files config instances with
+      request.files config instances request.library with
   | .ok programs =>
       -- One that names no generic word, not all its arguments, or a type the
       -- word cannot be used at (`monomorphise` passes these over).

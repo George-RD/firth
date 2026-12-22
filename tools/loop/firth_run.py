@@ -22,9 +22,11 @@ def parser() -> argparse.ArgumentParser:
     check = commands.add_parser("check", help="parse and check all definitions without executing")
     check.add_argument("source", type=Path)
     check.add_argument("--root", type=Path, help="source root for imports (default: the source's directory)")
+    check.add_argument("--stdlib", type=Path, help="the standard library, for `std:` imports (default: this checkout's stdlib)")
     run = commands.add_parser("run", help="check, compile and compare VM/reference execution")
     run.add_argument("source", type=Path)
     run.add_argument("--root", type=Path, help="source root for imports (default: the source's directory)")
+    run.add_argument("--stdlib", type=Path, help="the standard library, for `std:` imports (default: this checkout's stdlib)")
     run.add_argument("--entry", required=True, help="source word name, for example main or app.main")
     run.add_argument("--stack", default="[]", help="JSON array, bottom to top, of integers, booleans, arrays of either, and strings (or {\"bytes\": [...]}) for Text")
     run.add_argument("--fuel", type=int, default=gate.FUEL,
@@ -32,6 +34,7 @@ def parser() -> argparse.ArgumentParser:
     test = commands.add_parser("test", help="compare saved input/output cases on both hosts")
     test.add_argument("suite", type=Path)
     test.add_argument("--root", type=Path, help="source root for imports (default: the source's directory)")
+    test.add_argument("--stdlib", type=Path, help="the standard library, for `std:` imports (default: this checkout's stdlib)")
     test.add_argument("--fuel", type=int, default=gate.FUEL,
                       help=f"finite per-case step budget, 0 to {gate.MAX_FUEL}")
     return cli
@@ -123,7 +126,7 @@ def snapshot_source(source: Path) -> bytes:
     return raw
 
 
-def test_suite(path: Path, fuel: int, root: Path | None = None) -> dict:
+def test_suite(path: Path, fuel: int, root: Path | None = None, stdlib: Path | None = None) -> dict:
     if type(fuel) is not int or not 0 <= fuel <= gate.MAX_FUEL:
         gate.fail(f"fuel: expected an integer from 0 to {gate.MAX_FUEL}")
     source, cases = load_suite(path)
@@ -135,14 +138,24 @@ def test_suite(path: Path, fuel: int, root: Path | None = None) -> dict:
         workspace = Path(directory)
         # The source, as read before the build, and the files it imports are
         # read once, so every case runs the same text.
-        loaded = gate.load_sources("suite", source, root, workspace)
+        loaded = gate.load_sources("suite", source, root, workspace, stdlib)
         loaded["source_text"] = snapshot.decode("utf-8")
-        frozen_root = workspace / "source"
+        # Files of the standard library are frozen in a library of their own.
+        frozen_root, frozen_library = workspace / "source", workspace / "stdlib"
+        frozen_library.mkdir()
+
+        def frozen_path(path: str) -> Path:
+            if path.startswith(gate.LIBRARY_PREFIX):
+                return frozen_library / path.removeprefix(gate.LIBRARY_PREFIX)
+            return frozen_root / path
+
         for file in [loaded] + loaded["files"]:
-            target = frozen_root / file["source_path"]
+            target = frozen_path(file["source_path"])
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(file["source_text"], encoding="utf-8")
-        frozen = frozen_root / loaded["source_path"]
+        frozen = frozen_path(loaded["source_path"])
+        if frozen.is_relative_to(frozen_library):
+            frozen_root = frozen_library
         for index, case in enumerate(cases):
             result = {"name": case["name"], "entry": case["entry"],
                       "expected_stack": case["expected_stack"]}
@@ -150,7 +163,7 @@ def test_suite(path: Path, fuel: int, root: Path | None = None) -> dict:
                 observation = gate.rebuild(
                     {"name": f"case-{index}", "entry": case["entry"],
                      "source": str(frozen), "source_path": source.name,
-                     "source_root": str(frozen_root)},
+                     "source_root": str(frozen_root), "stdlib": str(frozen_library)},
                     workspace, stack=case["stack"], fuel=fuel,
                 )
                 gate.validate_portable_stack(observation["stack"], f"case {index} result")
@@ -177,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         if args.command == "test":
-            result = test_suite(args.suite, args.fuel, args.root)
+            result = test_suite(args.suite, args.fuel, args.root, args.stdlib)
             print(json.dumps(result, sort_keys=True))
             return 1 if result["failed"] else 0
         source = args.source.resolve(strict=True)
@@ -193,12 +206,12 @@ def main(argv: list[str] | None = None) -> int:
         with tempfile.TemporaryDirectory(prefix="firth-run-") as directory:
             workspace = Path(directory)
             if args.command == "check":
-                loaded = gate.load_sources("check", source, root, workspace)
+                loaded = gate.load_sources("check", source, root, workspace, args.stdlib)
                 # The path under the root, which the source's imports resolve
                 # against, whether or not any imported file was found.
-                envelope = {"source_path": loaded["source_path"], "source_text": loaded["source_text"]}
-                if loaded["files"]:
-                    envelope["files"] = loaded["files"]
+                envelope = gate.source_envelope(loaded)
+                if "library" in loaded:
+                    envelope["library"] = loaded["library"]
                 response = gate.adapter(
                     [str(gate.LEAN_BIN / "firthElaborate")],
                     {"request_id": "check", **envelope,
@@ -214,7 +227,8 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 observation = gate.rebuild(
                     {"name": "application", "entry": args.entry,
-                     "source": str(source), "source_path": source.name, "source_root": str(root)},
+                     "source": str(source), "source_path": source.name, "source_root": str(root),
+                     "stdlib": str(args.stdlib) if args.stdlib else None},
                     workspace, stack=stack, fuel=args.fuel,
                 )
                 gate.validate_portable_stack(observation["stack"], "result")

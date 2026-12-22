@@ -13,7 +13,7 @@
 \
 \ The time grows with the square of the text's length: each `text.at` copies the
 \ whole text (`meta/todos/todo.seq-read-without-copy.md`).
-import "decimal.firth";
+import "std:decimal.firth";
 
 : main
   (w:World^linear -- w:World^linear status:Int)

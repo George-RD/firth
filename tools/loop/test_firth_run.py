@@ -30,7 +30,7 @@ class SavedCaseTests(unittest.TestCase):
         # The import loader is a Lean binary: answer for it with the source as
         # it is on disk and the files `self.imported` holds.
         self.imported: list[dict[str, str]] = []
-        loader = patch.object(gate, "load_sources", side_effect=lambda name, source, root, workspace: {
+        loader = patch.object(gate, "load_sources", side_effect=lambda name, source, root, workspace, stdlib=None: {
             "source_path": Path(source).relative_to(root).as_posix(),
             "source_text": Path(source).read_text(encoding="utf-8"), "files": list(self.imported)})
         loader.start()
@@ -286,7 +286,8 @@ class SavedCaseTests(unittest.TestCase):
         self.assertEqual(entry, {"name": "case-0", "entry": "main",
                                  "source": str(workspace / "source" / "double.firth"),
                                  "source_path": "double.firth",
-                                 "source_root": str(workspace / "source")})
+                                 "source_root": str(workspace / "source"),
+                                 "stdlib": str(workspace / "stdlib")})
         self.assertEqual(rebuild.call_args.kwargs, {"stack": [21], "fuel": 32})
         self.assertFalse(workspace.exists())
         self.assertEqual(result["source"], str(self.source))
@@ -309,6 +310,40 @@ class SavedCaseTests(unittest.TestCase):
             code, _, _ = self.invoke()
         self.assertEqual(code, 0)
         self.assertEqual(frozen, [("double.firth", ": twice ( -- ) ;\n")])
+
+    def test_library_files_are_frozen_in_a_library_of_their_own(self) -> None:
+        # `std:` is no directory, so a file under that name in the frozen
+        # source root would not be found.
+        self.imported = [{"source_path": "std:text/lines.firth", "source_text": ": lines ( -- ) ;\n"}]
+        frozen = []
+
+        def run_case(entry, workspace, **_):
+            frozen.append((Path(entry["source"]).relative_to(entry["source_root"]).as_posix(),
+                           (Path(entry["stdlib"]) / "text" / "lines.firth").read_text(encoding="utf-8")))
+            return self.observation([42])
+
+        with patch.object(gate, "build_toolchain"), patch.object(gate, "rebuild", side_effect=run_case):
+            code, _, _ = self.invoke()
+        self.assertEqual(code, 0)
+        self.assertEqual(frozen, [("double.firth", ": lines ( -- ) ;\n")])
+
+    def test_check_passes_what_the_loader_says_of_the_library(self) -> None:
+        library = {"files": ["std:core.firth"], "reached": []}
+        requests = []
+
+        def adapter(command, request, workspace, label):
+            requests.append(request)
+            return {"status": "success", "checked_words": [], "warnings": []}
+
+        loaded = {"source_path": "double.firth", "source_text": "", "files": [], "library": library}
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.object(gate, "build_toolchain"), patch.object(gate, "adapter", side_effect=adapter), \
+                patch.object(gate, "load_sources", return_value=loaded) as loader, \
+                redirect_stdout(stdout), redirect_stderr(stderr):
+            code = runner.main(["check", str(self.source), "--stdlib", str(self.root)])
+        self.assertEqual(code, 0, stderr.getvalue())
+        self.assertEqual(requests[0]["library"], library)
+        self.assertEqual(loader.call_args.args[4], self.root)
 
     def test_a_suite_source_resolves_its_imports_under_the_given_root(self) -> None:
         # Without `--root` the suite's directory is the root; with it, the

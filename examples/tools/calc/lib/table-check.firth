@@ -1,5 +1,5 @@
 \ Words that put names in a table and look them up, for table.cases.json.
-import "decimal.firth";
+import "std:decimal.firth";
 import "table.firth";
 
 \ What a table with `a` as 1 and then `b` as 2 holds for `a`, `b` and `c`.

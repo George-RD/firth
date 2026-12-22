@@ -93,9 +93,7 @@ def compile_program(name: str, source: Path, entry: str,
     scratch = workspace / name
     scratch.mkdir()
     loaded = gate.load_sources(name, source, ROOT, workspace)
-    envelope = {"source_path": loaded["source_path"], "source_text": loaded["source_text"]}
-    if loaded["files"]:
-        envelope["files"] = loaded["files"]
+    envelope = gate.source_envelope(loaded)
     elaboration = gate.adapter(
         [str(gate.LEAN_BIN / "firthElaborate")],
         {"request_id": name, **envelope, "language_version": gate.LANGUAGE_VERSION,

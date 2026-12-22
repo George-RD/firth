@@ -38,7 +38,7 @@ private def checkModule (module source : String)
         if actual != digest then
           fail s!"{module}.{name}: body lowers to {actual}, recorded {digest}"
   -- The source and the files it imports, from the repository root.
-  let (main, files) ← Firth.Agent.Sources.load "." source
+  let { main, files, .. } ← Firth.Agent.Sources.load "." source
   -- A library of generic words reaches none of its instances itself, so those
   -- it exports are asked for by name (`dec.generic-words`).
   let instances := names.filter fun name => (Firth.Elaborator.readInstanceName name).isSome

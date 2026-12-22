@@ -1,12 +1,10 @@
-\ Integers as decimal text, and back.
+\ Integers as decimal text, and back:  import "std:decimal.firth";
 \
 \ `decimal.show` writes any `Int`, with `-` before a negative one and no
 \ leading zeros. `decimal.parse` reads an optional `-` and at least one digit,
 \ leading zeros allowed. It leaves two flags: `number` is false when the text
 \ has any other form, and `fits` is false when it is a number but no `Int` can
 \ hold it. The value is 0 unless both are true.
-import "bytes.firth";
-import "checked.firth";
 export decimal.show decimal.parse;
 
 vocab decimal {
@@ -19,13 +17,15 @@ vocab decimal {
       [ "-" n show-digits prim text.concat ]
       [ 0 n prim - show-digits ] if };
 
-  \ The digits of `n`, which is at most 0.
+  \ The digits of `n`, which is at most 0. `prim mod` is never negative: for
+  \ -37 it gives 3, and the last digit is 7. Adding that digit back leaves a
+  \ multiple of 10.
   : show-digits
     (forall ρ; ρ n:Int -- ρ t:Text)
     locals { n }
-    { n -10 prim >
-      [ "" ] [ n 10 checked.quotient drop show-digits ] if
-      0 n 10 checked.remainder prim - digit prim text.concat };
+    { 10 n 10 prim mod prim - 10 prim mod locals { last }
+      { n -10 prim > [ "" ] [ n last prim + 10 prim div show-digits ] if
+        last digit prim text.concat } };
 
   \ The digit `d`, from 0 to 9, as text.
   : digit
@@ -39,8 +39,8 @@ vocab decimal {
       { stop 0 prim > [ t 0 prim text.at '-' prim = ] [ false ] if
         [ t 1 stop unsigned ]
         [ t 0 stop unsigned locals { value number fits }
-          { value checked.negate locals { positive small }
-            { positive number fits small prim and } } ] if } };
+          { value -9223372036854775808 prim =
+            [ 0 number false ] [ 0 value prim - number fits ] if } ] if } };
 
   \ The number below 0 whose digits are the bytes of `t` from `i` on.
   : unsigned
@@ -56,9 +56,9 @@ vocab decimal {
     locals { t i stop value fits }
     { i stop prim =
       [ value true fits ]
-      [ t i prim text.at locals { b }
-        { b bytes.digit?
-          [ t i 1 prim + stop value fits b '0' prim - append-digit digits ]
+      [ t i prim text.at '0' prim - locals { d }
+        { d 0 prim >= d 9 prim <= prim and
+          [ t i 1 prim + stop value fits d append-digit digits ]
           [ 0 false true ] if } ] if };
 
   \ `value * 10 - d`, or 0 and false. It fits when `value` is at least the

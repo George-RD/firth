@@ -1,10 +1,16 @@
 ---
 node: firth.ecosystem.stdlib
-status: open
+status: done
 created: 2026-12-22
 ---
 
 # A program cannot import a library file outside its source root
+
+Done 22 December 2026 (`dec.standard-library-imports`):
+`import "std:decimal.firth";` names a file of the library that comes with the
+toolchain, from any directory, and `decimal.firth` is in `stdlib/`.
+`examples/io`, `calc` and `allocate.firth` import the library that way. The
+report as it was filed:
 
 An import path is relative to the importing file and may not leave the source
 root (`dec.multi-file-imports`), which is the program's own directory unless

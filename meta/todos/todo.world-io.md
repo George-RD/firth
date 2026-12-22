@@ -108,7 +108,7 @@ The work lands in five stages; this todo stays open until the last.
     file beside the case file.
   - `firth build`, which would write the image `firth run` makes, is in
     `todo.firth-command`.
-  - `todo.program-fault-location`, `todo.library-search-path`.
+  - `todo.program-fault-location`.
 - IO-5, open: the differential comparison on scripted worlds, and the
   production executor, which `firth run` uses, against the conformance executor
   on the `examples/io/` cases (`check_vm_executor_agreement.py` does not read
