@@ -187,12 +187,13 @@ def gammaTyping : Env :=
 
 /-- `gammaTyping` for a kernel program, which may also name a key no source
 name stands for, by its spelling (`seq.at[Text]`). The compiler rechecks
-kernel programs with it, so it types every key of `standardGamma`. -/
-def kernelTyping : Env :=
+kernel programs with it, so it types every key of `standardGamma` at the
+types the program declares. -/
+def kernelTyping (decls : Firth.Interpreter.Decls) : Env :=
   { gammaTyping with
     primitive := fun name => (gammaTyping.primitive name).orElse fun _ =>
       ((Firth.Interpreter.PrimKey.parse name).bind
-        (Firth.Interpreter.standardGamma []).primitive).map specScheme }
+        (Firth.Interpreter.standardGamma decls).primitive).map specScheme }
 
 /-- A `find?` by key succeeds exactly when the key is listed. -/
 private theorem find?_key_isSome {β : Type} (table : List (String × β)) (name : String) :

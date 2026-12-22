@@ -1,13 +1,13 @@
 ---
 id: dec.declared-data
 nodes: [firth.language.kernel, firth.language.types, firth.toolchain.interpreter, firth.toolchain.compiler, firth.runtime.vm]
-status: proposed
+status: accepted
 related: [dec.primitive-keys, dec.generic-sequences, dec.typed-records-and-variants, dec.real-software-direction, dec.kernel-spec-freeze, dec.agent-development-rules]
 date: 2026-12-22
 ---
 # Records and variants are data values, and a program carries their declarations
 
-Awaiting approval by the coordinator under the delegation in
+Approved by the coordinator under the delegation in
 `dec.real-software-direction`.
 
 ## Context
@@ -29,7 +29,9 @@ kernel, the compiler and the VM share.
    is a type with one case, named `pack`, and a variant's payload is one field,
    named `value`. So the constructor a program writes is always the type's
    name, a `.` and the name of the case: `Request.pack`, `Option.some`. The
-   kernel does not depend on these two names.
+   names `pack` and `value`, and one field for a payload, are the surface's
+   choice. In the kernel any case, of a type with one or with several, may have
+   any number of fields with any names.
 2. **No parameters.** The kernel's declarations are closed. The elaborator
    gives one for each instance of a generic type that the program reaches,
    its arguments put in. How many arguments a type takes is therefore the

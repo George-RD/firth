@@ -85,10 +85,10 @@ def owesCapture : List Value → List Bool → Bool
 
 /-- A value `PUSH_LITERAL` may carry: a scalar, or data that is well typed
 inside and whose integers are all `i64`. -/
-def isLiteral : Value → Bool
+def isLiteral (decls : Firth.Interpreter.Decls) : Value → Bool
   | .int value => isInt64 value
   | .bool _ | .bytes _ => true
-  | .data literal => isBoxed literal && literal.wellTyped [] && literal.inRange
+  | .data literal => isBoxed literal && literal.wellTyped decls && literal.inRange
   | _ => false
 
 /-! ## Primitives
@@ -106,7 +106,7 @@ operation.
 Every primitive costs one unit, whatever number of bytes it moves
 (`todo.bulk-primitive-cost`). -/
 
-open Firth.Interpreter (DataType Literal PrimKey dataPrim ioPrim)
+open Firth.Interpreter (DataType Decls Literal PrimKey dataPrim ioPrim)
 
 /-- The data a target value stands for. A quotation, a `World` and a primitive
 value stand for none. -/
@@ -153,13 +153,13 @@ def hasKind : Kind → Value → Bool
   | .world, _ => false
 
 /-- The operand kinds of each registry primitive, top first. -/
-def primitiveInputs : PrimKey → Option (List Kind)
+def primitiveInputs (decls : Firth.Interpreter.Decls) : PrimKey → Option (List Kind)
   | .io op => some ((ioPrim op).inputs.map .data ++ [.world])
-  | key => (dataPrim [] key).map (·.inputs.map .data)
+  | key => (dataPrim decls key).map (·.inputs.map .data)
 
 /-- One primitive's transition on an already validated stack, or `none` for a
 primitive fault. -/
-def primitiveDelta (key : PrimKey) (stack : List Value) : Option (List Value) :=
+def primitiveDelta (decls : Firth.Interpreter.Decls) (key : PrimKey) (stack : List Value) : Option (List Value) :=
   match key with
   | .io op =>
       let count := (ioPrim op).inputs.length + 1
@@ -171,7 +171,7 @@ def primitiveDelta (key : PrimKey) (stack : List Value) : Option (List Value) :=
           | some (state, results) =>
               some (results.map writeLiteral ++ .world state :: stack.drop count)
   | key =>
-      match dataPrim [] key with
+      match dataPrim decls key with
       | none => none
       | some primitive =>
           let count := primitive.inputs.length
@@ -274,10 +274,10 @@ def isQuotation : Value → Bool
 
 /-- The checks the VM makes before an instruction runs (`validate_before_charge`).
 A failure here is not charged. -/
-def validate (instruction : Instruction) (stack : List Value) (captures : List Value)
+def validate (decls : Firth.Interpreter.Decls) (instruction : Instruction) (stack : List Value) (captures : List Value)
     (consumed : List Bool) : Option Trap :=
   match instruction with
-  | .pushLiteral value => if isLiteral value then none else some .malformed
+  | .pushLiteral value => if isLiteral decls value then none else some .malformed
   | .pushQuote _ captured _ => if linearValues captured then some .unsupported else none
   | .pushCapture index =>
       if captures.length ≤ index || consumed.length ≤ index then some .malformed
@@ -321,7 +321,7 @@ def validate (instruction : Instruction) (stack : List Value) (captures : List V
       | _ => some .stackFault
   | .callWord _ => none
   | .prim key =>
-      match primitiveInputs key with
+      match primitiveInputs decls key with
       | none => some .unknownPrimitive
       | some kinds =>
           if stack.length < kinds.length then some .stackFault
@@ -395,7 +395,7 @@ inductive Effect where
 
 /-- One validated, charged instruction of `frame`, whose remaining code after
 it is `rest`. `image` is the admitted dictionary. -/
-def exec (image : List WordEntry) (frame : Frame) (callers : List Frame)
+def exec (decls : Firth.Interpreter.Decls) (image : List WordEntry) (frame : Frame) (callers : List Frame)
     (instruction : Instruction) (rest : List Instruction) (stack : List Value)
     (cost : Cost) : Effect :=
   let here := { frame with code := rest }
@@ -484,13 +484,13 @@ def exec (image : List WordEntry) (frame : Frame) (callers : List Frame)
             .fault .callDepthExceeded stack (here :: callers) cost
           else .ok stack (callee :: here :: callers) (chargeEntry cost)
   | .prim key =>
-      match primitiveDelta key stack with
+      match primitiveDelta decls key stack with
       | some result => .ok result (here :: callers) cost
       | none => .fault .primitiveFault stack (here :: callers) cost
 
 /-- One step: end finished frames, then halt, or fetch, check fuel, validate,
 charge and run the innermost frame's next instruction. -/
-def step (image : List WordEntry) (machine : Machine) : Step :=
+def step (decls : Firth.Interpreter.Decls) (image : List WordEntry) (machine : Machine) : Step :=
   match unwind machine.stack machine.frames with
   | .error (stack, frames) => .trapped .resourceFault { machine with stack, frames }
   | .ok (stack, []) =>
@@ -504,10 +504,10 @@ def step (image : List WordEntry) (machine : Machine) : Step :=
       | instruction :: rest =>
           if machine.fuel = 0 then .trapped .fuelExhausted state
           else
-            match validate instruction stack frame.captures frame.consumed with
+            match validate decls instruction stack frame.captures frame.consumed with
             | some trap => .trapped trap state
             | none =>
-                match exec image frame callers instruction rest stack
+                match exec decls image frame callers instruction rest stack
                     (charge machine.cost instruction) with
                 | .ok stack frames cost => .next { stack, frames, fuel := machine.fuel - 1, cost }
                 | .fault trap stack frames cost =>
@@ -523,15 +523,15 @@ inductive Outcome where
   | outOfBound (machine : Machine)
 
 /-- At most `bound` steps. -/
-def run (image : List WordEntry) : Nat → Machine → Outcome
+def run (decls : Firth.Interpreter.Decls) (image : List WordEntry) : Nat → Machine → Outcome
   | bound, machine =>
-      match step image machine with
+      match step decls image machine with
       | .halted stack final => .halted stack final
       | .trapped trap final => .trapped trap final
       | .next following =>
           match bound with
           | 0 => .outOfBound following
-          | bound + 1 => run image bound following
+          | bound + 1 => run decls image bound following
 
 /-- The machine that runs `entry` on `stack` (top first): one root frame with
 the `halt` continuation and no entry charge, as `execute_report_entry`. -/
@@ -540,10 +540,10 @@ def start (entry : WordEntry) (stack : List Value) (fuel : Nat) : Machine :=
 
 /-- Runs the word named `entry` of an admitted image with `fuel` units of
 instruction budget. -/
-def execute (image : List WordEntry) (entry : String) (stack : List Value) (fuel : Nat) : Outcome :=
+def execute (decls : Firth.Interpreter.Decls) (image : List WordEntry) (entry : String) (stack : List Value) (fuel : Nat) : Outcome :=
   match image.find? (·.name == entry) with
   | none => .trapped .unknownWord { stack, frames := [], fuel, cost := {} }
-  | some word => run image fuel (start word stack fuel)
+  | some word => run decls image fuel (start word stack fuel)
 
 /-! ## The worlds a run left -/
 
@@ -573,8 +573,8 @@ def machineWorlds (machine : Machine) : List Firth.World.State :=
 
 /-! ## Fuel bounds every run -/
 
-theorem step_next_fuel {image : List WordEntry} {machine following : Machine}
-    (h : step image machine = .next following) : following.fuel + 1 = machine.fuel := by
+theorem step_next_fuel {decls : Firth.Interpreter.Decls} {image : List WordEntry} {machine following : Machine}
+    (h : step decls image machine = .next following) : following.fuel + 1 = machine.fuel := by
   unfold step at h
   split at h
   · cases h
@@ -595,9 +595,9 @@ theorem step_next_fuel {image : List WordEntry} {machine following : Machine}
 /-- A run given as many steps as it has fuel never stops on the bound: each
 step that continues spends one unit of fuel, and a step with no fuel left
 halts or traps. -/
-theorem run_within_bound {image : List WordEntry} :
+theorem run_within_bound {decls : Firth.Interpreter.Decls} {image : List WordEntry} :
     ∀ (bound : Nat) (machine : Machine), machine.fuel ≤ bound →
-      ∀ last, run image bound machine ≠ .outOfBound last
+      ∀ last, run decls image bound machine ≠ .outOfBound last
   | bound, machine, hfuel, last => by
       unfold run
       split
@@ -609,8 +609,8 @@ theorem run_within_bound {image : List WordEntry} :
         | zero => omega
         | succ bound => exact run_within_bound bound following (by omega) last
 
-theorem execute_within_bound {image : List WordEntry} {entry : String} {stack : List Value}
-    {fuel : Nat} (last : Machine) : execute image entry stack fuel ≠ .outOfBound last := by
+theorem execute_within_bound {decls : Firth.Interpreter.Decls} {image : List WordEntry} {entry : String} {stack : List Value}
+    {fuel : Nat} (last : Machine) : execute decls image entry stack fuel ≠ .outOfBound last := by
   unfold execute
   split
   · simp

@@ -23,59 +23,61 @@ Part of step 3 of `todo.compiler-vm-agreement-proof`.
 namespace Firth.Compiler.LoweringCorrect
 open Firth.Compiler Firth.Compiler.Lowering Firth.Compiler.TargetSemantics
 open Firth.Interpreter (InInt64 Literal PrimKey DataPrim IoPrim dataPrim ioPrim splitTop literals?
-  literalsOnWorld? standardGamma)
+  literalsOnWorld? standardGamma Decls)
+
+variable {T : Decls}
 
 theorem isInt64_iff (n : Int) : Target.isInt64 n = true ↔ InInt64 n := by
   simp only [Target.isInt64, InInt64, Bool.and_eq_true, decide_eq_true_eq]
   omega
 
-def sprim (key : PrimKey) (s : List SValue) : Option (List SValue) :=
-  ((standardGamma []).primitive key).bind fun spec => spec.delta s
+def sprim (T : Decls) (key : PrimKey) (s : List SValue) : Option (List SValue) :=
+  ((standardGamma T).primitive key).bind fun spec => spec.delta s
 
-def tprim (key : PrimKey) (s : List TValue) : Option (List TValue) :=
-  match validate (.prim key) s [] [] with
+def tprim (T : Decls) (key : PrimKey) (s : List TValue) : Option (List TValue) :=
+  match validate T (.prim key) s [] [] with
   | some _ => none
-  | none => primitiveDelta key s
+  | none => primitiveDelta T key s
 
 /-- On the related stacks `s` and `s'`, the target primitive `key` gives a
 stack that stands for what the reference one gives, and faults where it does. -/
-def PrimAgree (W : Bool) (M : List (String × String)) (key : PrimKey) (s : List SValue)
+def PrimAgree (T : Decls) (W : Bool) (M : List (String × String)) (key : PrimKey) (s : List SValue)
     (s' : List TValue) : Prop :=
-  (∀ r, sprim key s = some r → ∃ r', tprim key s' = some r' ∧ ListRel (ValRel W M) r r') ∧
-  (sprim key s = none → tprim key s' = none)
+  (∀ r, sprim T key s = some r → ∃ r', tprim T key s' = some r' ∧ ListRel (ValRel T W M) r r') ∧
+  (sprim T key s = none → tprim T key s' = none)
 
 /-! ## Data and its encoding -/
 
 /-- A literal and the value that stands for it: the target reads the literal
 back, and it is well typed and in range. -/
-theorem readLiteral_rel {W M literal value} (h : ValRel W M (.literal literal) value) :
-    readLiteral value = some literal ∧ literal.WellTyped [] ∧ literal.InRange := by
+theorem readLiteral_rel {W M literal value} (h : ValRel T W M (.literal literal) value) :
+    readLiteral value = some literal ∧ literal.WellTyped T ∧ literal.InRange := by
   cases h with
   | int range => exact ⟨rfl, by simp, Literal.inRange_int.mpr ((isInt64_iff _).mp range)⟩
   | bool => exact ⟨rfl, by simp, by simp⟩
   | data _ typed range => exact ⟨rfl, typed, range⟩
 
 /-- A well-typed literal in range has a target value, which stands for it. -/
-theorem writeLiteral_rel {W M} {literal : Literal} (typed : literal.WellTyped [])
-    (range : literal.InRange) : ValRel W M (.literal literal) (writeLiteral literal) := by
+theorem writeLiteral_rel {W M} {literal : Literal} (typed : literal.WellTyped T)
+    (range : literal.InRange) : ValRel T W M (.literal literal) (writeLiteral literal) := by
   cases literal with
   | int => exact .int ((isInt64_iff _).mpr (Literal.inRange_int.mp range))
   | bool => exact .bool
   | _ => exact .data rfl typed range
 
 theorem writeLiterals_rel {W M} : ∀ {literals : List Literal},
-    (∀ literal ∈ literals, literal.WellTyped []) → (∀ literal ∈ literals, literal.InRange) →
-    ListRel (ValRel W M) (literals.map .literal) (literals.map writeLiteral)
+    (∀ literal ∈ literals, literal.WellTyped T) → (∀ literal ∈ literals, literal.InRange) →
+    ListRel (ValRel T W M) (literals.map .literal) (literals.map writeLiteral)
   | [], _, _ => .nil
   | literal :: _, typed, range =>
       .cons (writeLiteral_rel (typed literal (.head _)) (range literal (.head _)))
         (writeLiterals_rel (fun literal member => typed literal (.tail _ member))
           fun literal member => range literal (.tail _ member))
 
-theorem readLiterals_rel {W M a a'} (h : ListRel (ValRel W M) a a') :
+theorem readLiterals_rel {W M a a'} (h : ListRel (ValRel T W M) a a') :
     readLiterals a' = literals? a ∧
       ∀ literals, literals? a = some literals →
-        ∀ literal ∈ literals, literal.WellTyped [] ∧ literal.InRange := by
+        ∀ literal ∈ literals, literal.WellTyped T ∧ literal.InRange := by
   induction h with
   | nil => exact ⟨rfl, by rintro _ ⟨⟩ _ ⟨⟩⟩
   | @cons value value' values values' head _ ih =>
@@ -94,7 +96,7 @@ theorem readLiterals_rel {W M a a'} (h : ListRel (ValRel W M) a a') :
       | quotation => cases head; exact ⟨rfl, by rintro _ ⟨⟩⟩
       | world => cases head; exact ⟨rfl, by rintro _ ⟨⟩⟩
 
-theorem readOnWorld_rel {W M a a'} (h : ListRel (ValRel W M) a a') :
+theorem readOnWorld_rel {W M a a'} (h : ListRel (ValRel T W M) a a') :
     readOnWorld a' = literalsOnWorld? a ∧
       ∀ literals state, literalsOnWorld? a = some (literals, state) → W = true := by
   induction h with
@@ -156,18 +158,18 @@ theorem kinds_on_world : ∀ {literals : List Literal} {values rest : List TValu
         · cases h
 
 theorem validate_prim_ok {key : PrimKey} {kinds : List Kind} {values rest : List TValue}
-    (known : primitiveInputs key = some kinds) (length : values.length = kinds.length)
+    (known : primitiveInputs T key = some kinds) (length : values.length = kinds.length)
     (match_ : (List.zipWith hasKind kinds (values ++ rest)).all id) :
-    validate (.prim key) (values ++ rest) [] [] = none := by
+    validate T (.prim key) (values ++ rest) [] [] = none := by
   simp only [validate, known, match_, if_true]
   rw [if_neg (by simp only [List.length_append, length]; omega)]
 
 /-! ## Stacks -/
 
-theorem splitTop_rel {W M s s'} (h : ListRel (ValRel W M) s s') : ∀ (count : Nat),
+theorem splitTop_rel {W M s s'} (h : ListRel (ValRel T W M) s s') : ∀ (count : Nat),
     match splitTop count s with
     | some (top, rest) => ∃ top' rest', s' = top' ++ rest' ∧ top'.length = count ∧
-        ListRel (ValRel W M) top top' ∧ ListRel (ValRel W M) rest rest'
+        ListRel (ValRel T W M) top top' ∧ ListRel (ValRel T W M) rest rest'
     | none => s'.length < count := by
   induction h with
   | nil =>
@@ -199,23 +201,23 @@ theorem listRel_append {α β} {R : α → β → Prop} {as bs as' bs'}
 
 /-- A stack too short for a primitive fails its operand check. -/
 theorem tprim_short {key : PrimKey} {kinds : List Kind} {s : List TValue}
-    (known : primitiveInputs key = some kinds) (short : s.length < kinds.length) :
-    tprim key s = none := by
+    (known : primitiveInputs T key = some kinds) (short : s.length < kinds.length) :
+    tprim T key s = none := by
   simp only [tprim, validate, known, if_pos short]
 
 /-! ## Agreement -/
 
-theorem data_agree {W M key primitive s s'} (found : dataPrim [] key = some primitive)
-    (hs : ListRel (ValRel W M) s s') : PrimAgree W M key s s' := by
+theorem data_agree {W M key primitive s s'} (found : dataPrim T key = some primitive)
+    (hs : ListRel (ValRel T W M) s s') : PrimAgree T W M key s s' := by
   have sound := Firth.Interpreter.dataPrim_sound found
-  have hs1 : sprim key s = primitive.toSpec.delta s := by
+  have hs1 : sprim T key s = primitive.toSpec.delta s := by
     simp only [sprim, standardGamma, Firth.Interpreter.standardPrimitive_of_data found,
       Option.bind_some]
-  have known : primitiveInputs key = some (primitive.inputs.map .data) := by
+  have known : primitiveInputs T key = some (primitive.inputs.map .data) := by
     unfold primitiveInputs; split
     · cases found
     · rw [found]; rfl
-  have run : primitiveDelta key s' =
+  have run : primitiveDelta T key s' =
       match readLiterals (s'.take primitive.inputs.length) with
       | none => none
       | some arguments =>
@@ -225,7 +227,7 @@ theorem data_agree {W M key primitive s s'} (found : dataPrim [] key = some prim
     unfold primitiveDelta; split
     · cases found
     · rw [found]; rfl
-  have none_of (h : primitiveDelta key s' = none) : tprim key s' = none := by
+  have none_of (h : primitiveDelta T key s' = none) : tprim T key s' = none := by
     unfold tprim; split
     · rfl
     · exact h
@@ -257,18 +259,18 @@ theorem data_agree {W M key primitive s s'} (found : dataPrim [] key = some prim
             have related := writeLiterals_rel (W := W) (M := M)
               (sound.outputs computed fun literal member => (range _ literals literal member).1).2
               (sound.inRange computed fun literal member => (range _ literals literal member).2)
-            have checked : validate (.prim key) (top' ++ rest') [] [] = none := by
+            have checked : validate T (.prim key) (top' ++ rest') [] [] = none := by
               refine validate_prim_ok known (by simpa using length) ?_
               rw [← sound.inputs computed]
               exact kinds_of_literals (read.trans literals)
             refine ⟨results.map writeLiteral ++ rest', ?_, listRel_append related relRest⟩
             simp only [tprim, checked, run, computed]
 
-theorem io_agree {W M op s s'} (hs : ListRel (ValRel W M) s s') : PrimAgree W M (.io op) s s' := by
-  have sound := Firth.Interpreter.ioPrim_sound (decls := []) op
-  have hs1 : sprim (.io op) s = (ioPrim op).toSpec.delta s := rfl
-  have known : primitiveInputs (.io op) = some ((ioPrim op).inputs.map .data ++ [.world]) := rfl
-  have run : primitiveDelta (.io op) s' =
+theorem io_agree {W M op s s'} (hs : ListRel (ValRel T W M) s s') : PrimAgree T W M (.io op) s s' := by
+  have sound := Firth.Interpreter.ioPrim_sound (decls := T) op
+  have hs1 : sprim T (.io op) s = (ioPrim op).toSpec.delta s := rfl
+  have known : primitiveInputs T (.io op) = some ((ioPrim op).inputs.map .data ++ [.world]) := rfl
+  have run : primitiveDelta T (.io op) s' =
       match readOnWorld (s'.take ((ioPrim op).inputs.length + 1)) with
       | none => none
       | some (arguments, state) =>
@@ -276,7 +278,7 @@ theorem io_agree {W M op s s'} (hs : ListRel (ValRel W M) s s') : PrimAgree W M 
           | none => none
           | some (state, results) => some (results.map writeLiteral ++
               .world state :: s'.drop ((ioPrim op).inputs.length + 1)) := rfl
-  have none_of (h : primitiveDelta (.io op) s' = none) : tprim (.io op) s' = none := by
+  have none_of (h : primitiveDelta T (.io op) s' = none) : tprim T (.io op) s' = none := by
     unfold tprim; split
     · rfl
     · exact h
@@ -310,7 +312,7 @@ theorem io_agree {W M op s s'} (hs : ListRel (ValRel W M) s s') : PrimAgree W M 
             rintro _ ⟨⟩
             have related := writeLiterals_rel (W := W) (M := M)
               (sound.outputs computed).2 (sound.inRange computed)
-            have checked : validate (.prim (.io op)) (top' ++ rest') [] [] = none := by
+            have checked : validate T (.prim (.io op)) (top' ++ rest') [] [] = none := by
               refine validate_prim_ok known (by simpa using length) ?_
               rw [← sound.inputs computed]
               exact kinds_on_world (read.trans literals)
@@ -319,8 +321,8 @@ theorem io_agree {W M op s s'} (hs : ListRel (ValRel W M) s s') : PrimAgree W M 
             · simp only [List.append_assoc, List.singleton_append]
               exact listRel_append related (.cons (.world (allowed _ _ literals)) relRest)
 
-theorem prim_agree {W M key s s'} (known : ((standardGamma []).primitive key).isSome)
-    (hs : ListRel (ValRel W M) s s') : PrimAgree W M key s s' := by
+theorem prim_agree {W M key s s'} (known : ((standardGamma T).primitive key).isSome)
+    (hs : ListRel (ValRel T W M) s s') : PrimAgree T W M key s s' := by
   simp only [standardGamma, Firth.Interpreter.standardPrimitive] at known
   split at known
   · exact io_agree hs
