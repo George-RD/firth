@@ -249,14 +249,8 @@ theorem resolveWord_rel {context : Context} {name target : String}
   · cases h
 
 theorem targetPrimitive_rel {name target : String}
-    (h : targetPrimitive name = some (some target)) :
-    Firth.Interpreter.kernelPrimitive name = some target := by
-  unfold targetPrimitive at h
-  split at h
-  · rename_i kernel hkernel
-    cases h
-    exact hkernel
-  · split at h <;> cases h
+    (h : targetPrimitive name = some target) :
+    Firth.Interpreter.kernelPrimitive name = some target := h
 
 mutual
 theorem lowerProgram_rel {W : Bool} {M : List (String × String)} {context : Context} (hM : context.words = M) :
@@ -324,7 +318,6 @@ theorem lowerAtom_rel {W : Bool} {M : List (String × String)} {context : Contex
   | .prim name, is, h, caps, c, p, hc => by
       simp only [lowerAtom] at h
       split at h
-      · cases h
       · cases h
       · rename_i target htarget
         cases h

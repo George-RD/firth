@@ -1,0 +1,17 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Written by hand. `files` in expect_world is every file there is afterwards.",
+  "source": "cat-list.firth",
+  "cases": [
+    {"name": "two files, and a last name with no newline", "world": {"stdin": "a\nb", "files": [{"name": "a", "contents": "one\n"}, {"name": "b", "contents": {"bytes": [0, 255]}}]},
+     "expect_world": {"stdin_rest": "", "stdout": {"bytes": [111, 110, 101, 10, 0, 255]}, "files": [{"name": "a", "contents": "one\n"}, {"name": "b", "contents": {"bytes": [0, 255]}}]}},
+    {"name": "a missing file between two that are there", "world": {"stdin": "a\nno such\na\n", "files": [{"name": "a", "contents": "one\n"}]},
+     "expect_world": {"stdin_rest": "", "stdout": "one\none\n", "stderr": "cannot read no such\n", "files": [{"name": "a", "contents": "one\n"}]}},
+    {"name": "an empty line is an empty name, which no file has", "world": {"stdin": "\n"},
+     "expect_world": {"stdin_rest": "", "stderr": "cannot read \n"}},
+    {"name": "an empty file is not a missing one", "world": {"stdin": "a\n", "files": [{"name": "a", "contents": ""}]},
+     "expect_world": {"stdin_rest": "", "files": [{"name": "a", "contents": ""}]}},
+    {"name": "no input", "world": {},
+     "expect_world": {}}
+  ]
+}

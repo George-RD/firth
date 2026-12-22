@@ -149,22 +149,6 @@ private def admissionWitnesses : IO Unit := do
     (Target.boundViolation (List.replicate 4097 .dup)).isSome
   expectBool "4097 instructions inside a quotation exceed the bound" true
     (Target.boundViolation [.pushQuote (List.replicate 4097 .dup) [] []]).isSome
-  -- A program of many instances can pass the VM's bounds on a whole image.
-  let entry : Target.WordEntry := {
-    name := "w"
-    erasedWordType := ""
-    code := []
-    kernelEvidenceDigest := ByteArray.empty
-    refinementEvidenceDigest := ByteArray.empty
-    generation := 0 }
-  expectBool "4096 words are within the image bound" true
-    (Compile.imageViolation (List.replicate 4096 entry) "").isNone
-  expectBool "4097 words exceed the image bound" true
-    (Compile.imageViolation (List.replicate 4097 entry) "").isSome
-  expectBool "a program of 1 MiB is within the image bound" true
-    (Compile.imageViolation [entry] ("".pushn 'a' 1048576)).isNone
-  expectBool "a program of 1 MiB and a byte exceeds the image bound" true
-    (Compile.imageViolation [entry] ("".pushn 'a' 1048577)).isSome
   let rec deep : Nat → List Target.Instruction
     | 0 => [.pushLiteral (.int 1)]
     | n + 1 => [.pushQuote (deep n) [] []]
@@ -191,12 +175,12 @@ private def imageBounds : IO Unit := do
       ++ ",".intercalate types ++ "],\"entry\":\"w0\",\"gamma_version\":\"0.12\",\"target_version\":\"0.1\"}"
   let text (length : Nat) := "{\"kind\":\"lit\",\"value\":{\"type\":\"text\",\"value\":\"" ++ "".pushn 'a' length ++ "\"}}"
   expectContains "4097 words are refused" (programOf 4097 (literal 1))
-    "the program has 4097 words once compiled, more than the 4096 the VM loads"
-  -- A text is sent as two hexadecimal digits for each byte, so 500,000 bytes
-  -- take 1,000,000 of the 1,048,576, and 524,288 bytes take them all.
-  expectContains "a program of just under 1 MiB is compiled" (programOf 1 (text 500000)) "\"status\":\"success\""
-  expectContains "a text of half that leaves no room for the program" (programOf 1 (text 524288))
-    "more than the 1048576 the VM reads"
+    "the program has 4097 words once compiled, and an image holds at most 4096"
+  -- The image holds a text's own bytes, so 1,000,000 of them fit in the
+  -- 1,048,576, and a text of 1,048,576 leaves no room for the program.
+  expectContains "a program of just under 1 MiB is compiled" (programOf 1 (text 1000000)) "\"status\":\"success\""
+  expectContains "a text of 1 MiB leaves no room for the program" (programOf 1 (text 1048576))
+    "and the VM loads at most 1048576"
 
 private def mangleWitnesses : IO Unit := do
   let check (name expected : String) : IO Unit :=
@@ -416,6 +400,13 @@ private def targetBoundTests : IO Unit := do
   expectContains "32 nested quotations compile" (request "deep" (nested 32)) "\"status\":\"success\""
   expectContains "33 nested quotations exceed the nesting bound" (request "deep" (nested 33))
     "firth.compile.target-bound-exceeded"
+  -- The bounds of the whole image. `firthCliTest` finds the largest image by
+  -- running it on the VM; the word count is checked here.
+  let words (count : Nat) : List Target.WordEntry := (List.range count).map fun index =>
+    { name := s!"w{index}", erasedWordType := "(--)", code := [],
+      kernelEvidenceDigest := ByteArray.empty, refinementEvidenceDigest := ByteArray.empty, generation := 0 }
+  expectBool "4096 words fit an image" true (Target.imageViolation (words 4096)).isNone
+  expectBool "4097 words do not" true (Target.imageViolation (words 4097)).isSome
   expectMissing "a bound refusal carries no target program" (request "deep" (nested 33))
     "\"target_program\""
 
@@ -469,9 +460,9 @@ def main : IO Unit := do
   expectContains "unknown primitive"
     (request "p" "[{\"kind\":\"prim\",\"name\":\"missing\"}]")
     "firth.compile.unknown-primitive"
-  expectContains "declared primitive without a target implementation"
+  expectContains "the removed primitive `send`"
     (request "s" "[{\"kind\":\"prim\",\"name\":\"send\"}]")
-    "firth.compile.unsupported-primitive"
+    "firth.compile.unknown-primitive"
   expectContains "a target primitive name is not a language primitive"
     (request "p" "[{\"kind\":\"prim\",\"name\":\"addInt\"}]")
     "firth.compile.unknown-primitive"

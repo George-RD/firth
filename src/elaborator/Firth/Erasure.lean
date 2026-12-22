@@ -254,6 +254,8 @@ structure CallEdit where
   /-- Those of `pushedLocals` written just after the operation that the edit
   moves into place, rather than writing them again. -/
   movedLocals : List String := []
+  /-- When `pushedLocals` is empty, the values the edit moves, as written. -/
+  movedValues : List String := []
   /-- How far checking the edited word got: the stage that refused it
   (`PipelineDiagnostic.stage`) and where in the source as written, as a byte
   offset (the end of the text replaced when that is inside the edit), or

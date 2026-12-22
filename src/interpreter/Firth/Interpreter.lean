@@ -563,9 +563,7 @@ def defaultGamma : Gamma :=
 
 /-- The surface spelling of each executable kernel primitive. The elaborator,
 the reference-run adapter and the compiler all read this one table, so the
-three hosts accept exactly the same primitive names. The I/O primitives have
-no surface name yet: the VM and the compiler do not implement them
-(`todo.world-io`). -/
+three hosts accept exactly the same primitive names. -/
 def surfacePrimitives : List (String × Prim) :=
   [("+", "addInt"), ("-", "subInt"), ("*", "mulInt"), ("<", "ltInt"), ("=", "eqInt"),
    ("<=", "leInt"), (">", "gtInt"), (">=", "geInt"),
@@ -577,7 +575,11 @@ def surfacePrimitives : List (String × Prim) :=
    ("seq-bool.at", "boolSeqAt"), ("seq-bool.push", "boolSeqPush"), ("seq-bool.set", "boolSeqSet"),
    ("text.len", "textLen"), ("text.at", "textAt"), ("text.slice", "textSlice"),
    ("text.concat", "textConcat"), ("text.eq", "textEq"), ("text.lt", "textLt"),
-   ("text.to-bytes", "textToBytes"), ("text.from-bytes", "textFromBytes")]
+   ("text.to-bytes", "textToBytes"), ("text.from-bytes", "textFromBytes"),
+   ("io.read-line", "ioReadLine"), ("io.read-all", "ioReadAll"),
+   ("io.write-out", "ioWriteOut"), ("io.write-err", "ioWriteErr"),
+   ("io.arg-count", "ioArgCount"), ("io.arg", "ioArg"),
+   ("io.read-file", "ioReadFile"), ("io.write-file", "ioWriteFile")]
 
 def kernelPrimitive (surface : String) : Option Prim :=
   (surfacePrimitives.find? (·.1 == surface)).map (·.2)

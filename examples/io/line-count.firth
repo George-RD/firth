@@ -1,0 +1,17 @@
+\ Counts the lines of standard input:  firth run line-count.firth < notes.txt
+\ A last line with no newline at its end is a line too.
+import "decimal.firth";
+
+: main
+  (w:World^linear -- w:World^linear)
+  0 count-lines decimal.show "\n" prim text.concat prim io.write-out;
+
+\ `prim io.read-line` leaves the line and a flag, which is false only at the
+\ end of input. Both branches start with the `World` and the line on the
+\ stack.
+: count-lines
+  (forall ρ; ρ w:World^linear seen:Int -- ρ w:World^linear lines:Int)
+  locals { seen }
+  { prim io.read-line
+    [ drop seen 1 prim + count-lines ]
+    [ drop seen ] if };

@@ -129,8 +129,8 @@ eval README.
   Programs of several files work through `import` and `export`
   (`dec.multi-file-imports`), and `stdlib/core.firth` is not loaded
   automatically.
-- No text, characters, file or network I/O, or `send` on the executable
-  path. Source refinement annotations are rejected rather than checked.
+- Input and output use standard streams, arguments and whole files; there is no
+  network. Source refinement annotations are rejected rather than checked.
 - Non-tail recursion deeper than 256 frames traps on the VM.
 - No package manager, general standard library or language server.
 - Goals S2 (sustained differential fuzzing), S3 (live patching), S4 (a
@@ -171,15 +171,14 @@ except where the target exceeds its 256-frame call-depth bound. For a
 well-typed program, a run that holds the `World` is covered too, unless it
 quotes the `World` (`todo.compiler-linear-captures`): in source, a `World`
 named as a local and used inside a quotation run by `call` or `dip`, or an
-explicit `quote`, inside an `if` branch as anywhere else. No source program
-can name an I/O primitive yet (`todo.world-io`, stage IO-4). The Rust VM is
+explicit `quote`, inside an `if` branch as anywhere else. The Rust VM is
 not proved: it is tested against the target semantics and the reference
 interpreter, and `specs/tcb-boundary.toml` lists the parts that stay trusted.
 
 The portable runner compares successful terminal outcomes, final stacks and
 kernel-comparable cost. It validates finite trace bounds but does **not** claim
-full trace equivalence. Effectful observations are refused rather than reduced
-to a misleading Boolean comparison. VM administration is reported separately
+full trace equivalence. It refuses a run over a `World`; `firth test` compares
+those, byte for byte. VM administration is reported separately
 from kernel cost. Fuel exhaustion and integer overflow are failures, not
 successful comparisons.
 

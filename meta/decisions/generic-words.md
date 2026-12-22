@@ -66,10 +66,8 @@ ordinary word. Proof records, exports and reports have to name those words.
 
    where a declared name is an ASCII letter, then letters, digits, `-`, `?`,
    `!` and `.`, and is none of `Int`, `Bool`, `Unit`, `Text`, `Seq` and
-   `World`. These are the names the grammar gives a meaning of its own.
-   `Handle` and `Bytes` are not among them, since neither can be an argument;
-   a declaration that takes either name is refused where it is made
-   (`firth.type.reserved-type-name`, `dec.typed-records-and-variants`). This is
+   `World`. These are all the types the language itself has, since
+   `dec.io-from-source` removed `Handle` and `Bytes`. This is
    the spelling of a type in a primitive's key too, so one function writes
    both. There are no spaces, the types first in the order of the `forall`, then one
    usage for each `^linear` quotation input, bottom to top: `map[Int,Bool]`,
@@ -123,3 +121,19 @@ ordinary word. Proof records, exports and reports have to name those words.
 - **Quantify types in the kernel.** It changes the frozen kernel and its
   metatheory for something the elaborator can do and the kernel's own checker
   can check.
+
+## Amendment, 22 December 2026
+
+`dec.io-from-source`, merged after this record, changes two things here.
+
+- Point 2: `Handle` and `Bytes` are no longer types, so a call cannot have one
+  for a type variable. `prim send` is gone with them, so it is no longer the
+  example in the consequences of a primitive the compiler has no
+  implementation for.
+- Point 7: the compiler measures the image, and not the JSON sent to the VM,
+  against 1 MiB. `firth run` now hands the VM an image, and the JSON bound
+  would refuse programs that run. A `vm-run` request over 1 MiB is still
+  refused by the VM.
+
+Approved by the coordinator under the delegation in
+`dec.real-software-direction`, with the pull request that adds it.

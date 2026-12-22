@@ -113,7 +113,7 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
       " 1 | : main (forall ρ; ρ -- ρ n:Int^many) missing-word ;",
       "   |                                      ^^^^^^^^^^^^",
       "  word: main",
-      "  hint: Define it (definitions may appear in any order), fix the spelling, or bind it as a local with `locals { name } { ... }`. Primitives are written with `prim`: `prim +`, `prim -`, `prim *`, `prim <`, `prim =`, `prim <=`, `prim >`, `prim >=`, `prim div`, `prim mod`, `prim and`, `prim or`, `prim not`, `prim seq-int.empty`, `prim seq-int.len`, `prim seq-int.at`, `prim seq-int.push`, `prim seq-int.set`, `prim seq-bool.empty`, `prim seq-bool.len`, `prim seq-bool.at`, `prim seq-bool.push`, `prim seq-bool.set`, `prim text.len`, `prim text.at`, `prim text.slice`, `prim text.concat`, `prim text.eq`, `prim text.lt`, `prim text.to-bytes`, `prim text.from-bytes`, `prim send`. A definition looks like `: name (forall ρ; ρ n:Int^many -- ρ r:Int^many) body;`.",
+      "  hint: Define it (definitions may appear in any order), fix the spelling, or bind it as a local with `locals { name } { ... }`. Primitives are written with `prim`: `prim +`, `prim -`, `prim *`, `prim <`, `prim =`, `prim <=`, `prim >`, `prim >=`, `prim div`, `prim mod`, `prim and`, `prim or`, `prim not`, `prim seq-int.empty`, `prim seq-int.len`, `prim seq-int.at`, `prim seq-int.push`, `prim seq-int.set`, `prim seq-bool.empty`, `prim seq-bool.len`, `prim seq-bool.at`, `prim seq-bool.push`, `prim seq-bool.set`, `prim text.len`, `prim text.at`, `prim text.slice`, `prim text.concat`, `prim text.eq`, `prim text.lt`, `prim text.to-bytes`, `prim text.from-bytes`, `prim io.read-line`, `prim io.read-all`, `prim io.write-out`, `prim io.write-err`, `prim io.arg-count`, `prim io.arg`, `prim io.read-file`, `prim io.write-file`. A definition looks like `: name (forall ρ; ρ n:Int^many -- ρ r:Int^many) body;`.",
       "  code: firth.name.unresolved",
       "",
       "src/agent/cli-fixtures/name-error.firth: refused (1 error)"]))
@@ -138,19 +138,19 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
       "",
       "src/agent/cli-fixtures/warning.firth: ok (1 word checked and compiled, 1 warning)"]))
   -- A compile-time refusal, which an elaboration-only check misses.
-  let _ ← expectRun counter "check compile refusal" ["check", "examples/programs/refused/send.firth"] 65
+  let _ ← expectRun counter "check compile refusal" ["check", "examples/programs/refused/literal-past-int64.firth"] 65
     (stdout := some (lines [
-      "examples/programs/refused/send.firth: error: the compiler refused `deliver`: primitive has no v0.1 target implementation: send",
-      "  word: deliver",
-      "  code: firth.compile.unsupported-primitive",
+      "examples/programs/refused/literal-past-int64.firth: error: the compiler refused `one-past-largest`: literal has no v0.1 target representation: int literal exceeds the target integer: 9223372036854775808",
+      "  word: one-past-largest",
+      "  code: firth.compile.unsupported-literal",
       "",
-      "examples/programs/refused/send.firth: refused (1 error)"]))
+      "examples/programs/refused/literal-past-int64.firth: refused (1 error)"]))
   -- The refused word is the second one, so every word must be compiled.
   let _ ← expectRun counter "check compile refusal in a later word" ["check", "src/agent/cli-fixtures/later-refusal.firth"] 65
     (stdout := some (lines [
-      "src/agent/cli-fixtures/later-refusal.firth: error: the compiler refused `deliver`: primitive has no v0.1 target implementation: send",
-      "  word: deliver",
-      "  code: firth.compile.unsupported-primitive",
+      "src/agent/cli-fixtures/later-refusal.firth: error: the compiler refused `too-large`: literal has no v0.1 target representation: int literal exceeds the target integer: 9223372036854775808",
+      "  word: too-large",
+      "  code: firth.compile.unsupported-literal",
       "",
       "src/agent/cli-fixtures/later-refusal.firth: refused (1 error)"]))
   let _ ← expectRun counter "check duplicate definition" ["check", "src/agent/cli-fixtures/duplicate.firth"] 65
@@ -237,13 +237,13 @@ private def generics (counter : IO.Ref Nat) : IO Unit := do
       "  code: firth.linearity.type-argument-copied",
       "",
       dir ++ "copies.firth: refused (1 error)"]))
-  let _ ← expectRun counter "check a generic word the compiler refuses" ["check", dir ++ "send.firth"] 65
+  let _ ← expectRun counter "check a generic word the compiler refuses" ["check", dir ++ "deep.firth"] 65
     (stdout := some (lines [
-      dir ++ "send.firth: error: the compiler refused `tell`, compiled as `tell[Int]`: primitive has no v0.1 target implementation: send",
-      "  word: tell",
-      "  code: firth.compile.unsupported-primitive",
+      dir ++ "deep.firth: error: the compiler refused `deep`, compiled as `deep[Int]`: target admission bound exceeded: quotation nesting depth 33 exceeds the target bound of 32",
+      "  word: deep",
+      "  code: firth.compile.target-bound-exceeded",
       "",
-      dir ++ "send.firth: refused (1 error)"]))
+      dir ++ "deep.firth: refused (1 error)"]))
   -- Planted: a generic word no word calls, wrong for every type but `Int`.
   let unused ← expectRun counter "check an unused generic word with an error" ["check", dir ++ "unused.firth"] 65
   expectThat counter "the error is in the generic word"
@@ -298,8 +298,8 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
   let thousands := "[" ++ ", ".intercalate ((List.range 2000).map toString) ++ "]"
   let _ ← expectRun counter "run sum over 2000 elements" ["run", "examples/programs/sequences.firth", "--root", ".",
     "--entry", "sum", "--stack", s!"[{thousands}]"] 0 (stdout := some "[1999000]\n")
-  let _ ← expectRun counter "run refused" ["run", "examples/programs/refused/send.firth",
-    "--entry", "main"] 65 (stdout := some "")
+  let _ ← expectRun counter "run refused" ["run", "examples/programs/refused/literal-past-int64.firth",
+    "--entry", "one-past-largest"] 65 (stdout := some "")
   let _ ← expectRun counter "run unknown entry" ["run", "examples/mvp/double.firth",
     "--entry", "missing", "--stack", "[21]"] 64 (stdout := some "")
     (stderr := some "firth: unknown entry word `missing`; the program defines `main`\nRun `firth help` for usage.\n")
@@ -365,9 +365,9 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
       "ok    fact 5: [120] (kernel cost 75, trace unsupported-quotation-values)",
       "FAIL  planted wrong stack: wrong result: expected [121], every executor gave [120]",
       "FAIL  planted Bool for Int: wrong result: expected [true], every executor gave [1]",
-      "ok    refused send: refused with firth.compile.unsupported-primitive",
-      "FAIL  planted wrong refusal code: wrong refusal: expected firth.compile.unsupported-literal, refused with firth.compile.unsupported-primitive",
-      "FAIL  planted refusal of an accepted program: expected a refusal with firth.compile.unsupported-primitive, but the program was accepted",
+      "ok    refused literal: refused with firth.compile.unsupported-literal",
+      "FAIL  planted wrong refusal code: wrong refusal: expected firth.linearity.copy, refused with firth.compile.unsupported-literal",
+      "FAIL  planted refusal of an accepted program: expected a refusal with firth.compile.unsupported-literal, but the program was accepted",
       "ok    zero divisor: every executor trapped with primitive-fault",
       "FAIL  planted wrong fault: wrong result: expected the fault stack-fault, every executor trapped with primitive-fault",
       "8 cases: 3 passed, 5 failed, 0 disagreed, 0 tool failures"] do
@@ -754,7 +754,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   let over ← (Pipeline.runVm deaf.toString (large.push 'x') "unit").toBaseIO
   expectThat counter "a request over 1 MiB is refused before the VM starts"
     (match over with
-     | .error error => toString error == "firth-vm reads at most 1048576 bytes, and the program with its starting stack takes 1048577"
+     | .error error => toString error == "firth-vm reads at most 1048576 bytes, and the request takes 1048577; it holds the program and its starting stack"
      | .ok _ => false) "the request was sent"
   -- A VM that exits without reading a large request, and answers nothing.
   let quitter := root / ".lake" / "build" / "firth-cli-test-quitting-vm.sh"
@@ -951,6 +951,27 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
     IO.sleep 50
   expectThat counter "an interrupted firth: its temporary directory is removed" left.isEmpty
     (toString (left.map (·.fileName)).toList)
+  -- A program has no time limit, so its VM must end with a killed `firth`.
+  -- The wrapper answers the check for `exec` and becomes the real VM. `env`
+  -- undoes signals this test was itself started with ignored.
+  let looping := tmp / "loop.firth"
+  IO.FS.writeFile looping ": main (w:World^linear -- w:World^linear) go;\n: go (forall ρ; ρ w:World^linear -- ρ w:World^linear) go;\n"
+  for signal in ["TERM", "INT", "HUP", "KILL"] do
+    let looper ← wrapper "looping" s!"[ $# -gt 1 ] || exit 64\necho $$ > {shq pidFile}\nexec {shq real} \"$@\"\n"
+    let running ← IO.Process.spawn { cmd := "env", cwd := root, stdout := .null, stderr := .null, args :=
+      #["--default-signal=TERM,INT,HUP", firthBin, "run", looping.toString, "--vm", looper.toString] }
+    let waited ← IO.monoMsNow
+    repeat
+      let started ← if ← pidFile.pathExists then IO.FS.readFile pidFile else pure ""
+      if started.endsWith "\n" || (← IO.monoMsNow) - waited ≥ 10000 then break
+      IO.sleep 20
+    let _ ← IO.Process.output { cmd := "kill", args := #[s!"-{signal}", toString running.pid] }
+    let _ ← running.wait
+    let stopped ← gone pidFile
+    if !stopped then
+      let _ ← IO.Process.output { cmd := "kill", args := #["-KILL", (← IO.FS.readFile pidFile).trimAscii.toString] }
+    expectThat counter s!"a program whose firth gets SIG{signal}: the VM is killed" stopped
+  IO.FS.removeFile looping
   -- A bare `--vm` name is the file in the current directory, not one found
   -- on `PATH`.
   IO.FS.createDirAll cwd
@@ -1012,12 +1033,215 @@ private def closedStreams (counter : IO.Ref Nat) : IO Unit := do
   let piped ← IO.FS.readFile pipeStatus
   expectThat counter "test into a pipe whose reader has gone exits 141" (piped.trimAscii.toString == "141") piped
 
+/-- A line of shell text over the `firth` binary (`$1`), a scratch directory
+(`$2`) and the real VM (`$3`), run in the checkout, and its result. -/
+private def shell (scratch : System.FilePath) (script : String) : IO Ran := do
+  let root ← checkoutRoot
+  let out ← IO.Process.output { cmd := "/bin/sh", cwd := root, args := #["-c", script, "sh",
+    (root / ".lake" / "build" / "bin" / "firth").toString, scratch.toString, ← findVm none] }
+  pure { status := out.exitCode, stdout := out.stdout, stderr := out.stderr }
+
+private def expectShell (counter : IO.Ref Nat) (scratch : System.FilePath) (name script : String)
+    (status : UInt32) (stdout stderr : String) : IO Unit := do
+  let ran ← shell scratch script
+  expectThat counter s!"program: {name}"
+    (ran.status == status && ran.stdout == stdout && ran.stderr == stderr)
+    s!"  got {ran.status}\n  stdout: {ran.stdout}\n  stderr: {ran.stderr}"
+
+/-- Programs that take the `World`: `firth run` on real streams and files, and
+`firth test` on scripted ones. The planted bugs: wrong expectations for every
+part of a world (`world-planted.cases.json`), VMs that report another byte or
+another file, and worlds duplicated, lost or changed in `classify`. -/
+private def programs (counter : IO.Ref Nat) : IO Unit := do
+  let root ← checkoutRoot
+  let scratch := root / ".lake" / "build" / "firth-cli-test-world"
+  try IO.FS.removeDirAll scratch catch _ => pure ()
+  IO.FS.createDirAll scratch
+  let expect := expectShell counter scratch
+  let usage := "Run `firth help` for usage.\n"
+  let world := "src/agent/cli-fixtures/world.firth"
+  -- The real host.
+  expect "standard input, the default entry" "echo hello | \"$1\" run examples/io/wc.firth" 0 "1 1 6\n" ""
+  expect "files, two streams and a status"
+    "printf 'a b\\nc' > \"$2/one\"; cd \"$2\"; \"$1\" run ../../../examples/io/wc.firth -- one none one" 1
+    "1 3 5 one\n1 3 5 one\n2 6 10 total\n" "wc: cannot read none\n"
+  expect "arguments are passed as they are, options among them"
+    "\"$1\" run examples/io/echo.firth -- --entry 'a  b' '' -- '*'" 0 "--entry a  b  -- *\n" ""
+  expect "writes a file" "printf 'x\\377' > \"$2/from\"; \"$1\" run examples/io/copy.firth -- \"$2/from\" \"$2/to\" && cmp \"$2/from\" \"$2/to\"" 0 "" ""
+  expect "output before a fault stays written" s!"\"$1\" run {world} --entry fault" 70
+    "before\n" "firth: primitive-fault at fault@4\n"
+  expect "the largest status" s!"\"$1\" run {world} --entry status-63" 63 "" ""
+  expect "a status out of range" s!"\"$1\" run {world} --entry status-64" 70 ""
+    "firth: exit-status-out-of-range: the program returned 64, and a status is 0 to 63\n"
+  expect "a step limit" "\"$1\" run examples/io/echo.firth --fuel 3" 70 "" "firth: step-limit\n"
+  expect "no step limit unless asked for: 60,000 lines, over 1,000,000 steps"
+    "yes 2>/dev/null | head -n 60000 | \"$1\" run examples/io/line-count.firth" 0 "60000\n" ""
+  expect "standard output closed" "\"$1\" run examples/io/echo.firth -- a >&-" 141 "" ""
+  expect "standard output closed and nothing written there"
+    "\"$1\" run examples/io/copy.firth >&-" 2 "" "usage: copy <from> <to>\n"
+  expect "standard input closed is the end of input" "\"$1\" run examples/io/line-count.firth <&-" 0 "0\n" ""
+  expect "a host error" "\"$1\" run examples/io/line-count.firth < /" 74 ""
+    "firth: host-error/io at count_hlines@0: Is a directory (os error 21)\n"
+  expect "standard output open only for reading" "\"$1\" run examples/io/echo.firth -- a 1</dev/null" 74 ""
+    "firth: host-error on standard output: Bad file descriptor (os error 9)\n"
+  expect "the file standard output is open on is not replaced"
+    "printf 'x\\n' > \"$2/from\"; { echo before; \"$1\" run examples/io/copy.firth -- \"$2/from\" \"$2/both\"; echo after; } > \"$2/both\"; cat \"$2/both\"" 0
+    "before\nx\nafter\n" ""
+  expect "a killed VM" "printf '#!/bin/sh\\n[ $# -gt 1 ] || exit 64\\nkill -KILL $$\\n' > \"$2/killed\"; chmod +x \"$2/killed\"; \"$1\" run examples/io/echo.firth --vm \"$2/killed\"" 137 "" ""
+  let ran ← shell scratch "printf '#!/bin/sh\\n[ $# -gt 1 ] || exit 64\\nexit 65\\n' > \"$2/old\"; chmod +x \"$2/old\"; \"$1\" run examples/io/echo.firth --vm \"$2/old\""
+  expectThat counter "program: a VM that refuses the image is a tool failure" (ran.status == 69) s!"{ran.status} {ran.stderr}"
+  -- A VM from before `exec`: usage and status 2, which a program can return.
+  let ran ← shell scratch "printf '#!/bin/sh\\necho usage: firth-vm --smoke >&2\\nexit 2\\n' > \"$2/older\"; chmod +x \"$2/older\"; \"$1\" run examples/io/echo.firth --vm \"$2/older\" -- hi"
+  expectThat counter "program: a VM without exec is a tool failure that says how to build one"
+    (ran.status == 69 && ran.stdout == "" && (ran.stderr.splitOn "it has no `exec` command").length == 2 &&
+      (ran.stderr.splitOn "cargo build --release --locked").length == 2) s!"{ran.status} {ran.stderr}"
+  -- The longest arguments `firth` itself can be started with leave no room
+  -- for the shell's: from too long downwards until `firth` starts.
+  let ran ← shell scratch ("env -i \"PATH=$PATH\" sh -c 'ulimit -s 8192; firth=$1; shift; limit=$(getconf ARG_MAX)\n" ++
+    "a=$(printf \"%0100000d\" 0); n=$((limit / 100000)); while [ $n -gt 0 ]; do set -- \"$@\" $a; n=$((n - 1)); done\n" ++
+    "size=100000; status=126\n" ++
+    "while [ $status -eq 126 ] && [ $size -gt 0 ]; do\n" ++
+    "  \"$firth\" run examples/io/echo.firth -- \"$@\" $(printf \"%0${size}d\" 0) >/dev/null; status=$?\n" ++
+    "  size=$((size - 300))\ndone 2>/dev/null; exit $status' sh \"$1\"")
+  expectThat counter "program: arguments too long for the shell are a tool failure" (ran.status == 69)
+    s!"{ran.status} {ran.stdout.take 300} {ran.stderr.take 300}"
+  expect "no temporary directory is left behind"
+    "mkdir -p \"$2/tmp\"; TMPDIR=\"$2/tmp\" \"$1\" run examples/io/echo.firth -- a; ls \"$2/tmp\"" 0 "a\n" ""
+  -- Usage errors and refusals, before anything runs.
+  expect "--stack for a program" "\"$1\" run examples/io/echo.firth --stack '[]'" 64 ""
+    ("firth: `main` takes the World, so it has no --stack; its input is standard input, files and the arguments after `--`\n" ++ usage)
+  expect "arguments for a word that is no program" s!"\"$1\" run {world} --entry pure-word -- a" 64 ""
+    ("firth: arguments after `--` are for a program, which takes the World; `pure-word` does not, and takes its input from --stack\n" ++ usage)
+  expect "an entry that takes more than the World" s!"\"$1\" run {world} --entry not-a-program" 64 ""
+    ("firth: `not-a-program` takes a World but is not a program, which has the type `( World^linear -- World^linear )` or, to return an exit status, `( World^linear -- World^linear Int )`\n" ++ usage)
+  expect "no main" s!"\"$1\" run {world}" 64 ""
+    ("firth: run needs --entry <word>: the program has no `main`; it defines `fault`, `status-64`, `status-63`, `not-a-program`, `pure-word`\n" ++ usage)
+  expect "a main that is no program" "\"$1\" run examples/mvp/double.firth" 64 ""
+    ("firth: run needs --entry <word>: `main` is run without it only when it is a program, which takes the World\n" ++ usage)
+  expect "check takes no arguments for a program" "\"$1\" check examples/io/echo.firth -- a" 64 ""
+    ("firth: check: unknown option --\n" ++ usage)
+  let ran ← shell scratch "\"$1\" run examples/programs/refused/dup-world.firth"
+  expectThat counter "program: a refusal goes to standard error" (ran.status == 65 && ran.stdout == "") ran.stderr
+  -- The largest image: the compiler and the VM must agree on the last byte.
+  -- The compiler names the size, so one refusal gives the text that fits.
+  let program (length : Nat) : IO Unit := IO.FS.writeFile (scratch / "large.firth")
+    s!": main ( w:World^linear -- w:World^linear ) \"{String.ofList (List.replicate length 'x')}\" prim io.write-out ;\n"
+  let large := "\"$1\" run \"$2/large.firth\" | wc -c | tr -d ' '; \"$1\" run \"$2/large.firth\" > /dev/null 2> \"$2/errors\"; s=$?; grep -o 'image is [0-9]* bytes' \"$2/errors\"; exit $s"
+  program 1048576
+  let over ← shell scratch large
+  let size := (((over.stdout.splitOn "image is ").getD 1 "").splitOn " ").head!.toNat?.getD 0
+  expectThat counter "program: an image over 1 MiB is refused, with its size"
+    (over.status == 65 && size > 1048576 && size < 1048576 + 400) over.stdout
+  let fits := 1048576 - (size - 1048576)
+  program fits
+  let ran ← shell scratch large
+  expectThat counter "program: the largest image runs" (ran.status == 0 && ran.stdout == s!"{fits}\n") s!"{ran.status} {ran.stdout}"
+  program (fits + 1)
+  let ran ← shell scratch large
+  expectThat counter "program: one byte more is refused by the compiler"
+    (ran.status == 65 && ran.stdout == "0\nimage is 1048577 bytes\n") s!"{ran.status} {ran.stdout}"
+  -- Scripted worlds.
+  for name in ["echo", "line-count", "copy", "wc", "decimal", "cat-list", "underline"] do
+    let _ ← expectRun counter s!"test examples/io/{name}" ["test", s!"examples/io/{name}.firth"] 0
+  let planted ← expectRun counter "test planted worlds" ["test", "src/agent/cli-fixtures/world-planted.cases.json"] 66
+  for line in [
+      "ok    copies: stdout \"\", status 0 (kernel cost 48, trace unsupported-quotation-values)",
+      "FAIL  planted wrong byte in a file: wrong files: expected [{\"contents\":\"xy\",\"name\":\"a\"},{\"contents\":\"xz\",\"name\":\"b\"}], every executor left [{\"contents\":\"xy\",\"name\":\"a\"},{\"contents\":\"xy\",\"name\":\"b\"}]",
+      "FAIL  planted files left out: wrong files: expected [{\"contents\":\"xy\",\"name\":\"a\"}], every executor left [{\"contents\":\"xy\",\"name\":\"a\"},{\"contents\":\"xy\",\"name\":\"b\"}]",
+      "FAIL  planted wrong byte on standard error: wrong stderr: expected \"usage: copy <from> <to>\", every executor left \"usage: copy <from> <to>\\n\"",
+      "FAIL  planted status left out: wrong exit status: expected 0, every executor returned 2",
+      "FAIL  planted wrong byte on standard output: wrong stdout: expected \"1\\n\", every executor left \"2\\n\"",
+      "FAIL  planted unread input: wrong stdin_rest: expected \"a\\nb\", every executor left \"\"",
+      "ok    output before a fault: every executor trapped with primitive-fault, stdout \"before\\n\"",
+      "FAIL  planted output before a fault left out: wrong stdout: expected \"\", every executor left \"before\\n\"",
+      "FAIL  planted fault expected to finish: wrong result: expected the program to finish, every executor trapped with primitive-fault",
+      "FAIL  planted status past 63: wrong exit status: expected 63, every executor returned 64",
+      "FAIL  planted world for a word that takes none: invalid case: `pure-word` does not take the World, so the case needs a `stack`, not a `world`",
+      "FAIL  planted stack for a program: invalid case: `fault` takes the World, so the case needs a `world`, not a `stack`",
+      "FAIL  planted entry that is not a program: invalid case: `not-a-program` takes a World but is not a program, which has the type `( World^linear -- World^linear )` or, to return an exit status, `( World^linear -- World^linear Int )`",
+      "ok    refused drop: refused with firth.linearity.unconsumed-resource",
+      "ok    output before a fault unchecked: every executor trapped with primitive-fault; it left stdout \"before\\n\", which the case does not check (it has no expect_world)",
+      "16 cases: 4 passed, 12 failed, 0 disagreed, 0 tool failures"] do
+    expectThat counter s!"test planted worlds prints `{line}`" ((planted.stdout.splitOn "\n").contains line) planted.stdout
+  -- A stack no program leaves has no exit status, whatever the case expects,
+  -- even if every executor gave it.
+  let idle : Firth.World.State := default
+  let caseFor (status : Nat) : Cases.Case := { (default : Cases.Case) with
+    name := "planted", world := some idle, expect := .world idle status }
+  let left (stack : String) : Agreement := { (default : Agreement) with
+    stack := (Json.parse stack).toOption.getD .null, world := Firth.Agent.worldJson idle }
+  let world := "{\"kind\":\"world\"}"
+  let int (value : String) := "{\"kind\":\"literal\",\"literal\":" ++ s!"\{\"type\":\"int\",\"value\":{value}}}"
+  for (stack, status) in [(s!"[{world}]", 0), (s!"[{world},{int "3"}]", 3)] do
+    expectThat counter s!"judge: {stack} is status {status}" (judge (caseFor status) (left stack) matches .passed _)
+    expectThat counter s!"judge: {stack} is not status {status + 1}" (judge (caseFor (status + 1)) (left stack) matches .failed _)
+  for stack in ["null", "[]", s!"[{int "0"}]", s!"[{world},{world}]", s!"[{int "0"},{world}]",
+      s!"[{world},{int "true"}]", s!"[{world},{int "0"},{int "0"}]",
+      s!"[{world}," ++ "{\"kind\":\"literal\",\"literal\":{\"type\":\"bool\",\"value\":true}}]"] do
+    for status in [0, 1] do
+      expectThat counter s!"judge: {stack} is not status {status}, but a tool failure"
+        (judge (caseFor status) (left stack) matches .toolFailure _)
+  -- A VM that reports another byte written, or another file: `6` for `5`, and
+  -- a file `c` for `b`.
+  for (name, edit, file, key) in [
+      ("a byte of standard output", "s/\"stdout\":\"1 3 5/\"stdout\":\"1 3 6/", "wc", "stdout"),
+      ("a file", "s/\"name\":\"b\"/\"name\":\"c\"/", "copy", "files")] do
+    let ran ← shell scratch s!"printf '#!/bin/sh\\n\"%s\" vm-run | sed '\"'\"'%s'\"'\"'\\n' \"$3\" '{edit}' > \"$2/planted\"; chmod +x \"$2/planted\"; \"$1\" test examples/io/{file}.firth --vm \"$2/planted\""
+    expectThat counter s!"test: a VM with {name} planted disagrees"
+      (ran.status == 67 && (ran.stdout.splitOn s!"the world's {key} differs: VM").length > 1) s!"{ran.status}\n{ran.stdout}"
+  -- `classify` on a real run, and with each executor's world perturbed.
+  let loaded ← Pipeline.load "examples/io/echo.firth" none
+  let elaboration ← Pipeline.elaborate loaded "unit"
+  let compiled ← Pipeline.compile loaded elaboration "main" "unit"
+  let dictionary ← Pipeline.checkedDictionary elaboration
+  let start := Firth.Agent.worldJson { stdin := [], args := [[97]], files := [], stdout := [], stderr := [] }
+  let request := Pipeline.vmRequest compiled [] defaultFuel "unit" start
+  let vm ← Pipeline.runVm (← findVm none) request "unit"
+  let target ← Pipeline.runTarget request "unit"
+  let reference ← Pipeline.runReference dictionary "main" [] defaultFuel "unit" start
+  let left := Firth.Agent.worldJson { stdin := [], args := [[97]], files := [], stdout := [97, 10], stderr := [] }
+  expectThat counter "classify: a run over a world agrees, on the state it left"
+    (match classify vm target reference "unit" defaultFuel true with
+     | .agreed agreement => agreement.world == left
+     | _ => false)
+  let states (items : List Json) (observation : Json) :=
+    observation.setObjVal! "world_observation" (Json.mkObj [("states", .arr items.toArray)])
+  let disagrees (v t r : Json) : Bool := classify v t r "unit" defaultFuel true matches .disagreed _
+  for (name, items) in [("changed", [start]), ("lost", []), ("duplicated", [left, left])] do
+    expectThat counter s!"classify: a {name} world is a disagreement, from each executor and from all"
+      (disagrees (states items vm) target reference && disagrees vm (states items target) reference &&
+        disagrees vm target (states items reference) &&
+        (name == "changed" || disagrees (states items vm) (states items target) (states items reference)))
+  expectThat counter "classify: a world in a run that was given none is a disagreement"
+    (classify vm target reference "unit" defaultFuel matches .disagreed _)
+  -- The case format.
+  let decode (text : String) := Cases.decode "d" ("{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[" ++ text ++ "]}")
+  match decode "{\"world\":{},\"expect_world\":{}}" with
+  | .ok suite =>
+      expectThat counter "case file: a world case has the entry main"
+        (suite.cases.map (fun each => (each.name, each.entry)) == [("d/p.firth main {}", "main")])
+  | .error error => expectThat counter "case file: a world case is read" false error
+  for (text, reason) in [
+      ("{\"world\":{},\"stack\":[],\"expect_world\":{}}", "cases[0]: give `stack` or `world`, not both: a program starts with the World alone"),
+      ("{\"world\":{}}", "cases[0]: give `expect_world`, `expect_trap` or `expect_error`"),
+      ("{\"world\":{},\"expect\":[]}", "cases[0]: `expect` needs a `stack`; what a case with a `world` leaves is its `expect_world`"),
+      ("{\"entry\":\"m\",\"stack\":[],\"expect_world\":{}}", "cases[0]: `expect_world` needs a `world`; what a case with a `stack` returns is its `expect`"),
+      ("{\"world\":{},\"expect_error\":\"c\",\"expect_world\":{}}", "cases[0]: a refused program does not run, so `expect_error` has no `expect_world`"),
+      ("{\"world\":{\"stdout\":\"\"},\"expect_world\":{}}", "cases[0].world: unknown member `stdout`"),
+      ("{\"world\":{},\"expect_world\":{\"stdin\":\"\"}}", "cases[0].expect_world: unknown member `stdin`"),
+      ("{\"world\":{},\"expect_world\":{\"status\":64}}", "cases[0].expect_world.status: expected an integer from 0 to 63"),
+      ("{\"world\":{},\"expect_trap\":\"t\",\"expect_world\":{\"status\":0}}", "cases[0].expect_world: unknown member `status`"),
+      ("{\"world\":{\"files\":[{\"name\":\"b\",\"contents\":\"\"},{\"name\":\"a\",\"contents\":\"\"}]},\"expect_world\":{}}", "cases[0].world.files: names must be in strictly increasing bytewise order")] do
+    match decode text with
+    | .ok _ => expectThat counter s!"case file: refuses {text}" false
+    | .error error => expectThat counter s!"case file: refuses {text}" (error == reason) error
+
 private def commands (counter : IO.Ref Nat) : IO Unit := do
   let help ← expectRun counter "help" ["help"] 0
   expectThat counter "help names every command and exit status"
-    (["firth check <file>", "firth run <file> --entry <word>", "firth test <case-file>",
+    (["firth check <file>", "firth run <file> --entry <word> [--stack <json>]", "firth run <file> [--entry <word>]", "firth test <case-file>",
       "  67  test: the executors disagreed on a case", "  64  usage:",
-      "1 to 63 and 74 are reserved for programs that take the world", "  141 a write to standard output failed"].all
+      "  1 to 63  run: the status the program returned", "  74  run: a host error", "  141 a write to standard output failed"].all
       fun text => (help.stdout.splitOn text).length > 1) help.stdout
   let _ ← expectRun counter "--help" ["--help"] 0
   let _ ← expectRun counter "--version" ["--version"] 0
@@ -1055,7 +1279,7 @@ private def classification (counter : IO.Ref Nat) : IO Unit := do
       ← Pipeline.runReference dictionary "fact" stack fuel "unit")
   let (vm, target, reference) ← observe defaultFuel
   let case : Cases.Case :=
-    { name := "unit", source := "", entry := "fact", stack := .arr #[(5 : Json)],
+    { name := "unit", source := "", entry := "fact", stack := .arr #[(5 : Json)], world := none,
       fuel := defaultFuel, expect := .stack (.arr #[(120 : Json)]) }
   match classify vm target reference "unit" defaultFuel with
   | .agreed agreement =>
@@ -1373,6 +1597,35 @@ private def followups (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "test in a directory whose name holds a line feed: one result line, one summary"
     ((nl.stdout.splitOn "\n").length == 3 && nl.stdout.startsWith "ok    " && (nl.stdout.splitOn "nl\\u000adir").length == 2)
     nl.stdout
+  -- U+2028 and a line feed in a directory name, in a located report and in an
+  -- error message.
+  let separator : System.FilePath := ".lake" / "build" / "firth-cli-test-followups" / "ls\u2028\nx"
+  IO.FS.createDirAll (root / separator)
+  IO.FS.writeFile (root / separator / "bad.firth") ": f ( n:Int -- r:Int ) nope ;\n"
+  let bad ← expectRun counter "check in a directory whose name holds U+2028" ["check", (separator / "bad.firth").toString] 65
+  expectThat counter "check in a directory whose name holds U+2028: the path is escaped"
+    ((bad.stdout.splitOn "ls\\u2028\\u000ax/bad.firth:1:24: error:").length == 2 && (bad.stdout.splitOn "\u2028").length == 1)
+    bad.stdout
+  let missing ← expectRun counter "check a missing file whose name holds U+2028" ["check", (separator / "none.firth").toString] 69
+  expectThat counter "check a missing file whose name holds U+2028: one line"
+    ((missing.stderr.splitOn "\n").length == 2 && missing.stderr.endsWith "ls\\u2028\\u000ax/none.firth: no such file\n")
+    missing.stderr
+  -- An escape character, a carriage return and U+2028 in a source file.
+  let raw := work / "raw.firth"
+  for (name, text) in [("a string", ": f ( -- t:Text ) \"a\x1b[2Kb\" ;\n"),
+      ("a word", ": f ( n:Int -- r:Int ) no\x1b[2Kpe ;\n"),
+      ("a name", ": f\x1b[2K ( n:Int -- r:Int ) nope ;\n"),
+      ("a type", ": f ( n:In\x1bt -- r:Int ) ;\n"),
+      ("a comment", ": f ( n:Int -- r:Int ) (* \x1b[2K\r\u2028 *) nope ;\n")] do
+    IO.FS.writeFile raw text
+    let ran ← firth ["check", raw.toString]
+    expectThat counter s!"check a source with an escape character in {name}: refused, and none is printed"
+      (ran.status == 65 && !(ran.stdout ++ ran.stderr).any fun c => c == '\x1b' || c == '\r' || c == '\u2028')
+      s!"{ran.status} {ran.stdout.quote} {ran.stderr.quote}"
+  -- The same in a message and a field of a report.
+  expectThat counter "located: control characters in a message and a field are escaped"
+    (Render.located "p.firth" none "error" none none "one\ntwo\x1b" [("hint", "a\rb")] ==
+      "p.firth: error: one\\u000atwo\\u001b\n  hint: a\\u000db")
   -- A production answer's `verification` must be the VM's labelled statement.
   for (name, sed) in [("null", "s/\"verification\":{[^}]*}/\"verification\":null/"),
       ("other-schema", "s/firth.vm-verification.v1/planted/")] do
@@ -1412,6 +1665,9 @@ private def excerpts (counter : IO.Ref Nat) : IO Unit := do
     (Render.excerpt "ab\ncd" (1, 2) (some (2, 1)) == [" 1 | ab", "   |  ^"])
   expectThat counter "excerpt: a column past the end of the line still gets a caret"
     (Render.excerpt "ab" (1, 3) (some (1, 3)) == [" 1 | ab", "   |   ^"])
+  -- U+2028 and a delete character, before the caret and under it.
+  expectThat counter "excerpt: characters a reader may take as a line break are escaped, and the caret allows for it"
+    (Render.excerpt "a\u2028b\x7fc" (1, 3) (some (1, 5)) == [" 1 | a\\u2028b\\u007fc", "   |        ^^^^^^^"])
   expectThat counter "excerpt: a line that does not exist shows nothing"
     (Render.excerpt "ab" (4, 1) none == [])
   expectThat counter "excerpt: a two-digit line number widens the gutter"
@@ -1427,6 +1683,7 @@ def main : IO UInt32 := do
   vmProcesses counter
   closedStreams counter
   commands counter
+  programs counter
   classification counter
   followups counter
   caseFormat counter

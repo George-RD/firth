@@ -99,8 +99,8 @@ so the one that runs holds what both captured alone.
   (`prime-count` of 1,000, 8,000 and 100,000).
 - Timings (development container, shared, load average 14 to 22, so
   indicative): a loop turn that reads a kept sequence took 733, 740, 883 and
-  663 ns at 1e3, 1e4, 1e5 and 1e6 elements. `examples/io/wc.firth` (branch
-  `claude/world-source`, not yet on `main`) took 0.5, 6.0 and 19 s of processor time on 80 KB, 1 MB and 3 MB, against 1.9 s on
+  663 ns at 1e3, 1e4, 1e5 and 1e6 elements. `examples/io/wc.firth`
+  took 0.5, 6.0 and 19 s of processor time on 80 KB, 1 MB and 3 MB, against 1.9 s on
   80 KB and 337 s on 1 MB at 784dc69.
 - Planted defects: a `DUP` and `PICK` that copy bytes, and an `IF` that keeps
   the branch it does not run, each fail these counts; a write that reaches the

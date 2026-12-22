@@ -47,7 +47,7 @@ open Firth.Compiler.TargetSemantics
 def gammaVersion : String := "0.12"
 
 /-- The target registry version (`GAMMA_VERSION` in the VM). -/
-def targetGammaVersion : Nat := 12
+def targetGammaVersion : Nat := Target.registryVersion
 
 /-- The frozen target image format version. -/
 def formatVersion : Nat := 1
@@ -259,6 +259,15 @@ private def decodeWord (value : Json) : Except String WordEntry := do
   pure { name, erasedWordType, code, kernelEvidenceDigest := kernel,
          refinementEvidenceDigest := refinement, generation }
 
+/-- The words of a compile response's `target_program`, in its order. -/
+def decodeProgramWords (program : List (String × Json)) : Except String (List WordEntry) := do
+  decodeList decodeWord (← array "target_program.words" (← required "target_program" "words" program))
+
+/-- The image file of a compile response's `target_program`. -/
+def programImage (program : Json) : Except String ByteArray := do
+  let program ← object "target_program" program ["format_version", "entry", "words"]
+  pure (encodeImage (← decodeProgramWords program))
+
 /-- A portable initial-stack value (`adapter_reference_value`). Sequences are
 the primitive values of §2 with their canonical bytes. -/
 private def decodeInitial (value : Json) : Except String Value := do
@@ -324,8 +333,7 @@ def decodeRequest (json : Json) : Except String Request := do
       != formatVersion then
     err "target_program.format_version: unsupported target format version"
   let entry ← nonemptyStr "target_program.entry" (← required "target_program" "entry" program)
-  let words ← decodeList decodeWord
-    (← array "target_program.words" (← required "target_program" "words" program))
+  let words ← decodeProgramWords program
   let names := words.map (·.name)
   if names.eraseDups.length != names.length then err "target_program.words: duplicate word name"
   if !names.any (· == entry) then err "target_program.entry: the entry word is not in the target program"

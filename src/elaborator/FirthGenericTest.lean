@@ -159,8 +159,6 @@ private def runRefusalTests : IO Unit := do
       -- Types that are none a variable may stand for.
       (": i (forall ρ T; ρ a:T -- ρ a:T) ;\n: m (forall ρ; ρ -- ρ f:[ x:Int -- y:Int ]) [ 1 prim + ] i ;",
         "firth.type.quotation-type-argument", "i"),
-      (": i (forall ρ T; ρ a:T -- ρ a:T) ;\n: m (forall ρ; ρ h:Handle^linear -- ρ h:Handle^linear) i ;",
-        "firth.type.non-data-type-argument", "i"),
       -- A usage that is not the type's own, which no name would tell from
       -- the type's: at the call, whatever else calls the word.
       (": i (forall ρ T; ρ a:T -- ρ a:T) ;\n: m (forall ρ; ρ n:Int^linear -- ρ n:Int^linear) i ;",

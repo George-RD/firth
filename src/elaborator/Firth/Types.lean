@@ -309,9 +309,9 @@ included. -/
 def reservedTypeNames : List String := ["Int", "Bool", "Unit", "Text", "Seq", "World"]
 
 /-- The usage a type's values have unless a stack effect says otherwise: the
-world and what it gives must be used exactly once, and data may be copied. -/
+world must be used exactly once, and data may be copied. -/
 def ownUsage (name : String) : AUsage :=
-  if ["World", "Handle", "Bytes"].contains name then .linear else .many
+  if name == "World" then .linear else .many
 
 /-- The spelling of a type in the name of an instance of a generic word and
 in the key of a primitive (`dec.generic-words`): `Int`, `Seq(Int)`, `World`,

@@ -4,8 +4,8 @@ import compiler.Firth.LoweringCorrect
 Every surface primitive the compiler lowers does on the target what it does in
 the reference interpreter under `int64Gamma`.
 
-`prim_agree` covers the 31 primitives of `Interpreter.surfacePrimitives`, and
-`io_agree` the eight I/O primitives, which have no surface name yet. On
+`prim_agree` covers the 39 primitives of `Interpreter.surfacePrimitives`; its
+eight I/O primitives are `io_agree`. On
 related stacks, a primitive the interpreter runs to a result runs on the target
 to a related result, and one the interpreter faults on faults on the target
 (by a failed operand check or a primitive fault), with no exception:
@@ -599,10 +599,9 @@ theorem agree_tfrom {W M s s'} (hs : ListRel (ValRel W M) s s') : PrimAgree W M 
 Both sides hold the state in the `World` and give it to the same function of
 `Firth/World.lean`, so what is proved here is the rest: the order of the
 operands, the encoding of the texts, the flags, and that the target checks its
-operands exactly where the reference faults. No source name resolves to an I/O
-primitive yet (`todo.world-io`, IO-4), so these are stated of the reference
-delta, and `io_prim_agree` gives the form `prim_agree` needs for any surface
-name that comes to resolve to one. -/
+operands exactly where the reference faults. They are stated of the reference
+delta, and `io_prim_agree` gives the form `prim_agree` needs for a surface name
+that resolves to one. -/
 
 theorem deltaAgree_none {W M delta k s s'} (h : delta s = none) (h' : tprim k s' = none) :
     DeltaAgree W M delta k s s' :=
@@ -775,7 +774,8 @@ theorem prim_agree {W M name k s s'} (hk : Firth.Interpreter.kernelPrimitive nam
     ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
     ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
     ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
-    ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
+    ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact agree_add hs
   · exact agree_sub hs
   · exact agree_mul hs
@@ -807,5 +807,6 @@ theorem prim_agree {W M name k s s'} (hk : Firth.Interpreter.kernelPrimitive nam
   · exact agree_tlt hs
   · exact agree_tbytes hs
   · exact agree_tfrom hs
+  all_goals exact io_prim_agree hk (by decide) (by decide) hs
 
 end Firth.Compiler.LoweringCorrect

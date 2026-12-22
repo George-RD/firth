@@ -170,11 +170,14 @@ private partial def resolveScope (keys vocabularies : List String) (hidden : Lis
           let (outside, stop) := resolveScope keys vocabularies hidden external scopeName uses rest
           (inside ++ outside, stop)
 
-private partial def bodyBinders : List Item → List LocatedName
+/-- The locals a body binds whose names no local around them (`bound`) has. -/
+private partial def bodyBinders (bound : List String) : List Item → List LocatedName
   | [] => []
-  | .quotation items _ :: rest => bodyBinders items ++ bodyBinders rest
-  | .locals names items _ :: rest => names ++ bodyBinders items ++ bodyBinders rest
-  | _ :: rest => bodyBinders rest
+  | .quotation items _ :: rest => bodyBinders bound items ++ bodyBinders bound rest
+  | .locals names items _ :: rest =>
+      names.filter (!bound.contains ·.name) ++
+        bodyBinders (names.map (·.name) ++ bound) items ++ bodyBinders bound rest
+  | _ :: rest => bodyBinders bound rest
 
 /-- Each local whose name, written in the same body where no local has it,
 would call a word of `keys`: the word that binds it, the local and that
@@ -185,7 +188,7 @@ partial def localsHidingWords (keys : List String) (declarations : List Declarat
   | [] => []
   | .use use :: rest => localsHidingWords keys rest scopeName (uses ++ [use])
   | .word word :: rest =>
-      (bodyBinders word.body).filterMap (fun bound =>
+      (bodyBinders [] word.body).filterMap (fun bound =>
         match resolveWord keys [] (fun _ => false) scopeName uses [] bound.name bound.span with
         | .ok key => some (qualified scopeName word.name, bound, key)
         | .error _ => none) ++ localsHidingWords keys rest scopeName uses
