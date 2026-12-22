@@ -21,9 +21,10 @@ proved words.
     otherwise a filed gap;
   - booleans: and, or, not as words; equality on `Bool`;
   - text: split on a byte, join, trim, starts-with, find, decimal to integer
-    and integer to decimal, lines; where a byte or a text first occurs in
-    a text, and that it does not; whether a byte is one of a given set; a way to build a text from several
-    parts, integers among them, without a `prim text.concat` after each;
+    and integer to decimal, lines; where a byte or a text first occurs
+    in a text, and that it does not; whether a byte is one of a given set; a way
+    to build a text from several parts, integers among them, without a
+    `prim text.concat` after each;
   - bytes: digit, letter and white space, a range test, and names for the bytes
     that no character literal can show (tab, newline, carriage return);
   - checked arithmetic (`todo.checked-arithmetic`);
@@ -49,7 +50,8 @@ proved words.
   is false for a text that is not a number and `fits` is false for a number
   that no `Int` can hold. `calc` reports the second as `number too large`, and
   the single flag of `examples/io/decimal.firth` cannot tell the two apart. The
-  two flags should become a `Result` with those two errors once declared data lands (`todo.data-declarations-and-match`).
+  two flags should become a `Result` with those two errors once declared data
+  lands (`todo.data-declarations-and-match`).
 - Every missing primitive found while writing it is a todo, not a
   workaround.
 
