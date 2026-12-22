@@ -1,0 +1,10 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "A planted mistake: the output is 4500, as in SPEC.md. CI checks that this case fails.",
+  "source": "calc.firth",
+  "cases": [
+    {"name": "a wrong expected value", "fuel": 1000000,
+     "world": {"stdin": "net = 3 * 1250\nnet + net / 5\n"},
+     "expect_world": {"stdout": "4501\n", "stdin_rest": ""}}
+  ]
+}

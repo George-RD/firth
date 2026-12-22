@@ -1,0 +1,157 @@
+\ A table from names to integers, as a hash table with open addressing.
+\
+\ With no declared data a table is two values that travel together, `names`
+\ below `slots`. `names` is a space and then the text of every name, end to
+\ end. `slots` holds the number of names, then three integers for each slot:
+\ where its name starts and stops in `names`, and its value. A slot whose name
+\ stops at 0 is free; after the space no name does, not even the empty one.
+\
+\ The slots double as they fill up. In tables of 1,000 to 10,000 names, both
+\ `v0`, `v1` and so on and random ones, `get` looked at 1.2 to 2.0 slots on
+\ average and `put` of a new name at 1.8 to 3.4, before any growth. `firth
+\ run` shares a sequence that is kept and does not copy it, so neither slows
+\ down as the table grows.
+export table.empty table.get table.put;
+
+vocab table {
+  : empty
+    (forall ρ; ρ -- ρ names:Text slots:Seq Int)
+    " " 8 free-slots;
+
+  \ `found` is false, with the value 0, for a name that is not in the table.
+  : get
+    (forall ρ; ρ names:Text slots:Seq Int name:Text
+      -- ρ names:Text slots:Seq Int value:Int found:Bool)
+    find locals { slot found }
+    { found [ slot 2 prim + peek true ] [ 0 false ] if };
+
+  \ Adds the name, or replaces its value.
+  : put
+    (forall ρ; ρ names:Text slots:Seq Int name:Text value:Int
+      -- ρ names:Text slots:Seq Int)
+    locals { name value }
+    { name find locals { slot found }
+      { found
+        [ slot 2 prim + value prim seq-int.set ]
+        [ slot name value add grow-if-full ] if } };
+
+  \ The element of `slots` at `i`, keeping `slots`.
+  : peek
+    (forall ρ; ρ slots:Seq Int i:Int -- ρ slots:Seq Int n:Int)
+    locals { slots i } { slots slots i prim seq-int.at };
+
+  : slot-count
+    (forall ρ; ρ slots:Seq Int -- ρ slots:Seq Int n:Int)
+    locals { slots } { slots slots prim seq-int.len 3 prim div };
+
+  \ The slot that holds the name, or the free slot where it belongs.
+  : find
+    (forall ρ; ρ names:Text slots:Seq Int name:Text
+      -- ρ names:Text slots:Seq Int slot:Int found:Bool)
+    locals { name } { slot-count locals { n }
+      { name name hash n prim mod n probe } };
+
+  \ `i` counts slots; the slot found is given as its place in `slots`.
+  : probe
+    (forall ρ; ρ names:Text slots:Seq Int name:Text i:Int n:Int
+      -- ρ names:Text slots:Seq Int slot:Int found:Bool)
+    locals { name i n }
+    { i 3 prim * 1 prim + locals { slot }
+      { slot 1 prim + peek locals { stop }
+        { stop 0 prim =
+          [ slot false ]
+          [ slot stop name-at name prim text.eq
+            [ slot true ]
+            [ name i 1 prim + n prim mod n probe ] if ] if } } };
+
+  \ The name of a slot that is in use.
+  : name-at
+    (forall ρ; ρ names:Text slots:Seq Int slot:Int stop:Int
+      -- ρ names:Text slots:Seq Int name:Text)
+    locals { slot stop }
+    { slot peek locals { names slots start }
+      { names slots names start stop prim text.slice } };
+
+  \ Names that differ only at the end, such as `v1` and `v2`, have neighbouring
+  \ values of `hash-from`. The last product spreads them over the slots. It
+  \ cannot overflow, being below 1000000007 * 2654435761.
+  : hash
+    (forall ρ; ρ name:Text -- ρ h:Int)
+    locals { name }
+    { name 0 name prim text.len 0 hash-from
+      2654435761 prim * 1000000007 prim mod };
+
+  : hash-from
+    (forall ρ; ρ name:Text i:Int stop:Int h:Int -- ρ h:Int)
+    locals { name i stop h }
+    { i stop prim =
+      [ h ]
+      [ name i 1 prim + stop
+        h 131 prim * name i prim text.at prim + 1000000007 prim mod
+        hash-from ] if };
+
+  \ Puts a new name in a free slot.
+  : add
+    (forall ρ; ρ names:Text slots:Seq Int slot:Int name:Text value:Int
+      -- ρ names:Text slots:Seq Int)
+    locals { names slots slot name value }
+    { names prim text.len locals { start }
+      { names name prim text.concat
+        slots slot start start name prim text.len prim + value fill } };
+
+  \ Writes a free slot and counts it.
+  : fill
+    (forall ρ; ρ slots:Seq Int slot:Int start:Int stop:Int value:Int
+      -- ρ slots:Seq Int)
+    locals { slot start stop value }
+    { slot start prim seq-int.set
+      slot 1 prim + stop prim seq-int.set
+      slot 2 prim + value prim seq-int.set
+      0 peek 1 prim + locals { count } { 0 count prim seq-int.set } };
+
+  \ Doubles the slots once three quarters of them are in use.
+  : grow-if-full
+    (forall ρ; ρ names:Text slots:Seq Int -- ρ names:Text slots:Seq Int)
+    slot-count locals { n }
+    { 0 peek 4 prim * n 3 prim * prim <
+      [ ]
+      [ locals { old } { n 2 prim * free-slots old n move-slots } ] if };
+
+  \ Moves the names in the slots of `old` below `i` into `slots`.
+  : move-slots
+    (forall ρ; ρ names:Text slots:Seq Int old:Seq Int i:Int
+      -- ρ names:Text slots:Seq Int)
+    locals { i }
+    { i 0 prim =
+      [ drop ]
+      [ i 1 prim - locals { j }
+        { j 3 prim * 1 prim + move-slot j move-slots } ] if };
+
+  : move-slot
+    (forall ρ; ρ names:Text slots:Seq Int old:Seq Int from:Int
+      -- ρ names:Text slots:Seq Int old:Seq Int)
+    locals { from }
+    { from 1 prim + peek locals { stop }
+      { stop 0 prim =
+        [ ]
+        [ from peek locals { start }
+          { from 2 prim + peek locals { old value }
+            { start stop value move-name old } } ] if } };
+
+  \ Every name is moved once, so `find` never finds it, only its free slot.
+  : move-name
+    (forall ρ; ρ names:Text slots:Seq Int start:Int stop:Int value:Int
+      -- ρ names:Text slots:Seq Int)
+    locals { names slots start stop value }
+    { names slots names start stop prim text.slice find drop
+      start stop value fill };
+
+  : free-slots
+    (forall ρ; ρ n:Int -- ρ slots:Seq Int)
+    locals { n } { { 0 } n 3 prim * push-zeros };
+
+  : push-zeros
+    (forall ρ; ρ xs:Seq Int n:Int -- ρ xs:Seq Int)
+    locals { n }
+    { n 0 prim = [ ] [ 0 prim seq-int.push n 1 prim - push-zeros ] if };
+}
