@@ -167,7 +167,7 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
     | _ => fail s!"{label}: give only one of `expect`, `expect_trap` or `expect_error`"
   let (name, generated) ← match ← str s!"{label}.name" (member value "name") with
     | some name => pure (name, false)
-    | none => pure (s!"{source} {entry} {Firth.Cli.Pipeline.printable stack.compress}", true)
+    | none => pure (s!"{source.take 256} {entry} {Firth.Cli.Pipeline.printable stack.compress}", true)
   pure ({ name, source, entry, stack, fuel, expect }, generated)
 
 /-- Decodes a case file's text. `dir` is the case file's directory, as a path

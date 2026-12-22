@@ -1,0 +1,8 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Finishes on the VM's 4096th charged instruction, the last event its trace keeps, so the trace is whole and is compared in full: the result is [7] and the trace label is `agreed`.",
+  "source": "edge-complete.firth",
+  "cases": [
+    {"name": "finish on the 4096th step", "entry": "main", "stack": [], "expect": [7]}
+  ]
+}
