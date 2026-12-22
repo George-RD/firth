@@ -540,7 +540,7 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
       "firth: vm-run (production): `cost` must hold non-negative integers `steps`, `total` and `kernel`\n"),
     ("duplicate", "s/\"status\":\"success\"/\"status\":\"success\",\"status\":\"success\"/",
       "firth: vm-run: response has a duplicate JSON member\n"),
-    ("world", "s/\"bytes\":\\[0\\]/\"bytes\":[1]/",
+    ("world", "s/\"states\":\\[\\]/\"states\":[1]/",
       "firth: firth-vm: `main`: effectful or malformed world observations are not supported by the portable comparison\n"),
     ("type", "s/\"type\":\"int\",\"value\":42/\"type\":\"float\",\"value\":42/",
       "firth: firth-vm stack[0]: unsupported result literal type float\n")]
