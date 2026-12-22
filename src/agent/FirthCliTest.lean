@@ -216,6 +216,16 @@ private def generics (counter : IO.Ref Nat) : IO Unit := do
     (stdout := some "") (stderr := some "firth: `keep` is generic: it is compiled for the types a word calls it with, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... keep ... ;`\nRun `firth help` for usage.\n")
   let _ ← expectRun counter "run an unknown entry beside generic words" ["run", dir ++ "main.firth", "--entry", "nope"] 64
     (stdout := some "") (stderr := some "firth: unknown entry word `nope`; the program defines `main`\nRun `firth help` for usage.\n")
+  let hides := "src/agent/cli-fixtures/hides/"
+  let _ ← expectRun counter "check a local that hides an imported word" ["check", hides ++ "main.firth"] 0
+    (stdout := some (lines [
+      hides ++ "main.firth:2:45: warning: The local `kind` in `a` hides the word `kind` (`" ++ hides ++ "lib.firth`, line 2): in its block, the name is the local's value and does not call the word.",
+      " 2 | : a (forall ρ; ρ x:Int -- ρ r:Int) locals { kind } { kind };",
+      "   |                                             ^^^^",
+      "  hint: If the body means to call the word, or to keep a reader from thinking it does, give the local another name.",
+      "  code: firth.elaboration.local-hides-word",
+      "",
+      hides ++ "main.firth: ok (2 words checked and compiled, 1 warning)"]))
   -- `both` is characters 72 to 75; `dup` is character 41 of line 2.
   let _ ← expectRun counter "check a world given to an imported word that copies it" ["check", dir ++ "copies.firth"] 65
     (stdout := some (lines [
@@ -740,6 +750,12 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
     (match timedOut with
      | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped" && took < 10000
      | .ok _ => false) s!"took {took} ms"
+  -- One byte more than the VM reads is not sent.
+  let over ← (Pipeline.runVm deaf.toString (large.push 'x') "unit").toBaseIO
+  expectThat counter "a request over 1 MiB is refused before the VM starts"
+    (match over with
+     | .error error => toString error == "firth-vm reads at most 1048576 bytes, and the request takes 1048577; it holds the program and its starting stack"
+     | .ok _ => false) "the request was sent"
   -- A VM that exits without reading a large request, and answers nothing.
   let quitter := root / ".lake" / "build" / "firth-cli-test-quitting-vm.sh"
   IO.FS.writeFile quitter "#!/bin/sh\nexit 0\n"

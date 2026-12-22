@@ -988,7 +988,10 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
         f"{name} elaborate",
     )
     expect_status(elaboration, "success", f"{name} elaborate")
-    if entry_word in generic_words(elaboration):
+    generic = generic_words(elaboration)
+    if "[" in str(entry_word) and str(entry_word).split("[")[0] in generic:
+        fail(f"entry: `{entry_word}` is not a word of the source; name a word that calls `{entry_word.split('[')[0]}`")
+    if entry_word in generic:
         fail(f"entry: `{entry_word}` is generic, so it is compiled only for the types a word calls it with; "
              "name a word that calls it")
     for key in ("checked_words", "erased_word_types", "kernel_programs"):

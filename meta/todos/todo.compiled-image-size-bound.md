@@ -81,7 +81,9 @@ ingress checks together.
 
 The compiler refuses an image over 1 MiB and one of more than 4096 words
 (`Target.imageViolation`, `firth.compile.target-bound-exceeded`), since `firth
-run` hands the VM a whole image (`todo.world-io`, IO-4). `firthCliTest` runs
+run` hands the VM a whole image (`todo.world-io`, IO-4). `firth run` and `firth
+test` measure a `vm-run` request before they start the VM, and say how large it
+is. `firthCliTest` runs
 the largest image that fits, with a `Text` literal, and has one byte more
 refused; `FirthCompilerTest` checks 4096 and 4097 words against the bound, and
 that the compiler refuses the second.
