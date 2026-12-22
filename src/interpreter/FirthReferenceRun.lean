@@ -323,11 +323,10 @@ mutual
   it takes more (`Firth.Agent.boundedResponse`). Its literals and the names in
   its program count whole, and the rest as less than it is written with. -/
   private partial def takeValue (decls : Decls) (left : Nat) (value : Value) : Option Nat := do
-    let left ← Firth.Agent.takeBytes 14 left
     match value with
-    | .literal literal => Firth.Agent.takeLiteral decls literal left
-    | .quotation body _ => takeProgram decls left body
-    | .world _ => pure left
+    | .literal literal => Firth.Agent.takeStackLiteral decls literal left
+    | .quotation body _ => takeProgram decls (← Firth.Agent.takeBytes 14 left) body
+    | .world _ => Firth.Agent.takeBytes 14 left
 
   private partial def takeProgram (decls : Decls) (left : Nat) : Program → Option Nat
     | .empty => some left

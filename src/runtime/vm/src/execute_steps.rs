@@ -355,10 +355,11 @@ fn enter_word<'x>(
     reserve(&mut machine.cost.steps, 1)?;
     machine.cost.total = machine.cost.total.saturating_add(1);
     machine.cost.word_entries += 1;
+    let name = shared_name(machine, &word.name);
     machine.cost.steps.push(CostStep {
         cost: 1,
         kernel_cost: 0,
-        word: word.name.clone(),
+        word: name,
         pc: 0,
         image_version: word_image.image_version,
         primitive: None,

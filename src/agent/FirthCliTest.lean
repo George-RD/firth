@@ -1940,6 +1940,37 @@ private def dataValues (counter : IO.Ref Nat) : IO Unit := do
      | .ok _ => false)
     (match wrong with | .ok _ => "accepted" | .error error => error)
 
+private instance : Nonempty Interpreter.Literal := ⟨.unit⟩
+
+/-- A value of `type` that nests about `depth` deep, and the next state of the
+generator. Its texts have quotes, escapes, control characters, characters of
+one to four bytes and, one in three, a byte that no UTF-8 has. -/
+private partial def generated (decls : Interpreter.Decls) (type : Interpreter.DataType) (depth state : Nat) :
+    Interpreter.Literal × Nat :=
+  let next := (state * 1103515245 + 12345) % 2147483648
+  let pick (count : Nat) := next / 65536 % count
+  let many (count : Nat) (types : List Interpreter.DataType) (state : Nat) :=
+    ((List.replicate count types).flatten).foldl (init := (([] : List Interpreter.Literal), state))
+      fun (items, state) type => let (item, state) := generated decls type (depth - 1) state; (item :: items, state)
+  match type with
+  | .int => (.int ([0, 7, -7, 10, -10, 99, 100, 9223372036854775807, -9223372036854775808].getD (pick 9) 0), next)
+  | .bool => (.bool (pick 2 == 0), next)
+  | .unit => (.unit, next)
+  | .text =>
+      let pieces := ["", "a", "\"", "\\", "\n", "\r", "\t", "\x00", "\x1f", " ", "\x7f", "é", "€", "😀", "/", "long text"]
+      let text := (List.range (pick 6)).map fun index => pieces.getD ((next / 7 + index * (next / 131)) % pieces.length) ""
+      let bytes := (String.join text).toUTF8.data.toList
+      (.text (if pick 3 == 0 then bytes ++ [255, 5, 50, 150] else bytes), next)
+  | .seq element =>
+      let (items, state) := many (if depth == 0 then 0 else pick 4) [element] next
+      (.seq element items, state)
+  | .named name =>
+      let cases := ((decls.find name).map (·.cases)).getD []
+      let index := if depth == 0 then 0 else pick (max 1 cases.length)
+      let types := ((cases[index]?).map (·.fields.map (·.2))).getD []
+      let (fields, state) := many 1 types next
+      (.node name index fields.reverse, state)
+
 /-- Values from outside and answers at their bounds. A value can nest as deep as
 its numbers of links, so reading one back must not write out the path at each
 level: at 60,000 links that took more memory than a machine has. -/
@@ -1967,14 +1998,34 @@ private def valueBounds (counter : IO.Ref Nat) : IO Unit := do
     Firth.Agent.readPlainData decls "v" (Firth.Agent.dataJson decls (chain links stop)) (some (.named "Chain"))
   expect "a value a person wrote may nest 100,000 levels" (plain 49999) (.ok (chain 49999 stop))
   expect "and no deeper" (plain 50000) (.error "v: a value nests deeper than 100000 levels")
-  -- What is counted is never more than is written, and most of it.
-  let raw : Interpreter.Literal := .node "Raw" 0 [.seq .int [.int 1, .int (-20)]]
-  for (name, value) in [("a list", chain 100 stop), ("a record", raw), ("texts", .seq .text [.text [104, 105], .text []]),
-      ("rows", .seq (.seq .bool) [.seq .bool [.bool true, .bool false], .seq .bool []])] do
-    let written := (Firth.Agent.literalJson decls value).compress.utf8ByteSize
-    let left := Firth.Agent.takeLiteral decls value written
-    expectThat counter s!"value bounds: {name} counts as at least a third of what is written"
-      (left.any fun left => written ≤ 3 * (written - left)) s!"{written} written, {left} left"
+  -- What a runner counts before it writes an answer is what it then writes, to
+  -- the byte, for values of every kind.
+  let long := "".pushn 'n' 300
+  let counted : Interpreter.Decls := decls ++
+    [⟨"Pair(Int,Seq(@Raw))", [⟨"p", [("a", .int), ("b-2", .seq (.named "Raw")), ("ok?", .bool)]⟩]⟩,
+     ⟨"Many", [⟨"none", []⟩, ⟨long, [(long, .text)]⟩, ⟨"two", [("l", .named "Many"), ("r", .seq (.named "Many"))]⟩]⟩]
+  let mut state := 1
+  let mut sizes := 0
+  let mut kinds : List String := []
+  for index in List.range 3000 do
+    let types : List Interpreter.DataType := [.int, .bool, .unit, .text, .seq .int, .seq .bool, .seq .text,
+      .seq .unit, .seq (.seq .int), .named "Chain", .named "Raw", .named "Pair(Int,Seq(@Raw))", .named "Many",
+      .seq (.named "Many"), .seq (.named "Pair(Int,Seq(@Raw))")]
+    let (value, next) := generated counted (types.getD (index % types.length) .int) 4 state
+    state := next
+    let json := (Firth.Agent.literalJson counted value).compress
+    let written := json.utf8ByteSize
+    sizes := sizes + written
+    for (kind, sign) in [("an escape", "\\"), ("a control character", "\\u00"), ("bytes", "{\"bytes\":["),
+        ("no item", "[]"), ("a case with no field", "{\"none\":{}}"), ("a long case", s!"\{\"{long}\":"),
+        ("a character of four bytes", "😀")] do
+      if !kinds.contains kind && (json.splitOn sign).length > 1 then kinds := kind :: kinds
+    if Firth.Agent.takeLiteral counted value written != some 0 ||
+        (Firth.Agent.takeLiteral counted value (written - 1)).isSome then
+      expectThat counter s!"value bounds: value {index} is counted as it is written" false
+        s!"{written} written, {Firth.Agent.takeLiteral counted value (2 * written + 1000)} left of {2 * written + 1000}: {json.take 300}"
+  expectThat counter "value bounds: 3000 values are counted as they are written, those of every kind among them"
+    (kinds.length == 7 && sizes > 100000) s!"{sizes} bytes, {kinds}"
   expectThat counter "value bounds: a value of more than the limit is not counted to its end"
     ((Firth.Agent.takeLiteral decls ((List.range 60).foldl (fun inner _ => .seq .int [inner, inner]) (.seq .int []))
       Firth.Agent.maxResponseBytes).isNone)

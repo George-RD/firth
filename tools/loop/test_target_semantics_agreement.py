@@ -424,7 +424,8 @@ class LiveAgreement(unittest.TestCase):
                 ("production", [str(gate.VM_BINARY), "vm-run"], {**target, "executor": "production"}),
                 ("target", [str(BINARIES[0])], {**target, **fuel}),
                 ("reference", [str(gate.LEAN_BIN / "firthReferenceRun")], {**kernel, **fuel})):
-            done = subprocess.run(command, input=json.dumps({
+            limited = ["bash", "-c", 'ulimit -v 6000000; exec "$@"', "run", *command]
+            done = subprocess.run(limited, input=json.dumps({
                 **common, "initial_stack": stack, **request}),
                 text=True, capture_output=True, check=False, timeout=gate.ADAPTER_TIMEOUT_SECONDS)
             answers.append((name, done.returncode, done.stdout + done.stderr))
@@ -457,23 +458,40 @@ class LiveAgreement(unittest.TestCase):
                                           output)
 
     def test_no_executor_answers_past_the_limit(self) -> None:
-        """An answer over 64 MiB is refused in one way, before it is built: 40
-        steps make a tree of 2^40 leaves out of 40 shared ones."""
-        tree = [{"name": "Tree", "cases": [{"name": "leaf", "fields": []}, {"name": "two", "fields": [
-            {"name": "a", "type": "@Tree"}, {"name": "b", "type": "@Tree"}]}]}]
+        """An answer over 64 MiB is refused in one way, before it is built, so
+        in 6 GB of address space. The VM's conformance executor and the
+        reference runner also answer with the stack before every step. A tree
+        of n doublings is written with 30 * 2**n - 19 bytes, and those steps
+        hold about three times that."""
+        def tree(leaf: str) -> list[dict]:
+            return [{"name": "T", "cases": [{"name": leaf, "fields": []}, {"name": "two", "fields": [
+                {"name": "a", "type": "@T"}, {"name": "b", "type": "@T"}]}]}]
+
+        def copies(count: int, literal: dict) -> list[dict]:
+            return [{"kind": "lit", "value": literal}] + [{"kind": "dup"}] * (count - 1)
+
+        def doubled(times: int) -> list[dict]:
+            leaf, two = ({"kind": "prim", "name": f"node.make[T,{case}]"} for case in (0, 1))
+            return [leaf] + [{"kind": "dup"}, two] * times
+
+        text = {"type": "text", "value": "a" * 100_000}
         box = [{"name": "Box", "cases": [{"name": "box", "fields": [{"name": "text", "type": "Text"}]}]}]
-        text = [{"kind": "lit", "value": {"type": "node", "name": "Box", "value": {"text": "a" * 100_000}}}]
-        dup = {"kind": "dup"}
-        leaf, two = ({"kind": "prim", "name": f"node.make[Tree,{case}]"} for case in (0, 1))
+        bytes_ = {"type": "node", "name": "Box", "value": {"text": {"bytes": [255] * 80_000}}}
+        every, traced = {"VM", "production", "target", "reference"}, {"VM", "reference"}
         with tempfile.TemporaryDirectory() as directory:
-            for label, types, program, item, outputs, status in (
-                    ("20 texts", box, text + [dup] * 19, "@Box", 20, 0),
-                    ("700 texts", box, text + [dup] * 699, "@Box", 700, 1),
-                    ("a tree", tree, [leaf] + [dup, two] * 40, "@Tree", 1, 1)):
-                for name, found, output in self.hosts(directory, types, program, [], item, outputs):
+            for label, types, program, item, outputs, refusing in (
+                    ("20 texts", box, copies(20, text), "Text", 20, set()),
+                    ("700 texts", box, copies(700, text), "Text", 700, every),
+                    ("25 records of bytes", box, copies(25, bytes_), "@Box", 25, traced),
+                    ("19 doublings", tree("leaf"), doubled(19), "@T", 1, set()),
+                    ("20 doublings", tree("leaf"), doubled(20), "@T", 1, traced),
+                    ("22 doublings", tree("leaf"), doubled(22), "@T", 1, every),
+                    ("40 doublings", tree("leaf"), doubled(40), "@T", 1, every),
+                    ("a long case", tree("a" * 65_536), doubled(12), "@T", 1, every)):
+                for name, status, output in self.hosts(directory, types, program, [], item, outputs):
                     with self.subTest(program=label, executor=name):
-                        self.assertEqual(found, status, output[:300])
-                        if status:
+                        self.assertEqual(status, int(name in refusing), output[:300])
+                        if name in refusing:
                             self.assertIn('"code":"output-too-large"', output)
                             self.assertIn("the response is larger than 67108864 bytes", output)
 

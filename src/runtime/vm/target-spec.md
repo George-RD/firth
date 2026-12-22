@@ -714,7 +714,10 @@ depth inside a 2 MiB thread. The `firth.vm-run.v2` adapter and the `run`
 command refuse a fuel budget above `MAX_FUEL` (1,000,000; the default budget
 is 100,000). The trace is bounded separately from fuel: an execution records
 only its first `MAX_TRACE_EVENTS` (4096) events, each of at most 256 frames,
-and later steps are executed and charged without an event. The reference
+and later steps are executed and charged without an event. It also records no
+more once the events it has are written with more than 64 MiB
+(`TraceEvent::least_bytes`), so `vm-run` refuses that run with
+`output-too-large` without having copied more than that. The reference
 runner keeps the same prefix, and the gate compares the two prefixes and
 labels the result `agreed-prefix`. Both readers stop
 one byte past `MAX_INPUT_BYTES` (1 MiB) and classify the buffer as
@@ -920,13 +923,12 @@ budget is 64 MiB of slots at its final size; a run measured to the
 `stack-limit` stop at 4,194,304 values peaked at about 68 MB resident, and at
 about 360 MB when the report writes the final stack out.
 
-The values of a report share nothing, so writing out a stack of many copies of
-one value can need far more memory than the run did, and so can one sequence
-that holds the same item many times: 32 steps of `dup` and `push` at growing
-types make a small value with 2^32 items written out. A `vm-run` response
-is at most 64 MiB (`output-too-large`). `eq` of two such values
-that are not one shared value takes time in proportion to that size, except that
-a pair of shared parts it has compared already is not compared again. `firth-vm exec` reads the
+A report keeps nodes, and sequences of items other than integers and booleans,
+shared as the run did. It writes out each copy of a text and of a sequence of
+integers or booleans, so a stack of many copies of one can need far more memory
+in the report than in the run. A `vm-run` response is at most 64 MiB
+(`output-too-large`). `eq` compares a pair of shared parts once, however often
+two values hold it. `firth-vm exec` reads the
 stack only of a run that completes, and asks for no other
 (`execute_production_program`).
 

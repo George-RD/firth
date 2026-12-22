@@ -97,7 +97,12 @@ In this step a data value holds no quotation and no linear value
     has one on the stack at a traced step. The `firth` command does both.
   - Checking the declarations takes time quadratic in their number
     (`Decls.fault?` and `Decls.find` in `src/interpreter/Firth/Data.lean` search
-    a list), which thousands of types in one program would notice.
+    a list), which thousands of types in one program would notice. Reading a
+    value from outside searches the cases of its type for each node
+    (`adapter_node` in `src/runtime/vm/src/adapter_request.rs`, `decodeDataAt`
+    in `src/agent/Firth/Agent/DataJson.lean`), so it takes time in proportion to
+    cases times nodes: 40,000 nodes of the last of 13,000 cases took the VM 5 s
+    and `firthTargetRun` 118 s in review.
   - A contract over a word that names a declared type is refused by the proof
     records, since a body digest does not cover the declarations
     (`dec.declared-data`, Consequences). A word's digest has to cover them, and
