@@ -1,0 +1,47 @@
+\ The value of a step that can fail, or what went wrong.
+\
+\ `Result.ok`, `Result.error`, `Result.is-ok` and `Result.is-error` come with
+\ the type, and `Result match { ok { x } [ ... ] error { e } [ ... ] }` takes
+\ one apart. Steps that can fail are put one after the other with
+\ `result.and-then`; the first failure is then the result of them all.
+import "option.firth";
+export Result result.or-else result.map result.map-error result.and-then
+  result.to-option result.from-option;
+
+variant Result T E { ok:T error:E }
+
+vocab result {
+  \ The value, or `other` after a failure.
+  : or-else
+    (forall ρ T E; ρ r:Result T E other:T -- ρ x:T)
+    locals { r other } { r Result match { ok [ ] error [ drop other ] } };
+
+  \ Changes the value. A failure passes unchanged.
+  : map
+    (forall ρ T U E; ρ r:Result T E f:[ x:T -- y:U ] -- ρ s:Result U E)
+    locals { r f }
+    { r Result match { ok { x } [ x f call Result.ok ] error [ Result.error ] } };
+
+  \ Changes what went wrong, for example to say where. A value passes unchanged.
+  : map-error
+    (forall ρ T E F; ρ r:Result T E f:[ e:E -- g:F ] -- ρ s:Result T F)
+    locals { r f }
+    { r Result match { ok [ Result.ok ] error { e } [ e f call Result.error ] } };
+
+  \ Goes on with the value to the next step. A failure passes unchanged.
+  : and-then
+    (forall ρ T U E; ρ r:Result T E f:[ x:T -- s:Result U E ] -- ρ s:Result U E)
+    locals { r f }
+    { r Result match { ok { x } [ x f call ] error [ Result.error ] } };
+
+  \ Forgets what went wrong.
+  : to-option
+    (forall ρ T E; ρ r:Result T E -- ρ o:Option T)
+    Result match { ok [ Option.some ] error [ drop Option.none ] };
+
+  \ Says what is wrong when there is no value.
+  : from-option
+    (forall ρ T E; ρ o:Option T e:E -- ρ r:Result T E)
+    locals { o e }
+    { o Option match { some [ Result.ok ] none [ e Result.error ] } };
+}
