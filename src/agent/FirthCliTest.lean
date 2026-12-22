@@ -1147,6 +1147,13 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
   let said ← writes found output
   expectThat counter "build: a file that took a built program's place during the build is kept"
     (found != .absent && found != .other && said == changed && (← IO.FS.readFile output) == mine && (← left ["p.image"])) said
+  -- The later of two builds wins.
+  IO.FS.writeBinFile output good
+  let found ← Pipeline.outputAt output
+  IO.FS.writeBinFile output (good.push 1)
+  let said ← writes found output
+  expectThat counter "build: a built program that took a built program's place during the build is replaced"
+    (said == "written" && (← IO.FS.readFile output) == "new" && (← left ["p.image"])) said
   for (name, target) in [("a source", mine.toUTF8), ("another built program", good)] do
     clear
     IO.FS.writeBinFile output good
@@ -1163,11 +1170,29 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
   let said ← writes (← Pipeline.outputAt output) output
   expectThat counter "build: a built program of another version is replaced"
     (said == "written" && (← IO.FS.readFile output) == "new" && (← left ["p.image"])) said
-  expect "build: a rebuilt file keeps its permissions, and a new one has the usual ones"
+  -- The new file beside the output, in a directory others can write to. First
+  -- what may have its name already, then what may take it once it is made: `ls`
+  -- and `cat` here put a link to another file there, whenever it exists.
+  let large := (List.replicate 20000 "an image\n").foldl (· ++ ·) "" |>.toUTF8
+  let _ ← shell scratch "cd \"$2/races\" && echo mine > victim && ln -s victim to-file && ln -s missing to-nothing && ln -s /dev/null to-device"
+  for name in ["victim", "to-file", "to-nothing", "to-device"] do
+    let said ← (Pipeline.writeNewFile (races / name) "177" large).toBaseIO
+    expectThat counter s!"build: a new file is never what is there: {name}"
+      (said matches .error _ && (← IO.FS.readFile (races / "victim")) == "mine\n" &&
+        !(← (races / "missing").pathExists)) (match said with | .ok _ => "written" | .error error => toString error)
+  Pipeline.writeNewFile (races / "large") "177" large
+  expectThat counter "build: a new file has all its bytes" ((← IO.FS.readBinFile (races / "large")) == large)
+  expect "build: a link put in place of the new file is not written through"
+    ("mkdir \"$2/planted\" \"$2/shared\"; export VICTIM=\"$2/races/victim\" SHARED=\"$2/shared\"\n" ++
+      "for tool in ls cat; do printf '#!/bin/sh\\nfor new in \"$SHARED\"/.firth-build-*.tmp; do [ ! -f \"$new\" ] || { echo swapped >> \"$SHARED/log\"; ln -sf \"$VICTIM\" \"$new\"; }; done\\nexec %s \"$@\"\\n' \"$(command -v $tool)\" > \"$2/planted/$tool\"; done\n" ++
+      "chmod +x \"$2/planted/ls\" \"$2/planted/cat\"; cp \"$2/echo.image\" \"$2/shared/p.image\"\n" ++
+      "PATH=\"$2/planted:$PATH\" \"$1\" build examples/io/wc.firth -o \"$2/shared/p.image\" >/dev/null 2>&1\n" ++
+      "cat \"$SHARED/log\"; echo mine | cmp - \"$VICTIM\"") 0 "swapped\n" ""
+  expect "build: a rebuilt file keeps its permissions to read and write, and a new one has the usual ones"
     ("umask 027; for mode in 600 444 755; do cp \"$2/echo.image\" \"$2/races/$mode\"; chmod $mode \"$2/races/$mode\"; done\n" ++
       "for name in 600 444 755 new; do " ++ build "examples/io/wc.firth -o \"$2/races/$name\"" ++
       "; ls -l \"$2/races/$name\" | cut -c1-10; done; cmp \"$2/races/600\" \"$2/races/new\"") 0
-    "-rw-------\n-r--r--r--\n-rwxr-xr-x\n-rw-r-----\n" ""
+    "-rw-------\n-r--r--r--\n-rw-r--r--\n-rw-r-----\n" ""
   expect "build: a built program is replaced, through a link too"
     ("ln -s chosen.image \"$2/link.image\"; " ++ build "examples/io/echo.firth -o \"$2/link.image\"" ++
       "; test -L \"$2/link.image\" && cmp \"$2/chosen.image\" \"$2/echo.image\"") 0 "" ""
@@ -1183,6 +1208,14 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "build: a directory that is not there is a tool failure" (ran.status == 69) s!"{ran.status} {ran.stderr}"
   let ran ← shell scratch "\"$1\" build examples/io/echo.firth -o \"$2/mine/p.image\""
   expectThat counter "build: a directory that is a file is a tool failure" (ran.status == 69) s!"{ran.status} {ran.stderr}"
+  -- Lean reads \xfe in a name as U+FFFD, which is another file.
+  for (name, args, shown) in [
+      ("given", "examples/io/echo.firth -o \"$2/bytes/$(printf 'a\\376')\"", scratch / "bytes" / "a\uFFFD"),
+      ("derived", "\"$2/bytes/$(printf 'e\\376.firth')\"", scratch / "bytes" / "e\uFFFD.image")] do
+    expect s!"build: an output name that is not UTF-8 is refused: {name}"
+      ("mkdir -p \"$2/bytes\"; cp examples/io/echo.firth \"$2/bytes/$(printf 'e\\376.firth')\"; cp examples/io/echo.firth \"$2/bytes/$(printf 'e\\357\\277\\275.firth')\"\n" ++
+        s!"\"$1\" build {args}; s=$?; ls \"$2/bytes\" | wc -l | tr -d ' '; exit $s") 64 "2\n"
+      (s!"firth: the output's name {shown} is not UTF-8, or holds U+FFFD, and `firth` cannot write to it; name another file with -o\n" ++ usage)
   -- What cannot be built, and what a built program does not take.
   expect "build: a word that is no program" s!"\"$1\" build {world} --entry pure-word -o \"$2/no.image\"" 64 ""
     ("firth: `pure-word` is not a program, which takes the World, so it cannot be built; `firth run --entry pure-word` runs it on a stack\n" ++ usage)
@@ -1235,8 +1268,9 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
     expectThat counter s!"build: planted, refused: the entry {entry}"
       (ran.status == 65 && ran.stdout == "" && (ran.stderr.splitOn s!"firth: {entry} is not a program").length == 2) s!"{ran.status} {ran.stderr}"
   -- A file that goes between `firth`'s look and the VM's: a VM that removes it first.
-  let ran ← shell scratch ("cp \"$2/echo.image\" \"$2/gone.image\"\n" ++
-    "printf '#!/bin/sh\\n[ $# -gt 1 ] && rm \"%s\"\\nexec \"%s\" \"$@\"\\n' \"$2/gone.image\" \"$3\" > \"$2/removes\"; chmod +x \"$2/removes\"\n" ++
+  IO.FS.writeFile (scratch / "removes")
+    s!"#!/bin/sh\n[ $# -gt 1 ] && rm {shq (scratch / "gone.image")}\nexec {shq (← findVm none)} \"$@\"\n"
+  let ran ← shell scratch ("cp \"$2/echo.image\" \"$2/gone.image\"; chmod +x \"$2/removes\"\n" ++
     "\"$1\" run \"$2/gone.image\" --vm \"$2/removes\"")
   expectThat counter "build: a built program that is gone when the VM opens it is a tool failure"
     (ran.status == 69 && ran.stdout == "" && ran.stderr.startsWith s!"firth: cannot read the image {scratch / "gone.image"}: ")

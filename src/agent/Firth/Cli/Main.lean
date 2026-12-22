@@ -82,7 +82,10 @@ build   Checks and compiles a program once and writes it to one file, which
         itself a built program (64), so never a source. A file put there
         during the build is kept too (69), except in the moment between the
         last look at a built program and its replacement, or on a file system
-        without hard links. A rebuilt file keeps its permissions.
+        without hard links. Of two builds over one built program the later
+        wins. A name for the output that is not UTF-8, or holds U+FFFD, is
+        refused (64). A rebuilt file keeps its permissions to read and
+        write, and is not executable.
         A built program runs only on a firth-vm with the same image format
         and primitives; another version is refused by name (65).
         The VM checks that the file is a sound image and that its entry has
@@ -464,6 +467,10 @@ def build (options : Options) : CliM UInt32 := do
   needSource file "build"
   let output := options.output.getD
     ((if file.endsWith ".firth" then (file.dropEnd ".firth".length).toString else file) ++ ".image")
+  -- Lean reads each byte of a name that is not UTF-8 as this character, so the
+  -- file would be another one than was asked for.
+  if output.contains '\uFFFD' then
+    stop exitUsage s!"the output's name {output} is not UTF-8, or holds U+FFFD, and `firth` cannot write to it; name another file with -o"
   -- Whatever is there and is not a built program may be a source, under this
   -- name or another.
   let found ← tool (outputAt output)
