@@ -428,9 +428,10 @@ structure StackEntry where
   row : Bool := false
   /-- Whether this is a quotation that runs only on the caller's own stack:
   one the word declares at its input row, one that runs or passes on such a
-  quotation, or one a word returned at its own row. The working values between its inputs and the caller's stack
-  are moved out of its way when it runs (`ErasureRel.anchored`). One marked
-  so that would run anywhere loses only the steps that takes. -/
+  quotation, or one a word returned at its own row. The working values
+  between its inputs and the caller's stack are moved out of its way when it
+  runs (`ErasureRel.anchored`). One marked so that would run anywhere loses
+  only the steps that takes. -/
   anchored : Bool := false
   /-- For a quotation that only pushes values, built with `quote` and
   `compose`: the values, the first pushed first. -/
