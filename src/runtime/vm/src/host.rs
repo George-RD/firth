@@ -331,9 +331,6 @@ impl IoSlot for ProdSlot {
     }
 }
 
-/// The most results an I/O primitive pushes above the `World`.
-const IO_RESULTS: usize = 2;
-
 /// What an effect gave back, above the `World`: at most a value and a flag.
 struct IoOutput<S> {
     value: Option<S>,
@@ -367,24 +364,33 @@ fn run_io<S: IoSlot>(
         Some(_) => return Err(VmError::TypeFault),
         None => return Err(VmError::StackFault),
     }
+    if !op.accepts(&stack[stack.len() - op.arguments()..]) {
+        return Err(VmError::TypeFault);
+    }
     #[cfg(test)]
     if io_mutant() == Some(IoMutant::EffectBeforeReserve) {
         let output = io_effect(op, stack, host, io_ops)?;
-        reserve_io_results(stack, budget)?;
+        reserve_io_results(op, stack, budget)?;
         push_io_results(stack, op, output);
         return Ok(());
     }
-    reserve_io_results(stack, budget)?;
+    reserve_io_results(op, stack, budget)?;
     let output = io_effect(op, stack, host, io_ops)?;
     push_io_results(stack, op, output);
     Ok(())
 }
 
-fn reserve_io_results<S>(stack: &mut Vec<S>, budget: Option<&mut usize>) -> Result<(), VmError> {
+/// Reserves only what the results need beyond the operands they replace, so
+/// that an instruction that does not grow the stack asks for no memory.
+fn reserve_io_results<S>(
+    op: IoOp,
+    stack: &mut Vec<S>,
+    budget: Option<&mut usize>,
+) -> Result<(), VmError> {
     if let Some(budget) = budget {
         *budget = budget.checked_sub(1).ok_or(VmError::AllocationFailure)?;
     }
-    reserve(stack, IO_RESULTS)
+    reserve(stack, op.results().saturating_sub(op.arguments()))
 }
 
 fn push_io_results<S>(stack: &mut Vec<S>, op: IoOp, output: IoOutput<S>)
@@ -459,6 +465,23 @@ fn io_effect<S: IoSlot>(
 }
 
 impl IoOp {
+    /// How many results it pushes above the `World`.
+    fn results(self) -> usize {
+        match self {
+            Self::WriteOut | Self::WriteErr => 0,
+            Self::ReadAll | Self::ArgCount | Self::WriteFile => 1,
+            Self::ReadLine | Self::Arg | Self::ReadFile => 2,
+        }
+    }
+
+    /// Whether these are its arguments, bottom first.
+    fn accepts<S: IoSlot>(self, arguments: &[S]) -> bool {
+        match self {
+            Self::Arg => arguments.iter().all(|slot| slot.as_int().is_some()),
+            _ => arguments.iter().all(|slot| slot.as_text().is_some()),
+        }
+    }
+
     /// How many arguments it takes above the `World`.
     fn arguments(self) -> usize {
         match self {

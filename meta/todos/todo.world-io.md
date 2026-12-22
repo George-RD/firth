@@ -80,9 +80,9 @@ The work lands in five stages; this todo stays open until the last.
   - The real host reads a whole file, and the real standard input, into memory
     with no limit of its own; `/dev/zero` ends in a host error or a kill.
   - A standard stream closed before the start is the null device, so what is
-    written to it is lost and the status is 0 (`target-spec.md`, "Real host").
-    Telling needs code that runs before Rust's runtime, which the crate's
-    `forbid(unsafe_code)` rules out.
+    written to it is lost and the status does not show it (`target-spec.md`,
+    "Real host"). Telling needs code that runs before Rust's runtime, which
+    the crate's `forbid(unsafe_code)` rules out.
   - `ioWriteFile` does not `fsync`, loses access control lists and extended
     attributes, and a killed run can leave `.firth-<process>-<n>.tmp`.
 - IO-3, the compiler proof: `Target.Value.world` carries the state in the Lean

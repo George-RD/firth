@@ -340,13 +340,47 @@ fn a_trap_and_a_lost_output_are_both_reported() {
     );
 }
 
+/// The write to standard error fails because the flush of standard output
+/// before it does, and the end of the run fails at that output again.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_host_error_and_a_lost_output_are_both_reported() {
+    let scratch = Scratch::new("error-full");
+    let main = format!(
+        "{} prim:ioWriteOut {} prim:ioWriteErr",
+        push("x"),
+        push("y")
+    );
+    let image = scratch.image(PLAIN, &[("main", &main)]);
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .expect("/dev/full");
+    let output = command(&["exec", &image]).stdout(full).output_with_stdout();
+    assert_eq!(output.status.code(), Some(74));
+    let message = String::from_utf8(output.stderr).expect("UTF-8");
+    let lines: Vec<_> = message.lines().collect();
+    assert_eq!(lines.len(), 2, "{message}");
+    assert!(
+        lines[0].starts_with("firth: host-error/io at main@3: "),
+        "{message}"
+    );
+    assert!(
+        lines[1].starts_with("firth: host-error on standard output: "),
+        "{message}"
+    );
+}
+
 #[test]
 fn a_message_is_one_line_whatever_the_names_in_it() {
-    let output = run(&["exec", "/nonexistent/a\nb"], b"");
+    let output = run(&["exec", "/nonexistent/a\nb\u{2028}c"], b"");
     assert_eq!(output.status.code(), Some(64));
     let message = String::from_utf8(output.stderr).expect("UTF-8");
     assert_eq!(message.lines().count(), 1, "{message}");
-    assert!(message.contains("/nonexistent/a\\nb"), "{message}");
+    assert!(
+        message.contains("/nonexistent/a\\nb\\u{2028}c"),
+        "{message}"
+    );
 }
 
 /// A descriptor open the wrong way round loses every byte. The standard

@@ -14,7 +14,9 @@ The request is the one `firth-vm vm-run` reads (`adapter_request.rs`): the
 strictness: an unknown or missing member, a wrong type, an integer outside
 `i64`, a malformed or non-lowercase hex string, a body digest that is not the
 canonical one, a quotation breaking the target bounds, a duplicate word name
-and a missing entry word are refused with an error, never guessed at.
+and a missing entry word are refused with an error, never guessed at. The
+optional member `executor`, which chooses between the VM's own executors, is
+refused as unknown too.
 
 An optional member `world` states the outside in the reference runner's form
 (`Firth.Agent.worldJson`). The `initial_stack` must then be empty, and the
