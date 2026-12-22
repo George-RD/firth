@@ -140,7 +140,8 @@ class GenerationTests(unittest.TestCase):
     def test_every_size_stays_within_the_bounds(self):
         for size in range(1, 25):
             for index in range(24):
-                w.generate(0, index, size)  # validates
+                made = w.generate(0, index, size)  # validates
+                self.assertEqual(w.Case.from_payload(made.payload()), made)
 
     def test_the_ci_campaign_covers_every_step_and_outcome(self):
         cases = ci_cases()
@@ -196,6 +197,25 @@ class GenerationTests(unittest.TestCase):
                        {"steps": [S("out", body=(S("out"),)).payload()]}):
             with self.assertRaises(h.HarnessError, msg=change):
                 w.Case.from_payload({**good, **change})
+
+    def test_a_saved_case_cannot_keep_the_oracle_busy(self):
+        def nested(op, inside=()):
+            for _ in range(w.MAX_DEPTH + 1):
+                inside = (S(op, body=inside),)
+            return inside
+        many = (b"",) * 1000
+        for made in (case(*nested("each-arg"), args=many),
+                     case(*nested("each-arg", ()), S("out"), args=many, stdin=b"\n" * 4096),
+                     # Each line of the input goes over the arguments again.
+                     case(S("each-line", body=nested("each-arg")[0].body), args=many, stdin=b"\n" * 4096),
+                     # Few rounds, but each writes a long text.
+                     case(S("suffix", s=b"x" * 4096), S("each-arg", body=(S("out-text", s=b"x" * 4096),)), args=many)):
+            with self.assertRaisesRegex(h.HarnessError, "too much of the oracle"):
+                w.Case.from_payload(json.loads(json.dumps(made.payload())))
+        # As many arguments and lines, gone over once, are accepted.
+        made = case(S("each-arg", body=(S("add", 1),)), S("each-line", body=(S("add", 1),)),
+                    args=many, stdin=b"\n" * 4096)
+        self.assertEqual(w.Case.from_payload(made.payload()).expected.stack, (5096, b""))
 
     def test_what_a_real_directory_can_stand_for(self):
         plain = {b"a": w.File(b"old")}

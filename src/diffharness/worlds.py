@@ -49,6 +49,10 @@ FUEL = 100_000
 MAX_STEPS = 40
 MAX_DEPTH = 3
 MAX_BYTES = 4096
+# What the oracle may do for one case: the steps and loop rounds it runs, and
+# the bytes of text they hold. Generated cases stay under 12,000. A saved case
+# can nest its loops over many arguments, and no fuel bounds the oracle.
+MAX_WORK = 100_000
 
 
 # ---- The oracle: the state of the outside and the eight primitives
@@ -337,6 +341,12 @@ class Meaning:
 
     def __init__(self, world: World) -> None:
         self.world, self.n, self.t = world, 0, b""
+        self.work = 0
+
+    def spend(self, amount: int) -> None:
+        self.work += amount
+        if self.work > MAX_WORK:
+            raise h.HarnessError("the case asks too much of the oracle")
 
     def arithmetic(self, name: str, left: int, right: int) -> int:
         return h.primitive(name, left, right)
@@ -356,6 +366,7 @@ class Meaning:
 
     def step(self, step: Step) -> None:
         a, b, s, op, world = step.a, step.b, step.s, step.op, self.world
+        self.spend(1 + len(self.t) + len(s))
         if op in ("add", "sub", "mul", "div", "mod"):
             self.n = self.arithmetic({"add": "+", "sub": "-", "mul": "*"}.get(op, op), self.n, a)
         elif op == "len":
@@ -422,6 +433,7 @@ class Meaning:
             self.run(step.body if ok else step.other)
         elif op == "each-line":
             while True:
+                self.spend(1)
                 self.t, ok = world.read_line()
                 if not ok:
                     break
@@ -429,6 +441,7 @@ class Meaning:
         elif op == "each-arg":
             index = 0
             while True:
+                self.spend(1)
                 self.t, ok = world.arg(index)
                 if not ok:
                     break
@@ -436,6 +449,7 @@ class Meaning:
                 index += 1
         elif op in ("repeat", "recurse"):
             for _ in range(max(0, a)):
+                self.spend(1)
                 self.run(step.body)
         else:
             raise h.HarnessError(f"no expected meaning for {op}")
@@ -520,6 +534,7 @@ class Case:
         case = cls(data["seed"], data["index"], tuple(Step.from_payload(item) for item in data["steps"]),
                    World.from_json(data["world"]), data["status"], data["fuel"])
         case.validate()
+        case.expected  # refuses a case that is too much work, before it is run
         return case
 
     def reductions(self) -> Iterator[Case]:
