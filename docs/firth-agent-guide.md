@@ -80,26 +80,107 @@ transitive.
 
 A path that starts with `std:` names a file of the standard library, which comes
 with the toolchain: `import "std:decimal.firth";` works from any directory, with
-no option. These are its files; each says at the top what it is for, and each
-word has a comment.
+no option. These are all its types and words, with the row `ρ` left out of each
+effect. The comment above a word in its file says more.
 
-| File | Words |
-| --- | --- |
-| `std:option.firth` | the type `Option T` (`some`, `none`), `option.or-else`, `map`, `and-then`, `or` |
-| `std:result.firth` | the type `Result T E` (`ok`, `error`), `result.or-else`, `map`, `map-error`, `and-then`, `to-option`, `from-option` |
-| `std:sequence.firth` | `seq.each`, `fold`, `try-fold`, `map`, `filter`, `find`, `any?`, `all?`, `range`, `take`, `skip`, `reverse`, `zip-with`, `sort` |
-| `std:text.firth` | `text.join`, `split`, `lines`, `words`, `trim`, `starts-with?`, `ends-with?`, `holds-at?`, `find`, `find-byte`, `has-byte?`, `byte-from`, `place-where`, `byte-or` |
-| `std:bytes.firth` | `bytes.tab`, `newline`, `carriage-return`, `between?`, `digit?`, `letter?`, `blank?`, `space?` |
-| `std:checked.firth` | `checked.add`, `sub`, `negate`, `mul`, `quotient`, `remainder`: an `Option Int`, with `none` where a primitive would trap |
-| `std:decimal.firth` | `decimal.show ( n:Int -- t:Text )`, `decimal.parse ( t:Text -- number:Result Int DecimalError )`, the type `DecimalError` (`malformed`, `too-large`) |
-| `std:map.firth` | the type `Map K V` (`Map.empty`), `map.get`, `put`, `remove`, `entries`, and `get-by`, `put-by`, `remove-by` for keys other than `Text` |
-| `std:core.firth` | `core.min-int`, `core.max-int` |
+```text
+\ ---- std:option.firth
+variant Option T { some:T none }
+option.or-else ( o:Option T other:T -- x:T )   \ the value, or other
+option.map ( o:Option T f:[ x:T -- y:U ] -- p:Option U )
+option.and-then ( o:Option T f:[ x:T -- p:Option U ] -- p:Option U )
+option.or ( o:Option T p:Option T -- q:Option T )   \ the first that holds a value
+
+\ ---- std:result.firth
+variant Result T E { ok:T error:E }
+result.or-else ( r:Result T E other:T -- x:T )   \ the value, or other
+result.map ( r:Result T E f:[ x:T -- y:U ] -- s:Result U E )
+result.map-error ( r:Result T E f:[ e:E -- g:F ] -- s:Result T F )
+result.and-then ( r:Result T E f:[ x:T -- s:Result U E ] -- s:Result U E )
+result.to-option ( r:Result T E -- o:Option T )
+result.from-option ( o:Option T e:E -- r:Result T E )   \ e when there is no value
+
+\ ---- std:sequence.firth
+seq.each ( xs:Seq T f:[ x:T -- ] -- )
+seq.fold ( xs:Seq T acc:U f:[ acc:U x:T -- acc:U ] -- acc:U )
+seq.try-fold ( xs:Seq T acc:U f:[ acc:U x:T place:Int -- r:Result U E ] -- r:Result U E )   \ ends at the first error
+seq.map ( xs:Seq T f:[ x:T -- y:U ] -- ys:Seq U )
+seq.filter ( xs:Seq T keep:[ x:T -- r:Bool ] -- ys:Seq T )
+seq.find ( xs:Seq T wanted:[ x:T -- r:Bool ] -- o:Option T )
+seq.any? ( xs:Seq T test:[ x:T -- r:Bool ] -- r:Bool )
+seq.all? ( xs:Seq T test:[ x:T -- r:Bool ] -- r:Bool )
+seq.range ( start:Int stop:Int -- ns:Seq Int )   \ without stop
+seq.take ( xs:Seq T n:Int -- ys:Seq T )   \ the first n, or all
+seq.skip ( xs:Seq T n:Int -- ys:Seq T )   \ without the first n
+seq.reverse ( xs:Seq T -- ys:Seq T )
+seq.zip-with ( xs:Seq T ys:Seq U f:[ x:T y:U -- z:V ] -- zs:Seq V )   \ as far as the shorter goes
+seq.sort ( xs:Seq T before:[ a:T b:T -- r:Bool ] -- ys:Seq T )   \ stable; before says whether a must come before b
+
+\ ---- std:text.firth
+text.join ( parts:Seq Text separator:Text -- t:Text )
+text.split ( t:Text separator:Int -- parts:Seq Text )   \ at each byte separator
+text.lines ( t:Text -- lines:Seq Text )   \ without the newlines
+text.words ( t:Text -- words:Seq Text )   \ split at white space, none empty
+text.trim ( t:Text -- t:Text )
+text.starts-with? ( t:Text start:Text -- r:Bool )
+text.ends-with? ( t:Text end:Text -- r:Bool )
+text.holds-at? ( t:Text wanted:Text i:Int -- r:Bool )   \ whether t has wanted at place i
+text.find ( t:Text wanted:Text -- place:Option Int )
+text.find-byte ( t:Text b:Int -- place:Option Int )
+text.has-byte? ( t:Text b:Int -- r:Bool )
+text.byte-from ( t:Text b:Int i:Int -- i:Int )   \ the first b from i on, or the length
+text.place-where ( t:Text i:Int wanted:[ b:Int -- r:Bool ] -- i:Int )   \ the first such byte from i on, or the length
+text.byte-or ( t:Text i:Int other:Int -- b:Int )   \ the byte at i, or other outside t
+text.repeat ( t:Text n:Int -- all:Text )
+text.pad-left ( t:Text width:Int -- t:Text )   \ spaces before, up to width bytes
+text.pad-right ( t:Text width:Int -- t:Text )   \ spaces after
+text.lower ( t:Text -- t:Text )   \ ASCII letters only
+text.upper ( t:Text -- t:Text )   \ ASCII letters only
+
+\ ---- std:bytes.firth
+bytes.tab ( -- b:Int )
+bytes.newline ( -- b:Int )
+bytes.carriage-return ( -- b:Int )
+bytes.between? ( b:Int low:Int high:Int -- r:Bool )   \ both ends included
+bytes.digit? ( b:Int -- r:Bool )
+bytes.letter? ( b:Int -- r:Bool )
+bytes.blank? ( b:Int -- r:Bool )   \ space, tab, carriage return
+bytes.space? ( b:Int -- r:Bool )   \ those and newline
+
+\ ---- std:checked.firth
+\ none when the exact result does not fit an Int
+checked.add ( a:Int b:Int -- sum:Option Int )
+checked.sub ( a:Int b:Int -- difference:Option Int )
+checked.negate ( a:Int -- negated:Option Int )
+checked.mul ( a:Int b:Int -- product:Option Int )
+checked.quotient ( a:Int b:Int -- quotient:Option Int )   \ rounds towards zero; none for a divisor of 0
+checked.remainder ( a:Int b:Int -- remainder:Option Int )   \ the sign of a; none for a divisor of 0
+
+\ ---- std:decimal.firth
+variant DecimalError { malformed too-large }
+decimal.show ( n:Int -- t:Text )
+decimal.parse ( t:Text -- number:Result Int DecimalError )   \ optional -, then digits; leading zeros allowed
+
+\ ---- std:map.firth
+record Entry K V { key:K value:V }     \ and the type Map K V; Map.empty is an empty map
+map.get ( m:Map Text V key:Text -- value:Option V )
+map.put ( m:Map Text V key:Text value:V -- m:Map Text V )   \ adds or replaces
+map.remove ( m:Map Text V key:Text -- m:Map Text V )
+map.get-by ( m:Map K V key:K before:[ a:K b:K -- r:Bool ] -- value:Option V )   \ the -by words are for keys of any type
+map.put-by ( m:Map K V key:K value:V before:[ a:K b:K -- r:Bool ] -- m:Map K V )
+map.remove-by ( m:Map K V key:K before:[ a:K b:K -- r:Bool ] -- m:Map K V )
+map.entries ( m:Map K V -- entries:Seq (Entry K V) )   \ in the order of the keys
+
+\ ---- std:core.firth
+core.min-int ( first:Int second:Int -- smaller:Int )
+core.max-int ( first:Int second:Int -- larger:Int )
+```
 
 What a word works on comes first and a quotation last:
 `prices 0 [ prim + ] seq.fold`, `names [ prim text.lt ] seq.sort`. A file that
 names `Option` imports `std:option.firth` itself. No file of yours can define a
-word with the same full name as one in a library file that the program uses. A
-wrong name after `std:` is reported with the files there are.
+word or a type with the same full name as one in a library file that the program
+uses. A wrong name after `std:` is reported with the files there are.
 
 ```text
 \ lib/math.firth
@@ -393,10 +474,10 @@ record Two { left:Expr right:Expr }
   Line.set-quantity`.
 - A type's name starts with a capital letter, and a type parameter is one
   capital letter. An argument follows with a space: `o:Option Int`,
-  `r:Result (Seq Int) Text`. There are no built-in `Option` or `Result`:
-  declare them, or import a file that exports them, as
-  `examples/programs/options.firth` does (`export Option;` offers the type with
-  its words).
+  `r:Result (Seq Int) Text`. `Option` and `Result` are types of the standard
+  library: import `std:option.firth` and `std:result.firth`. Declare your own,
+  as the example above does, only in a program that uses no library file. Most
+  of those files use these two, and a program has one type of each name.
 - A value of a declared type is one stack slot. It can be a field, an element or
   a payload, and a type may hold itself (`Expr`).
 - `V match { ... }` takes the value on top of the stack. It has one arm for each
@@ -663,6 +744,17 @@ with `locals`, and the primitives find it below. A local that holds the
 `many`. A branch may use a `World` that is on the stack below the condition,
 as both do here. Both branches start with the same values (the `World` and
 the text), so the second one drops the empty text.
+
+**`dip` reaches the `World` under a value.** Here the second `prim io.arg` runs
+below the first argument, which comes back on top:
+
+```text
+: main
+  (w:World^linear -- w:World^linear status:Int)
+  0 prim io.arg drop [ 1 prim io.arg drop ] dip locals { second first }
+  { first " then " prim text.concat second prim text.concat "\n" prim text.concat
+    prim io.write-out 0 };
+```
 
 A word can take a quotation that uses the `World`, when the quotation's type
 has it as an input and an output: `f:[ w:World^linear line:Text -- w:World^linear ]`

@@ -135,7 +135,8 @@ eval README.
 - Input and output use standard streams, arguments and whole files; there is no
   network. Source refinement annotations are rejected rather than checked.
 - Non-tail recursion deeper than 256 frames traps on the VM.
-- No package manager, general standard library or language server.
+- No package manager or language server. The standard library is small:
+  `docs/firth-agent-guide.md` section 2 lists all of it.
 - Goals S2 (sustained differential fuzzing), S3 (live patching), S4 (a
   self-hosted standard library), S6 (a third-party VM) and S7 (measured
   machine authorship against a mainstream-language baseline) are open.

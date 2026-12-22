@@ -1258,7 +1258,7 @@ private def standardLibrary (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "test stdlib/decimal" ["test", "stdlib/decimal.firth"] 0
   -- A warning in the library would be counted for every program that imports it.
   let _ ← expectRun counter "check stdlib/decimal" ["check", "stdlib/decimal.firth"] 0
-    (stdout := some "stdlib/decimal.firth: ok (48 words checked and compiled, 39 generic words checked and compiled as 7 instances, 0 warnings)\n")
+    (stdout := some "stdlib/decimal.firth: ok (55 words checked and compiled, 39 generic words checked and compiled as 11 instances, 0 warnings)\n")
   let away ← IO.FS.createTempDir
   try
   let away ← IO.FS.realPath away

@@ -13,11 +13,11 @@ import "option.firth";
 export Map Entry map.get map.put map.remove
   map.get-by map.put-by map.remove-by map.entries;
 
-variant Map K V { empty node:Node K V }
+variant Map K V { empty node:MapNode K V }
 
 \ Every key in `left` comes before `key`, and every key in `right` after it.
 \ The heights of the two differ by at most 1.
-record Node K V { left:Map K V key:K value:V right:Map K V height:Int }
+record MapNode K V { left:Map K V key:K value:V right:Map K V height:Int }
 
 record Entry K V { key:K value:V }
 
@@ -42,9 +42,9 @@ vocab map {
     { m Map match {
         empty [ Option.none ]
         node { n }
-          [ key n Node.key before call [ n Node.left key before get-by ]
-            [ n Node.key key before call [ n Node.right key before get-by ]
-              [ n Node.value Option.some ] if ] if ] } };
+          [ key n MapNode.key before call [ n MapNode.left key before get-by ]
+            [ n MapNode.key key before call [ n MapNode.right key before get-by ]
+              [ n MapNode.value Option.some ] if ] if ] } };
 
   : put-by
     (forall ρ K V; ρ m:Map K V key:K value:V before:[ a:K b:K -- r:Bool ] -- ρ m:Map K V)
@@ -52,13 +52,13 @@ vocab map {
     { m Map match {
         empty [ Map.empty key value Map.empty join ]
         node { n }
-          [ key n Node.key before call
-            [ n Node.left key value before put-by
-              n Node.key n Node.value n Node.right balance ]
-            [ n Node.key key before call
-              [ n Node.left n Node.key n Node.value
-                n Node.right key value before put-by balance ]
-              [ n value Node.set-value Map.node ] if ] if ] } };
+          [ key n MapNode.key before call
+            [ n MapNode.left key value before put-by
+              n MapNode.key n MapNode.value n MapNode.right balance ]
+            [ n MapNode.key key before call
+              [ n MapNode.left n MapNode.key n MapNode.value
+                n MapNode.right key value before put-by balance ]
+              [ n value MapNode.set-value Map.node ] if ] if ] } };
 
   : remove-by
     (forall ρ K V; ρ m:Map K V key:K before:[ a:K b:K -- r:Bool ] -- ρ m:Map K V)
@@ -66,13 +66,13 @@ vocab map {
     { m Map match {
         empty [ Map.empty ]
         node { n }
-          [ key n Node.key before call
-            [ n Node.left key before remove-by
-              n Node.key n Node.value n Node.right balance ]
-            [ n Node.key key before call
-              [ n Node.left n Node.key n Node.value
-                n Node.right key before remove-by balance ]
-              [ n Node.left n Node.right join-sides ] if ] if ] } };
+          [ key n MapNode.key before call
+            [ n MapNode.left key before remove-by
+              n MapNode.key n MapNode.value n MapNode.right balance ]
+            [ n MapNode.key key before call
+              [ n MapNode.left n MapNode.key n MapNode.value
+                n MapNode.right key before remove-by balance ]
+              [ n MapNode.left n MapNode.right join-sides ] if ] if ] } };
 
   \ The keys and values, in the order of the keys.
   : entries
@@ -84,9 +84,9 @@ vocab map {
     Map match {
       empty [ ]
       node { n }
-        [ n Node.left add-entries
-          n Node.key n Node.value Entry.pack prim seq.push
-          n Node.right add-entries ] };
+        [ n MapNode.left add-entries
+          n MapNode.key n MapNode.value Entry.pack prim seq.push
+          n MapNode.right add-entries ] };
 
   \ One map of two whose heights differ by at most 1, when every key in `left`
   \ comes before those in `right`. The first entry of `right` goes on top.
@@ -102,25 +102,25 @@ vocab map {
     Map match {
       empty [ Option.none ]
       node { n }
-        [ n Node.left first Option match {
+        [ n MapNode.left first Option match {
             some [ Option.some ]
-            none [ n Node.key n Node.value Entry.pack Option.some ] } ] };
+            none [ n MapNode.key n MapNode.value Entry.pack Option.some ] } ] };
 
   : without-first
     (forall ρ K V; ρ m:Map K V -- ρ m:Map K V)
     Map match {
       empty [ Map.empty ]
       node { n }
-        [ n Node.left height 0 prim =
-          [ n Node.right ]
-          [ n Node.left without-first n Node.key n Node.value n Node.right balance ]
+        [ n MapNode.left height 0 prim =
+          [ n MapNode.right ]
+          [ n MapNode.left without-first n MapNode.key n MapNode.value n MapNode.right balance ]
           if ] };
 
   \ ---- Balance
 
   : height
     (forall ρ K V; ρ m:Map K V -- ρ height:Int)
-    Map match { empty [ 0 ] node [ Node.height ] };
+    Map match { empty [ 0 ] node [ MapNode.height ] };
 
   : taller?
     (forall ρ K V; ρ a:Map K V b:Map K V -- ρ r:Bool)
@@ -132,7 +132,7 @@ vocab map {
     locals { left key value right }
     { left key value right
       left right taller? [ left ] [ right ] if height 1 prim +
-      Node.pack Map.node };
+      MapNode.pack Map.node };
 
   \ One map of two sides whose heights differ by at most 2, which is as far as
   \ one `put` or `remove` in either can take them.
@@ -154,8 +154,8 @@ vocab map {
     { left Map match {
         empty [ left key value right join ]
         node { n }
-          [ n Node.left n Node.key n Node.value
-            n Node.right key value right join join ] } };
+          [ n MapNode.left n MapNode.key n MapNode.value
+            n MapNode.right key value right join join ] } };
 
   \ The same with the top of `right`.
   : turn-left
@@ -164,8 +164,8 @@ vocab map {
     { right Map match {
         empty [ left key value right join ]
         node { n }
-          [ left key value n Node.left join
-            n Node.key n Node.value n Node.right join ] } };
+          [ left key value n MapNode.left join
+            n MapNode.key n MapNode.value n MapNode.right join ] } };
 
   \ `turn-right` moves the inner side of `left` across, which only helps when
   \ that is not the taller one. This turns such a side first.
@@ -175,8 +175,8 @@ vocab map {
     { m Map match {
         empty [ m ]
         node { n }
-          [ n Node.right n Node.left taller?
-            [ n Node.left n Node.key n Node.value n Node.right turn-left ]
+          [ n MapNode.right n MapNode.left taller?
+            [ n MapNode.left n MapNode.key n MapNode.value n MapNode.right turn-left ]
             [ m ] if ] } };
 
   \ The same for `turn-left`.
@@ -186,7 +186,7 @@ vocab map {
     { m Map match {
         empty [ m ]
         node { n }
-          [ n Node.left n Node.right taller?
-            [ n Node.left n Node.key n Node.value n Node.right turn-right ]
+          [ n MapNode.left n MapNode.right taller?
+            [ n MapNode.left n MapNode.key n MapNode.value n MapNode.right turn-right ]
             [ m ] if ] } };
 }
