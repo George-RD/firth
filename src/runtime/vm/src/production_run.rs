@@ -283,6 +283,35 @@ impl ProdMachine<'_, '_> {
                 self.stack.push(value);
             }
             ProdInstr::PushQuote(id) => self.push_quote(id)?,
+            ProdInstr::IntThen(op, value) => {
+                let fused = self.int_then(op, value);
+                #[cfg(test)]
+                count_fused("int", fused);
+                if fused {
+                    return Ok(());
+                }
+                self.room(1)?;
+                self.charge(1, true);
+                self.stack.push(ProdSlot::Int(value));
+            }
+            ProdInstr::IfThenElse(yes, no) => {
+                let fused = self.if_then_else(yes, no);
+                #[cfg(test)]
+                count_fused("if", fused);
+                if fused {
+                    return Ok(());
+                }
+                self.push_quote(yes)?;
+            }
+            ProdInstr::DipQuote(id) => {
+                let fused = self.dip_quote(id);
+                #[cfg(test)]
+                count_fused("dip", fused);
+                if fused {
+                    return Ok(());
+                }
+                self.push_quote(id)?;
+            }
             ProdInstr::PushCapture { index, last } => self.push_capture(index, last)?,
             ProdInstr::Dup => {
                 let top = self.reach(0)?;

@@ -742,10 +742,13 @@ fn fuzz_world() -> WorldState {
 /// production one with `mutant` planted. Returns the cases that
 /// disagree and how many ran to completion. With a mutant it stops at the
 /// first that disagrees; without one, the production executor must also report
-/// the same with its fast paths as without them.
+/// the same without its fused instructions and its fast paths. And with a
+/// frame limit and a stack limit of its own, which the conformance executor
+/// does not have, each program must stop where it does without them.
 fn fuzz_structured(seed: u64, cases: u64, mutant: Option<ProductionMutant>) -> (Vec<String>, u64) {
     let registry = default_registry();
     let mut g = Gen { rng: Rng(seed) };
+    let mut spaces = Rng(!seed);
     let mut failures = Vec::new();
     let mut complete = 0;
     for case in 0..cases {
@@ -767,7 +770,7 @@ fn fuzz_structured(seed: u64, cases: u64, mutant: Option<ProductionMutant>) -> (
             reference_host = Some(ScriptedHost::new(fuzz_world()));
         }
         let mut host = reference_host.clone();
-        let mut slow_host = reference_host.clone();
+        let first_host = reference_host.clone();
         let len = 3 + g.rng.below(14);
         // Now and then the initial stack holds a quotation over a linear one.
         let nested = g.rng.chance(5);
@@ -800,26 +803,42 @@ fn fuzz_structured(seed: u64, cases: u64, mutant: Option<ProductionMutant>) -> (
         }
         let stack_copy = stack.clone();
         let limits = limits_for_fuel(fuel);
-        let mut slow = None;
+        let tight = ProductionLimits {
+            max_frames: 1 + spaces.below(8) as usize,
+            max_stack: 2 + spaces.below(14) as usize,
+            ..limits
+        };
+        // What each pair of runs must agree on, and the pair.
+        let mut plain = Vec::new();
         let production = match ProductionProgram::load(&image, &registry) {
             Ok(program) => {
+                let run = |program: &ProductionProgram, limits, mutant| {
+                    let mut host = first_host.clone();
+                    let host = host.as_mut().map(|host| host as &mut dyn Host);
+                    program.run_configured("main", stack.clone(), limits, host, mutant)
+                };
                 let host = host.as_mut().map(|host| host as &mut dyn Host);
                 let report = program.run_configured("main", stack.clone(), limits, host, mutant);
+                let stopped = run(&program, tight, mutant);
+                let program = program.without_fusing();
                 if mutant.is_none() {
-                    let host = slow_host.as_mut().map(|host| host as &mut dyn Host);
-                    slow = Some(
-                        program
-                            .without_fast_paths()
-                            .run_configured("main", stack, limits, host, None),
-                    );
+                    let fast = run(&program, limits, None);
+                    plain.push(("report without fusing", fast, report.clone()));
                 }
+                let program = program.without_fast_paths();
+                if mutant.is_none() {
+                    let slow = run(&program, limits, None);
+                    plain.push(("report without fast paths", slow, report.clone()));
+                }
+                let slow = run(&program, tight, None);
+                plain.push(("report within tight limits", slow, stopped));
                 report
             }
             Err(error) => refused(error),
         };
         let verdict = compare_production(&conformance, &production, false).and_then(|_| {
-            if let Some(slow) = &slow {
-                same("report without fast paths", slow, &production)?;
+            for (what, plain, found) in &plain {
+                same(what, plain, found)?;
             }
             same(
                 "world",
@@ -860,8 +879,9 @@ fn on_fuzz_stack<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -
 
 #[test]
 fn seeded_structured_programs_agree_on_both_executors() {
-    let (failures, complete, counts) = on_fuzz_stack(|| {
+    let (failures, complete, counts, fused) = on_fuzz_stack(|| {
         FAST_COUNTS.take();
+        FUSED_COUNTS.take();
         let mut failures = Vec::new();
         let mut complete = 0;
         for seed in FUZZ_SEEDS {
@@ -869,13 +889,15 @@ fn seeded_structured_programs_agree_on_both_executors() {
             failures.extend(found);
             complete += done;
         }
-        (failures, complete, FAST_COUNTS.take())
+        (failures, complete, FAST_COUNTS.take(), FUSED_COUNTS.take())
     });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     // The generator writes programs that run, not only faults: more than
     // 30% of the 4,000 cases complete.
     assert!(complete * 10 > 3 * 2 * FUZZ_CASES, "{complete} complete");
     assert_eq!(fast_counts_missing(&counts), vec![], "{counts:?}");
+    // Every fused instruction runs as one, and apart.
+    assert_eq!(fused.len(), 6, "{fused:?}");
 }
 
 /// Each planted defect makes the seeded fuzzer fail (rule 9), including
@@ -890,6 +912,11 @@ fn the_seeded_fuzzer_rejects_every_planted_defect() {
     let missed = on_fuzz_stack(|| {
         MUTANTS
             .iter()
+            .chain(&[
+                ProductionMutant::FusedRoom,
+                ProductionMutant::FusedFrames,
+                ProductionMutant::FusedPastLimit,
+            ])
             .filter(|mutant| {
                 !matches!(
                     mutant,

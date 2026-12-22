@@ -207,6 +207,20 @@ enum ProductionMutant {
     FastPastLimit,
     /// What a primitive costs beyond one is not added to the totals.
     LostExtraCost,
+    /// The fused `IF` takes the other branch.
+    FusedBranch,
+    /// The fused `IF` charges two steps instead of three.
+    FusedCharge,
+    /// The fused `IF` leaves its caller at the `pc` of the `IF` itself.
+    FusedPc,
+    /// The fused `DIP` does not mark its frame to restore the value.
+    FusedDip,
+    /// A fused instruction asks for one place too few on the value stack.
+    FusedRoom,
+    /// A fused `IF` or `DIP` does not check the frame limit.
+    FusedFrames,
+    /// A fused instruction checks the step limit for its first step only.
+    FusedPastLimit,
 }
 
 /// The instruction-level resource faults `DroppedSiteLocation` can plant at.
@@ -343,6 +357,13 @@ enum ProdInstr {
     /// it does not take to `Prim`.
     Fast(FastPrim, u32),
     UnknownPrim(u32),
+    /// Several instructions run as one (`production_fuse.rs`):
+    /// `PUSH_LITERAL` of an integer and a scalar primitive.
+    IntThen(FastPrim, i64),
+    /// Two `PUSH_QUOTE` and `IF`.
+    IfThenElse(u32, u32),
+    /// `PUSH_QUOTE` and `DIP`.
+    DipQuote(u32),
 }
 
 /// A contiguous run of instructions, with the code it was compiled from.
@@ -386,6 +407,9 @@ struct ProdCode {
     /// `ProductionProgram::without_fast_paths`.
     #[cfg(test)]
     no_fast_paths: bool,
+    /// `ProductionProgram::without_fusing`.
+    #[cfg(test)]
+    no_fusing: bool,
 }
 
 /// A copy of `slot` that shares nothing linear: every quotation in it that
@@ -887,6 +911,8 @@ impl ProdCode {
             shallow: false,
             #[cfg(test)]
             no_fast_paths: false,
+            #[cfg(test)]
+            no_fusing: false,
         }
     }
 
@@ -897,6 +923,7 @@ impl ProdCode {
         for (pc, instruction) in source.iter().enumerate() {
             body.push(self.compile_instruction(source, pc, instruction, program));
         }
+        self.fuse(&mut body);
         let start = self.instrs.len() as u32;
         self.instrs.extend(body);
         let end = self.instrs.len() as u32;

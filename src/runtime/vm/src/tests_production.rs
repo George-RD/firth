@@ -998,14 +998,37 @@ fn written<T: PartialEq + core::fmt::Debug>(
 
 /// Runs `case` on both executors and compares them, then compares the
 /// production result with the expected stack where one was written. The
-/// production executor must report the same with its fast paths as without
-/// them.
+/// production executor must report the same without its fused instructions,
+/// and without its fast paths.
 fn production_verdict(case: &ProductionCase) -> Result<Agreement, String> {
     let reference = conformance_run(case);
-    let (agreement, fast) = production_against(case, &reference, None, true)?;
-    let (_, slow) = production_against(case, &reference, None, false)?;
-    same("report without fast paths", slow, fast)?;
+    let (agreement, fused) = production_against(case, &reference, None, Paths::Fused)?;
+    for paths in [Paths::Fast, Paths::Handlers] {
+        let (_, plain) = production_against(case, &reference, None, paths)?;
+        same("report on other paths", &plain, &fused)?;
+    }
     Ok(agreement)
+}
+
+/// Which of its shorter ways through a program the production executor takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Paths {
+    /// None: every instruction by itself, every primitive by its handler.
+    Handlers,
+    /// The fast paths of primitives.
+    Fast,
+    /// These and the fused instructions, as every run outside the tests.
+    Fused,
+}
+
+impl ProductionProgram {
+    fn on(self, paths: Paths) -> Self {
+        match paths {
+            Paths::Handlers => self.without_fast_paths(),
+            Paths::Fast => self.without_fusing(),
+            Paths::Fused => self,
+        }
+    }
 }
 
 const CORPUS_FUEL: u64 = 1_000_000;
@@ -1031,17 +1054,13 @@ fn production_against(
     case: &ProductionCase,
     (conformance, reference_left): &ConformanceRun,
     mutant: Option<ProductionMutant>,
-    fast: bool,
+    paths: Paths,
 ) -> Result<(Agreement, ProductionReport), String> {
     let registry = default_registry();
     let mut host = case.world.clone().map(ScriptedHost::new);
     let production = match ProductionProgram::load(&case.image, &registry) {
         Ok(program) => {
-            let program = if fast {
-                program
-            } else {
-                program.without_fast_paths()
-            };
+            let program = program.on(paths);
             program.run_configured(
                 &case.entry,
                 case.stack.clone(),
@@ -1099,7 +1118,7 @@ fn the_production_executor_agrees_with_the_conformance_executor_on_the_corpus() 
     // `deep 200` and the 2000-element sum are inside the conformance
     // executor's bounds; nothing in the corpus is compared one-sidedly.
     assert!(one_sided.is_empty(), "{one_sided:?}");
-    assert_eq!(corpus.len(), 338);
+    assert_eq!(corpus.len(), 340);
 }
 
 #[test]
@@ -1152,7 +1171,11 @@ fn the_corpus_covers_faults_fuel_and_quotation_results() {
     }
 }
 
-const MUTANTS: [ProductionMutant; 23] = [
+const MUTANTS: [ProductionMutant; 27] = [
+    ProductionMutant::FusedBranch,
+    ProductionMutant::FusedCharge,
+    ProductionMutant::FusedPc,
+    ProductionMutant::FusedDip,
     ProductionMutant::FastWraps,
     ProductionMutant::FastAnyElement,
     ProductionMutant::FastAnyType,
@@ -1178,12 +1201,14 @@ const MUTANTS: [ProductionMutant; 23] = [
     ProductionMutant::ShallowLiteral,
 ];
 
-/// The planted defects that are in a fast path, and gone without them.
+/// The first of `MUTANTS` are in a fused instruction, and those after them in
+/// a fast path. Without these they are gone.
+const FUSED_MUTANTS: usize = 4;
 const FAST_MUTANTS: usize = 5;
 
 /// Planted defects (AGENTS.md rule 9): with any one, the corpus
-/// comparison fails, and so it does without the fast paths for those that
-/// are not in one.
+/// comparison fails, and so it does without the fused instructions and the
+/// fast paths for those that are not in one.
 #[test]
 fn a_planted_defect_in_the_production_executor_fails_the_corpus() {
     let corpus: Vec<_> = production_corpus()
@@ -1191,12 +1216,16 @@ fn a_planted_defect_in_the_production_executor_fails_the_corpus() {
         .map(|case| (conformance_run(&case), case))
         .collect();
     for (index, mutant) in MUTANTS.into_iter().enumerate() {
-        for fast in [true, false] {
+        let needs = match index {
+            0..FUSED_MUTANTS => Paths::Fused,
+            index if index < FUSED_MUTANTS + FAST_MUTANTS => Paths::Fast,
+            _ => Paths::Handlers,
+        };
+        for paths in [Paths::Fused, Paths::Fast, Paths::Handlers] {
             let detected = corpus.iter().any(|(reference, case)| {
-                production_against(case, reference, Some(mutant), fast).is_err()
+                production_against(case, reference, Some(mutant), paths).is_err()
             });
-            let expected = fast || index >= FAST_MUTANTS;
-            assert_eq!(detected, expected, "{mutant:?}, fast paths {fast}");
+            assert_eq!(detected, paths >= needs, "{mutant:?} on {paths:?}");
         }
     }
 }

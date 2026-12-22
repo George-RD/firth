@@ -151,6 +151,31 @@ fn fast_corpus() -> Vec<ProductionCase> {
         vec![two(leaf(), leaf())],
         "primitive-fault",
     );
+
+    // Fused instructions inside a frame that another one has pushed, so that
+    // each can be the one a frame limit stops.
+    cases.push(case(
+        "fused-dip-in-dip",
+        &[(
+            "main",
+            "pushi:1 pushi:2 pushi:3 \
+             pushq:[ pushq:[ pushi:1 prim:int.add ] dip prim:int.mul ] dip prim:int.sub",
+        )],
+        vec![],
+        // (1 + 1) * 2 - 3
+        Some(vec![int(1)]),
+    ));
+    cases.push(case(
+        "fused-if-in-if",
+        &[(
+            "main",
+            "pushb:true pushq:[ pushb:false pushq:[ pushi:1 ] pushq:[ pushi:5 ] if \
+             pushi:2 prim:int.mul ] pushq:[ ] if pushi:3 prim:int.add",
+        )],
+        vec![],
+        // 5 * 2 + 3
+        Some(vec![int(13)]),
+    ));
     cases
 }
 
@@ -228,31 +253,51 @@ fn the_corpus_runs_every_fast_path_and_every_way_out_of_it() {
     );
 }
 
-/// How many of the runs of `cases` disagree with the conformance executor
-/// when both stop after `limit` instructions, for every limit up to the
-/// length of the run, and how many runs that was. Longer runs than
-/// `LONGEST_SWEPT` are left out, which bounds the time.
+/// The longest run that the sweeps below repeat, which bounds their time.
+const LONGEST_SWEPT: u64 = 200;
+
+/// Calls `visit` with a run of each case short enough to sweep, and the steps
+/// it takes. The run is given its limits, a mutant and the paths it is on.
+fn swept(
+    cases: &[ProductionCase],
+    mut visit: impl FnMut(
+        &ProductionCase,
+        u64,
+        &dyn Fn(ProductionLimits, Option<ProductionMutant>, Paths) -> ProductionReport,
+    ),
+) {
+    for case in cases {
+        let load = || ProductionProgram::load(&case.image, &default_registry());
+        if load().is_err() {
+            continue;
+        }
+        let programs = [Paths::Handlers, Paths::Fast, Paths::Fused]
+            .map(|paths| load().expect("loads").on(paths));
+        let run = |limits, mutant, paths: Paths| {
+            let mut host = case.world.clone().map(ScriptedHost::new);
+            let host = host.as_mut().map(|host| host as &mut dyn Host);
+            let program = &programs[paths as usize];
+            program.run_configured(&case.entry, case.stack.clone(), limits, host, mutant)
+        };
+        let steps = run(limits_for_fuel(LONGEST_SWEPT + 1), None, Paths::Handlers)
+            .cost
+            .steps;
+        if steps <= LONGEST_SWEPT {
+            visit(case, steps, &run);
+        }
+    }
+}
+
+/// The runs of `cases` that disagree with the conformance executor when both
+/// stop after `limit` instructions, for every limit up to the length of the
+/// run, and how many runs that was.
 fn step_limit_sweep(
     cases: &[ProductionCase],
     mutant: Option<ProductionMutant>,
 ) -> (Vec<String>, u64) {
-    const LONGEST_SWEPT: u64 = 200;
     let registry = default_registry();
     let (mut differ, mut runs) = (Vec::new(), 0);
-    for case in cases {
-        let Ok(program) = ProductionProgram::load(&case.image, &registry) else {
-            continue;
-        };
-        let production = |limit, mutant| {
-            let mut host = case.world.clone().map(ScriptedHost::new);
-            let host = host.as_mut().map(|host| host as &mut dyn Host);
-            let limits = limits_for_fuel(limit);
-            program.run_configured(&case.entry, case.stack.clone(), limits, host, mutant)
-        };
-        let steps = production(LONGEST_SWEPT + 1, None).cost.steps;
-        if steps > LONGEST_SWEPT {
-            continue;
-        }
+    swept(cases, |case, steps, run| {
         for limit in 0..=steps {
             let mut host = case.world.clone().map(ScriptedHost::new);
             let conformance = conformance_diagnostic_entry(
@@ -265,13 +310,12 @@ fn step_limit_sweep(
                 host.as_mut().map(|host| host as &mut dyn Host),
             );
             runs += 1;
-            if let Err(mismatch) =
-                compare_production(&conformance, &production(limit, mutant), false)
-            {
+            let production = run(limits_for_fuel(limit), mutant, Paths::Fused);
+            if let Err(mismatch) = compare_production(&conformance, &production, false) {
                 differ.push(format!("{} at {limit}: {mismatch}", case.name));
             }
         }
-    }
+    });
     (differ, runs)
 }
 
@@ -283,8 +327,56 @@ fn every_step_limit_stops_both_executors_at_the_same_instruction() {
     let (differ, runs) = step_limit_sweep(&corpus, None);
     assert!(differ.is_empty(), "{}", differ.join("\n"));
     assert!((2_000..50_000).contains(&runs), "{runs} runs");
-    let (differ, _) = step_limit_sweep(&corpus, Some(ProductionMutant::FastPastLimit));
-    assert!(!differ.is_empty());
+    for mutant in [
+        ProductionMutant::FastPastLimit,
+        ProductionMutant::FusedPastLimit,
+    ] {
+        let (differ, _) = step_limit_sweep(&corpus, Some(mutant));
+        assert!(!differ.is_empty(), "{mutant:?} was not detected");
+    }
+}
+
+/// The runs that report something else than the same executor does running
+/// every instruction by itself, for every frame limit and every stack limit
+/// that stops the run, and how many runs that was. The conformance executor
+/// has neither limit.
+fn space_limit_sweep(
+    cases: &[ProductionCase],
+    mutant: Option<ProductionMutant>,
+) -> (Vec<String>, u64) {
+    let (mut differ, mut runs) = (Vec::new(), 0);
+    swept(cases, |case, _, run| {
+        for kind in [ProductionLimit::Frames, ProductionLimit::Stack] {
+            for limit in 0.. {
+                let mut limits = limits_for_fuel(LONGEST_SWEPT);
+                match kind {
+                    ProductionLimit::Frames => limits.max_frames = limit,
+                    _ => limits.max_stack = limit,
+                }
+                let plain = run(limits, None, Paths::Handlers);
+                runs += 1;
+                if run(limits, mutant, Paths::Fused) != plain {
+                    differ.push(format!("{} at {kind:?} {limit}", case.name));
+                }
+                if plain.status != ProductionStatus::Limit(kind) {
+                    break;
+                }
+            }
+        }
+    });
+    (differ, runs)
+}
+
+#[test]
+fn every_frame_and_stack_limit_stops_fused_instructions_where_it_stops_plain_ones() {
+    let corpus = production_corpus();
+    let (differ, runs) = space_limit_sweep(&corpus, None);
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
+    assert!((700..50_000).contains(&runs), "{runs} runs");
+    for mutant in [ProductionMutant::FusedRoom, ProductionMutant::FusedFrames] {
+        let (differ, _) = space_limit_sweep(&corpus, Some(mutant));
+        assert!(!differ.is_empty(), "{mutant:?} was not detected");
+    }
 }
 
 /// The three primitives of the program below in a registry that changes what

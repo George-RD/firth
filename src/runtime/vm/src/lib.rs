@@ -50,6 +50,7 @@ include!("execute_steps.rs");
 include!("production.rs");
 include!("production_run.rs");
 include!("production_fast.rs");
+include!("production_fuse.rs");
 #[cfg(test)]
 include!("production_check.rs");
 include!("resource_bounds.rs");

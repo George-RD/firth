@@ -46,6 +46,23 @@ fn count_fast(op: FastPrim, outcome: &'static str) {
     let _ = (op, outcome);
 }
 
+// How often each fused instruction ran as one (`true`) and apart.
+#[cfg(feature = "std")]
+type FusedCounts = alloc::collections::BTreeMap<(&'static str, bool), u64>;
+
+#[cfg(feature = "std")]
+std::thread_local! {
+    static FUSED_COUNTS: core::cell::RefCell<FusedCounts> =
+        const { core::cell::RefCell::new(FusedCounts::new()) };
+}
+
+fn count_fused(kind: &'static str, fused: bool) {
+    #[cfg(feature = "std")]
+    FUSED_COUNTS.with(|counts| *counts.borrow_mut().entry((kind, fused)).or_default() += 1);
+    #[cfg(not(feature = "std"))]
+    let _ = (kind, fused);
+}
+
 /// The production limits that mirror a conformance fuel budget: the step
 /// limit is the fuel, so a fuel-exhausted run is compared at the same point.
 fn limits_for_fuel(fuel: u64) -> ProductionLimits {

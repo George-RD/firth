@@ -194,3 +194,13 @@ adds `src/runtime/vm/src/production.rs`):
   and `calc` on a large input, and runs in CI
   (`tools/loop/run_production_bench.py`), as a report with no threshold. The
   scalar loop's number on the CI machine class is not recorded here yet.
+
+22 December 2026, branch `claude/vm-fused`:
+
+- An integer literal with a scalar primitive, two quotation literals with
+  `if`, and one with `dip` run as one instruction where none of them would
+  stop the run, and apart otherwise. Nothing a run reports changes.
+- The corpus is 340 cases and the planted defects it rejects 27. A second
+  sweep runs every short case under every frame limit and stack limit that
+  stops it, with fused instructions and without, and the seeded generator runs
+  each program under a frame limit and a stack limit of its own.

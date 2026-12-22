@@ -4,7 +4,8 @@
 // fault on. For any others it changes nothing, and `run_primitive` runs the
 // instruction, so every fault is still reported in one place. The corpus and
 // the seeded fuzzer run with the fast paths and without them
-// (`ProductionProgram::without_fast_paths`).
+// (`ProductionProgram::without_fast_paths`), and so for the fused instructions
+// (`production_fuse.rs`, `without_fusing`).
 
 /// A primitive with a fast path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -55,6 +56,11 @@ impl FastPrim {
             PrimKey::Node(NodeOp::Get(_), _, _) => Self::NodeGet,
             _ => return None,
         })
+    }
+
+    /// Whether `ints` runs it.
+    fn takes_ints(self) -> bool {
+        self <= Self::EqInt
     }
 
     /// The result on two integers, or `None` where the primitive faults or
@@ -245,15 +251,30 @@ impl ProdMachine<'_, '_> {
 
 #[cfg(test)]
 impl ProductionProgram {
-    /// The same program with every primitive run by its handler.
-    fn without_fast_paths(mut self) -> Self {
-        self.code.no_fast_paths = true;
+    /// The same program with every instruction run by itself.
+    fn without_fusing(mut self) -> Self {
+        self.code.no_fusing = true;
         for instruction in &mut self.code.instrs {
+            *instruction = match *instruction {
+                ProdInstr::IntThen(_, value) => ProdInstr::PushInt(value),
+                ProdInstr::IfThenElse(id, _) | ProdInstr::DipQuote(id) => ProdInstr::PushQuote(id),
+                other => other,
+            };
+        }
+        self
+    }
+
+    /// The same program with every primitive run by its handler, and so with
+    /// every instruction run by itself.
+    fn without_fast_paths(self) -> Self {
+        let mut program = self.without_fusing();
+        program.code.no_fast_paths = true;
+        for instruction in &mut program.code.instrs {
             if let ProdInstr::Fast(_, index) = *instruction {
                 *instruction = ProdInstr::Prim(index);
             }
         }
-        self
+        program
     }
 }
 

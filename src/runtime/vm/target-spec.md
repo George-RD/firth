@@ -915,6 +915,11 @@ by the one that runs. The integer, comparison and Boolean primitives,
 (`production_fast.rs`). It is used only when the registry has the default
 handler and a cost of one, and only for operands on which the primitive does
 not fault; any other operand goes to the handler, which reports the fault.
+An integer literal and a scalar primitive after it, two quotation literals
+without captures and the `IF` after them, and one and the `DIP` after it each
+run as one instruction (`production_fuse.rs`), but only where none of them
+would fault, reach a limit or grow a vector; otherwise each runs by itself.
+Each is still charged and counted as an instruction of its own.
 Nothing a run reports depends on any of this. Its limits are options, not constants: a
 step limit (default: none), a frame budget (default
 `DEFAULT_PRODUCTION_MAX_FRAMES`, 2^20 frames, the running one included) and a
