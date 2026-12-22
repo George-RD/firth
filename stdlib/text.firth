@@ -55,13 +55,13 @@ vocab text {
 
   \ Adds the words of `t` from place `i` on.
   : words-from
-    (forall ρ; ρ words:Seq Text t:Text i:Int -- ρ words:Seq Text)
-    locals { words t i }
+    (forall ρ; ρ parts:Seq Text t:Text i:Int -- ρ parts:Seq Text)
+    locals { parts t i }
     { t i [ bytes.space? prim not ] place-where locals { start }
       { start t prim text.len prim =
-        [ words ]
+        [ parts ]
         [ t start [ bytes.space? ] place-where locals { stop }
-          { words t start stop prim text.slice prim seq.push
+          { parts t start stop prim text.slice prim seq.push
             t stop words-from } ] if } };
 
   \ Without the white space at either end.
