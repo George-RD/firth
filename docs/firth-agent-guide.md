@@ -80,14 +80,26 @@ transitive.
 
 A path that starts with `std:` names a file of the standard library, which comes
 with the toolchain: `import "std:decimal.firth";` works from any directory, with
-no option. `std:decimal.firth` has `decimal.show ( n:Int -- t:Text )` and
-`decimal.parse ( t:Text -- number:Result Int DecimalError )`; the error is
-`DecimalError.malformed` for a text that is no number and
-`DecimalError.too-large` for a number no `Int` can hold. `Result` is the type of
-`std:result.firth`.
-`std:core.firth` has `core.min-int` and `core.max-int`, each
-`( Int Int -- Int )`. A wrong name after `std:` is reported with the files there
-are.
+no option. These are its files; each says at the top what it is for, and each
+word has a comment.
+
+| File | Words |
+| --- | --- |
+| `std:option.firth` | the type `Option T` (`some`, `none`), `option.or-else`, `map`, `and-then`, `or` |
+| `std:result.firth` | the type `Result T E` (`ok`, `error`), `result.or-else`, `map`, `map-error`, `and-then`, `to-option`, `from-option` |
+| `std:sequence.firth` | `seq.each`, `fold`, `try-fold`, `map`, `filter`, `find`, `any?`, `all?`, `range`, `take`, `skip`, `reverse`, `zip-with`, `sort` |
+| `std:text.firth` | `text.join`, `split`, `lines`, `words`, `trim`, `starts-with?`, `ends-with?`, `find`, `find-byte`, `has-byte?`, `byte-from`, `place-where`, `byte-or` |
+| `std:bytes.firth` | `bytes.tab`, `newline`, `carriage-return`, `between?`, `digit?`, `letter?`, `blank?`, `space?` |
+| `std:checked.firth` | `checked.add`, `sub`, `negate`, `mul`, `quotient`, `remainder`: an `Option Int`, with `none` where a primitive would trap |
+| `std:decimal.firth` | `decimal.show ( n:Int -- t:Text )`, `decimal.parse ( t:Text -- number:Result Int DecimalError )`, the type `DecimalError` (`malformed`, `too-large`) |
+| `std:map.firth` | the type `Map K V` (`Map.empty`), `map.get`, `put`, `remove`, `entries`, and `get-by`, `put-by`, `remove-by` for keys other than `Text` |
+| `std:core.firth` | `core.min-int`, `core.max-int` |
+
+What a word works on comes first and a quotation last:
+`prices 0 [ prim + ] seq.fold`, `names [ prim text.lt ] seq.sort`. A file that
+names `Option` imports `std:option.firth` itself. No file of yours can define a
+word with the same full name as one in a library file that the program uses. A
+wrong name after `std:` is reported with the files there are.
 
 ```text
 \ lib/math.firth

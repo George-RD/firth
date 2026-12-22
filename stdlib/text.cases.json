@@ -35,6 +35,7 @@
     {"entry": "text.ends-with?", "stack": ["a", ""], "expect": [true]},
     {"entry": "text.find", "stack": ["aababc", "abc"], "expect": [{"some": {"value": 3}}]},
     {"entry": "text.find", "stack": ["abab", "ab"], "expect": [{"some": {"value": 0}}]},
+    {"entry": "text.find", "stack": ["aaab", "aab"], "expect": [{"some": {"value": 1}}]},
     {"entry": "text.find", "stack": ["aab", "abc"], "expect": [{"none": {}}]},
     {"entry": "text.find", "stack": ["abc", "x"], "expect": [{"none": {}}]},
     {"entry": "text.find", "stack": ["abc", ""], "expect": [{"some": {"value": 0}}]},
