@@ -367,7 +367,7 @@ def runParserTests : IO Unit := do
   expectWordBoundary workedInc 2 2
   expectWordBoundary workedChoose 3 2
   expectWordBoundary workedLocals 3 2
-  expectWordBoundary workedLinear 3 1
+  expectWordBoundary workedLinear 3 2
   expectEffectShape workedInc ["ρ", "ρ"] ["row:ρ", "n:Int^many"] ["row:ρ", "n:Int^many"]
   expectEffectShape workedChoose ["ρ", "ρ"] ["row:ρ", "n:Int^many", "b:Bool^many"] ["row:ρ", "n:Int^many"]
   expectEffectShape workedLocals ["ρ", "ρ"] ["row:ρ", "a:Int^many", "b:Int^many"] ["row:ρ", "r:Int^many"]

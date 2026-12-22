@@ -113,7 +113,7 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
       " 1 | : main (forall ρ; ρ -- ρ n:Int^many) missing-word ;",
       "   |                                      ^^^^^^^^^^^^",
       "  word: main",
-      "  hint: Define it (definitions may appear in any order), fix the spelling, or bind it as a local with `locals { name } { ... }`. Primitives are written with `prim`: `prim +`, `prim -`, `prim *`, `prim <`, `prim =`, `prim <=`, `prim >`, `prim >=`, `prim div`, `prim mod`, `prim and`, `prim or`, `prim not`, `prim seq-int.empty`, `prim seq-int.len`, `prim seq-int.at`, `prim seq-int.push`, `prim seq-int.set`, `prim seq-bool.empty`, `prim seq-bool.len`, `prim seq-bool.at`, `prim seq-bool.push`, `prim seq-bool.set`, `prim text.len`, `prim text.at`, `prim text.slice`, `prim text.concat`, `prim text.eq`, `prim text.lt`, `prim text.to-bytes`, `prim text.from-bytes`, `prim send`. A definition looks like `: name (forall ρ; ρ n:Int^many -- ρ r:Int^many) body;`.",
+      "  hint: Define it (definitions may appear in any order), fix the spelling, or bind it as a local with `locals { name } { ... }`. Primitives are written with `prim`: `prim +`, `prim -`, `prim *`, `prim <`, `prim =`, `prim <=`, `prim >`, `prim >=`, `prim div`, `prim mod`, `prim and`, `prim or`, `prim not`, `prim seq-int.empty`, `prim seq-int.len`, `prim seq-int.at`, `prim seq-int.push`, `prim seq-int.set`, `prim seq-bool.empty`, `prim seq-bool.len`, `prim seq-bool.at`, `prim seq-bool.push`, `prim seq-bool.set`, `prim text.len`, `prim text.at`, `prim text.slice`, `prim text.concat`, `prim text.eq`, `prim text.lt`, `prim text.to-bytes`, `prim text.from-bytes`, `prim io.read-line`, `prim io.read-all`, `prim io.write-out`, `prim io.write-err`, `prim io.arg-count`, `prim io.arg`, `prim io.read-file`, `prim io.write-file`. A definition looks like `: name (forall ρ; ρ n:Int^many -- ρ r:Int^many) body;`.",
       "  code: firth.name.unresolved",
       "",
       "src/agent/cli-fixtures/name-error.firth: refused (1 error)"]))
@@ -996,7 +996,7 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
     "firth: exit-status-out-of-range: the program returned 64, and a status is 0 to 63\n"
   expect "a step limit" "\"$1\" run examples/io/echo.firth --fuel 3" 70 "" "firth: step-limit\n"
   expect "no step limit unless asked for: 60,000 lines, over 1,000,000 steps"
-    "yes | head -n 60000 | \"$1\" run examples/io/line-count.firth" 0 "60000\n" ""
+    "yes 2>/dev/null | head -n 60000 | \"$1\" run examples/io/line-count.firth" 0 "60000\n" ""
   expect "standard output closed" "\"$1\" run examples/io/echo.firth -- a >&-" 141 "" ""
   expect "standard output closed and nothing written there"
     "\"$1\" run examples/io/copy.firth >&-" 2 "" "usage: copy <from> <to>\n"
@@ -1096,12 +1096,13 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "classify: a world in a run that was given none is a disagreement"
     (classify vm target reference "unit" defaultFuel matches .disagreed _)
   -- The case format.
-  let decode (case : String) := Cases.decode "d" ("{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[" ++ case ++ "]}")
+  let decode (text : String) := Cases.decode "d" ("{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[" ++ text ++ "]}")
   match decode "{\"world\":{},\"expect_world\":{}}" with
-  | .ok suite => expectThat counter "case file: a world case has the entry main"
-      (suite.cases.map (fun case => (case.name, case.entry)) == [("d/p.firth main {}", "main")])
+  | .ok suite =>
+      expectThat counter "case file: a world case has the entry main"
+        (suite.cases.map (fun each => (each.name, each.entry)) == [("d/p.firth main {}", "main")])
   | .error error => expectThat counter "case file: a world case is read" false error
-  for (case, reason) in [
+  for (text, reason) in [
       ("{\"world\":{},\"stack\":[],\"expect_world\":{}}", "cases[0]: give `stack` or `world`, not both: a program starts with the World alone"),
       ("{\"world\":{}}", "cases[0]: give `expect_world`, `expect_trap` or `expect_error`"),
       ("{\"world\":{},\"expect\":[]}", "cases[0]: `expect` needs a `stack`; what a case with a `world` leaves is its `expect_world`"),
@@ -1112,9 +1113,9 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
       ("{\"world\":{},\"expect_world\":{\"status\":64}}", "cases[0].expect_world.status: expected an integer from 0 to 63"),
       ("{\"world\":{},\"expect_trap\":\"t\",\"expect_world\":{\"status\":0}}", "cases[0].expect_world: unknown member `status`"),
       ("{\"world\":{\"files\":[{\"name\":\"b\",\"contents\":\"\"},{\"name\":\"a\",\"contents\":\"\"}]},\"expect_world\":{}}", "cases[0].world.files: names must be in strictly increasing bytewise order")] do
-    match decode case with
-    | .ok _ => expectThat counter s!"case file: refuses {case}" false
-    | .error error => expectThat counter s!"case file: refuses {case}" (error == reason) error
+    match decode text with
+    | .ok _ => expectThat counter s!"case file: refuses {text}" false
+    | .error error => expectThat counter s!"case file: refuses {text}" (error == reason) error
 
 private def commands (counter : IO.Ref Nat) : IO Unit := do
   let help ← expectRun counter "help" ["help"] 0
@@ -1159,7 +1160,7 @@ private def classification (counter : IO.Ref Nat) : IO Unit := do
       ← Pipeline.runReference dictionary "fact" stack fuel "unit")
   let (vm, target, reference) ← observe defaultFuel
   let case : Cases.Case :=
-    { name := "unit", source := "", entry := "fact", stack := .arr #[(5 : Json)],
+    { name := "unit", source := "", entry := "fact", stack := .arr #[(5 : Json)], world := none,
       fuel := defaultFuel, expect := .stack (.arr #[(120 : Json)]) }
   match classify vm target reference "unit" defaultFuel with
   | .agreed agreement =>

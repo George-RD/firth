@@ -2351,6 +2351,56 @@ private def runInnerReachTests : IO Unit := do
   unless "The two branches of the `if` in `run-loop` whose true branch is `[ drop maxrun ]` leave different numbers of values. The true branch takes `1` from below the `if` and leaves `maxrun`; the false branch takes `1` and the result of `prim seq-int.at` from below the `if` and leaves `1`.".contains pathValues do
     fail "short path before the refused if: the planted report does not name the path's values"
 
+/-- The I/O primitives, from their signatures to what the checker says about
+the likeliest mistakes with them. -/
+private def runWorldPrimitiveTests : IO Unit := do
+  let pipelineContext := contextWithSource "pipeline-world" "main.fth"
+  let agentConfig : Firth.Elaborator.PipelineConfig :=
+    { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
+  -- The I/O primitives' signatures, written out here. Their values differ in
+  -- usage, so these also pin the order: a scheme is bottom to top, and the
+  -- erasure's usages are top first, as `Erasure` reads them. With the usages
+  -- bottom first, no program could call one (`mixed usages` below).
+  let row : Firth.Elaborator.StackEffect.AStack := .row (.rigid "ρ")
+  let over (types : List Firth.Elaborator.StackEffect.AType) : Firth.Elaborator.StackEffect.AStack :=
+    types.foldl .snoc (.snoc row (.con "World" [] .linear))
+  for (name, input, output) in ([
+      ("io.read-line", [], [.text, .bool]), ("io.read-all", [], [.text]),
+      ("io.write-out", [.text], []), ("io.write-err", [.text], []),
+      ("io.arg-count", [], [.int]), ("io.arg", [.int], [.text, .bool]),
+      ("io.read-file", [.text], [.text, .bool]), ("io.write-file", [.text, .text], [.bool])] :
+      List (String × List Firth.Elaborator.StackEffect.AType × List Firth.Elaborator.StackEffect.AType)) do
+    expectEqual s!"{name} typing" (Elaborate.gammaTyping.primitive name)
+      (some { rowVariables := ["ρ"], input := over input, output := over output })
+    let usages (types : List Firth.Elaborator.StackEffect.AType) : List Firth.Elaborator.Usage :=
+      List.replicate types.length .many ++ [.linear]
+    expectEqual s!"{name} erasure" (Elaborate.gammaErasure.primitive name)
+      (some { input := usages input, output := usages output })
+  let mixedUsages := ": greet ( forall ρ; ρ w:World^linear name:Text -- ρ w:World^linear ok:Bool )\n  locals { w name } { w \"hi\" prim io.write-out name \"x\" prim io.write-file } ;"
+  match elaboratePipeline pipelineContext mixedUsages agentConfig with
+  | .success _ => pure ()
+  | .failure envelopes => fail s!"mixed usages: refused: {envelopes.map encode}"
+  let reversed (name : String) :=
+    (Elaborate.gammaErasure.primitive name).map fun signature =>
+      { signature with input := signature.input.reverse, output := signature.output.reverse }
+  let bottomFirst : Firth.Elaborator.EffectEnv := { primitive := reversed }
+  match elaboratePipeline pipelineContext mixedUsages { agentConfig with erasureEnv := bottomFirst } with
+  | .success _ => fail "mixed usages: the planted signatures, bottom first, were not caught"
+  | .failure _ => pure ()
+  -- What the checker says about the likeliest mistakes: a branch that leaves
+  -- the text of an unfinished read, and operands above the `World` in the
+  -- wrong place. Every output of `prim io.read-line` is told apart by type.
+  for (body, message) in [
+      ("prim io.read-line [ prim io.write-out ] [ ] if",
+        "The true branch takes the Text output of `prim io.read-line` and the World^linear output of `prim io.read-line` from below the `if` and leaves the result of `prim io.write-out`; the false branch leaves nothing."),
+      ("prim io.read-line [ \"x\" prim io.write-out prim io.write-out ] [ drop ] if",
+        "`io.write-out` gets a linear value for an input that takes a `^many` one.")] do
+    match elaboratePipeline pipelineContext s!": g ( w:World^linear -- w:World^linear ) {body} ;" agentConfig with
+    | .success _ => fail s!"{body}: accepted"
+    | .failure envelopes =>
+        unless envelopes.any (fun envelope => ((encode envelope).splitOn message).length > 1) do
+          fail s!"{body}: expected {message}, got {envelopes.map encode}"
+
 def runElaboratorDiagnosticTests : IO Unit := do
   let parseError : ParseError := {
     code := "firth.syntax.unterminated-string"
@@ -3354,49 +3404,6 @@ def runElaboratorDiagnosticTests : IO Unit := do
     fail "the agent Gamma gave `prim nope` a signature"
   if (Elaborate.gammaErasure.primitive "nope").isSome then
     fail "the agent erasure Gamma gave `prim nope` a signature"
-  -- The I/O primitives' signatures, written out here. Their values differ in
-  -- usage, so these also pin the order: a scheme is bottom to top, and the
-  -- erasure's usages are top first, as `Erasure` reads them. With the usages
-  -- bottom first, no program could call one (`mixed usages` below).
-  let row : Firth.Elaborator.StackEffect.AStack := .row (.rigid "ρ")
-  let over (types : List Firth.Elaborator.StackEffect.AType) : Firth.Elaborator.StackEffect.AStack :=
-    types.foldl .snoc (.snoc row (.con "World" [] .linear))
-  for (name, input, output) in ([
-      ("io.read-line", [], [.text, .bool]), ("io.read-all", [], [.text]),
-      ("io.write-out", [.text], []), ("io.write-err", [.text], []),
-      ("io.arg-count", [], [.int]), ("io.arg", [.int], [.text, .bool]),
-      ("io.read-file", [.text], [.text, .bool]), ("io.write-file", [.text, .text], [.bool])] :
-      List (String × List Firth.Elaborator.StackEffect.AType × List Firth.Elaborator.StackEffect.AType)) do
-    expectEqual s!"{name} typing" (Elaborate.gammaTyping.primitive name)
-      (some { rowVariables := ["ρ"], input := over input, output := over output })
-    let usages (types : List Firth.Elaborator.StackEffect.AType) : List Firth.Elaborator.Usage :=
-      List.replicate types.length .many ++ [.linear]
-    expectEqual s!"{name} erasure" (Elaborate.gammaErasure.primitive name)
-      (some { input := usages input, output := usages output })
-  let mixedUsages := ": greet ( forall ρ; ρ w:World^linear name:Text -- ρ w:World^linear ok:Bool )\n  locals { w name } { w \"hi\" prim io.write-out name \"x\" prim io.write-file } ;"
-  match elaboratePipeline pipelineContext mixedUsages agentConfig with
-  | .success _ => pure ()
-  | .failure envelopes => fail s!"mixed usages: refused: {envelopes.map encode}"
-  let reversed (name : String) :=
-    (Elaborate.gammaErasure.primitive name).map fun signature =>
-      { signature with input := signature.input.reverse, output := signature.output.reverse }
-  let bottomFirst : Firth.Elaborator.EffectEnv := { primitive := reversed }
-  match elaboratePipeline pipelineContext mixedUsages { agentConfig with erasureEnv := bottomFirst } with
-  | .success _ => fail "mixed usages: the planted signatures, bottom first, were not caught"
-  | .failure _ => pure ()
-  -- What the checker says about the likeliest mistakes: a branch that leaves
-  -- the text of an unfinished read, and operands above the `World` in the
-  -- wrong place. Every output of `prim io.read-line` is told apart by type.
-  for (body, message) in [
-      ("prim io.read-line [ prim io.write-out ] [ ] if",
-        "The true branch takes the Text output of `prim io.read-line` and the World^linear output of `prim io.read-line` from below the `if` and leaves the result of `prim io.write-out`; the false branch leaves nothing."),
-      ("prim io.read-line [ \"x\" prim io.write-out prim io.write-out ] [ drop ] if",
-        "`io.write-out` gets a linear value for an input that takes a `^many` one.")] do
-    match elaboratePipeline pipelineContext s!": g ( w:World^linear -- w:World^linear ) {body} ;" agentConfig with
-    | .success _ => fail s!"{body}: accepted"
-    | .failure envelopes =>
-        unless envelopes.any (fun envelope => ((encode envelope).splitOn message).length > 1) do
-          fail s!"{body}: expected {message}, got {envelopes.map encode}"
   let listsEvery (label emitted : String) : IO Unit := do
     for name in everyPrimitive do
       unless emitted.contains s!"`prim {name}`" do
@@ -3426,6 +3433,7 @@ def runElaboratorDiagnosticTests : IO Unit := do
   runExtraValueTests
   runPrimitiveRolesTests
   runSourceTypeTests
+  runWorldPrimitiveTests
   runEveryErrorTests
   runSyntaxMessageTests
   runAssumesTests

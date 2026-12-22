@@ -88,10 +88,24 @@ The work lands in five stages; this todo stays open until the last.
   `io_agree` proves each primitive agrees with the reference's delta. IO-4
   adds them to `surfacePrimitives` and must then extend `prim_agree` with
   `io_prim_agree`; the proof does not build until it does.
-- IO-4, open: source names, `send`, `Handle` and `Bytes`, the entry
-  convention of `firth run` and `firth test`, and the examples. Until then no
-  source program and no reference-runner request can name an I/O primitive.
-- IO-5, open: the differential comparison on scripted worlds.
+- IO-4, from source: the primitives are `prim io.read-line`, `io.read-all`,
+  `io.write-out`, `io.write-err`, `io.arg-count`, `io.arg`, `io.read-file` and
+  `io.write-file`; `send`, `Handle` and `Bytes` are gone (`dec.io-from-source`).
+  `firth run` runs a program on the real host, and `firth test` runs `world`
+  cases on the VM, the Lean target semantics and the reference, which must
+  leave the same state byte for byte. `prim_agree` covers all 39 primitives.
+  Examples with hand-written cases are in `examples/io/` (echo, a line counter,
+  a file copy, `wc`, decimal numbers). Left open by it:
+  - A case is run through one `vm-run` request of at most 1 MiB, program and
+    input together. There is no form for a larger input or for one kept in a
+    file beside the case file.
+  - `firth build`, which would write the image `firth run` makes, is in
+    `todo.firth-command`.
+  - `todo.program-fault-location`, `todo.library-search-path`.
+- IO-5, open: the differential comparison on scripted worlds, and the
+  production executor, which `firth run` uses, against the conformance executor
+  on the `examples/io/` cases (`check_vm_executor_agreement.py` reads only
+  cases with a stack).
 
 - The linearity theorems reach the I/O primitives under `defaultGamma`'s names
   only (`todo.linearity-contract-registries`).
