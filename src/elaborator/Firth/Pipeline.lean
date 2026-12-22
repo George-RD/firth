@@ -302,9 +302,22 @@ private def withFirstMisfed (config : PipelineConfig) (source : String)
              ifAccount := none } else
     let primitive := account.operation.startsWith "`prim "
     let wanted := account.inputs.map (·.type)
+    let stack (types : List AType) : AStack := types.foldl AStack.snoc (.row (.mvar 0))
+    if let some fault := Account.quotationFault account then
+      let got ← account.types.mapM id
+      pure { diagnostic with
+        code := fault.reason.code
+        primary := account.span
+        state := stack got
+        expected := some (stack wanted)
+        actual := some (stack got)
+        subject := some subject
+        callback := some fault
+        branchOutputs := none
+        branchInput := none
+        ifAccount := none } else
     let got ← account.types.mapM fun (type : Option AType) => type.filter (·.isKnown)
     if !wanted.all (·.isKnown) then none else
-    let stack (types : List AType) : AStack := types.foldl AStack.snoc (.row (.mvar 0))
     pure { diagnostic with
       code := if primitive then "firth.type.primitive-input-mismatch" else "firth.type.word-input-mismatch"
       primary := account.span
@@ -524,8 +537,6 @@ private def withCallAccount (config : PipelineConfig) (source : String)
           (signature.input.length, signature.output.length)
         source
         target := diagnostic.primary.start.offset } diagnostic.primary
-      let collapse (text : String) :=
-        " ".intercalate (((text.map fun c => if c.isWhitespace then ' ' else c).splitOn " ").filter (!·.isEmpty))
       let plan : Option (List Nat × List (List String)) := do
         let account ← account
         let ranges ← account.pieces
@@ -538,7 +549,7 @@ private def withCallAccount (config : PipelineConfig) (source : String)
           | (type, walked) =>
               if type.isKnown then type else (walked.filter (·.isKnown)).getD type
         let names := account.inputs.map fun input => input.name.getD ""
-        reordering wanted got names account.values (ranges.map fun (a, b) => collapse (bytesText source a b))
+        reordering wanted got names account.values (ranges.map fun (a, b) => collapseSpace (bytesText source a b))
       let edit : Option CallEdit := do
         if !config.checkEdits then none else
         let account ← account
@@ -553,8 +564,10 @@ private def withCallAccount (config : PipelineConfig) (source : String)
         -- author makes the edit, so the next error's line is the one the
         -- author will see.
         let stop := start + (bytesText source start diagnostic.primary.start.offset).trimAsciiEnd.toString.utf8ByteSize
+        -- On one line, a `\` comment there would take in what follows it.
+        if !oneLine (bytesText source start stop) then none else
         let texts ← order.mapM fun i => ranges[i]?.map fun (a, b) => bytesText source a b
-        let replacement := " ".intercalate (texts.map collapse)
+        let replacement := " ".intercalate (texts.map collapseSpace)
         let edited := bytesText source 0 start ++ replacement ++ bytesText source stop source.utf8ByteSize
         let shift : Int := (replacement.utf8ByteSize : Int) - ((stop - start : Nat) : Int)
         let name ← diagnostic.word
@@ -574,7 +587,7 @@ private def withCallAccount (config : PipelineConfig) (source : String)
               -- In the source as edited: the author applies the edit, and
               -- a replaced text that spans lines leaves fewer of them.
               else some (some (lineColumn edited offset))
-        let written := collapse (bytesText source start stop)
+        let written := collapseSpace (bytesText source start stop)
         let (line, column) := editPlace source start stop written
         pure { start, stop, line, column, written, replacement, after
                consulted := consultedWords config editedWords word }
@@ -1431,6 +1444,20 @@ private def checkWord (config : PipelineConfig) (source : String)
           needs := found.needs
           boundary := word.effect.span }
 
+/-- A warning for each local that hides a word of the file or of its imports,
+with the word that binds it. -/
+private def hiddenWords (config : PipelineConfig) (written : List WordDefinition)
+    (declarations : List Declaration) : List (String × LintWarning) :=
+  let imported := config.imported.filter (·.exported)
+  (localsHidingWords (written.map (·.name) ++ imported.map (·.name)) declarations).filterMap
+    fun (word, bound, key) =>
+      let hides : Option HiddenWord := match written.find? (·.name == key) with
+        | some hidden => some { localName := bound.name, word := key, line := hidden.span.start.line }
+        | none => (imported.find? (·.name == key)).map fun hidden =>
+            { localName := bound.name, word := key, source := some hidden.source
+              line := hidden.effect.span.start.line }
+      hides.map fun hides => (word, { code := "LOCAL_HIDES_WORD", span := bound.span, hides := some hides })
+
 /-- The generic words of a file that call themselves, directly or through
 others, at a type that grows each time: a report at each call on such a path
 that passes on neither a type variable as it is nor a type with none. Every
@@ -1614,8 +1641,10 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
             .failure [.parse { code := "firth.elaboration.empty-program"
                                primary := file.span, cause := .validation }]
           else
+            let hidden := hiddenWords config written file.declarations
             .success { words := outcomes.filterMap fun
-              | .checked word => some word
+              | .checked word => some { word with warnings := word.warnings ++
+                  (hidden.filter (·.1 == word.name)).map (·.2) }
               | _ => none }
 
 def elaborate (source : String) : ElaborationResult := elaborateWith {} source

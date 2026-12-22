@@ -1,0 +1,2 @@
+export kind;
+: kind ( -- r:Int ) 1;

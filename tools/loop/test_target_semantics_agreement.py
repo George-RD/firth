@@ -266,6 +266,64 @@ class LiveAgreement(unittest.TestCase):
                     self.assertEqual(done.returncode, 1)
                     self.assertIn("not a primitive key", done.stderr + done.stdout)
 
+    def test_neither_host_runs_a_program_with_a_value_not_of_its_type(self) -> None:
+        """The value is one a quotation captures, which no `push-literal`
+        checks. The digests are right, encoded by hand from the target
+        specification, so nothing else can refuse the value of a tag the
+        registry lacks, as sequences and texts were written before."""
+        import hashlib
+        import subprocess
+
+        def data(type_: str, value: object, **element: str) -> dict:
+            return {"kind": "literal", "literal": {"type": type_, "value": value, **element}}
+
+        def request(element: str, capture: dict, encoded: bytes) -> dict:
+            # push-quote [ push-capture 0 ; prim NAME ] capturing the value ; call
+            name = f"seq.len[{element}]"
+            code = (bytes([2, 1, 2, 2, 0, 12, len(name)]) + name.encode()
+                    + bytes([1, 0]) + encoded + bytes([6]))
+            digest = hashlib.sha256(code).hexdigest()
+            quotation = {"kind": "quotation",
+                         "code": [{"op": "push-capture", "index": 0},
+                                  {"op": "prim", "primitive": name}],
+                         "captures": [capture], "consumed": [False]}
+            return {"request_id": "p", "gamma_version": gate.GAMMA_VERSION, "fuel": 10,
+                    "initial_stack": [],
+                    "image": {"image_version": 1, "gamma_version": gate.TARGET_GAMMA_VERSION},
+                    "target_program": {"format_version": 1, "entry": "w", "words": [{
+                        "name": "w", "erased_word_type": "(--)",
+                        "code": [{"op": "push-quote", "quotation": quotation}, {"op": "call"}],
+                        "body_digest": digest, "kernel_evidence_digest": digest,
+                        "refinement_evidence_digest": digest, "generation": 0}]}}
+
+        def tagged(tag: int, payload: bytes) -> tuple[dict, bytes]:
+            return ({"kind": "primitive", "tag": tag, "bytes": payload.hex()},
+                    bytes([4, tag, len(payload)]) + payload)
+
+        row = {"element": "Seq(Int)"}
+        # Each value with its type tag, type and data: 6, then 4 for a sequence
+        # and 0 for `Int`, 1 for `Bool`, then lengths and zigzag integers.
+        good = [("Int", data("seq-int", [3]), bytes([6, 4, 0, 1, 6]), 1),
+                ("Bool", data("seq-bool", [True, False]), bytes([6, 4, 1, 2, 1, 0]), 2),
+                ("Seq(Int)", data("seq", [[1], []], **row), bytes([6, 4, 4, 0, 2, 1, 2, 0]), 2)]
+        bad = [("Int", data("seq-int", [True]), b""), ("Seq(Int)", data("seq", [1], **row), b""),
+               ("Seq(Int)", data("seq", [[1], [True]], **row), b""),
+               ("Int", data("seq", [1], element="Int"), b""),
+               ("Int", data("seq-int", [2**63]), b""),
+               ("Int", *tagged(2, bytes(8))), ("Bool", *tagged(3, bytes([2])))]
+        for command in ([str(BINARIES[0])], [str(gate.VM_BINARY), "vm-run"]):
+            for element, capture, encoded, *length in [*good, *bad]:
+                with self.subTest(command=command[0], capture=capture):
+                    done = subprocess.run(command, input=json.dumps(request(element, capture, encoded)),
+                                          text=True, capture_output=True, check=False,
+                                          timeout=gate.ADAPTER_TIMEOUT_SECONDS)
+                    if length:
+                        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+                        self.assertEqual(json.loads(done.stdout)["stack"], [literal(*length)])
+                    else:
+                        self.assertEqual(done.returncode, 1, done.stdout)
+                        self.assertNotIn("digest", done.stderr + done.stdout)
+
     def test_the_runner_refuses_every_other_registry(self) -> None:
         import subprocess
         real, sent = gate.adapter, []

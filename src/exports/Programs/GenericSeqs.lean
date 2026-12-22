@@ -19,7 +19,7 @@ open Firth.Interpreter
 open Firth.ReferenceRun
 
 /-- SHA-256 of the source text these definitions were generated from. -/
-def sourceDigest : String := "8e5ec7b583c3c385519e68ff7c77ec0ebe2e1d93f2c9b07cf0c73fb9296cad4c"
+def sourceDigest : String := "95e77ffc14a84ab14dbb661055a7b64fcf321423b08bebdfb13a3fa043304656"
 
 namespace «fold[Int,Seq(Bool)]»
 

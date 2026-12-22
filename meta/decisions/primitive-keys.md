@@ -49,9 +49,9 @@ second with checked integers and the one every run and recorded proof uses.
    `eq[Int]`, and `World`, which is no data type, cannot be spelt as one.
 4. **The grammar is wider than the registry.** It has every key of
    `todo.first-class-data`, sequences of any type and declared types
-   included, so the spelling is settled once. The registry has the 31
-   primitives source can name and the eight I/O primitives. Any other key is
-   an unknown primitive.
+   included, so the spelling is settled once. The registry has the 39
+   primitives source can name, the eight I/O primitives among them. Any other
+   key is an unknown primitive.
 5. **Framed primitives.** A `PrimitiveSpec` has the types of its operands and
    results and a function from the operands to the results. The step applies
    it above a frame it cannot see.

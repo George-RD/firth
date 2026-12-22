@@ -400,9 +400,20 @@ inductive ErasureError where
   | hiddenLocal (name : String) (span : Span)
   deriving Repr, BEq
 
+/-- A word that a local's name hides: the local, the word's key, the file it
+is imported from, if it is, and the line of its definition, or of the stack
+effect of an imported one. -/
+structure HiddenWord where
+  localName : String
+  word : String
+  source : Option String := none
+  line : Nat
+  deriving Repr, BEq
+
 structure LintWarning where
   code : String
   span : Span
+  hides : Option HiddenWord := none
   deriving Repr, BEq
 
 structure ErasureResult where

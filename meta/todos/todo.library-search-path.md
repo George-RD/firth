@@ -15,7 +15,8 @@ import `decimal.firth` because the two are in one directory;
 
 That is why the words that turn an `Int` into `Text` and back are in
 `examples/io/decimal.firth` and not in `stdlib/`: `firth run wc.firth` has to
-work with nothing else on the command line.
+work with nothing else on the command line. `examples/tools/calc` could reach
+neither, for the same reason, and has its own copy in `lib/`.
 
 To close: a decision on how a program names a library that is not in its own
 tree, the loader and the compiler's source binding following it, and

@@ -369,16 +369,17 @@ class SavedCaseTests(unittest.TestCase):
     def test_check_lists_generic_words_and_run_refuses_one_as_the_entry(self) -> None:
         response = {"status": "success", "checked_words": [], "warnings": [], "erased_word_types": [],
                     "kernel_programs": [], "generic_words": [{"word": "id", "source_path": "double.firth", "instances": []}]}
-        for arguments, expected in ((["check"], 0), (["run", "--entry", "id"], 1)):
+        for arguments, expected in ((["check"], None), (["run", "--entry", "id"], "`id` is generic"),
+                                    (["run", "--entry", "id[Int]"], "`id[Int]` is not a word of the source")):
             stdout, stderr = io.StringIO(), io.StringIO()
             with patch.object(gate, "build_toolchain"), patch.object(gate, "adapter", return_value=response), \
                     redirect_stdout(stdout), redirect_stderr(stderr):
                 code = runner.main([arguments[0], str(self.source), *arguments[1:]])
-            self.assertEqual(code, expected, stderr.getvalue())
-            if expected == 0:
+            self.assertEqual(code, 0 if expected is None else 1, stderr.getvalue())
+            if expected is None:
                 self.assertEqual(json.loads(stdout.getvalue())["generic_words"], ["id"])
             else:
-                self.assertIn("`id` is generic", json.loads(stderr.getvalue())["error"])
+                self.assertIn(expected, json.loads(stderr.getvalue())["error"])
 
     def test_display_names_never_become_scratch_paths(self) -> None:
         self.write({**self.suite, "cases": [{**self.case, "name": "../human readable label"}]})
