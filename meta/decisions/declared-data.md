@@ -77,7 +77,8 @@ kernel, the compiler and the VM share.
    The elaborator emits only such sets. The reference runner, the compiler and
    the VM's decoder each check, since a request or an image can be hostile. A
    type in a key, a literal or a word type that is not declared is refused
-   there too.
+   there too. In an image, a key at such a type is one the registry does not
+   have, so it traps where it runs (`unknown-primitive`), as before.
 7. **No `World`.** A field has a data type, and no data type is or holds a
    `World` or a quotation, so this needs no check.
 8. **Recursion** is allowed: a type may name itself, directly, through
