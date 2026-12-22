@@ -1,6 +1,6 @@
 ---
 node: firth.toolchain.compiler
-status: open
+status: done
 created: 2026-09-08
 ---
 
@@ -62,6 +62,21 @@ Deliver the portable arithmetic and comparisons required by allocation.
   (`dec.real-software-direction` section 7). Still open: the change itself,
   in its own PR with everything option 2 lists, and the VM overflow trap
   among the example cases.
+- 21 December 2026: done with #276, which makes `dec.int64-arithmetic`
+  option 2. The reference runner runs under `int64Gamma` (Gamma version
+  0.10, target image 10), which now checks `seq-int.len` and `seq-bool.len`
+  too, so integer overflow, `MIN div -1` and the length of a sequence of
+  2^63 or more elements trap with `primitive-fault` on both hosts, and the
+  runner refuses an integer literal or starting value outside i64. Progress
+  is re-proved for the new registry (`RegistryProgress.lean`), the
+  differential harness has no `expected-portable-overflow` class, proof
+  records accept only `int64Gamma`, the allocator contracts assume fewer
+  than 2^63 quantities, and the compiler and target theorems lose the
+  sequence-length exception. `examples/programs/cases.json` has four
+  hand-written overflow traps (`fact` of 21, `divmod` of `MIN -1`, `diff`
+  of `0 MIN` and of `MAX -1`) run on both hosts, and `FirthCliTest.lean`
+  states the stack at each of those traps by hand. Nothing in the criteria
+  stays open.
 
 ## Traceability
 

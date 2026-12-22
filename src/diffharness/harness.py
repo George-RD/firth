@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "loop"))
 import mvp_agent_gate as gate
 
-VERSION = "firth-portable-diff-v3"
+VERSION = "firth-portable-diff-v4"
 SCHEMA = "firth-differential-failure-v1"
 MIN_INT = -(2**63)
 MAX_INT = 2**63 - 1
@@ -216,8 +216,7 @@ def at_equal_values(steps: tuple[Step, ...], value: int, rng: random.Random) -> 
 
     Independent operands almost never meet, and equal values are where `<`
     and `<=` (or `>` and `>=`) differ. The value reaching each step is the
-    oracle's, on the reference's unbounded integers; once a step faults there,
-    later steps are left as generated.
+    oracle's; once a step faults, later steps are left as generated.
     """
     result, n = [], value
     for step in steps:
@@ -227,7 +226,7 @@ def at_equal_values(steps: tuple[Step, ...], value: int, rng: random.Random) -> 
         result.append(step)
         if n is not None:
             try:
-                n = apply_step(step, n, False)
+                n = apply_step(step, n)
             except Fault:
                 n = None
     return tuple(result)
@@ -241,12 +240,13 @@ class Fault(Exception):
         self.operands = operands
 
 
-def primitive(name: str, left: int, right: int, portable: bool) -> int:
+def primitive(name: str, left: int, right: int) -> int:
     """The documented meaning of an integer primitive, written independently.
 
     Division is Euclidean: the remainder is never negative. A zero divisor
-    faults on both hosts. The reference's integers are unbounded; the portable
-    VM faults when `+`, `-`, `*` or `div` leaves the signed 64-bit range.
+    faults, and so does a result of `+`, `-`, `*` or `div` outside the signed
+    64-bit range, on both hosts: the reference interpreter runs under the
+    checked registry, as the VM does (`dec.int64-arithmetic`).
     """
     if name in ("div", "mod"):
         if right == 0:
@@ -255,15 +255,15 @@ def primitive(name: str, left: int, right: int, portable: bool) -> int:
         value = remainder if name == "mod" else (left - remainder) // right
     else:
         value = {"+": left + right, "-": left - right, "*": left * right}[name]
-    if portable and not MIN_INT <= value <= MAX_INT:
+    if not MIN_INT <= value <= MAX_INT:
         raise Fault((left, right))
     return value
 
 
-def apply_step(step: Step, n: int, portable: bool) -> int:
+def apply_step(step: Step, n: int) -> int:
     """What one generated fragment does to the value on top of the stack."""
     def p(name: str, left: int, right: int) -> int:
-        return primitive(name, left, right, portable)
+        return primitive(name, left, right)
     a, b, op = step.a, step.b, step.op
     if op in ("add", "call", "qualified", "local", "quote-call", "quoted-value", "nested"):
         return p("+", n, a)
@@ -296,8 +296,8 @@ def apply_step(step: Step, n: int, portable: bool) -> int:
     raise HarnessError(f"no expected meaning for {op}")
 
 
-def expected(case: Case, portable: bool) -> tuple[str, list[int | bool]]:
-    """The final status and stack the case must produce on one host.
+def expected(case: Case) -> tuple[str, list[int | bool]]:
+    """The final status and stack the case must produce on both hosts.
 
     `main` first consumes the external flag with an `if` whose branches leave
     the stack alone, then each fragment rewrites the value above the prefix.
@@ -306,7 +306,7 @@ def expected(case: Case, portable: bool) -> tuple[str, list[int | bool]]:
     n = case.value
     try:
         for step in case.steps:
-            n = apply_step(step, n, portable)
+            n = apply_step(step, n)
     except Fault as fault:
         return "trap", [*case.prefix, *fault.operands]
     return "success", [*case.prefix, n]
@@ -449,12 +449,9 @@ def compare(reference: Any, target: Any, fuel: int) -> Result:
     if "fuel-exhausted" in traps:
         return Result("fuel-asymmetry", traps=traps)
     if any(traps):
-        # The reference's unbounded integers are wider than the portable Rust
-        # profile. An overflow is explicit non-success, never an agreement.
-        # Whether the VM should have faulted is the oracle's call (`judge`);
-        # here the VM's run must be the reference's up to the fault.
-        if traps == (None, "primitive-fault"):
-            return overflow_prefix(reference, target, fuel)
+        # Both hosts fault on a zero divisor and on a result outside the
+        # signed 64-bit range, so a fault on one side only is a mismatch.
+        # Whether the fault was due is the oracle's call (`judge`).
         if traps == ("primitive-fault", "primitive-fault"):
             return both_faulted(reference, target, fuel)
         return Result("runtime-trap" if traps[0] == traps[1] else "trap-mismatch", traps=traps)
@@ -503,7 +500,8 @@ def both_faulted(reference: dict[str, Any], target: dict[str, Any], fuel: int) -
     try:
         lined_up = gate.without_faulting_step(target, "case")
         cost = reference["cost"]
-        if not isinstance(cost, dict) or type(cost.get("total")) is not int:
+        if not isinstance(cost, dict) or any(type(cost.get(k)) is not int or cost[k] < 0
+                                             for k in ("total", "steps")):
             raise gate.GateError("reference: invalid cost")
     except gate.GateError as error:
         return Result("invalid-observation", detail=str(error), traps=traps)
@@ -518,101 +516,21 @@ def both_faulted(reference: dict[str, Any], target: dict[str, Any], fuel: int) -
     return Result("runtime-trap", traps=traps, trace_comparison=trace_comparison)
 
 
-def overflows(event: dict[str, Any]) -> bool:
-    """Whether the reference's next step is a portable integer overflow.
-
-    The step must apply `+`, `-`, `*` or `div` to the two integers on top of
-    the stack, and its documented result must leave the signed 64-bit range.
-    A VM that faults anywhere else, even with the same operands on its stack,
-    has not overflowed.
-    """
-    program, stack = event.get("program"), event["stack"]
-    if not isinstance(program, list) or not program or len(stack) < 2:
-        return False
-    head = program[0]
-    if not isinstance(head, dict) or head.get("kind") != "prim" or head.get("name") not in ("+", "-", "*", "div"):
-        return False
-    operands = []
-    for value in stack[-2:]:
-        literal = value.get("literal") if isinstance(value, dict) and value.get("kind") == "literal" else None
-        if not isinstance(literal, dict) or literal.get("type") != "int" or type(literal.get("value")) is not int:
-            return False
-        operands.append(literal["value"])
-    try:
-        primitive(head["name"], operands[0], operands[1], portable=True)
-    except Fault:
-        return operands[1] != 0 or head["name"] != "div"
-    return False
-
-
-def overflow_prefix(reference: dict[str, Any], target: dict[str, Any], fuel: int) -> Result:
-    """The VM overflowed where the unbounded reference ran on.
-
-    Up to the VM's fault the two runs are the same computation, so the VM's
-    kernel-charged trace, less its faulting instruction, must be a prefix of
-    the reference's: the same charge at every step, the same stack wherever
-    neither holds a quotation, and the VM's stack at the fault equal to the
-    reference's stack before the same step, and that step must overflow
-    (`overflows`). Its kernel cost must be the sum of the reference's charges
-    over that prefix.
-    """
-    traps = (None, "primitive-fault")
-    try:
-        lined_up = gate.without_faulting_step(target, "case")
-        gate.validate_trace(reference["trace"], gate.REFERENCE_EVENT_FIELDS, ("cost",), "case: reference")
-        gate.validate_portable_stack(target["stack"], "target")
-        gate.validate_pure_world(reference["world_observation"], target["world_observation"], "case")
-        cost = reference["cost"]
-        if not isinstance(cost, dict) or any(type(cost.get(k)) is not int or cost[k] < 0
-                                             for k in ("total", "steps")):
-            raise gate.GateError("reference: invalid cost")
-    except gate.GateError as error:
-        return Result("invalid-observation", detail=str(error), traps=traps)
-    projected_reference = [event for event in reference["trace"] if event["cost"] > 0]
-    projected_target = [event for event in lined_up["trace"] if event["kernel_cost"] > 0]
-    if len(reference["trace"]) >= gate.MAX_TRACE_EVENTS \
-            and len(projected_target) >= len(projected_reference):
-        return Result("invalid-observation", traps=traps,
-                      detail="reference trace cut before the VM's fault")
-    if len(projected_target) >= len(projected_reference):
-        return Result("trace-mismatch", traps=traps,
-                      detail=f"VM faulted after {len(projected_target)} kernel steps; "
-                             f"the reference ran only {len(projected_reference)}")
-    for index, (left, right) in enumerate(zip(projected_reference, projected_target)):
-        if left["cost"] != right["kernel_cost"]:
-            return Result("trace-mismatch", traps=traps,
-                          detail=f"trace event {index} charges {left['cost']} against {right['kernel_cost']}")
-        if not gate.holds_quotation(left["stack"]) and not gate.holds_quotation(right["stack"]) \
-                and left["stack"] != right["stack"]:
-            return Result("trace-mismatch", traps=traps, detail=f"trace event {index} stack differs")
-    at_fault = projected_reference[len(projected_target)]
-    if not gate.holds_quotation(at_fault["stack"]) and at_fault["stack"] != target["stack"]:
-        return Result("stack-mismatch", traps=traps,
-                      detail="the VM's stack at the fault is not the reference's before that step")
-    if not overflows(at_fault):
-        return Result("trace-mismatch", traps=traps,
-                      detail="the VM faulted on a step that does not leave the signed 64-bit range")
-    if sum(event["cost"] for event in projected_reference[:len(projected_target)]) \
-            != lined_up["cost"]["kernel"]:
-        return Result("kernel-cost-mismatch", traps=traps)
-    return Result("portable-integer-overflow", traps=traps)
-
-
-# Outcomes that pass the campaign. The two expected classes are the documented
-# difference between the unbounded reference and the portable VM, or a fault
-# both must raise, and each counts only when both hosts match the oracle.
-PASSING = ("agreement", "expected-trap", "expected-portable-overflow")
+# Outcomes that pass the campaign: an agreement, or a fault both hosts must
+# raise (a zero divisor or a result outside i64), each only when both hosts
+# match the oracle.
+PASSING = ("agreement", "expected-trap")
 # Classes the oracle can refine. Fuel, cost, trace and malformed observations
 # are outside its model and keep their own failure class.
-ORACLE_CLASSES = ("agreement", "runtime-trap", "trap-mismatch", "portable-integer-overflow", "stack-mismatch")
+ORACLE_CLASSES = ("agreement", "runtime-trap", "trap-mismatch", "stack-mismatch")
 
 
 def judge(case: Case, reference: dict[str, Any], target: dict[str, Any], result: Result) -> Result:
     """Check each host against the expected meaning, not only against the other."""
-    for side, observation, portable in (("reference", reference, False), ("target", target, True)):
-        status, values = expected(case, portable)
-        want = {"stack": encode(values), "status": status,
-                "trap": None if status == "success" else "primitive-fault"}
+    status, values = expected(case)
+    want = {"stack": encode(values), "status": status,
+            "trap": None if status == "success" else "primitive-fault"}
+    for side, observation in (("reference", reference), ("target", target)):
         got = {key: observation.get(key) for key in want}
         # Serialised comparison, so a Boolean never equals the integer 1.
         if json.dumps(got, sort_keys=True) != json.dumps(want, sort_keys=True):
@@ -625,8 +543,6 @@ def judge(case: Case, reference: dict[str, Any], target: dict[str, Any], result:
     # or trace difference keeps its own failure class.
     if result.kind == "runtime-trap" and result.traps == ("primitive-fault", "primitive-fault"):
         return Result("expected-trap", traps=result.traps, trace_comparison=result.trace_comparison)
-    if result.kind == "portable-integer-overflow":
-        return Result("expected-portable-overflow", traps=result.traps)
     return result
 
 

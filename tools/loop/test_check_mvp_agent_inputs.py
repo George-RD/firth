@@ -62,8 +62,8 @@ class AgentInputTests(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)["status"], "ok")
 
     def test_a_changed_gamma_profile_is_refused(self) -> None:
-        self.edit("tools/loop/mvp_agent_manifest.toml", 'transition = "deterministic-integer-addition"',
-                  'transition = "deterministic-integer-subtraction"')
+        self.edit("tools/loop/mvp_agent_manifest.toml", 'transition = "deterministic-integer-addition-faulting-outside-i64"',
+                  'transition = "deterministic-integer-subtraction-faulting-outside-i64"')
         self.assert_refused("gamma.primitive")
 
     def test_a_changed_schema_is_refused(self) -> None:

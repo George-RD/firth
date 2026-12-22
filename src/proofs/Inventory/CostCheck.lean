@@ -1,7 +1,8 @@
 import proofs.Inventory.Allocate
 
 /-! Concrete runs against `allocate_batch`. The reference interpreter runs
-`allocate-batch`'s body, as the host runs the entry word. On an empty batch the
+`allocate-batch`'s body under `int64Gamma`, the reference runner's registry,
+as the host runs the entry word. On an empty batch the
 cost is exactly `batchCost 0`, so the proved constant cannot be lowered. For
 larger batches the proved bound is not attained: one partial request costs 312
 against `batchCost 1 = 367`, and `examples/inventory/measure_cost.py` measures
@@ -9,7 +10,6 @@ at most 340,907 at 64 requests against 341,701. -/
 
 namespace Firth.Proofs.Inventory.CostCheck
 open Firth.Interpreter
-open Firth.ReferenceRun
 open Firth.Exports.Inventory.Allocator
 open Firth.Proofs.Inventory.Allocate
 
@@ -17,7 +17,7 @@ open Firth.Proofs.Inventory.Allocate
 if it gets stuck or runs out of fuel. -/
 def run (program : Program) (stack : Stack) : Option (Stack × Nat) :=
   let rec go : Nat → Config → Nat → Option (Stack × Nat)
-    | fuel, config, cost => match step adapterGamma dictionary defaultCosts config with
+    | fuel, config, cost => match step Firth.Logic.int64Gamma dictionary defaultCosts config with
       | .terminal final => some (final.stack, cost)
       | .stuck _ => none
       | .stepped next charge => match fuel with

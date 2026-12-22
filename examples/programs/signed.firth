@@ -1,7 +1,6 @@
 \ Signed integers: literals may be negative, and `prim -` goes below zero
-\ instead of stopping at 0. A result past the signed 64-bit range traps on the
-\ VM; the reference's integers are unbounded, so the gate reports overflow as a
-\ disagreement rather than a result (`0 -9223372036854775808 prim -` does).
+\ instead of stopping at 0. A result past the signed 64-bit range traps with
+\ `primitive-fault` on both hosts (`0 -9223372036854775808 prim -` does).
 
 : diff
   (forall ρ; ρ a:Int^many b:Int^many -- ρ r:Int^many)

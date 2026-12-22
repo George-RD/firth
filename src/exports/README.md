@@ -9,8 +9,8 @@ listed in `manifest.json`. For every word in that source it defines:
 - `erasedType`: the erased word type the image records.
 
 It also defines `words` and a `dictionary` that runs under
-`Firth.ReferenceRun.adapterGamma` and `defaultCosts`, exactly as the reference
-runner does. These are the definitions a Lean proof about a Firth program
+`Firth.Logic.int64Gamma` and `defaultCosts`, exactly as the reference runner
+does. These are the definitions a Lean proof about a Firth program
 should mention, so that the proof is about the code the VM runs and not about
 a model of it.
 
@@ -38,9 +38,10 @@ To export another source, add a `{"source": ..., "module": ...}` entry to
 starting with a capital letter, and becomes `Firth.Exports.<module>`.
 
 The exports state nothing about the programs. They are inputs to proofs.
-The two gaps any such proof inherits: it is about the reference interpreter,
-with VM agreement resting on differential testing, and Lean's `Int` is
-unbounded where the VM traps on i64 overflow.
+The gap any such proof inherits: it is about the reference interpreter, with
+VM agreement resting on differential testing. A proof under `int64Gamma` also
+says that no result left the signed 64-bit range, since the reference faults
+there as the VM does.
 
 Each `dictionary` entry carries the reference runner's placeholder type
 `adapterWordType` (`ρ -- ρ`), because the runner reads only bodies. So the

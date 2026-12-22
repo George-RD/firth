@@ -123,14 +123,14 @@ theorem sum_to (n : Nat) (tail : Stack) (hRange : InInt64 (triangle n)) :
   (runs_word «sum-to».entry (sum_to_body n tail hRange)).congr (by omega)
     (by simp [defaultCosts]; omega)
 
-/-- The reference runner, given at least `14·n + 10` fuel, returns exactly
-that for the entry body, with no overflow on the way. -/
+/-- The reference runner, which executes under `int64Gamma`, given at least
+`14·n + 10` fuel, returns exactly that for the entry body. -/
 theorem run_sum_to (n : Nat) (tail : Stack) (extra : Nat) (hRange : InInt64 (triangle n)) :
-    run adapterGamma dictionary defaultCosts (14 * n + 10 + extra)
+    run int64Gamma dictionary defaultCosts (14 * n + 10 + extra)
         { stack := .literal (.int n) :: tail, program := «sum-to».body } =
       .terminal { stack := .literal (.int (triangle n)) :: tail, program := .empty }
         (14 * n + 10) (13 * n + 10) :=
-  run_of_runs (sum_to_body n tail hRange).of_int64 extra
+  run_of_runs (sum_to_body n tail hRange) extra
 
 /-- `sum-to`'s contract: for every natural `n` whose triangle number is in i64,
 `n` becomes `1 + ... + n` within `14·n + 10` transitions at a cost of at most

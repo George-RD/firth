@@ -94,9 +94,10 @@ example (x y : LogicTestQty) (h : x = y) (hy : (y : Int) = 3) : (x : Int) + 1 = 
   fail_if_success omega
   rw [show (x : Int) = y from h, hy]; rfl
 
-/- `int64Gamma` refuses `div` where the VM traps: a zero divisor, and the one
-quotient past i64, `-2^63 div -1`. The reference registry refuses only the
-zero divisor; its `-2^63 div -1` is the unbounded 2^63. -/
+/- `int64Gamma`, the reference runner's registry, refuses `div` where the VM
+traps: a zero divisor, and the one quotient past i64, `-2^63 div -1`. The
+unbounded `adapterGamma` refuses only the zero divisor; its `-2^63 div -1` is
+2^63. -/
 section Division
 open Firth.Interpreter Firth.ReferenceRun
 
@@ -284,5 +285,90 @@ example : int64Gamma.primitive "text.len" = some
     Int64Checked]
 
 end Text
+
+/- Overflow and the sequence lengths, against results written by hand from
+`dec.int64-arithmetic`: under `int64Gamma`, the reference runner's registry,
+`+`, `-` and `*` fault on a result outside i64, and `seq-int.len` and
+`seq-bool.len` fault on a sequence of 2^63 elements, whose length is not an
+i64, where the VM traps; `adapterGamma` computes on unbounded integers. -/
+section Int64
+open Firth.Interpreter Firth.ReferenceRun
+
+private def binary (name : String) (left right : Int) : Config :=
+  { stack := [.literal (.int right), .literal (.int left)], program := .cons (.prim name) .empty }
+
+example : step int64Gamma (fun _ => none) defaultCosts (binary "+" 9223372036854775807 1) =
+    .stuck (binary "+" 9223372036854775807 1) := by rfl
+example : step adapterGamma (fun _ => none) defaultCosts (binary "+" 9223372036854775807 1) =
+    .stepped { stack := [.literal (.int 9223372036854775808)], program := .empty } 1 := by rfl
+example : step int64Gamma (fun _ => none) defaultCosts (binary "+" 9223372036854775806 1) =
+    .stepped { stack := [.literal (.int 9223372036854775807)], program := .empty } 1 := by rfl
+example : step int64Gamma (fun _ => none) defaultCosts (binary "-" (-9223372036854775808) 1) =
+    .stuck (binary "-" (-9223372036854775808) 1) := by rfl
+example : step int64Gamma (fun _ => none) defaultCosts (binary "*" 4294967296 2147483648) =
+    .stuck (binary "*" 4294967296 2147483648) := by rfl
+example : step int64Gamma (fun _ => none) defaultCosts (binary "*" (-4294967296) 2147483648) =
+    .stepped { stack := [.literal (.int (-9223372036854775808))], program := .empty } 1 := by rfl
+
+private def lenOf (name : String) (value : Value) : Config :=
+  { stack := [value], program := .cons (.prim name) .empty }
+
+example : step int64Gamma (fun _ => none) defaultCosts (lenOf "seq-int.len" (.literal (.intSeq [7, 8, 9]))) =
+    .stepped { stack := [.literal (.int 3)], program := .empty } 1 := by rfl
+example : step int64Gamma (fun _ => none) defaultCosts
+    (lenOf "seq-bool.len" (.literal (.boolSeq [true, false]))) =
+    .stepped { stack := [.literal (.int 2)], program := .empty } 1 := by rfl
+
+/-- Both lengths are checked, declared faulting, and nothing else changes. -/
+theorem intSeqLen_checked : int64Gamma.primitive "seq-int.len" = some
+    { input := .snoc (.row "ρ") (.base .intSeq .many), output := .snoc (.row "ρ") (.base .int .many),
+      delta := checkedIntSeqLenDelta, faults := true } := by
+  simp [int64Gamma, adapterGamma, kernelPrimitive, surfacePrimitives, defaultGamma, int64Delta,
+    Int64Checked]
+
+theorem boolSeqLen_checked : int64Gamma.primitive "seq-bool.len" = some
+    { input := .snoc (.row "ρ") (.base .boolSeq .many), output := .snoc (.row "ρ") (.base .int .many),
+      delta := checkedBoolSeqLenDelta, faults := true } := by
+  simp [int64Gamma, adapterGamma, kernelPrimitive, surfacePrimitives, defaultGamma, int64Delta,
+    Int64Checked]
+
+private theorem step_prim_none {gamma : Gamma} {name : Prim} {specification : PrimitiveSpec}
+    {stack : Stack} {rest : Program}
+    (hName : gamma.primitive name = some specification) (hDelta : specification.delta stack = none) :
+    step gamma (fun _ => none) defaultCosts ⟨stack, .cons (.prim name) rest⟩ =
+      .stuck ⟨stack, .cons (.prim name) rest⟩ := by
+  simp [step, hName, hDelta]
+
+/- A sequence of 2^63 or more elements: `int64Gamma` stops at its length, as
+the VM does, and `adapterGamma` returns a length no VM value can hold. The
+statements are for every such sequence; none is built. -/
+example (values : List Int) (hLong : 9223372036854775808 ≤ values.length) :
+    step int64Gamma (fun _ => none) defaultCosts (lenOf "seq-int.len" (.literal (.intSeq values))) =
+      .stuck (lenOf "seq-int.len" (.literal (.intSeq values))) :=
+  step_prim_none intSeqLen_checked
+    (by simp only [checkedIntSeqLenDelta, InInt64]; rw [if_neg (by omega)])
+
+example (values : List Bool) (hLong : 9223372036854775808 ≤ values.length) :
+    step int64Gamma (fun _ => none) defaultCosts (lenOf "seq-bool.len" (.literal (.boolSeq values))) =
+      .stuck (lenOf "seq-bool.len" (.literal (.boolSeq values))) :=
+  step_prim_none boolSeqLen_checked
+    (by simp only [checkedBoolSeqLenDelta, InInt64]; rw [if_neg (by omega)])
+
+example (values : List Int) (hLong : 9223372036854775808 ≤ values.length) :
+    ∃ length, step adapterGamma (fun _ => none) defaultCosts
+        (lenOf "seq-int.len" (.literal (.intSeq values))) =
+      .stepped { stack := [.literal (.int length)], program := .empty } 1 ∧ ¬ InInt64 length :=
+  ⟨values.length, rfl, by unfold InInt64; omega⟩
+
+/- `runs_atom` steps through a checked `seq-int.len`, leaving its `InInt64`
+side goal to `simp`. -/
+example : Runs int64Gamma (fun _ => none) defaultCosts
+    (.cons (.prim "seq-int.len") .empty) [.literal (.intSeq [4, 5])]
+    [.literal (.int (([4, 5] : List Int).length : Int))] (1 + 0)
+    (defaultCosts.primitive "seq-int.len" + 0) := by
+  repeat' runs_atom
+  all_goals simp [InInt64]
+
+end Int64
 
 end Firth.LogicTest

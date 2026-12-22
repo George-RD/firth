@@ -102,10 +102,18 @@ first: it is true when `a` is a proper prefix of `b`, or at the first index
 where they differ the byte of `a` is the smaller. `text.to-bytes` gives each
 byte as an `Int` from 0 to 255, and `xs text.from-bytes` has no successor if
 any element of `xs` is outside 0 to 255.
-`int64Gamma` also faults `text.len` on a length that is not below 2^63.
-Adding `Text` changed `Γ` only, under `dec.real-software-direction`: no atom,
-reduction rule or typing rule changed, and the metatheory below is re-proved
-for the new `Γ`.
+The reference interpreter runs programs under `int64Gamma`
+(`dec.int64-arithmetic`): `adapterGamma`, whose integers are unbounded, with
+`+`, `-`, `*` and `div` faulting where the result leaves the signed 64-bit
+range (for `div`, only `-2^63 div -1`) and `text.len`, `seq-int.len` and
+`seq-bool.len` faulting on a length that is not below 2^63, as the VM's do.
+The reference runner refuses a request holding an integer outside that range
+anywhere: in the program, the starting stack or a dictionary body, at any
+quotation depth, and as an element of a sequence. Adding `Text` changed `Γ` only, under `dec.real-software-direction`:
+no atom, reduction rule or typing rule changed, and the metatheory below is
+re-proved for the new `Γ`. Checking the sequence lengths in `int64Gamma`
+likewise changed `Γ` only; progress and preservation are re-proved for it
+(`RegistryProgress.lean`).
 
 Rows are rest-of-stack rows. Quantification is prenex only: row variables are
 bound at word signatures, never inside types. Higher-rank stack polymorphism,
