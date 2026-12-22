@@ -105,6 +105,12 @@ private def runSyntaxMessageTests : IO Unit := do
   let pipelineContext := contextWithSource "pipeline-syntax" "main.fth"
   let agentConfig : Firth.Elaborator.PipelineConfig :=
     { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
+  -- An escape in a character literal: the hint gives the numbers to write.
+  match elaboratePipeline pipelineContext ": g ( -- n:Int ) '\\n' ;" agentConfig with
+  | .success _ => fail "an escape in a character literal was accepted"
+  | .failure envelopes =>
+      unless envelopes.any (fun envelope => ((encode envelope).splitOn "write the number, `10` for a newline, `9` for a tab").length > 1) do
+        fail s!"an escape in a character literal: {envelopes.map encode}"
   let paramsOf (envelope : Envelope) : String × String × String :=
     match Lean.Json.parse (encode envelope) with
     | .ok json =>
@@ -2393,13 +2399,33 @@ private def runWorldPrimitiveTests : IO Unit := do
   for (body, message) in [
       ("prim io.read-line [ prim io.write-out ] [ ] if",
         "The true branch takes the Text output of `prim io.read-line` and the World^linear output of `prim io.read-line` from below the `if` and leaves the result of `prim io.write-out`; the false branch leaves nothing."),
-      ("prim io.read-line [ \"x\" prim io.write-out prim io.write-out ] [ drop ] if",
+      ("\"x\" swap prim io.write-out",
         "`io.write-out` gets a linear value for an input that takes a `^many` one.")] do
     match elaboratePipeline pipelineContext s!": g ( w:World^linear -- w:World^linear ) {body} ;" agentConfig with
     | .success _ => fail s!"{body}: accepted"
     | .failure envelopes =>
         unless envelopes.any (fun envelope => ((encode envelope).splitOn message).length > 1) do
           fail s!"{body}: expected {message}, got {envelopes.map encode}"
+  -- A text in the World's place is reported at the call that gets it, not at
+  -- a later right one, with both stacks. Columns counted by hand.
+  let twoTexts := "`prim io.write-out` in `g` takes World^linear, Text, bottom to top, but here it gets"
+  for (source, column, message) in [
+      (": g ( w:World^linear -- w:World^linear ) prim io.read-all dup prim io.write-out prim io.write-out ;", 63, twoTexts),
+      (": g ( w:World^linear -- w:World^linear ) \"a\" \"b\" prim io.write-out prim io.write-out ;", 50, twoTexts),
+      (": f ( forall ρ; ρ w:World^linear t:Text -- ρ w:World^linear ) prim io.write-out ; : g ( w:World^linear -- w:World^linear ) \"a\" dup f f ;", 132, "`f` in `g` takes "),
+      -- Nothing earlier is wrong, so the call erasure refuses is the one.
+      (": g ( w:World^linear -- w:World^linear ) \"a\" swap prim io.write-out ;", 51, "gets a linear value"),
+      -- Inside a branch, where the read's text is still below.
+      (": g ( w:World^linear -- w:World^linear ) prim io.read-line [ \"x\" prim io.write-out prim io.write-out ] [ drop ] if ;", 66, twoTexts),
+      -- `World` alone is `^many`.
+      (": g ( w:World -- w:World ) \"a\" prim io.write-out ;", 32, "Write `World^linear` in the word's stack effect")] do
+    match elaboratePipeline pipelineContext source agentConfig with
+    | .success _ => fail s!"{source}: accepted"
+    | .failure envelopes =>
+        let place := "\"range\":{\"start\":{\"line\":1,\"column\":" ++ toString column ++ "}"
+        unless envelopes.any (fun envelope => ((encode envelope).splitOn message).length > 1 &&
+            ((encode envelope).splitOn place).length > 1) do
+          fail s!"{source}: expected {message} at column {column}, got {envelopes.map encode}"
 
 def runElaboratorDiagnosticTests : IO Unit := do
   let parseError : ParseError := {

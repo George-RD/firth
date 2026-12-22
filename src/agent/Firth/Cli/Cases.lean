@@ -65,6 +65,7 @@ for bytes that are not UTF-8. The outcome is one of:
   input unread. So leaving one out never weakens the check.
 * `expect_trap`, as above, with an optional `expect_world` for what the
   program had done by then (without a `status`, which a fault has none of).
+  Without one, that is not checked, and the case's `ok` line shows it.
 * `expect_error`, as above.
 
 Unknown and duplicate members are refused, as is a case with no expected

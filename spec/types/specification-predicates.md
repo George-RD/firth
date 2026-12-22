@@ -279,7 +279,7 @@ proof evidence, is deferred non-success evidence and cannot be accepted.
 ## 6. Examples
 
 The examples use `Int`, `Bool`, and `many` base values. Assume `positive`,
-`nonzero`, and `is-open` are registered pure total predicates with compatible
+`nonzero`, and `ready` are registered pure total predicates with compatible
 boundaries. Assume `prim add` has effect `Int^many Int^many -- Int^many`.
 These are contract fixtures; the referenced registry declarations and their
 evidence are assumed by the examples, not silently invented by elaboration.
@@ -314,7 +314,7 @@ lowers to ordinary kernel terms.
 
 ```
 : bad-linear
-  ( forall ρ; ρ h:Handle^linear{is-open h} -- ρ h:Handle^linear ) ;
+  ( forall ρ; ρ w:World^linear{ready w} -- ρ w:World^linear ) ;
 ```
 
 Rejected with `firth.refinement.linear-argument`: refinement predicates cannot

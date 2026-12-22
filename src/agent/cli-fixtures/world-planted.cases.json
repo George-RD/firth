@@ -20,6 +20,8 @@
      "expect_world": {"stdout": "2\n"}},
     {"name": "output before a fault", "source": "world.firth", "entry": "fault", "world": {},
      "expect_trap": "primitive-fault", "expect_world": {"stdout": "before\n"}},
+    {"name": "output before a fault unchecked", "source": "world.firth", "entry": "fault", "world": {},
+     "expect_trap": "primitive-fault"},
     {"name": "planted output before a fault left out", "source": "world.firth", "entry": "fault", "world": {},
      "expect_trap": "primitive-fault", "expect_world": {}},
     {"name": "planted fault expected to finish", "source": "world.firth", "entry": "fault", "world": {},

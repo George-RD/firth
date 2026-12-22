@@ -39,8 +39,10 @@ refused it. `todo.world-io` asks for the three to get a meaning or to go.
    of the exit-status table was already fixed for both commands.
 4. A `firth.cases.v1` case may have a `world` in place of a `stack`, and then
    states what the program leaves in `expect_world`. A member left out means
-   what a program that does nothing leaves, so leaving one out never weakens a
-   check. The change is additive: every earlier case file reads as before.
+   what a program that does nothing leaves, so leaving out a member never
+   weakens a check. Leaving out `expect_world` itself does: a case with only an
+   `expect_trap` does not check what was written before the fault, and `firth
+   test` prints that output on the case's `ok` line so that it is not hidden. The change is additive: every earlier case file reads as before.
 5. The compiler refuses a program the VM could not load whole: more than 4096
    words, or an image over 1 MiB (`firth.compile.target-bound-exceeded`).
    Without this `firth run` would find out from the VM, as a tool failure.

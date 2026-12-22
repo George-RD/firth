@@ -293,6 +293,22 @@ private def withFirstMisfed (config : PipelineConfig) (source : String)
       ifAccount := none }
   found.getD diagnostic
 
+/-- An erasure report as the author should see it. Erasure knows a value's
+usage and not its type, so it accepts a Text where the `World` is wanted, takes
+the result for the `World`, and refuses a later call that is right, as the
+second write in `prim io.read-all dup prim io.write-out prim io.write-out`.
+Such a report is placed at the first call handed a value it does not take
+(`withFirstMisfed`), as the checker reports the same mistake with an `Int`. -/
+private def fromErasure (config : PipelineConfig) (source : String)
+    (words : List WordDefinition) (word : WordDefinition) (error : ErasureError) : PipelineDiagnostic :=
+  match error with
+  | .usageMismatch name span =>
+      let code := "firth.linearity.usage-mismatch"
+      let found := withFirstMisfed config source words
+        { code, primary := span, state := .row (.mvar 0), subject := some name, word := some word.name }
+      if found.code == code then .erasure word.name error else .stackEffect found
+  | _ => .erasure word.name error
+
 /-- The dictionary words a body calls, where, outside the `locals` that
 shadow them. -/
 private partial def calledWords (bound : List String) : List Item → List (String × Span)
@@ -336,6 +352,9 @@ private def outcomeAlone (config : PipelineConfig) (source : String) (words : Li
   (firstErrorAlone config words word).map fun
     | .stackEffect diagnostic =>
         (withFirstMisfed config source (word :: words.filter (·.name != word.name)) diagnostic).primary.start.offset
+    | .erasure _ error =>
+        ((fromErasure config source (word :: words.filter (·.name != word.name)) word error).span?.map
+          (·.start.offset)).getD 0
     | other => (other.span?.map (·.start.offset)).getD 0
 
 /-- The words whose declared effects checking `word` among `words` read.
@@ -1313,6 +1332,10 @@ private def checkWord (config : PipelineConfig) (source : String)
   match unknownType typing word.effect with
   | some diagnostic => .refused [.stackEffect (namedUnknownType word diagnostic)]
   | none =>
+  let explained (diagnostic : PipelineDiagnostic) : WordOutcome :=
+    .refused [withShortCall config source words word (withConditionEdit config source words word
+      (withExtraValue config source word (withCallAccount config source words
+        (withBranchEdit config source (withAccount config source words diagnostic)))))]
   match resolution with
   | some error => .refused [.parse error]
   | none =>
@@ -1330,17 +1353,14 @@ private def checkWord (config : PipelineConfig) (source : String)
   | some (callee, span), .ok _ => .skipped callee span
   | none, _ =>
   match erase env word.effect word.body with
-  | .error error => .refused [withShortCall config source words word
-      (withBranchEdit config source (withAccount config source words (.erasure word.name error)))]
+  | .error error => explained (fromErasure config source words word error)
   | .ok erased =>
   match schemeIn typing word.effect with
   | .error diagnostic => .refused [.stackEffect (namedUnknownType word diagnostic)]
   | .ok declared =>
   match check typing declared erased.program word.effect.span with
   | .error diagnostic =>
-      let diagnostic := withFirstMisfed config source words { diagnostic with word := some word.name }
-      .refused [withShortCall config source words word (withConditionEdit config source words word (withExtraValue config source word (withCallAccount config source words
-        (withBranchEdit config source (withAccount config source words (.stackEffect diagnostic))))))]
+      explained (.stackEffect (withFirstMisfed config source words { diagnostic with word := some word.name }))
   | .ok _ =>
       .checked
         { name := word.name

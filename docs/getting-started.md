@@ -318,11 +318,12 @@ firth run examples/io/copy.firth -- from.txt to.txt
 `firth run` runs `main` unless `--entry` names another program, passes what
 follows `--` as the arguments, and exits with the program's status. The
 program has this command's own standard input, output and error. There is no
-time limit, and no step limit unless `--fuel` gives one. It has no `--stack`.
+time limit, and no step limit unless `--fuel` gives one. If `firth` is killed,
+the program is killed with it. It has no `--stack`.
 Arguments are passed as UTF-8, so a byte in one that is not becomes U+FFFD.
 When the program stops with a fault, what it wrote stays written, and one line
 on standard error names the fault and the compiled word and instruction where
-it happened, for example `firth: primitive-fault/integer-overflow at main@4`.
+it happened, for example `firth: primitive-fault at main@4`.
 
 A case gives a program its input and states everything it must leave:
 
@@ -350,7 +351,9 @@ input the program did not read. A member left out is what a program that does
 nothing leaves: no output, status 0, the files as they were, and all of the
 input unread. So a program that reads its input needs a `stdin_rest`, usually
 `""`. `expect_trap` may stand alone or with an `expect_world` (without a
-`status`) for what was written before the fault; `expect_error` stands alone.
+`status`) for what was written before the fault. Without one, what the program
+wrote before the fault is not checked, and the case's `ok` line shows it.
+`expect_error` stands alone.
 The three executors must agree on the state they leave, byte for byte, as well
 as on the stack, the fault and the cost.
 
@@ -393,7 +396,7 @@ process group, reading its request from a file and writing its answer and
 errors to files in a fresh directory under `$TMPDIR` (else `$TMP`, `$TEMP`
 or `/tmp`), so a process it leaves behind cannot hold up `firth` by keeping
 a pipe open. So `run` and `test` need `/bin/sh`, `mktemp` and a writable
-temporary directory. That group, with every process the VM started that stays in
+temporary directory, and `mkfifo` for a program. That group, with every process the VM started that stays in
 it, is killed when the VM exits, 60 seconds after it started, or once its
 answer or error output passes 64 MiB, and `firth` goes on once the group is
 killed and its leader reaped. If `firth` itself is interrupted while the VM
@@ -408,7 +411,8 @@ swaps in after that check is beyond what `firth` guards against.
 does not grow with the number of steps; it still holds the final stack,
 which can be large (summing a 2,000-element sequence, 64,023 steps, gives an
 answer of 527 bytes). `--fuel` is its step limit: an integer (digits only)
-from 0 to 1,000,000, default 100,000, so every run is bounded in steps. The
+from 0 to 1,000,000, default 100,000, so a run on a stack is bounded in steps. A program has no
+step limit unless `--fuel` gives one ("Programs with input and output"). The
 production executor also stops a run at 2^20 frames or 2^22 stack values.
 A run that reaches any of these limits exits 70, naming the limit and
 showing the stack before the step that would have passed it. Memory is not
@@ -519,7 +523,8 @@ agreed`). A program whose intermediate stacks hold quotations is labelled
 claim of agreement. It does **not** compare residual programs or frames
 across hosts, establish arbitrary effect agreement, a universal
 compiler-correctness theorem or the business intent of the application.
-Non-pure world observations are refused.
+For a `world` case it also compares what the three executors left: the output,
+the files, the unread input and the arguments, byte for byte.
 
 The low-level JSON adapters are internal pipeline boundaries. A string such
 as `"checking_state":"checked"` is not an externally authenticated proof.

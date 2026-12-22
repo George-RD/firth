@@ -42,7 +42,8 @@ Identifiers are case-sensitive ASCII names. A word name begins with a letter
 and may contain letters, digits, `-`, `?`, and `!`. Qualified names join word
 names with `.`. Row variables begin with `ρ`. Integers may be negative.
 Characters use single quotes. Strings use double quotes and the escapes `\\`,
-`\"`, `\n`, `\r`, and `\t`.
+`\"`, `\n`, `\r`, and `\t`. A character literal takes no escapes: write the
+number, `10` for a newline and `9` for a tab.
 
 A line comment begins with `\` and ends at the newline. A block comment begins
 with `(*` and ends at the first `*)`; block comments do not nest. Unterminated
@@ -455,8 +456,9 @@ branch is safe.
 
 A program is a word `( World^linear -- World^linear )`, or with an `Int` above
 the `World`: its exit status, from 0 to 63. `World` is linear, and the program
-must give it back. Copying it is refused with `firth.linearity.copy`, dropping
-it with `firth.linearity.unconsumed-resource`. Each `io` primitive takes the
+must give it back. `dup` or `drop` on it is refused with
+`firth.linearity.copy`, and a local that holds it and is never used with
+`firth.linearity.unconsumed-resource`. Each `io` primitive takes the
 `World` from below its arguments and leaves it below its results:
 
 ```text
@@ -478,8 +480,9 @@ as both do here. Both branches start with the same values (the `World` and
 the text), so the second one drops the empty text.
 
 There is a second reason not to name it. The theorem that compiled code
-behaves as the reference interpreter does covers a run that holds the `World`
-unless the run quotes it: a `World` named as a local and used inside a
+behaves as the reference interpreter does covers a run that holds the `World`,
+unless the run goes past the target's 256-frame call depth or quotes the
+`World`: a `World` named as a local and used inside a
 quotation run by `call` or `dip`, or an explicit `quote`
 (`todo.compiler-linear-captures`). An `if` branch, and so the body of a
 recursive loop, takes the `World` from the stack and is covered.

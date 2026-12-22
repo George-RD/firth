@@ -127,6 +127,9 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
           else s!"This is not valid here ({(lastSegment error.code).replace "-" " "}){expected}."
     (message, definitionShape)
   let (message, hint) := match error.code with
+    | "firth.syntax.invalid-escape" =>
+        ("This escape is not one that can be written here.",
+          "A string takes the escapes `\\\\`, `\\\"`, `\\n`, `\\r` and `\\t`. A character literal takes none, since it is the `Int` of its code point: write the number, `10` for a newline, `9` for a tab and `13` for a carriage return.")
     | "firth.name.unresolved" =>
         match error.actual, error.effectInputs ++ error.effectOutputs with
         | some name, _ :: _ =>
@@ -1193,6 +1196,10 @@ private def closedCallExplanation (inWord : String) (diagnostic : Firth.Elaborat
   (message, s!"A word whose effect has no row can be called only where its inputs are all that is on the stack. To call `{word}` with other values below its inputs, {declare}.{body} Otherwise, call it only where nothing is below its inputs.")
 
 open Firth.Elaborator.StackEffect in
+private def isWorld (usage : AUsage) (type : AType) : Bool :=
+  type matches .con "World" [] _ && type.usage == usage
+
+open Firth.Elaborator.StackEffect in
 /-- A plain-language sentence and a repair hint for a checker diagnostic,
 written for an author who sees only this message and the source. -/
 private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : String × String :=
@@ -1280,7 +1287,10 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
   | "firth.name.unknown-primitive", _, _ =>
       (s!"`{at_}`{inWord} is not a primitive.", availablePrimitives)
   | "firth.linearity.usage-mismatch", _, _ =>
-      (s!"`{at_}`{inWord} copies or drops a value that must be used exactly once.",
+      if expected.any (·.1.any (isWorld .linear)) && actual.any (·.1.any (isWorld .many)) then
+        (s!"`{at_}`{inWord} takes a `World^linear`, but it gets a `World` declared without `^linear`.",
+          "Write `World^linear` in the word's stack effect, as in `w:World^linear`. A type with no usage is `^many`, a value that may be copied and dropped, and the `World` may not.")
+      else (s!"`{at_}`{inWord} copies or drops a value that must be used exactly once.",
         "Linear values cannot be duplicated or dropped; pass them on instead.")
   | code, _, _ =>
       let detail := match diagnostic.expected, diagnostic.actual with

@@ -137,7 +137,7 @@ Exit status:
       type for it, or the fuel ran out, which is inconclusive)
   67  test: the executors disagreed on a case
   69  tool failure: a file or case file could not be read, the VM is missing,
-      failed, ran past 60 seconds or gave an answer or error output over 64
+      cannot run programs (an older build), failed, ran past 60 seconds or gave an answer or error output over 64
       MiB, no temporary directory could be made, an executor's answer was
       malformed, a run the comparison cannot judge, or an internal
       error
@@ -243,6 +243,13 @@ def checkout : IO (Option System.FilePath) := do
   let app ← IO.appPath
   pure (app.parent >>= (·.parent) >>= (·.parent) >>= (·.parent))
 
+/-- How to build the `firth-vm` that fits this `firth`, for a message. -/
+def vmBuildCommand : IO String := do
+  let elsewhere := "`cargo build --release --locked` in the checkout's src/runtime/vm"
+  let some root ← checkout | pure elsewhere
+  let vmDir := root / "src" / "runtime" / "vm"
+  pure (if ← vmDir.isDir then s!"`(cd {vmDir} && cargo build --release --locked)`" else elsewhere)
+
 /-- The `firth-vm` to run: `--vm`, else `FIRTH_VM`, else the checkout's
 release build, else its debug build. Never builds anything. A relative path
 is made absolute against the current directory, so the file checked here is
@@ -261,10 +268,7 @@ def findVm (explicit : Option String) : IO String := do
   for profile in ["release", "debug"] do
     let candidate := root / "src" / "runtime" / "vm" / "target" / profile / "firth-vm"
     if ← candidate.pathExists then return candidate.toString
-  let vmDir := root / "src" / "runtime" / "vm"
-  let build := if ← vmDir.isDir then s!"`(cd {vmDir} && cargo build --release --locked)`"
-    else "`cargo build --release --locked` in the checkout's src/runtime/vm"
-  throw <| IO.userError s!"no firth-vm found. Build it with {build}, or name one with --vm or FIRTH_VM"
+  throw <| IO.userError s!"no firth-vm found. Build it with {← vmBuildCommand}, or name one with --vm or FIRTH_VM"
 
 /-! ## Printing values -/
 
@@ -399,7 +403,7 @@ def run (options : Options) : CliM UInt32 := do
       warn (refusalText loaded elaboration (some compiled))
       return exitRefused
     let vm ← tool (findVm options.vm)
-    return ← tool (runProgram vm compiled (options.fuel.map fun _ => fuel) (options.args.getD []))
+    return ← tool (runProgram vm compiled (options.fuel.map fun _ => fuel) (options.args.getD []) (← vmBuildCommand))
   if options.args.isSome then
     stop exitUsage s!"arguments after `--` are for a program, which takes the World; `{entry}` does not, and takes its input from --stack"
   let stack ← startingStack elaboration entry (options.stack.getD "[]")
@@ -485,6 +489,19 @@ private def stateFailure (expected : Firth.World.State) (observed : Json) : Opti
   (worldDifference (Firth.Agent.worldJson expected) observed).map fun (key, l, r) =>
     s!"wrong {if key == "stdin" then "stdin_rest" else key}: expected {shortly l}, every executor left {shortly r}"
 
+/-- What a program wrote before a fault, for a case that states the fault and
+no `expect_world`: shown, since nothing checks it. -/
+private def uncheckedWrites (case : Cases.Case) (observed : Json) : String :=
+  match case.world with
+  | none => ""
+  | some start =>
+      let before := Firth.Agent.worldJson start
+      let written := ["stdout", "stderr", "files"].filterMap fun key =>
+        let left := (member observed key).getD .null
+        if left == (member before key).getD .null then none else some s!"{key} {shortly left}"
+      if written.isEmpty then "" else
+        s!"; it left {", ".intercalate written}, which the case does not check (it has no expect_world)"
+
 /-- The executors' results compared with what the case expects. -/
 def judge (case : Cases.Case) (agreement : Agreement) : Outcome :=
   match case.expect, agreement.trap with
@@ -498,7 +515,7 @@ def judge (case : Cases.Case) (agreement : Agreement) : Outcome :=
   | .stack expected, some trap =>
       .failed s!"wrong result: expected {expected.compress}, every executor trapped with {trap}"
   | .trap expected, some trap =>
-      if trap == expected then .passed s!"every executor trapped with {trap}"
+      if trap == expected then .passed s!"every executor trapped with {trap}{uncheckedWrites case agreement.world}"
       else .failed s!"wrong result: expected the fault {expected}, every executor trapped with {trap}"
   | .trap expected, none =>
       .failed s!"wrong result: expected the fault {expected}, every executor finished with {plainStack agreement.stack}"

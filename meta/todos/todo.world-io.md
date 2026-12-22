@@ -73,9 +73,6 @@ The work lands in five stages; this todo stays open until the last.
   scripted and a real host, `firth-vm exec` and its exit statuses
   (`dec.vm-host-interface`, `target-spec.md`). The `io-*` rows of `kernel.tsv`
   compare the VM with the reference on scripted worlds. Left open by it:
-  - Nothing writes an image file from source, so `firth-vm exec` runs only an
-    image a Rust caller encoded. IO-4 needs that writer for `firth run` and
-    `firth build`.
   - A `vm-run` request is at most 1 MiB, so a scripted world is too.
   - The real host reads a whole file, and the real standard input, into memory
     with no limit of its own; `/dev/zero` ends in a host error or a kill.

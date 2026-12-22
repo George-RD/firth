@@ -365,49 +365,81 @@ def programType (elaboration : Json) (entry : String) : Except String ProgramTyp
   else .error s!"`{entry}` takes a World but is not a program, which has the type `( World^linear -- World^linear )` or, to return an exit status, `( World^linear -- World^linear Int )`"
 
 /-- The shell script that runs a program: `$1` is the temporary directory,
-which holds the image, `$2` the VM and the rest the VM's arguments. The image
-is opened and the directory removed before the VM starts, so nothing is left
-behind however the run ends. The VM then takes the shell's place, with
-`firth`'s own standard input, output and error. 125 says the image could not
-be opened; a program's own status is at most 63.
+which holds the image and a FIFO, `$2` the VM and the rest the VM's
+arguments. The image is opened and the directory removed before the VM starts,
+so nothing is left behind however the run ends. The VM then takes the shell's
+place, with `firth`'s own standard input, output and error. 125 says the image
+could not be opened, and 124 that the VM has no `exec` command (without
+arguments, `exec` is a usage error, 64; a VM older than the command gives 2,
+which a program could return). A program's own status is at most 63.
+
+A watcher holds none of the streams and reads the FIFO, which only `firth` has
+open for writing. When the program ends, `firth` writes a line there and the
+watcher stops. When `firth` is killed first, the FIFO closes, and the watcher
+kills the VM. It ignores the signals a terminal or a group is sent, so that it
+outlives `firth`.
 
 A closed standard output is replaced by a pipe that nobody reads: Rust's
 start-up would open `/dev/null` there, and the program's output would be lost
 with status 0. A write to the pipe fails, so the VM ends with 141, and a
 program that writes nothing keeps its status. (The test copies the stream to
-another number, since `dash` lets `>&1` pass when 1 is closed.) -/
+another number, since `dash` lets `>&1` pass when 1 is closed. `command` keeps
+a failed `exec` from ending the shell with status 2.) -/
 def programScript : String :=
-  "exec 3<\"$1/image\" || exit 125\n" ++
   "if ! (: 4>&1) 2>/dev/null; then\n" ++
-  "  mkfifo -- \"$1/closed\" && exec 4<>\"$1/closed\" 1>\"$1/closed\" 4>&- || exit 125\nfi\n" ++
-  "rm -rf -- \"$1\"\nvm=$2\nshift 2\nexec \"$vm\" \"$@\"\n"
+  "  mkfifo -- \"$1/closed\" && command exec 4<>\"$1/closed\" 1>\"$1/closed\" 4>&- || exit 125\nfi\n" ++
+  "command exec 3<\"$1/image\" 4<>\"$1/alive\" 5<\"$1/alive\" 4>&- || exit 125\n" ++
+  "rm -rf -- \"$1\"\nvm=$2\nshift 2\n" ++
+  "\"$vm\" exec </dev/null >/dev/null 2>&1 3<&- 5<&-\n" ++
+  "case $? in 64) ;; 126|127) exit 126 ;; *) exit 124 ;; esac\n" ++
+  "{ trap '' HUP INT QUIT TERM; read _ <&5 || kill -KILL $$; } </dev/null >/dev/null 2>&1 3<&- &\n" ++
+  "exec \"$vm\" \"$@\" 5<&-\n"
 
 /-- Runs a compiled program with `firth-vm exec` on the process's own streams
 and returns its exit status. Nothing limits it but `--fuel`: a program may
-wait for its input as long as it likes. -/
-def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List String) :
-    IO UInt32 := do
+wait for its input as long as it likes. If `firth` is killed, the VM is too.
+`rebuild` says how to build a VM that fits this compiler. -/
+def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List String)
+    (rebuild : String) : IO UInt32 := do
   let program := (member compiled "target_program").getD .null
   let image ← match Firth.Compiler.TargetRun.programImage program with
     | .ok image => pure image
     | .error error => toolError s!"the compiled program cannot be written as an image: {error}"
   let some entry := (member program "entry").bind asStr? | toolError "compile: malformed target program"
   let dir ← makeTempDir
-  let child ← try
+  let (alive, child) ← try
       IO.FS.writeBinFile (dir / "image") image
-      IO.Process.spawn { cmd := "/bin/sh", args :=
+      let made ← IO.Process.output { cmd := "mkfifo", args := #["--", (dir / "alive").toString] }
+      if made.exitCode != 0 then throw <| IO.userError s!"mkfifo: {made.stderr.trimAscii}"
+      -- Open for reading too, so that this waits for nobody. The VM does not
+      -- inherit it: Lean opens files close-on-exec.
+      let alive ← IO.FS.Handle.mk (dir / "alive") .readWrite
+      let child ← IO.Process.spawn { cmd := "/bin/sh", args :=
         #["-c", programScript, "firth-vm", dir.toString, vm, "exec", "/dev/fd/3", "--entry", entry] ++
           (match fuel with | some n => #["--fuel", toString n] | none => #[]) ++ #["--"] ++ args.toArray }
+      pure (alive, child)
     catch error =>
       try IO.FS.removeDirAll dir catch _ => pure ()
       toolError s!"firth-vm: cannot start the program: {error}"
   let status ← child.wait
+  try
+    alive.putStr "\n"
+    alive.flush
+  catch _ => pure ()
   match status with
   -- `firth` has already checked what these two report, so they mean that this
   -- VM does not fit this compiler. The VM has said what it refused.
-  | 64 | 65 => toolError s!"firth-vm ({vm}) refused the image `firth` made for it; it may be an older build"
-  | 125 => toolError "firth-vm: the image could not be opened"
+  | 64 | 65 => toolError s!"firth-vm ({vm}) refused the image `firth` made for it; it may be an older build. Build it with {rebuild}"
+  | 124 => toolError s!"firth-vm ({vm}) cannot run programs: it has no `exec` command, so it is an older build or not a firth-vm. Build it with {rebuild}"
+  | 125 =>
+      try IO.FS.removeDirAll dir catch _ => pure ()
+      toolError "firth-vm: the image could not be opened"
   | 126 | 127 => toolError s!"firth-vm: {vm} could not be started"
+  -- What Lean's child process exits with when it cannot start the shell, as
+  -- when the arguments and the environment are too long together.
+  | 255 =>
+      try IO.FS.removeDirAll dir catch _ => pure ()
+      toolError "firth-vm: /bin/sh could not be started to run the program; its arguments may be too long"
   | _ => pure status
 
 /-- The largest request the VM reads (`MAX_INPUT_BYTES`). -/

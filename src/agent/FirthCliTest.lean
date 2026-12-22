@@ -893,6 +893,27 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
     IO.sleep 50
   expectThat counter "an interrupted firth: its temporary directory is removed" left.isEmpty
     (toString (left.map (·.fileName)).toList)
+  -- A program has no time limit, so its VM must end with a killed `firth`.
+  -- The wrapper answers the check for `exec` and becomes the real VM. `env`
+  -- undoes signals this test was itself started with ignored.
+  let looping := tmp / "loop.firth"
+  IO.FS.writeFile looping ": main (w:World^linear -- w:World^linear) go;\n: go (forall ρ; ρ w:World^linear -- ρ w:World^linear) go;\n"
+  for signal in ["TERM", "INT", "HUP", "KILL"] do
+    let looper ← wrapper "looping" s!"[ $# -gt 1 ] || exit 64\necho $$ > {shq pidFile}\nexec {shq real} \"$@\"\n"
+    let running ← IO.Process.spawn { cmd := "env", cwd := root, stdout := .null, stderr := .null, args :=
+      #["--default-signal=TERM,INT,HUP", firthBin, "run", looping.toString, "--vm", looper.toString] }
+    let waited ← IO.monoMsNow
+    repeat
+      let started ← if ← pidFile.pathExists then IO.FS.readFile pidFile else pure ""
+      if started.endsWith "\n" || (← IO.monoMsNow) - waited ≥ 10000 then break
+      IO.sleep 20
+    let _ ← IO.Process.output { cmd := "kill", args := #[s!"-{signal}", toString running.pid] }
+    let _ ← running.wait
+    let stopped ← gone pidFile
+    if !stopped then
+      let _ ← IO.Process.output { cmd := "kill", args := #["-KILL", (← IO.FS.readFile pidFile).trimAscii.toString] }
+    expectThat counter s!"a program whose firth gets SIG{signal}: the VM is killed" stopped
+  IO.FS.removeFile looping
   -- A bare `--vm` name is the file in the current directory, not one found
   -- on `PATH`.
   IO.FS.createDirAll cwd
@@ -1008,9 +1029,24 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   expect "the file standard output is open on is not replaced"
     "printf 'x\\n' > \"$2/from\"; { echo before; \"$1\" run examples/io/copy.firth -- \"$2/from\" \"$2/both\"; echo after; } > \"$2/both\"; cat \"$2/both\"" 0
     "before\nx\nafter\n" ""
-  expect "a killed VM" "printf '#!/bin/sh\\nkill -KILL $$\\n' > \"$2/killed\"; chmod +x \"$2/killed\"; \"$1\" run examples/io/echo.firth --vm \"$2/killed\"" 137 "" ""
-  let ran ← shell scratch "printf '#!/bin/sh\\nexit 65\\n' > \"$2/old\"; chmod +x \"$2/old\"; \"$1\" run examples/io/echo.firth --vm \"$2/old\""
+  expect "a killed VM" "printf '#!/bin/sh\\n[ $# -gt 1 ] || exit 64\\nkill -KILL $$\\n' > \"$2/killed\"; chmod +x \"$2/killed\"; \"$1\" run examples/io/echo.firth --vm \"$2/killed\"" 137 "" ""
+  let ran ← shell scratch "printf '#!/bin/sh\\n[ $# -gt 1 ] || exit 64\\nexit 65\\n' > \"$2/old\"; chmod +x \"$2/old\"; \"$1\" run examples/io/echo.firth --vm \"$2/old\""
   expectThat counter "program: a VM that refuses the image is a tool failure" (ran.status == 69) s!"{ran.status} {ran.stderr}"
+  -- A VM from before `exec`: usage and status 2, which a program can return.
+  let ran ← shell scratch "printf '#!/bin/sh\\necho usage: firth-vm --smoke >&2\\nexit 2\\n' > \"$2/older\"; chmod +x \"$2/older\"; \"$1\" run examples/io/echo.firth --vm \"$2/older\" -- hi"
+  expectThat counter "program: a VM without exec is a tool failure that says how to build one"
+    (ran.status == 69 && ran.stdout == "" && (ran.stderr.splitOn "it has no `exec` command").length == 2 &&
+      (ran.stderr.splitOn "cargo build --release --locked").length == 2) s!"{ran.status} {ran.stderr}"
+  -- The longest arguments `firth` itself can be started with leave no room
+  -- for the shell's: from too long downwards until `firth` starts.
+  let ran ← shell scratch ("env -i \"PATH=$PATH\" sh -c 'ulimit -s 8192; firth=$1; shift; limit=$(getconf ARG_MAX)\n" ++
+    "a=$(printf \"%0100000d\" 0); n=$((limit / 100000)); while [ $n -gt 0 ]; do set -- \"$@\" $a; n=$((n - 1)); done\n" ++
+    "size=100000; status=126\n" ++
+    "while [ $status -eq 126 ] && [ $size -gt 0 ]; do\n" ++
+    "  \"$firth\" run examples/io/echo.firth -- \"$@\" $(printf \"%0${size}d\" 0) >/dev/null; status=$?\n" ++
+    "  size=$((size - 300))\ndone 2>/dev/null; exit $status' sh \"$1\"")
+  expectThat counter "program: arguments too long for the shell are a tool failure" (ran.status == 69)
+    s!"{ran.status} {ran.stdout.take 300} {ran.stderr.take 300}"
   expect "no temporary directory is left behind"
     "mkdir -p \"$2/tmp\"; TMPDIR=\"$2/tmp\" \"$1\" run examples/io/echo.firth -- a; ls \"$2/tmp\"" 0 "a\n" ""
   -- Usage errors and refusals, before anything runs.
@@ -1065,7 +1101,8 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
       "FAIL  planted world for a word that takes none: invalid case: `pure-word` does not take the World, so the case needs a `stack`, not a `world`",
       "FAIL  planted stack for a program: invalid case: `fault` takes the World, so the case needs a `world`, not a `stack`",
       "ok    refused drop: refused with firth.linearity.unconsumed-resource",
-      "15 cases: 3 passed, 12 failed, 0 disagreed, 0 tool failures"] do
+      "ok    output before a fault unchecked: every executor trapped with primitive-fault; it left stdout \"before\\n\", which the case does not check (it has no expect_world)",
+      "16 cases: 4 passed, 12 failed, 0 disagreed, 0 tool failures"] do
     expectThat counter s!"test planted worlds prints `{line}`" ((planted.stdout.splitOn "\n").contains line) planted.stdout
   -- A VM that reports another byte written, or another file: `6` for `5`, and
   -- a file `c` for `b`.

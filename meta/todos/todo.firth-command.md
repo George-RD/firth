@@ -65,8 +65,8 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   loader, the elaborate and compile adapters, the Lean target semantics and
   the reference interpreter in process, and starts only `firth-vm vm-run`.
 - Partly met: `firth check <file>` checks the program and every file it
-  imports and compiles every word, so a compile-time refusal (`prim send`,
-  also in a later word) is reported. A checker diagnostic is printed with
+  imports and compiles every word, so a compile-time refusal (an integer
+  literal past 64 bits, also in a later word) is reported. A checker diagnostic is printed with
   its code, file, line and column, the source line and a caret, message and
   hint, and its word, expected and actual where it has them (a lexical error
   has no expected stack). Exact text is tested for a type error, a name

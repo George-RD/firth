@@ -173,8 +173,8 @@ interpreter, and `specs/tcb-boundary.toml` lists the parts that stay trusted.
 
 The portable runner compares successful terminal outcomes, final stacks and
 kernel-comparable cost. It validates finite trace bounds but does **not** claim
-full trace equivalence. Effectful observations are refused rather than reduced
-to a misleading Boolean comparison. VM administration is reported separately
+full trace equivalence. It refuses a run over a `World`; `firth test` compares
+those, byte for byte. VM administration is reported separately
 from kernel cost. Fuel exhaustion and integer overflow are failures, not
 successful comparisons.
 
