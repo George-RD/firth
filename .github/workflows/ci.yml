@@ -274,11 +274,15 @@ jobs:
           done
       - name: Run the cases of calc
         run: .lake/build/bin/firth test examples/tools/calc/calc.cases.json
+      - name: Run the cases of json
+        run: .lake/build/bin/firth test examples/tools/json/json.cases.json
       - name: Check that a planted wrong expected value fails
         run: |
-          status=0
-          .lake/build/bin/firth test examples/tools/calc/planted.cases.json || status=$?
-          test "$status" -eq 66
+          for tool in calc json; do
+            status=0
+            .lake/build/bin/firth test "examples/tools/$tool/planted.cases.json" || status=$?
+            test "$status" -eq 66
+          done
 
   # The autonomous loop is frozen (archive/loop/README.md). Cairn's
   # architecture and governance gates now run only on manual dispatch, so

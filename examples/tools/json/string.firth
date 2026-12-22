@@ -1,0 +1,56 @@
+\ Reads a JSON string and leaves its decoded bytes.
+import "std:result.firth";
+import "escape.firth";
+import "reader.firth";
+import "utf8.firth";
+export string.read;
+
+vocab string {
+  \ `start` is at the opening quote.
+  : read
+    (forall ρ; ρ source:Text start:Int -- ρ string:Result (Read Text) Fault)
+    1 prim + "" read-on;
+
+  \ Reads on from `at`, after the part that gave `decoded`. What needs no
+  \ decoding is copied in one piece.
+  : read-on
+    (forall ρ; ρ source:Text at:Int decoded:Text
+      -- ρ string:Result (Read Text) Fault)
+    locals { source at decoded }
+    { source at plain-end locals { stop }
+      { source stop
+        decoded source at stop prim text.slice prim text.concat
+        source stop reader.byte-at
+        read-special } };
+
+  \ `b`, at `at`, is the closing quote, a backslash or a fault.
+  : read-special
+    (forall ρ; ρ source:Text at:Int decoded:Text b:Int
+      -- ρ string:Result (Read Text) Fault)
+    locals { source at decoded b }
+    { b '"' prim =
+      [ decoded at 1 prim + Read.pack Result.ok ]
+      [ b 92 prim =
+        [ source at escape.read
+          Result match {
+            ok { character }
+              [ source character Read.next
+                decoded character Read.value prim text.concat read-on ]
+            error [ Result.error ]
+          } ]
+        [ source at
+          b 32 prim < [ "unescaped control character" ] [ "invalid UTF-8" ] if
+          reader.fault Result.error ] if ] if };
+
+  \ The first place from `at` on that is not a character standing for itself.
+  \ ASCII is tested first only because most text is ASCII.
+  : plain-end
+    (forall ρ; ρ source:Text at:Int -- ρ stop:Int)
+    locals { source at }
+    { source at reader.byte-at locals { b }
+      { b escape.needed? [ at ]
+        [ b 128 prim < [ source at 1 prim + plain-end ]
+          [ source at utf8.length-at locals { length }
+            { length 0 prim =
+              [ at ] [ source at length prim + plain-end ] if } ] if ] if } };
+}

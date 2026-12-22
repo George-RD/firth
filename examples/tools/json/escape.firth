@@ -1,0 +1,119 @@
+\ The escapes of JSON strings.
+import "std:option.firth";
+import "std:result.firth";
+import "reader.firth";
+import "utf8.firth";
+export escape.read escape.needed? escape.write;
+
+vocab escape {
+  \ The letter of each short escape, and the byte that it stands for.
+  : letters (forall ρ; ρ -- ρ letters:Text) "\"\\bfnrt/";
+  : bytes (forall ρ; ρ -- ρ bytes:Text)
+    { 34 92 8 12 10 13 9 47 } prim text.from-bytes;
+
+  \ The byte in `to` at the place that `b` has in `from`.
+  : translate
+    (forall ρ; ρ b:Int from:Text to:Text -- ρ b:Option Int)
+    0 translate-from;
+
+  : translate-from
+    (forall ρ; ρ b:Int from:Text to:Text i:Int -- ρ b:Option Int)
+    locals { b from to i }
+    { i from prim text.len prim <
+      [ from i prim text.at b prim =
+        [ to i prim text.at Option.some ]
+        [ b from to i 1 prim + translate-from ] if ]
+      [ Option.none ] if };
+
+  \ Reads the escape whose backslash is at `at`.
+  : read
+    (forall ρ; ρ source:Text at:Int -- ρ character:Result (Read Text) Fault)
+    locals { source at }
+    { source at 1 prim + reader.byte-at letters bytes translate
+      Option match {
+        some { b } [ b utf8.encode at 2 prim + Read.pack Result.ok ]
+        none [
+          source at unit-at Option match {
+            some { unit } [ source at unit read-unit ]
+            none [ at "invalid escape" Fault.pack Result.error ]
+          } ]
+      } };
+
+  \ Reads the character of which the escape at `at` gives the UTF-16 code unit
+  \ `unit`. A high surrogate needs a low one in the escape after it.
+  : read-unit
+    (forall ρ; ρ source:Text at:Int unit:Int
+      -- ρ character:Result (Read Text) Fault)
+    locals { source at unit }
+    { unit surrogate? prim not
+      [ unit utf8.encode at 6 prim + Read.pack Result.ok ]
+      [ unit high?
+        [ source at 6 prim + unit-at [ unit swap pair ] option.and-then ]
+        [ Option.none ] if
+        [ utf8.encode at 12 prim + Read.pack ] option.map
+        at "unpaired surrogate" Fault.pack result.from-option ] if };
+
+  : surrogate? (forall ρ; ρ unit:Int -- ρ r:Bool) 55296 57343 reader.between?;
+  : high? (forall ρ; ρ unit:Int -- ρ r:Bool) 55296 56319 reader.between?;
+  : low? (forall ρ; ρ unit:Int -- ρ r:Bool) 56320 57343 reader.between?;
+
+  \ The character of two surrogates, if the second is a low one.
+  : pair
+    (forall ρ; ρ high:Int low:Int -- ρ code:Option Int)
+    locals { high low }
+    { low low?
+      [ high 55296 prim - 1024 prim * low 56320 prim - prim + 65536 prim +
+        Option.some ]
+      [ Option.none ] if };
+
+  \ The number in the `\u` escape at `at`, if there is a complete one.
+  : unit-at
+    (forall ρ; ρ source:Text at:Int -- ρ unit:Option Int)
+    locals { source at }
+    { source at reader.byte-at 92 prim =
+      source at 1 prim + reader.byte-at 'u' prim = prim and
+      [ source at 2 prim + at 6 prim + 0 hexadecimal ] [ Option.none ] if };
+
+  \ `value` followed by the digits from `at` up to `stop`.
+  : hexadecimal
+    (forall ρ; ρ source:Text at:Int stop:Int value:Int -- ρ value:Option Int)
+    locals { source at stop value }
+    { at stop prim =
+      [ value Option.some ]
+      [ source at reader.byte-at digit-value
+        Option match {
+          some { digit }
+            [ source at 1 prim + stop value 16 prim * digit prim + hexadecimal ]
+          none [ Option.none ]
+        } ] if };
+
+  : digit-value
+    (forall ρ; ρ b:Int -- ρ value:Option Int)
+    locals { b }
+    { b reader.digit? [ b '0' prim - Option.some ]
+      [ b 'a' 'f' reader.between? [ b 'a' prim - 10 prim + Option.some ]
+        [ b 'A' 'F' reader.between? [ b 'A' prim - 10 prim + Option.some ]
+          [ Option.none ] if ] if ] if };
+
+  \ Whether `b` cannot stand for itself in a string: a quote, a backslash or a
+  \ byte below 32. So is `reader.end`.
+  : needed?
+    (forall ρ; ρ b:Int -- ρ r:Bool)
+    locals { b } { b 32 prim < b '"' prim = prim or b 92 prim = prim or };
+
+  \ The escape that stands for `b`, which needs one.
+  : write
+    (forall ρ; ρ b:Int -- ρ escape:Text)
+    locals { b }
+    { b bytes letters translate
+      Option match {
+        some { letter } [ "\\" letter utf8.encode prim text.concat ]
+        none [ "\\u00" b 16 prim div digit prim text.concat
+               b 16 prim mod digit prim text.concat ]
+      } };
+
+  : digit
+    (forall ρ; ρ value:Int -- ρ digit:Text)
+    locals { value }
+    { "0123456789abcdef" value value 1 prim + prim text.slice };
+}

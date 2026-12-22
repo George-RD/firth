@@ -1,0 +1,63 @@
+\ Reads a JSON number and leaves it as the text it was written with.
+import "std:result.firth";
+import "reader.firth";
+export number.read;
+
+vocab number {
+  \ `start` is at a digit or a minus.
+  : read
+    (forall ρ; ρ source:Text start:Int -- ρ number:Result (Read Text) Fault)
+    locals { source start }
+    { source source start skip-minus whole
+      [ source swap fraction ] result.and-then
+      [ source swap exponent ] result.and-then
+      [ locals { stop } { source start stop prim text.slice stop Read.pack } ]
+      result.map };
+
+  \ Each word below leaves the place after its part of the number.
+
+  : skip-minus
+    (forall ρ; ρ source:Text at:Int -- ρ at:Int)
+    locals { source at }
+    { source at reader.byte-at '-' prim = [ at 1 prim + ] [ at ] if };
+
+  \ A leading zero stands alone.
+  : whole
+    (forall ρ; ρ source:Text at:Int -- ρ stop:Result Int Fault)
+    locals { source at }
+    { source at reader.byte-at '0' prim =
+      [ at 1 prim + Result.ok ] [ source at digits ] if };
+
+  : fraction
+    (forall ρ; ρ source:Text at:Int -- ρ stop:Result Int Fault)
+    locals { source at }
+    { source at reader.byte-at '.' prim =
+      [ source at 1 prim + digits ] [ at Result.ok ] if };
+
+  : exponent
+    (forall ρ; ρ source:Text at:Int -- ρ stop:Result Int Fault)
+    locals { source at }
+    { source at reader.byte-at locals { b }
+      { b 'e' prim = b 'E' prim = prim or
+        [ source source at 1 prim + skip-sign digits ] [ at Result.ok ] if } };
+
+  : skip-sign
+    (forall ρ; ρ source:Text at:Int -- ρ at:Int)
+    locals { source at }
+    { source at reader.byte-at locals { b }
+      { b '+' prim = b '-' prim = prim or [ at 1 prim + ] [ at ] if } };
+
+  \ One digit or more.
+  : digits
+    (forall ρ; ρ source:Text at:Int -- ρ stop:Result Int Fault)
+    locals { source at }
+    { source at reader.byte-at reader.digit?
+      [ source at 1 prim + skip-digits Result.ok ]
+      [ source at "expected a digit" reader.fault Result.error ] if };
+
+  : skip-digits
+    (forall ρ; ρ source:Text at:Int -- ρ at:Int)
+    locals { source at }
+    { source at reader.byte-at reader.digit?
+      [ source at 1 prim + skip-digits ] [ at ] if };
+}

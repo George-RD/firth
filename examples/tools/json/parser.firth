@@ -1,0 +1,227 @@
+\ Parses a JSON document.
+\
+\ The parser does not call itself for a value inside another: it keeps what is
+\ still open in a value of its own, `Open`, so nesting uses no call depth. Every
+\ word that takes the rest of the document ends by calling the next one.
+import "std:result.firth";
+import "number.firth";
+import "reader.firth";
+import "string.firth";
+import "value.firth";
+export parser.document;
+
+\ What a value is directly in, and through `outer` all that is around it.
+variant Open {
+  outside
+  array:OpenArray
+  member:OpenMember
+}
+record OpenArray { level:Int outer:Open elements:Seq Json }
+record OpenObject { level:Int outer:Open members:Seq Member }
+record OpenMember { object:OpenObject key:Text }
+
+vocab parser {
+  : document
+    (forall ρ; ρ source:Text -- ρ document:Result Json Fault)
+    locals { source }
+    { source source skip-mark Open.outside "expected a value" read-value };
+
+  \ The place after a byte order mark at the start, if there is one.
+  : skip-mark
+    (forall ρ; ρ source:Text -- ρ at:Int)
+    locals { source }
+    { source 0 { 239 187 191 } prim text.from-bytes starts?
+      [ 3 ] [ 0 ] if };
+
+  : skip-space
+    (forall ρ; ρ source:Text at:Int -- ρ at:Int)
+    locals { source at }
+    { source at reader.byte-at locals { b }
+      { b ' ' prim = b 10 prim = prim or b 13 prim = prim or b 9 prim = prim or
+        [ source at 1 prim + skip-space ] [ at ] if } };
+
+  \ Whether `word` is in the source at `at`.
+  : starts?
+    (forall ρ; ρ source:Text at:Int word:Text -- ρ r:Bool)
+    locals { source at word }
+    { at word prim text.len prim + locals { stop }
+      { stop source prim text.len prim <=
+        [ source at stop prim text.slice word prim text.eq ] [ false ] if } };
+
+  \ ---- Values
+
+  \ Reads the value at or after `at`, and then the rest of the document.
+  \ `expected` is what to say if there is none.
+  : read-value
+    (forall ρ; ρ source:Text at:Int open:Open expected:Text
+      -- ρ document:Result Json Fault)
+    locals { source at open expected }
+    { source at skip-space locals { start }
+      { source start reader.byte-at locals { b }
+        { b '[' prim = [ source start open read-array ]
+          [ b '{' prim = [ source start open read-object ]
+            [ source open source start b expected read-scalar after-scalar ] if ] if
+        } } };
+
+  : after-scalar
+    (forall ρ; ρ source:Text open:Open scalar:Result (Read Json) Fault
+      -- ρ document:Result Json Fault)
+    locals { source open scalar }
+    { scalar Result match {
+        ok { read } [ source read Read.next open read Read.value after-value ]
+        error [ Result.error ]
+      } };
+
+  \ A value that is not an array or an object. `b` is its first byte.
+  : read-scalar
+    (forall ρ; ρ source:Text start:Int b:Int expected:Text
+      -- ρ value:Result (Read Json) Fault)
+    locals { source start b expected }
+    { b '"' prim =
+      [ source start string.read [ [ Json.string ] read-map ] result.map ]
+      [ b reader.digit? b '-' prim = prim or
+        [ source start number.read [ [ Json.number ] read-map ] result.map ]
+        [ source start expected read-constant ] if ] if };
+
+  : read-map
+    (forall ρ T U; ρ read:Read T f:[ x:T -- y:U ] -- ρ read:Read U)
+    locals { read f } { read Read.value f call read Read.next Read.pack };
+
+  : read-constant
+    (forall ρ; ρ source:Text start:Int expected:Text
+      -- ρ value:Result (Read Json) Fault)
+    locals { source start expected }
+    { source start "true" starts?
+      [ true Json.boolean start 4 prim + Read.pack Result.ok ]
+      [ source start "false" starts?
+        [ false Json.boolean start 5 prim + Read.pack Result.ok ]
+        [ source start "null" starts?
+          [ Json.null start 4 prim + Read.pack Result.ok ]
+          [ source start expected reader.fault Result.error ] if ] if ] if };
+
+  \ Puts a finished value, which ends before `at`, where it belongs.
+  : after-value
+    (forall ρ; ρ source:Text at:Int open:Open value:Json
+      -- ρ document:Result Json Fault)
+    locals { source at open value }
+    { source at skip-space locals { next }
+      { open Open match {
+          outside [ source next value finish ]
+          array { array }
+            [ source next array OpenArray.unpack value prim seq.push
+              OpenArray.pack after-element ]
+          member { member }
+            [ source next member value add-member after-member ]
+        } } };
+
+  : finish
+    (forall ρ; ρ source:Text at:Int value:Json -- ρ document:Result Json Fault)
+    locals { source at value }
+    { source at reader.byte-at reader.end prim =
+      [ value Result.ok ]
+      [ source at "expected the end of the input" reader.fault Result.error ]
+      if };
+
+  \ ---- Arrays
+
+  \ `at` is at the bracket.
+  : read-array
+    (forall ρ; ρ source:Text at:Int outer:Open -- ρ document:Result Json Fault)
+    locals { source at outer }
+    { outer level 128 prim =
+      [ at too-deep Result.error ]
+      [ source at 1 prim + skip-space locals { next }
+        { source next reader.byte-at ']' prim =
+          [ source next 1 prim + outer prim seq.empty Json.array after-value ]
+          [ source next
+            outer level 1 prim + outer prim seq.empty OpenArray.pack Open.array
+            "expected a value or ']'" read-value ] if } ] if };
+
+  : after-element
+    (forall ρ; ρ source:Text at:Int array:OpenArray
+      -- ρ document:Result Json Fault)
+    locals { source at array }
+    { source at reader.byte-at locals { b }
+      { b ',' prim =
+        [ source at 1 prim + array Open.array "expected a value" read-value ]
+        [ b ']' prim =
+          [ source at 1 prim +
+            array OpenArray.outer array OpenArray.elements Json.array
+            after-value ]
+          [ source at "expected ',' or ']'" reader.fault Result.error ] if ] if
+      } };
+
+  \ ---- Objects
+
+  \ `at` is at the brace.
+  : read-object
+    (forall ρ; ρ source:Text at:Int outer:Open -- ρ document:Result Json Fault)
+    locals { source at outer }
+    { outer level 128 prim =
+      [ at too-deep Result.error ]
+      [ source at 1 prim + skip-space locals { next }
+        { source next reader.byte-at '}' prim =
+          [ source next 1 prim + outer prim seq.empty Json.object after-value ]
+          [ source next
+            outer level 1 prim + outer prim seq.empty OpenObject.pack
+            "expected a string or '}'" read-key ] if } ] if };
+
+  \ Reads the key at `at`, the colon and what follows.
+  : read-key
+    (forall ρ; ρ source:Text at:Int object:OpenObject expected:Text
+      -- ρ document:Result Json Fault)
+    locals { source at object expected }
+    { source at reader.byte-at '"' prim =
+      [ source at string.read
+        Result match {
+          ok { key }
+            [ source source key Read.next skip-space
+              object key Read.value OpenMember.pack after-key ]
+          error [ Result.error ]
+        } ]
+      [ source at expected reader.fault Result.error ] if };
+
+  : after-key
+    (forall ρ; ρ source:Text at:Int member:OpenMember
+      -- ρ document:Result Json Fault)
+    locals { source at member }
+    { source at reader.byte-at ':' prim =
+      [ source at 1 prim + member Open.member "expected a value" read-value ]
+      [ source at "expected ':'" reader.fault Result.error ] if };
+
+  : add-member
+    (forall ρ; ρ member:OpenMember value:Json -- ρ object:OpenObject)
+    locals { member value }
+    { member OpenMember.unpack locals { object key }
+      { object OpenObject.unpack key value Member.pack prim seq.push
+        OpenObject.pack } };
+
+  : after-member
+    (forall ρ; ρ source:Text at:Int object:OpenObject
+      -- ρ document:Result Json Fault)
+    locals { source at object }
+    { source at reader.byte-at locals { b }
+      { b ',' prim =
+        [ source source at 1 prim + skip-space object "expected a string" read-key ]
+        [ b '}' prim =
+          [ source at 1 prim +
+            object OpenObject.outer object OpenObject.members Json.object
+            after-value ]
+          [ source at "expected ',' or '}'" reader.fault Result.error ] if ] if
+      } };
+
+  \ ---- Nesting
+
+  \ How many arrays and objects are open.
+  : level
+    (forall ρ; ρ open:Open -- ρ level:Int)
+    Open match {
+      outside [ 0 ]
+      array [ OpenArray.level ]
+      member [ OpenMember.object OpenObject.level ]
+    };
+
+  : too-deep
+    (forall ρ; ρ at:Int -- ρ fault:Fault)
+    "nesting deeper than 128 levels" Fault.pack;
+}
