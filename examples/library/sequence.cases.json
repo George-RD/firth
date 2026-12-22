@@ -1,8 +1,7 @@
 {
   "schema": "firth.cases.v1",
-  "comment": "Written by hand from the comments in ../sequence.firth.",
+  "comment": "Written by hand from the comments in stdlib/sequence.firth.",
   "source": "sequence.firth",
-  "root": "..",
   "cases": [
     {"entry": "written-after", "stack": [">", ["a", "b", "c"]], "expect": [">abc"]},
     {"entry": "written-after", "stack": [">", []], "expect": [">"]},
@@ -23,9 +22,9 @@
     {"entry": "all-above?", "stack": [[4, 5], 3], "expect": [true]},
     {"entry": "all-above?", "stack": [[4, 5, 3], 3], "expect": [false]},
     {"entry": "all-above?", "stack": [[], 3], "expect": [true]},
-    {"entry": "seq.range", "source": "../sequence.firth", "stack": [-1, 3], "expect": [[-1, 0, 1, 2]]},
-    {"entry": "seq.range", "source": "../sequence.firth", "stack": [3, 3], "expect": [[]]},
-    {"entry": "seq.range", "source": "../sequence.firth", "stack": [4, 3], "expect": [[]]},
+    {"entry": "range", "stack": [-1, 3], "expect": [[-1, 0, 1, 2]]},
+    {"entry": "range", "stack": [3, 3], "expect": [[]]},
+    {"entry": "range", "stack": [4, 3], "expect": [[]]},
     {"entry": "take-texts", "stack": [["a", "b", "c"], 2], "expect": [["a", "b"]]},
     {"entry": "take-texts", "stack": [["a", "b", "c"], 4], "expect": [["a", "b", "c"]]},
     {"entry": "take-texts", "stack": [["a", "b", "c"], -1], "expect": [[]]},
