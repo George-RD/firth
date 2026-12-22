@@ -1527,7 +1527,7 @@ private def commands (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "--version" ["--version"] 0
     (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.14, target 0.1)\n")
   let _ ← expectRun counter "no command" [] 64 (stdout := some "")
-  let _ ← expectRun counter "unknown command" ["build", "x.firth"] 64 (stdout := some "")
+  let _ ← expectRun counter "unknown command" ["make", "x.firth"] 64 (stdout := some "")
   let _ ← expectRun counter "unknown option" ["check", "--stack", "[]", "x.firth"] 64 (stdout := some "")
 
 /-- `Compare.classify` on real observations and on perturbed ones. -/
