@@ -8,8 +8,8 @@ created: 2026-12-15
 
 A program reads and writes the outside through the linear `World` token
 (`dec.real-software-direction` section 4, work order line 5; roadmap R2).
-Today the only input and output is a JSON stack, `prim send` is refused by
-the compiler, and `World` cannot be reached from source.
+When this was written the only input and output was a JSON stack, `prim send`
+was refused by the compiler, and `World` could not be reached from source.
 
 ## Acceptance criteria
 
@@ -60,7 +60,13 @@ the compiler, and `World` cannot be reached from source.
 
 ## Progress
 
-The work lands in five stages; this todo stays open until the last.
+The work landed in five stages. One criterion is not met, and this todo stays
+open for it: the VM and the reference agree on scripted worlds. The conformance
+executor stops at 256 frames where the reference goes on
+(`todo.scripted-world-limits`). What else the stages left open is now in
+`todo.real-host-limits`, `todo.scripted-world-limits`,
+`todo.compiler-linear-captures`, `todo.firth-command` and
+`todo.program-fault-location`.
 
 - IO-1, the kernel: `World` carries the state (`Firth/World.lean`), the eight
   primitives are in `standardGamma` under their keys (`io.read-line`,
