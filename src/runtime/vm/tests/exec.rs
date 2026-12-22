@@ -16,7 +16,7 @@ const PLAIN: &str = "(forallρ;ρ,v0:World^linear--ρ,v0:World^linear)";
 const STATUS: &str = "(forallρ;ρ,v0:World^linear--ρ,v0:World^linear,v1:Int^many)";
 
 /// Copies standard input to standard output, a line at a time.
-const CAT: &str = "prim:ioReadLine pushq:[ prim:ioWriteOut word:main ] pushq:[ drop ] if";
+const CAT: &str = "prim:io.read-line pushq:[ prim:io.write-out word:main ] pushq:[ drop ] if";
 
 /// A directory unique to this process and test, removed on drop.
 struct Scratch(PathBuf);
@@ -134,7 +134,7 @@ fn a_program_reads_its_arguments_and_only_its_own() {
         STATUS,
         &[(
             "main",
-            "pushi:1 prim:ioArg drop prim:ioWriteOut prim:ioArgCount",
+            "pushi:1 prim:io.arg drop prim:io.write-out prim:io.arg-count",
         )],
     );
     let output = run(&["exec", &image, "--", "--entry", "b c", "--"], b"");
@@ -150,7 +150,7 @@ fn an_argument_is_the_bytes_the_system_passed() {
     let scratch = Scratch::new("arg-bytes");
     let image = scratch.image(
         PLAIN,
-        &[("main", "pushi:0 prim:ioArg drop prim:ioWriteErr")],
+        &[("main", "pushi:0 prim:io.arg drop prim:io.write-err")],
     );
     let output = command(&["exec", &image, "--"])
         .arg(std::ffi::OsStr::from_bytes(b"\xff"))
@@ -169,8 +169,8 @@ fn a_program_reads_and_writes_files() {
         STATUS,
         &[(
             "main",
-            "pushi:0 prim:ioArg drop prim:ioReadFile \
-             pushq:[ pushq:[ pushi:1 prim:ioArg drop ] dip prim:ioWriteFile drop pushi:0 ] \
+            "pushi:0 prim:io.arg drop prim:io.read-file \
+             pushq:[ pushq:[ pushi:1 prim:io.arg drop ] dip prim:io.write-file drop pushi:0 ] \
              pushq:[ drop pushi:1 ] if",
         )],
     );
@@ -189,7 +189,7 @@ fn a_trap_is_reported_after_the_programs_own_bytes() {
     let output = run_main(
         "trap",
         PLAIN,
-        "pushv:primitive:4:6869 prim:ioWriteOut pushi:1 pushi:0 prim:divInt drop",
+        "pushv:primitive:4:6869 prim:io.write-out pushi:1 pushi:0 prim:int.div drop",
         b"",
     );
     assert_ends(&output, 70, b"hi", "firth: primitive-fault at main@4\n");
@@ -253,7 +253,7 @@ fn a_closed_standard_output_ends_the_program_quietly() {
     let scratch = Scratch::new("closed");
     let image = scratch.image(
         PLAIN,
-        &[("main", "pushv:primitive:4:790a prim:ioWriteOut word:main")],
+        &[("main", "pushv:primitive:4:790a prim:io.write-out word:main")],
     );
     let mut child = command(&["exec", &image]).spawn().expect("firth-vm starts");
     let mut first = [0; 2];
@@ -265,7 +265,10 @@ fn a_closed_standard_output_ends_the_program_quietly() {
     assert_ends(&output, 141, b"", "");
 
     // A program that ends before its buffer is full finds out at the end.
-    let image = scratch.image(PLAIN, &[("main", "pushv:primitive:4:790a prim:ioWriteOut")]);
+    let image = scratch.image(
+        PLAIN,
+        &[("main", "pushv:primitive:4:790a prim:io.write-out")],
+    );
     let smoke = scratch.file("smoke.image", &firth_vm::smoke_image());
     for args in [&["exec", &image][..], &["run", &smoke], &["--smoke"]] {
         let (reader, writer) = std::io::pipe().expect("a pipe");
@@ -286,7 +289,7 @@ fn output_that_cannot_be_written_is_a_host_error() {
     let scratch = Scratch::new("full");
     let image = scratch.image(
         STATUS,
-        &[("main", "pushv:primitive:4:790a prim:ioWriteOut pushi:5")],
+        &[("main", "pushv:primitive:4:790a prim:io.write-out pushi:5")],
     );
     let full = std::fs::OpenOptions::new()
         .write(true)
@@ -316,7 +319,7 @@ fn push(text: &str) -> String {
 fn a_trap_and_a_lost_output_are_both_reported() {
     let scratch = Scratch::new("trap-full");
     let main = format!(
-        "{} prim:ioWriteOut pushi:1 pushi:0 prim:divInt drop",
+        "{} prim:io.write-out pushi:1 pushi:0 prim:int.div drop",
         push("x")
     );
     let image = scratch.image(PLAIN, &[("main", &main)]);
@@ -347,7 +350,7 @@ fn a_trap_and_a_lost_output_are_both_reported() {
 fn a_host_error_and_a_lost_output_are_both_reported() {
     let scratch = Scratch::new("error-full");
     let main = format!(
-        "{} prim:ioWriteOut {} prim:ioWriteErr",
+        "{} prim:io.write-out {} prim:io.write-err",
         push("x"),
         push("y")
     );
@@ -399,7 +402,7 @@ fn a_standard_stream_open_in_the_wrong_mode_is_a_host_error() {
     };
     let out = scratch.image(
         PLAIN,
-        &[("main", &format!("{} prim:ioWriteOut", push("x")))],
+        &[("main", &format!("{} prim:io.write-out", push("x")))],
     );
     let output = command(&["exec", &out])
         .stdout(read_only())
@@ -413,7 +416,7 @@ fn a_standard_stream_open_in_the_wrong_mode_is_a_host_error() {
 
     let err = scratch.image(
         PLAIN,
-        &[("main", &format!("{} prim:ioWriteErr", push("x")))],
+        &[("main", &format!("{} prim:io.write-err", push("x")))],
     );
     let output = command(&["exec", &err])
         .stderr(read_only())
@@ -457,7 +460,7 @@ fn a_stream_closed_before_the_start_is_the_null_device() {
         PLAIN,
         &[(
             "main",
-            "prim:ioReadAll prim:ioWriteOut pushv:primitive:4:78 prim:ioWriteErr",
+            "prim:io.read-all prim:io.write-out pushv:primitive:4:78 prim:io.write-err",
         )],
     );
     let output = Command::new("sh")
@@ -475,9 +478,9 @@ fn a_stream_closed_before_the_start_is_the_null_device() {
 #[test]
 fn writing_the_file_a_stream_goes_to_writes_to_the_stream() {
     let scratch = Scratch::new("own-output");
-    for (name, primitive) in [("out", "ioWriteOut"), ("err", "ioWriteErr")] {
+    for (name, primitive) in [("out", "io.write-out"), ("err", "io.write-err")] {
         let main = format!(
-            "{a} prim:{primitive} pushi:0 prim:ioArg drop {b} prim:ioWriteFile \
+            "{a} prim:{primitive} pushi:0 prim:io.arg drop {b} prim:io.write-file \
              pushq:[ {c} prim:{primitive} pushi:1 ] pushq:[ pushi:0 ] if",
             a = push("A\n"),
             b = push("B\n"),
@@ -508,7 +511,7 @@ fn writing_the_file_a_stream_goes_to_writes_to_the_stream() {
     }
     // Through a pipe the bytes keep their order too.
     let main = format!(
-        "{} prim:ioWriteOut {} {} prim:ioWriteFile drop {} prim:ioWriteOut",
+        "{} prim:io.write-out {} {} prim:io.write-file drop {} prim:io.write-out",
         push("A"),
         push("/dev/stdout"),
         push("B"),
@@ -528,10 +531,10 @@ fn a_prompt_is_seen_before_the_program_waits_for_a_named_pipe() {
     assert!(made.expect("mkfifo starts").success());
     let prompt = push("? ");
     let reads = format!(
-        "{prompt} prim:ioWriteOut pushi:0 prim:ioArg drop prim:ioReadFile drop prim:ioWriteOut"
+        "{prompt} prim:io.write-out pushi:0 prim:io.arg drop prim:io.read-file drop prim:io.write-out"
     );
     let writes = format!(
-        "{prompt} prim:ioWriteOut pushi:0 prim:ioArg drop {} prim:ioWriteFile drop",
+        "{prompt} prim:io.write-out pushi:0 prim:io.arg drop {} prim:io.write-file drop",
         push("me\n")
     );
     for (main, answers) in [(reads, true), (writes, false)] {
@@ -572,7 +575,7 @@ fn a_prompt_is_seen_before_the_program_waits_for_the_answer() {
         PLAIN,
         &[(
             "main",
-            "pushv:primitive:4:3f20 prim:ioWriteOut prim:ioReadLine drop prim:ioWriteOut",
+            "pushv:primitive:4:3f20 prim:io.write-out prim:io.read-line drop prim:io.write-out",
         )],
     );
     let mut child = command(&["exec", &image]).spawn().expect("firth-vm starts");

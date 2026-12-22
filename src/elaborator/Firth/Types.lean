@@ -1,3 +1,4 @@
+import Firth.Data
 import elaborator.Firth.TypeSyntax
 
 /-!
@@ -304,31 +305,36 @@ partial def typeOfTree (tree : TypeTree) (usage : AUsage) : AType :=
   | .name written _ => if isTypeVariable written then .var written else .con written [] usage
   | .app head _ args _ => .con head (args.map (typeOfTree · .many)) usage
 
-/-- The names no declared type can have: those of the built-in types, `World`
-included. -/
-def reservedTypeNames : List String := ["Int", "Bool", "Unit", "Text", "Seq", "World"]
+export Firth.Interpreter (reservedTypeNames isDeclaredTypeName)
 
 /-- The usage a type's values have unless a stack effect says otherwise: the
 world must be used exactly once, and data may be copied. -/
 def ownUsage (name : String) : AUsage :=
   if name == "World" then .linear else .many
 
-/-- The spelling of a type in the name of an instance of a generic word and
-in the key of a primitive (`dec.generic-words`): `Int`, `Seq(Int)`, `World`,
-and `@Request` or `@Pair(Int,Text)` for a declared type, with no spaces. The
-usage is not written: a type variable stands only for types with their own
-usage (`argumentFault`). `none` for a type that has no spelling: a
-quotation's, or one with a variable. -/
-partial def canonicalType : AType → Option String
+/-- The kernel's type for a type of data: `none` for `World`, for a quotation
+and for a type with a variable. -/
+partial def dataType? : AType → Option Firth.Interpreter.DataType
   | .con name args _ => do
-      let args ← args.mapM canonicalType
+      let args ← args.mapM dataType?
       match name, args with
-      | "Seq", [element] => some s!"Seq({element})"
-      | "Seq", _ => none
-      | name, [] => some (if reservedTypeNames.contains name then name else "@" ++ name)
-      | name, args =>
-          if reservedTypeNames.contains name then none else some s!"@{name}({",".intercalate args})"
+      | "Int", [] => some .int
+      | "Bool", [] => some .bool
+      | "Unit", [] => some .unit
+      | "Text", [] => some .text
+      | "Seq", [element] => some (.seq element)
+      | name, args => if reservedTypeNames.contains name then none else some (.declared name args)
   | _ => none
+
+/-- The spelling of a type in the name of an instance of a generic word
+(`dec.generic-words`): the kernel's, as in the key of a primitive (`Int`,
+`Seq(Int)`, and `@Request` or `@Pair(Int,Text)` for a declared type, with no
+spaces), and `World`. The usage is not written: a type variable stands only for
+types with their own usage (`argumentFault`). `none` for a type that has no
+spelling: a quotation's, or one with a variable. -/
+def canonicalType : AType → Option String
+  | .con "World" [] _ => some "World"
+  | type => (dataType? type).map (·.render)
 
 /-- The spelling of a usage in the name of an instance of a word with
 `^linear` quotation parameters. -/

@@ -168,16 +168,11 @@ private def runRefusalTests : IO Unit := do
 
 /-! ## Running -/
 
-/-- The kernel's primitives under their surface names, as elaboration gives
-them. -/
-private def surfaceGamma : Gamma :=
-  { defaultGamma with primitive := fun name => (kernelPrimitive name).bind defaultGamma.primitive }
-
 private def int (value : Int) : Value := .literal (.int value)
 
 /-- Adds 1 to an `Int`: two steps, each of cost 1. -/
 private def increment : Value :=
-  .quotation (.cons (.lit (.int 1)) (.cons (.prim "+") .empty)) .many
+  .quotation (.cons (.lit (.int 1)) (.cons (.prim (.int .add)) .empty)) .many
 
 /-- Runs the body of the word `f` in `source` on `stack`, given bottom first.
 Returns the final stack bottom first, the steps and the cost. -/
@@ -189,7 +184,7 @@ private def runWord (source : String) (stack : List Value) : IO (List Value × N
                        body := toProgram word.program } : WordEntry))
       match program.words.find? (·.name == "f") with
       | some word =>
-          match run surfaceGamma (entries.lookup ·) defaultCosts 10000
+          match run standardGamma (entries.lookup ·) defaultCosts 10000
               { stack := stack.reverse, program := toProgram word.program } with
           | .terminal final steps cost => pure (final.stack.reverse, steps, cost)
           | result => fail s!"{source} did not finish: {repr result}"
@@ -303,9 +298,9 @@ private def runReachTests : IO Unit := do
         -- `[ drop 1 prim + ]` counts in the 0 below the value it is given,
         -- when `p` holds of it: 5 < 6, and not 7 < 6.
         ("ρ x:Int p:[ x:Int -- b:Bool ] -- ρ r:Int", "locals { x p } { 0 x p [ drop 1 prim + ] when }",
-          [int 9, int 5, .quotation (.cons (.lit (.int 6)) (.cons (.prim "<") .empty)) .many], [int 9, int 1]),
+          [int 9, int 5, .quotation (.cons (.lit (.int 6)) (.cons (.prim (.cmp .lt)) .empty)) .many], [int 9, int 1]),
         ("ρ x:Int p:[ x:Int -- b:Bool ] -- ρ r:Int", "locals { x p } { 0 x p [ drop 1 prim + ] when }",
-          [int 9, int 7, .quotation (.cons (.lit (.int 6)) (.cons (.prim "<") .empty)) .many], [int 9, int 0]) ] do
+          [int 9, int 7, .quotation (.cons (.lit (.int 6)) (.cons (.prim (.cmp .lt)) .empty)) .many], [int 9, int 0]) ] do
     let source := s!"{prelude}: f (forall ρ; {effect}) {body} ;"
     expectEq (← runWord source stack).1 expected s!"result of {body}"
 
@@ -316,8 +311,8 @@ private def runLeftTests : IO Unit := do
     ": hof (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] k:[ x:Int g:[ x:Int -- y:Int ] -- y:Int ] -- ρ r:Int) call ;\n" ++
     ": mk (forall ρ; ρ f:[ x:Int -- y:Int ] -- ρ h:[ ρ x:Int -- ρ y:Int ]) ;\n" ++
     ": adder2 (forall ρ; ρ n:Int -- ρ h:[ x:Int -- g:[ y:Int -- z:Int ] ]) locals { n } { [ locals { x } { [ x prim + n prim + ] } ] } ;\n"
-  let double : Value := .quotation (.cons (.lit (.int 2)) (.cons (.prim "*") .empty)) .many
-  let makes : Value := .quotation (.cons (.quotation (.cons (.lit (.int 1)) (.cons (.prim "+") .empty))) .empty) .many
+  let double : Value := .quotation (.cons (.lit (.int 2)) (.cons (.prim (.int .mul)) .empty)) .many
+  let makes : Value := .quotation (.cons (.quotation (.cons (.lit (.int 1)) (.cons (.prim (.int .add)) .empty))) .empty) .many
   let one := "ρ x:Int f:[ x:Int -- y:Int ] -- ρ y:Int"
   let maker := "ρ f:[ -- g:[ x:Int -- y:Int ] ] -- ρ r:Int"
   let linear := "ρ f:[ -- g:[ x:Int -- y:Int ]^linear ] -- ρ r:Int"
@@ -413,7 +408,7 @@ when it is applied word for word, each with its result. -/
 private def runShortQuotationHintTests : IO Unit := do
   let prelude :=
     ": with (forall ρ; ρ x:Int r:[ x:Int -- q:[ x:Int -- y:Int ] ] -- ρ y:Int) locals { x r } { x 6 r call call } ;\n"
-  let double : Value := .quotation (.cons (.lit (.int 2)) (.cons (.prim "*") .empty)) .many
+  let double : Value := .quotation (.cons (.lit (.int 2)) (.cons (.prim (.int .mul)) .empty)) .many
   let effect := "ρ c:Bool f:[ x:Int -- y:Int ] -- ρ b:Bool r:Int"
   let bool (value : Bool) : Value := .literal (.bool value)
   for (effect, before, after, stack, expected) in

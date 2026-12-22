@@ -195,7 +195,7 @@ fn run_sequence_primitive(
                 Some(Operand::Literal(Value::PrimitiveValue { tag, bytes })),
             ),
             instruction(Op::PushLiteral, Some(Operand::Literal(operand))),
-            instruction(Op::Prim, Some(Operand::Primitive(String::from(name)))),
+            instruction(Op::Prim, Some(Operand::Primitive(key(name)))),
         ],
     )]))
 }
@@ -204,19 +204,19 @@ fn run_sequence_primitive(
 fn sequence_indexes_past_the_end_fault_at_every_magnitude() {
     let ints: Vec<u8> = [7_i64, 8, 9].iter().flat_map(|v| v.to_le_bytes()).collect();
     assert_eq!(
-        run_sequence_primitive(SEQ_INT_TAG, ints.clone(), Value::Int(2), "intSeqAt"),
+        run_sequence_primitive(SEQ_INT_TAG, ints.clone(), Value::Int(2), "seq.at[Int]"),
         Ok(vec![Value::Int(9)])
     );
     // 2^61 - 1 is the largest index whose byte offset fits a usize but
     // whose end does not; it once overflowed and panicked.
     for index in [3, (1_i64 << 61) - 1, 1_i64 << 61, i64::MAX, -1] {
         assert_eq!(
-            run_sequence_primitive(SEQ_INT_TAG, ints.clone(), Value::Int(index), "intSeqAt"),
+            run_sequence_primitive(SEQ_INT_TAG, ints.clone(), Value::Int(index), "seq.at[Int]"),
             Err(VmError::PrimitiveFault),
             "Seq Int at {index}"
         );
         assert_eq!(
-            run_sequence_primitive(SEQ_BOOL_TAG, vec![1, 0], Value::Int(index), "boolSeqAt"),
+            run_sequence_primitive(SEQ_BOOL_TAG, vec![1, 0], Value::Int(index), "seq.at[Bool]"),
             Err(VmError::PrimitiveFault),
             "Seq Bool at {index}"
         );
@@ -239,7 +239,7 @@ fn run_set(
             ),
             instruction(Op::PushLiteral, Some(Operand::Literal(Value::Int(index)))),
             instruction(Op::PushLiteral, Some(Operand::Literal(value))),
-            instruction(Op::Prim, Some(Operand::Primitive(String::from(name)))),
+            instruction(Op::Prim, Some(Operand::Primitive(key(name)))),
         ],
     )]))
 }
@@ -257,7 +257,7 @@ fn set_replaces_one_element_and_keeps_the_length() {
             ints(&[7, 8, 9]),
             1,
             Value::Int(i64::MIN),
-            "intSeqSet"
+            "seq.set[Int]"
         ),
         Ok(vec![Value::PrimitiveValue {
             tag: SEQ_INT_TAG,
@@ -270,7 +270,7 @@ fn set_replaces_one_element_and_keeps_the_length() {
             ints(&[7, 8, 9]),
             2,
             Value::Int(-1),
-            "intSeqSet"
+            "seq.set[Int]"
         ),
         Ok(vec![Value::PrimitiveValue {
             tag: SEQ_INT_TAG,
@@ -283,7 +283,7 @@ fn set_replaces_one_element_and_keeps_the_length() {
             vec![1, 1, 0],
             1,
             Value::Bool(false),
-            "boolSeqSet"
+            "seq.set[Bool]"
         ),
         Ok(vec![Value::PrimitiveValue {
             tag: SEQ_BOOL_TAG,
@@ -291,7 +291,7 @@ fn set_replaces_one_element_and_keeps_the_length() {
         }])
     );
     assert_eq!(
-        run_set(SEQ_BOOL_TAG, vec![0], 0, Value::Bool(true), "boolSeqSet"),
+        run_set(SEQ_BOOL_TAG, vec![0], 0, Value::Bool(true), "seq.set[Bool]"),
         Ok(vec![Value::PrimitiveValue {
             tag: SEQ_BOOL_TAG,
             bytes: vec![1]
@@ -308,7 +308,7 @@ fn set_outside_the_sequence_faults_at_every_magnitude() {
                 ints(&[7, 8, 9]),
                 index,
                 Value::Int(0),
-                "intSeqSet"
+                "seq.set[Int]"
             ),
             Err(VmError::PrimitiveFault),
             "Seq Int set {index}"
@@ -319,27 +319,27 @@ fn set_outside_the_sequence_faults_at_every_magnitude() {
                 vec![1, 0, 1],
                 index,
                 Value::Bool(true),
-                "boolSeqSet"
+                "seq.set[Bool]"
             ),
             Err(VmError::PrimitiveFault),
             "Seq Bool set {index}"
         );
     }
     assert_eq!(
-        run_set(SEQ_INT_TAG, vec![], 0, Value::Int(0), "intSeqSet"),
+        run_set(SEQ_INT_TAG, vec![], 0, Value::Int(0), "seq.set[Int]"),
         Err(VmError::PrimitiveFault)
     );
 }
 
 #[test]
 fn negative_integers_push_onto_and_read_back_from_a_sequence() {
-    let pushed = run_sequence_primitive(SEQ_INT_TAG, vec![], Value::Int(i64::MIN), "intSeqPush")
+    let pushed = run_sequence_primitive(SEQ_INT_TAG, vec![], Value::Int(i64::MIN), "seq.push[Int]")
         .expect("push a negative element");
     let [Value::PrimitiveValue { tag, bytes }] = pushed.as_slice() else {
         panic!("push leaves one sequence: {pushed:?}")
     };
     assert_eq!(
-        run_sequence_primitive(*tag, bytes.clone(), Value::Int(0), "intSeqAt"),
+        run_sequence_primitive(*tag, bytes.clone(), Value::Int(0), "seq.at[Int]"),
         Ok(vec![Value::Int(i64::MIN)])
     );
 }

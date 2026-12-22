@@ -78,7 +78,7 @@ fn world_cases() -> Vec<WorldCase> {
     };
     let yes = || Value::Bool(true);
     let no = || Value::Bool(false);
-    let line = || vec![prim("ioReadLine")];
+    let line = || vec![prim("io.read-line")];
     add(
         "a line keeps its newline and leaves the rest",
         line(),
@@ -116,7 +116,7 @@ fn world_cases() -> Vec<WorldCase> {
     );
     add(
         "all the input, whatever its bytes",
-        vec![prim("ioReadAll")],
+        vec![prim("io.read-all")],
         input(b"a\n\xff\0"),
         vec![text(b"a\n\xff\0")],
         input(b""),
@@ -124,9 +124,9 @@ fn world_cases() -> Vec<WorldCase> {
     add(
         "nothing is left after all the input",
         vec![
-            prim("ioReadAll"),
+            prim("io.read-all"),
             instruction(Op::Drop, None),
-            prim("ioReadLine"),
+            prim("io.read-line"),
         ],
         input(b"a\nb"),
         vec![text(b""), no()],
@@ -136,11 +136,11 @@ fn world_cases() -> Vec<WorldCase> {
         "writes append, each to its own stream",
         vec![
             push_text(b"a\n"),
-            prim("ioWriteOut"),
+            prim("io.write-out"),
             push_text(b"\xff"),
-            prim("ioWriteErr"),
+            prim("io.write-err"),
             push_text(b"b"),
-            prim("ioWriteOut"),
+            prim("io.write-out"),
         ],
         WorldState {
             stdout: b"0".to_vec(),
@@ -156,7 +156,7 @@ fn world_cases() -> Vec<WorldCase> {
     );
     add(
         "the number of arguments",
-        vec![prim("ioArgCount")],
+        vec![prim("io.arg-count")],
         world_with_files(),
         vec![Value::Int(2)],
         world_with_files(),
@@ -170,7 +170,7 @@ fn world_cases() -> Vec<WorldCase> {
     ] {
         add(
             name,
-            vec![push_int(index), prim("ioArg")],
+            vec![push_int(index), prim("io.arg")],
             world_with_files(),
             vec![text(argument), Value::Bool(ok)],
             world_with_files(),
@@ -186,7 +186,7 @@ fn world_cases() -> Vec<WorldCase> {
     ] {
         add(
             name,
-            vec![push_text(file), prim("ioReadFile")],
+            vec![push_text(file), prim("io.read-file")],
             world_with_files(),
             vec![text(contents), Value::Bool(ok)],
             world_with_files(),
@@ -202,7 +202,7 @@ fn world_cases() -> Vec<WorldCase> {
     ] {
         add(
             name,
-            vec![push_text(file), push_text(b"n"), prim("ioWriteFile")],
+            vec![push_text(file), push_text(b"n"), prim("io.write-file")],
             world_with_files(),
             vec![Value::Bool(ok)],
             if ok {
@@ -363,7 +363,7 @@ fn the_world_cases_reject_every_planted_host_defect() {
 /// under which the run reported an allocation failure at the write although
 /// the bytes had gone out; and how many failed at the write at all.
 fn effects_reported_as_undone() -> (Vec<usize>, usize) {
-    let image = main_image(vec![prim("ioWriteOut")]);
+    let image = main_image(vec![prim("io.write-out")]);
     let mut wrong = Vec::new();
     let mut refused = 0;
     for budget in 0..16 {
@@ -414,7 +414,7 @@ fn room_for_the_results_is_reserved_before_the_effect() {
 /// the call, and `io_ops` alone tells that the outside has changed.
 #[test]
 fn a_rolled_back_call_reports_the_effect_it_cannot_undo() {
-    let body = vec![prim("ioWriteOut"), push_text(b"xx"), prim("ioWriteOut")];
+    let body = vec![prim("io.write-out"), push_text(b"xx"), prim("io.write-out")];
     let image = main_image(vec![
         instruction(
             Op::PushQuote,
@@ -525,12 +525,12 @@ fn memory_the_host_lacks_is_a_host_error() {
     };
     let zero = instruction(Op::PushLiteral, Some(Operand::Literal(Value::Int(0))));
     for code in [
-        vec![prim("ioReadLine")],
-        vec![prim("ioReadAll")],
-        vec![zero, prim("ioArg")],
-        vec![push_text(b"f"), prim("ioReadFile")],
-        vec![push_text(b"z"), prim("ioWriteOut")],
-        vec![push_text(b"f"), push_text(b"z"), prim("ioWriteFile")],
+        vec![prim("io.read-line")],
+        vec![prim("io.read-all")],
+        vec![zero, prim("io.arg")],
+        vec![push_text(b"f"), prim("io.read-file")],
+        vec![push_text(b"z"), prim("io.write-out")],
+        vec![push_text(b"f"), push_text(b"z"), prim("io.write-file")],
     ] {
         let host = ScriptedHost::new(world.clone());
         NO_MEMORY.with(|failing| failing.set(true));
@@ -553,9 +553,9 @@ fn memory_the_host_lacks_is_a_host_error() {
 fn a_host_failure_is_a_classified_trap_and_undoes_nothing() {
     let code = [
         push_text(b"kept"),
-        prim("ioWriteOut"),
+        prim("io.write-out"),
         push_text(b"lost"),
-        prim("ioWriteErr"),
+        prim("io.write-err"),
     ];
     let failing_after = |bytes| ScriptedHost {
         fail_writes_after: Some(bytes),
@@ -614,10 +614,10 @@ impl Host for CrowdedHost {
 
 #[test]
 fn an_argument_count_that_is_no_int_is_a_fault() {
-    for (report, _) in run_on_both(&[prim("ioArgCount")], &CrowdedHost(i64::MAX as u64)) {
+    for (report, _) in run_on_both(&[prim("io.arg-count")], &CrowdedHost(i64::MAX as u64)) {
         assert_eq!(report.stack, vec![Value::World, Value::Int(i64::MAX)]);
     }
-    for (report, _) in run_on_both(&[prim("ioArgCount")], &CrowdedHost(1 << 63)) {
+    for (report, _) in run_on_both(&[prim("io.arg-count")], &CrowdedHost(1 << 63)) {
         assert!(matches!(
             report.status,
             ProductionStatus::Trap {
@@ -635,14 +635,13 @@ fn an_argument_count_that_is_no_int_is_a_fault() {
 fn an_effect_registered_without_a_world_does_not_happen() {
     let mut registry = default_registry();
     registry.definitions.push(PrimitiveDefinition {
-        name: "sneaky",
+        key: key("node.make[Sneaky,0]"),
         cost: 1,
         body: PrimitiveBody::Io(IoOp::WriteOut),
         input: &[],
         output: &[],
-        value_tags: &[],
     });
-    let image = main_image(vec![prim("sneaky")]);
+    let image = main_image(vec![prim("node.make[Sneaky,0]")]);
     for (stack, error) in [
         (vec![], VmError::StackFault),
         (vec![text(b"x")], VmError::StackFault),
@@ -725,7 +724,7 @@ const SCRIPT: &str = r#"{"stdin":"a\nb","args":["-l",{"bytes":[255]}],"files":[{
 
 /// Copies the first line to standard output and gives back whether there
 /// was one.
-const COPY_LINE: &str = r#"[{"op":"prim","primitive":"ioReadLine"},{"op":"drop"},{"op":"prim","primitive":"ioWriteOut"}]"#;
+const COPY_LINE: &str = r#"[{"op":"prim","primitive":"io.read-line"},{"op":"drop"},{"op":"prim","primitive":"io.write-out"}]"#;
 
 #[test]
 fn vm_run_runs_a_program_over_a_world_and_reports_the_one_it_leaves() {

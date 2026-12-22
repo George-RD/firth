@@ -59,6 +59,17 @@ This is the value model under `todo.data-declarations-and-match`.
 In this step a data value holds no quotation and no linear value
 (`todo.data-holding-quotations`).
 
+## Progress
+
+- 22 December 2026: the structured keys and the framed `Γ`
+  (`dec.primitive-keys`). A primitive has one canonical spelling, whose
+  grammar already covers every family above, and its typing, totality, tag
+  lift and compiler agreement are proved once for each shape of primitive.
+  The registry still has the sequence operations at `Int` and `Bool` and
+  equality at `Int` and `Text` only. Open: nested values and the families at
+  every type with `slice` and `concat`; then declared types as a parameter of
+  `Γ` with the `node.*` families, the host JSON form and the examples.
+
 ## Traceability
 
 `dec.real-software-direction` section 2. Replaces `todo.seq-of-seq-records`

@@ -2,6 +2,7 @@ use super::*;
 use alloc::vec;
 
 include!("tests_basic.rs");
+include!("tests_prim_key.rs");
 include!("tests_execution.rs");
 include!("tests_conformance.rs");
 include!("tests_fixtures.rs");

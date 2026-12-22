@@ -25,10 +25,7 @@ fn run_text_primitive(operands: &[Value], name: &str) -> Result<Vec<Value>, VmEr
         .iter()
         .map(|value| instruction(Op::PushLiteral, Some(Operand::Literal(value.clone()))))
         .collect();
-    code.push(instruction(
-        Op::Prim,
-        Some(Operand::Primitive(String::from(name))),
-    ));
+    code.push(instruction(Op::Prim, Some(Operand::Primitive(key(name)))));
     execute(&test_image(vec![word("main", code)]))
 }
 
@@ -37,11 +34,11 @@ const HELLO: &[u8] = &[0x68, 0xc3, 0xa9, 0x6c, 0x6c, 0x6f];
 #[test]
 fn text_len_counts_bytes_not_characters() {
     assert_eq!(
-        run_text_primitive(&[text(HELLO)], "textLen"),
+        run_text_primitive(&[text(HELLO)], "text.len"),
         Ok(vec![Value::Int(6)])
     );
     assert_eq!(
-        run_text_primitive(&[text(b"")], "textLen"),
+        run_text_primitive(&[text(b"")], "text.len"),
         Ok(vec![Value::Int(0)])
     );
 }
@@ -49,20 +46,20 @@ fn text_len_counts_bytes_not_characters() {
 #[test]
 fn text_at_reads_an_unsigned_byte_and_faults_outside_the_text() {
     assert_eq!(
-        run_text_primitive(&[text(HELLO), Value::Int(2)], "textAt"),
+        run_text_primitive(&[text(HELLO), Value::Int(2)], "text.at"),
         Ok(vec![Value::Int(169)])
     );
     assert_eq!(
-        run_text_primitive(&[text(HELLO), Value::Int(0)], "textAt"),
+        run_text_primitive(&[text(HELLO), Value::Int(0)], "text.at"),
         Ok(vec![Value::Int(104)])
     );
     assert_eq!(
-        run_text_primitive(&[text(&[255]), Value::Int(0)], "textAt"),
+        run_text_primitive(&[text(&[255]), Value::Int(0)], "text.at"),
         Ok(vec![Value::Int(255)])
     );
     for index in [6, -1, i64::MAX, i64::MIN] {
         assert_eq!(
-            run_text_primitive(&[text(HELLO), Value::Int(index)], "textAt"),
+            run_text_primitive(&[text(HELLO), Value::Int(index)], "text.at"),
             Err(VmError::PrimitiveFault),
             "index {index}"
         );
@@ -74,7 +71,7 @@ fn text_slice_takes_a_half_open_range_and_faults_unless_it_is_in_order() {
     let slice = |start, end| {
         run_text_primitive(
             &[text(HELLO), Value::Int(start), Value::Int(end)],
-            "textSlice",
+            "text.slice",
         )
     };
     assert_eq!(slice(1, 3), Ok(vec![text(&[0xc3, 0xa9])]));
@@ -100,11 +97,11 @@ fn text_slice_takes_a_half_open_range_and_faults_unless_it_is_in_order() {
 #[test]
 fn text_concat_puts_the_lower_operand_first() {
     assert_eq!(
-        run_text_primitive(&[text(b"hi"), text(b"!")], "textConcat"),
+        run_text_primitive(&[text(b"hi"), text(b"!")], "text.concat"),
         Ok(vec![text(b"hi!")])
     );
     assert_eq!(
-        run_text_primitive(&[text(b""), text(b"")], "textConcat"),
+        run_text_primitive(&[text(b""), text(b"")], "text.concat"),
         Ok(vec![text(b"")])
     );
 }
@@ -114,61 +111,64 @@ fn text_eq_and_lt_compare_bytes_as_unsigned_values() {
     let compare =
         |left: &[u8], right: &[u8], name| run_text_primitive(&[text(left), text(right)], name);
     assert_eq!(
-        compare(b"abc", b"abc", "textEq"),
+        compare(b"abc", b"abc", "eq[Text]"),
         Ok(vec![Value::Bool(true)])
     );
     assert_eq!(
-        compare(b"abc", b"abd", "textEq"),
+        compare(b"abc", b"abd", "eq[Text]"),
         Ok(vec![Value::Bool(false)])
     );
     assert_eq!(
-        compare(b"ab", b"abc", "textEq"),
+        compare(b"ab", b"abc", "eq[Text]"),
         Ok(vec![Value::Bool(false)])
     );
     // A proper prefix comes first; the longer text is not below it.
     assert_eq!(
-        compare(b"ab", b"abc", "textLt"),
+        compare(b"ab", b"abc", "text.lt"),
         Ok(vec![Value::Bool(true)])
     );
     assert_eq!(
-        compare(b"abc", b"ab", "textLt"),
+        compare(b"abc", b"ab", "text.lt"),
         Ok(vec![Value::Bool(false)])
     );
-    assert_eq!(compare(b"", b"a", "textLt"), Ok(vec![Value::Bool(true)]));
-    assert_eq!(compare(b"a", b"a", "textLt"), Ok(vec![Value::Bool(false)]));
+    assert_eq!(compare(b"", b"a", "text.lt"), Ok(vec![Value::Bool(true)]));
+    assert_eq!(compare(b"a", b"a", "text.lt"), Ok(vec![Value::Bool(false)]));
     // 127 is below 128: a signed comparison would put 128 (-128) first.
     assert_eq!(
-        compare(&[127], &[128], "textLt"),
+        compare(&[127], &[128], "text.lt"),
         Ok(vec![Value::Bool(true)])
     );
     assert_eq!(
-        compare(&[128], &[127], "textLt"),
+        compare(&[128], &[127], "text.lt"),
         Ok(vec![Value::Bool(false)])
     );
-    assert_eq!(compare(b"b", b"ab", "textLt"), Ok(vec![Value::Bool(false)]));
+    assert_eq!(
+        compare(b"b", b"ab", "text.lt"),
+        Ok(vec![Value::Bool(false)])
+    );
 }
 
 #[test]
 fn text_round_trips_through_its_bytes_and_wrong_bytes_fault() {
     assert_eq!(
-        run_text_primitive(&[text(&[0, 255])], "textToBytes"),
+        run_text_primitive(&[text(&[0, 255])], "text.to-bytes"),
         Ok(vec![int_seq(&[0, 255])])
     );
     assert_eq!(
-        run_text_primitive(&[text(HELLO)], "textToBytes"),
+        run_text_primitive(&[text(HELLO)], "text.to-bytes"),
         Ok(vec![int_seq(&[104, 195, 169, 108, 108, 111])])
     );
     assert_eq!(
-        run_text_primitive(&[int_seq(&[104, 105])], "textFromBytes"),
+        run_text_primitive(&[int_seq(&[104, 105])], "text.from-bytes"),
         Ok(vec![text(b"hi")])
     );
     assert_eq!(
-        run_text_primitive(&[int_seq(&[])], "textFromBytes"),
+        run_text_primitive(&[int_seq(&[])], "text.from-bytes"),
         Ok(vec![text(b"")])
     );
     for bad in [256, -1, i64::MIN, i64::MAX] {
         assert_eq!(
-            run_text_primitive(&[int_seq(&[104, bad])], "textFromBytes"),
+            run_text_primitive(&[int_seq(&[104, bad])], "text.from-bytes"),
             Err(VmError::PrimitiveFault),
             "byte {bad}"
         );
@@ -178,15 +178,15 @@ fn text_round_trips_through_its_bytes_and_wrong_bytes_fault() {
 #[test]
 fn a_text_primitive_refuses_an_operand_of_another_kind() {
     assert_eq!(
-        run_text_primitive(&[int_seq(&[1])], "textLen"),
+        run_text_primitive(&[int_seq(&[1])], "text.len"),
         Err(VmError::TypeFault)
     );
     assert_eq!(
-        run_text_primitive(&[text(b"a"), text(b"b")], "textAt"),
+        run_text_primitive(&[text(b"a"), text(b"b")], "text.at"),
         Err(VmError::TypeFault)
     );
     assert_eq!(
-        run_text_primitive(&[text(b"a")], "textFromBytes"),
+        run_text_primitive(&[text(b"a")], "text.from-bytes"),
         Err(VmError::TypeFault)
     );
 }

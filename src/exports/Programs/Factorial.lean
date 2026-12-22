@@ -10,7 +10,7 @@ compiler accepted, and `bodyDigest` is the `body_digest` of that program in the
 VM image. `FirthExportsTest` lowers every `body` again and fails unless it
 hashes to `bodyDigest`.
 
-`dictionary`, `Firth.Logic.int64Gamma` and `defaultCosts` are exactly what the
+`dictionary`, `standardGamma` and `defaultCosts` are exactly what the
 reference runner executes these words with.
 -/
 
@@ -45,16 +45,16 @@ namespace «fact-acc»
 def body : Program :=
   .cons .dup <|
   .cons (.lit (.int 0)) <|
-  .cons (.prim "=") <|
+  .cons (.prim (.eq .int)) <|
   .cons (.quotation (
     .cons .drop <|
     .empty)) <|
   .cons (.quotation (
     .cons .dup <|
     .cons (.lit (.int 1)) <|
-    .cons (.prim "-") <|
+    .cons (.prim (.int .sub)) <|
     .cons (.quotation (
-      .cons (.prim "*") <|
+      .cons (.prim (.int .mul)) <|
       .empty)) <|
     .cons .dip <|
     .cons (.word "fact-acc") <|
@@ -64,7 +64,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `fact-acc`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "f9d4217abf8c69c5b7f7536a88890867a42070e99d417a3a56d2ff9f7db5b825"
+def bodyDigest : String := "15b31ff2ca998d28c4781ee84d8129976f118d518d09bc9432ce2319ad94b9ad"
 
 /-- The erased word type the image records for `fact-acc`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"

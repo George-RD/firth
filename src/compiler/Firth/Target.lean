@@ -1,3 +1,4 @@
+import Firth.Data
 import Firth.World
 import compiler.Firth.Digest
 
@@ -56,7 +57,8 @@ mutual
     | quote
     | ifThenElse
     | callWord (name : String)
-    | prim (name : String)
+    /-- A registry primitive, by key. On the wire it is the key's spelling. -/
+    | prim (key : Firth.Interpreter.PrimKey)
     | pick (depth : Nat)
     | roll (depth : Nat)
 end
@@ -268,7 +270,7 @@ private partial def canonicalInstruction : Instruction → ByteArray
   | .quote => ByteArray.empty.push 9
   | .ifThenElse => ByteArray.empty.push 10
   | .callWord name => (ByteArray.empty.push 11) ++ putString name
-  | .prim name => (ByteArray.empty.push 12) ++ putString name
+  | .prim key => (ByteArray.empty.push 12) ++ putString key.render
   | .pick depth => (ByteArray.empty.push 13) ++ putUnsigned depth
   | .roll depth => (ByteArray.empty.push 14) ++ putUnsigned depth
 
@@ -321,7 +323,7 @@ def canonicalDictionary (words : List WordEntry) : ByteArray := Id.run do
 of the target primitive registry (`GAMMA_VERSION` in the VM). -/
 def formatVersion : Nat := 1
 def imageVersion : Nat := 1
-def registryVersion : Nat := 12
+def registryVersion : Nat := 13
 
 /-- An image file, as `encode_image` in the VM writes it (§7): the versions,
 the words sorted by name with their count, and the digests of the dictionary

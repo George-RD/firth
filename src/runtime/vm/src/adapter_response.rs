@@ -211,9 +211,9 @@ fn instruction_json(instruction: &Instruction) -> Json {
             op("call-word"),
             (String::from("name"), Json::Str(name.clone())),
         ]),
-        (Op::Prim, Some(Operand::Primitive(name))) => Json::Object(vec![
+        (Op::Prim, Some(Operand::Primitive(key))) => Json::Object(vec![
             op("prim"),
-            (String::from("primitive"), Json::Str(name.clone())),
+            (String::from("primitive"), Json::Str(key.to_string())),
         ]),
         (Op::Pick, Some(Operand::Depth(depth))) => Json::Object(vec![
             op("pick"),

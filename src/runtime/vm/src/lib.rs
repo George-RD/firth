@@ -45,6 +45,7 @@ const MAX_TRANSPORT_NESTING: usize = 3 * MAX_NESTING + 8;
 
 include!("types.rs");
 include!("host.rs");
+include!("prim_key.rs");
 #[cfg(feature = "std")]
 include!("host_real.rs");
 include!("fixtures.rs");

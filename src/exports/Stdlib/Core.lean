@@ -10,7 +10,7 @@ compiler accepted, and `bodyDigest` is the `body_digest` of that program in the
 VM image. `FirthExportsTest` lowers every `body` again and fails unless it
 hashes to `bodyDigest`.
 
-`dictionary`, `Firth.Logic.int64Gamma` and `defaultCosts` are exactly what the
+`dictionary`, `standardGamma` and `defaultCosts` are exactly what the
 reference runner executes these words with.
 -/
 
@@ -108,7 +108,7 @@ namespace «core.min-int»
 def body : Program :=
   .cons (.pick 1) <|
   .cons (.pick 1) <|
-  .cons (.prim "<") <|
+  .cons (.prim (.cmp .lt)) <|
   .cons (.roll 2) <|
   .cons .quote <|
   .cons (.quotation (.empty)) <|
@@ -122,7 +122,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `core.min-int`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "6dd6b263c5211d933884bec5c5ec6e5db718daa97fd1687a1a96d5f5dfc7c82f"
+def bodyDigest : String := "21569208c251a39273c0926881bb147dfb3eeec70c131f670c8111dd47898bee"
 
 /-- The erased word type the image records for `core.min-int`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"
@@ -135,7 +135,7 @@ namespace «core.max-int»
 def body : Program :=
   .cons (.pick 1) <|
   .cons (.pick 1) <|
-  .cons (.prim "<") <|
+  .cons (.prim (.cmp .lt)) <|
   .cons .swap <|
   .cons .quote <|
   .cons (.quotation (.empty)) <|
@@ -149,7 +149,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `core.max-int`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "38be2d70291a51270e08587f89a198750594e08dec0d7cbfcdf0cf3be4364a53"
+def bodyDigest : String := "383fb18c792fc081587d6730eae4fcccdf4c3682f0c3df4b943595ddbca37b81"
 
 /-- The erased word type the image records for `core.max-int`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"

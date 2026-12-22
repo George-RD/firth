@@ -213,8 +213,8 @@ class LiveAgreement(unittest.TestCase):
 
     def test_the_runner_refuses_a_digest_it_cannot_reproduce(self) -> None:
         import subprocess
-        request = {"request_id": "p", "gamma_version": "0.12", "fuel": 10, "initial_stack": [],
-                   "image": {"image_version": 1, "gamma_version": 12},
+        request = {"request_id": "p", "gamma_version": "0.13", "fuel": 10, "initial_stack": [],
+                   "image": {"image_version": 1, "gamma_version": 13},
                    "target_program": {"format_version": 1, "entry": "w", "words": [{
                        "name": "w", "erased_word_type": "(--)", "code": [],
                        "body_digest": "00" * 32, "kernel_evidence_digest": "00" * 32,
@@ -225,6 +225,89 @@ class LiveAgreement(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertEqual(done.stdout, "")
         self.assertIn("body_digest", done.stderr)
+
+    def test_neither_host_runs_a_program_with_a_primitive_that_is_not_a_key(self) -> None:
+        """The primitive is in a quotation the program drops, so only a check
+        before the run can refuse it. The digests are right, encoded by hand
+        from the target specification, so nothing else can."""
+        import hashlib
+        import subprocess
+
+        def request(name: str) -> dict:
+            # push-quote [ prim NAME ] ; drop ; push-literal 7
+            code = (bytes([3, 1, 1, 12, len(name)]) + name.encode() + bytes([0])
+                    + bytes([4]) + bytes([0, 0, 14]))
+            digest = hashlib.sha256(code).hexdigest()
+            quotation = {"kind": "quotation", "code": [{"op": "prim", "primitive": name}],
+                         "captures": [], "consumed": []}
+            return {"request_id": "p", "gamma_version": gate.GAMMA_VERSION, "fuel": 10,
+                    "initial_stack": [],
+                    "image": {"image_version": 1, "gamma_version": gate.TARGET_GAMMA_VERSION},
+                    "target_program": {"format_version": 1, "entry": "w", "words": [{
+                        "name": "w", "erased_word_type": "(--)",
+                        "code": [{"op": "push-quote", "quotation": quotation}, {"op": "drop"},
+                                 {"op": "push-literal", "literal": {"kind": "int", "value": 7}}],
+                        "body_digest": digest, "kernel_evidence_digest": digest,
+                        "refinement_evidence_digest": digest, "generation": 0}]}}
+
+        def run(command: list[str], name: str) -> subprocess.CompletedProcess:
+            return subprocess.run(command, input=json.dumps(request(name)), text=True,
+                                  capture_output=True, check=False,
+                                  timeout=gate.ADAPTER_TIMEOUT_SECONDS)
+
+        for command in ([str(BINARIES[0])], [str(gate.VM_BINARY), "vm-run"]):
+            with self.subTest(command=command[0], name="int.add"):
+                done = run(command, "int.add")
+                self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+                self.assertEqual(json.loads(done.stdout)["stack"], [literal(7)])
+            for name in ("addInt", "+", "seq.at[ Int]", "eq[@Int]"):
+                with self.subTest(command=command[0], name=name):
+                    done = run(command, name)
+                    self.assertEqual(done.returncode, 1)
+                    self.assertIn("not a primitive key", done.stderr + done.stdout)
+
+    def test_neither_host_runs_a_program_with_a_sequence_that_is_not_canonical(self) -> None:
+        """The sequence is one a quotation captures, which no `push-literal`
+        checks. The digests are right, encoded by hand from the target
+        specification, so nothing else can refuse it."""
+        import hashlib
+        import subprocess
+
+        def request(tag: int, element: str, payload: bytes) -> dict:
+            # push-quote [ push-capture 0 ; prim NAME ] capturing the sequence ; call
+            name = f"seq.len[{element}]"
+            code = (bytes([2, 1, 2, 2, 0, 12, len(name)]) + name.encode()
+                    + bytes([1, 0, 4, tag, len(payload)]) + payload + bytes([6]))
+            digest = hashlib.sha256(code).hexdigest()
+            quotation = {"kind": "quotation",
+                         "code": [{"op": "push-capture", "index": 0},
+                                  {"op": "prim", "primitive": name}],
+                         "captures": [{"kind": "primitive", "tag": tag, "bytes": payload.hex()}],
+                         "consumed": [False]}
+            return {"request_id": "p", "gamma_version": gate.GAMMA_VERSION, "fuel": 10,
+                    "initial_stack": [],
+                    "image": {"image_version": 1, "gamma_version": gate.TARGET_GAMMA_VERSION},
+                    "target_program": {"format_version": 1, "entry": "w", "words": [{
+                        "name": "w", "erased_word_type": "(--)",
+                        "code": [{"op": "push-quote", "quotation": quotation}, {"op": "call"}],
+                        "body_digest": digest, "kernel_evidence_digest": digest,
+                        "refinement_evidence_digest": digest, "generation": 0}]}}
+
+        for command, reason in (([str(BINARIES[0])], "not the canonical ones"),
+                                ([str(gate.VM_BINARY), "vm-run"], "malformed-instruction")):
+            for tag, element, payload, length in (
+                    (2, "Int", bytes(8), 1), (3, "Bool", bytes([1, 0]), 2),
+                    (2, "Int", bytes(7), None), (3, "Bool", bytes([2]), None)):
+                with self.subTest(command=command[0], element=element, payload=payload):
+                    done = subprocess.run(command, input=json.dumps(request(tag, element, payload)),
+                                          text=True, capture_output=True, check=False,
+                                          timeout=gate.ADAPTER_TIMEOUT_SECONDS)
+                    if length is None:
+                        self.assertEqual(done.returncode, 1)
+                        self.assertIn(reason, done.stderr + done.stdout)
+                    else:
+                        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+                        self.assertEqual(json.loads(done.stdout)["stack"], [literal(length)])
 
     def test_the_runner_refuses_every_other_registry(self) -> None:
         import subprocess
@@ -246,8 +329,8 @@ class LiveAgreement(unittest.TestCase):
         # The request is good but for the version planted in it below.
         self.assertEqual(run(sent[0]).returncode, 0)
         for field, versions, reason in (
-                ("request", ("0.9", "0.10", "0.11", "0.13"), "unsupported gamma version"),
-                ("image", (9, 10, 11, 13), "unsupported target registry version")):
+                ("request", ("0.9", "0.10", "0.11", "0.12", "0.14"), "unsupported gamma version"),
+                ("image", (9, 10, 11, 12, 14), "unsupported target registry version")):
             for version in versions:
                 request = json.loads(json.dumps(sent[0]))
                 (request if field == "request" else request["image"])["gamma_version"] = version
@@ -278,38 +361,38 @@ class LiveAgreement(unittest.TestCase):
 
         write = [op("push-literal", literal={"kind": "primitive", "tag": 4,
                                              "bytes": b"written".hex()}),
-                 op("prim", primitive="ioWriteOut")]
+                 op("prim", primitive="io.write-out")]
         deep = [*write, lit("int", 255), op("call-word", name="sink")]
 
         def sink(*bottom):
             # 255 calls down, none of them last, then `bottom` in frame 256.
-            return [op("dup"), lit("int", 0), op("prim", primitive="eqInt"),
+            return [op("dup"), lit("int", 0), op("prim", primitive="eq[Int]"),
                     quote(op("drop"), *bottom),
-                    quote(lit("int", 1), op("prim", primitive="subInt"),
+                    quote(lit("int", 1), op("prim", primitive="int.sub"),
                           op("call-word", name="sink"), lit("int", 0), op("drop")),
                     op("if")]
 
-        deep_digest = "b2751e98c822697aebd81462d8c44901b9c54d92ab52ebbb6d23b94ebc6f3e85"
+        deep_digest = "b4d8a640fcef1cf21f5f3dd89931b5746fba8563c4553748f161be78647b6132"
         cases = {
             "dip": ("call-depth-exceeded", [
                 ("main", deep, deep_digest),
                 ("sink", sink(quote(), op("dip")),
-                 "0f0d3d6d3846ddc0a991f833f574de93551e7101eaf5c9bb25462dcd2b4c631e")]),
+                 "9b6cd193433e5cfa6375cd4fc8ef83fa9ce0bb6bfaa8374aeacd0da7843db872")]),
             "call": ("call-depth-exceeded", [
                 ("main", deep, deep_digest),
                 ("sink", sink(op("quote"), op("call")),
-                 "c6430eb1e7b6ea1566d6cbb20d285d0d34589d38bd503975dbe62426956ff661")]),
+                 "b9293fa2af42ab300e4f5572726c416f6e04c99d68262d83733172a06c2ee1e2")]),
             "if": ("", [
                 ("main", [*write, lit("bool", True), op("swap"), op("quote"), quote(), op("if")],
-                 "d45cfd67c5a102fb6aa367716d288af834167f93575074fe800ac3819d0afd90")]),
+                 "d0fea679022195a570ae32ea62c0283abe095be2cda339701d4649ba85d0705e")]),
         }
         world = {"stdin": "", "args": [], "files": [], "stdout": "", "stderr": ""}
         kept = {"states": [{**world, "stdout": "written"}]}
         for name, (subcode, words) in cases.items():
             request = {
-                "request_id": name, "gamma_version": "0.12", "fuel": 100000,
+                "request_id": name, "gamma_version": "0.13", "fuel": 100000,
                 "initial_stack": [], "world": world,
-                "image": {"image_version": 1, "gamma_version": 12},
+                "image": {"image_version": 1, "gamma_version": 13},
                 "target_program": {"format_version": 1, "entry": "main", "words": [{
                     "name": word,
                     "erased_word_type": "(forallρ;ρ,v0:World^linear--ρ,v0:World^linear)",

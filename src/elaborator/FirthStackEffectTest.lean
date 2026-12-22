@@ -143,12 +143,12 @@ private def runTypeTreeTests : IO Unit := do
       | _ => none }
   let summed : Effect := { input := .row (.mvar 0), output := stack (.row (.mvar 0)) [intType] }
   expectEffect "a Seq Int literal handed to a Seq Int primitive"
-    [located 0 (.lit (.intSeq [1, 2])), located 2 (.prim "sumInts")] summed seqEnv
+    [located 0 (.lit (.intSeq [1, 2])), located 2 (.prim (.named "sumInts"))] summed seqEnv
   expectFailure "a Seq Bool literal handed to a Seq Int primitive" "firth.type.primitive-input-mismatch" 2
-    (infer seqEnv [located 0 (.lit (.boolSeq [true])), located 2 (.prim "sumInts")])
+    (infer seqEnv [located 0 (.lit (.boolSeq [true])), located 2 (.prim (.named "sumInts"))])
   -- An argument that disagrees is reported as the whole types disagreeing.
   match infer seqEnv [located 0 (.quotation (.cons (.lit (.intSeq [1])) .empty)) [span 1 2],
-      located 4 (.quotation (.cons (.prim "sumBools") .empty)) [span 5 6], located 8 .compose] with
+      located 4 (.quotation (.cons (.prim (.named "sumBools")) .empty)) [span 5 6], located 8 .compose] with
   | .error diagnostic => do
       expectEq diagnostic.code "firth.type.quotation-compose-mismatch" "an argument mismatch: code"
       expectEq diagnostic.expected (some (stack .empty [seqInt])) "an argument mismatch: expected"
@@ -261,7 +261,7 @@ def runStackEffectTests : IO Unit := do
       output := stack (.row (.mvar 1)) [.mvar 0 .many, .mvar 0 .many] }
 
   expectEffect "effect composition golden"
-    [located 0 (.lit (.int 1)), located 1 (.lit (.int 2)), located 2 (.prim "add")]
+    [located 0 (.lit (.int 1)), located 1 (.lit (.int 2)), located 2 (.prim (.named "add"))]
     { input := .row (.mvar 0), output := stack (.row (.mvar 0)) [intType] }
 
   expectCheckSuccess "swap" (scheme [intType, boolType] [boolType, intType])
@@ -281,7 +281,7 @@ def runStackEffectTests : IO Unit := do
     [located 0 (.lit (.bool true)), located 2 (.quotation quoteInt) [span 3 4],
       located 5 (.quotation quoteInt) [span 6 7], located 8 .ifThenElse]
   expectCheckSuccess "administrative push" (scheme [] [])
-    [located 0 (.push (.world default)), located 1 (.prim "consumeWorld")]
+    [located 0 (.push (.world default)), located 1 (.prim (.named "consumeWorld"))]
   expectCheckSuccess "linear quotation call" (scheme [handleType] [handleType])
     [located 0 .quote, located 1 .call]
 
@@ -354,7 +354,7 @@ def runStackEffectTests : IO Unit := do
 
   let linearInput := scheme [handleType] []
   expectFailure "linear duplication" "firth.linearity.usage-mismatch" 11
-    (check env linearInput [located 11 .dup, located 12 (.prim "close")] (span 20 21))
+    (check env linearInput [located 11 .dup, located 12 (.prim (.named "close"))] (span 20 21))
   expectFailure "linear discard" "firth.linearity.usage-mismatch" 13
     (check env linearInput [located 13 .drop] (span 20 21))
   expectFailure "literal cannot satisfy linear output" "firth.type.declared-effect-mismatch" 30
@@ -397,7 +397,7 @@ def runStackEffectTests : IO Unit := do
     (infer env [located 0 (.lit (.bool true)), located 2 (.quotation intQuote) [span 3 4],
       located 5 (.quotation boolQuote) [span 6 7], located 8 .ifThenElse])
 
-  let notQuote := .cons (.prim "not") .empty
+  let notQuote := .cons (.prim (.bool .not)) .empty
   expectFailure "compose middle mismatch" "firth.type.quotation-compose-mismatch" 8
     (infer env [located 0 (.quotation intQuote) [span 1 2],
       located 4 (.quotation notQuote) [span 5 6], located 8 .compose])

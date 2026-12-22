@@ -222,13 +222,13 @@ fn a_set_loop_on_a_captured_sequence_copies_nothing() {
     let words = [
         (
             "main",
-            "prim:intSeqEmpty roll:2 word:fill quote swap word:lp",
+            "prim:seq.empty[Int] roll:2 word:fill quote swap word:lp",
         ),
         programs::FILL,
         (
             "lp",
-            "dup pushi:0 prim:eqInt pushq:[ drop ] \
-             pushq:[ pushi:1 prim:subInt swap call pushi:0 pick:2 prim:intSeqSet \
+            "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+             pushq:[ pushi:1 prim:int.sub swap call pushi:0 pick:2 prim:seq.set[Int] \
                      quote swap word:lp ] if",
         ),
     ];
@@ -271,25 +271,25 @@ fn text_primitives_copy_only_what_they_must() {
     for size in [1_000, 100_000] {
         let int = |value: i64| Value::Int(value);
         for (code, stack, expected) in [
-            ("prim:textLen", vec![text_of(size)], vec![int(size as i64)]),
-            ("prim:textAt", vec![text_of(size), int(1)], vec![int(97)]),
+            ("prim:text.len", vec![text_of(size)], vec![int(size as i64)]),
+            ("prim:text.at", vec![text_of(size), int(1)], vec![int(97)]),
             (
-                "prim:textSlice",
+                "prim:text.slice",
                 vec![text_of(size), int(1), int(3)],
                 vec![text_of(2)],
             ),
             (
-                "prim:textConcat",
+                "prim:text.concat",
                 vec![text_of(size), text_of(1)],
                 vec![text_of(size + 1)],
             ),
             (
-                "prim:textEq",
+                "prim:eq[Text]",
                 vec![text_of(size), text_of(size)],
                 vec![Value::Bool(true)],
             ),
             (
-                "prim:textLt",
+                "prim:text.lt",
                 vec![text_of(size), text_of(size)],
                 vec![Value::Bool(false)],
             ),
@@ -304,43 +304,43 @@ fn text_primitives_copy_only_what_they_must() {
         let kept = |result: Value| vec![text_of(size), result];
         for (code, stack, expected) in [
             (
-                "prim:textToBytes",
+                "prim:text.to-bytes",
                 vec![text_of(size)],
                 (0, vec![sequence.clone()]),
             ),
             (
-                "prim:textFromBytes",
+                "prim:text.from-bytes",
                 vec![sequence.clone()],
                 (0, vec![text_of(size)]),
             ),
             (
-                "dup prim:textLen",
+                "dup prim:text.len",
                 vec![text_of(size)],
                 (0, kept(int(size as i64))),
             ),
             (
-                "dup pushi:1 prim:textAt",
+                "dup pushi:1 prim:text.at",
                 vec![text_of(size)],
                 (0, kept(int(97))),
             ),
             (
-                "dup prim:textToBytes",
+                "dup prim:text.to-bytes",
                 vec![text_of(size)],
                 (0, kept(sequence.clone())),
             ),
             // The conversion lets go of the text, which is then held once.
             (
-                "dup prim:textToBytes drop pushv:primitive:4:61 prim:textConcat",
+                "dup prim:text.to-bytes drop pushv:primitive:4:61 prim:text.concat",
                 vec![text_of(size)],
                 (0, vec![text_of(size + 1)]),
             ),
             (
-                "dup pushi:1 pushi:3 prim:textSlice",
+                "dup pushi:1 pushi:3 prim:text.slice",
                 vec![text_of(size)],
                 (2, kept(text_of(2))),
             ),
             (
-                "dup pushv:primitive:4:61 prim:textConcat",
+                "dup pushv:primitive:4:61 prim:text.concat",
                 vec![text_of(size)],
                 (size as u64, kept(text_of(size + 1))),
             ),
@@ -358,8 +358,8 @@ fn deeply_nested_quotations_drop_without_the_native_stack() {
         ("main", "pushi:1 pushi:100000 word:nest dup drop drop"),
         (
             "nest",
-            "dup pushi:0 prim:eqInt pushq:[ drop ] \
-             pushq:[ pushi:1 prim:subInt swap quote swap word:nest ] if",
+            "dup pushi:0 prim:eq[Int] pushq:[ drop ] \
+             pushq:[ pushi:1 prim:int.sub swap quote swap word:nest ] if",
         ),
     ];
     let report =
@@ -374,7 +374,10 @@ fn deeply_nested_quotations_drop_without_the_native_stack() {
 #[test]
 fn a_stack_of_shared_copies_reaches_the_stack_limit() {
     let words = [
-        ("main", "prim:intSeqEmpty pushi:1000 word:fill word:copies"),
+        (
+            "main",
+            "prim:seq.empty[Int] pushi:1000 word:fill word:copies",
+        ),
         programs::FILL,
         ("copies", "dup word:copies"),
     ];
@@ -429,20 +432,20 @@ fn the_vm_run_cli_runs_a_production_request_without_a_trace() {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     let deep = "[{\"op\":\"dup\"},{\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":0}},\
-        {\"op\":\"prim\",\"primitive\":\"eqInt\"},\
+        {\"op\":\"prim\",\"primitive\":\"eq[Int]\"},\
         {\"op\":\"push-quote\",\"quotation\":{\"kind\":\"quotation\",\"code\":[],\"captures\":[],\"consumed\":[]}},\
         {\"op\":\"push-quote\",\"quotation\":{\"kind\":\"quotation\",\"code\":[\
         {\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":1}},\
-        {\"op\":\"prim\",\"primitive\":\"subInt\"},{\"op\":\"call-word\",\"name\":\"main\"},\
+        {\"op\":\"prim\",\"primitive\":\"int.sub\"},{\"op\":\"call-word\",\"name\":\"main\"},\
         {\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":1}},\
-        {\"op\":\"prim\",\"primitive\":\"addInt\"}],\"captures\":[],\"consumed\":[]}},{\"op\":\"if\"}]";
+        {\"op\":\"prim\",\"primitive\":\"int.add\"}],\"captures\":[],\"consumed\":[]}},{\"op\":\"if\"}]";
     let request = format!(
         "{{\"request_id\":\"deep\",\"target_program\":{{\"format_version\":1,\"entry\":\"main\",\
          \"words\":[{{\"name\":\"main\",\"erased_word_type\":\"(--)\",\"code\":{deep},\
          \"body_digest\":\"{}\",\"kernel_evidence_digest\":\"{evidence}\",\
          \"refinement_evidence_digest\":\"{evidence}\",\"generation\":0}}]}},\
          \"initial_stack\":[{{\"kind\":\"literal\",\"literal\":{{\"type\":\"int\",\"value\":50000}}}}],\
-         \"image\":{{\"image_version\":1,\"gamma_version\":12}},\"gamma_version\":\"0.12\",\
+         \"image\":{{\"image_version\":1,\"gamma_version\":13}},\"gamma_version\":\"0.13\",\
          \"executor\":\"production\",\"limits\":{{\"frames\":100000}}}}",
         digest(code)
     );

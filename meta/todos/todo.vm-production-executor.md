@@ -73,7 +73,7 @@ adds `src/runtime/vm/src/production.rs`):
     development container through `execute_production`: `main: pushi:1
     quote word:lp; lp: dup compose word:lp` with a 200-step limit (killed at
     about 11 GB resident; the review saw SIGABRT under a `ulimit -v`), and
-    `dup` of a 100,000-element sequence in a loop (`main: prim:intSeqEmpty
+    `dup` of a 100,000-element sequence in a loop (`main: prim:seq.empty[Int]
     pushi:100000 word:fill word:d; d: dup word:d`) under the default limits
     (killed at about 13 GB).
   - Deeply nested values overflow the native stack. `main: pushi:1 word:q;
@@ -97,7 +97,7 @@ adds `src/runtime/vm/src/production.rs`):
   once, at 1e3, 1e4 and 1e5 elements (`copied_bytes`, a deterministic
   count; `element_updates_copy_nothing_at_any_size` in
   `tests/production.rs`, which also shows a copying read copying 8 bytes
-  per element per iteration). Not met for reading: `intSeqAt`, `boolSeqAt`
+  per element per iteration). Not met for reading: `seq.at[Int]`, `seq.at[Bool]`
   and the two `len` primitives consume the sequence, so keeping it needs a
   copy. Filed as `todo.seq-read-without-copy`.
 - Met: the corpus test. Every unit test that runs an image through

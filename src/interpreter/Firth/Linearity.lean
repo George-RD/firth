@@ -1,4 +1,4 @@
-import Firth.KernelMetatheory
+import Firth.PrimitiveSafety
 
 namespace Firth.Interpreter
 
@@ -359,186 +359,22 @@ structure PrimitiveOwnershipPolicy where
 
 variable {policy : PrimitiveOwnershipPolicy}
 
-inductive PrimitiveStackContract : Prim → AStack → AStack → Prop where
-  | addInt {rightTag leftTag outputTag : Tag} {right left : Int} {rest : AStack} :
-      PrimitiveStackContract "addInt"
-        (.literal rightTag (.int right) :: .literal leftTag (.int left) :: rest)
-        (.literal outputTag (.int (left + right)) :: rest)
-  | subInt {rightTag leftTag outputTag : Tag} {right left : Int} {rest : AStack} :
-      PrimitiveStackContract "subInt"
-        (.literal rightTag (.int right) :: .literal leftTag (.int left) :: rest)
-        (.literal outputTag (.int (left - right)) :: rest)
-  | mulInt {rightTag leftTag outputTag : Tag} {right left : Int} {rest : AStack} :
-      PrimitiveStackContract "mulInt"
-        (.literal rightTag (.int right) :: .literal leftTag (.int left) :: rest)
-        (.literal outputTag (.int (left * right)) :: rest)
-  | ltInt {rightTag leftTag outputTag : Tag} {right left : Int} {rest : AStack} :
-      PrimitiveStackContract "ltInt"
-        (.literal rightTag (.int right) :: .literal leftTag (.int left) :: rest)
-        (.literal outputTag (.bool (decide (left < right))) :: rest)
-  | eqInt {rightTag leftTag outputTag : Tag} {right left : Int} {rest : AStack} :
-      PrimitiveStackContract "eqInt"
-        (.literal rightTag (.int right) :: .literal leftTag (.int left) :: rest)
-        (.literal outputTag (.bool (decide (left = right))) :: rest)
-  | leInt {rightTag leftTag outputTag : Tag} {right left : Int} {rest : AStack} :
-      PrimitiveStackContract "leInt"
-        (.literal rightTag (.int right) :: .literal leftTag (.int left) :: rest)
-        (.literal outputTag (.bool (decide (left ≤ right))) :: rest)
-  | gtInt {rightTag leftTag outputTag : Tag} {right left : Int} {rest : AStack} :
-      PrimitiveStackContract "gtInt"
-        (.literal rightTag (.int right) :: .literal leftTag (.int left) :: rest)
-        (.literal outputTag (.bool (decide (right < left))) :: rest)
-  | geInt {rightTag leftTag outputTag : Tag} {right left : Int} {rest : AStack} :
-      PrimitiveStackContract "geInt"
-        (.literal rightTag (.int right) :: .literal leftTag (.int left) :: rest)
-        (.literal outputTag (.bool (decide (right ≤ left))) :: rest)
-  | divInt {rightTag leftTag outputTag : Tag} {right left : Int} {rest : AStack}
-      (nonzero : right ≠ 0) :
-      PrimitiveStackContract "divInt"
-        (.literal rightTag (.int right) :: .literal leftTag (.int left) :: rest)
-        (.literal outputTag (.int (left / right)) :: rest)
-  | modInt {rightTag leftTag outputTag : Tag} {right left : Int} {rest : AStack}
-      (nonzero : right ≠ 0) :
-      PrimitiveStackContract "modInt"
-        (.literal rightTag (.int right) :: .literal leftTag (.int left) :: rest)
-        (.literal outputTag (.int (left % right)) :: rest)
-  | andBool {rightTag leftTag outputTag : Tag} {right left : Bool} {rest : AStack} :
-      PrimitiveStackContract "andBool"
-        (.literal rightTag (.bool right) :: .literal leftTag (.bool left) :: rest)
-        (.literal outputTag (.bool (left && right)) :: rest)
-  | orBool {rightTag leftTag outputTag : Tag} {right left : Bool} {rest : AStack} :
-      PrimitiveStackContract "orBool"
-        (.literal rightTag (.bool right) :: .literal leftTag (.bool left) :: rest)
-        (.literal outputTag (.bool (left || right)) :: rest)
-  | notBool {valueTag outputTag : Tag} {value : Bool} {rest : AStack} :
-      PrimitiveStackContract "notBool"
-        (.literal valueTag (.bool value) :: rest)
-        (.literal outputTag (.bool (!value)) :: rest)
-  | intSeqEmpty {outputTag : Tag} {rest : AStack} :
-      PrimitiveStackContract "intSeqEmpty" rest (.literal outputTag (.intSeq []) :: rest)
-  | intSeqLen {seqTag outputTag : Tag} {values : List Int} {rest : AStack} :
-      PrimitiveStackContract "intSeqLen"
-        (.literal seqTag (.intSeq values) :: rest)
-        (.literal outputTag (.int values.length) :: rest)
-  | intSeqAt {indexTag seqTag outputTag : Tag} {index value : Int} {values : List Int}
-      {rest : AStack} (found : elementAt? values index = some value) :
-      PrimitiveStackContract "intSeqAt"
-        (.literal indexTag (.int index) :: .literal seqTag (.intSeq values) :: rest)
-        (.literal outputTag (.int value) :: rest)
-  | intSeqPush {valueTag seqTag outputTag : Tag} {value : Int} {values : List Int}
-      {rest : AStack} :
-      PrimitiveStackContract "intSeqPush"
-        (.literal valueTag (.int value) :: .literal seqTag (.intSeq values) :: rest)
-        (.literal outputTag (.intSeq (values ++ [value])) :: rest)
-  | intSeqSet {valueTag indexTag seqTag outputTag : Tag} {value index : Int}
-      {values updated : List Int} {rest : AStack}
-      (replaced : replaceAt? values index value = some updated) :
-      PrimitiveStackContract "intSeqSet"
-        (.literal valueTag (.int value) :: .literal indexTag (.int index) ::
-          .literal seqTag (.intSeq values) :: rest)
-        (.literal outputTag (.intSeq updated) :: rest)
-  | boolSeqEmpty {outputTag : Tag} {rest : AStack} :
-      PrimitiveStackContract "boolSeqEmpty" rest (.literal outputTag (.boolSeq []) :: rest)
-  | boolSeqLen {seqTag outputTag : Tag} {values : List Bool} {rest : AStack} :
-      PrimitiveStackContract "boolSeqLen"
-        (.literal seqTag (.boolSeq values) :: rest)
-        (.literal outputTag (.int values.length) :: rest)
-  | boolSeqAt {indexTag seqTag outputTag : Tag} {index : Int} {value : Bool}
-      {values : List Bool} {rest : AStack} (found : elementAt? values index = some value) :
-      PrimitiveStackContract "boolSeqAt"
-        (.literal indexTag (.int index) :: .literal seqTag (.boolSeq values) :: rest)
-        (.literal outputTag (.bool value) :: rest)
-  | boolSeqPush {valueTag seqTag outputTag : Tag} {value : Bool} {values : List Bool}
-      {rest : AStack} :
-      PrimitiveStackContract "boolSeqPush"
-        (.literal valueTag (.bool value) :: .literal seqTag (.boolSeq values) :: rest)
-        (.literal outputTag (.boolSeq (values ++ [value])) :: rest)
-  | boolSeqSet {valueTag indexTag seqTag outputTag : Tag} {value : Bool} {index : Int}
-      {values updated : List Bool} {rest : AStack}
-      (replaced : replaceAt? values index value = some updated) :
-      PrimitiveStackContract "boolSeqSet"
-        (.literal valueTag (.bool value) :: .literal indexTag (.int index) ::
-          .literal seqTag (.boolSeq values) :: rest)
-        (.literal outputTag (.boolSeq updated) :: rest)
-  | textLen {textTag outputTag : Tag} {bytes : List UInt8} {rest : AStack} :
-      PrimitiveStackContract "textLen"
-        (.literal textTag (.text bytes) :: rest)
-        (.literal outputTag (.int bytes.length) :: rest)
-  | textAt {indexTag textTag outputTag : Tag} {index : Int} {byte : UInt8}
-      {bytes : List UInt8} {rest : AStack} (found : elementAt? bytes index = some byte) :
-      PrimitiveStackContract "textAt"
-        (.literal indexTag (.int index) :: .literal textTag (.text bytes) :: rest)
-        (.literal outputTag (.int byte.toNat) :: rest)
-  | textSlice {stopTag startTag textTag outputTag : Tag} {start stop : Int}
-      {bytes sliced : List UInt8} {rest : AStack}
-      (found : sliceAt? bytes start stop = some sliced) :
-      PrimitiveStackContract "textSlice"
-        (.literal stopTag (.int stop) :: .literal startTag (.int start) ::
-          .literal textTag (.text bytes) :: rest)
-        (.literal outputTag (.text sliced) :: rest)
-  | textConcat {rightTag leftTag outputTag : Tag} {right left : List UInt8} {rest : AStack} :
-      PrimitiveStackContract "textConcat"
-        (.literal rightTag (.text right) :: .literal leftTag (.text left) :: rest)
-        (.literal outputTag (.text (left ++ right)) :: rest)
-  | textEq {rightTag leftTag outputTag : Tag} {right left : List UInt8} {rest : AStack} :
-      PrimitiveStackContract "textEq"
-        (.literal rightTag (.text right) :: .literal leftTag (.text left) :: rest)
-        (.literal outputTag (.bool (decide (left = right))) :: rest)
-  | textLt {rightTag leftTag outputTag : Tag} {right left : List UInt8} {rest : AStack} :
-      PrimitiveStackContract "textLt"
-        (.literal rightTag (.text right) :: .literal leftTag (.text left) :: rest)
-        (.literal outputTag (.bool (bytesLt left right)) :: rest)
-  | textToBytes {textTag outputTag : Tag} {bytes : List UInt8} {rest : AStack} :
-      PrimitiveStackContract "textToBytes"
-        (.literal textTag (.text bytes) :: rest)
-        (.literal outputTag (.intSeq (bytes.map fun byte => (byte.toNat : Int))) :: rest)
-  | textFromBytes {seqTag outputTag : Tag} {values : List Int} {bytes : List UInt8}
-      {rest : AStack} (found : bytesOfInts? values = some bytes) :
-      PrimitiveStackContract "textFromBytes"
-        (.literal seqTag (.intSeq values) :: rest)
-        (.literal outputTag (.text bytes) :: rest)
-  /- The I/O primitives: each returns the world with the tag it took, so the
-  token is moved, never made, copied or consumed. -/
-  | ioReadLine {tag lineTag okTag : Tag} {world : Firth.World.State} {rest : AStack} :
-      PrimitiveStackContract "ioReadLine" (.world tag world :: rest)
-        (.literal okTag (.bool world.readLine.2.2) ::
-          .literal lineTag (.text world.readLine.2.1) :: .world tag world.readLine.1 :: rest)
-  | ioReadAll {tag textTag : Tag} {world : Firth.World.State} {rest : AStack} :
-      PrimitiveStackContract "ioReadAll" (.world tag world :: rest)
-        (.literal textTag (.text world.readAll.2) :: .world tag world.readAll.1 :: rest)
-  | ioWriteOut {tag textTag : Tag} {world : Firth.World.State} {text : List UInt8}
-      {rest : AStack} :
-      PrimitiveStackContract "ioWriteOut"
-        (.literal textTag (.text text) :: .world tag world :: rest)
-        (.world tag (world.writeOut text) :: rest)
-  | ioWriteErr {tag textTag : Tag} {world : Firth.World.State} {text : List UInt8}
-      {rest : AStack} :
-      PrimitiveStackContract "ioWriteErr"
-        (.literal textTag (.text text) :: .world tag world :: rest)
-        (.world tag (world.writeErr text) :: rest)
-  | ioArgCount {tag countTag : Tag} {world : Firth.World.State} {count : Int} {rest : AStack}
-      (counted : world.argCount = some count) :
-      PrimitiveStackContract "ioArgCount" (.world tag world :: rest)
-        (.literal countTag (.int count) :: .world tag world :: rest)
-  | ioArg {tag indexTag argumentTag okTag : Tag} {world : Firth.World.State} {index : Int}
-      {rest : AStack} :
-      PrimitiveStackContract "ioArg"
-        (.literal indexTag (.int index) :: .world tag world :: rest)
-        (.literal okTag (.bool (world.arg index).2) ::
-          .literal argumentTag (.text (world.arg index).1) :: .world tag world :: rest)
-  | ioReadFile {tag nameTag contentsTag okTag : Tag} {world : Firth.World.State}
-      {name : List UInt8} {rest : AStack} :
-      PrimitiveStackContract "ioReadFile"
-        (.literal nameTag (.text name) :: .world tag world :: rest)
-        (.literal okTag (.bool (world.readFile name).2) ::
-          .literal contentsTag (.text (world.readFile name).1) :: .world tag world :: rest)
-  | ioWriteFile {tag nameTag contentsTag okTag : Tag} {world : Firth.World.State}
-      {name contents : List UInt8} {rest : AStack} :
-      PrimitiveStackContract "ioWriteFile"
-        (.literal contentsTag (.text contents) :: .literal nameTag (.text name) ::
-          .world tag world :: rest)
-        (.literal okTag (.bool (world.writeFile name contents).2) ::
-          .world tag (world.writeFile name contents).1 :: rest)
+/-- Data on an annotated stack. -/
+def taggedLiterals (values : List (Tag × Literal)) : AStack :=
+  values.map fun (tag, literal) => .literal tag literal
+
+/-- What a primitive may do to the values on the stack: replace data on top by
+data, or do so above one `World`, whose state may change and whose tag may
+not. Everything below is the same `rest`. It does not name the primitive, so
+it is the contract of every primitive of every registry; which data it leaves
+is the `delta` field of `PrimitiveTagContract`. -/
+inductive PrimitiveStackContract : AStack → AStack → Prop where
+  | data (arguments results : List (Tag × Literal)) (rest : AStack) :
+      PrimitiveStackContract (taggedLiterals arguments ++ rest) (taggedLiterals results ++ rest)
+  | io (arguments results : List (Tag × Literal)) (tag : Tag)
+      (before after : Firth.World.State) (rest : AStack) :
+      PrimitiveStackContract (taggedLiterals arguments ++ .world tag before :: rest)
+        (taggedLiterals results ++ .world tag after :: rest)
 
 structure PrimitiveTagContract
     (policy : PrimitiveOwnershipPolicy) (gamma : Gamma) (name : Prim)
@@ -573,7 +409,7 @@ structure PrimitiveTagContract
     (taggedLinearTagsValueList output ++ taggedLinearTagsProgram residue).Nodup
   frontier_monotone : nextTag ≤ nextTag'
   row_tail_retained : ∀ tag, tag ∈ rowTail → tag ∈ retained
-  stack_contract : PrimitiveStackContract name input output
+  stack_contract : PrimitiveStackContract input output
   authorised : policy.authorised name consumed produced
 
 /- A dictionary body is annotated at the frontier at which the word is
@@ -2261,10 +2097,8 @@ that of the case it is for. It does not cover a trace that ends with the
 `World` inside a linear quotation, as `quote` leaves it. The quotation has a
 tag of its own, so two are live there (`taggedLinearTagsValue`).
 
-It holds for any `gamma`, but a trace has a primitive step only where
-`PrimitiveStackContract` has the primitive's name, and that names them as
-`defaultGamma` does. Under `int64Gamma` it says nothing about a run that
-executes a primitive (`todo.linearity-contract-registries`). -/
+It holds for any `gamma`. The reference runner's is `standardGamma`, and
+`standardGamma_trace_backward_adequacy` gives every run under it a trace. -/
 theorem exact_once_of_terminating_world_residue
     {policy : PrimitiveOwnershipPolicy}
     {start terminal : AConfig} {configs : List AConfig}
@@ -2291,9 +2125,9 @@ def InfiniteInstrumentedTrace (policy : PrimitiveOwnershipPolicy) (gamma : Gamma
   (∀ n, InstrumentedStep policy gamma dictionary costs (run n) (run (n + 1))) ∧
   (∃ tag, ∀ n, tag ∈ taggedLinearTags (run n))
 
-theorem divergence_may_leave_linear_live (policy : PrimitiveOwnershipPolicy) :
+theorem divergence_may_leave_linear_live (policy : PrimitiveOwnershipPolicy) (gamma : Gamma) :
   ∃ (dictionary : Dictionary) (run : Nat → AConfig),
-      InfiniteInstrumentedTrace policy defaultGamma dictionary defaultCosts run := by
+      InfiniteInstrumentedTrace policy gamma dictionary defaultCosts run := by
   let entry : WordEntry :=
     { type := { rowVariables := ["ρ"], input := .row "ρ", output := .row "ρ" },
       body := .cons (.word "loop") .empty }
@@ -3060,5 +2894,235 @@ theorem trace_backward_adequacy
           rcases List.mem_cons.mp hmem with rfl | hmem
           · exact hnextWellFormed
           · exact hrestWellFormed config hmem⟩
+
+/-! ### The primitives of `standardGamma`
+
+One proof for each shape of primitive covers every key, the I/O primitives
+included. -/
+
+/-- No primitive of `standardGamma` consumes or produces a linear value: a
+`World` it takes comes back under the same tag. -/
+def standardPolicy : PrimitiveOwnershipPolicy where
+  authorised _ consumed produced := consumed = [] ∧ produced = []
+
+theorem taggedLinearTagsValueList_append (left right : AStack) :
+    taggedLinearTagsValueList (left ++ right) =
+      taggedLinearTagsValueList left ++ taggedLinearTagsValueList right := by
+  simp [taggedLinearTagsValueList_eq_flatMap, List.flatMap_append]
+
+theorem taggedLiterals_no_tags (values : List (Tag × Literal)) :
+    taggedLinearTagsValueList (taggedLiterals values) = [] := by
+  induction values with
+  | nil => rfl
+  | cons value _ ih =>
+      simpa [taggedLiterals, taggedLinearTagsValueList, taggedLinearTagsValue] using ih
+
+theorem taggedLiterals_erase (tag : Tag) (literals : List Literal) :
+    (taggedLiterals (literals.map fun literal => (tag, literal))).map eraseValue =
+      literals.map .literal := by
+  simp [taggedLiterals, Function.comp_def, eraseValue]
+
+theorem filter_contains_self (tags : Ownerships) :
+    tags.filter (fun tag => ownershipContains tags tag) = tags :=
+  List.filter_eq_self.mpr fun _ member => ownershipContains_eq_true_iff_mem.mpr member
+
+/-- A primitive step that leaves the stack's linear tags as they were retains
+every tag, consumes none and produces none. -/
+theorem retaining_tag_contract {name : Prim} {specification : PrimitiveSpec}
+    {input output : AStack} {residue : AProgram} {nextTag : Tag}
+    (found : gamma.primitive name = some specification)
+    (same : taggedLinearTagsValueList output = taggedLinearTagsValueList input)
+    (delta : specification.delta (input.map eraseValue) = some (output.map eraseValue))
+    (contract : PrimitiveStackContract input output)
+    (authorised : policy.authorised name [] [])
+    (wellFormed : InstrumentedWellFormed
+      { stack := input, program := .cons (.prim name) residue, nextTag := nextTag }) :
+    (∃ specification plainInput plainOutput rowTail retained consumed produced,
+      PrimitiveTagContract policy gamma name input output residue
+        specification plainInput plainOutput rowTail retained consumed produced
+        nextTag nextTag) ∧
+    (∀ tag, tag ∈ taggedLinearTagsValueList output → tag < nextTag) := by
+  have tags : taggedLinearTags
+      { stack := input, program := .cons (.prim name) residue, nextTag := nextTag } =
+      taggedLinearTagsValueList input ++ taggedLinearTagsProgram residue := by
+    simp only [taggedLinearTags, taggedLinearTagsProgram, taggedLinearTagsAtom, List.nil_append]
+    rw [← taggedLinearTagsValueList_eq_foldr]
+  unfold InstrumentedWellFormed at wellFormed
+  rw [tags] at wellFormed
+  refine ⟨⟨specification, input.map eraseValue, output.map eraseValue, [],
+    taggedLinearTagsValueList input, [], [], ?_⟩, ?_⟩
+  · exact
+      { name_resolves := found
+        input_erases := rfl
+        delta := delta
+        output_erases := rfl
+        input_partition := by simp
+        output_partition := by simp [same]
+        retained_nodup := (nodup_append_constructive.mp wellFormed.1).1
+        consumed_nodup := List.nodup_nil
+        produced_nodup := List.nodup_nil
+        retained_exact := by simp [same]
+        consumed_exact := by simp [same]
+        produced_exact := by simp [same]
+        retained_unchanged := by rw [same, filter_contains_self]
+        consumed_absent := by simp
+        produced_fresh := by simp
+        output_residue_nodup := by rw [same]; exact wellFormed.1
+        frontier_monotone := Nat.le_refl _
+        row_tail_retained := by simp
+        stack_contract := contract
+        authorised := authorised }
+  · intro tag member
+    rw [same] at member
+    exact wellFormed.2 tag (List.mem_append_left _ member)
+
+theorem splitTop_append : ∀ {count : Nat} {stack top rest : Stack},
+    splitTop count stack = some (top, rest) → stack = top ++ rest
+  | 0, _, _, _, h => by cases h; rfl
+  | _ + 1, [], _, _, h => by cases h
+  | count + 1, value :: tail, _, _, h => by
+      simp only [splitTop] at h
+      split at h
+      · rename_i split; cases h; rw [splitTop_append split]; rfl
+      · cases h
+
+/-- Annotated values that erase to data are annotated data. -/
+theorem taggedLiterals_of_literals? : ∀ {values : AStack} {literals : List Literal},
+    literals? (values.map eraseValue) = some literals →
+    ∃ arguments, values = taggedLiterals arguments
+  | [], _, _ => ⟨[], rfl⟩
+  | .literal tag literal :: values, _, h => by
+      simp only [List.map_cons, eraseValue, literals?] at h
+      split at h
+      · rename_i read
+        obtain ⟨arguments, rfl⟩ := taggedLiterals_of_literals? read
+        exact ⟨(tag, literal) :: arguments, rfl⟩
+      · cases h
+  | .world .. :: _, _, h => by simp [eraseValue, literals?] at h
+  | .quotation .. :: _, _, h => by simp [eraseValue, literals?] at h
+
+/-- Annotated values that erase to data above a `World` are annotated data
+above a `World` with some tag. -/
+theorem taggedLiterals_of_literalsOnWorld? : ∀ {values : AStack} {literals : List Literal}
+    {state : Firth.World.State},
+    literalsOnWorld? (values.map eraseValue) = some (literals, state) →
+    ∃ arguments tag, values = taggedLiterals arguments ++ [.world tag state]
+  | [], _, _, h => by simp [literalsOnWorld?] at h
+  | [.world tag _], _, _, h => by
+      simp only [List.map_cons, List.map_nil, eraseValue, literalsOnWorld?, Option.some.injEq,
+        Prod.mk.injEq] at h
+      obtain ⟨-, rfl⟩ := h
+      exact ⟨[], tag, rfl⟩
+  | .literal tag literal :: values, _, _, h => by
+      simp only [List.map_cons, eraseValue, literalsOnWorld?] at h
+      split at h
+      · rename_i read
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨-, rfl⟩ := h
+        obtain ⟨arguments, world, rfl⟩ := taggedLiterals_of_literalsOnWorld? read
+        exact ⟨(tag, literal) :: arguments, world, rfl⟩
+      · cases h
+  | .world .. :: _ :: _, _, _, h => by simp [eraseValue, literalsOnWorld?] at h
+  | .quotation .. :: _, _, _, h => by simp [eraseValue, literalsOnWorld?] at h
+
+theorem DataPrim.tagLift {name : Prim} {primitive : DataPrim}
+    (found : gamma.primitive name = some primitive.toSpec)
+    (authorised : policy.authorised name [] []) : PrimitiveTagLift policy gamma name := by
+  intro input residue nextTag specification _ plainOutput resolved erased delta wellFormed
+  cases found.symm.trans resolved
+  subst erased
+  have computed := delta
+  simp only [PrimitiveSpec.delta, DataPrim.toSpec] at computed
+  split at computed
+  · rename_i split
+    obtain ⟨top, rest, rfl, topErased, restErased⟩ :=
+      List.map_eq_append_iff.mp (splitTop_append split)
+    subst topErased; subst restErased
+    split at computed
+    · rename_i read
+      obtain ⟨arguments, rfl⟩ := taggedLiterals_of_literals? read
+      simp only [Option.map_map, Option.map_eq_some_iff, Function.comp_def] at computed
+      obtain ⟨results, -, rfl⟩ := computed
+      let output := taggedLiterals (results.map fun literal => (nextTag, literal)) ++ rest
+      have erases : output.map eraseValue = results.map .literal ++ rest.map eraseValue := by
+        simp only [output, List.map_append, taggedLiterals_erase]
+      have lifted := retaining_tag_contract (output := output) resolved
+        (by simp [output, taggedLinearTagsValueList_append, taggedLiterals_no_tags])
+        (by rw [erases]; exact delta) (.data _ _ _) authorised wellFormed
+      exact ⟨output, nextTag, erases, Nat.le_refl _, lifted.1, lifted.2⟩
+    · cases computed
+  · cases computed
+
+theorem IoPrim.tagLift {name : Prim} {primitive : IoPrim}
+    (found : gamma.primitive name = some primitive.toSpec)
+    (authorised : policy.authorised name [] []) : PrimitiveTagLift policy gamma name := by
+  intro input residue nextTag specification _ plainOutput resolved erased delta wellFormed
+  cases found.symm.trans resolved
+  subst erased
+  have computed := delta
+  simp only [PrimitiveSpec.delta, IoPrim.toSpec] at computed
+  split at computed
+  · rename_i split
+    obtain ⟨top, rest, rfl, topErased, restErased⟩ :=
+      List.map_eq_append_iff.mp (splitTop_append split)
+    subst topErased; subst restErased
+    split at computed
+    · rename_i read
+      obtain ⟨arguments, tag, rfl⟩ := taggedLiterals_of_literalsOnWorld? read
+      simp only [Option.map_map, Option.map_eq_some_iff, Function.comp_def] at computed
+      obtain ⟨⟨after, results⟩, -, rfl⟩ := computed
+      let output := taggedLiterals (results.map fun literal => (nextTag, literal)) ++
+        .world tag after :: rest
+      have erases : output.map eraseValue =
+          results.map .literal ++ [.world after] ++ rest.map eraseValue := by
+        simp only [output, List.map_append, taggedLiterals_erase, List.map_cons, eraseValue,
+          List.append_assoc, List.singleton_append]
+      have lifted := retaining_tag_contract (output := output) resolved
+        (by simp [output, taggedLinearTagsValueList_append, taggedLiterals_no_tags,
+          taggedLinearTagsValueList, taggedLinearTagsValue])
+        (by rw [erases]; exact delta)
+        (by simpa [output] using PrimitiveStackContract.io arguments _ tag _ after rest)
+        authorised wellFormed
+      exact ⟨output, nextTag, erases, Nat.le_refl _, lifted.1, lifted.2⟩
+    · cases computed
+  · cases computed
+
+/-- Every primitive of `standardGamma` has a tagged step for each of its
+steps, and that step retains every linear value. -/
+theorem standardGamma_primitiveTagLift (name : Prim) :
+    PrimitiveTagLift standardPolicy standardGamma name := by
+  cases found : standardPrimitive name with
+  | none =>
+      intro _ _ _ specification _ _ resolved
+      exact absurd (resolved.symm.trans found) (by simp)
+  | some specification =>
+      have resolves := found
+      unfold standardPrimitive at found
+      split at found
+      · obtain rfl := Option.some.inj found
+        exact IoPrim.tagLift resolves ⟨rfl, rfl⟩
+      · obtain ⟨primitive, -, rfl⟩ := Option.map_eq_some_iff.mp found
+        exact DataPrim.tagLift resolves ⟨rfl, rfl⟩
+
+/-- Every run of the reference runner's registry from a well-typed
+configuration is the erasure of a tagged run, so the linearity theorems above
+apply to it, primitive and I/O steps included. -/
+theorem standardGamma_trace_backward_adequacy
+    (annotatedDictionary : String → Option AProgram)
+    (hdictionary : AnnotatedDictionary dictionary annotatedDictionary)
+    (hdictionaryTyped : DictionaryWellTyped standardGamma dictionary)
+    {start : Config} {configs : List Config} {annotatedStart : AConfig}
+    (hwellformed : InstrumentedWellFormed annotatedStart)
+    (herases : eraseAConfig annotatedStart = start)
+    (htyped : TypedConfig standardGamma dictionary start)
+    (htrace : Trace standardGamma dictionary costs start configs) :
+    ∃ annotatedConfigs,
+      InstrumentedTrace standardPolicy standardGamma dictionary costs annotatedStart
+        annotatedConfigs ∧
+      annotatedConfigs.map eraseAConfig = configs ∧
+      (∀ config, config ∈ annotatedConfigs → InstrumentedWellFormed config) :=
+  trace_backward_adequacy standardPolicy annotatedDictionary hdictionary
+    standardGamma_primitiveTagLift hdictionaryTyped
+    (standardGamma_primitivesWellFormed dictionary).1 hwellformed herases htyped htrace
 
 end Firth.Interpreter

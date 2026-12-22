@@ -374,8 +374,11 @@ impl ProdMachine<'_, '_> {
             }
             ProdInstr::Prim(index) => self.run_primitive(index)?,
             ProdInstr::UnknownPrim(name) => {
-                let name = self.code.names[name as usize].clone();
-                return Err(self.trap(VmError::UnknownPrimitive(name)));
+                let error = match self.code.unknown.get(name as usize) {
+                    Some(key) => VmError::UnknownPrimitive(key.clone()),
+                    None => VmError::InvalidPrimitiveTag,
+                };
+                return Err(self.trap(error));
             }
         }
         Ok(())
@@ -666,26 +669,16 @@ impl ProdMachine<'_, '_> {
     /// fails is undone from the inputs kept for it, each a reference count,
     /// or ruled out by the definition's guard (`PrimGuard`).
     fn run_primitive(&mut self, index: u32) -> Result<(), Halt> {
-        let prim = self.program.prims[index as usize];
-        let definition = prim.definition;
+        let program = self.program;
+        let prim = &program.prims[index as usize];
+        let definition = &prim.definition;
         let inputs = definition.input.len();
         let outputs = definition.output.len();
         if self.stack.len() < inputs {
             return Err(self.trap(VmError::StackFault));
         }
         let base = self.stack.len() - inputs;
-        for (offset, usage) in definition.input.iter().enumerate() {
-            let slot = &self.stack[base + offset];
-            match slot {
-                ProdSlot::World if *usage != Usage::Linear => {
-                    return Err(self.trap(VmError::TypeFault));
-                }
-                ProdSlot::World => {}
-                slot if self.usage(slot) != *usage => return Err(self.trap(VmError::TypeFault)),
-                _ => {}
-            }
-        }
-        for (slot, kind) in self.stack[base..].iter().zip(prim.signature.input) {
+        for (slot, kind) in self.stack[base..].iter().zip(definition.input) {
             if !prod_slot_matches_type(slot, *kind) {
                 return Err(self.trap(VmError::TypeFault));
             }
@@ -704,7 +697,10 @@ impl ProdMachine<'_, '_> {
         };
         #[cfg(test)]
         let unguarded = self.mutant == Some(ProductionMutant::UnguardedText)
-            && definition.name.starts_with("text");
+            && matches!(
+                definition.key,
+                PrimKey::Text(_) | PrimKey::Eq(DataType::Text)
+            );
         #[cfg(not(test))]
         let unguarded = false;
         let shared = matches!(
@@ -712,7 +708,7 @@ impl ProdMachine<'_, '_> {
             Some(ProdSlot::Prim { bytes, .. }) if Rc::strong_count(bytes) > 1
         );
         if !unguarded {
-            self.guard(&prim, base)?;
+            self.guard(prim, base)?;
         }
         self.charge(definition.cost, true);
         self.cost.primitives += 1;
@@ -743,7 +739,7 @@ impl ProdMachine<'_, '_> {
             _ => VmError::PrimitiveFault,
         });
         let result = result.and_then(|()| {
-            if self.outputs_valid(&prim, base) {
+            if self.outputs_valid(prim, base) {
                 Ok(())
             } else {
                 Err(VmError::PrimitiveFault)
@@ -769,16 +765,12 @@ impl ProdMachine<'_, '_> {
     /// `validate_primitive_outputs`: the handler left exactly its outputs
     /// above `base`.
     fn outputs_valid(&self, prim: &ProdPrim, base: usize) -> bool {
-        let definition = &prim.definition;
+        let expected = prim.definition.output;
         let outputs = &self.stack[base..];
-        outputs.len() == definition.output.len()
+        outputs.len() == expected.len()
             && outputs
                 .iter()
-                .zip(definition.output)
-                .all(|(slot, usage)| self.usage(slot) == *usage)
-            && outputs
-                .iter()
-                .zip(prim.signature.output)
+                .zip(expected)
                 .all(|(slot, kind)| prod_slot_matches_type(slot, *kind))
     }
 
@@ -962,10 +954,7 @@ fn prod_slot_matches_type(slot: &ProdSlot, kind: PrimitiveType) -> bool {
             }
         ),
         PrimitiveType::Text => matches!(slot, ProdSlot::Prim { tag: TEXT_TAG, .. }),
-        PrimitiveType::Bytes => matches!(slot, ProdSlot::Bytes(_)),
-        PrimitiveType::Quotation => matches!(slot, ProdSlot::Quote(_) | ProdSlot::Dyn(_)),
         PrimitiveType::World => matches!(slot, ProdSlot::World),
-        PrimitiveType::Any => true,
     }
 }
 

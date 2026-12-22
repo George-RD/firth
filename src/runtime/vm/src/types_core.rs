@@ -1,5 +1,5 @@
 pub const FORMAT_VERSION: u16 = 1;
-pub const GAMMA_VERSION: u64 = 12;
+pub const GAMMA_VERSION: u64 = 13;
 /// The registry tag of an opaque linear value. No primitive takes or makes
 /// one: it is the value the rules for linear values other than the `World`
 /// are stated and tested with.
@@ -112,7 +112,7 @@ pub enum Operand {
     /// How many values below the top a `PICK` or `ROLL` reaches.
     Depth(u64),
     Word(String),
-    Primitive(String),
+    Primitive(PrimKey),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,6 +176,8 @@ pub enum VmError {
     InvalidLiteralEncoding,
     InvalidBoolean(u8),
     InvalidPrimitiveTag,
+    /// A `PRIM` operand that is not the spelling of a key.
+    InvalidPrimitiveKey,
     InvalidOpcode(u8),
     InvalidDigestLength,
     InvalidDigest,
@@ -191,7 +193,7 @@ pub enum VmError {
     TrailingBytes,
     UnsupportedOperation(Op),
     UnknownWord(String),
-    UnknownPrimitive(String),
+    UnknownPrimitive(PrimKey),
     TypeFault,
     ResourceFault,
     AllocationFailure,
@@ -231,6 +233,7 @@ impl VmError {
             | Self::InvalidLiteralEncoding
             | Self::InvalidBoolean(_)
             | Self::InvalidPrimitiveTag
+            | Self::InvalidPrimitiveKey
             | Self::InvalidOpcode(_)
             | Self::InvalidDigestLength
             | Self::InvalidDigest
@@ -643,195 +646,40 @@ pub enum PrimitiveType {
     BoolSeq,
     /// `PrimitiveValue` with `TEXT_TAG`.
     Text,
-    Bytes,
-    Quotation,
     World,
-    Any,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PrimitiveSignature {
-    pub input: &'static [PrimitiveType],
-    pub output: &'static [PrimitiveType],
-}
-
-#[derive(Clone, Copy)]
+/// One primitive of a registry. The stack below its operands is not its
+/// concern: an executor hands it exactly `input`, the last on top, and checks
+/// that it left exactly `output`.
+#[derive(Clone)]
 pub struct PrimitiveDefinition {
-    pub name: &'static str,
+    pub key: PrimKey,
     pub cost: u64,
     pub body: PrimitiveBody,
-    pub input: &'static [Usage],
-    pub output: &'static [Usage],
-    pub value_tags: &'static [(u64, Usage)],
-}
-
-impl PrimitiveDefinition {
-    pub fn signature(&self) -> PrimitiveSignature {
-        match self.name {
-            "addInt" | "subInt" | "mulInt" | "divInt" | "modInt" => PrimitiveSignature {
-                input: &[PrimitiveType::Int, PrimitiveType::Int],
-                output: &[PrimitiveType::Int],
-            },
-            "ltInt" | "eqInt" | "leInt" | "gtInt" | "geInt" => PrimitiveSignature {
-                input: &[PrimitiveType::Int, PrimitiveType::Int],
-                output: &[PrimitiveType::Bool],
-            },
-            "andBool" | "orBool" => PrimitiveSignature {
-                input: &[PrimitiveType::Bool, PrimitiveType::Bool],
-                output: &[PrimitiveType::Bool],
-            },
-            "notBool" => PrimitiveSignature {
-                input: &[PrimitiveType::Bool],
-                output: &[PrimitiveType::Bool],
-            },
-            "intSeqEmpty" => PrimitiveSignature {
-                input: &[],
-                output: &[PrimitiveType::IntSeq],
-            },
-            "intSeqLen" => PrimitiveSignature {
-                input: &[PrimitiveType::IntSeq],
-                output: &[PrimitiveType::Int],
-            },
-            "intSeqAt" => PrimitiveSignature {
-                input: &[PrimitiveType::IntSeq, PrimitiveType::Int],
-                output: &[PrimitiveType::Int],
-            },
-            "intSeqPush" => PrimitiveSignature {
-                input: &[PrimitiveType::IntSeq, PrimitiveType::Int],
-                output: &[PrimitiveType::IntSeq],
-            },
-            "intSeqSet" => PrimitiveSignature {
-                input: &[
-                    PrimitiveType::IntSeq,
-                    PrimitiveType::Int,
-                    PrimitiveType::Int,
-                ],
-                output: &[PrimitiveType::IntSeq],
-            },
-            "boolSeqEmpty" => PrimitiveSignature {
-                input: &[],
-                output: &[PrimitiveType::BoolSeq],
-            },
-            "boolSeqLen" => PrimitiveSignature {
-                input: &[PrimitiveType::BoolSeq],
-                output: &[PrimitiveType::Int],
-            },
-            "boolSeqAt" => PrimitiveSignature {
-                input: &[PrimitiveType::BoolSeq, PrimitiveType::Int],
-                output: &[PrimitiveType::Bool],
-            },
-            "textLen" => PrimitiveSignature {
-                input: &[PrimitiveType::Text],
-                output: &[PrimitiveType::Int],
-            },
-            "textAt" => PrimitiveSignature {
-                input: &[PrimitiveType::Text, PrimitiveType::Int],
-                output: &[PrimitiveType::Int],
-            },
-            "textSlice" => PrimitiveSignature {
-                input: &[PrimitiveType::Text, PrimitiveType::Int, PrimitiveType::Int],
-                output: &[PrimitiveType::Text],
-            },
-            "textConcat" => PrimitiveSignature {
-                input: &[PrimitiveType::Text, PrimitiveType::Text],
-                output: &[PrimitiveType::Text],
-            },
-            "textEq" | "textLt" => PrimitiveSignature {
-                input: &[PrimitiveType::Text, PrimitiveType::Text],
-                output: &[PrimitiveType::Bool],
-            },
-            "textToBytes" => PrimitiveSignature {
-                input: &[PrimitiveType::Text],
-                output: &[PrimitiveType::IntSeq],
-            },
-            "textFromBytes" => PrimitiveSignature {
-                input: &[PrimitiveType::IntSeq],
-                output: &[PrimitiveType::Text],
-            },
-            "boolSeqPush" => PrimitiveSignature {
-                input: &[PrimitiveType::BoolSeq, PrimitiveType::Bool],
-                output: &[PrimitiveType::BoolSeq],
-            },
-            "boolSeqSet" => PrimitiveSignature {
-                input: &[
-                    PrimitiveType::BoolSeq,
-                    PrimitiveType::Int,
-                    PrimitiveType::Bool,
-                ],
-                output: &[PrimitiveType::BoolSeq],
-            },
-            "ioReadLine" => PrimitiveSignature {
-                input: &[PrimitiveType::World],
-                output: &[
-                    PrimitiveType::World,
-                    PrimitiveType::Text,
-                    PrimitiveType::Bool,
-                ],
-            },
-            "ioReadAll" => PrimitiveSignature {
-                input: &[PrimitiveType::World],
-                output: &[PrimitiveType::World, PrimitiveType::Text],
-            },
-            "ioWriteOut" | "ioWriteErr" => PrimitiveSignature {
-                input: &[PrimitiveType::World, PrimitiveType::Text],
-                output: &[PrimitiveType::World],
-            },
-            "ioArgCount" => PrimitiveSignature {
-                input: &[PrimitiveType::World],
-                output: &[PrimitiveType::World, PrimitiveType::Int],
-            },
-            "ioArg" => PrimitiveSignature {
-                input: &[PrimitiveType::World, PrimitiveType::Int],
-                output: &[
-                    PrimitiveType::World,
-                    PrimitiveType::Text,
-                    PrimitiveType::Bool,
-                ],
-            },
-            "ioReadFile" => PrimitiveSignature {
-                input: &[PrimitiveType::World, PrimitiveType::Text],
-                output: &[
-                    PrimitiveType::World,
-                    PrimitiveType::Text,
-                    PrimitiveType::Bool,
-                ],
-            },
-            "ioWriteFile" => PrimitiveSignature {
-                input: &[
-                    PrimitiveType::World,
-                    PrimitiveType::Text,
-                    PrimitiveType::Text,
-                ],
-                output: &[PrimitiveType::World, PrimitiveType::Bool],
-            },
-            _ => PrimitiveSignature {
-                input: &[],
-                output: &[],
-            },
-        }
-    }
+    pub input: &'static [PrimitiveType],
+    pub output: &'static [PrimitiveType],
 }
 
 #[derive(Clone)]
 pub struct PrimitiveRegistry {
     pub version: u64,
     pub definitions: Vec<PrimitiveDefinition>,
-    /// Tags of values that no primitive makes or takes. An image or a
-    /// starting stack may still hold one, so the registry gives its usage.
-    pub opaque_tags: &'static [(u64, Usage)],
+    /// The usage of a registry value, by its tag. A tag that is not here is
+    /// linear.
+    pub value_tags: &'static [(u64, Usage)],
 }
 
 impl PrimitiveRegistry {
-    /// Every value tag of the registry, with its usage.
-    fn value_tags(&self) -> impl Iterator<Item = &'static (u64, Usage)> + '_ {
+    fn find(&self, key: &PrimKey) -> Option<&PrimitiveDefinition> {
         self.definitions
             .iter()
-            .flat_map(|definition| definition.value_tags)
-            .chain(self.opaque_tags)
+            .find(|definition| definition.key == *key)
     }
 
     fn value_usage(&self, tag: u64) -> Option<Usage> {
-        self.value_tags()
+        self.value_tags
+            .iter()
             .find(|(value_tag, _)| *value_tag == tag)
             .map(|(_, usage)| *usage)
     }

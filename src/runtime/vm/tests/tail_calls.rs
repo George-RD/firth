@@ -5,8 +5,8 @@
 //! frame depth and end on data or on fuel, as in the reference interpreter.
 
 use firth_vm::{
-    DEFAULT_FUEL, ExecutionOutcome, Image, Instruction, Op, Operand, Quotation, Value, WordEntry,
-    body_digest, default_registry, evidence_digest, execute_diagnostic,
+    DEFAULT_FUEL, ExecutionOutcome, Image, Instruction, Op, Operand, PrimKey, Quotation, Value,
+    WordEntry, body_digest, default_registry, evidence_digest, execute_diagnostic,
     execute_diagnostic_with_stack, seal_image,
 };
 
@@ -24,7 +24,9 @@ fn int(value: i64) -> Instruction {
 fn prim(name: &str) -> Instruction {
     Instruction {
         op: Op::Prim,
-        operand: Some(Operand::Primitive(name.to_owned())),
+        operand: Some(Operand::Primitive(
+            PrimKey::parse(name).expect("a primitive key"),
+        )),
     }
 }
 
@@ -66,9 +68,9 @@ fn countdown() -> Image {
     image(vec![
         op(Op::Dup),
         int(0),
-        prim("eqInt"),
+        prim("eq[Int]"),
         quote(vec![]),
-        quote(vec![int(1), prim("subInt"), call_main()]),
+        quote(vec![int(1), prim("int.sub"), call_main()]),
         op(Op::If),
     ])
 }
@@ -143,17 +145,17 @@ fn result(outcome: ExecutionOutcome) -> Value {
 
 #[test]
 fn integer_primitives_match_the_reference_definitions() {
-    assert_eq!(result(binary("subInt", 7, 3)), Value::Int(4));
+    assert_eq!(result(binary("int.sub", 7, 3)), Value::Int(4));
     // Subtraction is signed, as Lean's `Int.sub` is; it no longer truncates.
-    assert_eq!(result(binary("subInt", 3, 7)), Value::Int(-4));
-    assert_eq!(result(binary("addInt", -2, 1)), Value::Int(-1));
-    assert_eq!(result(binary("mulInt", -6, 7)), Value::Int(-42));
-    assert_eq!(result(binary("ltInt", -3, 2)), Value::Bool(true));
-    assert_eq!(result(binary("mulInt", 6, 7)), Value::Int(42));
-    assert_eq!(result(binary("ltInt", 2, 3)), Value::Bool(true));
-    assert_eq!(result(binary("ltInt", 3, 3)), Value::Bool(false));
-    assert_eq!(result(binary("eqInt", 3, 3)), Value::Bool(true));
-    assert_eq!(result(binary("eqInt", 3, 4)), Value::Bool(false));
+    assert_eq!(result(binary("int.sub", 3, 7)), Value::Int(-4));
+    assert_eq!(result(binary("int.add", -2, 1)), Value::Int(-1));
+    assert_eq!(result(binary("int.mul", -6, 7)), Value::Int(-42));
+    assert_eq!(result(binary("cmp.lt", -3, 2)), Value::Bool(true));
+    assert_eq!(result(binary("int.mul", 6, 7)), Value::Int(42));
+    assert_eq!(result(binary("cmp.lt", 2, 3)), Value::Bool(true));
+    assert_eq!(result(binary("cmp.lt", 3, 3)), Value::Bool(false));
+    assert_eq!(result(binary("eq[Int]", 3, 3)), Value::Bool(true));
+    assert_eq!(result(binary("eq[Int]", 3, 4)), Value::Bool(false));
 }
 
 #[test]
@@ -174,11 +176,11 @@ fn comparisons_order_every_pair_of_edge_integers() {
     for (i, &left) in ascending.iter().enumerate() {
         for (j, &right) in ascending.iter().enumerate() {
             for (name, expected) in [
-                ("ltInt", i < j),
-                ("eqInt", i == j),
-                ("leInt", i <= j),
-                ("gtInt", i > j),
-                ("geInt", i >= j),
+                ("cmp.lt", i < j),
+                ("eq[Int]", i == j),
+                ("cmp.le", i <= j),
+                ("cmp.gt", i > j),
+                ("cmp.ge", i >= j),
             ] {
                 assert_eq!(
                     result(binary(name, left, right)),
@@ -192,7 +194,7 @@ fn comparisons_order_every_pair_of_edge_integers() {
 
 #[test]
 fn multiplication_past_the_target_integer_faults() {
-    let ExecutionOutcome::Trap(trap) = binary("mulInt", i64::MAX, 2) else {
+    let ExecutionOutcome::Trap(trap) = binary("int.mul", i64::MAX, 2) else {
         panic!("overflow must trap")
     };
     assert_eq!(trap.code, "primitive-fault");
@@ -201,12 +203,12 @@ fn multiplication_past_the_target_integer_faults() {
 #[test]
 fn arithmetic_past_either_end_of_the_target_integer_faults() {
     for (name, left, right) in [
-        ("addInt", i64::MAX, 1),
-        ("addInt", i64::MIN, -1),
-        ("subInt", i64::MIN, 1),
-        ("subInt", i64::MAX, -1),
-        ("mulInt", i64::MIN, -1),
-        ("mulInt", i64::MIN, 2),
+        ("int.add", i64::MAX, 1),
+        ("int.add", i64::MIN, -1),
+        ("int.sub", i64::MIN, 1),
+        ("int.sub", i64::MAX, -1),
+        ("int.mul", i64::MIN, -1),
+        ("int.mul", i64::MIN, 2),
     ] {
         let ExecutionOutcome::Trap(trap) = binary(name, left, right) else {
             panic!("{name} {left} {right} must trap")
@@ -231,12 +233,12 @@ fn division_and_remainder_are_euclidean() {
         (i64::MIN, i64::MAX, -2, 9_223_372_036_854_775_806),
     ] {
         assert_eq!(
-            result(binary("divInt", left, right)),
+            result(binary("int.div", left, right)),
             Value::Int(quotient),
             "{left} div {right}"
         );
         assert_eq!(
-            result(binary("modInt", left, right)),
+            result(binary("int.mod", left, right)),
             Value::Int(remainder),
             "{left} mod {right}"
         );
@@ -245,7 +247,7 @@ fn division_and_remainder_are_euclidean() {
 
 #[test]
 fn a_zero_divisor_faults() {
-    for name in ["divInt", "modInt"] {
+    for name in ["int.div", "int.mod"] {
         for left in [7, 0, -7, i64::MIN] {
             let ExecutionOutcome::Trap(trap) = binary(name, left, 0) else {
                 panic!("{name} {left} 0 must trap")
@@ -258,12 +260,12 @@ fn a_zero_divisor_faults() {
 #[test]
 fn the_quotient_past_the_target_integer_faults_but_its_remainder_does_not() {
     // i64::MIN / -1 is 2^63, one past i64::MAX, and faults like `*` does.
-    let ExecutionOutcome::Trap(trap) = binary("divInt", i64::MIN, -1) else {
+    let ExecutionOutcome::Trap(trap) = binary("int.div", i64::MIN, -1) else {
         panic!("i64::MIN div -1 must trap")
     };
     assert_eq!(trap.code, "primitive-fault");
     // The remainder is 0, which is in range, so it is returned.
-    assert_eq!(result(binary("modInt", i64::MIN, -1)), Value::Int(0));
+    assert_eq!(result(binary("int.mod", i64::MIN, -1)), Value::Int(0));
 }
 
 fn boolean(value: bool) -> Instruction {
@@ -277,7 +279,7 @@ fn boolean(value: bool) -> Instruction {
 fn boolean_primitives_match_the_reference_definitions() {
     for left in [false, true] {
         assert_eq!(
-            result(run(&image(vec![boolean(left), prim("notBool")]), vec![])),
+            result(run(&image(vec![boolean(left), prim("bool.not")]), vec![])),
             Value::Bool(!left)
         );
         for right in [false, true] {
@@ -287,15 +289,15 @@ fn boolean_primitives_match_the_reference_definitions() {
                     vec![],
                 )
             };
-            assert_eq!(result(apply("andBool")), Value::Bool(left && right));
-            assert_eq!(result(apply("orBool")), Value::Bool(left || right));
+            assert_eq!(result(apply("bool.and")), Value::Bool(left && right));
+            assert_eq!(result(apply("bool.or")), Value::Bool(left || right));
         }
     }
 }
 
 #[test]
 fn boolean_primitives_refuse_an_integer() {
-    let ExecutionOutcome::Trap(trap) = run(&image(vec![int(1), prim("notBool")]), vec![]) else {
+    let ExecutionOutcome::Trap(trap) = run(&image(vec![int(1), prim("bool.not")]), vec![]) else {
         panic!("not on an Int must trap")
     };
     assert_eq!(trap.code, "type-fault");

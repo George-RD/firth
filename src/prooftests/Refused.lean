@@ -57,15 +57,88 @@ theorem vacuousPrecondition : ∀ (n : Nat) (tail : Stack), (n : Int) < 0 →
       (.literal (.int n) :: tail) (.literal (.int 0) :: tail) 0 0 :=
   fun n _ h => absurd h (by omega)
 
-/-- `sum-to`'s contract, proved honestly, under `adapterGamma`: the unbounded
-registry the reference runner no longer executes under (`dec.int64-arithmetic`).
-The audit allows `int64Gamma` alone, so no record certifies a result the
-runner and the VM refuse as an overflow. -/
+/-- `standardGamma` with an addition on unbounded integers, which never
+faults (`dec.int64-arithmetic` says it must). -/
+def uncheckedGamma : Gamma :=
+  { standardGamma with
+    primitive := fun key =>
+      if key = .int .add then some
+        { inputs := (intPrim .add).toSpec.inputs
+          outputs := (intPrim .add).toSpec.outputs
+          run := fun
+            | [.literal (.int right), .literal (.int left)] =>
+                some [.literal (.int (left + right))]
+            | _ => none }
+      else standardGamma.primitive key }
+
+/-- Every step under `standardGamma` is one under `uncheckedGamma`, so what is
+proved of a run that never overflows carries over. -/
+theorem step_unchecked {dictionary : Dictionary} {costs : CostTable} {config next : Config}
+    {cost : Nat} (h : step standardGamma dictionary costs config = .stepped next cost) :
+    step uncheckedGamma dictionary costs config = .stepped next cost := by
+  obtain ⟨stack, program⟩ := config
+  cases program with
+  | empty => exact h
+  | cons atom rest =>
+      cases atom with
+      | prim key =>
+          by_cases add : key = .int .add
+          · subst add
+            match stack with
+            | .literal (.int right) :: .literal (.int left) :: stack =>
+                have unfolded : step standardGamma dictionary costs
+                    ⟨.literal (.int right) :: .literal (.int left) :: stack,
+                      .cons (.prim (.int .add)) rest⟩ =
+                    match (checkedInt (left + right)).map (fun value => [Literal.int value]) with
+                    | some results => .stepped ⟨results.map .literal ++ stack, rest⟩
+                        (costs.primitive (.int .add))
+                    | none => .stuck ⟨.literal (.int right) :: .literal (.int left) :: stack,
+                        .cons (.prim (.int .add)) rest⟩ := by
+                  change (match (((checkedInt (left + right)).map fun value =>
+                    [Literal.int value]).map (·.map Value.literal)).map (· ++ stack) with
+                    | some _ => _
+                    | none => _) = _
+                  cases checkedInt (left + right) <;> rfl
+                rw [unfolded] at h
+                cases computed : checkedInt (left + right) with
+                | none => rw [computed] at h; cases h
+                | some value =>
+                    rw [computed] at h
+                    rw [← h, ← (checkedInt_eq_some.mp computed).2]
+                    rfl
+            | .literal (.bool _) :: second :: _ | .literal .unit :: second :: _
+            | .literal (.intSeq _) :: second :: _ | .literal (.boolSeq _) :: second :: _
+            | .literal (.text _) :: second :: _ =>
+                cases second with
+                | literal literal => cases literal <;> cases h
+                | _ => cases h
+            | [] | [_] | .quotation .. :: _ :: _ | .world _ :: _ :: _
+            | .literal (.int _) :: .literal (.bool _) :: _ | .literal (.int _) :: .literal .unit :: _
+            | .literal (.int _) :: .literal (.intSeq _) :: _
+            | .literal (.int _) :: .literal (.boolSeq _) :: _
+            | .literal (.int _) :: .literal (.text _) :: _
+            | .literal (.int _) :: .quotation .. :: _ | .literal (.int _) :: .world _ :: _ => cases h
+          · simpa only [step, uncheckedGamma, if_neg add] using h
+      | _ => exact h
+
+theorem reaches_unchecked {dictionary : Dictionary} {costs : CostTable} {start finish : Config}
+    {steps cost : Nat} (h : Reaches standardGamma dictionary costs start finish steps cost) :
+    Reaches uncheckedGamma dictionary costs start finish steps cost := by
+  rcases h with ⟨trace, hLength, hCost⟩
+  subst hLength hCost
+  induction trace with
+  | nil config => exact Reaches.refl config
+  | cons stepCost stepProof tail ih =>
+      simpa [traceLength, traceCost] using Reaches.head (step_unchecked stepProof) ih
+
+/-- `sum-to`'s contract, proved honestly, under a registry whose addition does
+not trap. The audit allows `int64Gamma` alone, so no record certifies a result
+the runner and the VM refuse as an overflow. -/
 theorem uncheckedRegistry :
-    sumToContract.Holds adapterGamma dictionary defaultCosts «sum-to».body := by
+    sumToContract.Holds uncheckedGamma dictionary defaultCosts «sum-to».body := by
   intro args tail hpre
   obtain ⟨steps, cost, hruns, hsteps, hcost⟩ := sum_to_contract args tail hpre
-  exact ⟨steps, cost, hruns.of_int64, hsteps, hcost⟩
+  exact ⟨steps, cost, fun rest => reaches_unchecked (hruns rest), hsteps, hcost⟩
 
 /-- `int64Gamma` under another name. The audit allows registries by name, so
 even a copy is refused: it could be edited without the allowlist changing. -/

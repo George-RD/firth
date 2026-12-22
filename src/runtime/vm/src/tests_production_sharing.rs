@@ -31,26 +31,26 @@ fn sharing_corpus() -> Vec<ProductionCase> {
     let mut cases = vec![
         of(
             "shared-set",
-            "dup pushi:0 pushi:9 prim:intSeqSet",
+            "dup pushi:0 pushi:9 prim:seq.set[Int]",
             ints(),
             vec![seq_int(&[1, 2]), seq_int(&[9, 2])],
         ),
         // The lower copy is changed and the upper one kept.
         of(
             "shared-set-below",
-            "dup swap pushi:1 pushi:9 prim:intSeqSet",
+            "dup swap pushi:1 pushi:9 prim:seq.set[Int]",
             ints(),
             vec![seq_int(&[1, 2]), seq_int(&[1, 9])],
         ),
         of(
             "shared-push",
-            "dup pushi:3 prim:intSeqPush pick:1 pushi:4 prim:intSeqPush",
+            "dup pushi:3 prim:seq.push[Int] pick:1 pushi:4 prim:seq.push[Int]",
             ints(),
             vec![seq_int(&[1, 2]), seq_int(&[1, 2, 3]), seq_int(&[1, 2, 4])],
         ),
         of(
             "shared-bools",
-            "dup pushi:0 pushb:true prim:boolSeqSet pick:1 pushb:true prim:boolSeqPush",
+            "dup pushi:0 pushb:true prim:seq.set[Bool] pick:1 pushb:true prim:seq.push[Bool]",
             vec![seq_bool(&[false])],
             vec![
                 seq_bool(&[false]),
@@ -60,13 +60,13 @@ fn sharing_corpus() -> Vec<ProductionCase> {
         ),
         of(
             "shared-concat",
-            "dup pushv:primitive:4:21 prim:textConcat pick:1 pick:2 prim:textConcat",
+            "dup pushv:primitive:4:21 prim:text.concat pick:1 pick:2 prim:text.concat",
             vec![text(b"ab")],
             vec![text(b"ab"), text(b"ab!"), text(b"abab")],
         ),
         of(
             "shared-slice",
-            "dup pushi:1 pushi:2 prim:textSlice pick:1 pushi:0 pushi:1 prim:textSlice",
+            "dup pushi:1 pushi:2 prim:text.slice pick:1 pushi:0 pushi:1 prim:text.slice",
             vec![text(b"ab")],
             vec![text(b"ab"), text(b"b"), text(b"a")],
         ),
@@ -74,14 +74,14 @@ fn sharing_corpus() -> Vec<ProductionCase> {
         // the second time.
         of(
             "shared-capture",
-            "quote pushq:[ pushi:5 prim:intSeqPush ] compose dup call swap call",
+            "quote pushq:[ pushi:5 prim:seq.push[Int] ] compose dup call swap call",
             ints(),
             vec![seq_int(&[1, 2, 5]), seq_int(&[1, 2, 5])],
         ),
         // A copy of a quotation, extended: the other still ends where it did.
         of(
             "shared-compose",
-            "quote dup pushq:[ pushi:5 prim:intSeqPush ] compose call swap call",
+            "quote dup pushq:[ pushi:5 prim:seq.push[Int] ] compose call swap call",
             ints(),
             vec![seq_int(&[1, 2, 5]), seq_int(&[1, 2])],
         ),
@@ -93,8 +93,8 @@ fn sharing_corpus() -> Vec<ProductionCase> {
             ("main", "word:make word:make"),
             (
                 "make",
-                "pushv:primitive:2:0100000000000000 pushi:0 pushi:9 prim:intSeqSet \
-                 pushi:4 prim:intSeqPush pushv:primitive:2:0100000000000000",
+                "pushv:primitive:2:0100000000000000 pushi:0 pushi:9 prim:seq.set[Int] \
+                 pushi:4 prim:seq.push[Int] pushv:primitive:2:0100000000000000",
             ),
         ],
         vec![],
@@ -111,7 +111,7 @@ fn sharing_corpus() -> Vec<ProductionCase> {
         &[(
             "main",
             "dup pushb:true pick:1 quote \
-             pushq:[ pushi:0 pushi:9 prim:intSeqSet ] compose \
+             pushq:[ pushi:0 pushi:9 prim:seq.set[Int] ] compose \
              roll:2 quote pushq:[ ] compose if",
         )],
         ints(),
@@ -120,7 +120,7 @@ fn sharing_corpus() -> Vec<ProductionCase> {
     // A copy that `dip` has set aside stays as it was.
     cases.push(of(
         "shared-dip",
-        "dup pushq:[ pushi:0 pushi:9 prim:intSeqSet ] dip",
+        "dup pushq:[ pushi:0 pushi:9 prim:seq.set[Int] ] dip",
         vec![seq_int(&[1])],
         vec![seq_int(&[9]), seq_int(&[1])],
     ));
@@ -135,7 +135,7 @@ fn sharing_corpus() -> Vec<ProductionCase> {
                         push_capture(0),
                         i_(0),
                         i_(9),
-                        p_("intSeqSet"),
+                        p_("seq.set[Int]"),
                         push_capture(0),
                     ],
                     captures: vec![seq_int(&[1])],
@@ -178,7 +178,7 @@ fn sharing_corpus() -> Vec<ProductionCase> {
     cases.push(
         case(
             "shared-set-out-of-range",
-            &[("main", "dup pushi:2 pushi:9 prim:intSeqSet")],
+            &[("main", "dup pushi:2 pushi:9 prim:seq.set[Int]")],
             ints(),
             None,
         )
@@ -194,7 +194,7 @@ fn sharing_corpus() -> Vec<ProductionCase> {
     cases.push(
         case(
             "shared-from-bytes-fault",
-            &[("main", "dup prim:textFromBytes")],
+            &[("main", "dup prim:text.from-bytes")],
             vec![seq_int(&[1, 256])],
             None,
         )
@@ -242,8 +242,8 @@ fn copied_running(
 /// `if` captures the sequence in both branches.
 fn loop_through_if(write: &str) -> String {
     alloc::format!(
-        "dup pushi:0 prim:gtInt pick:2 quote roll:2 quote compose \
-         pushq:[ pushi:1 prim:subInt swap {write} swap word:lp ] compose \
+        "dup pushi:0 prim:cmp.gt pick:2 quote roll:2 quote compose \
+         pushq:[ pushi:1 prim:int.sub swap {write} swap word:lp ] compose \
          roll:2 quote pushq:[ ] compose if"
     )
 }
@@ -305,7 +305,7 @@ fn writes_through_an_if_copy_nothing() {
     let run = |write: &str, size: usize, mutant| {
         let lp = loop_through_if(write);
         let mut expected = vec![5_i64; size];
-        if write.contains("Push") {
+        if write.contains("seq.push") {
             expected.extend([7; TURNS as usize]);
         } else {
             expected[0] = 7;
@@ -317,7 +317,10 @@ fn writes_through_an_if_copy_nothing() {
             mutant,
         )
     };
-    for write in ["pushi:0 pushi:7 prim:intSeqSet", "pushi:7 prim:intSeqPush"] {
+    for write in [
+        "pushi:0 pushi:7 prim:seq.set[Int]",
+        "pushi:7 prim:seq.push[Int]",
+    ] {
         for size in [100, 1_000, 10_000] {
             assert_eq!(run(write, size, None), 0, "{write} at {size}");
             let kept = run(write, size, Some(ProductionMutant::KeptBranch));
@@ -339,15 +342,15 @@ fn reads_of_a_kept_value_copy_nothing() {
         let bools = seq_bool(&vec![true; size]);
         let chars = text(&vec![b'a'; size]);
         for (code, value, result) in [
-            ("dup prim:intSeqLen", &ints, Value::Int(n)),
-            ("dup pushi:3 prim:intSeqAt", &ints, Value::Int(5)),
-            ("dup prim:boolSeqLen", &bools, Value::Int(n)),
-            ("dup pushi:3 prim:boolSeqAt", &bools, Value::Bool(true)),
-            ("dup prim:textLen", &chars, Value::Int(n)),
-            ("dup pushi:3 prim:textAt", &chars, Value::Int(97)),
-            ("dup dup prim:textEq", &chars, Value::Bool(true)),
-            ("dup dup prim:textLt", &chars, Value::Bool(false)),
-            ("dup quote call prim:textLen", &chars, Value::Int(n)),
+            ("dup prim:seq.len[Int]", &ints, Value::Int(n)),
+            ("dup pushi:3 prim:seq.at[Int]", &ints, Value::Int(5)),
+            ("dup prim:seq.len[Bool]", &bools, Value::Int(n)),
+            ("dup pushi:3 prim:seq.at[Bool]", &bools, Value::Bool(true)),
+            ("dup prim:text.len", &chars, Value::Int(n)),
+            ("dup pushi:3 prim:text.at", &chars, Value::Int(97)),
+            ("dup dup prim:eq[Text]", &chars, Value::Bool(true)),
+            ("dup dup prim:text.lt", &chars, Value::Bool(false)),
+            ("dup quote call prim:text.len", &chars, Value::Int(n)),
         ] {
             let run = |mutant| {
                 copied_running(
@@ -425,22 +428,22 @@ fn a_write_whose_copy_fails_leaves_its_inputs() {
     };
     for (code, value, operands) in [
         (
-            "dup pushi:0 pushi:9 prim:intSeqSet",
+            "dup pushi:0 pushi:9 prim:seq.set[Int]",
             seq_int(&[1, 2]),
             vec![int(0), int(9)],
         ),
         (
-            "dup pushi:9 prim:intSeqPush",
+            "dup pushi:9 prim:seq.push[Int]",
             seq_int(&[1, 2]),
             vec![int(9)],
         ),
         (
-            "dup pushv:primitive:4:21 prim:textConcat",
+            "dup pushv:primitive:4:21 prim:text.concat",
             text(b"ab"),
             vec![text(b"!")],
         ),
         (
-            "dup pushi:0 pushi:1 prim:textSlice",
+            "dup pushi:0 pushi:1 prim:text.slice",
             text(b"ab"),
             vec![int(0), int(1)],
         ),
@@ -478,10 +481,7 @@ fn copied_bytes_counts_the_writes_to_shared_values() {
         [
             instruction(Op::PushLiteral, Some(Operand::Literal(Value::Int(0)))),
             instruction(Op::PushLiteral, Some(Operand::Literal(Value::Int(9)))),
-            instruction(
-                Op::Prim,
-                Some(Operand::Primitive(String::from("intSeqSet"))),
-            ),
+            instruction(Op::Prim, Some(Operand::Primitive(key("seq.set[Int]")))),
         ]
     };
     let mut written = (0..10).collect::<Vec<_>>();
@@ -536,7 +536,7 @@ fn a_run_does_not_change_the_program() {
     let program = ProductionProgram::load(
         &production_image(&[(
             "main",
-            "pushv:primitive:4:6162 pushv:primitive:4:21 prim:textConcat",
+            "pushv:primitive:4:6162 pushv:primitive:4:21 prim:text.concat",
         )]),
         &default_registry(),
     )
@@ -561,13 +561,13 @@ fn an_unknown_handler_cannot_change_a_shared_value() {
     }
     let mut registry = default_registry();
     for definition in &mut registry.definitions {
-        if definition.name == "textToBytes" {
+        if definition.key == key("text.to-bytes") {
             definition.body = PrimitiveBody::Pure(spoil);
         }
     }
     let run = |first: u8| {
         execute_production(
-            &production_image(&[("main", "dup prim:textToBytes")]),
+            &production_image(&[("main", "dup prim:text.to-bytes")]),
             "main",
             vec![text(&[first, b'!'])],
             &registry,

@@ -10,7 +10,7 @@ compiler accepted, and `bodyDigest` is the `body_digest` of that program in the
 VM image. `FirthExportsTest` lowers every `body` again and fails unless it
 hashes to `bodyDigest`.
 
-`dictionary`, `Firth.Logic.int64Gamma` and `defaultCosts` are exactly what the
+`dictionary`, `standardGamma` and `defaultCosts` are exactly what the
 reference runner executes these words with.
 -/
 
@@ -27,8 +27,8 @@ namespace «sum-from»
 def body : Program :=
   .cons .dup <|
   .cons (.pick 3) <|
-  .cons (.prim "seq-int.len") <|
-  .cons (.prim "<") <|
+  .cons (.prim (.seq .len .int)) <|
+  .cons (.prim (.cmp .lt)) <|
   .cons (.roll 3) <|
   .cons .quote <|
   .cons (.pick 3) <|
@@ -42,11 +42,11 @@ def body : Program :=
     .cons (.roll 2) <|
     .cons (.roll 3) <|
     .cons (.pick 3) <|
-    .cons (.prim "seq-int.at") <|
-    .cons (.prim "+") <|
+    .cons (.prim (.seq .at .int)) <|
+    .cons (.prim (.int .add)) <|
     .cons (.roll 2) <|
     .cons (.lit (.int 1)) <|
-    .cons (.prim "+") <|
+    .cons (.prim (.int .add)) <|
     .cons (.word "sum-from") <|
     .empty)) <|
   .cons .compose <|
@@ -59,7 +59,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `sum-from`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "244b8415af26b25000b32d0173fe6433e9765966aee77b2959c693a6b4f41e99"
+def bodyDigest : String := "98b6f4cb57fbd82cb8b7aef4025255ca9925a5ad1c3de92ad44bed9ef3acb1a5"
 
 /-- The erased word type the image records for `sum-from`. -/
 def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)"
@@ -90,7 +90,7 @@ namespace «range-from»
 def body : Program :=
   .cons (.pick 1) <|
   .cons (.pick 1) <|
-  .cons (.prim "<") <|
+  .cons (.prim (.cmp .lt)) <|
   .cons (.pick 3) <|
   .cons .quote <|
   .cons (.roll 3) <|
@@ -102,10 +102,10 @@ def body : Program :=
   .cons (.quotation (
     .cons (.roll 2) <|
     .cons (.pick 2) <|
-    .cons (.prim "seq-int.push") <|
+    .cons (.prim (.seq .push .int)) <|
     .cons (.roll 2) <|
     .cons (.lit (.int 1)) <|
-    .cons (.prim "+") <|
+    .cons (.prim (.int .add)) <|
     .cons (.roll 2) <|
     .cons (.word "range-from") <|
     .empty)) <|
@@ -119,7 +119,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `range-from`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "70b3c80d3afd4d04ac32964499e06559f14fc59ff9fc4d7397347d30f7f22b5c"
+def bodyDigest : String := "01da421cc356b07b66400ed191be772c75fe9c61b76bc3e6f1233700a2e1c091"
 
 /-- The erased word type the image records for `range-from`. -/
 def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Int^many,v2:Int^many--ρ,v0:SeqInt^many)"
@@ -131,7 +131,7 @@ namespace «range»
 /-- The erased kernel program of `range`. -/
 def body : Program :=
   .cons (.quotation (
-    .cons (.prim "seq-int.empty") <|
+    .cons (.prim (.seq .empty .int)) <|
     .empty)) <|
   .cons .dip <|
   .cons (.lit (.int 0)) <|
@@ -141,7 +141,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `range`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "fcaecdf6a47ab88f7622284d09883f068e35b46013362cfac286c5fb72328f83"
+def bodyDigest : String := "648cb7b9ffb8a914c02ac9af08964c4e884a0dc4e6fac2d7392cc176e60a0a44"
 
 /-- The erased word type the image records for `range`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many--ρ,v0:SeqInt^many)"
@@ -154,8 +154,8 @@ namespace «count-from»
 def body : Program :=
   .cons .dup <|
   .cons (.pick 3) <|
-  .cons (.prim "seq-bool.len") <|
-  .cons (.prim "<") <|
+  .cons (.prim (.seq .len .bool)) <|
+  .cons (.prim (.cmp .lt)) <|
   .cons (.roll 3) <|
   .cons .quote <|
   .cons (.roll 2) <|
@@ -168,12 +168,12 @@ def body : Program :=
     .cons (.pick 2) <|
     .cons (.roll 3) <|
     .cons (.pick 3) <|
-    .cons (.prim "seq-bool.at") <|
+    .cons (.prim (.seq .at .bool)) <|
     .cons (.pick 2) <|
     .cons .quote <|
     .cons (.quotation (
       .cons (.lit (.int 1)) <|
-      .cons (.prim "+") <|
+      .cons (.prim (.int .add)) <|
       .empty)) <|
     .cons .compose <|
     .cons (.roll 3) <|
@@ -183,7 +183,7 @@ def body : Program :=
     .cons .ifThenElse <|
     .cons (.roll 2) <|
     .cons (.lit (.int 1)) <|
-    .cons (.prim "+") <|
+    .cons (.prim (.int .add)) <|
     .cons (.word "count-from") <|
     .empty)) <|
   .cons .compose <|
@@ -196,7 +196,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `count-from`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "a9d668929520be7f7082380f346b62f392651d2af84ad81b41152c2667a2f1cb"
+def bodyDigest : String := "8027ccde87823947486ee6f01b4786428eca160184a2201ef6ad74b35614491f"
 
 /-- The erased word type the image records for `count-from`. -/
 def erasedType : String := "(forallρ;ρ,v0:SeqBool^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)"
@@ -244,12 +244,12 @@ namespace «literal-mask»
 def body : Program :=
   .cons (.lit (.boolSeq [true, false, true])) <|
   .cons (.lit (.bool true)) <|
-  .cons (.prim "seq-bool.push") <|
+  .cons (.prim (.seq .push .bool)) <|
   .empty
 
 /-- The image's `body_digest` for `literal-mask`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "e941351b7d1f56982059b5503435149c1b641b3c7cbb0a500ea69d196762e4be"
+def bodyDigest : String := "10c2a85eaf952117dd5ce924dd1b858587ab836f1e4f26f32eed2641cf2ee697"
 
 /-- The erased word type the image records for `literal-mask`. -/
 def erasedType : String := "(forallρ;ρ--ρ,v0:SeqBool^many)"
@@ -261,12 +261,12 @@ namespace «third»
 /-- The erased kernel program of `third`. -/
 def body : Program :=
   .cons (.lit (.int 2)) <|
-  .cons (.prim "seq-int.at") <|
+  .cons (.prim (.seq .at .int)) <|
   .empty
 
 /-- The image's `body_digest` for `third`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "a2d47cb99fa6300ea83c554f353fcae92974c61600a9e480d91babfa37b1b15e"
+def bodyDigest : String := "81cfad6861b084af0e1df352f01be976695eb5c8c5548398c997f4056a23d9d2"
 
 /-- The erased word type the image records for `third`. -/
 def erasedType : String := "(forallρ;ρ,v0:SeqInt^many--ρ,v0:Int^many)"
@@ -277,12 +277,12 @@ namespace «element»
 
 /-- The erased kernel program of `element`. -/
 def body : Program :=
-  .cons (.prim "seq-int.at") <|
+  .cons (.prim (.seq .at .int)) <|
   .empty
 
 /-- The image's `body_digest` for `element`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "658d32bb23b4572c5ac91a1dbc119a50e0f71b63d2cc779619b02ee3abd6a5bc"
+def bodyDigest : String := "688471e6503c71775a5948edd7fc38abb1f12f47498ac864286e6a025ad636ba"
 
 /-- The erased word type the image records for `element`. -/
 def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Int^many)"
@@ -293,12 +293,12 @@ namespace «flag»
 
 /-- The erased kernel program of `flag`. -/
 def body : Program :=
-  .cons (.prim "seq-bool.at") <|
+  .cons (.prim (.seq .at .bool)) <|
   .empty
 
 /-- The image's `body_digest` for `flag`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "7dff27dac64043ed2c073bb9e5637fc926c67199a5cb8b77508c7ac4d446005e"
+def bodyDigest : String := "5282662b3c4acd1019bb36f261be00bfc65f3d62dcb3096d8997fe32a6611d8d"
 
 /-- The erased word type the image records for `flag`. -/
 def erasedType : String := "(forallρ;ρ,v0:SeqBool^many,v1:Int^many--ρ,v0:Bool^many)"
@@ -310,12 +310,12 @@ namespace «clear-flag»
 /-- The erased kernel program of `clear-flag`. -/
 def body : Program :=
   .cons (.lit (.bool false)) <|
-  .cons (.prim "seq-bool.set") <|
+  .cons (.prim (.seq .set .bool)) <|
   .empty
 
 /-- The image's `body_digest` for `clear-flag`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "47259d44f9eb82daa8da05aac4cfd8ee3e1bf9b57e72af47169c5d91cfba959d"
+def bodyDigest : String := "708b4da2cb2b913a150dcd2882c6bcc2c4fc33416333e0c91a29a4d89dfb94dd"
 
 /-- The erased word type the image records for `clear-flag`. -/
 def erasedType : String := "(forallρ;ρ,v0:SeqBool^many,v1:Int^many--ρ,v0:SeqBool^many)"
