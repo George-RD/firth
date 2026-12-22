@@ -173,10 +173,15 @@ vocab read {
   : whole-number
     (forall ρ; ρ field:Text -- ρ r:Result Int Text)
     locals { field }
-    { field decimal.parse locals { n number fits }
-      { number field leading-zero? prim not prim and
-        [ fits [ n ] [ out-of-every-range ] if Result.ok ]
-        [ "bad number" Result.error ] if } };
+    { field leading-zero?
+      [ "bad number" Result.error ]
+      [ field decimal.parse Result match {
+          ok [ Result.ok ]
+          error [ DecimalError match {
+              malformed [ "bad number" Result.error ]
+              too-large [ out-of-every-range Result.ok ]
+            } ]
+        } ] if };
 
   \ Stands for a number that no `Int` can hold. Such a number is well written
   \ and out of range, and so is this one, as an available stock and as a quantity.
