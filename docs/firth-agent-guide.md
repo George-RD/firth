@@ -130,8 +130,8 @@ byte, so `'a'` equals `"a" 0 prim text.at` but `'é'` (233) is not a byte of
 `"é"` (195 169).
 
 The guide's MVP profile permits source-visible `Int`, `Bool`, `Seq Int`,
-`Seq Bool`, `Text`, `Handle` and `Bytes` values, plus the hidden linear
-`World` token used by effectful primitives. The gate validates the same
+`Seq Bool` and `Text` values, plus the linear `World` that the input and
+output primitives (`prim io.*`, section 8.3) take and give back. The gate validates the same
 profile in the companion manifest.
 
 ## 3. Stack effects
@@ -154,7 +154,7 @@ Examples:
 ```text
 ( -- n:Int^many )
 (forall ρ; ρ n:Int^many -- ρ n:Int^many)
-(forall ρ; ρ h:Handle^linear -- ρ)
+(forall ρ; ρ w:World^linear t:Text -- ρ w:World^linear)
 ```
 
 The type language uses declared nominal base sorts and quotation types:
@@ -378,8 +378,7 @@ For each application:
 
 1. Write a source file containing only the syntax in this guide and primitive
 names permitted by the validated MVP Gamma profile (`Int`, `Bool`, `Seq Int`,
-`Seq Bool`, `Text`, `Handle`, `Bytes`; effectful primitives additionally
-consume hidden `World`).
+`Seq Bool`, `Text`, and `World^linear` for input and output).
 2. Declare every word's complete boundary effect before writing its body.
 3. Run the validated elaboration adapter. Its logical contract is
 `firth.elaborate.v1`; a successful result is a checked word dictionary and
@@ -441,22 +440,44 @@ Both branches have effect `ρ n:Int^many -- ρ n:Int^many`. With `flag = true`,
 The two branch quotations are closed and `many`, so discarding the unchosen
 branch is safe.
 
-### 8.3 Linear one-shot operation
+### 8.3 A program with input and output
 
 ```text
-: send-once
-  (forall ρ; ρ w:World^linear h:Handle^linear b:Bytes^linear
-    -- ρ w2:World^linear)
-  locals { h b } { h b prim send };
+: main
+  (w:World^linear -- w:World^linear status:Int)
+  prim io.read-line
+  [ locals { name } { "hello " prim io.write-out name prim io.write-out 0 } ]
+  [ drop "no name given\n" prim io.write-err 1 ] if;
 ```
 
-The manifest's Gamma profile declares `send` as consuming
-`World^linear Handle^linear Bytes^linear` and producing `World^linear`.
-The World token is declared in the checked effect but is hidden from the
-observable result. Each handle and byte input is selected once. Inserting
-`dup`, `drop`, or a second selection is a linearity error. A successful run
-reports the primitive's deterministic world observation and leaves only the
-threaded hidden token in the administrative stack.
+A program is a word `( World^linear -- World^linear )`, or with an `Int` above
+the `World`: its exit status, from 0 to 63. `World` is linear, and the program
+must give it back. Copying it is refused with `firth.linearity.copy`, dropping
+it with `firth.linearity.unconsumed-resource`. Each `io` primitive takes the
+`World` from below its arguments and leaves it below its results:
+
+```text
+prim io.read-line   \ World -- World Text Bool        the next line with its \n; false at the end of input
+prim io.read-all    \ World -- World Text             the rest of standard input
+prim io.write-out   \ World Text -- World             to standard output
+prim io.write-err   \ World Text -- World             to standard error
+prim io.arg-count   \ World -- World Int
+prim io.arg         \ World Int -- World Text Bool    argument i, from 0; false when there is none
+prim io.read-file   \ World Text -- World Text Bool   the whole file; false when it cannot be read
+prim io.write-file  \ World Text Text -- World Bool   name, then contents; false when it cannot be written
+```
+
+**Keep the `World` on the stack and do not name it.** Bind the values above it
+with `locals`, and the primitives find it below. A local that holds the
+`World` can be used only once, and not inside an `if` branch, which must be
+`many`. A branch may use a `World` that is on the stack below the condition,
+as both do here. Both branches start with the same values (the `World` and
+the text), so the second one drops the empty text.
+
+`firth run` gives a program its real standard input, output, arguments and
+files, and `firth test` gives it scripted ones (`docs/getting-started.md`,
+"Programs with input and output"). `examples/io/` has complete programs, and
+`examples/io/decimal.firth` turns an `Int` into `Text` and back.
 
 ## 9. Authoring checklist
 

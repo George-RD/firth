@@ -29,12 +29,15 @@ A case file is JSON, written by hand and kept beside the program it tests:
 Top-level members: `schema` (required), `cases` (required, at least one),
 `source` (the default source of every case), `root` (the source root that
 imports resolve under; default: the case file's directory) and `comment`
-(ignored). Paths are relative to the case file's directory.
+(ignored). Paths are relative to the case file's directory as named: a
+symlinked case file is not followed (only the earlier `firth.tests.v1` format
+resolves it, as `firth_run.py` does).
 
 A case has `entry` and `stack` (bottom to top, as `firth run --stack`), an
 optional `name` (unique in the file, with no control characters or line separators; without one, the
-case is named by its source, entry and stack, with its index added when that
-name is already taken, by another case's `name` or an earlier unnamed case), `source` (unless the file gives one) and `fuel` (default
+case is named by its source, entry and stack or world, at most 256 characters of
+each, with its index added when that name is already taken, by another case's
+`name` or an earlier unnamed case), `source` (unless the file gives one) and `fuel` (default
 100,000, at most 1,000,000), and exactly one expected outcome:
 
 * `expect`: the final stack, bottom to top. Compared as typed values, so
@@ -264,8 +267,8 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
   let shown := (member value "world").getD stack
   let (name, generated) ← match ← str s!"{label}.name" (member value "name") with
     | some name => pure (name, false)
-    | none => pure (s!"{source.take 256} {entry} {Firth.Cli.Pipeline.printable shown.compress}", true)
-  pure ({ name, source, entry, stack, world, fuel, expect }, generated)
+    | none => pure (s!"{source.take 256} {entry.take 256} {(Firth.Cli.Pipeline.printable shown.compress).take 256}", true)
+  pure ({ name, source, entry, stack, fuel, expect }, generated)
 
 /-- Decodes a case file's text. `dir` is the case file's directory, as a path
 from the current directory. -/
