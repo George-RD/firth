@@ -345,9 +345,9 @@ fn production_corpus() -> Vec<ProductionCase> {
         &[
             (
                 "main",
-                "pushb:false pushq:[ prim:nothing ] pushq:[ pushi:7 ] if",
+                "pushb:false pushq:[ prim:node.case[Nothing] ] pushq:[ pushi:7 ] if",
             ),
-            ("unused", "prim:nothing word:missing"),
+            ("unused", "prim:node.case[Nothing] word:missing"),
         ],
         vec![],
         Some(vec![Value::Int(7)]),
