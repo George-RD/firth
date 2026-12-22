@@ -20,6 +20,12 @@ private def bool (value : Bool) : Value := .literal (.bool value)
 private def ints (values : List Int) : Value := .literal (.intSeq values)
 private def bools (values : List Bool) : Value := .literal (.boolSeq values)
 private def text (bytes : List UInt8) : Value := .literal (.text bytes)
+private def unit : Value := .literal .unit
+/-- A `Seq Text`, each text given by its bytes. -/
+private def texts (items : List (List UInt8)) : Value := .literal (.seq .text (items.map .text))
+/-- A `Seq Seq Int`. -/
+private def rows (items : List (List Int)) : Value :=
+  .literal (.seq (.seq .int) (items.map .intSeq))
 
 private def max64 : Int := 9223372036854775807
 private def min64 : Int := -9223372036854775808
@@ -121,6 +127,46 @@ private def cases : List Case := [
   ⟨.text .fromBytes, [ints [0, 255]], some (text [0, 255])⟩,
   ⟨.text .fromBytes, [ints [256]], none⟩]
 
+/-- The families at the types of nested data. -/
+private def nestedCases : List Case := [
+  ⟨.seq .slice .int, [ints [1, 2, 3, 4], int 1, int 3], some (ints [2, 3])⟩,
+  ⟨.seq .slice .int, [ints [1, 2, 3, 4], int 0, int 4], some (ints [1, 2, 3, 4])⟩,
+  ⟨.seq .slice .int, [ints [1, 2, 3, 4], int 4, int 4], some (ints [])⟩,
+  ⟨.seq .slice .int, [ints [1, 2, 3, 4], int 3, int 1], none⟩,
+  ⟨.seq .slice .int, [ints [1, 2, 3, 4], int 0, int 5], none⟩,
+  ⟨.seq .slice .int, [ints [1, 2, 3, 4], int (-1), int 1], none⟩,
+  ⟨.seq .concat .bool, [bools [true], bools [false, false]], some (bools [true, false, false])⟩,
+  ⟨.eq .bool, [bool true, bool false], some (bool false)⟩,
+  ⟨.eq .bool, [bool false, bool false], some (bool true)⟩,
+  ⟨.eq .unit, [unit, unit], some (bool true)⟩,
+  ⟨.seq .empty .text, [], some (texts [])⟩,
+  ⟨.seq .len .text, [texts [[97], []]], some (int 2)⟩,
+  ⟨.seq .at .text, [texts [[97], [98, 99]], int 1], some (text [98, 99])⟩,
+  ⟨.seq .at .text, [texts [[97], [98, 99]], int 2], none⟩,
+  ⟨.seq .at .text, [texts [[97], [98, 99]], int (-1)], none⟩,
+  ⟨.seq .push .text, [texts [[97]], text []], some (texts [[97], []])⟩,
+  ⟨.seq .set .text, [texts [[97], [98]], int 0, text [99]], some (texts [[99], [98]])⟩,
+  ⟨.seq .set .text, [texts [[97], [98]], int 2, text [99]], none⟩,
+  ⟨.seq .slice .text, [texts [[97], [98], [99]], int 1, int 2], some (texts [[98]])⟩,
+  ⟨.seq .concat .text, [texts [[97]], texts [[98]]], some (texts [[97], [98]])⟩,
+  ⟨.eq (.seq .text), [texts [[97], [98]], texts [[97], [98]]], some (bool true)⟩,
+  ⟨.eq (.seq .text), [texts [[97], [98]], texts [[97], [99]]], some (bool false)⟩,
+  ⟨.seq .empty (.seq .int), [], some (rows [])⟩,
+  ⟨.seq .len (.seq .int), [rows [[1, 2], []]], some (int 2)⟩,
+  ⟨.seq .at (.seq .int), [rows [[1, 2], []], int 0], some (ints [1, 2])⟩,
+  ⟨.seq .push (.seq .int), [rows [[1, 2]], ints [3]], some (rows [[1, 2], [3]])⟩,
+  ⟨.seq .set (.seq .int), [rows [[1, 2], [3]], int 1, ints []], some (rows [[1, 2], []])⟩,
+  ⟨.seq .slice (.seq .int), [rows [[1], [2], [3]], int 1, int 3], some (rows [[2], [3]])⟩,
+  ⟨.seq .concat (.seq .int), [rows [[1]], rows []], some (rows [[1]])⟩,
+  ⟨.eq (.seq (.seq .int)), [rows [[1], [2, 3]], rows [[1], [2, 3]]], some (bool true)⟩,
+  ⟨.eq (.seq (.seq .int)), [rows [[1], [2, 3]], rows [[1, 2], [3]]], some (bool false)⟩]
+
+/-- The nested cases that do not hold. -/
+private def failingNested (gamma : Gamma) : List Prim :=
+  ((nestedCases.filter fun test => !test.holds gamma).map (·.key)).eraseDups
+
+#guard failingNested standardGamma == []
+
 /-- The keys whose cases do not all hold. -/
 private def failing (gamma : Gamma) : List Prim :=
   (surfacePrimitives.map (·.2)).filter fun key =>
@@ -128,8 +174,8 @@ private def failing (gamma : Gamma) : List Prim :=
 
 #guard failing standardGamma == []
 
--- Every primitive a program can name has a case, and every case is of one.
-#guard surfacePrimitives.all fun (_, key) => cases.any (·.key == key)
+-- Every data primitive a program can name has a case, and every case is of one.
+#guard surfacePrimitives.all fun (_, key) => key matches .io _ || cases.any (·.key == key)
 #guard cases.all fun test => surfacePrimitives.any (·.2 == test.key)
 
 -- Too few arguments, or one of another type, is no input.
@@ -138,11 +184,15 @@ private def failing (gamma : Gamma) : List Prim :=
 #guard ((standardGamma.primitive (.int .add)).bind (·.delta [int 1, bool true])).isNone
 #guard ((standardGamma.primitive (.seq .len .int)).bind (·.delta [bools [true]])).isNone
 
-/- The grammar has more keys than `Γ`: the families `todo.first-class-data`
-still has to give a meaning, and names that are no key. -/
-#guard [PrimKey.seq .slice .int, .seq .concat .bool, .seq .at .text, .seq .len (.seq .int),
-  .eq .bool, .eq .unit, .eq (.seq .int), .node .make "Request" 0, .node (.get 0) "Request" 0,
-  .node (.put 0) "Request" 0, .caseOf "Request", .named "+", .named "int.add"].all
+#guard ((standardGamma.primitive (.seq .len .int)).bind (·.delta [texts []])).isNone
+#guard ((standardGamma.primitive (.seq .push .text)).bind (·.delta [int 1, texts []])).isNone
+
+/- The grammar has more keys than `Γ`: the operations on declared types, which
+`todo.first-class-data` still has to give a meaning, a family at such a type,
+and names that are no key. -/
+#guard [PrimKey.node .make "Request" 0, .node (.get 0) "Request" 0,
+  .node (.put 0) "Request" 0, .caseOf "Request", .seq .at (.named "Request"),
+  .seq .empty (.seq (.named "Request")), .eq (.named "Request"), .named "+", .named "int.add"].all
     fun key => (standardGamma.primitive key).isNone
 
 /-! ### Planted bugs -/
@@ -164,6 +214,30 @@ private def swapped (key : Prim) : Option PrimitiveSpec :=
 #guard failing (planted (.int .div) (standardGamma.primitive (.int .mod))) == [.int .div]
 #guard failing (planted (.cmp .ge) (standardGamma.primitive (.cmp .gt))) == [.cmp .ge]
 #guard failing (planted (.bool .or) (standardGamma.primitive (.bool .and))) == [.bool .or]
+
+-- The same for the families at nested types.
+#guard [PrimKey.seq .concat .text, .seq .concat .bool].all fun key =>
+  failingNested (planted key (swapped key)) == [key]
+#guard failingNested (planted (.seq .at .text) (standardGamma.primitive (.seq .at .int))) ==
+  [.seq .at .text]
+
+/- A registry that takes a sequence at its word types one with an item of
+another type, and its programs go wrong: `prim seq.at[Text]` on a `Seq Text`
+that holds an integer finds no text. `standardGamma` gives such a sequence no
+type. -/
+private def shallowGamma : Gamma :=
+  { standardGamma with literalType := fun literal => some (.data literal.dataType) }
+
+private def mixed : Literal := .seq .text [.text [97], .int 1]
+
+#guard shallowGamma.literalType mixed == some (.data (.seq .text))
+#guard ((standardGamma.primitive (.seq .at .text)).bind (·.delta [int 1, .literal mixed])) ==
+  some [int 1]
+#guard standardGamma.literalType mixed == none
+#guard standardGamma.literalType (.seq (.seq .text) [mixed]) == none
+#guard standardGamma.literalType (.seq (.seq .int) [.boolSeq []]) == none
+#guard standardGamma.literalType (.seq (.named "Request") []) == none
+#guard standardGamma.literalType (.seq (.seq .int) [.intSeq []]) == some (.data (.seq (.seq .int)))
 
 /-! ### Runs -/
 

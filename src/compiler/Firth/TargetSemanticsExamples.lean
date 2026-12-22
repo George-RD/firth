@@ -94,6 +94,37 @@ def runMain (code : List Instruction) (stack : List Value := []) (fuel : Nat := 
   "primitive-fault [Int[], 0] 3/3"
 
 -- Texts (tag 4). `héllo` is the six UTF-8 bytes 104 195 169 108 108 111.
+/-! Sequences at any element type: a sequence of texts and one of sequences. -/
+
+/-- A `Seq Text` literal, each text given by its bytes. -/
+def txts (items : List (List UInt8)) : Value := .data (.seq .text (items.map .text))
+/-- A `Seq Seq Int` literal. -/
+def rows (items : List (List Int)) : Value := .data (.seq (.seq .int) (items.map .intSeq))
+
+#guard runMain [.prim (.seq .empty .text), .pushLiteral (txt [104, 105]), .prim (.seq .push .text),
+    .dup, .pushLiteral (.int 0), .prim (.seq .at .text)] ==
+  "halted [Text[text[104, 105]], text[104, 105]] 6/6"
+-- The row taken out and changed; the sequence it came from is as it was.
+#guard runMain [.pushLiteral (rows [[1, 2], [3]]), .dup, .pushLiteral (.int 0),
+    .prim (.seq .at (.seq .int)), .pushLiteral (.int 0), .pushLiteral (.int 9),
+    .prim (.seq .set .int)] == "halted [Seq(Int)[Int[1, 2], Int[3]], Int[9, 2]] 7/7"
+#guard runMain [.pushLiteral (txts [[97], [98], [99]]), .pushLiteral (.int 1), .pushLiteral (.int 3),
+    .prim (.seq .slice .text)] == "halted [Text[text[98], text[99]]] 4/4"
+#guard runMain [.pushLiteral (txts [[97]]), .pushLiteral (.int 0), .pushLiteral (.int 2),
+    .prim (.seq .slice .text)] == "primitive-fault [Text[text[97]], 0, 2] 4/4"
+#guard runMain [.pushLiteral (rows [[1]]), .pushLiteral (rows [[], [2]]),
+    .prim (.seq .concat (.seq .int))] == "halted [Seq(Int)[Int[1], Int[], Int[2]]] 3/3"
+#guard runMain [.pushLiteral (rows [[1], [2]]), .pushLiteral (rows [[1], [3]]),
+    .prim (.eq (.seq (.seq .int)))] == "halted [false] 3/3"
+#guard runMain [.pushLiteral (.data .unit), .dup, .prim (.eq .unit)] == "halted [true] 3/3"
+-- An empty sequence has one type.
+#guard runMain [.prim (.seq .empty .text), .prim (.seq .len .int)] == "type-fault [Text[]] 1/1"
+-- A type nobody declared has no family.
+#guard runMain [.prim (.seq .empty (.named "Request"))] == "unknown-primitive [] 0/0"
+-- A literal with an item of another type is no literal.
+#guard !isLiteral (.data (.seq .text [.int 1])) && !isLiteral (.data (.seq .int [.int (2 ^ 63)])) &&
+  !isLiteral (.data (.int 1)) && isLiteral (txts [[97]])
+
 -- Each text primitive costs one unit, whatever the length.
 #guard runMain [.pushLiteral (txt [104, 195, 169, 108, 108, 111]), .prim (.text .len)] ==
   "halted [6] 2/2"

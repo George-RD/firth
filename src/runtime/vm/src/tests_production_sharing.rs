@@ -3,13 +3,6 @@
 // it copies bytes only where a shared value is written to. Results and byte
 // counts are written from the design, not taken from a run.
 
-fn seq_bool(values: &[bool]) -> Value {
-    Value::PrimitiveValue {
-        tag: SEQ_BOOL_TAG,
-        bytes: values.iter().map(|value| u8::from(*value)).collect(),
-    }
-}
-
 /// Programs that copy a value, change one copy and leave both on the stack.
 /// They are part of `production_corpus`, so each also runs on the conformance
 /// executor, which shares nothing.
@@ -50,7 +43,7 @@ fn sharing_corpus() -> Vec<ProductionCase> {
         ),
         of(
             "shared-concat",
-            "dup pushv:primitive:4:21 prim:text.concat pick:1 pick:2 prim:text.concat",
+            "dup pushv:text:21 prim:text.concat pick:1 pick:2 prim:text.concat",
             vec![text(b"ab")],
             vec![text(b"ab"), text(b"ab!"), text(b"abab")],
         ),
@@ -83,8 +76,8 @@ fn sharing_corpus() -> Vec<ProductionCase> {
             ("main", "word:make word:make"),
             (
                 "make",
-                "pushv:primitive:2:0100000000000000 pushi:0 pushi:9 prim:seq.set[Int] \
-                 pushi:4 prim:seq.push[Int] pushv:primitive:2:0100000000000000",
+                "pushv:data:04000102 pushi:0 pushi:9 prim:seq.set[Int] \
+                 pushi:4 prim:seq.push[Int] pushv:data:04000102",
             ),
         ],
         vec![],
@@ -238,7 +231,7 @@ fn writes_through_an_if_copy_nothing() {
     let run = |write: &str, size: usize, mutant| {
         let lp = loop_through_if(write);
         let mut expected = vec![5_i64; size];
-        if write.contains("push") {
+        if write.contains("seq.push") {
             expected.extend([7; TURNS as usize]);
         } else {
             expected[0] = 7;
@@ -359,7 +352,7 @@ fn a_run_does_not_change_the_program() {
     let program = ProductionProgram::load(
         &production_image(&[(
             "main",
-            "pushv:primitive:4:6162 pushv:primitive:4:21 prim:text.concat",
+            "pushv:text:6162 pushv:text:21 prim:text.concat",
         )]),
         &default_registry(),
     )
@@ -375,12 +368,14 @@ fn a_run_does_not_change_the_program() {
 #[test]
 fn an_unknown_handler_cannot_change_a_shared_value() {
     fn spoil(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
-        let mut bytes = context.pop_primitive(TEXT_TAG)?;
+        let Value::Text(mut bytes) = context.pop_value()? else {
+            return Err(VmError::TypeFault);
+        };
         bytes[0] += 1;
         if bytes[0] == b'y' {
             return Err(VmError::PrimitiveFault);
         }
-        context.push_primitive(SEQ_INT_TAG, i64::from(bytes[0]).to_le_bytes().to_vec())
+        context.push_value(seq_int(&[i64::from(bytes[0])]))
     }
     let mut registry = default_registry();
     for definition in &mut registry.definitions {

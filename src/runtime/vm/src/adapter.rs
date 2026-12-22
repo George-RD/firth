@@ -17,7 +17,7 @@
 
 /// The language-level `Gamma` version this adapter speaks, matching the
 /// reference-run adapter's `gamma_version` check.
-pub const ADAPTER_GAMMA_VERSION: &str = "0.13";
+pub const ADAPTER_GAMMA_VERSION: &str = "0.14";
 
 /// Why a request was refused before any execution happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -217,6 +217,17 @@ fn adapter_operand_value(value: &Json, context: &str) -> Result<Value, AdapterEr
             Ok(Value::Bytes(adapter_hex(&text, context)?))
         }
         "quotation" => Ok(Value::Quotation(adapter_quotation(value, context)?)),
+        "literal" => {
+            object(value, context, &["kind", "literal"])?;
+            match adapter_literal(member(value, context, "literal")?, context)? {
+                Value::Int(_) | Value::Bool(_) => Err(AdapterError::field(
+                    "invalid-request",
+                    context,
+                    "an integer or a boolean operand is written with its own kind",
+                )),
+                literal => Ok(literal),
+            }
+        }
         "primitive" => {
             object(value, context, &["kind", "tag", "bytes"])?;
             let tag = unsigned(member(value, context, "tag")?, context)?;

@@ -13,12 +13,13 @@ def renderHex (bytes : List UInt8) : String :=
   String.ofList (bytes.flatMap fun byte => [digit (byte.toNat / 16), digit (byte.toNat % 16)])
 
 /-- Values in the VM's conformance grammar (`target-spec.md` §4): a data value
-that is not an integer or a boolean is `data:HEX`, its canonical encoding
-without the tag. An integer the target cannot hold is encoded all the same,
+that is not an integer or a boolean is `text:HEX` for a text's bytes, and
+otherwise `data:HEX`, its canonical encoding without the tag. An integer the target cannot hold is encoded all the same,
 as bytes no VM value has, so that such a row disagrees. -/
 def renderValue : Value → String
   | .literal (.int value) => s!"{value}"
   | .literal (.bool value) => if value then "true" else "false"
+  | .literal (.text bytes) => s!"text:{renderHex bytes}"
   | .literal literal =>
       let bytes := Firth.Compiler.Target.putData
         (Firth.Compiler.Target.putType .empty literal.dataType) literal
@@ -32,7 +33,7 @@ and 4 and the element type for a sequence; an integer is zigzag and then
 seven bits a byte, low bits first; a text and a sequence begin with a
 length. -/
 #guard renderValue (.literal .unit) == "data:0200"
-#guard renderValue (.literal (.text [104, 105])) == "data:03026869"
+#guard renderValue (.literal (.text [104, 105])) == "text:6869"
 #guard renderValue (.literal (.intSeq [])) == "data:040000"
 #guard renderValue (.literal (.intSeq [1, -1, 64])) == "data:04000302018001"
 #guard renderValue (.literal (.boolSeq [true, false])) == "data:0401020100"
@@ -183,6 +184,50 @@ def main : IO Unit := do
     { stack := [], program := .cons (.lit (.text [0, 255])) (one (.prim (.text .toBytes))) }
   emit "text-from-bytes" "-" "2" emptyDictionary
     { stack := [], program := .cons (.lit (.intSeq [104, 105])) (one (.prim (.text .fromBytes))) }
+  -- Each operation of a sequence at four element types, on operands pushed as
+  -- literals, and equality at the types it was added for. The third
+  -- field is a sequence's items and the fourth is one item more.
+  let onLiterals (key : PrimKey) (operands : List Literal) : Program :=
+    operands.foldr (fun literal rest => .cons (.lit literal) rest) (one (.prim key))
+  let families : List (String × DataType × List Literal × Literal) :=
+    [("int", .int, [.int 7, .int (-8), .int 9], .int (2 ^ 63 - 1)),
+     ("bool", .bool, [.bool true, .bool true, .bool false], .bool false),
+     ("text", .text, [.text hello, .text [], .text [255]], .text [0]),
+     ("seq-int", .seq .int, [.intSeq [1, 2], .intSeq [], .intSeq [-(2 ^ 63)]], .intSeq [3])]
+  for (name, element, items, other) in families do
+    let sequence := Literal.seq element items
+    let row (op : String) (key : PrimKey) (operands : List Literal) :=
+      emit s!"seq-{op}-{name}" "-" s!"{operands.length + 1}" emptyDictionary
+        { stack := [], program := onLiterals key operands }
+    row "empty" (.seq .empty element) []
+    row "len" (.seq .len element) [sequence]
+    row "at" (.seq .at element) [sequence, .int 0]
+    row "set" (.seq .set element) [sequence, .int 1, other]
+    row "push" (.seq .push element) [sequence, other]
+    row "slice" (.seq .slice element) [sequence, .int 1, .int 3]
+    row "slice-empty" (.seq .slice element) [sequence, .int 3, .int 3]
+    row "concat" (.seq .concat element) [sequence, .seq element [other]]
+    row "eq" (.eq (.seq element)) [sequence, sequence]
+    row "eq-not" (.eq (.seq element)) [sequence, .seq element [other]]
+  emit "eq-bool" "-" "3" emptyDictionary
+    { stack := [], program := onLiterals (.eq .bool) [.bool true, .bool false] }
+  emit "eq-unit" "-" "3" emptyDictionary
+    { stack := [], program := onLiterals (.eq .unit) [.unit, .unit] }
+  -- A row is taken out of a kept sequence and changed: the sequence still has
+  -- the old one. `[[1, 2], [3]] dup 0 seq.at[Seq(Int)] 0 9 seq.set[Int]`
+  emit "seq-set-taken-element" "-" "7" emptyDictionary
+    { stack := [], program :=
+        .cons (.lit (.seq (.seq .int) [.intSeq [1, 2], .intSeq [3]])) <| .cons .dup <|
+        .cons (.lit (.int 0)) <| .cons (.prim (.seq .at (.seq .int))) <|
+        .cons (.lit (.int 0)) <| .cons (.lit (.int 9)) <| one (.prim (.seq .set .int)) }
+  -- The same row is put in a sequence twice and then changed on the stack:
+  -- `[1] seq.empty[Seq(Int)] pick 1 push pick 1 push swap 5 seq.push[Int]`
+  emit "seq-push-shared-element" "-" "9" emptyDictionary
+    { stack := [], program :=
+        .cons (.lit (.intSeq [1])) <| .cons (.prim (.seq .empty (.seq .int))) <|
+        .cons (.pick 1) <| .cons (.prim (.seq .push (.seq .int))) <|
+        .cons (.pick 1) <| .cons (.prim (.seq .push (.seq .int))) <|
+        .cons .swap <| .cons (.lit (.int 5)) <| one (.prim (.seq .push .int)) }
   -- Each I/O primitive, on a world with something of everything, and the
   -- outcomes a flag reports. There are no fault rows, as above.
   let b (text : String) : Firth.World.Bytes := text.toUTF8.data.toList

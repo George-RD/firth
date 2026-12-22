@@ -273,6 +273,30 @@ fn signed_integer_boundaries_round_trip() {
     }
 }
 
+fn seq_int(values: &[i64]) -> Value {
+    Value::Seq(SeqValue::Ints(values.to_vec()))
+}
+
+fn seq_bool(values: &[bool]) -> Value {
+    Value::Seq(SeqValue::Bools(values.to_vec()))
+}
+
+fn seq_of(element: DataType, items: Vec<Value>) -> Value {
+    Value::Seq(SeqValue::Items { element, items })
+}
+
+fn seq_text(items: &[&[u8]]) -> Value {
+    seq_of(DataType::Text, items.iter().map(|item| text(item)).collect())
+}
+
+/// A `Seq Seq Int`.
+fn rows(items: &[&[i64]]) -> Value {
+    seq_of(
+        DataType::Seq(Box::new(DataType::Int)),
+        items.iter().map(|item| seq_int(item)).collect(),
+    )
+}
+
 fn instruction(op: Op, operand: Option<Operand>) -> Instruction {
     Instruction { op, operand }
 }

@@ -158,7 +158,7 @@ fn copied_by(program: &ProductionProgram, size: i64, count: i64, body: &str) -> 
         ProductionLimits::default(),
     );
     assert_eq!(report.status, ProductionStatus::Complete);
-    let [Value::PrimitiveValue { bytes, .. }] = report.stack.as_slice() else {
+    let [Value::Seq(sequence)] = report.stack.as_slice() else {
         panic!("expected one sequence, got {:?}", report.stack.len());
     };
     let grown = if body == programs::PUSH_BODY {
@@ -166,7 +166,7 @@ fn copied_by(program: &ProductionProgram, size: i64, count: i64, body: &str) -> 
     } else {
         0
     };
-    assert_eq!(bytes.len() as i64, 8 * (size + grown));
+    assert_eq!(sequence.len() as i64, size + grown);
     report.copied_bytes
 }
 
@@ -257,10 +257,7 @@ fn text_copies(code: &str, stack: Vec<Value>) -> (u64, Vec<Value>) {
 }
 
 fn text_of(size: usize) -> Value {
-    Value::PrimitiveValue {
-        tag: 4,
-        bytes: vec![b'a'; size],
-    }
+    Value::Text(vec![b'a'; size])
 }
 
 /// The text primitives copy none of a text held once, at any size. On a text
@@ -297,10 +294,7 @@ fn text_primitives_copy_only_what_they_must() {
             assert_eq!(text_copies(code, stack), (0, expected), "{code} at {size}");
         }
         // A `Seq Int` of `size` elements holding 97 is 8 bytes an element.
-        let sequence = Value::PrimitiveValue {
-            tag: 2,
-            bytes: (0..size).flat_map(|_| 97_i64.to_le_bytes()).collect(),
-        };
+        let sequence = Value::Seq(SeqValue::Ints(vec![97; size]));
         let kept = |result: Value| vec![text_of(size), result];
         for (code, stack, expected) in [
             (
@@ -330,7 +324,7 @@ fn text_primitives_copy_only_what_they_must() {
             ),
             // The conversion lets go of the text, which is then held once.
             (
-                "dup prim:text.to-bytes drop pushv:primitive:4:61 prim:text.concat",
+                "dup prim:text.to-bytes drop pushv:text:61 prim:text.concat",
                 vec![text_of(size)],
                 (0, vec![text_of(size + 1)]),
             ),
@@ -340,7 +334,7 @@ fn text_primitives_copy_only_what_they_must() {
                 (2, kept(text_of(2))),
             ),
             (
-                "dup pushv:primitive:4:61 prim:text.concat",
+                "dup pushv:text:61 prim:text.concat",
                 vec![text_of(size)],
                 (size as u64, kept(text_of(size + 1))),
             ),
@@ -374,7 +368,10 @@ fn deeply_nested_quotations_drop_without_the_native_stack() {
 #[test]
 fn a_stack_of_shared_copies_reaches_the_stack_limit() {
     let words = [
-        ("main", "prim:seq.empty[Int] pushi:1000 word:fill word:copies"),
+        (
+            "main",
+            "prim:seq.empty[Int] pushi:1000 word:fill word:copies",
+        ),
         programs::FILL,
         ("copies", "dup word:copies"),
     ];
@@ -442,7 +439,7 @@ fn the_vm_run_cli_runs_a_production_request_without_a_trace() {
          \"body_digest\":\"{}\",\"kernel_evidence_digest\":\"{evidence}\",\
          \"refinement_evidence_digest\":\"{evidence}\",\"generation\":0}}]}},\
          \"initial_stack\":[{{\"kind\":\"literal\",\"literal\":{{\"type\":\"int\",\"value\":50000}}}}],\
-         \"image\":{{\"image_version\":1,\"gamma_version\":13}},\"gamma_version\":\"0.13\",\
+         \"image\":{{\"image_version\":1,\"gamma_version\":14}},\"gamma_version\":\"0.14\",\
          \"executor\":\"production\",\"limits\":{{\"frames\":100000}}}}",
         digest(code)
     );

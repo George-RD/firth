@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use firth_vm::{
     ExecutionOutcome, Image, ProductionLimits, ProductionProgram, ProductionReport,
-    ProductionStatus, SEQ_INT_TAG, Value, decode_fixture_line, decode_vm_run_request,
+    ProductionStatus, SeqValue, Value, decode_fixture_line, decode_vm_run_request,
     default_registry, execute_diagnostic_entry,
 };
 
@@ -84,13 +84,7 @@ fn rate(steps: u64, time: Duration) -> String {
 }
 
 fn seq_int(values: &[i64]) -> Value {
-    Value::PrimitiveValue {
-        tag: SEQ_INT_TAG,
-        bytes: values
-            .iter()
-            .flat_map(|value| value.to_le_bytes())
-            .collect(),
-    }
+    Value::Seq(SeqValue::Ints(values.to_vec()))
 }
 
 /// Runs one benchmark at each size on the production executor, and on the

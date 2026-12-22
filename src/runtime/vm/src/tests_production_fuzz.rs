@@ -176,13 +176,11 @@ impl Gen {
             }
             3 => {
                 let n = self.rng.below(4);
-                let bytes: Vec<u8> = (0..n).flat_map(|k| (k as i64 * 3).to_le_bytes()).collect();
                 code.push(ins(
                     Op::PushLiteral,
-                    Some(Operand::Literal(Value::PrimitiveValue {
-                        tag: SEQ_INT_TAG,
-                        bytes,
-                    })),
+                    Some(Operand::Literal(Value::Seq(SeqValue::Ints(
+                        (0..n as i64).map(|k| k * 3).collect(),
+                    )))),
                 ));
                 st.push(T::S);
             }
