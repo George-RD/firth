@@ -98,7 +98,7 @@ The work lands in five stages; this todo stays open until the last.
   `firth run` runs a program on the real host, and `firth test` runs `world`
   cases on the VM, the Lean target semantics and the reference, which must
   leave the same state byte for byte. `prim_agree` covers all 39 primitives,
-  and `LoweringMutants.lean` plants the miscompile above.
+  and `LoweringSimulationMutants.lean` plants the miscompile above.
   Examples with hand-written cases are in `examples/io/` (echo, a line counter,
   a file copy, `wc`, decimal numbers). Left open by it:
   - A case is run through one `vm-run` request of at most 1 MiB, program and

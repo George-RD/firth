@@ -544,6 +544,7 @@ def primitiveRoles : String → Option (List String)
   | "seq-int.at" | "seq-bool.at" => some ["the sequence", "the index"]
   | "seq-int.push" | "seq-bool.push" => some ["the sequence", "the value pushed"]
   | "text.slice" => some ["the text", "the start", "the end"]
+  | "io.write-file" => some ["the World", "the path", "the contents"]
   | _ => none
 
 /-- `primitiveRoles` for an operation as a report writes it, `` `prim seq-int.set` ``. -/

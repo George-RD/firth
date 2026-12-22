@@ -3125,12 +3125,12 @@ def runElaboratorDiagnosticTests : IO Unit := do
   -- the linear World `prim io.write-out` takes first, so the missing Text
   -- goes after it (Codex on #166).
   branchReport "io.write-out short of its Text" ": g ( forall ρ; ρ w:World^linear b:Bool^many -- ρ w:World^linear ) locals { w b } { b [ w prim io.write-out ] [ 0 ] if } ;"
-    ["The branch already pushes `w`, in the place of the first (World^linear): keep it if it has that type and replace it if it does not. Then push the last one (Text) after it"]
+    ["The branch already pushes `w`, in the place of the first one (World^linear): keep it where it has that type and replace it where it does not. Then push the last one (Text) after it"]
   -- Declared `^many`, it is not what `prim io.write-out` takes, so the hint
   -- names no side: an edit that keeps it is refused for linearity (review of
   -- #166).
   branchReport "io.write-out given a many-use World" ": g ( forall ρ; ρ w:World^many b:Bool^many -- ρ w:World^linear ) locals { w b } { b [ w prim io.write-out ] [ 0 ] if } ;"
-    ["The branch already pushes `w`: keep it in its place if it is one of these"]
+    ["The branch already pushes `w`: keep it in its place where it is one of these"]
   -- The checker's types below the `if` keep their usage too:
   -- `prim io.write-out`, or a word that takes the same values, gets the
   -- World and Text it declares, so it is not blamed for the later `prim not` on the Int

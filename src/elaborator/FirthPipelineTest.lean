@@ -150,14 +150,14 @@ def runPipelineTests : IO Unit := do
   let duplicateLinear := ": duplicate ( h:World^linear -- ) locals { h } { h h } ;"
   match elaborate duplicateLinear with
   | .failure [.erasure "duplicate" error] =>
-      expectTrue (isLinearCopyAtSpan error 52 53)
+      expectTrue (isLinearCopyAtSpan error 51 52)
         "duplicate linear use identifies the exact local use and reports its source span"
   | result => fail s!"duplicate linear use was not rejected: {repr result}"
 
   let discardedLinear := ": discard ( h:World^linear -- ) locals { h } { } ;"
   match elaborate discardedLinear with
   | .failure [.erasure "discard" error] =>
-      expectTrue (isLinearUnusedAtSpan error 42 43)
+      expectTrue (isLinearUnusedAtSpan error 41 42)
         "discarded linear value identifies the exact binding and reports its source span"
   | result => fail s!"discarded linear value was not rejected: {repr result}"
 
