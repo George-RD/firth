@@ -159,7 +159,7 @@ def main : IO Unit := do
   -- A quotation may use a local: the value is quoted and composed in.
   let captured ← parsed ": captured ( a:Int^many -- q:Quote^many ) locals { a } { [ a 1 prim + ] } ;"
   -- The quotation is closed over `a`: `a quote [ locals { a } { a 1 prim + } ] compose`.
-  expectShapes captured ["quote", "[lit,prim:+]", "compose"]
+  expectShapes captured ["quote", "[lit,prim:int.add]", "compose"]
 
   let quoted ← parsed ": quoted ( a:Int^many -- q:Quote^many ) locals { a } { [ 1 ] } ;"
   expectShapes quoted ["[lit]", "swap", "drop"]
@@ -187,7 +187,7 @@ def main : IO Unit := do
   -- An unused local lying between the values an operation takes is moved to
   -- the top first, and the operation runs beneath it: `1 prim +` adds to x.
   let interleaved ← parsed ": interleaved ( x:Int^many y:Int^many -- r:Int^many s:Int^many ) locals { a } { 1 prim + a } ;"
-  expectShapes interleaved ["lit", "swap", "[prim:+]", "dip"]
+  expectShapes interleaved ["lit", "swap", "[prim:int.add]", "dip"]
 
   let inferred ← parsed ": inferred ( -- ) [ 1 2 prim + ] ;"
   match erase arithmetic inferred.effect inferred.body with
