@@ -1,0 +1,13 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Written by hand. The program reads to the end of input, so nothing is left unread.",
+  "source": "line-count.firth",
+  "cases": [
+    {"name": "no input", "world": {}, "expect_world": {"stdout": "0\n"}},
+    {"name": "one empty line", "world": {"stdin": "\n"}, "expect_world": {"stdout": "1\n", "stdin_rest": ""}},
+    {"name": "two lines", "world": {"stdin": "a\nb\n"}, "expect_world": {"stdout": "2\n", "stdin_rest": ""}},
+    {"name": "a last line without a newline", "world": {"stdin": "a\n\nb"}, "expect_world": {"stdout": "3\n", "stdin_rest": ""}},
+    {"name": "ten lines, so two digits", "world": {"stdin": "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n"}, "expect_world": {"stdout": "10\n", "stdin_rest": ""}},
+    {"name": "a carriage return ends no line", "world": {"stdin": "a\rb\r\n"}, "expect_world": {"stdout": "1\n", "stdin_rest": ""}}
+  ]
+}

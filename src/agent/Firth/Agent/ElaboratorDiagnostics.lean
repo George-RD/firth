@@ -1,5 +1,4 @@
 import agent.Firth.Agent.DiagnosticEnvelope
-import agent.Firth.Agent.WorldPrimitives
 import elaborator.Firth.Parser
 import elaborator.Firth.Erasure
 import elaborator.Firth.StackEffect
@@ -75,48 +74,21 @@ private def parseCauseData (error : Firth.Elaborator.ParseError) : Json :=
 private def definitionShape : String :=
   "A definition looks like `: name (forall ρ; ρ n:Int^many -- ρ r:Int^many) body;`."
 
-/-- The primitives the agent language accepts beyond the kernel's
-`surfacePrimitives`, each with its typing scheme: `send`, which threads the
-linear `World` past a `Handle` and `Bytes`. This is the one table of their
-schemes: `ElaborateAdapter.gammaTyping` and `gammaErasure` read their
-signatures from it. Its names are `worldPrimitives`
-(`worldPrimitiveSchemes_names`), which `Lowering.targetPrimitive` refuses. -/
-def worldPrimitiveSchemes : List (String × Firth.Elaborator.StackEffect.Scheme) :=
-  let row : Firth.Elaborator.StackEffect.AStack := .row (.rigid "ρ")
-  [("send",
-    { rowVariables := ["ρ"]
-      input := .snoc (.snoc (.snoc row (.con "World" [] .linear))
-        (.con "Handle" [] .linear)) (.con "Bytes" [] .linear)
-      output := .snoc row (.con "World" [] .linear) })]
-
-open Firth.Elaborator.StackEffect in
-/-- The types in a scheme stack, bottom to top, each without its usage. -/
-private def stackTypes (stack : AStack) : List AType :=
-  (stackValues stack).1.map (·.withUsage .many)
-
-/-- The base types a source stack effect may declare: the five value types a
-literal or a surface primitive gives (`Int`, `Bool`, `Seq Int`, `Seq Bool`,
-`Text`),
-then the nominal types `worldPrimitiveSchemes` threads (`World`, `Handle`,
-`Bytes`). The kernel's `Unit` is not one: no literal or primitive a program
-can write gives a `Unit` value (`dec.source-type-names`). -/
+/-- The base types a source stack effect may declare: the five a literal or a
+pure primitive gives (`Int`, `Bool`, `Seq Int`, `Seq Bool`, `Text`), and
+`World`, which the I/O primitives take and give back. The kernel's `Unit` is
+not one: no literal or primitive a program can write gives a `Unit` value
+(`dec.source-type-names`). -/
 def sourceTypes : List String :=
   let types : List Firth.Elaborator.StackEffect.AType :=
-    [.int, .bool, .seq .int, .seq .bool, .text] ++
-      (worldPrimitiveSchemes.flatMap fun entry =>
-        stackTypes entry.2.input ++ stackTypes entry.2.output).eraseDups
+    [.int, .bool, .seq .int, .seq .bool, .text, .con "World" [] .many]
   types.map Firth.Elaborator.StackEffect.renderType
 
-/-- The schemes are for exactly the `worldPrimitives`, in order: a scheme
-added without its name, or a name without its scheme, fails to build here. -/
-theorem worldPrimitiveSchemes_names : worldPrimitiveSchemes.map (·.1) = worldPrimitives := rfl
-
 /-- Every primitive a program can write: the kernel's `surfacePrimitives`,
-the one table the elaborator, the reference and the compiler share, then
-`worldPrimitives`. Hints list these, so they cannot fall behind the
-language. -/
+the one table the elaborator, the reference and the compiler share. Hints
+list these, so they cannot fall behind the language. -/
 def languagePrimitives : List String :=
-  Firth.Interpreter.surfacePrimitives.map (·.1) ++ worldPrimitives
+  Firth.Interpreter.surfacePrimitives.map (·.1)
 
 /-- `languagePrimitives` as a program writes them. -/
 def primitiveList : String :=
@@ -155,6 +127,9 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
           else s!"This is not valid here ({(lastSegment error.code).replace "-" " "}){expected}."
     (message, definitionShape)
   let (message, hint) := match error.code with
+    | "firth.syntax.invalid-escape" =>
+        ("This escape is not one that can be written here.",
+          "A string takes the escapes `\\\\`, `\\\"`, `\\n`, `\\r` and `\\t`. A character literal takes none, since it is the `Int` of its code point: write the number, `10` for a newline, `9` for a tab and `13` for a carriage return.")
     | "firth.name.unresolved" =>
         match error.actual, error.effectInputs ++ error.effectOutputs with
         | some name, _ :: _ =>
@@ -600,6 +575,7 @@ def primitiveRoles : String → Option (List String)
   | "seq-int.at" | "seq-bool.at" => some ["the sequence", "the index"]
   | "seq-int.push" | "seq-bool.push" => some ["the sequence", "the value pushed"]
   | "text.slice" => some ["the text", "the start", "the end"]
+  | "io.write-file" => some ["the World", "the path", "the contents"]
   | _ => none
 
 /-- `primitiveRoles` for an operation as a report writes it, `` `prim seq-int.set` ``. -/
@@ -667,7 +643,7 @@ private def shortExplanation (inWord : String) (word : Option String)
           else
           s!"Push {them} ({", ".intercalate missing}) by writing the {if one then "local" else "locals"} of {if one then "that name" else "those names"}, {named}: write `{edit.replacement}` in place of `{edit.written}` {editPlace edit.line edit.column}.{outcome}"
         else
-        s!"The values {account.operation} takes are pushed before it, and {listing ((edit.written.splitOn " ").drop ((edit.written.splitOn " ").length - account.missing) |>.map (s!"`{·}`"))} {if account.missing == 1 then "is" else "are"} written after it. Write `{edit.replacement}` in place of `{edit.written}` {editPlace edit.line edit.column}.{outcome}"
+        s!"The values {account.operation} takes are pushed before it, and {listing (edit.movedValues.map (s!"`{·}`"))} {if account.missing == 1 then "is" else "are"} written after it. Write `{edit.replacement}` in place of `{edit.written}` {editPlace edit.line edit.column}.{outcome}"
     | none =>
         if account.locals.isEmpty then
           s!"Push {them} before {account.operation}, or take {if account.missing == 1 then "it" else "them"} as {if account.missing == 1 then "an input" else "inputs"} in the signature."
@@ -850,7 +826,9 @@ private def erasureExplanation (code name : String) (params : Json) : String × 
         | some word => s!" in `{word}`"
         | none => ""
       (s!"`{name}`{inWord} is given a linear value for an input that it may copy or drop.",
-        s!"A linear value must be used exactly once. Pass it to an operation that declares that input `^linear`, and give `{name}` a value it can copy.")
+        if name.startsWith "io." then
+          "The value is one that must be used exactly once, usually the `World`, in the place of another. Check the order of the values before it: an `io` primitive takes the `World` from below its other inputs."
+        else s!"A linear value must be used exactly once. Pass it to an operation that declares that input `^linear`, and give `{name}` a value it can copy.")
   | _ => ("", "")
 
 def erasureEnvelope (context : EmissionContext)
@@ -1305,6 +1283,15 @@ private def closedCallExplanation (inWord : String) (diagnostic : Firth.Elaborat
   (message, s!"A word whose effect has no row can be called only where its inputs are all that is on the stack. To call `{word}` with other values below its inputs, {declare}.{body} Otherwise, call it only where nothing is below its inputs.")
 
 open Firth.Elaborator.StackEffect in
+/-- Whether some input that takes a `World^linear` gets a `World` that is
+`^many`, comparing the two stacks position by position from the top. -/
+private def worldWithoutLinear (expected actual : List AType) : Bool :=
+  let isWorld (usage : AUsage) (type : AType) : Bool :=
+    type matches .con "World" [] _ && type.usage == usage
+  (expected.reverse.zip actual.reverse).any fun (want, got) =>
+    isWorld .linear want && isWorld .many got
+
+open Firth.Elaborator.StackEffect in
 /-- The message and hint for a quotation given to a word that declares
 another type for it. -/
 private def callbackExplanation (inWord at_ : String) (fault : CallbackFault) : String × String :=
@@ -1466,7 +1453,7 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"`if`{inWord} needs a Bool condition under its two quotations, but the stack before it is {before}.",
         "Write `condition [ then-branch ] [ else-branch ] if`, where the condition is Bool, for example from `prim <` or `prim =`.")
   | "firth.type.unknown-type", _, _ =>
-      let types := s!"The types a stack effect can declare are {listing ((sourceTypes.take 5).map (s!"`{·}`"))}, and {listing ((sourceTypes.drop 5).map (s!"`{·}`"))} for effects. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`. A word for any type binds a type variable, one capital letter with digits after it if any, as in `(forall ρ T; ρ x:T -- ρ y:T)`, and may declare `Seq T`."
+      let types := s!"The types a stack effect can declare are {listing ((sourceTypes.take 5).map (s!"`{·}`"))}, and `World`, written `World^linear`, for input and output. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`. A word for any type binds a type variable, one capital letter with digits after it if any, as in `(forall ρ T; ρ x:T -- ρ y:T)`, and may declare `Seq T`."
       let place := match diagnostic.word with
         | some word => s!" in the stack effect of `{word}`"
         | none => ""
@@ -1510,8 +1497,11 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
         s!"Define it with `: {at_} (forall ρ; ρ in:Int^many -- ρ out:Int^many) ...;` or fix the spelling. Primitives are written with `prim`: {primitiveList}.")
   | "firth.name.unknown-primitive", _, _ =>
       (s!"`{at_}`{inWord} is not a primitive.", availablePrimitives)
-  | "firth.linearity.usage-mismatch", some _, some _ =>
-      if diagnostic.subject.isSome then
+  | "firth.linearity.usage-mismatch", some want, some got =>
+      if worldWithoutLinear want.1 got.1 then
+        (s!"`{at_}`{inWord} takes a `World^linear`, but it gets a `World` declared without `^linear`.",
+          "Write `World^linear` in the word's stack effect, as in `w:World^linear`. A type with no usage is `^many`, a value that may be copied and dropped, and the `World` may not.")
+      else if diagnostic.subject.isSome then
         (s!"`{at_}`{inWord} copies or drops a value that must be used exactly once.",
           "Linear values cannot be duplicated or dropped; pass them on instead.")
       else

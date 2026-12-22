@@ -429,7 +429,7 @@ own contracts.
 | `firth.type.undetermined-type-argument` | nothing at a call says what a type variable of the word called, or of a primitive, is |
 | `firth.type.conflicting-type-argument` | two inputs of a call need different types for one type variable |
 | `firth.type.quotation-type-argument` | a call would have a quotation's type for a type variable |
-| `firth.type.non-data-type-argument` | a call would have `Handle` or `Bytes` for a type variable, or a type that makes one of the callee's no type |
+| `firth.type.non-data-type-argument` | a call would have for a type variable a type that makes one of the callee's no type, as `Text` in `Seq T` |
 | `firth.linearity.type-argument-usage` | a call would have a type for a type variable with a usage that is not its own, as `Int^linear` or a `World` that is not `linear` |
 | `firth.linearity.type-argument-copied` | a call has `World` for a type variable of a word that copies or drops the value, itself or through another word |
 | `firth.type.polymorphic-recursion` | a generic word reaches itself again at a type that grows |
@@ -461,7 +461,7 @@ never depend on hash-map iteration, source import order, or solver availability.
 
 ## 6. Conformance examples
 
-The examples use `Int^many`, `Bool^many`, a linear `Handle^linear`, and rows
+The examples use `Int^many`, `Bool^many`, a linear `World^linear`, and rows
 `r`, `s`, and `t`. Inference displays use internal row shorthand; word
 boundaries use the parenthesised surface grammar from `spec/surface/syntax.md`.
 
@@ -489,15 +489,15 @@ equation.
 
 is accepted only when the quotation's input type satisfies the `dup` premise.
 A quotation literal with only many literals is `many`. A closed quotation that
-contains `lit h` where `h` is linear is rejected by `literalUsage`.
+contains `lit w` where `w` is linear is rejected by `literalUsage`.
 
 ### 6.2 Accepted ownership transfer
 
 ```text
-r Handle^linear --quote--> r [s -> s Handle^linear]^linear
+r World^linear --quote--> r [s -> s World^linear]^linear
 ```
 
-The handle is moved into the quotation. Calling that quotation later moves it
+The `World` is moved into the quotation. Calling that quotation later moves it
 back to the execution stack. No copy occurs and `dup` or `drop` on the
 quotation is rejected.
 
@@ -511,9 +511,9 @@ transferred to it.
 ### 6.3 Rejected linearity and control cases
 
 ```text
-Handle^linear dup
-Handle^linear drop
-lit h                 where h : Handle^linear
+World^linear dup
+World^linear drop
+lit w                 where w : World^linear
 ```
 
 fail with `firth.linearity.usage-mismatch` for each structural operation and
@@ -543,7 +543,7 @@ with the declared `Int` boundary and the body obligation is discharged. The
 predicate is attached to `Spec`, not emitted into the kernel body.
 
 ```text
-(forall ρ; ρ h:Handle^linear{is-open h} -- ρ h2:Handle^linear)
+(forall ρ; ρ w:World^linear{ready w} -- ρ w2:World^linear)
 ```
 
 is rejected with `firth.refinement.linear-argument` because a predicate may

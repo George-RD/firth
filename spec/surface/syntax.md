@@ -369,8 +369,7 @@ The chosen v0.1 annotation is a parenthesised effect at the word boundary:
     quotation-type   = "[" , quotation-items , "--" , quotation-items , "]" ;
     quotation-items  = [ row-name ] , { quotation-item } ;
     quotation-item   = word-name , ":" , type , [ "^" , ( "many" | "linear" ) ] ;
-    nullary-type     = "Int" | "Bool" | "Unit" | "Text" | "World"
-                     | "Handle" | "Bytes" ;
+    nullary-type     = "Int" | "Bool" | "Unit" | "Text" | "World" ;
     type-argument    = type-name | quotation-type | "(" , type , ")" ;
 
 A type is a type name applied to its arguments, as in `Seq Int` or
@@ -401,9 +400,9 @@ call has to choose a `T` whose sequence is one. Section 3.3 of
 `spec/types/type-system.md` says what a word with type variables means.
 
 A stack effect may declare only the types a program can make a value of:
-`Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, and the effect types `World`,
-`Handle` and `Bytes` that the world primitives thread, and quotation types
-over these and over the word's type variables. A stack effect naming anything else, `Seq` with no element
+`Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, the effect type `World`,
+which the `io` primitives take and give back, and quotation types over these
+and over the word's type variables. A stack effect naming anything else, `Seq` with no element
 type, or the target spellings `SeqInt` and `SeqBool`, is refused with
 `firth.type.unknown-type` at that type (`dec.source-type-names`). So are,
 for now, applications the grammar reads but the language does not have yet,
@@ -501,7 +500,7 @@ the body must be rewritten for the names it binds (`dec.locals-input-order`).
 
 The eraser maintains a symbolic stack `S`, bottom to top. Each entry is a
 unique slot identity with its usage and type, for example
-`[a:Handle^linear, b:Bytes^linear]`. It also maintains the remaining sequence
+`[w:World^linear, t:Text^many]`. It also maintains the remaining sequence
 of body items and the number of future demands for each slot. A local name is a
 slot demand, not a kernel atom.
 
@@ -638,14 +637,14 @@ For a local permutation:
 The canonical expansion is `swap swap prim +`: the first select focuses `a`,
 the second focuses `b`, and `prim +` then consumes the top two values.
 
-Assume linear `Handle^linear`, linear `Bytes^linear`, and `prim send` with
-effect `Handle^linear Bytes^linear →`:
+`prim io.write-out` has the effect `World^linear Text^many → World^linear`:
 
-    : send-once ( forall ρ; ρ h:Handle^linear b:Bytes^linear -- ρ )
-      locals { h b } { h b prim send } ;
+    : write-once ( forall ρ; ρ w:World^linear t:Text^many -- ρ w:World^linear )
+      locals { w t } { w t prim io.write-out } ;
 
-Its local expansion is `swap swap prim send` when `send` expects `h` below `b`;
-each linear value occurs exactly once.
+Its local expansion is `swap swap prim io.write-out`; the linear value occurs
+exactly once. The `World` needs no name: `prim io.write-out` alone is the same
+word.
 Writing `1`, or any literal with a linear type, is rejected before expansion.
 
 ## 7. Machine-authorship requirements

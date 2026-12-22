@@ -105,6 +105,12 @@ private def runSyntaxMessageTests : IO Unit := do
   let pipelineContext := contextWithSource "pipeline-syntax" "main.fth"
   let agentConfig : Firth.Elaborator.PipelineConfig :=
     { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
+  -- An escape in a character literal: the hint gives the numbers to write.
+  match elaboratePipeline pipelineContext ": g ( -- n:Int ) '\\n' ;" agentConfig with
+  | .success _ => fail "an escape in a character literal was accepted"
+  | .failure envelopes =>
+      unless envelopes.any (fun envelope => ((encode envelope).splitOn "write the number, `10` for a newline, `9` for a tab").length > 1) do
+        fail s!"an escape in a character literal: {envelopes.map encode}"
   let paramsOf (envelope : Envelope) : String × String × String :=
     match Lean.Json.parse (encode envelope) with
     | .ok json =>
@@ -1025,6 +1031,45 @@ private def runClosedCalleeTests : IO Unit := do
   notClosed "a closed callee in a branch given the wrong types" "firth.type.branch-mismatch"
     ": add2 ( a:Int^many b:Int^many -- r:Int^many ) prim + ;\n: w (forall ρ; ρ x:Int^many -- ρ r:Int^many) locals { x } { true x x 0 prim < [ add2 ] [ swap drop ] if } ;\n"
 
+/-- `shortEdit` with a literal written after the call: moved only for an
+input of its type, and as it is written. -/
+private def runMovedLiteralTests : IO Unit := do
+  let pipelineContext := contextWithSource "pipeline-literal" "main.fth"
+  let agentConfig : Firth.Elaborator.PipelineConfig :=
+    { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
+  let callReport (label code source : String) (needles : List String) (absent : List String) : IO Unit := do
+    match reportsWithCode (elaboratePipeline pipelineContext source agentConfig) code with
+    | [envelope] =>
+        let emitted := encode envelope
+        for needle in needles do
+          unless emitted.contains needle do fail s!"{label}: the report does not say {needle}: {emitted}"
+        for needle in absent do
+          if emitted.contains needle then fail s!"{label}: the report says {needle}: {emitted}"
+    | envelopes => fail s!"{label}: expected one {code} diagnostic, got {envelopes.map encode}"
+  -- A sequence literal has a type, so it is moved for an input of that type
+  -- and not for another.
+  for (type, literal) in [("Int", "{ 1 2 }"), ("Bool", "{ true }")] do
+    callReport s!"a Seq {type} literal after the call" "firth.type.stack-underflow"
+      (s!": g (forall ρ; ρ n:Int xs:Seq {type} -- ρ n:Int) drop ;\n: f (forall ρ; ρ -- ρ n:Int) 3 g {literal} ;\n")
+      [s!"and `{literal}` is written after it. Write `{literal} g` in place of `g {literal}` on line 2."] []
+  -- An edit never changes a value: the spaces, the quote and the comment
+  -- marks in a literal are kept, whatever stands before it.
+  for literal in ["\"a  b\"", "\"a \\\"  b\"", "\"(*  \\\\  *)\""] do
+    callReport s!"the literal {literal} after the call" "firth.type.stack-underflow"
+      (s!": g (forall ρ; ρ n:Int t:Text -- ρ n:Int) drop ;\n: f (forall ρ; ρ -- ρ n:Int) (* \"  *) 3   g   {literal} ;\n")
+      [(Lean.Json.compress (.str s!"and `{literal}` is written after it. Write `{literal} g` in place of `g {literal}` on line 2.")).drop 1 |>.dropEnd 1 |>.toString] []
+  callReport "a quote character before a literal with two spaces" "firth.type.stack-underflow"
+    ": g (forall ρ; ρ n:Int c:Int t:Text -- ρ n:Int) drop drop ;\n: f (forall ρ; ρ -- ρ n:Int) 3 g '\"' \"a  b\" ;\n"
+    ["a  b"] ["`'\\\"' \\\"a b"]
+  -- A `\` comment between the values moved would swallow what the edit
+  -- writes after it on that line.
+  callReport "a line comment between the values after the call" "firth.type.stack-underflow"
+    ": g (forall ρ; ρ n:Int c:Int d:Int -- ρ n:Int m:Int) drop ;\n: f (forall ρ; ρ -- ρ n:Int m:Int) 3 g 1 \\ one\n  2\n;\n"
+    ["`g` in `f` takes 3 values"] ["in place of"]
+  callReport "a Seq Bool literal for a Seq Int" "firth.type.stack-underflow"
+    ": g (forall ρ; ρ n:Int xs:Seq Int -- ρ n:Int) drop ;\n: f (forall ρ; ρ -- ρ n:Int) 3 g { true } ;\n"
+    ["`g` in `f` takes 2 values"] ["in place of"]
+
 /-- Reports of a word or primitive handed values it does not take. -/
 private def runCallAccountTests : IO Unit := do
   let pipelineContext := contextWithSource "pipeline-call" "main.fth"
@@ -1932,16 +1977,16 @@ private def runSourceTypeTests : IO Unit := do
   unless gaps.1.isEmpty && gaps.2.isEmpty do
     fail s!"source types: the checker's list leaves out {gaps.1} and has {gaps.2}, which no program can make"
   -- The default pipeline's list, written out in the elaborator, is the
-  -- same; a planted list one short of `Bytes` is not.
+  -- same; a planted list one short of `World` is not.
   let sameTypes (types : List String) : Bool :=
     types.all sourceTypes.contains && sourceTypes.all types.contains
   unless sameTypes Firth.Elaborator.StackEffect.sourceTypeNames do
     fail s!"source types: the default pipeline's {Firth.Elaborator.StackEffect.sourceTypeNames} differs from {sourceTypes}"
-  if sameTypes (Firth.Elaborator.StackEffect.sourceTypeNames.erase "Bytes") then
-    fail "source types: a default list without `Bytes` was not caught"
+  if sameTypes (Firth.Elaborator.StackEffect.sourceTypeNames.erase "World") then
+    fail "source types: a default list without `World` was not caught"
   -- Planted lists: one short of a type, one with the kernel's `Unit`.
-  unless (typeListGaps (sourceTypes.erase "Handle")).1 == ["Handle"] do
-    fail "source types: a list without `Handle` was not caught"
+  unless (typeListGaps (sourceTypes.erase "World")).1 == ["World"] do
+    fail "source types: a list without `World` was not caught"
   unless (typeListGaps (sourceTypes ++ ["Unit"])).2 == ["Unit"] do
     fail "source types: a list with `Unit` was not caught"
   let pipelineContext := contextWithSource "pipeline-types" "main.fth"
@@ -2137,7 +2182,7 @@ private def runSourceTypeTests : IO Unit := do
     "`a_b` is not a name: a name cannot contain `_`." "" 1 24
   -- `todo.unknown-base-type`'s program and its three planted types, and
   -- the target spelling `SeqInt`.
-  let typeHint := "The types a stack effect can declare are `Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, and `World`, `Handle` and `Bytes` for effects. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`."
+  let typeHint := "The types a stack effect can declare are `Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, and `World`, written `World^linear`, for input and output. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`."
   expectReport "a made-up type" ": main\n  (forall ρ; ρ s:Foo^many -- ρ n:Int^many)\n  drop 0 ;"
     "firth.type.unknown-type" "`Foo` in the stack effect of `main` is not a type." typeHint 2 18
   expectReport "Seq alone" ": main\n  (forall ρ; ρ cells:Seq^many -- ρ n:Int^many)\n  drop 0 ;"
@@ -2200,10 +2245,10 @@ private def runSourceTypeTests : IO Unit := do
     "firth.syntax.unexpected-token" "Unexpected `--`, expected `)`." "" 1 25
   -- The type table and the agent's `sourceTypes` agree: the default
   -- pipeline accepts each listed type and refuses each candidate outside
-  -- the list. Planted tables, one with `Unit`, one without `Bytes` and one
+  -- the list. Planted tables, one with `Unit`, one without `World` and one
   -- whose `Seq` holds anything, are each caught.
-  let refusedCandidates := ["Unit", "Foo", "Seq", "Seq Text", "Seq World", "Seq Handle",
-    "Seq Bytes", "Seq Unit", "Seq (Seq Int)", "Seq (Seq Bool)", "Option Int", "Seq Int Bool", "SeqInt"]
+  let refusedCandidates := ["Unit", "Foo", "Seq", "Seq Text", "Seq World",
+    "Handle", "Bytes", "Seq Unit", "Seq (Seq Int)", "Seq (Seq Bool)", "Option Int", "Seq Int Bool", "SeqInt"]
   let acceptedUnder (table : String → Option Firth.Elaborator.StackEffect.TypeInfo) (type : String) : Bool :=
     let config : Firth.Elaborator.PipelineConfig :=
       { erasureEnv := Elaborate.gammaErasure,
@@ -2222,13 +2267,13 @@ private def runSourceTypeTests : IO Unit := do
     if name == "Unit" then some { arity := 0 } else Firth.Elaborator.StackEffect.sourceTypeTable name
   unless (tableGaps withUnit).2 == ["Unit"] do
     fail "source types: a table with `Unit` was not caught"
-  let withoutBytes : String → Option Firth.Elaborator.StackEffect.TypeInfo := fun name =>
-    if name == "Bytes" then none else Firth.Elaborator.StackEffect.sourceTypeTable name
-  unless (tableGaps withoutBytes).1 == ["Bytes"] do
-    fail "source types: a table without `Bytes` was not caught"
+  let withoutWorld : String → Option Firth.Elaborator.StackEffect.TypeInfo := fun name =>
+    if name == "World" then none else Firth.Elaborator.StackEffect.sourceTypeTable name
+  unless (tableGaps withoutWorld).1 == ["World"] do
+    fail "source types: a table without `World` was not caught"
   let anySeq : String → Option Firth.Elaborator.StackEffect.TypeInfo := fun name =>
     if name == "Seq" then some { arity := 1 } else Firth.Elaborator.StackEffect.sourceTypeTable name
-  unless (tableGaps anySeq).2 == ["Seq Text", "Seq World", "Seq Handle", "Seq Bytes",
+  unless (tableGaps anySeq).2 == ["Seq Text", "Seq World",
       "Seq (Seq Int)", "Seq (Seq Bool)"] do
     fail s!"source types: a table whose `Seq` holds anything was not caught: {(tableGaps anySeq).2}"
 
@@ -2568,6 +2613,80 @@ private def runInnerReachTests : IO Unit := do
   -- before the refused `if` too.
   unless "The two branches of the `if` in `run-loop` whose true branch is `[ drop maxrun ]` leave different numbers of values. The true branch takes `1` from below the `if` and leaves `maxrun`; the false branch takes `1` and the result of `prim seq-int.at` from below the `if` and leaves `1`.".contains pathValues do
     fail "short path before the refused if: the planted report does not name the path's values"
+
+/-- The I/O primitives, from their signatures to what the checker says about
+the likeliest mistakes with them. -/
+private def runWorldPrimitiveTests : IO Unit := do
+  let pipelineContext := contextWithSource "pipeline-world" "main.fth"
+  let agentConfig : Firth.Elaborator.PipelineConfig :=
+    { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
+  -- The I/O primitives' signatures, written out here. Their values differ in
+  -- usage, so these also pin the order: a scheme is bottom to top, and the
+  -- erasure's usages are top first, as `Erasure` reads them. With the usages
+  -- bottom first, no program could call one (`mixed usages` below).
+  let row : Firth.Elaborator.StackEffect.AStack := .row (.rigid "ρ")
+  let over (types : List Firth.Elaborator.StackEffect.AType) : Firth.Elaborator.StackEffect.AStack :=
+    types.foldl .snoc (.snoc row (.con "World" [] .linear))
+  for (name, input, output) in ([
+      ("io.read-line", [], [.text, .bool]), ("io.read-all", [], [.text]),
+      ("io.write-out", [.text], []), ("io.write-err", [.text], []),
+      ("io.arg-count", [], [.int]), ("io.arg", [.int], [.text, .bool]),
+      ("io.read-file", [.text], [.text, .bool]), ("io.write-file", [.text, .text], [.bool])] :
+      List (String × List Firth.Elaborator.StackEffect.AType × List Firth.Elaborator.StackEffect.AType)) do
+    expectEqual s!"{name} typing" (Elaborate.gammaTyping.primitive name)
+      (some { rowVariables := ["ρ"], input := over input, output := over output })
+    let usages (types : List Firth.Elaborator.StackEffect.AType) : List Firth.Elaborator.Usage :=
+      List.replicate types.length .many ++ [.linear]
+    expectEqual s!"{name} erasure" (Elaborate.gammaErasure.primitive name)
+      (some { input := usages input, output := usages output })
+  let mixedUsages := ": greet ( forall ρ; ρ w:World^linear name:Text -- ρ w:World^linear ok:Bool )\n  locals { w name } { w \"hi\" prim io.write-out name \"x\" prim io.write-file } ;"
+  match elaboratePipeline pipelineContext mixedUsages agentConfig with
+  | .success _ => pure ()
+  | .failure envelopes => fail s!"mixed usages: refused: {envelopes.map encode}"
+  let reversed (name : String) :=
+    (Elaborate.gammaErasure.primitive name).map fun signature =>
+      { signature with input := signature.input.reverse, output := signature.output.reverse }
+  let bottomFirst : Firth.Elaborator.EffectEnv := { primitive := reversed }
+  match elaboratePipeline pipelineContext mixedUsages { agentConfig with erasureEnv := bottomFirst } with
+  | .success _ => fail "mixed usages: the planted signatures, bottom first, were not caught"
+  | .failure _ => pure ()
+  -- What the checker says about the likeliest mistakes: a branch that leaves
+  -- the text of an unfinished read, and operands above the `World` in the
+  -- wrong place. Every output of `prim io.read-line` is told apart by type.
+  for (body, message) in [
+      ("prim io.read-line [ prim io.write-out ] [ ] if",
+        "The true branch takes the Text output of `prim io.read-line` and the World^linear output of `prim io.read-line` from below the `if` and leaves the result of `prim io.write-out`; the false branch leaves nothing."),
+      ("\"x\" swap prim io.write-out",
+        "`io.write-out` in `g` is given a linear value for an input that it may copy or drop.")] do
+    match elaboratePipeline pipelineContext s!": g ( w:World^linear -- w:World^linear ) {body} ;" agentConfig with
+    | .success _ => fail s!"{body}: accepted"
+    | .failure envelopes =>
+        unless envelopes.any (fun envelope => ((encode envelope).splitOn message).length > 1) do
+          fail s!"{body}: expected {message}, got {envelopes.map encode}"
+  -- A text in the World's place is reported at the call that gets it, not at
+  -- a later right one, with both stacks. Columns counted by hand.
+  let twoTexts := "`prim io.write-out` in `g` takes World^linear, Text, bottom to top, but here it gets"
+  for (source, column, message) in [
+      (": g ( w:World^linear -- w:World^linear ) prim io.read-all dup prim io.write-out prim io.write-out ;", 63, twoTexts),
+      (": g ( w:World^linear -- w:World^linear ) \"a\" \"b\" prim io.write-out prim io.write-out ;", 50, twoTexts),
+      (": f ( forall ρ; ρ w:World^linear t:Text -- ρ w:World^linear ) prim io.write-out ; : g ( w:World^linear -- w:World^linear ) \"a\" dup f f ;", 132, "`f` in `g` takes "),
+      -- Nothing earlier is wrong, so the call erasure refuses is the one.
+      (": g ( w:World^linear -- w:World^linear ) \"a\" swap prim io.write-out ;", 51, "an `io` primitive takes the `World` from below its other inputs"),
+      -- Inside a branch, where the read's text is still below.
+      (": g ( w:World^linear -- w:World^linear ) prim io.read-line [ \"x\" prim io.write-out prim io.write-out ] [ drop ] if ;", 66, twoTexts),
+      -- The `World`s match, and the mismatch is another value's
+      -- (CodeRabbit on #283, and one with a linear quotation).
+      (": g ( spare:World w:World^linear n:Int -- spare:World w:World^linear n:Int^linear ) ;", 5, "leaves World World^linear Int, and one of these must be used exactly once"),
+      (": g ( spare:World w:World^linear f:[ x:Int -- x:Int ] -- spare:World w:World^linear f:[ x:Int -- x:Int ]^linear ) ;", 5, "leaves World World^linear [ Int -- Int ], and one of these must be used exactly once"),
+      -- `World` alone is `^many`.
+      (": g ( w:World -- w:World ) \"a\" prim io.write-out ;", 32, "Write `World^linear` in the word's stack effect")] do
+    match elaboratePipeline pipelineContext source agentConfig with
+    | .success _ => fail s!"{source}: accepted"
+    | .failure envelopes =>
+        let place := "\"range\":{\"start\":{\"line\":1,\"column\":" ++ toString column ++ "}"
+        unless envelopes.any (fun envelope => ((encode envelope).splitOn message).length > 1 &&
+            ((encode envelope).splitOn place).length > 1) do
+          fail s!"{source}: expected {message} at column {column}, got {envelopes.map encode}"
 
 private def runMessageTests : IO Unit := do
   runSyntaxMessageTests
@@ -3295,24 +3414,29 @@ def runElaboratorDiagnosticTests : IO Unit := do
           | .failure _ => fail s!"branch pushed the first operands: the program following the hint (`{name}` after `1`) is refused"
       | [] => fail s!"branch pushed the first operands: the hint names no last input: {emitted}"
   | _ => fail "branch pushed the first operands: expected one diagnostic"
-  -- Types are compared with their usage, a word's as a primitive's: `w`
-  -- and `h` are the linear World and Handle `prim send` takes first, so
-  -- the missing Bytes goes after them (Codex on #166).
-  branchReport "send short of its Bytes" ": g ( forall ρ; ρ w:World^linear h:Handle^linear b:Bool^many -- ρ w:World^linear ) locals { w h b } { b [ w h prim send ] [ 0 ] if } ;"
-    ["The branch already pushes `w` and `h`, in the place of the first 2 (World^linear, Handle^linear): keep each where it has that type and replace it where it does not. Then push the last one (Bytes^linear) after them"]
-  -- Declared `^many`, they are not what `prim send` takes, so the hint names
-  -- no side: an edit that keeps them is refused for linearity (review of
+  -- Types are compared with their usage: `w` is the linear World `p` takes
+  -- first, so the missing Text goes after it (Codex on #166).
+  branchReport "a word short of its Text" ": p ( forall ρ; ρ w:World^linear t:Text^linear -- ρ w:World^linear ) p ;\n: g ( forall ρ; ρ w:World^linear b:Bool^many -- ρ w:World^linear ) locals { w b } { b [ w p ] [ 0 ] if } ;"
+    ["The branch already pushes `w`, in the place of the first one (w:World^linear): keep it where it has that type and replace it where it does not. Then push the last one (t:Text^linear) after it"]
+  -- Where the missing value is `^many`, the linear `w` would be in its place,
+  -- which erasure refuses first. The report is of the value missing.
+  match reportsWithCode (elaboratePipeline pipelineContext ": g ( forall ρ; ρ w:World^linear b:Bool^many -- ρ w:World^linear ) locals { w b } { b [ w prim io.write-out ] [ 0 ] if } ;" agentConfig) "firth.type.stack-underflow" with
+  | [envelope] => unless (encode envelope).contains "takes 2 values (World^linear, Text), bottom to top, but only 1 value is on the stack before it: `w` (World^linear)." do
+      fail s!"io.write-out short of its Text: {encode envelope}"
+  | envelopes => fail s!"io.write-out short of its Text: expected one report, got {envelopes.length}"
+  -- Declared `^many`, it is not what `prim io.write-out` takes, so the hint
+  -- names no side: an edit that keeps it is refused for linearity (review of
   -- #166).
-  branchReport "send given many-use values" ": g ( forall ρ; ρ w:World^many h:Handle^many b:Bool^many -- ρ w:World^linear ) locals { w h b } { b [ w h prim send ] [ 0 ] if } ;"
-    ["The branch already pushes `w` and `h`: keep each in its place where it is one of these and replace it where it is not, and push the other one in its place"]
-  -- The checker's types below the `if` keep their usage too: `prim send`,
-  -- or a word that takes the same values, gets the World, Handle and Bytes
-  -- it declares, so it is not blamed for the later `prim not` on the Int
-  -- (Codex on #166); given the Handle and World swapped, it is.
-  let putWord := ": put ( forall ρ; ρ w:World^linear h:Handle^linear x:Bytes^linear -- ρ w:World^linear ) prim send ;\n\n"
+  branchReport "io.write-out given a many-use World" ": g ( forall ρ; ρ w:World^many b:Bool^many -- ρ w:World^linear ) locals { w b } { b [ w prim io.write-out ] [ 0 ] if } ;"
+    ["The branch already pushes `w`: keep it in its place where it is one of these"]
+  -- The checker's types below the `if` keep their usage too:
+  -- `prim io.write-out`, or a word that takes the same values, gets the
+  -- World and Text it declares, so it is not blamed for the later `prim not` on the Int
+  -- (Codex on #166); given the World and Text swapped, it is.
+  let putWord := ": put ( forall ρ; ρ w:World^linear x:Text -- ρ w:World^linear ) prim io.write-out ;\n\n"
   for (label, source, operation) in [
-      ("send then not", ": g ( forall ρ; ρ n:Int^many w:World^linear h:Handle^linear x:Bytes^linear b:Bool^many -- ρ n:Int^many w:World^linear ) [ prim send swap prim not swap ] [ prim send ] if ;", "`prim send` takes"),
-      ("word taking linear values, then not", putWord ++ ": g ( forall ρ; ρ n:Int^many w:World^linear h:Handle^linear x:Bytes^linear b:Bool^many -- ρ n:Int^many w:World^linear ) [ put swap prim not swap ] [ put ] if ;", "`put` takes")] do
+      ("io.write-out then not", ": g ( forall ρ; ρ n:Int^many w:World^linear x:Text b:Bool^many -- ρ n:Int^many w:World^linear ) [ prim io.write-out swap prim not swap ] [ prim io.write-out ] if ;", "`prim io.write-out` takes"),
+      ("word taking linear values, then not", putWord ++ ": g ( forall ρ; ρ n:Int^many w:World^linear x:Text b:Bool^many -- ρ n:Int^many w:World^linear ) [ put swap prim not swap ] [ put ] if ;", "`put` takes")] do
     match elaboratePipeline pipelineContext source agentConfig with
     | .failure [envelope] =>
         let emitted := encode envelope
@@ -3321,8 +3445,8 @@ def runElaboratorDiagnosticTests : IO Unit := do
         if (emitted.splitOn "cannot run on the stack it is given").length == 1 then
           fail s!"{label}: expected the checker's account: {emitted}"
     | _ => fail s!"{label}: expected one diagnostic"
-  branchReport "send given swapped operands" ": g ( forall ρ; ρ h:Handle^linear w:World^linear x:Bytes^linear b:Bool^many -- ρ w:World^linear ) [ prim send ] [ [ swap ] dip prim send ] if ;"
-    ["`prim send` takes 3 values (World^linear, Handle^linear, Bytes^linear, bottom to top). It gets, bottom to top, the input `h` from below the `if`, the input `w` from below the `if` and the input `x` from below the `if`."]
+  branchReport "io.write-out given swapped operands" ": g ( forall ρ; ρ x:Text w:World^linear b:Bool^many -- ρ w:World^linear ) [ prim io.write-out ] [ swap prim io.write-out ] if ;"
+    ["`prim io.write-out` takes 2 values (World^linear, Text, bottom to top). It gets, bottom to top, the input `x` from below the `if` and the input `w` from below the `if`."]
   -- Where the pushed values fit the inputs in more than one way, the hint
   -- names no side: Haiku's histogram answer at c6a964a (haiku-firth-2,
   -- solutions-1) pushes `0 xs idx` for `count-value (cnt xs idx v)`, which
@@ -3567,7 +3691,8 @@ def runElaboratorDiagnosticTests : IO Unit := do
     "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set",
     "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set",
     "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes",
-    "text.from-bytes", "send"]
+    "text.from-bytes", "io.read-line", "io.read-all", "io.write-out", "io.write-err",
+    "io.arg-count", "io.arg", "io.read-file", "io.write-file"]
   -- The list is the checker's: each name has a signature in the agent Gamma,
   -- which refuses a name that is not a primitive.
   for name in everyPrimitive do
@@ -3577,19 +3702,6 @@ def runElaboratorDiagnosticTests : IO Unit := do
     fail "the agent Gamma gave `prim nope` a signature"
   if (Elaborate.gammaErasure.primitive "nope").isSome then
     fail "the agent erasure Gamma gave `prim nope` a signature"
-  -- The World primitives come from `worldPrimitiveSchemes` alone. Their
-  -- signatures are written out here, not read from that table, so a scheme
-  -- that drifts, or an erasure signature that disagrees with its typing,
-  -- fails.
-  expectEqual "world primitives" worldPrimitives ["send"]
-  let row : Firth.Elaborator.StackEffect.AStack := .row (.rigid "ρ")
-  expectEqual "send typing" (Elaborate.gammaTyping.primitive "send")
-    (some { rowVariables := ["ρ"]
-            input := .snoc (.snoc (.snoc row (.con "World" [] .linear))
-              (.con "Handle" [] .linear)) (.con "Bytes" [] .linear)
-            output := .snoc row (.con "World" [] .linear) })
-  expectEqual "send erasure" (Elaborate.gammaErasure.primitive "send")
-    (some { input := [.linear, .linear, .linear], output := [.linear] })
   let listsEvery (label emitted : String) : IO Unit := do
     for name in everyPrimitive do
       unless emitted.contains s!"`prim {name}`" do
@@ -3616,9 +3728,11 @@ def runElaboratorDiagnosticTests : IO Unit := do
   runClosedCalleeTests
   runDeclaredInputsTests
   runCallAccountTests
+  runMovedLiteralTests
   runExtraValueTests
   runPrimitiveRolesTests
   runSourceTypeTests
+  runWorldPrimitiveTests
   runEveryErrorTests
   runMessageTests
   runAssumesTests

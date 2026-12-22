@@ -1032,8 +1032,8 @@ partial def admittedType (table : String → Option TypeInfo) : AType → Bool
 /-- What is wrong with calling `callee`, whose scheme is `scheme`, at
 `types`, before anything is known of its body. `none` when nothing is, or
 nothing yet, since a type still has a variable of the caller's. A type may be
-one of data or the world, with the usage such values have by themselves; the
-other effect types and quotations are refused (`dec.generic-words`). -/
+one of data or the world, with the usage such values have by themselves; a
+quotation is refused (`dec.generic-words`). -/
 def argumentFault (env : Env) (callee : String) (scheme : Scheme) (types : List (String × AType)) :
     Option TypeArgumentFault :=
   let own := types.findSome? fun (name, type) =>
@@ -1043,7 +1043,7 @@ def argumentFault (env : Env) (callee : String) (scheme : Scheme) (types : List 
     | .quotation .. => fault .quotation
     | .con name _ usage =>
         if type.isUnsolved then fault .undetermined none
-        else if ["Handle", "Bytes"].contains name || env.typeInfo.any (!admittedType · type) then
+        else if env.typeInfo.any (!admittedType · type) then
           fault (.notData type)
         else if (usage == .many || usage == .linear) && usage != ownUsage name then fault .usage
         else none
@@ -1214,21 +1214,21 @@ where
 
 /-- The types a source stack effect may declare (`dec.source-type-names`),
 written as the source writes them: `Int`, `Bool`, `Seq Int`, `Seq Bool` and
-`Text`, which literals and primitives give, and `World`, `Handle` and
-`Bytes`, which the world primitives thread. For display; `sourceTypeTable`
-is what the checker reads. The agent's `sourceTypes` derives the same list
-from the primitives' schemes, and its tests check that both this list and
-the table agree with it. -/
+`Text`, which literals and primitives give, and `World`, which the I/O
+primitives take and give back. For display; `sourceTypeTable`
+is what the checker reads. The agent's `sourceTypes` is the same list,
+and its tests check that this list, the table and the primitives' types agree
+with it. -/
 def sourceTypeNames : List String :=
-  ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "World", "Handle", "Bytes"]
+  ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "World"]
 
 /-- The type constructors a source stack effect may write, which give
-exactly the types `sourceTypeNames` lists: `Int`, `Bool`, `Text`, `World`,
-`Handle` and `Bytes`, which take no arguments, and `Seq`, which takes one,
+exactly the types `sourceTypeNames` lists: `Int`, `Bool`, `Text` and
+`World`, which take no arguments, and `Seq`, which takes one,
 `Int`, `Bool` or a type variable, which a call then holds to those two
 (`argumentFault`). The kernel's `Unit` is not one (`dec.source-type-names`). -/
 def sourceTypeTable : String → Option TypeInfo
-  | "Int" | "Bool" | "Text" | "World" | "Handle" | "Bytes" => some { arity := 0 }
+  | "Int" | "Bool" | "Text" | "World" => some { arity := 0 }
   | "Seq" => some {
       arity := 1
       admits := fun

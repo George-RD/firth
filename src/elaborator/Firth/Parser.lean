@@ -442,7 +442,7 @@ private def parseRefinement (p : Parser) (opening : Token) : Except ParseError (
 /-- The types that take no arguments; a type variable takes none either. A capitalised name after one of them
 is the next stack item, so `( a:Int Bool -- )` is still an unnamed `Bool`. -/
 private def nullaryTypes : List String :=
-  ["Int", "Bool", "Unit", "Text", "World", "Handle", "Bytes"]
+  ["Int", "Bool", "Unit", "Text", "World"]
 
 /-- Whether the token at `p` starts a type argument: a `(`, a `[`, which
 starts a quotation type, or a capitalised name not followed by `:`, which would make it the next item's label. Any
@@ -567,8 +567,7 @@ mutual
       else match takeSymbol q ":" with
         | .ok after => .ok (name, span, after)
         | .error e =>
-            if ["Int", "Bool", "Seq", "Text", "World", "Handle", "Bytes"].contains name ||
-                isTypeVariable name then
+            if ["Int", "Bool", "Seq", "Text", "World"].contains name || isTypeVariable name then
               let tree : TypeTree := match name, current q with
                 | "Seq", some t => match t.kind with
                   | .identifier elem =>

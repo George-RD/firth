@@ -1,0 +1,18 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Counted by hand.",
+  "source": "wc.firth",
+  "cases": [
+    {"name": "hello", "world": {"stdin": "hello\n"}, "expect_world": {"stdout": "1 1 6\n", "stdin_rest": ""}},
+    {"name": "no input", "world": {}, "expect_world": {"stdout": "0 0 0\n"}},
+    {"name": "a last line without a newline", "world": {"stdin": "a b\nc"}, "expect_world": {"stdout": "1 3 5\n", "stdin_rest": ""}},
+    {"name": "runs of white space", "world": {"stdin": " \t x  yy\r\n\n"}, "expect_world": {"stdout": "2 2 11\n", "stdin_rest": ""}},
+    {"name": "bytes, not characters", "world": {"stdin": "é\n"}, "expect_world": {"stdout": "1 1 3\n", "stdin_rest": ""}},
+    {"name": "one file has no total", "world": {"args": ["f"], "stdin": "not read", "files": [{"name": "f", "contents": "a\nb\n"}]},
+     "expect_world": {"stdout": "2 2 4 f\n"}},
+    {"name": "two files", "world": {"args": ["f", "g"], "files": [{"name": "f", "contents": "a b\n"}, {"name": "g", "contents": "c\nd e\n"}]},
+     "expect_world": {"stdout": "1 2 4 f\n2 3 6 g\n3 5 10 total\n"}},
+    {"name": "a missing file among others", "world": {"args": ["f", "nope", "f"], "files": [{"name": "f", "contents": "x\n"}]},
+     "expect_world": {"stdout": "1 1 2 f\n1 1 2 f\n2 2 4 total\n", "stderr": "wc: cannot read nope\n", "status": 1}}
+  ]
+}

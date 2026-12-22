@@ -73,7 +73,7 @@ firth run add.firth --entry main
 ```
 
 `check` checks every definition and then compiles every word, so a word the
-portable compiler cannot lower (such as one using `prim send`) is refused by
+portable compiler cannot lower (such as one with an integer past 64 bits) is refused by
 `check` too. A checker error is printed on stdout with the file, line and
 column, the source line with a caret under the error, the message, the hint
 and the diagnostic code, and its word, expected and actual stack where it has
@@ -254,7 +254,8 @@ and `comment`. Paths are relative to the case file, never absolute.
 Each case has `entry`, `stack` (the starting stack, bottom to top), an
 optional `name`, `source` and `fuel` (default 100,000, at most 1,000,000),
 and exactly one expected outcome. A case without a `name` is named by its
-source, entry and stack, with its index added when that name is already
+source path, entry and printed stack (or `world`), at most 256 characters of
+each, with its index added when that name is already
 taken, by another case's `name` or by an earlier unnamed case; a `name`
 given twice in one file makes the file malformed. Names,
 entries, sources and expected codes are non-empty strings with no control
@@ -276,6 +277,8 @@ escape (it names no bytes), and a file over 1 MiB make the case file
 malformed: `firth test` exits 64 and runs nothing. A case that is well formed but does not fit its program (an
 unknown entry, a stack of the wrong type for the entry) is a failed case,
 exit 66.
+A case for a program, which has a `world` in place of a `stack`, is described
+under "Programs with input and output" below.
 `examples/programs/cases.json` is a case file for every example program
 there. The earlier `firth.tests.v1` suites (with `expected_stack`) are read
 too.
@@ -305,6 +308,85 @@ per case and a summary, and reports three kinds of failure apart:
 A failure does not skip later cases. A passing case does not prove a source
 contract or establish compiler correctness.
 
+## Programs with input and output
+
+A program is a word that takes the `World` and gives it back: its type is
+`( World^linear -- World^linear )`, or `( World^linear -- World^linear Int )`
+to return an exit status from 0 to 63. This one is
+`examples/io/line-count.firth` without its comments:
+
+```firth
+import "decimal.firth";
+
+: main
+  (w:World^linear -- w:World^linear)
+  0 count-lines decimal.show "\n" prim text.concat prim io.write-out;
+
+: count-lines
+  (forall ρ; ρ w:World^linear seen:Int -- ρ w:World^linear lines:Int)
+  locals { seen }
+  { prim io.read-line
+    [ drop seen 1 prim + count-lines ]
+    [ drop seen ] if };
+```
+
+The `World` stays on the stack, below the values each primitive takes and
+returns, and is never named (`docs/firth-agent-guide.md` section 8.3 lists the
+eight `prim io.*` primitives). Naming it and using it inside a quotation run
+by `call` or `dip`, or an explicit `quote`, would also leave the program
+outside the compiler theorem (`todo.compiler-linear-captures`); an `if` branch
+or a recursive body takes it from the stack and is covered, unless it quotes
+it there. Run the program like any other command:
+
+```sh
+echo hello | firth run examples/io/wc.firth
+firth run examples/io/copy.firth -- from.txt to.txt
+```
+
+`firth run` runs `main` unless `--entry` names another program, passes what
+follows `--` as the arguments, and exits with the program's status. The
+program has this command's own standard input, output and error. There is no
+time limit, and no step limit unless `--fuel` gives one. If `firth` is killed,
+the program is killed with it. It has no `--stack`.
+Arguments are passed as UTF-8, so a byte in one that is not becomes U+FFFD.
+When the program stops with a fault, what it wrote stays written, and one line
+on standard error names the fault and the compiled word and instruction where
+it happened, for example `firth: primitive-fault at main@4`. A write to a
+closed standard output is not a fault: the program stops with status 141 and no
+such line.
+
+A case gives a program its input and states everything it must leave:
+
+```json
+{
+  "schema": "firth.cases.v1",
+  "source": "copy.firth",
+  "cases": [
+    {"name": "copies the bytes",
+     "world": {"args": ["a", "b"], "files": [{"name": "a", "contents": "x\n"}]},
+     "expect_world": {"files": [{"name": "a", "contents": "x\n"},
+                                {"name": "b", "contents": "x\n"}]}}
+  ]
+}
+```
+
+`world` has `stdin`, `args` and `files`, each empty when left out. `files` is
+an array in bytewise order of the names. A file has `contents`, or
+`"unreadable": true`, and `"writable": false` when it cannot be written. Any
+of these texts is a string, or `{"bytes": [...]}` when it is not UTF-8.
+`entry` is `main` when left out. No real file or stream is touched.
+
+`expect_world` has `stdout`, `stderr`, `status`, `files` and `stdin_rest`, the
+input the program did not read. A member left out is what a program that does
+nothing leaves: no output, status 0, the files as they were, and all of the
+input unread. So a program that reads its input needs a `stdin_rest`, usually
+`""`. `expect_trap` may stand alone or with an `expect_world` (without a
+`status`) for what was written before the fault. Without one, what the program
+wrote before the fault is not checked, and the case's `ok` line shows it.
+`expect_error` stands alone.
+The three executors must agree on the state they leave, byte for byte, as well
+as on the stack, the fault and the cost.
+
 ## Errors and finite execution
 
 `firth` exits with one of these statuses. Do not interpret a missing result
@@ -313,19 +395,19 @@ as success.
 | Status | Meaning |
 | --- | --- |
 | 0 | accepted; the run finished; every case passed |
-| 64 | usage: bad arguments, an unknown entry word, a starting stack of the wrong form or type, or a malformed case file (nothing runs) |
+| 1 to 63 | `run`: the status the program returned |
+| 64 | usage: bad arguments, an unknown entry word, an entry that takes the `World` but is not a program, a starting stack of the wrong form or type, or a malformed case file (nothing runs) |
 | 65 | the checker or the compiler refused the program |
 | 66 | `test`: a case failed, including an invalid case (an unknown entry or a stack of the wrong type for it) and fuel that ran out |
 | 67 | `test`: the executors disagreed on a case |
 | 69 | tool failure: a file or case file could not be read, the VM is missing or failed (its message is shown after `firth-vm:`), did not answer within 60 seconds or gave an answer or error output over 64 MiB, no temporary directory could be made, an executor's answer was malformed, a run the comparison cannot judge, or an internal error |
-| 70 | `run`: the program trapped, or reached a limit (the `--fuel` step limit, or the VM's frame or stack budget) |
+| 70 | `run`: the program trapped, reached a limit (the `--fuel` step limit, or the VM's frame or stack budget) or returned a status outside 0 to 63 |
+| 74 | `run`: a host error: standard input, output or error, or memory, failed under a program |
 | 141 | a write to standard output failed because it was closed, for example when the output is piped into `head`; a command that writes nothing there, such as a `run` that traps, keeps its own status |
 
 For `test`, when several apply, the highest of 69, 67 and 66 is returned. A
 failure to write to standard error is ignored, and the command's own status
-stands. 1 to 63 and 74 are reserved for programs that take the world, which
-`firth` cannot run yet: there 1 to 63 will be the status the program
-returned and 74 a host error. Nothing produces them today.
+stands. When signal n kills the VM under a program, the status is 128+n.
 
 ```sh
 # Wrong input type: this must fail (status 64), not coerce true to 1.
@@ -335,12 +417,13 @@ firth run examples/mvp/double.firth --entry main --stack '[true]'
 firth run examples/mvp/double.firth --entry missing --stack '[21]'
 ```
 
-`run` runs the VM only. It prints the final stack on stdout, and a refusal,
+`run` runs the VM only. For a word that is not a program, it prints the final stack on stdout, and a refusal,
 a trap or an error on stderr. It checks the VM's answer before using it: a
 `stack` on every answer, holding portable values (on a trap, a quotation is
-shown as `"<quotation>"`), `trap` null on success and a fault name on a trap,
-and a pure world observation (no program can run an effect yet: the compiler
-refuses `prim send`). Anything else is a tool failure. The VM runs in its own
+shown as `"<quotation>"`), and `trap` null on success and a fault name on a
+trap. Anything else is a tool failure. A program's VM runs instead on `firth`'s own
+streams and in its process group, with no time limit, and is killed if `firth`
+is; starting it also takes `mkfifo`. For any other word the VM runs in its own
 process group, reading its request from a file and writing its answer and
 errors to files in a fresh directory under `$TMPDIR` (else `$TMP`, `$TEMP`
 or `/tmp`), so a process it leaves behind cannot hold up `firth` by keeping
@@ -360,7 +443,8 @@ swaps in after that check is beyond what `firth` guards against.
 does not grow with the number of steps; it still holds the final stack,
 which can be large (summing a 2,000-element sequence, 64,023 steps, gives an
 answer of 527 bytes). `--fuel` is its step limit: an integer (digits only)
-from 0 to 1,000,000, default 100,000, so every run is bounded in steps. The
+from 0 to 1,000,000, default 100,000, so a run on a stack is bounded in steps. A program has no
+step limit unless `--fuel` gives one ("Programs with input and output"). The
 production executor also stops a run at 2^20 frames or 2^22 stack values.
 A run that reaches any of these limits exits 70, naming the limit and
 showing the stack before the step that would have passed it. Memory is not
@@ -431,9 +515,9 @@ execution-trace equivalence.
 | Words over any type | Type variables in the `forall`, `(forall ρ T U; ...)`, chosen at each call from the values given; one compiled word for each choice a program uses. A type variable stands for `Int`, `Bool`, `Text`, `Seq Int`, `Seq Bool` or `World`. `Seq T` is for elements `Int` and `Bool`, and no primitive works on every sequence | `generic.firth` cases, whose `map`, `fold` and `filter` come from `generic-seqs.firth`; the ten `refused/generic-*.firth`; `FirthGenericTest.lean` |
 | Quotations as external inputs/results | Explicitly rejected; returned bodies and captures do not yet have a shared comparison format | `test_portable_observations.py` (`test_quotation_results_are_explicitly_unsupported`); a quotation-shaped input in `test_firth_run.py` |
 | Text and characters | `Text`, a sequence of bytes, written `"héllo"` (its UTF-8 bytes, six here; escapes `\\ \" \n \r \t`). `prim text.at` reads a byte, 0 to 255; `text.at` out of range, `text.slice` unless `0 <= start <= end <= length`, and `text.from-bytes` on an element outside 0 to 255 trap with `primitive-fault` on both hosts. `'a'` is the `Int` of its code point (97); only an ASCII character is one byte. Each text primitive costs one step, whatever the length | `text.firth` cases (each primitive, each fault, `count-spaces`, `reverse`), `text-literal.firth`, `char-literal.firth`, `refused/text-plus.firth`; `tests_text.rs`; the text section of `FirthLogicTest.lean` and the text examples in `TargetSemanticsExamples.lean` |
-| `send`, file/network I/O, external resources | Not implemented by this portable execution path | `refused/send.firth` |
+| Input and output | Standard input, output and error, arguments and whole files, through the linear `World` and the `prim io.*` primitives (see "Programs with input and output"). No network, directories, clock or appending to a file | `examples/io/*.cases.json`; `refused/drop-world.firth`, `refused/dup-world.firth`; `firthCliTest`; `FirthWorldTest.lean`; `tests_host_real.rs` and `tests/exec.rs` for real files and streams |
 | Source refinement annotations `{...}` | Rejected with `firth.refinement.unsupported-source` until source predicates and bodies are translated and checked, even when the annotation happens to be true | `check_trust_boundaries.py` (`firth.refinement.unsupported-source`); `FirthPipelineTest.lean` (code, span and word of the refusal) |
-| Linear effects and pushed linear quotation values | Not supported by the portable compiler; unsupported ownership is rejected rather than erased | `check_compiler_admission.py` (linear kernel cases and a forged linear quotation push) |
+| Linear values | The `World`, and a quotation that captured it, which a word may take as a `^linear` input. The compiler theorem does not cover a run that captures the `World` (`todo.compiler-linear-captures`). Pushed linear quotation values in kernel input are not supported, and are rejected rather than erased | `underline.firth` cases in `examples/io/`; `check_compiler_admission.py` (linear kernel cases and a forged linear quotation push) |
 | Multi-file programs | `import "path.firth";` first in a file, then `export name ...;` to offer words; paths are relative to the importing file and stay inside the source root; an importer sees the exported words of its direct imports only; one program is one dictionary, so two files defining one name are refused; files load imports first, the root last, and cycles are refused | `FirthImportsTest.lean` (load order, a known-bad program for each import refusal, the loader's source-root refusals, the compiler's binding of imported files); `examples/inventory/policy_change.py` (both clients import `allocator.firth`); `test_firth_run.py` (`test_a_suite_source_resolves_its_imports_under_the_given_root`); `test_mvp_agent_gate.py` (`test_rebuild_passes_imported_files_to_elaborate_and_compile`) |
 | Core vocabulary | `stdlib/core.firth` exports its words (`export core.identity ...`); a program imports it by a relative path and then writes `use core;`. It is not automatically imported. `core.min-int` and `core.max-int` leave the smaller and the larger of two integers | `core.min-int` and `core.max-int` cases in `cases.json`, with contracts proved in `src/proofs/Stdlib/Core.lean`; `FirthPipelineTest.lean` (elaborates `stdlib/core.firth` and checks each word's lowered body); `refused/core-not-imported.firth`; the `use` and `use as` cases in `FirthImportsTest.lean` import a vocabulary of the same shape, not `stdlib/core.firth` itself |
 | General-purpose standard library, package manager, editor language server | Future work | Not applicable: nothing is offered |
@@ -445,10 +529,6 @@ are run on both hosts by `examples/programs/check_programs.py`; those under
 `expect_error` field. The Python checks are in `tools/loop/`, the Lean tests
 in `src/`, and the Rust tests in `src/runtime/vm/`. A row's checks cover what
 the row promises or refuses; they are tests, not proofs.
-
-In particular, the `send-once` example in the frozen agent guide describes the
-intended linear-effect surface, not an executable network operation available
-through `firth`. An unsupported primitive must be rejected by compilation.
 
 ## Source guarantees are not inferred from syntax
 
@@ -477,7 +557,8 @@ agreed`). A program whose intermediate stacks hold quotations is labelled
 claim of agreement. It does **not** compare residual programs or frames
 across hosts, establish arbitrary effect agreement, a universal
 compiler-correctness theorem or the business intent of the application.
-Non-pure world observations are refused.
+For a `world` case it also compares what the three executors left: the output,
+the files, the unread input and the arguments, byte for byte.
 
 The low-level JSON adapters are internal pipeline boundaries. A string such
 as `"checking_state":"checked"` is not an externally authenticated proof.
