@@ -251,15 +251,16 @@ and the target semantics, which check their fuel before they validate an
 instruction. A finished program needs none. -/
 private def execute (request : Request) : Execution :=
   let rec go (fuel : Nat) (config : Config) (trace : List TraceEntry) (steps cost : Nat) : Execution :=
-    let exhausted : Execution :=
+    -- A function, so that the trace is reversed once, when the run ends.
+    let exhausted (_ : Unit) : Execution :=
       { status := "trap", trap := some "fuel-exhausted", config, trace := trace.reverse, steps, cost }
     match step request.gamma request.dictionary defaultCosts config with
     | .terminal final => { status := "success", trap := none, config := final, trace := trace.reverse, steps, cost }
     | .stuck final => match fuel with
-      | 0 => exhausted
+      | 0 => exhausted ()
       | _ + 1 => { status := "trap", trap := some (trap request.gamma request.dictionary final), config := final, trace := trace.reverse, steps, cost }
     | .stepped next charge => match fuel with
-      | 0 => exhausted
+      | 0 => exhausted ()
       | fuel + 1 =>
         let trace := if steps < traceLimit then { config, cost := charge } :: trace else trace
         go fuel next trace (steps + 1) (cost + charge)
