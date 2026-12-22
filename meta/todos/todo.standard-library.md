@@ -21,7 +21,13 @@ proved words.
     otherwise a filed gap;
   - booleans: and, or, not as words; equality on `Bool`;
   - text: split on a byte, join, trim, starts-with, find, decimal to integer
-    and integer to decimal, lines;
+    and integer to decimal, lines; where a byte or a text first occurs
+    in a text, and that it does not; whether a byte is one of a given set; a way
+    to build a text from several parts, integers among them, without a
+    `prim text.concat` after each;
+  - bytes: digit, letter and white space, a range test, and names for the bytes
+    that no character literal can show (tab, newline, carriage return);
+  - checked arithmetic (`todo.checked-arithmetic`);
   - `Option T` and `Result T E` with their combinators;
   - a map from keys to values over `Int` and `Text` keys, with insert,
     lookup, remove and an ordered walk, and a stated cost for each.
@@ -38,7 +44,14 @@ proved words.
 - Integer to decimal and back exist as `decimal.show` and `decimal.parse` in
   `examples/io/decimal.firth`, with cases at both ends of the range; they move
   here once a program can import the library from where it is
-  (`todo.library-search-path`).
+  (`todo.library-search-path`). The contract to keep for now is not that one
+  but the one in `examples/tools/calc/lib/decimal.firth`:
+  `decimal.parse ( t:Text -- value:Int number:Bool fits:Bool )`, where `number`
+  is false for a text that is not a number and `fits` is false for a number
+  that no `Int` can hold. `calc` reports the second as `number too large`, and
+  the single flag of `examples/io/decimal.firth` cannot tell the two apart. The
+  two flags should become a `Result` with those two errors once declared data
+  lands (`todo.data-declarations-and-match`).
 - Every missing primitive found while writing it is a todo, not a
   workaround.
 
@@ -51,4 +64,8 @@ proved words.
 the criterion that programs use the library also needs `todo.real-programs`,
 whose programs need `todo.world-io`. Gaps reported by
 S7 authors (`todo.harder-tier-sequence-gaps`, `eval/s7/README.md`): slice,
-concat, min, max, abs, Bool equality, short-circuit and/or.
+concat, min, max, abs, Bool equality, short-circuit and/or. `calc` had to
+write its own table from names to integers, byte classes, decimal text and
+checked arithmetic (`examples/tools/calc/lib/`); its table is a candidate for
+the map, and its search of a set of bytes one at a time was slow enough to be
+replaced by ranges.

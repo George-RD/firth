@@ -66,8 +66,10 @@ ordinary word. Proof records, exports and reports have to name those words.
 
    where a declared name is an ASCII letter, then letters, digits, `-`, `?`,
    `!` and `.`, and is none of `Int`, `Bool`, `Unit`, `Text`, `Seq` and
-   `World`. This is the spelling of a type in a primitive's key too, so one
-   function writes both. There are no spaces, the types first in the order of the `forall`, then one
+   `World`. These are all the types the language itself has, since
+   `dec.io-from-source` removed `Handle` and `Bytes`. This is
+   the spelling of a type in a primitive's key too, so one function writes
+   both. There are no spaces, the types first in the order of the `forall`, then one
    usage for each `^linear` quotation input, bottom to top: `map[Int,Bool]`,
    `apply[Int,Int,^many]`. No source word can have such a name. Reports name
    the word as the source has it, and an instance only beside it. The export

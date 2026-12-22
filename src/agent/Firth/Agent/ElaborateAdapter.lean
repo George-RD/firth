@@ -357,8 +357,11 @@ private def spansJson (program : KernelProgram) : String :=
 warning names that file's path, as a diagnostic does. -/
 private def warningsJson (source : Source) (word : CheckedWord) : List String :=
   word.warnings.map fun warning =>
-    obj [("word", quote word.name), ("code", quote warning.code),
-         ("source_path", quote source.path), ("range", spanJson warning.span)]
+    obj <| [("word", quote word.name), ("code", quote warning.code),
+         ("source_path", quote source.path), ("range", spanJson warning.span)] ++
+      -- For a local that hides a word: the word, and where it is defined.
+      (warning.hides.map fun hides => ("hides", obj [("local", quote hides.localName), ("word", quote hides.word),
+        ("source_path", quote (hides.source.getD source.path)), ("line", toString hides.line)])).toList
 
 /-- Renders a successful elaboration.
 

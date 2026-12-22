@@ -1,0 +1,2 @@
+import "lib.firth";
+: a (forall ρ; ρ x:Int -- ρ r:Int) locals { kind } { kind };

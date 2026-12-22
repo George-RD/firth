@@ -384,6 +384,33 @@ private def runGenericMessageTests : IO Unit := do
     (": find (forall ρ T; ρ xs:Seq T at:[ xs:Seq T i:Int -- x:T ] p:[ x:T -- b:Bool ] -- ρ b:Bool) locals { xs at p } { xs 0 at call p call } ;\n: m (forall ρ; ρ xs:Seq Int -- ρ b:Bool) [ prim seq-bool.at ] [ prim not ] find ;",
       "firth.type.callback-mismatch",
       "`find` in `m` declares `at` as a quotation that takes Seq Int Int and leaves Int, but the one it is given takes Seq Bool Int and leaves Bool.", ""),
+    -- `U` is known only from the type of `g`.
+    (": conv (forall ρ T U; ρ x:T f:[ x:T -- y:U ] -- ρ y:U) call ;\n: bad (forall ρ; ρ a:Int g:[ x:Int -- y:Bool ] -- ρ r:Int) locals { a g } { a 0 prim < [ a ] [ a g conv a prim + ] if } ;",
+      "firth.type.primitive-input-mismatch",
+      "`prim +` in `bad` takes Int, Int, bottom to top, but here it gets, bottom to top, the result of `conv` (Bool) and `a` (Int).", ""),
+    -- A quotation the word was given that does not fit is reported where it is
+    -- given, as it is outside a branch, for a generic word or not.
+    (": conv (forall ρ T U; ρ x:T f:[ x:T -- y:U ] -- ρ y:U) call ;\n: bad (forall ρ; ρ a:Int g:[ x:Bool -- y:Int ] -- ρ r:Int) locals { a g } { a 0 prim < [ a ] [ a g conv 1 prim + ] if } ;",
+      "firth.type.callback-mismatch",
+      "`conv` in `bad` declares `f` as a quotation that takes Int and leaves any, but the one it is given takes Bool and leaves Int.",
+      "The top value it takes is Bool, not Int."),
+    (": app (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] -- ρ y:Int) call ;\n: bad (forall ρ; ρ a:Int g:[ x:Bool -- y:Int ] -- ρ r:Int) locals { a g } { a 0 prim < [ a ] [ a g app 1 prim + ] if } ;",
+      "firth.type.callback-mismatch",
+      "`app` in `bad` declares `f` as a quotation that takes Int and leaves Int, but the one it is given takes Bool and leaves Int.",
+      "The top value it takes is Bool, not Int."),
+    -- The same inside the type of a quotation that takes one.
+    (": only (forall ρ U; ρ d:U h:[ f:[ x:Int -- y:U ] -- z:Int ] -- ρ y:U) drop ;\n: bad (forall ρ; ρ a:Int d:Bool h:[ f:[ x:Int -- y:Int ] -- z:Int ] -- ρ r:Int) locals { a d h } { a 0 prim < [ a ] [ d h only 1 prim + ] if } ;",
+      "firth.type.callback-mismatch",
+      "`only` in `bad` declares `h` as a quotation that takes [ ρ Int -- ρ Bool ] and leaves Int, but the one it is given takes [ ρ Int -- ρ Int ] and leaves Int.", ""),
+    -- And read there: only the type of `h` says that `U` is Bool.
+    (": gen (forall ρ U; ρ h:[ f:[ x:Int -- y:U ] -- z:Int ] -- ρ y:U) gen ;\n: bad (forall ρ; ρ a:Int h:[ f:[ x:Int -- y:Bool ] -- z:Int ] -- ρ r:Int) locals { a h } { a 0 prim < [ a ] [ h gen a prim + ] if } ;",
+      "firth.type.primitive-input-mismatch",
+      "`prim +` in `bad` takes Int, Int, bottom to top, but here it gets, bottom to top, the result of `gen` (Bool) and `a` (Int).", ""),
+    -- A quotation that also passes on a value from below fits, so the mistake
+    -- after the call is the one reported.
+    (": conv (forall ρ T U; ρ x:T f:[ x:T -- y:U ] -- ρ y:U) call ;\n: bad (forall ρ; ρ a:Int g:[ b:Bool x:Int -- b:Bool y:Int ] -- ρ r:Int) locals { a g } { a 0 prim < [ a ] [ true a g conv prim + ] if } ;",
+      "firth.type.primitive-input-mismatch",
+      "`prim +` in `bad` takes Int, Int, bottom to top, but here it gets, bottom to top, `true` (Bool) and the result of `conv` (Int).", ""),
     (": bad (forall ρ; ρ x:t -- ρ y:t) ;", "firth.type.unknown-type", "", "binds a type variable, one capital letter"),
     (": bad (forall ρ; ρ x:T -- ρ y:T) ;",
       "firth.type.unbound-type-variable",
@@ -419,6 +446,17 @@ private def runGenericMessageTests : IO Unit := do
               fail s!"generic message: an instance's name in the message for {source}: {text "message"}"
         | .error error => fail error
     | _ => fail s!"generic message: expected a refusal for {source}"
+
+/-- What `firth check` says of a local that hides a word, and of an import
+above the source root. -/
+private def runHiddenWordTest : IO Unit := do
+  let hides := { localName := "kind", word := "ast.kind", source := some "lib/ast.firth", line := 3 }
+  expectEqual "a hidden word" (warningExplanation "LOCAL_HIDES_WORD" "a" (some hides)).1
+    "The local `kind` in `a` hides the word `ast.kind` (`lib/ast.firth`, line 3): in its block, the name is the local's value and does not call the word."
+  expectEqual "its code" (warningDiagnosticCode "LOCAL_HIDES_WORD") "firth.elaboration.local-hides-word"
+  let climbs := encodeParseError (context "root") {
+    code := "firth.name.import-path", primary := span 1 1 2, actual := some "../lib.firth", cause := .validation }
+  if !climbs.contains "`--root DIR`" then fail s!"the hint does not name --root: {climbs}"
 
 /-- What `expected` shows for a quotation refused by a generic word is what
 the message says the word takes there. -/
@@ -1061,6 +1099,16 @@ private def runMovedLiteralTests : IO Unit := do
   callReport "a quote character before a literal with two spaces" "firth.type.stack-underflow"
     ": g (forall ρ; ρ n:Int c:Int t:Text -- ρ n:Int) drop drop ;\n: f (forall ρ; ρ -- ρ n:Int) 3 g '\"' \"a  b\" ;\n"
     ["a  b"] ["`'\\\"' \\\"a b"]
+  -- A reordering keeps them too, and no edit is offered past a comment.
+  let write := ": g (forall ρ; ρ n:Int t:Text -- ρ t:Text) swap drop ;\n: f (w:World^linear -- w:World^linear) "
+  callReport "a literal with two spaces, reordered" "firth.type.word-input-mismatch"
+    (write ++ "\"a  b\"   1 g swap prim io.write-out ;")
+    ["write `1 \\\"a  b\\\"` in place of `\\\"a  b\\\" 1` on line 2"] ["a b"]
+  callReport "a comment between the values reordered" "firth.type.word-input-mismatch"
+    (write ++ "\"a  b\" \\ one\n 1 g swap prim io.write-out ;") ["`g` in `f` takes n:Int, t:Text"] ["in place of"]
+  callReport "a comment in a value reordered" "firth.type.word-input-mismatch"
+    (write.replace "n:Int" "n:Seq Int" ++ "\"a\" { 1 \\ one\n 2 } g swap prim io.write-out ;")
+    ["`g` in `f` takes n:Seq Int, t:Text"] ["in place of"]
   -- A `\` comment between the values moved would swallow what the edit
   -- writes after it on that line.
   callReport "a line comment between the values after the call" "firth.type.stack-underflow"
@@ -2665,6 +2713,10 @@ private def runWorldPrimitiveTests : IO Unit := do
           fail s!"{body}: expected {message}, got {envelopes.map encode}"
   -- A text in the World's place is reported at the call that gets it, not at
   -- a later right one, with both stacks. Columns counted by hand.
+  let plainWorld := "Write `World^linear` in the word's stack effect where it has a `World` without `^linear`, as in `w:World^linear`, before and after the `--`. A type with no usage is"
+  match elaboratePipeline pipelineContext ": g ( w:World^linear -- w:World^linear ) ;" agentConfig with
+  | .success _ => pure ()
+  | .failure envelopes => fail s!"the World hint, followed: {envelopes.map encode}"
   let twoTexts := "`prim io.write-out` in `g` takes World^linear, Text, bottom to top, but here it gets"
   for (source, column, message) in [
       (": g ( w:World^linear -- w:World^linear ) prim io.read-all dup prim io.write-out prim io.write-out ;", 63, twoTexts),
@@ -2678,6 +2730,11 @@ private def runWorldPrimitiveTests : IO Unit := do
       -- (CodeRabbit on #283, and one with a linear quotation).
       (": g ( spare:World w:World^linear n:Int -- spare:World w:World^linear n:Int^linear ) ;", 5, "leaves World World^linear Int, and one of these must be used exactly once"),
       (": g ( spare:World w:World^linear f:[ x:Int -- x:Int ] -- spare:World w:World^linear f:[ x:Int -- x:Int ]^linear ) ;", 5, "leaves World World^linear [ Int -- Int ], and one of these must be used exactly once"),
+      -- Only the declaration is at fault, in either direction.
+      (": g ( w:World -- w:World^linear ) ;", 5, "`g` declares that it leaves World^linear but its body leaves World, and one of these must be used exactly once where the other may be copied and dropped."),
+      (": g ( w:World -- w:World^linear ) ;", 5, plainWorld),
+      (": g ( w:World^linear -- w:World ) ;", 5, "`g` declares that it leaves World but its body leaves World^linear, and one of these must be used exactly once where the other may be copied and dropped."),
+      (": g ( w:World^linear -- w:World ) ;", 5, plainWorld),
       -- `World` alone is `^many`.
       (": g ( w:World -- w:World ) \"a\" prim io.write-out ;", 32, "Write `World^linear` in the word's stack effect")] do
     match elaboratePipeline pipelineContext source agentConfig with
@@ -2693,6 +2750,7 @@ private def runMessageTests : IO Unit := do
   runQuotationMessageTests
   runGenericMessageTests
   runGenericExpectedTest
+  runHiddenWordTest
 
 def runElaboratorDiagnosticTests : IO Unit := do
   let parseError : ParseError := {
