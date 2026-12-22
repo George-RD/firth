@@ -4,6 +4,7 @@
   {"source": "examples/programs/division.firth", "module": "Programs.Division"},
   {"source": "examples/programs/factorial.firth", "module": "Programs.Factorial"},
   {"source": "examples/programs/fib.firth", "module": "Programs.Fib"},
+  {"source": "examples/programs/generic-seqs.firth", "module": "Programs.GenericSeqs", "instances": ["map[Int,Bool]", "filter[Int]", "apply[Int,Int,^many]", "apply[World,World,^linear]"]},
   {"source": "examples/programs/locals.firth", "module": "Programs.Locals"},
   {"source": "examples/programs/quotations.firth", "module": "Programs.Quotations"},
   {"source": "examples/programs/sequences.firth", "module": "Programs.Sequences"},

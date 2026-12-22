@@ -139,6 +139,22 @@ private def admissionWitnesses : IO Unit := do
     (Target.boundViolation (List.replicate 4097 .dup)).isSome
   expectBool "4097 instructions inside a quotation exceed the bound" true
     (Target.boundViolation [.pushQuote (List.replicate 4097 .dup) [] []]).isSome
+  -- A program of many instances can pass the VM's bounds on a whole image.
+  let entry : Target.WordEntry := {
+    name := "w"
+    erasedWordType := ""
+    code := []
+    kernelEvidenceDigest := ByteArray.empty
+    refinementEvidenceDigest := ByteArray.empty
+    generation := 0 }
+  expectBool "4096 words are within the image bound" true
+    (Compile.imageViolation (List.replicate 4096 entry) "").isNone
+  expectBool "4097 words exceed the image bound" true
+    (Compile.imageViolation (List.replicate 4097 entry) "").isSome
+  expectBool "a program of 1 MiB is within the image bound" true
+    (Compile.imageViolation [entry] ("".pushn 'a' 1048576)).isNone
+  expectBool "a program of 1 MiB and a byte exceeds the image bound" true
+    (Compile.imageViolation [entry] ("".pushn 'a' 1048577)).isSome
   let rec deep : Nat → List Target.Instruction
     | 0 => [.pushLiteral (.int 1)]
     | n + 1 => [.pushQuote (deep n) [] []]

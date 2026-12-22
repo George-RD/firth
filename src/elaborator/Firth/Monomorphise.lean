@@ -183,7 +183,8 @@ private def copiedArguments (needs : Needs) (word : CheckedWord) : List Pipeline
 a generic word naming one. `files` are its files in load order, each checked
 (`elaborateWith`), and `env` the environment they were checked in, without
 their words. `wanted` names instances to make whether or not the program
-reaches them (`readInstanceName`), for a library that calls none itself.
+reaches them (`readInstanceName`), for a library that calls none itself; one
+that names no generic word, or not all its arguments, is passed over.
 Refused with reports, each in one of the files, when a call chooses a type its
 callee cannot be used at, or when there are more than `limit`. -/
 def monomorphise (env : Env) (files : List (Source × CheckedProgram))
@@ -214,6 +215,9 @@ def monomorphise (env : Env) (files : List (Source × CheckedProgram))
       callsOf word (fun site => { file, word := word.name, span := site.span }) []
   for (callee, types, usages) in wanted do
     if let some (file, word) := templates.get? callee then
+      -- One with another number of arguments names no instance.
+      if types.length != word.scheme.typeVariables.length ||
+          usages.length != word.scheme.usageParams.length then continue
       queue := queue ++ [{
         callee, types := word.scheme.typeVariables.zip types, usages := word.scheme.usageParams.zip usages
         root := { file, word := callee, span := word.boundary } }]

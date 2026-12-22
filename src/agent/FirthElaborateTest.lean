@@ -90,6 +90,22 @@ def main : IO Unit := do
     (request ": bad\n  ( -- result:Int^many )\n  prim nope;\n") "\"status\":\"failure\""
   expectContains "a parse error is a diagnostic" (request ": unterminated\n") "\"status\":\"failure\""
 
+  -- Generic words: the instances are checked words, and the words themselves
+  -- are listed apart. A program with none has no such member.
+  let generic := ": id\n  (forall ρ T; ρ a:T -- ρ b:T)\n  ;\n: main\n  ( -- n:Int )\n  1 id;\n"
+  expectContains "an instance is a checked word" (request generic) "\"word\":\"id[Int]\""
+  expectContains "a generic word is listed with its instances" (request generic)
+    "\"generic_words\":[{\"word\":\"id\",\"source_path\":"
+  expectContains "the instances of a generic word" (request generic) "\"instances\":[\"id[Int]\"]"
+  expectMissing "no generic words, no list of them" (request increment) "\"generic_words\""
+  let asking (instances : String) : String :=
+    "{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\": id (forall ρ T; ρ a:T -- ρ b:T) ;\"," ++
+      "\"language_version\":\"0.1\",\"gamma_version\":\"0.9\",\"instances\":" ++ instances ++ "}"
+  expectContains "an instance asked for by name" (asking "[\"id[Text]\"]") "\"word\":\"id[Text]\""
+  -- Spelt otherwise, of no generic word, or with too many types.
+  for bad in ["[\"id[ Text]\"]", "[\"no[Text]\"]", "[\"id[Text,Int]\"]", "[\"id\"]", "[1]", "{}"] do
+    expectError s!"instances {bad}" (asking bad)
+
   -- Malformed and stale requests fail closed before elaboration.
   expectError "malformed JSON" "{"
   expectError "duplicate JSON member"

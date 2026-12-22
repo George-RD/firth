@@ -1,0 +1,2 @@
+: next (forall ρ T; ρ x:T -- ρ y:T) 1 prim + ;
+: main ( -- n:Int ) 1 ;

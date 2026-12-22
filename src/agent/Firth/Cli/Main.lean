@@ -53,7 +53,9 @@ check   Checks the program and every file it imports, then compiles every
         message, hint and diagnostic code, and its word, expected and actual
         stack where it has them. A compiler refusal has no position yet: it
         names the file and word, the message and the code. Warnings do not
-        fail the check.
+        fail the check. A generic word (one with type variables, or a
+        `^linear` quotation parameter) is checked for every type, and compiled
+        at the types the program's other words use it at.
         --json prints, compact on one line on stdout, the checker's answer
         (its diagnostic envelopes) or the compiler's answer (its
         compile_error) unchanged, or on success
