@@ -1,3 +1,4 @@
+import Std.Data.HashMap
 import elaborator.Firth.Names
 import elaborator.Firth.StackEffect
 
@@ -102,46 +103,134 @@ partial def declaredIn (types : List DeclaredType) : AType → List (DeclaredTyp
   | .var _ | .mvar .. => []
 
 /-- Every declared type that a value of one of `start` may hold, `start`
-included, in the order they are met. It is finite: `checkTypes` refuses a
-type that recurses at ever larger arguments. Only the first `limit` are
-found. -/
+included, in the order they are met, up to `limit` of them: a caller that
+gets `limit` has to refuse the program. The first field or payload whose type
+is larger or nests deeper than a type may, if any, ends the search, since its
+own fields could be larger again without end. No type in `start` has a
+variable. -/
 partial def reachableTypes (types : List DeclaredType) (start : List (DeclaredType × List AType))
-    (limit : Nat := 4096) : List (DeclaredType × List AType) :=
-  let rec go (found : Nat) (seen : List (String × List AType)) (done : List (DeclaredType × List AType)) :
-      List (DeclaredType × List AType) → List (DeclaredType × List AType)
-    | [] => done.reverse
+    (limit : Nat) : Except (DeclaredType × List AType × String) (List (DeclaredType × List AType)) :=
+  let table : Std.HashMap String DeclaredType :=
+    types.foldl (init := {}) fun table type => table.insertIfNew type.key type
+  let rec inside : AType → List (DeclaredType × List AType)
+    | .con name args _ => ((table.get? name).map (·, args)).toList ++ args.flatMap inside
+    | _ => []
+  let rec go (found : Nat) (seen : Std.HashMap String Unit) (done : List (DeclaredType × List AType)) :
+      List (DeclaredType × List AType) → Except (DeclaredType × List AType × String) (List (DeclaredType × List AType))
+    | [] => .ok done.reverse
     | (type, args) :: rest =>
-        if seen.contains (type.key, args) then go found seen done rest else
-        if found ≥ limit then done.reverse else
-        let held := (type.casesAt args).flatMap fun (_, fields) =>
-          fields.flatMap fun (_, held) => declaredIn types held
-        go (found + 1) ((type.key, args) :: seen) ((type, args) :: done) (held ++ rest)
-  go 0 [] [] start
+        if found ≥ limit then .ok done.reverse else
+        let fields := (type.casesAt args).flatMap fun (name, fields) =>
+          fields.map fun (field, held) => (if type.kind == .record then field else name, held)
+        if !(AType.con type.key args .many).fits then .error (type, args, "") else
+        if let some (field, _) := fields.find? (!·.2.fits) then .error (type, args, field) else
+        let key := (canonicalType (.con type.key args .many)).getD ""
+        if seen.contains key then go found seen done rest else
+        go (found + 1) (seen.insert key ()) ((type, args) :: done) (fields.flatMap (inside ·.2) ++ rest)
+  go 0 {} [] start
 
-/-- The declared types with a finite value, among `reached`: the least set
-with each type that has a case whose every field is of such a type, or of one
-that is not declared (a sequence may be empty). -/
-private def inhabited (types : List DeclaredType) (reached : List (DeclaredType × List AType)) :
-    List (String × List AType) :=
-  let step (known : List (String × List AType)) : List (String × List AType) :=
-    (reached.filter fun (type, args) => (type.casesAt args).any fun (_, fields) =>
-      fields.all fun (_, field) => match field with
-        | .con name args _ => !types.any (·.key == name) || known.contains (name, args)
-        | _ => true).map fun (type, args) => (type.key, args)
-  (List.range (reached.length + 1)).foldl (fun known _ => step known) []
+/-! ### Which types have a value
 
-/-- The keys of the declared types that a declaration's fields name, and
-those that these name, and so on. -/
-private def mentions (types : List DeclaredType) (key : String) : List String :=
-  let direct (key : String) : List String :=
-    ((types.find? (·.key == key)).map fun type => type.cases.flatMap fun «case» =>
-      case.fields.flatMap fun (_, field) => (declaredIn types (fieldType field)).map (·.1.key)).getD []
-  let rec go : Nat → List String → List String → List String
-    | 0, seen, _ => seen
-    | fuel + 1, seen, frontier =>
-        let next := (frontier.flatMap direct).eraseDups.filter (!seen.contains ·)
-        if next.isEmpty then seen else go fuel (seen ++ next) next
-  go types.length [] [key]
+A declaration has a value when one of its cases does, and a case when each of
+its fields does. Whether `Option (T)` in a field has one can depend on
+whether `T` has, so the question is asked of a declaration with some of its
+parameters taken to have a value and others not. It never follows a type at
+its arguments, whose number and size have no useful bound. -/
+
+/-- A declaration, and for each of its parameters whether it has a value. -/
+private abbrev Asked := String × List Bool
+
+/-- Whether a field has a value, where `parameter` says it of the
+declaration's parameters and `declared` of a declaration asked about. A
+sequence may be empty. The questions met are added to `asked`. -/
+private partial def fieldHasValue (arity : Std.HashMap String Nat) (parameter : String → Bool)
+    (declared : Asked → Bool) : TypeTree → StateM (List Asked) Bool
+  | .name name _ => ask name []
+  | .app name _ args _ => ask name args
+  | .quotation .. => pure true
+where
+  ask (name : String) (args : List TypeTree) : StateM (List Asked) Bool := do
+    if isTypeVariable name then return parameter name
+    if !arity.contains name then return true
+    let held ← args.mapM (fieldHasValue arity parameter declared)
+    modify ((name, held) :: ·)
+    pure (declared (name, held))
+
+/-- The most questions about one program's declarations. One with ten
+parameters that go round in a cycle can ask a thousand; ordinary ones ask one
+for each type. -/
+private def maxAsked : Nat := 4096
+
+/-- The declarations that have a value when all their parameters do, or
+`none` when finding out takes more than `maxAsked` questions. -/
+private def inhabitedTypes (types : List DeclaredType) : Option (Std.HashMap String Unit) := Id.run do
+  let arity : Std.HashMap String Nat := types.foldl (init := {}) fun table type =>
+    table.insertIfNew type.key type.params.length
+  let table : Std.HashMap String DeclaredType :=
+    types.foldl (init := {}) fun table type => table.insertIfNew type.key type
+  let holds (type : DeclaredType) (given : List Bool) (declared : Asked → Bool) : Bool × List Asked :=
+    let parameter (name : String) := ((type.params.zip given).lookup name).getD true
+    (type.cases.anyM (m := StateM (List Asked)) fun «case» =>
+      case.fields.allM fun (_, written) => fieldHasValue arity parameter declared written.tree).run []
+  -- Most types are settled here: with every type they name settled, whatever
+  -- the arguments. Each round settles one or ends.
+  let mut settled : Std.HashMap String Unit := {}
+  let mut left := types
+  repeat
+    let before := left.length
+    for type in left do
+      let ofSettled (asked : Asked) : Bool := settled.contains asked.1 && asked.2.all id
+      if (holds type (type.params.map fun _ => true) ofSettled).1 then settled := settled.insert type.key ()
+    left := left.filter fun type => !settled.contains type.key
+    if left.isEmpty then return some settled
+    if left.length == before then break
+  -- The others: the least answer to the questions they lead to.
+  let mut answers : Std.HashMap Asked Bool := {}
+  let mut order : List Asked := []
+  let mut fresh : List Asked := left.map fun type => (type.key, type.params.map fun _ => true)
+  repeat
+    let mut changed := false
+    for asked in fresh.reverse do
+      if !answers.contains asked then
+        answers := answers.insert asked (settled.contains asked.1 && asked.2.all id)
+        order := asked :: order
+        changed := true
+    fresh := []
+    if order.length > maxAsked then return none
+    for asked in order do
+      if (answers.get? asked).getD false then continue
+      let some type := table.get? asked.1 | continue
+      let known := answers
+      let (value, met) := holds type asked.2 fun asked => (known.get? asked).getD false
+      if value then
+        answers := answers.insert asked true
+        changed := true
+      for asked in met do
+        if !answers.contains asked then fresh := asked :: fresh
+    if !changed && fresh.isEmpty then break
+  return some <| types.foldl (init := {}) fun found type =>
+    if settled.contains type.key || (answers.get? (type.key, type.params.map fun _ => true)).getD false
+    then found.insert type.key () else found
+
+/-- For each of `own`, the keys of the declarations whose fields lead to it. -/
+private def leadingTo (types own : List DeclaredType) : List (Std.HashMap String Unit) :=
+  let rec heads : TypeTree → List String
+    | .name name _ => [name]
+    | .app name _ args _ => name :: args.flatMap heads
+    | .quotation .. => []
+  let namedIn : Std.HashMap String (List String) := types.foldl (init := {}) fun table type =>
+    (type.cases.flatMap fun «case» => case.fields.flatMap fun (_, written) => heads written.tree).eraseDups.foldl
+      (init := table) fun table name => table.insert name (type.key :: (table.get? name).getD [])
+  own.map fun type => Id.run do
+    let mut found : Std.HashMap String Unit := {}
+    let mut frontier := (namedIn.get? type.key).getD []
+    repeat
+      let key :: rest := frontier | break
+      frontier := rest
+      if found.contains key then continue
+      found := found.insert key ()
+      frontier := (namedIn.get? key).getD [] ++ frontier
+    return found
 
 /-- The parts of a type as written, itself first. -/
 private partial def treeParts : TypeTree → List TypeTree
@@ -149,7 +238,7 @@ private partial def treeParts : TypeTree → List TypeTree
   | tree => [tree]
 
 /-- What is wrong with the type of a field or payload, if anything. -/
-private def fieldFault (table : String → Option TypeInfo) (type : DeclaredType)
+private def fieldFault (table : String → Option TypeInfo) (types : List DeclaredType) (type : DeclaredType)
     (field : LocatedName) (written : TypeExpr) : Option ParseError :=
   let kind := type.kind.keyword
   let report (code : String) (primary : Span) (tree : TypeTree) (listed : List String := []) : ParseError :=
@@ -165,13 +254,17 @@ private def fieldFault (table : String → Option TypeInfo) (type : DeclaredType
     else some (report "firth.type.non-data-type-argument" part.span part) else
   if written.usage == .linear then
     some (report "firth.type.linear-field" written.span written.tree [field.name]) else
+  -- As in a stack effect (`declaredSuffix`).
+  if namesDeclared types written.tree && written.span.stop != written.tree.span.stop then
+    some (report "firth.type.composite-usage" { start := written.tree.span.stop, stop := written.span.stop } written.tree) else
   if let some part := parts.find? fun
       | .name name _ => isTypeVariable name && !type.params.contains name
       | _ => false then
     some { report "firth.type.unknown-type-parameter" part.span part type.params with
              expected := some type.key } else
+  if !(fieldType written).fits then some (report "firth.type.type-size" written.span written.tree [field.name]) else
   (unknownPart table written.tree).map fun (part, reason) => match reason with
-    | .wrongArity => typeArity part
+    | .wrongArity _ => typeArity part
     | _ => report "firth.type.unknown-type" part.span part
 where
   typeArity (part : TypeTree) : ParseError :=
@@ -211,24 +304,25 @@ def checkTypes (table : String → Option TypeInfo) (types own : List DeclaredTy
             else "firth.type.duplicate-case") name.span name.name (some type.key)])
         else (name.name :: seen, errors)).2
     let fields := type.cases.flatMap fun «case» => case.fields.filterMap fun (name, written) =>
-      fieldFault table type (if type.kind == .record then name else case.name) written
+      fieldFault table types type (if type.kind == .record then name else case.name) written
     size ++ names ++ fields
   if !single.isEmpty then single else
   -- What a type holds is only followed once every declaration is one.
-  let growing := own.filterMap fun type => type.cases.findSome? fun «case» =>
+  let growing := (own.zip (leadingTo types own)).filterMap fun (type, leading) => type.cases.findSome? fun «case» =>
     case.fields.findSome? fun (_, written) => (treeParts written.tree).findSome? fun part => do
       let head ← part.head?
-      if !(head == type.key || (mentions types head).contains type.key) then none else
+      if !(head == type.key || leading.contains head) then none else
       let .con _ args _ := typeOfTree part .many | none
       if args.any fun argument => argument.hasVariable && !(argument matches .var _) then
         some (report "firth.type.non-regular-recursive-type" part.span part.render (some type.key))
       else none
   if !growing.isEmpty then growing else
-  own.filterMap fun type =>
-    let args := type.params.map AType.var
-    if (inhabited types (reachableTypes types [(type, args)])).contains (type.key, args) then none
-    else some (report "firth.type.uninhabited-type" type.name.span type.name.name (some type.kind.keyword)
-      (type.members))
+  match inhabitedTypes types with
+  | none => (own.head?.map fun type => report "firth.type.recursion-limit" type.name.span type.name.name).toList
+  | some inhabited => own.filterMap fun type =>
+      if inhabited.contains type.key then none
+      else some (report "firth.type.uninhabited-type" type.name.span type.name.name (some type.kind.keyword)
+        (type.members))
 
 /-! ## The operations a declaration generates -/
 

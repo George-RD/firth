@@ -141,15 +141,6 @@ def typeInstances (uses : List TypeUse) : List (Option TypeInstance) :=
       pure («case», ← fields.mapM fun (field, held) => do pure (field, ← canonicalType held))
     pure { name, cases }
 
-/-- How deep parentheses nest in a type's name. -/
-def typeNesting (name : String) : Nat :=
-  (name.toList.foldl (init := (0, 0)) fun (depth, most) c =>
-    if c == '(' then (depth + 1, max most (depth + 1)) else if c == ')' then (depth - 1, most)
-    else (depth, most)).2
-
-/-- The deepest the kernel lets the parentheses of a type's name nest. -/
-def maxTypeNesting : Nat := 32
-
 /-- The types of the kernel's operations on `instances`, by key, read from
 those declarations alone. -/
 def keySchemes (instances : List TypeInstance) : Std.HashMap String Scheme :=

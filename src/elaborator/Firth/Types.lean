@@ -180,6 +180,50 @@ end
 
 end Substitution
 
+/-! ## How large a type may be
+
+A generic record holds its argument as often as it likes, so a chain of
+twenty calls can ask for a type with a million parts. Its name, and every
+report about it, would be as long. -/
+
+/-- The most parts a type of data may have: itself, its arguments, theirs and
+so on. A type an author writes has a few. -/
+def maxTypeSize : Nat := 1024
+
+/-- How deep a type's arguments may nest, as in the kernel's names. -/
+def maxTypeNesting : Nat := 32
+
+mutual
+  /-- What is left of `budget` after each part of a type of data took one,
+  or `none` when it is not enough. It looks at no more parts than that. -/
+  private partial def AType.spend (budget : Nat) : AType → Option Nat
+    | .con _ args _ => if budget == 0 then none else spendAll (budget - 1) args
+    | _ => if budget == 0 then none else some (budget - 1)
+
+  private partial def spendAll (budget : Nat) : List AType → Option Nat
+    | [] => some budget
+    | type :: rest => match type.spend budget with
+        | none => none
+        | some budget => spendAll budget rest
+end
+
+private partial def AType.nesting : AType → Nat
+  | .con _ (arg :: args) _ => 1 + ((arg :: args).map AType.nesting).foldl max 0
+  | _ => 0
+
+/-- Whether a type of data is small enough: in its parts and in how deep
+they nest. -/
+def AType.fits (type : AType) : Bool :=
+  (type.spend maxTypeSize).isSome && type.nesting ≤ maxTypeNesting
+
+/-- Whether every type of data in a stack has at most `maxTypeSize` parts,
+in the types of its quotations too. -/
+partial def AStack.sizesFit : AStack → Bool
+  | .snoc rest value => (match value with
+      | .quotation input output _ => input.sizesFit && output.sizesFit
+      | value => (value.spend maxTypeSize).isSome) && rest.sizesFit
+  | _ => true
+
 /-- A `^linear` quotation parameter reads as it is declared. -/
 private def renderUsage : AUsage → String
   | .linear | .param _ => "^linear"
@@ -197,7 +241,7 @@ mutual
     | .con name args usage => name ++ String.join (args.map renderArgument) ++ renderUsage usage
     | .quotation input output usage =>
         s!"[ {renderStack input} -- {renderStack output} ]{renderUsage usage}"
-    | .mvar id usage => s!"?t{id}{renderUsage usage}"
+    | .mvar _ usage => s!"_{renderUsage usage}"
     | .var name => name
 
   private partial def renderArgument (argument : AType) : String :=
@@ -208,12 +252,30 @@ mutual
     | .var name => " " ++ name
     | _ => " (" ++ renderType argument ++ ")"
 
-  /-- Render a stack bottom to top in source notation, such as `ρ Int Bool`. -/
-  partial def renderStack : AStack → String
-    | .empty => "(empty)"
-    | .row row => renderRow row
-    | .snoc .empty value => renderType value
-    | .snoc rest value => renderStack rest ++ " " ++ renderType value
+  /-- One of several values next to each other. A declared type with its
+  arguments is in parentheses, since a reader may not know how many it takes;
+  `Seq` takes one. -/
+  private partial def renderAmong : AType → String
+    | type@(.con name (_ :: _) _) => if name == "Seq" then renderType type else s!"({renderType type})"
+    | type => renderType type
+
+  /-- Values next to each other, bottom to top. -/
+  partial def renderTypes : List AType → String
+    | [one] => renderType one
+    | several => " ".intercalate (several.map renderAmong)
+
+  /-- Render a stack bottom to top in source notation, such as `ρ Int Bool`.
+  A type not decided yet is `_`. -/
+  partial def renderStack (stack : AStack) : String :=
+    let rec parts : AStack → List AType → Option String × List AType
+      | .empty, values => (none, values)
+      | .row row, values => (some (renderRow row), values)
+      | .snoc rest value, values => parts rest (value :: values)
+    match parts stack [] with
+    | (none, []) => "(empty)"
+    | (none, values) => renderTypes values
+    | (some row, []) => row
+    | (some row, values) => row ++ " " ++ renderTypes values
 end
 
 /-- Whether a reader sees two usages as one: `linear` is written, and
@@ -234,8 +296,8 @@ mutual
     | .quotation leftInput leftOutput leftUsage, .quotation rightInput rightOutput rightUsage =>
         leftInput.sameShown rightInput && leftOutput.sameShown rightOutput &&
           leftUsage.sameShown rightUsage
-    | .mvar left leftUsage, .mvar right rightUsage =>
-        left == right && leftUsage.sameShown rightUsage
+    -- Both read `_`.
+    | .mvar _ leftUsage, .mvar _ rightUsage => leftUsage.sameShown rightUsage
     | .var left, .var right => left == right
     | _, _ => false
 

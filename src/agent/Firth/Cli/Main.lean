@@ -311,7 +311,8 @@ def check (options : Options) : CliM UInt32 := do
   else
     for item in warnings elaboration do
       say (Render.warning loaded.display loaded.text? item ++ "\n")
-    let compiled := s!"{Render.count words.length "word"} checked and compiled"
+    let compiled := if words.isEmpty && generic.isEmpty then "types checked, no words"
+      else s!"{Render.count words.length "word"} checked and compiled"
     let instances := (wordNames elaboration).length - words.length
     let checked := if generic.isEmpty then compiled
       else s!"{if words.isEmpty then "" else compiled ++ ", "}{Render.count generic.length "generic word"} checked{if instances == 0 then "" else s!" and compiled as {Render.count instances "instance"}"}"
@@ -349,6 +350,8 @@ private def entryCheck (elaboration : Json) (entry : String) : Except String Uni
   if words.contains entry then pure ()
   else if generic.contains entry then
     .error s!"`{entry}` is generic: it is compiled for the types a word calls it with, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {entry} ... ;`"
+  else if words.isEmpty && generic.isEmpty then
+    .error s!"unknown entry word `{entry}`; the program declares types and no words"
   else if words.isEmpty then
     .error s!"unknown entry word `{entry}`; every word the program defines is generic, and one is compiled only where another word calls it"
   else .error s!"unknown entry word `{entry}`; the program defines {", ".intercalate (words.map (s!"`{·}`"))}"

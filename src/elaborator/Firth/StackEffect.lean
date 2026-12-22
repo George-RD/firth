@@ -152,7 +152,7 @@ inductive UnknownReason where
   /-- No type constructor has this name. -/
   | unknownName
   /-- The constructor takes a different number of arguments. -/
-  | wrongArity
+  | wrongArity (takes : Nat)
   /-- The constructor does not take these arguments, as `Seq` takes only
   `Int` and `Bool`. -/
   | notAdmitted
@@ -248,6 +248,9 @@ structure Diagnostic where
   word itself was accepted, which is a defect of the elaborator: the
   instance's name, and why. -/
   instanceFailure : Option (String × String) := none
+  /-- For a type that is too large: the field or case of `subject` that would
+  hold it, or none when it is `subject` itself. -/
+  typePlace : Option String := none
   deriving Repr, BEq, Nonempty
 
 structure TypedHole where
@@ -729,6 +732,12 @@ private def literalType (env : Env) (span : Span) (current : AStack)
       | .con _ _ .many => pure type
       | _ => failAt "firth.linearity.literal-not-many" span current
 
+/-- Whether an atom can leave a type larger than those it was given: a call
+at the types its inputs have. -/
+private def grows : Atom → Bool
+  | .word _ | .prim _ | .call | .dip | .compose | .ifThenElse => true
+  | _ => false
+
 private def programAtoms : Program → List Atom
   | .empty => []
   | .cons head tail => head :: programAtoms tail
@@ -944,6 +953,9 @@ private partial def inferSequence (env : Env) : KernelProgram → AStack → Inf
             let next ← tryCatch (inferAtom env item input) fun diagnostic =>
               throw (if diagnostic.subject.isSome then diagnostic
                 else { diagnostic with subject := some (atomName item.atom) })
+            if grows item.atom && !next.sizesFit then
+              throw { code := "firth.type.type-size", primary := item.span, state := .empty
+                      subject := some (atomName item.atom) }
             pure (next, rest)
       match rest with
       | [] => pure (input, next)
@@ -992,6 +1004,15 @@ private def openScheme (scheme : Scheme) : Scheme :=
     input := onRow row scheme.input
     output := onRow row scheme.output }
 
+/-- Whether a usage may be written on a type: it is made of the language's
+own types. -/
+private partial def usageCanBeWritten : TypeTree → Bool
+  | .name name _ => reservedTypeNames.contains name
+  | .app name _ args _ => reservedTypeNames.contains name && args.all fun
+      | .name argument _ => isTypeVariable argument || reservedTypeNames.contains argument
+      | argument => usageCanBeWritten argument
+  | .quotation .. => true
+
 /-- A declared effect that uses no row, with a row below its inputs and
 outputs, as the author would write it, and the row's name. The row is the
 first one the effect binds, else `ρ`, bound with `forall`. -/
@@ -1004,7 +1025,8 @@ def withRowText (effect : StackEffect) : Option (String × String) := do
     | .value name type _ =>
         if !type.refinements.isEmpty then none else
         let usage := match type.usage with
-          | .many => if (typeOfTree type.tree .many) matches .var _ then "" else "^many"
+          -- No usage is written on a type variable or a declared type.
+          | .many => if usageCanBeWritten type.tree then "^many" else ""
           | .linear => "^linear"
         some ((if name.isEmpty then "" else name ++ ":") ++ type.name ++ usage)
   let input ← effect.input.mapM item
@@ -1246,7 +1268,7 @@ partial def unknownPart (table : String → Option TypeInfo) (tree : TypeTree) :
     | none => some (tree, .unknownName)
     | some info =>
         if args.length != info.arity then
-          some (tree, if args.isEmpty && head == "Seq" then .bareSeq else .wrongArity)
+          some (tree, if args.isEmpty && head == "Seq" then .bareSeq else .wrongArity info.arity)
         else if !info.admits (args.map (typeOfTree · .many)) then some (tree, .notAdmitted)
         else args.findSome? (unknownPart table)
   match tree with

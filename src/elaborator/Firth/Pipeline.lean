@@ -305,7 +305,7 @@ private def PipelineDiagnostic.editConsulted : PipelineDiagnostic → List Strin
 earlier word or primitive a value it does not take (`Account.firstMisfed`),
 or one inside the reported span: reported at that operation instead. The checker infers a quotation's input
 from what its body does, so there such a mistake can surface later, at an
-operation the author did not get wrong, with inferred types such as `?t27`.
+operation the author did not get wrong, with inferred types, which read `_`.
 Only when the walk knows the type of every value the operation gets, or the
 operation is handed fewer values than it takes (`Account.firstMisfed`),
 which is reported as such, with the values it gets. It never changes what
@@ -533,7 +533,7 @@ private def withCallAccount (config : PipelineConfig) (source : String)
         let present := (stackValues (← diagnostic.actual)).1
         if present.length < wanted.length then none else
         -- Inside a quotation the checker may not know a value's type yet
-        -- (`?t27`) where the walk does, from the local or input it is.
+        -- (`_`) where the walk does, from the local or input it is.
         let got := (present.drop (present.length - wanted.length)).zip account.types |>.map fun
           | (type, walked) =>
               if type.isKnown then type else (walked.filter (·.isKnown)).getD type
@@ -1393,6 +1393,11 @@ private def checkWord (config : PipelineConfig) (source : String)
   -- error, before a name in the body that does not resolve, its
   -- refinements, the body's `locals` or anything that counts or checks
   -- values of that type.
+  -- One that resolution refused, as a name of two types, comes before it.
+  match resolution.filter fun error => word.effect.span.start.offset ≤ error.primary.start.offset &&
+      error.primary.stop.offset ≤ word.effect.span.stop.offset with
+  | some error => .refused [.parse error]
+  | none =>
   match unknownType typing word.effect with
   | some diagnostic => .refused [.stackEffect (namedUnknownType word diagnostic)]
   | none =>

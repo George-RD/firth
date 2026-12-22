@@ -381,7 +381,8 @@ mutual
             let chosen := (chosenBy taken (inputs.map (·.2))).1
             let result (type : AType) : Option AType :=
               if type.anyVariable fun | .var name => (chosen.lookup name).isNone | _ => false then none
-              else some (({ types := chosen } : Substitution).type type)
+              -- Nor has one that is too large to be used.
+              else some (({ types := chosen } : Substitution).type type) |>.filter AType.fits
             .next (pushResults context walk s!"`{name}`" ((resultLabels s!"`{name}`" (outputs.map (·.1))).zip (outputs.map fun (_, type) => result type)) taken span)
         | none => match context.external name with
           | some (inputs, outputs) =>

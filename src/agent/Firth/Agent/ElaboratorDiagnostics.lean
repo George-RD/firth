@@ -199,6 +199,15 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
           s!"A `locals` block takes one value off the stack for each name, the last name from the top, so the names must follow the stack effect's inputs from left to right.{plainFix}{String.join reachingFix}{String.join uncheckedFix} Swapping values with `swap` would not help, because the names are what is wrong.")
     | "firth.name.not-exported" =>
         let file := error.files.head?.getD "the imported file"
+        let key := error.expected.getD written
+        -- A type another file declares, which `file` brings and does not export.
+        let source := error.files[1]?
+        if error.listed == ["vocabulary"] then
+          (s!"The vocabulary {actual} is declared in `{source.getD file}`, and `{file}` exports nothing of it.",
+            s!"Export what this file uses of it, as in `export {key};` in `{file}`. A `use` then finds the vocabulary.") else
+        if let some source := source then
+          (s!"The type {actual} is declared in `{source}`. This file has it from `{file}`, which does not export it.",
+            s!"Import `{source}` here, or write `export {key};` in `{file}`. Either way `{source}` has to export it too.") else
         if ((written.splitOn ".").getLastD "").front.isUpper then
           (s!"The type {actual} is declared in `{file}`, which does not export it.",
             s!"A file that imports `{file}` can name only the types it exports. Write `export {error.expected.getD written};` there, which exports the type's operations too.") else
@@ -939,7 +948,7 @@ private def plural (count : Nat) (noun : String) : String :=
 
 open Firth.Elaborator.StackEffect in
 private def renderValues (values : List AType) : String :=
-  if values.isEmpty then "nothing" else " ".intercalate (values.map renderType)
+  if values.isEmpty then "nothing" else Firth.Elaborator.StackEffect.renderTypes values
 
 open Firth.Elaborator.StackEffect in
 /-- The first position, counted from the top, where two value lists differ. -/
@@ -1491,15 +1500,21 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       | some .bareSeq =>
           (s!"`{at_}`{place} needs its element type.", s!"Write `Seq Int` or `Seq Bool`. {types}")
       -- `Seq` is the one constructor that takes an argument.
-      | some reason@(.notAdmitted) | some reason@(.wrongArity) =>
+      | some reason@(.notAdmitted) | some reason@(.wrongArity _) =>
           if !at_.startsWith "Seq" then
-            if reason matches .wrongArity then
-              (s!"`{at_}`{place} is not a type: `{(at_.splitOn " ").headD at_}` takes another number of arguments.",
-                "Write one type for each parameter its declaration has. An argument that has arguments goes in parentheses, as in `Option (Seq Int)`.")
+            if let .wrongArity arity := reason then
+              (s!"`{at_}`{place} is not a type: `{(at_.splitOn " ").headD at_}` takes {if arity == 0 then "no arguments" else if arity == 1 then "1 argument" else s!"{arity} arguments"}.",
+                "Write one type for each parameter its declaration has, with spaces between them. An argument that has arguments goes in parentheses, as in `Option (Seq Int)`.")
             else (s!"`{at_}`{place} is not a type: its argument is not data.",
               "The world and quotations cannot be held in a record or variant, or be the argument of one. Pass them on the stack beside it.")
           else
-          (s!"`{at_}`{place} is not a type: a sequence holds `Int` or `Bool`.", types)
+          let argument := (at_.drop 4).toString
+          if reason matches .wrongArity _ then
+            (s!"`{at_}`{place} is not a type: `Seq` takes one argument.",
+              if ["Int", "Bool"].contains ((argument.splitOn " ").headD "") then "Write the one type of its elements, as in `Seq Int`."
+              else s!"An argument that has arguments goes in parentheses: write `Seq ({argument})` if that is the element type.")
+          else
+          (s!"`{at_}`{place} is not a type: a sequence holds `Int`, `Bool`, or a type this program declares with `record` or `variant`.", types)
       | some .unknownName | none => (s!"`{at_}`{place} is not a type.", types)
   | "firth.type.unbound-type-variable", _, _ =>
       (s!"`{at_}` in the stack effect{(diagnostic.word.map (s!" of `{·}`")).getD ""} is a type variable that its `forall` does not bind.",
@@ -1510,8 +1525,11 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
   | "firth.type.instance-limit", _, _ =>
       (s!"The program needs more than {Firth.Elaborator.maxInstances} instances of its generic words, and the call of `{at_}`{inWord} asks for one too many.",
         "Each choice of types, and of a `^linear` quotation or not, is an instance. Use fewer different types, or fewer `^linear` parameters in one word.")
-  | "firth.type.type-nesting", _, _ =>
-      (s!"The type `{at_}`{inWord} is used at arguments nested more than {Firth.Elaborator.maxTypeNesting} deep.",
+  | "firth.type.type-size", _, _ =>
+      let limits := s!"the most is {maxTypeSize} names, counting each argument every time it is held, and arguments {maxTypeNesting} deep"
+      ((match diagnostic.typePlace with
+        | some place => s!"What `{place}` of `{at_}` holds{inWord} has a type that is too large: {limits}."
+        | none => s!"`{at_}`{inWord} makes or uses a type that is too large: {limits}."),
         "Declare a record or variant for an inner part of the type, which counts as one name.")
   | "firth.type.expected-quotation", _, _ =>
       (s!"`{at_}`{inWord} needs a quotation, but the stack before it is {before}.",
@@ -1588,6 +1606,8 @@ private def stackEffectParams (diagnostic : Firth.Elaborator.StackEffect.Diagnos
     | none => hint
   let hint := if diagnostic.linearQuotations.isEmpty then hint
     else " ".intercalate ([hint].filter (!·.isEmpty) ++ [linearQuotationsHint diagnostic.linearQuotations])
+  let hint := let note := undecidedNote message
+    if hint.isEmpty then note.trimAscii.toString else hint ++ note
   let fields := [("message", Json.str message), ("state", .str (renderStack diagnostic.state))]
   let fields := match diagnostic.word with
     | some word => ("word", .str word) :: fields
@@ -1804,11 +1824,10 @@ private def uniquePayloadIds (envelopes : List Envelope) : List Envelope :=
   out
 
 /-- `text` with the checker's inferred variables numbered in the order they
-first appear, one numbering for each kind: rows, types (in the source
-notation too, as `?t`) and usages. Two reports that differ only in how many
+first appear, one numbering for each kind: rows, types and usages. Two reports that differ only in how many
 variables the checker made before them then read the same. -/
 private def renumberVariables (text : String) : String :=
-  let kinds := [["Row.mvar "], ["AType.mvar ", "?t"], ["AUsage.mvar "]]
+  let kinds := [["Row.mvar "], ["AType.mvar "], ["AUsage.mvar "]]
   kinds.foldl (init := text) fun text prefixes =>
     (prefixes.foldl (init := (text, ([] : List String))) fun (text, seen) pre =>
       match text.splitOn pre with

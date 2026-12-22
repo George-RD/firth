@@ -254,6 +254,10 @@ def monomorphise (env : Env) (files : List (Source × CheckedProgram))
     let request :: rest := queue | break
     queue := rest
     let some (_, template) := templates.get? request.callee | continue
+    if (request.types.any fun (_, type) => !type.fits) then
+      throw <| refusal request.root {
+          code := "firth.type.type-size", primary := request.root.span, state := .empty
+          subject := some ((request.via ++ [request.callee]).headD request.callee) }
     let some key := instanceName request.callee (request.types.map (·.2)) (request.usages.map (·.2))
       | throw <| refusal request.root {
           code := "firth.internal.instance-recheck", primary := request.root.span, state := .empty
@@ -321,14 +325,14 @@ def monomorphise (env : Env) (files : List (Source × CheckedProgram))
       let fresh := start.filter fun (type, arguments) =>
         (typeName? type.key arguments).any fun name => !instanceOf.contains name
       if fresh.isEmpty then continue
-      for (type, arguments) in reachableTypes types fresh (limit + 1) do
+      let found ← match reachableTypes types fresh (limit + 1) with
+        | .ok found => pure found
+        | .error (type, _, field) => throw <| refusal root {
+            code := "firth.type.type-size", primary := root.span, state := .empty
+            subject := some type.key, typePlace := if field.isEmpty then none else some field }
+      for (type, arguments) in found do
         let some name := typeName? type.key arguments | continue
         if instanceOf.contains name then continue
-        let deep := (type.casesAt arguments).any fun (_, fields) => fields.any fun (_, held) =>
-          (canonicalType held).any (typeNesting · > maxTypeNesting)
-        if typeNesting name > maxTypeNesting || deep then
-          throw <| refusal root {
-            code := "firth.type.type-nesting", primary := root.span, state := .empty, subject := some type.key }
         if instanceOf.size ≥ limit then
           throw <| refusal root {
             code := "firth.type.instance-limit", primary := root.span, state := .empty, subject := some type.key }

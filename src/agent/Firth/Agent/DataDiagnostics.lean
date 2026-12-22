@@ -170,6 +170,13 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
       let field := (error.listed.head?.map (s!"`{·}`")).getD "This field"
       some_ s!"{field} is declared {actual} with `^linear`, and a {wanted} holds only values that may be copied and dropped."
         "Leave out the `^linear`. A value that must be used exactly once stays on the stack beside the record or variant."
+  | "firth.type.type-size" =>
+      let field := (error.listed.head?.map (s!"`{·}`")).getD "This field"
+      some_ s!"The type of {field} is too large: the most is {Firth.Elaborator.StackEffect.maxTypeSize} names, with arguments {Firth.Elaborator.StackEffect.maxTypeNesting} deep."
+        "Declare a record or variant for an inner part of it, which counts as one name."
+  | "firth.type.recursion-limit" =>
+      some_ s!"It takes too many steps to tell whether {actual} and the types declared with it have values."
+        "This comes from types with many parameters that hold themselves with the parameters in another order. Give them fewer parameters."
   | "firth.type.non-data-field" =>
       some_ s!"{actual} cannot be held in a {wanted}: it is not data."
         s!"{fieldTypes} Pass the world or a quotation on the stack, beside the {wanted}."
@@ -226,7 +233,15 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
         | [] => s!"`{local_} Item.{wanted}` for a record `Item`"
         | types => " or ".intercalate (types.map fun type => s!"`{local_} {type}.{wanted}`")
       some_ s!"{actual} is not how a field is read." s!"Push the record and call the field's operation, which is named by the type: {shown}."
+  | "firth.name.ambiguous-use" =>
+      let others := error.listed.filter (· != written)
+      let short := if error.listed.contains written then
+          s!" The other one, {actual}, has no longer name: to use it here, rename one of them." else ""
+      some_ s!"{actual} can mean {names error.listed} here." s!"Write the full name of the one you mean: {" or ".intercalate (others.map (s!"`{·}`"))}.{short}"
   | "firth.name.type-as-word" =>
+      if wanted == "use" then
+        some_ s!"{actual} is a type, and `use` takes a vocabulary."
+          s!"Leave the `use` out: the type and its operations have their names already. They are {names error.listed}." else
       some_ s!"{actual} is a type, not a word." s!"Its operations are {names error.listed}."
   | "firth.name.duplicate-alias" =>
       some_ s!"{actual} cannot be the alias of a vocabulary here: another alias, a vocabulary, a word or a type already has that name."
@@ -265,6 +280,12 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
 private def armList (arms : List String) : String :=
   (if arms.length == 1 then "the arm " else "the arms ") ++ names arms
 
+/-- What `_` means in a stack that `text` shows, if it shows one there. -/
+def undecidedNote (text : String) : String :=
+  let shown := (text.splitOn " _").drop 1 ++ (text.splitOn "(_").drop 1
+  if shown.any fun rest => rest.isEmpty || " .,)`^;:".contains rest.front then
+    " A `_` is a type that nothing in the program decides." else ""
+
 private def stackText (stack : AStack) : String := s!"`{renderStack stack}`"
 
 /-- The message and hint of a match the type checker refused. -/
@@ -286,7 +307,7 @@ def matchExplanation (word : String) (fault : MatchFault) : String × String :=
               s!"{hint} If the value is of another variant, name that one.")
           else (s!"`{type} match`{inWord} is not on a value of `{type}`.", hint)
   | .leaves others this that =>
-      (s!"The arms of `{type} match`{inWord} leave different stacks: {armList [arm]} leaves {stackText this}, and {armList others} {leaves others} {stackText that}.", same)
+      (s!"The arms of `{type} match`{inWord} leave different stacks: {armList [arm]} leaves {stackText this}, and {armList others} {leaves others} {stackText that}.", same ++ undecidedNote (stackText this ++ stackText that))
   | .depth others this that =>
       let change (count : Int) : String :=
         let values (count : Nat) := if count == 1 then "1 value" else s!"{count} values"

@@ -1142,7 +1142,7 @@ private def runCallAccountTests : IO Unit := do
       ": main\n  (forall ρ; ρ xs:Seq Int^many -- ρ total:Int^many)\n  0 swap 0 sum-loop;\n\n: sum-loop\n  (forall ρ; ρ acc:Int^many xs:Seq Int^many idx:Int^many -- ρ total:Int^many)\n  locals { acc xs idx } {\n    idx xs prim seq-int.len prim < [\n      acc idx xs prim seq-int.at prim + xs idx 1 prim + sum-loop\n    ] [ acc ] if\n  };"
       ["`prim seq-int.at` in `sum-loop` takes the sequence (Seq Int) and the index (Int), bottom to top, but here it gets, bottom to top, `idx` (Int) and `xs` (Seq Int).",
        "write `xs idx` in place of `idx xs` on line 9. With that edit `sum-loop` checks."]
-      ["`prim +` in `sum-loop`", "?t"] "main" [.intSeq [4, 5, 6]] [.int 15]
+      ["`prim +` in `sum-loop`", "?t", " _"] "main" [.intSeq [4, 5, 6]] [.int 15]
   -- count-distinct at cec3707 (haiku-firth-2, answer 1), the helper
   -- verbatim: the push in a branch was reported as a `compose` the author
   -- never wrote. Adding 3 to [1, 2]; 2 is there already.
@@ -2145,7 +2145,7 @@ private def runSourceTypeTests : IO Unit := do
     s!"Write `Seq Int` or `Seq Bool`. {typeHint}" 2 22
   expectReport "a sequence of a made-up type" ": main ( s:Seq Foo -- n:Int ) drop 0 ;"
     "firth.type.unknown-type"
-    "`Seq Foo` in the stack effect of `main` is not a type: a sequence holds `Int` or `Bool`."
+    "`Seq Foo` in the stack effect of `main` is not a type: a sequence holds `Int`, `Bool`, or a type this program declares with `record` or `variant`."
     typeHint 1 12
   expectReport "the target spelling" ": main ( s:SeqInt -- n:Int ) drop 0 ;"
     "firth.type.unknown-type" "`SeqInt` in the stack effect of `main` is not a type." typeHint 1 12
@@ -2160,24 +2160,24 @@ private def runSourceTypeTests : IO Unit := do
   -- known one reach the type check and get its report, at the type.
   expectReport "a sequence of sequences" ": main ( s:Seq (Seq Int) -- n:Int ) drop 0 ;"
     "firth.type.unknown-type"
-    "`Seq (Seq Int)` in the stack effect of `main` is not a type: a sequence holds `Int` or `Bool`."
+    "`Seq (Seq Int)` in the stack effect of `main` is not a type: a sequence holds `Int`, `Bool`, or a type this program declares with `record` or `variant`."
     typeHint 1 12
   expectReport "a sequence of text" ": main ( s:Seq Text -- n:Int ) drop 0 ;"
     "firth.type.unknown-type"
-    "`Seq Text` in the stack effect of `main` is not a type: a sequence holds `Int` or `Bool`."
+    "`Seq Text` in the stack effect of `main` is not a type: a sequence holds `Int`, `Bool`, or a type this program declares with `record` or `variant`."
     typeHint 1 12
   expectReport "a made-up type applied to a known one" ": main ( s:Option Int -- n:Int ) drop 0 ;"
     "firth.type.unknown-type" "`Option Int` in the stack effect of `main` is not a type." typeHint 1 12
   expectReport "a sequence with two element types" ": main ( s:Seq Int Bool -- n:Int ) drop 0 ;"
     "firth.type.unknown-type"
-    "`Seq Int Bool` in the stack effect of `main` is not a type: a sequence holds `Int` or `Bool`."
-    typeHint 1 12
+    "`Seq Int Bool` in the stack effect of `main` is not a type: `Seq` takes one argument."
+    "Write the one type of its elements, as in `Seq Int`." 1 12
   -- Planted: the report main gave for the sequence of sequences (at
   -- 62d0b44), at the inner `(`, fails the check.
   if (mismatch ("firth.syntax.expected-name", "Unexpected `(`, expected `name`.",
       "A definition looks like `: name (forall ρ; ρ n:Int^many -- ρ r:Int^many) body;`.", 1, 16)
       "firth.type.unknown-type"
-      "`Seq (Seq Int)` in the stack effect of `main` is not a type: a sequence holds `Int` or `Bool`."
+      "`Seq (Seq Int)` in the stack effect of `main` is not a type: a sequence holds `Int`, `Bool`, or a type this program declares with `record` or `variant`."
       typeHint 1 12).isNone then
     fail "source types: the old report for `Seq (Seq Int)` passes the check"
   -- A grouped element is the element: `Seq (Int)` is `Seq Int`.
@@ -3090,7 +3090,7 @@ def runElaboratorDiagnosticTests : IO Unit := do
         "Check whether `swap` belongs in this branch"],
       -- The `swap` removed.
       ": main\n  (forall ρ; ρ flags:Seq Bool^many -- ρ all:Bool^many)\n  dup prim seq-bool.len 0 prim = [\n    drop true\n  ] [\n    0 true all-loop\n  ] if;\n\n: all-loop\n  (forall ρ; ρ flags:Seq Bool^many idx:Int^many result:Bool^many -- ρ all:Bool^many)\n  locals { flags idx result } {\n    result [\n      idx flags prim seq-bool.len prim < [\n        idx flags prim seq-bool.at [\n          flags idx 1 prim + true all-loop\n        ] [\n          false flags idx 1 prim + all-loop\n        ] if\n      ] [ true ] if\n    ] [ false ] if\n  };\n",
-      "code: firth.type.branch-mismatch\nmessage: The false branch of `if` in `main` cannot run on the stack it is given. Below the condition and the two quotations the stack is ρ Seq Bool, but the false branch takes .. Seq Bool ?t2.\nexpected: .. Seq Bool ?t2\nactual: ρ Seq Bool\nhint: The top value there is Seq Bool, but the false branch expects ?t2. Check the order of the values the branch uses (`swap` exchanges the top two), or what was pushed before the condition. Both branches run on the stack that is left once `if` has taken the condition and the two quotations, so each branch must start from that stack."),
+      "code: firth.type.branch-mismatch\nmessage: The false branch of `if` in `main` cannot run on the stack it is given. Below the condition and the two quotations the stack is ρ Seq Bool, but the false branch takes .. Seq Bool _.\nexpected: .. Seq Bool _\nactual: ρ Seq Bool\nhint: The top value there is Seq Bool, but the false branch expects _. Check the order of the values the branch uses (`swap` exchanges the top two), or what was pushed before the condition. Both branches run on the stack that is left once `if` has taken the condition and the two quotations, so each branch must start from that stack."),
     ("ledger (answer 3)",
       ": main\n  (forall ρ; ρ start:Int^many txs:Seq Int^many -- ρ balance:Int^many rejected:Int^many)\n  0 swap 0 process-txns;\n\n: process-txns\n  (forall ρ; ρ balance:Int^many rejected:Int^many txs:Seq Int^many idx:Int^many -- ρ final-bal:Int^many final-rej:Int^many)\n  locals { balance rejected txs idx } {\n    idx txs prim seq-int.len prim < [\n      balance idx txs prim seq-int.at prim + dup 0 prim < [\n        drop balance rejected 1 prim + txs idx 1 prim + process-txns\n      ] [\n        balance rejected txs idx 1 prim + process-txns\n      ] if\n    ] [ balance rejected ] if\n  };\n",
       ["The true branch takes the result of `prim +` from below the `if` and leaves 2 values, bottom to top: the output `final-bal` of `process-txns` and the output `final-rej` of `process-txns`",

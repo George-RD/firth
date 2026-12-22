@@ -181,7 +181,7 @@ private def runTypeTreeTests : IO Unit := do
   expectUnknown ": w ( x:Option Int -- ) drop ;" (some ("Option Int", .unknownName, 8, 18))
   expectUnknown ": w ( x:Unit -- ) drop ;" (some ("Unit", .unknownName, 8, 12))
   expectUnknown ": w ( x:Seq^many -- ) drop ;" (some ("Seq", .bareSeq, 8, 16))
-  expectUnknown ": w ( x:Seq Int Bool -- ) drop ;" (some ("Seq Int Bool", .wrongArity, 8, 20))
+  expectUnknown ": w ( x:Seq Int Bool -- ) drop ;" (some ("Seq Int Bool", .wrongArity 1, 8, 20))
   expectUnknown ": w ( -- y:Seq (Seq Int) ) ;" (some ("Seq (Seq Int)", .notAdmitted, 11, 24))
   expectUnknown ": w ( a:Seq Int b:Seq Bool c:Text d:World^linear e:Handle^linear f:Bytes^linear -- ) ;" none
   -- A part below the whole type is reported at its own span: under a table
@@ -215,7 +215,7 @@ private def runTypeTreeTests : IO Unit := do
     (intType, .con "Int" [] (.mvar 3), true), (intType, .con "Int" [] .linear, false),
     (.con "Seq" [seqInt] .many, seqInt, false),
     (.con "Seq" [seqInt] .many, .con "Seq" [seqBool] .many, false),
-    (.mvar 1 .many, .mvar 1 (.mvar 4), true), (.mvar 1 .many, .mvar 2 .many, false),
+    (.mvar 1 .many, .mvar 1 (.mvar 4), true), (.mvar 1 .many, .mvar 2 .many, true),
     (quotationOver (.mvar 1) intType, quotationOver (.mvar 2) intType, true),
     (quotationOver (.mvar 1) intType, quotationOver (.mvar 1) boolType, false),
     (quotationOver (.rigid "ρ") intType, quotationOver (.rigid "σ") intType, false),
@@ -224,7 +224,7 @@ private def runTypeTreeTests : IO Unit := do
     expectEq (left.sameShown right) same s!"{renderType left} and {renderType right} read the same"
     expectEq (right.sameShown left) same s!"{renderType right} and {renderType left} read the same"
     expectEq (renderType left == renderType right) same s!"{renderType left} and {renderType right} as written"
-  expectEq (shownPairs.countP fun (left, right, same) => same && left != right) 3
+  expectEq (shownPairs.countP fun (left, right, same) => same && left != right) 4
     "pairs only `sameShown` takes as one"
 
   -- `lean_repr`, the text S7 authors see, prints a type with a legacy name

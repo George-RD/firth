@@ -15,6 +15,13 @@ open Firth.Agent
 
 private def fail (message : String) : IO α := throw <| IO.userError message
 
+/-- Runs `check` on each of `cases` and then reports every one that failed. -/
+private def forEach (cases : List β) (check : β → IO Unit) : IO Unit := do
+  let mut failed : List String := []
+  for one in cases do
+    try check one catch error => failed := failed ++ [toString error]
+  unless failed.isEmpty do fail ("\n\n".intercalate failed)
+
 private def expectEq [BEq α] [Repr α] (actual expected : α) (message : String) : IO Unit :=
   if actual == expected then pure ()
   else fail s!"{message}\nactual: {repr actual}\nexpected: {repr expected}"
@@ -134,6 +141,8 @@ private def refusals : List Refusal :=
     ⟨"variant Vt { dup b }" ++ f, "firth.type.reserved-field-name", "dup", ["word of the language"]⟩,
     ⟨"record Pt { a:Int^linear }" ++ f, "firth.type.linear-field", "Int^linear", ["Leave out the `^linear`"]⟩,
     ⟨"variant Vt { a:Int^linear b }" ++ f, "firth.type.linear-field", "Int^linear", ["`a`"]⟩,
+    ⟨item ++ "record Bx { i:Item^many }" ++ f, "firth.type.composite-usage", "^many", ["`Item`", "Leave it out"]⟩,
+    ⟨item ++ "record Bx { i:Seq Item^many }" ++ f, "firth.type.composite-usage", "^many", ["`Seq Item`"]⟩,
     ⟨"record Pt { w:World^linear }" ++ f, "firth.type.non-data-field", "World^linear", ["not data"]⟩,
     ⟨"record Pt { q:[ x:Int -- ] }" ++ f, "firth.type.non-data-field", "[ x:Int -- ]", ["not data"]⟩,
     ⟨"record Pt { a:Int{true} }" ++ f, "firth.syntax.refinement-in-type", "{true}", ["Leave it out"]⟩,
@@ -166,9 +175,29 @@ private def refusals : List Refusal :=
     ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ n:Int) locals { i } { i.id } ;", "firth.name.field-of-local", "i.id", ["`i Item.id`"]⟩,
     ⟨item ++ ": f (forall ρ; ρ -- ρ i:Item) Item { id 1 } ;", "firth.syntax.record-literal", "Item {", ["`Item.pack`"]⟩,
     ⟨"vocab inv { " ++ item ++ "} : f (forall ρ; ρ -- ρ i:inv.Item) inv.Item { id 1 } ;", "firth.syntax.record-literal", "inv.Item {", ["`inv.Item.pack`"]⟩,
+    -- A name of two types, or of a type and a word, says which.
+    ⟨"record Item { a:Int } vocab inv { record Item { qty:Int } : f (forall ρ; ρ n:Item -- ρ n:Int) Item.qty ; }",
+      "firth.name.ambiguous-use", "Item", ["`Item` can mean `inv.Item` and `Item` here" , "Write the full name", "rename one"]⟩,
+    ⟨"record Item { a:Int } vocab inv { record Item { qty:Int } record Bx { i:Item } }",
+      "firth.name.ambiguous-use", "Item", ["`inv.Item`"]⟩,
+    ⟨"vocab a { record Item { x:Int } } vocab b { record Item { x:Int } } use a; use b; : f (forall ρ; ρ i:Item -- ρ) drop ;",
+      "firth.name.ambiguous-use", "Item", ["Write the full name of the one you mean: `a.Item` or `b.Item`."]⟩,
+    ⟨"vocab a { : w (forall ρ; ρ -- ρ) ; } vocab b { : w (forall ρ; ρ -- ρ) ; } use a; use b; : f (forall ρ; ρ -- ρ) w ;",
+      "firth.name.ambiguous-use", "w", ["`a.w` or `b.w`"]⟩,
+    ⟨"vocab Shape { : red (forall ρ; ρ -- ρ s:inv.Shape) inv.Shape.green ; } vocab inv { variant Shape { red green } : f (forall ρ; ρ -- ρ s:Shape) Shape.red ; }",
+      "firth.name.ambiguous-use", "Shape.red", ["`Shape.red` and `inv.Shape.red`"]⟩,
+    ⟨item ++ "use Item as It;" ++ f, "firth.name.type-as-word", "use Item as It;", ["`use` takes a vocabulary", "`Item.pack`"]⟩,
     -- Types in stack effects.
-    ⟨option ++ ": f (forall ρ; ρ o:Option -- ρ) drop ;", "firth.type.unknown-type", "Option", ["another number of arguments"]⟩,
+    ⟨option ++ ": f (forall ρ; ρ o:Option -- ρ) drop ;", "firth.type.unknown-type", "Option", ["`Option` takes 1 argument"]⟩,
     ⟨option ++ ": f (forall ρ; ρ o:Option World -- ρ) drop ;", "firth.type.unknown-type", "Option World", ["not data"]⟩,
+    ⟨"record Pair A B { a:A b:B } : f (forall ρ; ρ p:Pair Int -- ρ) drop ;", "firth.type.unknown-type", "Pair Int", ["`Pair` takes 2 arguments"]⟩,
+    ⟨option ++ ": f (forall ρ; ρ o:Seq Option Int -- ρ) drop ;", "firth.type.unknown-type", "Seq Option Int", ["`Seq (Option Int)`"]⟩,
+    ⟨": f (forall ρ; ρ o:Seq Text -- ρ) drop ;", "firth.type.unknown-type", "Seq Text", ["a type this program declares with `record` or `variant`"]⟩,
+    -- Types next to each other in a report.
+    ⟨"record Pair A B { a:A b:B } : f (forall ρ; ρ p:Pair Int Text -- ρ p:Pair Int Text) dup ;", "firth.type.declared-effect-mismatch", "(forall ρ; ρ p:Pair Int Text -- ρ p:Pair Int Text)",
+      ["leaves ρ Pair Int Text but its body leaves ρ (Pair Int Text) (Pair Int Text)."]⟩,
+    ⟨"variant Result T E { ok:T err:E } : f (forall ρ; ρ n:Int -- ρ r:Result Int Text) Result.err ;", "firth.type.declared-effect-mismatch", "(forall ρ; ρ n:Int -- ρ r:Result Int Text)",
+      ["its body leaves ρ Result _ Int.", "A `_` is a type that nothing in the program decides."]⟩,
     ⟨item ++ ": f (forall ρ; ρ o:Item^linear -- ρ) drop ;", "firth.type.composite-usage", "^linear", ["Leave it out"]⟩,
     ⟨item ++ ": f (forall ρ; ρ q:[ o:Item^linear -- ] -- ρ) drop ;", "firth.type.composite-usage", "^linear", ["Leave it out"]⟩,
     ⟨item ++ ": f (forall ρ; ρ o:Item{true} -- ρ) drop ;", "firth.syntax.refinement-in-type", "{true}", ["Leave it out"]⟩,
@@ -232,7 +261,7 @@ private def refusals : List Refusal :=
     ⟨g "Option match { some [ missing ] none [ 0 ] }", "firth.name.unresolved", "missing", ["`missing`"]⟩ ]
 
 private def runRefusalTests : IO Unit := do
-  for refusal in refusals do
+  forEach refusals fun refusal => do
     match built [("main.firth", refusal.source)] with
     | .ok _ => fail s!"accepted: {refusal.source}"
     | .error reports => match reports with
@@ -296,7 +325,7 @@ private def edits : List (String × String × String × String) :=
       ": made (forall ρ; ρ -- ρ x:Option Int) Option.none ; : g (forall ρ; ρ -- ρ b:Bool) made", "in a word whose stack effect declares its type") ]
 
 private def runEditTests : IO Unit := do
-  for (source, before, after, shown) in edits do
+  forEach edits fun (source, before, after, shown) => do
     match built [("main.firth", source)] with
     | .ok _ => fail s!"accepted: {source}"
     | .error reports =>
@@ -407,9 +436,77 @@ private def runInstanceTests : IO Unit := do
     let type := (List.range (depth - 1)).foldl (fun type _ => s!"Option ({type})") "Option Int"
     option ++ s!": f (forall ρ; ρ o:{type} -- ρ) drop ;"
   match built [("main.firth", deep 32)], built [("main.firth", deep 33)] with
-  | .ok _, .error [report] => expectEq report.code "firth.type.type-nesting" "a type nested too deep"
+  | .ok _, .error [report] => expectEq report.code "firth.type.type-size" "a type nested too deep"
   | .error reports, _ => fail s!"32 deep was refused: {repr (reports.map (·.code))}"
   | _, _ => fail "33 deep was accepted"
+
+/-! ## Programs that are large -/
+
+/-- Whether `source` is accepted, or its codes, once it is known within
+`limit` milliseconds. A check that has not ended by then ends the test. -/
+private def within (limit : Nat) (name source : String) : IO (List String) := do
+  let task ← IO.asTask (prio := .dedicated) do
+    match built [("main.firth", source)] with
+    | .ok _ => pure []
+    | .error reports => pure (reports.map (·.code))
+  let start ← IO.monoMsNow
+  while !(← IO.hasFinished task) do
+    if (← IO.monoMsNow) - start > limit then
+      IO.eprintln s!"{name} takes more than {limit} ms"
+      IO.Process.exit 1
+    IO.sleep 10
+  IO.ofExcept task.get
+
+private def runSizeTests : IO Unit := do
+  let f := ": f (forall ρ; ρ -- ρ) ;"
+  let lines := "\n".intercalate
+  let each (name source : String) (expected : List String) : IO Unit := do
+    expectEq (← within 5000 name source) expected name
+  -- Each holds the one before at a pair of its own parameter, so following
+  -- them doubles the type each time.
+  let doubling (count : Nat) (last : String) : String := lines <|
+    ["record Pr A B { a:A b:B }", "record La0 T { x:T }"] ++
+    (List.range count).map (fun i => s!"record La{i + 1} T \{ x:La{i} (Pr T T) }") ++ [last]
+  each "twenty-four doubling records" (doubling 24 f) []
+  each "a doubling record at `Int`" (doubling 24 ": f (forall ρ; ρ x:La24 Int -- ρ) drop ;") ["firth.type.type-size"]
+  each "a doubling record that is small enough" (doubling 8 ": f (forall ρ; ρ x:La8 Int -- ρ) drop ;") []
+  -- Every order of the parameters is an instance.
+  for count in [7, 12] do
+    let params := (List.range count).map fun i => s!"A{i}"
+    let turned := params.drop 1 ++ params.take 1
+    let swapped := (params.take 2).reverse ++ params.drop 2
+    each s!"a variant with {count} parameters that go round" (lines
+      [s!"variant Pm {" ".intercalate params} \{ stop swp:Pm {" ".intercalate swapped} rot:Pm {" ".intercalate turned} }", f]) []
+  for order in [id, List.reverse] do
+    each "a chain of 200 records" (lines (order ((List.range 200).map fun i =>
+      s!"record Rx{i} \{ x:{if i == 0 then "Int" else s!"Rx{i - 1}"} }") ++ [f])) []
+  each "a ring of 200 records" (lines ((List.range 200).map (fun i => s!"record Rx{i} \{ x:Rx{(i + 1) % 200} }") ++ [f]))
+    (List.replicate 200 "firth.type.uninhabited-type")
+  let calls (count : Nat) : String := lines
+    ["record Pair A B { a:A b:B }", ": p (forall ρ T; ρ x:T -- ρ o:Pair T T) locals { x } { x x Pair.pack } ;",
+      s!": g (forall ρ; ρ -- ρ) 1 {" ".intercalate (List.replicate count "p")} drop ;"]
+  each "eight doubling calls" (calls 8) []
+  each "forty doubling calls" (calls 40) ["firth.type.type-size"]
+  let nested (depth : Nat) : String :=
+    let type := (List.range (depth - 1)).foldl (fun type _ => s!"Option ({type})") "Option Int"
+    option ++ s!"record Dp \{ x:{type} y:Int }\n{f}"
+  each "a field nested 32 deep" (nested 32) []
+  each "a field nested 33 deep" (nested 33) ["firth.type.type-size"]
+
+/-- Which types have no value, where that depends on the arguments. -/
+private def runInhabitedTests : IO Unit := do
+  let none_ (source : String) (expected : List String) : IO Unit := do
+    let found := match built [("main.firth", source)] with
+      | .ok _ => []
+      | .error reports => reports.map fun report => if report.code == "firth.type.uninhabited-type" then report.text else report.code
+    expectEq found expected s!"the types without a value in {source}"
+  none_ "record Pair A B { a:A b:B } record Lp { p:Pair Lp Int }" ["Lp"]
+  none_ "variant Opt T { some:T none } record Lp { p:Opt Lp }" []
+  none_ "variant Ei A B { l:A r:B } record Lp { p:Ei Lp Int }" []
+  none_ "variant Ei A B { l:A r:B } record Lp { p:Ei Lp Lp }" ["Lp"]
+  none_ "variant Pm A B C { stop:A swp:Pm B A C rot:Pm B C A } record Lp { p:Pm Lp Lp Int } record Mp { p:Pm Mp Mp Mp }" ["Mp"]
+  none_ "record Aa { x:Bb } variant Bb { a:Cc b:Aa } record Cc { x:Seq Aa y:Dd } record Dd { x:Int }" []
+  none_ "record Aa { x:Bb } variant Bb { a:Cc b:Aa } record Cc { x:Aa y:Dd } record Dd { x:Int }" ["Aa", "Bb", "Cc"]
 
 /-! ## Several files -/
 
@@ -430,7 +527,8 @@ private def runImportTests : IO Unit := do
           if word.name == "f" then some (programText (toProgram word.program)) else none)
         ["prim:node.get[Batch,0,1] prim:node.get[Item,0,0]"] "a type two files away"
   let refused (files : List (String × String)) (expected : String × String × String) (says : String) : IO Unit := do
-    match built files with
+    -- An importer of a file with errors says only that.
+    match (built files).mapError (·.filter (·.code != "firth.name.import-failed")) with
     | .error [report] =>
         expectEq (report.file, report.code, report.text) expected s!"refusal of {repr files}"
         if !contains (report.message ++ report.hint) says then fail s!"does not say {says}: {report.message} {report.hint}"
@@ -451,6 +549,32 @@ private def runImportTests : IO Unit := do
   -- A type two imports declare is one clash, not one for each operation.
   refused [("main.firth", "import \"a.firth\";\nimport \"d.firth\";\n: f (forall ρ; ρ -- ρ) ;\n"), a, ("d.firth", "record Item { x:Int }\n")]
     ("main.firth", "firth.name.duplicate-canonical", "import \"d.firth\"") "`a.firth` and `d.firth`"
+  -- An alias does not reach a type that its file keeps to itself.
+  let hidden := ("a.firth", "export mk;\nvocab inv { record Item { qty:Int } }\n: mk (forall ρ; ρ -- ρ i:inv.Item) 1 inv.Item.pack ;\n")
+  let aliased (rest : String) := ("main.firth", "import \"a.firth\";\nvocab mine { : w (forall ρ; ρ -- ρ) ; }\nuse mine as inv;\n" ++ rest)
+  refused [aliased ": f (forall ρ; ρ i:inv.Item -- ρ i:inv.Item) ;\n", hidden]
+    ("main.firth", "firth.type.unknown-type", "inv.Item") "`mine.Item`"
+  refused [aliased "record Rec { i:inv.Item }\n", hidden] ("main.firth", "firth.type.unknown-type", "inv.Item") "`mine.Item`"
+  -- A type two files away that neither file exports: which one declares it,
+  -- and following the hint, what is still missing.
+  let far := ("a.firth", "export w;\nrecord Item { q:Int }\n: w (forall ρ; ρ -- ρ i:Item) 1 Item.pack ;\n")
+  let near (names : String) := ("b.firth", s!"import \"a.firth\";\nexport {names};\n: v (forall ρ; ρ -- ρ i:Item) w ;\n".replace "i:Item) w" "n:Int) w drop 1")
+  let user := ("main.firth", "import \"b.firth\";\n: f (forall ρ; ρ i:Item -- ρ) drop ;\n")
+  refused [user, far, near "v"] ("main.firth", "firth.name.not-exported", "Item") "is declared in `a.firth`"
+  refused [user, far, near "v"] ("main.firth", "firth.name.not-exported", "Item") "`export Item;` in `b.firth`"
+  refused [user, far, near "v Item"] ("b.firth", "firth.name.not-exported", "Item") "`export Item;`"
+  match built [user, ("a.firth", far.2.replace "export w;" "export w Item;"), near "v Item"] with
+  | .ok _ => pure ()
+  | .error reports => fail s!"a type exported twice was refused: {repr reports}"
+  -- A vocabulary with nothing exported.
+  refused [("main.firth", "import \"a.firth\";\nuse inv;\n: f (forall ρ; ρ i:Item -- ρ i:Item) ;\n"), hidden]
+    ("main.firth", "firth.name.not-exported", "use inv;") "`export inv.Item;` in `a.firth`"
+  match built [("main.firth", "import \"a.firth\";\nuse inv;\n: f (forall ρ; ρ i:Item -- ρ i:Item) ;\n"), ("a.firth", hidden.2.replace "export mk;" "export mk inv.Item;")] with
+  | .ok _ => pure ()
+  | .error reports => fail s!"an exported vocabulary was refused: {repr reports}"
+  refused [("main.firth", "import \"a.firth\";\nuse inv;\n: f (forall ρ; ρ i:Item -- ρ) drop ;\n"),
+      ("a.firth", "export inv.mk;\nvocab inv { record Item { qty:Int } : mk (forall ρ; ρ -- ρ i:Item) 1 Item.pack ; }\n")]
+    ("main.firth", "firth.name.not-exported", "Item") "`export inv.Item;`"
   -- A match on an imported generic variant, at a type of this file.
   let library := ("lib.firth", "export Option;\n" ++ option)
   expectEq (← instancesOf [("main.firth", "import \"lib.firth\";\nrecord Mine { x:Int }\n: f (forall ρ; ρ o:Option Mine -- ρ n:Int) Option match { some [ Mine.x ] none [ 0 ] } ;\n"), library])
@@ -504,10 +628,6 @@ private def runRecheckTests : IO Unit := do
   | _ => fail "the colours were refused"
 
 def main : IO Unit := do
-  runRefusalTests
-  runEditTests
-  runLoweringTests
-  runInstanceTests
-  runImportTests
-  runRecheckTests
+  forEach [runRefusalTests, runEditTests, runLoweringTests, runInstanceTests, runSizeTests,
+    runInhabitedTests, runImportTests, runRecheckTests] id
   IO.println "record, variant and match tests passed"
