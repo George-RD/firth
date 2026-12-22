@@ -1,6 +1,8 @@
 //! `firth-vm exec` as a process: a program's own bytes, files, arguments and
 //! exit status. The expected bytes are written by hand.
 
+#![cfg(feature = "std")]
+
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};

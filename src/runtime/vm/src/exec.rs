@@ -11,12 +11,15 @@ use firth_vm::{
     VmError, decode, default_registry, execute_production_world, program_type,
 };
 
-use crate::{
-    EXIT_HOST_ERROR, EXIT_OUTPUT_CLOSED, EXIT_REFUSED, EXIT_TOOL_FAILURE, EXIT_TRAPPED, EXIT_USAGE,
-    read_bounded,
-};
+use crate::{EXIT_OUTPUT_CLOSED, EXIT_TOOL_FAILURE, read_bounded};
 
 const USAGE: &str = "usage: firth-vm exec <image-path> [--entry <word>] [--fuel <n>] [-- <arg>...]";
+
+// The statuses it shares with the `firth` command; 0 to 63 are the program's.
+const EXIT_USAGE: u8 = 64;
+const EXIT_REFUSED: u8 = 65;
+const EXIT_TRAPPED: u8 = 70;
+const EXIT_HOST_ERROR: u8 = 74;
 
 /// The largest status a program can return; the ones above are this command's
 /// own.

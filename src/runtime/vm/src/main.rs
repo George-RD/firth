@@ -1,3 +1,4 @@
+#[cfg(feature = "std")]
 mod exec;
 
 use std::env;
@@ -16,14 +17,9 @@ use firth_vm::{
 const USAGE: &str = "usage: firth-vm --smoke | firth-vm run <image-path> [--fuel <n>] | \
      firth-vm vm-run | firth-vm exec <image-path> [--entry <word>] [--fuel <n>] [-- <arg>...]";
 
-// The statuses `exec` shares with the `firth` command (`target-spec.md`,
-// "Running a program"); 0 to 63 are the program's own. The other commands use
-// 1 for a failure and 2 for usage, and the last two of these.
-const EXIT_USAGE: u8 = 64;
-const EXIT_REFUSED: u8 = 65;
+// The statuses every command shares (`target-spec.md`, "Running a program");
+// `exec` has more, and the others use 1 for a failure and 2 for usage.
 const EXIT_TOOL_FAILURE: u8 = 69;
-const EXIT_TRAPPED: u8 = 70;
-const EXIT_HOST_ERROR: u8 = 74;
 const EXIT_OUTPUT_CLOSED: u8 = 141;
 
 /// Reads at most one byte past the input bound, so an oversize or unbounded
@@ -52,6 +48,7 @@ fn run(args: &[OsString]) -> u8 {
         Some("--smoke") if rest.is_empty() => smoke(),
         Some("run") => run_image(rest),
         Some("vm-run") if rest.is_empty() => vm_run_adapter(),
+        #[cfg(feature = "std")]
         Some("exec") => exec::exec(rest),
         _ => usage(),
     }
