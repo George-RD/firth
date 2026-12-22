@@ -55,6 +55,11 @@ private def expectThat (counter : IO.Ref Nat) (name : String) (ok : Bool) (detai
     counter.modify (· + 1)
     IO.println s!"FAIL {name}{if detail.isEmpty then "" else "\n" ++ detail}"
 
+/-- A path as one word of shell text, in single quotes, so that `$`, backquotes
+and spaces in a checkout's directory are data, not shell syntax. -/
+private def shq {α : Type} [ToString α] (path : α) : String :=
+  "'" ++ (toString path).replace "'" "'\\''" ++ "'"
+
 private def checkoutRoot : IO System.FilePath := do
   let some root ← checkout | throw <| IO.userError "cannot locate the checkout"
   pure root
@@ -320,7 +325,7 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   let root ← checkoutRoot
   let real ← findVm none
   let script := root / ".lake" / "build" / "firth-cli-test-planted-vm.sh"
-  IO.FS.writeFile script s!"#!/bin/sh\n\"{real}\" vm-run | sed 's/\"value\":120}/\"value\":121}/'\n"
+  IO.FS.writeFile script s!"#!/bin/sh\n{shq real} vm-run | sed 's/\"value\":120}/\"value\":121}/'\n"
   IO.setAccessRights script { user := { read := true, write := true, execution := true } }
   let diff ← expectRun counter "test planted disagreement" ["test", "src/agent/cli-fixtures/agree.cases.json",
     "--vm", script.toString] 67
@@ -456,7 +461,7 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   -- A tool failure and a disagreement in one file: the tool failure's status.
   let mixed := root / ".lake" / "build" / "firth-cli-test-mixed-vm.sh"
   IO.FS.writeFile mixed ("#!/bin/sh\nrequest=$(cat)\ncase \"$request\" in *'\"value\":7}'*) echo planted failure >&2; exit 1;; esac\n" ++
-    s!"printf '%s' \"$request\" | \"{real}\" vm-run | sed 's/\"value\":120}/\"value\":121}/'\n")
+    s!"printf '%s' \"$request\" | {shq real} vm-run | sed 's/\"value\":120}/\"value\":121}/'\n")
   IO.setAccessRights mixed { user := { read := true, write := true, execution := true } }
   let both ← expectRun counter "test a tool failure and a disagreement" ["test", "src/agent/cli-fixtures/mixed.cases.json",
     "--vm", mixed.toString] 69
@@ -492,7 +497,7 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   -- Planted VM answers, each of which must be a tool failure, never a result.
   let planted (name sed : String) : IO System.FilePath := do
     let path := root / ".lake" / "build" / s!"firth-cli-test-{name}-vm.sh"
-    IO.FS.writeFile path s!"#!/bin/sh\n\"{real}\" vm-run | sed '{sed}'\n"
+    IO.FS.writeFile path s!"#!/bin/sh\n{shq real} vm-run | sed '{sed}'\n"
     IO.setAccessRights path { user := { read := true, write := true, execution := true } }
     pure path
   let answers := [
@@ -621,19 +626,27 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
     (stderr := some "firth: entry main: initial stack type mismatch; the input is declared as `Int`, but the case gives `Text`\nRun `firth help` for usage.\n")
   -- A VM answer with a Text in a form that is not its one portable form.
   let textVm := root / ".lake" / "build" / "firth-cli-test-text-form-vm.sh"
-  IO.FS.writeFile textVm s!"#!/bin/sh\n\"{real}\" vm-run | sed 's/\"value\":\"hi\"/\"value\":\{\"bytes\":[104,105]}/'\n"
+  IO.FS.writeFile textVm s!"#!/bin/sh\n{shq real} vm-run | sed 's/\"value\":\"hi\"/\"value\":\{\"bytes\":[104,105]}/'\n"
   IO.setAccessRights textVm { user := { read := true, write := true, execution := true } }
   let textRun ← expectRun counter "run on a VM answer with Text bytes that are UTF-8" ["run", text,
     "--entry", "same", "--stack", "[\"hi\"]", "--vm", textVm.toString] 69 (stdout := some "")
   expectThat counter "run on a VM answer with Text bytes that are UTF-8: the reason"
     ((textRun.stderr.splitOn "Text payload must be a UTF-8 string, or {\"bytes\": [...]} for bytes that are not UTF-8").length == 2)
     textRun.stderr
-  -- In `test` the VM's answer differs from the target semantics' "hi": a
-  -- disagreement.
+  -- In `test` the same answer is malformed (bytes that are UTF-8 are not
+  -- Text's portable form), so it is a tool failure, not a disagreement.
   let textTest ← expectRun counter "test on a VM answer with Text bytes that are UTF-8" ["test",
-    "src/agent/cli-fixtures/text.cases.json", "--vm", textVm.toString] 67
-  expectThat counter "test on a VM answer with Text bytes that are UTF-8: a disagreement"
-    ((textTest.stdout.splitOn "\n").any (·.startsWith "DIFF  UTF-8 bytes print as a string: ")) textTest.stdout
+    "src/agent/cli-fixtures/text.cases.json", "--vm", textVm.toString] 69
+  expectThat counter "test on a VM answer with Text bytes that are UTF-8: a tool failure naming the value"
+    ((textTest.stdout.splitOn "\n").any (fun line => line.startsWith "ERROR UTF-8 bytes print as a string: tool failure: vm-run (terminal stack value 0) stack[0]: Text payload must be a UTF-8 string")) textTest.stdout
+  -- A well-formed Text that differs from the others' is a disagreement.
+  let textOther := root / ".lake" / "build" / "firth-cli-test-text-other-vm.sh"
+  IO.FS.writeFile textOther s!"#!/bin/sh\n{shq real} vm-run | sed 's/\"value\":\"hi\"/\"value\":\"ho\"/'\n"
+  IO.setAccessRights textOther { user := { read := true, write := true, execution := true } }
+  let textDiff ← expectRun counter "test on a VM answer with a different, well-formed Text" ["test",
+    "src/agent/cli-fixtures/text.cases.json", "--vm", textOther.toString] 67
+  expectThat counter "test on a VM answer with a different, well-formed Text: a disagreement"
+    ((textDiff.stdout.splitOn "\n").any (·.startsWith "DIFF  UTF-8 bytes print as a string: ")) textDiff.stdout
   -- A conformance answer missing what the comparison reads is a tool
   -- failure in `test`, not a disagreement.
   for (name, sed, reason) in [
@@ -724,7 +737,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
      | .ok _ => false) (match panicked with | .error error => toString error | .ok _ => "ok")
   -- (a) A wrapper that does not exec, whose child in the group never ends:
   -- after the deadline the child is gone.
-  let groupie ← wrapper "group-child" s!"cat >/dev/null\nsleep 30 &\necho $! > \"{pidFile}\"\nwait\n"
+  let groupie ← wrapper "group-child" s!"cat >/dev/null\nsleep 30 &\necho $! > {shq pidFile}\nwait\n"
   let timedOut ← (Pipeline.runVm groupie.toString "{}" "unit" (timeoutMs := 500)).toBaseIO
   expectThat counter "a VM stopped at the deadline: the error"
     (match timedOut with
@@ -732,7 +745,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
      | .ok _ => false)
   expectThat counter "a VM stopped at the deadline: its child in the process group is killed too" (← gone pidFile)
   -- (c) A wrapper and its child that ignore SIGTERM are killed all the same.
-  let deafToTerm ← wrapper "ignores-term" s!"trap '' TERM\nsleep 30 &\necho $$ $! > \"{pidFile}\"\nwait\n"
+  let deafToTerm ← wrapper "ignores-term" s!"trap '' TERM\nsleep 30 &\necho $$ $! > {shq pidFile}\nwait\n"
   let timedOut ← (Pipeline.runVm deafToTerm.toString "{}" "unit" (timeoutMs := 500)).toBaseIO
   expectThat counter "a VM that ignores SIGTERM is stopped at the deadline"
     (match timedOut with
@@ -745,7 +758,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   let compiled ← Pipeline.compile loaded (← Pipeline.elaborate loaded "unit") "main" "unit"
   let request := Pipeline.vmRequest compiled (← IO.ofExcept (Pipeline.initialValues (Json.arr #[(21 : Json)])))
     defaultFuel "unit"
-  let leaver ← wrapper "leaving" s!"sleep 30 &\necho $! > \"{pidFile}\"\n\"{real}\" vm-run\n"
+  let leaver ← wrapper "leaving" s!"sleep 30 &\necho $! > {shq pidFile}\n{shq real} vm-run\n"
   let started ← IO.monoMsNow
   let left ← (Pipeline.runVm leaver.toString request "unit" (timeoutMs := 20000)).toBaseIO
   let took := (← IO.monoMsNow) - started
@@ -759,7 +772,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   -- (d) End to end: a wrapper whose child leaves the process group, holding
   -- the VM's answer file open. The child survives (it left), but `firth`
   -- answers and exits at once; `timeout` stops a `firth` that hangs.
-  let escaper ← wrapper "escaping" s!"setsid sleep 30 &\necho $! > \"{pidFile}\"\nexec \"{real}\" vm-run\n"
+  let escaper ← wrapper "escaping" s!"setsid sleep 30 &\necho $! > {shq pidFile}\nexec {shq real} vm-run\n"
   let firthPath := (root / ".lake" / "build" / "bin" / "firth").toString
   let started ← IO.monoMsNow
   let ran ← IO.Process.output { cmd := "timeout", cwd := root, args := #["20", firthPath, "run",
@@ -777,7 +790,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   -- The pid is written before the flood: the group may be killed as soon as
   -- the first bytes land.
   for (stream, redirect) in [("answer", ""), ("error output", " >&2")] do
-    let flood ← wrapper "flooding" s!"cat >/dev/null\necho $$ > \"{pidFile}\"\nhead -c 100000 /dev/zero{redirect}\nexec sleep 30\n"
+    let flood ← wrapper "flooding" s!"cat >/dev/null\necho $$ > {shq pidFile}\nhead -c 100000 /dev/zero{redirect}\nexec sleep 30\n"
     let started ← IO.monoMsNow
     let flooded ← (Pipeline.runVm flood.toString "{}" "unit" (timeoutMs := 20000) (outputLimit := 1000)).toBaseIO
     let took := (← IO.monoMsNow) - started
@@ -789,7 +802,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
     expectThat counter s!"a VM {stream} over the size limit: the VM is killed" (← gone pidFile)
   -- The shell running the VM is killed from inside the group: the error is
   -- reported, and the group, with the wrapper's `sleep`, is killed too.
-  let parentKiller ← wrapper "parent-killer" s!"cat >/dev/null\necho $$ > \"{pidFile}\"\nkill -KILL $PPID\nexec sleep 30\n"
+  let parentKiller ← wrapper "parent-killer" s!"cat >/dev/null\necho $$ > {shq pidFile}\nkill -KILL $PPID\nexec sleep 30\n"
   let started ← IO.monoMsNow
   let orphaned ← (Pipeline.runVm parentKiller.toString "{}" "unit" (timeoutMs := 20000)).toBaseIO
   let took := (← IO.monoMsNow) - started
@@ -801,7 +814,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "a VM whose shell is killed: the rest of the group is killed" (← gone pidFile)
   -- A wrapper that kills the watcher, its sibling, and then the shell: only
   -- `firth`'s own kill can now stop the wrapper's `sleep`.
-  let siblingKiller ← wrapper "sibling-killer" (s!"cat >/dev/null\necho $$ > \"{pidFile}\"\n" ++
+  let siblingKiller ← wrapper "sibling-killer" (s!"cat >/dev/null\necho $$ > {shq pidFile}\n" ++
     "for p in $(cat /proc/$PPID/task/$PPID/children); do [ \"$p\" = $$ ] || kill -KILL \"$p\"; done\nkill -KILL $PPID\nexec sleep 30\n")
   let orphaned ← (Pipeline.runVm siblingKiller.toString "{}" "unit" (timeoutMs := 20000)).toBaseIO
   expectThat counter "a VM that kills the watcher and the shell is reported"
@@ -820,7 +833,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   -- A FIFO where the VM's status is recorded: firth learns the status from
   -- the file's name and never opens it, so it cannot block there. The
   -- answer is the real VM's.
-  let statusFifo ← wrapper "status-fifo" (s!"\"{real}\" vm-run\nd=$(dirname \"$(readlink /proc/$$/fd/1)\")\n" ++
+  let statusFifo ← wrapper "status-fifo" (s!"{shq real} vm-run\nd=$(dirname \"$(readlink /proc/$$/fd/1)\")\n" ++
     "mkfifo \"$d/status.0\"\nexec sleep 30\n")
   let started ← IO.monoMsNow
   let statusRun ← IO.Process.output { cmd := "timeout", cwd := root, args := #["20", (root / ".lake" / "build" / "bin" / "firth").toString, "run",
@@ -858,7 +871,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   let tmp := root / ".lake" / "build" / "firth-cli-test-tmp"
   try IO.FS.removeDirAll tmp catch _ => pure ()
   IO.FS.createDirAll tmp
-  let sleeper ← wrapper "interrupted" s!"cat >/dev/null\necho $$ > \"{pidFile}\"\nexec sleep 30\n"
+  let sleeper ← wrapper "interrupted" s!"cat >/dev/null\necho $$ > {shq pidFile}\nexec sleep 30\n"
   let runArgs := #["run", "examples/mvp/double.firth", "--entry", "main", "--stack", "[21]", "--vm", sleeper.toString]
   let interrupted : IO.Process.SpawnArgs := { cmd := firthBin, cwd := root, stdout := .null, stderr := .null, args := runArgs }
   let running ← IO.Process.spawn { interrupted with env := #[("TMPDIR", some tmp.toString)] }
@@ -903,19 +916,19 @@ private def closedStreams (counter : IO.Ref Nat) : IO Unit := do
     let _ := out
     let text ← IO.FS.readFile (root / ".lake" / "build" / "firth-cli-test-status")
     pure (match text.trimAscii.toString.toNat? with | some n => n.toUInt32 | none => 999)
-  let s1 ← status s!"\"{firthBin}\" test src/agent/cli-fixtures/agree.cases.json >&- 2>/dev/null"
+  let s1 ← status s!"{shq firthBin} test src/agent/cli-fixtures/agree.cases.json >&- 2>/dev/null"
   expectThat counter "test with standard output closed exits 141" (s1 == 141) s!"got {s1}"
-  let s2 ← status s!"\"{firthBin}\" check examples/mvp/double.firth >&- 2>/dev/null"
+  let s2 ← status s!"{shq firthBin} check examples/mvp/double.firth >&- 2>/dev/null"
   expectThat counter "check with standard output closed exits 141" (s2 == 141) s!"got {s2}"
-  let s6 ← status s!"\"{firthBin}\" run examples/mvp/double.firth --entry main --stack '[21]' >&- 2>/dev/null"
+  let s6 ← status s!"{shq firthBin} run examples/mvp/double.firth --entry main --stack '[21]' >&- 2>/dev/null"
   expectThat counter "run with standard output closed exits 141" (s6 == 141) s!"got {s6}"
-  let s8 ← status s!"\"{firthBin}\" run examples/programs/division.firth --root . --entry divmod --stack '[7,0]' >&- 2>/dev/null"
+  let s8 ← status s!"{shq firthBin} run examples/programs/division.firth --root . --entry divmod --stack '[7,0]' >&- 2>/dev/null"
   expectThat counter "run that traps, writing nothing to a closed standard output, exits 70" (s8 == 70) s!"got {s8}"
-  let s7 ← status s!"\"{firthBin}\" help >&- 2>/dev/null"
+  let s7 ← status s!"{shq firthBin} help >&- 2>/dev/null"
   expectThat counter "help with standard output closed exits 141" (s7 == 141) s!"got {s7}"
-  let s3 ← status s!"\"{firthBin}\" run examples/mvp/double.firth --entry missing 2>&-"
+  let s3 ← status s!"{shq firthBin} run examples/mvp/double.firth --entry missing 2>&-"
   expectThat counter "run with an unknown entry and standard error closed exits 64" (s3 == 64) s!"got {s3}"
-  let s4 ← status s!"\"{firthBin}\" run examples/programs/division.firth --root . --entry divmod --stack '[7,0]' 2>&-"
+  let s4 ← status s!"{shq firthBin} run examples/programs/division.firth --root . --entry divmod --stack '[7,0]' 2>&-"
   expectThat counter "run that traps with standard error closed exits 70" (s4 == 70) s!"got {s4}"
   -- With standard input closed, the first descriptor firth opens can be 0.
   let closedIn ← IO.Process.output { cmd := "/bin/sh", cwd := root, args := #["-c",
@@ -1204,6 +1217,98 @@ private def caseFormat (counter : IO.Ref Nat) : IO Unit := do
     | .error _ => false
   expectThat counter "case file: a firth.tests.v1 suite is read as expected stacks" legacyRead
 
+/-- Follow-ups to the review of #267: each is a planted input that the
+command used to accept or mishandle. -/
+private def followups (counter : IO.Ref Nat) : IO Unit := do
+  let root ← checkoutRoot
+  let real ← findVm none
+  let work := root / ".lake" / "build" / "firth-cli-test-followups"
+  try IO.FS.removeDirAll work catch _ => pure ()
+  IO.FS.createDirAll work
+  let sh (script : String) : IO Unit := do
+    let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", script], cwd := work }
+    if out.exitCode != 0 then throw <| IO.userError s!"{script}: {out.stderr}"
+  let double := ": main (forall ρ; ρ n:Int^many -- ρ result:Int^many) dup prim +;\n"
+  let executable (path : System.FilePath) (body : String) : IO Unit := do
+    IO.FS.writeFile path ("#!/bin/sh\n" ++ body)
+    IO.setAccessRights path { user := { read := true, write := true, execution := true } }
+  let oneCase (name source : String) : String :=
+    s!"\{\"schema\":\"firth.cases.v1\",\"source\":\"{source}\",\"cases\":[\{{name}\"entry\":\"main\",\"stack\":[21],\"expect\":[42]}]}"
+  -- A generated case label holds at most 256 characters of the source path.
+  let long := String.ofList (List.replicate 2000 'a')
+  IO.FS.writeFile (work / "long.cases.json") (oneCase "" (long ++ ".firth"))
+  let longRan ← expectRun counter "test with a very long default source" ["test", (work / "long.cases.json").toString] 69
+  expectThat counter "test with a very long default source: the generated name is cut, the reason keeps the path"
+    ((longRan.stdout.splitOn long).length == 2) s!"{longRan.stdout.length} characters"
+  -- A suite reached through a symlink resolves its source from where the
+  -- suite really is, as `firth_run.py` does.
+  sh "mkdir -p suites programs aliases/deep"
+  IO.FS.writeFile (work / "programs" / "double.firth") double
+  IO.FS.writeFile (work / "suites" / "suite.json")
+    "{\"schema\":\"firth.tests.v1\",\"source\":\"../programs/double.firth\",\"cases\":[{\"name\":\"double\",\"entry\":\"main\",\"stack\":[21],\"expected_stack\":[42]}]}"
+  sh "ln -s ../../suites/suite.json aliases/deep/suite.json"
+  let _ ← expectRun counter "test a firth.tests.v1 suite through a symlink" ["test",
+    (work / "aliases" / "deep" / "suite.json").toString] 0
+    (stdout := some (lines ["ok    double: [42] (kernel cost 2, trace agreed)",
+      "1 case: 1 passed, 0 failed, 0 disagreed, 0 tool failures"]))
+  -- A case whose VM run fails does not undo the load of its source: the next
+  -- case runs the text the first one loaded, though the file changed between.
+  IO.FS.writeFile (work / "cached.firth") double
+  IO.FS.writeFile (work / "cached.cases.json")
+    ("{\"schema\":\"firth.cases.v1\",\"source\":\"cached.firth\",\"cases\":[" ++
+      "{\"name\":\"first\",\"entry\":\"main\",\"stack\":[21],\"expect\":[42]}," ++
+      "{\"name\":\"second\",\"entry\":\"main\",\"stack\":[21],\"expect\":[42]}]}")
+  let flaky := work / "flaky-vm.sh"
+  let marker := shq (work / "flaky-done")
+  executable flaky (s!"if [ ! -e {marker} ]; then : > {marker}; cat >/dev/null\n" ++
+    s!"printf '%s\n' ': main (forall ρ; ρ n:Int^many -- ρ result:Int^many) drop 5 ;' > {shq (work / "cached.firth")}\n" ++
+    "echo planted >&2; exit 3; fi\n" ++ s!"exec {shq real} vm-run\n")
+  let _ ← expectRun counter "test keeps the source it loaded when a case's VM run fails"
+    ["test", (work / "cached.cases.json").toString, "--vm", flaky.toString] 69
+    (stdout := some (lines ["ERROR first: tool failure: firth-vm: exit 3: planted",
+      "ok    second: [42] (kernel cost 2, trace agreed)",
+      "2 cases: 1 passed, 0 failed, 0 disagreed, 1 tool failure"]))
+  -- A line feed in a directory name stays inside its record.
+  let newline := work / "nl\ndir"
+  IO.FS.createDirAll newline
+  IO.FS.writeFile (newline / "p.firth") double
+  IO.FS.writeFile (newline / "p.cases.json") (oneCase "" "p.firth")
+  let nl ← expectRun counter "test in a directory whose name holds a line feed" ["test",
+    (newline / "p.cases.json").toString] 0
+  expectThat counter "test in a directory whose name holds a line feed: one result line, one summary"
+    ((nl.stdout.splitOn "\n").length == 3 && nl.stdout.startsWith "ok    " && (nl.stdout.splitOn "nl\\u000adir").length == 2)
+    nl.stdout
+  -- A production answer's `verification` must be the VM's labelled statement.
+  for (name, sed) in [("null", "s/\"verification\":{[^}]*}/\"verification\":null/"),
+      ("other-schema", "s/firth.vm-verification.v1/planted/")] do
+    let path := work / s!"{name}-verification-vm.sh"
+    executable path s!"{shq real} vm-run | sed '{sed}'\n"
+    let ran ← expectRun counter s!"run on a production answer with verification {name}" ["run",
+      "examples/mvp/double.firth", "--entry", "main", "--stack", "[21]", "--vm", path.toString] 69 (stdout := some "")
+    expectThat counter s!"run on a production answer with verification {name}: the reason"
+      ((ran.stderr.splitOn "`verification` is not a `firth.vm-verification.v1` object").length == 2) ran.stderr
+  -- A path put into shell text is one word, whatever it holds.
+  for path in ["a$HOME b", "x`echo y`", "it's"] do
+    let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", s!"printf %s {shq path}"] }
+    expectThat counter s!"shq {path.quote} gives the path back" (out.stdout == path) out.stdout
+  let expanded ← IO.Process.output { cmd := "/bin/sh", args := #["-c", "printf %s \"a$HOME b\""] }
+  expectThat counter "double quotes, the earlier form, expand a `$` in a path" (expanded.stdout != "a$HOME b") expanded.stdout
+  -- A trace of exactly 4096 events, all kept, is compared in full.
+  let whole ← Pipeline.load "src/agent/cli-fixtures/edge-complete.firth" none
+  let wholeElaboration ← Pipeline.elaborate whole "unit"
+  let wholeCompiled ← Pipeline.compile whole wholeElaboration "main" "unit"
+  let wholeRequest := Pipeline.vmRequest wholeCompiled [] defaultFuel "unit"
+  let wholeVm ← Pipeline.runVm real wholeRequest "unit"
+  let wholeTarget ← Pipeline.runTarget wholeRequest "unit"
+  let wholeReference ← Pipeline.runReference (← Pipeline.checkedDictionary wholeElaboration) "main" [] defaultFuel "unit"
+  expectThat counter "classify: a run of exactly 4096 steps is compared in full"
+    (match classify wholeVm wholeTarget wholeReference "unit" defaultFuel with
+     | .agreed agreement => agreement.traceComparison == traceAgreed
+     | _ => false)
+  let cut := ((((member wholeReference "trace").bind asArray?).getD []).dropLast).toArray
+  expectThat counter "classify: at 4096 steps, a reference trace one event short is a disagreement"
+    (classify wholeVm wholeTarget (wholeReference.setObjVal! "trace" (.arr cut)) "unit" defaultFuel matches .disagreed _)
+
 /-- The excerpt under a diagnostic. -/
 private def excerpts (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "excerpt: a tab before the caret is copied"
@@ -1227,6 +1332,7 @@ def main : IO UInt32 := do
   closedStreams counter
   commands counter
   classification counter
+  followups counter
   caseFormat counter
   excerpts counter
   let failed ← counter.get
