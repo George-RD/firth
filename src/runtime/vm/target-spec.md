@@ -856,12 +856,13 @@ the reference has no answer, it does this:
 
 ### Running a program
 
-`firth-vm exec <image> [--entry <word>] [--fuel <n>] [--args-file <path> | --
+`firth-vm exec <image or program file> [--entry <word>] [--fuel <n>] [--args-file <path> | --
 <argument>...]` runs a program on the production executor over the real host.
 The program's arguments are what follows `--`, or what the file of
 `--args-file` holds: each argument's bytes and then a zero byte, at most 16 MiB
 in all. (Linux passes a process at most 6 MiB.) A file that holds more, or that
-does not end in a zero byte, is a usage error. The entry, `main` by default,
+does not end in a zero byte, is a usage error. The entry, by default the one a
+program file names and `main` for a plain image,
 must have the type `World^linear -- World^linear` or `World^linear --
 World^linear Int^many` over one row; the `Int` is the exit status. Without
 `--fuel` a run has no step limit. The exit status is:
@@ -870,9 +871,9 @@ World^linear Int^many` over one row; the `Int` is the exit status. Without
 | --- | --- |
 | 0 | The program ended, and returned 0 or no status. |
 | 1 to 63 | The status the program returned. |
-| 64 | Usage: bad arguments, an image or argument file that cannot be read, no such entry, or an entry of another type. |
-| 65 | The file is not an image this VM accepts. |
-| 69 | A tool failure: a panic in the VM, or an entry that did not leave the stack its type states. |
+| 64 | Usage: bad arguments, an argument file that cannot be read, no such entry, or an entry of another type. |
+| 65 | The file is not an image or program file this VM accepts. One built for another version of the image format, the primitives or the program file is named so. |
+| 69 | A tool failure: an image that cannot be read, a panic in the VM, or an entry that did not leave the stack its type states. |
 | 70 | The program trapped, reached a limit, or returned a status outside 0 to 63. |
 | 74 | `host-error`, other than a closed standard output. |
 | 141 | Nobody reads standard output any more (a closed pipe). Nothing is said about it. |
@@ -887,6 +888,26 @@ with the first failure first. Output is lost in silence only to a stream that
 was closed before the start ("Real host"). The other commands (`run`, `vm-run`, `--smoke`) keep 1 for a
 failure and 2 for usage, and share 69 for a panic or output that could not be
 written and 141 for a closed standard output.
+
+### Program file
+
+A program file is what `firth build` writes, so that whoever has it need not
+know the entry. It is these bytes, in order:
+
+1. the text `firth program 1` and a newline (U+000A), where 1 is the version of
+   this form;
+2. the entry's name in the image, in UTF-8, and a newline;
+3. an image ("Image format and word replacement"), to the end of the file.
+
+An image starts with the number of its format, so it is never taken for a
+program file, nor is a Firth source. Another version is refused before anything
+after it is read. The image is decoded and admitted as any image is, at most
+1 MiB, and `exec` checks that the entry is one of its words and has the type of
+a program. Nothing here ties the code to checked source: the digests in an
+image detect damage, not a change by somebody who can compute them, and the
+type of a word is not checked against its code. The file holds no path, date or
+other trace of where it was built. Only `exec` reads program files; `firth-vm
+run` takes a plain image.
 
 ### Production executor
 
