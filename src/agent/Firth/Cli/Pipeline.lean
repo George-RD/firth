@@ -213,6 +213,16 @@ def printable (text : String) : String :=
       out ++ "\\u" ++ String.ofList (List.replicate (4 - hex.length) '0') ++ hex
     else out.push c) ""
 
+/-- `printable`, and the other control characters too, line feed and carriage
+return among them: for a name or a detail that must stay on its own line of
+the result record, such as a case name built from a directory whose name holds
+a line feed. -/
+def printableLine (text : String) : String :=
+  printable (text.foldl (fun out c =>
+    if c.toNat < 0x20 then out ++ "\\u00" ++ (if c.toNat < 16 then "0" else "1") ++
+      String.singleton ((Nat.toDigits 16 (c.toNat % 16)).head!)
+    else out.push c) "")
+
 /-- Port of `initial_values`: plain JSON values as portable literals. An array
 is a sequence, `seq-bool` when its items are Booleans and `seq-int` when they
 are integers. An empty array takes the type at its position in `types` when
@@ -300,7 +310,7 @@ def validateInitialStack (elaboration : Json) (entry : String) (stack : List Jso
     result := result.push value
   pure result.toList
 
-/-- The `firth.vm-run.v1` request, which the target semantics also takes. -/
+/-- The `firth.vm-run.v2` request, which the target semantics also takes. -/
 def vmRequest (compiled : Json) (stack : List Json) (fuel : Nat) (requestId : String) : String :=
   (Json.mkObj [("request_id", .str requestId),
     ("target_program", (member compiled "target_program").getD .null),
@@ -335,7 +345,9 @@ that go with it. `success`: `trap`, `trap_subcode`, `limit` and `location`
 null. `trap`: a fault name in `trap`, `limit` null, and `location` null or
 the faulting instruction's `word`, `pc` and `image_version`. `limit`: one of
 `step-limit`, `frame-limit`, `stack-limit` in `limit`, and `trap`,
-`trap_subcode` and `location` null. -/
+`trap_subcode` and `location` null. `verification` must be an object whose
+`schema` is `firth.vm-verification.v1`; it is the VM's own statement of its
+admission check, not authenticated evidence. -/
 def expectProduction (observation : Json) : IO Unit := do
   let label := "vm-run (production)"
   match member observation "status" with
@@ -349,6 +361,9 @@ def expectProduction (observation : Json) : IO Unit := do
     toolError s!"{label}: the answer is not from the production executor"
   if !((member observation "stack").getD .null matches .arr _) then
     toolError s!"{label}: the answer has no `stack` array"
+  if member ((member observation "verification").getD .null) "schema" !=
+      some (.str "firth.vm-verification.v1") then
+    toolError s!"{label}: the answer's `verification` is not a `firth.vm-verification.v1` object"
   let cost := (member observation "cost").getD .null
   let counted (object : Json) (key : String) : Bool := match (member object key).bind asInt? with
     | some n => n ≥ 0
@@ -596,6 +611,10 @@ def expectRun (label : String) (observation : Json) : IO Unit := do
   | _ => toolError s!"{label}: {(member observation "error").map canonical |>.getD (canonical observation)}"
   if !((member observation "stack").getD .null matches .arr _) then
     toolError s!"{label}: the answer has no `stack` array"
+  -- A malformed value on the final stack is a tool failure, not a
+  -- disagreement; a quotation is left for the comparison.
+  if let .error error := validateTerminalStack ((member observation "stack").getD .null) label then
+    toolError error
   match member observation "status", member observation "trap" with
   | some (.str "success"), some .null => pure ()
   | some (.str "success"), _ => toolError s!"{label}: a successful run has a `trap` other than null"
@@ -617,13 +636,12 @@ def expectRun (label : String) (observation : Json) : IO Unit := do
       toolError error
   if traced && (member observation "world_observation").isNone then
     toolError s!"{label}: the answer has no `world_observation`"
-  -- The world observation's form: `states` from the reference, `bytes` from the
-  -- VM. Whether it shows an effect is for the comparison.
+  -- The world observation's form, `states` from both. Whether it shows an
+  -- effect is for the comparison.
   if traced then
     let world := (member observation "world_observation").getD .null
-    let key := if label == "reference-run" then "states" else "bytes"
-    if !(hasExactly world [key] && ((member world key).bind asArray?).isSome) then
-      toolError s!"{label}: the `world_observation` is not an object holding a `{key}` array"
+    if !(hasExactly world ["states"] && ((member world "states").bind asArray?).isSome) then
+      toolError s!"{label}: the `world_observation` is not an object holding a `states` array"
   if label != "reference-run" then
     match member observation "trap_subcode" with
     | some (.str _) | some .null => pure ()

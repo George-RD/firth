@@ -4,7 +4,8 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 const USAGE: &[u8] =
-    b"usage: firth-vm --smoke | firth-vm run <image-path> [--fuel <n>] | firth-vm vm-run\n";
+    b"usage: firth-vm --smoke | firth-vm run <image-path> [--fuel <n>] | firth-vm vm-run | \
+      firth-vm exec <image-path> [--entry <word>] [--fuel <n>] [-- <arg>...]\n";
 
 const ADMISSION: &str = "admission: admission=structural-digest-recheck \
      image-evidence=legacy-content-identifiers-not-authenticated-proofs \
@@ -143,7 +144,7 @@ fn run_reports_the_canonical_observation_of_a_loaded_image() {
             "status: terminal\n\
              stack: 42\n\
              frames: -\n\
-             world: 0\n\
+             world: -\n\
              trap: -\n\
              cost: total=1 kernel=1 instructions=1 word-entries=0 primitives=0\n\
              {ADMISSION}"
@@ -167,7 +168,7 @@ fn run_reports_a_zero_cost_trap_for_a_malformed_image() {
             "status: trap\n\
              stack: \n\
              frames: -\n\
-             world: 0\n\
+             world: -\n\
              trap: malformed-instruction\n\
              cost: total=0 kernel=0 instructions=0 word-entries=0 primitives=0\n\
              {ADMISSION}"
@@ -247,8 +248,8 @@ fn literal_request(fuel: u64) -> String {
          \"code\":[{{\"op\":\"push-literal\",\"literal\":{{\"kind\":\"int\",\"value\":42}}}}],\
          \"body_digest\":\"{digest}\",\"kernel_evidence_digest\":\"{evidence}\",\
          \"refinement_evidence_digest\":\"{evidence}\",\"generation\":0}}]}},\
-         \"initial_stack\":[],\"image\":{{\"image_version\":1,\"gamma_version\":11}},\
-         \"gamma_version\":\"0.11\",\"fuel\":{fuel}}}"
+         \"initial_stack\":[],\"image\":{{\"image_version\":1,\"gamma_version\":12}},\
+         \"gamma_version\":\"0.12\",\"fuel\":{fuel}}}"
     )
 }
 
@@ -340,8 +341,8 @@ fn vm_run_reports_call_depth_exceeded_for_a_self_recursive_program() {
          {{\"op\":\"push-literal\",\"literal\":{{\"kind\":\"int\",\"value\":42}}}}],\
          \"body_digest\":\"{digest}\",\"kernel_evidence_digest\":\"{evidence}\",\
          \"refinement_evidence_digest\":\"{evidence}\",\"generation\":0}}]}},\
-         \"initial_stack\":[],\"image\":{{\"image_version\":1,\"gamma_version\":11}},\
-         \"gamma_version\":\"0.11\",\"fuel\":4096}}"
+         \"initial_stack\":[],\"image\":{{\"image_version\":1,\"gamma_version\":12}},\
+         \"gamma_version\":\"0.12\",\"fuel\":4096}}"
     );
     let mut child = spawn_vm_run();
     child
@@ -413,4 +414,21 @@ fn vm_run_accepts_a_request_exactly_at_the_fuel_bound_and_refuses_the_next() {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Bytes a descriptor refuses are not reported as written. The other tests
+/// give the command a pipe.
+#[cfg(unix)]
+#[test]
+fn an_answer_no_one_can_write_is_a_tool_failure() {
+    let scratch = Scratch::new("read-only-output");
+    let image = scratch.write("smoke.image", &firth_vm::smoke_image());
+    for args in [&["--smoke"][..], &["run", &image]] {
+        let status = Command::new(env!("CARGO_BIN_EXE_firth-vm"))
+            .args(args)
+            .stdout(std::fs::File::open(&image).expect("a file open for reading"))
+            .status()
+            .expect("CLI starts");
+        assert_eq!(status.code(), Some(69), "{args:?}");
+    }
 }

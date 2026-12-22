@@ -1,4 +1,4 @@
-// Witnesses for the bounded JSON transport and the `firth.vm-run.v1` adapter.
+// Witnesses for the bounded JSON transport and the `firth.vm-run.v2` adapter.
 //
 // The adapter's contract is that nothing outside the accepted grammar reaches
 // execution, and that nothing the target contract classifies as a trap is
@@ -21,7 +21,7 @@ fn adapter_request(entry: &str, code: &str, fuel: u64) -> String {
     request.push_str("\",\"refinement_evidence_digest\":\"");
     request.push_str(&evidence);
     request.push_str("\",\"generation\":0}]},\"initial_stack\":[],\"image\":{\"image_version\":1,");
-    request.push_str("\"gamma_version\":11},\"gamma_version\":\"0.11\",\"fuel\":");
+    request.push_str("\"gamma_version\":12},\"gamma_version\":\"0.12\",\"fuel\":");
     request.push_str(&fuel.to_string());
     request.push('}');
     request
@@ -130,7 +130,7 @@ fn a_literal_program_runs_and_reports_a_success_observation() {
     );
     assert_eq!(
         response.member("world_observation"),
-        Some(&parse_json("{\"bytes\":[0]}").unwrap())
+        Some(&parse_json("{\"states\":[]}").unwrap())
     );
     assert_eq!(
         response.member_names(),
@@ -231,27 +231,30 @@ fn a_request_outside_the_schema_is_refused_rather_than_repaired() {
         "[{\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":1}}]",
         64,
     );
-    assert_eq!(
-        vm_run(&base.replace("\"gamma_version\":\"0.11\"", "\"gamma_version\":\"0.12\""))
-            .expect_err("gamma version")
-            .code,
-        "unsupported-gamma"
-    );
-    // A downgrade is what the version bump guards against: the registry
-    // before the reference ran checked 64-bit integers, adapter "0.9" and
-    // image version 9, is refused too.
-    assert_eq!(
-        vm_run(&base.replace("\"gamma_version\":\"0.11\"", "\"gamma_version\":\"0.9\""))
-            .expect_err("old gamma version")
-            .code,
-        "unsupported-gamma"
-    );
-    assert_eq!(
-        vm_run(&base.replace("\"gamma_version\":11}", "\"gamma_version\":9}"))
-            .expect_err("old image gamma version")
-            .code,
-        "unsupported-gamma"
-    );
+    // A version ahead of this one, and the downgrades the version bump guards
+    // against: "0.9" and 9 are the registry before the reference ran checked
+    // 64-bit integers, "0.10" and 10 the last with `makeWorld`, "0.11" and 11
+    // the last without the I/O primitives.
+    for version in ["0.9", "0.10", "0.11", "0.13"] {
+        let stated = alloc::format!("\"gamma_version\":\"{version}\"");
+        let error = vm_run(&base.replace("\"gamma_version\":\"0.12\"", &stated))
+            .expect_err("another gamma version");
+        assert_eq!(error.code, "unsupported-gamma", "{version}");
+        assert_eq!(
+            error.message, "request.gamma_version: unsupported gamma version",
+            "{version}"
+        );
+    }
+    for version in [9, 10, 11, 13] {
+        let stated = alloc::format!("\"gamma_version\":{version}}}");
+        let error = vm_run(&base.replace("\"gamma_version\":12}", &stated))
+            .expect_err("another image gamma version");
+        assert_eq!(error.code, "unsupported-gamma", "{version}");
+        assert_eq!(
+            error.message, "image.gamma_version: unsupported target registry version",
+            "{version}"
+        );
+    }
     assert_eq!(
         vm_run(&base.replace("\"format_version\":1", "\"format_version\":2"))
             .expect_err("format version")

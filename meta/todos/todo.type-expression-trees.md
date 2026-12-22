@@ -1,6 +1,6 @@
 ---
 node: firth.toolchain.elaborator
-status: open
+status: done
 created: 2026-12-15
 ---
 
@@ -62,9 +62,13 @@ The work is in two pull requests (the elaborator design, row A1 then A2).
   `renderUsage` and `renderArgument` (`Types.lean`); `TypeTree.render`
   (`TypeSyntax.lean`); and `reordering`'s `plain` and `withCallAccount`
   (`Pipeline.lean`).
-- Still open, for A2: code still compares types as strings. The agent's
-  diagnostics read rendered types and the `Seq ` prefix
-  (`ElaboratorDiagnostics.lean`, `Account.lean`), erasure's branch reports
-  carry type strings (`Erasure.lean`), and the pipeline's `plainType`,
-  `reordering`, `typesKept` and `swappedTypes` work on names
-  (`Pipeline.lean`). A2 replaces them and closes this todo.
+- A2, no string comparisons (branch `claude/type-trees-no-strings`): the
+  walk over a word's body (`Account.lean`), erasure's branch reports
+  (`Erasure.lean`), the pipeline's edits (`Pipeline.lean`), the `locals`
+  order report (`Names.lean`) and the agent's diagnostics
+  (`ElaboratorDiagnostics.lean`) hold `AType`s. A report compares types with
+  `AType.sameShown`, which takes two types as one when they read the same,
+  and `UnknownReason` chooses the unknown-type hint. What is left of type
+  names is display (`renderType`, `TypeTree.render`, `sourceTypeNames`) and
+  the boundary encodings (`legacyName?`, `ofLegacy`, the target's type
+  names).

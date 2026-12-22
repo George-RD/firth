@@ -5,7 +5,7 @@
 // the stack the conformance executor reports at that point (`step` and
 // `run_primitive` in `execute.rs` and `validation.rs`).
 
-impl ProdMachine<'_> {
+impl ProdMachine<'_, '_> {
     fn run(&mut self) -> Result<(), Halt> {
         loop {
             if self.current.pc == self.current.end {
@@ -660,6 +660,15 @@ impl ProdMachine<'_> {
         if outputs > inputs {
             self.room(outputs - inputs)?;
         }
+        let handler = match definition.body {
+            PrimitiveBody::Pure(handler) => handler,
+            PrimitiveBody::Io(op) => {
+                self.charge(definition.cost, true);
+                self.cost.primitives += 1;
+                return run_io(op, &mut self.stack, None, self.host, &mut self.io_ops)
+                    .map_err(|error| self.primitive_trap(error, definition.cost));
+            }
+        };
         let guarded = !scalars && prim.guard != PrimGuard::CopyInputs;
         #[cfg(test)]
         let unguarded = self.mutant == Some(ProductionMutant::UnguardedText)
@@ -674,9 +683,9 @@ impl ProdMachine<'_> {
         self.cost.primitives += 1;
         self.undo.clear();
         if !guarded {
-            // Scalars and the World marker copy in constant time; anything
-            // else is an unknown handler's input, or the input of a text
-            // conversion, and is copied in full.
+            // Scalars copy in constant time; anything else is an unknown
+            // handler's input, or the input of a text conversion, and is
+            // copied in full.
             self.undo.extend(self.stack[base..].iter().cloned());
             for index in 0..self.undo.len() {
                 let bytes = payload_bytes(&self.undo[index]);
@@ -692,7 +701,7 @@ impl ProdMachine<'_> {
             });
         }
         let mut context = PrimitiveContext { stack: &mut taken };
-        let result = (definition.handler)(&mut context).map_err(|error| match error {
+        let result = handler(&mut context).map_err(|error| match error {
             VmError::StackFault
             | VmError::TypeFault
             | VmError::ResourceFault
@@ -710,15 +719,7 @@ impl ProdMachine<'_> {
             self.stack.append(&mut self.undo);
             taken.clear();
             self.scratch = taken;
-            if error == VmError::AllocationFailure {
-                // The conformance executor rolls an allocation failure back
-                // to before the charge.
-                self.cost.steps -= 1;
-                self.cost.total = self.cost.total.saturating_sub(definition.cost);
-                self.cost.kernel = self.cost.kernel.saturating_sub(definition.cost);
-                self.cost.primitives -= 1;
-            }
-            return Err(self.trap(error));
+            return Err(self.primitive_trap(error, definition.cost));
         }
         for slot in taken.drain(..) {
             let slot = match slot {
@@ -731,6 +732,20 @@ impl ProdMachine<'_> {
         // A copied input of an unknown handler is not kept past its call.
         self.undo.clear();
         Ok(())
+    }
+
+    /// The trap of a primitive that was charged `cost` and has left its
+    /// operands on the stack.
+    fn primitive_trap(&mut self, error: VmError, cost: u64) -> Halt {
+        if error == VmError::AllocationFailure {
+            // The conformance executor rolls an allocation failure back to
+            // before the charge.
+            self.cost.steps -= 1;
+            self.cost.total = self.cost.total.saturating_sub(cost);
+            self.cost.kernel = self.cost.kernel.saturating_sub(cost);
+            self.cost.primitives -= 1;
+        }
+        self.trap(error)
     }
 
     /// The precondition under which a default sequence or text handler
@@ -808,8 +823,8 @@ impl ProdMachine<'_> {
         Ok(())
     }
 
-    /// The end of a run: a linear value left on the stack is a resource
-    /// fault (`terminal_stack`).
+    /// The end of a run: a linear value other than the `World` left on the
+    /// stack is a resource fault (`terminal_stack`).
     fn terminal(&self) -> ProductionStatus {
         if self
             .stack

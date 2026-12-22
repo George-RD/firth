@@ -462,42 +462,8 @@ structure Cache where
   elaborated : List (String × Json) := []
   compiled : List ((String × String) × Json) := []
 
-/-- Runs one case on the three executors. -/
-def runCase (vm root : String) (case : Cases.Case) : StateT Cache IO Outcome := do
-  let cache ← get
-  let loaded ← match cache.loaded.lookup case.source with
-    | some loaded => pure loaded
-    | none =>
-        let loaded ← load case.source (some root)
-        modify fun c => { c with loaded := c.loaded ++ [(case.source, loaded)] }
-        pure loaded
-  let elaboration ← match (← get).elaborated.lookup case.source with
-    | some json => pure json
-    | none =>
-        let json ← elaborate loaded "case"
-        modify fun c => { c with elaborated := c.elaborated ++ [(case.source, json)] }
-        pure json
-  let refused (codes : List String) : Outcome :=
-    let shown := ", ".intercalate codes
-    match case.expect with
-    | .refusal code =>
-        if codes.contains code then .passed s!"refused with {code}"
-        else .failed s!"wrong refusal: expected {code}, refused with {shown}"
-    | _ => .failed s!"the program was refused with {shown}"
-  if member elaboration "status" == some (.str "failure") then
-    return refused (refusalCodes elaboration none)
-  if let .error error := entryCheck elaboration case.entry then
-    return .failed s!"invalid case: {error}"
-  let compiled ← match (← get).compiled.lookup (case.source, case.entry) with
-    | some json => pure json
-    | none =>
-        let json ← compile loaded elaboration case.entry "case"
-        modify fun c => { c with compiled := c.compiled ++ [((case.source, case.entry), json)] }
-        pure json
-  if member compiled "status" == some (.str "failure") then
-    return refused (refusalCodes elaboration (some compiled))
-  if let .refusal code := case.expect then
-    return .failed s!"expected a refusal with {code}, but the program was accepted"
+/-- Runs the three executors on one case that compiled, and judges it. -/
+def runExecutors (vm : String) (compiled elaboration : Json) (case : Cases.Case) : IO Outcome := do
   let stack ← match initialValues case.stack >>= validateInitialStack elaboration case.entry with
     | .ok stack => pure stack
     | .error error => return .failed s!"invalid case: {error}"
@@ -514,6 +480,61 @@ def runCase (vm root : String) (case : Cases.Case) : StateT Cache IO Outcome := 
   | .disagreed reason => return .disagreed reason vmObservation target reference
   | .exhausted reason => return .failed reason
   | .agreed agreement => return judge case agreement
+
+/-- Runs a step, an exception of it becoming its message. -/
+private def attempt {α : Type} (step : IO α) : StateT Cache IO (Except String α) := do
+  match ← (step.toBaseIO : IO (Except IO.Error α)) with
+  | .ok value => pure (.ok value)
+  | .error error => pure (.error (toString error))
+
+/-- Runs one case on the three executors. -/
+def runCase (vm root : String) (case : Cases.Case) : StateT Cache IO Outcome := do
+  let cache ← get
+  -- A step that throws is a tool failure of this case. The steps before it
+  -- that succeeded stay cached, so a later case runs the same text of the
+  -- source; the step that threw is not cached.
+  let loaded ← match cache.loaded.lookup case.source with
+    | some loaded => pure loaded
+    | none =>
+        match ← attempt (load case.source (some root)) with
+        | .error error => return .toolFailure error
+        | .ok loaded =>
+            modify fun c => { c with loaded := c.loaded ++ [(case.source, loaded)] }
+            pure loaded
+  let elaboration ← match (← get).elaborated.lookup case.source with
+    | some json => pure json
+    | none =>
+        match ← attempt (elaborate loaded "case") with
+        | .error error => return .toolFailure error
+        | .ok json =>
+            modify fun c => { c with elaborated := c.elaborated ++ [(case.source, json)] }
+            pure json
+  let refused (codes : List String) : Outcome :=
+    let shown := ", ".intercalate codes
+    match case.expect with
+    | .refusal code =>
+        if codes.contains code then .passed s!"refused with {code}"
+        else .failed s!"wrong refusal: expected {code}, refused with {shown}"
+    | _ => .failed s!"the program was refused with {shown}"
+  if member elaboration "status" == some (.str "failure") then
+    return refused (refusalCodes elaboration none)
+  if let .error error := entryCheck elaboration case.entry then
+    return .failed s!"invalid case: {error}"
+  let compiled ← match (← get).compiled.lookup (case.source, case.entry) with
+    | some json => pure json
+    | none =>
+        match ← attempt (compile loaded elaboration case.entry "case") with
+        | .error error => return .toolFailure error
+        | .ok json =>
+            modify fun c => { c with compiled := c.compiled ++ [((case.source, case.entry), json)] }
+            pure json
+  if member compiled "status" == some (.str "failure") then
+    return refused (refusalCodes elaboration (some compiled))
+  if let .refusal code := case.expect then
+    return .failed s!"expected a refusal with {code}, but the program was accepted"
+  match ← attempt (runExecutors vm compiled elaboration case) with
+  | .error error => return .toolFailure error
+  | .ok outcome => return outcome
 
 /-- The case file a `firth test` argument names. -/
 def caseFile (argument : String) : String :=
@@ -540,9 +561,29 @@ def test (options : Options) : CliM UInt32 := do
   let some text := String.fromUTF8? bytes
     | stop exitToolFailure s!"cannot read the case file {path}: it is not UTF-8"
   let dir := ((System.FilePath.parent path).map (·.toString)).getD "."
+  -- A `firth.tests.v1` suite is read as `tools/loop/firth_run.py` reads it:
+  -- its path is resolved first, so a symlink to a suite finds the source
+  -- beside the suite, and the default root is the resolved source's directory.
+  let legacy := match Lean.Json.parse text with
+    | .ok json => (member json "schema").bind asStr? == some "firth.tests.v1"
+    | .error _ => false
+  let dir ← if !legacy then pure dir else
+    match ← (IO.FS.realPath path).toBaseIO with
+    | .ok real => pure (((System.FilePath.parent real).map (·.toString)).getD ".")
+    | .error _ => pure dir
   let suite ← match Cases.decode dir text with
     | .ok suite => pure suite
     | .error error => stop exitUsage s!"{path}: {error}"
+  let suite ← if !legacy then pure suite else do
+    let resolve (file : String) : IO String := do
+      match ← (IO.FS.realPath file).toBaseIO with
+      | .ok real => pure real.toString
+      | .error _ => pure file
+    let cases ← suite.cases.mapM fun case => do pure { case with source := ← resolve case.source }
+    let root ← match cases.head? with
+      | some case => pure (((System.FilePath.parent case.source).map (·.toString)).getD suite.root)
+      | none => pure suite.root
+    pure { suite with cases, root }
   let root := options.root.getD suite.root
   let origin := if options.root.isSome then "--root" else s!"the `root` of {path}"
   if !(← System.FilePath.pathExists root) then
@@ -563,16 +604,16 @@ def test (options : Options) : CliM UInt32 := do
     match outcome with
     | .passed detail =>
         passed := passed + 1
-        say (printable s!"ok    {case.name}: {detail}")
+        say s!"ok    {printableLine case.name}: {printableLine detail}"
     | .failed reason =>
         failed := failed + 1
-        say (printable s!"FAIL  {case.name}: {reason}")
+        say s!"FAIL  {printableLine case.name}: {printableLine reason}"
     | .disagreed reason vmObservation target reference =>
         disagreed := disagreed + 1
-        say (printable s!"DIFF  {case.name}: the executors disagree: {reason}\n        VM:              {describe vmObservation}\n        target model:    {describe target}\n        reference:       {describe reference}")
+        say s!"DIFF  {printableLine case.name}: the executors disagree: {printableLine reason}\n        VM:              {printableLine (describe vmObservation)}\n        target model:    {printableLine (describe target)}\n        reference:       {printableLine (describe reference)}"
     | .toolFailure reason =>
         tools := tools + 1
-        say (printable s!"ERROR {case.name}: tool failure: {reason}")
+        say s!"ERROR {printableLine case.name}: tool failure: {printableLine reason}"
   say s!"{Render.count suite.cases.length "case"}: {passed} passed, {failed} failed, {disagreed} disagreed, {Render.count tools "tool failure"}"
   return if tools > 0 then exitToolFailure else if disagreed > 0 then exitDisagreed
     else if failed > 0 then exitCaseFailed else exitOk

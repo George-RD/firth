@@ -143,11 +143,13 @@ fn validate_before_charge(
     }
 }
 
+/// The stack of a run that has ended. The `World` may be left on it, since
+/// the entry of a program gives it back; any other linear value is a fault.
 fn terminal_stack(stack: Vec<Slot>, registry: &PrimitiveRegistry) -> Result<Vec<Value>, VmError> {
     let mut result = Vec::with_capacity(stack.len());
     for slot in stack {
         match slot {
-            Slot::WorldMarker => {}
+            Slot::WorldMarker => result.push(Value::World),
             Slot::Value(value) if value.usage(registry) == Usage::Many => result.push(value),
             Slot::Value(_) => return Err(VmError::ResourceFault),
         }
@@ -204,12 +206,24 @@ fn run_primitive(
         .find(|definition| definition.name == name)
         .ok_or_else(|| VmError::UnknownPrimitive(String::from(name)))?;
     validate_primitive_inputs(machine, definition, registry)?;
+    let handler = match definition.body {
+        PrimitiveBody::Pure(handler) => handler,
+        PrimitiveBody::Io(op) => {
+            return run_io(
+                op,
+                &mut machine.stack,
+                machine.allocation_budget.as_mut(),
+                machine.host,
+                &mut machine.io_ops,
+            );
+        }
+    };
     let old_len = machine.stack.len();
     let old_stack = machine.stack.clone();
     let mut context = PrimitiveContext {
         stack: &mut machine.stack,
     };
-    let result = (definition.handler)(&mut context).map_err(|error| match error {
+    let result = handler(&mut context).map_err(|error| match error {
         VmError::StackFault
         | VmError::TypeFault
         | VmError::ResourceFault
@@ -356,7 +370,7 @@ fn validate_image(image: &Image) -> Result<(), VmError> {
         validate_code_structure(&word.code, 0)?;
         validate_capture_indices(&word.code, 0)?;
         if code_contains_world(&word.code) {
-            return Err(VmError::WorldFault);
+            return Err(VmError::WorldValue);
         }
         if word.body_digest.len() != DIGEST_BYTES
             || word.kernel_evidence_digest.len() != DIGEST_BYTES
@@ -452,22 +466,6 @@ fn validate_value_structure(value: &Value, depth: usize) -> Result<(), VmError> 
         Value::Int(_) | Value::Bool(_) | Value::Bytes(_) | Value::World => {}
     }
     Ok(())
-}
-
-fn world_count(values: &[Value]) -> Result<usize, VmError> {
-    fn count(value: &Value) -> usize {
-        match value {
-            Value::World => 1,
-            Value::Quotation(quotation) => quotation.captures.iter().map(count).sum(),
-            Value::Int(_) | Value::Bool(_) | Value::Bytes(_) | Value::PrimitiveValue { .. } => 0,
-        }
-    }
-    let total: usize = values.iter().map(count).sum();
-    if total > 1 {
-        Err(VmError::WorldFault)
-    } else {
-        Ok(total)
-    }
 }
 
 fn code_contains_world(code: &[Instruction]) -> bool {

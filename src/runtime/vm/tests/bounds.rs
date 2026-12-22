@@ -147,7 +147,7 @@ fn self_recursion_at_gate_fuel_traps_with_call_depth_exceeded() {
                 kernel: observed.cost.kernel,
                 breakdown: None,
             },
-            world_observation: None,
+            world: None,
             trap: None,
         };
         assert!(matches!(

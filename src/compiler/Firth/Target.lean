@@ -21,8 +21,8 @@ namespace Firth.Compiler.Target
 /-!
 The target value and instruction algebras of §2. They are mutually recursive
 because a quotation is a value carrying code, and `PUSH_QUOTE` carries a
-quotation. `World` never appears in a compiled program: a run starts with one on
-its stack. It is present so the encoding is total over the frozen algebra.
+quotation. `World` never appears in a compiled program: a run is given one on
+its starting stack. It is present so the encoding is total over the frozen algebra.
 -/
 mutual
   inductive Value where

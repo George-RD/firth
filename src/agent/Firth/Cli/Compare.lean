@@ -23,8 +23,7 @@ two in what is compared:
   with the target semantics and stops as the reference does) is reported as
   unsupported rather than as a disagreement, since no executor is shown wrong.
 * Fuel exhaustion is inconclusive, as in the gate, when every executor ran
-  out, or when only the VM and the target semantics did because the budget
-  ends exactly at the step where the reference faults (`fuelEndsAtFault`).
+  out.
   Unlike the gate, it is also inconclusive when only the reference ran out,
   having spent the whole budget and charged no more than the VM's kernel
   cost, while the VM and the target semantics agree
@@ -115,7 +114,8 @@ bool, seq-int, seq-bool or text with a well-formed payload. A text payload
 must be in its one portable form (`Firth.Agent.textJson`): a string, or
 `{"bytes": [...]}` only for bytes that are not UTF-8, so equal texts compare
 equal as JSON. -/
-def validatePortableStack (stack : Json) (label : String) : Except String Unit := do
+def validatePortableStack (stack : Json) (label : String) (ranges : Bool := true) :
+    Except String Unit := do
   let some items := asArray? stack | fail s!"{label}: stack is not an array"
   for (value, index) in items.zipIdx do
     let field := s!"{label} stack[{index}]"
@@ -132,7 +132,7 @@ def validatePortableStack (stack : Json) (label : String) : Except String Unit :
     if !hasExactly literal ["type", "value"] then fail s!"{field}: malformed result literal envelope"
     let payload := (member literal "value").getD .null
     let inRange (item : Json) : Bool := match asInt? item with
-      | some n => portableIntMin ≤ n && n ≤ portableIntMax
+      | some n => !ranges || (portableIntMin ≤ n && n ≤ portableIntMax)
       | none => false
     match literalType with
     | "int" =>
@@ -156,14 +156,23 @@ def validatePortableStack (stack : Json) (label : String) : Except String Unit :
     | _ =>
         if !(payload matches .bool _) then fail s!"{field}: Boolean payload must be true or false"
 
-/-- Port of `validate_pure_world`. -/
+/-- The terminal stack of an executor's answer, as `validatePortableStack`
+reads it, except that a quotation is left alone: a trap stack may hold one, and
+the comparison decides what to do with it. An integer outside the portable range
+is well-formed here: an executor that computes one disagrees with the others,
+and the comparison reports that. A malformed value is for the caller
+to report as a tool failure, not for the comparison to call a disagreement. -/
+def validateTerminalStack (stack : Json) (label : String) : Except String Unit := do
+  let some items := asArray? stack | fail s!"{label}: stack is not an array"
+  for (value, index) in items.zipIdx do
+    if member value "kind" != some (.str "quotation") then
+      validatePortableStack (.arr #[value]) s!"{label} (terminal stack value {index})" (ranges := false)
+
+/-- Port of `validate_pure_world`: neither host lists a world state. -/
 def validatePureWorld (reference target : Json) (name : String) : Except String Unit := do
-  let referencePure := hasExactly reference ["states"] && member reference "states" == some (.arr #[])
-  let targetPure := hasExactly target ["bytes"] &&
-    (match (member target "bytes").bind asArray? with
-     | some [byte] => asInt? byte == some 0
-     | _ => false)
-  if !referencePure || !targetPure then
+  let pure (world : Json) : Bool :=
+    hasExactly world ["states"] && member world "states" == some (.arr #[])
+  if !pure reference || !pure target then
     fail s!"{name}: effectful or malformed world observations are not supported by the portable comparison"
 
 def referenceEventFields : List String := ["index", "stack", "program", "cost"]
@@ -194,18 +203,31 @@ def validateTrace (trace : Option Json) (fields charges : List String) (label : 
 
 private def charge (event : Json) (key : String) : Nat := (nonNegative? (member event key)).getD 0
 
+/-- Whether a VM trace was cut at the trace limit, so its faulting event is
+not in it. The VM records one event for each instruction it charges until it
+holds `maxTraceEvents`, so the trace was cut when the VM charged more
+instructions (`cost.steps`) than it holds events. A trace of exactly
+`maxTraceEvents` events whose last is the faulting instruction is whole. -/
+def traceTruncated (observation : Json) : Bool :=
+  match (member observation "trace").bind asArray? with
+  | some events =>
+      let steps := ((member ((member observation "cost").getD .null) "steps").bind asInt?).getD 0
+      events.length ≥ maxTraceEvents && steps > events.length
+  | none => false
+
 /-- Port of `compare_traces`: the two traces projected onto kernel-charged
 steps must have the same length (or, when either reached the trace limit, are
 cut to their common length), the same per-event charges, and, when no
 projected stack holds a quotation, equal stacks. Returns the trace label. -/
-def compareTraces (reference target : Json) (name : String) : Except String String := do
+def compareTraces (reference target : Json) (name : String)
+    (referenceCut targetCut : Bool) : Except String String := do
   let referenceTrace ← validateTrace (member reference "trace") referenceEventFields ["cost"]
     s!"{name}: reference"
   let targetTrace ← validateTrace (member target "trace") targetEventFields ["cost", "kernel_cost"]
     s!"{name}: target"
   let mut left := referenceTrace.filter (charge · "cost" > 0)
   let mut right := targetTrace.filter (charge · "kernel_cost" > 0)
-  let truncated := referenceTrace.length == maxTraceEvents || targetTrace.length == maxTraceEvents
+  let truncated := referenceCut || targetCut
   if truncated then
     let common := min left.length right.length
     left := left.take common
@@ -227,18 +249,6 @@ def compareTraces (reference target : Json) (name : String) : Except String Stri
     if ls != rs then
       fail s!"{name}: trace event {index} stack {canonical ls} against {canonical rs} at {place r}"
   pure (if truncated then tracePrefixAgreed else traceAgreed)
-
-/-- Whether a VM trace was cut at the trace limit, so its faulting event is
-not in it. The VM records one event for each instruction it charges until it
-holds `maxTraceEvents`, so the trace was cut when the VM charged more
-instructions (`cost.steps`) than it holds events. A trace of exactly
-`maxTraceEvents` events whose last is the faulting instruction is whole. -/
-def traceTruncated (observation : Json) : Bool :=
-  match (member observation "trace").bind asArray? with
-  | some events =>
-      let steps := ((member ((member observation "cost").getD .null) "steps").bind asInt?).getD 0
-      events.length ≥ maxTraceEvents && steps > events.length
-  | none => false
 
 /-- Port of `without_faulting_step`: the VM observation at a trap, less the
 event and the charges of the instruction that faulted. -/
@@ -307,6 +317,11 @@ def compare (reference target : Json) (name : String) (fuel : Nat)
       | fail s!"{name}: {side} trace is not an array"
     if trace.length > min fuel maxTraceEvents then
       fail s!"{name}: {side} trace is not bounded by the fuel budget and the trace limit"
+  -- Whether a side's trace omitted events, judged on its own report before the
+  -- VM's faulting event is taken off: a trace of exactly `maxTraceEvents`
+  -- events that charged no more is whole and is compared in full.
+  let referenceCut := traceTruncated reference
+  let targetCut := traceTruncated target
   let target ← if expectedTrap.isSome then withoutFaultingStep target name else pure target
   let referenceCost := (member reference "cost").getD .null
   let targetCost := (member target "cost").getD .null
@@ -323,7 +338,7 @@ def compare (reference target : Json) (name : String) (fuel : Nat)
     fail s!"{name}: cost {referenceTotal} against {targetKernel} (target kernel cost)"
   validatePureWorld ((member reference "world_observation").getD .null)
     ((member target "world_observation").getD .null) name
-  compareTraces reference target name
+  compareTraces reference target name referenceCut targetCut
 
 /-- Port of `compare_target_semantics`: the VM and the Lean target semantics
 must agree exactly on status, stack, cost (`steps`, `total`, `kernel`), the
@@ -403,20 +418,6 @@ inductive Verdict where
 private def exhaustedRun (observation : Json) : Bool :=
   statusOf observation == some (.str "trap") && trapOf observation == .str "fuel-exhausted"
 
-/-- Whether a partial exhaustion is the designed charging asymmetry at a
-faulting step: the VM and the target semantics charge an instruction before
-running it, so with a budget that ends exactly at a faulting step both run out
-of fuel, while the reference interpreter, which needs no fuel to find that a
-step has no successor, reaches the fault having spent the whole budget. The
-reference spends one unit of fuel per step, a zero-charge administrative push
-included, so what it spent is its step count (`cost.steps`), not its charged
-cost (`cost.total`), which a zero-charge step leaves below the budget. -/
-def fuelEndsAtFault (vm target reference : Json) (fuel : Nat) : Bool :=
-  exhaustedRun vm && exhaustedRun target &&
-    statusOf reference == some (.str "trap") && !exhaustedRun reference &&
-    (match trapOf reference with | .str _ => true | _ => false) &&
-    (((member reference "cost").bind (member · "steps")).bind asInt? == some (Int.ofNat fuel))
-
 /-- Whether only the reference interpreter ran out of fuel, while the VM and
 the target semantics both stopped without running out. The units differ: the
 reference spends one unit of fuel on every step, zero-charge administrative
@@ -461,9 +462,7 @@ def faultingEventMatches (vm : Json) : Bool :=
 `firth.observation.v1` responses, `target` the target semantics response.
 
 In order: a target semantics answer of `unsupported` cannot be compared. A run
-in which every executor ran out of fuel, or in which only the VM and the
-target semantics did because the budget ends exactly at the step where the
-reference faults (`fuelEndsAtFault`), is inconclusive. So is a run in which
+in which every executor ran out of fuel is inconclusive. So is a run in which
 only the reference ran out (`referenceAloneExhausted`: it spent the whole
 budget, having charged no more than the VM's kernel cost) while the VM and the
 target semantics agree with each other; if they do not, it is a
@@ -482,8 +481,6 @@ def classify (vm target reference : Json) (name : String) (fuel : Nat) : Verdict
     .unsupported s!"{name}: the Lean target semantics does not support this run (trap {canonical (trapOf target)})"
   else if [vm, target, reference].all exhaustedRun then
     .exhausted s!"every executor ran out of fuel ({fuel} steps), which is inconclusive; raise the case's `fuel`"
-  else if fuelEndsAtFault vm target reference fuel then
-    .exhausted s!"the fuel ({fuel} steps) ran out at the faulting step: the VM and the target semantics charge that step before running it and stop with fuel-exhausted, the reference stops with {(asStr? (trapOf reference)).getD "?"}; this is inconclusive, so raise the case's `fuel`"
   else if referenceAloneExhausted vm target reference fuel then
     match compareTargetSemantics vm target name with
     | .error message => .disagreed message

@@ -4,7 +4,7 @@
 `mvp_agent_gate.compare_target_semantics` requires the Rust VM and the Lean
 target semantics (`lake exe firthTargetRun`) to agree exactly. This suite
 holds two real response pairs, recorded from one run of each binary on the
-same `firth.vm-run.v1` request (`allocate.firth` entry `allocate` on
+same `firth.vm-run.v2` request (`allocate.firth` entry `allocate` on
 `[10, 2, false]`, and `division.firth` entry `divmod` on `[7, 0]`, which
 traps), trimmed to the compared members. It shows the pairs agree and that the
 comparison refuses each planted difference. When both binaries are built, a
@@ -213,8 +213,8 @@ class LiveAgreement(unittest.TestCase):
 
     def test_the_runner_refuses_a_digest_it_cannot_reproduce(self) -> None:
         import subprocess
-        request = {"request_id": "p", "gamma_version": "0.11", "fuel": 10, "initial_stack": [],
-                   "image": {"image_version": 1, "gamma_version": 11},
+        request = {"request_id": "p", "gamma_version": "0.12", "fuel": 10, "initial_stack": [],
+                   "image": {"image_version": 1, "gamma_version": 12},
                    "target_program": {"format_version": 1, "entry": "w", "words": [{
                        "name": "w", "erased_word_type": "(--)", "code": [],
                        "body_digest": "00" * 32, "kernel_evidence_digest": "00" * 32,
@@ -225,6 +225,36 @@ class LiveAgreement(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertEqual(done.stdout, "")
         self.assertIn("body_digest", done.stderr)
+
+    def test_the_runner_refuses_every_other_registry(self) -> None:
+        import subprocess
+        real, sent = gate.adapter, []
+
+        def recording(command, request, workspace, label):
+            if Path(command[0]).name == "firthTargetRun":
+                sent.append(json.loads(json.dumps(request)))
+            return real(command, request, workspace, label)
+
+        with patch.object(gate, "adapter", recording):
+            self.rebuild()
+
+        def run(request):
+            return subprocess.run([str(BINARIES[0])], input=json.dumps(request), text=True,
+                                  capture_output=True, check=False,
+                                  timeout=gate.ADAPTER_TIMEOUT_SECONDS)
+
+        # The request is good but for the version planted in it below.
+        self.assertEqual(run(sent[0]).returncode, 0)
+        for field, versions, reason in (
+                ("request", ("0.9", "0.10", "0.11", "0.13"), "unsupported gamma version"),
+                ("image", (9, 10, 11, 13), "unsupported target registry version")):
+            for version in versions:
+                request = json.loads(json.dumps(sent[0]))
+                (request if field == "request" else request["image"])["gamma_version"] = version
+                done = run(request)
+                with self.subTest(field=field, version=version):
+                    self.assertEqual(done.returncode, 1)
+                    self.assertIn(f"{field}.gamma_version: {reason}", done.stderr)
 
 
 if __name__ == "__main__":
