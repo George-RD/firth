@@ -34,9 +34,9 @@ vocab path {
         [ b '.' prim =
           [ text segments name at Segment.pack prim seq.push
             at 1 prim + "" segments-from ]
-          [ b 92 prim =
+          [ b '\' prim =
             [ text at 1 prim + reader.byte-at locals { escaped }
-              { escaped '.' prim = escaped 92 prim = prim or
+              { escaped '.' prim = escaped '\' prim = prim or
                 [ text segments at 2 prim +
                   name text at 1 prim + at 2 prim + prim text.slice
                   prim text.concat segments-from ]

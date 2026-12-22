@@ -70,7 +70,7 @@ vocab escape {
   : unit-at
     (forall ρ; ρ source:Text at:Int -- ρ unit:Option Int)
     locals { source at }
-    { source at reader.byte-at 92 prim =
+    { source at reader.byte-at '\' prim =
       source at 1 prim + reader.byte-at 'u' prim = prim and
       [ source at 2 prim + at 6 prim + 0 hexadecimal ] [ Option.none ] if };
 
@@ -99,7 +99,7 @@ vocab escape {
   \ byte below 32. So is `reader.end`.
   : needed?
     (forall ρ; ρ b:Int -- ρ r:Bool)
-    locals { b } { b 32 prim < b '"' prim = prim or b 92 prim = prim or };
+    locals { b } { b 32 prim < b '"' prim = prim or b '\' prim = prim or };
 
   \ The escape that stands for `b`, which needs one.
   : write

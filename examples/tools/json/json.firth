@@ -58,9 +58,22 @@ record Position { line:Int column:Int }
 : print
   (forall ρ; ρ w:World^linear value:Json options:Options -- ρ w:World^linear)
   locals { value options }
-  { value Json.is-string options Options.raw prim and
-    [ value printer.write-raw ]
-    [ value options Options.layout printer.write ] if };
+  { options Options.raw [ value string-in ] [ Option.none ] if
+    Option match {
+      some [ prim io.write-out ]
+      none [ value options Options.layout printer.write ]
+    } };
+
+: string-in
+  (forall ρ; ρ value:Json -- ρ string:Option Text)
+  Json match {
+    string [ Option.some ]
+    null [ Option.none ]
+    boolean [ drop Option.none ]
+    number [ drop Option.none ]
+    array [ drop Option.none ]
+    object [ drop Option.none ]
+  };
 
 : complain
   (forall ρ; ρ w:World^linear message:Text status:Int

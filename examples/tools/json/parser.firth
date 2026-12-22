@@ -60,8 +60,8 @@ vocab parser {
       { source start reader.byte-at locals { b }
         { b '[' prim = [ source start open read-array ]
           [ b '{' prim = [ source start open read-object ]
-            [ source open source start b expected read-scalar after-scalar ] if ] if
-        } } };
+            [ source open source start b expected read-scalar after-scalar ]
+            if ] if } } };
 
   : after-scalar
     (forall ρ; ρ source:Text open:Open scalar:Result (Read Json) Fault
@@ -99,7 +99,9 @@ vocab parser {
           [ Json.null start 4 prim + Read.pack Result.ok ]
           [ source start expected reader.fault Result.error ] if ] if ] if };
 
-  \ Puts a finished value, which ends before `at`, where it belongs.
+  \ Puts a finished value, which ends before `at`, where it belongs. The array
+  \ is unpacked and packed again because a push to a sequence that the record
+  \ still holds would copy it, and take quadratic time.
   : after-value
     (forall ρ; ρ source:Text at:Int open:Open value:Json
       -- ρ document:Result Json Fault)
@@ -128,7 +130,7 @@ vocab parser {
   : read-array
     (forall ρ; ρ source:Text at:Int outer:Open -- ρ document:Result Json Fault)
     locals { source at outer }
-    { outer level 128 prim =
+    { outer full?
       [ at too-deep Result.error ]
       [ source at 1 prim + skip-space locals { next }
         { source next reader.byte-at ']' prim =
@@ -157,7 +159,7 @@ vocab parser {
   : read-object
     (forall ρ; ρ source:Text at:Int outer:Open -- ρ document:Result Json Fault)
     locals { source at outer }
-    { outer level 128 prim =
+    { outer full?
       [ at too-deep Result.error ]
       [ source at 1 prim + skip-space locals { next }
         { source next reader.byte-at '}' prim =
@@ -202,7 +204,8 @@ vocab parser {
     locals { source at object }
     { source at reader.byte-at locals { b }
       { b ',' prim =
-        [ source source at 1 prim + skip-space object "expected a string" read-key ]
+        [ source source at 1 prim + skip-space object "expected a string"
+          read-key ]
         [ b '}' prim =
           [ source at 1 prim +
             object OpenObject.outer object OpenObject.members Json.object
@@ -220,6 +223,8 @@ vocab parser {
       array [ OpenArray.level ]
       member [ OpenMember.object OpenObject.level ]
     };
+
+  : full? (forall ρ; ρ open:Open -- ρ r:Bool) level 128 prim =;
 
   : too-deep
     (forall ρ; ρ at:Int -- ρ fault:Fault)

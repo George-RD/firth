@@ -30,7 +30,7 @@ vocab string {
     locals { source at decoded b }
     { b '"' prim =
       [ decoded at 1 prim + Read.pack Result.ok ]
-      [ b 92 prim =
+      [ b '\' prim =
         [ source at escape.read
           Result match {
             ok { character }

@@ -5,7 +5,7 @@
 import "escape.firth";
 import "reader.firth";
 import "value.firth";
-export Layout printer.write printer.write-raw;
+export Layout printer.write;
 
 \ The white space of the output: none, or this text once for each level.
 variant Layout { compact indented:Text }
@@ -24,14 +24,6 @@ vocab printer {
   : write
     (forall ρ; ρ w:World^linear value:Json layout:Layout -- ρ w:World^linear)
     locals { value layout } { layout value 0 Rest.nothing write-value };
-
-  \ The bytes of a string as they are. No other value has any.
-  : write-raw
-    (forall ρ; ρ w:World^linear value:Json -- ρ w:World^linear)
-    Json match {
-      string [ prim io.write-out ]
-      null [ ] boolean [ drop ] number [ drop ] array [ drop ] object [ drop ]
-    };
 
   \ Writes a value inside `level` arrays and objects, and then the rest.
   : write-value
