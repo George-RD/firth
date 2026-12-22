@@ -835,20 +835,95 @@ def isProgramFile (path : System.FilePath) : IO Bool := do
     return (← readAtMost path start.size).toList == start.toList
   catch _ => return false
 
-/-- Writes a whole program file, or leaves what was there: the bytes go to a new
-file beside `path`, which then takes its name. A link is followed. -/
-def writeProgramFile (path : System.FilePath) (bytes : ByteArray) : IO Unit := do
-  let path ← if ← path.pathExists then IO.FS.realPath path else pure path
-  let dir : System.FilePath := match path.parent with
+/-- Whether a path names a file that `firth build` wrote, of this version or
+another, and so one that a build may replace: the two lines of the header, and
+then an image, which starts with the number of its format. That number is a
+control character no text has there, so a text whose first line only looks like
+a header is not taken for one. -/
+def isBuiltFile (path : System.FilePath) : IO Bool := do
+  if !(← isProgramFile path) then return false
+  try
+    let bytes ← readAtMost path (Firth.Compiler.Target.maxImageBytes + 64)
+    let line (from' : Nat) : Nat := Id.run do
+      let mut at' := from'
+      while at' < bytes.size && bytes.get! at' != 10 do at' := at' + 1
+      return at'
+    let version := programFileStart.utf8ByteSize
+    let first := line version
+    let second := line (first + 1)
+    let digits := (bytes.extract version first).toList
+    return !digits.isEmpty && digits.all (fun byte => 48 ≤ byte && byte ≤ 57) && first + 1 < second &&
+      second + 1 < bytes.size && 1 ≤ bytes.get! (second + 1) && bytes.get! (second + 1) ≤ 8
+  catch _ => return false
+
+/-- What is at the path a build writes to. -/
+inductive Output where
+  | absent
+  /-- A built program, by its real path, which a link may lead to. -/
+  | built (target : System.FilePath)
+  | other
+  deriving BEq
+
+/-- Looks at an output path. A link that leads nowhere is something there, and
+no built program. A path that cannot be looked at is `absent`: writing to it
+then says why. -/
+def outputAt (path : System.FilePath) : IO Output := do
+  if let .error _ ← path.symlinkMetadata.toBaseIO then return .absent
+  if ← isBuiltFile path then return .built (← IO.FS.realPath path) else return .other
+
+/-- The permissions of a file, as `ls` shows them. Lean can set them and not
+read them. -/
+private def permissions (shown : String) : Option IO.FileRight :=
+  match shown.toList.drop 1 |>.take 9 with
+  | [ur, uw, ux, gr, gw, gx, or, ow, ox] =>
+      let right (r w x : Char) : IO.AccessRight :=
+        { read := r == 'r', write := w == 'w', execution := ['x', 's', 't'].contains x }
+      some { user := right ur uw ux, group := right gr gw gx, other := right or ow ox }
+  | _ => none
+
+/-- Writes a whole program file at `path`, or leaves what is there: the bytes go
+to a new file in the same directory, which then takes its name. `found` is what
+was there when the build started.
+
+If nothing was, the name is made as a hard link, which fails if there is
+anything by now, a link that leads nowhere included. (A file system without
+hard links gets a last look and a rename.) If a built program was, it is looked
+at again just before the rename, by the same path, and the new file gets its
+permissions once whole, and is its owner's alone until then. Only between that look and the
+rename can another process's file be lost. -/
+def writeProgramFile (path : System.FilePath) (found : Output) (bytes : ByteArray) : IO Unit := do
+  let changed : IO Unit := throw <| IO.userError "what is there changed during the build, so it is left as it is"
+  let target := match found with
+    | .built target => target
+    | _ => path
+  let dir : System.FilePath := match target.parent with
     | some dir => if dir.toString.isEmpty then "." else dir
     | none => "."
   let part := dir / s!".firth-build-{← IO.Process.getPID}-{← IO.monoNanosNow}.tmp"
-  -- Fails if the file is there.
-  let file ← IO.FS.Handle.mk part .writeNew
-  try
+  let write (mode : IO.FS.Mode) : IO Unit := do
+    let file ← IO.FS.Handle.mk part mode
     file.write bytes
     file.flush
-    IO.FS.rename part path
+  try
+    match found with
+    | .other => changed
+    | .absent =>
+        write .writeNew
+        match ← (IO.FS.hardLink part path).toBaseIO with
+        | .ok () => IO.FS.removeFile part
+        | .error (.alreadyExists ..) => changed
+        | .error _ =>
+            if (← outputAt path) != .absent then changed
+            IO.FS.rename part path
+    | .built _ =>
+        let made ← IO.Process.output { cmd := "/bin/sh", args := #["-c",
+          "umask 077 && set -C && : >\"$1\" && LC_ALL=C ls -ldn \"$2\"", "sh", part.toString, target.toString] }
+        let some mode := if made.exitCode == 0 then permissions made.stdout else none
+          | throw <| IO.userError s!"cannot read the permissions of the file there: {made.stderr.trimAscii}"
+        write .write
+        IO.setAccessRights part mode
+        if (← outputAt path) != found then changed
+        IO.FS.rename part target
   catch error =>
     try IO.FS.removeFile part catch _ => pure ()
     throw error

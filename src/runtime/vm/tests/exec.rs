@@ -279,13 +279,20 @@ fn what_is_no_program_is_refused_before_it_runs() {
         &["exec", &image, "--fuel", "many"],
         &["exec", &image, "--colour", "no"],
         &["exec", &image, "--entry", "absent"],
-        &["exec", "/nonexistent/firth-vm.image"],
     ] {
         let output = run(args, b"");
         assert_eq!(output.status.code(), Some(64), "{args:?}");
         assert!(output.stdout.is_empty(), "{args:?}");
         assert!(!output.stderr.is_empty(), "{args:?}");
     }
+    // No fault of the command line: the file may have gone since it was named.
+    let output = run(&["exec", "/nonexistent/firth-vm.image"], b"");
+    assert_eq!(output.status.code(), Some(69));
+    let message = String::from_utf8(output.stderr).expect("UTF-8");
+    assert!(
+        message.starts_with("firth: cannot read the image /nonexistent/firth-vm.image: "),
+        "{message}"
+    );
     let output = run_main("not-a-program", "(--v0:Int^many)", "pushi:1", b"");
     assert_eq!(output.status.code(), Some(64));
     let message = String::from_utf8(output.stderr).expect("UTF-8");
@@ -368,7 +375,7 @@ fn a_program_file_starts_at_the_entry_it_names() {
         (good, &[&image[..], b"x"].concat(), 65, "TrailingBytes"),
         (
             good,
-            &[&image[..], &vec![0; 3 << 20][..]].concat(),
+            &[&image[..], &vec![0; 3 << 19][..]].concat(),
             65,
             "InputTooLarge",
         ),
@@ -389,6 +396,22 @@ fn a_program_file_starts_at_the_entry_it_names() {
             "{why}: {message}"
         );
     }
+
+    // The most a file may hold, with an entry nobody asks for: one byte more
+    // is refused, not left unread.
+    let limit = 2 * firth_vm::MAX_INPUT_BYTES + 64;
+    let start = b"firth program 1\n";
+    let mut header = start.to_vec();
+    header.resize(limit - image.len() - 1, b'x');
+    header.push(b'\n');
+    let largest = file(&header, &image);
+    let exec = |path: &str| run(&["exec", path, "--entry", "main"], b"");
+    assert_ends(&exec(&largest), 0, b"m", "");
+    let output = exec(&file(&header, &[&image[..], b"x"].concat()));
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(65), "{message}");
+    assert!(output.stdout.is_empty());
+    assert!(message.contains("is too large for an image"), "{message}");
 }
 
 /// The VM does not check a word's code against its type, so an image no
@@ -528,7 +551,7 @@ fn a_host_error_and_a_lost_output_are_both_reported() {
 #[test]
 fn a_message_is_one_line_whatever_the_names_in_it() {
     let output = run(&["exec", "/nonexistent/a\nb\u{2028}c"], b"");
-    assert_eq!(output.status.code(), Some(64));
+    assert_eq!(output.status.code(), Some(69));
     let message = String::from_utf8(output.stderr).expect("UTF-8");
     assert_eq!(message.lines().count(), 1, "{message}");
     assert!(

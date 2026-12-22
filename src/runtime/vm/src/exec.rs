@@ -159,10 +159,16 @@ pub fn exec(args: &[OsString]) -> u8 {
     let shown = request.image.to_string_lossy();
     let mut bytes = Vec::new();
     if let Err(error) = File::open(&request.image)
-        .and_then(|file| file.take(MAX_FILE_BYTES).read_to_end(&mut bytes))
+        .and_then(|file| file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes))
     {
         say(&format!("cannot read the image {shown}: {error}"));
-        return EXIT_USAGE;
+        return EXIT_TOOL_FAILURE;
+    }
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        say(&format!(
+            "{shown} is too large for an image: it holds more than {MAX_FILE_BYTES} bytes"
+        ));
+        return EXIT_REFUSED;
     }
     let (built, image) = match split_file(&bytes)
         .and_then(|(entry, image)| Ok((entry, decode(image).map_err(|error| refusal(&error))?)))

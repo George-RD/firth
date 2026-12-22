@@ -27,7 +27,8 @@ rejected:
   the primitives or another file version, cut short, with a byte changed or
   added, or whose entry is missing or is no program: each must be refused, 65,
   before it writes anything. An output that is a source, under its own name, a
-  link or another name, must be left as it was.
+  link or another name, must be left as it was, and so must notes that begin
+  as a program file does, and a file put there during the build.
 * VM answers with an exponent-form integer, a duplicate member, a non-pure
   world or a literal of an unknown type, a VM that does not answer in time,
   and a VM that fails on one case while another case disagrees: each must be
@@ -1105,10 +1106,68 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
       ("the source by another link", "ln \"$2/own.firth\" \"$2/hard.firth\"", "hard.firth"),
       ("a link to the source", "ln -s own.firth \"$2/soft.image\"", "soft.image"),
       ("a directory", "mkdir \"$2/dir.image\"", "dir.image"),
-      ("another file", "echo mine > \"$2/mine\"", "mine")] do
+      ("a link that leads nowhere", "ln -s nowhere \"$2/broken.image\"", "broken.image"),
+      ("another file", "echo mine > \"$2/mine\"", "mine"),
+      ("notes that begin as a program file does", "printf 'firth program ideas\\nmy notes\\n' > \"$2/notes\"", "notes"),
+      ("a text with the whole header", "printf 'firth program 1\\nmain\\nmy notes\\n' > \"$2/header\"", "header")] do
     expect s!"build: never over {name}"
       (made ++ "; \"$1\" build \"$2/own.firth\" -o \"$2/" ++ file ++ "\"; s=$?; cmp examples/io/echo.firth \"$2/own.firth\"; exit $s")
       64 "" (kept file)
+  expect "build: what was not replaced is as it was"
+    "cd \"$2\" && cat mine notes header && readlink broken.image && test ! -e nowhere" 0
+    "mine\nfirth program ideas\nmy notes\nfirth program 1\nmain\nmy notes\nnowhere\n" ""
+  -- What changes between the first look and the write, made here in that order.
+  let mine := "\\ a source\n"
+  let good := Pipeline.programFile "main" ⟨#[1, 1, 13]⟩
+  let races := scratch / "races"
+  let (output, link) := (races / "p.image", races / "link.image")
+  let writes (found : Pipeline.Output) (path : System.FilePath) : IO String := do
+    match ← (Pipeline.writeProgramFile path found "new".toUTF8).toBaseIO with
+    | .ok () => pure "written"
+    | .error error => pure (toString error)
+  let changed := "what is there changed during the build, so it is left as it is"
+  let clear : IO Unit := do
+    try IO.FS.removeDirAll races catch _ => pure ()
+    IO.FS.createDirAll races
+  let left (names : List String) : IO Bool := do
+    return ((← races.readDir).toList.map (·.fileName)).mergeSort (· ≤ ·) == names
+  clear
+  let found ← Pipeline.outputAt output
+  IO.FS.writeFile output mine
+  let said ← writes found output
+  expectThat counter "build: a file put there during the build is kept"
+    (found == .absent && said == changed && (← IO.FS.readFile output) == mine && (← left ["p.image"])) said
+  -- Even a built one: another build may have made it.
+  IO.FS.writeBinFile output good
+  let said ← writes found output
+  expectThat counter "build: a built program put there during the build is kept"
+    (said == changed && (← IO.FS.readBinFile output) == good && (← left ["p.image"])) said
+  let found ← Pipeline.outputAt output
+  IO.FS.writeFile output mine
+  let said ← writes found output
+  expectThat counter "build: a file that took a built program's place during the build is kept"
+    (found != .absent && found != .other && said == changed && (← IO.FS.readFile output) == mine && (← left ["p.image"])) said
+  for (name, target) in [("a source", mine.toUTF8), ("another built program", good)] do
+    clear
+    IO.FS.writeBinFile output good
+    IO.FS.writeBinFile (races / "q") target
+    let _ ← shell scratch "ln -s p.image \"$2/races/link.image\""
+    let found ← Pipeline.outputAt link
+    let _ ← shell scratch "ln -sfn q \"$2/races/link.image\""
+    let said ← writes found link
+    expectThat counter s!"build: a link that leads to {name} since the build started is left alone"
+      (said == changed && (← IO.FS.readBinFile output) == good && (← IO.FS.readBinFile (races / "q")) == target &&
+        (← left ["link.image", "p.image", "q"])) said
+  clear
+  IO.FS.writeBinFile output (("firth program 9\nmain\n".toUTF8.push 7).push 7)
+  let said ← writes (← Pipeline.outputAt output) output
+  expectThat counter "build: a built program of another version is replaced"
+    (said == "written" && (← IO.FS.readFile output) == "new" && (← left ["p.image"])) said
+  expect "build: a rebuilt file keeps its permissions, and a new one has the usual ones"
+    ("umask 027; for mode in 600 444 755; do cp \"$2/echo.image\" \"$2/races/$mode\"; chmod $mode \"$2/races/$mode\"; done\n" ++
+      "for name in 600 444 755 new; do " ++ build "examples/io/wc.firth -o \"$2/races/$name\"" ++
+      "; ls -l \"$2/races/$name\" | cut -c1-10; done; cmp \"$2/races/600\" \"$2/races/new\"") 0
+    "-rw-------\n-r--r--r--\n-rwxr-xr-x\n-rw-r-----\n" ""
   expect "build: a built program is replaced, through a link too"
     ("ln -s chosen.image \"$2/link.image\"; " ++ build "examples/io/echo.firth -o \"$2/link.image\"" ++
       "; test -L \"$2/link.image\" && cmp \"$2/chosen.image\" \"$2/echo.image\"") 0 "" ""
@@ -1122,6 +1181,8 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
       ran.stdout.endsWith "\np.image\n") s!"{ran.status} {ran.stdout}{ran.stderr}"
   let ran ← shell scratch "\"$1\" build examples/io/echo.firth -o \"$2/absent/p.image\""
   expectThat counter "build: a directory that is not there is a tool failure" (ran.status == 69) s!"{ran.status} {ran.stderr}"
+  let ran ← shell scratch "\"$1\" build examples/io/echo.firth -o \"$2/mine/p.image\""
+  expectThat counter "build: a directory that is a file is a tool failure" (ran.status == 69) s!"{ran.status} {ran.stderr}"
   -- What cannot be built, and what a built program does not take.
   expect "build: a word that is no program" s!"\"$1\" build {world} --entry pure-word -o \"$2/no.image\"" 64 ""
     ("firth: `pure-word` is not a program, which takes the World, so it cannot be built; `firth run --entry pure-word` runs it on a stack\n" ++ usage)
@@ -1173,6 +1234,13 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
     let ran ← shell scratch "\"$1\" run \"$2/bad.image\""
     expectThat counter s!"build: planted, refused: the entry {entry}"
       (ran.status == 65 && ran.stdout == "" && (ran.stderr.splitOn s!"firth: {entry} is not a program").length == 2) s!"{ran.status} {ran.stderr}"
+  -- A file that goes between `firth`'s look and the VM's: a VM that removes it first.
+  let ran ← shell scratch ("cp \"$2/echo.image\" \"$2/gone.image\"\n" ++
+    "printf '#!/bin/sh\\n[ $# -gt 1 ] && rm \"%s\"\\nexec \"%s\" \"$@\"\\n' \"$2/gone.image\" \"$3\" > \"$2/removes\"; chmod +x \"$2/removes\"\n" ++
+    "\"$1\" run \"$2/gone.image\" --vm \"$2/removes\"")
+  expectThat counter "build: a built program that is gone when the VM opens it is a tool failure"
+    (ran.status == 69 && ran.stdout == "" && ran.stderr.startsWith s!"firth: cannot read the image {scratch / "gone.image"}: ")
+    s!"{ran.status} {ran.stderr}"
   expect "build: nothing else is left behind" "ls -A \"$2\" | grep '^\\.'" 1 "" ""
 
 /-- Programs that take the `World`: `firth run` on real streams and files, and

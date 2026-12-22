@@ -808,9 +808,9 @@ World^linear Int^many` over one row; the `Int` is the exit status. Without
 | --- | --- |
 | 0 | The program ended, and returned 0 or no status. |
 | 1 to 63 | The status the program returned. |
-| 64 | Usage: bad arguments, an image or argument file that cannot be read, no such entry, or an entry of another type. |
+| 64 | Usage: bad arguments, an argument file that cannot be read, no such entry, or an entry of another type. |
 | 65 | The file is not an image or program file this VM accepts. One built for another version of the image format, the primitives or the program file is named so. |
-| 69 | A tool failure: a panic in the VM, or an entry that did not leave the stack its type states. |
+| 69 | A tool failure: an image that cannot be read, a panic in the VM, or an entry that did not leave the stack its type states. |
 | 70 | The program trapped, reached a limit, or returned a status outside 0 to 63. |
 | 74 | `host-error`, other than a closed standard output. |
 | 141 | Nobody reads standard output any more (a closed pipe). Nothing is said about it. |

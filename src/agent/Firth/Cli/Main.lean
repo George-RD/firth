@@ -79,7 +79,10 @@ build   Checks and compiles a program once and writes it to one file, which
         <name>.firth. It holds everything the program needs but the VM, and
         no path of this machine; the same source gives the same bytes. It is
         written whole or not at all, and -o never replaces a file that is not
-        itself a built program (64), so never a source.
+        itself a built program (64), so never a source. A file put there
+        during the build is kept too (69), except in the moment between the
+        last look at a built program and its replacement, or on a file system
+        without hard links. A rebuilt file keeps its permissions.
         A built program runs only on a firth-vm with the same image format
         and primitives; another version is refused by name (65).
         The VM checks that the file is a sound image and that its entry has
@@ -141,10 +144,11 @@ test    Runs every case in a case file (format firth.cases.v1; see
         `fuel` (from 0 to 1000000) is its step budget, a case's stack holds
         at most 4096 values, and its answer, like the reference
         interpreter's, holds the stack and frames at each of the first 4096
-        steps, so it grows with their size: a program that recurses over
-        large values can pass the 64 MiB answer limit (69), and one that
-        recurses without a tail call past 256 frames is a disagreement (67),
-        since the conformance executor stops there.
+        steps, so it grows with their size. Recursion without a tail
+        call can so pass the 64 MiB answer limit (69) before the conformance
+        executor's 256-frame fault: summing 1 to n that way does at a depth of
+        233. A program whose answer stays smaller reaches the fault, where the
+        reference goes on, and is a disagreement (67).
 
 Options:
   --root <dir>   source root that imports resolve under (default: the
@@ -462,7 +466,8 @@ def build (options : Options) : CliM UInt32 := do
     ((if file.endsWith ".firth" then (file.dropEnd ".firth".length).toString else file) ++ ".image")
   -- Whatever is there and is not a built program may be a source, under this
   -- name or another.
-  if (← System.FilePath.pathExists output) && !(← isProgramFile output) then
+  let found ← tool (outputAt output)
+  if found == .other then
     stop exitUsage s!"{output} is there and is not a built program, so build does not replace it; name another file with -o, or remove it"
   let loaded ← tool (load file options.root options.stdlib)
   let elaboration ← tool (elaborate loaded "build")
@@ -479,7 +484,7 @@ def build (options : Options) : CliM UInt32 := do
     return exitRefused
   let (name, image) ← tool (programImage compiled)
   let bytes := programFile name image
-  match ← (writeProgramFile output bytes).toBaseIO with
+  match ← (writeProgramFile output found bytes).toBaseIO with
   | .ok () => pure ()
   | .error error => stop exitToolFailure s!"cannot write {output}: {error}"
   say (printableLine s!"{output}: built from {loaded.display loaded.main.path} (entry `{entry}`, {bytes.size} bytes)")
