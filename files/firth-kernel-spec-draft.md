@@ -165,7 +165,7 @@ arguments and returns it beneath its results:
 | `io.arg-count` | `World → World Int` | The number of arguments. Partial: no successor at 2^63 or more. |
 | `io.arg` | `World Int → World Text Bool` | The argument at that index, from 0. The flag is `false`, and the text empty, when there is none. |
 | `io.read-file` | `World Text → World Text Bool` | The contents of the file of that name. The flag is `false`, and the text empty, when the name is not valid, is not there or cannot be read. |
-| `io.write-file` | `World Text Text → World Bool` | Given a name and then contents, replaces the whole contents, or adds the file. When the name is not valid or the file cannot be written, the flag is `false` and the `World` is unchanged. |
+| `io.write-file` | `World Text Text → World Bool` | Given a name and then contents, replaces the whole contents, or adds the file. A file that is added can be read and written afterwards. When the name is not valid or the file cannot be written, the flag is `false` and the `World` is unchanged. |
 
 No byte is decoded or translated: `\r` is an ordinary byte. No primitive of
 the reference `Γ` makes or discards a `World`; a run of a well-typed program

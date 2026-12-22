@@ -164,7 +164,8 @@ class GenerationTests(unittest.TestCase):
         expected = [made.expected for made in w.fixed()]
         self.assertEqual([(e.status, e.stack, e.world.stdout) for e in expected], [
             ("success", (3,), b"12"), ("success", (0,), b""), ("success", (0,), b"one\r\n\r\ntwo\r"),
-            ("success", (0,), b"x\x00y\n\x00\nz\x00"), ("success", (0,), b"found")])
+            ("success", (0,), b"x\x00y\n\x00\nz\x00"), ("success", (0,), b"found"),
+            ("success", (0,), b"a\xff\xef\xbf\xbd\xfe\xc0")])
         self.assertEqual(expected[0].world.files, {b"new": w.File(b"12")})
         self.assertEqual(expected[1].world.files, {b"a": w.File(b"old")})
         done = []
@@ -204,7 +205,7 @@ class GenerationTests(unittest.TestCase):
             self.assertFalse(w.runs_on_the_real_host(case(S("write-file", s=b"secret"), status=True)))
             self.assertFalse(w.runs_on_the_real_host(case(S("read-file", s=b"/etc/passwd"), status=True)))
             self.assertFalse(w.runs_on_the_real_host(case(S("write-file", s=b".."), status=True)))
-            self.assertFalse(w.runs_on_the_real_host(case(S("out"), status=True, args=(b"\xff",))))
+            self.assertTrue(w.runs_on_the_real_host(case(S("out"), status=True, args=(b"\xff",))))
             self.assertFalse(w.runs_on_the_real_host(case(S("out"), status=True, args=(b"a\x00",))))
             for written in ({"stdout": b"pre"}, {"stderr": b"pre"}):
                 self.assertFalse(w.runs_on_the_real_host(case(S("out"), status=True, **written)))

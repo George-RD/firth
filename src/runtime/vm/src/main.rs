@@ -15,7 +15,8 @@ use firth_vm::{
 };
 
 const USAGE: &str = "usage: firth-vm --smoke | firth-vm run <image-path> [--fuel <n>] | \
-     firth-vm vm-run | firth-vm exec <image-path> [--entry <word>] [--fuel <n>] [-- <arg>...]";
+     firth-vm vm-run | firth-vm exec <image-path> [--entry <word>] [--fuel <n>] \
+     [--args-file <path> | -- <arg>...]";
 
 // The statuses every command shares (`target-spec.md`, "Running a program");
 // `exec` has more, and the others use 1 for a failure and 2 for usage.

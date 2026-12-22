@@ -108,10 +108,8 @@ class World:
     def write_file(self, name: bytes, contents: bytes) -> bool:
         """Replaces the whole contents, or adds the file. On `false` the world
         is unchanged. A file that could be written but not read has contents
-        afterwards, so it can be read (target-spec, "Real host", says so). That
-        a file a program adds can be written again is written down nowhere in
-        the two specifications; see README.md, "What the specification leaves
-        open"."""
+        afterwards, so it can be read (target-spec, "Real host", says so). A
+        file that is added can be read and written."""
         self.names.add(name)
         if not valid_name(name) or (name in self.files and not self.files[name].writable):
             return False
@@ -651,6 +649,8 @@ def fixed() -> list[Case]:
         (line, World(b"x\x00y\n\x00\nz\x00")),
         # The name is the byte 255 alone, which is not UTF-8.
         ((Step("add", 255), Step("byte"), Step("read-named"), out), World(files={b"\xff": File(b"found")})),
+        # Arguments that are not UTF-8, and U+FFFD itself.
+        ((Step("each-arg", body=(out,)),), World(args=(b"a\xff", b"", b"\xef\xbf\xbd", b"\xfe\xc0"))),
     )
     return [Case(0, 900_000 + index, steps, world, True) for index, (steps, world) in enumerate(programs)]
 
@@ -773,8 +773,8 @@ def runs_on_the_real_host(case: Case) -> bool:
     # A file that can be written but not read keeps its mode (target-spec).
     kept = all(file.contents is not None or expected.world.files[name] == file
                for name, file in case.world.files.items())
-    # `firth run` passes arguments as UTF-8 (docs/getting-started.md).
-    passed = all(type(gate.text_json(arg)) is str and 0 not in arg for arg in case.world.args)
+    # No system passes a zero byte in an argument.
+    passed = all(0 not in arg for arg in case.world.args)
     # The names of the files too: a saved case may name one it never uses.
     names = expected.world.names | set(case.world.files)
     # `firth run` starts with nothing written.

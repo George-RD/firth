@@ -161,6 +161,47 @@ fn an_argument_is_the_bytes_the_system_passed() {
 }
 
 #[test]
+fn arguments_come_from_a_file_byte_for_byte() {
+    let scratch = Scratch::new("args-file");
+    // Writes argument 1, and returns how many there are.
+    let image = scratch.image(
+        STATUS,
+        &[(
+            "main",
+            "pushi:1 prim:io.arg drop prim:io.write-out prim:io.arg-count",
+        )],
+    );
+    for (held, second, count) in [
+        (&b""[..], &b""[..], 0),
+        (b"\0", b"", 1),
+        (b"a\0\xff\n\xc3\0--\0", b"\xff\n\xc3", 3),
+        (b"\0\0\0", b"", 3),
+    ] {
+        let file = scratch.file("args", held);
+        let output = run(&["exec", &image, "--args-file", &file], b"");
+        assert_eq!(output.stdout, second, "{held:?}");
+        assert_eq!(output.status.code(), Some(count), "{held:?}");
+    }
+
+    // A file cut short, one that is not there, and two sources of arguments.
+    let cut = scratch.file("args", b"a\0b");
+    let output = run(&["exec", &image, "--args-file", &cut], b"");
+    let message = format!("firth: {cut} does not end its last argument with a zero byte\n");
+    assert_ends(&output, 64, b"", &message);
+    let whole = scratch.file("args", b"a\0");
+    for args in [
+        &["exec", &image, "--args-file", "/no/such/file"][..],
+        &["exec", &image, "--args-file"],
+        &["exec", &image, "--args-file", &whole, "--", "a"],
+        &["exec", &image, "--args-file", &whole, "--args-file", &whole],
+    ] {
+        let output = run(args, b"");
+        assert_eq!(output.status.code(), Some(64), "{args:?}");
+        assert_eq!(output.stdout, b"", "{args:?}");
+    }
+}
+
+#[test]
 fn a_program_reads_and_writes_files() {
     let scratch = Scratch::new("files");
     // `main from to`: copies a file, and returns 1 when it cannot be read.

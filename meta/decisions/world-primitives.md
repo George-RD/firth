@@ -54,6 +54,11 @@ decision.
    that one value and says what holds then; any other linear value left is
    still a failure. `exact_once_of_terminating_world_residue` proves it.
 
+6. Added on 22 December 2026: a file that `io.write-file` adds can be read
+   and written afterwards. The specification did not say so. Every executor
+   already did it, and `src/diffharness/worlds.py` now checks it, so the
+   sentence states what holds and changes no result.
+
 No atom, reduction rule or typing rule changes. Preservation, progress,
 determinism and the linearity theorems are re-proved for the new `Γ` in the
 same change.
@@ -96,4 +101,5 @@ same change.
 ## Approval
 
 Approved by the coordinator under the delegation in
-`dec.real-software-direction`. The maintainer can reverse it.
+`dec.real-software-direction`. The maintainer can reverse it. Item 6 was
+approved later in the same way, as a clarification.

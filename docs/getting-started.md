@@ -350,7 +350,10 @@ follows `--` as the arguments, and exits with the program's status. The
 program has this command's own standard input, output and error. There is no
 time limit, and no step limit unless `--fuel` gives one. If `firth` is killed,
 the program is killed with it. It has no `--stack`.
-Arguments are passed as UTF-8, so a byte in one that is not becomes U+FFFD.
+The program gets the exact bytes of each argument, UTF-8 or not. On a system
+without `/proc/self/cmdline` (Linux has it), `firth` cannot see the bytes of an
+argument that is not UTF-8, and refuses it, or one that holds U+FFFD, with
+status 64.
 When the program stops with a fault, what it wrote stays written, and one line
 on standard error names the fault and the compiled word and instruction where
 it happened, for example `firth: primitive-fault at main@4`. A write to a

@@ -75,8 +75,9 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
             echo hello | firth run wc.firth
         <word> is `main` when --entry is left out. The Int is the exit status,
         0 to 63. A program has no time limit, and no step limit unless --fuel
-        gives one. Arguments are passed as UTF-8: a byte that is not becomes
-        U+FFFD.
+        gives one. The program gets the exact bytes of each argument. Where
+        there is no /proc/self/cmdline, one that is not UTF-8, or that holds
+        U+FFFD, is refused (64).
 
         Any other word needs --entry and runs on a stack: run
         prints the final stack as one JSON array, bottom to top. --stack gives
@@ -414,12 +415,15 @@ def run (options : Options) : CliM UInt32 := do
     if let .error error := programType elaboration entry then stop exitUsage error
     if options.stack.isSome then
       stop exitUsage s!"`{entry}` takes the World, so it has no --stack; its input is standard input, files and the arguments after `--`"
+    let args ← match ← argumentBytes (IO.FS.readBinFile "/proc/self/cmdline") (options.args.getD []) with
+      | .ok args => pure args
+      | .error error => stop exitUsage error
     let compiled ← tool (compile loaded elaboration entry "run")
     if member compiled "status" == some (.str "failure") then
       warn (refusalText loaded elaboration (some compiled))
       return exitRefused
     let vm ← tool (findVm options.vm)
-    return ← tool (runProgram vm compiled (options.fuel.map fun _ => fuel) (options.args.getD []) (← vmBuildCommand))
+    return ← tool (runProgram vm compiled (options.fuel.map fun _ => fuel) args (← vmBuildCommand))
   if options.args.isSome then
     stop exitUsage s!"arguments after `--` are for a program, which takes the World; `{entry}` does not, and takes its input from --stack"
   let stack ← startingStack elaboration entry (options.stack.getD "[]")

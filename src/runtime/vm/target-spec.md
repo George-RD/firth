@@ -791,8 +791,10 @@ the reference has no answer, it does this:
 
 ### Running a program
 
-`firth-vm exec <image> [--entry <word>] [--fuel <n>] [-- <argument>...]` runs a
-program on the production executor over the real host. The entry, `main` by
+`firth-vm exec <image> [--entry <word>] [--fuel <n>] [--args-file <path> | --
+<argument>...]` runs a program on the production executor over the real host.
+The program's arguments are what follows `--`, or what the file of
+`--args-file` holds: each argument's bytes and then a zero byte. The entry, `main` by
 default, must have the type `World^linear -- World^linear` or `World^linear --
 World^linear Int^many` over one row; the `Int` is the exit status. Without
 `--fuel` a run has no step limit. The exit status is:

@@ -1072,6 +1072,29 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
     "1 3 5 one\n1 3 5 one\n2 6 10 total\n" "wc: cannot read none\n"
   expect "arguments are passed as they are, options among them"
     "\"$1\" run examples/io/echo.firth -- --entry 'a  b' '' -- '*'" 0 "--entry a  b  -- *\n" ""
+  -- A byte that is not UTF-8, U+FFFD itself, and two of the bytes Lean reads
+  -- the same: each reaches the program as it was given.
+  expect "arguments keep their exact bytes"
+    "\"$1\" run examples/io/echo.firth -- \"$(printf 'a\\377b')\" \"$(printf '\\357\\277\\275')\" 'é' '' \"$(printf '\\376\\300')\" | od -An -v -tx1" 0
+    " 61 ff 62 20 ef bf bd 20 c3 a9 20 20 fe c0 0a\n" ""
+  -- Where the system does not show the command line, or shows another.
+  let line (parts : List (List UInt8)) : IO ByteArray :=
+    pure ⟨(parts.flatMap (· ++ [0])).toArray⟩
+  let dashes : List UInt8 := [45, 45]
+  for (name, commandLine, args, wanted) in ([
+      ("not asked for when nothing is lost", throw (IO.userError "no /proc"), ["é", ""], some [[195, 169], []]),
+      ("found after the last `--`", line [[102], dashes, dashes, [255], [97]], ["\uFFFD", "a"], some [[255], [97]]),
+      ("missing", throw (IO.userError "no /proc"), ["\uFFFD"], none),
+      ("cut short", pure ⟨#[45, 45, 0, 255]⟩, ["\uFFFD"], none),
+      ("of another process", line [[102], dashes, [255], [98]], ["\uFFFD", "a"], none),
+      ("with a readable argument where one was lost", line [dashes, [97]], ["\uFFFD"], none),
+      ("without `--` where it should be", line [[102], [255], [97]], ["\uFFFD", "a"], none),
+      ("with too few arguments", line [[255]], ["\uFFFD"], none)] :
+        List (String × IO ByteArray × List String × Option (List (List UInt8)))) do
+    let got := match ← Pipeline.argumentBytes commandLine args with
+      | .ok bytes => some (bytes.map (·.toList))
+      | .error _ => none
+    expectThat counter s!"argument bytes: a command line {name}" (got == wanted) s!"{got}"
   expect "writes a file" "printf 'x\\377' > \"$2/from\"; \"$1\" run examples/io/copy.firth -- \"$2/from\" \"$2/to\" && cmp \"$2/from\" \"$2/to\"" 0 "" ""
   expect "output before a fault stays written" s!"\"$1\" run {world} --entry fault" 70
     "before\n" "firth: primitive-fault at fault@4\n"
@@ -1100,15 +1123,16 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "program: a VM without exec is a tool failure that says how to build one"
     (ran.status == 69 && ran.stdout == "" && (ran.stderr.splitOn "it has no `exec` command").length == 2 &&
       (ran.stderr.splitOn "cargo build --release --locked").length == 2) s!"{ran.status} {ran.stderr}"
-  -- The longest arguments `firth` itself can be started with leave no room
-  -- for the shell's: from too long downwards until `firth` starts.
+  -- The longest arguments `firth` itself can be started with, which left no
+  -- room for the shell's when they were on its command line: from too long
+  -- downwards until `firth` starts.
   let ran ← shell scratch ("env -i \"PATH=$PATH\" sh -c 'ulimit -s 8192; firth=$1; shift; limit=$(getconf ARG_MAX)\n" ++
     "a=$(printf \"%0100000d\" 0); n=$((limit / 100000)); while [ $n -gt 0 ]; do set -- \"$@\" $a; n=$((n - 1)); done\n" ++
     "size=100000; status=126\n" ++
     "while [ $status -eq 126 ] && [ $size -gt 0 ]; do\n" ++
     "  \"$firth\" run examples/io/echo.firth -- \"$@\" $(printf \"%0${size}d\" 0) >/dev/null; status=$?\n" ++
     "  size=$((size - 300))\ndone 2>/dev/null; exit $status' sh \"$1\"")
-  expectThat counter "program: arguments too long for the shell are a tool failure" (ran.status == 69)
+  expectThat counter "program: the longest arguments reach the program" (ran.status == 0)
     s!"{ran.status} {ran.stdout.take 300} {ran.stderr.take 300}"
   expect "no temporary directory is left behind"
     "mkdir -p \"$2/tmp\"; TMPDIR=\"$2/tmp\" \"$1\" run examples/io/echo.firth -- a; ls \"$2/tmp\"" 0 "a\n" ""
