@@ -1,0 +1,134 @@
+\ Reads CSV, one record at a time.
+\
+\ A place is the index of a byte in the input. Nothing here counts lines as it
+\ reads: only an error needs a line number, and then `reader.line-at` counts once.
+import "std:bytes.firth";
+import "std:result.firth";
+import "std:text.firth";
+export Record QuoteError reader.start reader.skip-empty-lines reader.record reader.line-at;
+
+\ The contents of the fields, and the place where the next record may start.
+record Record { fields:Seq Text next:Int }
+
+\ What can be wrong in a record.
+variant QuoteError { stray-quote text-after-quote unclosed-quote }
+
+\ The contents of a field, and the place after it: that of a comma, of a line
+\ ending or of the end of the input.
+record Field { contents:Text stop:Int }
+
+vocab reader {
+  \ The place after a byte order mark, if the input starts with one.
+  : start
+    (forall ρ; ρ input:Text -- ρ at:Int)
+    { 239 187 191 } prim text.from-bytes text.starts-with? [ 3 ] [ 0 ] if;
+
+  : skip-empty-lines
+    (forall ρ; ρ input:Text at:Int -- ρ at:Int)
+    locals { input at }
+    { input at skip-line-ending locals { next }
+      { next at prim = [ at ] [ input next skip-empty-lines ] if } };
+
+  \ Goes past the LF or CR LF at `at`. Without one there, it leaves `at`.
+  : skip-line-ending
+    (forall ρ; ρ input:Text at:Int -- ρ at:Int)
+    locals { input at }
+    { input at line-feed? [ at 1 prim + ]
+      [ input at byte bytes.carriage-return prim =
+        input at 1 prim + line-feed? prim and
+        [ at 2 prim + ] [ at ] if ] if };
+
+  : line-feed?
+    (forall ρ; ρ input:Text at:Int -- ρ r:Bool)
+    byte bytes.newline prim =;
+
+  \ The byte at `at`, or `none` at the end of the input, which no byte is.
+  : byte (forall ρ; ρ input:Text at:Int -- ρ b:Int) none text.byte-or;
+  : none (forall ρ; ρ -- ρ b:Int) -1;
+
+  \ The number of the line that holds the place `at`; the first is 1.
+  : line-at
+    (forall ρ; ρ input:Text at:Int -- ρ line:Int)
+    locals { input at }
+    { input 0 at prim text.slice bytes.newline text.split prim seq.len };
+
+  \ ---- Records
+
+  \ The record that starts at `at`, where the input must not have ended.
+  : record
+    (forall ρ; ρ input:Text at:Int -- ρ r:Result Record QuoteError)
+    prim seq.empty add-fields;
+
+  \ Adds the field at `at` and those after it to `fields`.
+  : add-fields
+    (forall ρ; ρ input:Text at:Int fields:Seq Text -- ρ r:Result Record QuoteError)
+    locals { input at fields }
+    { fields input at read-field Result match {
+        ok { field }
+        [ field Field.contents prim seq.push locals { more }
+          { input field Field.stop byte ',' prim =
+            [ input field Field.stop 1 prim + more add-fields ]
+            [ more input field Field.stop skip-line-ending Record.pack Result.ok ]
+            if } ]
+        error { problem } [ drop problem Result.error ]
+      } };
+
+  : read-field
+    (forall ρ; ρ input:Text at:Int -- ρ r:Result Field QuoteError)
+    locals { input at }
+    { input at byte '"' prim =
+      [ "" input at 1 prim + read-quoted ] [ input at read-plain ] if };
+
+  : read-plain
+    (forall ρ; ρ input:Text at:Int -- ρ r:Result Field QuoteError)
+    locals { input at }
+    { input at [ ends-plain? ] text.place-where locals { end }
+      { input end byte '"' prim =
+        [ QuoteError.stray-quote Result.error ]
+        [ input at end without-return locals { stop }
+          { input at stop prim text.slice stop Field.pack Result.ok } ] if } };
+
+  : ends-plain?
+    (forall ρ; ρ b:Int -- ρ r:Bool)
+    locals { b }
+    { b ',' prim = b bytes.newline prim = prim or b '"' prim = prim or };
+
+  \ Where the plain field from `at` stops, given the comma, LF or end after it.
+  \ A CR is data in the field, but not one that is part of a CR LF.
+  : without-return
+    (forall ρ; ρ input:Text at:Int end:Int -- ρ stop:Int)
+    locals { input at end }
+    { end 1 prim - locals { last }
+      { input end line-feed? last at prim >= prim and
+        input last byte bytes.carriage-return prim = prim and
+        [ last ] [ end ] if } };
+
+  \ Adds the rest of a quoted field, from `at` on, to `contents`. The first
+  \ quote of a doubled one is added with what is before it.
+  : read-quoted
+    (forall ρ; ρ contents:Text input:Text at:Int -- ρ r:Result Field QuoteError)
+    locals { input at }
+    { input '"' at text.byte-from locals { quote-at }
+      { quote-at 1 prim + locals { after }
+        { input quote-at byte none prim =
+          [ drop QuoteError.unclosed-quote Result.error ]
+          [ input after byte '"' prim =
+            [ input at after prim text.slice prim text.concat
+              input after 1 prim + read-quoted ]
+            [ input at quote-at prim text.slice prim text.concat
+              input after close-quoted ] if ] if } } };
+
+  \ `at` is the place after the closing quote.
+  : close-quoted
+    (forall ρ; ρ contents:Text input:Text at:Int -- ρ r:Result Field QuoteError)
+    locals { input at }
+    { input at field-ends?
+      [ at Field.pack Result.ok ]
+      [ drop QuoteError.text-after-quote Result.error ] if };
+
+  : field-ends?
+    (forall ρ; ρ input:Text at:Int -- ρ r:Bool)
+    locals { input at }
+    { input at byte ',' prim = input at byte none prim = prim or
+      input at skip-line-ending at prim = prim not prim or };
+}

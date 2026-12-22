@@ -1,0 +1,76 @@
+\ Totals by group:  firth run csv.firth -- region amount sales.csv
+\ SPEC.md beside this file says what it does.
+\
+\ The files beside it: "reader.firth" takes the input apart, "totals.firth"
+\ groups and adds up, "writer.firth" quotes a field, and "problem.firth" has
+\ all that can go wrong, with its message.
+import "std:decimal.firth";
+import "std:map.firth";
+import "std:result.firth";
+import "std:sequence.firth";
+import "problem.firth";
+import "totals.firth";
+import "writer.firth";
+
+: main
+  (w:World^linear -- w:World^linear status:Int)
+  prim io.arg-count locals { count }
+  { count 2 prim = count 3 prim = prim or
+    [ run ] [ Problem.usage fail ] if };
+
+: run
+  (forall ρ; ρ w:World^linear -- ρ w:World^linear status:Int)
+  0 argument locals { group-column }
+  { 1 argument locals { value-column }
+    { read-input
+      [ group-column value-column totals.by-group ] result.and-then
+      Result match {
+        ok { groups } [ group-column groups table prim io.write-out 0 ]
+        error [ fail ]
+      } } };
+
+: fail
+  (forall ρ; ρ w:World^linear problem:Problem -- ρ w:World^linear status:Int)
+  locals { problem }
+  { problem problem.message prim io.write-err problem problem.status };
+
+\ Argument `i`, which must be there.
+: argument
+  (forall ρ; ρ w:World^linear i:Int -- ρ w:World^linear argument:Text)
+  prim io.arg drop;
+
+\ The file that the third argument names, or else all of standard input.
+: read-input
+  (forall ρ; ρ w:World^linear -- ρ w:World^linear input:Result Text Problem)
+  2 prim io.arg
+  [ read-file ] [ drop prim io.read-all Result.ok ] if;
+
+: read-file
+  (forall ρ; ρ w:World^linear name:Text
+    -- ρ w:World^linear input:Result Text Problem)
+  locals { name }
+  { name prim io.read-file
+    [ Result.ok ] [ drop name Problem.unreadable-file Result.error ] if };
+
+\ ---- Output
+
+: table
+  (forall ρ; ρ group-column:Text groups:Map Text Totals -- ρ table:Text)
+  locals { group-column groups }
+  { groups map.entries
+    group-column writer.field ",count,sum,min,max\n" prim text.concat
+    [ add-line ] seq.fold };
+
+: add-line
+  (forall ρ; ρ table:Text group:Entry Text Totals -- ρ table:Text)
+  locals { group }
+  { group Entry.key writer.field prim text.concat
+    group Entry.value locals { totals }
+    { totals Totals.count add-number
+      totals Totals.sum add-number
+      totals Totals.min add-number
+      totals Totals.max add-number } "\n" prim text.concat };
+
+: add-number
+  (forall ρ; ρ table:Text n:Int -- ρ table:Text)
+  locals { n } { "," prim text.concat n decimal.show prim text.concat };

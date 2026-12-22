@@ -1,0 +1,28 @@
+\ Writes CSV: a field, quoted when it has to be.
+import "std:bytes.firth";
+import "std:text.firth";
+export writer.field;
+
+vocab writer {
+  : field
+    (forall ρ; ρ contents:Text -- ρ field:Text)
+    locals { contents }
+    { contents needs-quotes? [ contents quoted ] [ contents ] if };
+
+  : needs-quotes?
+    (forall ρ; ρ contents:Text -- ρ r:Bool)
+    locals { contents }
+    { contents 0 [ special? ] text.place-where contents prim text.len prim < };
+
+  \ Whether a field that holds the byte `b` has to be quoted.
+  : special?
+    (forall ρ; ρ b:Int -- ρ r:Bool)
+    locals { b }
+    { b ',' prim = b '"' prim = prim or
+      b bytes.newline prim = prim or b bytes.carriage-return prim = prim or };
+
+  : quoted
+    (forall ρ; ρ contents:Text -- ρ field:Text)
+    '"' text.split "\"\"" text.join locals { doubled }
+    { "\"" doubled prim text.concat "\"" prim text.concat };
+}
