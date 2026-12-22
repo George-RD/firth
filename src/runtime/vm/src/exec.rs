@@ -7,11 +7,12 @@ use std::fs::File;
 use std::io::{Read, Write};
 
 use firth_vm::{
-    Host, HostError, ProductionLimits, ProductionReport, ProductionStatus, ProgramType, RealHost,
-    Value, VmError, decode, default_registry, execute_production_program, program_type,
+    FORMAT_VERSION, GAMMA_VERSION, Host, HostError, MAX_INPUT_BYTES, ProductionLimits,
+    ProductionReport, ProductionStatus, ProgramType, RealHost, Value, VmError, decode,
+    default_registry, execute_production_program, program_type,
 };
 
-use crate::{EXIT_OUTPUT_CLOSED, EXIT_TOOL_FAILURE, read_bounded};
+use crate::{EXIT_OUTPUT_CLOSED, EXIT_TOOL_FAILURE};
 
 const USAGE: &str = "usage: firth-vm exec <image-path> [--entry <word>] [--fuel <n>] \
      [--args-file <path> | -- <arg>...]";
@@ -28,7 +29,8 @@ const MAX_PROGRAM_STATUS: i64 = 63;
 
 struct Request {
     image: OsString,
-    entry: String,
+    /// The word `--entry` names.
+    entry: Option<String>,
     limits: ProductionLimits,
     args: Args,
 }
@@ -68,6 +70,57 @@ fn read_args(path: &OsString) -> Result<Vec<Vec<u8>>, String> {
         .ok_or_else(|| format!("{shown} does not end its last argument with a zero byte"))
 }
 
+/// How a program file starts (`target-spec.md`, "Program file"). No image does:
+/// its first number is its format version.
+const PROGRAM_FILE: &[u8] = b"firth program ";
+const PROGRAM_FILE_VERSION: &[u8] = b"1";
+
+/// The most `exec` reads of a file: an image, and before it a header, whose
+/// one name is a word of that image and so is no longer than it.
+const MAX_FILE_BYTES: u64 = 2 * MAX_INPUT_BYTES as u64 + 64;
+
+/// A file's entry and image: those of a program file, or for any other file no
+/// entry and all of it.
+fn split_file(bytes: &[u8]) -> Result<(Option<&str>, &[u8]), String> {
+    let Some(rest) = bytes.strip_prefix(PROGRAM_FILE) else {
+        return Ok((None, bytes));
+    };
+    let line = |bytes: &'_ [u8]| bytes.iter().position(|byte| *byte == b'\n');
+    let damaged = || String::from("is damaged: a program file starts with two lines of text");
+    let end = line(rest).ok_or_else(damaged)?;
+    let (version, rest) = (&rest[..end], &rest[end + 1..]);
+    if version != PROGRAM_FILE_VERSION {
+        return Err(format!(
+            "is a program file of version {}, and this VM reads version {}; build it again from \
+             its source",
+            String::from_utf8_lossy(version),
+            String::from_utf8_lossy(PROGRAM_FILE_VERSION),
+        ));
+    }
+    let end = line(rest).ok_or_else(damaged)?;
+    let entry = std::str::from_utf8(&rest[..end]).map_err(|_| damaged())?;
+    Ok((Some(entry), &rest[end + 1..]))
+}
+
+/// Why this VM does not run an image, for whoever has only the file.
+fn refusal(error: &VmError) -> String {
+    let versions = |what, theirs: u64, ours: u64| {
+        format!(
+            "was built for version {theirs} of the {what}, and this VM runs version {ours}; build \
+             it again from its source"
+        )
+    };
+    match error {
+        VmError::UnsupportedFormat(version) => versions(
+            "image format",
+            u64::from(*version),
+            u64::from(FORMAT_VERSION),
+        ),
+        VmError::UnsupportedGamma(version) => versions("primitives", *version, GAMMA_VERSION),
+        _ => format!("is not an image this VM runs: {error:?}"),
+    }
+}
+
 /// Says why the run ended, on one line whatever the names in `message` hold.
 /// Standard error may be closed, and then there is nobody to tell.
 fn say(message: &str) {
@@ -104,22 +157,24 @@ pub fn exec(args: &[OsString]) -> u8 {
         },
     };
     let shown = request.image.to_string_lossy();
-    let bytes = match File::open(&request.image).and_then(read_bounded) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            say(&format!("cannot read the image {shown}: {error}"));
-            return EXIT_USAGE;
-        }
-    };
-    let image = match decode(&bytes) {
-        Ok(image) => image,
-        Err(error) => {
-            say(&format!("{shown} is not an image this VM runs: {error:?}"));
+    let mut bytes = Vec::new();
+    if let Err(error) = File::open(&request.image)
+        .and_then(|file| file.take(MAX_FILE_BYTES).read_to_end(&mut bytes))
+    {
+        say(&format!("cannot read the image {shown}: {error}"));
+        return EXIT_USAGE;
+    }
+    let (built, image) = match split_file(&bytes)
+        .and_then(|(entry, image)| Ok((entry, decode(image).map_err(|error| refusal(&error))?)))
+    {
+        Ok(read) => read,
+        Err(why) => {
+            say(&format!("{shown} {why}"));
             return EXIT_REFUSED;
         }
     };
-    let entry = &request.entry;
-    let Some(word) = image.words.iter().find(|word| word.name == *entry) else {
+    let entry = request.entry.as_deref().or(built).unwrap_or("main");
+    let Some(word) = image.words.iter().find(|word| word.name == entry) else {
         say(&format!("{shown} has no word {entry}"));
         return EXIT_USAGE;
     };
@@ -248,7 +303,7 @@ fn parse(args: &[OsString]) -> Option<Request> {
     }
     Some(Request {
         image: image.clone(),
-        entry: entry.unwrap_or_else(|| String::from("main")),
+        entry,
         limits: ProductionLimits {
             max_steps: fuel,
             ..ProductionLimits::default()

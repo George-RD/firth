@@ -367,6 +367,22 @@ it happened, for example `firth: primitive-fault at main@4`. A write to a
 closed standard output is not a fault: the program stops with status 141 and no
 such line.
 
+`firth build` checks and compiles a program once and writes it to one file, and
+`firth run` runs that file without the source:
+
+```sh
+firth build examples/io/wc.firth -o wc.image
+echo hello | firth run wc.image
+```
+
+It starts faster than the source, since nothing is checked or compiled again.
+Without `-o` the file is `<name>.image` beside `<name>.firth`, and `--entry`
+names a program other than `main`. A build never replaces a file that is not a
+built program. The file runs only on a `firth-vm` with the same image format and
+primitives; another one refuses it (65), and it must be built again from its
+source. Its code is not checked against source when it runs, so run one only if
+you trust who made it.
+
 A case gives a program its input and states everything it must leave:
 
 ```json

@@ -296,6 +296,101 @@ fn what_is_no_program_is_refused_before_it_runs() {
     assert_eq!(output.status.code(), Some(65));
 }
 
+/// A program file: two lines of text and an image. The lines name the form's
+/// version and the entry.
+#[test]
+fn a_program_file_starts_at_the_entry_it_names() {
+    let scratch = Scratch::new("program-file");
+    let say = |text: &str| format!("pushv:text:{text} prim:io.write-out");
+    let image = scratch.image(PLAIN, &[("main", &say("6d")), ("other", &say("6f"))]);
+    let image = std::fs::read(image).expect("the image");
+    let file = |header: &[u8], image: &[u8]| {
+        let bytes = [header, image].concat();
+        scratch.file("built.image", &bytes)
+    };
+    let built = file(b"firth program 1\nother\n", &image);
+    assert_ends(&run(&["exec", &built], b""), 0, b"o", "");
+    let chosen = run(&["exec", &built, "--entry", "main"], b"");
+    assert_ends(&chosen, 0, b"m", "");
+
+    // The first three numbers of an image are its format version, its own
+    // version and that of the primitives, each one byte today.
+    let versions = [
+        u8::try_from(firth_vm::FORMAT_VERSION).expect("one byte"),
+        1,
+        u8::try_from(firth_vm::GAMMA_VERSION).expect("one byte"),
+    ];
+    assert_eq!(image[..3], versions);
+    let other = |at: usize| {
+        let mut image = image.clone();
+        image[at] += 1;
+        image
+    };
+    let good: &[u8] = b"firth program 1\nmain\n";
+    let mut damaged = image.clone();
+    *damaged.last_mut().expect("not empty") ^= 1;
+    for (header, image, status, why) in [
+        (
+            &b"firth program 2\nmain\n"[..],
+            &image[..],
+            65,
+            "a program file of version 2,",
+        ),
+        (b"firth program 1", b"", 65, "is damaged"),
+        (b"firth program 1\nmain", b"", 65, "is damaged"),
+        (b"firth program 1\n\xff\n", &image, 65, "is damaged"),
+        (
+            good,
+            &other(0),
+            65,
+            "of the image format, and this VM runs version",
+        ),
+        (
+            good,
+            &other(2),
+            65,
+            "of the primitives, and this VM runs version",
+        ),
+        // A file without a header says so too.
+        (
+            b"",
+            &other(2),
+            65,
+            "of the primitives, and this VM runs version",
+        ),
+        (good, &damaged, 65, "InvalidDigest"),
+        (
+            good,
+            &image[..image.len() - 1],
+            65,
+            "is not an image this VM runs",
+        ),
+        (good, &[&image[..], b"x"].concat(), 65, "TrailingBytes"),
+        (
+            good,
+            &[&image[..], &vec![0; 3 << 20][..]].concat(),
+            65,
+            "InputTooLarge",
+        ),
+        (good, b"", 65, "is not an image this VM runs"),
+        (
+            b"firth program 1\nabsent\n",
+            &image,
+            64,
+            "has no word absent",
+        ),
+    ] {
+        let output = run(&["exec", &file(header, image)], b"");
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(status), "{why}: {message}");
+        assert!(output.stdout.is_empty(), "{why}");
+        assert!(
+            message.contains(why) && message.contains("built.image"),
+            "{why}: {message}"
+        );
+    }
+}
+
 /// The VM does not check a word's code against its type, so an image no
 /// compiler made can leave another stack than its entry's type states.
 #[test]
