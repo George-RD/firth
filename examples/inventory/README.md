@@ -78,7 +78,7 @@ the same output at a kernel cost within the same bound, unless it exceeds the
 256-frame call-depth bound. The contract assumes fewer than 2^63 quantities, so
 every length the run takes is an i64 (`dec.int64-arithmetic`). It does not cap
 the number of requests (the program itself answers code 1 above the
-spec's 64); up to 64 the step bound is at most 361,269, so the
+spec's 64); up to 64 the step bound is at most 268,633, so the
 1,000,000 fuel the cases run with is enough on the target semantics outside
 that exception. `run_cases.py` requires the
 image the VM runs to be the one the record names, word by word, by target name

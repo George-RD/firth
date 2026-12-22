@@ -7,7 +7,7 @@ program under `int64Gamma`, the registry whose `-` traps outside i64 as the
 VM's does.
 
 `abs` is written with a local, so its body reaches the argument with the
-kernel atoms `dup` and `pick`. Each branch is proved by `runs_chain` alone:
+kernel atoms `dup` and `swap`. Each branch is proved by `runs_chain` alone:
 the chain settles the `if` from the hypothesis on `x`, and the i64 side
 condition of `-` from the hypothesis on `0 - x`.
 -/

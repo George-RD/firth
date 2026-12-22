@@ -1011,7 +1011,8 @@ private def runClosedCalleeTests : IO Unit := do
   closedCase "closed callee in a branch" "firth.type.branch-mismatch"
     ": main\n  (n:Int^many -- primes:Seq Int^many)\n  locals { n } { prim seq-int.empty 2 n prime-loop };\n\n: prime-loop\n  (forall ρ; ρ result:Seq Int^many candidate:Int^many n:Int^many -- ρ res:Seq Int^many)\n  locals { result candidate n } {\n    candidate n prim < prim not\n    [ result ]\n    [\n      candidate locals { num } {\n        num is-prime\n        [ result num prim seq-int.push ]\n        [ result ]\n        if\n      }\n      candidate 1 prim + n prime-loop\n    ]\n    if\n  };\n\n: is-prime\n  (num:Int^many -- result:Bool^many)\n  locals { num } {\n    num 2 prim <\n    [ false ]\n    [ 2 num check-prime ]\n    if\n  };\n\n: check-prime\n  (forall ρ; ρ divisor:Int^many num:Int^many -- ρ result:Bool^many)\n  locals { divisor num } {\n    divisor divisor prim * num prim < prim not\n    [ true ]\n    [\n      num divisor prim mod 0 prim =\n      [ false ]\n      [ divisor 1 prim + num check-prime ]\n      if\n    ]\n    if\n  };\n" "is-prime" "(num:Int^many -- result:Bool^many)"
     ["The false branch of `if` in `prime-loop` cannot run on the stack it is given, because of its call to `is-prime`",
-      "can run only on an empty stack",
+      -- The branch runs on the three locals, with the row below them.
+      "so the false branch takes Seq Int Int Int, but below the condition and the two quotations the stack is ρ Seq Int Int Int",
       "declare it `: is-prime (forall ρ; ρ num:Int^many -- ρ result:Bool^many)`"]
   -- A value the body pushed is below the call
   -- (examples/programs/refused/closed-effect-value-below.firth).
@@ -1502,7 +1503,7 @@ private def runCallAccountTests : IO Unit := do
   -- #187).
   let ledger := ": ledger-loop\n  (forall ρ; ρ txs:Seq Int^many i:Int^many bal:Int^many rej:Int^many -- ρ result1:Int^many result2:Int^many)\n  locals { txs i bal rej } {\n    txs prim seq-int.len i prim < [\n      bal txs i prim seq-int.at prim + dup 0 prim < [\n        drop bal rej 1 prim + txs swap i swap\n        ledger-loop\n      ] [\n        i 1 prim + txs swap rej swap\n        ledger-loop\n      ] if\n    ] [\n      bal rej\n    ] if\n  };\n\n: main\n  (forall ρ; ρ start:Int^many txs:Seq Int^many -- ρ balance:Int^many rejected:Int^many)\n  locals { start txs } {\n    txs 0 start 0 ledger-loop\n  };\n"
   let (hint, _) ← callReport "the next error after an edit before a line break" "firth.type.word-input-mismatch" ledger
-    ["write `txs i bal rej 1 prim +` in place of `bal rej 1 prim + txs swap i swap` on line 6. With that edit, the next error in `ledger-loop` is at line 10, column 9."]
+    ["write `txs i bal rej 1 prim +` in place of `bal rej 1 prim + txs swap i swap` on line 6. With that edit, the next error in `ledger-loop` is at line 11, column 9."]
   -- Applied on line 6, where the text replaced is found once, with the
   -- source's line breaks kept as the author's would be.
   let written := "bal rej 1 prim + txs swap i swap"
@@ -1510,10 +1511,14 @@ private def runCallAccountTests : IO Unit := do
       (ledger.splitOn written).length == 2 && (((ledger.splitOn "\n")[5]?).getD "").contains written do
     fail s!"ledger: the hint's edit is not the one on line 6: {hint}"
   let edited := ledger.replace written "txs i bal rej 1 prim +"
-  match reportsWithCode (elaboratePipeline pipelineContext edited agentConfig) "firth.type.word-input-mismatch" with
+  match reportsWithCode (elaboratePipeline pipelineContext edited agentConfig) "firth.type.branch-mismatch" with
   | [envelope] =>
-      unless (encode envelope).contains "\"start\":{\"line\":10,\"column\":9}" do
-        fail s!"ledger: the edited source is not refused at line 10, column 9: {encode envelope}"
+      -- At the `if` that ends on line 11, since the call on line 10 takes a
+      -- value from below it.
+      for needle in ["\"start\":{\"line\":11,\"column\":9}",
+          "It gets, bottom to top, the result of `prim +` from below the `if`, `txs`, `rej` and the result of `prim +`."] do
+        unless (encode envelope).contains needle do
+          fail s!"ledger: the edited source is not refused at line 11, column 9 with {needle}: {encode envelope}"
   | _ => fail "ledger: expected one report for the edited source"
   -- Where values of one type could go either way, the report says which
   -- values are certain and leaves the rest to the author, with no edit:
@@ -3469,7 +3474,7 @@ def runElaboratorDiagnosticTests : IO Unit := do
   | _ => fail "branch pushed the first operands: expected one diagnostic"
   -- Types are compared with their usage: `w` is the linear World `p` takes
   -- first, so the missing Text goes after it (Codex on #166).
-  branchReport "a word short of its Text" ": p ( forall ρ; ρ w:World^linear t:Text^linear -- ρ w:World^linear ) p ;\n: g ( forall ρ; ρ w:World^linear b:Bool^many -- ρ w:World^linear ) locals { w b } { b [ w p ] [ 0 ] if } ;"
+  branchReport "a word short of its Text" ": p ( forall ρ; ρ w:World^linear t:Text^linear -- ρ w:World^linear ) p ;\n: g ( forall ρ; ρ w:World^linear b:Bool^many -- ρ w:World^linear ) locals { w b } { b [ w p ] [ w ] if } ;"
     ["The branch already pushes `w`, in the place of the first one (w:World^linear): keep it where it has that type and replace it where it does not. Then push the last one (t:Text^linear) after it"]
   -- Where the missing value is `^many`, the linear `w` would be in its place,
   -- which erasure refuses first. The report is of the value missing.
@@ -3477,6 +3482,15 @@ def runElaboratorDiagnosticTests : IO Unit := do
   | [envelope] => unless (encode envelope).contains "takes 2 values (World^linear, Text), bottom to top, but only 1 value is on the stack before it: `w` (World^linear)." do
       fail s!"io.write-out short of its Text: {encode envelope}"
   | envelopes => fail s!"io.write-out short of its Text: expected one report, got {envelopes.length}"
+  -- A linear local used by one branch only, reported at the other, on the
+  -- line and column each is at.
+  for (branches, needle) in [
+      ("[ w ] [ 0 ]", "The true branch of this `if` uses the linear local `w` at line 2, column 5, and the false branch does not use it."),
+      ("[ 0 ] [ w ]", "The false branch of this `if` uses the linear local `w` at line 2, column 11, and the true branch does not use it.")] do
+    match reportsWithCode (elaboratePipeline pipelineContext s!": g ( forall ρ; ρ w:World^linear b:Bool^many -- ρ w:World^linear ) locals \{ w b } \{ b\n  {branches} if } ;" agentConfig) "firth.linearity.branch-usage" with
+    | [envelope] => unless (encode envelope).contains needle do
+        fail s!"a linear local in one branch: {encode envelope}"
+    | envelopes => fail s!"a linear local in one branch: expected one report, got {envelopes.length}"
   -- Declared `^many`, it is not what `prim io.write-out` takes, so the hint
   -- names no side: an edit that keeps it is refused for linearity (review of
   -- #166).
@@ -3498,8 +3512,14 @@ def runElaboratorDiagnosticTests : IO Unit := do
         if (emitted.splitOn "cannot run on the stack it is given").length == 1 then
           fail s!"{label}: expected the checker's account: {emitted}"
     | _ => fail s!"{label}: expected one diagnostic"
-  branchReport "io.write-out given swapped operands" ": g ( forall ρ; ρ x:Text w:World^linear b:Bool^many -- ρ w:World^linear ) [ prim io.write-out ] [ swap prim io.write-out ] if ;"
-    ["`prim io.write-out` takes 2 values (World^linear, Text, bottom to top). It gets, bottom to top, the input `x` from below the `if` and the input `w` from below the `if`."]
+  -- The branch is erased where it runs, so the World in the Text's place is
+  -- refused there as it is outside an `if`.
+  match reportsWithCode (elaboratePipeline pipelineContext ": g ( forall ρ; ρ x:Text w:World^linear b:Bool^many -- ρ w:World^linear ) [ prim io.write-out ] [ swap prim io.write-out ] if ;" agentConfig) "firth.linearity.usage-mismatch" with
+  | [envelope] =>
+      for needle in ["\"start\":{\"line\":1,\"column\":77}", "an `io` primitive takes the `World` from below its other inputs"] do
+        unless (encode envelope).contains needle do
+          fail s!"io.write-out given swapped operands: no {needle}: {encode envelope}"
+  | envelopes => fail s!"io.write-out given swapped operands: expected one report, got {envelopes.length}"
   -- Where the pushed values fit the inputs in more than one way, the hint
   -- names no side: Haiku's histogram answer at c6a964a (haiku-firth-2,
   -- solutions-1) pushes `0 xs idx` for `count-value (cnt xs idx v)`, which
@@ -3605,12 +3625,15 @@ def runElaboratorDiagnosticTests : IO Unit := do
   | .failure [envelope] =>
       let emitted := encode envelope
       expectValidCode "filter-helper" "firth.type.branch-mismatch" emitted
+      -- The stacks have the locals, which the branches find there: `i result
+      -- xs` and the element, where the branch takes the element for the
+      -- sequence and `result` for the Int pushed on it.
       for needle in ["In the false branch of the `if` in `filter-helper` whose true branch is `[ drop result ]`, `prim seq-int.push` takes 2 values (Seq Int, Int, bottom to top). It gets, bottom to top, the result of `prim seq-int.at` from below the `if` and `result`.",
-          "\"expected\":\".. Seq Int\"", "\"actual\":\".. Seq Int Int Int\""] do
+          "\"expected\":\".. Int _ Seq Int\"", "\"actual\":\".. Int _ Seq Int Int\""] do
         unless emitted.contains needle do
           fail s!"filter-helper: the report does not say {needle}: {emitted}"
-      unless emitted.contains (structuredStack "expected_stack" ".. Seq Int") &&
-          emitted.contains (structuredStack "actual_stack" ".. Seq Int Int Int") do
+      unless emitted.contains (structuredStack "expected_stack" ".. Int _ Seq Int") &&
+          emitted.contains (structuredStack "actual_stack" ".. Int _ Seq Int Int") do
         fail s!"filter-helper: the envelope's stacks are not the branch's input and the stack below the condition: {emitted}"
   | _ => fail "filter-helper: expected one diagnostic"
   -- Counts and types both differ: the report names the values each branch

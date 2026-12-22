@@ -554,9 +554,10 @@ private def runLoweringTests : IO Unit := do
   -- and no arm follows them.
   expectEq (← programsOf (option ++ ": match (forall ρ; ρ -- ρ) ; : record (forall ρ; ρ -- ρ) ; : f (forall ρ; ρ a:Int o:Option Int -- ρ n:Int) record match swap swap Option match { some [ prim + ] none [ ] } ;")).getLast?
     (some ("f", "record match swap swap dup prim:node.case[Option(Int)] 1 prim:< [ prim:node.get[Option(Int),0,0] prim:+ ] [ drop ] if")) "words named `match` and `record`"
-  -- Arms that share a local that must be used once: each moves it.
+  -- Arms that share a local that must be used once: each moves it, `some` by
+  -- bringing `w` above `x` and then `x` above `w`.
   one (option ++ ": g (forall ρ; ρ w:World^linear o:Option Int -- ρ w:World^linear n:Int) locals { w o } { o Option match { some { x } [ w x ] none [ w 2 ] } } ;")
-    "dup prim:node.case[Option(Int)] 1 prim:< [ prim:node.get[Option(Int),0,0] ] [ drop 2 ] if"
+    "dup prim:node.case[Option(Int)] 1 prim:< [ prim:node.get[Option(Int),0,0] swap swap ] [ drop 2 ] if"
   -- The primitives that take any type of data, at the type each is used at.
   one ": f (forall ρ; ρ a:Int b:Int -- ρ b:Bool) prim = ;" "prim:="
   one ": f (forall ρ; ρ a:Bool b:Bool -- ρ b:Bool) prim = ;" "prim:eq[Bool]"

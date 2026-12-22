@@ -296,6 +296,9 @@ structure CallAccount where
   values : List String := []
   /-- Their types, where the walk knows them. -/
   types : List (Option AType) := []
+  /-- The byte offset where the source that pushed them starts, when each
+  value was pushed by its own piece of source. -/
+  valuesStart : Option Nat := none
   /-- How many of the values it takes are not on the stack as the body is
   written: `values` is then empty, and `present` names the ones that are,
   bottom to top, with their types in `types`. -/

@@ -1,0 +1,79 @@
+---
+id: dec.if-in-place
+nodes: [firth.language.surface, firth.toolchain.elaborator]
+status: proposed
+related: [dec.locals-input-order, dec.linear-quotation-parameters, dec.kernel-cost-semantics-claims, dec.real-software-direction, dec.agent-development-rules]
+date: 2026-12-22
+---
+# The branches of a literal `if` are erased in place
+
+## Context
+
+A quotation is a value, so one that uses a local is closed over it: erasure
+writes a `quote` and a `compose` for each local it uses. Until now that held
+for the two branches of `[ a ] [ b ] if` as well. Both branches were built
+each time the `if` ran, and one of them was dropped at once. In a compiled
+loop about half of all steps did nothing else (`todo.if-closure-cost`).
+
+It also had a cost in what could be written. The kernel's `if` takes `many`
+branches, since it drops one, and a branch closed over a linear value is
+`linear`. So a local that holds the `World` or a `^linear` quotation could not
+be used in a branch at all, though using it once in each is sound.
+
+## Decision
+
+1. In `c [ a ] [ b ] if`, with both quotations written just before the `if`,
+   the branches capture nothing. Each is erased against the stack that is left
+   once `if` has taken the condition, and finds the locals there. The rule is
+   in `spec/surface/syntax.md` section 5. The arms of a `match` are such
+   branches, since a `match` is written as `if`s before locals are erased.
+2. A linear local is used exactly once on every path: once in each branch, or
+   in neither. One that a single branch uses is refused with the new code
+   `firth.linearity.branch-usage`, or `firth.linearity.match-arm-usage` for the
+   arms of a `match`. `firth.linearity.match-arm-capture` is removed: what it
+   refused is either accepted now or one of these.
+3. A quotation that reaches an `if` in any other way is still a closure.
+4. The kernel, `Γ`, the compiler's lowering, the target format and the VM do
+   not change.
+
+## Consequences
+
+- **The kernel terms of existing programs change, and so do their steps and
+  kernel cost.** What they compute does not. Of the 480 example cases that
+  report a kernel cost, 355 cost less and 125 the same.
+- Proofs that follow a changed body step by step are redone against the new
+  export: `abs`, `core.min-int`, `core.max-int`, `gcd` and the inventory
+  allocator. No contract is weakened. The exports, digests and proof records
+  are regenerated.
+- **More programs are accepted**: those that use a linear local once in each
+  branch, and generic words that do so at `World`. No program that was accepted
+  is refused.
+- The compiler theorem covers more runs: a branch that uses a `World` held in
+  a local no longer captures it (`todo.compiler-linear-captures`).
+- **Nothing proves that erasure keeps a program's meaning**, before or after
+  this change. What is proved is that the relation `ErasureRel` describes what
+  the eraser did. The evidence for the meaning is tests whose expected results
+  do not come from the compiler: `check_locals_erasure.py --branches`, which
+  runs the source with its own evaluator, and the example cases.
+- The elaborator is trusted for its choice of moves only as far as typing: the
+  result is checked against the kernel's typing rules, which cannot tell two
+  values of one type apart.
+
+## Alternatives rejected
+
+- **Fuse the steps when the production executor loads a program.** This was the
+  easier option: no kernel term, proof or pin would have moved. A prototype
+  took about as little time to run. But the reference interpreter's steps and
+  the kernel cost stay as they were, so every cost bound proved from now on
+  would pay for closures that no longer exist at run time, about 250 lines
+  would join the executor with no proof, and linear locals would still be
+  refused in branches. The proofs would have to be redone later, when there are
+  more of them.
+- **A branch instruction in the target.** After this change it would save at
+  most 17 per cent of the steps left in `wc`, for a new opcode, image format
+  and cases in the compiler's proof.
+- **Cheaper closures in the executor**, with a few captures stored inline. The
+  steps and the kernel cost stay as they are.
+- **The same rule for `[ a ] call` and `[ a ] dip`.** It is the same idea and
+  worth having (`todo.literal-call-in-place`). It is left out because it is
+  rare in loops and would widen this change.

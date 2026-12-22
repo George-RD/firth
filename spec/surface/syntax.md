@@ -617,7 +617,7 @@ the case's payload, if it has one, on top. `c { x } [ body ]` names the
 payload: it means exactly `c [ locals { x } { body } ]`, and `x` is a local in
 every respect (section 5). Both forms may stand in one match. The braces hold
 one name, and only a case with a payload has them. An arm sees the locals
-around the match as a quotation does.
+around the match as the branch of an `if` does (section 5).
 
 Every case has one arm, in any order, and there is no arm for all other cases.
 To ask only whether a value is of one case, use `V.is-c`. All arms have the
@@ -645,10 +645,9 @@ checked in the match's place, in the order written, and the first that fails
 there is reported, where it fails. When none does, the first arm that leaves
 another stack than most arms do is.
 
-Since each arm becomes a quotation the kernel can discard, an arm may not use
-a linear local from around the match (`firth.linearity.match-arm-capture`).
-Such a value stays on the stack below the matched value, where every arm finds
-it.
+A linear local from around the match is used once in every arm, or in none.
+One that some arms use and others do not is refused at an arm that does not
+(`firth.linearity.match-arm-usage`).
 
 | Code | Condition |
 | --- | --- |
@@ -796,6 +795,27 @@ locals it uses where it is built: `[ s ]` using `x` and `y` becomes
 selected like any other use; when the quotation runs it pushes them and binds
 them again, so `s` is erased as the body of an ordinary block, and the
 constant prefix has the known effect `(0, 2)`.
+
+The two quotation literals written just before an `if` are not closed over
+anything (`dec.if-in-place`). In `c [ a ] [ b ] if` the condition is brought
+above the locals, and each branch is erased against the symbolic stack `S` that
+is left once `if` has taken it, so its uses select locals where they are:
+
+1. A branch first drops each `many` local that neither it nor anything after
+   the `if` uses.
+2. In a branch a use is the last one, and moves the local, when neither the
+   rest of the branch nor anything after the `if` uses it. Otherwise it copies.
+3. Both branches must leave the same number of values. A local used after the
+   `if` may then lie at different depths; moves at the end of one branch bring
+   its stack to the order of the other's.
+4. A linear local is used exactly once on every path: once in each branch, or
+   in neither. One used in one branch only is refused
+   (`firth.linearity.branch-usage`), and one used in a branch and again after
+   the `if` is a copy (`firth.linearity.copy`).
+
+When the effect of a branch is not known, `S` is inexact after the `if`, as
+above. A quotation that reaches an `if` in any other way, as a local or
+through a word, is a value and is closed over the locals it uses.
 
 The same algorithm is applied recursively to every nested quotation or local
 block. Each body is erased against its own typed symbolic stack, and each local

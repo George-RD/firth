@@ -1,6 +1,6 @@
 ---
 node: firth.toolchain.elaborator
-status: open
+status: done
 created: 2026-12-22
 ---
 
@@ -63,15 +63,29 @@ allocator and `memcpy`, nearly all of it for closures.
 
 What is left of the allocations is loading the image: none are made per turn.
 
-The rule is not written in Lean. The figures are from bodies that a script
-outside the repository made by applying it to all of `wc.firth`,
-`decimal.firth` and the sieve. The Lean compiler rechecked and accepted the
-bodies of `wc.firth` (14 words) and the sieve (9), and the patched `wc` gave
-the expected output. The script does not cover branches that leave a local used
-later in different places, quotations of unknown effect, or `call` and `dip`
-with captures. None of the proofs has been redone, and nothing proves that
-erasure keeps a program's meaning, so tests with independent expected results
-have to show it.
+Those figures are from bodies that a script outside the repository made.
+
+### Measured on the compiler
+
+`dec.if-in-place`, on the production executor, before and after; the results
+are the same. Times are the best of three on a shared machine.
+
+| | steps | kernel cost | allocations |
+| --- | --- | --- | --- |
+| `counts`, 2,000 bytes | 221,213 to 114,106 | 200,747 to 114,106 | 127,141 to 4,019 |
+| `counts`, 100,000 bytes | 11,057,369 to 5,701,276 | 10,033,795 to 5,701,276 | 6,356,127 to 200,019 |
+| `prime-count`, 20,000 | 2,491,133 to 1,235,594 | 2,244,189 to 1,235,594 | 1,316,209 to 28 |
+| a loop with a `match`, 100,000 turns | 16,675,043 to 6,250,025 | 15,375,041 to 6,250,025 | 9,075,060 to 575,032 |
+| sorting 100,000 `Int`s | 157,312,622 to 150,012,686 | 155,812,636 to 150,012,686 | 13,138,700 to 3,938,780 |
+
+`counts` on 100,000 bytes takes 0.18 s where it took 0.62 s, and the `match`
+loop 0.29 s where it took 0.96 s. The sort gains least because its loops were
+written to keep their state on the stack and out of the branches.
+
+The sieve allocates nothing per turn. `counts` still allocates twice a byte.
+By the code this is `prim =`, which makes a list for each comparison
+(`same_data` in `src/runtime/vm/src/data.rs`), and not a closure
+(`todo.equality-allocates`).
 
 ## Done when
 

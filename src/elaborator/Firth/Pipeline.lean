@@ -293,6 +293,19 @@ private def PipelineDiagnostic.editConsulted : PipelineDiagnostic → List Strin
   | .assumes _ _ _ inner => inner.editConsulted
   | _ => []
 
+/-- Where the two branches of the `if` at `span` are in the source, or the `if`
+itself when it is not written after two quotations. -/
+private partial def branchSpans (span : Span) : List Item → Option (Span × Span)
+  | .quotation onTrue first :: .quotation onFalse second :: .atom name place :: rest =>
+      if place == span then some (first, second) else
+      (branchSpans span onTrue).orElse fun _ => (branchSpans span onFalse).orElse fun _ =>
+        branchSpans span (.atom name place :: rest)
+  | .quotation body _ :: rest | .locals _ body _ :: rest =>
+      (branchSpans span body).orElse fun _ => branchSpans span rest
+  | .atom _ place :: rest => if place == span then some (place, place) else branchSpans span rest
+  | _ :: rest => branchSpans span rest
+  | [] => none
+
 /-- A checker error in a word whose body, followed as written, hands an
 earlier word or primitive a value it does not take (`Account.firstMisfed`),
 or one inside the reported span: reported at that operation instead. The checker infers a quotation's input
@@ -308,7 +321,11 @@ private def withFirstMisfed (config : PipelineConfig) (source : String)
     -- A refused `if` has its own account (`Account.ofIf`), which names an
     -- operation in a branch handed the wrong values, and says which of them
     -- come from below the `if`.
-    if diagnostic.code == "firth.type.branch-mismatch" then none else
+    -- Two are no part of that account: one before both branches, which gave
+    -- them the values they are refused for, and one in a branch handed only
+    -- values the branch pushed, which is wrong whatever is below the `if`.
+    let isIf := diagnostic.code == "firth.type.branch-mismatch"
+    if isIf && diagnostic.branchInput.isNone then none else
     let name ← diagnostic.word
     let word ← words.find? fun (word : WordDefinition) => word.name == name
     let account ← Account.firstMisfed {
@@ -330,6 +347,10 @@ private def withFirstMisfed (config : PipelineConfig) (source : String)
           !(diagnostic.subject == some "dip" || diagnostic.subject == some "compose") &&
           account.missing == 0) ||
         account.span.start.offset ≥ diagnostic.primary.stop.offset then none else
+    let ownFault (branch : Span) := account.missing == 0 && branch.contains account.span &&
+      account.valuesStart.any (branch.start.offset ≤ ·)
+    if isIf && !(branchSpans diagnostic.primary word.body).any (fun (onTrue, onFalse) =>
+        account.span.stop.offset ≤ onTrue.start.offset || ownFault onTrue || ownFault onFalse) then none else
     let subject := ((account.operation.drop 1).dropEnd 1).toString
     if account.missing > 0 then
       pure { diagnostic with

@@ -50,7 +50,8 @@ quotation that captured the world and one that captured nothing.
 
 - An `if` takes `many` branches, so a branch cannot capture a `^linear`
   parameter as a local. It stays on the stack under the condition, and both
-  branches use it.
+  branches use it. (`dec.if-in-place` amends this: a branch written at its
+  `if` captures nothing, so it may use such a local, once in each branch.)
 - An output declared `^linear` is `linear` at every call, so a word cannot
   return a `^linear` parameter (`todo.linear-quotation-outputs`).
 - Every linear argument is, for now, a quotation that captured a linear value,

@@ -217,9 +217,9 @@ after the `]`:
   declares it as an input: `1 q call 2 q call` is refused.
 - `^linear` on an input quotation means that the body uses it exactly once on
   every path. Such a word takes any quotation, one that captured a linear
-  value included. An `if` branch cannot capture it as a local: keep it on the
-  stack under the condition, and use it in both branches. It cannot be an
-  output.
+  value included. In `[ ... ] [ ... ] if` use it in both branches, or in
+  neither and after the `if`; one that a single branch uses is refused with
+  `firth.linearity.branch-usage`. It cannot be an output.
 
 A word can be written once for many types. Bind type variables after the row:
 each is one capital letter, with digits after it if you like (`T`, `U1`), and
@@ -291,7 +291,8 @@ A quotation is written with brackets. It is code, not a list:
 A closed quotation containing only `many` values is `many`. A quotation that
 captures a linear value is `linear`, and cannot be copied or dropped. `if`
 requires both branches to have the same effect and to be `many`, because the
-unchosen branch may be discarded. `compose` preserves a linear ownership
+unchosen branch may be discarded. Branches written at the `if` capture nothing:
+they find the locals on the stack. `compose` preserves a linear ownership
 footprint instead of weakening it.
 
 Named locals are pure sugar. They do not create variables or an environment.
@@ -645,10 +646,11 @@ empty.
 
 **Keep the `World` on the stack and do not name it.** Bind the values above it
 with `locals`, and the primitives find it below. A local that holds the
-`World` can be used only once, and not inside an `if` branch, which must be
-`many`. A branch may use a `World` that is on the stack below the condition,
-as both do here. Both branches start with the same values (the `World` and
-the text), so the second one drops the empty text.
+`World` can be used only once: once in each branch of an `if`, as in
+`examples/io/greet.firth`, or outside them. A branch may also use a `World`
+that is on the stack below the condition, as both do here. Both branches start
+with the same values (the `World` and the text), so the second one drops the
+empty text.
 
 A word can take a quotation that uses the `World`, when the quotation's type
 has it as an input and an output: `f:[ w:World^linear line:Text -- w:World^linear ]`
@@ -662,9 +664,9 @@ behaves as the reference interpreter does covers a run that holds the `World`,
 unless the run goes past the target's 256-frame call depth or quotes the
 `World`: a `World` named as a local and used inside a
 quotation run by `call` or `dip`, or an explicit `quote`
-(`todo.compiler-linear-captures`). An `if` branch, and so the body of a
-recursive loop, takes the `World` from the stack and is covered, unless the
-branch itself quotes it.
+(`todo.compiler-linear-captures`). A branch written at its `if`, and so the
+body of a recursive loop, captures nothing and is covered, unless the branch
+itself quotes the `World`.
 
 `firth run` gives a program its real standard input, output, arguments and
 files, and `firth test` gives it scripted ones (`docs/getting-started.md`,
