@@ -44,8 +44,9 @@ abbrev W : ValueType := .base .world .linear
 here has the one row `ρ`, so this is its instance at `ρ := stack`. -/
 abbrev on (stack : StackType) : RowSubst := fun _ => stack
 
-/-- The two surface registries: the unbounded `adapterGamma` and `int64Gamma`,
-the one the exported programs are run and proved under. -/
+/-- The two surface registries, both covered by the typing theorems here: the
+unbounded `adapterGamma`, and `int64Gamma`, which the reference runner and the
+recorded contracts use. -/
 def RunnerGamma (gamma : Gamma) : Prop := gamma = adapterGamma ∨ gamma = int64Gamma
 
 /-! ### A primitive under a deeper stack: `1 2 3 prim +` -/

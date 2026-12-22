@@ -163,6 +163,10 @@ def main : IO Unit := do
     (request (prim "seq-int.len" |> fun atom => "[" ++ atom ++ "]")
       "[{\"kind\":\"literal\",\"literal\":{\"type\":\"seq-int\",\"value\":[7,8,9]}}]")
     ("\"status\":\"success\",\"stack\":[" ++ int "3" ++ "]")
+  expectContains "a Boolean sequence length is an Int"
+    (request ("[" ++ prim "seq-bool.len" ++ "]")
+      "[{\"kind\":\"literal\",\"literal\":{\"type\":\"seq-bool\",\"value\":[true,false]}}]")
+    ("\"status\":\"success\",\"stack\":[" ++ int "2" ++ "]")
   -- Integer literals and starting values outside the range are refused, as
   -- the compiler and the target request check refuse them; the bounds
   -- themselves are accepted.
