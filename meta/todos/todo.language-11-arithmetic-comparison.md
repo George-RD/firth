@@ -62,7 +62,7 @@ Deliver the portable arithmetic and comparisons required by allocation.
   (`dec.real-software-direction` section 7). Still open: the change itself,
   in its own PR with everything option 2 lists, and the VM overflow trap
   among the example cases.
-- 21 December 2026: done with #PRNUM, which makes `dec.int64-arithmetic`
+- 21 December 2026: done with #276, which makes `dec.int64-arithmetic`
   option 2. The reference runner runs under `int64Gamma` (Gamma version
   0.10, target image 10), which now checks `seq-int.len` and `seq-bool.len`
   too, so integer overflow, `MIN div -1` and the length of a sequence of
