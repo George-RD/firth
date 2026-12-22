@@ -72,15 +72,18 @@ stack-effect ::= "(" [ "forall" row-name { row-name } ";" ]
                  stack-items "--" stack-items ")"
 stack-items  ::= [ stack-item { stack-item } ]
 stack-item   ::= row-name | ( word-name ":" type-expression )
-type-expression ::= type-name [ usage ] [ refinement-set ]
+type-expression ::= ( type-name | quotation-type ) [ usage ] [ refinement-set ]
+quotation-type ::= "[" quotation-items "--" quotation-items "]"
 usage        ::= "^many" | "^linear"
 ```
 
 An empty `stack-items` side is a closed empty row. A row variable is a stack
 item, not a value entry. The surface grammar owns quotation and predicate
-productions. Source quotation literals are the only surface quotation form;
-quotation-valued boundary entries are represented only in internal schemes as
-`[Σ1 -> Σ2]^u` and remain monomorphic at the use site.
+productions. A boundary entry may be a quotation, `f:[ x:Int -- y:Int ]^u`,
+represented in the scheme as `[Σ1 -> Σ2]^u`; it is monomorphic at each use
+site. One that names no row runs on the word's own row as an input, on a
+fresh row bound at the word as an output, and on the row of the quotation
+type around it when nested (`dec.quotation-parameter-rows`).
 
 Every row variable occurring in a source effect must be bound by its `forall`
 clause, and the surface parser enforces row-tail position and rejects
@@ -89,6 +92,13 @@ omitted only when no row variable occurs. Internally every word has an explicit
 prenex scheme. Row variables are quantified only at word or primitive scheme
 boundaries, never inside a quotation type. A local quotation is checked at one
 monomorphic instantiation.
+
+A quotation parameter at the word's row has the type `[ρ A -> ρ B]` with `ρ`
+fixed in the body, so (CALL) applies to it only on the stack `ρ · A`.
+Elaboration moves the body's own values and locals from between its inputs
+and `ρ` before it runs, and back afterwards; the rules here type the program
+that results. A `^linear` quotation parameter is used exactly once on every
+path (`dec.linear-quotation-parameters`).
 A word that needs two row instantiations writes two quotations or factors the
 code into separate words.
 
@@ -315,7 +325,9 @@ fold   : forall ρ;
 ```
 
 The callback is `many` because the body may invoke it repeatedly. A linear
-callback is rejected rather than copied. A local callback quotation is not
+callback is rejected rather than copied, with
+`firth.linearity.callback-captures-linear` where a word declares the callback
+in its stack effect. A local callback quotation is not
 re-generalised for each invocation. These restrictions preserve decidable
 inference and avoid higher-rank quotation polymorphism.
 
@@ -375,6 +387,10 @@ own contracts.
 | `firth.type.expected-quotation` | `call`, `dip`, or a higher-order operation receives a non-quotation |
 | `firth.type.quotation-input-mismatch` | a quotation input row does not match the current row |
 | `firth.type.quotation-compose-mismatch` | quotation effects do not compose |
+| `firth.type.callback-mismatch` | a word is given a quotation that takes or leaves other values than the word declares for that parameter |
+| `firth.type.callback-changes-stack` | a word is given a quotation that changes the stack below the values the word gives it |
+| `firth.linearity.callback-captures-linear` | a word that declares a `many` quotation is given one that captured a linear value |
+| `firth.linearity.callback-not-linear` | a word that declares a `^linear` quotation is given a `many` one (until words have usage instances) |
 | `firth.type.branch-mismatch` | `if` branch effects differ |
 | `firth.type.stack-underflow` | an atom lacks a required stack entry |
 | `firth.type.unknown-literal` | a literal has no declaration in `Γ` |
@@ -387,7 +403,8 @@ Other existing stack-checker paths retain their established codes, including
 `firth.type.primitive-input-mismatch`, and `firth.type.invalid-signature`.
 Name and provenance failures remain owned by the surface and agent contracts.
 
-Repeated callbacks and ordinary linear filtering use
+A linear callback given for an input that may be used many times uses
+`firth.linearity.callback-captures-linear`, and ordinary linear filtering uses
 `firth.linearity.usage-mismatch`. Local quotation polymorphism uses
 `firth.type.stack-mismatch`. Refinement diagnostics are the codes in the
 predicate specification. When several diagnostics exist, order them using the
@@ -467,8 +484,9 @@ fails with `firth.linearity.usage-mismatch`, even though the effects match. Two
 branches with different effects fail with `firth.type.branch-mismatch`.
 
 A callback with a linear quotation type passed to `map`, `filter`, or `fold`
-fails with `firth.linearity.usage-mismatch`. A linear element type passed to
-ordinary `filter` fails with the same code because rejection would discard it.
+fails with `firth.linearity.callback-captures-linear`. A linear element type
+passed to ordinary `filter` fails with `firth.linearity.usage-mismatch`,
+because rejection would discard it.
 
 ### 6.4 Refinement cases
 

@@ -209,9 +209,14 @@ instance : Repr AStack := ⟨reprAStack⟩
 
 /-- The checker's type for a type the source writes, with `usage` for the
 whole value. An argument's usage is `many`: a usage is written only after the
-whole type of a stack item. -/
+whole type of an item. -/
 partial def typeOfTree (tree : TypeTree) (usage : AUsage) : AType :=
+  let side (items : List TypeItem) : AStack := items.foldl (init := .empty) fun
+    | _, .row name _ _ => .row (.rigid name)
+    | rest, .value _ type usage _ =>
+        .snoc rest (typeOfTree type (match usage with | .many => .many | .linear => .linear))
   match tree with
+  | .quotation input output _ => .quotation (side input) (side output) usage
   | .name written _ => .con written [] usage
   | .app head _ args _ => .con head (args.map (typeOfTree · .many)) usage
 

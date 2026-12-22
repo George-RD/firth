@@ -78,8 +78,13 @@ private def signatureRows : List StackItem → List String
 
 private def signatureOfEffect (effect : StackEffect) : Signature :=
   -- Surface effects are bottom-to-top; erasure states and signatures are top-first.
+  let shapes (items : List StackItem) := (items.filter fun
+    | .value .. => true
+    | .row .. => false).reverse.map (shapeOfItem (rowOfItems effect.input))
   { input := signatureUsages effect.input.reverse
     output := signatureUsages effect.output.reverse
+    inputShapes := shapes effect.input
+    outputShapes := shapes effect.output
     rowPreserving := signatureRows effect.input == signatureRows effect.output
     closed := (signatureRows effect.input).isEmpty }
 
@@ -163,7 +168,7 @@ private def withAccount (config : PipelineConfig) (source : String)
 /-- Where in the source an erasure report is. -/
 def erasureSpan : ErasureError → Span
   | .duplicateLocal _ span | .unboundLocal _ span | .unsupportedCapture _ span
-  | .missingStackValue span _ | .linearCopy _ span _ | .linearUnused _ span
+  | .missingStackValue span _ | .linearCopy _ span .. | .linearUnused _ span ..
   | .unresolvedEffect _ span | .effectUnderflow _ span _ _ | .usageMismatch _ span
   | .unsupportedLiteral span | .unsupportedAtom _ span | .untrackedStack _ span _
   | .branchShape span .. | .hiddenLocal _ span => span
@@ -204,7 +209,7 @@ private def PipelineDiagnostic.reached (word : WordDefinition) : PipelineDiagnos
   | .stackEffect diagnostic =>
       if diagnostic.code == "firth.type.declared-effect-mismatch" then word.span.stop.offset
       else diagnostic.primary.stop.offset
-  | .erasure _ (.linearUnused _ span) | .erasure _ (.untrackedStack _ span _) =>
+  | .erasure _ (.linearUnused _ span ..) | .erasure _ (.untrackedStack _ span _) =>
       (bindingBlockEnd span word.body).getD span.stop.offset
   | .assumes _ _ _ inner => inner.reached word
   | other => (other.span?.map (·.stop.offset)).getD 0

@@ -49,12 +49,16 @@ then the text of R7 and any such claim states the gap.
   is a stated exception too, proved impossible for a typed one.
 - A planted bug: a target quotation that loses, or pushes twice, its captured
   `World` is refused by the relation.
+- An example with hand-written expected results gives a quotation that
+  captured the world to a word that declares it `^linear`, and runs on the
+  VM and the reference interpreter.
+- `docs/getting-started.md` no longer lists linear captures as unsupported.
 - The README, `src/proofs/README.md` and `todo.world-io` no longer state the
   gap, and state any exception above that is left.
 
 ## Traceability
 
 `dec.real-software-direction` section 4 and `todo.world-io` (stage IO-3, which
-found the gap and stated it). Estimated at 400 to 800 lines of Lean, the
-reason it is not part of that stage. Its consumers are the programs of
-`todo.real-programs`.
+found the gap and stated it), and `dec.linear-quotation-parameters`. Estimated
+at 400 to 800 lines of Lean, the reason it is not part of that stage. Its
+consumers are the programs of `todo.real-programs`.

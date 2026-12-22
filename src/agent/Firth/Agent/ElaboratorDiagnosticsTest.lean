@@ -206,6 +206,140 @@ private def runSyntaxMessageTests : IO Unit := do
           fail s!"syntax message: the hint for {source} does not contain {hint}: {gotHint}"
     | _ => fail s!"syntax message: expected a refusal for {source}"
 
+/-- What a word that takes quotations is told when it is given the wrong one,
+and what a quotation type written wrongly is told: each names the parameter
+or the row, and says what to write. -/
+private def runQuotationMessageTests : IO Unit := do
+  let pipelineContext := contextWithSource "pipeline-quotation" "main.fth"
+  let agentConfig : Firth.Elaborator.PipelineConfig :=
+    { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
+  let prelude := ": apply (forall ρ; ρ x:Int f:[ x:Int -- y:Int ] -- ρ y:Int) call ;\n" ++
+    ": once (forall ρ; ρ x:Int f:[ x:Int -- y:Int ]^linear -- ρ y:Int) call ;\n"
+  let linearUse := "`g` is a `^linear` quotation parameter: use it exactly once on every path"
+  let cases : List (String × String × String × String) := [
+    (": a (forall ρ; ρ a:Int b:Int -- ρ r:Int) [ prim + ] apply ;",
+      "firth.type.callback-mismatch",
+      "`apply` in `a` declares `f` as a quotation that takes Int and leaves Int, but the one it is given takes Int Int and leaves Int.",
+      "Write a quotation that takes Int and leaves Int. A value it needs from around it can be a local"),
+    (": a (forall ρ; ρ x:Int -- ρ r:Bool) [ 0 prim < ] apply ;",
+      "firth.type.callback-mismatch",
+      "`apply` in `a` declares `f` as a quotation that takes Int and leaves Int, but the one it is given takes Int and leaves Bool.",
+      "The top value it leaves is Bool, not Int."),
+    (": a (forall ρ; ρ b:Bool x:Int -- ρ r:Int s:Int) [ drop drop 1 2 ] apply ;",
+      "firth.type.callback-changes-stack",
+      "`apply` in `a` declares `f` as a quotation that takes Int and leaves Int, but the one it is given takes any any and leaves Int Int. So it changes the stack below the values `apply` gives it.",
+      "only when it leaves the same types in the same places"),
+    (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { g } { 1 [ g call ] apply } ;",
+      "firth.linearity.callback-captures-linear",
+      "`apply` in `a` is given a quotation for `f` that must be used exactly once, because it is declared `^linear` or captured a linear value, but `apply` may run `f` any number of times, or never.",
+      "use a word that declares its quotation `^linear`"),
+    (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ r:Int) apply ;",
+      "firth.linearity.callback-captures-linear",
+      "`apply` in `a` is given a quotation for `f` that must be used exactly once, because it is declared `^linear` or captured a linear value, but `apply` may run `f` any number of times, or never.", linearUse),
+    (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { x g } { x g apply } ;",
+      "firth.linearity.callback-captures-linear",
+      "`apply` in `a` is given a quotation for `f` that must be used exactly once, because it is declared `^linear` or captured a linear value, but `apply` may run `f` any number of times, or never.", linearUse),
+    (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { x g } { x g call g call } ;",
+      "firth.linearity.copy", "", linearUse),
+    (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { x g } { x g dup call } ;",
+      "firth.linearity.copy", "`dup` would copy `g`, which is linear.", linearUse),
+    (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ r:Int) locals { x g } { x } ;",
+      "firth.linearity.unconsumed-resource", "The linear local `g` is never used.", linearUse),
+    (": take (forall ρ; ρ s:Seq Int -- ρ) drop ;\n: a (forall ρ; ρ s:Seq Int^linear -- ρ) take ;",
+      "firth.linearity.usage-mismatch",
+      "`take` in `a` is given a linear value for an input that it may copy or drop.", "declares that input `^linear`"),
+    (": adder (forall ρ; ρ n:Int -- ρ f:[ x:Int -- y:Int ]) locals { n } { [ n prim + ] } ;\n: a (forall ρ; ρ -- ρ r:Int s:Int) 3 adder locals { q } { 1 q apply 2 q apply } ;",
+      "firth.type.callback-mismatch",
+      "`apply` in `a` runs `f` on another stack than the one that the quotation it is given runs on.",
+      "make this code a word that takes the quotation as an input"),
+    (": a (forall ρ; ρ x:Int -- ρ r:Int) [ 1 prim + ] once ;",
+      "firth.linearity.callback-not-linear",
+      "`once` in `a` declares `f` `^linear`, and the quotation it is given is not linear.",
+      "For now a `^linear` quotation parameter takes only a quotation that captured a linear value."),
+    (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear b:Bool -- ρ r:Int) [ 1 swap call ] [ 2 ] if ;",
+      "firth.type.branch-mismatch",
+      "The two branches of `if` in `a` leave different stacks. Below the condition and the two quotations the stack is ρ [ ρ Int -- ρ Int ]^linear; the true branch leaves ρ Int and the false branch leaves ρ [ ρ Int -- ρ Int ]^linear Int.",
+      linearUse),
+    -- A linear quotation that a parameter returns, and one that an `if`
+    -- chooses between: erasure keeps the usage, so the report names the local.
+    (": a (forall ρ; ρ f:[ -- q:[ x:Int -- y:Int ]^linear ] -- ρ y:Int) locals { f } { f call locals { q } { 1 q call q call } } ;",
+      "firth.linearity.copy", "The linear local `q` is used more than once: first at line 3, column 106, and again here.", "A linear value must be used exactly once."),
+    (": a (forall ρ; ρ f:[ -- q:[ x:Int -- y:Int ]^linear ] g:[ x:Int -- y:Int ] c:Bool -- ρ) locals { f g c } { c [ f call ] [ g ] if locals { q } { } } ;",
+      "firth.linearity.unconsumed-resource", "The linear local `q` is never used.", "A linear value must be used exactly once."),
+    -- No `drop` is offered for a linear value.
+    (": a (forall ρ; ρ g:[ x:Int -- ]^linear c:Bool -- ρ) [ 5 swap call ] [ ] if ;",
+      "firth.type.branch-mismatch", "", "Either use it up in the false branch, or push"),
+    (": a (forall ρ; ρ f:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ] -- ρ h:[ x:Int -- y:Int ]) compose ;",
+      "firth.type.declared-effect-mismatch",
+      "`a` declares that it leaves ρ [ ρ1 Int -- ρ1 Int ] but its body leaves ρ [ ρ Int -- ρ Int ].",
+      "Write the row first on both sides of that type, as in `[ ρ x:Int -- ρ y:Int ]`."),
+    (": a (forall ρ; ρ f:[ x:Int -- y:Int -- ρ) drop ;",
+      "firth.syntax.unterminated-quotation-type",
+      "The type of a quotation that starts here is missing its closing `]`.", "as in `f:[ x:Int -- y:Int ]`"),
+    (": a (forall ρ ρ2; ρ f:[ x:Int -- ] -- ρ2) drop ;",
+      "firth.syntax.ambiguous-quotation-row",
+      "`f:[ x:Int -- ]` does not say which row the quotation runs on, and this word has more than one (ρ ρ2).",
+      "as in `f:[ ρ x:Int -- ρ ]`"),
+    (": a (forall ρ; ρ f:[ ρ x:Int -- ] -- ρ) drop ;",
+      "firth.syntax.one-sided-quotation-row",
+      "This quotation type names the row `ρ` on one side of its `--` only.", "Write a row on both sides"),
+    (": a (forall ρ; ρ f:[ x:Int ρ -- ρ ] -- ρ) drop ;",
+      "firth.syntax.misplaced-quotation-row",
+      "The row `ρ` is not the first item on its side of this quotation type.", "it comes before every value"),
+    (": a (forall ρ; ρ f:[ x:Int{ p } -- ] -- ρ) drop ;",
+      "firth.syntax.refinement-in-quotation-type",
+      "A refinement is written inside a quotation's type, where none is allowed.", "Remove it."),
+    (": a (forall ρ; ρ x:Int g:[ x:Int -- y:Int ]^linear -- ρ) drop drop ;",
+      "firth.linearity.unconsumed-resource", "`drop` would discard `g`, which is linear.", linearUse),
+    (": a (forall ρ; ρ g:[ x:Int -- y:Int ]^linear -- ρ) ;",
+      "firth.type.declared-effect-mismatch", "", "Consume it before the end of the word"),
+    (": same (forall ρ1; ρ1 b:Bool g:[ ρ1 b:Bool x:Int -- ρ1 b:Bool y:Int ] -- ρ1 g:[ ρ1 b:Bool x:Int -- ρ1 b:Bool y:Int ]) swap drop ;\n: a (forall ρ; ρ -- ρ r:Int) true [ 1 prim + ] same 5 swap apply ;",
+      "firth.type.callback-mismatch",
+      "`apply` in `a` declares `f` as a quotation that takes Int and leaves Int, but the one it is given takes Bool Int and leaves Bool Int. So it needs Bool on the stack below the values `apply` gives it, and that is not what lies there.",
+      "put what it needs next below the inputs of `apply`"),
+    (": a (forall ρ; ρ f:[ x:Int -- y:Int ] g:[ y:Int -- z:Bool ] -- ρ h:[ ρ x:Int -- ρ z:Bool ]) swap compose ;",
+      "firth.type.quotation-compose-mismatch",
+      "`compose` in `a` joins two quotations that do not fit: the first leaves Bool where the second takes Int.",
+      "`f g compose` runs `f` and then `g`"),
+    -- A quotation left by one given to a word, or by a branch, that runs one
+    -- the word was given and takes fewer values than it has to.
+    (": mkr (forall ρ; ρ x:Int r:[ x:Int -- q:[ x:Int -- y:Int ] ] -- ρ y:Int) locals { x r } { x 6 r call call } ;\n: a (forall ρ; ρ b:Int f:[ x:Int -- z:Bool ] -- ρ r:Int) locals { b f } { b [ drop [ b f call drop ] ] mkr } ;",
+      "firth.type.callback-mismatch", "",
+      "That quotation runs on the stack ρ, because it runs a quotation this word was given, and it takes 1 value fewer than it has to: that value would lie between its inputs and ρ. Let it name everything it has to take and put it back first, as in `[ locals { x } { x … } ]`, where `…` is what it does now."),
+    (": a (forall ρ; ρ b:Int f:[ x:Int -- z:Bool ] c:Bool -- ρ) locals { b f c } { 1 c [ [ b f call drop ] ] [ [ drop 5 ] ] if drop drop } ;",
+      "firth.type.branch-mismatch", "", "takes 1 value fewer than it has to"),
+    -- The value it has to take besides its own input lies below that input.
+    (": a (forall ρ; ρ f:[ x:Int -- y:Int ] c:Bool -- ρ) locals { f c } { c [ [ f call ] ] [ [ swap prim not swap ] ] if drop } ;",
+      "firth.type.branch-mismatch", "", "as in `[ locals { x y } { x y … } ]`"),
+    (": w (forall ρ; ρ r:[ x:Int -- q:[ a:Int b:Int c:Int d:Int -- a:Int b:Int c:Int d:Int ] ] -- ρ) drop ;\n: a (forall ρ; ρ b:Int f:[ x:Int -- z:Bool ] -- ρ) locals { b f } { [ drop [ b f call drop ] ] w } ;",
+      "firth.type.callback-mismatch", "", "as in `[ locals { x1 x2 x3 x4 } { x1 x2 x3 x4 … } ]`"),
+    -- The two differ only in the stack they run on.
+    (": a (forall ρ ρ1; ρ f:[ ρ x:Int -- ρ y:Int ] g:[ ρ1 y:Int -- ρ1 ] -- ρ) compose drop ;",
+      "firth.type.quotation-compose-mismatch",
+      "`compose` in `a` joins two quotations that do not fit: the first leaves ρ where the second takes ρ1.",
+      "`f g compose` runs `f` and then `g`"),
+    -- Its input and output rows differ, so it does more than read a value.
+    (": a (forall ρ ρ1 ρ2; ρ x:Int g:[ ρ1 b:Bool x:Int -- ρ2 b:Bool y:Int ] -- ρ y:Int) apply ;",
+      "firth.type.callback-changes-stack", "", "leaves the stack below those values to its caller"),
+    (": a (forall ρ; ρ x:Int b:Bool -- ρ r:Int) locals { x b } { 1 b [ [ 2 ] ] [ [ dup ] ] if call prim + x prim + } ;",
+      "firth.elaboration.untracked-local", "", "declare its type in the stack effect")]
+  for (source, code, message, hint) in cases do
+    match elaboratePipeline pipelineContext (prelude ++ source) agentConfig with
+    | .failure (envelope :: _) =>
+        match Lean.Json.parse (encode envelope) with
+        | .ok json =>
+            let body := json.getObjValD "body"
+            let text (key : String) : String :=
+              ((body.getObjValD "message_params").getObjValD key).getStr?.toOption.getD ""
+            expectEqual s!"quotation message: code for {source}"
+              ((body.getObjValD "code").getStr?.toOption.getD "") code
+            unless message.isEmpty do
+              expectEqual s!"quotation message: message for {source}" (text "message") message
+            unless ((text "hint").splitOn hint).length > 1 do
+              fail s!"quotation message: the hint for {source} does not contain {hint}: {text "hint"}"
+        | .error error => fail error
+    | _ => fail s!"quotation message: expected a refusal for {source}"
+
 /-- A refused program gets the first error of each word it refuses, in
 source order, each naming its word. Other words are checked against a word's
 declared effect, whatever its body does, and a word whose declared effect is
@@ -1919,7 +2053,7 @@ private def runSourceTypeTests : IO Unit := do
     "`a_b` is not a name: a name cannot contain `_`." "" 1 24
   -- `todo.unknown-base-type`'s program and its three planted types, and
   -- the target spelling `SeqInt`.
-  let typeHint := "The types a stack effect can declare are `Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, and `World`, `Handle` and `Bytes` for effects."
+  let typeHint := "The types a stack effect can declare are `Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, and `World`, `Handle` and `Bytes` for effects. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`."
   expectReport "a made-up type" ": main\n  (forall ρ; ρ s:Foo^many -- ρ n:Int^many)\n  drop 0 ;"
     "firth.type.unknown-type" "`Foo` in the stack effect of `main` is not a type." typeHint 2 18
   expectReport "Seq alone" ": main\n  (forall ρ; ρ cells:Seq^many -- ρ n:Int^many)\n  drop 0 ;"
@@ -3397,6 +3531,7 @@ def runElaboratorDiagnosticTests : IO Unit := do
   runSourceTypeTests
   runEveryErrorTests
   runSyntaxMessageTests
+  runQuotationMessageTests
   runAssumesTests
 
 end Firth.Agent.Test
