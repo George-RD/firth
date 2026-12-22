@@ -20,8 +20,9 @@ the program was.
 | `lib/checked.firth` | arithmetic that reports overflow |
 | `lib/decimal.firth` | integers as text, and back |
 | `lib/bytes.firth` | classes of bytes |
+| `lib/table-check.firth` | words that `table.cases.json` runs, not part of the program |
 
-The files in `lib/` know nothing of `calc` and are meant for the standard
+The other files in `lib/` know nothing of `calc` and are meant for the standard
 library (`meta/todos/todo.standard-library.md`). Three have cases of their own:
 
 ```sh
@@ -49,22 +50,19 @@ about 0.8 s. Every output was right.
 
 | Input | Count | Wall | CPU | Twice the count, wall | CPU |
 | --- | --- | --- | --- | --- | --- |
-| Running total | 10,000 lines | 18.9, 18.4 | 12.6, 10.8 | 34.4, 28.2 | 22.1, 20.0 |
-| Many variables | 5,000 names | 11.0, 9.3 | 7.0, 6.8 | 23.7, 20.5 | 14.9, 16.1 |
-| One long line | 30,000 terms | 11.1, 8.5 | 6.7, 6.5 | 21.1, 17.5 | 13.0, 13.6 |
-| 1,000 `(` | | 1.2, 1.5 | 0.7, 0.9 | | |
-| 1,000 `-` | | 1.6, 1.6 | 0.9, 1.0 | | |
+| Running total | 10,000 lines | 10.8, 10.4 | 7.4, 8.9 | 18.3, 18.4 | 14.1, 14.0 |
+| Many variables | 5,000 names | 5.4, 5.7 | 4.1, 4.1 | 8.6, 8.3 | 6.5, 8.2 |
+| One long line | 30,000 terms | 3.9, 4.3 | 3.2, 4.0 | 7.6, 6.3 | 6.8, 5.6 |
+| 1,000 `(` | | 1.1, 1.3 | 0.8, 0.9 | | |
+| 1,000 `-` | | 0.9, 1.1 | 0.6, 0.8 | | |
 
-Measured on 22 December 2026 with the program at `0aa32d8` and a `firth` and a
-release `firth-vm` built from `b30efac`, on 4 cores of a 2.8 GHz Xeon shared
-with other builds: the load average was between 9.6 and 16. So the wall times
-are high, and none of these is a figure for a quiet machine.
+Measured on 22 December 2026 with the `firth` and release `firth-vm` of `main`
+at `ba250d8`, on 4 cores of a 2.8 GHz Xeon shared with other builds: the load
+average was between 9.5 and 14. So these are not the figures of a quiet
+machine.
 
-**The variable table is quadratic on this VM.** Reading one integer of a
-sequence that is kept copies the whole sequence
-(`meta/todos/todo.seq-read-without-copy.md`), so a lookup costs time in
-proportion to the size of the table, though it looks at only one or two slots.
-At 5,000 and 10,000 names the rest of the work still hides most of that. With
-only assignments of new names it shows: 5,000, 10,000 and 20,000 of them took
-4.4, 7.5 and 20.4 s of CPU time, one run each. Reading a byte of a line copies
-the line in the same way.
+**Everything grows in proportion to the input**, the variable table included:
+assigning 5,000, 10,000 and 20,000 new names took 2.1, 3.7 and 6.4 s of CPU
+time, one run each. That needs a VM that shares a sequence that is kept
+(#284). On the VM before it each read of the table copied all of it, and the
+same three took 4.4, 7.5 and 20.4 s.

@@ -237,6 +237,36 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  tools:
+    # Its own job: the cases of calc take about 7 minutes on the three
+    # executors, which would lengthen the language job by that much.
+    name: Example tools on the three executors
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install pinned Lean toolchain
+        uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596
+        with:
+          auto-config: 'false'
+          build: 'false'
+          test: 'false'
+          lint: 'false'
+          use-mathlib-cache: 'false'
+      - name: Build the firth command and its VM
+        run: |
+          lake build firth
+          (cd src/runtime/vm && cargo build --release --locked)
+      - name: Run the cases of calc's library words
+        run: |
+          for cases in checked decimal table; do
+            .lake/build/bin/firth test "examples/tools/calc/lib/$cases.cases.json"
+          done
+      - name: Run the cases of calc
+        run: .lake/build/bin/firth test examples/tools/calc/calc.cases.json
+
   # The autonomous loop is frozen (archive/loop/README.md). Cairn's
   # architecture and governance gates now run only on manual dispatch, so
   # they no longer block language work.

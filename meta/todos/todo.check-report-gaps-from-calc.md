@@ -4,19 +4,20 @@ status: open
 created: 2026-12-22
 ---
 
-# Four reports of `firth check` that misled or said too little
+# Reports of `firth check` that misled or said too little
 
-Found while writing `calc` (`todo.real-programs`), at `0aa32d8`.
+Found while writing `calc` (`todo.real-programs`), on `claude/world-source` at
+`b30efac`. The first no longer happens at `ba250d8`; the others do.
 
 1. **`firth.elaboration.stack-juggle` on a word that has no stack operations.**
-   It counts the operations of the erased body, and binding several locals
-   erases to a run of them. `table.name-at` and `table.add`
+   Fixed since #279, which counts the operations the author wrote. It counted
+   those of the erased body, and binding several locals erases to a run of
+   them. `table.name-at` and `table.add`
    (`examples/tools/calc/lib/table.firth`) and `lines` (`calc.firth`) are each
-   one `locals` block, and are told that naming the values with `locals`
-   usually reads better. The check is `longestStructuralRun program > 4` in
-   `src/elaborator/Firth/Erasure.lean`.
+   one `locals` block, and were told that naming the values with `locals`
+   usually reads better.
 2. **Warnings of imported files, every time.** `firth check calc.firth` prints
-   seven warnings, six of them about files in `lib/`. Each names its file
+   three warnings, all about files in `lib/`. Each names its file
    (`todo.imported-warning-paths`), but the author of the root sees them on
    every check and cannot tell at a glance which are new.
 3. **A local that hides a word, silently.** This checks with no warning, and
@@ -34,9 +35,8 @@ Found while writing `calc` (`todo.real-programs`), at `0aa32d8`.
 
 ## Acceptance criteria
 
-- `stack-juggle` counts only operations the author wrote, or its hint does not
-  ask for `locals` where the body is already one `locals` block. A word that
-  writes five in a row is still warned about.
+- `stack-juggle` counts only operations the author wrote (done), with a test
+  that a body of one `locals` block is not warned about.
 - `firth check` shows the root file's warnings in full and says how many
   imported files have, or a decision keeps today's report. `--json` still
   carries them all.
@@ -44,7 +44,7 @@ Found while writing `calc` (`todo.real-programs`), at `0aa32d8`.
   or the agent guide states the rule and a decision says why there is no
   warning.
 - The import hint names `--root` when the path would leave the root.
-- Each has a test that fails on today's report.
+- Each has a test that fails on the report as it was.
 
 ## Traceability
 
