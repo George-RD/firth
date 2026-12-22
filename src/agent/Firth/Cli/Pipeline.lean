@@ -51,6 +51,15 @@ structure Loaded where
   main : Source
   /-- The files it imports, in load order. -/
   files : List Source
+  /-- The root file as the caller wrote it. -/
+  mainShown : String
+  /-- The standard library's directory: as the caller wrote it with
+  `--stdlib`, and otherwise the toolchain's own. -/
+  libraryShown : String
+  /-- Whether the caller named it. -/
+  libraryGiven : Bool := false
+  /-- What an import error needs said of the standard library. -/
+  library : Library := {}
 
 /-- Text as printed on one line of output, with the characters that some
 readers take as a line break or that do not show (U+007F to U+009F, U+2028
@@ -75,13 +84,35 @@ def printableLine (text : String) : String :=
       String.singleton ((Nat.toDigits 16 (c.toNat % 16)).head!)
     else out.push c) "")
 
-/-- A path relative to the root, as a person would type it from where they
-ran the command, on one line whatever the names hold. For printing only. -/
+private def joined (directory path : String) : String :=
+  if directory.isEmpty || directory == "." then path
+  else if directory.endsWith "/" then directory ++ path
+  else directory ++ "/" ++ path
+
+/-- A path of the program, as a person would type it from where they ran the
+command, on one line whatever the names hold: a file of the standard library by
+its `std:` name, as an import has it, but for the root file. For printing
+only. -/
 def Loaded.display (loaded : Loaded) (path : String) : String :=
   printableLine <|
-  if loaded.rootShown.isEmpty || loaded.rootShown == "." then path
-  else if loaded.rootShown.endsWith "/" then loaded.rootShown ++ path
-  else loaded.rootShown ++ "/" ++ path
+  if inLibrary path then (if path == loaded.main.path then loaded.mainShown else path)
+  else joined loaded.rootShown path
+
+/-- An argument as a person would type it in a shell. -/
+private def argument (text : String) : String :=
+  if !text.isEmpty && text.toList.all (fun (c : Char) => c.isAlphanum || "/._-+:,@%".contains c) then text
+  else "'" ++ text.replace "'" "'\\''" ++ "'"
+
+/-- The command that checks one file of the program by itself. -/
+def Loaded.checkCommand (loaded : Loaded) (path : String) : String :=
+  let library := if loaded.libraryGiven then ["--stdlib", loaded.libraryShown] else []
+  let words := if inLibrary path then
+      joined loaded.libraryShown (path.drop libraryPrefix.length).toString :: library
+    else
+      -- Without `--root` it would be the file's own directory.
+      joined loaded.rootShown path ::
+        ((if path.contains '/' then ["--root", if loaded.rootShown.isEmpty then "." else loaded.rootShown] else []) ++ library)
+  printableLine ("firth check " ++ " ".intercalate (words.map argument))
 
 /-- The text of a file of the program, by its path under the root. -/
 def Loaded.text? (loaded : Loaded) (path : String) : Option String :=
@@ -90,10 +121,18 @@ def Loaded.text? (loaded : Loaded) (path : String) : Option String :=
 private def toolError (message : String) : IO α := throw <| IO.userError message
 
 /-- Loads `source` and its imports. The root is `root` when given, else the
-source's own directory; imports may not leave it (`dec.multi-file-imports`). -/
-def load (source : String) (root : Option String) : IO Loaded := do
+source's own directory; imports may not leave it (`dec.multi-file-imports`),
+but for `std:` names, which are in the standard library: `stdlib` when given,
+else the toolchain's own (`dec.standard-library-imports`). -/
+def load (source : String) (root : Option String) (stdlib : Option String := none) : IO Loaded := do
   let sourcePath : System.FilePath := source
-  if !(← sourcePath.pathExists) then toolError s!"{source}: no such file"
+  let libraryShown ← match stdlib with
+    | some dir => pure dir
+    | none => toString <$> Firth.Agent.Sources.defaultLibrary
+  if !(← sourcePath.pathExists) then
+    if inLibrary source then
+      toolError s!"{source}: no such file. A `std:` name is for an `import`; that file would be {joined libraryShown (source.drop libraryPrefix.length).toString}"
+    toolError s!"{source}: no such file"
   if (← sourcePath.isDir) then toolError s!"{source}: is a directory, not a source file"
   let rootShown := root.getD ((sourcePath.parent.map (·.toString)).getD ".")
   let rootPath : System.FilePath := if rootShown.isEmpty then "." else rootShown
@@ -105,7 +144,7 @@ def load (source : String) (root : Option String) : IO Loaded := do
   if !sourceReal.startsWith rootPrefix then
     toolError s!"{source} is not inside the source root {rootShown}"
   let relative := (sourceReal.drop rootPrefix.length).toString
-  let (main, files) ← try Firth.Agent.Sources.load rootReal relative
+  let { main, files, library } ← try Firth.Agent.Sources.load rootReal relative stdlib
     catch error =>
       -- The loader names a file by its path under the root; show the root
       -- file's error once, by the path the caller gave.
@@ -113,7 +152,8 @@ def load (source : String) (root : Option String) : IO Loaded := do
       if message.startsWith (relative ++ " ") then
         toolError (source ++ (message.drop relative.length).toString)
       else toolError s!"{source}: {message}"
-  pure { root := rootReal, rootShown, main, files }
+  pure { root := rootReal, rootShown, main, files, mainShown := source, libraryShown
+         libraryGiven := stdlib.isSome, library }
 
 /-- Parses an adapter's answer and checks it echoes the request id, as the
 gate's `adapter` does. -/
@@ -156,6 +196,7 @@ def genericWords (elaboration : Json) : List String :=
 or `failure` (with `diagnostics`). -/
 def elaborate (loaded : Loaded) (requestId : String) : IO Json := do
   let request := Json.mkObj ([("request_id", .str requestId)] ++ sourceMembers loaded ++
+    Firth.Agent.Sources.libraryMember loaded.library ++
     [("language_version", .str languageVersion), ("gamma_version", .str gammaVersion)])
   let response ← runAdapter "elaborate" requestId (Firth.Agent.Elaborate.runRequest request.compress)
   match member response "status" with

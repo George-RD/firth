@@ -127,8 +127,8 @@ eval README.
 
 - No typed records or results yet (`todo.language-12-data-and-modules`).
   Programs of several files work through `import` and `export`
-  (`dec.multi-file-imports`), and `stdlib/core.firth` is not loaded
-  automatically.
+  (`dec.multi-file-imports`), and the standard library is
+  imported by name (`import "std:decimal.firth";`), not loaded automatically.
 - Input and output use standard streams, arguments and whole files; there is no
   network. Source refinement annotations are rejected rather than checked.
 - Non-tail recursion deeper than 256 frames traps on the VM.

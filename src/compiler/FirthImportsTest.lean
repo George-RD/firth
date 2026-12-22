@@ -112,6 +112,135 @@ private def compileWith (root : Source) (files boundFiles : List Source) (entry 
     | .ok (.obj values) => pure (.ok values.toList)
     | _ => fail s!"compile: not an object: {output}"
 
+private def bytes : Source := src "std:bytes.firth" "export newline; : newline (forall ρ; ρ -- ρ b:Int) 10;"
+
+private def libraryLines : Source := src "std:lines.firth" "import \"bytes.firth\"; export ends; : ends (forall ρ; ρ -- ρ b:Int) newline;"
+
+/-- The standard library (`dec.standard-library-imports`). A library file is one
+file whichever way it is imported, and its files come with an error only for a
+wrong name of one. The adapter takes what the loader says of the library, and
+only `std:` paths there. -/
+private def libraryNames : IO Unit := do
+  accept "a library file and one it imports"
+    (src "app/main.firth" "import \"std:lines.firth\"; import \"std:bytes.firth\"; : main ( -- r:Int ) ends newline prim +;")
+    [bytes, libraryLines] [("std:bytes.firth", ["newline"]), ("std:lines.firth", ["ends"]), ("app/main.firth", ["main"])]
+  accept "a library file as the root" libraryLines [bytes] [("std:bytes.firth", ["newline"]), ("std:lines.firth", ["ends"])]
+  -- A file of the program with the same name is another file, and is not read.
+  reject "the program's own file is not the library's"
+    (src "main.firth" "import \"std:bytes.firth\"; : main ( -- ) ;") [{ bytes with path := "bytes.firth" }]
+    [("firth.name.import-not-found", "main.firth", ["std:bytes.firth"])]
+  reject "a library file does not import the program's"
+    (src "main.firth" "import \"std:out.firth\"; : main ( -- ) ;")
+    [src "std:out.firth" "import \"../lib.firth\"; : out ( -- ) ;", lib]
+    [("firth.name.import-path", "std:out.firth", []), ("firth.name.import-failed", "main.firth", ["std:out.firth"])]
+  let library : Library := { files := ["std:bytes.firth", "std:lines.firth"], reached := [("stdlib/bytes.firth", "std:bytes.firth")] }
+  let importErrors (text : String) := (loadProgram (src "main.firth" text) [] library).flatMap fun file =>
+    file.errors.map fun error => (error.code, error.files)
+  for (path, expected) in [
+      ("std:byte.firth", ("firth.name.import-not-found", ["std:byte.firth", "std:bytes.firth", "std:lines.firth"])),
+      ("std:../bytes.firth", ("firth.name.import-path", ["std:bytes.firth", "std:lines.firth"])),
+      ("STD:bytes.firth", ("firth.name.import-path", [])),
+      ("bytes.firth", ("firth.name.import-not-found", ["bytes.firth"])),
+      ("stdlib/bytes.firth", ("firth.name.import-library", ["std:bytes.firth"]))] do
+    let got := importErrors s!"import \"{path}\"; : main ( -- ) ;"
+    if got != [expected] then fail s!"import {path}: {repr got}, expected {repr expected}"
+  -- Nobody is told to export a word from the library: its own words are named instead.
+  let shown := src "std:shown.firth" "export shown also; : shown ( -- ) ; : also ( -- ) ; : hidden ( -- ) ;"
+  let silent := src "std:silent.firth" ": hidden ( -- ) ;"
+  for (file, hint) in [(shown, "Use one it exports (`shown`, `also`), or define"), (silent, "It exports none: define")] do
+    match Firth.Agent.Elaborate.runRequest
+        (elaborateRequest (src "main.firth" s!"import \"{file.path}\"; : main ( -- ) hidden;") [file]) with
+    | .ok output =>
+        if !(output.contains "firth.name.not-exported" && output.contains hint) || output.contains "Add the word" then
+          fail s!"adapter: hint for an unexported word of {file.path}: {output}"
+    | .error error => fail s!"adapter: {error}"
+  let withLibrary (library : String) (root : Source) := (elaborateRequest root []).replace "\"files\":[]" ("\"library\":" ++ library)
+  let wrongName := src "main.firth" "import \"std:decmal.firth\"; : main ( -- ) ;"
+  match Firth.Agent.Elaborate.runRequest
+      (withLibrary "{\"files\":[\"std:core.firth\",\"std:decimal.firth\"],\"reached\":[]}" wrongName) with
+  | .ok output =>
+      if !output.contains "Its files are `std:core.firth`, `std:decimal.firth`." then
+        fail s!"adapter: a wrong library name does not list the files {output}"
+  | .error error => fail s!"adapter: {error}"
+  let linked := src "main.firth" "import \"std:alias.firth\"; : main ( -- ) ;"
+  match Firth.Agent.Elaborate.runRequest (withLibrary
+      "{\"files\":[],\"reached\":[{\"source_path\":\"std:alias.firth\",\"library_path\":\"std:core.firth\"}]}" linked) with
+  | .ok output =>
+      if !(output.contains "firth.name.import-library" && output.contains "second name" &&
+          output.contains "Write `import \\\"std:core.firth\\\";`") then
+        fail s!"adapter: a link inside the library {output}"
+  | .error error => fail s!"adapter: {error}"
+  for library in ["[]", "{\"files\":[]}", "{\"files\":[\"core.firth\"],\"reached\":[]}",
+      "{\"files\":[\"std:../core.firth\"],\"reached\":[]}", "{\"files\":[1],\"reached\":[]}",
+      "{\"files\":[],\"reached\":[{\"source_path\":\"a.firth\",\"library_path\":\"a.firth\"}]}",
+      "{\"files\":[],\"reached\":[],\"root\":\"/lib\"}"] do
+    if (Firth.Agent.Elaborate.runRequest (withLibrary library wrongName)) matches .ok _ then
+      fail s!"adapter: accepted library {library}"
+
+/-- The loader with a standard library in `scratch`, the source root. `outside`
+is a directory beside it that holds `secret.firth`, and `scratch` holds
+`lib.firth`. -/
+private def libraryLoading (scratch outside : System.FilePath) : IO Unit := do
+  -- The standard library, in a directory of its own beside the program.
+  let own := scratch / "own"
+  IO.FS.createDirAll (own / "text")
+  IO.FS.writeFile (own / "bytes.firth") bytes.text
+  IO.FS.writeFile (own / "text" / "lines.firth") (libraryLines.text.replace "bytes.firth" "../bytes.firth")
+  let loadWith (library : Option String) (path : String) : IO (Except String (Source × List Source × Library)) := do
+    match ← (Firth.Agent.Sources.load scratch.toString path library).toBaseIO with
+    | .ok { main, files, library } => pure (.ok (main, files, library))
+    | .error error => pure (.error (toString error))
+  let read (path text : String) (library : Option String := own.toString) := do
+    if !text.isEmpty then IO.FS.writeFile (scratch / path) text
+    loadWith library path
+  let expectLoad (name : String) (got : Except String (Source × List Source × Library)) (main : String)
+      (files : List String) (library : Library := {}) : IO Unit := do
+    match got with
+    | .ok (root, found, said) =>
+        if (root.path, found.map (·.path), said) != (main, files, library) then
+          fail s!"loader: {name}: {root.path} {found.map (·.path)} {repr said}"
+    | .error error => fail s!"loader: {name}: {error}"
+  let expectError (name : String) (got : Except String (Source × List Source × Library)) (part : String) : IO Unit := do
+    match got with
+    | .ok (root, found, _) => fail s!"loader: {name}: loaded {root.path} {found.map (·.path)}"
+    | .error error => if !error.contains part then fail s!"loader: {name}: {error}"
+  expectLoad "a library import" (← read "uses.firth" "import \"std:text/lines.firth\"; : u ( -- r:Int ) ends;")
+    "uses.firth" ["std:bytes.firth", "std:text/lines.firth"]
+  -- Its files as the root have the paths they have in any program.
+  expectLoad "a library file as the root" (← read "own/text/lines.firth" "") "std:text/lines.firth" ["std:bytes.firth"]
+  -- A relative path to one, or a link, is left for the elaborator to refuse.
+  expectLoad "a relative path into the library" (← read "relative.firth" "import \"own/bytes.firth\"; : r ( -- ) ;")
+    "relative.firth" [] { reached := [("own/bytes.firth", "std:bytes.firth")] }
+  let ln (target name : System.FilePath) : IO Unit := do
+    let ran ← IO.Process.output { cmd := "ln", args := #["-s", target.toString, name.toString] }
+    if ran.exitCode != 0 then fail s!"loader: ln failed {ran.stderr}"
+  ln (own / "bytes.firth") (scratch / "linked.firth")
+  expectLoad "a link into the library" (← read "to-link.firth" "import \"linked.firth\"; : r ( -- ) ;")
+    "to-link.firth" [] { reached := [("linked.firth", "std:bytes.firth")] }
+  -- With another library the same file is one of the program's own.
+  expectLoad "the same file beside another library" (← loadWith outside.toString "relative.firth")
+    "relative.firth" ["own/bytes.firth"]
+  expectLoad "a wrong library name" (← read "wrong.firth" "import \"std:byte.firth\"; : w ( -- ) ;")
+    "wrong.firth" [] { files := ["std:bytes.firth", "std:text/lines.firth"] }
+  -- A link inside the library is no second name of a file, and is not listed as one.
+  ln (own / "bytes.firth") (own / "alias.firth")
+  ln "." (own / "loop")
+  expectLoad "a link to a library file" (← read "alias.firth" "import \"std:bytes.firth\"; import \"std:alias.firth\"; : a ( -- ) ;")
+    "alias.firth" ["std:bytes.firth"] { reached := [("std:alias.firth", "std:bytes.firth")] }
+  expectLoad "a linked directory of the library" (← read "loop.firth" "import \"std:loop/text/lines.firth\"; : l ( -- ) ;")
+    "loop.firth" [] { reached := [("std:loop/text/lines.firth", "std:text/lines.firth")] }
+  expectLoad "a wrong library name beside links" (← loadWith own.toString "wrong.firth")
+    "wrong.firth" [] { files := ["std:bytes.firth", "std:text/lines.firth"] }
+  -- A link out of the library is refused, also into the program.
+  ln (outside / "secret.firth") (own / "leak.firth")
+  expectError "a link out of the library" (← read "leaks.firth" "import \"std:leak.firth\"; : l ( -- ) ;")
+    "std:leak.firth is outside the standard library"
+  -- No library: named, an error; the toolchain's own, only when it is needed.
+  let gone := (scratch / "gone").toString
+  expectError "a named library that is not there" (← loadWith gone "lib.firth") s!"no standard library at {gone}"
+  -- A name on disk cannot pass for the library's.
+  expectError "a file named as a library file" (← read "std:mine.firth" ": m ( -- ) ;") "only the standard library's files"
+
 def main : IO Unit := do
   -- Paths: relative to the importing file's directory, inside the root.
   let paths := [("main.firth", "lib.firth", some "lib.firth"),
@@ -120,7 +249,22 @@ def main : IO Unit := do
     ("app/main.firth", "../../lib.firth", none), ("main.firth", "/lib.firth", none),
     ("main.firth", "lib.txt", none), ("main.firth", "a//lib.firth", none),
     ("main.firth", "a\\lib.firth", none), ("main.firth", ".firth", none),
-    ("main.firth", "lib .firth", none)]
+    ("main.firth", "lib .firth", none),
+    -- Files of the standard library: `std:` and a path that stays inside it,
+    -- whoever the importer is, and relative paths between them. Nothing else
+    -- has a prefix, and a library file cannot name one of the program's.
+    ("app/main.firth", "std:core.firth", some "std:core.firth"),
+    ("main.firth", "std:text/./a/../lines.firth", some "std:text/lines.firth"),
+    ("std:text/lines.firth", "../core.firth", some "std:core.firth"),
+    ("std:text/lines.firth", "bytes.firth", some "std:text/bytes.firth"),
+    ("std:text/lines.firth", "std:core.firth", some "std:core.firth"),
+    ("std:text/lines.firth", "../../core.firth", none), ("std:core.firth", "../main.firth", none),
+    ("app/main.firth", "std:../x.firth", none), ("main.firth", "std:a/../../x.firth", none),
+    ("main.firth", "std:/x.firth", none), ("main.firth", "std:", none), ("main.firth", "std:.firth", none),
+    ("main.firth", "std:x", none), ("main.firth", "std:std:x.firth", none), ("main.firth", "std::x.firth", none),
+    ("main.firth", "STD:x.firth", none), ("main.firth", "foo:x.firth", none), ("main.firth", ":x.firth", none),
+    ("main.firth", "./std:x.firth", none), ("main.firth", "a/std:x.firth", none),
+    ("main.firth", " std:x.firth", none)]
   for (importer, target, expected) in paths do
     if resolveImportPath importer target != expected then
       fail s!"resolveImportPath {importer} {target}: {repr (resolveImportPath importer target)}"
@@ -171,6 +315,7 @@ def main : IO Unit := do
   reject "cycle" a [b]
     [("firth.name.import-cycle", "b.firth", ["a.firth", "b.firth", "a.firth"]),
      ("firth.name.import-failed", "a.firth", ["b.firth"])]
+  libraryNames
   -- `import` opens the file; `export` stays out of vocabularies.
   reject "import after a word" (src "main.firth" ": w ( -- ) ; import \"lib.firth\";") [lib]
     [("firth.syntax.misplaced-import", "main.firth", [])]
@@ -345,12 +490,12 @@ def main : IO Unit := do
     IO.FS.createDirAll (scratch / "app")
     IO.FS.writeFile (scratch / "lib.firth") lib.text
     IO.FS.writeFile (scratch / "app" / "main.firth") "import \"../lib.firth\";\n: main ( -- r:Int^many ) 2 double;"
-    let (root, files) ← Firth.Agent.Sources.load scratch.toString "app/main.firth"
+    let { main := root, files, .. } ← Firth.Agent.Sources.load scratch.toString "app/main.firth"
     if root.path != "app/main.firth" || files != [lib] then
       fail s!"loader: {repr root} {repr files}"
     -- A missing import is left for the elaborator to report.
     IO.FS.writeFile (scratch / "gone.firth") "import \"absent.firth\"; : g ( -- ) ;"
-    let (_, loadedFiles) ← Firth.Agent.Sources.load scratch.toString "gone.firth"
+    let { files := loadedFiles, .. } ← Firth.Agent.Sources.load scratch.toString "gone.firth"
     if !loadedFiles.isEmpty then fail s!"loader: read files for a missing import {repr loadedFiles}"
     IO.FS.writeFile (outside / "secret.firth") ": secret ( -- ) ;"
     let link ← IO.Process.output { cmd := "ln", args := #["-s", (outside / "secret.firth").toString,
@@ -374,23 +519,26 @@ def main : IO Unit := do
       catch _ => pure true
     if !(← refuses "via-dir.firth") then
       fail "loader: read a file through a linked directory out of the source root"
+    -- An absolute path is no path under the root, even of a file that is there.
+    if !(← refuses ((← IO.FS.realPath scratch) / "lib.firth").toString) then
+      fail "loader: read a root file by an absolute path"
     if !(← refuses "elsewhere/secret.firth") then
       fail "loader: read a root file through a link out of the source root"
     -- A source root of `/` reads the same files as their own directory.
     let absolute := (← IO.FS.realPath scratch).toString
-    let (_, fromSlash) ← Firth.Agent.Sources.load "/" ((absolute.drop 1).toString ++ "/app/main.firth")
+    let { files := fromSlash, .. } ← Firth.Agent.Sources.load "/" ((absolute.drop 1).toString ++ "/app/main.firth")
     if fromSlash.map (·.text) != [lib.text] then
       fail s!"loader: a source root of / read {repr fromSlash}"
     -- The exporter reads `./app/main.firth` as `app/main.firth` under the working directory.
     let (exportRoot, exportPath) := Firth.Compiler.ExportLean.sourceLocation "./app/main.firth"
     if (exportRoot, exportPath) != (".", "app/main.firth") then
       fail s!"exporter: ./app/main.firth is read as {exportPath} under {exportRoot}"
-    let (_, exported) ← Firth.Agent.Sources.load scratch.toString exportPath
+    let { files := exported, .. } ← Firth.Agent.Sources.load scratch.toString exportPath
     if exported != [lib] then fail s!"exporter: ./app/main.firth loaded {repr exported}"
     -- A root that imports nothing may have a name outside the import-path
     -- grammar; one that imports a file may not.
     IO.FS.writeFile (scratch / "my program.firth") ": alone ( -- ) ;"
-    let (spaced, rest) ← Firth.Agent.Sources.load scratch.toString "my program.firth"
+    let { main := spaced, files := rest, .. } ← Firth.Agent.Sources.load scratch.toString "my program.firth"
     if spaced.text != ": alone ( -- ) ;" || !rest.isEmpty then
       fail s!"loader: a standalone root with a space in its name read {repr spaced} {repr rest}"
     IO.FS.writeFile (scratch / "my main.firth") "import \"lib.firth\"; : m ( -- ) ;"
@@ -400,6 +548,7 @@ def main : IO Unit := do
     IO.FS.writeBinFile (scratch / "latin.firth") (ByteArray.mk #[0x3a, 0x20, 0xe9, 0x20, 0x3b])
     IO.FS.writeFile (scratch / "reads-latin.firth") "import \"latin.firth\"; : r ( -- ) ;"
     if !(← refuses "reads-latin.firth") then fail "loader: read a file that is not UTF-8"
+    libraryLoading scratch outside
   finally
     IO.FS.removeDirAll scratch
     IO.FS.removeDirAll outside

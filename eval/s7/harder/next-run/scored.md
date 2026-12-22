@@ -140,8 +140,8 @@ and on a toolchain failure (`ToolchainError`).
   Write and `SubagentHandback`, checked as above.
 - **DeepSeek** sees only the prompt text, and in round 2 its own earlier
   reply and the feedback.
-- Firth answers run beside a copy of `stdlib/`, so they may import
-  `stdlib/core.firth` (`README.md`, Files, `tier.py`); Python answers have
+- Firth answers may import the standard library's files by their `std:`
+  names (`README.md`, Files, `tier.py`); Python answers have
   Python's builtins. The context is stated, not equalised, and the
   Firth-minus-Python difference is not compared across subjects.
 

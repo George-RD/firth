@@ -1,7 +1,8 @@
 import elaborator.Firth.Pipeline
 
 /-!
-Programs of several files (`dec.multi-file-imports`).
+Programs of several files (`dec.multi-file-imports`), some of which may come
+from the standard library (`dec.standard-library-imports`).
 
 A file names the files it uses with `import "path";` and offers words to them
 with `export name ...;`. This module finds the files of a program, puts them
@@ -13,7 +14,7 @@ export. It never reads the file system; the caller supplies every file.
 namespace Firth.Elaborator
 
 /-- One source file of a program: its path, normalised relative to the
-source root, and its text. -/
+source root, or `std:` and its path in the standard library, and its text. -/
 structure Source where
   path : String
   text : String
@@ -27,12 +28,17 @@ private def pathChar (c : Char) : Bool :=
 private def directoryOf (path : String) : List String :=
   (path.splitOn "/").dropLast
 
-/-- The path `target` names when written in the file at `importer`, normalised
-relative to the source root, or `none` when it is not an import path: empty,
-absolute, with an empty segment or another character than ASCII letters,
-digits, `.`, `_` and `-`, not ending in a `.firth` file name, or climbing above
-the source root. -/
-def resolveImportPath (importer target : String) : Option String :=
+/-- What the path of a standard library file starts with. `:` is allowed
+nowhere else in an import path, so no file of a program's own has such a path. -/
+def libraryPrefix : String := "std:"
+
+/-- Whether a normalised path names a file of the standard library. -/
+def inLibrary (path : String) : Bool := path.startsWith libraryPrefix
+
+/-- `target` from `directories`, normalised relative to the root that those are
+under, or `none` when it is not a relative import path or climbs above that
+root. -/
+private def resolveFrom (directories : List String) (target : String) : Option String :=
   let segments := target.splitOn "/"
   let fileName := segments.getLast?.getD ""
   if segments.any (·.isEmpty) || !target.all (fun c => c == '/' || pathChar c) ||
@@ -44,9 +50,36 @@ def resolveImportPath (importer target : String) : Option String :=
         else if segment == ".." then
           if directories.isEmpty then none else some directories.dropLast
         else some (directories ++ [segment])
-    (segments.foldl step (some (directoryOf importer))).map ("/".intercalate ·)
+    (segments.foldl step (some directories)).map ("/".intercalate ·)
 
-/-- Whether `path` is already a normalised path relative to the source root. -/
+/-- The path `target` names when written in the file at `importer`, or `none`
+when it is not an import path: empty, absolute, with an empty segment or
+another character than ASCII letters, digits, `.`, `_` and `-`, not ending in a
+`.firth` file name, or climbing above its root. That root is the source root,
+which the path is normalised relative to. After `std:`, and for a relative path
+in a file of the standard library, it is the library's own root, and the path
+starts with `std:`. No other prefix is one. -/
+def resolveImportPath (importer target : String) : Option String :=
+  if inLibrary target then
+    (resolveFrom [] (target.drop libraryPrefix.length).toString).map (libraryPrefix ++ ·)
+  else if inLibrary importer then
+    (resolveFrom (directoryOf (importer.drop libraryPrefix.length).toString) target).map (libraryPrefix ++ ·)
+  else resolveFrom (directoryOf importer) target
+
+/-- What the loader says of the standard library when an import needs it said:
+the elaborator reads no file, so it cannot know. Both are empty otherwise. -/
+structure Library where
+  /-- The library's files, as `std:` paths, for an import of one that is not
+  there. -/
+  files : List String := []
+  /-- Other paths of files of the library, under the source root or through a
+  link inside the library, each with the file's own `std:` path. An import may
+  not reach a library file this way. -/
+  reached : List (String × String) := []
+  deriving Repr, BEq
+
+/-- Whether `path` is already a normalised path, relative to the source root or
+of a standard library file. -/
 def normalisedPath (path : String) : Bool :=
   resolveImportPath "" path == some path
 
@@ -77,7 +110,8 @@ private structure LoadState where
 
 /-- Loads `source` and, first, every file it imports that is not loaded yet,
 following its imports in the order they are written. -/
-private partial def load (files : List Source) (source : Source) (state : LoadState) : LoadState :=
+private partial def load (files : List Source) (library : Library) (source : Source)
+    (state : LoadState) : LoadState :=
   match parse source.text with
   | .failure _ =>
       { state with loaded := state.loaded ++ [{ source, declarations := none }] }
@@ -88,8 +122,10 @@ private partial def load (files : List Source) (source : Source) (state : LoadSt
       let (state, imports, errors, _) := (importsOf file.declarations).foldl
         (init := (state, ([] : List (ImportDecl × String)), ([] : List ParseError), ([] : List String)))
         fun (state, imports, errors, named) decl =>
+          -- The library's files, for a wrong name of one.
+          let known := if inLibrary decl.path || inLibrary source.path then library.files else []
           match resolveImportPath source.path decl.path with
-          | none => (state, imports, errors ++ [importError "firth.name.import-path" decl], named)
+          | none => (state, imports, errors ++ [importError "firth.name.import-path" decl known], named)
           | some target =>
               if named.contains target then
                 (state, imports, errors ++ [importError "firth.name.duplicate-import" decl [target]], named)
@@ -101,18 +137,21 @@ private partial def load (files : List Source) (source : Source) (state : LoadSt
                 else if state.loaded.any (·.source.path == target) then
                   (state, imports ++ [(decl, target)], errors, named)
                 else match files.find? (·.path == target) with
-                  | none => (state, imports, errors ++ [importError "firth.name.import-not-found" decl [target]],
-                      named)
-                  | some imported => (load files imported state, imports ++ [(decl, target)], errors, named)
+                  | none =>
+                      let error := match library.reached.lookup target with
+                        | some path => importError "firth.name.import-library" decl [path]
+                        | none => importError "firth.name.import-not-found" decl (target :: known)
+                      (state, imports, errors ++ [error], named)
+                  | some imported => (load files library imported state, imports ++ [(decl, target)], errors, named)
       { active := state.active.dropLast
         loaded := state.loaded ++ [{ source, declarations := some file.declarations, imports, errors }] }
 
 /-- The files of the program whose root is `root`, in load order: each file
 after every file it imports, the root last. `files` are the other files
 available, by normalised path; the ones the program does not import are left
-out. -/
-def loadProgram (root : Source) (files : List Source) : List LoadedFile :=
-  (load files root {}).loaded
+out. `library` is what the errors may say of the standard library. -/
+def loadProgram (root : Source) (files : List Source) (library : Library := {}) : List LoadedFile :=
+  (load files library root {}).loaded
 
 /-- Every canonical key a loaded file brings into a program, with the path of
 the file defining it: its own words and, before them, everything its imports
@@ -167,9 +206,9 @@ such import; a file whose program holds a key twice is refused with the
 collision. Every other file is checked. The program is accepted with each file's checked words, in load
 order, when every file is. -/
 def elaborateProgram {α : Type} (check : Source → List ImportedWord → Except (List α) CheckedProgram)
-    (report : Source → ParseError → α) (root : Source) (files : List Source) :
-    Except (List α) (List (Source × CheckedProgram)) :=
-  let loaded := loadProgram root files
+    (report : Source → ParseError → α) (root : Source) (files : List Source)
+    (library : Library := {}) : Except (List α) (List (Source × CheckedProgram)) :=
+  let loaded := loadProgram root files library
   let clashes := collisions loaded
   let outcomes := loaded.foldl (init := ([] : List (Source × Except (List α) CheckedProgram)))
     fun outcomes file =>

@@ -7,6 +7,10 @@ date: 2026-10-10
 ---
 # Multi-file programs: `import` and `export`
 
+> **Amended on 22 December 2026** by `dec.standard-library-imports`: an import
+> path that starts with `std:` names a file of the standard library, which is
+> outside the source root.
+
 ## Context
 
 A Firth program was one file. `examples/inventory/policy_change.py` worked

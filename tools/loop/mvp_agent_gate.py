@@ -459,16 +459,21 @@ def expect_status(response: dict[str, Any], expected: str, label: str) -> None:
         fail(f"{label}: status {response.get('status')!r}, expected {expected!r}: {detail}")
 
 
-def validate_portable_stack(stack: Any, label: str) -> None:
+def validate_portable_stack(stack: Any, label: str, worlds: bool = False) -> None:
     """Validate complete result values before Python's coercive equality.
 
     Quotations are usable *inside* a program, but the two adapters do not
     expose a shared body/capture representation for returned quotations.
     Reject them rather than comparing incomplete transport metadata.
+
+    With `worlds`, a run over a world, a `World` may stand on the stack, as the
+    marker `{"kind": "world"}` without its state (`validate_worlds`).
     """
     if not isinstance(stack, list):
         fail(f"{label}: stack is not an array")
     for index, value in enumerate(stack):
+        if worlds and value == {"kind": "world"}:
+            continue
         field = f"{label} stack[{index}]"
         if not isinstance(value, dict) or "kind" not in value:
             fail(f"{field}: malformed result value")
@@ -514,6 +519,26 @@ def validate_pure_world(reference: Any, target: Any, name: str) -> None:
         fail(f"{name}: effectful or malformed world observations are not supported by the portable comparison")
 
 
+class WorldMismatch(GateError):
+    """Two hosts that were given one world left it in different states."""
+
+
+def validate_worlds(reference: Any, target: Any, name: str) -> None:
+    """Each host lists the one world it was given, and in the same state: the
+    unread input, the arguments, the files and both outputs, whole."""
+    for side, world in (("reference", reference), ("target", target)):
+        if not isinstance(world, dict) or set(world) != {"states"} \
+                or not isinstance(world["states"], list) or len(world["states"]) != 1 \
+                or not isinstance(world["states"][0], dict):
+            fail(f"{name}: {side} does not list exactly one world state")
+    left, right = reference["states"][0], target["states"][0]
+    for key in sorted(set(left) | set(right)):
+        # Serialised, so that `true` never equals 1.
+        if _canonical(left.get(key)) != _canonical(right.get(key)):
+            raise WorldMismatch(f"{name}: world {key} {_canonical(left.get(key))} against "
+                                f"{_canonical(right.get(key))}")
+
+
 REFERENCE_EVENT_FIELDS = frozenset({"index", "stack", "cost"})
 TARGET_EVENT_FIELDS = frozenset(
     {"index", "word", "pc", "stack", "cost", "kernel_cost", "image_version", "frames"})
@@ -544,7 +569,8 @@ def validate_trace(trace: Any, fields: frozenset[str], charges: tuple[str, ...],
             fail(f"{field}: kernel charge exceeds the target charge")
 
 
-def compare_traces(reference: dict[str, Any], target: dict[str, Any], name: str) -> str:
+def compare_traces(reference: dict[str, Any], target: dict[str, Any], name: str,
+                   worlds: bool = False) -> str:
     """Compare the two execution traces event by event.
 
     Both traces record the stack before each step. The reference charges every
@@ -608,8 +634,8 @@ def compare_traces(reference: dict[str, Any], target: dict[str, Any], name: str)
     if any(holds_quotation(event["stack"]) for event in projected_reference + projected_target):
         return TRACE_UNSUPPORTED
     for index, (left, right) in enumerate(zip(projected_reference, projected_target)):
-        validate_portable_stack(left["stack"], f"{name}: reference trace[{index}]")
-        validate_portable_stack(right["stack"], f"{name}: target trace[{index}]")
+        validate_portable_stack(left["stack"], f"{name}: reference trace[{index}]", worlds)
+        validate_portable_stack(right["stack"], f"{name}: target trace[{index}]", worlds)
         if left["stack"] != right["stack"]:
             raise TraceMismatch(
                 f"{name}: trace event {index} stack {json.dumps(left['stack'])} against "
@@ -649,15 +675,15 @@ def without_faulting_step(target: dict[str, Any], name: str) -> dict[str, Any]:
 
 def compare(reference: dict[str, Any], target: dict[str, Any], name: str,
             fuel: int = FUEL, contract: dict[str, Any] = COMPARISON_CONTRACT,
-            expected_trap: str | None = None) -> str:
+            expected_trap: str | None = None, worlds: bool = False) -> str:
     """Compare terminal results, kernel costs, bounded traces and world purity.
 
     `contract` is the manifest's `[comparison]` table; only the table this
     module implements is accepted, so no flag can weaken the comparison. The
     traces are compared event by event by `compare_traces`, whose label
     (`TRACE_AGREED`, `TRACE_PREFIX_AGREED` or `TRACE_UNSUPPORTED`) is
-    returned. Effectful equivalence is not asserted: the portable adapter
-    currently runs pure programs.
+    returned. Without `worlds` both hosts must report no world. With it, both
+    were given one, and must leave it in the same state (`validate_worlds`).
 
     With `expected_trap`, both hosts must stop with that trap instead of
     terminating. The stacks at the trap, costs and traces are then compared
@@ -689,7 +715,7 @@ def compare(reference: dict[str, Any], target: dict[str, Any], name: str,
                      f"{observation['status']} {observation['trap']}")
         elif observation["status"] != "success" or observation["trap"] is not None:
             fail(f"{name}: {side} did not terminate successfully: {observation['trap']}")
-        validate_portable_stack(observation["stack"], f"{name}: {side}")
+        validate_portable_stack(observation["stack"], f"{name}: {side}", worlds)
     if reference.get("status") != target.get("status"):
         fail(f"{name}: status {reference.get('status')!r} against {target.get('status')!r}")
     if reference.get("trap") != target.get("trap"):
@@ -724,8 +750,9 @@ def compare(reference: dict[str, Any], target: dict[str, Any], name: str,
             f"{name}: cost {reference_cost.get('total')!r} against "
             f"{target_cost.get('kernel')!r} (target kernel cost)"
         )
-    validate_pure_world(reference["world_observation"], target["world_observation"], name)
-    return compare_traces(reference, target, name)
+    (validate_worlds if worlds else validate_pure_world)(
+        reference["world_observation"], target["world_observation"], name)
+    return compare_traces(reference, target, name, worlds)
 
 
 def text_bytes(value: Any) -> bytes | None:
@@ -1053,13 +1080,22 @@ def compare_target_semantics(vm: dict[str, Any], semantics: dict[str, Any], name
             fail(f"{label}: {key} differs: VM {vm.get(key)!r}, Lean {semantics.get(key)!r}")
 
 
-def load_sources(name: str, source: Path, root: Path, workspace: Path) -> dict[str, Any]:
+# What the path of a standard library file starts with, wherever the library is
+# (dec.standard-library-imports).
+LIBRARY_PREFIX = "std:"
+
+
+def load_sources(name: str, source: Path, root: Path, workspace: Path,
+                 stdlib: Path | None = None) -> dict[str, Any]:
     """The program's root file and every file it imports, read by `firthSources`.
 
     `root` is the source root: imports are resolved relative to each file and
-    may not leave it (dec.multi-file-imports). Returns the source part of an
-    elaborate request: `source_path` (relative to `root`), `source_text` and
-    `files`, the imported files in load order.
+    may not leave it (dec.multi-file-imports), but for `std:` names, which are
+    in the standard library at `stdlib`, by default the one of the checkout the
+    adapters are in. Returns the source part of an elaborate request:
+    `source_path` (relative to `root`, or the `std:` path of a file of the
+    library), `source_text` and `files`, the imported files in load order, with
+    `library` when an import error needs it.
     """
     root, source = root.resolve(), source.resolve()
     try:
@@ -1067,16 +1103,30 @@ def load_sources(name: str, source: Path, root: Path, workspace: Path) -> dict[s
     except ValueError:
         fail(f"{name}: {source} is not inside the source root {root}")
     response = adapter([str(LEAN_BIN / "firthSources")],
-                       {"request_id": name, "source_root": str(root), "source_path": relative},
+                       {"request_id": name, "source_root": str(root), "source_path": relative,
+                        **({"library_root": str(stdlib.resolve())} if stdlib else {})},
                        workspace, f"{name} sources")
     expect_status(response, "success", f"{name} sources")
     files = response.get("files")
-    if response.get("source_path") != relative or not isinstance(response.get("source_text"), str) \
+    path = response.get("source_path")
+    if (path != relative and not str(path).startswith(LIBRARY_PREFIX)) or not isinstance(response.get("source_text"), str) \
             or not isinstance(files, list) or not all(
                 isinstance(file, dict) and set(file) == {"source_path", "source_text"}
                 and all(isinstance(value, str) for value in file.values()) for file in files):
         fail(f"{name} sources: malformed response")
-    return {"source_path": relative, "source_text": response["source_text"], "files": files}
+    loaded = {"source_path": path, "source_text": response["source_text"], "files": files}
+    if "library" in response:
+        loaded["library"] = response["library"]
+    return loaded
+
+
+def source_envelope(loaded: dict[str, Any]) -> dict[str, Any]:
+    """The source members of a request for what `load_sources` returned.
+    `library` is the elaborator's alone: a program it is there for is refused."""
+    envelope = {"source_path": loaded["source_path"], "source_text": loaded["source_text"]}
+    if loaded["files"]:
+        envelope["files"] = loaded["files"]
+    return envelope
 
 
 def rebuild(entry: dict[str, Any], workspace: Path, *,
@@ -1085,7 +1135,8 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
     """Rebuilds one application in a workspace holding only its source files.
 
     The source is `entry["source"]`; the files it imports are read from
-    `entry["source_root"]`, by default the source's directory. With
+    `entry["source_root"]`, by default the source's directory, and from the
+    standard library, `entry["stdlib"]` when given (see `load_sources`). With
     `expected_trap`, both hosts must stop with that trap (see `compare`).
     """
     name = entry["name"]
@@ -1098,12 +1149,14 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
     scratch = workspace / name
     scratch.mkdir()
     source = Path(entry["source"])
-    loaded = load_sources(name, source, Path(entry.get("source_root") or source.parent), workspace)
+    loaded = load_sources(name, source, Path(entry.get("source_root") or source.parent), workspace,
+                          Path(entry["stdlib"]) if entry.get("stdlib") else None)
     files = loaded["files"]
     # A source directly in its root keeps the name its entry gives it; one
     # below it is named by its path under the root, which its imports resolve
-    # against, whether or not any imported file was found.
-    nested = files or "/" in loaded["source_path"]
+    # against, whether or not any imported file was found, and a file of the
+    # standard library by its `std:` path.
+    nested = files or "/" in loaded["source_path"] or loaded["source_path"].startswith(LIBRARY_PREFIX)
     source_name = loaded["source_path"] if nested else Path(entry["source_path"]).name
     source_text = loaded["source_text"]
     written = [source_name] + [file["source_path"] for file in files]
@@ -1114,14 +1167,13 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
     if held != sorted(written):
         fail(f"{name}: the scratch workspace holds more than the application's source files")
 
-    source_envelope = {"source_path": source_name, "source_text": source_text}
-    if files:
-        source_envelope["files"] = files
+    envelope = source_envelope({**loaded, "source_path": source_name})
     elaboration = adapter(
         [str(LEAN_BIN / "firthElaborate")],
         {
             "request_id": name,
-            **source_envelope,
+            **envelope,
+            **({"library": loaded["library"]} if "library" in loaded else {}),
             "language_version": LANGUAGE_VERSION,
             "gamma_version": GAMMA_VERSION,
         },
@@ -1154,7 +1206,7 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
             **declared_types(elaboration),
             "gamma_version": GAMMA_VERSION,
             "target_version": TARGET_VERSION,
-            "source": {**source_envelope, "language_version": LANGUAGE_VERSION},
+            "source": {**envelope, "language_version": LANGUAGE_VERSION},
         },
         scratch,
         f"{name} compile",

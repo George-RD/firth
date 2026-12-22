@@ -1,10 +1,23 @@
 ---
 node: firth.toolchain.agent
-status: open
+status: done
 created: 2026-12-22
 ---
 
 # Reports of `firth check` that misled or said too little
+
+Done 22 December 2026, all four:
+
+- 1: #279; `runWarningTests` in `FirthQuotationTest.lean` has a body of one
+  `locals` block with no warning.
+- 2: `firth check` prints one line for the warnings of imported files, with
+  their number and the command that shows them (`standardLibrary` in
+  `FirthCliTest.lean`); `--json` has them all.
+- 3: #286, `firth.elaboration.local-hides-word`.
+- 4: #286; the hint names `--root` (`FirthCliTest.lean`, "the hint for an import
+  that leaves the root names --root").
+
+The report as it was filed:
 
 Found while writing `calc` (`todo.real-programs`), on `claude/world-source` at
 `b30efac`. The first no longer happens at `ba250d8`; the others do.
