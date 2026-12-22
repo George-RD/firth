@@ -194,7 +194,7 @@ fn push_literal_accepts_only_scalars_and_canonical_sequences() {
         }),
         // The inner sequence says it holds booleans, the outer integers.
         Value::Seq(SeqValue::Items {
-            element: DataType::Seq(Box::new(DataType::Int)),
+            element: DataType::Seq(Arc::new(DataType::Int)),
             items: vec![Value::Seq(SeqValue::Bools(vec![]))],
         }),
     ];

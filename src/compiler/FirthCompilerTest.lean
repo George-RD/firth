@@ -1,4 +1,5 @@
 import compiler.Firth.Compile
+import compiler.Firth.TargetRun
 
 namespace Firth.CompilerTest
 
@@ -376,6 +377,40 @@ private def directAdmissionTests : IO Unit := do
       (.lit (.seq (nested 32) []), "ok"),
       (.lit (.seq (nested 33) []), "firth.compile.type-too-deep")] do
     if depthOf atom != expected then fail s!"expected {expected}, got {depthOf atom}"
+  -- A request says so too, at the first depth past either bound and far past
+  -- it, whatever else is wrong with it.
+  let spelled (depth : Nat) := "".pushn '(' depth |>.replace "(" "Seq(" |> (· ++ "Text" ++ "".pushn ')' depth)
+  let dropped (atom : String) := request "deep" ("[" ++ atom ++ ",{\"kind\":\"drop\"}," ++ literal 0 ++ "]")
+  let key (depth : Nat) := "{\"kind\":\"prim\",\"name\":\"seq.empty[" ++ spelled depth ++ "]\"}"
+  let empty (depth : Nat) :=
+    "{\"kind\":\"lit\",\"value\":{\"type\":\"seq\",\"element\":\"" ++ spelled depth ++ "\",\"value\":[]}}"
+  for (name, atom) in [("a key", key), ("a literal", empty)] do
+    expectContains s!"{name} at the deepest type compiles" (dropped (atom 32)) "\"status\":\"success\""
+    for depth in [33, 5000] do
+      for (place, input) in [("", dropped (atom depth)),
+          (" in a quotation", dropped (quotation (atom depth)))] do
+        expectContains s!"{name}{place} at a type {depth} deep" input
+          "\"compile_error\":{\"code\":\"firth.compile.type-too-deep\",\"word\":\"deep\","
+
+/-- The target runner takes no value the VM would refuse. -/
+private def targetValueTests : IO Unit := do
+  let compiled ← IO.ofExcept (Compile.runRequest (request "main" ("[" ++ literal 0 ++ "]")) >>= Lean.Json.parse)
+  let program ← IO.ofExcept (compiled.getObjVal? "target_program")
+  let run (value : String) := TargetRun.runRequest
+    ("{\"request_id\":\"r\",\"target_program\":" ++ program.compress
+      ++ ",\"initial_stack\":[{\"kind\":\"literal\",\"literal\":" ++ value ++ "}],"
+      ++ "\"image\":{\"image_version\":1,\"gamma_version\":14},\"gamma_version\":\"0.14\",\"fuel\":10}")
+  let seq (element value : String) :=
+    "{\"type\":\"seq\",\"element\":\"" ++ element ++ "\",\"value\":" ++ value ++ "}"
+  match run (seq "Text" "[]") with
+  | .ok _ => pure ()
+  | .error error => fail s!"an empty sequence of texts was refused: {error}"
+  for (element, value) in [("@R", "[]"), ("Seq(@R)", "[[]]")] do
+    match run (seq element value) with
+    | .ok output => fail s!"a starting sequence of {element} ran: {output}"
+    | .error error =>
+        if !error.contains s!"{element} has a type that is not declared" then
+          fail s!"a starting sequence of {element} was refused for {error}"
 
 /-- Debug metadata reaches every nesting level, and source spans travel with
 it only when a source is bound. -/
@@ -450,6 +485,7 @@ def main : IO Unit := do
   directAdmissionTests
   debugLocationTests
   targetBoundTests
+  targetValueTests
 
   expectContains "literal compiles" (request "literal-int" ("[" ++ literal 42 ++ "]"))
     "\"status\":\"success\""

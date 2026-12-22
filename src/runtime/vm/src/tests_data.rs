@@ -10,6 +10,40 @@ fn run_data(operands: &[Value], code: &str) -> Result<Vec<Value>, VmError> {
         .map(|report| report.stack)
 }
 
+/// Both operands of `concat` may be one shared value.
+#[test]
+fn a_sequence_joined_to_itself() {
+    let cases = [
+        (seq_int(&[1, 2]), "Int", seq_int(&[1, 2, 1, 2])),
+        (
+            seq_bool(&[true, false]),
+            "Bool",
+            seq_bool(&[true, false, true, false]),
+        ),
+        (
+            rows(&[&[1], &[]]),
+            "Seq(Int)",
+            rows(&[&[1], &[], &[1], &[]]),
+        ),
+        (seq_text(&[b"a"]), "Text", seq_text(&[b"a", b"a"])),
+    ];
+    for (value, element, joined) in cases {
+        let code = alloc::format!("dup prim:seq.concat[{element}]");
+        assert_eq!(
+            run_data(core::slice::from_ref(&value), &code),
+            Ok(vec![joined.clone()]),
+            "{element}"
+        );
+        // The value joined is as it was, and joining it again starts from it.
+        let kept = alloc::format!("dup dup prim:seq.concat[{element}] swap");
+        assert_eq!(
+            run_data(core::slice::from_ref(&value), &kept),
+            Ok(vec![joined, value]),
+            "{element}"
+        );
+    }
+}
+
 #[test]
 fn every_operation_of_a_sequence_at_nested_types() {
     let int = Value::Int;

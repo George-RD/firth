@@ -9,7 +9,10 @@ pub enum DataType {
     Bool,
     Unit,
     Text,
-    Seq(Box<DataType>),
+    /// The element type is shared, so that the rows of a sequence of sequences
+    /// do not each hold a copy of it. The count is atomic because an image, and
+    /// with it a `Value`, may move between threads.
+    Seq(Arc<DataType>),
     /// A declared type by its canonical name, `Request` or `Pair(Int,Text)`.
     Named(String),
 }
@@ -279,7 +282,7 @@ impl<'a> KeyReader<'a> {
                 self.eat('(')?;
                 let element = self.data_type()?;
                 self.eat(')')?;
-                Some(DataType::Seq(Box::new(element)))
+                Some(DataType::Seq(Arc::new(element)))
             }
             _ => None,
         }

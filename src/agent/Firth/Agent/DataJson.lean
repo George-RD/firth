@@ -113,6 +113,9 @@ def decodeLiteral (context : String) (json : Json) : Except String Literal := do
       let .str element := element | .error s!"{context}.element: expected string"
       let some element := parseDataType element
         | .error s!"{context}.element: not the spelling of a type"
+      -- An item would show that the type is unknown; an empty sequence has none.
+      unless element.declared do
+        .error s!"{context}.element: {element.render} has a type that is not declared"
       if element == .int || element == .bool then
         .error s!"{context}: a sequence of {element.render} is written seq-{element.render.toLower}"
       read (.seq element)

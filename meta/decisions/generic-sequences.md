@@ -40,7 +40,9 @@ primitives of every sequence type a name and left the registry as it was.
    at most 32: `seq.empty[T]` makes a `Seq T`. The VM refuses more when it
    decodes, and the compiler refuses such a program with
    `firth.compile.type-too-deep`, so no program compiles to an image the VM
-   cannot read.
+   cannot read. The JSON transport admits the deepest such literal in the
+   deepest quotation. A value holds its element type by reference, so many
+   nested rows do not each carry a copy of it.
 6. **Sharing.** The production executor shares the items of a sequence as it
    shares the sequence. The conformance executor shares nothing.
 7. **Hosts.** A case file or `--stack` gives a value as plain JSON with no
@@ -66,6 +68,14 @@ same PR.
   shared. Writing one out, and `eq` of two that are not one shared value, take
   time in proportion to the size written out, at a cost of 1
   (`todo.bulk-primitive-cost`).
+- The VM's functions over a value (drop, equality, copy, encoding, decoding,
+  measuring and JSON) recurse once for each level of its type. The design asked
+  for them to use no native stack, and for a test with a value a million deep.
+  This change departs from that: every type here is finite and nests at most 33
+  deep, so no value can be deeper, and no such test can be written. A declared
+  type may name itself, and then a value of a small type has any depth. So
+  recursion that the type bounds is not enough there, and the requirement comes
+  back with recursive declared types (`todo.first-class-data`).
 - An element that is itself a sequence is copied by a write to it while the
   outer sequence still holds it (`todo.nested-element-update`).
 

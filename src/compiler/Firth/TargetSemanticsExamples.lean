@@ -93,7 +93,7 @@ def runMain (code : List Instruction) (stack : List Value := []) (fuel : Nat := 
 #guard runMain [.prim (.seq .empty .int), .pushLiteral (.int 0), .prim (.seq .at .int)] ==
   "primitive-fault [Int[], 0] 3/3"
 
--- Texts (tag 4). `héllo` is the six UTF-8 bytes 104 195 169 108 108 111.
+-- Texts. `héllo` is the six UTF-8 bytes 104 195 169 108 108 111.
 /-! Sequences at any element type: a sequence of texts and one of sequences. -/
 
 /-- A `Seq Text` literal, each text given by its bytes. -/

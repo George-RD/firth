@@ -422,25 +422,29 @@ fn a_max_nesting_quotation_passes_transport_and_depth_33_is_refused_by_the_decod
     assert_eq!(error.code, "depth-limit");
 }
 
-/// The deepest literal inside the deepest quotation passes the transport too.
+/// The deepest literal inside the deepest quotation passes the transport too,
+/// and so does the deepest form of an item: a text that is not UTF-8 is an
+/// object with an array.
 #[test]
 fn the_deepest_literal_in_the_deepest_quotation_is_admitted() {
-    let element = alloc::format!(
-        "{}Unit{}",
-        "Seq(".repeat(MAX_NESTING),
-        ")".repeat(MAX_NESTING)
-    );
-    let value = alloc::format!(
-        "{}null{}",
-        "[".repeat(MAX_VALUE_TYPE_NESTING),
-        "]".repeat(MAX_VALUE_TYPE_NESTING)
-    );
-    let literal = alloc::format!(
-        "[{{\"op\":\"push-literal\",\"literal\":{{\"kind\":\"literal\",\"literal\":\
-         {{\"type\":\"seq\",\"element\":\"{element}\",\"value\":{value}}}}}}}]"
-    );
-    let error = vm_run(&nested_push_quote_request(MAX_NESTING, &literal)).err();
-    assert_eq!(error, None);
+    for (name, item) in [("Unit", "null"), ("Text", "{\"bytes\":[255]}")] {
+        let element = alloc::format!(
+            "{}{name}{}",
+            "Seq(".repeat(MAX_NESTING),
+            ")".repeat(MAX_NESTING)
+        );
+        let value = alloc::format!(
+            "{}{item}{}",
+            "[".repeat(MAX_VALUE_TYPE_NESTING),
+            "]".repeat(MAX_VALUE_TYPE_NESTING)
+        );
+        let literal = alloc::format!(
+            "[{{\"op\":\"push-literal\",\"literal\":{{\"kind\":\"literal\",\"literal\":\
+             {{\"type\":\"seq\",\"element\":\"{element}\",\"value\":{value}}}}}}}]"
+        );
+        let error = vm_run(&nested_push_quote_request(MAX_NESTING, &literal)).err();
+        assert_eq!(error, None, "{name}");
+    }
 }
 
 #[test]

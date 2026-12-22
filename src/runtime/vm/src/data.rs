@@ -532,7 +532,7 @@ fn read_data_type(reader: &mut Reader<'_>) -> Result<DataType, VmError> {
         }
     };
     for _ in 0..nesting {
-        data_type = DataType::Seq(Box::new(data_type));
+        data_type = DataType::Seq(Arc::new(data_type));
     }
     Ok(data_type)
 }
