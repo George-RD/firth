@@ -169,6 +169,14 @@ private def missingName (hidden : List ImportedName) (keys : List String) (name 
       { nameError "firth.name.not-exported" name span with files := [word.source], expected := some word.name }
   | none => nameError "firth.name.unresolved" name span
 
+/-- An error of a name that an imported file has and does not export, with the
+words and types that file does export. -/
+def withExports (words : List ImportedName) (types : List ImportedType) (error : ParseError) : ParseError :=
+  if error.code != "firth.name.not-exported" then error else
+  let from_ (file : String) : Bool := error.files.head? == some file
+  { error with exports := (types.filter fun type => type.exported && from_ type.via).map (·.type.key) ++
+      (words.filter fun word => word.exported && from_ word.source).map (·.name) }
+
 /-- The types a file can see: its own and the ones its imports export, which
 it can name, and the ones it can only hold (`ImportedType`). -/
 structure TypeScope where
@@ -637,9 +645,11 @@ def resolveEach (declarations : List Declaration) (external : String → Bool :=
     | vocabulary :: _ :: _ => some vocabulary
     | _ => none).eraseDups
   let ownVocabularies := vocabularies.map (·.1)
-  pure (resolveScope (words.map (·.name) ++ exported.map (·.name))
+  let withExports := withExports imported importedTypes
+  let (resolved, stop) := resolveScope (words.map (·.name) ++ exported.map (·.name))
     (ownVocabularies ++ importedVocabularies.filter (!ownVocabularies.contains ·)) hidden types external "" []
-    declarations)
+    declarations
+  pure (resolved.map fun (word, error) => (word, error.map withExports), stop.map withExports)
 
 /-- The names of every `export` declaration in the file, in order. -/
 def exportedNames (declarations : List Declaration) : List LocatedName :=

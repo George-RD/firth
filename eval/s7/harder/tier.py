@@ -52,8 +52,8 @@ sys.path.insert(0, str(S7))
 sys.path.insert(0, str(HERE))
 # What scoring reads, hashed before any of it is imported, so a result names
 # the task definitions and scorer it was produced with.
-# The standard library is staged next to every Firth answer (`run_firth`), so
-# its files are hashed with the scorer.
+# A Firth answer imports the toolchain's standard library by its `std:` names
+# (`dec.standard-library-imports`), so its files are hashed with the scorer.
 STDLIB = S7.parents[1] / "stdlib"
 STDLIB_FILES = tuple(sorted(STDLIB.rglob("*.firth")))
 HASHED = {f"harder/{n}": HERE / n for n in ("calibration.py", "calibration2.py", "calibration3.py",
@@ -145,30 +145,29 @@ def run_firth(source: str, args: tuple) -> dict:
 
 
 def stage(source: str, root: Path) -> Path:
-    """Write SOURCE as `answer.firth` in ROOT, the source root of its run,
-    beside a copy of the standard library at `stdlib/`, so the answer can
-    `import "stdlib/core.firth";` (`todo.s7-stage-stdlib`). Returns the
-    answer's path."""
-    for f in STDLIB_FILES:
-        dst = root / f.relative_to(STDLIB.parent)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_bytes(f.read_bytes())
+    """Write SOURCE alone as `answer.firth` in ROOT, the source root of its
+    run. It imports the standard library by its `std:` names, which need no
+    copy there (`todo.s7-stage-stdlib`). Returns the answer's path."""
     path = root / "answer.firth"
     path.write_text(source)
     return path
 
 
+def library_name(f: Path) -> str:
+    """The name a program imports the standard library file F by."""
+    return f"std:{f.relative_to(STDLIB).as_posix()}"
+
+
 def stdlib_note() -> str:
-    """What the Firth prompt says about the staged standard library, with the
-    text of every file in it."""
-    imports = ", ".join(f"`import \"{f.relative_to(STDLIB.parent)}\";`" for f in STDLIB_FILES)
-    parts = ["The standard library is next to every answer when it runs. To use the words a "
+    """What the Firth prompt says about the standard library, with the text of
+    every file in it."""
+    imports = ", ".join(f"`import \"{library_name(f)}\";`" for f in STDLIB_FILES)
+    parts = ["The standard library is there for every answer when it runs. To use the words a "
              "library file exports (its `export` line), put its import line at the top of the "
              f"answer: {imports}. An import is not transitive, and an answer may import no other "
              "file. The library's files follow.\n"]
     for f in STDLIB_FILES:
-        rel = f.relative_to(STDLIB.parent)
-        parts.append(f"<document path=\"{rel}\">\n{f.read_text()}\n</document>\n")
+        parts.append(f"<document path=\"{library_name(f)}\">\n{f.read_text()}\n</document>\n")
     return "\n".join(parts)
 
 

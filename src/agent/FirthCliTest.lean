@@ -49,6 +49,7 @@ rejected:
 open Lean
 open Firth
 open Firth.Cli
+open Firth.Agent.Sources (checkout)
 open Firth.Cli.Compare
 
 private def failures : IO (IO.Ref Nat) := IO.mkRef 0
@@ -341,12 +342,15 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "run an uppercase exponent" ["run", "examples/mvp/double.firth",
     "--entry", "main", "--stack", "[21E0]"] 64 (stdout := some "")
     (stderr := some "firth: --stack: a number has a fraction or an exponent; only integers are accepted\nRun `firth help` for usage.\n")
-  -- `allocate.firth` imports `stdlib/core.firth`; the partial case uses its
+  -- `allocate.firth` imports `std:core.firth`; the partial case uses its
   -- `core.min-int`, so 5 of 7 requested are allocated, reason 1.
   let _ ← expectRun counter "run a program with an import" ["run", "examples/programs/allocate.firth",
-    "--root", ".", "--entry", "allocate", "--stack", "[5, 7, false]"] 0 (stdout := some "[0, 5, 1]\n")
-  let _ ← expectRun counter "run an import that leaves the root" ["run", "examples/programs/allocate.firth",
-    "--entry", "allocate", "--stack", "[5, 7, false]"] 65 (stdout := some "")
+    "--entry", "allocate", "--stack", "[5, 7, false]"] 0 (stdout := some "[0, 5, 1]\n")
+  let _ ← expectRun counter "run an import that leaves the root" ["run", "examples/inventory/policy-change/partial.firth",
+    "--entry", "allocate-batch"] 65 (stdout := some "")
+  let above ← expectRun counter "check an import that leaves the root" ["check", "examples/inventory/policy-change/partial.firth"] 65
+  expectThat counter "the hint for an import that leaves the root names --root"
+    ((above.stdout.splitOn "name a directory that holds both with `--root DIR`").length == 2) above.stdout
   let _ ← expectRun counter "check a program with an import" ["check", "examples/programs/allocate.firth",
     "--root", "."] 0
   -- With no VM at all, a bad entry is still a usage error.
@@ -1150,7 +1154,7 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "program: one byte more is refused by the compiler"
     (ran.status == 65 && ran.stdout == "0\nimage is 1048577 bytes\n") s!"{ran.status} {ran.stdout}"
   -- Scripted worlds.
-  for name in ["echo", "line-count", "copy", "wc", "decimal", "cat-list", "underline"] do
+  for name in ["echo", "line-count", "copy", "wc", "cat-list", "underline"] do
     let _ ← expectRun counter s!"test examples/io/{name}" ["test", s!"examples/io/{name}.firth"] 0
   let planted ← expectRun counter "test planted worlds" ["test", "src/agent/cli-fixtures/world-planted.cases.json"] 66
   for line in [
@@ -1244,6 +1248,135 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
     match decode text with
     | .ok _ => expectThat counter s!"case file: refuses {text}" false
     | .error error => expectThat counter s!"case file: refuses {text}" (error == reason) error
+
+/-- The standard library (`dec.standard-library-imports`), from a program in a
+directory outside the checkout. The planted bugs: a wrong expected output, a
+library with one word changed (which must change what is compiled), wrong names
+of library files, a relative path to one, and libraries that are not there. -/
+private def standardLibrary (counter : IO.Ref Nat) : IO Unit := do
+  let root ← checkoutRoot
+  let _ ← expectRun counter "test stdlib/decimal" ["test", "stdlib/decimal.firth"] 0
+  -- A warning in the library would be counted for every program that imports it.
+  let _ ← expectRun counter "check stdlib/decimal" ["check", "stdlib/decimal.firth"] 0
+    (stdout := some "stdlib/decimal.firth: ok (7 words checked and compiled, 0 warnings)\n")
+  let away ← IO.FS.createTempDir
+  try
+  let away ← IO.FS.realPath away
+  let write (name text : String) : IO Unit := IO.FS.writeFile (away / name) text
+  let expect := expectShell counter away
+  write "total.firth" "import \"std:decimal.firth\";\n: main (w:World^linear -- w:World^linear)\n  6 7 prim * decimal.show \"\\n\" prim text.concat prim io.write-out;\n"
+  expect "imports the library from outside the checkout" "cd \"$2\" && \"$1\" run total.firth" 0 "42\n" ""
+  expect "the same from another directory" "cd / && \"$1\" run \"$2/total.firth\"" 0 "42\n" ""
+  let cases (name out : String) := write name
+    ("{\"schema\":\"firth.cases.v1\",\"source\":\"total.firth\",\"cases\":[{\"name\":\"total\",\"entry\":\"main\",\"world\":{},\"expect_world\":{\"stdout\":\"" ++ out ++ "\\n\"}}]}")
+  cases "total.cases.json" "42"
+  cases "planted.cases.json" "43"
+  let ran ← shell away "cd \"$2\" && \"$1\" test total.firth"
+  expectThat counter "library: the three executors agree on a program outside the checkout"
+    (ran.status == 0 && ran.stdout.startsWith "ok    total: stdout \"42\\n\"") s!"{ran.status}\n{ran.stdout}{ran.stderr}"
+  let ran ← shell away "cd \"$2\" && \"$1\" test planted.cases.json"
+  expectThat counter "library: a planted wrong output fails" (ran.status == 66) s!"{ran.status}\n{ran.stdout}{ran.stderr}"
+  -- What is compiled does not say where the library is, and does say what is in it.
+  let copy ← shell away "cp -R stdlib \"$2/moved\" && cp -R stdlib \"$2/edited\" && sed -i 's/\"0123456789\"/\"0123456798\"/' \"$2/edited/decimal.firth\""
+  expectThat counter "library: copies" (copy.status == 0) copy.stderr
+  let build (library : Option String) : IO String := do
+    let loaded ← Pipeline.load (away / "total.firth").toString none library
+    let elaboration ← Pipeline.elaborate loaded "unit"
+    pure (elaboration.compress ++ (← Pipeline.compile loaded elaboration "main" "unit").compress)
+  let own ← build none
+  expectThat counter "library: the same digests and records with the library elsewhere"
+    ((← build (away / "moved").toString) == own)
+  expectThat counter "library: no directory in what is compiled"
+    (own.contains "\"source_path\":\"std:decimal.firth\"" && !own.contains away.toString && !own.contains root.toString) own
+  expectThat counter "library: an edited library gives other digests" ((← build (away / "edited").toString) != own)
+  expect "--stdlib names the library" "\"$1\" run \"$2/total.firth\" --stdlib \"$2/edited\"" 0 "42\n" ""
+  -- Wrong names. The caret line runs from `import` to the closing quote, which
+  -- is the path and nine characters more.
+  let refused (name path : String) (message hint code : String) : IO Unit := do
+    write "wrong.firth" s!"import \"{path}\";\n: main ( -- ) ;\n"
+    let width := path.length + 9
+    expect name "cd \"$2\" && \"$1\" check wrong.firth" 65 (lines [
+      s!"wrong.firth:1:1: error: {message}",
+      s!" 1 | import \"{path}\";",
+      s!"   | {"".pushn '^' width}",
+      s!"  hint: {hint}",
+      s!"  code: {code}",
+      "",
+      "wrong.firth: refused (1 error)"]) ""
+  let holds := "Its files are `std:core.firth`, `std:decimal.firth`."
+  refused "a wrong library name lists the files" "std:decmal.firth"
+    "The standard library has no file `std:decmal.firth`." holds "firth.name.import-not-found"
+  let form := "After `std:` comes the file's path from the library's own directory, as in `import \"std:core.firth\";`: no `/` at the start, and no `..` that leaves the library. "
+  for path in ["std:../examples/io/wc.firth", "std:/etc/passwd.firth", "std:"] do
+    refused s!"the library name {path}" path s!"`{path}` is not the name of a standard library file."
+      (form ++ holds) "firth.name.import-path"
+  for path in ["STD:decimal.firth", "foo:x.firth"] do
+    refused s!"the prefix of {path}" path s!"`{path}` is not an import path: the only prefix is `std:`, in lower case."
+      "Write `import \"std:core.firth\";` for a file of the standard library, and a path relative to the importing file's directory, as in `import \"lib/core.firth\";`, for one of your own." "firth.name.import-path"
+  -- One file has one name: a relative path to a library file is refused, and
+  -- the file itself is checked as `std:core.firth`, whatever the root.
+  let fixture := "src/agent/cli-fixtures/library-path.firth"
+  let _ ← expectRun counter "check a relative path to a library file" ["check", fixture, "--root", "."] 65
+    (stdout := some (lines [
+      fixture ++ ":1:1: error: `../../../stdlib/core.firth` is a file of the standard library, which a program imports by its `std:` name.",
+      " 1 | import \"../../../stdlib/core.firth\";",
+      "   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+      "  hint: Write `import \"std:core.firth\";`. The same file under two names would be two files, each defining its words.",
+      "  code: firth.name.import-library",
+      "",
+      fixture ++ ": refused (1 error)"]))
+  for given in [[], ["--root", "."], ["--root", "stdlib"]] do
+    let _ ← expectRun counter s!"check a library file {given}" (["check", "stdlib/core.firth"] ++ given) 0
+      (stdout := some "stdlib/core.firth: ok (7 words checked and compiled, 0 warnings)\n")
+  expectThat counter "library: its file has one path as the root"
+    ((← Pipeline.load (root / "stdlib" / "core.firth").toString (some root.toString)).main.path == "std:core.firth")
+  -- Without a library: named, and the toolchain's own. A program that needs none runs.
+  expect "a named library that is not there" "\"$1\" check \"$2/total.firth\" --stdlib \"$2/none\"" 69 ""
+    s!"firth: {away}/total.firth: there is no standard library at {away}/none: it is not a directory\n"
+  write "alone.firth" ": main ( -- r:Int ) 1;\n"
+  let install ← shell away "mkdir -p \"$2/tool/.lake/build/bin\" && cp \"$1\" \"$2/tool/.lake/build/bin/firth\""
+  expectThat counter "library: another toolchain" (install.status == 0) install.stderr
+  let other := "\"$2/tool/.lake/build/bin/firth\""
+  expect "a toolchain without its library" (other ++ " check \"$2/total.firth\"") 69 ""
+    s!"firth: {away}/total.firth: `std:decimal.firth` is imported, but there is no standard library at {away}/tool/stdlib, where this toolchain's own should be\n"
+  expect "a program that needs no library" (other ++ " check \"$2/alone.firth\"") 0
+    s!"{away}/alone.firth: ok (1 word checked and compiled, 0 warnings)\n" ""
+  expect "a toolchain finds the library beside it" ("mv \"$2/moved\" \"$2/tool/stdlib\" && " ++ other ++ " run \"$2/total.firth\" --vm \"$3\"") 0 "42\n" ""
+  expect "a library name as the source" "\"$1\" check std:core.firth --stdlib lib" 69 ""
+    "firth: std:core.firth: no such file. A `std:` name is for an `import`; that file would be lib/core.firth\n"
+  -- Warnings: the root file's in full, one line for those of the files it
+  -- imports, and all of them with --json.
+  let deep (name : String) := s!": {name} (forall ρ; ρ a:Int b:Int c:Int d:Int e:Int -- ρ n:Int)\n  locals \{ a b c d e } \{ a b prim + c prim + d prim + e prim + };\n"
+  IO.FS.createDirAll (away / "my lib")
+  IO.FS.createDirAll (away / "lib")
+  write "lib/deep.firth" ("export one;\n" ++ deep "one" ++ deep "two")
+  write "my lib/warns.firth" ("export three;\n" ++ deep "three")
+  write "warned.firth" ("import \"lib/deep.firth\";\n" ++ deep "main")
+  let warning (path word : String) (line : Nat) := lines [
+    s!"{path}:{line}:3: warning: This `locals` block in `{word}` binds more than four names.",
+    s!" {line} |   locals \{ a b c d e } \{ a b prim + c prim + d prim + e prim + };",
+    s!"   |   {"".pushn '^' 62}",
+    "  hint: A word that needs this many named values is often clearer when split into smaller words.",
+    "  code: firth.elaboration.local-depth", ""]
+  expect "check counts the warnings of an imported file" "cd \"$2\" && \"$1\" check warned.firth" 0
+    (warning "warned.firth" "main" 3 ++ lines [
+      "2 warnings in an imported file, lib/deep.firth; to see them: firth check lib/deep.firth --root .", "",
+      "warned.firth: ok (3 words checked and compiled, 1 warning, 2 in imported files)"]) ""
+  expect "the command it names shows them" "cd \"$2\" && \"$1\" check lib/deep.firth --root ." 0
+    (warning "lib/deep.firth" "one" 3 ++ warning "lib/deep.firth" "two" 5 ++
+      "lib/deep.firth: ok (2 words checked and compiled, 2 warnings)\n") ""
+  write "both.firth" "import \"lib/deep.firth\";\nimport \"std:warns.firth\";\n: main ( -- ) ;\n"
+  expect "check names each imported file with warnings" "cd \"$2\" && \"$1\" check both.firth --stdlib 'my lib'" 0
+    (lines ["3 warnings in imported files: lib/deep.firth (2), std:warns.firth (1); to see a file's, check it: firth check lib/deep.firth --root . --stdlib 'my lib'", "",
+      "both.firth: ok (4 words checked and compiled, 0 warnings, 3 in imported files)"]) ""
+  write "std-only.firth" "import \"std:warns.firth\";\n: main ( -- ) ;\n"
+  expect "check names a library file by a path that can be checked" "cd \"$2\" && \"$1\" check std-only.firth --stdlib 'my lib'" 0
+    (lines ["1 warning in an imported file, std:warns.firth; to see it: firth check 'my lib/warns.firth' --stdlib 'my lib'", "",
+      "std-only.firth: ok (2 words checked and compiled, 0 warnings, 1 in imported files)"]) ""
+  let ran ← shell away "cd \"$2\" && \"$1\" check both.firth --json --stdlib 'my lib'"
+  expectThat counter "library: --json has every warning"
+    ((ran.stdout.splitOn "\"code\":\"LOCAL_DEPTH\"").length == 4) ran.stdout
+  finally IO.FS.removeDirAll away
 
 private def commands (counter : IO.Ref Nat) : IO Unit := do
   let help ← expectRun counter "help" ["help"] 0
@@ -1971,6 +2104,7 @@ def main (args : List String) : IO UInt32 := do
   closedStreams counter
   commands counter
   programs counter
+  standardLibrary counter
   classification counter
   followups counter
   caseFormat counter

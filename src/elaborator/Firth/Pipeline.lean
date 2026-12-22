@@ -1727,9 +1727,12 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
   | .success file =>
       let (own, misnamed) := resolveTypes file.declarations config.imported.types
       let config := withDeclarations config own
+      let listing := withExports
+        (config.imported.words.map fun word => { name := word.name, exported := word.exported, source := word.source })
+        config.imported.types
       -- A declaration that is no type is reported before any word is
       -- checked: what a word does with its values depends on it.
-      let refusedTypes := if !misnamed.isEmpty then misnamed else
+      let refusedTypes := if !misnamed.isEmpty then misnamed.map listing else
         checkTypes (config.typingEnv.typeInfo.getD fun _ => none) config.types own
       match resolveFile config file.declarations with
       | .error error => .failure [.parse error]
@@ -1823,7 +1826,7 @@ def elaborateWith (config : PipelineConfig) (source : String) : ElaborationResul
             | .checked word => some word
             | _ => none)
           let tail := growing ++ (stop.map PipelineDiagnostic.parse).toList ++
-            (checkExports file.declarations config.imported.types).map PipelineDiagnostic.parse
+            (checkExports file.declarations config.imported.types).map (.parse ∘ listing)
           if !(errors ++ tail).isEmpty then .failure (errors ++ tail)
           -- A file may do no more than export the types it imports.
           else if words.isEmpty && own.isEmpty && !file.declarations.any (· matches .export ..) then

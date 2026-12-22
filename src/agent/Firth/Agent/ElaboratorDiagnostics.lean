@@ -114,6 +114,12 @@ private def effectNameHint (name : String) (inputs : List String) : String :=
   else
     s!"`{name}` names an output in the word's stack effect. Stack-effect names only document the stack; leave the result on the stack instead of naming it." ++ shape
 
+/-- What the standard library holds, for a wrong name of a file of it. `files`
+is empty when the request does not say. -/
+private def libraryHint (files : List String) : String :=
+  if files.isEmpty then "Check the name against the files of the standard library, which come with the toolchain."
+  else s!"Its files are {", ".intercalate (files.map (s!"`{·}`"))}."
+
 /-- A plain-language sentence and a repair hint for a syntax or name error. -/
 private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
   let actual := error.actual.map (s!"`{·}`") |>.getD "the end of the input"
@@ -183,24 +189,55 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
         let key := error.expected.getD written
         -- A type another file declares, which `file` brings and does not export.
         let source := error.files[1]?
+        -- What to do about a file that the author cannot change.
+        let ofLibrary (make : String) (use : String := "Use one it exports") : String :=
+          s!"`{file}` comes with the toolchain, and a file offers only what its `export` declarations list to the files that import it. " ++
+            if error.exports.isEmpty then s!"It exports none: {make}."
+            else s!"{use} ({", ".intercalate (error.exports.map (s!"`{·}`"))}), or {make}."
         if error.listed == ["vocabulary"] then
           (s!"The vocabulary {actual} is declared in `{source.getD file}`, and `{file}` exports nothing of it.",
+            if Firth.Elaborator.inLibrary file then ofLibrary "define what you need in your own file" else
             s!"Export what this file uses of it, as in `export {key};` in `{file}`. A `use` then finds the vocabulary.") else
         if let some source := source then
           (s!"The type {actual} is declared in `{source}`. This file has it from `{file}`, which does not export it.",
+            if Firth.Elaborator.inLibrary file then ofLibrary "declare the type you need in your own file" s!"Import `{source}` here, if it exports the type, or use one `{file}` exports" else
             s!"Import `{source}` here, or write `export {key};` in `{file}`. Either way `{source}` has to export it too.") else
         if ((written.splitOn ".").getLastD "").front.isUpper then
           (s!"The type {actual} is declared in `{file}`, which does not export it.",
+            if Firth.Elaborator.inLibrary file then ofLibrary "declare the type you need in your own file" else
             s!"A file that imports `{file}` can name only the types it exports. Write `export {error.expected.getD written};` there, which exports the type's operations too.") else
         (s!"{actual} is defined in `{file}`, which does not export it.",
+          if Firth.Elaborator.inLibrary file then ofLibrary "define the word you need in your own file" else
           s!"A file offers only the words its `export` declarations list to the files that import it. Add the word to one in `{file}`, as in `export {error.expected.getD (error.actual.getD "name")};`, or use a word it exports.")
     | "firth.name.import-not-found" =>
+        let target := error.files.head?.getD (error.actual.getD "")
+        if Firth.Elaborator.inLibrary target then
+          (s!"The standard library has no file `{target}`.",
+            libraryHint (error.files.drop 1) ++
+              if (error.actual.map Firth.Elaborator.inLibrary).getD false then ""
+              else " A relative path in a library file names another file of the library.")
+        else
         let resolved := error.files.head?.map (s!" It names `{·}` from the source root, and") |>.getD ""
         (s!"No file of the program is at the import path {actual}.{resolved} no such file was found.",
           "An import path is relative to the directory of the file that imports it, with `/` between directories and `..` for the directory above. Check the path and the file's name.")
+    | "firth.name.import-library" =>
+        let path := error.files.head?.getD "std:<path>.firth"
+        (if (error.actual.map Firth.Elaborator.inLibrary).getD false then
+            s!"{actual} is a second name, through a link inside the standard library, of its file `{path}`."
+          else s!"{actual} is a file of the standard library, which a program imports by its `std:` name.",
+          s!"Write `import \"{path}\";`. The same file under two names would be two files, each defining its words.")
     | "firth.name.import-path" =>
+        let written := error.actual.getD ""
+        if Firth.Elaborator.inLibrary written then
+          (s!"{actual} is not the name of a standard library file.",
+            "After `std:` comes the file's path from the library's own directory, as in `import \"std:core.firth\";`: no `/` at the start, and no `..` that leaves the library." ++
+              (if error.files.isEmpty then "" else " " ++ libraryHint error.files))
+        else if written.contains ':' then
+          (s!"{actual} is not an import path: the only prefix is `std:`, in lower case.",
+            "Write `import \"std:core.firth\";` for a file of the standard library, and a path relative to the importing file's directory, as in `import \"lib/core.firth\";`, for one of your own.")
+        else
         (s!"{actual} is not an import path.",
-          "An import path is relative to the directory of the file that imports it, as in `import \"lib/core.firth\";`. It separates directories with `/`, uses only letters, digits, `.`, `_` and `-` in each part, ends in a `.firth` file name, and stays inside the source root: `..` cannot climb above it. If the file is above the root, which is the directory of the file checked unless it is given, name a directory that holds both with `--root DIR`.")
+          "An import path is relative to the directory of the file that imports it, as in `import \"lib/core.firth\";`. It separates directories with `/`, uses only letters, digits, `.`, `_` and `-` in each part, ends in a `.firth` file name, and stays inside the source root: `..` cannot climb above it. If the file is above the root, which is the directory of the file checked unless it is given, name a directory that holds both with `--root DIR`. A file of the standard library is imported by its name there, as in `import \"std:core.firth\";`, and imports only files of the library.")
     | "firth.name.duplicate-import" =>
         let target := (error.files.head?.map (s!"`{·}`")).getD actual
         (s!"This file imports {target} more than once, here as {actual}.", "Delete all but one of the imports of that file.")
@@ -2076,10 +2113,12 @@ files it imports, transitively, from `files`. Each file is checked by
 `elaboratePipeline` against the words its direct imports export, and its
 diagnostics carry its own path. On success, every file's checked words in
 load order, the root last, with the instances of its generic words in their
-place (`monomorphise`), and those `instances` asks for besides. -/
+place (`monomorphise`), and those `instances` asks for besides. `library` is
+what the loader says of the standard library for the import errors. -/
 def elaborateSources (context : EmissionContext) (root : Firth.Elaborator.Source)
     (files : List Firth.Elaborator.Source) (config : Firth.Elaborator.PipelineConfig := {})
-    (instances : List (String × List Firth.Elaborator.StackEffect.AType × List Firth.Elaborator.StackEffect.AUsage) := []) :
+    (instances : List (String × List Firth.Elaborator.StackEffect.AType × List Firth.Elaborator.StackEffect.AUsage) := [])
+    (library : Firth.Elaborator.Library := {}) :
     Except (List Envelope) (List (Firth.Elaborator.Source × Firth.Elaborator.CheckedProgram)) :=
   let contextFor (source : Firth.Elaborator.Source) : EmissionContext :=
     if source.path == root.path then context else { context with source := .path source.path }
@@ -2089,7 +2128,7 @@ def elaborateSources (context : EmissionContext) (root : Firth.Elaborator.Source
     | .success program => .ok program
     | .failure diagnostics => .error diagnostics
   match Firth.Elaborator.elaborateProgram check (fun source error => parserEnvelope (contextFor source) error)
-      root files with
+      root files library with
   | .ok programs =>
       match Firth.Elaborator.monomorphise config.typingEnv programs instances with
       | .ok programs => .ok programs

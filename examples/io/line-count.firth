@@ -1,6 +1,6 @@
 \ Counts the lines of standard input:  firth run line-count.firth < notes.txt
 \ A last line with no newline at its end is a line too.
-import "decimal.firth";
+import "std:decimal.firth";
 
 : main
   (w:World^linear -- w:World^linear)
