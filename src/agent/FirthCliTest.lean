@@ -1247,6 +1247,9 @@ of library files, a relative path to one, and libraries that are not there. -/
 private def standardLibrary (counter : IO.Ref Nat) : IO Unit := do
   let root ← checkoutRoot
   let _ ← expectRun counter "test stdlib/decimal" ["test", "stdlib/decimal.firth"] 0
+  -- A warning in the library would be counted for every program that imports it.
+  let _ ← expectRun counter "check stdlib/decimal" ["check", "stdlib/decimal.firth"] 0
+    (stdout := some "stdlib/decimal.firth: ok (7 words checked and compiled, 0 warnings)\n")
   let away ← IO.FS.createTempDir
   try
   let away ← IO.FS.realPath away

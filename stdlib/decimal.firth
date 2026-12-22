@@ -46,20 +46,20 @@ vocab decimal {
   : unsigned
     (forall ρ; ρ t:Text i:Int stop:Int -- ρ value:Int number:Bool fits:Bool)
     locals { t i stop }
-    { i stop prim < [ t i stop 0 true digits ] [ 0 false true ] if };
+    { i stop prim < [ 0 true t i stop digits ] [ 0 false true ] if };
 
-  \ Once the value does not fit, the rest is still read, to see that it is
-  \ digits.
+  \ Goes on from `value` with the digits of `t` from `i` on. Once the value
+  \ does not fit, the rest is still read, to see that it is digits.
   : digits
-    (forall ρ; ρ t:Text i:Int stop:Int value:Int fits:Bool
+    (forall ρ; ρ value:Int fits:Bool t:Text i:Int stop:Int
       -- ρ value:Int number:Bool fits:Bool)
-    locals { t i stop value fits }
+    locals { t i stop }
     { i stop prim =
-      [ value true fits ]
+      [ true swap ]
       [ t i prim text.at '0' prim - locals { d }
         { d 0 prim >= d 9 prim <= prim and
-          [ t i 1 prim + stop value fits d append-digit digits ]
-          [ 0 false true ] if } ] if };
+          [ d append-digit t i 1 prim + stop digits ]
+          [ drop drop 0 false true ] if } ] if };
 
   \ `value * 10 - d`, or 0 and false. It fits when `value` is at least the
   \ least `Int` plus `d`, divided by 10 and rounded up; `prim div` rounds

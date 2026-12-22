@@ -26,7 +26,7 @@ import "tokens.firth";
   [ "calc: takes no arguments; it reads expressions from standard input\n"
     prim io.write-err 2 ] if;
 
-\ The lines from line `line-number` on, given the variables and the status so far.
+\ The lines from `line-number` on, given the variables and the status so far.
 : lines
   (forall ρ; ρ w:World^linear names:Text slots:Seq Int line-number:Int status:Int
     -- ρ w:World^linear status:Int)
