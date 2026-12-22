@@ -116,7 +116,8 @@ The work lands in five stages; this todo stays open until the last.
   cases on both VM executors. Left open by it:
   - `firth run` finds the bytes of an argument that is not UTF-8 in
     `/proc/self/cmdline`. A system without it, such as macOS, refuses such an
-    argument (64).
+    argument (64), and the campaign leaves those cases out of its real-host
+    comparison there.
   - The real host is compared on what a new directory can hold: no links,
     pipes, devices or full disks, which `tests_host_real.rs` covers in part.
 

@@ -225,8 +225,16 @@ class GenerationTests(unittest.TestCase):
             self.assertFalse(w.runs_on_the_real_host(case(S("write-file", s=b"secret"), status=True)))
             self.assertFalse(w.runs_on_the_real_host(case(S("read-file", s=b"/etc/passwd"), status=True)))
             self.assertFalse(w.runs_on_the_real_host(case(S("write-file", s=b".."), status=True)))
-            self.assertTrue(w.runs_on_the_real_host(case(S("out"), status=True, args=(b"\xff",))))
+            with patch.object(w, "COMMAND_LINE", Path(__file__)):  # any file that is there
+                self.assertTrue(w.runs_on_the_real_host(case(S("out"), status=True, args=(b"\xff",))))
             self.assertFalse(w.runs_on_the_real_host(case(S("out"), status=True, args=(b"a\x00",))))
+            # A system without /proc, where `firth run` refuses these two.
+            with patch.object(w, "COMMAND_LINE", Path("/no/such/file")):
+                for arg, runs in ((b"\xff", False), ("a\ufffd".encode(), False), ("é".encode(), True), (b"", True)):
+                    self.assertEqual(w.runs_on_the_real_host(case(S("out"), status=True, args=(arg,))), runs, arg)
+                self.assertEqual([w.runs_on_the_real_host(made) for made in w.fixed()], [True] * 5 + [False])
+            with patch.object(w, "COMMAND_LINE", Path(__file__)):
+                self.assertTrue(all(map(w.runs_on_the_real_host, w.fixed())))
             for written in ({"stdout": b"pre"}, {"stderr": b"pre"}):
                 self.assertFalse(w.runs_on_the_real_host(case(S("out"), status=True, **written)))
             # A file that the program never uses is written too.

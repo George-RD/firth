@@ -779,6 +779,10 @@ def plain_name(name: bytes) -> bool:
     return b"/" not in name and name not in (b".", b"..") and len(name) < 200
 
 
+# Where `firth run` finds the bytes of an argument that Lean cannot show it.
+COMMAND_LINE = Path("/proc/self/cmdline")
+
+
 def runs_on_the_real_host(case: Case) -> bool:
     """Whether a run in a new directory can be compared with the oracle."""
     expected = case.expected
@@ -790,6 +794,10 @@ def runs_on_the_real_host(case: Case) -> bool:
                for name, file in case.world.files.items())
     # No system passes a zero byte in an argument.
     passed = all(0 not in arg for arg in case.world.args)
+    # Without the command line `firth run` refuses an argument that is not
+    # UTF-8 or holds U+FFFD (docs/getting-started.md).
+    if not COMMAND_LINE.exists():
+        passed = passed and all("\ufffd" not in arg.decode("utf-8", "replace") for arg in case.world.args)
     # The names of the files too: a saved case may name one it never uses.
     names = expected.world.names | set(case.world.files)
     # `firth run` starts with nothing written.
