@@ -17,12 +17,9 @@ checks that this case fails.
 | --- | --- |
 | `calc.firth` | the program, the parser and evaluator, the messages |
 | `tokens.firth` | the tokens of a line |
-| `lib/table.firth` | a table from names to integers |
-| `lib/table-check.firth` | words that `table.cases.json` runs, not part of the program |
 
-Checked arithmetic, classes of bytes, and integers as text and back come from
-the standard library. `lib/table.firth` knows nothing of `calc` and has cases of
-its own: `firth test examples/tools/calc/lib/table.cases.json`.
+Checked arithmetic, classes of bytes, integers as text and back, and the map
+from names to values come from the standard library.
 
 ## Measured times
 

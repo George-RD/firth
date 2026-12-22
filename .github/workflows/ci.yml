@@ -277,11 +277,6 @@ jobs:
         run: |
           lake build firth
           (cd src/runtime/vm && cargo build --release --locked)
-      - name: Run the cases of calc's library words
-        run: |
-          for cases in table; do
-            .lake/build/bin/firth test "examples/tools/calc/lib/$cases.cases.json"
-          done
       - name: Run the cases of calc
         run: .lake/build/bin/firth test examples/tools/calc/calc.cases.json
       - name: Check that a planted wrong expected value fails
