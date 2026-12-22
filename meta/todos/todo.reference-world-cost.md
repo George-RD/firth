@@ -74,7 +74,7 @@ Found by the automated review of PR #280. `todo.world-io`,
 - A trace event shows a `World` as `{"kind":"world"}` and a quotation as
   `{"kind":"quotation"}`, and has no `program`. That is also the reference half of
   `todo.reference-trace-residual-program`.
-- A program that copies its input with one write a line
+- A program that copies its input with one write per line
   (`src/agent/cli-fixtures/many-writes.firth`), run by `firth test` as a `world`
   case on 10,000 lines of 20 bytes with an expectation made without Firth, takes
   0.9 s. On main at ba250d8 it took 69.8 s with the same VM and container (load 9

@@ -38,8 +38,9 @@ private def dictionaryRequest (program body : String) : String :=
     ("\"dictionary\":{\"w\":{\"checking_state\":\"checked\",\"proof_state\":\"available\",\"program\":" ++
       body ++ "}}")
 
-/-- 10,000 writes of 20 bytes to each stream take under a second. When a write
-copied all the output before it, they took several. -/
+/-- 10,000 writes of 20 bytes to each stream: 24 ms when this was written, and 38
+seconds when a write copied all the output before it. The limit leaves room for
+a busy machine and still tells the two apart. -/
 private def outputCost : IO Unit := do
   let line := "a line of 20 bytes.\n".toUTF8.toList
   let writes (delta : Firth.Interpreter.Stack → Option Firth.Interpreter.Stack)
@@ -50,13 +51,13 @@ private def outputCost : IO Unit := do
       [.world { stdin := [], args := [], files := [], stdout := .ofBytes [], stderr := .ofBytes [] }]
         >>= writes Firth.Interpreter.ioWriteErrDelta
     | fail "a write did not leave the World"
+  let elapsed := (← IO.monoMsNow) - before
+  if elapsed ≥ 5000 then fail s!"10,000 writes to each stream took {elapsed} ms"
   let expected := String.join (List.replicate 10000 "a line of 20 bytes.\n")
   let state := (Firth.Agent.worldJson world)
   if state != Lean.Json.mkObj [("args", .arr #[]), ("files", .arr #[]), ("stdin", .str ""),
       ("stdout", .str expected), ("stderr", .str expected)] then
     fail "the bytes written are not the ones observed"
-  let elapsed := (← IO.monoMsNow) - before
-  if elapsed ≥ 1000 then fail s!"10,000 writes to each stream took {elapsed} ms"
 
 def main : IO Unit := do
   expectContains "literal execution" (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":7}}]")
