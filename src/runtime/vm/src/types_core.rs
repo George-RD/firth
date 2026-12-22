@@ -1,5 +1,9 @@
 pub const FORMAT_VERSION: u16 = 1;
-pub const GAMMA_VERSION: u64 = 10;
+pub const GAMMA_VERSION: u64 = 12;
+/// The registry tag of an opaque linear value. No primitive takes or makes
+/// one: it is the value the rules for linear values other than the `World`
+/// are stated and tested with.
+pub const LINEAR_TAG: u64 = 1;
 /// The registry tag of a `Seq Int` value: each element as eight little-endian
 /// bytes of a two's-complement 64-bit integer.
 pub const SEQ_INT_TAG: u64 = 2;
@@ -48,7 +52,8 @@ pub enum Value {
         tag: u64,
         bytes: Vec<u8>,
     },
-    /// Administrative World capture. It is never reported as a language value.
+    /// The `World`, which carries nothing here: its state is the host's.
+    /// Only `execute_world` and `execute_production_world` put one on a stack.
     World,
 }
 
@@ -141,6 +146,7 @@ pub struct Image {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FixtureCase {
     pub name: String,
+    /// `World` alone for a program row.
     pub initial_stack: Vec<Value>,
     pub image: Image,
     pub outcome: String,
@@ -148,6 +154,8 @@ pub struct FixtureCase {
     pub lean_cost: u64,
     pub residual_frames: String,
     pub target_cost: u64,
+    /// The world a program row starts from and the one it leaves.
+    pub worlds: Option<(WorldState, WorldState)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,7 +197,19 @@ pub enum VmError {
     AllocationFailure,
     PrimitiveFault,
     StackFault,
-    WorldFault,
+    /// A `World` in an image or in a caller's initial stack. Its state is the
+    /// host's, so neither can state one.
+    WorldValue,
+    /// The host could not carry out an effect. The reference has no such
+    /// outcome. The effect may have been carried out in part and is not
+    /// undone.
+    HostError(HostError),
+}
+
+impl From<HostError> for VmError {
+    fn from(error: HostError) -> Self {
+        Self::HostError(error)
+    }
 }
 
 impl VmError {
@@ -216,6 +236,7 @@ impl VmError {
             | Self::InvalidDigest
             | Self::InvalidCaptureBitmap
             | Self::InvalidCaptureIndex(_)
+            | Self::WorldValue
             | Self::TrailingBytes => "malformed-instruction",
             Self::FuelExhausted => "fuel-exhausted",
             Self::UnknownWord(_) => "unknown-word",
@@ -223,7 +244,8 @@ impl VmError {
             Self::TypeFault => "type-fault",
             Self::ResourceFault => "resource-fault",
             Self::AllocationFailure | Self::CallDepthExceeded => "resource-fault",
-            Self::PrimitiveFault | Self::WorldFault => "primitive-fault",
+            Self::PrimitiveFault => "primitive-fault",
+            Self::HostError(_) => "host-error",
             Self::StackFault => "stack-fault",
             Self::DuplicateWord | Self::UnsortedWords | Self::UnsupportedOperation(_) => {
                 "malformed-instruction"
@@ -235,6 +257,9 @@ impl VmError {
         match self {
             Self::AllocationFailure => "allocation-failure",
             Self::CallDepthExceeded => "call-depth-exceeded",
+            Self::HostError(HostError::Io) => "io",
+            Self::HostError(HostError::OutputClosed) => "output-closed",
+            Self::HostError(HostError::Allocation) => "allocation",
             _ => "",
         }
     }
@@ -253,7 +278,9 @@ pub struct Trap {
     pub error: VmError,
     pub location: Option<TrapLocation>,
     pub stack: Vec<Value>,
-    pub world: WorldState,
+    /// How many times the run called the host. Zero means that it had no
+    /// effect.
+    pub io_ops: u64,
     pub cost: CostReport,
     pub trace: Vec<TraceEvent>,
     pub frames: Vec<FrameTrace>,
@@ -300,33 +327,9 @@ pub struct ExecutionReport {
     pub stack: Vec<Value>,
     pub cost: CostReport,
     pub trace: Vec<TraceEvent>,
-    pub world: WorldState,
+    /// How many times the run called the host.
+    pub io_ops: u64,
     pub frames: Vec<FrameTrace>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorldState {
-    observation: Vec<u8>,
-    active: bool,
-}
-
-impl WorldState {
-    pub fn new() -> Self {
-        Self {
-            observation: vec![0],
-            active: false,
-        }
-    }
-
-    pub fn observation(&self) -> &[u8] {
-        &self.observation
-    }
-}
-
-impl Default for WorldState {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 /// One pre-step observation: the stack and frames before the instruction at
@@ -344,7 +347,8 @@ pub struct TraceEvent {
     pub kernel_cost: u64,
     pub format_version: u16,
     pub gamma_version: u64,
-    pub world_observation: Vec<u8>,
+    /// Calls of the host before this instruction.
+    pub io_ops: u64,
     pub frames: Vec<FrameTrace>,
 }
 
@@ -406,7 +410,6 @@ pub const VM_ADMISSION: AdmissionLabel = AdmissionLabel {
 
 pub struct PrimitiveContext<'a> {
     stack: &'a mut Vec<Slot>,
-    world: &'a mut WorldState,
 }
 
 impl PrimitiveContext<'_> {
@@ -449,34 +452,17 @@ impl PrimitiveContext<'_> {
             .push(Slot::Value(Value::PrimitiveValue { tag, bytes }));
         Ok(())
     }
-
-    pub fn make_world(&mut self) -> Result<(), VmError> {
-        if self.world.active {
-            return Err(VmError::WorldFault);
-        }
-        reserve(self.stack, 1)?;
-        self.world.active = true;
-        self.stack.push(Slot::WorldMarker);
-        Ok(())
-    }
-
-    pub fn consume_world(&mut self) -> Result<(), VmError> {
-        match self.stack.pop().ok_or(VmError::StackFault)? {
-            Slot::WorldMarker => {
-                if !self.world.active {
-                    return Err(VmError::WorldFault);
-                }
-                reserve(&mut self.world.observation, 1)?;
-                self.world.active = false;
-                self.world.observation.push(1);
-                Ok(())
-            }
-            Slot::Value(_) => Err(VmError::TypeFault),
-        }
-    }
 }
 
 pub type PrimitiveHandler = for<'a> fn(&mut PrimitiveContext<'a>) -> Result<(), VmError>;
+
+/// How a primitive runs: a function on its operands alone, or one call of
+/// the host (`run_io`). A handler has no way to reach the host.
+#[derive(Clone, Copy)]
+pub enum PrimitiveBody {
+    Pure(PrimitiveHandler),
+    Io(IoOp),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrimitiveType {
@@ -504,10 +490,9 @@ pub struct PrimitiveSignature {
 pub struct PrimitiveDefinition {
     pub name: &'static str,
     pub cost: u64,
-    pub handler: PrimitiveHandler,
+    pub body: PrimitiveBody,
     pub input: &'static [Usage],
     pub output: &'static [Usage],
-    pub world: bool,
     pub value_tags: &'static [(u64, Usage)],
 }
 
@@ -606,13 +591,49 @@ impl PrimitiveDefinition {
                 ],
                 output: &[PrimitiveType::BoolSeq],
             },
-            "makeWorld" => PrimitiveSignature {
-                input: &[],
+            "ioReadLine" => PrimitiveSignature {
+                input: &[PrimitiveType::World],
+                output: &[
+                    PrimitiveType::World,
+                    PrimitiveType::Text,
+                    PrimitiveType::Bool,
+                ],
+            },
+            "ioReadAll" => PrimitiveSignature {
+                input: &[PrimitiveType::World],
+                output: &[PrimitiveType::World, PrimitiveType::Text],
+            },
+            "ioWriteOut" | "ioWriteErr" => PrimitiveSignature {
+                input: &[PrimitiveType::World, PrimitiveType::Text],
                 output: &[PrimitiveType::World],
             },
-            "consumeWorld" => PrimitiveSignature {
+            "ioArgCount" => PrimitiveSignature {
                 input: &[PrimitiveType::World],
-                output: &[],
+                output: &[PrimitiveType::World, PrimitiveType::Int],
+            },
+            "ioArg" => PrimitiveSignature {
+                input: &[PrimitiveType::World, PrimitiveType::Int],
+                output: &[
+                    PrimitiveType::World,
+                    PrimitiveType::Text,
+                    PrimitiveType::Bool,
+                ],
+            },
+            "ioReadFile" => PrimitiveSignature {
+                input: &[PrimitiveType::World, PrimitiveType::Text],
+                output: &[
+                    PrimitiveType::World,
+                    PrimitiveType::Text,
+                    PrimitiveType::Bool,
+                ],
+            },
+            "ioWriteFile" => PrimitiveSignature {
+                input: &[
+                    PrimitiveType::World,
+                    PrimitiveType::Text,
+                    PrimitiveType::Text,
+                ],
+                output: &[PrimitiveType::World, PrimitiveType::Bool],
             },
             _ => PrimitiveSignature {
                 input: &[],
@@ -626,13 +647,22 @@ impl PrimitiveDefinition {
 pub struct PrimitiveRegistry {
     pub version: u64,
     pub definitions: Vec<PrimitiveDefinition>,
+    /// Tags of values that no primitive makes or takes. An image or a
+    /// starting stack may still hold one, so the registry gives its usage.
+    pub opaque_tags: &'static [(u64, Usage)],
 }
 
 impl PrimitiveRegistry {
-    fn value_usage(&self, tag: u64) -> Option<Usage> {
+    /// Every value tag of the registry, with its usage.
+    fn value_tags(&self) -> impl Iterator<Item = &'static (u64, Usage)> + '_ {
         self.definitions
             .iter()
             .flat_map(|definition| definition.value_tags)
+            .chain(self.opaque_tags)
+    }
+
+    fn value_usage(&self, tag: u64) -> Option<Usage> {
+        self.value_tags()
             .find(|(value_tag, _)| *value_tag == tag)
             .map(|(_, usage)| *usage)
     }

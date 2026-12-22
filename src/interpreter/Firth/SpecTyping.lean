@@ -42,7 +42,7 @@ make them agree.
    value and a World value. `valueTyping_iff` states §4's value typing one
    form at a time and proves that `ValueTyping` is exactly that. The World
    rule is the erratum of `dec.kernel-world-values`: without it a step of
-   `prim makeWorld` leaves a typed configuration for an untyped one
+   a primitive that yields a World leaves a typed configuration for an untyped one
    (`oldValueRules_break_preservation`, `FirthSpecTypingTest.lean`).
 
 4. **The stack type a step keeps.** §6 asks preservation for "an appropriately

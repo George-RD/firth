@@ -68,10 +68,10 @@ ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "tools" / "loop" / "mvp_agent_manifest.toml"
 
 LANGUAGE_VERSION = "0.1"
-GAMMA_VERSION = "0.10"
+GAMMA_VERSION = "0.12"
 TARGET_VERSION = "0.1"
 IMAGE_FORMAT_VERSION = 1
-TARGET_GAMMA_VERSION = 10
+TARGET_GAMMA_VERSION = 12
 # The VM adapter refuses a larger budget (`firth_vm::MAX_FUEL`), so every
 # caller of this module shares one bound. `FUEL` is the default budget.
 MAX_FUEL = 1_000_000
@@ -98,7 +98,7 @@ ADAPTER_CONTRACT = {
     "compile": ("firth.compile.v1", "firth.checked-kernel.v1", "firth.target-program.v1"),
     "reference_run": ("firth.reference-run.v1", "firth.reference-execution.v1",
                       "firth.observation.v1"),
-    "vm_run": ("firth.vm-run.v1", "firth.vm-execution.v1", "firth.observation.v1"),
+    "vm_run": ("firth.vm-run.v2", "firth.vm-execution.v1", "firth.observation.v1"),
 }
 
 # The comparison `compare` implements, keyed as the manifest's `[comparison]`
@@ -503,17 +503,12 @@ def validate_portable_stack(stack: Any, label: str) -> None:
 
 
 def validate_pure_world(reference: Any, target: Any, name: str) -> None:
-    """Check pure-world schemas without equating False or 0.0 with byte 0."""
-    reference_is_pure = (
-        isinstance(reference, dict) and set(reference) == {"ids"}
-        and isinstance(reference["ids"], list) and not reference["ids"]
-    )
-    target_is_pure = (
-        isinstance(target, dict) and set(target) == {"bytes"}
-        and isinstance(target["bytes"], list) and len(target["bytes"]) == 1
-        and type(target["bytes"][0]) is int and target["bytes"][0] == 0
-    )
-    if not reference_is_pure or not target_is_pure:
+    """Both runs had no world: each host lists no world state."""
+    def is_pure(world: Any) -> bool:
+        return (isinstance(world, dict) and set(world) == {"states"}
+                and isinstance(world["states"], list) and not world["states"])
+
+    if not is_pure(reference) or not is_pure(target):
         fail(f"{name}: effectful or malformed world observations are not supported by the portable comparison")
 
 

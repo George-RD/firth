@@ -447,7 +447,8 @@ Other existing stack-checker paths retain their established codes, including
 `firth.type.primitive-input-mismatch`, and `firth.type.invalid-signature`.
 Name and provenance failures remain owned by the surface and agent contracts.
 
-Repeated callbacks and ordinary linear filtering use
+A linear callback given for an input that may be used many times uses
+`firth.linearity.callback-captures-linear`, and ordinary linear filtering uses
 `firth.linearity.usage-mismatch`. Local quotation polymorphism uses
 `firth.type.stack-mismatch`. Refinement diagnostics are the codes in the
 predicate specification. When several diagnostics exist, order them using the
@@ -527,8 +528,9 @@ fails with `firth.linearity.usage-mismatch`, even though the effects match. Two
 branches with different effects fail with `firth.type.branch-mismatch`.
 
 A callback with a linear quotation type passed to `map`, `filter`, or `fold`
-fails with `firth.linearity.callback-captures-linear`. A linear element type passed to
-ordinary `filter` fails with the same code because rejection would discard it.
+fails with `firth.linearity.callback-captures-linear`. A linear element type
+passed to ordinary `filter` fails with `firth.linearity.usage-mismatch`,
+because rejection would discard it.
 
 ### 6.4 Refinement cases
 
@@ -569,7 +571,10 @@ The v0.1 mechanisation must establish at least the following without `sorry` or
    `many` quotation contains no owned linear value.
 7. Over every finite execution trace, no linear value is duplicated, silently
    discarded, or consumed by two distinct events. Exact-once consumption is
-   proved only with termination and an empty linear residue premise.
+   proved only under one of two premises: the run terminates with an empty
+   linear residue, or exactly one linear value is live at the end, the `World`
+   the run hands back. Under the second it is proved for every other linear
+   value (`dec.world-primitives`).
 8. Refinement attachment and erasure preserve the inferred erased effect and
    kernel atom stream. Predicate obligations are stable under canonical
    serialisation and deterministic normalisation.

@@ -386,7 +386,7 @@ def run (options : Options) : CliM UInt32 := do
   let observation ← tool (runVm vm (vmProductionRequest compiled stack fuel "run") "run")
   tool (expectProduction observation)
   let finalStack := (member observation "stack").getD (.arr #[])
-  if let .error error := validatePureWorld (Json.mkObj [("ids", .arr #[])])
+  if let .error error := validatePureWorld (Json.mkObj [("states", .arr #[])])
       ((member observation "world_observation").getD .null) s!"`{entry}`" then
     stop exitToolFailure s!"firth-vm: {error}"
   match member observation "status" with

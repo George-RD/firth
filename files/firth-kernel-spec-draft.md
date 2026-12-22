@@ -34,7 +34,7 @@ Program   p ::= ε | a p          sequences; ε is the empty program
 
 Value     v ::= c                literal constant
              | ⟦p⟧               quotation value
-             | world n           World value, n a natural number
+             | world s           World value, s a state of the outside (§3)
 
 Stack     V ::= · | V v          bottom to top
 
@@ -47,10 +47,11 @@ The kernel atoms are minimal for v0.1: `dup` and `drop` are structural rules,
 words provide recursion, and `prim π` supplies the operations declared by
 `Γ`.
 
-A `world n` value is a token of the linear base type `World` (§7); `n`
-is a label that typing ignores. No atom written in source makes one: it is on
-the stack at the start, or `δ_π` of a primitive returns it. This is the
-erratum of `dec.kernel-world-values`. Every other base type of the reference `Γ` (§3) is
+A `world s` value is a token of the linear base type `World` (§7) and carries
+the state `s` of the outside, which typing ignores. No atom written in source
+makes one: it is on the stack at the start, or `δ_π` of a primitive returns
+it. This is the erratum of `dec.kernel-world-values`, as `dec.world-primitives`
+amends it. Every other base type of the reference `Γ` (§3) is
 `many`, and its values are constants `c`.
 
 `pick n` and `roll n` (added 2026-09-27) are the one exception, and are kept
@@ -115,6 +116,33 @@ re-proved for the new `Γ`. Checking the sequence lengths in `int64Gamma`
 likewise changed `Γ` only; progress and preservation are re-proved for it
 (`RegistryProgress.lean`).
 
+A `World` value carries the state of the outside it stands for: the standard
+input not yet read, the program's arguments, the files, and every byte
+written to standard output and standard error. A file has a name, contents
+(or none, when it cannot be read) and whether it may be written. A name is
+a non-empty byte sequence with no zero byte, and the files are a finite map
+from names. `Γ` also has the I/O primitives, whose results are fixed
+functions of that state (`Firth/World.lean`,
+`dec.real-software-direction` section 4). Each takes the `World` beneath its
+arguments and returns it beneath its results:
+
+| Primitive | Type | Result |
+|---|---|---|
+| `ioReadLine` | `World → World Text Bool` | The unread input up to and including its first `\n` (byte 10), or all of it if there is none, taken from the input. The flag is `false` only when no input was left, and the text is then empty. |
+| `ioReadAll` | `World → World Text` | All the unread input, taken from it. |
+| `ioWriteOut` | `World Text → World` | The bytes are added to the end of standard output. |
+| `ioWriteErr` | `World Text → World` | The same for standard error. |
+| `ioArgCount` | `World → World Int` | The number of arguments. Partial: no successor at 2^63 or more. |
+| `ioArg` | `World Int → World Text Bool` | The argument at that index, from 0. The flag is `false`, and the text empty, when there is none. |
+| `ioReadFile` | `World Text → World Text Bool` | The contents of the file of that name. The flag is `false`, and the text empty, when the name is not valid, is not there or cannot be read. |
+| `ioWriteFile` | `World Text Text → World Bool` | Given a name and then contents, replaces the whole contents, or adds the file. When the name is not valid or the file cannot be written, the flag is `false` and the `World` is unchanged. |
+
+No byte is decoded or translated: `\r` is an ordinary byte. No primitive of
+the reference `Γ` makes or discards a `World`; a run of a well-typed program
+has the one its caller put on the starting stack, and no other
+(`dec.world-primitives`). These are the kernel's
+names. No source program can write them yet (`todo.world-io`).
+
 Rows are rest-of-stack rows. Quantification is prenex only: row variables are
 bound at word signatures, never inside types. Higher-rank stack polymorphism,
 subtyping, and overloading are outside v0.1 to keep inference decidable.
@@ -148,8 +176,9 @@ capturing a linear stack value is `linear`. The meet is
 This is a kernel invariant: no linear value is introduced by a replayable
 literal. Linear values arise from word inputs already on the stack, from any
 primitive signature that yields a linear result, and from capture of an
-already-linear stack value by `quote`. World threading is one example of an
-effectful primitive that can yield a linear value, not the sole source.
+already-linear stack value by `quote`. The I/O primitives, which return the
+`World` they were given, are one example of a primitive that yields a linear
+value, not the sole source.
 
 `dup` and `drop` require `many`; there is no implicit `linear` to `many`
 coercion. A linear value may be moved, consumed by a primitive, buried by
@@ -247,7 +276,7 @@ result. `quote` transfers the top value without copying it.
 
 Value typing has one rule for each form of value in §2. It assigns
 `Γ;D ⊢ᵥ c : ι^many` when `c : ι^many ∈ Γ`, assigns
-`Γ;D ⊢ᵥ world n : World^linear` for every `n` (`dec.kernel-world-values`), and
+`Γ;D ⊢ᵥ world s : World^linear` for every `s` (`dec.kernel-world-values`), and
 assigns a quotation value its stored program effect and usage: `⟦q⟧` has the
 type `[Σ₁ → Σ₂]^u` when `Γ;D ⊢ q : Σ₁ → Σ₂` and the usage `u` it stores is
 `quotationUsage(q, C(q))` (`dec.kernel-quotation-usage`). S-QUOT and S-QUOTE
@@ -317,7 +346,7 @@ Small-step execution is over configurations `⟨V ∣ p⟩`. The administrative 
 
 `call` and `w` unfold by program concatenation. There is no return stack, so
 the semantics is a pure rewrite system. Effectful primitives thread the
-linear `World` value, `world n` (§2). `S-LIT` can therefore only push a many
+linear `World` value, `world s` (§2). `S-LIT` can therefore only push a many
 literal; it never introduces a linear resource. Terminal configurations are `⟨V ∣ ε⟩`. Under a
 `Γ` and `D` that meet the literal, primitive-signature and dictionary
 well-formedness conditions of §4, every other well-typed configuration can
@@ -346,9 +375,12 @@ Lean mechanisation targets zero admitted proofs (S1):
    events. Divergence may leave a linear value live indefinitely.
 5. **Conditional exact-once.** Exact-once consumption is proved only for an
    execution with an explicit termination premise and a terminal configuration
-   with empty linear residue. A terminating trace that leaves a linear value on
-   the terminal stack is a linearity failure, even though divergence may leave
-   a value live indefinitely.
+   with empty linear residue, or with one linear value left, the `World` the
+   run hands back (`dec.world-primitives`). In the second case every other
+   linear value was consumed exactly once and the `World` was not consumed. A
+   terminating trace that leaves any other linear value on the terminal stack
+   is a linearity failure, even though divergence may leave a value live
+   indefinitely.
 6. **Cost invariance.** Cost is well-defined and compositional over `SEQ`
    under the parameterised table in §8.
 
@@ -356,8 +388,12 @@ Lean mechanisation targets zero admitted proofs (S1):
 
 Effects are represented by the linear base type `World` in `Γ`. An effectful
 primitive has a signature `Σ · World^linear · args → Σ · World^linear · results`.
-The single ordered World thread is normative for v0.1. Pure programs do not
-mention `World`; the token compiles to nothing. The kernel does not define
+The single ordered World thread is normative for v0.1. The `World` value
+carries the state of the outside (§3), so an effectful primitive is a
+deterministic function on the stack like any other and the reduction relation
+has no separate notion of effect. Pure programs do not mention `World`. In the
+target encoding and on the VM the token is a marker with no payload; the state
+it stands for is the host's. The kernel does not define
 observational refinement for effectful word replacement. That question remains
 the registered proposed gap
 `dec.gap-firth-runtime-patch-should-effectful-verified-patch-compatibility-use-an`.
@@ -370,8 +406,8 @@ is the sum of its step costs. Targets instantiate `κ`; concrete target values
 belong to the VM target specification. The kernel guarantees determinism and
 compositionality of cost, not a target-specific bound. `κ(π)` is one number
 per primitive, so it counts steps, not the bytes a step touches: in the
-reference table every text primitive costs 1, whatever the length of its
-operands (`todo.bulk-primitive-cost`).
+reference table every text and I/O primitive costs 1, whatever the length of
+its operands or the bytes it reads or writes (`todo.bulk-primitive-cost`).
 
 ### 9. Dictionary and Patch Layering
 

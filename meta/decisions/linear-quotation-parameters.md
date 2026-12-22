@@ -53,7 +53,8 @@ quotation that captured the world and one that captured nothing.
   branches use it.
 - An output declared `^linear` is `linear` at every call, so a word cannot
   return a `^linear` parameter (`todo.linear-quotation-outputs`).
-- Every linear argument is, for now, a quotation that captured the world. The
+- Every linear argument is, for now, a quotation that captured a linear value,
+  such as the world. The
   compiler's proof (`compileWords_correct`) does not cover a program that
   captures a linear value until `todo.compiler-linear-captures`, so a linear
   instance runs only outside that theorem.

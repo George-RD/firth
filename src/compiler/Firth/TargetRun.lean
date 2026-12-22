@@ -3,7 +3,7 @@ import agent.Firth.Agent.JsonMembers
 import compiler.Firth.TargetSemantics
 
 /-!
-The Lean target runner: a `firth.vm-run.v1` request in, the fields of the
+The Lean target runner: a `firth.vm-run.v2` request in, the fields of the
 VM's `firth.observation.v1` response that the two hosts are compared on out,
 computed by `TargetSemantics.execute` instead of by the Rust VM.
 
@@ -13,7 +13,10 @@ The request is the one `firth-vm vm-run` reads (`adapter_request.rs`): the
 strictness: an unknown or missing member, a wrong type, an integer outside
 `i64`, a malformed or non-lowercase hex string, a body digest that is not the
 canonical one, a quotation breaking the target bounds, a duplicate word name
-and a missing entry word are refused with an error, never guessed at.
+and a missing entry word are refused with an error, never guessed at. Two
+optional members of that request are refused as unknown too: `world`, since
+the target semantics has no I/O primitives yet (`todo.world-io`, IO-3), and
+`executor`, which chooses between the VM's own executors.
 
 The response keeps the VM's member names and value shapes for `request_id`,
 `status`, `stack`, `cost`, `trap` and `trap_subcode`. The VM's `cost` reports
@@ -35,10 +38,10 @@ open Firth.Compiler.Target
 open Firth.Compiler.TargetSemantics
 
 /-- The `gamma_version` the request states, as the VM's adapter checks it. -/
-def gammaVersion : String := "0.10"
+def gammaVersion : String := "0.12"
 
 /-- The target registry version (`GAMMA_VERSION` in the VM). -/
-def targetGammaVersion : Nat := 10
+def targetGammaVersion : Nat := 12
 
 /-- The frozen target image format version. -/
 def formatVersion : Nat := 1
@@ -298,7 +301,7 @@ structure Request where
   stack : List Value
   fuel : Nat
 
-/-- Decodes a `firth.vm-run.v1` request as the VM's adapter does. -/
+/-- Decodes a `firth.vm-run.v2` request as the VM's adapter does. -/
 def decodeRequest (json : Json) : Except String Request := do
   let values ← object "request" json
     ["request_id", "target_program", "initial_stack", "image", "gamma_version", "fuel"]

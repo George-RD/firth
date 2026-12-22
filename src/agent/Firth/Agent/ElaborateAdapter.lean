@@ -1,6 +1,7 @@
 import Lean.Data.Json
 import agent.Firth.Agent.ElaboratorDiagnostics
 import agent.Firth.Agent.JsonMembers
+import agent.Firth.Agent.WorldJson
 import compiler.Firth.Digest
 
 /-!
@@ -37,7 +38,7 @@ open Firth.Elaborator.StackEffect
 def languageVersion : String := "0.1"
 
 /-- The `Gamma` version this adapter speaks. -/
-def gammaVersion : String := "0.10"
+def gammaVersion : String := "0.12"
 
 private def err (message : String) : Except String α := .error message
 
@@ -336,7 +337,7 @@ mutual
     | .quotation body usage =>
         obj [("kind", quote "quotation"), ("body", programJson body),
              ("usage", quote (match usage with | .many => "many" | .linear => "linear"))]
-    | .world id => obj [("kind", quote "world"), ("id", number id)]
+    | .world state => obj [("kind", quote "world"), ("state", (Firth.Agent.worldJson state).compress)]
 
 end
 

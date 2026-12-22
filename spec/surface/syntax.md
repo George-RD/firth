@@ -428,8 +428,8 @@ both sides, or on neither (`firth.syntax.misplaced-quotation-row`,
 An input quotation type must name its row when the word binds two or more rows
 (`firth.syntax.ambiguous-quotation-row`).
 
-Every row variable must be explicitly bound by the prenex `forall` clause. A
-row variable is written as a stack item by itself, for example
+Every row variable that is written must be bound by the prenex `forall`
+clause. A row variable is written as a stack item by itself, for example
 `(forall ρ; ρ -- ρ x:Int^many)`. The semicolon terminates the prenex binder;
 row variables are bound there and nowhere inside a type, and one used in a
 quotation type is bound there too. A signature with no
@@ -580,7 +580,8 @@ step lacks inputs, so the pair is exact. `quote` gives `(0, 1)`; `compose`
 combines the two pairs; `if` uses its branches' common effect. `call`, `dip`
 and `if` then move `S` by that effect, and fail when `S` holds fewer values
 than it takes rather than truncating. A quotation whose effect is not known
-(one passed in, or produced by a word) leaves `S` inexact from there on: a
+(`[ call ]`, or one chosen by an `if` whose
+branches leave quotations of different effects) leaves `S` inexact from there on: a
 later select or cleanup of a local fails with
 `firth.elaboration.untracked-local` rather than guess where the local is.
 

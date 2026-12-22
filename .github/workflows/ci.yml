@@ -149,9 +149,12 @@ jobs:
       - name: Compare locals erasure against direct locals semantics
         run: python3 src/diffharness/check_locals_erasure.py --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-locals 2>&1 | tee /tmp/language-locals.log
       - name: Compare words that take quotations against direct semantics
-        run: python3 src/diffharness/check_locals_erasure.py --callbacks --seed 0 --seed 1 --cases 100 --artifacts /tmp/firth-callbacks 2>&1 | tee /tmp/language-callbacks.log
+        run: python3 src/diffharness/check_locals_erasure.py --callbacks --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-callbacks 2>&1 | tee /tmp/language-callbacks.log
       - name: Check that the comparison reports a planted bug
-        run: python3 src/diffharness/check_locals_erasure.py --callbacks --planted-bug --seed 0 --cases 30
+        run: |
+          for helper in once later; do
+            python3 src/diffharness/check_locals_erasure.py --callbacks --planted-bug "$helper" --seed 0 --cases 30
+          done
       - name: Execute the seeded differential source campaign
         run: python3 src/diffharness/harness.py run --seed 0 --seed 1 --seed 20260909 --cases 24 --artifacts /tmp/firth-differential 2>&1 | tee /tmp/language-differential.log
       - name: Replay and shrink a real explicitly exhausted case
@@ -167,6 +170,8 @@ jobs:
           path: |
             /tmp/language-*.log
             /tmp/firth-differential
+            /tmp/firth-locals
+            /tmp/firth-callbacks
             /tmp/firth-ingress-*
           retention-days: 7
           if-no-files-found: ignore

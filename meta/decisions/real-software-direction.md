@@ -157,6 +157,10 @@ it said so. Those are what a parser, a tree or a list of names need.
   cannot express the operation, so `map`, `fold`, `sort`, searching and
   parsing a number are library words. The primitives `Γ` already has stay
   (section 10).
+
+  > **Amended on 21 December 2026** by `dec.world-primitives`: `makeWorld`
+  > and `consumeWorld` are removed. The other primitives stay.
+
 - Structural equality is a primitive on every data type.
 
 ### 3. The kernel: atoms and rules stay, typing is repaired

@@ -26,9 +26,9 @@ def literal(kind: str, value: object) -> dict:
 def observations() -> tuple[dict, dict]:
     shared = {"status": "success", "trap": None, "stack": [], "trace": []}
     reference = {**copy.deepcopy(shared), "cost": {"total": 0, "steps": 0},
-                 "world_observation": {"ids": []}}
+                 "world_observation": {"states": []}}
     target = {**copy.deepcopy(shared), "cost": {"total": 0, "kernel": 0, "steps": 0},
-              "world_observation": {"bytes": [0]}}
+              "world_observation": {"states": []}}
     return reference, target
 
 
@@ -117,20 +117,11 @@ class PortableObservationTests(unittest.TestCase):
                 with self.assertRaisesRegex(gate.GateError, "residual stack"):
                     gate.compare(reference, target, "mismatch")
 
-    def test_pure_world_sentinel_rejects_boolean_and_float_bytes(self) -> None:
-        for value in (False, 0.0):
-            reference, target = observations()
-            target["world_observation"] = {"bytes": [value]}
-            with self.subTest(value=value):
-                with self.assertRaisesRegex(gate.GateError, "world observation"):
-                    gate.compare(reference, target, "world-coercion")
-
     def test_world_schemas_and_effects_are_checked_on_each_side(self) -> None:
-        for index, values in (
-            (0, (None, [], {}, {"ids": None}, {"ids": [0]}, {"ids": [], "extra": 0})),
-            (1, (None, [], {}, {"bytes": None}, {"bytes": []}, {"bytes": [1]},
-                 {"bytes": [0, 0]}, {"bytes": ["0"]}, {"bytes": [0], "extra": 0})),
-        ):
+        # The VM's form before `firth.vm-run.v2`, `{"bytes": [0]}`, is refused.
+        values = (None, [], {}, {"states": None}, {"states": ()}, {"states": [0]},
+                  {"states": [], "extra": 0}, {"bytes": [0]})
+        for index in (0, 1):
             for value in values:
                 pair = observations()
                 pair[index]["world_observation"] = value

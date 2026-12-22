@@ -21,8 +21,8 @@ fn fuel_precedes_instruction_validation() {
 #[test]
 fn lean_reference_fixture_vectors_agree_through_the_conformance_boundary() {
     // The corpus is frozen apart from the eight text rows, one per text
-    // primitive. Every row but one fixes its stack and frames completely and must agree exactly. Row `quote` states its
-    // result only as `quotation-many`, a usage projection that fixes no
+    // primitive, and the rows of programs over a world. Every row but one fixes its stack and frames completely and
+    // must agree exactly. Row `quote` states its result only as `quotation-many`, a usage projection that fixes no
     // body or capture, so the comparison is unsupported: asserting
     // agreement on it would be exactly the false agreement being closed.
     let fixture = include_str!("../fixtures/kernel.tsv");
@@ -35,7 +35,12 @@ fn lean_reference_fixture_vectors_agree_through_the_conformance_boundary() {
     {
         let case = decode_fixture_line(line).expect("valid fixture row");
         let reference = fixture_reference(&case).expect("frozen outcome vocabulary");
-        let observed = observe_image(&case.image, case.initial_stack.clone(), 64, &registry);
+        let observed = match &case.worlds {
+            Some((initial, _)) => {
+                observe_world(&case.image, "main", initial.clone(), 64, &registry)
+            }
+            None => observe_image(&case.image, case.initial_stack.clone(), 64, &registry),
+        };
         let verdict = compare_conformance(&reference, &observed);
         if case.name == "quote" {
             let ConformanceVerdict::UnsupportedComparison(unsupported) = &verdict else {
@@ -52,8 +57,33 @@ fn lean_reference_fixture_vectors_agree_through_the_conformance_boundary() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 27, "the frozen corpus lost or gained a row");
+    assert_eq!(rows, 45, "the frozen corpus lost or gained a row");
     assert_eq!(unsupported_rows, vec![String::from("quote")]);
+}
+
+/// The world a row states is compared: a row whose expected world is one byte
+/// off disagrees with the run, and on that field alone.
+#[test]
+fn a_fixture_row_with_a_wrong_byte_in_its_world_disagrees() {
+    let mut rows = 0;
+    for line in include_str!("../fixtures/kernel.tsv").lines() {
+        let case = decode_fixture_line(line).expect("valid fixture row");
+        let Some((initial, _)) = case.worlds.clone() else {
+            continue;
+        };
+        let mut reference = fixture_reference(&case).expect("frozen outcome vocabulary");
+        let world = reference.world.as_mut().expect("the world it leaves");
+        world.stdout.push(b'!');
+        let observed = observe_world(&case.image, "main", initial, 64, &default_registry());
+        let ConformanceVerdict::Disagree(mismatches) = compare_conformance(&reference, &observed)
+        else {
+            panic!("{}: a wrong byte was not noticed", case.name)
+        };
+        assert_eq!(mismatches.len(), 1, "{}", case.name);
+        assert_eq!(mismatches[0].field, "world");
+        rows += 1;
+    }
+    assert_eq!(rows, 19);
 }
 
 fn encoded_call_image(word_name: &str, call_name: &str) -> Vec<u8> {

@@ -1,17 +1,26 @@
+#[cfg(feature = "std")]
+mod exec;
+
 use std::env;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::process::ExitCode;
 
 use firth_vm::{
     ConformanceStatus, DEFAULT_FUEL, MAX_FUEL, MAX_INPUT_BYTES, Value, decode, default_registry,
     execute, observe_image_bytes, render_adapter_error, render_conformance_admission,
-    render_conformance_bytes, render_conformance_cost, render_conformance_trap, smoke_image,
+    render_conformance_cost, render_conformance_trap, render_conformance_world, smoke_image,
     vm_run_bytes,
 };
 
-const USAGE: &str =
-    "usage: firth-vm --smoke | firth-vm run <image-path> [--fuel <n>] | firth-vm vm-run";
+const USAGE: &str = "usage: firth-vm --smoke | firth-vm run <image-path> [--fuel <n>] | \
+     firth-vm vm-run | firth-vm exec <image-path> [--entry <word>] [--fuel <n>] [-- <arg>...]";
+
+// The statuses every command shares (`target-spec.md`, "Running a program");
+// `exec` has more, and the others use 1 for a failure and 2 for usage.
+const EXIT_TOOL_FAILURE: u8 = 69;
+const EXIT_OUTPUT_CLOSED: u8 = 141;
 
 /// Reads at most one byte past the input bound, so an oversize or unbounded
 /// source is classified by the decoder as `InputTooLarge` instead of being
@@ -25,108 +34,118 @@ fn read_bounded(source: impl Read) -> std::io::Result<Vec<u8>> {
 }
 
 fn main() -> ExitCode {
-    run(env::args().skip(1))
+    let args: Vec<OsString> = env::args_os().skip(1).collect();
+    // A panic is a defect of the VM, not an outcome of the program; the
+    // default hook has said on standard error what it was.
+    ExitCode::from(std::panic::catch_unwind(|| run(&args)).unwrap_or(EXIT_TOOL_FAILURE))
 }
 
-fn run(args: impl Iterator<Item = String>) -> ExitCode {
-    let args: Vec<String> = args.collect();
-    match args.split_first() {
-        Some((command, rest)) if command == "--smoke" && rest.is_empty() => smoke(),
-        Some((command, rest)) if command == "run" => run_image(rest),
-        Some((command, rest)) if command == "vm-run" && rest.is_empty() => vm_run_adapter(),
+fn run(args: &[OsString]) -> u8 {
+    let Some((command, rest)) = args.split_first() else {
+        return usage();
+    };
+    match command.to_str() {
+        Some("--smoke") if rest.is_empty() => smoke(),
+        Some("run") => run_image(rest),
+        Some("vm-run") if rest.is_empty() => vm_run_adapter(),
+        #[cfg(feature = "std")]
+        Some("exec") => exec::exec(rest),
         _ => usage(),
     }
 }
 
-fn usage() -> ExitCode {
-    eprintln!("{USAGE}");
-    ExitCode::from(2)
+/// Writes `text` to standard output and returns `status`, or the status that
+/// says the text was lost. (`println!` would panic.)
+fn answer(text: &str, status: u8) -> u8 {
+    match write_output(text.as_bytes()) {
+        Ok(()) => status,
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => EXIT_OUTPUT_CLOSED,
+        Err(_) => EXIT_TOOL_FAILURE,
+    }
 }
 
-fn smoke() -> ExitCode {
+/// `std::io::stdout` would report bytes as written that a descriptor open
+/// only for reading refused, so on Unix the descriptor itself is written.
+fn write_output(bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    let mut output = {
+        use std::os::fd::AsFd;
+        File::from(std::io::stdout().as_fd().try_clone_to_owned()?)
+    };
+    #[cfg(not(unix))]
+    let mut output = std::io::stdout().lock();
+    output.write_all(bytes).and_then(|()| output.flush())
+}
+
+/// Writes one line to standard error and returns `status`. When standard
+/// error is closed there is nobody to tell.
+fn complain(line: &str, status: u8) -> u8 {
+    let _ = writeln!(std::io::stderr().lock(), "{line}");
+    status
+}
+
+fn usage() -> u8 {
+    complain(USAGE, 2)
+}
+
+fn smoke() -> u8 {
     match decode(&smoke_image()).and_then(|image| execute(&image)) {
-        Ok(stack) if stack == [Value::Int(42)] => {
-            println!("42");
-            ExitCode::SUCCESS
-        }
-        Ok(_) => {
-            eprintln!("smoke result has an unexpected stack");
-            ExitCode::from(1)
-        }
-        Err(error) => {
-            eprintln!("smoke failed: {error:?}");
-            ExitCode::from(1)
-        }
+        Ok(stack) if stack == [Value::Int(42)] => answer("42\n", 0),
+        Ok(_) => complain("smoke result has an unexpected stack", 1),
+        Err(error) => complain(&format!("smoke failed: {error:?}"), 1),
     }
 }
 
 /// Loads a canonical image file and reports the execution through the same
 /// conformance boundary the differential comparison uses, so the CLI cannot
 /// report anything the contract does not fix.
-fn run_image(args: &[String]) -> ExitCode {
+fn run_image(args: &[OsString]) -> u8 {
     let Some((path, fuel)) = parse_run_arguments(args) else {
         return usage();
     };
     let bytes = match File::open(path).and_then(read_bounded) {
         Ok(bytes) => bytes,
-        Err(_) => {
-            eprintln!("cannot read image: {path}");
-            return ExitCode::from(1);
-        }
+        Err(_) => return complain(&format!("cannot read image: {}", path.to_string_lossy()), 1),
     };
     let observation = observe_image_bytes(&bytes, Vec::new(), fuel, &default_registry());
-    println!("status: {}", observation.status.canonical());
-    println!("stack: {}", observation.stack);
-    println!("frames: {}", observation.frames);
-    println!(
-        "world: {}",
-        render_conformance_bytes(&observation.world_observation)
+    let report = format!(
+        "status: {}\nstack: {}\nframes: {}\nworld: {}\ntrap: {}\ncost: {}\nadmission: {}\n",
+        observation.status.canonical(),
+        observation.stack,
+        observation.frames,
+        render_conformance_world(observation.world.as_ref()),
+        render_conformance_trap(observation.trap.as_ref()),
+        render_conformance_cost(&observation.cost),
+        render_conformance_admission(&observation.admission),
     );
-    println!(
-        "trap: {}",
-        render_conformance_trap(observation.trap.as_ref())
-    );
-    println!("cost: {}", render_conformance_cost(&observation.cost));
-    println!(
-        "admission: {}",
-        render_conformance_admission(&observation.admission)
-    );
-    if observation.status == ConformanceStatus::Terminal {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(1)
-    }
+    answer(
+        &report,
+        u8::from(observation.status != ConformanceStatus::Terminal),
+    )
 }
 
-/// The `firth.vm-run.v1` adapter entry point: one request object on stdin,
+/// The `firth.vm-run.v2` adapter entry point: one request object on stdin,
 /// one `firth.observation.v1` object on stdout. A refused request prints its
 /// classified error on stderr and exits 1, so a caller can never mistake a
 /// refusal for an observation.
-fn vm_run_adapter() -> ExitCode {
+fn vm_run_adapter() -> u8 {
     let Ok(input) = read_bounded(std::io::stdin().lock()) else {
-        eprintln!("cannot read the request from stdin");
-        return ExitCode::from(1);
+        return complain("cannot read the request from stdin", 1);
     };
     match vm_run_bytes(&input) {
-        Ok(response) => {
-            println!("{response}");
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("{}", render_adapter_error(&error));
-            ExitCode::from(1)
-        }
+        Ok(response) => answer(&format!("{response}\n"), 0),
+        Err(error) => complain(&render_adapter_error(&error), 1),
     }
 }
 
 /// A fuel budget above `MAX_FUEL` is a usage error, the same bound the
 /// `vm-run` adapter refuses with `invalid-request`.
-fn parse_run_arguments(args: &[String]) -> Option<(&str, u64)> {
+fn parse_run_arguments(args: &[OsString]) -> Option<(&OsStr, u64)> {
     match args {
-        [path] => Some((path.as_str(), DEFAULT_FUEL)),
+        [path] => Some((path, DEFAULT_FUEL)),
         [path, flag, fuel] if flag == "--fuel" => {
-            let fuel: u64 = fuel.parse().ok()?;
-            (fuel <= MAX_FUEL).then_some((path.as_str(), fuel))
+            let fuel: u64 = fuel.to_str()?.parse().ok()?;
+            (fuel <= MAX_FUEL).then_some((path, fuel))
         }
         _ => None,
     }
@@ -134,48 +153,39 @@ fn parse_run_arguments(args: &[String]) -> Option<(&str, u64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{USAGE, run};
+    use super::{OsString, USAGE};
 
-    fn arguments(values: &[&str]) -> impl Iterator<Item = String> {
-        values
-            .iter()
-            .map(|value| String::from(*value))
-            .collect::<Vec<_>>()
-            .into_iter()
+    fn arguments(values: &[&str]) -> Vec<OsString> {
+        values.iter().map(OsString::from).collect()
+    }
+
+    fn run(args: Vec<OsString>) -> u8 {
+        super::run(&args)
     }
 
     #[test]
     fn smoke_is_successful() {
-        assert_eq!(
-            run(arguments(&["--smoke"])),
-            std::process::ExitCode::SUCCESS
-        );
+        assert_eq!(run(arguments(&["--smoke"])), 0);
     }
 
     #[test]
     fn missing_command_is_usage_error() {
-        assert_eq!(run(arguments(&[])), std::process::ExitCode::from(2));
+        assert_eq!(run(arguments(&[])), 2);
     }
 
     #[test]
     fn extra_command_is_usage_error() {
-        assert_eq!(
-            run(arguments(&["--smoke", "extra"])),
-            std::process::ExitCode::from(2)
-        );
+        assert_eq!(run(arguments(&["--smoke", "extra"])), 2);
     }
 
     #[test]
     fn run_without_an_image_path_is_a_usage_error() {
-        assert_eq!(run(arguments(&["run"])), std::process::ExitCode::from(2));
+        assert_eq!(run(arguments(&["run"])), 2);
     }
 
     #[test]
     fn run_with_an_unparseable_fuel_budget_is_a_usage_error() {
-        assert_eq!(
-            run(arguments(&["run", "image.bin", "--fuel", "lots"])),
-            std::process::ExitCode::from(2)
-        );
+        assert_eq!(run(arguments(&["run", "image.bin", "--fuel", "lots"])), 2);
     }
 
     #[test]
@@ -187,7 +197,7 @@ mod tests {
                 "--fuel",
                 &(firth_vm::MAX_FUEL + 1).to_string()
             ])),
-            std::process::ExitCode::from(2)
+            2
         );
     }
 
@@ -196,13 +206,11 @@ mod tests {
         assert!(USAGE.contains("--smoke"));
         assert!(USAGE.contains("run <image-path>"));
         assert!(USAGE.contains("vm-run"));
+        assert!(USAGE.contains("exec <image-path>"));
     }
 
     #[test]
     fn vm_run_takes_no_argument() {
-        assert_eq!(
-            run(arguments(&["vm-run", "request.json"])),
-            std::process::ExitCode::from(2)
-        );
+        assert_eq!(run(arguments(&["vm-run", "request.json"])), 2);
     }
 }

@@ -64,36 +64,40 @@ private def atomsOf : Program → List Atom
 mutual
   /-- A program as a right-nested `.cons` chain, one atom per line, so that the
   term is structurally the `Program` value and a diff of two exports reads
-  atom by atom. `indent` is the column the chain's atoms start at. -/
-  partial def programTerm (indent : Nat) : Program → String
-    | .empty => ".empty"
-    | program =>
+  atom by atom. `indent` is the column the chain's atoms start at. A program
+  holding a World is refused: a World is the state of the outside while a
+  program runs, and no word has one in its body. -/
+  partial def programTerm (indent : Nat) : Program → Except String String
+    | .empty => pure ".empty"
+    | program => do
         let atoms := atomsOf program
         let pad := "".pushn ' ' indent
-        let lines := atoms.map fun atom => pad ++ s!".cons {atomTerm (indent + 2) atom} <|"
-        "\n" ++ "\n".intercalate lines ++ "\n" ++ pad ++ ".empty"
+        let lines ← atoms.mapM fun atom => do
+          pure (pad ++ s!".cons {← atomTerm (indent + 2) atom} <|")
+        pure ("\n" ++ "\n".intercalate lines ++ "\n" ++ pad ++ ".empty")
 
-  private partial def valueTerm (indent : Nat) : Value → String
-    | .literal literal => s!"(.literal {literalTerm literal})"
-    | .quotation body usage => s!"(.quotation ({programTerm indent body}) {usageTerm usage})"
-    | .world id => s!"(.world {id})"
+  private partial def valueTerm (indent : Nat) : Value → Except String String
+    | .literal literal => pure s!"(.literal {literalTerm literal})"
+    | .quotation body usage => do
+        pure s!"(.quotation ({← programTerm indent body}) {usageTerm usage})"
+    | .world _ => err "a World value has no export"
 
-  private partial def atomTerm (indent : Nat) : Atom → String
-    | .lit literal => s!"(.lit {literalTerm literal})"
-    | .push value => s!"(.push {valueTerm indent value})"
-    | .quotation body => s!"(.quotation ({programTerm indent body}))"
-    | .dup => ".dup"
-    | .drop => ".drop"
-    | .swap => ".swap"
-    | .dip => ".dip"
-    | .call => ".call"
-    | .compose => ".compose"
-    | .quote => ".quote"
-    | .ifThenElse => ".ifThenElse"
-    | .pick depth => s!"(.pick {depth})"
-    | .roll depth => s!"(.roll {depth})"
-    | .word name => s!"(.word {quote name})"
-    | .prim name => s!"(.prim {quote name})"
+  private partial def atomTerm (indent : Nat) : Atom → Except String String
+    | .lit literal => pure s!"(.lit {literalTerm literal})"
+    | .push value => do pure s!"(.push {← valueTerm indent value})"
+    | .quotation body => do pure s!"(.quotation ({← programTerm indent body}))"
+    | .dup => pure ".dup"
+    | .drop => pure ".drop"
+    | .swap => pure ".swap"
+    | .dip => pure ".dip"
+    | .call => pure ".call"
+    | .compose => pure ".compose"
+    | .quote => pure ".quote"
+    | .ifThenElse => pure ".ifThenElse"
+    | .pick depth => pure s!"(.pick {depth})"
+    | .roll depth => pure s!"(.roll {depth})"
+    | .word name => pure s!"(.word {quote name})"
+    | .prim name => pure s!"(.prim {quote name})"
 end
 
 /-- A word name as one Lean identifier component. Surface names such as
@@ -189,7 +193,7 @@ def importedSources : List (String × String) := [
     sections := sections ++ [s!"namespace {ident}
 
 /-- The erased kernel program of `{word.name}`. -/
-def body : Program :={programTerm 2 word.program}
+def body : Program :={← programTerm 2 word.program}
 
 /-- The image's `body_digest` for `{word.name}`: SHA-256 of `body` lowered to
 target code, hex encoded. -/

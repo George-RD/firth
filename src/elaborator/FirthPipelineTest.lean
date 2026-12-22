@@ -63,7 +63,7 @@ private def isLinearCopyAtSpan (error : ErasureError) (expectedStart expectedSto
 
 private def isLinearUnusedAtSpan (error : ErasureError) (expectedStart expectedStop : Nat) : Bool :=
   match error with
-  | .linearUnused name sourceSpan _ =>
+  | .linearUnused name sourceSpan .. =>
       name == "h" && sourceSpan.start.offset == expectedStart &&
         sourceSpan.stop.offset == expectedStop
   | _ => false

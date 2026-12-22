@@ -73,9 +73,11 @@ order is refused with `firth.name.locals-order`, which says what each name
 would have held.
 
 A local can't be used after `call`, `dip` or `if` runs a quotation whose stack
-effect isn't known at that point: one returned by another quotation, or
-`[ call ]` itself. (One the word takes as an input, or a word returned, has
-the effect its declared type says.) The checker can't tell
+effect isn't known at that point: one like `[ call ]`, which runs whatever
+quotation it finds on the stack, or one chosen by an `if` whose
+branches leave quotations of different effects. A quotation the word takes as
+an input, or that a word returned, has the effect its declared type says. The
+checker can't tell
 where the local sits afterwards, so it refuses the program with
 `firth.elaboration.untracked-local` rather than guess. Quotations written
 inline, like `[ 1 prim + ] call` or `[ 1 prim + ] [ ] compose call`, are fine
@@ -119,8 +121,10 @@ itself, that takes
 
     4k + r kernel steps, and 3k + r kernel cost
 
-for `k` values moved. `r` is the number of values the quotation leaves, or 0
-when only locals were moved: those need no moving back. `k` counts the
+for `k` values moved. `r` is the number of values the call leaves, or 0 when
+only locals were moved: those need no moving back. For `dip`, `r` also counts
+the value it puts back, and for a word that runs the quotation, the word's
+results. `k` counts the
 locals still to be used after the call and the values pushed before its
 arguments. `src/elaborator/Firth/ErasureMoves.lean` proves this for the moves,
 and `FirthQuotationTest.lean` checks the steps of whole words against counts
@@ -133,6 +137,19 @@ word was given with one that takes or leaves another number of values costs a
 few steps more in the same way, when the result runs. So does an `if` whose
 branches reach to different depths when the shallower one runs such a
 quotation, and a word given one that takes fewer values than it declares.
+Some valid programs are still refused, each with a way out:
+
+- A quotation left by another quotation has to take exactly the values its
+  declared type gives it if it runs a quotation that the word was given. Let
+  it name the ones it does not need and put them back first, as in
+  `[ drop [ locals { x } { x b f call drop } ] ]`, and not reach below them
+  (`todo.returned-quotation-inputs`).
+- Two quotations that an `if` chooses between have to take the same number of
+  values. Write `[ locals { y } { y } ]` rather than `[ ]` beside one that
+  takes a value (`todo.chosen-quotation-depths`).
+- `[ call ]` can't run the quotation it finds on the stack with other values
+  in the way. Name the quotation: `[ x f call ]`, not `x f [ call ]`
+  (`todo.chosen-quotation-depths`).
 
 ## Words written once for many types
 

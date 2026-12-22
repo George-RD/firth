@@ -46,16 +46,26 @@ fn external_evidence_precedes_vm_patch_validation() {
         Err(ImageError::UnknownReference(name)) if name == "absent"
     ));
 
-    patch.code = vec![instruction(
-        Op::Prim,
-        Some(Operand::Primitive(String::from("makeWorld"))),
-    )];
-    patch.body_digest = sha256(&canonical_code(&patch.code)).to_vec();
-    verifier.new_body = patch.body_digest.clone();
-    assert!(matches!(
-        store.apply_patch(&patch, &verifier),
-        Err(ImageError::EffectfulWord)
-    ));
+    // An I/O primitive, and a World held in a quotation.
+    for (op, operand) in [
+        (Op::Prim, Operand::Primitive(String::from("ioWriteOut"))),
+        (
+            Op::PushQuote,
+            Operand::Quote(Quotation {
+                code: vec![],
+                captures: vec![Value::World],
+                consumed: vec![false],
+            }),
+        ),
+    ] {
+        patch.code = vec![instruction(op, Some(operand))];
+        patch.body_digest = sha256(&canonical_code(&patch.code)).to_vec();
+        verifier.new_body = patch.body_digest.clone();
+        assert!(matches!(
+            store.apply_patch(&patch, &verifier),
+            Err(ImageError::EffectfulWord)
+        ));
+    }
 
     patch.code = literal_code(2);
     patch.body_digest = sha256(&canonical_code(&patch.code)).to_vec();

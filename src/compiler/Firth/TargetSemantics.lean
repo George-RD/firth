@@ -33,17 +33,21 @@ which it charges, validates and traps:
 * At the end, `World` markers are removed from the stack and any other linear
   value left is a `resource-fault`.
 
-Three things the VM does are outside this file, and an image or run that
+Two things the VM does are outside this file, and an image or run that
 reaches them is reported as `unsupported` rather than given a meaning here:
 
 * image admission (decoding, digests, structural bounds). The semantics starts
   from an admitted image, as `execute_report_entry` does after `validate_image`;
 * `PUSH_QUOTE` of a quotation owning a linear capture, whose second execution
   the VM refuses by remembering its origin. The compiler never emits one: every
-  quotation it lowers has no captures;
-* the `World` primitives `makeWorld` and `consumeWorld`, which no source
-  program can name (`Interpreter.surfacePrimitives`). They trap `unsupported`
-  here, while any other name the registry lacks is `unknown-primitive`.
+  quotation it lowers has no captures.
+
+The I/O primitives of the kernel's `Γ` are not in this file, and no source
+program can name them yet (`Interpreter.surfacePrimitives`). The VM runs them
+over a host. Here they trap as `unknown-primitive`, like any other name this
+registry lacks. For the same reason the VM keeps a `World` in the final stack
+it reports, which is how a program hands it back, and `terminalStack` below
+still drops it (`todo.world-io`, stage IO-3).
 
 Allocation failure, traces, residual frame rendering and image replacement are
 host concerns of the VM and are not modelled.
@@ -119,7 +123,7 @@ def isLiteral : Value → Bool
 
 /-! ## Primitives
 
-The registry the compiler can target: target Gamma version 10 without the
+The registry the compiler can target: target Gamma version 12 without the
 `World` primitives. Each entry lists its operand kinds bottom-first and acts
 on the top-first stack. Every primitive costs one unit, the text primitives
 included, whatever the length of their operands. -/
@@ -444,10 +448,7 @@ def validate (instruction : Instruction) (stack : List Value) (captures : List V
   | .callWord _ => none
   | .prim name =>
       match primitiveInputs name with
-      | none =>
-          -- The `World` primitives exist in the registry but are not modelled.
-          if name == "makeWorld" || name == "consumeWorld" then some .unsupported
-          else some .unknownPrimitive
+      | none => some .unknownPrimitive
       | some kinds =>
           if stack.length < kinds.length then some .stackFault
           else if (List.zipWith hasKind kinds (stack.take kinds.length).reverse).all id then none

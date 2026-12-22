@@ -58,6 +58,65 @@ the compiler, and `World` cannot be reached from source.
   no longer bar an I/O layer; the docs describe it (S7 inputs, said in the
   PR).
 
+## Progress
+
+The work lands in five stages; this todo stays open until the last.
+
+- IO-1, the kernel: `World` carries the state (`Firth/World.lean`), the eight
+  primitives are in `defaultGamma` under kernel names (`ioReadLine`,
+  `ioReadAll`, `ioWriteOut`, `ioWriteErr`, `ioArgCount`, `ioArg`,
+  `ioReadFile`, `ioWriteFile`), the metatheory and the linearity contract
+  cover them, and the specification gives their types and results. Cases with
+  hand-written results and planted bugs are in `FirthWorldTest.lean`.
+  `makeWorld` and `consumeWorld` are gone (`dec.world-primitives`).
+- IO-2, the VM: the primitives in its registry, the host interface with a
+  scripted and a real host, `firth-vm exec` and its exit statuses
+  (`dec.vm-host-interface`, `target-spec.md`). The `io-*` rows of `kernel.tsv`
+  compare the VM with the reference on scripted worlds. Left open by it:
+  - Nothing writes an image file from source, so `firth-vm exec` runs only an
+    image a Rust caller encoded. IO-4 needs that writer for `firth run` and
+    `firth build`.
+  - A `vm-run` request is at most 1 MiB, so a scripted world is too.
+  - The real host reads a whole file, and the real standard input, into memory
+    with no limit of its own; `/dev/zero` ends in a host error or a kill.
+  - A standard stream closed before the start is the null device, so what is
+    written to it is lost and the status does not show it (`target-spec.md`,
+    "Real host"). Telling needs code that runs before Rust's runtime, which
+    the crate's `forbid(unsafe_code)` rules out.
+  - `ioWriteFile` does not `fsync`, loses access control lists and extended
+    attributes, gives the old group's permissions to the new file's group
+    where the two differ, and a killed run can leave `.firth-<process>-<n>.tmp`.
+- IO-3, open: the state in the Lean target semantics and in the compiler
+  proof. The target semantics also leaves `World` out of the final stack it
+  reports, which the VM no longer does, and `firthTargetRun` refuses the
+  `world` member of a `vm-run` request.
+- IO-4, open: source names, `send`, `Handle` and `Bytes`, the entry
+  convention of `firth run` and `firth test`, and the examples. Until then no
+  source program and no reference-runner request can name an I/O primitive.
+  `docs/firth-agent-guide.md` must then say that a reported stack shows
+  `World` as `world` (it says the token is not an observable value) and list
+  `host-error` among the traps.
+  IO-4 must also fix the order of usages in `gammaErasure`
+  (`ElaborateAdapter.lean`). `stackUsages` and `schemeUsages` list a
+  primitive's usages bottom first, but erasure (`applySignature`) and the
+  signatures of words read them top first. No primitive a source program can
+  name today mixes linear and `many` values, so nothing shows it yet. Every
+  I/O primitive with an argument or a result beside the `World` does: after
+  `prim io.read-line` erasure would take the flag for the linear value and
+  the `World` for a `many` one. The type checker reads the order correctly.
+  The test: a program that uses `ioReadLine`'s flag and passes its `World`
+  on is accepted, and fails with the order as it is now.
+- IO-5, open: the differential comparison on scripted worlds. It should
+  generate typed programs only: on an ill-typed one that copies, drops or
+  hides a `World`, the reference carries on and the VM traps. For `[drop]` on
+  a `World` the reference runner answers `success` with no world left, and the
+  VM `resource-fault` with the `World` still there. Tests pin both
+  (`FirthReferenceRunTest.lean`, `world-drop` in `tests_production.rs`).
+
+- The reference's cost with a large `World` is `todo.reference-world-cost`.
+- The linearity theorems reach the I/O primitives under `defaultGamma`'s names
+  only (`todo.linearity-contract-registries`).
+
 ## Traceability
 
 `dec.real-software-direction` section 4. Needs `todo.text-values`. The
