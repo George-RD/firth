@@ -266,6 +266,49 @@ class LiveAgreement(unittest.TestCase):
                     self.assertEqual(done.returncode, 1)
                     self.assertIn("not a primitive key", done.stderr + done.stdout)
 
+    def test_neither_host_runs_a_program_with_a_sequence_that_is_not_canonical(self) -> None:
+        """The sequence is one a quotation captures, which no `push-literal`
+        checks. The digests are right, encoded by hand from the target
+        specification, so nothing else can refuse it."""
+        import hashlib
+        import subprocess
+
+        def request(tag: int, element: str, payload: bytes) -> dict:
+            # push-quote [ push-capture 0 ; prim NAME ] capturing the sequence ; call
+            name = f"seq.len[{element}]"
+            code = (bytes([2, 1, 2, 2, 0, 12, len(name)]) + name.encode()
+                    + bytes([1, 0, 4, tag, len(payload)]) + payload + bytes([6]))
+            digest = hashlib.sha256(code).hexdigest()
+            quotation = {"kind": "quotation",
+                         "code": [{"op": "push-capture", "index": 0},
+                                  {"op": "prim", "primitive": name}],
+                         "captures": [{"kind": "primitive", "tag": tag, "bytes": payload.hex()}],
+                         "consumed": [False]}
+            return {"request_id": "p", "gamma_version": gate.GAMMA_VERSION, "fuel": 10,
+                    "initial_stack": [],
+                    "image": {"image_version": 1, "gamma_version": gate.TARGET_GAMMA_VERSION},
+                    "target_program": {"format_version": 1, "entry": "w", "words": [{
+                        "name": "w", "erased_word_type": "(--)",
+                        "code": [{"op": "push-quote", "quotation": quotation}, {"op": "call"}],
+                        "body_digest": digest, "kernel_evidence_digest": digest,
+                        "refinement_evidence_digest": digest, "generation": 0}]}}
+
+        for command, reason in (([str(BINARIES[0])], "not the canonical ones"),
+                                ([str(gate.VM_BINARY), "vm-run"], "malformed-instruction")):
+            for tag, element, payload, length in (
+                    (2, "Int", bytes(8), 1), (3, "Bool", bytes([1, 0]), 2),
+                    (2, "Int", bytes(7), None), (3, "Bool", bytes([2]), None)):
+                with self.subTest(command=command[0], element=element, payload=payload):
+                    done = subprocess.run(command, input=json.dumps(request(tag, element, payload)),
+                                          text=True, capture_output=True, check=False,
+                                          timeout=gate.ADAPTER_TIMEOUT_SECONDS)
+                    if length is None:
+                        self.assertEqual(done.returncode, 1)
+                        self.assertIn(reason, done.stderr + done.stdout)
+                    else:
+                        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+                        self.assertEqual(json.loads(done.stdout)["stack"], [literal(length)])
+
     def test_the_runner_refuses_every_other_registry(self) -> None:
         import subprocess
         real, sent = gate.adapter, []

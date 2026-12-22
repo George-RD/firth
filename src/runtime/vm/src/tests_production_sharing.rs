@@ -317,7 +317,10 @@ fn writes_through_an_if_copy_nothing() {
             mutant,
         )
     };
-    for write in ["pushi:0 pushi:7 prim:seq.set[Int]", "pushi:7 prim:seq.push[Int]"] {
+    for write in [
+        "pushi:0 pushi:7 prim:seq.set[Int]",
+        "pushi:7 prim:seq.push[Int]",
+    ] {
         for size in [100, 1_000, 10_000] {
             assert_eq!(run(write, size, None), 0, "{write} at {size}");
             let kept = run(write, size, Some(ProductionMutant::KeptBranch));
@@ -478,10 +481,7 @@ fn copied_bytes_counts_the_writes_to_shared_values() {
         [
             instruction(Op::PushLiteral, Some(Operand::Literal(Value::Int(0)))),
             instruction(Op::PushLiteral, Some(Operand::Literal(Value::Int(9)))),
-            instruction(
-                Op::Prim,
-                Some(Operand::Primitive(key("seq.set[Int]"))),
-            ),
+            instruction(Op::Prim, Some(Operand::Primitive(key("seq.set[Int]")))),
         ]
     };
     let mut written = (0..10).collect::<Vec<_>>();

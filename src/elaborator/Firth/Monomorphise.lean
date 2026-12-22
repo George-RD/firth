@@ -264,16 +264,17 @@ def monomorphise (env : Env) (files : List (Source × CheckedProgram))
     let request :: rest := queue | break
     queue := rest
     let some (_, template) := templates.get? request.callee | continue
-    let some key := instanceName request.callee (request.types.map (·.2)) (request.usages.map (·.2))
-      | throw <| refusal request.root {
-          code := "firth.internal.instance-recheck", primary := request.root.span, state := .empty
-          subject := some request.callee, instanceFailure := some (request.callee, "an argument is not known") }
-    if made.contains key then continue
+    -- Before its name: a type that is no data type, `Seq World`, has none.
     if let some fault := argumentFault env request.callee template.scheme request.types then
       throw <| refusal request.root {
           code := fault.reason.code, primary := request.root.span, state := .empty
           subject := some ((request.via ++ [request.callee]).headD request.callee)
           typeArgument := some { fault with via := request.via } }
+    let some key := instanceName request.callee (request.types.map (·.2)) (request.usages.map (·.2))
+      | throw <| refusal request.root {
+          code := "firth.internal.instance-recheck", primary := request.root.span, state := .empty
+          subject := some request.callee, instanceFailure := some (request.callee, "an argument is not known") }
+    if made.contains key then continue
     if made.size ≥ limit then
       throw <| refusal request.root {
           code := "firth.type.instance-limit", primary := request.root.span, state := .empty

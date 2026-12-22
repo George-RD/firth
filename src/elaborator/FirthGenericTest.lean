@@ -173,6 +173,10 @@ private def runRefusalTests : IO Unit := do
       -- The same, one generic word further in: at the call outside both.
       (": n (forall ρ T; ρ a:T f:[ s:Seq T -- ] -- ρ) drop drop ;\n: o (forall ρ T; ρ a:T -- ρ) [ drop ] n ;\n: m (forall ρ; ρ -- ρ) \"a\" o ;",
         "firth.type.non-data-type-argument", "o"),
+      -- `T` is itself a `Seq World`, which has no canonical name either: it is
+      -- refused as no data type, not as an instance that could not be named.
+      (": h (forall ρ T; ρ a:T -- ρ xs:Seq T) h ;\n: id (forall ρ T; ρ a:T -- ρ b:T) ;\n: eat (forall ρ T; ρ a:T -- ρ) eat ;\n: f (forall ρ T; ρ a:T -- ρ) [ id eat ] swap h swap call ;\n: main (forall ρ; ρ w:World^linear -- ρ) f ;",
+        "firth.type.non-data-type-argument", "f"),
       -- A word that calls itself at `Seq T`, and two that call each other.
       (": lift (forall ρ T; ρ f:[ x:T -- ] -- ρ g:[ x:Seq T -- ]) drop [ drop ] ;\n: g (forall ρ T; ρ f:[ x:T -- ] -- ρ) lift g ;",
         "firth.type.polymorphic-recursion", "g"),
@@ -362,7 +366,8 @@ private def runTamperedTests : IO Unit := do
 
 /-- The language has none yet, so two are added here: `prim seq.at` at any
 element type, and `prim seq.empty`, whose type only what follows can say.
-Each has a key at `Int` and one at `Bool`. -/
+An instance is checked again under the source name of its key, `seq-int.at`
+for `seq.at[Int]`, which the language has at the same type. -/
 private def runPrimitiveTests : IO Unit := do
   let at_ (type : AType) : Scheme :=
     { rowVariables := ["ρ"], input := .snoc (.snoc (.row (.rigid "ρ")) (seq type)) int
@@ -371,10 +376,7 @@ private def runPrimitiveTests : IO Unit := do
     { rowVariables := ["ρ"], input := .row (.rigid "ρ"), output := .snoc (.row (.rigid "ρ")) (seq type) }
   let env : Env := { typing with primitive := fun
     | "seq.at" => some { at_ (.var "T") with typeVariables := ["T"] }
-    | "seq.at[Int]" => some (at_ int)
-    | "seq.at[Bool]" => some (at_ boolean)
     | "seq.empty" => some { empty (.var "T") with typeVariables := ["T"] }
-    | "seq.empty[Int]" => some (empty int)
     | name => typing.primitive name }
   let erasure : EffectEnv := { Elaborate.gammaErasure with primitive := fun
     | "seq.at" => some { input := [.many, .many], output := [.many], rowPreserving := true }

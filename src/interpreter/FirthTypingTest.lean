@@ -596,7 +596,6 @@ end RowInstantiation
 #print axioms RowInstantiation.minInt_call_is_instance
 #print axioms RowInstantiation.coreExample_called_deeper
 #print axioms RowInstantiation.trueOnePlus_untyped
-#print axioms RowInstantiation.trueOnePlus_untyped
 #print axioms RowInstantiation.worldDup_untyped
 #print axioms RowInstantiation.worldDrop_untyped
 #print axioms RowInstantiation.trueInc_untyped

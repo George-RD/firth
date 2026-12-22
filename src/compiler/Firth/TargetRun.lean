@@ -13,18 +13,16 @@ The request is the one `firth-vm vm-run` reads (`adapter_request.rs`): the
 (bottom to top), an `image` and a `fuel`. The runner decodes it with the same
 strictness: an unknown or missing member, a wrong type, an integer outside
 `i64`, a malformed or non-lowercase hex string, a body digest that is not the
-canonical one, a primitive that is not a key, a quotation breaking the target
-bounds, a duplicate word name and a missing entry word are refused with an
-error, never guessed at. The optional member `executor`, which chooses between
+canonical one, a primitive that is not a key, the bytes of a sequence that are
+not canonical, a quotation breaking the target bounds, a duplicate word name
+and a missing entry word are refused with an error, never guessed at. The optional member `executor`, which chooses between
 the VM's own executors, is refused as unknown too.
 
 An optional member `world` states the outside in the reference runner's form
 (`Firth.Agent.worldJson`). The `initial_stack` must then be empty, and the
 entry starts with that `World` alone. The response member `world_observation`
-holds the state of every `World` the run left, none for a run without one. It
-also holds none when an `if` faults because a branch captured the `World`,
-where the VM still reports the state (`machineWorlds`); no typed program does
-that. A `World` on a reported stack shows as `{"kind":"world"}`, without its state.
+holds the state of every `World` the run left, none for a run without one
+(`machineWorlds` on a trap). A `World` on a reported stack shows as `{"kind":"world"}`, without its state.
 
 The response keeps the VM's member names and value shapes for `request_id`,
 `status`, `stack`, `cost`, `trap` and `trap_subcode`. The VM's `cost` reports
@@ -157,7 +155,10 @@ mutual
         let values ← object context value ["kind", "tag", "bytes"]
         let tag ← nat s!"{context}.tag" (← required context "tag" values)
         let text ← str s!"{context}.bytes" (← required context "bytes" values)
-        pure (.primitiveValue tag (← hexBytes s!"{context}.bytes" text))
+        let bytes ← hexBytes s!"{context}.bytes" text
+        if !canonicalSeq tag bytes then
+          err s!"{context}: the bytes are not the canonical ones of a value with this tag"
+        pure (.primitiveValue tag bytes)
     | _ => err s!"{context}: unknown value kind"
 
   /-- One quotation object: code, captures, and one unconsumed flag per
