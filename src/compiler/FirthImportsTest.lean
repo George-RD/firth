@@ -144,6 +144,16 @@ private def libraryNames : IO Unit := do
       ("stdlib/bytes.firth", ("firth.name.import-library", ["std:bytes.firth"]))] do
     let got := importErrors s!"import \"{path}\"; : main ( -- ) ;"
     if got != [expected] then fail s!"import {path}: {repr got}, expected {repr expected}"
+  -- Nobody is told to export a word from the library: its own words are named instead.
+  let shown := src "std:shown.firth" "export shown also; : shown ( -- ) ; : also ( -- ) ; : hidden ( -- ) ;"
+  let silent := src "std:silent.firth" ": hidden ( -- ) ;"
+  for (file, hint) in [(shown, "Use one it exports (`shown`, `also`), or define"), (silent, "It exports none: define")] do
+    match Firth.Agent.Elaborate.runRequest
+        (elaborateRequest (src "main.firth" s!"import \"{file.path}\"; : main ( -- ) hidden;") [file]) with
+    | .ok output =>
+        if !(output.contains "firth.name.not-exported" && output.contains hint) || output.contains "Add the word" then
+          fail s!"adapter: hint for an unexported word of {file.path}: {output}"
+    | .error error => fail s!"adapter: {error}"
   let withLibrary (library : String) (root : Source) := (elaborateRequest root []).replace "\"files\":[]" ("\"library\":" ++ library)
   let wrongName := src "main.firth" "import \"std:decmal.firth\"; : main ( -- ) ;"
   match Firth.Agent.Elaborate.runRequest
@@ -151,6 +161,14 @@ private def libraryNames : IO Unit := do
   | .ok output =>
       if !output.contains "Its files are `std:core.firth`, `std:decimal.firth`." then
         fail s!"adapter: a wrong library name does not list the files {output}"
+  | .error error => fail s!"adapter: {error}"
+  let linked := src "main.firth" "import \"std:alias.firth\"; : main ( -- ) ;"
+  match Firth.Agent.Elaborate.runRequest (withLibrary
+      "{\"files\":[],\"reached\":[{\"source_path\":\"std:alias.firth\",\"library_path\":\"std:core.firth\"}]}" linked) with
+  | .ok output =>
+      if !(output.contains "firth.name.import-library" && output.contains "second name" &&
+          output.contains "Write `import \\\"std:core.firth\\\";`") then
+        fail s!"adapter: a link inside the library {output}"
   | .error error => fail s!"adapter: {error}"
   for library in ["[]", "{\"files\":[]}", "{\"files\":[\"core.firth\"],\"reached\":[]}",
       "{\"files\":[\"std:../core.firth\"],\"reached\":[]}", "{\"files\":[1],\"reached\":[]}",
@@ -203,6 +221,15 @@ private def libraryLoading (scratch outside : System.FilePath) : IO Unit := do
   expectLoad "the same file beside another library" (← loadWith outside.toString "relative.firth")
     "relative.firth" ["own/bytes.firth"]
   expectLoad "a wrong library name" (← read "wrong.firth" "import \"std:byte.firth\"; : w ( -- ) ;")
+    "wrong.firth" [] { files := ["std:bytes.firth", "std:text/lines.firth"] }
+  -- A link inside the library is no second name of a file, and is not listed as one.
+  ln (own / "bytes.firth") (own / "alias.firth")
+  ln "." (own / "loop")
+  expectLoad "a link to a library file" (← read "alias.firth" "import \"std:bytes.firth\"; import \"std:alias.firth\"; : a ( -- ) ;")
+    "alias.firth" ["std:bytes.firth"] { reached := [("std:alias.firth", "std:bytes.firth")] }
+  expectLoad "a linked directory of the library" (← read "loop.firth" "import \"std:loop/text/lines.firth\"; : l ( -- ) ;")
+    "loop.firth" [] { reached := [("std:loop/text/lines.firth", "std:text/lines.firth")] }
+  expectLoad "a wrong library name beside links" (← loadWith own.toString "wrong.firth")
     "wrong.firth" [] { files := ["std:bytes.firth", "std:text/lines.firth"] }
   -- A link out of the library is refused, also into the program.
   ln (outside / "secret.firth") (own / "leak.firth")

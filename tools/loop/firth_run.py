@@ -126,6 +126,22 @@ def snapshot_source(source: Path) -> bytes:
     return raw
 
 
+def elaborated(loaded: dict, workspace: Path, name: str) -> dict:
+    """The accepted response of the elaborator for what `load_sources` returned,
+    or a `GateError` with its refusal."""
+    envelope = gate.source_envelope(loaded)
+    if "library" in loaded:
+        envelope["library"] = loaded["library"]
+    response = gate.adapter(
+        [str(gate.LEAN_BIN / "firthElaborate")],
+        {"request_id": name, **envelope,
+         "language_version": gate.LANGUAGE_VERSION, "gamma_version": gate.GAMMA_VERSION},
+        workspace, name,
+    )
+    gate.expect_status(response, "success", name)
+    return response
+
+
 def test_suite(path: Path, fuel: int, root: Path | None = None, stdlib: Path | None = None) -> dict:
     if type(fuel) is not int or not 0 <= fuel <= gate.MAX_FUEL:
         gate.fail(f"fuel: expected an integer from 0 to {gate.MAX_FUEL}")
@@ -140,6 +156,15 @@ def test_suite(path: Path, fuel: int, root: Path | None = None, stdlib: Path | N
         # read once, so every case runs the same text.
         loaded = gate.load_sources("suite", source, root, workspace, stdlib)
         loaded["source_text"] = snapshot.decode("utf-8")
+        # What the loader says of the library is about the one it read, not the
+        # frozen files, and only a program that is refused has it: every case
+        # reports that refusal.
+        refusal = None
+        if "library" in loaded:
+            try:
+                elaborated(loaded, workspace, "suite")
+            except gate.GateError as error:
+                refusal = str(error)
         # Files of the standard library are frozen in a library of their own.
         frozen_root, frozen_library = workspace / "source", workspace / "stdlib"
         frozen_library.mkdir()
@@ -160,6 +185,8 @@ def test_suite(path: Path, fuel: int, root: Path | None = None, stdlib: Path | N
             result = {"name": case["name"], "entry": case["entry"],
                       "expected_stack": case["expected_stack"]}
             try:
+                if refusal is not None:
+                    gate.fail(refusal)
                 observation = gate.rebuild(
                     {"name": f"case-{index}", "entry": case["entry"],
                      "source": str(frozen), "source_path": source.name,
@@ -209,16 +236,7 @@ def main(argv: list[str] | None = None) -> int:
                 loaded = gate.load_sources("check", source, root, workspace, args.stdlib)
                 # The path under the root, which the source's imports resolve
                 # against, whether or not any imported file was found.
-                envelope = gate.source_envelope(loaded)
-                if "library" in loaded:
-                    envelope["library"] = loaded["library"]
-                response = gate.adapter(
-                    [str(gate.LEAN_BIN / "firthElaborate")],
-                    {"request_id": "check", **envelope,
-                     "language_version": gate.LANGUAGE_VERSION, "gamma_version": gate.GAMMA_VERSION},
-                    workspace, "check",
-                )
-                gate.expect_status(response, "success", "check")
+                response = elaborated(loaded, workspace, "check")
                 result = {"status": "success", "command": "check",
                           "words": list(gate.checked_dictionary(response)),
                           "warnings": response.get("warnings", [])}

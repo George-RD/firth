@@ -81,6 +81,9 @@ structure ParseError where
   `firth.name.import-path`, the standard library's files when the import was
   written with `std:`. Empty otherwise. -/
   files : List String := []
+  /-- For `firth.name.not-exported`: the words that file does export, by
+  canonical key. Empty otherwise. -/
+  exports : List String := []
   deriving Repr, BEq
 
 structure Located (α : Type) where

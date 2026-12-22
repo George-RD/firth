@@ -352,9 +352,13 @@ def resolveEach (declarations : List Declaration) (external : String → Bool :=
     | vocabulary :: _ :: _ => some vocabulary
     | _ => none).eraseDups
   let ownVocabularies := vocabularies.map (·.1)
-  pure (resolveScope (words.map (·.name) ++ exported.map (·.name))
+  let withExports (error : ParseError) : ParseError :=
+    if error.code != "firth.name.not-exported" then error else
+      { error with exports := (exported.filter (error.files.contains ·.source)).map (·.name) }
+  let (resolved, stop) := resolveScope (words.map (·.name) ++ exported.map (·.name))
     (ownVocabularies ++ importedVocabularies.filter (!ownVocabularies.contains ·)) hidden external "" []
-    declarations)
+    declarations
+  pure (resolved.map fun (word, error) => (word, error.map withExports), stop)
 
 /-- The names of every `export` declaration in the file, in order. -/
 def exportedNames (declarations : List Declaration) : List LocatedName :=

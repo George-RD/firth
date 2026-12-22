@@ -176,6 +176,11 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
     | "firth.name.not-exported" =>
         let file := error.files.head?.getD "the imported file"
         (s!"{actual} is defined in `{file}`, which does not export it.",
+          if Firth.Elaborator.inLibrary file then
+            "A file offers only the words its `export` declarations list to the files that import it, and this file comes with the toolchain. " ++
+              if error.exports.isEmpty then "It exports none: define the word you need in your own file."
+              else s!"Use one it exports ({", ".intercalate (error.exports.map (s!"`{·}`"))}), or define the word you need in your own file."
+          else
           s!"A file offers only the words its `export` declarations list to the files that import it. Add the word to one in `{file}`, as in `export {error.expected.getD (error.actual.getD "name")};`, or use a word it exports.")
     | "firth.name.import-not-found" =>
         let target := error.files.head?.getD (error.actual.getD "")
@@ -190,7 +195,9 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
           "An import path is relative to the directory of the file that imports it, with `/` between directories and `..` for the directory above. Check the path and the file's name.")
     | "firth.name.import-library" =>
         let path := error.files.head?.getD "std:<path>.firth"
-        (s!"{actual} is a file of the standard library, which a program imports by its `std:` name.",
+        (if (error.actual.map Firth.Elaborator.inLibrary).getD false then
+            s!"{actual} is a second name, through a link inside the standard library, of its file `{path}`."
+          else s!"{actual} is a file of the standard library, which a program imports by its `std:` name.",
           s!"Write `import \"{path}\";`. The same file under two names would be two files, each defining its words.")
     | "firth.name.import-path" =>
         let written := error.actual.getD ""

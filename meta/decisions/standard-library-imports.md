@@ -1,11 +1,14 @@
 ---
 id: dec.standard-library-imports
 nodes: [firth.language.surface, firth.toolchain.elaborator, firth.toolchain.agent, firth.ecosystem.stdlib]
-status: proposed
+status: accepted
 related: [dec.multi-file-imports, dec.real-software-direction, dec.agent-development-rules, dec.core-stdlib-vocabulary]
 date: 2026-12-22
 ---
 # `import "std:decimal.firth";` names a file of the standard library
+
+Approved by the coordinator under the delegation in
+`dec.real-software-direction`.
 
 ## Context
 
@@ -38,13 +41,18 @@ A library file imports other library files by ordinary relative paths, which
 may not leave the library. So it cannot import a file of the program. It may
 also write `std:`, which names the same file.
 
-### Its path is `std:decimal.firth` everywhere
+### Its path in a program is `std:decimal.firth`
 
 The path of a library file in elaborate and compile requests, `sources`,
-warnings, diagnostics, debug locations, `imported_sha256` and exports is
-`std:` and its path in the library, wherever the library is. No request,
-digest, export or record holds the library's directory. The same program and
-library give the same bytes on every machine.
+warnings, diagnostics, debug locations, `imported_sha256` and an export's list
+of imported files is `std:` and its path in the library, wherever the library
+is. No request, digest, export or record holds the library's directory. The
+same program and library give the same bytes on every machine.
+
+The export generator, its manifest and the proof records name the source they
+are about, rather than one it imports, by its path in the repository, as they
+do for every source: a record about a word of `core.firth` says
+`stdlib/core.firth`.
 
 ### The loader finds it
 
@@ -70,6 +78,10 @@ reach a library file from a source root that contains it.
 - **As a relative import it is refused**, with `firth.name.import-library`,
   exit status 65 and the `std:` name to write. The loader compares real paths,
   so a symbolic link does not hide it.
+- **Through a link inside the library it is refused** in the same way. With
+  `alias.firth` a link to `core.firth` there, `import "std:alias.firth";` gets
+  `std:core.firth` as the name to write. The library that comes with the
+  toolchain has no links, but a `--stdlib` directory may.
 
 Giving the relative import the `std:` identity instead would need the
 elaborator, which resolves paths by their text alone, to be told of aliases in
@@ -88,8 +100,12 @@ the two define the same words (`firth.name.duplicate-canonical`).
 A wrong `std:` name is reported with the names there are. The elaborator cannot
 list them, so the loader sends an optional `library` member in the elaborate
 request, only for a program with such an error: `files`, the library's files,
-and `reached`, the relative paths that are library files. Such a program is
-refused, so the member never reaches the compiler or a record.
+and `reached`, the other paths that reach library files, each with the file's
+own. Such a program is refused, so the member never reaches the compiler or a
+record.
+
+A library word that its file does not export is reported with the words the
+file does export, not with advice to export it.
 
 `firth check` shows the warnings of the file it was given in full. Those of
 imported files, the library's among them, are one line with their number, the

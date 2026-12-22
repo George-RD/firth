@@ -25,9 +25,9 @@ root, through a symbolic link for example, or that is not UTF-8, is an error.
 A file of the standard library has one path, `std:` and its path there,
 wherever the library is and however the file was reached
 (`dec.standard-library-imports`): the root file takes that path when it is one,
-and a relative import that reaches one is left out and refused by the
-elaborator (`firth.name.import-library`), since the two names would make two
-files of it.
+and an import that reaches one by another path, relative or through a link
+inside the library, is left out and refused by the elaborator
+(`firth.name.import-library`), since the two names would make two files of it.
 -/
 
 namespace Firth.Agent.Sources
@@ -71,8 +71,8 @@ structure Program where
 /-- What is at a path of the program. -/
 private inductive Found where
   | text (text : String)
-  /-- A file of the standard library, by its `std:` path, reached from the
-  source root. -/
+  /-- A file of the standard library, by its `std:` path, reached by another
+  path: one from the source root, or a link inside the library. -/
   | libraryFile (path : String)
   | absent
 
@@ -87,14 +87,16 @@ private def readText (path : String) (real : System.FilePath) : IO String := do
   | some text => pure text
   | none => throw <| IO.userError s!"{path} is not UTF-8"
 
-/-- Reads the standard library file `path`, a `std:` path. -/
+/-- Reads the standard library file `path`, a `std:` path. A link inside the
+library gives a file a second path there; only the real one names it. -/
 private def readLibrary (library path : String) : IO Found := do
   let full := System.FilePath.mk library / (path.drop libraryPrefix.length).toString
   if !(← full.pathExists) then return .absent
   let real ← IO.FS.realPath full
-  if (under? library real.toString).isNone then
-    throw <| IO.userError s!"{path} is outside the standard library {library}"
+  let some inside := under? library real.toString
+    | throw <| IO.userError s!"{path} is outside the standard library {library}"
   if ← real.isDir then return .absent
+  if libraryPrefix ++ inside != path then return .libraryFile (libraryPrefix ++ inside)
   .text <$> readText path real
 
 /-- Reads the file at `path`, relative to the source root whose real path is
@@ -112,14 +114,20 @@ private def readSource (library : Option String) (root path : String) : IO Found
   .text <$> readText path real
 
 /-- The files of the standard library that can be imported, as `std:` paths in
-order. Only for a message, so a directory that cannot be read lists nothing. -/
+order, without the links among them, which are no names of a file. Only for a
+message, so a directory that cannot be read lists nothing. -/
 private def libraryFiles (library : String) : IO (List String) := do
-  match ← (System.FilePath.walkDir library).toBaseIO with
+  let isReal (path : System.FilePath) : IO Bool := do
+    match ← (IO.FS.realPath path).toBaseIO with
+    | .ok real => pure (real == path)
+    | .error _ => pure false
+  match ← (System.FilePath.walkDir library isReal).toBaseIO with
   | .error _ => pure []
   | .ok entries =>
-      let paths := entries.toList.filterMap fun entry =>
-        ((under? library entry.toString).map (libraryPrefix ++ ·)).filter normalisedPath
-      pure (paths.eraseDups.mergeSort (· ≤ ·))
+      let files ← entries.toList.filterM isReal
+      let paths := files.filterMap fun file =>
+        ((under? library file.toString).map (libraryPrefix ++ ·)).filter normalisedPath
+      pure (paths.mergeSort (· ≤ ·))
 
 /-- The root file and the files it imports, in load order without the root.
 Imports resolve against the root's path, so a root that imports a file must

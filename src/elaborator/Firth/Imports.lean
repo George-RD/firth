@@ -72,8 +72,9 @@ structure Library where
   /-- The library's files, as `std:` paths, for an import of one that is not
   there. -/
   files : List String := []
-  /-- Paths under the source root that are files of the library, each with its
-  `std:` path. An import may not reach a library file this way. -/
+  /-- Other paths of files of the library, under the source root or through a
+  link inside the library, each with the file's own `std:` path. An import may
+  not reach a library file this way. -/
   reached : List (String × String) := []
   deriving Repr, BEq
 

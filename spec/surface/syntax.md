@@ -188,8 +188,12 @@ relative to the library's own directory, which it must not leave:
 `std:decimal.firth`. No other prefix is accepted. In a library file a relative
 path names another file of the library. The normalised path of a library file is
 `std:` and its path in the library, wherever that is, and it is that file's path
-in every diagnostic, request and record. A library file has no other path: a
-relative import that reaches one from the source root is refused.
+in every request, diagnostic and debug location, and in every list of a
+program's imported files. A generated export, the export manifest and a
+proof record name the source they are about by its path in the repository,
+also when that is a library file. A library file has no other import path: a
+relative import that reaches one from the source root is refused, and so is a
+`std:` path that reaches one through a link inside the library.
 
 The program is the root file and every file it imports, transitively. Each file
 is loaded once, however many paths reach it. The load order is the post-order of
