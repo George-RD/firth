@@ -276,6 +276,66 @@ private def runQuotationMessageTests : IO Unit := do
         | .error error => fail error
     | _ => fail s!"quotation message: expected a refusal for {source}"
 
+/-- What an author reads about a generic word (`dec.generic-words`): the
+word's own name and its type variables, never an instance's name. -/
+private def runGenericMessageTests : IO Unit := do
+  let agentConfig : Firth.Elaborator.PipelineConfig :=
+    { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
+  let prelude := ": both (forall ρ T; ρ a:T -- ρ a:T b:T) dup ;\n" ++
+    ": first (forall ρ T; ρ a:T b:T -- ρ a:T) drop ;\n" ++
+    ": same (forall ρ T; ρ a:T -- ρ a:T) ;\n" ++
+    ": again (forall ρ U; ρ a:U -- ρ a:U b:U) both ;\n" ++
+    ": count (forall ρ T; ρ xs:Seq T -- ρ n:Int) drop 0 ;\n"
+  let cases : List (String × String × String × String) := [
+    (": m (forall ρ; ρ w:World^linear -- ρ w:World^linear v:World^linear) both ;",
+      "firth.linearity.type-argument-copied",
+      "`both` in `m` is used with `World^linear` for its `T`, but `both` copies or drops a value of that type (main.fth:1:41), and a `World^linear` value must be used exactly once.",
+      "Use a word that passes the value on exactly once on every path"),
+    (": m (forall ρ; ρ -- ρ r:Int) 1 true first ;",
+      "firth.type.conflicting-type-argument",
+      "`first` in `m` needs one type for its `T`, but `a` makes it `Int` and `b` makes it `Bool`.",
+      "Every `T` in the stack effect of `first` stands for the same type at one call."),
+    (": m (forall ρ; ρ -- ρ) [ drop ] same drop ;",
+      "firth.type.quotation-type-argument", "", "not for a quotation's type"),
+    (": bad (forall ρ T; ρ x:T -- ρ y:Int) 1 prim + ;",
+      "firth.type.primitive-input-mismatch",
+      "`prim +` in `bad` takes Int, Int, bottom to top, but here it gets, bottom to top, the input `x` and `1` (Int).",
+      "`T` stands for whatever type a caller chooses"),
+    (": bad (forall ρ; ρ x:T -- ρ y:T) ;",
+      "firth.type.unbound-type-variable",
+      "`T` in the stack effect of `bad` is a type variable that its `forall` does not bind.",
+      "Bind it after the row, as in `(forall ρ T; ρ x:T -- ρ y:T)`."),
+    (": bad (forall ρ T; ρ -- ρ) ;",
+      "firth.type.undetermined-type-variable",
+      "The type variable `T` of `bad` is in none of the word's inputs, so no call could say which type it is.",
+      "Give the word an input whose type mentions `T`"),
+    (": bad (forall ρ T T; ρ x:T -- ρ x:T) ;",
+      "firth.syntax.duplicate-type-variable", "", ""),
+    (": bad (forall ρ Int; ρ x:Int -- ρ x:Int) ;",
+      "firth.syntax.invalid-type-binder", "", ""),
+    (": bad (forall ρ T; ρ x:T^linear -- ρ x:T) ;",
+      "firth.syntax.usage-on-type-variable",
+      "A usage cannot be written on the type variable `T`.", "Write `T` alone.")]
+  for (source, code, message, hint) in cases do
+    match elaborateSources (contextWithSource "generic" "main.fth") { path := "main.fth", text := prelude ++ source }
+        [] agentConfig with
+    | .error (envelope :: _) =>
+        match Lean.Json.parse (encode envelope) with
+        | .ok json =>
+            let body := json.getObjValD "body"
+            let text (key : String) : String :=
+              ((body.getObjValD "message_params").getObjValD key).getStr?.toOption.getD ""
+            expectEqual s!"generic message: code for {source}"
+              ((body.getObjValD "code").getStr?.toOption.getD "") code
+            unless message.isEmpty do
+              expectEqual s!"generic message: message for {source}" (text "message") message
+            unless hint.isEmpty || ((text "hint").splitOn hint).length > 1 do
+              fail s!"generic message: the hint for {source} does not contain {hint}: {text "hint"}"
+            if (text "message").contains "[Int" then
+              fail s!"generic message: an instance's name in the message for {source}: {text "message"}"
+        | .error error => fail error
+    | _ => fail s!"generic message: expected a refusal for {source}"
+
 /-- A refused program gets the first error of each word it refuses, in
 source order, each naming its word. Other words are checked against a word's
 declared effect, whatever its body does, and a word whose declared effect is
@@ -2421,6 +2481,11 @@ private def runInnerReachTests : IO Unit := do
   unless "The two branches of the `if` in `run-loop` whose true branch is `[ drop maxrun ]` leave different numbers of values. The true branch takes `1` from below the `if` and leaves `maxrun`; the false branch takes `1` and the result of `prim seq-int.at` from below the `if` and leaves `1`.".contains pathValues do
     fail "short path before the refused if: the planted report does not name the path's values"
 
+private def runMessageTests : IO Unit := do
+  runSyntaxMessageTests
+  runQuotationMessageTests
+  runGenericMessageTests
+
 def runElaboratorDiagnosticTests : IO Unit := do
   let parseError : ParseError := {
     code := "firth.syntax.unterminated-string"
@@ -3466,8 +3531,7 @@ def runElaboratorDiagnosticTests : IO Unit := do
   runPrimitiveRolesTests
   runSourceTypeTests
   runEveryErrorTests
-  runSyntaxMessageTests
-  runQuotationMessageTests
+  runMessageTests
   runAssumesTests
 
 end Firth.Agent.Test

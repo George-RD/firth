@@ -129,6 +129,33 @@ quotation runs for long, keep few locals live. `compose` of a quotation the
 word was given with one that takes or leaves another number of values costs a
 few steps more in the same way, when the result runs.
 
+## Words written once for many types
+
+`generic-seqs.firth` has `fold`, `map` and `filter` over a `Seq T`, and
+`generic.firth` uses them on integers and on Booleans. A word binds type
+variables beside its row, and a call reads them from the values it is given:
+
+```
+: exchange (forall ρ A B; ρ a:A b:B -- ρ b:B a:A) swap;
+```
+
+The body must work whatever `A` and `B` are. It can move, copy and drop such
+values, and hand them to quotations and to other generic words. A primitive
+that takes an `Int` is refused (`refused/generic-uses-int.firth`), also in a
+word no other word calls.
+
+No primitive works on every sequence yet, so `fold` takes the ones for its
+element type as quotations: `[ prim seq-int.len ] [ prim seq-int.at ]`.
+
+A program is compiled with one copy of the word for each choice of types it
+uses, named `exchange[Int,Text]`, so a call costs what it would cost had the
+word been written for those types. `World` can be such a type, unless the word
+copies or drops the value (`refused/generic-copies-world.firth`).
+
+A quotation declared `^linear` is used exactly once by the word that takes it
+(`apply`). It may be any quotation, one that captured a value that must be
+used exactly once included.
+
 ## Sequences
 
 `Seq Int` and `Seq Bool` hold any number of integers or Booleans. They are

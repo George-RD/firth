@@ -173,6 +173,25 @@ and leaves, here `f:[ x:Int -- y:Int ]`:
 : squares (forall ρ; ρ xs:Seq Int -- ρ ys:Seq Int) [ dup prim * ] map-int ;
 ```
 
+A word can also be written once for many types, with type variables after the
+row in `forall`:
+
+```text
+: exchange (forall ρ A B; ρ a:A b:B -- ρ b:B a:A) swap ;
+```
+
+A call reads the types from the stack. `firth check` checks such a word for
+every type, even one no other word calls, and compiles it for the types used.
+`--entry` cannot name it, since only a call says what its types are.
+`examples/programs/generic.firth` uses `map`, `fold` and `filter` from
+`generic-seqs.firth` this way:
+
+```sh
+firth run examples/programs/generic.firth --entry over-limit --stack '[[5, 1, 9], 4]'
+```
+
+That prints `[[true, false, true]]`.
+
 `examples/programs/callbacks.firth` has `map-int`, `each` and `fold` in full,
 and `examples/programs/README.md` describes them.
 
@@ -410,7 +429,8 @@ execution-trace equivalence.
 | Sequences | `Seq Int` and `Seq Bool`, written `{ 1 2 3 }` or `{ true false }`; a negative or out-of-range `at` or `set` index traps with `primitive-fault` on both hosts | `sequences.firth` trap cases (`element` and `third` for `Seq Int`, `flag` and `clear-flag` for `Seq Bool`), `signed.firth` trap cases, `sort.firth` `replace` trap cases; `tests_fixtures.rs` (`sequence_indexes_past_the_end_fault_at_every_magnitude`, `set_outside_the_sequence_faults_at_every_magnitude`) |
 | Definitions | Explicit stack effects, multiple words, qualified vocabulary names, recursion with finite fuel | `factorial.firth` and `fib.firth` cases; `qualified-call.firth` in `check_language_examples.py`; `refused/if-branch-shape.firth`, `refused/reserved-type-name.firth`; the `fuel-exhausted` case in `check_language_examples.py` |
 | Composition | Core stack operations, quotations, `call`, `if`, named locals (a block takes its values off the stack; a local may be used any number of times, inside `if` branches, inside quotations and inside nested blocks. A local can't be used after running a quotation whose stack effect is unknown there, such as one another quotation returned; that is refused with `firth.elaboration.untracked-local`); matching checked effects are required | `locals.firth`, `quotations.firth` and `nested-loop.firth` cases; `refused/call-unknown-effect.firth`, `refused/dip-unknown-effect.firth`, `refused/nested-quotation-result.firth` |
-| Quotations as inputs and outputs of words | Declared in the stack effect, `f:[ x:Int -- y:Int ]`, over the source types. A body may run one with other values and locals on the stack. No type variables. A `^linear` quotation input takes only a quotation that captured a linear value | `callbacks.firth` cases; `refused/callback-arity.firth`, `refused/callback-stack-below.firth`, `refused/callback-linear-twice.firth`, `refused/callback-row-not-written.firth`; `FirthQuotationTest.lean`; `check_locals_erasure.py --callbacks` |
+| Quotations as inputs and outputs of words | Declared in the stack effect, `f:[ x:Int -- y:Int ]`, over the source types and the word's type variables. A body may run one with other values and locals on the stack. A `^linear` quotation input is used exactly once and takes any quotation | `callbacks.firth` cases; `refused/callback-arity.firth`, `refused/callback-stack-below.firth`, `refused/callback-linear-twice.firth`, `refused/callback-row-not-written.firth`; `FirthQuotationTest.lean`; `check_locals_erasure.py --callbacks` |
+| Words over any type | Type variables in the `forall`, `(forall ρ T U; ...)`, chosen at each call from the values given; one compiled word for each choice a program uses. A type variable stands for `Int`, `Bool`, `Text`, `Seq Int`, `Seq Bool` or `World`. `Seq T` is for elements `Int` and `Bool`, and no primitive works on every sequence | `generic.firth` cases, whose `map`, `fold` and `filter` come from `generic-seqs.firth`; the ten `refused/generic-*.firth`; `FirthGenericTest.lean` |
 | Quotations as external inputs/results | Explicitly rejected; returned bodies and captures do not yet have a shared comparison format | `test_portable_observations.py` (`test_quotation_results_are_explicitly_unsupported`); a quotation-shaped input in `test_firth_run.py` |
 | Text and characters | `Text`, a sequence of bytes, written `"héllo"` (its UTF-8 bytes, six here; escapes `\\ \" \n \r \t`). `prim text.at` reads a byte, 0 to 255; `text.at` out of range, `text.slice` unless `0 <= start <= end <= length`, and `text.from-bytes` on an element outside 0 to 255 trap with `primitive-fault` on both hosts. `'a'` is the `Int` of its code point (97); only an ASCII character is one byte. Each text primitive costs one step, whatever the length | `text.firth` cases (each primitive, each fault, `count-spaces`, `reverse`), `text-literal.firth`, `char-literal.firth`, `refused/text-plus.firth`; `tests_text.rs`; the text section of `FirthLogicTest.lean` and the text examples in `TargetSemanticsExamples.lean` |
 | `send`, file/network I/O, external resources | Not implemented by this portable execution path | `refused/send.firth` |

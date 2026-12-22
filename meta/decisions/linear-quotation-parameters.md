@@ -34,10 +34,10 @@ quotation that captured the world and one that captured nothing.
    the word, as a type argument does (`todo.generic-words`). A word with n
    such parameters has at most 2^n usage instances for each choice of types,
    and they count toward the instance cap.
-3. **Until instances are built**, a `^linear` quotation parameter takes only
-   a quotation that captured a linear value. Another is refused with
-   `firth.linearity.callback-not-linear`, which says so, and the documents
-   say so. `todo.quotation-typed-parameters` stays open until then.
+3. The instances are built by the pass of `dec.generic-words`, so a
+   `^linear` quotation parameter takes both. (Until that pass was built it
+   took only a quotation that captured a linear value, and another was refused
+   with `firth.linearity.callback-not-linear`. That code is gone.)
 4. The rules that already hold for linear values enforce the first point, and
    their reports name the parameter: `firth.linearity.copy` and
    `firth.linearity.unconsumed-resource` for one used as a local or copied or
@@ -51,6 +51,8 @@ quotation that captured the world and one that captured nothing.
 - An `if` takes `many` branches, so a branch cannot capture a `^linear`
   parameter as a local. It stays on the stack under the condition, and both
   branches use it.
+- An output declared `^linear` is `linear` at every call, so a word cannot
+  return a `^linear` parameter (`todo.linear-quotation-outputs`).
 - Every linear argument is, for now, a quotation that captured the world. The
   compiler's proof (`compileWords_correct`) does not cover a program that
   captures a linear value until `todo.compiler-linear-captures`, so a linear

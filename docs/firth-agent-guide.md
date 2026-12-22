@@ -189,12 +189,37 @@ after the `]`:
   given, as `f g compose` does, it runs only on the word's row, so write the
   row: `h:[ ρ x:Int -- ρ y:Int ]`.
 - `^linear` on an input quotation means that the body uses it exactly once on
-  every path. For now it takes only a quotation that captured a linear value,
-  so leave `^linear` out unless it has to. An `if` branch cannot capture it
-  as a local: keep it on the stack under the condition.
+  every path. Such a word takes any quotation, one that captured a linear
+  value included. An `if` branch cannot capture it as a local: keep it on the
+  stack under the condition, and use it in both branches. It cannot be an
+  output.
 
-A type variable cannot be written yet, so a word like `map` is written once
-for each element type.
+A word can be written once for many types. Bind type variables after the row:
+each is one capital letter, with digits after it if you like (`T`, `U1`), and
+has no usage.
+
+```text
+: exchange (forall ρ A B; ρ a:A b:B -- ρ b:B a:A) swap;
+: apply (forall ρ T U; ρ x:T f:[ x:T -- y:U ]^linear -- ρ y:U) call;
+: twice-length (forall ρ; ρ t:Text -- ρ n:Int) [ prim text.len 2 prim * ] apply;
+```
+
+- Call it like any other word. The types come from the values on the stack,
+  so every type variable must be in an input (a quotation's type counts), and
+  no type is written at the call.
+- The body must work for every type: it may move, copy or drop a `T`, or hand
+  it to a quotation or to another generic word. `prim +` on a `T` is an error
+  in the word itself, even if every caller passes an `Int`.
+- A variable stands for a type of data or for `World`, not for a quotation's
+  type. A word that copies or drops its `T` cannot be used at `World`.
+- `Seq T` may be declared, for elements `Int` and `Bool`. No primitive works
+  on every sequence yet, so pass the ones for the element type as quotations:
+  `examples/programs/generic-seqs.firth` has `map`, `fold` and `filter`.
+- A generic word may call itself with its own type variables, not with
+  a larger type such as `Seq T`.
+- A generic word cannot be the `--entry` of a run. Write a word that calls it.
+  A compiler message may name one as `apply[Text,Int,^many]`: the word as
+  compiled for those types.
 
 `many` values may be duplicated or discarded. `linear` values may be moved or
 consumed exactly according to their checked ownership flow. There is no
