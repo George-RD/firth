@@ -833,7 +833,7 @@ private def runCallAccountTests : IO Unit := do
     let rec steps : Nat → Firth.Interpreter.Config → Option Firth.Interpreter.Stack
       | 0, _ => none
       | fuel + 1, config =>
-          match Firth.Interpreter.step Firth.ReferenceRun.adapterGamma dictionary Firth.Interpreter.defaultCosts config with
+          match Firth.Interpreter.step Firth.Logic.int64Gamma dictionary Firth.Interpreter.defaultCosts config with
           | .terminal final => some final.stack
           | .stuck _ => none
           | .stepped next _ => steps fuel next
@@ -2109,7 +2109,7 @@ private def runLocalsOrderTests : IO Unit := do
     let rec go : Nat → Firth.Interpreter.Config → Option Firth.Interpreter.Stack
       | 0, _ => none
       | fuel + 1, config =>
-          match Firth.Interpreter.step Firth.ReferenceRun.adapterGamma dictionary Firth.Interpreter.defaultCosts config with
+          match Firth.Interpreter.step Firth.Logic.int64Gamma dictionary Firth.Interpreter.defaultCosts config with
           | .terminal final => some final.stack
           | .stuck _ => none
           | .stepped next _ => go fuel next

@@ -122,6 +122,17 @@ def main : IO Unit := do
   expectContains "fuel trap"
     (validRequest "[{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":7}}]" 0)
     "\"trap\":\"fuel-exhausted\""
+  -- A step that faults needs fuel like any other: a budget spent just before
+  -- it is `fuel-exhausted`, with the same stack and cost, and one more unit
+  -- reaches the fault. A finished program needs no fuel.
+  for (name, atoms, before, code) in [
+      ("an overflow", "{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":9223372036854775807}},{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":1}},{\"kind\":\"prim\",\"name\":\"+\"}", 2, "primitive-fault"),
+      ("a zero divisor", "{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":7}},{\"kind\":\"lit\",\"value\":{\"type\":\"int\",\"value\":0}},{\"kind\":\"prim\",\"name\":\"div\"}", 2, "primitive-fault"),
+      ("a stack underflow", "{\"kind\":\"drop\"}", 0, "stack-fault")] do
+    for (fuel, trap) in [(before, "fuel-exhausted"), (before + 1, code)] do
+      expectContains s!"{name} on {fuel} steps" (validRequest ("[" ++ atoms ++ "]") fuel)
+        s!"\"cost\":\{\"steps\":{before},\"total\":{before}},\"trap\":\"{trap}\""
+  expectContains "a finished program needs no fuel" (validRequest "[]" 0) "\"status\":\"success\""
   expectError "malformed JSON" "{"
   expectError "unchecked kernel"
     "{\"request_id\":\"request-1\",\"checked_kernel\":{\"checking_state\":\"unchecked\",\"proof_state\":\"available\",\"gamma_version\":\"0.10\",\"program\":[]},\"initial_stack\":[],\"dictionary\":{},\"gamma_version\":\"0.10\",\"fuel\":1}"

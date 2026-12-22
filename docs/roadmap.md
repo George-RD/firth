@@ -97,10 +97,8 @@ line whose needs have landed and that no open PR owns (`AGENTS.md` rule 16).
 | 10 | The standard library, the R6 programs, the documents rewritten for the larger language, and the R8 task set | `todo.standard-library`, `todo.real-programs`, `todo.s7-real-software-tier` | 3, 5, 6, 8, 9 |
 | 11 | The kernel checker that connects the elaborator to the metatheory | `todo.kernel-checked-elaboration` | 3, 7; its corpus criterion (the library and the R6 programs pass the checker) closes after 10 |
 
-Also open and independent of the lines above: running the reference
-interpreter under the checked 64-bit registry (`dec.int64-arithmetic`,
-accepted 15 December 2026, `todo.language-11-arithmetic-comparison`), and
-the diagnostics todos in `meta/todos/`.
+Also open and independent of the lines above: the diagnostics todos in
+`meta/todos/`.
 
 ### Work order to M1 (history)
 
