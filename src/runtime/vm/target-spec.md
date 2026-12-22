@@ -763,7 +763,9 @@ the reference has no answer, it does this:
   On Unix a temporary file that replaces a file is created with mode 0600 and
   has its final mode before the contents are written, so nobody can open it
   early and read what the old file's mode keeps from them. A file that is new
-  gets the usual mode under the umask.
+  gets the usual mode under the umask. Under one that takes the owner's
+  permission away (0222 or 0444, say), a file the program added cannot be
+  written again, or cannot be read; the reference has no such case.
 - That replacement has costs. The new file belongs to whoever runs the
   program; where that changes the owner or the group, the set-user-ID and
   set-group-ID bits are dropped. (The system may drop them in other cases too,
@@ -794,8 +796,10 @@ the reference has no answer, it does this:
 `firth-vm exec <image> [--entry <word>] [--fuel <n>] [--args-file <path> | --
 <argument>...]` runs a program on the production executor over the real host.
 The program's arguments are what follows `--`, or what the file of
-`--args-file` holds: each argument's bytes and then a zero byte. The entry, `main` by
-default, must have the type `World^linear -- World^linear` or `World^linear --
+`--args-file` holds: each argument's bytes and then a zero byte, at most 16 MiB
+in all. (Linux passes a process at most 6 MiB.) A file that holds more, or that
+does not end in a zero byte, is a usage error. The entry, `main` by default,
+must have the type `World^linear -- World^linear` or `World^linear --
 World^linear Int^many` over one row; the `Int` is the exit status. Without
 `--fuel` a run has no step limit. The exit status is:
 
@@ -803,7 +807,7 @@ World^linear Int^many` over one row; the `Int` is the exit status. Without
 | --- | --- |
 | 0 | The program ended, and returned 0 or no status. |
 | 1 to 63 | The status the program returned. |
-| 64 | Usage: bad arguments, an image file that cannot be read, no such entry, or an entry of another type. |
+| 64 | Usage: bad arguments, an image or argument file that cannot be read, no such entry, or an entry of another type. |
 | 65 | The file is not an image this VM accepts. |
 | 69 | A tool failure: a panic in the VM, or an entry that did not leave the stack its type states. |
 | 70 | The program trapped, reached a limit, or returned a status outside 0 to 63. |

@@ -4,7 +4,7 @@
 
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 
 use firth_vm::{
     Host, HostError, ProductionLimits, ProductionReport, ProductionStatus, ProgramType, RealHost,
@@ -33,6 +33,10 @@ struct Request {
     args: Args,
 }
 
+/// The most a file of arguments may hold. Linux passes a process at most 6 MiB
+/// of them, whatever its limits, so no command line there is too long for this.
+const MAX_ARGS_BYTES: u64 = 16 * 1024 * 1024;
+
 /// The program's arguments, or the file that holds them.
 enum Args {
     Given(Vec<Vec<u8>>),
@@ -46,6 +50,22 @@ fn split_args(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
         return Some(Vec::new());
     };
     (*last == 0).then(|| rest.split(|byte| *byte == 0).map(<[u8]>::to_vec).collect())
+}
+
+/// The arguments in the file at `path`, or what is wrong with it.
+fn read_args(path: &OsString) -> Result<Vec<Vec<u8>>, String> {
+    let shown = path.to_string_lossy();
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(MAX_ARGS_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|error| format!("cannot read the arguments {shown}: {error}"))?;
+    if bytes.len() as u64 > MAX_ARGS_BYTES {
+        return Err(format!(
+            "{shown} holds more than {MAX_ARGS_BYTES} bytes of arguments"
+        ));
+    }
+    split_args(&bytes)
+        .ok_or_else(|| format!("{shown} does not end its last argument with a zero byte"))
 }
 
 /// Says why the run ended, on one line whatever the names in `message` hold.
@@ -75,22 +95,13 @@ pub fn exec(args: &[OsString]) -> u8 {
     };
     let args = match request.args {
         Args::Given(args) => args,
-        Args::File(path) => {
-            let shown = path.to_string_lossy();
-            match std::fs::read(&path).map(|bytes| split_args(&bytes)) {
-                Ok(Some(args)) => args,
-                Ok(None) => {
-                    say(&format!(
-                        "{shown} does not end its last argument with a zero byte"
-                    ));
-                    return EXIT_USAGE;
-                }
-                Err(error) => {
-                    say(&format!("cannot read the arguments {shown}: {error}"));
-                    return EXIT_USAGE;
-                }
+        Args::File(path) => match read_args(&path) {
+            Ok(args) => args,
+            Err(message) => {
+                say(&message);
+                return EXIT_USAGE;
             }
-        }
+        },
     };
     let shown = request.image.to_string_lossy();
     let bytes = match File::open(&request.image).and_then(read_bounded) {

@@ -188,6 +188,24 @@ fn arguments_come_from_a_file_byte_for_byte() {
     let output = run(&["exec", &image, "--args-file", &cut], b"");
     let message = format!("firth: {cut} does not end its last argument with a zero byte\n");
     assert_ends(&output, 64, b"", &message);
+    // The largest file, one argument long, and one byte more.
+    let mut most = vec![b'x'; 16 * 1024 * 1024 - 1];
+    most.push(0);
+    let large = scratch.file("args", &most);
+    let output = run(&["exec", &image, "--args-file", &large], b"");
+    assert_ends(&output, 1, b"", "");
+    most.push(0);
+    let large = scratch.file("args", &most);
+    let refusal =
+        |path: &str| format!("firth: {path} holds more than 16777216 bytes of arguments\n");
+    let output = run(&["exec", &image, "--args-file", &large], b"");
+    assert_ends(&output, 64, b"", &refusal(&large));
+    // One that never ends is not read for ever.
+    #[cfg(unix)]
+    {
+        let output = run(&["exec", &image, "--args-file", "/dev/zero"], b"");
+        assert_ends(&output, 64, b"", &refusal("/dev/zero"));
+    }
     let whole = scratch.file("args", b"a\0");
     for args in [
         &["exec", &image, "--args-file", "/no/such/file"][..],

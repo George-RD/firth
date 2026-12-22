@@ -56,8 +56,10 @@ decision.
 
 6. Added on 22 December 2026: a file that `io.write-file` adds can be read
    and written afterwards. The specification did not say so. Every executor
-   already did it, and `src/diffharness/worlds.py` now checks it, so the
-   sentence states what holds and changes no result.
+   over a scripted world already did it, and `src/diffharness/worlds.py` now
+   checks it, so the sentence states what holds and changes no result. On the
+   real host the umask can take either permission away (`target-spec.md`,
+   "Real host").
 
 No atom, reduction rule or typing rule changes. Preservation, progress,
 determinism and the linearity theorems are re-proved for the new `Γ` in the

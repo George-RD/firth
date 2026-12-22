@@ -359,7 +359,8 @@ the program is killed with it. It has no `--stack`.
 The program gets the exact bytes of each argument, UTF-8 or not. On a system
 without `/proc/self/cmdline` (Linux has it), `firth` cannot see the bytes of an
 argument that is not UTF-8, and refuses it, or one that holds U+FFFD, with
-status 64.
+status 64. Descriptors 3 to 6 are the command's own, so one you open there does
+not reach the program.
 When the program stops with a fault, what it wrote stays written, and one line
 on standard error names the fault and the compiled word and instruction where
 it happened, for example `firth: primitive-fault at main@4`. A write to a
