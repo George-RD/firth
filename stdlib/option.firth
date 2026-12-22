@@ -1,0 +1,32 @@
+\ A value that may be missing.
+\
+\ `Option.some`, `Option.none`, `Option.is-some` and `Option.is-none` come with
+\ the type, and `Option match { some { x } [ ... ] none [ ... ] }` takes one
+\ apart. The words here say in one word what is most often done with one.
+export Option option.or-else option.map option.and-then option.or;
+
+variant Option T { some:T none }
+
+vocab option {
+  \ The value, or `other` when there is none:  `prices "pen" map.get 0 option.or-else`
+  : or-else
+    (forall ρ T; ρ o:Option T other:T -- ρ x:T)
+    locals { o other } { o Option match { some [ ] none [ other ] } };
+
+  \ Changes the value, if there is one.
+  : map
+    (forall ρ T U; ρ o:Option T f:[ x:T -- y:U ] -- ρ p:Option U)
+    locals { o f }
+    { o Option match { some { x } [ x f call Option.some ] none [ Option.none ] } };
+
+  \ Goes on with the value, if there is one, to a step that may leave none.
+  : and-then
+    (forall ρ T U; ρ o:Option T f:[ x:T -- p:Option U ] -- ρ p:Option U)
+    locals { o f }
+    { o Option match { some { x } [ x f call ] none [ Option.none ] } };
+
+  \ The first of the two that holds a value.
+  : or
+    (forall ρ T; ρ o:Option T p:Option T -- ρ q:Option T)
+    locals { o p } { o Option.is-some [ o ] [ p ] if };
+}

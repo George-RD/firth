@@ -1,0 +1,30 @@
+\ Words at one type each, for result.cases.json: a case cannot run a generic
+\ word itself.
+import "../option.firth";
+import "../result.firth";
+
+: or-else-zero
+  (forall ρ; ρ r:Result Int Text -- ρ n:Int) 0 result.or-else;
+
+: length-of
+  (forall ρ; ρ r:Result Text Int -- ρ s:Result Int Int)
+  [ prim text.len ] result.map;
+
+: at-line-three
+  (forall ρ; ρ r:Result Int Text -- ρ s:Result Int Text)
+  [ locals { problem } { "line 3: " problem prim text.concat } ] result.map-error;
+
+\ A half of an even number, or the odd number.
+: half
+  (forall ρ; ρ n:Int -- ρ r:Result Int Int)
+  locals { n }
+  { n 2 prim mod 0 prim = [ n 2 prim div Result.ok ] [ n Result.error ] if };
+
+: quarter
+  (forall ρ; ρ n:Int -- ρ r:Result Int Int) half [ half ] result.and-then;
+
+: to-option-int
+  (forall ρ; ρ r:Result Int Text -- ρ o:Option Int) result.to-option;
+
+: or-missing
+  (forall ρ; ρ o:Option Int -- ρ r:Result Int Text) "missing" result.from-option;
