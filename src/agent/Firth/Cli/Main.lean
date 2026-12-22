@@ -140,10 +140,11 @@ test    Runs every case in a case file (format firth.cases.v1; see
         conformance executor, whose limits differ from run's: each case's
         `fuel` (from 0 to 1000000) is its step budget, a case's stack holds
         at most 4096 values, and its answer, like the reference
-        interpreter's, records every step, so it grows with the steps times
-        the size of the stack and frames: non-tail recursion passes the
-        64 MiB answer limit (69) at a depth of about 230, before the
-        conformance executor's 256-frame fault.
+        interpreter's, holds the stack and frames at each of the first 4096
+        steps, so it grows with their size: a program that recurses over
+        large values can pass the 64 MiB answer limit (69), and one that
+        recurses without a tail call past 256 frames is a disagreement (67),
+        since the conformance executor stops there.
 
 Options:
   --root <dir>   source root that imports resolve under (default: the

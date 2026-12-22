@@ -346,7 +346,7 @@ class Meaning:
     def spend(self, amount: int) -> None:
         self.work += amount
         if self.work > MAX_WORK:
-            raise h.HarnessError("the case asks too much of the oracle")
+            raise h.TooMuchWork("the case asks too much of the oracle")
 
     def arithmetic(self, name: str, left: int, right: int) -> int:
         return h.primitive(name, left, right)
@@ -837,6 +837,7 @@ class Executor:
             gate.expect_status(compiled, "success", "compile")
             return gate.checked_dictionary(elaboration), compiled["target_program"]
 
+        expected = case.expected  # refuses a case that is too much work, before it is run
         with tempfile.TemporaryDirectory(prefix="firth-world-diff-") as directory:
             workspace = Path(directory)
             world = case.world.json()
@@ -860,7 +861,7 @@ class Executor:
                 production = call("production", vm, executors.production_request(request("production")))
                 semantics = call("semantics", (str(gate.LEAN_BIN / "firthTargetRun"),), request("semantics"))
                 stage = "compare"
-                result = verdict(case.expected, reference, target, production, semantics, case.fuel)
+                result = verdict(expected, reference, target, production, semantics, case.fuel)
                 if result.kind in h.PASSING and runs_on_the_real_host(case):
                     stage = "real-host"
                     if different := real_run(case, workspace):

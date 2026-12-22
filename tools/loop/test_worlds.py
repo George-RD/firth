@@ -405,6 +405,23 @@ class PlantedBugTests(unittest.TestCase):
             with self.assertRaises(h.HarnessError):
                 h.load_failure(path)  # a world's artefact is not a pure one
 
+    def test_a_smaller_case_that_is_too_much_work_is_skipped(self):
+        # The fault comes before the loops, so without the division they run.
+        loops = S("each-arg", body=(S("each-arg", body=(S("out"),)),))
+        made = case(S("out-text", s=b"x"), S("div", 0), loops, args=(b"",) * 1000)
+        wrong = judged(case(S("read-line"), S("err")), dict.fromkeys(SIDES, OtherStream))
+
+        def execute(candidate):
+            candidate.expected  # as the campaign asks it, before it runs anything
+            return wrong
+        too_much = case(S("out-text", s=b"x"), loops, args=(b"",) * 1000)
+        with self.assertRaises(h.TooMuchWork):
+            execute(too_much)
+        with self.assertRaises(h.TooMuchWork):
+            w.Executor()(too_much)
+        small, _, report = h.shrink(made, wrong, execute, 256)
+        self.assertEqual((small.steps, report["stop"]), ((), "budget-exhausted"))
+
     def test_a_wrong_real_host_is_caught(self):
         # A script plays `firth run`: it does what the program should, then one
         # thing more.
