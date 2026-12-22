@@ -671,8 +671,8 @@ private partial def itemShape : Item → String
       "locals { " ++ " ".intercalate (names.map (·.name)) ++ " } { " ++ " ".intercalate (inner.map itemShape) ++ " }"
   | .matchOn type arms _ _ => s!"m {type.name} \{ " ++ " ".intercalate (arms.map armShape) ++ " }"
 
-private partial def armShape (arm : LocatedName × List Item × Span × Span) : String :=
-  arm.1.name ++ " [ " ++ " ".intercalate (arm.2.1.map itemShape) ++ " ]"
+private partial def armShape (arm : MatchArm (List Item)) : String :=
+  arm.caseName.name ++ " [ " ++ " ".intercalate (arm.body.map itemShape) ++ " ]"
 end
 
 /-- The definition that starts at byte `start`, in a vocabulary or not. -/

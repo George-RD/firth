@@ -80,6 +80,9 @@ structure ParseError where
   /-- Names the report lists: the cases a `match` leaves out, or the fields
   or cases a type has where the source names another. Empty otherwise. -/
   listed : List String := []
+  /-- For a match with an arm for one case, alone or beside one for all the
+  others: the operation that asks for that case, `V.is-c`. -/
+  onlyCase : Option String := none
   deriving Repr, BEq
 
 structure Located (α : Type) where
@@ -128,6 +131,17 @@ def rowOfItems : List StackItem → Option String
   | .row name _ :: _ => some name
   | _ => none
 
+/-- An arm of a match: its case, its body with the span of the body's
+brackets, and the span of the whole arm. `binder` is the span of the braces
+in `c { x } [ body ]`, whose body is `locals { x } { body }`. -/
+structure MatchArm (β : Type) where
+  caseName : LocatedName
+  binder : Option Span := none
+  body : β
+  bodySpan : Span
+  span : Span
+  deriving Repr, BEq
+
 inductive Item where
   | literal (literal : Located Literal) (span : Span)
   | word (name : String) (span : Span)
@@ -135,11 +149,10 @@ inductive Item where
   | primitive (name : String) (span : Span)
   | quotation (items : List Item) (span : Span)
   | locals (names : List LocatedName) (items : List Item) (span : Span)
-  /-- `V match { c [ body ] ... }`. Each arm is its case's name, its body
-  with the span of the body's brackets, and the span of the whole arm. Name
-  resolution makes it the kernel's `if`s (`Declarations.lean`), so nothing
-  after that meets one. `keyword` runs from the type's name to `match`. -/
-  | matchOn (type : LocatedName) (arms : List (LocatedName × List Item × Span × Span))
+  /-- `V match { c [ body ] ... }`. Name resolution makes it the kernel's
+  `if`s (`Declarations.lean`), so nothing after that meets one. `keyword`
+  runs from the type's name to `match`. -/
+  | matchOn (type : LocatedName) (arms : List (MatchArm (List Item)))
       (keyword span : Span)
   deriving Repr, BEq, Nonempty
 
@@ -967,6 +980,17 @@ private partial def matchBeforeValue (p : Parser) (first : Bool := true) : Bool 
     | _ => false
   | none => false
 
+/-- The tokens in the braces that open at `p`, when nothing but names,
+literals and the symbols of a type are in them, and what comes after. -/
+private partial def bracedTokens (p : Parser) : Option (List Token × Parser × Span) :=
+  let rec go (q : Parser) (acc : List Token) : Option (List Token × Parser × Span) := do
+    let t ← current q
+    match t.kind with
+    | .symbol "}" => some (acc.reverse, bump q, t.span)
+    | .symbol "{" | .symbol "[" | .symbol "]" | .symbol ";" => none
+    | _ => go (bump q) (t :: acc)
+  if (current p).any (isSymbol "{") then go (bump p) [] else none
+
 mutual
 /-- `outer` lists the closers of the brackets around this one, innermost
 first, ending with the definition's `;`. -/
@@ -1015,16 +1039,18 @@ private partial def parseItem (p : Parser) (outer : List String := []) : Except 
       | .symbol "(" | .symbol ")" => .error (err "firth.syntax.parenthesis-in-body" t.span .grammar none (some (kindText t.kind)))
       | .symbol text => .error (err "firth.syntax.invalid-item" t.span .grammar none (some text))
       | _ => .error (err "firth.syntax.invalid-item" t.span .grammar)
-/-- The arms of a match after its `{`, up to its `}`: each a case and the
-body to run for it, in brackets. -/
+/-- The arms of a match after its `{`, up to its `}`: each a case, a name in
+braces for its payload if the author gives it one, and the body to run for it,
+in brackets. -/
 private partial def parseArms (p : Parser) (type : LocatedName) (keyword : Span) (outer : List String)
-    (arms : List (LocatedName × List Item × Span × Span)) : Except ParseError (Item × Parser) :=
+    (arms : List (MatchArm (List Item))) : Except ParseError (Item × Parser) :=
   match current p with
   | none => expected p "}"
   | some t => match t.kind with
     | .symbol "}" =>
         .ok (.matchOn type arms.reverse keyword (mkSpan keyword.start t.span.stop), bump p)
-    | .symbol "_" => .error (err "firth.syntax.wildcard-arm" t.span .grammar none (some type.name))
+    | .symbol "_" => .error { err "firth.syntax.wildcard-arm" t.span .grammar none (some type.name) with
+        onlyCase := match arms with | [only] => some s!"{type.name}.is-{only.caseName.name}" | _ => none }
     | .symbol ";" => .error { err "firth.syntax.definition-ended-early" t.span .delimiter (some "}") (some ";") with
         closedBy := closesAll p.tokens (p.index + 1) (("}" :: outer).filter (· != ";")), listed := ["match"] }
     | .symbol "," | .symbol "|" =>
@@ -1034,16 +1060,43 @@ private partial def parseArms (p : Parser) (type : LocatedName) (keyword : Span)
         if name.contains '.' then
           .error (err "firth.syntax.qualified-case" t.span .validation
             (some ((name.splitOn ".").getLastD name)) (some name)) else
+        let body (opening : Token) (bodyAt : Parser) (binder : Option (LocatedName × Span)) :
+            Except ParseError (Item × Parser) :=
+          parseItems (bump bodyAt) "]" ("}" :: outer) >>= fun (body, after, close) =>
+            let bodySpan := mkSpan opening.span.start close.stop
+            let body := match binder with
+              | some (bound, braces) => [.locals [bound] body (mkSpan braces.start close.stop)]
+              | none => body
+            parseArms after type keyword outer
+              ({ caseName := arm, binder := binder.map (·.2), body, bodySpan
+                 span := mkSpan t.span.start close.stop } :: arms)
         match current (bump p) with
         | some next => match next.kind with
-          | .symbol "[" =>
-              parseItems (bump (bump p)) "]" ("}" :: outer) >>= fun (body, after, close) =>
-                parseArms after type keyword outer
-                  ((arm, body, mkSpan next.span.start close.stop, mkSpan t.span.start close.stop) :: arms)
+          | .symbol "[" => body next (bump p) none
+          | .symbol "{" =>
+              let noBody := .error { err "firth.syntax.arm-body" next.span .grammar none (some "{") with listed := [name] }
+              match bracedTokens (bump p) with
+              | none => noBody
+              | some (inside, after, close) =>
+                  let braces := mkSpan next.span.start close.stop
+                  if inside.isEmpty then
+                    .error (err "firth.syntax.empty-arm-binder" braces .validation none (some name)) else
+                  match current after with
+                  | none => expected after "["
+                  | some opening =>
+                      if !isSymbol "[" opening then noBody else
+                      if inside.length > 1 then
+                        .error (err "firth.syntax.arm-binder-names" braces .validation none (some name))
+                      else parseName (bump (bump p)) false >>= fun (bound, span, _) =>
+                        body opening after (some ({ name := bound, span }, braces))
           -- `some(v) => ...` and `some v -> ...`, as other languages bind a
           -- payload, and `some => ...`.
           | .symbol "(" | .identifier _ =>
-              .error (err "firth.syntax.arm-binding" (mkSpan t.span.start next.span.stop) .grammar none (some name))
+              let bound := [current (bump p), current (bump (bump p))].findSome? fun
+                | some { kind := .identifier bound, .. } => if validWordName bound then some bound else none
+                | _ => none
+              .error { err "firth.syntax.arm-binding" (mkSpan t.span.start next.span.stop) .grammar none (some name) with
+                listed := bound.toList }
           | .symbol other =>
               .error (err "firth.syntax.arm-body" next.span .grammar none (some other) |> fun e => { e with listed := [name] })
           | _ => .error (err "firth.syntax.arm-body" next.span .grammar none (some (kindText next.kind)) |>

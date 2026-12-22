@@ -55,6 +55,9 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
   let actual := s!"`{written}`"
   let wanted := error.expected.getD ""
   let some_ (message hint : String) := some (message, hint)
+  let oneCase := match error.onlyCase with
+    | some operation => s!" To ask only whether the value is of that one case, write `{operation}` in place of the match: it takes the value and leaves a `Bool`."
+    | none => ""
   let everyCase := "Every case needs an arm of its own, so that a case added later is an error at each match that does not handle it."
   match error.code with
   | "firth.syntax.invalid-declaration" => error.actual.map fun written =>
@@ -78,17 +81,26 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
       some_ s!"`{type} \{ ... }` is not how a value of a type is made."
         s!"Push the fields in the order the record declares them and call `{type}.pack`, as in `1 \"nut\" {type}.pack`. To take a variant's value apart, write `{type} match \{ ... }`."
   | "firth.syntax.wildcard-arm" =>
-      some_ s!"A match has no `_` arm." s!"Write an arm for each case of `{written}` that is left. {everyCase}"
+      some_ s!"A match has no `_` arm." s!"Write an arm for each case of `{written}` that is left. {everyCase}{oneCase}"
   | "firth.syntax.arm-separator" =>
       some_ s!"{actual} is not written between the arms of a match." s!"Leave it out: each arm ends at the `]` of its body. {matchShape}"
   | "firth.syntax.qualified-case" =>
       some_ s!"An arm names its case alone, not {actual}." s!"Write `{wanted} [ ... ]`: the type is already named before `match`."
   | "firth.syntax.arm-binding" =>
       some_ s!"The arm {actual} cannot bind its payload to a name here."
-        s!"The payload is on top of the stack when the body starts. To name it, start the body with `locals`, as in `{written} [ locals \{ x } \{ ... } ]`. An arm that does nothing still has a body: `{written} [ ]`."
+        s!"Write a name for the payload in braces before the body, as in `{written} \{ {error.listed.head?.getD "x"} } [ ... ]`, or leave it out: the payload is on top of the stack when the body starts. An arm that does nothing still has a body: `{written} [ ]`."
+  | "firth.syntax.empty-arm-binder" =>
+      some_ s!"The braces of the arm {actual} are empty."
+        s!"They hold a name for the payload, as in `{written} \{ x } [ ... ]`. To give it none, leave them out. The body of an arm is in brackets: `{written} [ ... ]`."
+  | "firth.syntax.arm-binder-names" =>
+      some_ s!"The braces of the arm {actual} hold more than one name."
+        s!"A case holds one value at most, so write one name and no type, as in `{written} \{ x } [ ... ]`. For the fields of a record `R` that a case holds, unpack it in the body: `{written} [ R.unpack locals \{ a b } \{ ... } ]`."
+  | "firth.type.match-no-payload" =>
+      some_ s!"The case {actual} holds no value, so its arm has nothing to name."
+        s!"Leave out the braces: `{written} [ ... ]`."
   | "firth.syntax.arm-body" =>
       let arm := error.listed.head?.getD "case"
-      some_ s!"{actual} does not start the body of the arm `{arm}`." s!"Write the body in brackets straight after the case's name, as in `{arm} [ ... ]`."
+      some_ s!"{actual} does not start the body of the arm `{arm}`." s!"Write the body in brackets after the case's name, as in `{arm} [ ... ]`, or `{arm} \{ x } [ ... ]` to name the payload."
   | "firth.syntax.malformed-match" =>
       some_ s!"{actual} cannot start an arm of a match." matchShape
   | "firth.syntax.invalid-type-parameter" =>
@@ -136,7 +148,21 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
       let why := if Firth.Elaborator.reservedWord written then "it is a word of the language"
         else if written.startsWith "set-" then s!"each field `f` already gives the type an operation `set-f`"
         else "the types' own operations use that name"
-      some_ s!"{actual} cannot be the name of a {one}: {why}." s!"Rename the {one}."
+      -- A name that works: none of the words refused here ends in these.
+      let name := match written with
+        | "true" => "yes"
+        | "false" => "no"
+        | _ => s!"{if written.startsWith "set-" then (written.drop 4).toString else written}-{one}"
+      let rename := if error.listed.contains name then s!"Rename the {one}." else s!"Rename the {one}, for example to `{name}`."
+      some_ s!"{actual} cannot be the name of a {one}: {why}."
+        (if ["true", "false"].contains written && wanted == "variant" then
+          s!"{rename} A case that holds either is written with a payload, `bool:Bool`."
+        else rename)
+  | "firth.type.operation-clash" =>
+      let other := error.listed.head?.getD "?"
+      let (one, does, makes) := if error.listed.contains "record" then ("field", "replaces", "reads") else ("case", "asks for", "makes a value of")
+      some_ s!"The {one}s `{other}` and {actual} of `{wanted}` would both give it an operation `{wanted}.{written}`: the one that {does} `{other}` and the one that {makes} {actual}."
+        s!"Rename one of the two {one}s."
   | "firth.syntax.refinement-in-type" =>
       some_ s!"A refinement `\{ ... }` cannot be written on {actual} here."
         "Leave it out. The fields of a declared type and values of one have no refinements; a property can be stated and proved in Lean instead (see `src/proofs/README.md`)."
@@ -193,7 +219,7 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
         s!"Its fields are {names error.listed}. `{wanted}.f` reads the field `f`, `{wanted}.set-f` replaces it, `{wanted}.pack` makes a record and `{wanted}.unpack` leaves every field on the stack."
   | "firth.name.unknown-case" =>
       some_ s!"The variant `{wanted}` has no case {actual}."
-        s!"Its cases are {names error.listed}. `{wanted}.c` makes a value of the case `c`, and `{wanted} match \{ ... }` takes one apart."
+        s!"Its cases are {names error.listed}. `{wanted}.c` makes a value of the case `c`, `{wanted}.is-c` takes a value and tells whether it is of that case, and `{wanted} match \{ ... }` takes one apart."
   | "firth.name.field-of-local" =>
       let local_ := (written.splitOn ".").headD written
       let shown := match error.listed with
@@ -221,7 +247,7 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
         else some_ s!"{actual} before `match` is not the name of a variant." s!"{which} {matchShape}"
   | "firth.type.match-unknown-case" =>
       if catchAll written then
-        some_ s!"A match has no arm for every other case, and {actual} is not a case." s!"Write an arm for each. The cases are {names error.listed}. {everyCase}"
+        some_ s!"A match has no arm for every other case, and {actual} is not a case." s!"Write an arm for each. The cases are {names error.listed}. {everyCase}{oneCase}"
       else
         let meant := match error.expected with
           | some only => s!" The one with no arm here is `{only}`."
@@ -232,7 +258,7 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
   | "firth.type.match-non-exhaustive" =>
       let one := error.listed.length == 1
       some_ s!"This match on {actual} has no arm for {names error.listed}."
-        s!"Add {if one then "one" else "an arm for each"}: {" ".intercalate (error.listed.map (s!"`{·} [ ... ]`"))}. {everyCase}"
+        s!"Add {if one then "one" else "an arm for each"}: {" ".intercalate (error.listed.map (s!"`{·} [ ... ]`"))}. {everyCase}{oneCase}"
   | _ => none
 
 /-- `arms`, as what the sentence is about, with whether they are several. -/
@@ -268,7 +294,7 @@ def matchExplanation (word : String) (fault : MatchFault) : String × String :=
         else if count > 0 then s!"{values count.toNat} more than it started with"
         else s!"{values (-count).toNat} fewer than it started with"
       (s!"The arms of `{type} match`{inWord} leave different numbers of values: {armList [arm]} ends with {change this}, and {armList others} with {change that}.",
-        s!"{same} The count starts when the matched value has been taken off the stack, before the payload is put on it, so an arm that does not use its payload must `drop` it.")
+        s!"{same} The count starts when the matched value has been taken off the stack, before the payload is put on it, so an arm that does not use its payload must `drop` it, unless it names it in braces: an unused name is dropped at the end of the body.")
   | .takes arms needed present =>
       let top (stack : AStack) : Option AType := (stackValues stack).1.getLast?
       let below (stack : AStack) : List AType := (stackValues stack).1.dropLast

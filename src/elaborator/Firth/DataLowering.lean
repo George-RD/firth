@@ -88,6 +88,7 @@ def operationAtoms (type : String) (fields : Nat) : TypeOperation → List Atom
   | .get «case» field => [.prim (getKey type «case» field)]
   | .put «case» field => [.prim (putKey type «case» field)]
   | .caseOf => [.prim (caseKey type)]
+  | .isCase «case» => [.prim (caseKey type), .lit (.int «case»), .prim "="]
   | .unpack => (List.range fields).flatMap fun field =>
       if field + 1 < fields then [.dup, .prim (getKey type 0 field), .swap]
       else [.prim (getKey type 0 field)]

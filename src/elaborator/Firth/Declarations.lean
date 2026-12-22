@@ -197,9 +197,15 @@ def checkTypes (table : String → Option TypeInfo) (types own : List DeclaredTy
       | _, _ => []
     let names := (members.foldl (init := (([] : List String), ([] : List ParseError)))
       fun (seen, errors) name =>
-        if ["pack", "unpack", "seq"].contains name.name || reservedWord name.name ||
+        -- The operation it would share with another member: `V.is-c` is what
+        -- asks for the case `c`, and what makes the case `is-c`.
+        let derived := if type.kind == .record then "set-" else "is-"
+        if let some other := members.find? (derived ++ ·.name == name.name) then
+          (seen, errors ++ [report "firth.type.operation-clash" name.span name.name (some type.key) [other.name, kind]])
+        else if ["pack", "unpack", "seq"].contains name.name || reservedWord name.name ||
             (type.kind == .record && name.name.startsWith "set-") then
-          (seen, errors ++ [report "firth.type.reserved-field-name" name.span name.name (some kind)])
+          (seen, errors ++ [report "firth.type.reserved-field-name" name.span name.name (some kind)
+            (members.map (·.name))])
         else if seen.contains name.name then
           (seen, errors ++ [report (if type.kind == .record then "firth.type.duplicate-field"
             else "firth.type.duplicate-case") name.span name.name (some type.key)])
@@ -238,6 +244,8 @@ inductive TypeOperation where
   | unpack
   /-- What a `match` tests: which case a value is. -/
   | caseOf
+  /-- `V.is-c`: whether a value is of a case. -/
+  | isCase («case» : Nat)
   deriving Repr, BEq
 
 /-- The word that says which case a value of a type is. No source can write
@@ -257,6 +265,7 @@ def DeclaredType.generated (type : DeclaredType) : List (String × TypeOperation
   | .variant =>
       (caseWord type.key, .caseOf) :: type.cases.zipIdx.flatMap fun («case», index) =>
         (s!"{type.key}.{case.name.name}", .make index) ::
+          (s!"{type.key}.is-{case.name.name}", .isCase index) ::
           (if case.fields.isEmpty then [] else [(payloadWord type.key case.name.name, .get index 0)])
 
 /-- The type applied to its own parameters, as its operations declare it. -/
@@ -280,6 +289,7 @@ def generatedWords (type : DeclaredType) : List WordDefinition :=
       | .put index field => (self :: (fields index)[field]?.toList, [self])
       | .unpack => ([self], fields 0)
       | .caseOf => ([self], [value "case" (.name "Int" span)])
+      | .isCase _ => ([self], [value "result" (.name "Bool" span)])
     { name, body := [], span
       effect := {
         rowBinders := [{ name := "ρ", span }]
@@ -294,23 +304,34 @@ def generatedWords (type : DeclaredType) : List WordDefinition :=
 /-- What is wrong with a `match` before any type is checked: its type is no
 variant, or its arms are not one for each case. -/
 private def armsFault (type : DeclaredType) (written : LocatedName)
-    (arms : List (LocatedName × List Item × Span × Span)) (keyword : Span) : Option ParseError :=
+    (arms : List (MatchArm (List Item))) (keyword : Span) : Option ParseError :=
   let report (code : String) (primary : Span) (actual : String) (listed : List String)
       (expected : Option String := none) : ParseError :=
     { code, primary, actual := some actual, expected, cause := .validation, listed }
   if type.kind == .record then
     some (report "firth.type.match-not-type" written.span type.key type.operations (some "record")) else
-  let names := arms.map (·.1)
+  let names := arms.map (·.caseName)
   let missing := type.members.filter fun name => !names.any (·.name == name)
   if let some unknown := names.find? (!type.members.contains ·.name) then
-    some (report "firth.type.match-unknown-case" unknown.span unknown.name type.members
+    some { report "firth.type.match-unknown-case" unknown.span unknown.name type.members
       -- The one case left out is the one it stands for.
-      (match missing with | [only] => some only | _ => none)) else
+      (match missing with | [only] => some only | _ => none) with
+        onlyCase := match names.filter (type.members.contains ·.name) with
+          | [only] => some s!"{written.name}.is-{only.name}"
+          | _ => none } else
   if let some (again, _) := names.zipIdx.find? fun (name, index) =>
       (names.take index).any (·.name == name.name) then
     some (report "firth.type.match-duplicate-case" again.span again.name type.members) else
+  if let some (arm, braces) := arms.findSome? fun arm => do
+      let braces ← arm.binder
+      let declared ← type.cases.find? (·.name.name == arm.caseName.name)
+      if declared.fields.isEmpty then some (arm, braces) else none then
+    some (report "firth.type.match-no-payload" braces arm.caseName.name []) else
   if !missing.isEmpty then
-    some (report "firth.type.match-non-exhaustive" keyword type.key missing) else none
+    some { report "firth.type.match-non-exhaustive" keyword type.key missing with
+      onlyCase := match names with
+        | [only] => some s!"{written.name}.is-{only.name}"
+        | _ => none } else none
 
 /-- The `if`s a `match` means (`dec.declared-data`): the last case declared
 is tested first and the first case is what is left. Each arm runs on the
@@ -322,19 +343,20 @@ An `if` has the span of the arm that it runs when its test holds, and the
 quotation of the tests after it the span of the next arm; the first test has
 the span of `V match`. So an error at any of them is told apart from the
 others, and from the author's own words. -/
-private def matchItems (type : DeclaredType) (arms : List (DeclaredCase × List Item × Span × Span))
+private def matchItems (type : DeclaredType) (arms : List (DeclaredCase × MatchArm (List Item)))
     (keyword : Span) : List Item :=
   let enter («case» : DeclaredCase) (span : Span) : Item :=
     if case.fields.isEmpty then .atom "drop" span else .word (payloadWord type.key case.name.name) span
   match arms.zipIdx with
   | [] => []
-  | ((first, body, _, firstSpan), _) :: rest =>
-      let (items, _) := rest.foldl (init := (enter first firstSpan :: body, firstSpan))
-        fun (others, othersSpan) ((«case», body, bodySpan, span), index) =>
+  | ((first, firstArm), _) :: rest =>
+      let (items, _) := rest.foldl (init := (enter first firstArm.span :: firstArm.body, firstArm.span))
+        fun (others, othersSpan) ((«case», arm), index) =>
+          let span := arm.span
           let test := if index + 1 == arms.length then keyword else span
           ([.atom "dup" test, .word (caseWord type.key) test,
             .literal { span := test, value := .integer index } test, .primitive "=" test,
-            .quotation (enter case span :: body) bodySpan, .quotation others othersSpan, .atom "if" span],
+            .quotation (enter case span :: arm.body) arm.bodySpan, .quotation others othersSpan, .atom "if" span],
            span)
       items
 
@@ -356,15 +378,15 @@ partial def writeMatches (types : List DeclaredType) :
                         actual := some name.name, cause := .validation }
             if let some error := armsFault type name arms keyword then throw error
             let mut found : List MatchInfo := []
-            let mut bodies : List (DeclaredCase × List Item × Span × Span) := []
+            let mut bodies : List (DeclaredCase × MatchArm (List Item)) := []
             for «case» in type.cases do
-              if let some (_, body, bodySpan, armSpan) := arms.find? (·.1.name == case.name.name) then
-                let (body, inside) ← writeMatches types body
+              if let some arm := arms.find? (·.caseName.name == case.name.name) then
+                let (body, inside) ← writeMatches types arm.body
                 found := found ++ inside
-                bodies := bodies ++ [(case, body, bodySpan, armSpan)]
+                bodies := bodies ++ [(case, { arm with body })]
             pure (matchItems type bodies keyword,
               { type := type.key, keyword, span
-                arms := bodies.map fun («case», _, _, span) => (case.name.name, span) } :: found)
+                arms := bodies.map fun («case», arm) => (case.name.name, arm.span) } :: found)
         | other => pure ([other], [])
       let (rest, others) ← writeMatches types rest
       pure (written ++ rest, found ++ others)

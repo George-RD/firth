@@ -157,7 +157,7 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
     (message, definitionShape)
   let written := error.actual.getD "name"
   let generatedNote := if (written.splitOn ".").any (·.front.isUpper) then
-      "A record `R` declares `R` and the words `R.pack`, `R.unpack`, and `R.f` and `R.set-f` for each field `f`; a variant `V` declares `V` and `V.c` for each case `c`. " else ""
+      "A record `R` declares `R` and the words `R.pack`, `R.unpack`, and `R.f` and `R.set-f` for each field `f`; a variant `V` declares `V`, and `V.c` and `V.is-c` for each case `c`. " else ""
   let (message, hint) := if let some explanation := declarationExplanation error then explanation else
     match error.code with
     | "firth.name.unresolved" =>

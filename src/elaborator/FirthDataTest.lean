@@ -123,8 +123,14 @@ private def refusals : List Refusal :=
     ⟨"record Pt { a:Int a:Text }" ++ f, "firth.type.duplicate-field", "a", ["twice"]⟩,
     ⟨"variant Vt { a:Int a }" ++ f, "firth.type.duplicate-case", "a", ["twice"]⟩,
     ⟨"record Pt { pack:Int }" ++ f, "firth.type.reserved-field-name", "pack", ["Rename the field"]⟩,
-    ⟨"record Pt { set-a:Int }" ++ f, "firth.type.reserved-field-name", "set-a", ["`set-f`"]⟩,
+    ⟨"record Pt { set-a:Int }" ++ f, "firth.type.reserved-field-name", "set-a", ["`set-f`", "`a-field`"]⟩,
     ⟨"variant Vt { seq b }" ++ f, "firth.type.reserved-field-name", "seq", ["Rename the case"]⟩,
+    ⟨"variant Vt { true b }" ++ f, "firth.type.reserved-field-name", "true", ["`yes`", "`bool:Bool`"]⟩,
+    ⟨"record Pt { false:Int }" ++ f, "firth.type.reserved-field-name", "false", ["`no`"]⟩,
+    -- Two members that would share an operation, in either order.
+    ⟨"variant Vt { c is-c:Int }" ++ f, "firth.type.operation-clash", "is-c", ["`c` and `is-c`", "`Vt.is-c`"]⟩,
+    ⟨"variant Vt { is-c c b }" ++ f, "firth.type.operation-clash", "is-c", ["`c` and `is-c`", "`Vt.is-c`"]⟩,
+    ⟨"record Pt { a:Int set-a:Int }" ++ f, "firth.type.operation-clash", "set-a", ["`a` and `set-a`", "`Pt.set-a`"]⟩,
     ⟨"variant Vt { dup b }" ++ f, "firth.type.reserved-field-name", "dup", ["word of the language"]⟩,
     ⟨"record Pt { a:Int^linear }" ++ f, "firth.type.linear-field", "Int^linear", ["Leave out the `^linear`"]⟩,
     ⟨"variant Vt { a:Int^linear b }" ++ f, "firth.type.linear-field", "Int^linear", ["`a`"]⟩,
@@ -149,10 +155,13 @@ private def refusals : List Refusal :=
     -- Names.
     ⟨item ++ "record Item { x:Int }" ++ f, "firth.name.duplicate-canonical", "Item", ["Rename"]⟩,
     ⟨item ++ "vocab Item { : id (forall ρ; ρ -- ρ n:Int) 1 ; }", "firth.name.duplicate-canonical", "id", ["`R.set-f`"]⟩,
+    ⟨option ++ "vocab Option { : is-none (forall ρ; ρ -- ρ n:Int) 1 ; }", "firth.name.duplicate-canonical", "none", ["`V.is-c`"]⟩,
     ⟨"vocab inv { record Item { x:Int } } use inv as Item;" ++ f, "firth.name.duplicate-alias", "use inv as Item;", ["another name"]⟩,
     ⟨item ++ "export Item.id;" ++ f, "firth.name.export-operation", "Item.id", ["`export Item;`"]⟩,
     ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ n:Int) Item.size ;", "firth.name.unknown-field", "Item.size", ["`id` and `name`"]⟩,
-    ⟨color ++ ": f (forall ρ; ρ -- ρ c:Color) Color.reed ;", "firth.name.unknown-case", "Color.reed", ["`red`, `green` and `blue`"]⟩,
+    ⟨color ++ ": f (forall ρ; ρ -- ρ c:Color) Color.reed ;", "firth.name.unknown-case", "Color.reed", ["`red`, `green` and `blue`", "`Color.is-c`"]⟩,
+    ⟨color ++ ": f (forall ρ; ρ c:Color -- ρ b:Bool) Color.is-reed ;", "firth.name.unknown-case", "Color.is-reed", ["`red`, `green` and `blue`"]⟩,
+    ⟨item ++ option ++ ": f (forall ρ; ρ i:Item -- ρ b:Bool) Option.is-some ;", "firth.type.word-input-mismatch", "Option.is-some", ["`Option.is-some`"]⟩,
     ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ) Item ;", "firth.name.type-as-word", "Item", ["`Item.pack`"]⟩,
     ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ n:Int) locals { i } { i.id } ;", "firth.name.field-of-local", "i.id", ["`i Item.id`"]⟩,
     ⟨item ++ ": f (forall ρ; ρ -- ρ i:Item) Item { id 1 } ;", "firth.syntax.record-literal", "Item {", ["`Item.pack`"]⟩,
@@ -169,17 +178,31 @@ private def refusals : List Refusal :=
     ⟨g "locals { o } { match o { some [ ] none [ 0 ] } }", "firth.syntax.match-before-value", "match", ["after the value"]⟩,
     ⟨g "locals { o } { o match { some [ ] none [ 0 ] } }", "firth.type.match-not-type", "o", ["`Option`"]⟩,
     ⟨c "Colour match { red [ 1 ] green [ 2 ] blue [ 3 ] }", "firth.type.match-not-type", "Colour", ["`Color`"]⟩,
-    ⟨g "Option match { some [ ] _ [ 0 ] }", "firth.syntax.wildcard-arm", "_", ["an arm for each case"]⟩,
-    ⟨g "Option match { some [ ] else [ 0 ] }", "firth.type.match-unknown-case", "else", ["an arm for each"]⟩,
+    ⟨g "Option match { some [ ] _ [ 0 ] }", "firth.syntax.wildcard-arm", "_", ["an arm for each case", "`Option.is-some`"]⟩,
+    ⟨g "Option match { some [ ] else [ 0 ] }", "firth.type.match-unknown-case", "else", ["an arm for each", "`Option.is-some`"]⟩,
     ⟨g "Option match { some [ ], none [ 0 ] }", "firth.syntax.arm-separator", ",", ["Leave it out"]⟩,
-    ⟨g "Option match { some(x) [ x ] none [ 0 ] }", "firth.syntax.arm-binding", "some(", ["`some [ locals { x } { ... } ]`"]⟩,
-    ⟨g "Option match { some x [ x ] none [ 0 ] }", "firth.syntax.arm-binding", "some x", ["`some [ locals { x } { ... } ]`"]⟩,
+    ⟨g "Option match { some(x) [ x ] none [ 0 ] }", "firth.syntax.arm-binding", "some(", ["`some { x } [ ... ]`"]⟩,
+    ⟨g "Option match { some v [ v ] none [ 0 ] }", "firth.syntax.arm-binding", "some v", ["`some { v } [ ... ]`"]⟩,
+    ⟨g "Option match { some { } [ ] none [ 0 ] }", "firth.syntax.empty-arm-binder", "{ }", ["are empty", "leave them out"]⟩,
+    ⟨g "Option match { some { } none { 0 } }", "firth.syntax.empty-arm-binder", "{ }", ["`some [ ... ]`"]⟩,
+    ⟨g "Option match { some { x y } [ x ] none [ 0 ] }", "firth.syntax.arm-binder-names", "{ x y }", ["one value at most", "unpack it in the body"]⟩,
+    ⟨g "Option match { some { x:Int } [ x ] none [ 0 ] }", "firth.syntax.arm-binder-names", "{ x:Int }", ["no type"]⟩,
+    ⟨g "Option match { some { drop } [ 0 ] none [ 0 ] }", "firth.syntax.invalid-name", "drop", ["`drop`"]⟩,
+    ⟨g "Option match { some [ ] none { x } [ 0 ] }", "firth.type.match-no-payload", "{ x }", ["`none` holds no value", "`none [ ... ]`"]⟩,
+    -- A body in braces.
+    ⟨g "Option match { some { 1 prim + } none { 0 } }", "firth.syntax.arm-body", "{", ["`some [ ... ]`"]⟩,
+    ⟨g "Option match { some { x } none [ 0 ] }", "firth.syntax.arm-body", "{", ["`some { x } [ ... ]`"]⟩,
+    ⟨g "Option match { some { x } [ missing ] none [ 0 ] }", "firth.name.unresolved", "missing", ["`missing`"]⟩,
+    ⟨g "Option match { some { x } [ x true prim + ] none [ 0 ] }", "firth.type.primitive-input-mismatch", "prim +", ["Int"]⟩,
+    ⟨g "Option match { some { x } [ x x ] none [ 0 ] }", "firth.type.match-arm-mismatch", "none [ 0 ]", ["`some` with 2 values more"]⟩,
+    -- The name is known in its own arm only.
+    ⟨g "Option match { some { x } [ x ] none [ x ] }", "firth.name.unresolved", "x", ["`x`"]⟩,
     ⟨g "Option match { some => [ ] none [ 0 ] }", "firth.syntax.arm-body", "=", ["`some [ ... ]`"]⟩,
     ⟨g "Option match { Option.some [ ] none [ 0 ] }", "firth.syntax.qualified-case", "Option.some", ["`some [ ... ]`"]⟩,
     ⟨g "Option match { some [ ] none [ 0 ]", "firth.syntax.definition-ended-early", ";", ["a `match` opened with `{`"]⟩,
     ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ n:Int) Item match { id [ ] } ;", "firth.type.match-not-type", "Item", ["`Item.unpack`"]⟩,
     -- Matches, by their arms.
-    ⟨c "Color match { red [ 1 ] }", "firth.type.match-non-exhaustive", "Color match", ["no arm for `green` and `blue`"]⟩,
+    ⟨c "Color match { red [ 1 ] }", "firth.type.match-non-exhaustive", "Color match", ["no arm for `green` and `blue`", "`Color.is-red`"]⟩,
     ⟨c "Color match { red [ 1 ] geen [ 2 ] blue [ 3 ] }", "firth.type.match-unknown-case", "geen", ["`green`"]⟩,
     ⟨c "Color match { red [ 1 ] green [ 2 ] blue [ 3 ] red [ 4 ] }", "firth.type.match-duplicate-case", "red", ["second arm"]⟩,
     ⟨c "Color match { red [ 1 ] green [ true ] blue [ 3 ] }", "firth.type.match-arm-mismatch", "green [ true ]", ["`green` leaves", "`red` leaves"]⟩,
@@ -201,6 +224,8 @@ private def refusals : List Refusal :=
       "firth.linearity.match-arm-capture", "some [ w swap ]", ["`w` from a local", "on the stack under the matched value"]⟩,
     ⟨option ++ ": g (forall ρ; ρ o:Option Int h:[ ρ n:Int -- ρ n:Int ]^linear -- ρ n:Int) locals { o h } { o Option match { some [ h call ] none [ 2 ] } } ;",
       "firth.linearity.match-arm-capture", "none [ 2 ]", ["`h` from a local"]⟩,
+    ⟨option ++ ": g (forall ρ; ρ w:World^linear o:Option Int -- ρ w:World^linear n:Int) locals { w o } { o Option match { some { x } [ w x ] none [ w 2 ] } } ;",
+      "firth.linearity.match-arm-capture", "some { x } [ w x ]", ["`w` from a local"]⟩,
     -- An error inside an arm is reported there.
     ⟨g "Option match { some [ true prim + ] none [ 0 ] }", "firth.type.primitive-input-mismatch", "prim +", ["the payload of `some`"]⟩,
     ⟨g "Option match { some [ missing ] none [ 0 ] }", "firth.name.unresolved", "missing", ["`missing`"]⟩ ]
@@ -229,6 +254,59 @@ private def runRefusalTests : IO Unit := do
 
 /-! ## What is accepted -/
 
+/-- Edits that a report's hint shows, with the text of the hint that shows
+each: the source, what the author replaces and by what. -/
+private def edits : List (String × String × String × String) :=
+  let g (body : String) := option ++ s!": g (forall ρ; ρ o:Option Int -- ρ n:Int) {body} ;"
+  let c (effect body : String) := color ++ s!": g (forall ρ; ρ c:Color -- ρ {effect}) {body} ;"
+  [ (g "Option match { some(v) [ v ] none [ 0 ] }", "some(v)", "some { v }", "`some { v } [ ... ]`"),
+    (g "Option match { some v [ v ] none [ 0 ] }", "some v", "some { v }", "`some { v } [ ... ]`"),
+    (g "Option match { some { } [ ] none [ 0 ] }", "some { }", "some", "`some [ ... ]`"),
+    (g "Option match { some { } [ ] none [ 0 ] }", "{ } [ ]", "{ x } [ x ]", "`some { x } [ ... ]`"),
+    (g "Option match { some { x y } [ x ] none [ 0 ] }", "x y", "x", "`some { x } [ ... ]`"),
+    ("record Two { l:Int r:Int } variant Vt { two:Two no } : g (forall ρ; ρ v:Vt -- ρ n:Int) Vt match { two { a b } [ a b prim + ] no [ 0 ] } ;",
+      "two { a b } [ a b prim + ]", "two [ Two.unpack locals { a b } { a b prim + } ]", "`two [ R.unpack locals { a b } { ... } ]`"),
+    (g "Option match { some [ ] none { x } [ 0 ] }", "none { x }", "none", "`none [ ... ]`"),
+    (g "Option match { some { 1 prim + } none [ 0 ] }", "{ 1 prim + }", "[ 1 prim + ]", "`some [ ... ]`"),
+    (c "b:Bool" "Color match { red [ true ] _ [ false ] }", "Color match { red [ true ] _ [ false ] }", "Color.is-red", "`Color.is-red`"),
+    (c "b:Bool" "Color match { red [ true ] else [ false ] }", "Color match { red [ true ] else [ false ] }", "Color.is-red", "`Color.is-red`"),
+    (c "b:Bool" "Color match { red [ true ] }", "Color match { red [ true ] }", "Color.is-red", "`Color.is-red`"),
+    (c "n:Int" "Color match { red [ 1 ] blue [ 2 ] }", "blue [ 2 ]", "blue [ 2 ] green [ 3 ]", "`green [ ... ]`"),
+    ("variant Vt { true false }", "true false", "yes no", "`yes`"),
+    ("variant Vt { true none }", "true", "bool:Bool", "`bool:Bool`"),
+    ("variant Vt { false none }", "false", "no", "`no`"),
+    ("variant Vt { dup none }", "dup", "dup-case", "`dup-case`"),
+    ("record Pt { set-a:Int }", "set-a", "a-field", "`a-field`"),
+    ("record Pt { pack:Int }", "pack", "pack-field", "`pack-field`"),
+    (item ++ ": g (forall ρ; ρ i:Item -- ρ n:Int) locals { i } { i.id } ;", "i.id", "i Item.id", "`i Item.id`"),
+    ("record point { x:Int }", "point", "Point", "`Point`"),
+    ("record Pt { x }", "x", "x:Int", "`x:Int`"),
+    ("record Pt { a:T }", "Pt", "Pt T", "`Pt T { ... }`"),
+    (option ++ ": g (forall ρ; ρ o:Option<Int> -- ρ) drop ;", "Option<Int>", "Option Int", "`o:Option Int`"),
+    (g "Option.match { some [ ] none [ 0 ] }", "Option.match", "Option match", "`Option match { ... }`"),
+    (item ++ "export Item.id;", "Item.id", "Item", "`export Item;`"),
+    -- What is said of a word's declared output.
+    (option ++ ": g (forall ρ; ρ n:Int -- ρ o:Option Text) Option.some ;", "Text", "Int", "change the declared output type"),
+    (option ++ ": g (forall ρ; ρ n:Int -- ρ) Option.some ;", "-- ρ)", "-- ρ o:Option Int)", "declare it in the signature's output"),
+    (option ++ ": g (forall ρ; ρ n:Int -- ρ) Option.some ;", "Option.some", "Option.some drop", "`drop` it before the end"),
+    (option ++ ": g (forall ρ; ρ o:Option Int -- ρ b:Bool) dup Option.is-some ;", "-- ρ b", "-- ρ p:Option Int b", "under the others"),
+    (item ++ ": g (forall ρ; ρ i:Item -- ρ n:Text) Item.unpack ;", "ρ n:Text)", "ρ m:Int n:Text)", "under the others"),
+    (option ++ ": g (forall ρ; ρ -- ρ b:Bool) Option.none Option.is-none ;", ": g (forall ρ; ρ -- ρ b:Bool) Option.none",
+      ": made (forall ρ; ρ -- ρ x:Option Int) Option.none ; : g (forall ρ; ρ -- ρ b:Bool) made", "in a word whose stack effect declares its type") ]
+
+private def runEditTests : IO Unit := do
+  for (source, before, after, shown) in edits do
+    match built [("main.firth", source)] with
+    | .ok _ => fail s!"accepted: {source}"
+    | .error reports =>
+        if !reports.any fun report => contains report.hint shown then
+          fail s!"no hint for {source}\nshows {shown}: {repr reports}"
+    if !contains source before then fail s!"{source}\ndoes not have {before}"
+    let edited := source.replace before after
+    match built [("main.firth", edited)] with
+    | .ok _ => pure ()
+    | .error reports => fail s!"the edit a hint shows is refused: {edited}\n{repr reports}"
+
 /-- The match of `Color` in the kernel: the last case is tested first and the
 first is what is left. -/
 private def colorMatch (red green blue : String) : String :=
@@ -254,6 +332,23 @@ private def runLoweringTests : IO Unit := do
     one (color ++ s!": f (forall ρ; ρ c:Color -- ρ n:Int) Color match \{ {arms} } ;") (colorMatch "10" "20" "30")
   one (option ++ ": f (forall ρ; ρ o:Option Int -- ρ n:Int) Option match { none [ 0 ] some [ 1 prim + ] } ;")
     "dup prim:node.case[Option(Int)] 1 prim:= [ drop 0 ] [ prim:node.get[Option(Int),0,0] 1 prim:+ ] if"
+  -- `V.is-c` takes the value and compares its case.
+  one (color ++ ": f (forall ρ; ρ c:Color -- ρ b:Bool) Color.is-red ;") "prim:node.case[Color] 0 prim:="
+  one (color ++ ": f (forall ρ; ρ c:Color -- ρ b:Bool) Color.is-blue ;") "prim:node.case[Color] 2 prim:="
+  one (option ++ ": f (forall ρ; ρ o:Option (Seq Int) -- ρ b:Bool) Option.is-none ;") "prim:node.case[Option(Seq(Int))] 1 prim:="
+  -- A name in braces, by hand once (its last use is brought up with `swap`, as
+  -- `spec/surface/syntax.md` section 5.1 has it) and then beside the `locals` it means.
+  one (option ++ ": f (forall ρ; ρ o:Option Int -- ρ n:Int) Option match { some { x } [ x x prim * ] none [ 0 ] } ;")
+    "dup prim:node.case[Option(Int)] 1 prim:= [ drop 0 ] [ prim:node.get[Option(Int),0,0] dup swap prim:* ] if"
+  for (body, effect) in
+      [ ("x x prim *", "o:Option Int -- ρ n:Int"), ("", "o:Option Int -- ρ"), ("k x prim -", "k:Int o:Option Int -- ρ n:Int"),
+        ("[ x k prim + ] call", "k:Int o:Option Int -- ρ n:Int") ] do
+    let program (arm : String) := do
+      let none := if body.isEmpty then "" else "0"
+      let arms := s!"Option match \{ {arm} none [ {none} ] }"
+      let body := if contains effect "k:Int" then s!"locals \{ k o } \{ o {arms} }" else arms
+      programsOf (option ++ s!": f (forall ρ; ρ {effect}) {body} ;")
+    expectEq (← program s!"some \{ x } [ {body} ]") (← program s!"some [ locals \{ x } \{ {body} } ]") s!"a named payload in {body}"
   one (option ++ ": f (forall ρ; ρ -- ρ o:Option (Option Text)) \"a\" Option.some Option.some ;")
     "text:1 prim:node.make[Option(Text),0] prim:node.make[Option(@Option(Text)),0]"
   one (option ++ ": f (forall ρ; ρ -- ρ o:Option (Seq Int)) Option.none ;") "prim:node.make[Option(Seq(Int)),1]"
@@ -268,6 +363,10 @@ private def runLoweringTests : IO Unit := do
   for text in
       [ option ++ ": f (forall ρ; ρ o:Option Int k:Int -- ρ n:Int) locals { o k } { o Option match { some [ k prim + ] none [ k ] } } ;",
         option ++ ": f (forall ρ; ρ o:Option Int k:Int -- ρ n:Int) locals { o k } { o Option match { some [ locals { v } { v k prim * v prim + } ] none [ k ] } } ;",
+        -- One arm names its payload and the other starts with it.
+        "variant Ei { l:Int r:Int } : f (forall ρ; ρ e:Ei -- ρ n:Int) Ei match { l { x } [ x x prim + ] r [ 1 prim + ] } ;",
+        -- Alone, a case may begin with `is-`.
+        "variant Is { is-a b } : f (forall ρ; ρ i:Is -- ρ b:Bool) Is.is-is-a ;",
         -- Names other languages would reserve.
         ": match (forall ρ; ρ s:Seq Int -- ρ n:Int) prim seq-int.len ; : record (forall ρ; ρ -- ρ n:Int) { 1 } match ; : variant (forall ρ; ρ -- ρ n:Int) record ;",
         "variant Re { match:Int skip } : f (forall ρ; ρ -- ρ r:Re) 1 Re.match ;",
@@ -402,6 +501,7 @@ private def runRecheckTests : IO Unit := do
 
 def main : IO Unit := do
   runRefusalTests
+  runEditTests
   runLoweringTests
   runInstanceTests
   runImportTests

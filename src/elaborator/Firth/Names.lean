@@ -56,14 +56,16 @@ def DeclaredType.fields (type : DeclaredType) : List (LocatedName × TypeExpr) :
   | .variant => []
 
 /-- What follows the type's name in each operation it generates: `pack`,
-`unpack`, `f` and `set-f` for a record, and its cases for a variant. A name
+`unpack`, `f` and `set-f` for a record, and `c` and `is-c` for a variant. A name
 written twice is refused in the declaration (`Declarations.lean`) and counts
 once here. -/
 def DeclaredType.operations (type : DeclaredType) : List String :=
   match type.kind with
   | .record => (["pack", "unpack"] ++ (type.fields.flatMap fun (name, _) =>
       [name.name, "set-" ++ name.name])).eraseDups
-  | .variant => (type.cases.map (·.name.name)).eraseDups
+  | .variant =>
+      let cases := type.cases.map (·.name.name)
+      (cases ++ cases.map ("is-" ++ ·)).eraseDups
 
 /-- The names an author chose: a record's fields or a variant's cases. -/
 def DeclaredType.members (type : DeclaredType) : List String :=
@@ -121,7 +123,7 @@ def typeKeys (declarations : List Declaration) : List (String × Span) :=
     let type := entry.toType entry.decl.members
     (entry.key, entry.decl.name.span) :: type.operations.map fun operation =>
       let member := entry.decl.members.find? fun member =>
-        member.name.name == operation || "set-" ++ member.name.name == operation
+        [member.name.name, "set-" ++ member.name.name, "is-" ++ member.name.name].contains operation
       (entry.key ++ "." ++ operation, ((member.map (·.name.span)).getD entry.decl.name.span))
 
 private def checkUnique (values : List (String × Span)) : Except ParseError Unit := do
@@ -306,9 +308,9 @@ private partial def resolveItems (keys : List String) (hidden : List ImportedNam
                   -- The variants with these cases, the ones it may mean.
                   listed := types.types.filterMap fun candidate =>
                     if candidate.kind == .variant && !arms.isEmpty &&
-                      arms.all (candidate.members.contains ·.1.name) then some candidate.key else none }
-            let arms ← arms.mapM fun (name, body, bodySpan, span) => do
-              pure (name, ← resolveItems keys hidden types external scopeName uses locals body, bodySpan, span)
+                      arms.all (candidate.members.contains ·.caseName.name) then some candidate.key else none }
+            let arms ← arms.mapM fun arm => do
+              pure { arm with body := ← resolveItems keys hidden types external scopeName uses locals arm.body }
             pure (Item.matchOn { type with name := declared.key } arms keyword span)
         | other => pure other
       let tail ← resolveItems keys hidden types external scopeName uses locals rest
@@ -405,7 +407,7 @@ private partial def innerBinders : List Item → List String
   | [] => []
   | .quotation items _ :: rest => innerBinders items ++ innerBinders rest
   | .locals names items _ :: rest => names.map (·.name) ++ innerBinders items ++ innerBinders rest
-  | .matchOn _ arms _ _ :: rest => arms.flatMap (innerBinders ·.2.1) ++ innerBinders rest
+  | .matchOn _ arms _ _ :: rest => arms.flatMap (innerBinders ·.body) ++ innerBinders rest
   | _ :: rest => innerBinders rest
 
 /-- Every name a body refers to or binds, at any depth. -/
@@ -414,7 +416,7 @@ private partial def bodyNames : List Item → List String
   | .word name _ :: rest => name :: bodyNames rest
   | .quotation items _ :: rest => bodyNames items ++ bodyNames rest
   | .locals names items _ :: rest => names.map (·.name) ++ bodyNames items ++ bodyNames rest
-  | .matchOn _ arms _ _ :: rest => arms.flatMap (bodyNames ·.2.1) ++ bodyNames rest
+  | .matchOn _ arms _ _ :: rest => arms.flatMap (bodyNames ·.body) ++ bodyNames rest
   | _ :: rest => bodyNames rest
 
 /-- The `locals` block that opens a word's body, when a name the stack
@@ -493,7 +495,7 @@ private partial def renameItems (renames : List (String × String)) : List Item 
   | .locals names items span :: rest =>
       .locals names (renameItems renames items) span :: renameItems renames rest
   | .matchOn type arms keyword span :: rest =>
-      .matchOn type (arms.map fun (name, body, spans) => (name, renameItems renames body, spans)) keyword span ::
+      .matchOn type (arms.map fun arm => { arm with body := renameItems renames arm.body }) keyword span ::
         renameItems renames rest
   | item :: rest => item :: renameItems renames rest
 
