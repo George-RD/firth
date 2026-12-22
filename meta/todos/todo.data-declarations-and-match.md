@@ -9,6 +9,24 @@ created: 2026-12-15
 A program declares records and variants and takes them apart with `match`
 (`dec.real-software-direction` section 2, work order line 9; roadmap R1).
 
+## State
+
+The front end is written on `claude/data-and-match`: the parser, names,
+imports and exports, the checks of declarations, the types of operations and
+matches, instances of generic types, and the lowering to the primitives of
+`dec.declared-data`, with a report for every refusal
+(`src/elaborator/FirthDataTest.lean`). `dec.data-and-match-syntax` (proposed)
+has the syntax, and adds the operation `V.is-c`. Programs that use a declared type are checked and do not run
+yet. What is left needs the kernel's side (`todo.first-class-data`):
+
+- handing the declarations and the keys to the compiler and the reference
+  interpreter;
+- every criterion below that asks for a program to run, with its expected
+  results, among them those on quotations over records;
+- sequences of declared types beyond their stack effects, and the generic
+  `map`, `fold` and `filter` at a record;
+- the agent guide.
+
 ## Acceptance criteria
 
 - `record` and `variant` declarations with the syntax, naming rules and

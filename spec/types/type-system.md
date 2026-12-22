@@ -365,6 +365,43 @@ itself, each type passed on must be a variable of the caller or have none, so
 the number of instances is finite. Whether a word is accepted does not depend
 on the words that call it.
 
+### 3.4 Declared types
+
+A `record` or `variant` (`spec/surface/syntax.md` section 2.2) declares a type
+constructor `N` with as many arguments as it has parameters. `N` applied to
+data is data, and is `many`. Two applications unify when their constructors are
+the same declaration and their arguments unify: `Option Int` and `Option Text`
+are different types, and so are two records with the same fields.
+
+Its operations are words with the effects given there, bound over the
+declaration's parameters, and a call instantiates them as section 3.3 says. No
+field holds a `World`, so a type argument may not be one either.
+
+Two rules keep the types of a program finite and useful, checked at the
+declaration. A type may contain itself, but in its own declaration, directly or
+through other types, each of its arguments is a type parameter alone or a type
+with none (`firth.type.non-regular-recursive-type`). And a finite value of the
+type exists, where a sequence may be empty
+(`firth.type.uninhabited-type`).
+
+(MATCH) `V T₁ … Tₘ match { … }`, for a variant with cases `c₀ … cₙ`:
+
+```text
+body of cₖ : ρ Pₖ -> Σ   for every k, where Pₖ is the payload of cₖ or nothing
+-----------------------------------------------------------------------------
+V match { … } : ρ (V T₁ … Tₘ) -> Σ
+```
+
+The rule is derived. A match is written with the kernel's `if`, and the
+programs of the arms are its branches, so (IF) is what checks them, `many`
+branches included. An error at one of these `if`s is reported as an error of
+the arm the author wrote.
+
+After the instances of section 3.3, each application the program reaches
+becomes a closed declaration (`dec.declared-data`), each operation becomes the
+kernel's primitives for that declaration, and every word that uses one is
+checked again, with the primitives' types read from the declarations alone.
+
 ## 4. Refinement checking and compatibility
 
 Refinement checking runs after the erased stack effect has been inferred and
@@ -407,9 +444,9 @@ effectful observational replacement is admitted.
 
 Type diagnostics use the versioned agent envelope and the source span of the
 operation that first makes the obligation impossible. The core operation names
-below preserve the existing elaborator and test contract. Surface parsing,
-name-resolution, and signature-provenance diagnostics are delegated to their
-own contracts.
+below preserve the existing elaborator and test contract. Surface parsing, the
+declaration of types, which arms a match has, name-resolution, and
+signature-provenance diagnostics are delegated to their own contracts.
 
 | Code | Condition |
 | --- | --- |
@@ -436,6 +473,12 @@ own contracts.
 | `firth.type.instance-limit` | a program needs more than 4096 instances |
 | `firth.internal.instance-recheck` | an instance, or a word that calls one, was refused although the word in the source was accepted: a defect of the elaborator |
 | `firth.type.branch-mismatch` | `if` branch effects differ |
+| `firth.type.match-not-variant` | the value a match is on is not of its variant, or there is none |
+| `firth.type.match-arm-mismatch` | the arms of a match leave different stacks |
+| `firth.type.match-arm-input` | an arm needs other values below the matched one, or another payload, than the match has |
+| `firth.linearity.match-arm-capture` | an arm uses a linear local from around the match |
+| `firth.type.composite-usage` | a usage is written on a declared type or a sequence of one |
+| `firth.type.type-nesting` | an instance of a declared type nests its arguments more than 32 deep |
 | `firth.type.stack-underflow` | an atom lacks a required stack entry |
 | `firth.type.unknown-literal` | a literal has no declaration in `Γ` |
 | `firth.type.unknown-type` | a stack effect names a type that is not a declared sort a program can make a value of (`dec.source-type-names`) |
