@@ -289,6 +289,14 @@ private def privateNames : IO Unit := do
       words := (← checked other).words.filter (·.name == "w") })]
   if reaching != [("firth.internal.private-name", "other.firth", some "helper..lib", ["lib.firth"])] then
     fail s!"a join in which a file calls another's private word: {repr reaching}"
+  -- A mark counts in the size of a type, since the kernel's limit is for the
+  -- whole name: 511 names, each of one part or, with this path, of four.
+  let nest := (List.range 8).foldl (init := "Ee") fun inner _ => s!"Pp ({inner}) ({inner})"
+  let large (path : String) := src path ("export go; record Ee { n:Int } record Pp A B { a:A b:B }\n" ++
+    s!": hold ( x:{nest} -- y:{nest} ) ; : go ( -- n:Int ) 1;")
+  accept "a large private type" (large "a.firth") [] [("a.firth", ["hold..a", "go"])]
+  let long := "".pushn 'd' 180 ++ ".firth"
+  reject "a large private type in a file of a long path" (large long) [] [("firth.type.type-size", long, [])]
   -- A report about an instance says its word as it is written, with its file.
   let generic := src "gen.firth" ("export keep;\n: keep (forall ρ T; ρ x:T -- ρ x:T) twice;\n" ++
     ": twice (forall ρ T; ρ x:T -- ρ x:T) dup drop;")

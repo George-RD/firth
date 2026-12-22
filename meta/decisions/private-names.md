@@ -120,6 +120,10 @@ dictionary's name, since that is what they are about.
   digests, in a program with another root. A proof carries over only between
   programs with the same root. The files of the standard library do not have
   this limit.
+- A mark counts in the size of a type (`firth.type.type-size`), as the kernel's
+  limit is for the whole name. A type near the limit in a file with a path of
+  more than about 60 bytes can be refused for its path. The report is the
+  usual one, and does not say so.
 - Moving or renaming a library file changes the digests of its private words
   and their callers.
 - A library can add, rename and remove private words and types without
