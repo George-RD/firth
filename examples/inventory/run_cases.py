@@ -60,7 +60,7 @@ INT64 = range(-(2**63), 2**63)
 # (src/proofs/Inventory/Target.lean) needs at least the proved step bound,
 # 361,269 at n = 64, which is inside FUEL.
 def cost_bound(n: int) -> int:
-    return 165 + 202 * n + 163 * n * (n - 1) // 2
+    return 89 + 101 * n + 130 * n * (n - 1) // 2
 
 
 def proved_images(records: dict[str, Any]) -> list[tuple[str, str, dict[str, str]]]:
