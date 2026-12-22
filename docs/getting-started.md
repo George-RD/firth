@@ -391,12 +391,14 @@ firth run examples/mvp/double.firth --entry missing --stack '[21]'
 a trap or an error on stderr. It checks the VM's answer before using it: a
 `stack` on every answer, holding portable values (on a trap, a quotation is
 shown as `"<quotation>"`), and `trap` null on success and a fault name on a
-trap. Anything else is a tool failure. The VM runs in its own
+trap. Anything else is a tool failure. A program's VM runs instead on `firth`'s own
+streams and in its process group, with no time limit, and is killed if `firth`
+is; starting it also takes `mkfifo`. For any other word the VM runs in its own
 process group, reading its request from a file and writing its answer and
 errors to files in a fresh directory under `$TMPDIR` (else `$TMP`, `$TEMP`
 or `/tmp`), so a process it leaves behind cannot hold up `firth` by keeping
 a pipe open. So `run` and `test` need `/bin/sh`, `mktemp` and a writable
-temporary directory, and `mkfifo` for a program. That group, with every process the VM started that stays in
+temporary directory. That group, with every process the VM started that stays in
 it, is killed when the VM exits, 60 seconds after it started, or once its
 answer or error output passes 64 MiB, and `firth` goes on once the group is
 killed and its leader reaped. If `firth` itself is interrupted while the VM
