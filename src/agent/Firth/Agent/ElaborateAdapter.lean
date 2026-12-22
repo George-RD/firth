@@ -1,6 +1,7 @@
 import Lean.Data.Json
 import agent.Firth.Agent.ElaboratorDiagnostics
 import agent.Firth.Agent.JsonMembers
+import agent.Firth.Agent.DataJson
 import agent.Firth.Agent.WorldJson
 import compiler.Firth.Digest
 
@@ -35,7 +36,7 @@ open Firth.Elaborator.StackEffect
 def languageVersion : String := "0.1"
 
 /-- The `Gamma` version this adapter speaks. -/
-def gammaVersion : String := "0.13"
+def gammaVersion : String := "0.14"
 
 private def err (message : String) : Except String α := .error message
 
@@ -239,7 +240,7 @@ mutual
     | .cons head tail => atomJson head :: atomsJson tail
 
   private def atomJson : Firth.Interpreter.Atom → String
-    | .lit value => obj [("kind", quote "lit"), ("value", literalJson value)]
+    | .lit value => obj [("kind", quote "lit"), ("value", (Firth.Agent.literalJson value).compress)]
     | .push value => obj [("kind", quote "push"), ("value", valueJson value)]
     | .quotation body => obj [("kind", quote "quotation"), ("body", programJson body)]
     | .dup => obj [("kind", quote "dup")]
@@ -255,17 +256,8 @@ mutual
     | .word name => obj [("kind", quote "word"), ("name", quote name)]
     | .prim key => obj [("kind", quote "prim"), ("name", quote key.render)]
 
-  private def literalJson : Firth.Interpreter.Literal → String
-    | .int value => obj [("type", quote "int"), ("value", toString value)]
-    | .bool value => obj [("type", quote "bool"), ("value", if value then "true" else "false")]
-    | .unit => obj [("type", quote "unit")]
-    | .intSeq values => obj [("type", quote "seq-int"), ("value", arr (values.map toString))]
-    | .boolSeq values => obj [("type", quote "seq-bool"),
-        ("value", arr (values.map fun value => if value then "true" else "false"))]
-    | .text bytes => obj [("type", quote "text"), ("value", (Firth.Agent.textJson bytes).compress)]
-
   private def valueJson : Firth.Interpreter.Value → String
-    | .literal value => obj [("kind", quote "literal"), ("literal", literalJson value)]
+    | .literal value => obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson value).compress)]
     | .quotation body usage =>
         obj [("kind", quote "quotation"), ("body", programJson body),
              ("usage", quote (match usage with | .many => "many" | .linear => "linear"))]

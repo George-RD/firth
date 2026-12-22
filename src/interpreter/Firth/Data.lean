@@ -44,29 +44,169 @@ inductive DataType where
   | named (name : String)
   deriving DecidableEq, Repr
 
+/-- A data value: an immutable tree. It is always `many`, and never holds a
+quotation or a `World`. -/
 inductive Literal where
   | int (value : Int)
   | bool (value : Bool)
   | unit
-  /-- An immutable sequence of integers (`Seq Int` in source). Sequences are
-  flat `many` data: they never hold a quotation or a linear value. -/
-  | intSeq (values : List Int)
-  /-- An immutable sequence of booleans (`Seq Bool` in source). -/
-  | boolSeq (values : List Bool)
   /-- An immutable text (`Text` in source): a finite sequence of bytes. A text
-  literal in source is encoded in UTF-8, but a text value may hold any bytes.
-  Like the sequences, a text is flat `many` data. -/
+  literal in source is encoded in UTF-8, but a text value may hold any bytes. -/
   | text (bytes : List UInt8)
-  deriving DecidableEq, Repr
+  /-- An immutable sequence (`Seq T` in source). It carries its element type, so
+  an empty sequence has one type. -/
+  | seq (element : DataType) (items : List Literal)
+  deriving Repr
 
-/-- The type a data value carries. -/
+/-! Lean derives no `DecidableEq` for an inductive that contains lists of
+itself. These are structural and reduce, so `decide` works on them. -/
+
+mutual
+  @[reducible] def Literal.decEq : (left right : Literal) → Decidable (left = right)
+    | .int left, .int right =>
+        if h : left = right then isTrue (h ▸ rfl) else isFalse fun e => by cases e; exact h rfl
+    | .bool left, .bool right =>
+        if h : left = right then isTrue (h ▸ rfl) else isFalse fun e => by cases e; exact h rfl
+    | .unit, .unit => isTrue rfl
+    | .text left, .text right =>
+        if h : left = right then isTrue (h ▸ rfl) else isFalse fun e => by cases e; exact h rfl
+    | .seq leftElement left, .seq rightElement right =>
+        if h : leftElement = rightElement then
+          match Literal.decEqList left right with
+          | isTrue items => isTrue (h ▸ items ▸ rfl)
+          | isFalse items => isFalse fun e => by cases e; exact items rfl
+        else isFalse fun e => by cases e; exact h rfl
+    | .int _, .bool _ | .int _, .unit | .int _, .text _ | .int _, .seq _ _
+    | .bool _, .int _ | .bool _, .unit | .bool _, .text _ | .bool _, .seq _ _
+    | .unit, .int _ | .unit, .bool _ | .unit, .text _ | .unit, .seq _ _
+    | .text _, .int _ | .text _, .bool _ | .text _, .unit | .text _, .seq _ _
+    | .seq _ _, .int _ | .seq _ _, .bool _ | .seq _ _, .unit | .seq _ _, .text _ =>
+        isFalse fun e => by cases e
+
+  @[reducible] def Literal.decEqList : (left right : List Literal) → Decidable (left = right)
+    | [], [] => isTrue rfl
+    | [], _ :: _ | _ :: _, [] => isFalse fun e => by cases e
+    | left :: lefts, right :: rights =>
+        match Literal.decEq left right with
+        | isFalse head => isFalse fun e => by cases e; exact head rfl
+        | isTrue head =>
+            match Literal.decEqList lefts rights with
+            | isFalse tail => isFalse fun e => by cases e; exact tail rfl
+            | isTrue tail => isTrue (head ▸ tail ▸ rfl)
+end
+
+instance : DecidableEq Literal := Literal.decEq
+
+/-- The type a data value claims: of a sequence, the one it carries.
+`Literal.WellTyped` says that what is inside agrees. -/
 def Literal.dataType : Literal → DataType
   | .int _ => .int
   | .bool _ => .bool
   | .unit => .unit
-  | .intSeq _ => .seq .int
-  | .boolSeq _ => .seq .bool
   | .text _ => .text
+  | .seq element _ => .seq element
+
+/-- Whether every named type in `type` is declared. No type can be declared
+yet, so a type that names one is refused (`todo.first-class-data`). -/
+def DataType.declared : DataType → Bool
+  | .seq element => element.declared
+  | .named _ => false
+  | _ => true
+
+mutual
+  /-- Whether every sequence in a value holds elements of the type it says. -/
+  def Literal.wellTyped : Literal → Bool
+    | .seq element items => element.declared && Literal.allTyped element items
+    | _ => true
+
+  /-- Whether every value is of `type` and well typed inside. -/
+  def Literal.allTyped (type : DataType) : List Literal → Bool
+    | [] => true
+    | item :: items => item.dataType == type && item.wellTyped && Literal.allTyped type items
+end
+
+def Literal.WellTyped (literal : Literal) : Prop := literal.wellTyped = true
+
+instance (literal : Literal) : Decidable literal.WellTyped := by
+  unfold Literal.WellTyped; exact inferInstance
+
+theorem Literal.allTyped_iff {type : DataType} {items : List Literal} :
+    Literal.allTyped type items = true ↔
+      ∀ item ∈ items, item.dataType = type ∧ item.WellTyped := by
+  induction items with
+  | nil => simp [Literal.allTyped]
+  | cons item items ih => simp [Literal.allTyped, ih, Literal.WellTyped]
+
+theorem Literal.wellTyped_seq {element : DataType} {items : List Literal} :
+    (Literal.seq element items).WellTyped ↔
+      element.declared = true ∧ ∀ item ∈ items, item.dataType = element ∧ item.WellTyped := by
+  simp [Literal.WellTyped, Literal.wellTyped, Literal.allTyped_iff]
+
+@[simp] theorem Literal.wellTyped_int (value : Int) : (Literal.int value).WellTyped := rfl
+@[simp] theorem Literal.wellTyped_bool (value : Bool) : (Literal.bool value).WellTyped := rfl
+@[simp] theorem Literal.wellTyped_unit : Literal.unit.WellTyped := rfl
+@[simp] theorem Literal.wellTyped_text (bytes : List UInt8) : (Literal.text bytes).WellTyped := rfl
+
+/-! ### Sequences of integers and booleans
+
+These name the values, not a second representation. The compiled proofs and
+the exported programs are stated with them. -/
+
+/-- A `Seq Int`. -/
+def Literal.intSeq (values : List Int) : Literal := .seq .int (values.map .int)
+
+/-- A `Seq Bool`. -/
+def Literal.boolSeq (values : List Bool) : Literal := .seq .bool (values.map .bool)
+
+/-- Every element as an integer, or nothing if one is not. -/
+def ints? : List Literal → Option (List Int)
+  | [] => some []
+  | .int value :: items => (ints? items).map (value :: ·)
+  | _ => none
+
+theorem ints?_map (values : List Int) : ints? (values.map .int) = some values := by
+  induction values with
+  | nil => rfl
+  | cons value values ih => simp [ints?, ih]
+
+private theorem map_int_injective : ∀ {left right : List Int},
+    left.map Literal.int = right.map Literal.int → left = right
+  | [], [], _ => rfl
+  | _ :: _, _ :: _, h => by
+      simp only [List.map_cons, List.cons.injEq, Literal.int.injEq] at h
+      rw [h.1, map_int_injective h.2]
+
+private theorem map_bool_injective : ∀ {left right : List Bool},
+    left.map Literal.bool = right.map Literal.bool → left = right
+  | [], [], _ => rfl
+  | _ :: _, _ :: _, h => by
+      simp only [List.map_cons, List.cons.injEq, Literal.bool.injEq] at h
+      rw [h.1, map_bool_injective h.2]
+
+@[simp] theorem Literal.intSeq_inj {left right : List Int} :
+    Literal.intSeq left = Literal.intSeq right ↔ left = right :=
+  ⟨fun h => by simp only [Literal.intSeq, Literal.seq.injEq] at h; exact map_int_injective h.2,
+    fun h => h ▸ rfl⟩
+
+@[simp] theorem Literal.boolSeq_inj {left right : List Bool} :
+    Literal.boolSeq left = Literal.boolSeq right ↔ left = right :=
+  ⟨fun h => by simp only [Literal.boolSeq, Literal.seq.injEq] at h; exact map_bool_injective h.2,
+    fun h => h ▸ rfl⟩
+
+@[simp] theorem Literal.dataType_intSeq (values : List Int) :
+    (Literal.intSeq values).dataType = .seq .int := rfl
+@[simp] theorem Literal.dataType_boolSeq (values : List Bool) :
+    (Literal.boolSeq values).dataType = .seq .bool := rfl
+
+@[simp] theorem Literal.intSeq_wellTyped (values : List Int) : (Literal.intSeq values).WellTyped := by
+  refine Literal.wellTyped_seq.mpr ⟨rfl, fun _ member => ?_⟩
+  obtain ⟨_, _, rfl⟩ := List.mem_map.mp member
+  exact ⟨rfl, rfl⟩
+@[simp] theorem Literal.boolSeq_wellTyped (values : List Bool) :
+    (Literal.boolSeq values).WellTyped := by
+  refine Literal.wellTyped_seq.mpr ⟨rfl, fun _ member => ?_⟩
+  obtain ⟨_, _, rfl⟩ := List.mem_map.mp member
+  exact ⟨rfl, rfl⟩
 
 /-- The VM's signed 64-bit range. -/
 def InInt64 (value : Int) : Prop := -9223372036854775808 ≤ value ∧ value ≤ 9223372036854775807
@@ -74,11 +214,69 @@ def InInt64 (value : Int) : Prop := -9223372036854775808 ≤ value ∧ value ≤
 instance (value : Int) : Decidable (InInt64 value) := by
   unfold InInt64; exact inferInstance
 
-/-- Every integer in a data value is an `i64`, so the VM can hold it. -/
-def Literal.InRange : Literal → Prop
-  | .int value => InInt64 value
-  | .intSeq values => ∀ value ∈ values, InInt64 value
-  | _ => True
+mutual
+  /-- Whether every integer in a data value is an `i64`, so that the VM can
+  hold it. -/
+  def Literal.inRange : Literal → Bool
+    | .int value => decide (InInt64 value)
+    | .seq _ items => Literal.allInRange items
+    | _ => true
+
+  def Literal.allInRange : List Literal → Bool
+    | [] => true
+    | item :: items => item.inRange && Literal.allInRange items
+end
+
+def Literal.InRange (literal : Literal) : Prop := literal.inRange = true
+
+instance (literal : Literal) : Decidable literal.InRange := by
+  unfold Literal.InRange; exact inferInstance
+
+mutual
+  /-- The first integer in a data value that is not an `i64`, for a report. -/
+  def Literal.firstOutOfRange : Literal → Option Int
+    | .int value => if InInt64 value then none else some value
+    | .seq _ items => Literal.firstOutOfRangeIn items
+    | _ => none
+
+  def Literal.firstOutOfRangeIn : List Literal → Option Int
+    | [] => none
+    | item :: items => item.firstOutOfRange.or (Literal.firstOutOfRangeIn items)
+end
+
+theorem Literal.allInRange_iff {items : List Literal} :
+    Literal.allInRange items = true ↔ ∀ item ∈ items, item.InRange := by
+  induction items with
+  | nil => simp [Literal.allInRange]
+  | cons item items ih => simp [Literal.allInRange, ih, Literal.InRange]
+
+@[simp] theorem Literal.inRange_bool (value : Bool) : (Literal.bool value).InRange := rfl
+@[simp] theorem Literal.inRange_unit : Literal.unit.InRange := rfl
+@[simp] theorem Literal.inRange_text (bytes : List UInt8) : (Literal.text bytes).InRange := rfl
+
+@[simp] theorem Literal.inRange_int {value : Int} : (Literal.int value).InRange ↔ InInt64 value := by
+  simp [Literal.InRange, Literal.inRange]
+
+theorem Literal.inRange_seq {element : DataType} {items : List Literal} :
+    (Literal.seq element items).InRange ↔ ∀ item ∈ items, item.InRange := by
+  simp [Literal.InRange, Literal.inRange, Literal.allInRange_iff]
+
+theorem Literal.inRange_intSeq {values : List Int} :
+    (Literal.intSeq values).InRange ↔ ∀ value ∈ values, InInt64 value := by
+  simp [Literal.intSeq, Literal.inRange_seq]
+
+/- `wellTyped` looks inside: a sequence that says `Text` and holds an integer,
+one level down as well, is not well typed. -/
+#guard (Literal.seq (.seq .text) [.seq .text [.text [97]], .seq .text []]).wellTyped
+#guard !(Literal.seq .text [.text [97], .int 1]).wellTyped
+#guard !(Literal.seq (.seq .text) [.seq .text [.text [97]], .seq .int []]).wellTyped
+#guard !(Literal.seq (.seq .text) [.seq .text [.int 1]]).wellTyped
+#guard !(Literal.seq (.named "Request") []).wellTyped
+#guard (Literal.seq (.seq .int) [.intSeq [1], .intSeq []]) = .seq (.seq .int) [.intSeq [1], .intSeq []]
+#guard (Literal.seq (.seq .int) [.intSeq [1], .intSeq []]) ≠ .seq (.seq .int) [.intSeq [], .intSeq [1]]
+#guard Literal.intSeq [] ≠ Literal.boolSeq []
+
+example : (Literal.seq (.seq .int) [.intSeq [1, 2]]) ≠ .seq (.seq .int) [.intSeq [1, 3]] := by decide
 
 /-! ## Primitive keys -/
 

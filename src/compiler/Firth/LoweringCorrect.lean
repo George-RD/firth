@@ -44,12 +44,8 @@ mutual
 inductive ValRel (W : Bool) (M : List (String × String)) : SValue → TValue → Prop
   | int {n : Int} : Target.isInt64 n = true → ValRel W M (.literal (.int n)) (.int n)
   | bool {b : Bool} : ValRel W M (.literal (.bool b)) (.bool b)
-  | intSeq {xs : List Int} : xs.all Target.isInt64 = true →
-      ValRel W M (.literal (.intSeq xs)) (.primitiveValue Target.seqIntTag (Target.seqIntBytes xs))
-  | boolSeq {bs : List Bool} :
-      ValRel W M (.literal (.boolSeq bs)) (.primitiveValue Target.seqBoolTag (Target.seqBoolBytes bs))
-  | text {bytes : List UInt8} :
-      ValRel W M (.literal (.text bytes)) (.primitiveValue Target.textTag (Target.textBytes bytes))
+  | data {l : Firth.Interpreter.Literal} : Target.isBoxed l = true → l.WellTyped → l.InRange →
+      ValRel W M (.literal l) (.data l)
   | quotation {body : SProgram} {code : TCode} {caps : List TValue} :
       CodeRel W M caps code body → linearValues caps = false →
       ValRel W M (.quotation body .many) (.quotation code caps (fresh caps))
@@ -86,7 +82,7 @@ end
 `World` with the same state. -/
 theorem ValRel.linear_iff {W M} {v : SValue} {t : TValue} (h : ValRel W M v t) :
     linearValue t = true ↔ W = true ∧ ∃ state, v = .world state ∧ t = .world state := by
-  cases h <;> simp_all [linearValue, Target.seqIntTag, Target.seqBoolTag, Target.textTag]
+  cases h <;> simp_all [linearValue]
 
 /-- A related value is `many`, or it is a `World` on both sides. -/
 theorem ValRel.many_or_world {W M} {v : SValue} {t : TValue} (h : ValRel W M v t) :
@@ -110,9 +106,7 @@ mutual
 theorem ValRel.cast {W W' M} : ∀ {v t}, ValRel W M v t → linearValue t = false → ValRel W' M v t
   | _, _, .int h, _ => .int h
   | _, _, .bool, _ => .bool
-  | _, _, .intSeq h, _ => .intSeq h
-  | _, _, .boolSeq, _ => .boolSeq
-  | _, _, .text, _ => .text
+  | _, _, .data hb ht hr, _ => .data hb ht hr
   | _, _, .quotation hq hl, _ => .quotation (hq.cast hl) hl
   | _, _, .world _, h => by simp [linearValue] at h
 
@@ -122,7 +116,7 @@ theorem CodeRel.cast {W W' M caps} :
     ∀ {c p}, CodeRel W M caps c p → linearValues caps = false → CodeRel W' M caps c p
   | _, _, .nil, _ => .nil
   | _, _, .lit hv h, hl => .lit (hv.cast (by
-      cases hv <;> simp [linearValue, Target.seqIntTag, Target.seqBoolTag, Target.textTag]))
+      cases hv <;> simp [linearValue]))
         (h.cast hl)
   | _, _, .quotation hq h, hl => .quotation (hq.cast rfl) (h.cast hl)
   | _, _, .capture hi hv h, hl => .capture hi (hv.cast (not_linear_of_get hl hi)) (h.cast hl)
@@ -216,6 +210,19 @@ theorem CodeRel.rebase {W M caps before} :
 theorem lowerLiteral_rel {W : Bool} {M : List (String × String)} {context : Context}
     {l : Firth.Interpreter.Literal} {v : TValue}
     (h : lowerLiteral context l = .ok v) : ValRel W M (.literal l) v := by
+  have boxed (hb : Target.isBoxed l = true)
+      (h : (if !l.wellTyped then .error (.unsupportedLiteral context.word
+          s!"a sequence holds a value that is not of its element type: {l.dataType.render}")
+        else if l.inRange then .ok (.data l)
+        else .error (.unsupportedLiteral context.word
+          s!"sequence element exceeds the target integer: {l.firstOutOfRange.getD 0}")
+        : Except CompileError TValue) = .ok v) : ValRel W M (.literal l) v := by
+    split at h
+    · cases h
+    · rename_i typed
+      split at h
+      · rename_i range; cases h; exact .data hb (by simpa using typed) range
+      · cases h
   cases l with
   | int n =>
       simp only [lowerLiteral] at h
@@ -223,20 +230,9 @@ theorem lowerLiteral_rel {W : Bool} {M : List (String × String)} {context : Con
       · cases h; exact .int (by assumption)
       · cases h
   | bool b => cases h; exact .bool
-  | unit => cases h
-  | intSeq xs =>
-      simp only [lowerLiteral] at h
-      split at h
-      · cases h
-      · rename_i hnone
-        cases h
-        refine .intSeq ?_
-        rw [List.all_eq_true]
-        intro x hx
-        have := List.find?_eq_none.mp hnone x hx
-        simpa using this
-  | boolSeq bs => cases h; exact .boolSeq
-  | text bytes => cases h; exact .text
+  | unit => exact boxed rfl h
+  | text bytes => exact boxed rfl h
+  | seq element items => exact boxed rfl h
 
 theorem resolveWord_rel {context : Context} {name target : String}
     (h : resolveWord context name = .ok target) :
@@ -254,7 +250,7 @@ theorem lowerPrimitive_rel {context : Context} {key : Firth.Interpreter.PrimKey}
   unfold lowerPrimitive at h
   split at h
   · rename_i found; cases h; exact ⟨found, rfl⟩
-  · split at h <;> cases h
+  · cases h
 
 mutual
 theorem lowerProgram_rel {W : Bool} {M : List (String × String)} {context : Context} (hM : context.words = M) :
@@ -324,73 +320,5 @@ theorem lowerAtom_rel {W : Bool} {M : List (String × String)} {context : Contex
       obtain ⟨found, rfl⟩ := lowerPrimitive_rel h
       exact .prim found hc
 end
-
-/-! ## Sequence bytes
-
-The semantics reads a sequence's elements back from its canonical bytes.
-These lemmas say it reads back exactly what `seqIntBytes` and `seqBoolBytes`
-wrote. -/
-
-section Bytes
-open Firth.Compiler.TargetSemantics
-
-theorem byteFold (n : Nat) : ∀ w : Nat,
-    ((List.range n).map (fun i => UInt8.ofNat ((w / 256 ^ i) % 256))).foldr
-      (fun byte acc => byte.toNat + 256 * acc) 0 = w % 256 ^ n := by
-  induction n with
-  | zero => intro w; simp [Nat.mod_one]
-  | succ n ih =>
-      intro w
-      rw [List.range_succ_eq_map]
-      simp only [List.map_cons, List.map_map, List.foldr_cons]
-      have hshift : (fun i => UInt8.ofNat ((w / 256 ^ i) % 256)) ∘ Nat.succ =
-          (fun i => UInt8.ofNat ((w / 256 / 256 ^ i) % 256)) := by
-        funext i
-        simp [Nat.pow_succ, Nat.div_div_eq_div_mul, Nat.mul_comm]
-      rw [hshift, ih (w / 256)]
-      simp only [Nat.pow_zero, Nat.div_one]
-      rw [Nat.pow_succ', Nat.mod_mul]
-      congr 1
-      simp [UInt8.toNat, UInt8.ofNat, BitVec.toNat_ofNat]
-
-theorem int64OfBytes_encode (v : Int) (hv : Target.isInt64 v = true) :
-    int64OfBytes ((List.range 8).map fun index =>
-      UInt8.ofNat (((v % (2 ^ 64 : Int)).toNat / 256 ^ index) % 256)) = v := by
-  unfold int64OfBytes
-  simp only
-  rw [byteFold]
-  simp only [Target.isInt64, Bool.and_eq_true, decide_eq_true_eq] at hv
-  have h0 : 0 ≤ v % (2 ^ 64 : Int) := Int.emod_nonneg _ (by decide)
-  have hlt : v % (2 ^ 64 : Int) < 2 ^ 64 := Int.emod_lt_of_pos _ (by decide)
-  have htoNat : (((v % (2 ^ 64 : Int)).toNat : Nat) : Int) = v % 2 ^ 64 := Int.toNat_of_nonneg h0
-  have hw : (v % (2 ^ 64 : Int)).toNat < 256 ^ 8 := by omega
-  rw [Nat.mod_eq_of_lt hw]
-  split <;> omega
-
-theorem seqIntElements_append :
-    ∀ (word rest : List UInt8), word.length = 8 →
-      seqIntElements (word ++ rest) = int64OfBytes word :: seqIntElements rest
-  | [b0, b1, b2, b3, b4, b5, b6, b7], rest, _ => by simp [seqIntElements]
-
-theorem decodeSeqInt_encode : ∀ (xs : List Int), xs.all Target.isInt64 = true →
-    decodeSeqInt (Target.seqIntBytes xs) = xs
-  | [], _ => by rfl
-  | x :: xs, h => by
-      simp only [List.all_cons, Bool.and_eq_true] at h
-      have ih := decodeSeqInt_encode xs h.2
-      unfold decodeSeqInt Target.seqIntBytes at *
-      simp only [List.flatMap_cons] at *
-      rw [seqIntElements_append _ _ (by simp), int64OfBytes_encode x h.1]
-      simpa using ih
-
-theorem decodeSeqBool_encode (bs : List Bool) : decodeSeqBool (Target.seqBoolBytes bs) = bs := by
-  unfold decodeSeqBool Target.seqBoolBytes
-  simp only [List.toList_toArray, List.map_map]
-  conv => rhs; rw [← List.map_id bs]
-  apply List.map_congr_left
-  intro b _
-  cases b <;> rfl
-
-end Bytes
 
 end Firth.Compiler.LoweringCorrect

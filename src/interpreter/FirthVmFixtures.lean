@@ -1,5 +1,6 @@
 import Firth
 import agent.Firth.Agent.WorldJson
+import compiler.Firth.Target
 
 namespace Firth.Interpreter
 
@@ -11,42 +12,35 @@ def renderHex (bytes : List UInt8) : String :=
     if value < 10 then Char.ofNat ('0'.toNat + value) else Char.ofNat ('a'.toNat + value - 10)
   String.ofList (bytes.flatMap fun byte => [digit (byte.toNat / 16), digit (byte.toNat % 16)])
 
-/-- The eight little-endian two's-complement bytes of an `i64`. Only for a
-value inside the `i64` range; `renderValue` checks that first. -/
-def int64Bytes (value : Int) : List UInt8 :=
-  let word := (value % (2 ^ 64 : Int)).toNat
-  (List.range 8).map fun index => UInt8.ofNat ((word / 256 ^ index) % 256)
-
-/-- Values in the VM's conformance grammar (`target-spec.md` §4): a sequence
-or a text is the registry value it is lowered to, `primitive:TAG:HEX`, with
-tag 2 for `Seq Int`, 3 for `Seq Bool` and 4 for `Text`. -/
+/-- Values in the VM's conformance grammar (`target-spec.md` §4): a data value
+that is not an integer or a boolean is `data:HEX`, its canonical encoding
+without the tag. An integer the target cannot hold is encoded all the same,
+as bytes no VM value has, so that such a row disagrees. -/
 def renderValue : Value → String
   | .literal (.int value) => s!"{value}"
   | .literal (.bool value) => if value then "true" else "false"
-  | .literal .unit => "unit"
-  | .literal (.intSeq values) =>
-      -- A reference element outside `i64` has no target encoding. It is
-      -- rendered as a token no VM value matches, so that row disagrees
-      -- rather than comparing against a wrapped value.
-      if values.all fun value => -(2 ^ 63 : Int) ≤ value ∧ value < 2 ^ 63 then
-        s!"primitive:2:{renderHex (values.flatMap int64Bytes)}"
-      else "seq-int-outside-i64"
-  | .literal (.boolSeq values) =>
-      s!"primitive:3:{renderHex (values.map fun value => if value then 1 else 0)}"
-  | .literal (.text bytes) => s!"primitive:4:{renderHex bytes}"
+  | .literal literal =>
+      let bytes := Firth.Compiler.Target.putData
+        (Firth.Compiler.Target.putType .empty literal.dataType) literal
+      s!"data:{renderHex bytes.data.toList}"
   | .quotation _ usage => if usage == .many then "quotation-many" else "quotation-linear"
   | .world _ => "world"
 
-/- Hand-written checks of the `i64` guard. 2^63 - 1 is the bytes 7f ff .. ff,
-little-endian, and -2^63 is 80 00 .. 00; one past either end has no
-encoding. -/
-#guard renderValue (.literal (.intSeq [2 ^ 63])) == "seq-int-outside-i64"
-#guard renderValue (.literal (.intSeq [-(2 ^ 63) - 1])) == "seq-int-outside-i64"
-#guard renderValue (.literal (.intSeq [1, 2 ^ 63])) == "seq-int-outside-i64"
-#guard renderValue (.literal (.intSeq [2 ^ 63 - 1])) == "primitive:2:ffffffffffffff7f"
-#guard renderValue (.literal (.intSeq [-(2 ^ 63)])) == "primitive:2:0000000000000080"
-#guard renderValue (.literal (.intSeq [1, -1])) ==
-  "primitive:2:0100000000000000ffffffffffffffff"
+/- Hand-written checks of the encoding (`target-spec.md` §2): the type, then
+the value. A type is 0 for `Int`, 1 for `Bool`, 2 for `Unit`, 3 for `Text`,
+and 4 and the element type for a sequence; an integer is zigzag and then
+seven bits a byte, low bits first; a text and a sequence begin with a
+length. -/
+#guard renderValue (.literal .unit) == "data:0200"
+#guard renderValue (.literal (.text [104, 105])) == "data:03026869"
+#guard renderValue (.literal (.intSeq [])) == "data:040000"
+#guard renderValue (.literal (.intSeq [1, -1, 64])) == "data:04000302018001"
+#guard renderValue (.literal (.boolSeq [true, false])) == "data:0401020100"
+#guard renderValue (.literal (.seq .text [.text [97], .text []])) == "data:040302016100"
+#guard renderValue (.literal (.seq (.seq .int) [.intSeq [1], .intSeq []])) == "data:04040002010200"
+-- 2^63 - 1 is the last value of nine full groups and a 1; 2^63 needs a 2 there.
+#guard renderValue (.literal (.intSeq [2 ^ 63 - 1])) == "data:040001feffffffffffffffff01"
+#guard renderValue (.literal (.intSeq [2 ^ 63])) == "data:04000180808080808080808002"
 
 def renderStack (stack : Stack) : String :=
   String.intercalate "," (stack.reverse.map renderValue)
@@ -55,10 +49,7 @@ mutual
 def renderAtom : Atom → String
   | .lit (.int value) => s!"pushi:{value}"
   | .lit (.bool value) => s!"pushb:{value}"
-  | .lit .unit => "pushu"
-  | .lit (.intSeq values) => s!"pushv:{renderValue (.literal (.intSeq values))}"
-  | .lit (.boolSeq values) => s!"pushv:{renderValue (.literal (.boolSeq values))}"
-  | .lit (.text bytes) => s!"pushv:{renderValue (.literal (.text bytes))}"
+  | .lit literal => s!"pushv:{renderValue (.literal literal)}"
   | .push value => s!"pushv:{renderValue value}"
   | .quotation body => s!"pushq:[{renderProgram body}]"
   | .dup => "dup"

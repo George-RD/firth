@@ -1,5 +1,6 @@
 import Firth.Primitives
 import agent.Firth.Agent.JsonMembers
+import agent.Firth.Agent.DataJson
 import agent.Firth.Agent.WorldJson
 import Lean.Data.Json
 
@@ -51,20 +52,8 @@ private def reqNat (context name : String) (values : List (String × Json)) : Ex
 private def usage : Json → Except String Usage
   | .str "many" => pure .many | .str "linear" => pure .linear | _ => err "invalid usage"
 
-private def literal (value : Json) : Except String Literal := do
-  let values ← object "literal" value ["type", "value"] ["type"]
-  match ← reqStr "literal" "type" values with
-  | "int" => .int <$> integer "literal.value" (← required "literal" "value" values)
-  | "bool" => .bool <$> bool "literal.value" (← required "literal" "value" values)
-  | "unit" => if (field "value" values).isSome then err "unit has value" else pure .unit
-  | "seq-int" => do
-      let items ← array "literal.value" (← required "literal" "value" values)
-      .intSeq <$> items.mapM (integer "literal.value[]")
-  | "seq-bool" => do
-      let items ← array "literal.value" (← required "literal" "value" values)
-      .boolSeq <$> items.mapM (bool "literal.value[]")
-  | "text" => .text <$> Firth.Agent.decodeTextJson "literal.value" (← required "literal" "value" values)
-  | kind => err s!"unsupported literal type {kind}"
+private def literal (value : Json) : Except String Literal :=
+  Firth.Agent.decodeLiteral "literal" value
 
 mutual
   /-- Decodes the canonical JSON encoding of a kernel program.
@@ -154,14 +143,10 @@ private def decodeDictionary (value : Json) : Except String (Dictionary × List 
 target does (the compiler's `firth.compile.unsupported-literal` and the target
 request check in `TargetRun.lean`), so no run starts from a value no VM run can
 hold (`dec.int64-arithmetic`). -/
-private def validateLiteral : Literal → Except String Unit
-  | .int value => check value
-  | .intSeq values => values.forM check
-  | .bool _ | .unit | .boolSeq _ | .text _ => pure ()
-where
-  check (value : Int) : Except String Unit :=
-    if Firth.Logic.InInt64 value then pure ()
-    else err s!"literal {value}: integer outside the signed 64-bit range"
+private def validateLiteral (literal : Literal) : Except String Unit :=
+  match literal.firstOutOfRange with
+  | none => pure ()
+  | some value => err s!"literal {value}: integer outside the signed 64-bit range"
 
 /- What `decodeRequest` requires of every program and value it runs, at any
 quotation depth: words and primitives exist, and integers are in range. -/
@@ -196,7 +181,7 @@ private def decodeRequest (value : Json) : Except String Request := do
     ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel"]
   let requestId ← nonempty "request_id" =<< reqStr "request" "request_id" values
   let version ← reqStr "request" "gamma_version" values
-  if version != "0.13" then err "unsupported gamma version"
+  if version != "0.14" then err "unsupported gamma version"
   let kernel ← object "checked_kernel" (← required "request" "checked_kernel" values)
     ["checking_state", "proof_state", "gamma_version", "program"]
     ["checking_state", "proof_state", "gamma_version", "program"]
@@ -284,7 +269,7 @@ mutual
   private def atomsJson (states : Bool) : Program → List String
     | .empty => [] | .cons head tail => atomJson states head :: atomsJson states tail
   private def atomJson (states : Bool) : Atom → String
-    | .lit value => obj [("kind", quote "lit"), ("value", literalJson value)]
+    | .lit value => obj [("kind", quote "lit"), ("value", (Firth.Agent.literalJson value).compress)]
     | .push value => obj [("kind", quote "push"), ("value", valueJson states value)]
     | .quotation body => obj [("kind", quote "quotation"), ("body", programJson states body)]
     | .dup => obj [("kind", quote "dup")] | .drop => obj [("kind", quote "drop")] | .swap => obj [("kind", quote "swap")]
@@ -294,16 +279,8 @@ mutual
     | .quote => obj [("kind", quote "quote")] | .ifThenElse => obj [("kind", quote "if")]
     | .word name => obj [("kind", quote "word"), ("name", quote name)]
     | .prim key => obj [("kind", quote "prim"), ("name", quote key.render)]
-  private def literalJson : Literal → String
-    | .int value => obj [("type", quote "int"), ("value", toString value)]
-    | .bool value => obj [("type", quote "bool"), ("value", if value then "true" else "false")]
-    | .unit => obj [("type", quote "unit")]
-    | .intSeq values => obj [("type", quote "seq-int"), ("value", arr (values.map toString))]
-    | .boolSeq values => obj [("type", quote "seq-bool"),
-        ("value", arr (values.map fun value => if value then "true" else "false"))]
-    | .text bytes => obj [("type", quote "text"), ("value", (Firth.Agent.textJson bytes).compress)]
   private def valueJson (states : Bool) : Value → String
-    | .literal value => obj [("kind", quote "literal"), ("literal", literalJson value)]
+    | .literal value => obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson value).compress)]
     | .quotation body usage => obj [("kind", quote "quotation"), ("body", programJson states body),
         ("usage", quote (match usage with | .many => "many" | .linear => "linear"))]
     | .world state => obj (("kind", quote "world") ::

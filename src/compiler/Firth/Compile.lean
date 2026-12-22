@@ -42,7 +42,7 @@ open Lean
 open Firth.Compiler
 
 /-- The language `Gamma` version this adapter speaks. -/
-def gammaVersion : String := "0.13"
+def gammaVersion : String := "0.14"
 
 /-- The target contract version this adapter compiles to. -/
 def targetVersion : String := "0.1"
@@ -316,6 +316,8 @@ mutual
     | .primitiveValue tag value =>
         obj [("kind", quote "primitive"), ("tag", number tag),
              ("bytes", quote (Digest.toHex value))]
+    | .data literal =>
+        obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson literal).compress)]
     | .world _ => obj [("kind", quote "world")]
 
   private partial def valuesJson : List Target.Value → List String

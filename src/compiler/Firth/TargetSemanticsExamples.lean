@@ -10,12 +10,20 @@ kernel cost 0 for `PUSH_CAPTURE` and word entries. -/
 namespace Firth.Compiler.TargetSemanticsExamples
 open Firth.Compiler.Target Firth.Compiler.TargetSemantics
 
+/-- An item is shown without its type; a sequence says its own. -/
+partial def renderData : Firth.Interpreter.Literal → String
+  | .int value => toString value
+  | .bool value => toString value
+  | .unit => "unit"
+  | .text bytes => s!"text{bytes}"
+  | .seq element items => s!"{element.render}{items.map renderData}"
+
 def render : Value → String
   | .int value => toString value
   | .bool value => toString value
   | .world _ => "world"
   | .quotation .. => "quotation"
-  | .primitiveValue 4 bytes => s!"text{bytes.data.toList}"
+  | .data literal => renderData literal
   | .primitiveValue tag bytes => s!"primitive{tag}:{bytes.size}"
   | .bytes bytes => s!"bytes:{bytes.size}"
 
@@ -29,7 +37,7 @@ def summary : Outcome → String
   | .outOfBound _ => "out-of-bound"
 
 /-- A text literal with these bytes. -/
-def txt (bytes : List UInt8) : Value := .primitiveValue 4 ⟨bytes.toArray⟩
+def txt (bytes : List UInt8) : Value := .data (.text bytes)
 
 def word (name : String) (code : List Instruction) : WordEntry :=
   { name, erasedWordType := "", code, kernelEvidenceDigest := .empty,
@@ -83,7 +91,7 @@ def runMain (code : List Instruction) (stack : List Value := []) (fuel : Nat := 
 #guard runMain [.prim (.seq .empty .int), .pushLiteral (.int 5), .prim (.seq .push .int),
     .pushLiteral (.int 0), .prim (.seq .at .int)] == "halted [5] 5/5"
 #guard runMain [.prim (.seq .empty .int), .pushLiteral (.int 0), .prim (.seq .at .int)] ==
-  "primitive-fault [primitive2:0, 0] 3/3"
+  "primitive-fault [Int[], 0] 3/3"
 
 -- Texts (tag 4). `héllo` is the six UTF-8 bytes 104 195 169 108 108 111.
 -- Each text primitive costs one unit, whatever the length.
@@ -118,14 +126,14 @@ def runMain (code : List Instruction) (stack : List Value := []) (fuel : Nat := 
   "halted [true] 3/3"
 #guard runMain [.pushLiteral (txt [97, 0]), .pushLiteral (txt [97]), .prim (.text .lt)] ==
   "halted [false] 3/3"
--- `to-bytes` gives a `Seq Int` of 8-byte elements; `from-bytes` faults on 256.
-#guard runMain [.pushLiteral (txt [0, 255]), .prim (.text .toBytes)] == "halted [primitive2:16] 2/2"
+-- `to-bytes` gives the bytes as a `Seq Int`; `from-bytes` faults on 256.
+#guard runMain [.pushLiteral (txt [0, 255]), .prim (.text .toBytes)] == "halted [Int[0, 255]] 2/2"
 #guard runMain [.pushLiteral (txt [0, 255]), .prim (.text .toBytes), .prim (.text .fromBytes)] ==
   "halted [text[0, 255]] 3/3"
 #guard runMain [.prim (.seq .empty .int), .pushLiteral (.int 256), .prim (.seq .push .int),
-    .prim (.text .fromBytes)] == "primitive-fault [primitive2:8] 4/4"
+    .prim (.text .fromBytes)] == "primitive-fault [Int[256]] 4/4"
 #guard runMain [.prim (.seq .empty .int), .pushLiteral (.int (-1)), .prim (.seq .push .int),
-    .prim (.text .fromBytes)] == "primitive-fault [primitive2:8] 4/4"
+    .prim (.text .fromBytes)] == "primitive-fault [Int[-1]] 4/4"
 -- A text primitive given another kind of value is a type fault, not charged.
 #guard runMain [.pushLiteral (.int 1), .prim (.text .len)] == "type-fault [1] 1/1"
 

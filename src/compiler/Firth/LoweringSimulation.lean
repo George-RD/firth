@@ -251,15 +251,6 @@ theorem CodeRel.usage {W M caps} (hl : linearValues caps = false) :
       simp [Firth.Interpreter.programUsage, Firth.Interpreter.atomUsage, h.usage hl,
         Firth.Interpreter.usageMeet]
 
-theorem seqIntBytes_size : ∀ xs : List Int, (Target.seqIntBytes xs).size = 8 * xs.length
-  | [] => rfl
-  | x :: xs => by
-      have ih := seqIntBytes_size xs
-      simp only [Target.seqIntBytes, ByteArray.size, List.flatMap_cons, List.size_toArray,
-        List.length_append, List.length_map, List.length_range] at ih ⊢
-      simp only [List.length_cons]
-      omega
-
 theorem reach1 {a b : Config} {k : Nat} (h : istep a = .stepped b k) : Reach a b 1 k := by
   simpa using Firth.Logic.Reaches.head h (Firth.Logic.Reaches.refl b)
 
@@ -267,10 +258,10 @@ theorem isLiteral_of {W M l v} (h : ValRel W M (.literal l) v) : isLiteral v = t
   cases h with
   | int h => exact h
   | bool => rfl
-  | intSeq _ => simp [isLiteral, canonicalSeq, seqIntBytes_size]
-  | boolSeq =>
-      simp [isLiteral, canonicalSeq, Target.seqBoolBytes, Target.seqIntTag, Target.seqBoolTag, List.all_map]
-  | text => simp [isLiteral, canonicalSeq, Target.seqIntTag, Target.seqBoolTag, Target.textTag]
+  | data boxed typed range =>
+      have typed : l.wellTyped = true := typed
+      have range : l.inRange = true := range
+      simp [isLiteral, boxed, typed, range]
 
 theorem stuck_self {cfg : Config} (h : istep cfg = .stuck cfg) : Stuck D cfg := ⟨cfg, h⟩
 
@@ -338,7 +329,12 @@ theorem instr_sim {W M image} (hI : ImageRel M D image) {f : Frame} {callers : L
       refine ⟨fun t ht => by simp [validate, isLiteral_of hv] at ht, fun _ => ?_⟩
       refine ⟨_, _, 0, 1, ?_, by simp [charge], .cons hv hS, here hr⟩
       apply reach1
-      cases hv <;> rfl
+      cases hv with
+      | data _ typed _ =>
+          have typed : Firth.Interpreter.Literal.wellTyped _ = true := typed
+          simp [Firth.Interpreter.step, Firth.Interpreter.Program.append,
+            Firth.Interpreter.standardGamma, typed]
+      | _ => rfl
   | quotation hq hr =>
       left
       refine ⟨fun t ht => by simp [validate, linearValues] at ht, fun _ => ?_⟩
@@ -458,9 +454,7 @@ theorem instr_sim {W M image} (hI : ImageRel M D image) {f : Frame} {callers : L
       · cases hv with
         | int _ => exact ⟨fun _ _ => refused_self rfl, fun h => by simp [validate] at h⟩
         | bool => exact ⟨fun _ _ => refused_self rfl, fun h => by simp [validate] at h⟩
-        | intSeq _ => exact ⟨fun _ _ => refused_self rfl, fun h => by simp [validate] at h⟩
-        | boolSeq => exact ⟨fun _ _ => refused_self rfl, fun h => by simp [validate] at h⟩
-        | text => exact ⟨fun _ _ => refused_self rfl, fun h => by simp [validate] at h⟩
+        | data _ _ _ => exact ⟨fun _ _ => refused_self rfl, fun h => by simp [validate] at h⟩
         | world _ => exact ⟨fun _ _ => refused_self rfl, fun h => by simp [validate] at h⟩
         | quotation hq hlin =>
             rename_i body code caps
@@ -488,9 +482,7 @@ theorem instr_sim {W M image} (hI : ImageRel M D image) {f : Frame} {callers : L
       · cases hv with
         | int _ => exact ⟨fun _ _ => refused_self rfl, fun h => by simp [validate] at h⟩
         | bool => exact ⟨fun _ _ => refused_self rfl, fun h => by simp [validate] at h⟩
-        | intSeq _ => exact ⟨fun _ _ => refused_self rfl, fun h => by simp [validate] at h⟩
-        | boolSeq => exact ⟨fun _ _ => refused_self rfl, fun h => by simp [validate] at h⟩
-        | text => exact ⟨fun _ _ => refused_self rfl, fun h => by simp [validate] at h⟩
+        | data _ _ _ => exact ⟨fun _ _ => refused_self rfl, fun h => by simp [validate] at h⟩
         | world _ => exact ⟨fun _ _ => refused_self rfl, fun h => by simp [validate] at h⟩
         | quotation hq hlin =>
             rename_i body code caps
@@ -530,6 +522,9 @@ theorem instr_sim {W M image} (hI : ImageRel M D image) {f : Frame} {callers : L
           first
           | exact ⟨fun _ _ => refused_self rfl, fun h => by simp [validate, isQuotation] at h⟩
           | skip
+        case data l boxed _ _ =>
+          exact ⟨fun _ _ => refused_self (by cases l <;> first | rfl | cases boxed),
+            fun h => by simp [validate, isQuotation] at h⟩
         rename_i fbody fcode fcaps hfq hfl tbody tcode tcaps htq htl b
         refine ⟨fun t ht => by simp [validate, isQuotation] at ht, fun _ => ?_⟩
         cases rest with
@@ -620,8 +615,7 @@ theorem terminalStack_rel {W M} : ∀ {S : List SValue} {s : List TValue}, ListR
     terminalStack s = some s
   | _, _, .nil => rfl
   | _, _, .cons hv hr => by
-      cases hv <;> simp_all [terminalStack, terminalStack_rel hr, linearValue, Target.seqIntTag,
-        Target.seqBoolTag, Target.textTag]
+      cases hv <;> simp_all [terminalStack, terminalStack_rel hr, linearValue]
 
 theorem step_sim {W M image} (hI : ImageRel M D image) {m : Machine} {P : SProgram} {S : List SValue}
     (hF : FramesRel W M m.frames P) (hS : ListRel (ValRel W M) S m.stack) :

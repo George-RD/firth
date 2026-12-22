@@ -151,18 +151,13 @@ def lowerLiteral (context : Context) : Literal → Except CompileError Target.Va
       if Target.isInt64 value then .ok (.int value)
       else .error (.unsupportedLiteral context.word s!"int literal exceeds the target integer: {value}")
   | .bool value => .ok (.bool value)
-  | .unit => .error (.unsupportedLiteral context.word "unit")
-  | .intSeq values =>
-      -- A sequence is the registry's primitive value `seq-int` (§2): each
-      -- element is a little-endian two's-complement 64-bit integer.
-      match values.find? (fun value => !Target.isInt64 value) with
-      | some value => .error (.unsupportedLiteral context.word
-          s!"sequence element exceeds the target integer: {value}")
-      | none => .ok (.primitiveValue Target.seqIntTag (Target.seqIntBytes values))
-  | .boolSeq values => .ok (.primitiveValue Target.seqBoolTag (Target.seqBoolBytes values))
-  | .text bytes =>
-      -- A text is the registry's primitive value `text`: its bytes.
-      .ok (.primitiveValue Target.textTag (Target.textBytes bytes))
+  | literal =>
+      -- Any other data value is one target value, whole (§2).
+      if !literal.wellTyped then .error (.unsupportedLiteral context.word
+        s!"a sequence holds a value that is not of its element type: {literal.dataType.render}")
+      else if literal.inRange then .ok (.data literal)
+      else .error (.unsupportedLiteral context.word
+        s!"sequence element exceeds the target integer: {literal.firstOutOfRange.getD 0}")
 
 /-- The target runs every primitive of `standardGamma`, under the same key, so
 the two hosts accept exactly the same programs. Any other key is refused. -/

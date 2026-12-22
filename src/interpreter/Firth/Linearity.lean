@@ -2759,10 +2759,7 @@ theorem backward_adequacy
                                             | unit =>
                                                 simp [eraseAConfig, eraseProgram, eraseAtom,
                                                   eraseValue, step] at hstep
-                                            | intSeq values =>
-                                                simp [eraseAConfig, eraseProgram, eraseAtom,
-                                                  eraseValue, step] at hstep
-                                            | boolSeq values =>
+                                            | seq element items =>
                                                 simp [eraseAConfig, eraseProgram, eraseAtom,
                                                   eraseValue, step] at hstep
                                             | text bytes =>

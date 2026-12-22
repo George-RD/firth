@@ -348,17 +348,19 @@ private def escapeText (text : String) : String :=
     | '\t' => "\\t"
     | other => other.toString)
 
-/-- The surface spelling of a kernel atom, for diagnostics. -/
-def atomName : Atom → String
-  | .lit (.int value) => toString value
-  | .lit (.bool value) => if value then "true" else "false"
-  | .lit .unit => "unit"
-  | .lit (.intSeq values) => "{ " ++ String.intercalate " " (values.map toString) ++ " }"
-  | .lit (.boolSeq values) =>
-      "{ " ++ String.intercalate " " (values.map fun value => if value then "true" else "false") ++ " }"
-  | .lit (.text bytes) => match String.fromUTF8? ⟨bytes.toArray⟩ with
+/-- A data value as source writes it, for diagnostics. -/
+partial def literalName : Firth.Interpreter.Literal → String
+  | .int value => toString value
+  | .bool value => if value then "true" else "false"
+  | .unit => "unit"
+  | .text bytes => match String.fromUTF8? ⟨bytes.toArray⟩ with
       | some text => "\"" ++ escapeText text ++ "\""
       | none => s!"a text of {bytes.length} bytes"
+  | .seq _ items => "{ " ++ String.intercalate " " (items.map literalName) ++ " }"
+
+/-- The surface spelling of a kernel atom, for diagnostics. -/
+def atomName : Atom → String
+  | .lit literal => literalName literal
   | .push _ => "value"
   | .quotation _ => "[ ... ]"
   | .dup => "dup"
@@ -401,13 +403,17 @@ private def instantiate (scheme : Scheme) : InferM Effect := do
   let rows ← allocateRows scheme.rowVariables
   pure { input := replaceRigid rows scheme.input, output := replaceRigid rows scheme.output }
 
-def defaultLiteralType : Firth.Interpreter.Literal → Option AType
-  | .int _ => some .int
-  | .bool _ => some .bool
-  | .unit => some (.con "Unit" [] .many)
-  | .intSeq _ => some (.seq .int)
-  | .boolSeq _ => some (.seq .bool)
-  | .text _ => some .text
+/-- A data type as the checker writes it. -/
+def dataAType : Firth.Interpreter.DataType → AType
+  | .int => .int
+  | .bool => .bool
+  | .unit => .con "Unit" [] .many
+  | .text => .text
+  | .seq element => .seq (dataAType element)
+  | .named name => .con name [] .many
+
+def defaultLiteralType (literal : Firth.Interpreter.Literal) : Option AType :=
+  if literal.wellTyped then some (dataAType literal.dataType) else none
 
 private def algorithmicUsage : Firth.Interpreter.Usage → AUsage
   | .many => .many

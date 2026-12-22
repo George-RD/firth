@@ -1,5 +1,5 @@
 import Lean.Data.Json
-import agent.Firth.Agent.JsonMembers
+import agent.Firth.Agent.DataJson
 
 /-!
 The agreement check `firth test` applies to the three executors of one case:
@@ -110,7 +110,7 @@ private def nonNegative? (value : Option Json) : Option Nat :=
   | none => none
 
 /-- Port of `validate_portable_stack`: every value is a literal of type int,
-bool, seq-int, seq-bool or text with a well-formed payload. A text payload
+bool, unit, seq-int, seq-bool, text or seq with a well-formed payload. A text payload
 must be in its one portable form (`Firth.Agent.textJson`): a string, or
 `{"bytes": [...]}` only for bytes that are not UTF-8, so equal texts compare
 equal as JSON. With `worlds`, for a run over a world, a `World` is accepted
@@ -132,6 +132,17 @@ def validatePortableStack (stack : Json) (label : String) (ranges : Bool := true
     if !hasExactly value ["kind", "literal"] then fail s!"{field}: malformed result value envelope"
     let some literal := member value "literal" | fail s!"{field}: malformed result literal"
     let some (.str literalType) := member literal "type" | fail s!"{field}: malformed result literal"
+    if literalType == "unit" || literalType == "seq" then
+      -- The one form of `Firth.Agent.literalJson`, so equal values compare
+      -- equal as JSON.
+      match Firth.Agent.decodeLiteral field literal with
+      | .error error => fail s!"{field}: malformed result literal ({error})"
+      | .ok value =>
+          if Firth.Agent.literalJson value != literal then
+            fail s!"{field}: a result literal is not in its one portable form"
+          if ranges && !value.inRange then
+            fail s!"{field}: a result literal holds an integer outside the signed 64-bit range"
+      continue
     if !["int", "bool", "seq-int", "seq-bool", "text"].contains literalType then
       fail s!"{field}: unsupported result literal type {literalType}"
     if !hasExactly literal ["type", "value"] then fail s!"{field}: malformed result literal envelope"
