@@ -1,3 +1,4 @@
+import Std.Data.HashMap
 import elaborator.Firth.Erasure
 import elaborator.Firth.Types
 
@@ -273,9 +274,9 @@ private structure InferState where
   nextRow : Nat := 0
   nextType : Nat := 0
   nextUsage : Nat := 0
-  rows : List (Nat × AStack) := []
-  types : List (Nat × AType) := []
-  usages : List (Nat × AUsage) := []
+  rows : Std.HashMap Nat AStack := {}
+  types : Std.HashMap Nat AType := {}
+  usages : Std.HashMap Nat AUsage := {}
   /-- How many `word` and `prim` atoms have been checked. -/
   atoms : Nat := 0
   /-- The calls of generic words so far, the last first. -/
@@ -285,17 +286,13 @@ private structure InferState where
 
 private abbrev InferM := StateT InferState (Except Diagnostic)
 
-private def lookupNat (id : Nat) : List (Nat × α) → Option α
-  | [] => none
-  | (key, value) :: rest => if key == id then some value else lookupNat id rest
-
 mutual
   private partial def resolveUsage (state : InferState) : AUsage → AUsage
     | .many => .many
     | .linear => .linear
     | .typeVar name => .typeVar name
     | .param name => .param name
-    | .mvar id => match lookupNat id state.usages with
+    | .mvar id => match state.usages[id]? with
       | none => .mvar id
       | some usage => resolveUsage state usage
     | .meet left right =>
@@ -311,7 +308,7 @@ mutual
     | .quotation input output usage =>
         .quotation (resolveStack state input) (resolveStack state output)
           (resolveUsage state usage)
-    | .mvar id usage => match lookupNat id state.types with
+    | .mvar id usage => match state.types[id]? with
       | none => .mvar id (resolveUsage state usage)
       | some type => resolveType state type
     | .var name => .var name
@@ -319,7 +316,7 @@ mutual
   private partial def resolveStack (state : InferState) : AStack → AStack
     | .empty => .empty
     | .row (.rigid name) => .row (.rigid name)
-    | .row (.mvar id) => match lookupNat id state.rows with
+    | .row (.mvar id) => match state.rows[id]? with
       | none => .row (.mvar id)
       | some stack => resolveStack state stack
     | .snoc rest value => .snoc (resolveStack state rest) (resolveType state value)
@@ -412,10 +409,10 @@ private partial def unifyUsage (span : Span) (current : AStack)
       if left == right then pure () else failAt "firth.linearity.usage-mismatch" span current
   | .mvar left, .mvar right =>
       if left == right then pure ()
-      else set { state with usages := (left, actual) :: state.usages }
+      else set { state with usages := state.usages.insert left actual }
   | .mvar id, usage | usage, .mvar id =>
       if usageOccurs id usage then failAt "firth.type.occurs-check" span current
-      else set { state with usages := (id, usage) :: state.usages }
+      else set { state with usages := state.usages.insert id usage }
   | .meet left right, usage =>
       match resolveUsage state (.meet left right) with
       | .meet _ _ =>
@@ -443,7 +440,7 @@ mutual
         else do
           unifyUsage span current leftUsage rightUsage
           let updated ← get
-          set { updated with types := (left, actual) :: updated.types }
+          set { updated with types := updated.types.insert left actual }
     | .mvar id usage, type | type, .mvar id usage =>
         if typeOccursInType id type then
           failAt "firth.type.occurs-check" span current
@@ -451,7 +448,7 @@ mutual
         else do
           unifyUsage span current usage type.usage
           let updated ← get
-          set { updated with types := (id, type) :: updated.types }
+          set { updated with types := updated.types.insert id type }
     | .con expectedName expectedArgs expectedUsage, .con actualName actualArgs actualUsage =>
         -- Two applications of one constructor agree argument by argument. A
         -- disagreement in an argument is reported as one between the whole
@@ -485,11 +482,11 @@ mutual
         if left == right then pure () else failAt code span current (some expected) (some actual)
     | .row (.mvar left), .row (.mvar right) =>
         if left == right then pure ()
-        else set { state with rows := (left, actual) :: state.rows }
+        else set { state with rows := state.rows.insert left actual }
     | .row (.mvar id), stack | stack, .row (.mvar id) =>
         if rowOccursInStack id stack then
           failAt "firth.type.occurs-check" span current (some expected) (some actual)
-        else set { state with rows := (id, stack) :: state.rows }
+        else set { state with rows := state.rows.insert id stack }
     | .snoc expectedRest expectedValue, .snoc actualRest actualValue => do
         unifyStack code span current expectedRest actualRest
         unifyType code span current expectedValue actualValue
