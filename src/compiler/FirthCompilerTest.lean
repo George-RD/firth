@@ -476,10 +476,15 @@ def main : IO Unit := do
   expectContains "i64 max literal compiles"
     (request "max" ("[" ++ literal 9223372036854775807 ++ "]")) "\"status\":\"success\""
 
+  expectContains "a unit literal compiles"
+    (request "u" ("[{\"kind\":\"lit\",\"value\":{\"type\":\"unit\"}},{\"kind\":\"drop\"}," ++ literal 0 ++ "]"))
+    "\"status\":\"success\""
+
   -- Fail-closed cases. Each is reported as a structured compile failure, not
   -- as a target program that would run.
-  expectContains "unit literal has no target value"
-    (request "u" "[{\"kind\":\"lit\",\"value\":{\"type\":\"unit\"}}]")
+  expectContains "a row with an integer above i64 max is refused"
+    (request "row" ("[{\"kind\":\"lit\",\"value\":{\"type\":\"seq\",\"element\":\"Seq(Int)\","
+      ++ "\"value\":[[],[1,9223372036854775808]]}},{\"kind\":\"drop\"}," ++ literal 0 ++ "]"))
     "firth.compile.unsupported-literal"
   expectContains "nat literal above i64 max is refused"
     (request "big" ("[" ++ literal 9223372036854775808 ++ "]"))
