@@ -114,13 +114,18 @@ private def nonNegative? (value : Option Json) : Option Nat :=
 bool, seq-int, seq-bool or text with a well-formed payload. A text payload
 must be in its one portable form (`Firth.Agent.textJson`): a string, or
 `{"bytes": [...]}` only for bytes that are not UTF-8, so equal texts compare
-equal as JSON. -/
-def validatePortableStack (stack : Json) (label : String) (ranges : Bool := true) :
-    Except String Unit := do
+equal as JSON. With `worlds`, for a run over a world, a `World` is accepted
+too, in the form without its state: the states are compared apart
+(`compareWorlds`). -/
+def validatePortableStack (stack : Json) (label : String) (ranges : Bool := true)
+    (worlds : Bool := false) : Except String Unit := do
   let some items := asArray? stack | fail s!"{label}: stack is not an array"
   for (value, index) in items.zipIdx do
     let field := s!"{label} stack[{index}]"
     let some kind := member value "kind" | fail s!"{field}: malformed result value"
+    if worlds && kind == .str "world" then
+      if !hasExactly value ["kind"] then fail s!"{field}: malformed world marker"
+      continue
     if kind == .str "quotation" then
       fail s!"{field}: unsupported quotation result; body/capture equivalence is not implemented"
     if kind != .str "literal" then
@@ -163,11 +168,13 @@ the comparison decides what to do with it. An integer outside the portable range
 is well-formed here: an executor that computes one disagrees with the others,
 and the comparison reports that. A malformed value is for the caller
 to report as a tool failure, not for the comparison to call a disagreement. -/
-def validateTerminalStack (stack : Json) (label : String) : Except String Unit := do
+def validateTerminalStack (stack : Json) (label : String) (worlds : Bool := false) :
+    Except String Unit := do
   let some items := asArray? stack | fail s!"{label}: stack is not an array"
   for (value, index) in items.zipIdx do
     if member value "kind" != some (.str "quotation") then
       validatePortableStack (.arr #[value]) s!"{label} (terminal stack value {index})" (ranges := false)
+        (worlds := worlds)
 
 /-- Port of `validate_pure_world`: neither host lists a world state. -/
 def validatePureWorld (reference target : Json) (name : String) : Except String Unit := do
@@ -175,6 +182,46 @@ def validatePureWorld (reference target : Json) (name : String) : Except String 
     hasExactly world ["states"] && member world "states" == some (.arr #[])
   if !pure reference || !pure target then
     fail s!"{name}: effectful or malformed world observations are not supported by the portable comparison"
+
+/-- A value as a message shows it, cut when it is long. -/
+def shortly (value : Json) : String :=
+  let text := value.compress
+  if text.length ≤ 240 then text
+  else s!"{text.take 240}... ({text.length} characters)"
+
+/-- The first member in which two world states differ, with both values. -/
+def worldDifference (left right : Json) : Option (String × Json × Json) :=
+  ["stdout", "stderr", "files", "stdin", "args"].findSome? fun key =>
+    let l := (member left key).getD .null
+    let r := (member right key).getD .null
+    if l == r then none else some (key, l, r)
+
+/-- The worlds of a run over a world: each executor still holds exactly one,
+and all of them have the same state, byte for byte: what was written, the
+files, the unread input and the arguments. A run without a world must report
+none. Returns the state, or `null` for a run without one. -/
+def compareWorlds (observations : List (String × Json)) (name : String) (worlds : Bool) :
+    Except String Json := do
+  let mut first : Option (String × Json) := none
+  for (side, observation) in observations do
+    let world := (member observation "world_observation").getD .null
+    let some states := (member world "states").bind asArray?
+      | fail s!"{name}: malformed world observation from the {side}"
+    if !hasExactly world ["states"] then fail s!"{name}: malformed world observation from the {side}"
+    match worlds, states with
+    | false, [] => pure ()
+    | false, _ => fail s!"{name}: the {side} shows a world in a run that was given none"
+    | true, [state] =>
+        match first with
+        | none => first := some (side, state)
+        | some (other, expected) =>
+            if state != expected then
+              match worldDifference expected state with
+              | some (key, l, r) =>
+                  fail s!"{name}: the world's {key} differs: {other} {shortly l}, {side} {shortly r}"
+              | none => fail s!"{name}: the world differs: {other} {shortly expected}, {side} {shortly state}"
+    | true, _ => fail s!"{name}: the {side} ended with {states.length} worlds, not one"
+  pure ((first.map (·.2)).getD .null)
 
 def referenceEventFields : List String := ["index", "stack", "program", "cost"]
 def targetEventFields : List String :=
@@ -221,7 +268,7 @@ steps must have the same length (or, when either reached the trace limit, are
 cut to their common length), the same per-event charges, and, when no
 projected stack holds a quotation, equal stacks. Returns the trace label. -/
 def compareTraces (reference target : Json) (name : String)
-    (referenceCut targetCut : Bool) : Except String String := do
+    (referenceCut targetCut : Bool) (worlds : Bool := false) : Except String String := do
   let referenceTrace ← validateTrace (member reference "trace") referenceEventFields ["cost"]
     s!"{name}: reference"
   let targetTrace ← validateTrace (member target "trace") targetEventFields ["cost", "kernel_cost"]
@@ -245,8 +292,8 @@ def compareTraces (reference target : Json) (name : String)
   for ((l, r), index) in (left.zip right).zipIdx do
     let ls := (member l "stack").getD .null
     let rs := (member r "stack").getD .null
-    validatePortableStack ls s!"{name}: reference trace[{index}]"
-    validatePortableStack rs s!"{name}: target trace[{index}]"
+    validatePortableStack ls s!"{name}: reference trace[{index}]" (worlds := worlds)
+    validatePortableStack rs s!"{name}: target trace[{index}]" (worlds := worlds)
     if ls != rs then
       fail s!"{name}: trace event {index} stack {canonical ls} against {canonical rs} at {place r}"
   pure (if truncated then tracePrefixAgreed else traceAgreed)
@@ -278,11 +325,11 @@ def withoutFaultingStep (target : Json) (name : String) : Except String Json := 
 private def statusOf (observation : Json) : Option Json := member observation "status"
 private def trapOf (observation : Json) : Json := (member observation "trap").getD .null
 
-/-- Port of `compare`: terminal status, trap, final stack, kernel cost, world
-purity and the bounded traces of the reference against the VM. With
+/-- Port of `compare`: terminal status, trap, final stack, kernel cost, worlds
+and the bounded traces of the reference against the VM. With
 `expectedTrap`, both must have trapped with it. Returns the trace label. -/
 def compare (reference target : Json) (name : String) (fuel : Nat)
-    (expectedTrap : Option String := none) : Except String String := do
+    (expectedTrap : Option String := none) (worlds : Bool := false) : Except String String := do
   if let some trap := expectedTrap then
     if trap.isEmpty || trap == "fuel-exhausted" then
       fail s!"{name}: {trap} cannot be an expected trap"
@@ -304,7 +351,7 @@ def compare (reference target : Json) (name : String) (fuel : Nat)
     | none =>
         if statusOf observation != some (.str "success") || trapOf observation != .null then
           fail s!"{name}: {side} did not terminate successfully: {canonical (trapOf observation)}"
-    validatePortableStack ((member observation "stack").getD .null) s!"{name}: {side}"
+    validatePortableStack ((member observation "stack").getD .null) s!"{name}: {side}" (worlds := worlds)
   if statusOf reference != statusOf target then
     fail s!"{name}: status {canonical ((statusOf reference).getD .null)} against {canonical ((statusOf target).getD .null)}"
   if trapOf reference != trapOf target then
@@ -337,9 +384,10 @@ def compare (reference target : Json) (name : String) (fuel : Nat)
   if targetKernel > charge targetCost "total" then fail s!"{name}: kernel cost exceeds target total"
   if referenceTotal != targetKernel then
     fail s!"{name}: cost {referenceTotal} against {targetKernel} (target kernel cost)"
-  validatePureWorld ((member reference "world_observation").getD .null)
-    ((member target "world_observation").getD .null) name
-  compareTraces reference target name referenceCut targetCut
+  if !worlds then
+    validatePureWorld ((member reference "world_observation").getD .null)
+      ((member target "world_observation").getD .null) name
+  compareTraces reference target name referenceCut targetCut worlds
 
 /-- Port of `compare_target_semantics`: the VM and the Lean target semantics
 must agree exactly on status, stack, cost (`steps`, `total`, `kernel`), the
@@ -402,6 +450,8 @@ structure Agreement where
   traceComparison : String
   kernelCost : Nat
   vmCost : Nat
+  /-- The state the world was left in, or `null` for a run without one. -/
+  world : Json
   deriving Inhabited
 
 /-- How the three observations of one case relate. -/
@@ -492,8 +542,13 @@ and the VM have no shared quotation form, or a fault after the VM's trace
 reached its 4096-event limit, since the faulting event, whose charges the
 comparison takes off the VM's cost, is then not in the trace; there the VM's
 and the reference's stacks at the fault are still compared, and a difference
-is a disagreement. Otherwise `compare` decides. -/
-def classify (vm target reference : Json) (name : String) (fuel : Nat) : Verdict :=
+is a disagreement. Otherwise `compare` decides.
+
+`worlds` says that the run was given a world. Then the three must have left it
+in the same state (`compareWorlds`), whatever the run ended with; that is
+checked as soon as they stopped the same way. -/
+def classify (vm target reference : Json) (name : String) (fuel : Nat)
+    (worlds : Bool := false) : Verdict :=
   if statusOf target == some (.str "unsupported") then
     .unsupported s!"{name}: the Lean target semantics does not support this run (trap {canonical (trapOf target)})"
   else if [vm, target, reference].all exhaustedRun then
@@ -512,13 +567,18 @@ def classify (vm target reference : Json) (name : String) (fuel : Nat) : Verdict
     | .ok () =>
         if statusOf vm != statusOf reference || trapOf vm != trapOf reference then
           .disagreed s!"{name}: the VM stopped with {canonical ((statusOf vm).getD .null)} {canonical (trapOf vm)}, the reference with {canonical ((statusOf reference).getD .null)} {canonical (trapOf reference)}"
-        else if [vm, reference].any (fun observation => holdsQuotation ((member observation "stack").getD .null)) then
+        else match compareWorlds [("VM", vm), ("target semantics", target), ("reference", reference)]
+            name worlds with
+        | .error message => .disagreed message
+        | .ok world =>
+        if [vm, reference].any (fun observation => holdsQuotation ((member observation "stack").getD .null)) then
           .unsupported s!"{name}: a final stack holds a quotation; body/capture equivalence is not implemented"
         else if statusOf vm == some (.str "trap") && traceTruncated vm then
           -- The costs cannot be compared, but the stacks at the fault can.
           let vmStack := (member vm "stack").getD .null
           let referenceStack := (member reference "stack").getD .null
-          (match validatePortableStack vmStack s!"{name}: VM", validatePortableStack referenceStack s!"{name}: reference" with
+          (match validatePortableStack vmStack s!"{name}: VM" (worlds := worlds),
+              validatePortableStack referenceStack s!"{name}: reference" (worlds := worlds) with
           | .error message, _ | _, .error message => .disagreed message
           | .ok (), .ok () =>
               if vmStack != referenceStack then
@@ -528,12 +588,12 @@ def classify (vm target reference : Json) (name : String) (fuel : Nat) : Verdict
           .disagreed s!"{name}: the VM's faulting trace event holds a different stack from its final stack"
         else
           let trap := asStr? (trapOf vm)
-          match compare reference vm name fuel trap with
+          match compare reference vm name fuel trap worlds with
           | .error message => .disagreed message
           | .ok label =>
               let cost := (member vm "cost").getD .null
               .agreed { trap, stack := (member vm "stack").getD (.arr #[]), traceComparison := label,
-                        kernelCost := charge cost "kernel", vmCost := charge cost "total" }
+                        kernelCost := charge cost "kernel", vmCost := charge cost "total", world }
 
 /-! ## Integer number tokens -/
 

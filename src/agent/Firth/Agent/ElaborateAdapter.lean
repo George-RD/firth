@@ -22,10 +22,7 @@ Failure emits the versioned diagnostic envelopes of
 already sorts them. Nothing here prints a Lean representation.
 
 The manifest's `[gamma]` primitives are resolved into the elaborator's
-environments, so a source using `prim +` elaborates. `send` is declared with
-its `World`-threading effect for the same reason: the language has it, and the
-compiler refusing to lower it is a separate, honest fact about the v0.1
-target.
+environments, so a source using `prim +` or `prim io.write-out` elaborates.
 -/
 
 namespace Firth.Agent.Elaborate
@@ -147,66 +144,40 @@ private def erasureUsage : Firth.Interpreter.Usage → Usage
   | .many => .many
   | .linear => .linear
 
+/-- The ownership class of each value on a kernel stack type, top first: the
+order the erasure reads a signature in, as `Pipeline` gives it a word's. -/
 private def stackUsages : Firth.Interpreter.StackType → List Usage
   | .row _ => []
   | .snoc rest (.base _ usage) | .snoc rest (.quotation _ _ usage) =>
-      stackUsages rest ++ [erasureUsage usage]
+      erasureUsage usage :: stackUsages rest
 
 /-- The kernel primitive a surface primitive names, as `defaultGamma` defines
 it. `surfacePrimitives` is the one table all hosts read. -/
 private def kernelSpec (name : String) : Option Firth.Interpreter.PrimitiveSpec :=
   (Firth.Interpreter.kernelPrimitive name).bind Firth.Interpreter.defaultGamma.primitive
 
-/-- The scheme `worldPrimitiveSchemes` gives a primitive outside the kernel. -/
-private def worldScheme (name : String) : Option Scheme :=
-  (worldPrimitiveSchemes.find? (·.1 == name)).map (·.2)
-
-private def schemeUsage : AUsage → Option Usage
-  | .many => some .many
-  | .linear => some .linear
-  | _ => none
-
-/-- The ownership class of each value a closed scheme stack holds, bottom
-first. A scheme with an unsolved usage has none. -/
-private def schemeUsages : AStack → Option (List Usage)
-  | .empty | .row _ => some []
-  | .snoc rest value => return (← schemeUsages rest) ++ [← schemeUsage value.usage]
-
 /-- The row a kernel stack type sits on. -/
 private def stackRow : Firth.Interpreter.StackType → String
   | .row name => name
   | .snoc rest _ => stackRow rest
 
-/-- The row a scheme stack sits on, `none` for a closed stack. -/
-private def schemeRow : AStack → Option Row
-  | .empty => none
-  | .row tail => some tail
-  | .snoc rest _ => schemeRow rest
-
 /-- The manifest's `[gamma.primitive]` table, as the elaborator's erasure
 signature: the ownership classes, and whether the rest of the stack is kept. -/
 def gammaErasure : EffectEnv :=
-  { primitive := fun name =>
-      match kernelSpec name with
-      | some spec => some { input := stackUsages spec.input, output := stackUsages spec.output
-                            rowPreserving := stackRow spec.input == stackRow spec.output }
-      | none => (worldScheme name).bind fun scheme => do
-          pure { input := ← schemeUsages scheme.input, output := ← schemeUsages scheme.output
-                 rowPreserving := schemeRow scheme.input == schemeRow scheme.output } }
+  { primitive := fun name => (kernelSpec name).map fun spec =>
+      { input := stackUsages spec.input, output := stackUsages spec.output
+        rowPreserving := stackRow spec.input == stackRow spec.output } }
 
 /-- The same table as a typing scheme, read from `defaultGamma` for every
-surface primitive and from `worldPrimitiveSchemes` for the rest. A stack
-effect may declare only the types `sourceTypeTable` gives, which the tests
-check are exactly the `sourceTypes`. -/
+surface primitive. A stack effect may declare only the types `sourceTypeTable`
+gives, which the tests check are exactly the `sourceTypes`. -/
 def gammaTyping : Env :=
   { typeInfo := some sourceTypeTable
     literal := defaultLiteralType
-    primitive := fun name =>
-      match kernelSpec name with
-      | some spec => some { rowVariables := ["ρ"]
-                            input := surfaceStack spec.input
-                            output := surfaceStack spec.output }
-      | none => worldScheme name }
+    primitive := fun name => (kernelSpec name).map fun spec =>
+      { rowVariables := ["ρ"]
+        input := surfaceStack spec.input
+        output := surfaceStack spec.output } }
 
 /-- A `find?` by key succeeds exactly when the key is listed. -/
 private theorem find?_key_isSome {β : Type} (table : List (String × β)) (name : String) :
@@ -230,51 +201,19 @@ private theorem kernelSpec_isSome (name : String) :
   | some entry =>
       simpa using surface_primitives_specified entry (List.mem_of_find?_eq_some found)
 
-private theorem worldScheme_isSome (name : String) :
-    (worldScheme name).isSome = worldPrimitives.contains name := by
-  unfold worldScheme
-  rw [Option.isSome_map, find?_key_isSome, worldPrimitiveSchemes_names]
-
-/-- Every scheme in `worldPrimitiveSchemes` is closed, so its erasure
-signature exists. -/
-private theorem world_schemes_closed :
-    ∀ entry ∈ worldPrimitiveSchemes,
-      (schemeUsages entry.2.input).isSome = true ∧ (schemeUsages entry.2.output).isSome = true := by
-  decide
-
 /-- `gammaTyping` gives a signature to exactly the `languagePrimitives`, the
 list checker hints print, for every name. A primitive special-cased in
-`gammaTyping` instead of added to `surfacePrimitives` or
-`worldPrimitiveSchemes` breaks this theorem. -/
+`gammaTyping` instead of added to `surfacePrimitives` breaks this theorem. -/
 theorem gammaTyping_primitive_isSome (name : String) :
     (gammaTyping.primitive name).isSome = languagePrimitives.contains name := by
-  unfold languagePrimitives
-  rw [List.contains_append, ← kernelSpec_isSome, ← worldScheme_isSome]
-  simp only [gammaTyping]
-  cases kernelSpec name <;> simp
+  rw [languagePrimitives, ← kernelSpec_isSome]
+  exact Option.isSome_map
 
-/-- The same for `gammaErasure`, whose World signatures are derived from the
-schemes in the table. -/
+/-- The same for `gammaErasure`. -/
 theorem gammaErasure_primitive_isSome (name : String) :
     (gammaErasure.primitive name).isSome = languagePrimitives.contains name := by
-  unfold languagePrimitives
-  rw [List.contains_append, ← kernelSpec_isSome, ← worldScheme_isSome]
-  simp only [gammaErasure]
-  cases kernelSpec name with
-  | some _ => simp
-  | none =>
-      cases found : worldScheme name with
-      | none => simp
-      | some scheme =>
-          have listed : (name, scheme) ∈ worldPrimitiveSchemes := by
-            unfold worldScheme at found
-            obtain ⟨entry, hFind, hEntry⟩ := Option.map_eq_some_iff.mp found
-            have := List.mem_of_find?_eq_some hFind
-            have hName : entry.1 = name := by simpa using List.find?_some hFind
-            cases entry; subst hEntry; simp_all
-          obtain ⟨hIn, hOut⟩ := world_schemes_closed _ listed
-          cases hi : schemeUsages scheme.input <;> cases ho : schemeUsages scheme.output <;>
-            simp_all
+  rw [languagePrimitives, ← kernelSpec_isSome]
+  exact Option.isSome_map
 
 private def quote (value : String) : String := (Json.str value).compress
 

@@ -48,7 +48,7 @@ def gammaVersion : String := "0.12"
 def targetVersion : String := "0.1"
 
 /-- The frozen target image format version (`target-spec.md` §7). -/
-def formatVersion : Nat := 1
+def formatVersion : Nat := Target.formatVersion
 
 private def err (message : String) : Except String α := .error message
 
@@ -539,7 +539,11 @@ def compileRequest (request : Request) : Except String String := do
           correspond word.program entry.code entry.name
         match (request.words.zip entries).find? (fun pair => pair.1.name == request.entry) with
         | none => err s!"request.entry: unknown word {request.entry}"
-        | some (_, entry) =>
+        | some (word, entry) =>
+            -- A bound on the whole program names the entry, having no one
+            -- word to name.
+            if let some detail := Target.imageViolation entries then
+              return failureJson request.requestId (.targetBoundExceeded word.name detail)
             pure (successJson request.requestId entry
               ((request.words.map (·.name)).zip spans) entries request.source bound)
 

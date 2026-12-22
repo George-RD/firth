@@ -1,0 +1,64 @@
+\ Counts lines, words and bytes, of standard input or of the files named:
+\
+\   echo hello | firth run wc.firth
+\   firth run wc.firth -- one.txt two.txt
+\
+\ A line is a newline byte, so a last line without one is not counted; a word
+\ is a run of bytes that are not white space. With more than one file the last
+\ line of output is the total. A file that cannot be read is reported on
+\ standard error, and the exit status is then 1.
+import "decimal.firth";
+
+: main
+  (w:World^linear -- w:World^linear status:Int)
+  prim io.arg-count locals { count }
+  { count 0 prim =
+    [ prim io.read-all locals { t } { t counts t prim text.len "" report 0 } ]
+    [ count 0 0 0 0 0 count-files ] if };
+
+\ The files from argument `i` on, given the totals and the status so far.
+: count-files
+  (forall ρ; ρ w:World^linear count:Int i:Int lines:Int words:Int bytes:Int status:Int
+    -- ρ w:World^linear status:Int)
+  locals { count i lines words bytes status }
+  { i count prim <
+    [ i prim io.arg drop locals { name }
+      { name prim io.read-file
+        [ locals { t }
+          { t counts locals { l n }
+            { l n t prim text.len " " name prim text.concat report
+              count i 1 prim + lines l prim + words n prim + bytes t prim text.len prim +
+              status count-files } } ]
+        [ drop "wc: cannot read " name prim text.concat "\n" prim text.concat prim io.write-err
+          count i 1 prim + lines words bytes 1 count-files ] if } ]
+    [ count 1 prim > [ lines words bytes " total" report ] [ ] if
+      status ] if };
+
+\ One line of output.
+: report
+  (forall ρ; ρ w:World^linear lines:Int words:Int bytes:Int label:Text -- ρ w:World^linear)
+  locals { lines words bytes label }
+  { lines decimal.show " " prim text.concat
+    words decimal.show prim text.concat " " prim text.concat
+    bytes decimal.show prim text.concat label prim text.concat "\n" prim text.concat
+    prim io.write-out };
+
+: counts
+  (forall ρ; ρ t:Text -- ρ lines:Int words:Int)
+  0 false 0 0 counts-from;
+
+\ The bytes from `i` on; `inside` says whether the byte before was in a word.
+: counts-from
+  (forall ρ; ρ t:Text i:Int inside:Bool lines:Int words:Int -- ρ lines:Int words:Int)
+  locals { t i inside lines words }
+  { i t prim text.len prim <
+    [ t i prim text.at locals { b }
+      { b space?
+        [ t i 1 prim + false b '\n' prim = [ lines 1 prim + ] [ lines ] if words counts-from ]
+        [ t i 1 prim + true lines inside [ words ] [ words 1 prim + ] if counts-from ] if } ]
+    [ lines words ] if };
+
+\ Tab, newline, vertical tab, form feed, return and space.
+: space?
+  (forall ρ; ρ b:Int -- ρ r:Bool)
+  locals { b } { b ' ' prim = b 9 prim >= b 13 prim <= prim and prim or };

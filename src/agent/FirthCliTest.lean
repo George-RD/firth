@@ -138,19 +138,19 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
       "",
       "src/agent/cli-fixtures/warning.firth: ok (1 word checked and compiled, 1 warning)"]))
   -- A compile-time refusal, which an elaboration-only check misses.
-  let _ ← expectRun counter "check compile refusal" ["check", "examples/programs/refused/send.firth"] 65
+  let _ ← expectRun counter "check compile refusal" ["check", "examples/programs/refused/literal-past-int64.firth"] 65
     (stdout := some (lines [
-      "examples/programs/refused/send.firth: error: the compiler refused `deliver`: primitive has no v0.1 target implementation: send",
-      "  word: deliver",
-      "  code: firth.compile.unsupported-primitive",
+      "examples/programs/refused/literal-past-int64.firth: error: the compiler refused `one-past-largest`: literal has no v0.1 target representation: int literal exceeds the target integer: 9223372036854775808",
+      "  word: one-past-largest",
+      "  code: firth.compile.unsupported-literal",
       "",
-      "examples/programs/refused/send.firth: refused (1 error)"]))
+      "examples/programs/refused/literal-past-int64.firth: refused (1 error)"]))
   -- The refused word is the second one, so every word must be compiled.
   let _ ← expectRun counter "check compile refusal in a later word" ["check", "src/agent/cli-fixtures/later-refusal.firth"] 65
     (stdout := some (lines [
-      "src/agent/cli-fixtures/later-refusal.firth: error: the compiler refused `deliver`: primitive has no v0.1 target implementation: send",
-      "  word: deliver",
-      "  code: firth.compile.unsupported-primitive",
+      "src/agent/cli-fixtures/later-refusal.firth: error: the compiler refused `too-large`: literal has no v0.1 target representation: int literal exceeds the target integer: 9223372036854775808",
+      "  word: too-large",
+      "  code: firth.compile.unsupported-literal",
       "",
       "src/agent/cli-fixtures/later-refusal.firth: refused (1 error)"]))
   let _ ← expectRun counter "check duplicate definition" ["check", "src/agent/cli-fixtures/duplicate.firth"] 65
@@ -246,8 +246,8 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
   let thousands := "[" ++ ", ".intercalate ((List.range 2000).map toString) ++ "]"
   let _ ← expectRun counter "run sum over 2000 elements" ["run", "examples/programs/sequences.firth", "--root", ".",
     "--entry", "sum", "--stack", s!"[{thousands}]"] 0 (stdout := some "[1999000]\n")
-  let _ ← expectRun counter "run refused" ["run", "examples/programs/refused/send.firth",
-    "--entry", "main"] 65 (stdout := some "")
+  let _ ← expectRun counter "run refused" ["run", "examples/programs/refused/literal-past-int64.firth",
+    "--entry", "one-past-largest"] 65 (stdout := some "")
   let _ ← expectRun counter "run unknown entry" ["run", "examples/mvp/double.firth",
     "--entry", "missing", "--stack", "[21]"] 64 (stdout := some "")
     (stderr := some "firth: unknown entry word `missing`; the program defines `main`\nRun `firth help` for usage.\n")
@@ -313,9 +313,9 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
       "ok    fact 5: [120] (kernel cost 75, trace unsupported-quotation-values)",
       "FAIL  planted wrong stack: wrong result: expected [121], every executor gave [120]",
       "FAIL  planted Bool for Int: wrong result: expected [true], every executor gave [1]",
-      "ok    refused send: refused with firth.compile.unsupported-primitive",
-      "FAIL  planted wrong refusal code: wrong refusal: expected firth.compile.unsupported-literal, refused with firth.compile.unsupported-primitive",
-      "FAIL  planted refusal of an accepted program: expected a refusal with firth.compile.unsupported-primitive, but the program was accepted",
+      "ok    refused literal: refused with firth.compile.unsupported-literal",
+      "FAIL  planted wrong refusal code: wrong refusal: expected firth.linearity.copy, refused with firth.compile.unsupported-literal",
+      "FAIL  planted refusal of an accepted program: expected a refusal with firth.compile.unsupported-literal, but the program was accepted",
       "ok    zero divisor: every executor trapped with primitive-fault",
       "FAIL  planted wrong fault: wrong result: expected the fault stack-fault, every executor trapped with primitive-fault",
       "8 cases: 3 passed, 5 failed, 0 disagreed, 0 tool failures"] do
