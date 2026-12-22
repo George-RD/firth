@@ -221,8 +221,9 @@ private def decodeRequest (value : Json) : Except String Request := do
   let fuel ← reqNat "request" "fuel" values
   pure { requestId, program := body, stack := initialStack, dictionary, decls, fuel }
 
+/-- One recorded step: the stack before it, and its charge. -/
 private structure TraceEntry where
-  config : Config
+  stack : Stack
   cost : Nat
 private structure Execution where
   status : String
@@ -261,7 +262,7 @@ private def execute (request : Request) : Execution :=
     | .stepped next charge => match fuel with
       | 0 => exhausted ()
       | fuel + 1 =>
-        let trace := if steps < traceLimit then { config, cost := charge } :: trace else trace
+        let trace := if steps < traceLimit then { stack := config.stack, cost := charge } :: trace else trace
         go fuel next trace (steps + 1) (cost + charge)
   go request.fuel { stack := request.stack, program := request.program } [] 0 0
 
@@ -269,19 +270,16 @@ private def quote (value : String) : String := (Json.str value).compress
 private def obj (values : List (String × String)) : String := "{" ++ String.intercalate "," (values.map fun (key, value) => quote key ++ ":" ++ value) ++ "}"
 private def arr (values : List String) : String := "[" ++ String.intercalate "," values ++ "]"
 private def number (value : Nat) : String := toString value
-/- `states` is false in a trace, where a `World` is shown without its state:
-the state holds the whole input and output, and a trace has a stack for every
-step. -/
 mutual
-  private def programJson (decls : Decls) (states : Bool) : Program → String
+  private def programJson (decls : Decls) : Program → String
     | .empty => arr []
-    | .cons head tail => arr (atomJson decls states head :: atomsJson decls states tail)
-  private def atomsJson (decls : Decls) (states : Bool) : Program → List String
-    | .empty => [] | .cons head tail => atomJson decls states head :: atomsJson decls states tail
-  private def atomJson (decls : Decls) (states : Bool) : Atom → String
+    | .cons head tail => arr (atomJson decls head :: atomsJson decls tail)
+  private def atomsJson (decls : Decls) : Program → List String
+    | .empty => [] | .cons head tail => atomJson decls head :: atomsJson decls tail
+  private def atomJson (decls : Decls) : Atom → String
     | .lit value => obj [("kind", quote "lit"), ("value", (Firth.Agent.literalJson decls value).compress)]
-    | .push value => obj [("kind", quote "push"), ("value", valueJson decls states value)]
-    | .quotation body => obj [("kind", quote "quotation"), ("body", programJson decls states body)]
+    | .push value => obj [("kind", quote "push"), ("value", valueJson decls value)]
+    | .quotation body => obj [("kind", quote "quotation"), ("body", programJson decls body)]
     | .dup => obj [("kind", quote "dup")] | .drop => obj [("kind", quote "drop")] | .swap => obj [("kind", quote "swap")]
     | .pick depth => obj [("kind", quote "pick"), ("depth", number depth)]
     | .roll depth => obj [("kind", quote "roll"), ("depth", number depth)]
@@ -289,21 +287,29 @@ mutual
     | .quote => obj [("kind", quote "quote")] | .ifThenElse => obj [("kind", quote "if")]
     | .word name => obj [("kind", quote "word"), ("name", quote name)]
     | .prim key => obj [("kind", quote "prim"), ("name", quote key.render)]
-  private def valueJson (decls : Decls) (states : Bool) : Value → String
+  private def valueJson (decls : Decls) : Value → String
     | .literal value => obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson decls value).compress)]
-    | .quotation body usage => obj [("kind", quote "quotation"), ("body", programJson decls states body),
+    | .quotation body usage => obj [("kind", quote "quotation"), ("body", programJson decls body),
         ("usage", quote (match usage with | .many => "many" | .linear => "linear"))]
-    | .world state => obj (("kind", quote "world") ::
-        if states then [("state", (Firth.Agent.worldJson state).compress)] else [])
+    | .world state => obj [("kind", quote "world"), ("state", (Firth.Agent.worldJson state).compress)]
 end
-private def stackJson (decls : Decls) (states : Bool) (stack : Stack) : String :=
-  arr (stack.reverse.map (valueJson decls states))
+private def stackJson (decls : Decls) (stack : Stack) : String :=
+  arr (stack.reverse.map (valueJson decls))
+/-- A value as a trace event shows it. A quotation is without its body and a
+`World` without its state, since an event is written for every step and would
+repeat them each time. No reader of a trace compares a quotation's body, and
+the final stack and `world_observation` give both whole. A literal is whole:
+the comparison with the VM's trace reads it. -/
+private def traceValueJson (decls : Decls) : Value → String
+  | .literal value => valueJson decls (.literal value)
+  | .quotation _ _ => obj [("kind", quote "quotation")]
+  | .world _ => obj [("kind", quote "world")]
 private def traceJson (decls : Decls) (trace : List TraceEntry) : String :=
   arr ((trace.zip (List.range trace.length)).map (fun item =>
     let traceEntry := item.1
     let index := item.2
-    obj [("index", number index), ("stack", stackJson decls false traceEntry.config.stack),
-      ("program", programJson decls false traceEntry.config.program), ("cost", number traceEntry.cost)]))
+    obj [("index", number index), ("stack", arr (traceEntry.stack.reverse.map (traceValueJson decls))),
+      ("cost", number traceEntry.cost)]))
 /-- The state of every World the configuration still holds, on the stack or
 captured. A run holds at most the one it started with. -/
 private def worldObservationJson (config : Config) : String :=
@@ -311,7 +317,7 @@ private def worldObservationJson (config : Config) : String :=
     fun state => (Firth.Agent.worldJson state).compress))]
 private def output (request : Request) (execution : Execution) : String := obj [
   ("request_id", quote request.requestId), ("status", quote execution.status),
-  ("stack", stackJson request.decls true execution.config.stack), ("trace", traceJson request.decls execution.trace),
+  ("stack", stackJson request.decls execution.config.stack), ("trace", traceJson request.decls execution.trace),
   ("cost", obj [("steps", number execution.steps), ("total", number execution.cost)]),
   ("trap", match execution.trap with | none => "null" | some value => quote value),
   ("world_observation", worldObservationJson execution.config)]

@@ -44,6 +44,16 @@ seq-slice-empty-bool||-|pushv:data:040103010100,pushi:3,pushi:3,prim:"seq.slice[
 seq-concat-bool||-|pushv:data:040103010100,pushv:data:04010100,prim:"seq.concat[Bool]"|terminal|data:04010401010000|3|-|3
 seq-eq-bool||-|pushv:data:040103010100,pushv:data:040103010100,prim:"eq[Seq(Bool)]"|terminal|true|3|-|3
 seq-eq-not-bool||-|pushv:data:040103010100,pushv:data:04010100,prim:"eq[Seq(Bool)]"|terminal|false|3|-|3
+seq-empty-unit||-|prim:"seq.empty[Unit]"|terminal|data:040200|1|-|1
+seq-len-unit||-|pushv:data:040203000000,prim:"seq.len[Unit]"|terminal|3|2|-|2
+seq-at-unit||-|pushv:data:040203000000,pushi:0,prim:"seq.at[Unit]"|terminal|data:0200|3|-|3
+seq-set-unit||-|pushv:data:040203000000,pushi:1,pushv:data:0200,prim:"seq.set[Unit]"|terminal|data:040203000000|4|-|4
+seq-push-unit||-|pushv:data:040203000000,pushv:data:0200,prim:"seq.push[Unit]"|terminal|data:04020400000000|3|-|3
+seq-slice-unit||-|pushv:data:040203000000,pushi:1,pushi:3,prim:"seq.slice[Unit]"|terminal|data:0402020000|4|-|4
+seq-slice-empty-unit||-|pushv:data:040203000000,pushi:3,pushi:3,prim:"seq.slice[Unit]"|terminal|data:040200|4|-|4
+seq-concat-unit||-|pushv:data:040203000000,pushv:data:04020100,prim:"seq.concat[Unit]"|terminal|data:04020400000000|3|-|3
+seq-eq-unit||-|pushv:data:040203000000,pushv:data:040203000000,prim:"eq[Seq(Unit)]"|terminal|true|3|-|3
+seq-eq-not-unit||-|pushv:data:040203000000,pushv:data:04020100,prim:"eq[Seq(Unit)]"|terminal|false|3|-|3
 seq-empty-text||-|prim:"seq.empty[Text]"|terminal|data:040300|1|-|1
 seq-len-text||-|pushv:data:0403030668c3a96c6c6f0001ff,prim:"seq.len[Text]"|terminal|3|2|-|2
 seq-at-text||-|pushv:data:0403030668c3a96c6c6f0001ff,pushi:0,prim:"seq.at[Text]"|terminal|text:68c3a96c6c6f|3|-|3

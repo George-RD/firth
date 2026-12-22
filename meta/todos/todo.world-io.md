@@ -117,7 +117,8 @@ The work lands in five stages; this todo stays open until the last.
   VM `resource-fault` with the `World` still there. Tests pin both
   (`FirthReferenceRunTest.lean`, `world-drop` in `tests_production.rs`).
 
-- The reference's cost with a large `World` is `todo.reference-world-cost`.
+- The reference's cost with a large `World` was `todo.reference-world-cost`, now closed;
+  a large text on the stack is `todo.reference-text-cost`.
 
 ## Traceability
 

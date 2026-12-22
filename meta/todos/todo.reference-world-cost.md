@@ -1,6 +1,6 @@
 ---
 node: firth.toolchain.interpreter
-status: open
+status: done
 created: 2026-12-22
 ---
 
@@ -8,24 +8,17 @@ created: 2026-12-22
 
 The reference interpreter runs programs that read real files and print
 thousands of lines (`todo.real-programs`) in reasonable time and with an answer
-of reasonable size. Two costs stood in the way. The first remains: a
-`world` case that writes a lot would meet it in `firth test`, and no case does
-yet.
+of reasonable size. Two costs stood in the way. Both are gone (see Outcome); what
+follows describes them as they were.
 
-- **Every write copies all the output so far.** `State.writeOut` and
-  `State.writeErr` (`src/interpreter/Firth/World.lean`) are `stdout ++ text` on
-  a list of bytes, so many small writes take quadratic time.
+- **Every write copied all the output so far.** `State.writeOut` and
+  `State.writeErr` (`src/interpreter/Firth/World.lean`) were `stdout ++ text` on
+  a list of bytes, so many small writes took quadratic time.
 - **Every trace entry held the whole `World`.** Since stage IO-4 the trace shows
   a `World` without its state (`src/interpreter/FirthReferenceRun.lean`), and
   the final stack and `world_observation` give it whole. The second table below
-  was measured before that. The same trace still repeats
+  was measured before that. The same trace still repeated
   the residual program and the stack (`todo.reference-trace-residual-program`).
-
-A smaller one is that `io.write-file` in `ioPrim`
-(`src/interpreter/Firth/Primitives.lean`) calls `State.writeFile` twice, once
-for each half of its result, so it looks the file up and replaces it twice.
-Binding the pair once changes the digest of the registry in every proof
-record, so do it in a change that regenerates `src/proofs/records.json`.
 
 Measured on 22 December 2026 on a 4-core container that other work kept busy,
 so the times are upper bounds; the sizes are exact. Writes of 20 bytes each,
@@ -70,3 +63,24 @@ That is about 1.1 MB more for each step with 1 MB of input, so a full trace of
 
 Found by the automated review of PR #280. `todo.world-io`,
 `todo.reference-trace-residual-program`, `todo.real-programs`.
+
+## Outcome
+
+- `State.stdout` and `State.stderr` are an `Output`: the bytes written, held
+  last first, so a write costs time in the bytes it adds. `Output.bytes` gives
+  them in order, and `State.writeOut_spec` and `State.writeErr_spec` prove a
+  write is `++ text` on them and changes nothing else. `Output.bytes_inj`
+  proves two outputs equal exactly when their bytes are. The JSON is the same.
+- A trace event shows a `World` as `{"kind":"world"}` and a quotation as
+  `{"kind":"quotation"}`, and has no `program`. That is also the reference half of
+  `todo.reference-trace-residual-program`.
+- A program that copies its input with one write per line
+  (`src/agent/cli-fixtures/many-writes.firth`), run by `firth test` as a `world`
+  case on 10,000 lines of 20 bytes with an expectation made without Firth, takes
+  0.9 s. On main at ba250d8 it took 69.8 s with the same VM and container (load 9
+  to 14).
+- Tests: `outputCost` in `src/interpreter/FirthReferenceRunTest.lean` and
+  `longRuns` in `src/agent/FirthCliTest.lean`.
+- The digests in `src/proofs/records.json` moved, since the registry they bind
+  reaches the definition of `State`. No recorded statement's text changed.
+- What remains is `todo.reference-text-cost`.

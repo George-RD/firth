@@ -21,7 +21,7 @@ fn fuel_precedes_instruction_validation() {
 #[test]
 fn lean_reference_fixture_vectors_agree_through_the_conformance_boundary() {
     // The corpus is frozen apart from the eight text rows, one per text
-    // primitive, and the rows of programs over a world. Every row but one fixes its stack and frames completely and
+    // primitive, the rows of sequences and equality, and the rows of programs over a world. Every row but one fixes its stack and frames completely and
     // must agree exactly. Row `quote` states its result only as `quotation-many`, a usage projection that fixes no
     // body or capture, so the comparison is unsupported: asserting
     // agreement on it would be exactly the false agreement being closed.
@@ -57,7 +57,7 @@ fn lean_reference_fixture_vectors_agree_through_the_conformance_boundary() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 89, "the frozen corpus lost or gained a row");
+    assert_eq!(rows, 99, "the frozen corpus lost or gained a row");
     assert_eq!(unsupported_rows, vec![String::from("quote")]);
 }
 

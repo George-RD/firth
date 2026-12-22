@@ -105,9 +105,9 @@ private def planted (key : Prim) (primitive : DataPrim) : Gamma :=
 
 `sum ( ρ t:Tree -- ρ total:Int )` is `Tree match { leaf [ ] branch [ … ] }`:
 
-    dup prim node.case[Tree] 1 prim eq[Int]
-    [ dup prim node.get[Tree,1,0] sum swap prim node.get[Tree,1,1] sum prim int.add ]
-    [ prim node.get[Tree,0,0] ] if
+    dup prim node.case[Tree] 1 prim cmp.lt
+    [ prim node.get[Tree,0,0] ]
+    [ dup prim node.get[Tree,1,0] sum swap prim node.get[Tree,1,1] sum prim int.add ] if
 
 Both branches start with the value matched on top, so both are typed from
 `ρ Tree` by the kernel's `if`. -/
@@ -122,8 +122,8 @@ def branchArm : Program :=
 def leafArm : Program := .cons (.prim (.node (.get 0) "Tree" 0)) .empty
 
 def sumBody : Program :=
-  .cons .dup (.cons (.prim (.caseOf "Tree")) (.cons (.lit (.int 1)) (.cons (.prim (.eq .int))
-    (.cons (.quotation branchArm) (.cons (.quotation leafArm) (.cons .ifThenElse .empty))))))
+  .cons .dup (.cons (.prim (.caseOf "Tree")) (.cons (.lit (.int 1)) (.cons (.prim (.cmp .lt))
+    (.cons (.quotation leafArm) (.cons (.quotation branchArm) (.cons .ifThenElse .empty))))))
 
 private abbrev ρ : StackType := .row "ρ"
 private abbrev T : ValueType := tree.value
@@ -152,8 +152,8 @@ theorem dictionary_wellTyped : DictionaryWellTyped (standardGamma decls) diction
   unfold dictionary at found
   split at found <;> cases found
   exact .cons (.dup rfl) (.cons (.prim ⟨_, on (.snoc ρ T), rfl, rfl, rfl⟩) (.cons (.lit rfl)
-    (.cons (.prim ⟨_, on (.snoc ρ T), rfl, rfl, rfl⟩) (.cons (.quotation branchArm_typed)
-      (.cons (.quotation leafArm_typed) (.cons .ifThenElse .empty))))))
+    (.cons (.prim ⟨_, on (.snoc ρ T), rfl, rfl, rfl⟩) (.cons (.quotation leafArm_typed)
+      (.cons (.quotation branchArm_typed) (.cons .ifThenElse .empty))))))
 
 /-- So a call of `sum` on any tree is safe: it steps to a well-typed
 configuration or stops at a primitive fault. -/

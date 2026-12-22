@@ -108,16 +108,21 @@ of the stack is on the right.
 **`node.case` takes no branches.** It gives the index of the case, from 0 in the
 order declared. A primitive cannot run a quotation, because the interpreter
 gives it no way to, and a new atom that did would change the frozen kernel. None
-is needed: a `match` is a chain of the kernel's `if`. For the cases
-`c₀ … cₙ` of `N`, the last is tested first and `c₀` is the last `else`:
+is needed: a `match` is a balanced tree of the kernel's `if`. For the cases
+`cᵢ … cⱼ` of `N` with `i < j`, and `m` halfway between them, `TREE(i, j)` is
 
 ```
-dup prim node.case[N] n prim eq[Int] [ ARMₙ ] [
-  dup prim node.case[N] n-1 prim eq[Int] [ ARMₙ₋₁ ] [ … [ ARM₀ ] … ] if ] if
+dup prim node.case[N] m prim < [ TREE(i, m-1) ] [ TREE(m, j) ] if
 ```
+
+and `TREE(i, i)` is `ARMᵢ`. `dec.data-and-match-syntax` owns this lowering and
+says which half takes the odd case. This record first had a chain that tests the
+last case first. A match on 34 cases then nested past the 32 levels of
+quotation the target admits, and a long chain was slow to check under
+`locals`. The primitives are the same for both: no other one was needed.
 
 - **Typing.** `dup` leaves the matched value under the test, so each
-  `ARMₖ`, and each inner chain, has the type `ρ @N -- Σ` with one `ρ` and one
+  `ARMₖ`, and each inner tree, has the type `ρ @N -- Σ` with one `ρ` and one
   `Σ` for the whole match. That is the rule for `if` and nothing else. The match
   has the type `ρ @N -- Σ`.
 - **An arm** starts with the value on top and consumes it: `drop` for a case

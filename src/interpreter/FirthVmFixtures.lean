@@ -14,8 +14,9 @@ def renderHex (bytes : List UInt8) : String :=
 
 /-- Values in the VM's conformance grammar (`target-spec.md` §4): a data value
 that is not an integer or a boolean is `text:HEX` for a text's bytes, and
-otherwise `data:HEX`, its canonical encoding without the tag. An integer the target cannot hold is encoded all the same,
-as bytes no VM value has, so that such a row disagrees. -/
+otherwise `data:HEX`, its canonical encoding without the tag. An integer the
+target cannot hold is encoded all the same, as bytes no VM value has, so the
+VM's test fails on such a row. -/
 def renderValue : Value → String
   | .literal (.int value) => s!"{value}"
   | .literal (.bool value) => if value then "true" else "false"
@@ -186,7 +187,7 @@ def main : IO Unit := do
     { stack := [], program := .cons (.lit (.text [0, 255])) (one (.prim (.text .toBytes))) }
   emit "text-from-bytes" "-" "2" emptyDictionary
     { stack := [], program := .cons (.lit (.intSeq [104, 105])) (one (.prim (.text .fromBytes))) }
-  -- Each operation of a sequence at four element types, on operands pushed as
+  -- Each operation of a sequence at five element types, on operands pushed as
   -- literals, and equality at the types it was added for. The third
   -- field is a sequence's items and the fourth is one item more.
   let onLiterals (key : PrimKey) (operands : List Literal) : Program :=
@@ -194,6 +195,7 @@ def main : IO Unit := do
   let families : List (String × DataType × List Literal × Literal) :=
     [("int", .int, [.int 7, .int (-8), .int 9], .int (2 ^ 63 - 1)),
      ("bool", .bool, [.bool true, .bool true, .bool false], .bool false),
+     ("unit", .unit, [.unit, .unit, .unit], .unit),
      ("text", .text, [.text hello, .text [], .text [255]], .text [0]),
      ("seq-int", .seq .int, [.intSeq [1, 2], .intSeq [], .intSeq [-(2 ^ 63)]], .intSeq [3])]
   for (name, element, items, other) in families do
