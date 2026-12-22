@@ -1,3 +1,4 @@
+import Firth.World
 import compiler.Firth.Digest
 
 /-!
@@ -20,8 +21,8 @@ namespace Firth.Compiler.Target
 /-!
 The target value and instruction algebras of §2. They are mutually recursive
 because a quotation is a value carrying code, and `PUSH_QUOTE` carries a
-quotation. `World` is administrative and never appears in a compiled program;
-it is present so the encoding is total over the frozen algebra.
+quotation. `World` never appears in a compiled program: a run starts with one on
+its stack. It is present so the encoding is total over the frozen algebra.
 -/
 mutual
   inductive Value where
@@ -37,7 +38,10 @@ mutual
     `InvalidCaptureBitmap` refusal. -/
     | quotation (code : List Instruction) (captures : List Value) (consumed : List Bool)
     | primitiveValue (tag : Nat) (value : ByteArray)
-    | world
+    /-- The one `World` of a run. Its state exists in this model only: in the
+    VM the value is a marker and the state is the host's, so the encoding
+    below writes the tag alone (§2). -/
+    | world (state : Firth.World.State)
 
   inductive Instruction where
     | pushLiteral (value : Value)
@@ -57,7 +61,7 @@ mutual
     | roll (depth : Nat)
 end
 
-instance : Inhabited Value := ⟨.world⟩
+instance : Inhabited Value := ⟨.int 0⟩
 instance : Inhabited Instruction := ⟨.dup⟩
 
 /-- The signed 64-bit range of a target integer (§2). -/
@@ -290,7 +294,7 @@ partial def canonicalValue : Value → ByteArray
       (ByteArray.empty.push 3) ++ canonicalQuotation code captures consumed
   | .primitiveValue tag value =>
       ((ByteArray.empty.push 4) ++ putUnsigned tag) ++ putBytes value
-  | .world => ByteArray.empty.push 5
+  | .world _ => ByteArray.empty.push 5
 
 end
 
