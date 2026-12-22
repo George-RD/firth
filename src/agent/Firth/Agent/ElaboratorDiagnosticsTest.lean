@@ -260,6 +260,9 @@ private def runQuotationMessageTests : IO Unit := do
       "firth.type.branch-mismatch",
       "The two branches of `if` in `a` leave different stacks. Below the condition and the two quotations the stack is ρ [ ρ Int -- ρ Int ]^linear; the true branch leaves ρ Int and the false branch leaves ρ [ ρ Int -- ρ Int ]^linear Int.",
       linearUse),
+    -- No `drop` is offered for a linear value.
+    (": a (forall ρ; ρ g:[ x:Int -- ]^linear c:Bool -- ρ) [ 5 swap call ] [ ] if ;",
+      "firth.type.branch-mismatch", "", "Either use it up in the false branch, or push"),
     (": a (forall ρ; ρ f:[ x:Int -- y:Int ] g:[ x:Int -- y:Int ] -- ρ h:[ x:Int -- y:Int ]) compose ;",
       "firth.type.declared-effect-mismatch",
       "`a` declares that it leaves ρ [ ρ1 Int -- ρ1 Int ] but its body leaves ρ [ ρ Int -- ρ Int ].",
