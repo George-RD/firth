@@ -1179,7 +1179,7 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
   let _ ← shell scratch "cd \"$2/races\" && echo old > old && echo mine > victim && chmod 600 victim && ln -s victim to-file && ln -s missing to-nothing && mkfifo pipe && ln -s pipe to-pipe"
   for name in ["victim", "to-file", "to-nothing", "pipe", "to-pipe"] do
     expect s!"build: a new file is never what is there: {name}"
-      (s!"echo new | timeout 20 \"$3\" write-replacement \"$2/races/{name}\" \"$2/races/old\"; s=$?; cd \"$2/races\"; test ! -e missing && echo mine | cmp - victim; exit $s")
+      (s!"echo new > \"$2/races/bytes\"; timeout 20 \"$3\" write-replacement \"$2/races/{name}\" \"$2/races/old\" < \"$2/races/bytes\"; s=$?; cd \"$2/races\"; test ! -e missing && echo mine | cmp - victim; exit $s")
       1 "" s!"cannot make the new file {races / name}: File exists (os error 17)\n"
   let _ ← Pipeline.writeReplacement (← findVm none) "" (races / "large") (races / "old") large
   expectThat counter "build: a new file has all its bytes" ((← IO.FS.readBinFile (races / "large")) == large)
