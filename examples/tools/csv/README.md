@@ -21,6 +21,7 @@ A file can be named after the two columns: `-- region amount sales.csv`.
 
 The second runs the 75 cases on the four executors and takes about 15 seconds.
 `csv.cases.json` was written from `SPEC.md` before the program was.
+`empty-last-field.cases.json` has a case that the review of the program added.
 `long-field.cases.json` has the field of 60,000 bytes of `SPEC.md`, "Sizes". It
 takes about 40 seconds, and more steps than two of the executors go
 (`dec.firth-test-executors`). The other input of "Sizes", 20,000 rows, passed too
