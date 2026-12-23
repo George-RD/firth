@@ -229,15 +229,15 @@ private def privateNames : IO Unit := do
       ("an Item.", "an Item@a.firth."), ("Item..! Item..b Item.x v.Item Items MyItem", "Item..! Item..b Item.x v.Item Items MyItem")] do
     if nameWithFile "Item" "a.firth" text != expected then fail s!"Item with its file: {nameWithFile "Item" "a.firth" text}"
   -- The library's private word clashes with nothing, and each file calls its own.
-  let text := src "std:text.firth" ("export text.find;\nvocab text {\n: holds-at? (forall ρ; ρ n:Int -- ρ r:Int) 10 prim *;\n" ++
-    ": find (forall ρ; ρ n:Int -- ρ r:Int) holds-at?;\n}")
-  let own := src "main.firth" "import \"std:text.firth\"; vocab text { : holds-at? ( -- r:Int ) 2; } : main ( -- r:Int ) text.holds-at? 4 text.find prim +;"
+  let text := src "std:text.firth" ("export text.find;\nvocab text {\n: space-start (forall ρ; ρ n:Int -- ρ r:Int) 10 prim *;\n" ++
+    ": find (forall ρ; ρ n:Int -- ρ r:Int) space-start;\n}")
+  let own := src "main.firth" "import \"std:text.firth\"; vocab text { : space-start ( -- r:Int ) 2; } : main ( -- r:Int ) text.space-start 4 text.find prim +;"
   let calls (program : CheckedProgram) (word : String) : List String :=
     ((program.words.find? (·.name == word)).map (·.program)).getD [] |>.filterMap fun item =>
       match item.atom with | .word name => some name | _ => none
   match program own [text] with
   | .ok [(_, library), (_, main)] =>
-      if (calls library "text.find", calls main "main") != (["text.holds-at?..std!!text"], ["text.holds-at?", "text.find"]) then
+      if (calls library "text.find", calls main "main") != (["text.space-start..std!!text"], ["text.space-start", "text.find"]) then
         fail s!"each file calls its own word: {calls library "text.find"} {calls main "main"}"
   | .ok _ => fail "not two files"
   | .error diagnostics => fail s!"a private word clashes: {repr diagnostics}"

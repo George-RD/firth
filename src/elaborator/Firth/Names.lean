@@ -12,8 +12,8 @@ def nameError (code name : String) (span : Span) : ParseError :=
 
 A name that a file does not export is private to it (`dec.private-names`).
 Where the files of a program are joined (`Imports.lean`) it gets its file's
-mark, `..` and the file's path without `.firth`: `text.holds-at?` in
-`std:text.firth` is `text.holds-at?..std!!text`. No source can write it, since
+mark, `..` and the file's path without `.firth`: `text.space-start` in
+`std:text.firth` is `text.space-start..std!!text`. No source can write it, since
 no part of a dotted name is empty. It has only characters that the name of a
 declared type may have in the kernel, and `.` is none of the path's, so what
 follows the mark can be told from it: `Pair..lib.first`. -/
@@ -151,13 +151,13 @@ def DeclaredType.fields (type : DeclaredType) : List (LocatedName × TypeExpr) :
   | .variant => []
 
 /-- What follows the type's name in each operation it generates: `pack`,
-`unpack`, `f` and `set-f` for a record, and `c` and `is-c` for a variant. A name
+`unpack`, `f`, `set-f` and `update-f` for a record, and `c` and `is-c` for a variant. A name
 written twice is refused in the declaration (`Declarations.lean`) and counts
 once here. -/
 def DeclaredType.operations (type : DeclaredType) : List String :=
   match type.kind with
   | .record => (["pack", "unpack"] ++ (type.fields.flatMap fun (name, _) =>
-      [name.name, "set-" ++ name.name])).eraseDups
+      [name.name, "set-" ++ name.name, "update-" ++ name.name])).eraseDups
   | .variant =>
       let cases := type.cases.map (·.name.name)
       (cases ++ cases.map ("is-" ++ ·)).eraseDups
@@ -168,7 +168,8 @@ def DeclaredType.hasOperation (type : DeclaredType) (operation : String) : Bool 
   let «case» (name : String) := type.cases.any (·.name.name == name)
   match type.kind with
   | .record => operation == "pack" || operation == "unpack" || field operation ||
-      (operation.startsWith "set-" && field (operation.drop 4).toString)
+      (operation.startsWith "set-" && field (operation.drop 4).toString) ||
+      (operation.startsWith "update-" && field (operation.drop 7).toString)
   | .variant => «case» operation || (operation.startsWith "is-" && «case» (operation.drop 3).toString)
 
 /-- The names an author chose: a record's fields or a variant's cases. -/
@@ -232,7 +233,8 @@ where
       let type := entry.toType entry.decl.members
       (entry.key, (entry.key, entry.decl.name.span) :: type.operations.map fun operation =>
         let member := entry.decl.members.find? fun member =>
-          [member.name.name, "set-" ++ member.name.name, "is-" ++ member.name.name].contains operation
+          [member.name.name, "set-" ++ member.name.name, "update-" ++ member.name.name,
+            "is-" ++ member.name.name].contains operation
         (entry.key ++ "." ++ operation, ((member.map (·.name.span)).getD entry.decl.name.span)))
 
 private def checkUnique (values : List (String × Span)) : Except ParseError Unit := do

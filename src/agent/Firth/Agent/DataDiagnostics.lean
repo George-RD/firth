@@ -119,6 +119,17 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
   | "firth.syntax.arm-binding" =>
       some_ s!"The arm {actual} cannot bind its payload to a name here."
         s!"Write a name for the payload in braces before the body, as in `{written} \{ {error.listed.head?.getD "x"} } [ ... ]`, or leave it out: the payload is on top of the stack when the body starts. An arm that does nothing still has a body: `{written} [ ]`."
+  | "firth.syntax.empty-sequence" =>
+      some_ "Nothing says what `{ }` would hold."
+        "Write `prim seq.empty`, whose type comes from its use, as in `prim seq.empty 1 prim seq.push`. Inside another literal an element beside it says it, as in `{ { 1 } { } }`."
+  | "firth.syntax.mixed-sequence" =>
+      some_ s!"This element is of type {actual}, and the ones before it are of type `{wanted}`."
+        "All elements of a sequence have one type. For values of different types, declare a record or a variant."
+  | "firth.syntax.invalid-sequence-element" =>
+      some_ s!"{actual} cannot be an element of a sequence literal."
+        "It holds only literals: numbers, characters, `true` and `false`, strings and sequences of them. Put any other value in with `prim seq.push`, as in `prim seq.empty x prim seq.push`."
+  | "firth.syntax.sequence-nesting" =>
+      some_ s!"This sequence literal nests more than {(error.actual.getD "32")} deep." "Declare a record for an inner part."
   | "firth.syntax.empty-arm-binder" =>
       some_ s!"The braces of the arm {actual} are empty."
         s!"They hold a name for the payload, as in `{written} \{ x } [ ... ]`. To give it none, leave them out. The body of an arm is in brackets: `{written} [ ... ]`."
@@ -198,7 +209,7 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
         else rename)
   | "firth.type.operation-clash" =>
       let other := error.listed.head?.getD "?"
-      let (one, does, makes) := if error.listed.contains "record" then ("field", "replaces", "reads") else ("case", "asks for", "makes a value of")
+      let (one, does, makes) := if error.listed.contains "record" then ("field", if written.startsWith "update-" then "changes" else "replaces", "reads") else ("case", "asks for", "makes a value of")
       some_ s!"The {one}s `{other}` and {actual} of `{wanted}` would both give it an operation `{wanted}.{written}`: the one that {does} `{other}` and the one that {makes} {actual}."
         s!"Rename one of the two {one}s."
   | "firth.syntax.refinement-in-type" =>
@@ -268,7 +279,7 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
       some_ s!"A usage cannot be written on {actual}." "Leave it out: records, variants and sequences of them may always be copied and dropped."
   | "firth.name.unknown-field" =>
       some_ s!"The record `{wanted}` has no field {actual}."
-        s!"Its fields are {names error.listed}. `{wanted}.f` reads the field `f`, `{wanted}.set-f` replaces it, `{wanted}.pack` makes a record and `{wanted}.unpack` leaves every field on the stack."
+        s!"Its fields are {names error.listed}. `{wanted}.f` reads the field `f`, `{wanted}.set-f` replaces it, `{wanted}.update-f` changes it with a quotation, `{wanted}.pack` makes a record and `{wanted}.unpack` leaves every field on the stack."
   | "firth.name.unknown-case" =>
       some_ s!"The variant `{wanted}` has no case {actual}."
         s!"Its cases are {names error.listed}. `{wanted}.c` makes a value of the case `c`, `{wanted}.is-c` takes a value and tells whether it is of that case, and `{wanted} match \{ ... }` takes one apart."

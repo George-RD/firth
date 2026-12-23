@@ -1,0 +1,52 @@
+\ Changes to one field of a record, and of a record inside a record.
+\ `R.update-f` takes the record and a quotation from the old field to the new.
+record Item { id:Int name:Text sizes:Seq Int }
+record Shelf T { label:T item:Item }
+
+: add-size (forall ρ; ρ i:Item n:Int -- ρ i:Item)
+  locals { i n } { i [ n prim seq.push ] Item.update-sizes };
+
+\ The first field, the one between and the last.
+: next-id (forall ρ; ρ i:Item -- ρ i:Item) [ 1 prim + ] Item.update-id;
+: shout (forall ρ; ρ i:Item -- ρ i:Item) [ "!" prim text.concat ] Item.update-name;
+: clear-sizes (forall ρ; ρ i:Item -- ρ i:Item) [ drop prim seq.empty ] Item.update-sizes;
+
+\ Two records deep, each named once, whatever the label is.
+: next-on-shelf (forall ρ T; ρ s:Shelf T -- ρ s:Shelf T)
+  [ [ 1 prim + ] Item.update-id ] Shelf.update-item;
+
+: next-in-pair (forall ρ; ρ a:Shelf Bool b:Shelf Text -- ρ a:Shelf Bool b:Shelf Text)
+  [ next-on-shelf ] dip next-on-shelf;
+
+: relabel (forall ρ; ρ s:Shelf Bool -- ρ s:Shelf Bool) [ prim not ] Shelf.update-label;
+
+\ The quotation runs on the stack below the record, and may change what is
+\ there: this one leaves the old id under the item.
+: take-id (forall ρ; ρ old:Int i:Item -- ρ old:Int i:Item)
+  [ locals { id } { drop id 0 } ] Item.update-id;
+
+\ The numbers from n down to 1, each added to the record.
+: fill (forall ρ; ρ i:Item n:Int -- ρ i:Item)
+  locals { i n } {
+    n 0 prim = [ i ] [ i n add-size n 1 prim - fill ] if
+  };
+
+: filled (forall ρ; ρ n:Int -- ρ count:Int)
+  locals { n } { 1 "pen" prim seq.empty Item.pack n fill Item.sizes prim seq.len };
+
+\ Each branch changes another field, and `n` is used again after the `if`.
+: grow-or-renumber (forall ρ; ρ i:Item n:Int grow:Bool -- ρ i:Item n:Int)
+  locals { i n grow } {
+    i grow [ [ n prim seq.push ] Item.update-sizes ] [ [ n prim + ] Item.update-id ] if n
+  };
+
+\ `edit` can be used only once, and is, on each of the three paths.
+: edit-once (forall ρ; ρ i:Item n:Int edit:[ n:Int -- m:Int ]^linear -- ρ i:Item)
+  locals { i n edit } {
+    i n 0 prim <
+    [ [ drop 0 ] Item.update-id n edit call locals { m } { [ m prim seq.push ] Item.update-sizes } ]
+    [ n 10 prim <
+      [ n edit call locals { m } { [ { 1 2 } m prim seq.push prim seq.concat ] Item.update-sizes } ]
+      [ n edit call drop ] if ] if
+  };
+: edit-by-ten (forall ρ; ρ i:Item n:Int -- ρ i:Item) [ 10 prim * ] edit-once;

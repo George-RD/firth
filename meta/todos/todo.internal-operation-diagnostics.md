@@ -126,6 +126,18 @@ the checker wrote, not the author:
   says "Below the condition and the two quotations the stack is ρ Int Int",
   where the author has nothing there. Place, code and hint are right. The
   locals should be left out or marked as locals.
+- A `^linear` quotation handed, inside a further quotation in a branch, to a
+  word that may run it many times is reported at the `if` as "copies or drops
+  a value", with the advice to use it once in both branches, which the program
+  already does (last review of #302; main before it gives a false cause too).
+  With `up` taking `f:[ x:Int -- y:Int ]` and `lup` the same with `^linear`:
+  `i c [ h lup ] [ [ h up ] lup ] if` for a linear `h`, and
+  `[ [ up ] call ] [ call ] if` on the stack. The report should be
+  `firth.linearity.callback-captures-linear` at `up`, as it is one level up.
+  Outside an `if`, the same body is reported at a `compose` nobody wrote.
+- In stack form, where the branches also leave different numbers of values, as
+  in `true [ 1 swap up prim + ] [ swap ] if`, the report says the same instead
+  of naming `up` or the depths (same review; the same before #302).
 
 ## Goal
 

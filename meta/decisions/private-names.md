@@ -1,13 +1,13 @@
 ---
 id: dec.private-names
 nodes: [firth.language.surface, firth.toolchain.elaborator, firth.toolchain.agent]
-status: proposed
+status: accepted
 related: [dec.multi-file-imports, dec.standard-library-imports, dec.declared-data, dec.generic-words, dec.real-software-direction, dec.agent-development-rules]
-date: 2026-12-22
+date: 2026-12-23
 ---
 # A name that a file does not export is its own
 
-Proposed for approval by the coordinator under the delegation in
+Approved by the coordinator under the delegation in
 `dec.real-software-direction`.
 
 ## Context
@@ -131,7 +131,11 @@ about.
 - A mark counts in the size of a type (`firth.type.type-size`), as the kernel's
   limit is for the whole name. A type near the limit in a file with a path of
   more than about 60 bytes can be refused for its path. The report says that
-  the path counts when the name it is about is a private one.
+  the path counts when the name it is about is a private one, and not when only
+  an argument of the type is (`todo.type-size-private-argument`).
+- The bytes of an image (`firth build`) hold the marks, so they depend on the
+  paths of the program's files under its source root, and still on no path of
+  the machine.
 - Moving or renaming a library file changes the digests of its private words
   and their callers.
 - A library can add, rename and remove private words and types without

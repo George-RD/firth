@@ -11,7 +11,7 @@ date: 2026-10-10
 > path that starts with `std:` names a file of the standard library, which is
 > outside the source root.
 >
-> **Amended** by `dec.private-names` (proposed on 22 December 2026): a name that a file
+> **Amended on 23 December 2026** by `dec.private-names`: a name that a file
 > does not export clashes with no other file's. "Names and collisions" below
 > holds for exported names, and "File-qualified keys", rejected below, is what
 > private names now have.

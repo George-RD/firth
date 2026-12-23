@@ -1,0 +1,2 @@
+\ Nothing says what the sequence would hold: write `prim seq.empty`.
+: main (forall ρ; ρ -- ρ xs:Seq Text) { };

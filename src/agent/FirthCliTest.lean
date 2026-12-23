@@ -260,7 +260,17 @@ private def privates (counter : IO.Ref Nat) : IO Unit := do
     (stdout := some "[15]\n")
   let _ ← expectRun counter "check --json of a library file" ["check", "--json", dir ++ "library.firth"] 0
     (stdout := some "{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"triple\",\"scale\",\"main\"]}\n")
-  for (file, count) in [("main", 6), ("library", 3)] do
+  -- A refusal of the compiler, about a private word of a file whose directory
+  -- looks as if it had the file's mark: a path is not a name.
+  let odd := dir ++ "x..main/main.firth"
+  let message := "literal has no v0.1 target representation: int literal exceeds the target integer: 9223372036854775808"
+  let _ ← expectRun counter "a compiler refusal of a private word" ["check", odd] 65
+    (stdout := some (lines [s!"{odd}: error: the compiler refused `big`: {message}", "  word: big",
+      "  code: firth.compile.unsupported-literal", "", s!"{odd}: refused (1 error)"]))
+  let refused ← expectRun counter "a compiler refusal of a private word as JSON" ["check", "--json", odd] 65
+  expectThat counter "the JSON names the word as the text does"
+    (refused.stdout.contains "\"word\":\"big\"" && refused.stdout.contains message && !refused.stdout.contains "big..") refused.stdout
+  for (file, count) in [("main", 6), ("library", 3), ("update", 1)] do
     let run ← expectRun counter s!"cases that name private words of {file}.firth" ["test", dir ++ file ++ ".firth"] 0
     expectThat counter s!"every case of {file}.firth ran"
       (run.stdout.contains s!"{count} cases: {count} passed, 0 failed, 0 disagreed, 0 tool failures") run.stdout
@@ -1149,6 +1159,14 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
   let world := "src/agent/cli-fixtures/world.firth"
   expect "build: --entry is the word a built program starts at"
     (build s!"{world} --entry status-63 -o \"$2/chosen.image\"" ++ "; \"$1\" run \"$2/chosen.image\"") 63 "" ""
+  -- A library file's private words have other names in the image.
+  let library := "src/agent/cli-fixtures/private/library.firth"
+  expect "build: a library file with a private main"
+    (s!"\"$1\" build {library} -o \"$2/library.image\" | sed 's/, [0-9]* bytes//; s/^.*built/built/'" ++ "; \"$1\" run \"$2/library.image\"") 6
+    s!"built from {library} (entry `main`)\n" ""
+  expect "build: a private word that is no program is named as it is written"
+    (s!"\"$1\" build {library} --entry scale -o \"$2/scale.image\"") 64 ""
+    ("firth: `scale` is not a program, which takes the World, so it cannot be built; `firth run --entry scale` runs it on a stack\n" ++ usage)
   expect "build: a fault in a built program is named"
     (build s!"{world} --entry fault -o \"$2/fault.image\"" ++ "; \"$1\" run \"$2/fault.image\"") 70
     "before\n" "firth: primitive-fault at fault@4\n"
