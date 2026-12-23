@@ -72,7 +72,7 @@ contracts (`divmodContract`, `gcdContract`); `gcd`'s record also covers the
 program declares.
 
 `src/interpreter/Firth/DataLogic.lean` adds the rules for values of declared
-types and for `bool.and`, `or` and `not`, and `data_chain`, which proves a
+types, `eq` among them, and for `bool.and`, `or` and `not`, and `data_chain`, which proves a
 `RunsWithin` bound for a program that branches: it splits at each `if`, and each
 path compares its own total with the limits. `SeqLogic.lean` has the rule for a
 `fold` over a sequence, for every element type and every callback with a bound. Both

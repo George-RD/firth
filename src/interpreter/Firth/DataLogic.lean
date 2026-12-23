@@ -5,8 +5,8 @@ import Firth.ProgramLogic
 
 `Firth.ProgramLogic` has a rule for each primitive on numbers, texts and
 sequences. This file adds the rules for values of a declared type
-(`dec.declared-data`) and for `bool.and`, `or` and `not`, the order facts about
-`text.lt`, and `data_chain`, which proves a `RunsWithin` goal for a program
+(`dec.declared-data`), `eq` among them, and for `bool.and`, `or` and `not`, the order
+facts about `text.lt`, and `data_chain`, which proves a `RunsWithin` goal for a program
 that branches.
 
 A rule about a declared type is stated over any declarations. What it asks of
@@ -74,6 +74,17 @@ theorem runs_node_case {type : String} {case : Nat} {fields : List Literal} (tai
   runs_data (arguments := [.node type case fields]) (results := [.int _]) tail (if_pos known)
     (by simp [casePrim])
 
+/-- `eq` at a type the values are known to have. `runs_eq_at` finds the type from
+the value on the left, which says nothing when that value is a variable. -/
+theorem runs_eq_type {type : DataType} {left right : Literal} (tail : Stack)
+    (known : type.declared decls = true) (hLeft : left.dataType = type)
+    (hRight : right.dataType = type) :
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.eq type)) .empty)
+      (.literal right :: .literal left :: tail)
+      (.literal (.bool (decide (left = right))) :: tail) 1 (costs.primitive (.eq type)) := by
+  subst hLeft
+  exact runs_eq_at known hRight tail
+
 /-! ## Booleans
 
 The condition of an `if` is most often a comparison, or two joined by `and`.
@@ -119,7 +130,7 @@ theorem runs_not_decide (value : Prop) [Decidable value] (tail : Stack) :
   rw [decide_not]
   exact runs_not _ _
 
-/-! ## Sequences -/
+/-! ## Sequences and texts -/
 
 /-- `seq.at` at an index written as any `Int` expression equal to `position`. -/
 theorem runs_seq_at_int {element : DataType} (known : element.declared decls = true)
@@ -130,6 +141,15 @@ theorem runs_seq_at_int {element : DataType} (known : element.declared decls = t
       (.literal item :: tail) 1 (costs.primitive (.seq .at element)) := by
   subst hIndex
   exact runs_seq_at known tail h
+
+/-- `text.at` at an index written as any `Int` expression equal to `position`. -/
+theorem runs_text_at_int {bytes : List UInt8} {index : Int} {position : Nat} {byte : UInt8}
+    (tail : Stack) (h : bytes[position]? = some byte) (hIndex : index = position) :
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.text .at)) .empty)
+      (.literal (.int index) :: .literal (.text bytes) :: tail)
+      (.literal (.int byte.toNat) :: tail) 1 (costs.primitive (.text .at)) := by
+  subst hIndex
+  exact runs_text_at tail h
 
 end Primitives
 
@@ -381,7 +401,7 @@ private def namesAnother (name : Expr) (fact : Term) : TacticM Bool := withoutMo
 
 open Lean Elab Tactic Meta in
 /-- One step of a `Budget` goal, chosen by the next atom. It fails when that
-atom has no rule. A word or a program held in a variable needs a fact from the
+atom has no rule: every primitive `standardGamma` has is covered. A word or a program held in a variable needs a fact from the
 list or the context: a bound for it, or the word's dictionary entry. -/
 elab "data_step" "[" facts:term,* "]" : tactic => withMainContext do
   let goal ← getMainGoal
@@ -489,6 +509,18 @@ elab "data_step" "[" facts:term,* "]" : tactic => withMainContext do
         | some ``PrimKey.seq, some ``SeqOp.set => simple (← `(runs_seq_set ?_ ?_ _ ?_ ?_))
         | some ``PrimKey.seq, some ``SeqOp.slice => simple (← `(runs_seq_slice ?_ _ ?_ ?_ ?_))
         | some ``PrimKey.seq, some ``SeqOp.concat => simple (← `(runs_seq_concat ?_ _ _ _))
+        | some ``PrimKey.text, some ``TextOp.at => simple (← `(runs_text_at_int _ ?_ ?_))
+        | some ``PrimKey.text, some ``TextOp.slice => simple (← `(runs_text_slice _ ?_ ?_ ?_))
+        | some ``PrimKey.text, some ``TextOp.toBytes => simple (← `(runs_text_to_bytes _ _))
+        | some ``PrimKey.text, some ``TextOp.fromBytes => simple (← `(runs_text_from_bytes _ ?_))
+        | some ``PrimKey.io, some ``IoOp.readLine => simple (← `(runs_ioReadLine _ _))
+        | some ``PrimKey.io, some ``IoOp.readAll => simple (← `(runs_ioReadAll _ _))
+        | some ``PrimKey.io, some ``IoOp.writeOut => simple (← `(runs_ioWriteOut _ _ _))
+        | some ``PrimKey.io, some ``IoOp.writeErr => simple (← `(runs_ioWriteErr _ _ _))
+        | some ``PrimKey.io, some ``IoOp.argCount => simple (← `(runs_ioArgCount _ _ ?_))
+        | some ``PrimKey.io, some ``IoOp.arg => simple (← `(runs_ioArg _ _ _))
+        | some ``PrimKey.io, some ``IoOp.readFile => simple (← `(runs_ioReadFile _ _ _))
+        | some ``PrimKey.io, some ``IoOp.writeFile => simple (← `(runs_ioWriteFile _ _ _ _))
         | _, _ => evalTactic (← `(tactic| first
             | refine Budget.rule (runs_lt _ _ _) ?_
             | refine Budget.rule (runs_le _ _ _) ?_
@@ -510,7 +542,7 @@ elab "data_step" "[" facts:term,* "]" : tactic => withMainContext do
             | (refine Budget.rule (runs_mod _ ?_) ?_ <;> try data_side)
             | refine Budget.rule (runs_text_concat _ _ _) ?_
             | (refine Budget.rule (runs_text_len _ ?_) ?_ <;> try data_side)
-            | (refine Budget.rule (runs_eq_at ?_ ?_ _) ?_ <;> try data_side)))
+            | (refine Budget.rule (runs_eq_type _ ?_ ?_ ?_) ?_ <;> try data_side)))
     | _ => throwError "data_step: no rule for {atom}"
   else if args[2]!.isAppOf ``Program.append then known ``Budget.append facts.getElems
   else known ``Budget.last facts.getElems

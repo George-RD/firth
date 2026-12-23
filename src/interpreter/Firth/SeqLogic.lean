@@ -96,7 +96,12 @@ theorem fold_from_rule (known : element.declared decls = true)
 
 /-- `fold` runs its callback once for each element, first to last, and leaves
 `List.foldl`. An invariant of the accumulator, by how many elements it has taken
-in, holds at each call and of the result. -/
+in, holds at each call and of the result.
+
+`usage` is the one the callback's quotation has on the stack. When the callback
+comes from `compose` that is a computed term, so leave `usage` to be found from the
+goal, or general in a lemma about the fold; naming a usage such as `.many` there
+gives a fact about another stack. -/
 theorem fold_rule (known : element.declared decls = true)
     (hFrom : dictionary from_ = some { type := fromType, body := Fold.foldFrom element from_ })
     {f : Program} {usage : Usage} {items : List Literal} (hLength : InInt64 items.length)

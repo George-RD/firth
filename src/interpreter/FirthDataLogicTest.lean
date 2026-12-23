@@ -1,13 +1,16 @@
 import Firth.SeqLogic
 import FirthReferenceRun
 import exports.Programs.GenericSeqs
+import exports.Programs.Orders
 
 /-!
-Tests of `Firth.DataLogic` and `Firth.SeqLogic`. Beside each rule is a wrong
-statement close to a right one: another field order, another case, a limit one
-too low. `refute` proves that the wrong statement is false, by running the
+Tests of `Firth.DataLogic` and `Firth.SeqLogic`. Beside each of their rules is a
+wrong statement close to a right one: another field order, another case, a limit
+one too low. `refute` proves that the wrong statement is false, by running the
 program, so what is tested is that the logic does not reach it and that nothing
-should. The expected values are written by hand.
+should. The wrong statements about the order of texts have a counterexample. The
+steps of `data_chain` for the text and I/O rules of `Firth.ProgramLogic` have a
+right use each. The expected values are written by hand.
 -/
 
 namespace Firth.DataLogicTest
@@ -29,17 +32,18 @@ abbrev prim (key : PrimKey) : Program := .cons (.prim key) .empty
 def none_ : Dictionary := fun _ => none
 
 /-- What `run` leaves, with its steps and cost. -/
-def outcome (dictionary : Dictionary) (program : Program) (stack : Stack) (fuel : Nat) :
-    Option (Stack × Nat × Nat) :=
-  match run gamma dictionary defaultCosts fuel { stack, program } with
+def outcome (dictionary : Dictionary) (program : Program) (stack : Stack) (fuel : Nat)
+    (decls : Decls := types) : Option (Stack × Nat × Nat) :=
+  match run (standardGamma decls) dictionary defaultCosts fuel { stack, program } with
   | .terminal final steps cost => some (final.stack, steps, cost)
   | _ => none
 
 /-- A `RunsWithin` fact is false if `run` leaves another stack or costs more. -/
-theorem refute {dictionary : Dictionary} {program : Program} {before after : Stack}
-    {steps cost : Nat} (h : RunsWithin gamma dictionary defaultCosts program before after steps cost)
+theorem refute {decls : Decls} {dictionary : Dictionary} {program : Program}
+    {before after : Stack} {steps cost : Nat}
+    (h : RunsWithin (standardGamma decls) dictionary defaultCosts program before after steps cost)
     {result : Option (Stack × Nat × Nat)}
-    (hRun : outcome dictionary program before steps = result) :
+    (hRun : outcome dictionary program before steps decls = result) :
     ∃ s c, result = some (after, s, c) ∧ c ≤ cost := by
   obtain ⟨s, c, _, hc, h⟩ := run_of_runsWithin h (Nat.le_refl _)
   exact ⟨s, c, by rw [← hRun, outcome, h], hc⟩
@@ -78,6 +82,12 @@ example (r : Int) : RunsWithin gamma none_ defaultCosts (prim (.caseOf "Shape"))
     [.literal (.node "Shape" 1 [.int r])] [int 1] 1 1 := by
   data_chain
 
+-- The cases count from 0.
+example : ¬ RunsWithin gamma none_ defaultCosts (prim (.caseOf "Shape"))
+    [.literal (.node "Shape" 1 [.int 5])] [int 2] 1 1 := by
+  intro h; obtain ⟨_, _, h, _⟩ := refute h (result := some ([int 1], 1, 1)) rfl
+  simp at h
+
 -- A field of another case, and a value of another type, have no run at all.
 example (after : Stack) : ¬ RunsWithin gamma none_ defaultCosts
     (prim (.node (.get 0) "Shape" 1)) [.literal (.node "Shape" 0 [])] after 1 1 := by
@@ -89,7 +99,28 @@ example (after : Stack) : ¬ RunsWithin gamma none_ defaultCosts
   intro h; obtain ⟨_, _, h, _⟩ := refute h (result := none) rfl
   simp at h
 
--- `eq` and the sequence operations at a declared type.
+-- `eq` of two values of which only the type is known.
+example (p q : Literal) (hp : p.dataType = .named "Point") (hq : q.dataType = .named "Point") :
+    RunsWithin gamma none_ defaultCosts (prim (.eq (.named "Point")))
+      [.literal q, .literal p] [bool (decide (p = q))] 1 1 := by
+  data_chain
+
+-- Both of its results: the values are equal only if every field is.
+example : RunsWithin gamma none_ defaultCosts (prim (.eq (.named "Point")))
+    [.literal (point 1 2), .literal (point 1 2)] [bool true] 1 1 := by
+  data_chain
+example : ¬ RunsWithin gamma none_ defaultCosts (prim (.eq (.named "Point")))
+    [.literal (point 2 1), .literal (point 1 2)] [bool true] 1 1 := by
+  intro h; obtain ⟨_, _, h, _⟩ := refute h (result := some ([bool false], 1, 1)) rfl
+  simp at h
+
+-- A value of another type faults, so the rule asks for the type of both.
+example (after : Stack) : ¬ RunsWithin gamma none_ defaultCosts (prim (.eq (.named "Point")))
+    [.literal (.node "Shape" 0 []), .literal (point 1 2)] after 1 1 := by
+  intro h; obtain ⟨_, _, h, _⟩ := refute h (result := none) rfl
+  simp at h
+
+-- The sequence operations at a declared type.
 example (p q : Literal) (hp : p.dataType = .named "Point") (rest : List Literal) :
     RunsWithin gamma none_ defaultCosts
       (.cons (.prim (.seq .push (.named "Point"))) <| .cons (.lit (.int 0)) <|
@@ -97,6 +128,16 @@ example (p q : Literal) (hp : p.dataType = .named "Point") (rest : List Literal)
       [.literal p, .literal (.seq (.named "Point") (q :: rest))] [.literal q] 3 3 := by
   have h : (q :: rest ++ [p])[0]? = some q := rfl
   data_chain
+
+-- `seq.at` counts from 0, and has no run at the length.
+example : ¬ RunsWithin gamma none_ defaultCosts (prim (.seq .at (.named "Point")))
+    [int 1, .literal (.seq (.named "Point") [point 1 2, point 3 4])] [.literal (point 1 2)] 1 1 := by
+  intro h; obtain ⟨_, _, h, _⟩ := refute h (result := some ([.literal (point 3 4)], 1, 1)) rfl
+  simp at h
+example (after : Stack) : ¬ RunsWithin gamma none_ defaultCosts (prim (.seq .at .int))
+    [int 2, .literal (.intSeq [7, 8])] after 1 1 := by
+  intro h; obtain ⟨_, _, h, _⟩ := refute h (result := none) rfl
+  simp at h
 
 /-! ## Branches
 
@@ -133,7 +174,125 @@ example (a b : Bool) : RunsWithin gamma none_ defaultCosts
     (.cons (.prim (.bool .not)) <| prim (.bool .or)) [bool b, bool a] [bool (a || !b)] 2 2 := by
   data_chain
 
+example : ¬ RunsWithin gamma none_ defaultCosts (prim (.bool .or))
+    [bool true, bool false] [bool false] 1 1 := by
+  intro h; obtain ⟨_, _, h, _⟩ := refute h (result := some ([bool true], 1, 1)) rfl
+  simp at h
+example : ¬ RunsWithin gamma none_ defaultCosts (prim (.bool .and))
+    [bool true, bool false] [bool true] 1 1 := by
+  intro h; obtain ⟨_, _, h, _⟩ := refute h (result := some ([bool false], 1, 1)) rfl
+  simp at h
+example : ¬ RunsWithin gamma none_ defaultCosts (prim (.bool .not))
+    [bool true] [bool true] 1 1 := by
+  intro h; obtain ⟨_, _, h, _⟩ := refute h (result := some ([bool false], 1, 1)) rfl
+  simp at h
+
+/-- Whether the number is outside 0 to 9, as `or` and `not` of comparisons. -/
+def outside : Program :=
+  .cons .dup <| .cons (.lit (.int 0)) <| .cons (.prim (.cmp .lt)) <| .cons .swap <|
+  .cons (.lit (.int 9)) <| .cons (.prim (.cmp .le)) <| .cons (.prim (.bool .not)) <|
+  prim (.bool .or)
+
+example (value : Int) : RunsWithin gamma none_ defaultCosts outside [int value]
+    [bool (decide (value < 0 ∨ ¬ value ≤ 9))] 8 8 := by
+  data_chain
+
+-- 9 itself is inside.
+example : ¬ RunsWithin gamma none_ defaultCosts outside [int 9] [bool true] 8 8 := by
+  intro h; obtain ⟨_, _, h, _⟩ := refute h (result := some ([bool false], 8, 8)) rfl
+  simp at h
+
+/-! ## Texts and the outside world -/
+
+example (bytes : List UInt8) (h : bytes[1]? = some 98) :
+    RunsWithin gamma none_ defaultCosts
+      (.cons (.lit (.int 0)) <| .cons (.lit (.int 1)) <| .cons (.prim (.int .add)) <|
+        prim (.text .at))
+      [.literal (.text bytes)] [int 98] 4 4 := by
+  data_chain
+
+example : ¬ RunsWithin gamma none_ defaultCosts (prim (.text .at))
+    [int 1, .literal (.text [97, 98])] [int 97] 1 1 := by
+  intro h; obtain ⟨_, _, h, _⟩ := refute h (result := some ([int 98], 1, 1)) rfl
+  simp at h
+
+-- A range runs up to its end and not through it.
+example (rest : List UInt8) :
+    RunsWithin gamma none_ defaultCosts (prim (.text .slice))
+      [int 2, int 1, .literal (.text (97 :: 98 :: 99 :: rest))] [.literal (.text [98])] 1 1 := by
+  data_chain
+
+example (bytes : List UInt8) : RunsWithin gamma none_ defaultCosts (prim (.text .toBytes))
+    [.literal (.text bytes)] [.literal (.intSeq (bytes.map fun byte => (byte.toNat : Int)))]
+    1 1 := by
+  data_chain
+
+example : RunsWithin gamma none_ defaultCosts (prim (.text .fromBytes))
+    [.literal (.intSeq [97, 255])] [.literal (.text [97, 255])] 1 1 := by
+  data_chain
+
+section World
+variable (world : Firth.World.State) (text name : List UInt8)
+
+example : RunsWithin gamma none_ defaultCosts (prim (.io .readLine)) [.world world]
+    [bool world.readLine.2.2, .literal (.text world.readLine.2.1), .world world.readLine.1]
+    1 1 := by
+  data_chain
+
+example : RunsWithin gamma none_ defaultCosts (prim (.io .readAll)) [.world world]
+    [.literal (.text world.readAll.2), .world world.readAll.1] 1 1 := by
+  data_chain
+
+example : RunsWithin gamma none_ defaultCosts
+    (.cons (.prim (.io .writeOut)) <| .cons (.lit (.text [10])) <| prim (.io .writeErr))
+    [.literal (.text text), .world world] [.world ((world.writeOut text).writeErr [10])] 3 3 := by
+  data_chain
+
+example (count : Int) (h : world.argCount = some count) :
+    RunsWithin gamma none_ defaultCosts (prim (.io .argCount)) [.world world]
+      [int count, .world world] 1 1 := by
+  data_chain
+
+example (index : Int) : RunsWithin gamma none_ defaultCosts (prim (.io .arg))
+    [int index, .world world]
+    [bool (world.arg index).2, .literal (.text (world.arg index).1), .world world] 1 1 := by
+  data_chain
+
+example : RunsWithin gamma none_ defaultCosts (prim (.io .readFile))
+    [.literal (.text name), .world world]
+    [bool (world.readFile name).2, .literal (.text (world.readFile name).1), .world world]
+    1 1 := by
+  data_chain
+
+example : RunsWithin gamma none_ defaultCosts (prim (.io .writeFile))
+    [.literal (.text text), .literal (.text name), .world world]
+    [bool (world.writeFile name text).2, .world (world.writeFile name text).1] 1 1 := by
+  data_chain
+
+end World
+
 /-! ## The order of texts -/
+
+-- Beside each lemma, a statement like it that is false.
+example (a : List UInt8) (h : bytesLt a a = true) : False := by simp [bytesLt_irrefl] at h
+example : ¬ ∀ a b, bytesLt a b = false := fun h => by simpa [bytesLt] using h [97] [98]
+
+example (a b c : List UInt8) (h₁ : bytesLt a b = true) (h₂ : bytesLt b c = true) :
+    bytesLt a c = true := bytesLt_trans h₁ h₂
+-- From a common lower bound nothing follows.
+example : ¬ ∀ a b c, bytesLt a b = true → bytesLt a c = true → bytesLt b c = true :=
+  fun h => by simpa [bytesLt] using h [97] [99] [98] rfl rfl
+
+example (a b : List UInt8) (h : bytesLt a b = true) : bytesLt b a = false := bytesLt_asymm h
+-- The converse fails for equal texts.
+example : ¬ ∀ a b, bytesLt b a = false → bytesLt a b = true :=
+  fun h => by simpa [bytesLt] using h [97] [97] rfl
+
+example (a b : List UInt8) (h₁ : bytesLt a b = false) (h₂ : bytesLt b a = false) : a = b :=
+  eq_of_not_bytesLt h₁ h₂
+-- One direction is not enough.
+example : ¬ ∀ a b, bytesLt a b = false → a = b :=
+  fun h => by simpa using h [98] [97] rfl
 
 #guard bytesLt [97, 98] [97, 99] && !bytesLt [97, 99] [97, 98]
 -- A proper prefix comes first, and a longer text can come before a shorter one.
@@ -144,7 +303,8 @@ example (a b : Bool) : RunsWithin gamma none_ defaultCosts
 /-! ## `fold`
 
 The bodies in the rule are those the compiler makes of `fold` and `fold-from` in
-`examples/programs/generic-seqs.firth`, here for two instances. -/
+`examples/programs/generic-seqs.firth`, here for instances over numbers and over
+values of declared types. -/
 
 section Exported
 open Firth.Exports.Programs.GenericSeqs
@@ -162,6 +322,106 @@ example : «fold-from[Int,Seq(Int)]».body ≠ Fold.foldFrom .int "fold-from[Int
   simp [«fold-from[Int,Seq(Int)]».body, Fold.foldFrom, Fold.next]
 
 end Exported
+
+section Orders
+open Firth.Exports.Programs
+
+abbrev order : DataType := .named "Order"
+
+example : Orders.«fold[@Order,Seq(Int)]».body = Fold.fold "fold-from[@Order,Seq(Int)]" := rfl
+example : Orders.dictionary "fold-from[@Order,Seq(Int)]" = some
+    { type := ReferenceRun.adapterWordType
+      body := Fold.foldFrom order "fold-from[@Order,Seq(Int)]" } := rfl
+example : Orders.dictionary "fold-from[@Line,@Option(@Line)]" = some
+    { type := ReferenceRun.adapterWordType
+      body := Fold.foldFrom (.named "Line") "fold-from[@Line,@Option(@Line)]" } := rfl
+
+-- The callback `has-line` makes: `eq` at `Line`, composed onto the line looked for.
+example (line item : Literal) (hLine : line.dataType = .named "Line")
+    (hItem : item.dataType = .named "Line") :
+    Callback Orders.gamma Orders.dictionary
+      (.cons (.push (.literal line)) <| prim (.eq (.named "Line")))
+      [.literal item] [bool (decide (item = line))] 2 1 := by
+  intro below; data_chain
+
+/-! `map` over orders is a caller of `fold` whose callback comes from `compose` and
+allocates. For any `f` with a bound, so has the exported word. -/
+
+/-- What the callback `map` makes does to the sequence it builds. -/
+def pushItem (f : Literal → Int) : Value → Literal → Value
+  | .literal (.seq .int done), item => .literal (.seq .int (done ++ [.int (f item)]))
+  | done, _ => done
+
+theorem foldl_pushItem (f : Literal → Int) (items done : List Literal) :
+    items.foldl (pushItem f) (.literal (.seq .int done)) =
+      .literal (.seq .int (done ++ items.map fun item => .int (f item))) := by
+  induction items generalizing done with
+  | nil => simp
+  | cons item items ih => simp [pushItem, ih]
+
+theorem map_orders {program : Program} {usage : Usage} {f : Literal → Int} {steps cost : Nat}
+    {orders : List Literal} (hLength : InInt64 orders.length)
+    (hf : ∀ item ∈ orders, Callback Orders.gamma Orders.dictionary program [.literal item]
+      [int (f item)] steps cost) (below : Stack) :
+    RunsWithin Orders.gamma Orders.dictionary defaultCosts Orders.«map[@Order,Int]».body
+      (.quotation program usage :: .literal (.seq order orders) :: below)
+      (.literal (.seq .int (orders.map fun item => .int (f item))) :: below)
+      (24 + (40 + steps) * orders.length) (24 + (35 + cost) * orders.length) := by
+  -- `usage` stays general: it is the composed quotation's.
+  have fold := fun composed => (fold_rule (decls := Orders.types)
+    (dictionary := Orders.dictionary) (from_ := "fold-from[@Order,Seq(Int)]")
+    (usage := composed) (element := order) rfl rfl hLength
+    (fun _ acc => ∃ done, acc = .literal (.seq .int done)) (pushItem f)
+    (f := .cons (.push (.quotation program usage)) <| .cons (.roll 2) <|
+      .cons (.quotation (.cons .call .empty)) <| .cons .dip <| .cons .swap <|
+      prim (.seq .push .int))
+    (steps := steps + 8) (cost := cost + 6) (start := .literal (.seq .int [])) ⟨[], rfl⟩ (by
+      rintro i item acc hItem ⟨done, rfl⟩
+      refine ⟨fun below => ?_, _, rfl⟩
+      have h := hf item (List.mem_of_getElem? hItem)
+      data_chain [h _])).1 below
+  simp only [foldl_pushItem, List.nil_append] at fold
+  have s : 32 + (steps + 8) = 40 + steps := by omega
+  have c : 29 + (cost + 6) = 35 + cost := by omega
+  rw [s, c] at fold
+  data_chain [(fold _).word (name := "fold[@Order,Seq(Int)]") rfl]
+
+/-- An order with no lines. -/
+abbrev orderOf (id : Int) : Literal := .node "Order" 0 [.int id, .bool false, .seq (.named "Line") []]
+
+/-- The orders' numbers, by the program `Order.id`. -/
+def orderIds (orders : List Literal) : Stack :=
+  [.quotation (prim (.node (.get 0) "Order" 0)) .many, .literal (.seq order orders)]
+
+-- Three orders at exactly the bound, with a callback of one step at cost 1:
+-- 24 + 41 · 3 steps and 24 + 36 · 3 cost.
+#guard outcome Orders.dictionary Orders.«map[@Order,Int]».body
+  (orderIds [orderOf 7, orderOf 5, orderOf 6]) 1000 Orders.types ==
+    some ([.literal (.intSeq [7, 5, 6])], 147, 132)
+
+example : RunsWithin Orders.gamma Orders.dictionary defaultCosts Orders.«map[@Order,Int]».body
+    (orderIds [orderOf 7, orderOf 5, orderOf 6]) [.literal (.intSeq [7, 5, 6])] 147 132 :=
+  map_orders (f := fun | .node _ _ (.int id :: _) => id | _ => 0) (steps := 1) (cost := 1)
+    (by simp [InInt64]) (by
+      intro item hItem below
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hItem
+      rcases hItem with rfl | rfl | rfl <;> data_chain) []
+
+-- The results in another order, and a cost one too low.
+example : ¬ RunsWithin Orders.gamma Orders.dictionary defaultCosts
+    Orders.«map[@Order,Int]».body (orderIds [orderOf 7, orderOf 5, orderOf 6])
+    [.literal (.intSeq [6, 5, 7])] 147 132 := by
+  intro h
+  obtain ⟨_, _, h, _⟩ := refute h (result := some ([.literal (.intSeq [7, 5, 6])], 147, 132)) rfl
+  simp [Literal.intSeq] at h
+example : ¬ RunsWithin Orders.gamma Orders.dictionary defaultCosts
+    Orders.«map[@Order,Int]».body (orderIds [orderOf 7, orderOf 5, orderOf 6])
+    [.literal (.intSeq [7, 5, 6])] 147 131 := by
+  intro h
+  obtain ⟨_, _, h, hc⟩ := refute h (result := some ([.literal (.intSeq [7, 5, 6])], 147, 132)) rfl
+  simp at h; omega
+
+end Orders
 
 def sumDictionary : Dictionary
   | "fold" => some { type := ReferenceRun.adapterWordType, body := Fold.fold "from" }
