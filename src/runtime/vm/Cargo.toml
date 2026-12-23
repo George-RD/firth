@@ -16,8 +16,8 @@ default = ["std"]
 # The library without `std` has no dependency.
 std = ["dep:rustix"]
 
-# Access control lists, which the standard library cannot read or set
-# (meta/decisions/vm-system-calls.md).
+# Access control lists, and a rename that never replaces a file, which the
+# standard library lacks (meta/decisions/vm-system-calls.md).
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1.1.7", default-features = false, features = ["fs", "std"], optional = true }
 

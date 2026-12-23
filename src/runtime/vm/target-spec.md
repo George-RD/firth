@@ -671,7 +671,8 @@ The trusted implementation should therefore remain dependency-minimal and
 reviewable: bounded LEB128 decoding, explicit bounds checks, no dynamic code
 generation, no host I/O outside the host a run is given, and no unsafe code unless a separately
 reviewed implementation need is recorded. The system calls for access control
-lists, which Rust's standard library lacks, come from one crate, `rustix`
+lists, and the rename that gives a new file its name only where no file has it,
+which Rust's standard library lacks, come from one crate, `rustix`
 (`dec.vm-system-calls`); a build without `std` has no dependency. The VM may be built `no_std` with
 an injected allocator and host adapters supplied only at the embedding layer;
 the core must not require an operating system. Runtime and emitted artefacts
@@ -833,21 +834,22 @@ the reference has no answer, it does this:
   until it has its contents. Then the program looks at the old file again, and
   once more just before the rename. If the old file has changed or gone, the
   write starts again; after ten attempts it gives `false`, so several programs
-  that write one file at once can get `false`, though 19,200 writes by eight at
-  a time did not. So whoever the old file was closed to before the contents were
-  complete cannot read them through the temporary file. Between a look and the
-  system calls that rely on it a moment stays: whoever is shut out in it can
-  still have opened the new file, and what is taken away between the last look
-  and the rename is given back. A file that is new gets the usual mode under the
-  umask, also while it is written, and also where an old file was deleted during
-  the write. It takes the name only if no file has it by then; otherwise the
-  write starts again and replaces that file, with its permissions. Whoever
-  opened the new file before that may have read the contents. On Linux the look
-  and the rename are one step, except on a file system without
-  `RENAME_NOREPLACE`; there and on other systems a moment stays between them.
-  Under a umask that takes the owner's permission away (0222 or 0444, say), a file
-  the program added cannot be written again, or cannot be read; the reference
-  has no such case.
+  that write one file at once can get `false`. Eight that did nothing else, on a
+  busy machine with four cores, got it for 6 of 48,000 writes; eight at a time
+  that wrote once each got none in 9,600. Whoever the old file was closed to
+  before the contents were complete cannot read them through the temporary file.
+  Between a look and the system calls that rely on it a moment stays: whoever is
+  shut out in it can still have opened the new file, and what is taken away
+  between the last look and the rename is given back. A file that is new gets
+  the usual mode under the umask, also while it is written, and also where an
+  old file was deleted during the write. It takes the name only if no file has
+  it by then; otherwise the write starts again and replaces that file, with its
+  permissions. Whoever opened the new file before that may have read the
+  contents. On Linux the look and the rename are one step, except on a file
+  system without `RENAME_NOREPLACE`; there and on other systems a moment stays
+  between them. Under a umask that takes the owner's permission away (0222 or
+  0444, say), a file the program added cannot be written again, or cannot be
+  read; the reference has no such case.
 - On Unix the new file gets the old one's group and owner where the system lets
   the program set them, and then its access control list and its mode. If the
   old file has no list, one that the directory gives its new files is removed.
