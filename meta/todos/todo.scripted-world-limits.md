@@ -4,7 +4,7 @@ status: open
 created: 2026-12-22
 ---
 
-# A scripted world is compared only within 1 MiB
+# A scripted world is compared only within 1 MiB and 2^20 frames
 
 ## Goal
 
@@ -13,6 +13,12 @@ A case runs through one `vm-run` request, and the VM reads at most 1 MiB
 (`MAX_INPUT_BYTES`), program and world together. So no executor is compared
 with another on a larger world, and a larger input must be tried with `firth
 run`, which uses the VM alone. Row R2 of `docs/roadmap.md` names this limit.
+
+The production executor stops at 2^20 frames, and at 2^22 stack values, where the
+reference goes on. `firth test` cannot judge such a run and reports a tool
+failure (69): seen on 23 December 2026 with a program that recurses 1,100,000
+deep without a tail call. Both limits are options of the executor that `firth
+test` does not set.
 
 ## Done
 
@@ -34,3 +40,5 @@ sequence of 400 integers and over 100 rows of integers, and in `examples/tools/c
   stated time (`todo.reference-text-cost` says what a long text costs the
   reference today).
 - A planted wrong byte past the first 1 MiB is reported.
+- A program that recurses past 2^20 frames is judged, or a decision accepts a
+  limit of the VM's there that the reference does not have.
