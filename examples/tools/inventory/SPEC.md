@@ -127,8 +127,9 @@ and 0 remains of every product. `all-or-nothing` gives 30 `fulfilled` when
 
 The larger run has products `p000` to `p999` and orders 0 to 59999, with 1000 in
 place of 100 and three digits in place of two. It is 1,200,000 bytes and has the
-same results by `j`. These runs are not in `inventory.cases.json`: the conformance
-executors that run cases have a step limit and record a trace.
+same results by `j`. These runs are not in `inventory.cases.json`: the
+reference, which runs every case, is slow over long texts
+(`todo.reference-text-cost`).
 
 ## The v1 contract, kept
 
@@ -168,6 +169,10 @@ results (`hostEncode_ok`) and the target theorem are to be restated for the new
 words and recorded in `src/proofs/records.json`. The theorems about the encoding
 (`encodeId_inj`, `hasRepeat_encodeIds`) are to be replaced by the direct
 statement that code 2 means `HasDuplicate ids`.
+
+The program may land before the proof (`dec.proofs-over-declared-types`, "The
+order of the inventory proof"). Only that order changes: the record lists what
+stays open until it is proved and recorded, as B1 to B15.
 
 ## The cases
 

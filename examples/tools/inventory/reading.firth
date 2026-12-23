@@ -1,0 +1,196 @@
+\ Reads the stock file and the orders, up to the first line that is badly
+\ written. Whether the numbers are in range and the IDs differ is not asked
+\ here: that is for the whole batch of a product (batch.firth).
+import "std:bytes.firth";
+import "std:decimal.firth";
+import "std:map.firth";
+import "std:option.firth";
+import "std:result.firth";
+import "std:sequence.firth";
+import "std:text.firth";
+import "problem.firth";
+export Product Stock Order Batch Orders read.stock-file read.order-list;
+
+record Product { name:Text available:Int line:Int }
+
+\ The products in the order of the file, and the place of each by its name.
+record Stock { products:Seq Product places:Map Text Int }
+
+\ An order's product, as its place in the stock, and the order's own place
+\ among the orders for that product.
+record Order { id:Text product:Int place:Int }
+
+\ What an order line says.
+record OrderLine { id:Text product:Int quantity:Int line:Int }
+
+\ The orders for one product. Each sequence has one element for each order.
+record Batch { ids:Seq Text quantities:Seq Int lines:Seq Int }
+
+\ All orders as they came, and a batch for each product.
+record Orders { orders:Seq Order batches:Seq Batch }
+
+vocab read {
+  \ Runs `add` on the fields of each line of `t` that has any, with the number
+  \ of the line, until one is refused.
+  : each-line
+    (forall ρ S; ρ t:Text so-far:S
+      add:[ so-far:S fields:Seq Text line:Int -- r:Result S Problem ]
+      -- ρ r:Result S Problem)
+    locals { t so-far add } { t text.lines so-far [ add with-fields ] seq.try-fold };
+
+  \ Lines are numbered from 1 and places from 0.
+  : with-fields
+    (forall ρ S; ρ so-far:S line:Text place:Int
+      add:[ so-far:S fields:Seq Text line:Int -- r:Result S Problem ]
+      -- ρ r:Result S Problem)
+    locals { so-far line place add }
+    { line text.words locals { fields }
+      { fields prim seq.len 0 prim =
+        [ so-far Result.ok ] [ so-far fields place 1 prim + add call ] if } };
+
+  \ ---- The stock file
+
+  : stock-file
+    (forall ρ; ρ t:Text -- ρ r:Result Stock Problem)
+    prim seq.empty Map.empty Stock.pack [ add-product ] each-line;
+
+  : add-product
+    (forall ρ; ρ stock:Stock fields:Seq Text line:Int -- ρ r:Result Stock Problem)
+    locals { stock fields line }
+    { fields prim seq.len 2 prim =
+      [ stock fields line product-from ]
+      [ "expected 2 fields" Result.error ] if
+      [ stock swap put-product ] result.map
+      [ Source.stock line badly-written ] result.map-error };
+
+  : product-from
+    (forall ρ; ρ stock:Stock fields:Seq Text line:Int -- ρ r:Result Product Text)
+    locals { stock fields line }
+    { fields 0 prim seq.at locals { name }
+      { name name?
+        [ stock name find-product Option match {
+            some { place }
+              [ "product repeats line "
+                stock Stock.products place prim seq.at Product.line decimal.show
+                prim text.concat Result.error ]
+            none
+              [ fields 1 prim seq.at whole-number
+                [ locals { n } { name n line Product.pack } ] result.map ]
+          } ]
+        [ "bad product name" Result.error ] if } };
+
+  : put-product
+    (forall ρ; ρ stock:Stock p:Product -- ρ stock:Stock)
+    locals { stock p }
+    { stock Stock.unpack locals { products places }
+      { products prim seq.len locals { place }
+        { products p prim seq.push
+          places p Product.name place map.put Stock.pack } } };
+
+  \ The place of a product in the stock.
+  : find-product
+    (forall ρ; ρ stock:Stock name:Text -- ρ place:Option Int)
+    locals { stock name } { stock Stock.places name map.get };
+
+  \ ---- The orders
+
+  : order-list
+    (forall ρ; ρ t:Text stock:Stock -- ρ r:Result Orders Problem)
+    locals { t stock }
+    { t  prim seq.empty stock Stock.products [ drop no-orders ] seq.map Orders.pack
+      [ stock add-order ] each-line };
+
+  : no-orders
+    (forall ρ; ρ -- ρ batch:Batch)
+    prim seq.empty prim seq.empty prim seq.empty Batch.pack;
+
+  : add-order
+    (forall ρ; ρ orders:Orders fields:Seq Text line:Int stock:Stock
+      -- ρ r:Result Orders Problem)
+    locals { orders fields line stock }
+    { fields prim seq.len 3 prim =
+      [ stock fields line order-from ]
+      [ "expected 3 fields" Result.error ] if
+      [ orders swap put-order ] result.map
+      [ Source.orders line badly-written ] result.map-error };
+
+  : order-from
+    (forall ρ; ρ stock:Stock fields:Seq Text line:Int -- ρ r:Result OrderLine Text)
+    locals { stock fields line }
+    { fields 0 prim seq.at name?
+      [ stock fields 1 prim seq.at find-product Option match {
+          some { product }
+            [ fields 2 prim seq.at whole-number
+              [ locals { n } { fields 0 prim seq.at product n line OrderLine.pack } ]
+              result.map ]
+          none
+            [ fields 1 prim seq.at name?
+              [ "product not in stock file" ] [ "bad product name" ] if Result.error ]
+        } ]
+      [ "bad order ID" Result.error ] if };
+
+  \ Puts an order at the end of the batch of its product. The batch is taken
+  \ out of `batches` meanwhile: a sequence that is held twice is copied when it
+  \ grows, and one product may have every order.
+  : put-order
+    (forall ρ; ρ orders:Orders o:OrderLine -- ρ orders:Orders)
+    locals { orders o }
+    { orders Orders.unpack locals { all batches }
+      { batches o OrderLine.product prim seq.at locals { batch }
+        { all
+          o OrderLine.id o OrderLine.product batch Batch.ids prim seq.len Order.pack
+          prim seq.push
+          batches o OrderLine.product no-orders prim seq.set
+          batch o put-in-batch
+          o OrderLine.product swap prim seq.set Orders.pack } } };
+
+  : put-in-batch
+    (forall ρ; ρ batch:Batch o:OrderLine -- ρ batch:Batch)
+    locals { batch o }
+    { batch Batch.unpack locals { ids quantities lines }
+      { ids o OrderLine.id prim seq.push
+        quantities o OrderLine.quantity prim seq.push
+        lines o OrderLine.line prim seq.push Batch.pack } };
+
+  \ ---- Fields
+
+  : badly-written
+    (forall ρ; ρ what:Text source:Source line:Int -- ρ p:Problem)
+    locals { what source line } { Code.invalid-input source line what Problem.pack };
+
+  : name?
+    (forall ρ; ρ field:Text -- ρ r:Bool)
+    locals { field }
+    { field prim text.len 32 prim <=
+      [ field prim text.to-bytes [ name-byte? ] seq.all? ] [ false ] if };
+
+  : name-byte?
+    (forall ρ; ρ b:Int -- ρ r:Bool)
+    locals { b }
+    { b bytes.letter? b bytes.digit? prim or b '_' prim = prim or b '-' prim = prim or };
+
+  \ Unlike `decimal.parse`, the format has no leading zeros.
+  : whole-number
+    (forall ρ; ρ field:Text -- ρ r:Result Int Text)
+    locals { field }
+    { field leading-zero?
+      [ "bad number" Result.error ]
+      [ field decimal.parse Result match {
+          ok [ Result.ok ]
+          error [ DecimalError match {
+              malformed [ "bad number" Result.error ]
+              too-large [ out-of-every-range Result.ok ]
+            } ]
+        } ] if };
+
+  \ Stands for a number that no `Int` can hold. Such a number is well written
+  \ and out of range, and so is this one, as an available stock and as a quantity.
+  : out-of-every-range (forall ρ; ρ -- ρ n:Int) -1;
+
+  : leading-zero?
+    (forall ρ; ρ number:Text -- ρ r:Bool)
+    locals { number }
+    { number "-" text.starts-with? [ 1 ] [ 0 ] if locals { start }
+      { start 1 prim + number prim text.len prim <
+        [ number start prim text.at '0' prim = ] [ false ] if } };
+}

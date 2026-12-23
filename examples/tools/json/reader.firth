@@ -1,0 +1,30 @@
+\ What the parts of the parser share: a look at one byte of the source, and
+\ what each part leaves.
+\
+\ A part takes the source and the place of its first byte. It leaves a
+\ `Result (Read T) Fault`.
+import "std:text.firth";
+export Read Fault reader.byte-at reader.end reader.fault;
+
+\ A value, and the place of the first byte after it.
+record Read T { value:T next:Int }
+
+\ The first error, at byte `at`.
+record Fault { at:Int reason:Text }
+
+vocab reader {
+  \ What `byte-at` leaves where there is no byte. It is in no class of bytes,
+  \ so most words need not ask whether the input has ended.
+  : end (forall ρ; ρ -- ρ b:Int) -1;
+
+  : byte-at
+    (forall ρ; ρ source:Text at:Int -- ρ b:Int)
+    end text.byte-or;
+
+  \ The error at `at`, for `reason` unless the input ends there.
+  : fault
+    (forall ρ; ρ source:Text at:Int reason:Text -- ρ fault:Fault)
+    locals { source at reason }
+    { at source at byte-at end prim =
+      [ "unexpected end of input" ] [ reason ] if Fault.pack };
+}
