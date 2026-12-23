@@ -291,10 +291,17 @@ under "Programs with input and output" below.
 there. The earlier `firth.tests.v1` suites (with `expected_stack`) are read
 too.
 
-Every case that compiles runs on three executors: the Rust VM, the Lean model
-of the target semantics, and the Lean reference interpreter. They must agree
-on the status, the fault, the final stack, the cost and the trace, as
-`tools/loop/mvp_agent_gate.py` compares them. `firth test` prints one line
+Every case that compiles runs on four executors: the VM's production executor,
+which `firth run` uses, the Lean reference interpreter, the VM's conformance
+executor and the Lean model of the target semantics. They must agree on the
+status, the fault, the final stack, the cost and, for a program, everything it
+left. The last two stop at 256 calls inside one another (tail calls do not
+count) and at 1,000,000 steps. A case that they stopped at such a limit is
+decided by the first two; its `ok` line ends with `(reference and production
+executor agree; conformance executor and target semantics stopped at their
+limit of 256 frames)`, and the summary counts such cases. `--trace` also
+compares the stack and the charge at each step, except on the production
+executor; a case that passed a limit then fails. `firth test` prints one line
 per case and a summary, and reports three kinds of failure apart:
 
 - `FAIL`: the executors agree, but not with the case (a wrong stack, fault or
@@ -303,15 +310,15 @@ per case and a summary, and reports three kinds of failure apart:
   out, and nothing can be concluded, in two cases. Every executor ran out, a
   budget that ends just before a faulting step included. Or only the reference interpreter ran out,
   having spent the whole budget and charged no more than the VM's whole run
-  (its kernel cost), while the VM and the target model, which agree with
-  each other, did not: the reference also spends fuel on administrative
+  (its kernel cost), while the VM, which agrees with the target model,
+  did not: the reference also spends fuel on administrative
   steps the VM does not count, so factorial of 5 needs 75 steps on the VM
   and 80 on the reference. The message says to raise `fuel`. Any other case where only some
   executors ran out is a `DIFF`.
 - `DIFF`: the executors disagree. Each one's result is printed.
 - `ERROR`: a tool failure, such as a VM that failed to run, or a run the
-  comparison cannot judge: a quotation on a final stack, or a fault after
-  the VM's trace reached its 4096-event limit.
+  comparison cannot judge: a quotation on a final stack, or, with `--trace`, a
+  fault after the VM's trace reached its 4096-event limit.
 
 A failure does not skip later cases. A passing case does not prove a source
 contract or establish compiler correctness.
@@ -412,7 +419,7 @@ input unread. So a program that reads its input needs a `stdin_rest`, usually
 `status`) for what was written before the fault. Without one, what the program
 wrote before the fault is not checked, and the case's `ok` line shows it.
 `expect_error` stands alone.
-The three executors must agree on the state they leave, byte for byte, as well
+The executors must agree on the state they leave, byte for byte, as well
 as on the stack, the fault and the cost.
 
 ## Errors and finite execution
@@ -466,8 +473,7 @@ not a regular file, such as a pipe put in its place, is a tool failure. A
 process that left the group (by `setsid`) is not killed, and a pipe it
 swaps in after that check is beyond what `firth` guards against.
 
-`run` and `test` use different executors of the VM, with different limits.
-`run` uses the production executor, which records no trace, so its answer
+`run` uses the VM's production executor, which records no trace, so its answer
 does not grow with the number of steps; it still holds the final stack,
 which can be large (summing a 2,000-element sequence, 64,023 steps, gives an
 answer of 527 bytes). `--fuel` is its step limit: an integer (digits only)
@@ -477,16 +483,16 @@ production executor also stops a run at 2^20 frames or 2^22 stack values.
 A run that reaches any of these limits exits 70, naming the limit and
 showing the stack before the step that would have passed it. Memory is not
 limited: a run that keeps building larger values can exhaust it before any
-step limit. `test` uses the conformance executor, whose answer records a
-trace: each case's `fuel` (same range and default) is its step budget, and
-call depth over 256 frames would be a fault there. Its answer holds up to 4096 trace
+step limit. `test` uses it too, with the three other executors ("Saved
+regression tests"). Each case's `fuel` (0 to 1,000,000,000, default 100,000) is
+its step budget; the conformance executor and the target semantics get at most
+1,000,000 of it. With `--trace` an answer holds up to 4096 trace
 events, each with the whole stack and the frames, so it grows with the
 steps times the size of the stack: for the same 2,000-element sum it is
-97,255,640 bytes (93 MiB), over the 64 MiB limit, so that run is a `firth run`, not a
-`firth test` case. In both, the VM refuses a request over 1 MiB, a body over
+97,255,640 bytes (93 MiB), over the 64 MiB limit, a tool failure (69). In both, the VM refuses a request over 1 MiB, a body over
 4096 instructions and more than 4096 words, and a starting stack holds at
 most 4096 values: `firth` refuses a longer `--stack` (64), and a case file
-with a longer case `stack` is malformed (64). In `test`, each host records
+with a longer case `stack` is malformed (64). In `test --trace`, each host records
 only the first 4096 trace events; later steps still run and are charged, the
 final stack and kernel cost are compared in full, and the trace comparison is
 then reported as `agreed-prefix` rather than `agreed`. Recursive
@@ -494,14 +500,9 @@ definitions are permitted, but exhausting the bound does not prove divergence
 and is never accepted as a successful run. A call in last position (a word
 call, `call` or `if` as the final instruction of a word or quotation body) is a
 tail call: it reuses the current frame, so loops written as tail recursion run
-until fuel rather than hitting a depth limit. Non-tail recursion is different
-in the two commands. Under `run` (the production executor, 2^20 frames) it
-runs as deep as the step limit allows: `tri` in
-`src/agent/cli-fixtures/limits.firth`, one frame per level, gives `[45150]`
-on `[300]`. Under `test` (the conformance executor) each trace event carries
-the frames, so the answer passes the 64 MiB limit (69) before the
-conformance executor's 256-frame fault: `tri` passes at depth 232 and is a
-tool failure at depth 233. Quotations that own linear
+until fuel rather than hitting a depth limit. Other recursion, one frame per
+level, runs up to 2^20 frames deep under `run` and `test`: `tri` in
+`src/agent/cli-fixtures/limits.firth` gives `[45150]` on `[300]`. Quotations that own linear
 captures keep their own frame. See `examples/programs/` for loops, factorial,
 Fibonacci and an allocator that run on both hosts. The VM and
 reference interpreter report cost differently: VM word entry and capture
@@ -577,8 +578,8 @@ Nothing in the toolchain checks a refinement today. See the
 `firth run` checks the source, compiles the checked representation and runs
 it on the VM. `firth test` also runs every case on the Lean target semantics
 and the Lean reference interpreter, and compares terminal status, final stack
-and kernel-comparable cost. It bounds each execution and compares the two
-traces event by event after projecting both onto kernel-charged steps: the
+and kernel-comparable cost. `firth test --trace` compares the two
+traces event by event too, up to 4096 events, after projecting both onto kernel-charged steps: the
 projected lengths and per-step charges must match, and when no intermediate
 stack holds a quotation every stack must be equal (`trace_comparison:
 agreed`). A program whose intermediate stacks hold quotations is labelled
@@ -586,7 +587,7 @@ agreed`). A program whose intermediate stacks hold quotations is labelled
 claim of agreement. It does **not** compare residual programs or frames
 across hosts, establish arbitrary effect agreement, a universal
 compiler-correctness theorem or the business intent of the application.
-For a `world` case it also compares what the three executors left: the output,
+For a `world` case it also compares what the executors left: the output,
 the files, the unread input and the arguments, byte for byte.
 
 The low-level JSON adapters are internal pipeline boundaries. A string such
@@ -610,7 +611,7 @@ lake test
 lake build firth firthCliTest
 (cd src/runtime/vm && cargo build --release --locked)
 .lake/build/bin/firthCliTest
-.lake/build/bin/firth test examples/programs/cases.json
+.lake/build/bin/firth test --trace examples/programs/cases.json
 python3 tools/loop/test_mvp_agent_gate.py
 python3 tools/loop/mvp_agent_gate.py
 python3 tools/loop/check_language_examples.py
@@ -619,8 +620,8 @@ python3 tools/loop/check_language_examples.py
 `firthCliTest` runs the `firth` command on fixtures and planted bugs and
 compares its output with text written by hand. It needs Linux: its process
 tests read `/proc` and use `setsid` and `timeout`, so on macOS run it in a
-Linux container (CI uses Ubuntu). `firth test
-examples/programs/cases.json` runs every example case on the three executors.
+Linux container (CI uses Ubuntu). `firth test --trace
+examples/programs/cases.json` runs every example case on the four executors.
 `check_language_examples.py` exercises the examples, both conditional paths,
 word ordering, row preservation, external input failures, a type error, fuel
 exhaustion and overflow, through `tools/loop/firth_run.py` (the Python

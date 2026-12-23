@@ -333,6 +333,7 @@ pub fn execute_diagnostic_entry(
         registry,
         allocation_budget,
         None,
+        MAX_TRACE_EVENTS,
     );
     // Every unit test that runs an image through the conformance executor
     // also runs it through the production executor and requires agreement.
@@ -368,11 +369,13 @@ pub fn execute_world(
         registry,
         None,
         Some(host),
+        MAX_TRACE_EVENTS,
     )
 }
 
 /// With a host, `initial_stack` may hold the `World`; without one it may not,
-/// and then no I/O primitive can pass validation.
+/// and then no I/O primitive can pass validation. The trace holds the first
+/// `trace_events` steps at most.
 #[allow(clippy::too_many_arguments)]
 fn conformance_diagnostic_entry(
     image: &Image,
@@ -382,6 +385,7 @@ fn conformance_diagnostic_entry(
     registry: &PrimitiveRegistry,
     allocation_budget: Option<usize>,
     host: Option<&mut dyn Host>,
+    trace_events: usize,
 ) -> ExecutionOutcome {
     if let Err(error) = validate_image(image) {
         return refused_trap(error);
@@ -406,6 +410,7 @@ fn conformance_diagnostic_entry(
         None => &mut no_world,
     };
     let mut state = new_machine(initial_stack, fuel, allocation_budget, host);
+    state.trace_events = trace_events;
     let environment = ExecutionEnvironment {
         resolver: &resolver,
         registry,

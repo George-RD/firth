@@ -144,10 +144,11 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   for a malformed answer. Summing a 2,000-element sequence answers in 527
   bytes, where the conformance executor's answer is 97,255,640 bytes, over
   the 64 MiB output limit (firthCliTest "run sum over 2000 elements").
-- Open: `firth test` keeps the conformance executor, which it needs: it
-  compares traces. Its answer holds up to 4096 trace events, each with the
-  whole stack and the frames, so it grows with events times (stack plus
-  frames), and a case over a large stack can pass the 64 MiB limit
+- Done: `firth test` runs the production executor too and asks for no trace
+  without `--trace` (`dec.firth-test-executors`), so a deep recursion or a large
+  stack is judged, where it was a tool failure or a disagreement. With
+  `--trace` an answer holds up to 4096 events, each with the whole stack and the
+  frames, and can pass the 64 MiB limit
   (`todo.reference-trace-residual-program`).
 - Open: callers of `firth_run.py` (the S7 eval harness, the inventory runner,
   `check_language_examples.py`) still use it; it keeps working, and moving
@@ -171,7 +172,7 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   group is killed with Lean's `Child.kill`, which sends `SIGKILL` to the
   group in Lean 4.30 although its docstring says `SIGTERM`; firthCliTest
   fails if a toolchain update changes that. A fault after the
-  VM's 4096-event trace limit cannot be compared (the gate cannot either;
+  VM's 4096-event trace limit cannot be compared with `--trace` (the gate cannot either;
   a fault on the 4096th step itself is the last event kept and is
   compared, `edge-trap.cases.json`, where the gate, which counts events
   only, still refuses it),
@@ -182,12 +183,6 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   runs; `firth` refuses a longer `--stack` (64) and treats a longer case
   stack as a malformed case file (64), and
   `todo.vm-admission-refusal` asks the VM to report it as a refusal.
-- Open: under `firth test`, non-tail recursion is a tool failure well
-  before the conformance executor's 256-frame fault, because each VM trace
-  event carries the frames: `tri` (`src/agent/cli-fixtures/limits.firth`)
-  passes at depth 232 and passes the 64 MiB answer limit at depth 233
-  (measured 17 December 2026). Under `firth run` it reaches depth 300 and
-  beyond (`[45150]` on `[300]`). See `todo.reference-trace-residual-program`.
 - Open, small (review of 8ba627c): answer validation still accepts a null
   `trap_subcode` on a trap, junk quotation envelopes on a trap stack, and a
   trap named `fuel-exhausted` from the production executor. A VM trace
@@ -207,7 +202,7 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   ever larger values ends with the system's out-of-memory kill rather than a
   status. `firth` could cap the VM's address space in `vmScript` (`ulimit
   -v`) so that such a run ends with 69; not done yet.
-- Open: `firth test` needs memory that grows with trace events times
+- Open: `firth test --trace` needs memory that grows with trace events times
   (residual program plus stack size), quadratic in a body's length up to the
   4096-event cap, because each reference trace event carries the residual
   program and the whole stack, quotation bodies included

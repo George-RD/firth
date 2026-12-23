@@ -63,6 +63,7 @@ fn new_machine<'h>(
         fuel,
         cost: empty_cost(),
         trace: Vec::new(),
+        trace_events: MAX_TRACE_EVENTS,
         trace_bytes: 0,
         names: alloc::collections::BTreeSet::new(),
         location: None,
@@ -116,6 +117,9 @@ struct Machine<'h> {
     fuel: u64,
     cost: CostReport,
     trace: Vec<TraceEvent>,
+    /// How many events the trace may hold: `MAX_TRACE_EVENTS`, or none where
+    /// nobody asked for it.
+    trace_events: usize,
     /// What recording the trace copied (`TraceEvent::copied_bytes`).
     /// Past `MAX_RESPONSE_BYTES` it takes no more events.
     trace_bytes: usize,
@@ -235,7 +239,7 @@ fn charge(
     }
     reserve(&mut machine.cost.steps, 1)?;
     let traced =
-        machine.trace.len() < MAX_TRACE_EVENTS && machine.trace_bytes <= MAX_RESPONSE_BYTES;
+        machine.trace.len() < machine.trace_events && machine.trace_bytes <= MAX_RESPONSE_BYTES;
     if traced {
         reserve(&mut machine.trace, 1)?;
     }

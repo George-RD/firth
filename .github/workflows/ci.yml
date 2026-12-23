@@ -149,7 +149,7 @@ jobs:
         run: |
           (cd src/runtime/vm && cargo build --release --locked)
           lake build firth firthCliTest
-          .lake/build/bin/firth test examples/programs/cases.json 2>&1 | tee /tmp/language-firth-test.log
+          .lake/build/bin/firth test --trace examples/programs/cases.json 2>&1 | tee /tmp/language-firth-test.log
           .lake/build/bin/firthCliTest 2>&1 | tee /tmp/language-firth-cli.log
       - name: Run every example on both VM executors against each other and the expected results
         run: python3 tools/loop/check_vm_executor_agreement.py --no-build 2>&1 | tee /tmp/language-vm-executors.log
@@ -269,14 +269,16 @@ jobs:
       - name: Run the cases of calc's library words
         run: |
           for cases in checked table; do
-            .lake/build/bin/firth test "examples/tools/calc/lib/$cases.cases.json"
+            .lake/build/bin/firth test --trace "examples/tools/calc/lib/$cases.cases.json"
           done
       - name: Run the cases of calc
-        run: .lake/build/bin/firth test examples/tools/calc/calc.cases.json
+        run: .lake/build/bin/firth test --trace examples/tools/calc/calc.cases.json
+      - name: Run the cases of calc that pass a limit of two of the executors
+        run: .lake/build/bin/firth test examples/tools/calc/deep.cases.json
       - name: Check that a planted wrong expected value fails
         run: |
           status=0
-          .lake/build/bin/firth test examples/tools/calc/planted.cases.json || status=$?
+          .lake/build/bin/firth test --trace examples/tools/calc/planted.cases.json || status=$?
           test "$status" -eq 66
 
   # The autonomous loop is frozen (archive/loop/README.md). Cairn's

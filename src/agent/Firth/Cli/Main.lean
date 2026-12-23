@@ -49,7 +49,7 @@ Usage:
             [--vm <path>] [-- <arg>...]
   firth run <file> --entry <word> [--stack <json>] [--fuel <n>] [--root <dir>]
             [--stdlib <dir>] [--vm <path>]
-  firth test <case-file> [--root <dir>] [--stdlib <dir>] [--vm <path>]
+  firth test <case-file> [--trace] [--root <dir>] [--stdlib <dir>] [--vm <path>]
   firth help | --help | -h
   firth --version
 
@@ -143,23 +143,25 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
 
 test    Runs every case in a case file (format firth.cases.v1; see
         docs/getting-started.md). The case file names its source files. Each
-        case that runs is executed on the VM, on the Lean target semantics and
-        on the reference interpreter, which must agree, and the result is
-        compared with the case's expected stack, fault or refusal, or for a
-        program with everything it wrote, the files, the input it left and its
-        exit status. A case gives a program its input, arguments and files
-        (`world`); no real file or stream is touched. Given
+        case that runs is executed on the VM's production executor, which run
+        uses, and on the reference interpreter, which must agree, and the
+        result is compared with the case's expected stack, fault or refusal,
+        or for a program with everything it wrote, the files, the input it
+        left and its exit status. A case gives a program its input, arguments
+        and files (`world`); no real file or stream is touched. Given
         <name>.firth, the case file <name>.cases.json beside it is read.
-        Results go to stdout, one line per case. test uses the VM's
-        conformance executor, whose limits differ from run's: each case's
-        `fuel` (from 0 to 1000000) is its step budget, a case's stack holds
-        at most 4096 values, and its answer, like the reference
-        interpreter's, holds the stack and frames at each of the first 4096
-        steps, so it grows with their size. Recursion without a tail
-        call can so pass the 64 MiB answer limit (69) before the conformance
-        executor's 256-frame fault: summing 1 to n that way does at a depth of
-        233. A program whose answer stays smaller reaches the fault, where the
-        reference goes on, and is a disagreement (67).
+        Results go to stdout, one line per case. A case's `fuel` (from 0 to
+        1000000000) is its step budget, and its stack holds at most 4096
+        values.
+        The VM's conformance executor and the Lean target semantics run each
+        case too, and must agree as well (67). They stop at 256 calls inside
+        one another that are not tail calls, and at 1000000 steps. A case that
+        only they stopped in that way passes on the other two alone; its line
+        and the last line say so.
+        --trace also compares the stacks and charges at each of the first
+        4096 steps, on all but the production executor. A case that passed a
+        limit above then fails (66), and one whose answer, with the stack and
+        frames at each step, is larger than 64 MiB is a tool failure (69).
 
 Options:
   --root <dir>   source root that imports resolve under (default: the
@@ -213,6 +215,7 @@ structure Options where
   vm : Option String := none
   output : Option String := none
   json : Bool := false
+  trace : Bool := false
   /-- What follows `--`, for the program; `none` without a `--`. -/
   args : Option (List String) := none
 
@@ -224,6 +227,10 @@ def parseOptions (allowed : List String) : List String → Options → Except St
       if allowed.contains "--" then
         pure { options with positional := options.positional.reverse, args := some rest }
       else .error "unknown option --"
+  | "--trace" :: rest, options =>
+      if options.trace then .error "--trace is given twice"
+      else if allowed.contains "--trace" then parseOptions allowed rest { options with trace := true }
+      else .error "unknown option --trace"
   | "--json" :: rest, options =>
       if options.json then .error "--json is given twice"
       else if allowed.contains "--json" then parseOptions allowed rest { options with json := true }
@@ -237,7 +244,7 @@ def parseOptions (allowed : List String) : List String → Options → Except St
         if given.isSome then .error s!"{flag} is given twice" else
         match rest with
         | value :: rest =>
-            if value == "--json" || value == "--" || valued.contains value then .error s!"{flag} needs a value" else
+            if value == "--json" || value == "--trace" || value == "--" || valued.contains value then .error s!"{flag} needs a value" else
             let options := match flag with
               | "--root" => { options with root := some value }
               | "--stdlib" => { options with stdlib := some value }
@@ -609,9 +616,10 @@ def run (options : Options) : CliM UInt32 := do
 
 /-- How one case ended. -/
 inductive Outcome where
-  | passed (detail : String)
+  /-- `limited`: only the reference and the production executor finished. -/
+  | passed (detail : String) (limited : Bool := false)
   | failed (reason : String)
-  | disagreed (reason : String) (vm target reference : Json)
+  | disagreed (reason : String) (production vm target reference : Json)
   | toolFailure (reason : String)
 
 /-- One executor's result in a line. -/
@@ -623,6 +631,9 @@ def describe (observation : Json) : String :=
         | none => "")
     | none => ""
   let cost := (member observation "cost").getD .null
+  let trap := match (member observation "limit").bind asStr? with
+    | some limit => s!" {limit}"
+    | none => trap
   let costs := ["total", "kernel"].filterMap fun key =>
     ((member cost key).bind asInt?).map (s!"{key} {·}")
   s!"{status}{trap}, stack {plainStack ((member observation "stack").getD (.arr #[]))}, cost {", ".intercalate costs}"
@@ -643,9 +654,9 @@ def programStatus (stack : Json) : Option Int := do
 
 /-- How the state a program left differs from the expected one, or `none`.
 The unread input is named as the case file names it. -/
-private def stateFailure (expected : Firth.World.State) (observed : Json) : Option String :=
+private def stateFailure (all : String) (expected : Firth.World.State) (observed : Json) : Option String :=
   (worldDifference (Firth.Agent.worldJson expected) observed).map fun (key, l, r) =>
-    s!"wrong {if key == "stdin" then "stdin_rest" else key}: expected {shortly l}, every executor left {shortly r}"
+    s!"wrong {if key == "stdin" then "stdin_rest" else key}: expected {shortly l}, {all} left {shortly r}"
 
 /-- What a program wrote before a fault, for a case that states the fault and
 no `expect_world`: shown, since nothing checks it. -/
@@ -663,40 +674,45 @@ private def uncheckedWrites (case : Cases.Case) (observed : Json) : String :=
 /-- The executors' results compared with what the case expects. -/
 def judge (case : Cases.Case) (agreement : Agreement)
     (decls : Interpreter.Decls := []) : Outcome :=
+  let all := if agreement.limit.isSome then "the reference and the production executor" else "every executor"
+  let trace := (agreement.traceComparison.map (s!", trace {·}")).getD ""
+  let stopped := (agreement.limit.map fun limit =>
+    s!" (reference and production executor agree; conformance executor and target semantics stopped at their limit of {limit.show})").getD ""
+  let costs := s!"(kernel cost {agreement.kernelCost}{trace}){stopped}"
   match case.expect, agreement.trap with
   | .stack expected, none =>
       let observed := (asArray? agreement.stack).getD []
       match initialValues expected (literalTypes decls observed) (decls := decls) with
       | .error error => .failed s!"the expected stack is not a portable stack: {error}"
       | .ok typed =>
-          if typed == observed then .passed s!"{plainStack agreement.stack} (kernel cost {agreement.kernelCost}, trace {agreement.traceComparison})"
-          else .failed s!"wrong result: expected {expected.compress}, every executor gave {plainStack agreement.stack}"
+          if typed == observed then .passed s!"{plainStack agreement.stack} {costs}"
+          else .failed s!"wrong result: expected {expected.compress}, {all} gave {plainStack agreement.stack}"
   | .stack expected, some trap =>
-      .failed s!"wrong result: expected {expected.compress}, every executor trapped with {trap}"
+      .failed s!"wrong result: expected {expected.compress}, {all} trapped with {trap}"
   | .trap expected, some trap =>
-      if trap == expected then .passed s!"every executor trapped with {trap}{uncheckedWrites case agreement.world}"
-      else .failed s!"wrong result: expected the fault {expected}, every executor trapped with {trap}"
+      if trap == expected then .passed s!"{all} trapped with {trap}{uncheckedWrites case agreement.world}{stopped}"
+      else .failed s!"wrong result: expected the fault {expected}, {all} trapped with {trap}"
   | .trap expected, none =>
-      .failed s!"wrong result: expected the fault {expected}, every executor finished with {plainStack agreement.stack}"
+      .failed s!"wrong result: expected the fault {expected}, {all} finished with {plainStack agreement.stack}"
   | .refusal code, _ => .failed s!"expected a refusal with {code}, but the program was accepted and ran"
   | .world expected status, none =>
-      match programStatus agreement.stack, stateFailure expected agreement.world with
-      | none, _ => .toolFailure s!"every executor finished the program with a stack that is not a program's: {agreement.stack.compress}"
+      match programStatus agreement.stack, stateFailure all expected agreement.world with
+      | none, _ => .toolFailure s!"{all} finished the program with a stack that is not a program's: {agreement.stack.compress}"
       | _, some reason => .failed reason
       | some observed, none =>
           if observed != status then
-            .failed s!"wrong exit status: expected {status}, every executor returned {observed}"
-          else .passed s!"stdout {shortly ((member agreement.world "stdout").getD .null)}, status {status} (kernel cost {agreement.kernelCost}, trace {agreement.traceComparison})"
+            .failed s!"wrong exit status: expected {status}, {all} returned {observed}"
+          else .passed s!"stdout {shortly ((member agreement.world "stdout").getD .null)}, status {status} {costs}"
   | .world .., some trap =>
-      .failed s!"wrong result: expected the program to finish, every executor trapped with {trap}"
+      .failed s!"wrong result: expected the program to finish, {all} trapped with {trap}"
   | .trapWorld code expected, some trap =>
       if trap != code then
-        .failed s!"wrong result: expected the fault {code}, every executor trapped with {trap}"
-      else match stateFailure expected agreement.world with
+        .failed s!"wrong result: expected the fault {code}, {all} trapped with {trap}"
+      else match stateFailure all expected agreement.world with
         | some reason => .failed reason
-        | none => .passed s!"every executor trapped with {trap}, stdout {shortly ((member agreement.world "stdout").getD .null)}"
+        | none => .passed s!"{all} trapped with {trap}, stdout {shortly ((member agreement.world "stdout").getD .null)}{stopped}"
   | .trapWorld code _, none =>
-      .failed s!"wrong result: expected the fault {code}, every executor finished with {plainStack agreement.stack}"
+      .failed s!"wrong result: expected the fault {code}, {all} finished with {plainStack agreement.stack}"
 
 /-- The diagnostic codes of a refusal. -/
 def refusalCodes (elaboration : Json) (compiled : Option Json) : List String :=
@@ -712,8 +728,9 @@ structure Cache where
   elaborated : List (String × Json) := []
   compiled : List ((String × String) × Json) := []
 
-/-- Runs the three executors on one case that compiled, and judges it. -/
-def runExecutors (vm : String) (compiled elaboration : Json) (case : Cases.Case) : IO Outcome := do
+/-- Runs the four executors on one case that compiled, and judges it. With
+`trace`, three of them are compared step by step too. -/
+def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (case : Cases.Case) : IO Outcome := do
   let invalid : Option String := match case.world, takesWorld elaboration case.entry with
     | some _, false => some s!"`{case.entry}` does not take the World, so the case needs a `stack`, not a `world`"
     | none, true => some s!"`{case.entry}` takes the World, so the case needs a `world`, not a `stack`"
@@ -729,20 +746,32 @@ def runExecutors (vm : String) (compiled elaboration : Json) (case : Cases.Case)
   let decls ← IO.ofExcept (declaredTypes elaboration)
   let world := case.world.map Firth.Agent.worldJson
   let dictionary ← checkedDictionary elaboration
-  let request := vmRequest compiled stack case.fuel "case" world
+  -- The conformance executor and the target semantics take no larger budget.
+  let request := vmRequest compiled stack (min case.fuel maxFuel) "case" world trace
   if request.utf8ByteSize > maxRequestBytes then
     return .toolFailure s!"the request to the VM is {request.utf8ByteSize} bytes, and it reads at most {maxRequestBytes}: the program and the case's input together are too large"
+  let production ← runVm vm (vmProductionRequest compiled stack case.fuel "case" world) "case"
+  expectProductionRun production world.isSome decls
   let vmObservation ← runVm vm request "case"
-  expectRun "vm-run" vmObservation world.isSome decls
+  expectRun "vm-run" vmObservation world.isSome decls trace
   let target ← runTarget request "case"
   expectRun "target-run" target world.isSome decls
-  let reference ← runReference dictionary case.entry stack case.fuel "case" world decls
-  expectRun "reference-run" reference world.isSome decls
-  match classify vmObservation target reference case.name case.fuel world.isSome decls with
-  | .unsupported reason => return .toolFailure reason
-  | .disagreed reason => return .disagreed reason vmObservation target reference
-  | .exhausted reason => return .failed reason
-  | .agreed agreement => return judge case agreement decls
+  let reference ← runReference dictionary case.entry stack case.fuel "case" world decls trace
+  expectRun "reference-run" reference world.isSome decls trace
+  let outcome (verdict : Verdict) (judged : Agreement → Outcome) : Outcome := match verdict with
+    | .unsupported reason => .toolFailure reason
+    | .disagreed reason => .disagreed reason production vmObservation target reference
+    | .exhausted reason => .failed reason
+    | .agreed agreement => judged agreement
+  return outcome (decide vmObservation target production reference case.name case.fuel world.isSome decls)
+    fun agreement =>
+      if !trace then match judge case agreement decls with
+        | .passed detail _ => .passed detail agreement.limit.isSome
+        | outcome => outcome
+      else match agreement.limit with
+        | some limit => .failed s!"--trace compares every step, and the conformance executor and the target semantics stopped at their limit of {limit.show}; without --trace the reference and the production executor judge this case"
+        | none => outcome (classify vmObservation target reference case.name case.fuel world.isSome decls)
+            fun agreement => judge case agreement decls
 
 /-- Runs a step, an exception of it becoming its message. -/
 private def attempt {α : Type} (step : IO α) : StateT Cache IO (Except String α) := do
@@ -750,8 +779,8 @@ private def attempt {α : Type} (step : IO α) : StateT Cache IO (Except String 
   | .ok value => pure (.ok value)
   | .error error => pure (.error (toString error))
 
-/-- Runs one case on the three executors. -/
-def runCase (vm root : String) (stdlib : Option String) (case : Cases.Case) : StateT Cache IO Outcome := do
+/-- Runs one case on the four executors. -/
+def runCase (vm root : String) (stdlib : Option String) (trace : Bool) (case : Cases.Case) : StateT Cache IO Outcome := do
   let cache ← get
   -- A step that throws is a tool failure of this case. The steps before it
   -- that succeeded stay cached, so a later case runs the same text of the
@@ -795,7 +824,7 @@ def runCase (vm root : String) (stdlib : Option String) (case : Cases.Case) : St
     return refused (refusalCodes elaboration (some compiled))
   if let .refusal code := case.expect then
     return .failed s!"expected a refusal with {code}, but the program was accepted"
-  match ← attempt (runExecutors vm compiled elaboration case) with
+  match ← attempt (runExecutors vm trace compiled elaboration case) with
   | .error error => return .toolFailure error
   | .ok outcome => return outcome
 
@@ -859,25 +888,29 @@ def test (options : Options) : CliM UInt32 := do
   let mut failed := 0
   let mut disagreed := 0
   let mut tools := 0
+  let mut stopped := 0
   for case in suite.cases do
-    let (outcome, next) ← match ← ((runCase vm root options.stdlib case).run cache).toBaseIO with
+    let (outcome, next) ← match ← ((runCase vm root options.stdlib options.trace case).run cache).toBaseIO with
       | .ok result => pure result
       | .error error => pure (Outcome.toolFailure (toString error), cache)
     cache := next
     match outcome with
-    | .passed detail =>
+    | .passed detail limited =>
         passed := passed + 1
+        if limited then stopped := stopped + 1
         say s!"ok    {printableLine case.name}: {printableLine detail}"
     | .failed reason =>
         failed := failed + 1
         say s!"FAIL  {printableLine case.name}: {printableLine reason}"
-    | .disagreed reason vmObservation target reference =>
+    | .disagreed reason production vmObservation target reference =>
         disagreed := disagreed + 1
-        say s!"DIFF  {printableLine case.name}: the executors disagree: {printableLine reason}\n        VM:              {printableLine (describe vmObservation)}\n        target model:    {printableLine (describe target)}\n        reference:       {printableLine (describe reference)}"
+        say s!"DIFF  {printableLine case.name}: the executors disagree: {printableLine reason}\n        production:      {printableLine (describe production)}\n        conformance:     {printableLine (describe vmObservation)}\n        target model:    {printableLine (describe target)}\n        reference:       {printableLine (describe reference)}"
     | .toolFailure reason =>
         tools := tools + 1
         say s!"ERROR {printableLine case.name}: tool failure: {printableLine reason}"
-  say s!"{Render.count suite.cases.length "case"}: {passed} passed, {failed} failed, {disagreed} disagreed, {Render.count tools "tool failure"}"
+  let beyond := if stopped == 0 then "" else
+    s!"; {stopped} passed on the reference and the production executor alone, past a limit of the other two"
+  say s!"{Render.count suite.cases.length "case"}: {passed} passed, {failed} failed, {disagreed} disagreed, {Render.count tools "tool failure"}{beyond}"
   return if tools > 0 then exitToolFailure else if disagreed > 0 then exitDisagreed
     else if failed > 0 then exitCaseFailed else exitOk
 
@@ -894,7 +927,7 @@ def dispatch : List String → CliM UInt32
         | "check" => ["--root", "--stdlib", "--json"]
         | "run" => ["--root", "--stdlib", "--entry", "--stack", "--fuel", "--vm", "--"]
         | "build" => ["--root", "--stdlib", "--entry", "-o", "--vm"]
-        | "test" => ["--root", "--stdlib", "--vm"]
+        | "test" => ["--root", "--stdlib", "--vm", "--trace"]
         | _ => []
       if allowed.isEmpty then stop exitUsage s!"unknown command `{command}`; see `firth help`"
       let options ← match parseOptions allowed rest {} with

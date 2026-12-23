@@ -571,10 +571,11 @@ def runBuilt (vm path : String) (fuel : Option Nat) (args : List ByteArray) (reb
 /-- The largest request the VM reads (`MAX_INPUT_BYTES`). -/
 def maxRequestBytes : Nat := 1024 * 1024
 
-/-- The `firth.vm-run.v2` request, which the target semantics also takes. -/
+/-- The `firth.vm-run.v2` request for the conformance executor, which the target
+semantics also takes. Without `trace` the answer has none. -/
 def vmRequest (compiled : Json) (stack : List Json) (fuel : Nat) (requestId : String)
-    (world : Option Json := none) : String :=
-  (Json.mkObj ((world.map (("world", ·))).toList ++ [("request_id", .str requestId),
+    (world : Option Json := none) (trace : Bool := true) : String :=
+  (Json.mkObj ((world.map (("world", ·))).toList ++ (if trace then [] else [("trace", .bool false)]) ++ [("request_id", .str requestId),
     ("target_program", (member compiled "target_program").getD .null),
     ("initial_stack", .arr stack.toArray),
     ("image", Json.mkObj [("image_version", (imageFormatVersion : Json)),
@@ -585,20 +586,20 @@ def vmRequest (compiled : Json) (stack : List Json) (fuel : Nat) (requestId : St
 (`target-spec.md`, "Production executor"), which `firth run` uses: no trace
 and no frames, so its answer does not grow with the number of steps. `steps` is its step
 limit; the request carries no `fuel`. -/
-def vmProductionRequest (compiled : Json) (stack : List Json) (steps : Nat) (requestId : String) :
-    String :=
-  (Json.mkObj [("request_id", .str requestId), ("executor", .str "production"),
+def vmProductionRequest (compiled : Json) (stack : List Json) (steps : Nat) (requestId : String)
+    (world : Option Json := none) : String :=
+  (Json.mkObj ((world.map (("world", ·))).toList ++ [("request_id", .str requestId), ("executor", .str "production"),
     ("target_program", (member compiled "target_program").getD .null),
     ("initial_stack", .arr stack.toArray),
     ("image", Json.mkObj [("image_version", (imageFormatVersion : Json)),
       ("gamma_version", (targetGammaVersion : Json))]),
     ("gamma_version", .str gammaVersion),
-    ("limits", Json.mkObj [("steps", (steps : Json))])]).compress
+    ("limits", Json.mkObj [("steps", (steps : Json))])])).compress
 
 /-- The members of a production response, as the spec lists them. -/
 def productionMembers : List String :=
   ["request_id", "executor", "status", "stack", "cost", "trap", "trap_subcode", "location",
-    "limit", "world_observation", "verification"]
+    "fault_kernel_cost", "limit", "world_observation", "verification"]
 
 /-- Checks a production response's shape before `run` uses it: exactly the
 spec's members, `executor` `production`, a `stack` array, a `cost` with
@@ -607,7 +608,8 @@ that go with it. `success`: `trap`, `trap_subcode`, `limit` and `location`
 null. `trap`: a fault name in `trap`, `limit` null, and `location` null or
 the faulting instruction's `word`, `pc` and `image_version`. `limit`: one of
 `step-limit`, `frame-limit`, `stack-limit` in `limit`, and `trap`,
-`trap_subcode` and `location` null. `verification` must be an object whose
+`trap_subcode` and `location` null. `fault_kernel_cost` is a part of the kernel
+cost for a trap, and null otherwise. `verification` must be an object whose
 `schema` is `firth.vm-verification.v1`; it is the VM's own statement of its
 admission check, not authenticated evidence. -/
 def expectProduction (observation : Json) : IO Unit := do
@@ -633,6 +635,11 @@ def expectProduction (observation : Json) : IO Unit := do
   if !(hasExactly cost ["steps", "total", "kernel"] && ["steps", "total", "kernel"].all (counted cost)) then
     toolError s!"{label}: `cost` must hold non-negative integers `steps`, `total` and `kernel`"
   let isNull (key : String) : Bool := member observation key == some .null
+  let fault := (member observation "fault_kernel_cost").bind asInt?
+  let kernel := ((member cost "kernel").bind asInt?).getD 0
+  if !(if member observation "status" == some (.str "trap") then fault.any (fun n => 0 ≤ n && n ≤ kernel)
+      else isNull "fault_kernel_cost") then
+    toolError s!"{label}: `fault_kernel_cost` must be a part of the kernel cost for a trap, and null otherwise"
   match member observation "status" with
   | some (.str "success") =>
       if !(["trap", "trap_subcode", "limit", "location"].all isNull) then
@@ -839,13 +846,14 @@ the `world` on its starting stack, and shows its state on the final one; the
 answer returned here has the marker there, as the other executors' do, since
 the state is in `world_observation` too. -/
 def runReference (dictionary : Json) (entry : String) (stack : List Json) (fuel : Nat)
-    (requestId : String) (world : Option Json := none) (decls : Interpreter.Decls := []) :
-    IO Json := do
+    (requestId : String) (world : Option Json := none) (decls : Interpreter.Decls := [])
+    (trace : Bool := true) : IO Json := do
   let marker := Json.mkObj [("kind", .str "world")]
   let stack := (world.map (marker.setObjVal! "state" ·)).toList ++ stack
   let some word := member dictionary entry | toolError s!"entry: unknown checked word {entry}"
   let kernel := word.setObjVal! "gamma_version" (.str gammaVersion)
-  let request := Json.mkObj (Firth.Agent.typesMember decls ++ [("request_id", .str requestId), ("checked_kernel", kernel),
+  let request := Json.mkObj (Firth.Agent.typesMember decls ++
+    (if trace then [] else [("trace", .bool false)]) ++ [("request_id", .str requestId), ("checked_kernel", kernel),
     ("initial_stack", .arr stack.toArray), ("dictionary", dictionary),
     ("gamma_version", .str gammaVersion), ("fuel", (fuel : Json))])
   let observation ← runAdapter "reference-run" requestId (Firth.ReferenceRun.runRequest request.compress)
@@ -970,11 +978,27 @@ def writeProgramFile (path : System.FilePath) (found : Output) (bytes : ByteArra
     try IO.FS.removeFile part catch _ => pure ()
     throw error
 
+/-- The form of a world observation. What it holds is for the comparison. -/
+private def expectStates (label : String) (world : Json) : IO Unit := do
+  if !(hasExactly world ["states"] && ((member world "states").bind asArray?).isSome) then
+    toolError s!"{label}: the `world_observation` is not an object holding a `states` array"
+
+/-- Checks a production answer that is to be compared: its shape
+(`expectProduction`), the values on its stack and its world observation. -/
+def expectProductionRun (observation : Json) (worlds : Bool := false)
+    (decls : Interpreter.Decls := []) : IO Unit := do
+  expectProduction observation
+  let label := "vm-run (production)"
+  if let .error error := validateTerminalStack ((member observation "stack").getD .null) label worlds decls then
+    toolError error
+  expectStates label ((member observation "world_observation").getD .null)
+
 /-- The status every executor must answer with: a run finished or trapped,
 with a `stack` array, `trap` null on success and a fault name on a trap, and
-the other members the comparison reads. -/
+the other members the comparison reads. `trace` says whether a trace was asked
+for. -/
 def expectRun (label : String) (observation : Json) (worlds : Bool := false)
-    (decls : Interpreter.Decls := []) : IO Unit := do
+    (decls : Interpreter.Decls := []) (trace : Bool := true) : IO Unit := do
   match member observation "status" with
   | some (.str "success") | some (.str "trap") => pure ()
   | some (.str "unsupported") => if label == "target-run" then return else
@@ -996,7 +1020,9 @@ def expectRun (label : String) (observation : Json) (worlds : Bool := false)
   -- array; from all three a `world_observation`; from the VM and the target semantics a
   -- `trap_subcode`; and the `cost` members each reports, as non-negative
   -- integers.
-  let traced := label != "target-run"
+  let traced := trace && label != "target-run"
+  if !trace && label != "target-run" && member observation "trace" != some .null then
+    toolError s!"{label}: the answer has a `trace`, and none was asked for"
   if traced && !((member observation "trace").getD .null matches .arr _) then
     toolError s!"{label}: the answer has no `trace` array"
   -- Each trace event's members and charges, as `compare` reads them.
@@ -1010,8 +1036,11 @@ def expectRun (label : String) (observation : Json) (worlds : Bool := false)
   -- The world observation's form, `states` from all three. What it holds is
   -- for the comparison.
   let world := (member observation "world_observation").getD .null
-  if !(hasExactly world ["states"] && ((member world "states").bind asArray?).isSome) then
-    toolError s!"{label}: the `world_observation` is not an object holding a `states` array"
+  expectStates label world
+  if label == "target-run" && !((member observation "live_frames").bind asInt?).any (0 ≤ ·) then
+    toolError s!"{label}: the answer has no `live_frames`"
+  if label == "vm-run" && !((member observation "frames").getD .null matches .arr _) then
+    toolError s!"{label}: the answer has no `frames` array"
   if label != "reference-run" then
     match member observation "trap_subcode" with
     | some (.str _) | some .null => pure ()
