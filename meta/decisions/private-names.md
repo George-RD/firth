@@ -102,6 +102,10 @@ for the messages of `firth check`, `run` and `test` and for the words and
 warnings of `check --json`, and `firth_run.py check` names words and warnings
 so too. A file that does not parse has no marked names, and what a report
 quotes of it is left as it is.
+One thing still has the kernel's name: the place of a fault under `firth run`,
+and of a disagreement under `firth test --trace`, is the compiled word, with
+the file's mark where it is private, as in `helper_x2e_x2emid@1`
+(`todo.program-fault-location`).
 `firth.name.not-exported` gives the written name and the file, as before.
 
 `--entry`, a test case's `entry` and an instance asked for by name take a name
