@@ -63,14 +63,16 @@ def cost_bound(n: int) -> int:
     return 165 + 202 * n + 163 * n * (n - 1) // 2
 
 
-def proved_images(records: dict[str, Any]) -> list[tuple[str, str, dict[str, str]]]:
+def proved_images(records: dict[str, Any]) -> list[tuple[str, str, dict[str, str], list[Any]]]:
     """The images the allocator's proof records name: for each record of
-    `ENTRY` with a target theorem, that theorem, its entry's target name and
-    each word's target name with its body digest (`src/proofs/records.json`,
+    `ENTRY` with a target theorem, that theorem, its entry's target name,
+    each word's target name with its body digest, and the types the program
+    declares (`src/proofs/records.json`,
     written by `firthProofRecords`, which recomputes every digest by lowering
     the exported program)."""
     return [(record["target_theorem"], record["target"]["entry"],
-             {row["target_word"]: row["body_digest"] for row in record["target"]["image"]})
+             {row["target_word"]: row["body_digest"] for row in record["target"]["image"]},
+             record["types"])
             for record in records["records"]
             if record["export"] == EXPORT and record["word"] == ENTRY and "target" in record]
 
@@ -83,6 +85,11 @@ def unrecorded_targets(records: dict[str, Any]) -> list[str]:
             and "target_theorem" in record and "target" not in record]
 
 
+def by_name(types: list[Any]) -> list[Any]:
+    """Declarations in the order of their names: their order has no meaning."""
+    return sorted(types, key=lambda decl: decl["name"])
+
+
 def check_image(observation: dict[str, Any], records: dict[str, Any]) -> list[str]:
     """Why the image the VM ran is not the one every target theorem of the
     allocator's records is about, or nothing. That theorem holds of any image
@@ -91,14 +98,16 @@ def check_image(observation: dict[str, Any], records: dict[str, Any]) -> list[st
     src/compiler/Firth/ContractTarget.lean). Here that code is identified by
     its body digest, which the VM recomputes from the code it decoded and
     refuses to load on a mismatch. A miscompile that changes any word's code,
-    even one that runs the same, changes its digest and fails here."""
+    even one that runs the same, changes its digest and fails here. The theorem
+    is about the declared types of the program too, which no body digest covers
+    (`dec.proofs-over-declared-types`), so the image must carry those types."""
     missing = unrecorded_targets(records)
     if missing:
         return [f"the record of {theorem} carries no target image" for theorem in missing]
     images = proved_images(records)
     if not images:
         return [f"no proof record of {ENTRY} names a target theorem"]
-    found = {theorem for theorem, _, _ in images}
+    found = {theorem for theorem, _, _, _ in images}
     if found != TARGET_THEOREMS:
         return [f"the records name target theorems {sorted(found)}, "
                 f"expected {sorted(TARGET_THEOREMS)}"]
@@ -107,13 +116,16 @@ def check_image(observation: dict[str, Any], records: dict[str, Any]) -> list[st
         return [f"the image publishes a name twice: {names}"]
     ran = {word["name"]: word["body_digest"] for word in observation["image"]}
     problems = []
-    for theorem, entry, words in images:
+    ran_types = by_name(observation["types"])
+    for theorem, entry, words, types in images:
         if observation["target_entry"] != entry:
             problems.append(f"the VM ran entry {observation['target_entry']}, "
                             f"not {entry} as {theorem} states")
         if ran != words:
             changed = sorted(name for name in set(ran) | set(words) if ran.get(name) != words.get(name))
             problems.append(f"the image differs from the one {theorem} is about at {changed}")
+        if ran_types != by_name(types):
+            problems.append(f"the image declares other types than {theorem} is about")
     return problems
 
 

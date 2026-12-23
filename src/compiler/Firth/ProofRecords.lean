@@ -1,6 +1,8 @@
 import Lean
 import compiler.Firth.ContractTarget
 import compiler.Firth.Digest
+import agent.Firth.Agent.DataJson
+import elaborator.Firth.KernelTypes
 import exports.All
 import Firth.ProgramLogic
 
@@ -25,24 +27,33 @@ and refuses the whole run unless, for every contract:
   `Quot.sound`. `sorryAx`, `Lean.ofReduceBool` (what compiled-evaluation proofs use),
   `Lean.trustCompiler` and every other constant declared without a proof are
   refused;
-* `gamma` is `int64Gamma`, `costs` is a `CostTable`, the
-  contract is a `WordContract`, and the export and word exist;
-* Lean's definitional equality (`isDefEq`) says the theorem's statement is that
-  statement. A statement with an extra hypothesis, a disjunction, another
-  registry or another dictionary is a different proposition and is refused.
+* `gamma` is the export's own registry: `<export>.gamma`, the `standardGamma`
+  of the types the program declares, or `int64Gamma` when it declares none
+  (`dec.proofs-over-declared-types`). Another export's registry is refused by
+  its name, even when it is equal;
+* `costs` is a `CostTable`, the contract is a `WordContract`, the export and
+  word exist, and the export's declarations are well formed (`Decls.fault?`);
+* the theorem's statement is that statement, as Lean compares them without
+  unfolding a definition (`isDefEq` at reducible transparency). A statement
+  with an extra hypothesis, a disjunction, another registry or another
+  dictionary is a different proposition and is refused. So is one that names
+  another word whose body happens to be the same, as two instances of a generic
+  word can have.
 
 A contract may also name a target theorem (`target_theorem`, `target_module`),
 which carries the contract to the target semantics. The audit accepts it only
-under `int64Gamma` and the default costs, with the same checks on its module,
-kind and axioms, and only when its statement is definitionally
+under the default costs, with the same checks on its module, kind, axioms and
+statement, which has to be
 
-    TargetHolds contract (exportPrograms <export>.words) "<word>"
+    TargetHolds contract (exportPrograms <export>.words) "<word>" <export>.types
+
+(with no last argument for an export that declares no types)
 
 (`compiler/Firth/ContractTarget.lean`). The record then names the image that
 statement is about: each exported word, the target name `nameMapOf` gives it
 and its `body_digest`, which the audit recomputes from the exported program
 with `Lowering.bodyDigest` and refuses if it differs from the export's. A gate
-compares that list with the image it hands the VM
+compares that list, and the record's `types`, with the image it hands the VM
 (`examples/inventory/run_cases.py`). A refused target refuses the whole
 contract.
 
@@ -52,9 +63,12 @@ theorem that assumes one is not of the admitted shape.
 
 A record covers the named word and every exported word it calls, directly or
 through quotations, closed under calls. Each covered word is recorded with its
-body digest and erased type. The registry and the cost table are recorded with
+body digest and erased type. A body names a declared type but does not say what
+its declaration is, so the record holds the program's declarations too, all of
+them, with the digest of their encoding in the image. For an instance of a
+generic word it says which word, types and usages the instance is of. The registry and the cost table are recorded with
 the digest of their definitions and every definition of this repository
-they rest on. The contract's arguments, precondition, stacks and bounds are printed into
+they rest on. The contract's arguments, precondition, stacks, bounds and property are printed into
 the record, so a reader sees every assumption. The record's evidence id is the
 SHA-256 of its canonical text.
 
@@ -76,13 +90,6 @@ open Lean Meta
 that Lean's own standard library and every `simp`, `omega` or `decide` proof
 use. -/
 def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
-
-/-- The registries a contract may run under: `int64Gamma`, the one the
-reference runner executes under (`dec.int64-arithmetic`). Any other `Gamma`
-could give a primitive another meaning: one that computes on unbounded
-integers could certify a result the runner and the VM refuse as an
-overflow. -/
-def allowedGammas : List Name := [``Firth.Logic.int64Gamma]
 
 structure Contract where
   theoremName : Name
@@ -115,6 +122,7 @@ structure Statement where
   pre : String
   input : String
   output : String
+  property : String
   steps : String
   cost : String
 
@@ -138,6 +146,7 @@ structure ProofRecord where
   axioms : List Name
   gamma : Binding
   costTable : Binding
+  types : Firth.Interpreter.Decls
   covers : List Covered
   target : Option TargetRecord := none
 
@@ -226,40 +235,36 @@ where
     | .push (.quotation body _) => callees body
     | _ => []
 
-/-- Whether a kernel program names a declared type: in a primitive's key, or by
-a value it pushes, at any depth. -/
-partial def usesDeclaredType : Firth.Interpreter.Program → Bool
-  | .empty => false
-  | .cons atom rest => atomUses atom || usesDeclaredType rest
-where
-  atomUses : Firth.Interpreter.Atom → Bool
-    | .prim key => keyUses key
-    | .lit value | .push (.literal value) => value.dataType.namesType
-    | .quotation body | .push (.quotation body _) => usesDeclaredType body
-    | _ => false
-  keyUses : Firth.Interpreter.PrimKey → Bool
-    | .eq type | .seq _ type => type.namesType
-    | .node .. | .caseOf _ => true
-    | _ => false
-
 private def moduleBase (module : String) : Name :=
   (module.splitOn ".").foldl Name.str `Firth.Exports
 
 /-- The form of `Firth.Exports.all`. -/
-abbrev Exports := List (String × String × List (String × Firth.Interpreter.Program × String × String))
+abbrev Exports := List (String × String × Firth.Interpreter.Decls ×
+  List (String × Firth.Interpreter.Program × String × String))
+
+/-- An export's source, types and words. It is refused when its declarations are
+not well formed: the elaborator exports none such, and no image holds them. -/
+def findExport (exportModule : String) (all : Exports := Firth.Exports.all) : Except String
+    (String × Firth.Interpreter.Decls × List (String × Firth.Interpreter.Program × String × String)) := do
+  let some (_, found) := all.find? (·.1 == exportModule) | err s!"no export module {exportModule}"
+  if let some fault := found.2.1.fault? then
+    err s!"the declarations of {exportModule} are not well formed: {fault}"
+  pure found
+
+/-- The registry a contract about a word of this export has to name: the
+`standardGamma` of the types the program declares, which is `int64Gamma` when it
+declares none. The reference runner executes under no other. One that computed
+on unbounded integers could certify a result the runner and the VM refuse as an
+overflow (`dec.int64-arithmetic`), and one with other declarations could be
+about a field the program does not mean. -/
+def registryOf (exportModule : String) (types : Firth.Interpreter.Decls) : Name :=
+  if types.isEmpty then ``Firth.Logic.int64Gamma else Name.str (moduleBase exportModule) "gamma"
 
 /-- The named word of an export and every exported word it calls, closed under
-calls, in declaration order.
-
-It is refused when one of them names a declared type. A record holds the body
-digests of the words it covers, and a body names a type but does not say what
-the declaration is: with two fields of one type exchanged, the digest is the
-same and the word means something else. Until a digest covers the declarations a
-word reaches, no record is written for such a word (`dec.declared-data`). -/
+calls, in declaration order. -/
 def coveredWords (exportModule word : String) (all : Exports := Firth.Exports.all) :
     Except String (List Covered) := do
-  let some (_, source, words) := all.find? (·.1 == exportModule)
-    | err s!"no export module {exportModule}"
+  let (source, _, words) ← findExport exportModule all
   unless words.any (·.1 == word) do err s!"{exportModule} exports no word {word}"
   let mut pending := [word]
   let mut reached : List String := []
@@ -272,48 +277,48 @@ def coveredWords (exportModule word : String) (all : Exports := Firth.Exports.al
           reached := reached ++ [next]
           if let some (_, program, _, _) := words.find? (·.1 == next) then
             pending := pending ++ (callees program).filter fun callee => words.any (·.1 == callee)
-  for (name, program, _, erasedType) in words do
-    if reached.contains name && (usesDeclaredType program || erasedType.contains '@') then
-      err s!"{name} uses a declared type, whose declaration no body digest covers"
   pure <| words.filterMap fun (name, _, bodyDigest, erasedType) =>
     if reached.contains name then
       some { module := exportModule, source, word := name, bodyDigest, erasedType }
     else none
+
+/-- The digest of a program's declarations as its image encodes them. -/
+def typesDigest (types : Firth.Interpreter.Decls) : String :=
+  Digest.toHex (Digest.sha256 (Target.canonicalTypes types))
 
 section DeclaredTypes
 open Firth.Interpreter
 
 private def body (atoms : List Atom) : Program := atoms.foldr .cons .empty
 
-private def planted : Exports :=
-  let words : List (String × List Atom × String) :=
-    [("price", [.prim (.node (.get 0) "Item" 0)], "(@Item--Int)"),
-     ("total", [.word "price", .lit (.int 1), .prim (.int .add)], "(@Item--Int)"),
-     ("later", [.quotation (body [.lit (.seq (.named "Item") []), .drop]), .drop], "(--)"),
-     ("pushed", [.push (.quotation (body [.prim (.eq (.seq (.named "Item")))]) .many), .drop], "(--)"),
-     ("passed", [], "(@Item--@Item)"),
-     ("plain", [.lit (.int 1), .prim (.seq .empty (.seq .text)), .drop], "(--Int)")]
-  [("Planted", "planted.firth", words.map fun (name, atoms, type) => (name, body atoms, name, type))]
-
-private def coveredNames (word : String) : Except String (List String) :=
-  (coveredWords "Planted" word planted).map (·.map (·.word))
-
-/- A word that uses a declared type is refused, and so is one that only calls
-it, whether the type is in a key, a literal, a quotation or the word's type. -/
-#guard ["price", "total", "later", "pushed", "passed"].all fun word =>
-  match coveredNames word with
-  | .error message => message.contains "uses a declared type"
-  | .ok _ => false
-#guard (coveredNames "plain").toOption == some ["plain"]
-
-/- Why: two declarations that differ only in the order of two fields give
-`price` one digest, and `price` reads another field. -/
 private def item (first second : String) : Decls :=
   [{ name := "Item", cases := [{ name := "pack", fields := [(first, .int), (second, .int)] }] }]
+
+private def planted (types : Decls) : Exports :=
+  let words : List (String × List Atom) :=
+    [("price", [.prim (.node (.get 0) "Item" 0)]),
+     ("total", [.word "price", .lit (.int 1), .prim (.int .add)]),
+     ("later", [.quotation (body [.word "price"]), .drop])]
+  [("Planted", "planted.firth", types, words.map fun (name, atoms) => (name, body atoms, name, ""))]
+
+private def coveredNames (word : String) : Option (List String) :=
+  ((coveredWords "Planted" word (planted (item "price" "count"))).map (·.map (·.word))).toOption
+
+#guard coveredNames "total" == some ["price", "total"]
+#guard coveredNames "later" == some ["price", "later"]
+
+/- Why a record holds the declarations: two that differ only in the order of two
+fields give `price` one digest, and `price` reads another field. -/
 #guard
-  let digest (decls : Decls) := (Lowering.bodyDigest ["price"] "price"
-    (body [.prim (.node (.get 0) "Item" 0)]) decls).toOption.map Digest.toHex
+  let digest (types : Decls) := (Lowering.bodyDigest ["price"] "price"
+    (body [.prim (.node (.get 0) "Item" 0)]) types).toOption.map Digest.toHex
   (digest (item "price" "count")).isSome && digest (item "price" "count") == digest (item "count" "price")
+#guard typesDigest (item "price" "count") != typesDigest (item "count" "price")
+
+/- An export whose declarations are not well formed has no record. -/
+#guard match coveredWords "Planted" "price" (planted (item "price" "price")) with
+  | .error message => message.contains "the declarations of Planted are not well formed"
+  | .ok _ => false
 
 end DeclaredTypes
 
@@ -397,11 +402,20 @@ private def constOfType (name : Name) (type : Name) (what : String) : MetaM Expr
 private def pp (e : Expr) : MetaM String := do
   pure (toString (← ppExpr (← instantiateMVars e)))
 
-/-- The statement the audit admits for `contract`, checked against the
-theorem's own type, and the contract's fields as printed. -/
-def statementOf (contract : Contract) (theoremType : Expr) : MetaM (Expr × Statement) := do
-  unless allowedGammas.contains contract.gamma do
-    throwError "{contract.gamma} is not a reference registry (int64Gamma)"
+/-- Whether a theorem states `expected`. No definition is unfolded to find out,
+so one about another export's word or registry is refused even where the two are
+equal: a claim about `first[Text]` cannot rest on a proof about `first[Int]`. -/
+private def states (theoremType expected : Expr) : MetaM Bool :=
+  withReducible (isDefEq theoremType expected)
+
+/-- The statement the audit admits for `contract`, about an export with these
+`types`, checked against the theorem's own type, and the contract's fields as
+printed. -/
+def statementOf (contract : Contract) (types : Firth.Interpreter.Decls) (theoremType : Expr) :
+    MetaM (Expr × Statement) := do
+  let registry := registryOf contract.exportModule types
+  unless contract.gamma == registry do
+    throwError "{contract.gamma} is not the registry of {contract.exportModule} ({registry})"
   let gamma ← constOfType contract.gamma ``Firth.Interpreter.Gamma "registry"
   let costs ← constOfType contract.costs ``Firth.Interpreter.CostTable "cost table"
   let wordContract ← constOfType contract.contract ``Firth.Logic.WordContract "contract"
@@ -412,32 +426,36 @@ def statementOf (contract : Contract) (theoremType : Expr) : MetaM (Expr × Stat
     ``Firth.Interpreter.Program "body"
   let expected := mkAppN (mkConst ``Firth.Logic.WordContract.Holds)
     #[wordContract, gamma, dictionary, costs, body]
-  unless ← withTransparency .default (isDefEq theoremType expected) do
+  unless ← states theoremType expected do
     throwError "its statement is not {← ppExpr expected}"
   -- The fields as written in the contract's definition.
   let some value ← unfoldDefinition? wordContract
     | throwError "contract {contract.contract}: cannot unfold its definition"
   let value ← whnfCore value
-  unless value.isAppOfArity ``Firth.Logic.WordContract.mk 7 do
+  unless value.isAppOfArity ``Firth.Logic.WordContract.mk 9 do
     throwError "contract {contract.contract}: not a structure instance"
-  let fields ← value.getAppArgs.toList.take 6 |>.mapM pp
-  let [args, pre, input, output, steps, cost] := fields
+  let [args, pre, input, output, steps, cost, _, property, _] := value.getAppArgs.toList
     | throwError "contract {contract.contract}: unexpected fields"
-  let statement : Statement := { args, pre, input, output, steps, cost }
+  let statement : Statement :=
+    { args := ← pp args, pre := ← pp pre, input := ← pp input, output := ← pp output,
+      property := ← pp property, steps := ← pp steps, cost := ← pp cost }
   pure (expected, statement)
 
 /-- The statement the audit admits for a contract's target theorem, checked
-against that theorem's own type. -/
-def targetStatementOf (contract : Contract) (theoremType : Expr) : MetaM Expr := do
-  unless contract.gamma == ``Firth.Logic.int64Gamma && contract.costs == ``Firth.Interpreter.defaultCosts do
-    throwError "a target theorem needs the contract under int64Gamma and defaultCosts"
+against that theorem's own type. The contract's registry has been checked. -/
+def targetStatementOf (contract : Contract) (types : Firth.Interpreter.Decls) (theoremType : Expr) :
+    MetaM Expr := do
+  unless contract.costs == ``Firth.Interpreter.defaultCosts do
+    throwError "a target theorem needs the contract under defaultCosts"
   let base := moduleBase contract.exportModule
   let expected := mkAppN (mkConst ``Firth.Compiler.ContractTarget.TargetHolds)
     #[mkConst contract.contract,
       mkApp (mkConst ``Firth.Compiler.ContractTarget.exportPrograms) (mkConst (Name.str base "words")),
-      toExpr contract.word]
+      toExpr contract.word,
+      if types.isEmpty then mkApp (mkConst ``List.nil [0]) (mkConst ``Firth.Interpreter.TypeDecl)
+      else mkConst (Name.str base "types")]
   check expected
-  unless ← withTransparency .default (isDefEq theoremType expected) do
+  unless ← states theoremType expected do
     throwError "its target statement is not {← ppExpr expected}"
   pure expected
 
@@ -445,8 +463,7 @@ def targetStatementOf (contract : Contract) (theoremType : Expr) : MetaM Expr :=
 name `nameMapOf` gives it, and the `body_digest` of its lowered body, which must
 be the one the export records. -/
 def targetImage (exportModule word : String) : Except String (String × List ImageRow) := do
-  let some (_, _, words) := Firth.Exports.all.find? (·.1 == exportModule)
-    | err s!"no export module {exportModule}"
+  let (_, types, words) ← findExport exportModule
   let names := words.map (·.1)
   let mapping ← match Firth.Compiler.Lowering.nameMapOf names with
     | .ok mapping => pure mapping
@@ -454,7 +471,7 @@ def targetImage (exportModule word : String) : Except String (String × List Ima
   let rows ← words.mapM fun (name, program, digest, _) => do
     let some (_, targetWord) := mapping.find? (·.1 == name)
       | err s!"{exportModule}: {name} is not mapped"
-    let lowered ← match Firth.Compiler.Lowering.bodyDigest names name program with
+    let lowered ← match Firth.Compiler.Lowering.bodyDigest names name program types with
       | .ok lowered => pure (Digest.toHex lowered)
       | .error e => err s!"{exportModule}: {name} does not lower: {e.message}"
     if lowered != digest then
@@ -491,14 +508,15 @@ def theoremChecks (env : Environment) (theoremName module : Name) :
   pure (.ok (info.type, axioms))
 
 /-- Audits a contract's target theorem. A refusal names the target theorem. -/
-def auditTarget (env : Environment) (contract : Contract) (theoremName module : Name) :
+def auditTarget (env : Environment) (contract : Contract) (types : Firth.Interpreter.Decls)
+    (theoremName module : Name) :
     IO (Except String TargetRecord) := do
   let fail (message : String) : IO (Except String TargetRecord) :=
     pure (.error s!"{theoremName}: {message}")
   let (type, axioms) ← match ← theoremChecks env theoremName module with
     | .ok result => pure result
     | .error message => return ← fail message
-  let expected ← match ← runMeta env (targetStatementOf contract type) with
+  let expected ← match ← runMeta env (targetStatementOf contract types type) with
     | .ok expected => pure expected
     | .error message => return ← fail message
   let some statementDigest := statementDigest env expected
@@ -513,11 +531,14 @@ def audit (env : Environment) (contract : Contract) : IO (Except String ProofRec
   let (type, axioms) ← match ← theoremChecks env contract.theoremName contract.module with
     | .ok result => pure result
     | .error message => return ← fail message
-  let (expected, statement) ← match ← runMeta env (statementOf contract type) with
-    | .ok result => pure result
+  let (_, types, _) ← match findExport contract.exportModule with
+    | .ok found => pure found
     | .error message => return ← fail message
   let covers ← match coveredWords contract.exportModule contract.word with
     | .ok covers => pure covers
+    | .error message => return ← fail message
+  let (expected, statement) ← match ← runMeta env (statementOf contract types type) with
+    | .ok result => pure result
     | .error message => return ← fail message
   let bind (name : Name) : Except String Binding := match definitionDigest env name with
     | some digest => .ok { name, digest }
@@ -526,12 +547,12 @@ def audit (env : Environment) (contract : Contract) : IO (Except String ProofRec
     | fail "its statement names an unknown constant"
   let target ← match contract.target with
     | none => pure none
-    | some (theoremName, module) => match ← auditTarget env contract theoremName module with
+    | some (theoremName, module) => match ← auditTarget env contract types theoremName module with
         | .ok target => pure (some target)
         | .error message => return .error message
   match bind contract.gamma, bind contract.costs with
   | .ok gamma, .ok costTable =>
-      pure (.ok { contract, statement, axioms, gamma, costTable, covers, statementDigest, target })
+      pure (.ok { contract, statement, axioms, gamma, costTable, types, covers, statementDigest, target })
   | .error message, _ => fail message
   | _, .error message => fail message
 
@@ -563,6 +584,17 @@ private def targetJson (contract : Contract) : Option TargetRecord → String
 private def bindingJson (binding : Binding) : String :=
   s!"\{\"name\": {quote binding.name.toString}, \"digest\": {quote binding.digest}}"
 
+/-- For an instance of a generic word, which word, types and usages it is of, so
+that nobody takes the record for one about every instance. -/
+private def instanceJson (word : String) : String :=
+  match Firth.Elaborator.readInstanceName word with
+  | none => ""
+  | some (word, types, usages) =>
+      open Firth.Elaborator in
+      let strings (items : List String) := (Json.arr (items.map Json.str).toArray).compress
+      s!",
+    \"instance_of\": \{\"word\": {quote word}, \"types\": {strings (types.filterMap StackEffect.canonicalType)}, \"usages\": {strings (usages.filterMap StackEffect.canonicalUsage)}}"
+
 /-- The canonical text of a record, without its evidence id. -/
 private def recordBody (record : ProofRecord) : String :=
   let c := record.contract
@@ -572,7 +604,7 @@ private def recordBody (record : ProofRecord) : String :=
   s!"\"theorem\": {quote c.theoremName.toString},
     \"module\": {quote c.module.toString},
     \"export\": {quote c.exportModule},
-    \"word\": {quote c.word},
+    \"word\": {quote c.word}{instanceJson c.word},
     \"contract\": {quote c.contract.toString},
     \"gamma\": {quote c.gamma.toString},
     \"costs\": {quote c.costs.toString},
@@ -582,6 +614,7 @@ private def recordBody (record : ProofRecord) : String :=
       \"pre\": {quote s.pre},
       \"input\": {quote s.input},
       \"output\": {quote s.output},
+      \"property\": {quote s.property},
       \"steps\": {quote s.steps},
       \"cost\": {quote s.cost}},
     \"statement_digest\": {quote record.statementDigest},
@@ -589,6 +622,8 @@ private def recordBody (record : ProofRecord) : String :=
     \"lean\": {quote Lean.versionString},
     \"gamma_binding\": {bindingJson record.gamma},
     \"cost_binding\": {bindingJson record.costTable},
+    \"types\": {(Firth.Agent.typesJson record.types).compress},
+    \"types_digest\": {quote (typesDigest record.types)},
     \"covers\": [
       {covers}]{targetJson c record.target}"
 
@@ -599,7 +634,7 @@ def recordJson (record : ProofRecord) : String :=
 /-- The status of every exported word, in export order, from records already
 known to hold of the current code. -/
 def statusJson (records : List ProofRecord) : String :=
-  let rows := Firth.Exports.all.flatMap fun (module, source, words) =>
+  let rows := Firth.Exports.all.flatMap fun (module, source, _, words) =>
     words.map fun (word, _, digest, erasedType) =>
       let theorems := records.filter (·.covers.any fun c => c.module == module && c.word == word)
       let status := if theorems.isEmpty then "type_checked" else "contract_verified"

@@ -1,4 +1,6 @@
 import prooftests.Accepted
+import prooftests.Declared
+import exports.Fixtures.PairsClient
 
 /-!
 Theorems the proof-record audit must refuse. Their contracts are in
@@ -173,5 +175,17 @@ word, contract and export, so not the statement the audit builds. -/
 theorem targetOtherWord : Firth.Compiler.ContractTarget.TargetHolds sumToContract
     (Firth.Compiler.ContractTarget.exportPrograms words) "sum-to" :=
   sumToTarget
+
+/-- The contract of `item` (`Declared.lean`), over the registry of another export,
+whose declarations are equal. -/
+theorem otherExportsRegistry : Declared.itemContract.Holds Firth.Exports.Fixtures.PairsClient.gamma
+    Firth.Exports.Fixtures.Pairs.dictionary defaultCosts Firth.Exports.Fixtures.Pairs.«item».body :=
+  Declared.item_contract
+
+/-- The same, listed with the name of that registry. -/
+theorem otherExportsRegistryNamed : Declared.itemContract.Holds
+    Firth.Exports.Fixtures.PairsClient.gamma Firth.Exports.Fixtures.Pairs.dictionary defaultCosts
+    Firth.Exports.Fixtures.Pairs.«item».body :=
+  Declared.item_contract
 
 end Firth.ProofTests.Refused

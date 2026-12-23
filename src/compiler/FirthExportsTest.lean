@@ -7,8 +7,8 @@ and to the VM image.
 
 For each exported word this lowers the Lean `body` term again with
 `Lowering.bodyDigest` and requires the recorded `bodyDigest`, then
-re-elaborates the source and requires the elaborator's program to equal the
-Lean term structurally. The first ties the definition a proof would mention to
+re-elaborates the source and requires the types it declares and the
+elaborator's program to equal the Lean terms structurally. The first ties the definition a proof would mention to
 the image's digest; the second catches a rendering that would print stably but
 denote a different program.
 -/
@@ -20,19 +20,19 @@ open Firth.Interpreter
 
 private def fail (message : String) : IO Unit := throw <| IO.userError message
 
-private def digestOf (names : List String) (name : String) (program : Program) :
+private def digestOf (names : List String) (name : String) (program : Program) (types : Decls := []) :
     Except String String :=
-  match Lowering.bodyDigest names name program with
+  match Lowering.bodyDigest names name program types with
   | .ok digest => .ok (Digest.toHex digest)
   | .error error => .error error.message
 
-private def checkModule (module source : String)
+private def checkModule (module source : String) (types : Decls)
     (words : List (String × Program × String × String)) :
     IO Unit := do
   let names := words.map (·.1)
   if words.isEmpty then fail s!"{module}: exports no words"
   for (name, program, digest, _) in words do
-    match digestOf names name program with
+    match digestOf names name program types with
     | .error message => fail s!"{module}.{name}: does not lower: {message}"
     | .ok actual =>
         if actual != digest then
@@ -44,7 +44,9 @@ private def checkModule (module source : String)
   let instances := names.filter fun name => (Firth.Elaborator.readInstanceName name).isSome
   match ExportLean.exportedWords (if files.isEmpty then source else main.path) main.text files instances with
   | .error message => fail s!"{module}: {source} no longer exports: {message}"
-  | .ok fresh =>
+  | .ok { types := freshTypes, words := fresh } =>
+      if freshTypes != types then
+        fail s!"{module}: {source} now declares {repr freshTypes}, exported {repr types}"
       if fresh.map (·.name) != names then
         fail s!"{module}: {source} now defines {fresh.map (·.name)}, exported {names}"
       for (word, (_, program, digest, erasedType)) in fresh.zip words do
@@ -69,19 +71,30 @@ private def checkDigestSeesEdits : IO Unit := do
 private def checkUnknownInstance : IO Unit := do
   match ExportLean.exportedWords "planted.firth" ": id (forall ρ T; ρ a:T -- ρ b:T) ;" []
       ["id[Int]", "id[Int,Bool]"] with
-  | .ok words => fail s!"id[Int,Bool] is no instance, but {words.map (·.name)} were exported"
+  | .ok { words, .. } => fail s!"id[Int,Bool] is no instance, but {words.map (·.name)} were exported"
   | .error message =>
       unless message.contains "no generic word has the instance id[Int,Bool]" do
         fail s!"id[Int,Bool]: {message}"
 
-/-- A word at a declared type is refused, in its body or its stack effect. -/
-private def checkDeclaredTypeIsRefused : IO Unit := do
-  for word in [": f (forall ρ; ρ -- ρ n:Int) 1 Item.pack Item.id;", ": f (forall ρ; ρ i:Item -- ρ i:Item) ;"] do
-    match ExportLean.exportedWords "planted.firth" ("record Item { id:Int }\n" ++ word) with
-    | .ok words => fail s!"{word}: {words.map (·.name)} were exported"
-    | .error message =>
-        unless message.contains "a word uses a declared record or variant" do
-          fail s!"{word}: {message}"
+/-- A program's types are exported as it declares them, in the order of their
+names, with every type an instance or an import adds. Two fields of one type
+that change places change the types and leave the words as they were. -/
+private def checkDeclaredTypes : IO Unit := do
+  let exported (fields : String) : IO ExportLean.Exported :=
+    match ExportLean.exportedWords "planted.firth"
+        ("record Zone { " ++ fields ++ " }\nvariant Maybe T { some:T none }\n" ++
+          ": f (forall ρ; ρ a:Int b:Int -- ρ m:Maybe Zone) Zone.pack Maybe.some;") with
+    | .ok exported => pure exported
+    | .error message => throw <| IO.userError message
+  let expected : Decls := [
+    { name := "Maybe(@Zone)", cases := [⟨"some", [("value", .named "Zone")]⟩, ⟨"none", []⟩] },
+    { name := "Zone", cases := [⟨"pack", [("from", .int), ("to", .int)]⟩] }]
+  let straight ← exported "from:Int to:Int"
+  if straight.types != expected then fail s!"exported the types {repr straight.types}"
+  let exchanged ← exported "to:Int from:Int"
+  if exchanged.types == expected then fail "exchanged fields exported the same types"
+  if exchanged.words.map (·.bodyDigest) != straight.words.map (·.bodyDigest) then
+    fail "exchanged fields changed a word"
 
 /-- The exported dictionary runs under the reference runner's registry. -/
 private def checkRuns : IO Unit := do
@@ -107,11 +120,11 @@ private def checkWorldIsRefused : IO Unit := do
 
 def main : IO Unit := do
   if Firth.Exports.all.isEmpty then fail "no kernel exports"
-  for (module, source, words) in Firth.Exports.all do
-    checkModule module source words
+  for (module, source, types, words) in Firth.Exports.all do
+    checkModule module source types words
   checkDigestSeesEdits
   checkUnknownInstance
-  checkDeclaredTypeIsRefused
+  checkDeclaredTypes
   checkRuns
   checkWorldIsRefused
   IO.println s!"kernel exports: {Firth.Exports.all.length} modules bound to their sources and digests"

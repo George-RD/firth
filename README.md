@@ -128,8 +128,7 @@ eval README.
 
 ## Known gaps
 
-- Records and variants hold data only, not a quotation or the `World`. A proof
-  record cannot cover a word that names a declared type, and
+- Records and variants hold data only, not a quotation or the `World`, and
   `tools/loop/firth_run.py` does not read or print values of one; the `firth`
   command does (`todo.first-class-data`, `todo.data-declarations-and-match`).
 - Programs of several files work through `import` and `export`

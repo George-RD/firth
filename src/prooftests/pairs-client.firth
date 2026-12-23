@@ -1,0 +1,5 @@
+\ Has the types of pairs.firth and none of its own, so the registries of the two
+\ are equal. A proof about a word here is still stated over this program's.
+import "pairs.firth";
+
+: free (forall ρ; ρ count:Int -- ρ i:Item) locals { count } { 0 count item };
