@@ -354,6 +354,9 @@ struct ProdCode {
     unknown: Vec<PrimKey>,
     /// The primitives the code uses, each once.
     prims: Vec<Rc<ProdPrim>>,
+    /// Where each is in `prims`, by its spelling. An image has room for tens
+    /// of thousands of keys. It is copied only for one that is new to a run.
+    prim_index: Rc<alloc::collections::BTreeMap<String, u32>>,
     /// `ProductionMutant::ShallowLiteral`.
     #[cfg(test)]
     shallow: bool,
@@ -441,6 +444,8 @@ pub struct ProductionProgram {
     words: Vec<ProdWord>,
     /// What a `PRIM` is looked up in when it is compiled.
     registry: PrimitiveRegistry,
+    /// The default registry, which says what `prim_guard` knows.
+    defaults: PrimitiveRegistry,
     /// The declared types of the image.
     types: Declarations,
     tags: &'static [(u64, Usage)],
@@ -533,6 +538,7 @@ impl ProductionProgram {
             image_version: image.image_version,
             words: Vec::new(),
             registry: registry.clone(),
+            defaults: default_registry(),
             types: image.types.clone(),
             tags: registry.value_tags,
             code: ProdCode::empty(),
@@ -787,8 +793,12 @@ impl ProductionProgram {
 /// primitive has no handler and no guard: see `run_io`. Only a
 /// handler that is the default registry's own, for the same name, gets a
 /// constant-time guard; anything else is treated as unknown.
-fn prim_guard(definition: &PrimitiveDefinition, types: &Declarations) -> PrimGuard {
-    let is_default = default_registry()
+fn prim_guard(
+    definition: &PrimitiveDefinition,
+    types: &Declarations,
+    defaults: &PrimitiveRegistry,
+) -> PrimGuard {
+    let is_default = defaults
         .find(&definition.key, types)
         .is_some_and(|default| {
             matches!(
@@ -835,6 +845,7 @@ impl ProdCode {
             names: Vec::new(),
             unknown: Vec::new(),
             prims: Vec::new(),
+            prim_index: Rc::default(),
             #[cfg(test)]
             shallow: false,
         }
@@ -934,18 +945,17 @@ impl ProdCode {
                     // `validate_image` refuses a `PRIM` without its operand.
                     _ => return ProdInstr::UnknownPrim(u32::MAX),
                 };
-                if let Some(index) = self
-                    .prims
-                    .iter()
-                    .position(|prim| prim.definition.key == *key)
-                {
-                    return ProdInstr::Prim(index as u32);
+                let spelling = key.to_string();
+                if let Some(index) = self.prim_index.get(&spelling) {
+                    return ProdInstr::Prim(*index);
                 }
                 match program.registry.find(key, &program.types) {
                     Some(definition) => {
-                        let guard = prim_guard(&definition, &program.types);
+                        let guard = prim_guard(&definition, &program.types, &program.defaults);
+                        let index = self.prims.len() as u32;
                         self.prims.push(Rc::new(ProdPrim { definition, guard }));
-                        ProdInstr::Prim((self.prims.len() - 1) as u32)
+                        Rc::make_mut(&mut self.prim_index).insert(spelling, index);
+                        ProdInstr::Prim(index)
                     }
                     None => {
                         self.unknown.push(key.clone());

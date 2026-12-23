@@ -171,10 +171,10 @@ their own, and recursion: over the lines of the input, over the arguments and
 over a count, with the recursive call last or not. Only typed programs are
 generated.
 
-Every run ends with the five cases of `fixed()`, for rules that the generated
+Every run ends with the six cases of `fixed()`, for rules that the generated
 cases of CI's seeds do not reach: a file the program added, written again; a
 name with a zero byte; lines ending in `\r\n`; lines with a zero byte; and a
-file name that is not UTF-8. `tools/loop/test_worlds.py` checks that each of
+file name and arguments that are not UTF-8. `tools/loop/test_worlds.py` checks that each of
 eleven wrong worlds changes what some case of the CI campaign expects, since the
 oracle finds a bug that all executors share only then.
 
@@ -194,10 +194,12 @@ detail of each names the executors that the oracle finds wrong.
 directory can hold its world, `firth run` runs it there, and the exit status,
 both streams and every file are compared with the oracle (feature `real-host`
 in the summary). Left out are cases whose world starts with something already
-written, with a path or `.` as a file name, ones with an argument that is not
-UTF-8, which `firth run` changes (`docs/getting-started.md`), and ones that
+written, with a path or `.` as a file name, ones with a zero byte in an argument, which
+no system passes, and ones that
 write an unreadable file, which the real host leaves unreadable
-(`target-spec.md`, "Real host"). As root, for whom modes do not hold, cases
+(`target-spec.md`, "Real host"). Where there is no `/proc/self/cmdline`, such as
+on macOS, cases with an argument that is not UTF-8 or holds U+FFFD are left out,
+since `firth run` refuses them. As root, for whom modes do not hold, cases
 with an unreadable or read-only file are left out too.
 
 **Planted bugs.** `plant` gives executors a changed program while the oracle
@@ -207,10 +209,6 @@ change it for all four, and must be an `oracle-mismatch`;
 be a `production-mismatch`. `tools/loop/test_worlds.py` plays the executors
 itself, with six bugs in the state (a failed write that changes the file is
 one), in all four and in each alone.
-
-**What the specification leaves open.** The table says that `io.write-file`
-adds a file, but not that a file the program added can be written again. All
-four executors let it, and the oracle expects that.
 
 ## Locals erasure
 

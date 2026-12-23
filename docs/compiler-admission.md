@@ -73,17 +73,12 @@ A program that declares types carries them in the request's optional member
 set does not have. It writes the set to the image sorted by name. With a bound
 source the member must be what the source declares.
 A value of a recursive type can nest deeper than its type: a literal nests at
-most 256 levels, a sequence counting one and a value of a declared type two,
+most 100,000 levels, a sequence counting one and a value of a declared type two,
 and the compiler reports `firth.compile.target-bound-exceeded` past that.
-Separately, the `vm-run` JSON transport bounds request nesting at
-`3 * 32 + 8 + 256 + 2` levels, the 256 for a literal's own nesting and the 2 for
-a text in it that is not UTF-8 (`{"bytes": [...]}`), chosen so that it admits
-every structure the decoder admits. A
-quotation nested beyond the decoder's 32 levels is therefore refused by
-whichever of the two sees it first, with `depth-limit` from the transport or
-`nesting-limit` from the decoder depending on the operands it carries. That
-transport limit belongs to the runtime adapter and is not enforced by the
-compiler.
+Every runner refuses a starting value past the same bound. A quotation nested
+beyond 32 levels is refused by the `vm-run` adapter, with `nesting-limit` or,
+from 34 levels, `depth-limit`. That limit belongs to the VM and is not enforced
+by the compiler.
 
 ## What is not proved
 

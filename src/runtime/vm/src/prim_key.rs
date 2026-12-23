@@ -135,8 +135,8 @@ const MAX_TYPE_NESTING: usize = MAX_NESTING;
 const RESERVED_TYPE_NAMES: &[&str] = &["Int", "Bool", "Unit", "Text", "Seq", "World"];
 
 impl DataType {
-    /// How deep the type nests, the number of `Seq` around its innermost
-    /// type, counted without recursion.
+    /// How deep the parentheses of the type's spelling nest: those of `Seq`
+    /// and those in the name of a declared type. Counted without recursion.
     fn nesting(&self) -> usize {
         let mut depth = 0;
         let mut data_type = self;
@@ -144,8 +144,28 @@ impl DataType {
             depth += 1;
             data_type = element;
         }
-        depth
+        let Self::Named(name) = data_type else {
+            return depth;
+        };
+        let (mut open, mut deepest) = (0_usize, 0);
+        for byte in name.bytes() {
+            match byte {
+                b'(' => open += 1,
+                b')' => open = open.saturating_sub(1),
+                _ => {}
+            }
+            deepest = deepest.max(open);
+        }
+        depth + deepest
     }
+}
+
+/// The type inside every `Seq`.
+fn innermost(mut data_type: &DataType) -> &DataType {
+    while let DataType::Seq(element) = data_type {
+        data_type = element;
+    }
+    data_type
 }
 
 impl core::fmt::Display for DataType {

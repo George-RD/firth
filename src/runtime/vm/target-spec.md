@@ -56,9 +56,11 @@ another type with `InvalidLiteralEncoding`. How an implementation holds them,
 packed or shared, is not observable.
 
 A declared type may name itself, so a value of a small type can nest to any
-depth. A value from outside, in an image or an initial stack, nests at most 256
-levels, where a sequence counts one and a node two, as in its JSON; past that
-the VM refuses it with `NestingLimit`. A value that a program makes has no such
+depth. A value from outside, in an image or an initial stack, nests at most
+100,000 levels (`MAX_VALUE_NESTING`), where a sequence counts one and a node
+two, as in its JSON; past that an image is refused with `NestingLimit` and a
+request with the error `depth-limit`. The compiler and the Lean runners, which
+recurse over a value, keep the same bound. A value that a program makes has no such
 bound. Dropping, comparing, copying, encoding and writing out a value use no
 native recursion over it.
 
@@ -607,7 +609,9 @@ name both by index. The decoder refuses a section that breaks a rule of
 `dec.declared-data` 1.6 (`DeclarationFault`): types not in order or twice, a
 name that no declared type can have, a type with no case, two cases or two
 fields of one name, a name of either with a character it may not have, a
-field whose type nests more than 32 deep or is not declared. Every count is
+name of any of the three longer than 65,536 bytes (`MAX_NAME_BYTES`), a
+field whose type nests more than 32 deep, the parentheses in a
+declared name counted, or is not declared. Every count is
 checked against the bytes that are left before memory is reserved for it. A
 patch carries no types: its words are checked against those of the running
 image.
@@ -645,7 +649,9 @@ ValueType ::= ( Name | T ) [ "^many" | "^linear" ]
 ```
 
 `T` is the grammar of a type in a key (section 3), and a declared type it names
-must be in the image. An unannotated stack item is a row variable, and every row variable must occur
+must be in the image. An unannotated stack item is a row variable, so a declared
+type before `--` needs its usage (`v0:@R^many`), as `--` could go on its name.
+Every row variable must occur
 in the preceding `forall` binder. `Name` is a non-empty ASCII identifier;
 `RowName` is exactly one Unicode scalar (the canonical example is `ρ`), while
 `Name` is an ASCII identifier. Commas are required between adjacent stack items. Empty
@@ -708,9 +714,16 @@ depth inside a 2 MiB thread. The `firth.vm-run.v2` adapter and the `run`
 command refuse a fuel budget above `MAX_FUEL` (1,000,000; the default budget
 is 100,000). The trace is bounded separately from fuel: an execution records
 only its first `MAX_TRACE_EVENTS` (4096) events, each of at most 256 frames,
-and later steps are executed and charged without an event. The reference
-runner keeps the same prefix, and the gate compares the two prefixes and
-labels the result `agreed-prefix`. Both readers stop
+and later steps are executed and charged without an event. It also records no
+more once the texts, packed sequences, names, quotations and captures of frames
+copied into the events it has are written with more than 64 MiB
+(`TraceEvent::copied_bytes`), and `vm-run` refuses that run with
+`output-too-large`. Not counted there are the slots of the stack (at most 4096
+at the start and two more for each step before the event) and the frames, whose
+number the bounds above limit. A trace of many small stack slots can therefore
+take several GB before `vm-run` refuses it (`todo.bulk-primitive-cost`). The
+reference runner keeps the same prefix, and the gate compares the two prefixes
+and labels the result `agreed-prefix`. Both readers stop
 one byte past `MAX_INPUT_BYTES` (1 MiB) and classify the buffer as
 `InputTooLarge` at zero cost. Per-step rollback restores the stack and
 truncates the append-only trace, cost and frame vectors rather than copying
@@ -720,14 +733,16 @@ A quotation whose capture bitmap has a consumed bit set is refused with
 `InvalidCaptureBitmap` by the wire decoder, by direct validation and by the
 adapter: only an executing frame consumes a slot and no consumed slot is ever
 pushed back as a value. The adapter checks the same envelope on the
-`push-quote` operand path as on the value path. The JSON transport bounds
-nesting at `3 * MAX_NESTING + 8 + 256 + 2` levels, which admits every structure
-the decoder admits (32 levels of quotation, and a literal of 256 levels in the
-deepest). A response holds at most 64 MiB of data values; one that would hold
-more is the error `output-too-large`, since a small value can share its parts
-so often that writing it out would exhaust any memory. Past that depth the transport and the decoder
-overlap, so a deeper quotation is refused by whichever sees it first and only
-the stable code differs; it decodes escaped surrogate pairs and refuses lone
+`push-quote` operand path as on the value path. The JSON reader
+uses no native recursion, so only the size of a document bounds its nesting. A
+quotation past 32 levels is refused with `nesting-limit` by the decoder's check
+or, from 34 levels, with `depth-limit` as it is read. The types in a request
+are sorted by name, as in an image. A response is at most 64 MiB
+(`MAX_RESPONSE_BYTES`), its names, trace and values together; one that would be
+larger is the error `output-too-large`, which is found before the response is
+built, since a small value can share its parts so often that writing it out
+would exhaust any memory. The Lean runners refuse the same with the same code.
+The reader decodes escaped surrogate pairs and refuses lone
 or inverted halves; duplicate members are detected in logarithmic time.
 
 Every observation surface carries the same admission label, stated in the
@@ -815,7 +830,9 @@ the reference has no answer, it does this:
   On Unix a temporary file that replaces a file is created with mode 0600 and
   has its final mode before the contents are written, so nobody can open it
   early and read what the old file's mode keeps from them. A file that is new
-  gets the usual mode under the umask.
+  gets the usual mode under the umask. Under one that takes the owner's
+  permission away (0222 or 0444, say), a file the program added cannot be
+  written again, or cannot be read; the reference has no such case.
 - That replacement has costs. The new file belongs to whoever runs the
   program; where that changes the owner or the group, the set-user-ID and
   set-group-ID bits are dropped. (The system may drop them in other cases too,
@@ -843,9 +860,14 @@ the reference has no answer, it does this:
 
 ### Running a program
 
-`firth-vm exec <image> [--entry <word>] [--fuel <n>] [-- <argument>...]` runs a
-program on the production executor over the real host. The entry, `main` by
-default, must have the type `World^linear -- World^linear` or `World^linear --
+`firth-vm exec <image or program file> [--entry <word>] [--fuel <n>] [--args-file <path> | --
+<argument>...]` runs a program on the production executor over the real host.
+The program's arguments are what follows `--`, or what the file of
+`--args-file` holds: each argument's bytes and then a zero byte, at most 16 MiB
+in all. (Linux passes a process at most 6 MiB.) A file that holds more, or that
+does not end in a zero byte, is a usage error. The entry, by default the one a
+program file names and `main` for a plain image,
+must have the type `World^linear -- World^linear` or `World^linear --
 World^linear Int^many` over one row; the `Int` is the exit status. Without
 `--fuel` a run has no step limit. The exit status is:
 
@@ -853,9 +875,9 @@ World^linear Int^many` over one row; the `Int` is the exit status. Without
 | --- | --- |
 | 0 | The program ended, and returned 0 or no status. |
 | 1 to 63 | The status the program returned. |
-| 64 | Usage: bad arguments, an image file that cannot be read, no such entry, or an entry of another type. |
-| 65 | The file is not an image this VM accepts. |
-| 69 | A tool failure: a panic in the VM, or an entry that did not leave the stack its type states. |
+| 64 | Usage: bad arguments, an argument file that cannot be read, no such entry, or an entry of another type. |
+| 65 | The file is not an image or program file this VM accepts. One built for another version of the image format, the primitives or the program file is named so. |
+| 69 | A tool failure: an image that cannot be read, a panic in the VM, or an entry that did not leave the stack its type states. |
 | 70 | The program trapped, reached a limit, or returned a status outside 0 to 63. |
 | 74 | `host-error`, other than a closed standard output. |
 | 141 | Nobody reads standard output any more (a closed pipe). Nothing is said about it. |
@@ -867,9 +889,41 @@ The line comes after everything the program wrote. The buffered output is
 handed over before the status is chosen, and failing to do so gives 141 or 74
 whatever else happened; if the run had failed already, 74 has a second line,
 with the first failure first. Output is lost in silence only to a stream that
-was closed before the start ("Real host"). The other commands (`run`, `vm-run`, `--smoke`) keep 1 for a
-failure and 2 for usage, and share 69 for a panic or output that could not be
+was closed before the start ("Real host"). The other commands (`run`, `vm-run`, `write-replacement`,
+`--smoke`) keep 1 for a failure and 2 for usage, and share 69 for a panic or output that could not be
 written and 141 for a closed standard output.
+
+### Program file
+
+A program file is what `firth build` writes, so that whoever has it need not
+know the entry. It is these bytes, in order:
+
+1. the text `firth program 1` and a newline (U+000A), where 1 is the version of
+   this form;
+2. the entry's name in the image, in UTF-8, and a newline;
+3. an image ("Image format and word replacement"), to the end of the file.
+
+An image starts with the number of its format, so it is never taken for a
+program file, nor is a Firth source. Another version is refused before anything
+after it is read. The image is decoded and admitted as any image is, at most
+1 MiB, and `exec` checks that the entry is one of its words and has the type of
+a program. Nothing here ties the code to checked source: the digests in an
+image detect damage, not a change by somebody who can compute them, and the
+type of a word is not checked against its code. The file holds no path, date or
+other trace of where it was built. Only `exec` reads program files; `firth-vm
+run` takes a plain image.
+
+`firth-vm write-replacement <new-path> <old-path>` writes its standard input to
+a new file, which `firth build` then renames over the old one. It makes the file
+exclusively, with mode 600, and does everything through that descriptor, so a
+file, link or pipe already at the new path is an error (1) and is not opened.
+Once the bytes are written it sets the old file's group and owner, where it may,
+and then its mode, without set-user-ID, set-group-ID and sticky bits and less
+whatever would let anybody but the owner do more than before. Where either file has an access control list, or `ls` is not GNU's and
+cannot say, only the owner's rights to read and write are kept. Where the group
+could not be set, the group and everybody else get only what both had, and
+where the owner could not, neither gets more than the old owner had. One
+line on standard error says when the mode is not the old one. Unix only.
 
 ### Production executor
 
@@ -906,13 +960,12 @@ budget is 64 MiB of slots at its final size; a run measured to the
 `stack-limit` stop at 4,194,304 values peaked at about 68 MB resident, and at
 about 360 MB when the report writes the final stack out.
 
-The values of a report share nothing, so writing out a stack of many copies of
-one value can need far more memory than the run did, and so can one sequence
-that holds the same item many times: 32 steps of `dup` and `push` at growing
-types make a small value with 2^32 items written out. A `vm-run` response
-stops at 64 MiB of data values (`output-too-large`). `eq` of two such values
-that are not one shared value takes time in proportion to that size, except that
-a pair of shared parts it has compared already is not compared again. `firth-vm exec` reads the
+A report keeps nodes, and sequences of items other than integers and booleans,
+shared as the run did. It writes out each copy of a text and of a sequence of
+integers or booleans, so a stack of many copies of one can need far more memory
+in the report than in the run. A `vm-run` response is at most 64 MiB
+(`output-too-large`). `eq` compares a pair of shared parts once, however often
+two values hold it. `firth-vm exec` reads the
 stack only of a run that completes, and asks for no other
 (`execute_production_program`).
 
