@@ -13,6 +13,7 @@ vocab checked {
   : greatest (forall ρ; ρ -- ρ n:Int) 9223372036854775807;
   : least (forall ρ; ρ -- ρ n:Int) -9223372036854775808;
 
+  \ `a` plus `b`.
   : add
     (forall ρ; ρ a:Int b:Int -- ρ sum:Option Int)
     locals { a b }
@@ -30,10 +31,12 @@ vocab checked {
       [ a greatest b prim + prim <= ] if
       [ a b prim - Option.some ] [ Option.none ] if };
 
+  \ `a` with the other sign.
   : negate
     (forall ρ; ρ a:Int -- ρ negated:Option Int)
     locals { a } { 0 a sub };
 
+  \ `a` times `b`.
   : mul
     (forall ρ; ρ a:Int b:Int -- ρ product:Option Int)
     locals { a b }
