@@ -214,7 +214,7 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   (`todo.reference-trace-residual-program`, with measurements).
 - Open: only Linux is tested, in CI and by hand, though
   `docs/getting-started.md` tells a macOS user what to install. The commands need
-  `/bin/sh`, `mktemp`, `mkfifo`, `rm` and `ls`, and `/dev/fd`. Done is
+  `/bin/sh`, `mktemp`, `mkfifo` and `rm`, and `/dev/fd`. Done is
   `firthCliTest`, or a part of it that covers all four commands, passing on
   macOS, or a statement that only Linux is supported.
 - Open: `firth test` stops a case after 60 seconds on the VM, and no option
