@@ -1,8 +1,8 @@
 // A bounded JSON reader and writer for the VM's structured adapter boundary.
 //
-// The trusted VM stays dependency-free (`target-spec.md` §7 asks for a
-// dependency-minimal, reviewable implementation), so the adapter parses its
-// own transport rather than pulling a serialisation crate into the trusted
+// The trusted VM stays dependency-minimal, as `target-spec.md` §7 asks (its
+// one crate is for access control lists, `dec.vm-system-calls`), so the adapter
+// parses its own transport rather than pulling a serialisation crate into the trusted
 // computing base. The grammar accepted here is deliberately narrower than
 // RFC 8259: numbers are integers only, duplicate object members are rejected,
 // and input size is bounded, and with it nesting, which takes no native stack

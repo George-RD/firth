@@ -35,7 +35,9 @@ accepts it for good and the row says so.
   a POSIX access control list, and a killed run can leave
   `.firth-<process>-<n>.tmp`. A replaced file lets nobody but its owner do more than
   before; where the group, the owner or the list cannot be kept, some lose
-  rights, and nothing says so. Permissions that are taken away between the last
+  rights, and nothing says so. An owner or group shown as 65534, for those the
+  system cannot name, is never kept, also where it is the real `nobody` or
+  `nogroup`. Permissions that are taken away between the last
   look at the old file and the rename are given back. A file that may be written in a directory that may not gives
   `false`. A device, a pipe, or the file a standard stream is open on is written
   directly, so `false` can follow some of the bytes; in the reference a write

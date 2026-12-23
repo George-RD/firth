@@ -310,16 +310,29 @@ fn replace_file(path: &std::path::Path, fill: Fill) -> std::io::Result<()> {
         Ok(_) => {
             // Refuses a directory, a link that leads nowhere and a file
             // without write permission; nothing is truncated.
-            let mut file = std::fs::OpenOptions::new().write(true).open(path)?;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .map_err(|error| gone(path, error))?;
             let metadata = file.metadata()?;
             if !metadata.is_file() {
                 return fill(&mut file);
             }
-            resolved = std::fs::canonicalize(path)?;
+            resolved = std::fs::canonicalize(path).map_err(|error| gone(path, error))?;
             (resolved.as_path(), Some(metadata))
         }
     };
     write_and_rename(target, old.as_ref(), fill)
+}
+
+/// The error of a call on a file that was there: that it has changed, if nothing
+/// has the name now. A link that leads nowhere still has it.
+fn gone(path: &std::path::Path, error: std::io::Error) -> std::io::Error {
+    let kind = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+    if kind(&error) && std::fs::symlink_metadata(path).is_err_and(|error| kind(&error)) {
+        return std::io::ErrorKind::WouldBlock.into();
+    }
+    error
 }
 
 /// Gives `target` the contents that `fill` writes, and the permissions of the
@@ -337,17 +350,33 @@ fn write_and_rename(
         None => return Err(std::io::ErrorKind::IsADirectory.into()),
     };
     let (mut file, temporary) = temporary_file(directory, old.is_some())?;
-    // The final group, owner and mode come before the first byte.
-    let written = old
-        .map_or(Ok(()), |old| keep_mode(&file, target, old))
-        .and_then(|()| fill(&mut file))
-        .and_then(|()| old.map_or(Ok(()), |old| unchanged(target, old)))
+    #[cfg(unix)]
+    let maker = std::os::unix::fs::MetadataExt::uid(&file.metadata()?);
+    // The contents come first. Whoever could open the file before them would
+    // read all that is written after the old file was closed to them.
+    let written = fill(&mut file)
+        .and_then(|()| old.map_or(Ok(()), |old| keep_mode(&file, target, old)))
+        .and_then(|()| {
+            #[cfg(test)]
+            BEFORE_LAST_LOOK.with_borrow_mut(|happens| happens());
+            old.map_or(Ok(()), |old| unchanged(target, old))
+        })
         .and_then(|()| std::fs::rename(&temporary, target));
     if written.is_err() {
+        // In a directory with the sticky bit only its owner may remove it.
+        #[cfg(unix)]
+        replaced::take_back(&file, maker);
         // The write has failed already; a leftover changes no named file.
         let _ = std::fs::remove_file(&temporary);
     }
     written
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// What a test lets happen between the permissions and the last look.
+    static BEFORE_LAST_LOOK: core::cell::RefCell<alloc::boxed::Box<dyn FnMut()>> =
+        core::cell::RefCell::new(alloc::boxed::Box::new(|| {}));
 }
 
 /// Gives a new file the permissions of the one at `target` that it replaces.
@@ -382,8 +411,8 @@ fn unchanged(target: &std::path::Path, old: &std::fs::Metadata) -> std::io::Resu
 }
 
 /// A new file in `directory` under a name nothing had. One that is to replace
-/// a file is its owner's alone from the start: whoever opened it before
-/// `keep_mode` narrowed its mode could read all that is written later.
+/// a file is its owner's alone from the start, until `keep_mode`: whoever opened
+/// it before could read all that is written later.
 fn temporary_file(
     directory: &std::path::Path,
     replaces: bool,

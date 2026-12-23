@@ -40,6 +40,11 @@ planted defect; the first two failed on the code of ecdacb6 too.
 - **A killed build.** `SIGKILL` of `firth` while it writes leaves the old file
   and one `.firth-build-<process>-<time>.tmp` beside it (seen in the review of
   #299), which nothing removes later.
+- **A refused rename in a sticky directory.** Root without `CAP_FOWNER` that
+  builds over another user's program there can neither rename the new file,
+  which is the old owner's by then, nor remove it, so it stays. `io.write-file`
+  takes the file back first; `build` renames in another process than the one that
+  made the file. By reading, not tried.
 - **macOS.** A question nobody has tested, for `firth build` and
   `io.write-file` alike: whether a list that a new file inherits from its
   directory there lets a user it names in even at mode 600. Neither command looks
@@ -54,5 +59,6 @@ planted defect; the first two failed on the code of ecdacb6 too.
   list can still be read by its group and by nobody the old file did not let in
   (`firthCliTest`, "build: a list a directory gives its new files lets nobody
   into a rebuilt one").
+- A build whose rename is refused leaves no file, or a decision accepts it.
 - The question about macOS is answered by a test there, and nobody gains, or a
   decision accepts what happens.

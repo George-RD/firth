@@ -1254,6 +1254,18 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
       ("cd \"$2/foreign\"; echo old > given; chmod 664 given; chown 1234:4321 given; setpriv --bounding-set -fowner --inh-caps -fowner " ++ copy ++
         "from given; r=$?; cat given; ls -n given | cut -d' ' -f1,3,4; exit $r")
       0 "new\n-rw-rw-r-- 1234 4321\n" ""
+    -- 65534 is the id for whom the system cannot name (the sysctl's default), so
+    -- the new file goes to the writer's group, whose members had nothing.
+    expect "write-file: a group that the system cannot name is not kept"
+      ("cd \"$2/foreign\"; test $(cat /proc/sys/kernel/overflowgid) = 65534 || echo another; echo old > outside; chgrp 65534 outside; chmod 660 outside; " ++ copy ++
+        "from outside; r=$?; cat outside; ls -n outside | cut -d' ' -f1,3,4; exit $r")
+      0 "new\n-rw------- 0 0\n" ""
+    -- The directory and the file are other users', and its sticky bit keeps the
+    -- file's name.
+    expect "write-file: a refused rename leaves no file"
+      ("mkdir \"$2/sticky\"; cd \"$2/sticky\"; echo old > f; chmod 644 f; chown 1234 f; chown 4321 .; chmod 1777 .; setpriv --bounding-set -fowner --inh-caps -fowner " ++ copy ++
+        "../foreign/from f; r=$?; cat f; ls -A; exit $r")
+      1 "old\nf\n" "copy: cannot write f\n"
   else IO.println "skip build: a group that cannot be kept, and another owner: it takes root to make such a file"
   let ran ← shell scratch ("printf '#!/bin/sh\\nexit 2\\n' > \"$2/older\"; chmod +x \"$2/older\"\n" ++
     "\"$1\" build examples/io/wc.firth --vm \"$2/older\" -o \"$2/races/600\"")

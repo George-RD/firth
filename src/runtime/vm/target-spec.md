@@ -829,10 +829,10 @@ the reference has no answer, it does this:
   renames it into place, so a failure leaves the old contents and no reader sees
   half of the new ones. A symbolic link is followed; one that leads nowhere
   gives `false`. A file without write permission gives `false`. On Unix a
-  temporary file that replaces a file is created with mode 0600 and has its
-  final group, owner, access control list and mode before the contents are
-  written, so nobody can open it early and read what the old file's permissions
-  keep from them. If the old file changes meanwhile, the write starts again, and
+  temporary file that replaces a file is created with mode 0600 and gets its
+  final group, owner, access control list and mode when it has the contents, so
+  nobody can open it early and read on when the old file has been closed to
+  them. If the old file changes or goes meanwhile, the write starts again, and
   after ten attempts gives `false`; so several programs that write one file at
   once can get `false`, though 14,400 writes by eight at a time did not. A file
   that is new gets the usual mode under the umask. Under one that takes the
@@ -847,9 +847,12 @@ the reference has no answer, it does this:
   and the file belongs to whoever runs the program, who then has the owner's
   rights. Where a list could not be read, given or removed, or the old file has
   one and its group or owner could not be set, only the owner's rights are kept.
-  Nothing tells the program that a mode was narrowed. The set-user-ID and
-  set-group-ID bits stay only on a file whose owner and group were those a new
-  file of the program gets.
+  An owner or group shown as the id for those the system cannot name
+  (`/proc/sys/kernel/overflowuid` and `overflowgid`, usually 65534), such as one
+  from outside a container, counts as one that could not be set, also where it
+  is a real one. Nothing tells the program that a mode was narrowed. The
+  set-user-ID and set-group-ID bits stay only on a file whose owner and group
+  were those a new file of the program gets. A sticky bit is not kept.
 - The lists meant are Linux's POSIX ones (`system.posix_acl_access`). Others,
   which are macOS's, those of other Unix systems, and on Linux those of NFSv4
   and SMB file systems, are neither read, given nor removed: the new file has

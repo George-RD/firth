@@ -1,11 +1,14 @@
 ---
 id: dec.vm-system-calls
 nodes: [firth.runtime.vm]
-status: proposed
+status: accepted
 related: [dec.host-languages, dec.vm-host-interface, dec.agent-development-rules]
 date: 2026-12-23
 ---
 # The VM reads and sets access control lists through `rustix`
+
+Approved by the coordinating session under the delegation in
+`dec.real-software-direction`, 23 December 2026.
 
 ## Context
 
@@ -36,6 +39,11 @@ recorded. This is that record.
   filled cargo cache. Before, it needed neither.
 - Code by others, with `unsafe` in it, is part of the trusted VM. An update of
   `Cargo.lock` is a change to the trusted base and is reviewed as one.
+
+- `firth build` narrowed a program to its owner where `ls` was not GNU's, macOS
+  among such systems. It now keeps the mode there, and sees no list, so somebody
+  whom only a list of macOS, NFSv4 or SMB kept out can gain. `io.write-file` did
+  not look at lists before, so nothing gets worse for it.
 
 ## Rejected
 
