@@ -5,7 +5,7 @@ import agent.Firth.Cli.Render
 import agent.Firth.Cli.Cases
 
 /-!
-The `firth` command: `check`, `run`, `test`, `help` and `--version`.
+The `firth` command: `check`, `build`, `run`, `test`, `help` and `--version`.
 
 The host's part is the one the specification gives it: read files, start the
 executors, print what they answer. Checking, compiling and running are the
@@ -38,10 +38,13 @@ def exitToolFailure : UInt32 := 69
 def exitTrapped : UInt32 := 70
 def exitStdoutClosed : UInt32 := 141
 
-def helpText : String := "firth " ++ version ++ ": check, run and test Firth programs
+def helpText : String := "firth " ++ version ++ ": check, build, run and test Firth programs
 
 Usage:
   firth check <file> [--root <dir>] [--stdlib <dir>] [--json]
+  firth build <file> [--entry <word>] [-o <image>] [--root <dir>]
+              [--stdlib <dir>] [--vm <path>]
+  firth run <image> [--fuel <n>] [--vm <path>] [-- <arg>...]
   firth run <file> [--entry <word>] [--fuel <n>] [--root <dir>] [--stdlib <dir>]
             [--vm <path>] [-- <arg>...]
   firth run <file> --entry <word> [--stack <json>] [--fuel <n>] [--root <dir>]
@@ -69,6 +72,34 @@ check   Checks the program and every file it imports, then compiles every
         and exits 65 on a refusal. This is the same content as the checker's
         JSON, not what `tools/loop/firth_run.py check` prints.
 
+build   Checks and compiles a program once and writes it to one file, which
+        `firth run <image>` runs without its source, and without checking or
+        compiling again. <word> is `main` when --entry is left out, and must
+        be a program (see run). Without -o the file is <name>.image beside
+        <name>.firth. It holds everything the program needs but the VM, and
+        no path of this machine; the same source gives the same bytes. It is
+        written whole or not at all, and -o never replaces a file that is not
+        itself a built program (64), so never a source. A file put there
+        during the build is kept too (69), except in the moment between the
+        last look at a built program and its replacement, or on a file system
+        without hard links. Of two builds over one built program the later
+        wins. A name for the output that is not UTF-8, or holds U+FFFD, is
+        refused (64).
+        To replace a built program it runs firth-vm (see --vm under Options
+        for how it is found), which gives the new file the old one's
+        permissions, group and owner, and nobody more than they had. Where
+        either file has an access control list, or `ls` is not GNU's and so
+        may not show one, a file that others could use becomes its owner's
+        alone. Where the group cannot be kept, the new group and everybody
+        else get only what both the old group and everybody else had. Where
+        the owner cannot, neither gets more than the old owner had. A line on
+        stderr says when the permissions are not the old ones.
+        A built program runs only on a firth-vm with the same image format
+        and primitives; another version is refused by name (65).
+        The VM checks that the file is a sound image and that its entry has
+        the type of a program, but not that its code came from checked
+        source: run a built program only if you trust who gave it to you.
+
 run     Checks and compiles the program and runs <word> on the Rust VM. What
         it does then depends on the type of the word.
 
@@ -79,8 +110,9 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
             echo hello | firth run wc.firth
         <word> is `main` when --entry is left out. The Int is the exit status,
         0 to 63. A program has no time limit, and no step limit unless --fuel
-        gives one. Arguments are passed as UTF-8: a byte that is not becomes
-        U+FFFD.
+        gives one. The program gets the exact bytes of each argument. Where
+        there is no /proc/self/cmdline, one that is not UTF-8, or that holds
+        U+FFFD, is refused (64).
 
         Any other word needs --entry and runs on a stack: run
         prints the final stack as one JSON array, bottom to top. --stack gives
@@ -125,10 +157,12 @@ test    Runs every case in a case file (format firth.cases.v1; see
         conformance executor, whose limits differ from run's: each case's
         `fuel` (from 0 to 1000000) is its step budget, a case's stack holds
         at most 4096 values, and its answer, like the reference
-        interpreter's, records every step, so it grows with the steps times
-        the size of the stack and frames: non-tail recursion passes the
-        64 MiB answer limit (69) at a depth of about 230, before the
-        conformance executor's 256-frame fault.
+        interpreter's, holds the stack and frames at each of the first 4096
+        steps, so it grows with their size. Recursion without a tail
+        call can so pass the 64 MiB answer limit (69) before the conformance
+        executor's 256-frame fault: summing 1 to n that way does at a depth of
+        233. A program whose answer stays smaller reaches the fault, where the
+        reference goes on, and is a disagreement (67).
 
 Options:
   --root <dir>   source root that imports resolve under (default: the
@@ -141,16 +175,18 @@ Options:
                  then the debug build, under this checkout's src/runtime/vm
 
 Exit status:
-  0   accepted; the run finished; every case passed
+  0   accepted; built; the run finished; every case passed
   1 to 63  run: the status the program returned
   64  usage: bad arguments, an unknown entry word, an entry that takes the
       World but is not a program, a starting stack of the wrong form or type, or (test) a malformed case file, when no case runs
-  65  the program was refused by the checker or the compiler
+  65  the program was refused by the checker or the compiler, or the VM
+      refused a built program
   66  test: a case failed (a wrong result, a wrong or missing refusal or
       fault, an invalid case such as an unknown entry or a stack of the wrong
       type for it, or the fuel ran out, which is inconclusive)
   67  test: the executors disagreed on a case
-  69  tool failure: a file or case file could not be read, there is no
+  69  tool failure: a file or case file could not be read, or a built
+      program written, there is no
       standard library for a program that imports from it, the VM is missing,
       cannot run programs (an older build), failed, ran past 60 seconds or gave an answer or error output over 64
       MiB, no temporary directory could be made, an executor's answer was
@@ -178,11 +214,12 @@ structure Options where
   stack : Option String := none
   fuel : Option String := none
   vm : Option String := none
+  output : Option String := none
   json : Bool := false
   /-- What follows `--`, for the program; `none` without a `--`. -/
   args : Option (List String) := none
 
-private def valued : List String := ["--root", "--stdlib", "--entry", "--stack", "--fuel", "--vm"]
+private def valued : List String := ["--root", "--stdlib", "--entry", "--stack", "--fuel", "--vm", "-o"]
 
 def parseOptions (allowed : List String) : List String → Options → Except String Options
   | [], options => pure { options with positional := options.positional.reverse }
@@ -199,7 +236,7 @@ def parseOptions (allowed : List String) : List String → Options → Except St
         if !allowed.contains flag then .error s!"unknown option {flag}" else
         let given := match flag with
           | "--root" => options.root | "--stdlib" => options.stdlib | "--entry" => options.entry | "--stack" => options.stack
-          | "--fuel" => options.fuel | _ => options.vm
+          | "--fuel" => options.fuel | "-o" => options.output | _ => options.vm
         if given.isSome then .error s!"{flag} is given twice" else
         match rest with
         | value :: rest =>
@@ -210,6 +247,7 @@ def parseOptions (allowed : List String) : List String → Options → Except St
               | "--entry" => { options with entry := some value }
               | "--stack" => { options with stack := some value }
               | "--fuel" => { options with fuel := some value }
+              | "-o" => { options with output := some value }
               | _ => { options with vm := some value }
             parseOptions allowed rest options
         | [] => .error s!"{flag} needs a value"
@@ -346,9 +384,15 @@ def refusalText (loaded : Loaded) (elaboration : Json) (compiled : Option Json) 
     | some _ => [Json.null]
   "\n\n".intercalate parts ++ s!"\n\n{display loaded.main.path}: refused ({Render.count errors.length "error"})"
 
+/-- Stops a command that takes source when it is given a built program. -/
+private def needSource (file command : String) : CliM Unit := do
+  if ← isProgramFile file then
+    stop exitUsage s!"{file} is a built program, and {command} takes its source; run it with `firth run`"
+
 /-- `firth check`. -/
 def check (options : Options) : CliM UInt32 := do
   let [file] := options.positional | stop exitUsage "check takes one source file"
+  needSource file "check"
   let loaded ← tool (load file options.root options.stdlib)
   let elaboration ← tool (elaborate loaded "check")
   if member elaboration "status" == some (.str "failure") then
@@ -417,12 +461,79 @@ private def entryCheck (elaboration : Json) (entry : String) : Except String Uni
     .error s!"unknown entry word `{entry}`; every word the program defines is generic, and one is compiled only where another word calls it"
   else .error s!"unknown entry word `{entry}`; the program defines {", ".intercalate (words.map (s!"`{·}`"))}"
 
+/-- The word a program starts at: `--entry`, or else `main`. -/
+private def chooseEntry (options : Options) (elaboration : Json) (command : String) : CliM String := do
+  match options.entry with
+  | some entry =>
+      if let .error error := entryCheck elaboration entry then stop exitUsage error
+      pure entry
+  | none =>
+      if !(wordNames elaboration).contains "main" then
+        stop exitUsage s!"{command} needs --entry <word>: the program has no `main`; it defines {", ".intercalate ((wordNames elaboration).map (s!"`{·}`"))}"
+      else if !takesWorld elaboration "main" then
+        stop exitUsage s!"{command} needs --entry <word>: `main` is {if command == "run" then "run" else "built"} without it only when it is a program, which takes the World"
+      else pure "main"
+
+/-- `firth build`. -/
+def build (options : Options) : CliM UInt32 := do
+  let [file] := options.positional | stop exitUsage "build takes one source file"
+  needSource file "build"
+  let output := options.output.getD
+    ((if file.endsWith ".firth" then (file.dropEnd ".firth".length).toString else file) ++ ".image")
+  -- Lean reads each byte of a name that is not UTF-8 as this character, so the
+  -- file would be another one than was asked for.
+  if output.contains '\uFFFD' then
+    stop exitUsage s!"the output's name {output} is not UTF-8, or holds U+FFFD, and `firth` cannot write to it; name another file with -o"
+  -- Whatever is there and is not a built program may be a source, under this
+  -- name or another.
+  let found ← tool (outputAt output)
+  if found == .other then
+    stop exitUsage s!"{output} is there and is not a built program, so build does not replace it; name another file with -o, or remove it"
+  let loaded ← tool (load file options.root options.stdlib)
+  let elaboration ← tool (elaborate loaded "build")
+  if member elaboration "status" == some (.str "failure") then
+    warn (refusalText loaded elaboration none)
+    return exitRefused
+  let entry ← chooseEntry options elaboration "build"
+  if !takesWorld elaboration entry then
+    stop exitUsage s!"`{entry}` is not a program, which takes the World, so it cannot be built; `firth run --entry {entry}` runs it on a stack"
+  if let .error error := programType elaboration entry then stop exitUsage error
+  let compiled ← tool (compile loaded elaboration entry "build")
+  if member compiled "status" == some (.str "failure") then
+    warn (refusalText loaded elaboration (some compiled))
+    return exitRefused
+  let (name, image) ← tool (programImage compiled)
+  let bytes := programFile name image
+  let replace (path old : System.FilePath) (bytes : ByteArray) : IO String := do
+    writeReplacement (← findVm options.vm) (← vmBuildCommand) path old bytes
+  match ← (writeProgramFile output found bytes replace).toBaseIO with
+  | .ok said => if !said.isEmpty then warn (printableLine s!"firth: {output}: {said}")
+  | .error error => stop exitToolFailure s!"cannot write {output}: {error}"
+  say (printableLine s!"{output}: built from {loaded.display loaded.main.path} (entry `{entry}`, {bytes.size} bytes)")
+  return exitOk
+
+/-- `firth run` on a program file. Its source was checked when it was built. -/
+private def runImage (options : Options) (file : String) : CliM UInt32 := do
+  for (flag, given) in [("--entry", options.entry), ("--stack", options.stack),
+      ("--root", options.root), ("--stdlib", options.stdlib)] do
+    if given.isSome then
+      stop exitUsage s!"{file} is a built program, so run takes no {flag} with it{if flag == "--entry" then "; its entry was chosen when it was built" else ""}"
+  let fuel ← parseFuel options.fuel
+  let args ← match ← argumentBytes (IO.FS.readBinFile "/proc/self/cmdline") (options.args.getD []) with
+    | .ok args => pure args
+    | .error error => stop exitUsage error
+  let vm ← tool (findVm options.vm)
+  match ← tool (runBuilt vm file (options.fuel.map fun _ => fuel) args (← vmBuildCommand)) with
+  | some status => return status
+  | none => stop exitRefused s!"{file} was not run: firth-vm ({vm}) refused it"
+
 /-- `firth run`. -/
 def run (options : Options) : CliM UInt32 := do
   let file ← match options.positional with
     | [file] => pure file
     | [] => stop exitUsage "run needs a source file"
     | _ => stop exitUsage s!"run takes one source file, but was given {options.positional.length}: {" ".intercalate options.positional}"
+  if ← isProgramFile file then return ← runImage options file
   let fuel ← parseFuel options.fuel
   -- The starting stack's form is checked before the program is loaded, so a
   -- malformed one is a usage error whatever the program.
@@ -435,26 +546,20 @@ def run (options : Options) : CliM UInt32 := do
   if member elaboration "status" == some (.str "failure") then
     warn (refusalText loaded elaboration none)
     return exitRefused
-  let entry ← match options.entry with
-    | some entry =>
-        if let .error error := entryCheck elaboration entry then stop exitUsage error
-        pure entry
-    | none =>
-        if !(wordNames elaboration).contains "main" then
-          stop exitUsage s!"run needs --entry <word>: the program has no `main`; it defines {", ".intercalate ((wordNames elaboration).map (s!"`{·}`"))}"
-        else if !takesWorld elaboration "main" then
-          stop exitUsage "run needs --entry <word>: `main` is run without it only when it is a program, which takes the World"
-        else pure "main"
+  let entry ← chooseEntry options elaboration "run"
   if takesWorld elaboration entry then
     if let .error error := programType elaboration entry then stop exitUsage error
     if options.stack.isSome then
       stop exitUsage s!"`{entry}` takes the World, so it has no --stack; its input is standard input, files and the arguments after `--`"
+    let args ← match ← argumentBytes (IO.FS.readBinFile "/proc/self/cmdline") (options.args.getD []) with
+      | .ok args => pure args
+      | .error error => stop exitUsage error
     let compiled ← tool (compile loaded elaboration entry "run")
     if member compiled "status" == some (.str "failure") then
       warn (refusalText loaded elaboration (some compiled))
       return exitRefused
     let vm ← tool (findVm options.vm)
-    return ← tool (runProgram vm compiled (options.fuel.map fun _ => fuel) (options.args.getD []) (← vmBuildCommand))
+    return ← tool (runProgram vm compiled (options.fuel.map fun _ => fuel) args (← vmBuildCommand))
   if options.args.isSome then
     stop exitUsage s!"arguments after `--` are for a program, which takes the World; `{entry}` does not, and takes its input from --stack"
   let stack ← startingStack elaboration entry (options.stack.getD "[]")
@@ -794,6 +899,7 @@ def dispatch : List String → CliM UInt32
       let allowed := match command with
         | "check" => ["--root", "--stdlib", "--json"]
         | "run" => ["--root", "--stdlib", "--entry", "--stack", "--fuel", "--vm", "--"]
+        | "build" => ["--root", "--stdlib", "--entry", "-o", "--vm"]
         | "test" => ["--root", "--stdlib", "--vm"]
         | _ => []
       if allowed.isEmpty then stop exitUsage s!"unknown command `{command}`; see `firth help`"
@@ -802,6 +908,7 @@ def dispatch : List String → CliM UInt32
         | .error error => stop exitUsage s!"{command}: {error}"
       match command with
       | "check" => check options
+      | "build" => build options
       | "run" => run options
       | _ => test options
 

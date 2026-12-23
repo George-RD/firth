@@ -161,6 +161,65 @@ fn an_argument_is_the_bytes_the_system_passed() {
 }
 
 #[test]
+fn arguments_come_from_a_file_byte_for_byte() {
+    let scratch = Scratch::new("args-file");
+    // Writes argument 1, and returns how many there are.
+    let image = scratch.image(
+        STATUS,
+        &[(
+            "main",
+            "pushi:1 prim:io.arg drop prim:io.write-out prim:io.arg-count",
+        )],
+    );
+    for (held, second, count) in [
+        (&b""[..], &b""[..], 0),
+        (b"\0", b"", 1),
+        (b"a\0\xff\n\xc3\0--\0", b"\xff\n\xc3", 3),
+        (b"\0\0\0", b"", 3),
+    ] {
+        let file = scratch.file("args", held);
+        let output = run(&["exec", &image, "--args-file", &file], b"");
+        assert_eq!(output.stdout, second, "{held:?}");
+        assert_eq!(output.status.code(), Some(count), "{held:?}");
+    }
+
+    // A file cut short, one that is not there, and two sources of arguments.
+    let cut = scratch.file("args", b"a\0b");
+    let output = run(&["exec", &image, "--args-file", &cut], b"");
+    let message = format!("firth: {cut} does not end its last argument with a zero byte\n");
+    assert_ends(&output, 64, b"", &message);
+    // The largest file, one argument long, and one byte more.
+    let mut most = vec![b'x'; 16 * 1024 * 1024 - 1];
+    most.push(0);
+    let large = scratch.file("args", &most);
+    let output = run(&["exec", &image, "--args-file", &large], b"");
+    assert_ends(&output, 1, b"", "");
+    most.push(0);
+    let large = scratch.file("args", &most);
+    let refusal =
+        |path: &str| format!("firth: {path} holds more than 16777216 bytes of arguments\n");
+    let output = run(&["exec", &image, "--args-file", &large], b"");
+    assert_ends(&output, 64, b"", &refusal(&large));
+    // One that never ends is not read for ever.
+    #[cfg(unix)]
+    {
+        let output = run(&["exec", &image, "--args-file", "/dev/zero"], b"");
+        assert_ends(&output, 64, b"", &refusal("/dev/zero"));
+    }
+    let whole = scratch.file("args", b"a\0");
+    for args in [
+        &["exec", &image, "--args-file", "/no/such/file"][..],
+        &["exec", &image, "--args-file"],
+        &["exec", &image, "--args-file", &whole, "--", "a"],
+        &["exec", &image, "--args-file", &whole, "--args-file", &whole],
+    ] {
+        let output = run(args, b"");
+        assert_eq!(output.status.code(), Some(64), "{args:?}");
+        assert_eq!(output.stdout, b"", "{args:?}");
+    }
+}
+
+#[test]
 fn a_program_reads_and_writes_files() {
     let scratch = Scratch::new("files");
     // `main from to`: copies a file, and returns 1 when it cannot be read.
@@ -220,13 +279,20 @@ fn what_is_no_program_is_refused_before_it_runs() {
         &["exec", &image, "--fuel", "many"],
         &["exec", &image, "--colour", "no"],
         &["exec", &image, "--entry", "absent"],
-        &["exec", "/nonexistent/firth-vm.image"],
     ] {
         let output = run(args, b"");
         assert_eq!(output.status.code(), Some(64), "{args:?}");
         assert!(output.stdout.is_empty(), "{args:?}");
         assert!(!output.stderr.is_empty(), "{args:?}");
     }
+    // No fault of the command line: the file may have gone since it was named.
+    let output = run(&["exec", "/nonexistent/firth-vm.image"], b"");
+    assert_eq!(output.status.code(), Some(69));
+    let message = String::from_utf8(output.stderr).expect("UTF-8");
+    assert!(
+        message.starts_with("firth: cannot read the image /nonexistent/firth-vm.image: "),
+        "{message}"
+    );
     let output = run_main("not-a-program", "(--v0:Int^many)", "pushi:1", b"");
     assert_eq!(output.status.code(), Some(64));
     let message = String::from_utf8(output.stderr).expect("UTF-8");
@@ -235,6 +301,117 @@ fn what_is_no_program_is_refused_before_it_runs() {
     let garbage = scratch.file("garbage", b"not an image");
     let output = run(&["exec", &garbage], b"");
     assert_eq!(output.status.code(), Some(65));
+}
+
+/// A program file: two lines of text and an image. The lines name the form's
+/// version and the entry.
+#[test]
+fn a_program_file_starts_at_the_entry_it_names() {
+    let scratch = Scratch::new("program-file");
+    let say = |text: &str| format!("pushv:text:{text} prim:io.write-out");
+    let image = scratch.image(PLAIN, &[("main", &say("6d")), ("other", &say("6f"))]);
+    let image = std::fs::read(image).expect("the image");
+    let file = |header: &[u8], image: &[u8]| {
+        let bytes = [header, image].concat();
+        scratch.file("built.image", &bytes)
+    };
+    let built = file(b"firth program 1\nother\n", &image);
+    assert_ends(&run(&["exec", &built], b""), 0, b"o", "");
+    let chosen = run(&["exec", &built, "--entry", "main"], b"");
+    assert_ends(&chosen, 0, b"m", "");
+
+    // The first three numbers of an image are its format version, its own
+    // version and that of the primitives, each one byte today.
+    let versions = [
+        u8::try_from(firth_vm::FORMAT_VERSION).expect("one byte"),
+        1,
+        u8::try_from(firth_vm::GAMMA_VERSION).expect("one byte"),
+    ];
+    assert_eq!(image[..3], versions);
+    let other = |at: usize| {
+        let mut image = image.clone();
+        image[at] += 1;
+        image
+    };
+    let good: &[u8] = b"firth program 1\nmain\n";
+    let mut damaged = image.clone();
+    *damaged.last_mut().expect("not empty") ^= 1;
+    for (header, image, status, why) in [
+        (
+            &b"firth program 2\nmain\n"[..],
+            &image[..],
+            65,
+            "a program file of version 2,",
+        ),
+        (b"firth program 1", b"", 65, "is damaged"),
+        (b"firth program 1\nmain", b"", 65, "is damaged"),
+        (b"firth program 1\n\xff\n", &image, 65, "is damaged"),
+        (
+            good,
+            &other(0),
+            65,
+            "of the image format, and this VM runs version",
+        ),
+        (
+            good,
+            &other(2),
+            65,
+            "of the primitives, and this VM runs version",
+        ),
+        // A file without a header says so too.
+        (
+            b"",
+            &other(2),
+            65,
+            "of the primitives, and this VM runs version",
+        ),
+        (good, &damaged, 65, "InvalidDigest"),
+        (
+            good,
+            &image[..image.len() - 1],
+            65,
+            "is not an image this VM runs",
+        ),
+        (good, &[&image[..], b"x"].concat(), 65, "TrailingBytes"),
+        (
+            good,
+            &[&image[..], &vec![0; 3 << 19][..]].concat(),
+            65,
+            "InputTooLarge",
+        ),
+        (good, b"", 65, "is not an image this VM runs"),
+        (
+            b"firth program 1\nabsent\n",
+            &image,
+            64,
+            "has no word absent",
+        ),
+    ] {
+        let output = run(&["exec", &file(header, image)], b"");
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(status), "{why}: {message}");
+        assert!(output.stdout.is_empty(), "{why}");
+        assert!(
+            message.contains(why) && message.contains("built.image"),
+            "{why}: {message}"
+        );
+    }
+
+    // The most a file may hold, with an entry nobody asks for: one byte more
+    // is refused, not left unread.
+    let limit = 2 * firth_vm::MAX_INPUT_BYTES + 64;
+    let start = b"firth program 1\n";
+    let mut header = start.to_vec();
+    header.resize(limit - image.len() - 1, b'x');
+    header.push(b'\n');
+    let largest = file(&header, &image);
+    let exec = |path: &str| run(&["exec", path, "--entry", "main"], b"");
+    assert_ends(&exec(&largest), 0, b"m", "");
+    let output = exec(&file(&header, &[&image[..], b"x"].concat()));
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(65), "{message}");
+    assert!(output.stdout.is_empty());
+    assert!(message.contains("is too large for an image"), "{message}");
 }
 
 /// The VM does not check a word's code against its type, so an image no
@@ -374,7 +551,7 @@ fn a_host_error_and_a_lost_output_are_both_reported() {
 #[test]
 fn a_message_is_one_line_whatever_the_names_in_it() {
     let output = run(&["exec", "/nonexistent/a\nb\u{2028}c"], b"");
-    assert_eq!(output.status.code(), Some(64));
+    assert_eq!(output.status.code(), Some(69));
     let message = String::from_utf8(output.stderr).expect("UTF-8");
     assert_eq!(message.lines().count(), 1, "{message}");
     assert!(

@@ -8,8 +8,8 @@ created: 2026-12-15
 
 A program reads and writes the outside through the linear `World` token
 (`dec.real-software-direction` section 4, work order line 5; roadmap R2).
-Today the only input and output is a JSON stack, `prim send` is refused by
-the compiler, and `World` cannot be reached from source.
+When this was written the only input and output was a JSON stack, `prim send`
+was refused by the compiler, and `World` could not be reached from source.
 
 ## Acceptance criteria
 
@@ -60,7 +60,13 @@ the compiler, and `World` cannot be reached from source.
 
 ## Progress
 
-The work lands in five stages; this todo stays open until the last.
+The work landed in five stages. One criterion is not met, and this todo stays
+open for it: the VM and the reference agree on scripted worlds. The conformance
+executor stops at 256 frames where the reference goes on
+(`todo.scripted-world-limits`). What else the stages left open is now in
+`todo.real-host-limits`, `todo.scripted-world-limits`,
+`todo.compiler-linear-captures`, `todo.firth-command` and
+`todo.program-fault-location`.
 
 - IO-1, the kernel: `World` carries the state (`Firth/World.lean`), the eight
   primitives are in `standardGamma` under their keys (`io.read-line`,
@@ -114,12 +120,10 @@ The work lands in five stages; this todo stays open until the last.
   also run with `firth run` in a new directory. Planted bugs, shared and of one
   executor, are found. `check_vm_executor_agreement.py` runs the `examples/io/`
   cases on both VM executors. Left open by it:
-  - The specification does not say that a file a program added can be written
-    again. Every executor lets it. A sentence in the kernel specification needs
-    a decision.
-  - `firth run` turns a byte of an argument that is not UTF-8 into U+FFFD
-    (`docs/getting-started.md`), so such an argument does not reach the program
-    as `io.arg` specifies. `firth-vm exec` passes it on unchanged.
+  - `firth run` finds the bytes of an argument that is not UTF-8 in
+    `/proc/self/cmdline`. A system without it, such as macOS, refuses such an
+    argument (64), and the campaign leaves those cases out of its real-host
+    comparison there.
   - The real host is compared on what a new directory can hold: no links,
     pipes, devices or full disks, which `tests_host_real.rs` covers in part.
 

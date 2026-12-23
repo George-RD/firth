@@ -31,13 +31,13 @@ fn many_rows_of_the_deepest_type_share_it() {
     const ROWS: usize = 1_048_000;
     let row = Value::Seq(SeqValue::Items {
         element: nested(31),
-        items: Vec::new(),
+        items: Vec::new().into(),
     });
     let code = vec![Instruction {
         op: Op::PushLiteral,
         operand: Some(Operand::Literal(Value::Seq(SeqValue::Items {
             element: nested(32),
-            items: vec![row; ROWS],
+            items: vec![row; ROWS].into(),
         }))),
     }];
     let word = WordEntry {
