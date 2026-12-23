@@ -96,14 +96,16 @@ errors.
     body            = { item } ;
     item            = literal | sequence | quotation | kernel-atom | primitive
                     | name | local-block | match ;
-    sequence        = "{" , integer , { integer } , "}"
-                    | "{" , boolean , { boolean } , "}" ;
+    sequence        = "{" , { literal | sequence } , "}" ;
     quotation       = "[" , { item } , "]" ;
     primitive        = "prim" , name ;
     local-block     = "locals" , "{" , word-name , { word-name } , "}" ,
                       "{" , { item } , "}" ;
 
-`type-declaration` is in section 2.2 and `match` in section 4.1.
+`type-declaration` is in section 2.2 and `match` in section 4.1. The production
+`sequence` allows more than a program may have: all elements are of one type, and
+a `{ }` whose type no element beside it gives, as one that stands alone, is
+refused (section 1).
 
 The outermost file is an implicit vocabulary with an empty canonical prefix.
 A top-level word named `w` therefore has canonical dictionary key `w`. A

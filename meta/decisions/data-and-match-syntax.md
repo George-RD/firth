@@ -18,7 +18,8 @@ operations and the nominal checks, for types that erased to the flat stack.
 `dec.real-software-direction` made records and variants values and
 `dec.declared-data` gave them primitives in the kernel. The surface needed type
 parameters, and a `match` whose arms are checked against one another. While it
-was written, four questions came up that neither record answers.
+was written, four questions came up that neither record answers; the fifth
+point below was added when literals of more types were.
 
 ## Decision
 
@@ -89,7 +90,7 @@ one cannot be called at `World`. The need is recorded where the body has `T` as
 a type's argument, and carried to the callers as the need to copy is
 (`dec.generic-words`), so the call is refused with the place that needs it.
 
-### Four points
+### Five points
 
 1. **`R.update-f` changes a field with a quotation** (added on 22 December
    2026, approved by the coordinator under the same delegation; this record
@@ -136,6 +137,17 @@ a type's argument, and carried to the callers as the need to copy is
 4. **`true` and `false` cannot name a case.** They are literals, and an arm
    named `true` would start with one. The report suggests `yes`
    and `no`, and a payload `bool:Bool` for a case that holds either.
+5. **A sequence literal holds literals of any one type** (added on 23 December
+   2026, approved by the coordinator under the same delegation): integers and
+   characters (`Int`), Booleans, strings, and sequence literals, as in
+   `{ "a" "b" }` and `{ { 1 } { } }`. A `{ }` inside another literal takes its
+   type from the elements beside it, however deep. One that no element gives a
+   type, as `{ }` alone, is refused (`firth.syntax.empty-sequence`): a literal
+   says its own type, and an empty sequence whose type comes from the values
+   around it is `prim seq.empty`. An element of another type than those before
+   it, and one that is no literal, are refused where they are. A record or a
+   variant has no literal: `R.pack` and `V.c` make one in as many words. Literals
+   nest at most 32 deep, as types do.
 
 ### Codes
 
@@ -165,7 +177,11 @@ existing tests fix it.
 
 ## What changes in `dec.typed-records-and-variants`
 
-- `V.is-c` joins the generated operations, with its name reserved as theirs are.
+- `V.is-c` and `R.update-f` join the generated operations, with their names
+  reserved as theirs are.
+- Its section on `match` as a keyword says that a sequence literal holds only
+  integer and Boolean literals. It holds literals of any type now (point 5). The
+  rule stands, since a name followed by `[` is still in no literal.
 - A field `set-f` beside a field `f` is reported with the new code.
 - A type can be exported again. `export` may name a type that a directly
   imported file exports, as well as one the file declares, and importers then
