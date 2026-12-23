@@ -339,8 +339,8 @@ inductive TypeOperation where
   | get («case» field : Nat)
   /-- `R.set-f`: the value with a field replaced. -/
   | put («case» field : Nat)
-  /-- `R.update-f`: the record with a field changed by a quotation, which has
-  the only copy of the field while it runs. -/
+  /-- `R.update-f`: the record with a field changed by a quotation. The
+  record does not hold the field while it runs. -/
   | update (field : Nat)
   /-- `R.unpack`: every field of a record, in order. -/
   | unpack

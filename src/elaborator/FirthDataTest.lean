@@ -215,6 +215,9 @@ private def refusals : List Refusal :=
     ⟨item ++ ": f (forall ρ; ρ i:Item c:Bool h:[ n:Int -- m:Int ]^linear -- ρ i:Item) locals { i c h } { i c [ [ h call ] Item.update-id ] [ [ 0 h call prim + ] Item.update-id ] if } ;",
       "firth.linearity.callback-captures-linear", "Item.update-id", ["any number of times"]⟩,
     ⟨item ++ "vocab Item { : id (forall ρ; ρ -- ρ n:Int) 1 ; }", "firth.name.duplicate-canonical", "id", ["`R.set-f`"]⟩,
+    -- At the member of that name, and not at one that a record would give it.
+    ⟨"vocab Vee { : update-a ( -- n:Int ) 1; } variant Vee { a update-a }", "firth.name.duplicate-canonical", "update-a", ["`V.is-c`"]⟩,
+    ⟨"vocab Vee { : is-a ( -- n:Int ) 1; } record Vee { a:Int is-a:Int }", "firth.name.duplicate-canonical", "is-a", ["`R.set-f`"]⟩,
     ⟨option ++ "vocab Option { : is-none (forall ρ; ρ -- ρ n:Int) 1 ; }", "firth.name.duplicate-canonical", "none", ["`V.is-c`"]⟩,
     ⟨"vocab inv { record Item { x:Int } } use inv as Item;" ++ f, "firth.name.duplicate-alias", "use inv as Item;", ["another name"]⟩,
     ⟨item ++ "export Item.id;" ++ f, "firth.name.export-operation", "Item.id", ["`export Item;`"]⟩,
@@ -1018,7 +1021,28 @@ private def runRecheckTests : IO Unit := do
       expectEq (programText (toProgram (swappedArms word.program)) == colorMatch "10" "20" "30") false "swapped arms are seen"
   | _ => fail "the colours were refused"
 
+/-- A clash with a generated name is reported at the member the name comes from,
+by the words its kind of type generates. -/
+private def runOperationSpanTests : IO Unit := do
+  -- `declaration`, the operation and the column of the member it comes from.
+  forEach [
+      ("variant Vee { a update-a }", "update-a", 17), ("variant Vee { a set-a }", "set-a", 17),
+      ("variant Vee { a b }", "is-a", 15), ("variant Vee { a b }", "b", 17),
+      ("record Vee { a:Int is-a:Int }", "is-a", 20), ("record Vee { b:Int a:Int }", "a", 20),
+      ("record Vee { b:Int a:Int }", "set-a", 20), ("record Vee { b:Int a:Int }", "update-a", 20),
+      ("record Vee { a:Int }", "pack", 8),
+      -- Two members give the name: the one that has it.
+      ("record Vee { a:Int set-a:Int }", "set-a", 20), ("record Vee { set-a:Int a:Int }", "set-a", 14),
+      ("record Vee { a:Int update-a:Int }", "update-a", 20), ("variant Vee { a is-a }", "is-a", 17),
+      ("variant Vee { is-a a }", "is-a", 15)] fun (declaration, operation, column) => do
+    let file ← match parse declaration with
+      | .success file => pure file
+      | .failure error => fail s!"{declaration}: {repr error}"
+    let found := (typeKeys file.declarations).filterMap fun (key, span) =>
+      if key == s!"Vee.{operation}" then some span.start.column else none
+    unless found == [column] do fail s!"{declaration}: {operation} is at {found}, expected {column}"
+
 def main : IO Unit := do
   forEach [runRefusalTests, runEditTests, runLoweringTests, runInstanceTests, runSizeTests,
-    runInhabitedTests, runImportTests, runRecheckTests, runBackstopTests] id
+    runInhabitedTests, runOperationSpanTests, runImportTests, runRecheckTests, runBackstopTests] id
   IO.println "record, variant and match tests passed"
