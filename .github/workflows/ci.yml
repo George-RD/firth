@@ -290,6 +290,8 @@ jobs:
         run: .lake/build/bin/firth test examples/tools/calc/deep.cases.json
       - name: Run the cases of csv
         run: .lake/build/bin/firth test --trace examples/tools/csv/csv.cases.json
+      - name: Run the case of csv that passes a limit of two of the executors
+        run: .lake/build/bin/firth test examples/tools/csv/long-field.cases.json
       - name: Check that a planted wrong expected value fails
         run: |
           for tool in calc csv; do

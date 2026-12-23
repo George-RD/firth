@@ -19,10 +19,12 @@ b,1,5,5,5
 
 A file can be named after the two columns: `-- region amount sales.csv`.
 
-The second runs the 75 cases on the three executors and takes several minutes.
+The second runs the 75 cases on the four executors and takes about 15 seconds.
 `csv.cases.json` was written from `SPEC.md` before the program was.
-`planted.cases.json` has a case with a wrong expected value; CI checks that
-this case fails.
+`long-field.cases.json` has the field of 60,000 bytes of `SPEC.md`, "Sizes". It
+takes about 40 seconds, and more steps than two of the executors go
+(`dec.firth-test-executors`). `planted.cases.json` has a case with a wrong
+expected value; CI checks that this case fails.
 
 | File | Lines | What it holds |
 | --- | --- | --- |
@@ -87,34 +89,35 @@ Python program.
 
 | Input | Size | CPU, seconds | Wall, seconds |
 | --- | --- | --- | --- |
-| `long.csv`: one long field | 60 kB | 1.8, 1.9 | 7.3, 7.8 |
-| `groups.csv`: 20,000 rows, 5,000 groups | 0.33 MB | 13.3, 12.5 | 54, 50 |
-| `sales-0.1.csv`: 200 groups | 0.1 MB | 2.6, 2.5 | 11, 10 |
-| `sales-1.csv`: 200 groups | 1 MB | 13.7, 14.3 | 54, 56 |
-| `sales-5.csv`: 200 groups | 5 MB | 70.8, 56.6 | 248, 202 |
-| `keys.csv`: 100,000 rows, nearly as many groups | 1.9 MB | 97.4, 95.0 | 368, 354 |
-| `wide-1.csv`: two rows of 100,002 fields | 0.4 MB | 6.4, 5.9 | 25, 20 |
-| `wide-2.csv`: two rows of 200,002 fields | 0.8 MB | 13.4, 10.8 | 56, 38 |
-| `quotes.csv`: one field of 200,000 doubled quotes | 0.4 MB | 4.8, 4.5 | 20, 18 |
+| `long.csv`: one long field | 60 kB | 0.72, 0.65 | 1.0, 0.8 |
+| `groups.csv`: 20,000 rows, 5,000 groups | 0.33 MB | 2.0, 2.1 | 2.2, 2.3 |
+| `sales-0.1.csv`: 200 groups | 0.1 MB | 0.73, 0.70 | 0.9, 0.9 |
+| `sales-1.csv`: 200 groups | 1 MB | 2.3, 2.2 | 3.1, 2.8 |
+| `sales-5.csv`: 200 groups | 5 MB | 9.0, 8.8 | 12.5, 10.9 |
+| `keys.csv`: 100,000 rows, nearly as many groups | 1.9 MB | 13.4, 13.9 | 16.7, 22.5 |
+| `wide-1.csv`: two rows of 100,002 fields | 0.4 MB | 1.6, 1.3 | 3.0, 2.3 |
+| `wide-2.csv`: two rows of 200,002 fields | 0.8 MB | 2.5, 2.5 | 4.3, 4.4 |
+| `quotes.csv`: one field of 200,000 doubled quotes | 0.4 MB | 1.2, 1.3 | 1.7, 2.3 |
 
-Measured on 22 December 2026 with the program and library of `627d973` and the
-`firth` and release `firth-vm` built from `4ea6f21`, on 4 cores shared with other
-builds: the load average was between 27 and 36, so the wall times say little.
-`run` and `add-rows` have been made simpler since, at about the same number of
-steps. The table is to be measured once more when the cheaper `if`
-(`meta/todos/todo.if-closure-cost.md`) is in.
+Measured on 23 December 2026 with the program and library of `b5ac07a` and the
+`firth` and release `firth-vm` of `b834b3e`, on 4 cores shared with other builds:
+the load average was about 7. Checking and compiling the program takes about
+0.5 s of the CPU time.
 
 From 1 MB to 5 MB, and from 100,002 to 200,002 fields, the time grows no
-faster than the input. It is slow all the same: 5 MB takes about a minute of
-CPU time. The next section says what a byte and a field cost. Many groups cost
-more than many bytes: each row also looks its group up and puts it back in the
-map.
+faster than the input. Many groups cost more than many bytes: each row also
+looks its group up and puts it back in the map.
+
+The day before, on the compiler and VM of `4ea6f21`, the 5 MB took 71 and 57 s of
+CPU time and the 5,000 groups 13 s. Since then branches build no closures
+(`meta/todos/todo.if-closure-cost.md`), the VM is faster, and the library and
+this program have changed a little.
 
 ## What was awkward
 
 - **Text is read byte by byte.** There is no primitive that searches a text, so
-  every byte costs about 67 steps, in `text.place-where` and the test it runs.
-  An empty field costs about 395 steps, many of them for looking at a byte
+  every byte costs about 44 steps, in `text.place-where` and the test it runs.
+  An empty field costs about 267 steps, many of them for looking at a byte
   that may be past the end (`text.byte-or`) and for the values that `Result`
   and `Field` wrap (`meta/todos/todo.text-search-cost.md`).
 - **The report for a buried `World` does not say what to do.** After
