@@ -304,7 +304,8 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
         out.stderr
   -- `run` uses the production executor, whose answer does not grow with the
   -- run. The sum of 0 .. 1999 is 1999 * 2000 / 2 = 1999000. The conformance
-  -- executor's answer for this run passes the 64 MiB output limit.
+  -- executor's answer grows with the run, and passes the 64 MiB output limit
+  -- for a sum over 3,000 elements.
   let thousands := "[" ++ ", ".intercalate ((List.range 2000).map toString) ++ "]"
   let _ ← expectRun counter "run sum over 2000 elements" ["run", "examples/programs/sequences.firth", "--root", ".",
     "--entry", "sum", "--stack", s!"[{thousands}]"] 0 (stdout := some "[1999000]\n")

@@ -247,6 +247,10 @@ structure Diagnostic where
   /-- The word's inputs that are `^linear` quotations, when this may be about
   one: each has to be used exactly once on every path. -/
   linearQuotations : List String := []
+  /-- For an `if` whose branches leave two `^linear` quotation parameters in
+  different orders: each has a usage of its own, so the two are not of one
+  type, though they are written alike. -/
+  linearOrder : Bool := false
   /-- The rows of the word's outputs that are quotations and name none. -/
   implicitRows : List String := []
   /-- For a call of a generic word: the type it cannot be used at. -/
@@ -807,6 +811,24 @@ private def beneathTop : KernelProgram → Option (KernelProgram × KernelProgra
       else none
   | _ => none
 
+/-- The two quotations and the `if` that `program` starts with, and what
+follows them. -/
+private def literalBranches : KernelProgram →
+    Option (LocatedKernel × LocatedKernel × LocatedKernel × KernelProgram)
+  | onTrue :: onFalse :: choice :: rest => match onTrue.atom, onFalse.atom, choice.atom with
+      | .quotation _, .quotation _, .ifThenElse => some (onTrue, onFalse, choice, rest)
+      | _, _, _ => none
+  | _ => none
+
+/-- Whether two stacks of the same depth have, in one place, two `^linear`
+quotation parameters that are written alike and are not the same one. -/
+private def linearOrderDiffers (left right : AStack) : Bool :=
+  let (first, second) := ((stackValues left).1, (stackValues right).1)
+  first.length == second.length && (first.zip second).any fun
+    | (.quotation input output (.param one), .quotation input' output' (.param other)) =>
+        one != other && input == input' && output == output'
+    | _ => false
+
 mutual
 private partial def valueType (env : Env) (span : Span) (current : AStack)
     (value : Value) : InferM AType :=
@@ -943,6 +965,9 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
           -- As above: any other error is reported as a mismatch. Branches
           -- that leave different depths over the same row fail the occurs
           -- check, and that is a branch mismatch too.
+          let (left, right) := (resolveStack before onTrue, resolveStack before onFalse)
+          if error.code == "firth.linearity.usage-mismatch" && linearOrderDiffers left right then
+            throw { error with linearOrder := true } else
           if asItIs error then throw error else
           throw {
             code := "firth.type.branch-mismatch"
@@ -994,7 +1019,36 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
 private partial def inferSequence (env : Env) : KernelProgram → AStack → InferM (AStack × AStack)
   | [], input => pure (input, input)
   | item :: rest, input => do
-      let (next, rest) ← match beneathTop (item :: rest) with
+      -- What a quotation takes is inferred from its body, so a disagreement
+      -- between the branches of an `if` inside it can come out as values it is
+      -- said to take, at the `if` that runs it. When such a report is made of
+      -- an `if` after two quotations, the branch it is about is checked again
+      -- on the stack it runs on, and an `if` inside whose own branches leave
+      -- different stacks there is reported instead.
+      let single (item : LocatedKernel) (input : AStack) : InferM AStack := do
+        let next ← tryCatch (inferAtom env item input) fun diagnostic =>
+          throw (if diagnostic.subject.isSome then diagnostic
+            else { diagnostic with subject := some (atomName item.atom) })
+        if grows item.atom && next.hasTooLarge then
+          throw { code := "firth.type.type-size", primary := item.span, state := .empty
+                  subject := some (atomName item.atom) }
+        pure next
+      let (next, rest) ← match literalBranches (item :: rest) with
+        | some (onTrue, onFalse, choice, rest) =>
+            let next ← tryCatch (do single choice (← single onFalse (← single onTrue input))) fun diagnostic => do
+              let some (onTrueBranch, _) := diagnostic.branchInput | throw diagnostic
+              if diagnostic.primary != choice.span then throw diagnostic else
+              let state ← get
+              let below := match input with
+                | .snoc below _ => below
+                | other => other
+              let again := inferSequence env (if onTrueBranch then onTrue else onFalse).children below
+              match again.run state with
+              | .error inner =>
+                  throw (if inner.branchOutputs.isSome && inner.primary != choice.span then inner else diagnostic)
+              | .ok _ => throw diagnostic
+            pure (next, rest)
+        | none => match beneathTop (item :: rest) with
         | some (moved, rest) =>
             -- Checked where it runs, not as a quotation on its own first, so
             -- an error in it is reported against the values it is given.
@@ -1002,14 +1056,7 @@ private partial def inferSequence (env : Env) : KernelProgram → AStack → Inf
             let (_, output) ← inferSequence env moved below
             let state ← get
             pure (push (resolveStack state output) (resolveType state preserved), rest)
-        | none =>
-            let next ← tryCatch (inferAtom env item input) fun diagnostic =>
-              throw (if diagnostic.subject.isSome then diagnostic
-                else { diagnostic with subject := some (atomName item.atom) })
-            if grows item.atom && next.hasTooLarge then
-              throw { code := "firth.type.type-size", primary := item.span, state := .empty
-                      subject := some (atomName item.atom) }
-            pure (next, rest)
+        | none => pure (← single item input, rest)
       match rest with
       | [] => pure (input, next)
       | _ =>

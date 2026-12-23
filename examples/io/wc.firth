@@ -11,7 +11,7 @@
 \ The three counts of a text travel together as a `Seq Int`, in the order they
 \ are printed: lines, words, bytes.
 \
-\ The time grows in proportion to the text's length, about 6 seconds for each
+\ The time grows in proportion to the text's length, about 2 seconds for each
 \ million bytes on one machine: a text that is kept is shared, not copied, so
 \ each `text.at` takes the same time however long the text is.
 import "std:decimal.firth";

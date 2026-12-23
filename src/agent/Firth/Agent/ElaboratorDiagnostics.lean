@@ -828,6 +828,13 @@ private def erasureDiagnostic (word : String) : Firth.Elaborator.ErasureError �
         params := withQuotation quotation (.mkObj [("name", .str name),
           ("unused_in", .str (if onTrue then "true" else "false")),
           ("used_line", .num used.start.line), ("used_column", .num used.start.column)]), span }
+  | .missingCondition span locals =>
+      let one := locals.length == 1
+      { code := "firth.type.stack-underflow", cause := "type-checking"
+        params := .mkObj ([("name", .str "if")] ++ (if word.isEmpty then [] else [("word", .str word)]) ++
+          [("message", .str s!"`if`{if word.isEmpty then "" else s!" in `{word}`"} has no condition: there is no value below its two quotations."),
+            ("hint", .str s!"`if` takes a Bool from below the two quotations. Push it before the first one, as in `x 0 prim = [ a ] [ b ] if`. {listing (locals.map (s!"`{·}`"))} {if one then "is a name and is" else "are names and are"} not on the stack until written.")])
+        span }
 
 /-- What a report about a `^linear` quotation parameter ends with. -/
 private def linearQuotationsHint (names : List String) : String :=
@@ -1659,6 +1666,9 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"`{at_}`{inWord} joins two quotations that do not fit: the first leaves {side first.1 diagnostic.expected} where the second takes {side second.1 diagnostic.actual}.",
         "`f g compose` runs `f` and then `g`, so what `f` leaves has to be what `g` takes.")
   | "firth.linearity.usage-mismatch", _, _ =>
+      if diagnostic.linearOrder then
+        (s!"The two branches of `if`{inWord} leave two `^linear` quotations in different orders.",
+          "Leave them in the same order in both branches. Two `^linear` quotation parameters never have the same type, even when they are written alike: each call chooses a usage for each of them.") else
       (s!"`{at_}`{inWord} copies or drops a value that must be used exactly once.",
         "Linear values cannot be duplicated or dropped; pass them on instead.")
   | code, _, _ =>
@@ -1692,7 +1702,7 @@ private def stackEffectParams (diagnostic : Firth.Elaborator.StackEffect.Diagnos
   let hint := match rigid with
     | some name => hint ++ s!" `{name}` stands for whatever type a caller chooses, so this word can only move, copy or drop such a value, or pass it to a word or quotation that takes any type or that type."
     | none => hint
-  let hint := if diagnostic.linearQuotations.isEmpty then hint
+  let hint := if diagnostic.linearQuotations.isEmpty || diagnostic.linearOrder then hint
     else " ".intercalate ([hint].filter (!·.isEmpty) ++ [linearQuotationsHint diagnostic.linearQuotations])
   let hint := let note := undecidedNote message
     if hint.isEmpty then note.trimAscii.toString else hint ++ note

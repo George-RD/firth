@@ -522,6 +522,9 @@ inductive MatchReason where
   `unused` names the value when it is a local that one side does not use, and
   tells whether that is this arm. -/
   | spends (others : List String) (unused : Option (String × Bool) := none)
+  /-- An arm and the arms `others` leave two `^linear` quotation parameters
+  in different orders (`Diagnostic.linearOrder`). -/
+  | reordered (others : List String)
   /-- The arms do not agree, and nothing more is known. -/
   | unlike
   /-- The match has too many quotations inside each other. -/
@@ -541,7 +544,7 @@ def MatchFault.code (fault : MatchFault) : String :=
   | .notVariant _ | .onLinear => "firth.type.match-not-variant"
   | .leaves .. | .depth .. | .unlike => "firth.type.match-arm-mismatch"
   | .takes .. | .short _ => "firth.type.match-arm-input"
-  | .spends .. => "firth.linearity.match-arm-usage"
+  | .spends .. | .reordered _ => "firth.linearity.match-arm-usage"
   | .nesting => "firth.type.match-nesting"
 
 def Span.contains (outer inner : Span) : Bool :=
@@ -598,7 +601,8 @@ def armsReason (others : List String) : ErasureError ⊕ StackEffect.Diagnostic 
       | none, some (onTrue, takes) =>
           if onTrue then .takes others takes diagnostic.state else .takes others diagnostic.state takes
       | none, none =>
-          if diagnostic.code == "firth.linearity.usage-mismatch" then .spends others
+          if diagnostic.linearOrder then .reordered others
+          else if diagnostic.code == "firth.linearity.usage-mismatch" then .spends others
           else .unlike
 
 end Firth.Elaborator

@@ -228,7 +228,8 @@ def erasureSpan : ErasureError → Span
   | .missingStackValue span _ | .linearCopy _ span .. | .linearUnused _ span ..
   | .unresolvedEffect _ span | .effectUnderflow _ span _ _ | .usageMismatch _ span
   | .unsupportedLiteral span | .unsupportedAtom _ span | .untrackedStack _ span _
-  | .branchShape span .. | .hiddenLocal _ span | .linearBranch _ span .. => span
+  | .branchShape span .. | .hiddenLocal _ span | .linearBranch _ span ..
+  | .missingCondition span _ => span
 
 /-- Where in the source a report is. -/
 def PipelineDiagnostic.span? : PipelineDiagnostic → Option Span

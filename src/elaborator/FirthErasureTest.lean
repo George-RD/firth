@@ -123,12 +123,63 @@ private def expectErrorAt (word : WordDefinition) (expected : ErasureError → B
           | .unresolvedEffect _ actual | .effectUnderflow _ actual _ _ | .unsupportedLiteral actual
           | .unsupportedAtom _ actual | .usageMismatch _ actual
           | .untrackedStack _ actual _ | .hiddenLocal _ actual | .branchShape actual _ _ _ _
-          | .linearBranch _ actual .. => actual
+          | .linearBranch _ actual .. | .missingCondition actual _ => actual
         if actual == span then pure () else fail s!"span mismatch for {repr error}: {repr actual} != {repr span}"
       else fail s!"wrong error: {repr error}"
   | .ok _ => fail "expected erasure failure"
 
+/-- An `if` with an arm for each number below `levels`, each in the false
+branch of the one before, and a last arm. The arm `wrong` is `mistake`. -/
+private def chain (levels wrong : Nat) (mistake : String) (named : Bool) : String :=
+  let arm (index : Nat) := if index == wrong then mistake else if named then "0" else "drop 0"
+  let value := if named then "x" else "dup"
+  let body := (List.range levels).foldr (init := arm levels) fun index rest =>
+    s!"{value} 1 prim < [ {arm index} ] [ {rest} ] if"
+  let body := if named then s!"locals \{ x } \{ {body} }" else body
+  s!": chain ( x:Int -- r:Int ) {body} ;"
+
+private def comparing : EffectEnv :=
+  { primitive := fun name =>
+      if name == "+" || name == "<" then some { input := [.many, .many], output := [.many] } else none }
+
 def main : IO Unit := do
+  -- Refusing a chain of `if`s takes work in proportion to its square at
+  -- most: an `if` inside another tells its own error, and the ones around it
+  -- do not try again to tell it, which would double the work at each level.
+  for levels in [25, 50] do
+    for wrong in [0, levels / 2, levels] do
+      for named in [true, false] do
+        -- One value too many, none where one is wanted, and an operation with
+        -- nothing to take.
+        let take := if named then "" else "drop "
+        for mistake in [take ++ "1 2", take, take ++ "prim +", take ++ "drop 1"] do
+          let source := chain levels wrong mistake named
+          let word ← parsed source
+          if let .ok _ := erase comparing word.effect word.body then fail s!"accepted: {source}"
+          let work := erasedBranches comparing word.effect word.body
+          if work > levels * levels + 4 * levels then
+            fail s!"{work} `if`s erased to refuse a chain of {levels}: {source}"
+  let right ← parsed (chain 50 51 "" true)
+  if (erase comparing right.effect right.body).toOption.isNone || erasedBranches comparing right.effect right.body != 50 then
+    fail "a right chain is not erased once"
+
+  -- Where neither branch uses a local and one is used after the `if`, the
+  -- whole `if` runs below the locals, moved out of its way once, and not each
+  -- operation of a branch. Where the branches do little, that is no gain.
+  for (source, expected) in [
+      (": low ( x:Int c:Bool a:Int -- r:Int ) locals { a } { [ 1 prim + 2 prim + ] [ 3 prim + 4 prim + ] if a prim + } ;",
+        ["[lit,prim:int.add,lit,prim:int.add]", "[lit,prim:int.add,lit,prim:int.add]", "roll2", "[if]", "dip",
+          "prim:int.add"]),
+      (": top ( c:Bool a:Int -- r:Int ) locals { a } { [ 1 ] [ 2 ] if a prim + } ;",
+        ["swap", "[lit]", "[lit]", "if", "swap", "prim:int.add"])] do
+    expectShapes (← parsed source) expected
+
+  -- With no value below its quotations but the locals of the block, an `if`
+  -- has no condition.
+  let bare ← parsed ": bare ( a:Int b:Int -- r:Int ) locals { a b } { [ a ] [ b ] if } ;"
+  match erase { word := comparing.word, primitive := comparing.primitive } bare.effect bare.body with
+  | .error (.effectUnderflow "if" _ ..) | .error (.missingCondition _ ["a", "b"]) => pure ()
+  | other => fail s!"an `if` with no condition: {repr (other.toOption.map (shapes ·.program))}"
   -- The first two swaps are the canonical bottom-to-top selections. A mutation
   -- that adds the old leading swap or chooses an older copy changes this list.
   let add ← parsed ": add ( a:Int^many b:Int^many -- r:Int^many ) locals { a b } { a b prim + } ;"

@@ -449,7 +449,7 @@ swaps in after that check is beyond what `firth` guards against.
 `run` and `test` use different executors of the VM, with different limits.
 `run` uses the production executor, which records no trace, so its answer
 does not grow with the number of steps; it still holds the final stack,
-which can be large (summing a 2,000-element sequence, 64,023 steps, gives an
+which can be large (summing a 2,000-element sequence, 34,013 steps, gives an
 answer of 527 bytes). `--fuel` is its step limit: an integer (digits only)
 from 0 to 1,000,000, default 100,000, so a run on a stack is bounded in steps. A program has no
 step limit unless `--fuel` gives one ("Programs with input and output"). The
@@ -461,9 +461,8 @@ step limit. `test` uses the conformance executor, whose answer records a
 trace: each case's `fuel` (same range and default) is its step budget, and
 call depth over 256 frames would be a fault there. Its answer holds up to 4096 trace
 events, each with the whole stack and the frames, so it grows with the
-steps times the size of the stack: for the same 2,000-element sum it is
-97,255,640 bytes (93 MiB), over the 64 MiB limit, so that run is a `firth run`, not a
-`firth test` case. In both, the VM refuses a request over 1 MiB, a body over
+steps times the size of the stack: the same sum over 3,000 elements passes the
+64 MiB limit, so that run is a `firth run`, not a `firth test` case. In both, the VM refuses a request over 1 MiB, a body over
 4096 instructions and more than 4096 words, and a starting stack holds at
 most 4096 values: `firth` refuses a longer `--stack` (64), and a case file
 with a longer case `stack` is malformed (64). In `test`, each host records

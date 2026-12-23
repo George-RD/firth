@@ -219,7 +219,8 @@ after the `]`:
   every path. Such a word takes any quotation, one that captured a linear
   value included. In `[ ... ] [ ... ] if` use it in both branches, or in
   neither and after the `if`; one that a single branch uses is refused with
-  `firth.linearity.branch-usage`. It cannot be an output.
+  `firth.linearity.branch-usage`. Two of them have to be left in the same order
+  by both branches. It cannot be an output.
 
 A word can be written once for many types. Bind type variables after the row:
 each is one capital letter, with digits after it if you like (`T`, `U1`), and

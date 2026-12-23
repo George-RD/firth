@@ -151,8 +151,9 @@ toolchain produces:
   one sequence (four Ints per request) instead of four. Since `pick` and `roll`
   (#125) a local costs one step per use. The per-request cost fell from 689 to
   766 steps to 172 to 201, then to 162 to 191 once a self-call ending a nested
-  `locals` block became a tail call (#213), and the scan is back to plain locals, now cheaper
-  than the hand-written version: 163 steps per pair at most.
+  `locals` block became a tail call (#213), and to 91 to 101 once the branches of
+  an `if` stopped being closures (`dec.if-in-place`). The scan is back to plain
+  locals, now cheaper than the hand-written version: 130 steps per pair at most.
 - **There is no Boolean `and` or absolute difference.** Both are written with
   nested `if`.
 - **Integers were naturals** when this was first written. Since signed `Int`

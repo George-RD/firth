@@ -2,10 +2,13 @@
 id: dec.if-in-place
 nodes: [firth.language.surface, firth.toolchain.elaborator]
 status: proposed
-related: [dec.locals-input-order, dec.linear-quotation-parameters, dec.kernel-cost-semantics-claims, dec.real-software-direction, dec.agent-development-rules]
+related: [dec.locals-input-order, dec.linear-quotation-parameters, dec.kernel-cost-semantics-claims, dec.real-software-direction, dec.agent-development-rules, dec.data-and-match-syntax]
 date: 2026-12-22
 ---
 # The branches of a literal `if` are erased in place
+
+For approval by the coordinator under the delegation in
+`dec.real-software-direction`.
 
 ## Context
 
@@ -32,8 +35,11 @@ be used in a branch at all, though using it once in each is sound.
    `firth.linearity.branch-usage`, or `firth.linearity.match-arm-usage` for the
    arms of a `match`. `firth.linearity.match-arm-capture` is removed: what it
    refused is either accepted now or one of these.
-3. A quotation that reaches an `if` in any other way is still a closure.
-4. The kernel, `Γ`, the compiler's lowering, the target format and the VM do
+3. Where neither branch uses a local, and one is used after the `if`, the
+   whole `if` runs below the locals when that is cheaper, as before. Each
+   operation in a branch would otherwise move them out of its way.
+4. A quotation that reaches an `if` in any other way is still a closure.
+5. The kernel, `Γ`, the compiler's lowering, the target format and the VM do
    not change.
 
 ## Consequences
@@ -41,6 +47,14 @@ be used in a branch at all, though using it once in each is sound.
 - **The kernel terms of existing programs change, and so do their steps and
   kernel cost.** What they compute does not. Of the 480 example cases that
   report a kernel cost, 355 cost less and 125 the same.
+- **Some programs cost more.** Where a branch does use a local, and does many
+  operations on values that lie below other locals, each of those moves the
+  locals out of its way; before, the branch ran below them. Of 240 runs of
+  random programs made to do this, 67 cost more, the worst by 43 per cent (414
+  against 289), and in programs whose branches use locals often the total fell
+  by 24 per cent. The remedy in a source is to name the values the branch works
+  on. Where neither branch uses a local (point 3) 4 of 540 runs cost more, by
+  at most 2: which way is cheaper is estimated along the longest path.
 - Proofs that follow a changed body step by step are redone against the new
   export: `abs`, `core.min-int`, `core.max-int`, `gcd` and the inventory
   allocator. No contract is weakened, and the bounds they state are lower: for
@@ -52,6 +66,10 @@ be used in a branch at all, though using it once in each is sound.
   to be refused, and none is known to be: `firth check` gives the same answer
   as before for every other Firth source in the repository. This is tested, not
   proved.
+- **Two `^linear` quotation parameters left in different orders by the two
+  branches are refused**, as before: `c [ f g ] [ g f ] if`. Each has a usage
+  of its own, which a call chooses, so the two are not of one type and no stack
+  fits both. The report says so and asks for one order.
 - The compiler theorem covers more runs: a branch that uses a `World` held in
   a local no longer captures it (`todo.compiler-linear-captures`).
 - **Nothing proves that erasure keeps a program's meaning**, before or after

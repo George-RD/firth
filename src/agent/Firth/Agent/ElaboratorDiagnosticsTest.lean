@@ -2577,6 +2577,72 @@ private def runLocalsOrderTests : IO Unit := do
           fail s!"{label}: the report does not fall back: {emitted}"
     | _ => fail s!"{label}: expected a refusal"
 
+/-- Reports about an `if` whose branches are erased in place: a missing
+condition, an inner `if`, two orders, and one wrong arm in a long chain. -/
+private def runIfInPlaceTests : IO Unit := do
+  let pipelineContext := contextWithSource "pipeline-if-in-place" "main.fth"
+  let agentConfig : Firth.Elaborator.PipelineConfig :=
+    { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
+  -- An `if` in a block, with nothing but the block's unused locals below its
+  -- quotations: the report is of the condition, not of the moves that would
+  -- have brought it up. The mistake is common.
+  for (block, names) in [("locals { c } { [ c 1 prim + ] [ 0 ] if }", "`c` is a name and is not on the stack"),
+      ("locals { c d } { [ c 1 prim + ] [ d ] if }", "`c` and `d` are names and are not on the stack")] do
+    let inputs := if block.contains " d " then "c:Int d:Int" else "c:Int"
+    match reportsWithCode (elaboratePipeline pipelineContext s!": g (forall ρ; ρ {inputs} -- ρ r:Int) {block} ;" agentConfig) "firth.type.stack-underflow" with
+    | [envelope] =>
+        for needle in ["`if` in `g` has no condition: there is no value below its two quotations.", names] do
+          unless (encode envelope).contains needle do fail s!"an `if` with no condition: {encode envelope}"
+    | envelopes => fail s!"an `if` with no condition: expected one report, got {envelopes.length}"
+  -- The branches of an inner `if` leave different types: reported there, and
+  -- not at the outer `if` as a value the branch around it would take.
+  for (source, column, needle) in [
+      (": g (forall ρ; ρ h:Int a:Int -- ρ o:Int) locals { h a } { h a prim < [ h ] [ a 0 prim = [ h ] [ \"z\" ] if ] if } ;", 103,
+        "the top value is Int after the true branch and Text after the false branch"),
+      (": g (forall ρ; ρ h:Int a:Int -- ρ o:Int) locals { h a } { h a prim < [ a 0 prim = [ true ] [ h ] if ] [ a ] if } ;", 98,
+        "the top value is Bool after the true branch and Int after the false branch")] do
+    match reportsWithCode (elaboratePipeline pipelineContext source agentConfig) "firth.type.branch-mismatch" with
+    | [envelope] =>
+        for needle in [needle, s!"\"start\":\{\"line\":1,\"column\":{column}}"] do
+          unless (encode envelope).contains needle do fail s!"an inner `if` that leaves two types: {encode envelope}"
+    | envelopes => fail s!"an inner `if` that leaves two types: expected one report, got {envelopes.length}"
+  -- Two `^linear` quotations left in two orders: each is used once on every
+  -- path, so the report does not ask for that.
+  let quotations := "f:[ x:Int -- y:Int ]^linear h:[ x:Int -- y:Int ]^linear c:Bool"
+  for body in ["locals { f h c } { c [ f h ] [ h f ] if locals { p q } { 1 p call q call } }",
+      "[ ] [ swap ] if locals { p q } { 1 p call q call }"] do
+    match reportsWithCode (elaboratePipeline pipelineContext s!": g (forall ρ; ρ {quotations} -- ρ r:Int) {body} ;" agentConfig) "firth.linearity.usage-mismatch" with
+    | [envelope] =>
+        let emitted := encode envelope
+        unless emitted.contains "leave two `^linear` quotations in different orders" &&
+            emitted.contains "Leave them in the same order in both branches." && !emitted.contains "copies or drops" do
+          fail s!"two `^linear` quotations in two orders: {emitted}"
+    | envelopes => fail s!"two `^linear` quotations in two orders: expected one report, got {envelopes.length}"
+  -- One wrong arm in a long chain of `if`s: the report is of that arm. The
+  -- work this takes is held to a bound in FirthErasureTest; if it doubled at
+  -- each level, this test would not end.
+  for levels in [25, 50] do
+    for wrong in [0, levels / 2, levels] do
+      for (mistake, code, needle) in [
+          ("1 2", "firth.type.branch-mismatch", "leave different numbers of values"),
+          ("prim +", "firth.type.branch-mismatch", "`prim +` needs 2 values (Int, Int)"),
+          ("\"z\"", "firth.type.branch-mismatch", "Text"),
+          ("x true prim +", "firth.type.primitive-input-mismatch", "`prim +` in `g` needs Int Int")] do
+        let arm (index : Nat) := if index == wrong then mistake else toString index
+        let lines := (List.range levels).map fun index => s!"x {index} prim = [ {arm index} ] ["
+        let source := ": g (forall ρ; ρ x:Int -- ρ r:Int) locals { x } {\n" ++ "\n".intercalate lines ++
+          s!"\n{arm levels}\n" ++ "\n".intercalate ((List.range levels).map fun _ => "] if") ++ " } ;"
+        match reportsWithCode (elaboratePipeline pipelineContext source agentConfig) code with
+        | [envelope] =>
+            -- A disagreement is reported at the `if` of the wrong arm, which
+            -- ends on the line that closes its false branch.
+            let line := if code == "firth.type.branch-mismatch" then
+                levels + 3 + (levels - 1 - min wrong (levels - 1)) else wrong + 2
+            for needle in [needle, s!"\"start\":\{\"line\":{line},"] do
+              unless (encode envelope).contains needle do
+                fail s!"arm {wrong} of {levels} is `{mistake}`: the report does not say {needle}: {encode envelope}"
+        | envelopes => fail s!"arm {wrong} of {levels} is `{mistake}`: expected one report, got {envelopes.length}"
+
 /-- A refused `if` whose branch takes a value from below because an
 operation in a quotation inside it, such as a branch of an inner `if`, is
 short of one: the report names that operation and the quotation it is in. -/
@@ -3046,6 +3112,7 @@ def runElaboratorDiagnosticTests : IO Unit := do
 
   runLocalsOrderTests
   runInnerReachTests
+  runIfInPlaceTests
   match elaboratePipeline pipelineContext
       s!": pair {repeated} locals \{ n n2 } \{ n n2 prim + } ;" agentConfig with
   | .success _ => pure ()

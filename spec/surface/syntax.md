@@ -814,6 +814,11 @@ is left once `if` has taken it, so its uses select locals where they are:
    (`firth.linearity.branch-usage`), and one used in a branch and again after
    the `if` is a copy (`firth.linearity.copy`).
 
+When neither branch uses a local that is still on the stack, and something
+after the `if` uses one, the whole `if` may instead be run below the unused
+locals, under one `dip`. That way is taken when it is cheaper along a branch
+and no less is known of the stack after it. The two ways differ in cost only.
+
 When the effect of a branch is not known, `S` is inexact after the `if`, as
 above. A quotation that reaches an `if` in any other way, as a local or
 through a word, is a value and is closed over the locals it uses.

@@ -79,7 +79,8 @@ are the same. Times are the best of three on a shared machine.
 | sorting 100,000 `Int`s | 157,312,622 to 150,012,686 | 155,812,636 to 150,012,686 | 13,138,700 to 3,938,780 |
 
 `counts` on 100,000 bytes takes 0.18 s where it took 0.62 s, and the `match`
-loop 0.29 s where it took 0.96 s. The sort gains least because its loops were
+loop 0.29 s where it took 0.96 s. The whole program, `wc.firth` on a text of
+1,000,000 bytes, takes 1.7 s where it took 4.8 s. The sort gains least because its loops were
 written to keep their state on the stack and out of the branches.
 
 The sieve allocates nothing per turn. `counts` still allocates twice a byte.

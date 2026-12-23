@@ -389,6 +389,9 @@ def matchExplanation (word : String) (fault : MatchFault) : String × String :=
       let (using_, without) := if here then (armList others, armList [arm]) else (armList [arm], armList others)
       (s!"The arms of `{type} match`{inWord} do not all use the linear local `{name}`: {using_} uses it, and {without} does not.",
         s!"It must be used exactly once whatever the case. Use `{name}` once in every arm, or after the match and in none.")
+  | .reordered others =>
+      (s!"The arms of `{type} match`{inWord} leave two `^linear` quotations in different orders: {armList [arm]} in one, and {armList others} in the other.",
+        "Leave them in the same order in every arm. Two `^linear` quotation parameters never have the same type, even when they are written alike: each call chooses a usage for each of them.")
   | .spends others none =>
       (s!"The arms of `{type} match`{inWord} do not all use a value on the stack alike: between {armList [arm]} and {armList others}, one side uses it exactly once, as it must be, and the other copies or drops it.",
         "Pass the value on, or to a word that takes it, exactly once in every arm.")

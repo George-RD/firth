@@ -406,6 +406,9 @@ inductive ErasureError where
   does not, though each path has to use it once. `onTrue` when the true branch
   is the one that does not; `used` is where the other uses it. -/
   | linearBranch (name : String) (span : Span) (onTrue : Bool) (used : Span) (quotation : Bool := false)
+  /-- An `if` in a block, after two quotations, with nothing below them but
+  the block's `locals` that are not used yet: its condition is missing. -/
+  | missingCondition (span : Span) (locals : List String)
   deriving Repr, BEq
 
 /-- A word that a local's name hides: the local, the word's key, the file it
@@ -1202,6 +1205,11 @@ structure Branches where
   falseSpan : Span
   span : Span
 
+/-- Where the branches start. The `if`s that stand for one `match` have one
+span, so an `if`'s own does not tell it from the others. -/
+def Branches.place (branches : Branches) : Nat × Nat :=
+  (branches.trueSpan.start.offset, branches.falseSpan.start.offset)
+
 /-- The `if` of two literal quotations that `items` starts with, and what
 follows it. -/
 def literalIf : List Item → Option (Branches × List Item)
@@ -1748,6 +1756,43 @@ def rollEntries (moves : List Nat) (stack : List StackEntry) : List StackEntry :
 def rollProgram (span : Span) (moves : List Nat) : KernelProgram :=
   moves.flatMap (focusProgram span)
 
+/-- What `program` costs on a path that is as long as it can be, where `side`
+says which of the quotations at two places is run. A quotation is taken to be
+run once wherever it is written, and of two written one after the other, the
+branches of an `if`, one is. Calls cost one: what they run is the same
+wherever they are written. -/
+private def pathCostWithFuel (fuel : Nat) (side : Span × Span → Option Bool) (program : KernelProgram) : Nat :=
+  match fuel with
+  | 0 => 0
+  | fuel + 1 => match program with
+    | [] => 0
+    | [last] => match last.atom with
+        | .quotation _ => 1 + pathCostWithFuel fuel side last.children
+        | _ => 1
+    | first :: second :: rest => match first.atom, second.atom with
+        | .quotation _, .quotation _ =>
+            let onTrue := pathCostWithFuel fuel side first.children
+            let onFalse := pathCostWithFuel fuel side second.children
+            let branch := match side (first.span, second.span) with
+              | some true => onTrue
+              | some false => onFalse
+              | none => max onTrue onFalse
+            2 + branch + pathCostWithFuel fuel side rest
+        | .quotation _, _ =>
+            1 + pathCostWithFuel fuel side first.children + pathCostWithFuel fuel side (second :: rest)
+        | _, _ => 1 + pathCostWithFuel fuel side (second :: rest)
+
+private partial def kernelSize (program : KernelProgram) : Nat :=
+  program.foldl (init := 1) fun size item => size + 1 + kernelSize item.children
+
+/-- Whether neither way through the `if` with these branches costs more in
+`one` than in `other`. -/
+private def costsNoMore (branches : Branches) (one other : KernelProgram) : Bool :=
+  [true, false].all fun branch =>
+    let cost (program : KernelProgram) := pathCostWithFuel (kernelSize program)
+      (fun place => if place == (branches.trueSpan, branches.falseSpan) then some branch else none) program
+    cost one ≤ cost other
+
 /-- What is where on `stack`: a local still to be used by its identity, and
 any other value by its place among those the body can see. -/
 private def stackLayout (stack : List StackEntry) : List (Bool × Nat) :=
@@ -2189,14 +2234,24 @@ private structure QuotationKey where
   known : List StackEntry
   deriving BEq
 
-/-- How many values of unknown kind each quotation needed, by where it starts
-and ends: `none` when no number was enough. -/
-private abbrev Needed := Std.HashMap (Nat × Nat) (List (QuotationKey × Option Nat))
+/-- What erasure keeps of what it has tried in a word. -/
+private structure Tried where
+  /-- How many values of unknown kind each quotation needed, by where it starts
+  and ends: `none` when no number was enough. -/
+  needed : Std.HashMap (Nat × Nat) (List (QuotationKey × Option Nat)) := {}
+  /-- By where it is: whether an `if` none of whose branches uses a local is
+  erased as two quotations of their own (`cheaperApart`). -/
+  apart : Std.HashMap (Nat × Nat) Bool := {}
+  /-- How often a refused `if` was erased again as two quotations of their
+  own, by where it is. -/
+  again : Std.HashMap (Nat × Nat) Nat := {}
+  /-- How many `if`s were erased, each time one was: the work done. -/
+  branches : Nat := 0
 
 /-- Erasure keeps what it learns about a quotation after an attempt around it
 fails: each attempt erases the quotations inside again, so without that the
 work would multiply at each level of nesting. -/
-private abbrev EraseM := ExceptT ErasureError (StateM Needed)
+private abbrev EraseM := ExceptT ErasureError (StateM Tried)
 
 /-- What `action` came to, an error included. -/
 private def outcome (action : EraseM α) : EraseM (Except ErasureError α) :=
@@ -2235,9 +2290,10 @@ private def quotationWithProof {env : EffectEnv} {body : List Item} {visible : L
     EraseM (QuotationRun env body visible) := do
   let place := (span.start.offset, span.stop.offset)
   let key : QuotationKey := { body, visible, known }
-  let found := ((← get).get? place).getD []
+  let found := ((← get).needed.get? place).getD []
   let remember (needed : Option Nat) : EraseM Unit :=
-    modify fun state => state.insert place ((key, needed) :: (state.get? place).getD [])
+    modify fun tried => { tried with
+      needed := tried.needed.insert place ((key, needed) :: (tried.needed.get? place).getD []) }
   match found.lookup key with
   | some (some seedCount) => quotationAttemptWithProof known run seedCount
   | some none => throw (.effectUnderflow "quotation" span)
@@ -2272,12 +2328,51 @@ private def branchesApartError (branches : Branches) (position : Nat) (state onT
   .branchShape branches.span (start, values onTrue.stack) (start, values onFalse.stack)
 
 /-- Whether an error in a branch erased in place may be better told by the
-branches as quotations of their own. In a quotation, running out of values
-only means that its body is tried again with more. -/
-private def explainedApart (state : State) : ErasureError → Bool
-  | .branchShape .. => true
+branches of the `if` at `span` as quotations of their own. In a quotation,
+running out of values only means that its body is tried again with more. An
+`if` inside a branch has told its own error already, so the ones around it pass
+that on: telling it again at each level would double the work each time. -/
+private def explainedApart (span : Span) (state : State) : ErasureError → Bool
+  | .branchShape place .. => place == span
   | .effectUnderflow .. | .missingStackValue .. => !state.inQuotation
   | _ => false
+
+/-- How often one `if` that is refused is erased again to tell its error. Once
+is enough for nearly every program. The limit keeps the work in proportion to
+the size of the word, whatever is nested in what. -/
+private def againLimit : Nat := 4
+
+/-- Whether the `if` with these branches may be erased again to tell its
+error, counting this time. -/
+private def tellAgain (branches : Branches) : EraseM Bool := do
+  let times := ((← get).again.get? branches.place).getD 0
+  if times ≥ againLimit then pure false else
+  modify fun tried => { tried with again := tried.again.insert branches.place (times + 1) }
+  pure true
+
+/-- Whether the branches use none of the locals on the stack, and something
+after the `if` uses one: then the whole `if` may run below those locals, moved
+out of its way once, where each operation in a branch would move them. With
+nothing left to use, the locals are dropped first, and a call at the end of a
+branch stays the word's last action. -/
+private def mayRunBelow (branches : Branches) (after : List (List Item)) (state : State) : Bool :=
+  let names := state.stack.filterMap fun entry => (entry.slot.filter (·.available)).map (·.name)
+  names.any (fun name => after.any (demandCount name · > 0)) &&
+    names.all fun name => demandCount name branches.onTrue == 0 && demandCount name branches.onFalse == 0
+
+/-- Whether the `if` with these branches, erased in place to `inPlace`, is better erased
+as `apart`: as much is known after it, and one way through it costs less. -/
+private def cheaperApart {env : EffectEnv} {subject : ErasureSubject} {state : State}
+    (branches : Branches) (after : List (List Item)) (inPlace apart : ErasureRun env subject state) : Bool :=
+  -- Where the unused locals lie among the values may differ, and one that
+  -- nothing uses any more may be dropped here or at the end of its block.
+  let known (run : ErasureRun env subject state) :=
+    let (locals, values) := run.final.stack.partition hiddenEntry
+    (locals.filter fun (entry : StackEntry) => entry.slot.any fun (slot : Slot) =>
+      after.any (demandCount slot.name · > 0), values)
+  !apart.final.untracked && known apart == known inPlace &&
+    apart.final.inexact == inPlace.final.inexact && apart.final.anchoredRan == inPlace.final.anchoredRan &&
+    !costsNoMore branches inPlace.program apart.program
 
 private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
     (subject : ErasureSubject) (state : State) :
@@ -2644,16 +2739,43 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                 evidence := .branches trackedEq testedEq aboveEq trueStart.evidence onTrue.evidence
                   falseStart.evidence onFalse.evidence lostEq joinedEq }
         else throw (.effectUnderflow "if" branches.span)
-      outcome inPlace >>= fun
-        | .ok run => pure run
+      let told : EraseM (ErasureRun env (.branches branches visible after) state) :=
+        outcome inPlace >>= fun
+        | .ok run =>
+          -- Told last: a mistake in a branch has a report of its own.
+          let locals := state.stack.takeWhile hiddenEntry
+          if !locals.isEmpty && state.stack[locals.length]?.any (·.row) then
+            throw (.missingCondition branches.span (locals.filterMap (·.slot.map (·.name))).reverse)
+          else pure run
         | .error error =>
           -- What the branches take and leave is worded from the branches as
           -- quotations of their own. That never makes a program accepted
           -- whose stack is known.
-          if !explainedApart state error then throw error else
+          if !explainedApart branches.span state error then throw error else
+          tellAgain branches >>= fun again => if !again then throw error else
           outcome apart >>= fun
             | .ok run => if run.final.untracked then pure run else throw error
-            | .error other => throw (if explainedApart { state with inQuotation := false } other then other else error)
+            | .error other =>
+                throw (match other with
+                  | .branchShape .. | .effectUnderflow .. | .missingStackValue .. => other
+                  | _ => error)
+      modify (fun tried => { tried with branches := tried.branches + 1 }) >>= fun _ =>
+      if !mayRunBelow branches after state then told else
+      let place := branches.place
+      let decide (below : Bool) : EraseM Unit :=
+        modify fun tried => { tried with apart := tried.apart.insert place below }
+      -- Which way is cheaper is found once: finding it again for each `if`
+      -- around this one would double the work each time.
+      get >>= fun tried => match tried.apart.get? place with
+        | some false => told
+        | some true => outcome apart >>= fun
+            | .ok run => if run.final.untracked then decide false >>= fun _ => told else pure run
+            | .error _ => decide false >>= fun _ => told
+        | none => told >>= fun run => outcome apart >>= fun
+            | .ok other =>
+                let below := cheaperApart branches after run other
+                decide below >>= fun _ => pure (if below then other else run)
+            | .error _ => decide false >>= fun _ => pure run
   termination_by structural depth
 
 private def eraseItemsWithProof (depth : Nat) (env : EffectEnv) (items : List Item)
@@ -2714,6 +2836,11 @@ def erase (env : EffectEnv) (effect : StackEffect) (body : List Item) : Except E
     { program,
       warnings := localDepthWarnings body ++
         (if longestStructuralRun body > 4 then [{ code := "STACK_JUGGLE", span := effect.span }] else []) })
+
+/-- How many times erasing `body` erased an `if`, whether or not it was
+refused: what the tests hold to the size of the word. -/
+def erasedBranches (env : EffectEnv) (effect : StackEffect) (body : List Item) : Nat :=
+  ((eraseItemsWithProof (erasureDepth body) env body (initialState effect) []).run.run {}).2.branches
 
 theorem erase_sound_under (env : EffectEnv) (effect : StackEffect) (body : List Item)
     {result : ErasureResult} (success : erase env effect body = .ok result) :
