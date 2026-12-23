@@ -1208,6 +1208,15 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
     s!"firth: {races / "4755"}: its permissions are 755 and were 4755, so that nobody gains any: its set-user-ID, set-group-ID or sticky bit is not kept\n"
   expect "build: a pipe in place of the old file is not waited for"
     "cd \"$2/races\"; echo new | timeout 20 \"$3\" write-replacement unused pipe" 1 "" "cannot make the new file unused: what it is to replace is not a file\n"
+  -- An `ls`, which the VM asks about the old file, that changes it: as its owner
+  -- could at that moment, and as another file put in its place.
+  for (name, change) in [("made private", "chmod 600 old"),
+      ("replaced", "[ ! -e other ] || mv -f other old")] do
+    expect s!"build: an old file {name} while it is replaced is noticed"
+      ("mkdir \"$2/looked\" && cd \"$2/looked\" && mkdir bin && echo old > old && echo other > other && chmod 644 old other\n" ++
+        s!"printf '#!/bin/sh\\n{change}\\nexec %s \"$@\"\\n' \"$(command -v ls)\" > bin/ls; chmod +x bin/ls\n" ++
+        "echo new | PATH=\"$PWD/bin:$PATH\" \"$3\" write-replacement new old; s=$?; ls -l new | cut -c1-10; cd ..; rm -r looked; exit $s") 1
+      "-rw-------\n" "cannot make the new file new: what it is to replace has changed\n"
   -- A directory that gives its new files its own group, B, which the old file
   -- of group A did not let in.
   let groups ← shell scratch "if [ \"$(id -u)\" = 0 ]; then echo 4321 1234; else set -- $(id -G); echo $1 $2; fi"
@@ -1226,7 +1235,10 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
       ("cd \"$2\" && mkdir foreign && cp echo.image foreign/old && chmod 640 foreign/old && chown -R 1234:4321 foreign && chmod 755 foreign\n" ++
         "echo new | setpriv --reuid 1234 --regid 1234 --clear-groups \"$3\" write-replacement foreign/new foreign/old; r=$?; ls -n foreign/new | cut -d' ' -f1,3,4; exit $r")
       0 "-rw------- 1234 1234\n" "its permissions are 600 and were 640, so that nobody gains any: its group could not be kept\n"
-  else IO.println "skip build: a group that cannot be kept: it takes root to make such a file"
+    expect "build: root keeps another owner"
+      ("cd \"$2/foreign\" && echo new | \"$3\" write-replacement owned old; r=$?; ls -n owned | cut -d' ' -f1,3,4; exit $r")
+      0 "-rw-r----- 1234 4321\n" ""
+  else IO.println "skip build: a group that cannot be kept, and another owner: it takes root to make such a file"
   let ran ← shell scratch ("printf '#!/bin/sh\\nexit 2\\n' > \"$2/older\"; chmod +x \"$2/older\"\n" ++
     "\"$1\" build examples/io/wc.firth --vm \"$2/older\" -o \"$2/races/600\"")
   expectThat counter "build: a VM without write-replacement is a tool failure that says how to build one"

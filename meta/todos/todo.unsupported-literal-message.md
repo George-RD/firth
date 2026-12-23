@@ -1,12 +1,10 @@
 ---
 node: firth.toolchain.agent
-status: done
+status: open
 created: 2026-12-15
 ---
 
 # `firth.elaboration.unsupported-literal` has no message or hint
-
-Done 22 December 2026: every form of literal now has a value (`literalAtom`, `src/elaborator/Firth/Erasure.lean`), so no program gets this refusal.
 
 Found while building `firth check` (`todo.firth-command`). The envelope for
 an unsupported literal (`src/agent/Firth/Agent/ElaboratorDiagnostics.lean`,

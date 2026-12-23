@@ -3,7 +3,8 @@
 //!
 //! The file is new, and everything is done through the descriptor that made
 //! it, so nothing put at its name meanwhile is written to, waited for or
-//! changed. It never lets anybody do more than the file it is to replace did.
+//! changed. It lets nobody but its owner do more than the file it is to replace
+//! did when it was last looked at, just before the end.
 
 use std::ffi::OsString;
 use std::fs::{File, Metadata, OpenOptions, Permissions};
@@ -59,8 +60,7 @@ fn replacement(new: &Path, old: &Path) -> Result<Option<String>> {
     let plain = was.mode() & 0o077 == 0
         || (shows_no_list(old, Stdio::null())
             && shows_no_list(Path::new("/dev/stdin"), file.try_clone()?.into()));
-    let still = std::fs::symlink_metadata(old)?;
-    if (was.dev(), was.ino()) != (still.dev(), still.ino()) {
+    if !same_state(&was, &std::fs::symlink_metadata(old)?) {
         return Err(Error::other("what it is to replace has changed"));
     }
     let mode = replacement_mode(was.mode(), same_owner, same_group, plain);
@@ -80,6 +80,20 @@ fn replacement(new: &Path, old: &Path) -> Result<Option<String>> {
             "its permissions are {mode:03o} and were {before:03o}, so that nobody gains any: {why}"
         )
     }))
+}
+
+/// Whether two looks saw one file in one state. The time of the last change of
+/// state tells a changed access control list, and another file that has got the
+/// number of the old one.
+fn same_state(first: &Metadata, second: &Metadata) -> bool {
+    let state = |file: &Metadata| {
+        (
+            (file.dev(), file.ino()),
+            (file.mode(), file.uid(), file.gid()),
+            (file.ctime(), file.ctime_nsec()),
+        )
+    };
+    state(first) == state(second)
 }
 
 /// Gives the new file the group and the owner of the old one, where this
