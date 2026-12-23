@@ -1,0 +1,2 @@
+\ A sequence of texts takes a text.
+: add (forall ρ; ρ words:Seq Text -- ρ words:Seq Text) 1 prim seq.push;

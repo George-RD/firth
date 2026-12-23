@@ -1,35 +1,33 @@
-\ Uses of the generic words of generic-seqs.firth at Int and at Bool.
+\ Uses of the generic words of generic-seqs.firth at several types.
 import "generic-seqs.firth";
 
-: total (forall ρ; ρ xs:Seq Int -- ρ r:Int)
-  0 [ prim seq-int.len ] [ prim seq-int.at ] [ prim + ] fold;
+: total (forall ρ; ρ xs:Seq Int -- ρ r:Int) 0 [ prim + ] fold;
 
 \ T is Bool and U is Int here: how many elements are true.
 : count-true (forall ρ; ρ flags:Seq Bool -- ρ r:Int)
-  0 [ prim seq-bool.len ] [ prim seq-bool.at ] [ [ 1 prim + ] [ ] if ] fold;
+  0 [ [ 1 prim + ] [ ] if ] fold;
 
-: squares (forall ρ; ρ xs:Seq Int -- ρ ys:Seq Int)
-  prim seq-int.empty
-  [ prim seq-int.len ] [ prim seq-int.at ] [ prim seq-int.push ]
-  [ dup prim * ] map;
+: squares (forall ρ; ρ xs:Seq Int -- ρ ys:Seq Int) [ dup prim * ] map;
 
 \ From a Seq Int to a Seq Bool.
 : over-limit (forall ρ; ρ xs:Seq Int limit:Int -- ρ flags:Seq Bool)
-  locals { xs limit } {
-    xs prim seq-bool.empty
-    [ prim seq-int.len ] [ prim seq-int.at ] [ prim seq-bool.push ]
-    [ limit prim > ] map
-  };
+  locals { xs limit } { xs [ limit prim > ] map };
 
-: evens (forall ρ; ρ xs:Seq Int -- ρ ys:Seq Int)
-  prim seq-int.empty
-  [ prim seq-int.len ] [ prim seq-int.at ] [ prim seq-int.push ]
-  [ 2 prim mod 0 prim = ] filter;
+\ From a Seq Text to a Seq Int, and to a Seq (Seq Int).
+: lengths (forall ρ; ρ words:Seq Text -- ρ ns:Seq Int) [ prim text.len ] map;
 
-: only-true (forall ρ; ρ flags:Seq Bool -- ρ trues:Seq Bool)
-  prim seq-bool.empty
-  [ prim seq-bool.len ] [ prim seq-bool.at ] [ prim seq-bool.push ]
-  [ ] filter;
+: all-bytes (forall ρ; ρ words:Seq Text -- ρ rows:Seq (Seq Int))
+  [ prim text.to-bytes ] map;
+
+: joined (forall ρ; ρ words:Seq Text -- ρ t:Text) "" [ prim text.concat ] fold;
+
+: evens (forall ρ; ρ xs:Seq Int -- ρ ys:Seq Int) [ 2 prim mod 0 prim = ] filter;
+
+: only-true (forall ρ; ρ flags:Seq Bool -- ρ trues:Seq Bool) [ ] filter;
+
+\ The rows that are not empty.
+: filled (forall ρ; ρ rows:Seq (Seq Int) -- ρ rows:Seq (Seq Int))
+  [ prim seq.len 0 prim > ] filter;
 
 \ x stands for a Text here, and y for an Int.
 : twice-length (forall ρ; ρ t:Text -- ρ n:Int)

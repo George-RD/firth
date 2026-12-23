@@ -213,18 +213,18 @@ def runPipelineTests : IO Unit := do
   | .success _ => pure ()
   | result => fail s!"expected an unrestricted environment to accept Foo, got {repr result}"
 
-  -- A type the language does not have yet is refused by the default
-  -- pipeline with the existing code, at the whole type
-  -- (`todo.type-expression-trees`); with no table the same program checks,
-  -- its type held as a tree.
-  for (source, subject) in [(": keep ( x:Seq (Seq Int) -- x:Seq (Seq Int) ) ;", "Seq (Seq Int)"),
-      (": keep ( x:Seq Text -- x:Seq Text ) ;", "Seq Text")] do
+  -- The default pipeline has sequences of any data, and of nothing else;
+  -- with no table a type is held as the tree it is.
+  for source in [": keep ( x:Seq (Seq Int) -- x:Seq (Seq Int) ) ;", ": keep ( x:Seq Text -- x:Seq Text ) ;"] do
     match elaborate source with
-    | .failure [.stackEffect diagnostic] =>
-        expectEq diagnostic.code "firth.type.unknown-type" s!"the default pipeline refuses {subject}"
-        expectEq diagnostic.subject (some subject) s!"{subject} is named"
-        expectEq diagnostic.unknownReason (some .notAdmitted) s!"{subject}: Seq does not take it"
-    | result => fail s!"expected {subject} to be refused, got {repr result}"
+    | .success _ => pure ()
+    | result => fail s!"{source} was refused: {repr result}"
+  match elaborate ": keep ( x:Seq World -- x:Seq World ) ;" with
+  | .failure [.stackEffect diagnostic] =>
+      expectEq diagnostic.code "firth.type.unknown-type" "the default pipeline refuses Seq World"
+      expectEq diagnostic.subject (some "Seq World") "Seq World is named"
+      expectEq diagnostic.unknownReason (some .notAdmitted) "Seq does not take World"
+  | result => fail s!"expected Seq World to be refused, got {repr result}"
   match elaborateWith { typingEnv := { literal := defaultLiteralType } }
       ": keep ( x:Seq (Seq Int) -- x:Seq (Seq Int) ) ;" with
   | .success { words := [word] } =>

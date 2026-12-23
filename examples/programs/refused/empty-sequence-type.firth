@@ -1,0 +1,2 @@
+\ Nothing says what the sequence would hold.
+: main (forall ρ; ρ -- ρ n:Int) prim seq.empty prim seq.len;

@@ -189,12 +189,17 @@ def exportedWords (sourcePath sourceText : String) (files : List Firth.Elaborato
   let entry := match checked.getArrVal? 0 with
     | .ok first => first.getObjValD "name"
     | .error _ => Json.null
-  let decoded ← Compile.decodeRequest (Json.mkObj [("request_id", "kernel-export"),
+  -- An export has no declarations, so a word at a declared type is refused.
+  let refused (message : String) : String :=
+    match response.getObjVal? "types" with
+    | .ok _ => s!"{sourcePath}: a word uses a declared record or variant, and an exported module cannot hold those yet: {message}"
+    | .error _ => s!"{sourcePath}: compile admission failed: {message}"
+  let decoded ← (Compile.decodeRequest (Json.mkObj [("request_id", "kernel-export"),
     ("entry", entry), ("checked_words", checked),
     ("erased_word_types", response.getObjValD "erased_word_types"),
-    ("gamma_version", Compile.gammaVersion), ("target_version", Compile.targetVersion)])
+    ("gamma_version", Compile.gammaVersion), ("target_version", Compile.targetVersion)])).mapError refused
   match Lowering.compileWords decoded.words with
-  | .error error => err s!"{sourcePath}: compile admission failed: {error.message}"
+  | .error error => err (refused error.message)
   | .ok entries =>
       if entries.length != decoded.words.length then
         err "internal: compiled word count does not match the dictionary"

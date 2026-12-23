@@ -1,0 +1,4 @@
+\ The field is called `quantity`.
+record Line { item:Text quantity:Int }
+
+: count (forall ρ; ρ l:Line -- ρ n:Int) Line.quantty;

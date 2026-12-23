@@ -1,6 +1,7 @@
 import elaborator.Firth.Parser
 import elaborator.Firth.Types
 import Firth.Primitives
+import Std.Data.HashMap
 
 namespace Firth.Elaborator
 
@@ -1544,7 +1545,7 @@ private def NonWord : Item → Prop
 unused locals sitting on top of it. -/
 def itemSpan : Item → Span
   | .literal _ span | .word _ span | .atom _ span | .primitive _ span
-  | .quotation _ span | .locals _ _ span => span
+  | .quotation _ span | .locals _ _ span | .matchOn _ _ _ span => span
 
 def takesValues : Item → Bool
   | .atom .. | .word .. | .primitive .. => true
@@ -1956,47 +1957,87 @@ private def cleanupWithProof (slots : List Slot) (state : State) :
   termination_by fuel
   loop (state.stack.length + 1) state
 
-private def quotationAttemptsWithProof (seedCounts : List Nat) (env : EffectEnv)
-    (body : List Item) (visible : List String) (span : Span) (known : List StackEntry)
-    (run : (seeds : List StackEntry) → Except ErasureError (ItemsRun env body
-      { stack := seeds, inQuotation := true } visible)) :
-    Except ErasureError (QuotationRun env body visible) :=
-  match seedCounts with
-  | [] => .error (.effectUnderflow "quotation" span)
-  | seedCount :: rest => match run (known ++ List.replicate seedCount { usage := .many }) with
-    | .ok bodyRun => .ok {
-        seeds := known ++ List.replicate seedCount { usage := .many }
-        program := bodyRun.program
-        final := bodyRun.final
-        evidence := bodyRun.evidence }
-    | .error (.effectUnderflow _ _ _ _) =>
-        quotationAttemptsWithProof rest env body visible span known run
-    | .error (.missingStackValue _ _) =>
-        quotationAttemptsWithProof rest env body visible span known run
-    | .error error => .error error
+/-- A quotation that has been erased: where it is, its body, the locals
+around it and the entries it was given at the top of its stack. What it needs
+below those depends on nothing else. -/
+private structure QuotationKey where
+  body : List Item
+  visible : List String
+  known : List StackEntry
+  deriving BEq
+
+/-- How many values of unknown kind each quotation needed, by where it starts
+and ends: `none` when no number was enough. -/
+private abbrev Needed := Std.HashMap (Nat × Nat) (List (QuotationKey × Option Nat))
+
+/-- Erasure keeps what it learns about a quotation after an attempt around it
+fails: each attempt erases the quotations inside again, so without that the
+work would multiply at each level of nesting. -/
+private abbrev EraseM := ExceptT ErasureError (StateM Needed)
+
+/-- What `action` came to, an error included. -/
+private def outcome (action : EraseM α) : EraseM (Except ErasureError α) :=
+  ExceptT.mk (Except.ok <$> action.run)
+
+private abbrev QuotationAttempt (env : EffectEnv) (body : List Item) (visible : List String) :=
+  (seeds : List StackEntry) → EraseM (ItemsRun env body { stack := seeds, inQuotation := true } visible)
+
+private def quotationAttemptWithProof {env : EffectEnv} {body : List Item} {visible : List String}
+    (known : List StackEntry) (run : QuotationAttempt env body visible) (seedCount : Nat) :
+    EraseM (QuotationRun env body visible) := do
+  let bodyRun ← run (known ++ List.replicate seedCount { usage := .many })
+  pure {
+    seeds := known ++ List.replicate seedCount { usage := .many }
+    program := bodyRun.program
+    final := bodyRun.final
+    evidence := bodyRun.evidence }
+
+/-- The first of `seedCounts` that is enough, and the body erased with it. -/
+private def quotationAttemptsWithProof {env : EffectEnv} {body : List Item} {visible : List String}
+    (span : Span) (known : List StackEntry) (run : QuotationAttempt env body visible) :
+    List Nat → EraseM (Nat × QuotationRun env body visible)
+  | [] => throw (.effectUnderflow "quotation" span)
+  | seedCount :: rest => do
+      match ← outcome (quotationAttemptWithProof known run seedCount) with
+      | .ok bodyRun => pure (seedCount, bodyRun)
+      | .error (.effectUnderflow ..) | .error (.missingStackValue ..) =>
+          quotationAttemptsWithProof span known run rest
+      | .error error => throw error
 
 /-- Erases a quotation's body on `known`, with as many values of unknown
-kind below as it turns out to need. -/
-private def quotationWithProof (fuel : Nat) (env : EffectEnv)
-    (body : List Item) (visible : List String) (span : Span) (known : List StackEntry)
-    (run : (seeds : List StackEntry) → Except ErasureError (ItemsRun env body
-      { stack := seeds, inQuotation := true } visible)) :
-    Except ErasureError (QuotationRun env body visible) :=
-  quotationAttemptsWithProof (List.range fuel) env body visible span known run
+kind below as it turns out to need: the least number that is enough, which is
+looked for once. -/
+private def quotationWithProof {env : EffectEnv} {body : List Item} {visible : List String}
+    (fuel : Nat) (span : Span) (known : List StackEntry) (run : QuotationAttempt env body visible) :
+    EraseM (QuotationRun env body visible) := do
+  let place := (span.start.offset, span.stop.offset)
+  let key : QuotationKey := { body, visible, known }
+  let found := ((← get).get? place).getD []
+  let remember (needed : Option Nat) : EraseM Unit :=
+    modify fun state => state.insert place ((key, needed) :: (state.get? place).getD [])
+  match found.lookup key with
+  | some (some seedCount) => quotationAttemptWithProof known run seedCount
+  | some none => throw (.effectUnderflow "quotation" span)
+  | none =>
+      match ← outcome (quotationAttemptsWithProof span known run (List.range fuel)) with
+      | .ok (seedCount, bodyRun) => do
+          remember (some seedCount)
+          pure bodyRun
+      | .error error => do
+          if error == .effectUnderflow "quotation" span then remember none
+          throw error
 
 private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
     (subject : ErasureSubject) (state : State) :
-    Except ErasureError (ErasureRun env subject state) :=
+    EraseM (ErasureRun env subject state) :=
   match depth with
-  | 0 => .error (.effectUnderflow "erasure-depth" emptySpan)
+  | 0 => throw (.effectUnderflow "erasure-depth" emptySpan)
   | depth + 1 => match subject with
     | .items items visible after => match items with
-      | [] => .ok { program := [], final := state, evidence := .nil }
-      | item :: rest => match eraseSubjectWithProof depth env (.item item visible (rest :: after)) state with
-        | .error error => .error error
-        | .ok head => match eraseSubjectWithProof depth env (.items rest visible after) head.final with
-          | .error error => .error error
-          | .ok tail => .ok {
+      | [] => pure { program := [], final := state, evidence := .nil }
+      | item :: rest =>
+          eraseSubjectWithProof depth env (.item item visible (rest :: after)) state >>= fun head =>
+          eraseSubjectWithProof depth env (.items rest visible after) head.final >>= fun tail => pure {
               program := head.program ++ tail.program
               final := tail.final
               evidence := .cons head.evidence tail.evidence }
@@ -2004,10 +2045,8 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
     | .item item visible after =>
       let count := (state.stack.takeWhile hiddenEntry).length
       if takesValues item && count > 0 then
-        match eraseSubjectWithProof depth env (.item item visible after)
-            { state with stack := state.stack.drop count } with
-        | .error error => .error error
-        | .ok inner => .ok {
+        eraseSubjectWithProof depth env (.item item visible after)
+            { state with stack := state.stack.drop count } >>= fun inner => pure {
             program := dipWrap (itemSpan item) count inner.program
             final := { inner.final with stack := state.stack.take count ++ inner.final.stack }
             evidence := .beneath (Nat.le_refl _) inner.evidence }
@@ -2019,36 +2058,31 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
         if namedEq : state.stack.any (fun entry => hiddenEntry entry && isFocusTarget slot.id entry)
             = true then
           match focusEq : focusAtoms slot.id (itemSpan item) state.stack with
-          | .error error => .error error
+          | .error error => throw error
           | .ok (focusDepth, focused) =>
-            match eraseSubjectWithProof depth env (.item item visible after) { state with stack := focused } with
+            tryCatch (eraseSubjectWithProof depth env (.item item visible after) { state with stack := focused }) (fun
             -- The local was moved out of the way before the `if` ran, so
             -- name the locals it reaches for from the stack before the move.
-            | .error (.branchShape span onTrue onFalse _ _) =>
-                .error (.branchShape span onTrue onFalse (branchLocals state.stack onTrue onFalse))
-            | .error error => .error error
-            | .ok inner => .ok {
+            | .branchShape span onTrue onFalse _ _ =>
+                throw (.branchShape span onTrue onFalse (branchLocals state.stack onTrue onFalse))
+            | error => throw error) >>= fun inner => pure {
                 program := focusProgram (itemSpan item) focusDepth ++ inner.program
                 final := inner.final
                 evidence := .raise namedEq (focusAtoms_correct _ _ _ focusEq) inner.evidence }
-        else .error (.hiddenLocal slot.name (itemSpan item))
+        else throw (.hiddenLocal slot.name (itemSpan item))
       | none => match shallowEq : shallowQuotation env state.stack item with
       | some (position, effect, extra) =>
-        match eraseSubjectWithProof depth env (.item item visible after)
-            { state with stack := deepenedStack item state.stack position extra } with
-        | .error error => .error error
-        | .ok inner => .ok {
+        eraseSubjectWithProof depth env (.item item visible after)
+            { state with stack := deepenedStack item state.stack position extra } >>= fun inner => pure {
             program := dipWrap (itemSpan item) position (deepenProgram (itemSpan item) effect extra) ++
               inner.program
             final := inner.final
             evidence := .deepened shallowEq inner.evidence }
       | none => match gapEq : anchoredGap env state.stack item with
       | some (reach, count) =>
-        match eraseSubjectWithProof depth env (.item item visible after)
+        eraseSubjectWithProof depth env (.item item visible after)
             { state with
-              stack := state.stack.take reach ++ state.stack.drop (reach + count) } with
-        | .error error => .error error
-        | .ok inner => .ok {
+              stack := state.stack.take reach ++ state.stack.drop (reach + count) } >>= fun inner => pure {
             program := anchoredProgram (itemSpan item) reach count
               (anchoredResults reach count state inner.final)
               (movedValues reach count state.stack) inner.program
@@ -2056,63 +2090,63 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
             evidence := .anchored gapEq inner.evidence }
       | none => match item with
       | .literal literal span => match translatedEq : literalAtom literal.value with
-        | none => .error (.unsupportedLiteral span)
-        | some value => .ok {
+        | none => throw (.unsupportedLiteral span)
+        | some value => pure {
             program := atomList (.lit value) span
             final := { state with stack := { usage := .many } :: state.stack }
             evidence := .literal translatedEq }
       | .word name span => match resolvedEq : env.word name with
-        | none => .error (.unresolvedEffect name span)
+        | none => throw (.unresolvedEffect name span)
         | some signature => match applySignatureWithProof name span signature state name !visible.isEmpty with
-          | .error error => .error error
-          | .ok applied => .ok {
+          | .error error => throw error
+          | .ok applied => pure {
               program := atomList (.word name) span
               final := applied.val
               evidence := .word resolvedEq applied.property }
       | .primitive name span => match resolvedEq : env.primitive name with
-        | none => .error (.unresolvedEffect name span)
+        | none => throw (.unresolvedEffect name span)
         | some signature => match applySignatureWithProof name span signature state s!"prim {name}" !visible.isEmpty with
-          | .error error => .error error
-          | .ok applied => .ok {
+          | .error error => throw error
+          | .ok applied => pure {
               program := atomList (.prim (.ofSurface name)) span
               final := applied.val
               evidence := .primitive resolvedEq applied.property }
       | .atom name span => (match clearEq : hiddenIn (atomReach name state.stack) state.stack with
-      | some slot => .error (.hiddenLocal slot.name span)
+      | some slot => throw (.hiddenLocal slot.name span)
       | none => (match name with
         | "swap" => match stackEq : state.stack with
-          | a :: b :: rest => .ok {
+          | a :: b :: rest => pure {
               program := atomList .swap span
               final := { state with stack := b :: a :: rest }
               evidence := .atom clearEq (.swap stackEq) }
-          | _ => .error (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
+          | _ => throw (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
         | "dup" => match stackEq : state.stack with
           | a :: rest => match usageEq : a.usage with
-            | .many => .ok {
+            | .many => pure {
                 program := atomList .dup span
                 final := { state with stack := a :: a :: rest }
                 evidence := .atom clearEq (.dup stackEq usageEq) }
-            | .linear => .error (.linearCopy (a.parameter.getD name) span none a.parameter.isSome)
-          | _ => .error (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
+            | .linear => throw (.linearCopy (a.parameter.getD name) span none a.parameter.isSome)
+          | _ => throw (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
         | "drop" => match stackEq : state.stack with
           | a :: rest => match usageEq : a.usage with
-            | .many => .ok {
+            | .many => pure {
                 program := atomList .drop span
                 final := { state with stack := rest }
                 evidence := .atom clearEq (.drop stackEq usageEq) }
             | .linear => match (a.slot.map (·.name)).or a.parameter with
-              | some held => .error (.linearUnused held span a.parameter.isSome true)
-              | none => .error (.linearCopy name span none)
-          | _ => .error (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
+              | some held => throw (.linearUnused held span a.parameter.isSome true)
+              | none => throw (.linearCopy name span none)
+          | _ => throw (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
         | "quote" => match stackEq : state.stack with
-          | a :: rest => .ok {
+          | a :: rest => pure {
               program := atomList .quote span
               final := { state with stack := { usage := a.usage, effect := some (0, 1), exact := true
                                                leaves := [a.carried] } :: rest }
               evidence := .atom clearEq (.quote stackEq) }
-          | _ => .error (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
+          | _ => throw (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
         | "dip" => match movedEq : dipMove state.stack with
-          | some (next, exact) => .ok {
+          | some (next, exact) => pure {
               program := atomList .dip span
               final := { state with
                          stack := next
@@ -2121,9 +2155,9 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                          inexact := state.inexact || runInexact "dip" state.stack
                          anchoredRan := state.anchoredRan || runsAnchored "dip" state.stack }
               evidence := .atom clearEq (.dip movedEq) }
-          | none => .error (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
+          | none => throw (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
         | "call" => match movedEq : callMove state.stack with
-          | some (next, exact) => .ok {
+          | some (next, exact) => pure {
               program := atomList .call span
               final := { state with
                          stack := next
@@ -2132,20 +2166,20 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                          inexact := state.inexact || runInexact "call" state.stack
                          anchoredRan := state.anchoredRan || runsAnchored "call" state.stack }
               evidence := .atom clearEq (.call movedEq) }
-          | none => .error (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
+          | none => throw (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
         | "compose" => match movedEq : composeMove state.stack with
-          | some (next, exact) => .ok {
+          | some (next, exact) => pure {
               program := composeProgram span state.stack
               final := { state with
                          stack := next
                          untracked := state.untracked || !exact
                          lostAt := lostAfter state exact "compose" span }
               evidence := .atom clearEq (.compose movedEq) }
-          | none => .error (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
+          | none => throw (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
         | "if" => match ifMismatch state.stack with
-          | some (onTrue, onFalse) => .error (.branchShape span onTrue onFalse (branchLocals state.stack onTrue onFalse))
+          | some (onTrue, onFalse) => throw (.branchShape span onTrue onFalse (branchLocals state.stack onTrue onFalse))
           | none => match movedEq : ifMove state.stack with
-            | some (next, exact) => .ok {
+            | some (next, exact) => pure {
                 program := atomList .ifThenElse span
                 final := { state with
                            stack := next
@@ -2154,43 +2188,41 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                            inexact := state.inexact || runInexact "if" state.stack
                            anchoredRan := state.anchoredRan || runsAnchored "if" state.stack }
                 evidence := .atom clearEq (.ifThenElse movedEq) }
-            | none => .error (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
-        | _ => .error (.unsupportedAtom name span)))
+            | none => throw (.effectUnderflow name span none (atomShortfall name state !visible.isEmpty))
+        | _ => throw (.unsupportedAtom name span)))
       | .quotation body quotationSpan => match closedEq : captureIn visible body with
-        | some (name, localSpan) => .error (.unsupportedCapture name localSpan)
+        | some (name, localSpan) => throw (.unsupportedCapture name localSpan)
         | none =>
           let known := closureSeeds body quotationSpan state.stack
-          match quotationWithProof (quotationInferenceFuel env known body) env body visible
-              quotationSpan known (fun seeds => eraseSubjectWithProof depth env (.items body visible [])
-                { stack := seeds, inQuotation := true }) with
-          | .error error => .error error
-          | .ok bodyRun => .ok {
+          quotationWithProof (quotationInferenceFuel env known body) quotationSpan known
+              (fun seeds => eraseSubjectWithProof depth env (.items body visible [])
+                { stack := seeds, inQuotation := true }) >>= fun bodyRun => pure {
               program := [locatedQuotation quotationSpan bodyRun.program]
               final := { state with
                 stack := quotationEntry bodyRun.seeds.length bodyRun.final :: state.stack }
               evidence := .quotation closedEq bodyRun.evidence }
       | .locals names body span => match uniqueEq : duplicateName names with
-        | some duplicate => .error (.duplicateLocal duplicate.name duplicate.span)
+        | some duplicate => throw (.duplicateLocal duplicate.name duplicate.span)
         | none => match bindLocalsWithProof names state with
-          | .error error => .error error
+          | .error error => throw error
           | .ok binding =>
             let nestedVisible := names.map (·.name) ++ visible
-            match eraseSubjectWithProof depth env
+            eraseSubjectWithProof depth env
                 (.localBody (liftCaptures nestedVisible body) binding.slots nestedVisible
                   (shadowAfter names span after))
-                binding.entered with
-            | .error error => .error error
-            | .ok bodyRun => .ok {
+                binding.entered >>= fun bodyRun => pure {
                 program := bodyRun.program
                 final := bodyRun.final
                 evidence := .locals uniqueEq binding.evidence bodyRun.evidence }
+      -- Name resolution wrote every match as the kernel's `if`s.
+      | .matchOn _ _ _ span => throw (.unsupportedAtom "match" span)
 
     | .localBody items slots visible after => match items with
       | [] =>
         if trackedEq : (!state.untracked || !state.stack.any (cleanupCandidate slots)) = true then
           match cleanupWithProof slots state with
-          | .error error => .error error
-          | .ok cleaned => .ok {
+          | .error error => throw error
+          | .ok cleaned => pure {
               program := cleaned.program
               final := { cleaned.final with stack := restoreParents slots cleaned.final.stack }
               evidence := .localDone trackedEq cleaned.evidence }
@@ -2198,29 +2230,28 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
           let unused := (slots.find? (fun slot => state.stack.any (fun entry =>
             cleanupCandidate slots entry && (entry.slot.map (·.id) == some slot.id)))).getD
               (slots.head?.getD { id := 0, name := "local", usage := .many, origin := emptySpan })
-          .error (.untrackedStack unused.name unused.origin state.lostAt)
+          throw (.untrackedStack unused.name unused.origin state.lostAt)
       | item :: rest => match item with
+        | .matchOn _ _ _ span => throw (.unsupportedAtom "match" span)
         | .word name localSpan =>
           if activeEq : slots.any (fun slot => slot.name == name) || visible.contains name then
-            if untrackedEq : state.untracked = true then .error (.untrackedStack name localSpan state.lostAt) else
+            if untrackedEq : state.untracked = true then throw (.untrackedStack name localSpan state.lostAt) else
             have trackedEq : state.untracked = false := by simpa using untrackedEq
             match resolveSlotWithProof name localSpan state.stack with
-            | .error error => .error error
+            | .error error => throw error
             | .ok selected =>
               let count := useCount slots selected.slot name rest after
               let proceed (linearOnce : selected.slot.usage = .linear → count = 1) :=
                 let copies := demandCopies selected.slot name count state
                 match depthEq : state.stack.findIdx? (isFocusTarget selected.slot.id) with
-                | none => .error (.unboundLocal name localSpan)
+                | none => throw (.unboundLocal name localSpan)
                 | some position =>
                 match focusEq : focusAtoms (selectedId selected.slot copies) localSpan
                     (spliceCopies position copies state.stack) with
-                | .error error => .error error
+                | .error error => throw error
                 | .ok (focusDepth, focused) =>
                   let next := demandState selected.slot state focused copies
-                  match eraseSubjectWithProof depth env (.localBody rest slots visible after) next with
-                  | .error error => .error error
-                  | .ok tail => .ok {
+                  eraseSubjectWithProof depth env (.localBody rest slots visible after) next >>= fun tail => pure {
                       program := demandProgram localSpan position copies focusDepth ++
                         tail.program
                       final := tail.final
@@ -2240,7 +2271,7 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                   let useSpan := match demandSpans name (rest ++ after.flatten) with
                     | span :: _ => span
                     | [] => localSpan
-                  .error (.linearCopy name useSpan (some localSpan) selected.slot.parameter.isSome)
+                  throw (.linearCopy name useSpan (some localSpan) selected.slot.parameter.isSome)
                 else proceed (by
                   intro _
                   have positive : 0 < count := by
@@ -2248,14 +2279,11 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                     split <;> omega
                   exact Nat.le_antisymm (Nat.le_of_not_gt copied) positive)
           else match resolvedEq : env.word name with
-            | none => .error (.unboundLocal name localSpan)
-            | some _ => match eraseSubjectWithProof depth env (.item (.word name localSpan) visible (rest :: after))
-                state with
-              | .error error => .error error
-              | .ok head => match eraseSubjectWithProof depth env (.localBody rest slots visible after)
-                  head.final with
-                | .error error => .error error
-                | .ok tail => .ok {
+            | none => throw (.unboundLocal name localSpan)
+            | some _ => eraseSubjectWithProof depth env (.item (.word name localSpan) visible (rest :: after))
+                state >>= fun head =>
+              eraseSubjectWithProof depth env (.localBody rest slots visible after)
+                  head.final >>= fun tail => pure {
                     program := head.program ++ tail.program
                     final := tail.final
                     evidence := .globalWord (by
@@ -2266,74 +2294,59 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                         | true => exact False.elim (activeEq value)
                       exact inactive) head.evidence tail.evidence }
         | .literal literal span =>
-          match eraseSubjectWithProof depth env (.item (.literal literal span) visible (rest :: after)) state with
-          | .error error => .error error
-          | .ok head => match eraseSubjectWithProof depth env (.localBody rest slots visible after)
-              head.final with
-            | .error error => .error error
-            | .ok tail => .ok {
+          eraseSubjectWithProof depth env (.item (.literal literal span) visible (rest :: after)) state >>= fun head =>
+          eraseSubjectWithProof depth env (.localBody rest slots visible after)
+              head.final >>= fun tail => pure {
                 program := head.program ++ tail.program
                 final := tail.final
                 evidence := .ordinary trivial head.evidence tail.evidence }
         | .atom name span =>
-          match eraseSubjectWithProof depth env (.item (.atom name span) visible (rest :: after)) state with
-          | .error error => .error error
-          | .ok head => match eraseSubjectWithProof depth env (.localBody rest slots visible after)
-              head.final with
-            | .error error => .error error
-            | .ok tail => .ok {
+          eraseSubjectWithProof depth env (.item (.atom name span) visible (rest :: after)) state >>= fun head =>
+          eraseSubjectWithProof depth env (.localBody rest slots visible after)
+              head.final >>= fun tail => pure {
                 program := head.program ++ tail.program
                 final := tail.final
                 evidence := .ordinary trivial head.evidence tail.evidence }
         | .primitive name span =>
-          match eraseSubjectWithProof depth env (.item (.primitive name span) visible (rest :: after)) state with
-          | .error error => .error error
-          | .ok head => match eraseSubjectWithProof depth env (.localBody rest slots visible after)
-              head.final with
-            | .error error => .error error
-            | .ok tail => .ok {
+          eraseSubjectWithProof depth env (.item (.primitive name span) visible (rest :: after)) state >>= fun head =>
+          eraseSubjectWithProof depth env (.localBody rest slots visible after)
+              head.final >>= fun tail => pure {
                 program := head.program ++ tail.program
                 final := tail.final
                 evidence := .ordinary trivial head.evidence tail.evidence }
         | .quotation body span =>
-          match eraseSubjectWithProof depth env (.item (.quotation body span) visible (rest :: after)) state with
-          | .error error => .error error
-          | .ok head => match eraseSubjectWithProof depth env (.localBody rest slots visible after)
-              head.final with
-            | .error error => .error error
-            | .ok tail => .ok {
+          eraseSubjectWithProof depth env (.item (.quotation body span) visible (rest :: after)) state >>= fun head =>
+          eraseSubjectWithProof depth env (.localBody rest slots visible after)
+              head.final >>= fun tail => pure {
                 program := head.program ++ tail.program
                 final := tail.final
                 evidence := .ordinary trivial head.evidence tail.evidence }
         | .locals names body span =>
-          match eraseSubjectWithProof depth env (.item (.locals names body span) visible (rest :: after)) state with
-          | .error error => .error error
-          | .ok head => match eraseSubjectWithProof depth env (.localBody rest slots visible after)
-              head.final with
-            | .error error => .error error
-              | .ok tail => .ok {
+          eraseSubjectWithProof depth env (.item (.locals names body span) visible (rest :: after)) state >>= fun head =>
+          eraseSubjectWithProof depth env (.localBody rest slots visible after)
+              head.final >>= fun tail => pure {
                   program := head.program ++ tail.program
                   final := tail.final
                   evidence := .ordinary trivial head.evidence tail.evidence }
   termination_by structural depth
 
 private def eraseItemsWithProof (depth : Nat) (env : EffectEnv) (items : List Item)
-    (state : State) (visible : List String) : Except ErasureError (ItemsRun env items state visible) :=
+    (state : State) (visible : List String) : EraseM (ItemsRun env items state visible) :=
   eraseSubjectWithProof depth env (.items items visible []) state
 
 private def eraseItemWithProof (depth : Nat) (env : EffectEnv) (item : Item)
     (state : State) (visible : List String) (after : List (List Item)) :
-    Except ErasureError (ItemRun env item state visible after) :=
+    EraseM (ItemRun env item state visible after) :=
   eraseSubjectWithProof depth env (.item item visible after) state
 
 private def eraseLocalBodyWithProof (depth : Nat) (env : EffectEnv) (items : List Item)
     (state : State) (slots : List Slot) (visible : List String) (after : List (List Item)) :
-    Except ErasureError (LocalRun env items state slots visible after) :=
+    EraseM (LocalRun env items state slots visible after) :=
   eraseSubjectWithProof depth env (.localBody items slots visible after) state
 
 private def eraseItems (env : EffectEnv) (items : List Item) (state : State)
     (visible : List String) : Except ErasureError (KernelProgram × State) :=
-  eraseItemsWithProof (erasureDepth items) env items state visible |>.map
+  ((eraseItemsWithProof (erasureDepth items) env items state visible).run.run {}).1.map
     (fun run => (run.program, run.final))
 
 private def localDepthWarningsWithFuel (fuel : Nat) (items : List Item) : List LintWarning :=
@@ -2379,7 +2392,7 @@ def erase (env : EffectEnv) (effect : StackEffect) (body : List Item) : Except E
 theorem erase_sound_under (env : EffectEnv) (effect : StackEffect) (body : List Item)
     {result : ErasureResult} (success : erase env effect body = .ok result) :
     ErasesToUnder env effect body result.program := by
-  cases runEq : eraseItemsWithProof (erasureDepth body) env body (initialState effect) [] with
+  cases runEq : ((eraseItemsWithProof (erasureDepth body) env body (initialState effect) []).run.run {}).1 with
   | error error =>
       simp only [erase, eraseItems, runEq, Except.map] at success
       cases success

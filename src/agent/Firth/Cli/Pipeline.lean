@@ -204,8 +204,9 @@ def elaborate (loaded : Loaded) (requestId : String) : IO Json := do
       for key in ["checked_words", "erased_word_types", "kernel_programs"] do
         match (member response key).bind asArray? with
         | some (_ :: _) => pure ()
-        -- A library of generic words alone has no program to run.
-        | some [] => if (genericWords response).isEmpty then toolError s!"elaborate: {key} is empty"
+        -- A library of generic words or types alone has no program to run.
+        -- (A file that declares nothing is refused.)
+        | some [] => pure ()
         | _ => toolError s!"elaborate: {key} is empty"
       pure response
   | some (.str "failure") => pure response

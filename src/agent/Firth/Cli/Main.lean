@@ -119,7 +119,10 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         the starting stack the same way (default []): integers, true/false,
         strings (a Text, its UTF-8 bytes) or {\"bytes\": [...]} for a Text of
         any bytes, null (the value of Unit), and arrays of values of one type,
-        arrays among them (a Seq); a string with a lone surrogate escape names
+        arrays among them (a Seq). A record is an object of its fields,
+        {\"item\": \"pen\", \"quantity\": 3}, and a variant an object of its case,
+        whose payload is the field `value`: {\"some\": {\"value\": 7}}, or
+        {\"none\": {}} for a case without one. A string with a lone surrogate escape names
         no bytes and is refused. A Text
         result prints as a string when its bytes are UTF-8, otherwise as
         {\"bytes\": [...]}. It runs the VM only, not
@@ -421,7 +424,8 @@ def check (options : Options) : CliM UInt32 := do
     let (own, imported) := warningsByFile loaded elaboration
     let warned := Render.count own.length "warning" ++
       (if imported.isEmpty then "" else s!", {(imported.map (·.2)).foldl (· + ·) 0} in imported files")
-    let compiled := s!"{Render.count words.length "word"} checked and compiled"
+    let compiled := if words.isEmpty && generic.isEmpty then "types checked, no words"
+      else s!"{Render.count words.length "word"} checked and compiled"
     let instances := (wordNames elaboration).length - words.length
     let checked := if generic.isEmpty then compiled
       else s!"{if words.isEmpty then "" else compiled ++ ", "}{Render.count generic.length "generic word"} checked{if instances == 0 then "" else s!" and compiled as {Render.count instances "instance"}"}"
@@ -458,6 +462,8 @@ private def entryCheck (elaboration : Json) (entry : String) : Except String Uni
   if words.contains entry then pure ()
   else if generic.contains entry then
     .error s!"`{entry}` is generic: it is compiled for the types a word calls it with, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {entry} ... ;`"
+  else if words.isEmpty && generic.isEmpty then
+    .error s!"unknown entry word `{entry}`; the program declares types and no words"
   else if words.isEmpty then
     .error s!"unknown entry word `{entry}`; every word the program defines is generic, and one is compiled only where another word calls it"
   else .error s!"unknown entry word `{entry}`; the program defines {", ".intercalate (words.map (s!"`{·}`"))}"
