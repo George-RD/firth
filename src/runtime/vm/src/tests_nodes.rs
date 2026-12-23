@@ -1054,7 +1054,24 @@ fn a_trace_too_large_is_refused_as_it_is_recorded() {
         consumed: vec![],
     };
     let quoted = instruction(Op::PushQuote, Some(Operand::Quote(pushes(&text))));
-    for first in [push(text.clone()), push(ints), push(bools), quoted] {
+    // Each capture is written with 14 bytes at least, and each byte with two.
+    let ones = |count: usize| vec![Value::Int(1); count];
+    let quote = |code: Vec<Instruction>, captures: Vec<Value>| {
+        let consumed = vec![false; captures.len()];
+        let quotation = Quotation {
+            code,
+            captures,
+            consumed,
+        };
+        instruction(Op::PushQuote, Some(Operand::Quote(quotation)))
+    };
+    // 4000 captures, one of them a text of 44,000 bytes.
+    let mut held = ones(3999);
+    held.push(Value::Text(vec![b'a'; 44_000]));
+    let captures = quote(vec![], held);
+    let digits = push(Value::Bytes(vec![1; 50_000]));
+    let texts = push(text.clone());
+    for first in [texts, push(ints), push(bools), quoted, captures, digits] {
         let run = |dups: usize| {
             let mut code = vec![first.clone()];
             code.resize(dups + 1, instruction(Op::Dup, None));
@@ -1107,6 +1124,40 @@ fn a_trace_too_large_is_refused_as_it_is_recorded() {
         panic!("the word calls itself for ever")
     };
     assert_eq!(trap.trace.len(), 336);
+
+    // Many small captures, in two frames that wait while `loop` calls itself.
+    // The outer has 3999 integers and a text of 1000 bytes, the inner 4000
+    // integers.
+    let call = |name: &str| instruction(Op::CallWord, Some(Operand::Word(name.into())));
+    let run = instruction(Op::Call, None);
+    let last = push(Value::Int(0));
+    let inner = quote(vec![call("loop"), last.clone()], ones(4000));
+    let mut held = ones(3999);
+    held.push(Value::Text(vec![b'a'; 1000]));
+    let outer = quote(vec![inner, run.clone(), last], held);
+    let words = vec![word("loop", vec![call("loop")]), word("main", vec![outer, run])];
+    let image = seal_image(1, words);
+    let outcome = execute_diagnostic_entry(&image, "main", vec![], 1000, &default_registry(), None);
+    let ExecutionOutcome::Trap(trap) = outcome else {
+        panic!("the word calls itself for ever")
+    };
+    let counts: Vec<_> = trap.trace.iter().map(TraceEvent::copied_bytes).collect();
+    // The names; the outer quotation on the stack, with three instructions and
+    // the inner one in it; its frame; the inner quotation on the stack too; and
+    // both frames, at `call-word` and then in `loop`.
+    let (outer, inner) = (4000 * 14 + 1000, 4000 * 14);
+    let inner_quote = inner + 2 * 11 + 4;
+    let start = [
+        8,
+        8 + outer + 3 * 11 + inner_quote,
+        8 + outer,
+        8 + outer + inner_quote,
+        12 + outer + inner,
+    ];
+    assert_eq!(counts[..5], start);
+    assert!(counts[5..].iter().all(|count| *count == 16 + outer + inner));
+    // 396,129 bytes and 591 times 113,016 are the first sum past the limit.
+    assert_eq!(counts.len(), 5 + 591);
 }
 
 /// The steps of one word share its name, and the uses of one primitive its

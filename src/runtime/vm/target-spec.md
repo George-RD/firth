@@ -715,11 +715,14 @@ command refuse a fuel budget above `MAX_FUEL` (1,000,000; the default budget
 is 100,000). The trace is bounded separately from fuel: an execution records
 only its first `MAX_TRACE_EVENTS` (4096) events, each of at most 256 frames,
 and later steps are executed and charged without an event. It also records no
-more once the texts, packed sequences, names and quotations copied into the
-events it has are written with more than 64 MiB (`TraceEvent::copied_bytes`), so
-`vm-run` refuses that run with `output-too-large` without having copied much
-more than that. The reference
-runner keeps the same prefix, and the gate compares the two prefixes and
+more once the texts, packed sequences, names, quotations and captures of frames
+copied into the events it has are written with more than 64 MiB
+(`TraceEvent::copied_bytes`), and `vm-run` refuses that run with
+`output-too-large`. Not counted there are the slots of the stack (at most 4096
+at the start and two more for each step before the event) and the frames, whose
+number the bounds above limit. A trace of many small stack slots can therefore
+take several GB before `vm-run` refuses it (`todo.bulk-primitive-cost`). The
+reference runner keeps the same prefix, and the gate compares the two prefixes and
 labels the result `agreed-prefix`. Both readers stop
 one byte past `MAX_INPUT_BYTES` (1 MiB) and classify the buffer as
 `InputTooLarge` at zero cost. Per-step rollback restores the stack and

@@ -42,6 +42,15 @@ Lean target runner hold code and texts as lists and `ByteArray`s with no
 bound either, so they would exhaust host memory on the same programs (an
 inference, not measured).
 
+The conformance VM's trace has its own bound, which leaves one case. It stops
+recording once the texts, sequences, names, code and captures copied into the
+events pass 64 MiB, but it does not count stack slots
+(`TraceEvent::copied_bytes`). On 23 December 2026 a run that starts with 4096
+integers and pushes 4096 more, a 573 KB request, took 4.4 GB in 11
+seconds before `vm-run` refused it with `output-too-large`. Counting each slot
+would make the library's report of a word of 4096 literals lose events that
+`tests/bounds.rs` expects, so events would have to share their stacks instead.
+
 Two fixes close this, and each needs its own decision:
 
 - Charging by size. The bulk primitives would cost the bytes they copy or

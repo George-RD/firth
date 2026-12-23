@@ -207,23 +207,30 @@ fn name_bytes(instruction: &Instruction) -> usize {
 }
 
 impl TraceEvent {
-    /// The bytes that recording the event copies, as they are written at least:
-    /// the names, the bytes of texts, the items of packed sequences, and the
-    /// code and captures of quotations. All else in an event is of a fixed size
-    /// for each value and frame, or shared. The response has at least these
-    /// bytes, so the machine stops recording once a trace alone copies more
-    /// than a response may hold, and `respond` refuses that trace by the same
-    /// count.
+    /// A lower bound on what the event is written with, which counts everything
+    /// it copies whose number or length has no bound of its own: the names, the
+    /// bytes of texts, the items of packed sequences, the code of quotations,
+    /// and the captures of quotations and of frames. It leaves out the slots of
+    /// the stack, which are at most the 4096 a run can start with and two more
+    /// for each step before the event, the frames (`MAX_CALL_DEPTH`) and the one
+    /// value a frame can set aside; the contents of all these are counted. What
+    /// is inside a node or an unpacked sequence is shared, as are the names of
+    /// their types. The machine stops recording once a trace counts more than a
+    /// response may hold, and `respond` refuses that trace by the same count.
     fn copied_bytes(&self) -> usize {
         fn live<'a>(values: &'a [Value], consumed: &'a [bool]) -> impl Iterator<Item = &'a Value> {
             let gone = |index: usize| consumed.get(index).copied().unwrap_or(false);
-            let slots = values.iter().enumerate();
-            slots.filter_map(move |(index, value)| (!gone(index)).then_some(value))
+            let values = values.iter().enumerate();
+            values.filter_map(move |(index, value)| (!gone(index)).then_some(value))
         }
+        // `{"kind":"int"}` or more for each capture, consumed or not.
+        let slots = |captures: &[Value]| captures.len().saturating_mul(14);
         let mut total = self.word.len();
         let mut values: Vec<&Value> = self.stack.iter().collect();
         for frame in &self.frames {
-            total = total.saturating_add(frame.word.len());
+            total = total
+                .saturating_add(frame.word.len())
+                .saturating_add(slots(&frame.capture_values));
             values.extend(&frame.saved);
             values.extend(live(&frame.capture_values, &frame.captures));
         }
@@ -249,11 +256,8 @@ impl TraceEvent {
             let Some(quotation) = quotations.pop() else {
                 return total;
             };
-            // `{"kind":"int"}` or more for each capture.
-            for value in live(&quotation.captures, &quotation.consumed) {
-                total = total.saturating_add(14);
-                values.push(value);
-            }
+            total = total.saturating_add(slots(&quotation.captures));
+            values.extend(live(&quotation.captures, &quotation.consumed));
             for instruction in &quotation.code {
                 // `{"op":"if"}`.
                 total = total
