@@ -202,8 +202,9 @@ adds `src/runtime/vm/src/production.rs`):
   instructions in turn, on both executors.
 - The benchmark reports CPU time where the system gives it, also times `wc`
   and `calc` on a large input, and runs in CI
-  (`tools/loop/run_production_bench.py`), as a report with no threshold. The
-  scalar loop's number on the CI machine class is not recorded here yet.
+  (`tools/loop/run_production_bench.py`), as a report with no threshold. On the
+  CI machine class the scalar loop, `sum-to` 2,000,000, ran at 99.6 million
+  steps a second (job 158448281440, commit 588347f, 23 December 2026).
 
 22 December 2026, branch `claude/vm-fused`:
 
