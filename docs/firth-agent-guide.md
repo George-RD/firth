@@ -187,9 +187,8 @@ core.max-int ( first:Int second:Int -- larger:Int )
 
 What a word works on comes first and a quotation last:
 `prices 0 [ prim + ] seq.fold`, `names [ prim text.lt ] seq.sort`. A file that
-names `Option` imports `std:option.firth` itself. No file of yours can define a
-word or a type with the same full name as one in a library file that the program
-uses. A wrong name after `std:` is reported with the files there are.
+names `Option` imports `std:option.firth` itself. A wrong name after `std:` is
+reported with the files there are.
 
 This counts the words of a text. `map.update` is also the way to collect values
 in a sequence for each key: after a `map.get` the map still holds the sequence,
@@ -523,9 +522,9 @@ record Two { left:Expr right:Expr }
 - A type's name starts with a capital letter, and a type parameter is one
   capital letter. An argument follows with a space: `o:Option Int`,
   `r:Result (Seq Int) Text`. `Option` and `Result` are types of the standard
-  library: import `std:option.firth` and `std:result.firth`. Declare your own,
-  as the example above does, only in a program that uses no library file. Most
-  of those files use these two, and a program has one type of each name.
+  library: import `std:option.firth` and `std:result.firth`. A file that declares
+  its own, as the example above does, cannot import the library's too, and its
+  own is another type than the one that words such as `text.find` leave.
 - A value of a declared type is one stack slot. It can be a field, an element or
   a payload, and a type may hold itself (`Expr`).
 - `V match { ... }` takes the value on top of the stack. It has one arm for each
