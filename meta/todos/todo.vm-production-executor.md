@@ -202,5 +202,49 @@ adds `src/runtime/vm/src/production.rs`):
   instructions in turn, on both executors.
 - The benchmark reports CPU time where the system gives it, also times `wc`
   and `calc` on a large input, and runs in CI
-  (`tools/loop/run_production_bench.py`), as a report with no threshold. The
-  scalar loop's number on the CI machine class is not recorded here yet.
+  (`tools/loop/run_production_bench.py`), as a report with no threshold. On the
+  CI machine class the scalar loop, `sum-to` 2,000,000, ran at 99.6 million
+  steps a second, and `sum-to` 70,000 at 99.3 million (job 158448281440,
+  commit 588347f, 23 December 2026).
+
+23 December 2026, measured and not taken: fused instructions. An integer
+literal with a scalar primitive, two quotation literals with `if`, and one with
+`dip` ran as one instruction where none of them would stop the run. What was
+measured is commit 4e0ede7 (branch `claude/vm-fused`), against dfaaf37, with
+the same output length, steps and status:
+
+| Program | Instructions (M) | Change | CPU s | Change |
+| --- | --- | --- | --- | --- |
+| `wc` | 688 to 450 | -34.6% | 0.711 to 0.494 | -31% |
+| `csv` | 1,399 to 1,051 | -24.9% | 1.804 to 1.449 | -20% |
+| `json` | 1,548 to 1,192 | -23.0% | 2.022 to 1.702 | -16% |
+| `calc` | 1,712 to 1,270 | -25.8% | 0.231 to 0.167 | -28% |
+| sorting | 3,576 to 3,067 | -14.2% | 0.570 to 0.487 | -15% |
+| maps | 1,561 to 1,189 | -23.8% | 0.195 to 0.162 | -17% |
+| scalar loop | 1,547 to 1,022 | -33.9% | 0.144 to 0.088 | -39% |
+
+- Instructions are what `valgrind --tool=callgrind` collects for one run. CPU
+  time is the run's own from `/proc/self/schedstat`, the best of five, the two
+  commits in turn, at a load of 4 to 5.5. On a machine shared with other work it
+  varies by up to half between runs, so the instructions decide.
+- `wc` (`examples/io/wc.firth`), `calc` (`examples/tools/calc`) and the scalar
+  loop use the library of dfaaf37. Instructions are for 117 kB of text and
+  2,001 assignments. CPU time of `wc` is for 1.05 MB.
+- `csv` is `examples/tools/csv` at 9dec0ea (branch `claude/csv-tool`), and `json`
+  is `examples/tools/json` at cf0d8f1 (`claude/json-tool`), each with the
+  `stdlib` of that commit. Inputs are 100 kB and 97 kB for the instructions,
+  1.0 MB and 0.97 MB for the time.
+- Sorting is not `examples/programs/sort.firth`. It is a program of its own that
+  sorts 20,000 integers with `seq.sort`. Maps makes 5,000 puts of decimal keys
+  in a `Map Text Int`. Both use the extended library of `claude/stdlib-data` at
+  d3dd14e. On main the library is `core.firth` and `decimal.firth` only.
+- The commits are on GitHub, and those of the tools and the extended library are
+  not on main yet. The commands, the sources of the scalar, sorting and maps
+  programs, the generator of the inputs and the raw output are in the
+  description of pull request #313.
+
+The change adds about 270 lines to the Rust files of the trusted executor,
+planted defects included, and a second place where the limits and charges of
+`if` and `dip` are decided. The bar was a quarter fewer instructions on most of
+the real programs. Of the six above the scalar loop only `wc` and `calc` reach
+it, so the change was not taken.
