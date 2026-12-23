@@ -33,7 +33,8 @@ and only up to 2^20 frames and 60 seconds, which are limits of the VM or of
    An answer may have 64 MiB and 12 bytes for each byte of the files the case
    names, or 1/60 of the free memory where that is more. The first holds every
    world that the case can expect. The conformance executor and the target semantics
-   show no stack where their own limit ended the run. So the limit stops only a run
+   show no stack where their own limit, or the case's own smaller `fuel`, ended the
+   run. So the limit stops only a run
    that leaves far more than its case expects, or one that ends in a fault or runs out of
    fuel with many copies of a large text on its stack, which the two executors that
    decide show. Each is a tool failure after the run.
