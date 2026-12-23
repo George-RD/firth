@@ -67,17 +67,22 @@ check   Checks the program and every file it imports, then compiles every
         the program makes.
         --json prints, compact on one line on stdout, the checker's answer
         (its diagnostic envelopes) or the compiler's answer (its
-        compile_error) unchanged, or on success
+        compile_error), or on success
         {\"command\":\"check\",\"status\":\"success\",\"warnings\":[...],\"words\":[...]},
-        and exits 65 on a refusal. This is the same content as the checker's
-        JSON, not what `tools/loop/firth_run.py check` prints.
+        and exits 65 on a refusal. It names a word as the text does: as its
+        file writes it, with the file (`helper@lib/math.firth`) when that is
+        another one's private word, or the root has one of the same name.
 
 build   Checks and compiles a program once and writes it to one file, which
         `firth run <image>` runs without its source, and without checking or
         compiling again. <word> is `main` when --entry is left out, and must
         be a program (see run). Without -o the file is <name>.image beside
-        <name>.firth. It holds everything the program needs but the VM, and
-        no path of this machine; the same source gives the same bytes. It is
+        <name>.firth. It holds everything the program needs but the VM. The
+        same source under the same source root gives the same bytes. The file
+        holds the path from that root of each file with words it does not
+        export, unless that is the program's own file and exports nothing; so
+        before you share it, do not give a --root above the project, whose
+        directories' names would be in it (with --root /, the whole path). It is
         written whole or not at all, and -o never replaces a file that is not
         itself a built program (64), so never a source. A file put there
         during the build is kept too (69), except in the moment between the
@@ -351,10 +356,7 @@ def plainStack (stack : Json) : String :=
 /-! ## check -/
 
 private def fileOfWord (elaboration : Json) (word : String) : Option String :=
-  (((member elaboration "sources").bind asArray?).getD []).findSome? fun entry =>
-    if (((member entry "words").bind asArray?).getD []).contains (.str word) then
-      (member entry "source_path").bind asStr?
-    else none
+  (declaredWord elaboration word).map (·.path)
 
 private def diagnostics (elaboration : Json) : List Json :=
   ((member elaboration "diagnostics").bind asArray?).getD []
@@ -394,12 +396,26 @@ def refusalText (loaded : Loaded) (elaboration : Json) (compiled : Option Json) 
     | some compiled =>
         warningTexts loaded elaboration ++
           [Render.compileError display (fileOfWord elaboration)
-            ((member compiled "compile_error").getD .null)]
+            ((member compiled "compile_error").getD .null) (shown elaboration)]
   let errors := match compiled with
     | none => (diagnostics elaboration).filter fun envelope =>
         ((member envelope "body").bind (member · "severity")) != some (Json.str "warning")
     | some _ => [Json.null]
   "\n\n".intercalate parts ++ s!"\n\n{display loaded.main.path}: refused ({Render.count errors.length "error"})"
+
+/-- A word as a person reads it: with its file when its name alone is
+another's. -/
+private def shownWord (elaboration : Json) (word : String) : String :=
+  let name := shown elaboration word
+  if name == word && (named elaboration word).map (·.key) != some word then
+    s!"{name}@{(fileOfWord elaboration word).getD "?"}" else name
+
+/-- `json` with every string in it as a person reads it (`shown`). -/
+private partial def shownStrings (elaboration : Json) : Json → Json
+  | .str text => .str (shown elaboration text)
+  | .arr items => .arr (items.map (shownStrings elaboration))
+  | .obj members => Json.mkObj (members.toList.map fun (key, value) => (key, shownStrings elaboration value))
+  | json => json
 
 /-- Stops a command that takes source when it is given a built program. -/
 private def needSource (file command : String) : CliM Unit := do
@@ -416,18 +432,22 @@ def check (options : Options) : CliM UInt32 := do
     say (if options.json then elaboration.compress else refusalText loaded elaboration none)
     return exitRefused
   let (words, generic) := sourceWords elaboration
+  let shownWord := shownWord elaboration
   -- A generic word is checked for every type, and compiled at each type a
   -- word of the program uses it at. A library of generic words alone leaves
   -- nothing to compile.
   if let some entry := (wordNames elaboration).head? then
     let compiled ← tool (compile loaded elaboration entry "check")
     if member compiled "status" == some (.str "failure") then
-      say (if options.json then compiled.compress else refusalText loaded elaboration (some compiled))
+      say (if options.json then (shownStrings elaboration compiled).compress else refusalText loaded elaboration (some compiled))
       return exitRefused
   if options.json then
     say (Json.mkObj [("status", .str "success"), ("command", .str "check"),
-      ("words", .arr ((words ++ generic).map Json.str).toArray),
-      ("warnings", .arr (warnings elaboration).toArray)]).compress
+      ("words", .arr ((words ++ generic).map fun word => Json.str (shownWord word)).toArray),
+      ("warnings", .arr ((warnings elaboration).map fun warning =>
+        match (member warning "word").bind asStr? with
+        | some word => warning.setObjVal! "word" (.str (shownWord word))
+        | none => warning).toArray)]).compress
   else
     for text in warningTexts loaded elaboration do
       say (text ++ "\n")
@@ -458,38 +478,60 @@ def parseStack (text : String) : CliM Json := do
   | .ok json => pure json
   | .error error => stop exitUsage s!"--stack: not JSON ({error})"
 
-/-- Parses `--stack` and checks it against the entry's declared inputs. -/
+/-- Parses `--stack` and checks it against the entry's declared inputs.
+`entry` is its name in the dictionary (`named`). -/
 def startingStack (elaboration : Json) (entry : String) (text : String) : CliM (List Json) := do
   let json ← parseStack text
   if let .error error := checkValues json then stop exitUsage s!"--stack: {error}"
   match startingValues elaboration entry json with
   | .ok values => pure values
   -- A value of the wrong form, as `checkValues` reports one.
-  | .error error => stop exitUsage (if error.startsWith "initial stack: " then s!"--stack: {error}" else error)
+  | .error error => stop exitUsage (shown elaboration (if error.startsWith "initial stack: " then s!"--stack: {error}" else error))
 
-private def entryCheck (elaboration : Json) (entry : String) : Except String Unit :=
+/-- The words a person may name as the entry, as they name them: the root
+file's, and those another file exports. -/
+private def entryNames (elaboration : Json) (words : List String) : List String :=
+  words.filterMap fun word =>
+    let name := Firth.Elaborator.writtenName word
+    if (named elaboration name).any fun found => found.key == word && found.kind == "word" then some name else none
+
+/-- The dictionary's name for the entry a person names, or why it is none. -/
+private def entryWord (elaboration : Json) (entry : String) : Except String String :=
   let (words, generic) := sourceWords elaboration
-  if words.contains entry then pure ()
-  else if generic.contains entry then
-    .error s!"`{entry}` is generic: it is compiled for the types a word calls it with, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {entry} ... ;`"
-  else if words.isEmpty && generic.isEmpty then
+  match named elaboration entry with
+  | some found => match found.kind with
+    | "word" => pure found.key
+    | "generic" =>
+      .error s!"`{entry}` is generic: it is compiled for the types a word calls it with, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {entry} ... ;`"
+    | "operation" =>
+      .error s!"`{entry}` is an operation that a type generates: it is compiled where a word calls it, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {entry} ... ;`"
+    | kind =>
+      .error s!"`{entry}` is a {kind}, a type and not a word, so it cannot be the entry. Name a word that uses it"
+  | none =>
+  if words.isEmpty && generic.isEmpty then
     .error s!"unknown entry word `{entry}`; the program declares types and no words"
+  else if let some file := keptIn elaboration entry then
+    .error s!"`{entry}` is a word of `{file}`, which does not export it, so no other file can name it and it is no entry of this program; export it there, or run that file by itself"
   else if words.isEmpty then
     .error s!"unknown entry word `{entry}`; every word the program defines is generic, and one is compiled only where another word calls it"
-  else .error s!"unknown entry word `{entry}`; the program defines {", ".intercalate (words.map (s!"`{·}`"))}"
+  else .error s!"unknown entry word `{entry}`; the program defines {", ".intercalate ((entryNames elaboration words).map (s!"`{·}`"))}"
 
-/-- The word a program starts at: `--entry`, or else `main`. -/
+/-- The word a program starts at, by its name in the dictionary: `--entry`, or
+else `main`, as the root file writes them. -/
 private def chooseEntry (options : Options) (elaboration : Json) (command : String) : CliM String := do
   match options.entry with
   | some entry =>
-      if let .error error := entryCheck elaboration entry then stop exitUsage error
-      pure entry
+      match entryWord elaboration entry with
+      | .error error => stop exitUsage error
+      | .ok word => pure word
   | none =>
-      if !(wordNames elaboration).contains "main" then
-        stop exitUsage s!"{command} needs --entry <word>: the program has no `main`; it defines {", ".intercalate ((wordNames elaboration).map (s!"`{·}`"))}"
-      else if !takesWorld elaboration "main" then
+      let words := wordNames elaboration
+      let main := named elaboration "main"
+      let some word := main.bind fun found => if found.kind == "word" then some found.key else none
+        | stop exitUsage s!"{command} needs --entry <word>: the program has no `main`{if main.isSome then " that can be the entry" else ""}; it defines {", ".intercalate ((entryNames elaboration words).map (s!"`{·}`"))}"
+      if !takesWorld elaboration word then
         stop exitUsage s!"{command} needs --entry <word>: `main` is {if command == "run" then "run" else "built"} without it only when it is a program, which takes the World"
-      else pure "main"
+      pure word
 
 /-- `firth build`. -/
 def build (options : Options) : CliM UInt32 := do
@@ -511,11 +553,12 @@ def build (options : Options) : CliM UInt32 := do
   if member elaboration "status" == some (.str "failure") then
     warn (refusalText loaded elaboration none)
     return exitRefused
-  let entry ← chooseEntry options elaboration "build"
-  if !takesWorld elaboration entry then
+  let entry := options.entry.getD "main"
+  let word ← chooseEntry options elaboration "build"
+  if !takesWorld elaboration word then
     stop exitUsage s!"`{entry}` is not a program, which takes the World, so it cannot be built; `firth run --entry {entry}` runs it on a stack"
-  if let .error error := programType elaboration entry then stop exitUsage error
-  let compiled ← tool (compile loaded elaboration entry "build")
+  if let .error error := programType elaboration word then stop exitUsage (shown elaboration error)
+  let compiled ← tool (compile loaded elaboration word "build")
   if member compiled "status" == some (.str "failure") then
     warn (refusalText loaded elaboration (some compiled))
     return exitRefused
@@ -563,15 +606,17 @@ def run (options : Options) : CliM UInt32 := do
   if member elaboration "status" == some (.str "failure") then
     warn (refusalText loaded elaboration none)
     return exitRefused
-  let entry ← chooseEntry options elaboration "run"
-  if takesWorld elaboration entry then
-    if let .error error := programType elaboration entry then stop exitUsage error
+  -- `entry` is what a person calls the word, and `word` its dictionary name.
+  let entry := options.entry.getD "main"
+  let word ← chooseEntry options elaboration "run"
+  if takesWorld elaboration word then
+    if let .error error := programType elaboration word then stop exitUsage (shown elaboration error)
     if options.stack.isSome then
       stop exitUsage s!"`{entry}` takes the World, so it has no --stack; its input is standard input, files and the arguments after `--`"
     let args ← match ← argumentBytes (IO.FS.readBinFile "/proc/self/cmdline") (options.args.getD []) with
       | .ok args => pure args
       | .error error => stop exitUsage error
-    let compiled ← tool (compile loaded elaboration entry "run")
+    let compiled ← tool (compile loaded elaboration word "run")
     if member compiled "status" == some (.str "failure") then
       warn (refusalText loaded elaboration (some compiled))
       return exitRefused
@@ -579,8 +624,8 @@ def run (options : Options) : CliM UInt32 := do
     return ← tool (runProgram vm compiled (options.fuel.map fun _ => fuel) args (← vmBuildCommand))
   if options.args.isSome then
     stop exitUsage s!"arguments after `--` are for a program, which takes the World; `{entry}` does not, and takes its input from --stack"
-  let stack ← startingStack elaboration entry (options.stack.getD "[]")
-  let compiled ← tool (compile loaded elaboration entry "run")
+  let stack ← startingStack elaboration word (options.stack.getD "[]")
+  let compiled ← tool (compile loaded elaboration word "run")
   if member compiled "status" == some (.str "failure") then
     warn (refusalText loaded elaboration (some compiled))
     return exitRefused
@@ -601,7 +646,7 @@ def run (options : Options) : CliM UInt32 := do
       if holdsQuotation finalStack then
         stop exitToolFailure s!"`{entry}` finished, but its final stack holds a quotation, which has no JSON form: {plainStack finalStack}"
       if let .error error := validatePortableStack finalStack "firth-vm" (decls := decls) then
-        stop exitToolFailure error
+        stop exitToolFailure (shown elaboration error)
       say (plainStack finalStack)
       return exitOk
   | status =>
@@ -612,7 +657,7 @@ def run (options : Options) : CliM UInt32 := do
       for (value, index) in ((asArray? finalStack).getD []).zipIdx do
         if !(member value "kind" == some (.str "quotation")) then
           if let .error error := validatePortableStack (.arr #[value]) stopped (decls := decls) then
-            stop exitToolFailure (error.replace "stack[0]" s!"stack[{index}]")
+            stop exitToolFailure (shown elaboration <| error.replace "stack[0]" s!"stack[{index}]")
       let trap := ((member observation "trap").bind asStr?).getD "?"
       let subcode := match (member observation "trap_subcode").bind asStr? with
         | some code => if code.isEmpty then "" else s!" ({code})"
@@ -690,9 +735,10 @@ private def uncheckedWrites (case : Cases.Case) (observed : Json) : String :=
       if written.isEmpty then "" else
         s!"; it left {", ".intercalate written}, which the case does not check (it has no expect_world)"
 
-/-- The executors' results compared with what the case expects. -/
+/-- The executors' results compared with what the case expects. `shown` is how
+a person reads a name in a report. -/
 def judge (case : Cases.Case) (agreement : Agreement)
-    (decls : Interpreter.Decls := []) : Outcome :=
+    (decls : Interpreter.Decls := []) (shown : String → String := id) : Outcome :=
   let all := if agreement.limit.isSome then "the reference and the production executor" else "every executor"
   let trace := (agreement.traceComparison.map (s!", trace {·}")).getD ""
   let stopped := (agreement.limit.map fun limit =>
@@ -702,7 +748,7 @@ def judge (case : Cases.Case) (agreement : Agreement)
   | .stack expected, none =>
       let observed := (asArray? agreement.stack).getD []
       match initialValues expected (literalTypes decls observed) (decls := decls) with
-      | .error error => .failed s!"the expected stack is not a portable stack: {error}"
+      | .error error => .failed s!"the expected stack is not a portable stack: {shown error}"
       | .ok typed =>
           if typed == observed then .passed s!"{plainStack agreement.stack} {costs}"
           else .failed s!"wrong result: expected {expected.compress}, {all} gave {plainStack agreement.stack}"
@@ -801,20 +847,21 @@ def loadFiles (case : Cases.Case) (memory : Option Nat) : IO (Except String (Cas
   pure (.ok (case, size))
 
 /-- Runs the four executors on one case that compiled, and judges it. With
-`trace`, three of them are compared step by step too. -/
-def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (case : Cases.Case) : IO Outcome := do
-  let invalid : Option String := match case.world, takesWorld elaboration case.entry with
+`trace`, three of them are compared step by step too. `word` is the
+dictionary's name for the case's entry. -/
+def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (word : String) (case : Cases.Case) : IO Outcome := do
+  let invalid : Option String := match case.world, takesWorld elaboration word with
     | some _, false => some s!"`{case.entry}` does not take the World, so the case needs a `stack`, not a `world`"
     | none, true => some s!"`{case.entry}` takes the World, so the case needs a `world`, not a `stack`"
     | none, false => none
-    | some _, true => match programType elaboration case.entry with
+    | some _, true => match programType elaboration word with
       | .ok _ => none
-      | .error error => some error
+      | .error error => some (shown elaboration error)
   if let some error := invalid then return .failed s!"invalid case: {error}"
   let stack ← if case.world.isSome then pure [] else
-    match startingValues elaboration case.entry case.stack with
+    match startingValues elaboration word case.stack with
     | .ok stack => pure stack
-    | .error error => return .failed s!"invalid case: {error}"
+    | .error error => return .failed s!"invalid case: {shown elaboration error}"
   let memory ← availableMemory
   let (case, named) ← match ← loadFiles case memory with
     | .ok loaded => pure loaded
@@ -840,22 +887,23 @@ def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (cas
   expectRun "vm-run" vmObservation world.isSome decls trace
   let target ← answer (runTarget request "case" largest)
   expectRun "target-run" target world.isSome decls trace
-  let reference ← answer (runReference dictionary case.entry stack case.fuel "case" world decls trace largest)
+  let reference ← answer (runReference dictionary word stack case.fuel "case" world decls trace largest)
   expectRun "reference-run" reference world.isSome decls trace
   let outcome (verdict : Verdict) (judged : Agreement → Outcome) : Outcome := match verdict with
-    | .unsupported reason => .toolFailure reason
-    | .disagreed reason => .disagreed reason production vmObservation target reference
+    -- What the executors answered names a type as the dictionary does.
+    | .unsupported reason => .toolFailure (shown elaboration reason)
+    | .disagreed reason => .disagreed (shown elaboration reason) production vmObservation target reference
     | .exhausted reason => .failed reason
     | .agreed agreement => judged agreement
   return outcome (decide vmObservation target production reference case.name case.fuel world.isSome decls)
     fun agreement =>
-      if !trace then match judge case agreement decls with
+      if !trace then match judge case agreement decls (shown elaboration) with
         | .passed detail _ => .passed detail agreement.limit.isSome
         | outcome => outcome
       else match agreement.limit with
         | some limit => .failed s!"--trace compares every step, and the conformance executor and the target semantics stopped at their limit of {limit.show}; without --trace the reference and the production executor judge this case"
         | none => outcome (classify vmObservation target reference case.name (min case.fuel maxFuel) world.isSome decls)
-            fun agreement => judge case agreement decls
+            fun agreement => judge case agreement decls (shown elaboration)
 
 /-- Runs a step, an exception of it becoming its message. -/
 private def attempt {α : Type} (step : IO α) : StateT Cache IO (Except String α) := do
@@ -894,12 +942,13 @@ def runCase (vm root : String) (stdlib : Option String) (trace : Bool) (case : C
     | _ => .failed s!"the program was refused with {shown}"
   if member elaboration "status" == some (.str "failure") then
     return refused (refusalCodes elaboration none)
-  if let .error error := entryCheck elaboration case.entry then
-    return .failed s!"invalid case: {error}"
+  let word ← match entryWord elaboration case.entry with
+    | .error error => return .failed s!"invalid case: {error}"
+    | .ok word => pure word
   let compiled ← match (← get).compiled.lookup (case.source, case.entry) with
     | some json => pure json
     | none =>
-        match ← attempt (compile loaded elaboration case.entry "case") with
+        match ← attempt (compile loaded elaboration word "case") with
         | .error error => return .toolFailure error
         | .ok json =>
             modify fun c => { c with compiled := c.compiled ++ [((case.source, case.entry), json)] }
@@ -908,8 +957,8 @@ def runCase (vm root : String) (stdlib : Option String) (trace : Bool) (case : C
     return refused (refusalCodes elaboration (some compiled))
   if let .refusal code := case.expect then
     return .failed s!"expected a refusal with {code}, but the program was accepted"
-  match ← attempt (runExecutors vm trace compiled elaboration case) with
-  | .error error => return .toolFailure error
+  match ← attempt (runExecutors vm trace compiled elaboration word case) with
+  | .error error => return .toolFailure (shown elaboration error)
   | .ok outcome => return outcome
 
 /-- The case file a `firth test` argument names. -/

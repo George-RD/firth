@@ -1,0 +1,6 @@
+\ A library file, whose words are the same here as in a program that imports
+\ it, and which is also a program.
+export triple;
+: triple (forall ρ; ρ n:Int -- ρ r:Int) scale;
+: scale (forall ρ; ρ n:Int -- ρ r:Int) 3 prim *;
+: main ( w:World^linear -- w:World^linear status:Int ) 2 triple;

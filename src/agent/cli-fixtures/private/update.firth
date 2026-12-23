@@ -1,0 +1,6 @@
+\ Each file has an `Inner` of its own, whose words `match` and `update-` use.
+import "mid.firth";
+record Inner { b:Bool }
+record Outer { inner:Inner n:Int }
+: changed ( -- b:Bool n:Int ) true Inner.pack 5 Outer.pack [ [ prim not ] Inner.update-b ] Outer.update-inner
+  Outer.unpack locals { inner n } { inner Inner.b n };

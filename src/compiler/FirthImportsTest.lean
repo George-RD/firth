@@ -204,6 +204,158 @@ private def libraryNames : IO Unit := do
     if (Firth.Agent.Elaborate.runRequest (withLibrary library wrongName)) matches .ok _ then
       fail s!"adapter: accepted library {library}"
 
+/-- Names that a file keeps to itself (`dec.private-names`). -/
+private def privateNames : IO Unit := do
+  -- Two paths never have one mark, and what a name has after it can be told
+  -- from the path.
+  let marks := [("lib.firth", "..lib"), ("lib/a.firth", "..lib!a"), ("lib-a.firth", "..lib-a"), ("lib.a.firth", "..lib?da"),
+    ("lib_a.firth", "..lib?ua"), ("std:text.firth", "..std!!text"), ("std/text.firth", "..std!text"),
+    ("std:lib/text.firth", "..std!!lib!text"), ("my program.firth", "..my?x20?program"), ("é.firth", "..?xe9?"), ("a", "..a"),
+    (".firth", "..?dfirth"), ("lib/.firth", "..lib!"), ("std:.firth", "..std!!")]
+  for (path, mark) in marks do
+    if fileMark path != mark then fail s!"the mark of {path}: {fileMark path}"
+  let files := marks.map (·.1)
+  if (files.map fileMark ++ [programMark]).eraseDups.length != files.length + 1 then fail "two files have one mark"
+  for (text, here, expected) in [
+      ("Pair..lib.first", "main.firth", "Pair.first@lib.firth"), ("Pair..lib.first", "lib.firth", "Pair.first"),
+      ("map..lib!a[@Pair..std!!text,Seq(@Pair..lib)]", "lib.firth", "map@lib/a.firth[@Pair@std:text.firth,Seq(@Pair)]"),
+      ("it is Pair..lib. Then", "main.firth", "it is Pair@lib.firth. Then"), ("low..!", "main.firth", "low"),
+      -- What only looks like a mark is left as it is.
+      ("wait... no", "main.firth", "wait... no"), ("x..elsewhere", "main.firth", "x..elsewhere"),
+      ("../lib/x.firth", "main.firth", "../lib/x.firth"), ("text.find", "main.firth", "text.find")] do
+    if showNames here files text != expected then fail s!"shown in {here}: {showNames here files text}, expected {expected}"
+  -- A name with its file: only where it stands whole.
+  for (text, expected) in [("Item has", "Item@a.firth has"), ("Seq(@Item) `Item`.", "Seq(@Item@a.firth) `Item@a.firth`."),
+      ("an Item.", "an Item@a.firth."), ("Item..! Item..b Item.x v.Item Items MyItem", "Item..! Item..b Item.x v.Item Items MyItem")] do
+    if nameWithFile "Item" "a.firth" text != expected then fail s!"Item with its file: {nameWithFile "Item" "a.firth" text}"
+  -- The library's private word clashes with nothing, and each file calls its own.
+  let text := src "std:text.firth" ("export text.find;\nvocab text {\n: space-start (forall ρ; ρ n:Int -- ρ r:Int) 10 prim *;\n" ++
+    ": find (forall ρ; ρ n:Int -- ρ r:Int) space-start;\n}")
+  let own := src "main.firth" "import \"std:text.firth\"; vocab text { : space-start ( -- r:Int ) 2; } : main ( -- r:Int ) text.space-start 4 text.find prim +;"
+  let calls (program : CheckedProgram) (word : String) : List String :=
+    ((program.words.find? (·.name == word)).map (·.program)).getD [] |>.filterMap fun item =>
+      match item.atom with | .word name => some name | _ => none
+  match program own [text] with
+  | .ok [(_, library), (_, main)] =>
+      if (calls library "text.find", calls main "main") != (["text.space-start..std!!text"], ["text.space-start", "text.find"]) then
+        fail s!"each file calls its own word: {calls library "text.find"} {calls main "main"}"
+  | .ok _ => fail "not two files"
+  | .error diagnostics => fail s!"a private word clashes: {repr diagnostics}"
+  accept "two libraries with one private name" (src "main.firth" "import \"lib.firth\"; import \"b.firth\"; : main ( -- r:Int ) 1 double twice;")
+    [lib, src "b.firth" "export twice; : twice (forall ρ; ρ n:Int -- ρ r:Int) helper; : helper (forall ρ; ρ n:Int -- ρ r:Int) 2 prim *;"]
+    [("lib.firth", ["double", "helper..lib"]), ("b.firth", ["twice", "helper..b"]), ("main.firth", ["main"])]
+  -- A mark cannot be written, so a private word is out of reach for good.
+  for written in ["helper..lib", "lib.helper", "helper@lib.firth"] do
+    if (program (main₀ s!"2 {written}") [lib]) matches .ok _ then fail s!"`{written}` was accepted"
+  -- A file has the same words alone as in a program that imports it.
+  accept "a library alone" lib [] [("lib.firth", ["double", "helper..lib"])]
+  accept "a program alone" (src "main.firth" ": helper ( -- ) ; : main ( -- ) helper;") [] [("main.firth", ["helper", "main"])]
+  -- A name the root cannot see: its own word takes a mark and the library's
+  -- does not, so the library's words are the same in every program.
+  let low := src "low.firth" "export low; : low (forall ρ; ρ -- ρ n:Int) 7;"
+  let mid := src "mid.firth" "import \"low.firth\"; export mid; : mid (forall ρ; ρ -- ρ n:Int) low 1 prim +;"
+  let top (exports : String) := src "top.firth" s!"import \"mid.firth\"; {exports} : low ( -- n:Int ) 100; : both ( -- n:Int ) low mid prim +;"
+  accept "a name exported out of sight" (top "") [low, mid]
+    [("low.firth", ["low"]), ("mid.firth", ["mid"]), ("top.firth", ["low..!", "both"])]
+  match program (top "") [low, mid] with
+  | .ok [_, (_, middle), (_, main)] =>
+      if (calls middle "mid", calls main "both") != (["low"], ["low..!", "mid"]) then
+        fail s!"calls of a name exported out of sight: {calls middle "mid"} {calls main "both"}"
+  | _ => fail "a name exported out of sight"
+  reject "a name exported twice, once out of sight" (top "export low;") [low, mid]
+    [("firth.name.duplicate-canonical", "top.firth", ["low.firth"])]
+  -- What is exported to a file has one meaning in it, exported again or not.
+  reject "a private word of an imported name" (src "main.firth" "import \"lib.firth\"; : double ( -- ) ;") [lib]
+    [("firth.name.duplicate-canonical", "main.firth", ["lib.firth"])]
+  let item := src "item.firth" "export Item; record Item { x:Int }"
+  let passes := src "passes.firth" "import \"item.firth\"; export Item;"
+  reject "a private type of the name of one passed on" (src "main.firth" "import \"passes.firth\"; record Item { y:Int }") [item, passes]
+    [("firth.name.duplicate-canonical", "main.firth", ["item.firth"])]
+  -- The last look at the joined files: known-bad joins it must refuse. Names
+  -- left as they are meet; and a call out of a file, or a mark lost on one
+  -- side, reaches a word that is not exported.
+  let checked (source : Source) : IO CheckedProgram := match program source [] with
+    | .ok [(_, program)] => pure program
+    | _ => fail s!"{source.path} was refused"
+  let plain (source : Source) : IO CheckedProgram := do
+    let marked ← checked source
+    let back := marked.words.foldl (init := ({} : Renaming)) fun names word => names.addWord word.name (writtenName word.name)
+    pure (back.inChecked marked)
+  let other := src "other.firth" "export w; : w (forall ρ; ρ n:Int -- ρ m:Int) helper; : helper (forall ρ; ρ n:Int -- ρ m:Int) 2 prim +;"
+  let faults (files : List (String × List String × CheckedProgram)) :=
+    (joinFaults files).map fun (path, error) => (error.code, path, error.actual, error.files)
+  let good := faults [("lib.firth", ["double"], ← checked lib), ("other.firth", ["w"], ← checked other)]
+  if !good.isEmpty then fail s!"a good join was refused: {repr good}"
+  let unmarked := faults [("lib.firth", ["double"], ← plain lib), ("other.firth", ["w"], ← plain other)]
+  if !unmarked.contains ("firth.internal.private-name", "other.firth", some "helper", ["lib.firth"]) then
+    fail s!"a join that leaves private names as they are: {repr unmarked}"
+  let reaching := faults [("lib.firth", ["double"], ← checked lib), ("other.firth", ["w"],
+    ({} : Renaming).addWord "helper..other" "helper..lib" |>.inChecked { (← checked other) with
+      words := (← checked other).words.filter (·.name == "w") })]
+  if reaching != [("firth.internal.private-name", "other.firth", some "helper..lib", ["lib.firth"])] then
+    fail s!"a join in which a file calls another's private word: {repr reaching}"
+  -- A mark counts in the size of a type, since the kernel's limit is for the
+  -- whole name: 511 names, each of one part or, with this path, of four.
+  let nest := (List.range 8).foldl (init := "Ee") fun inner _ => s!"Pp ({inner}) ({inner})"
+  let large (path : String) := src path ("export go; record Ee { n:Int } record Pp A B { a:A b:B }\n" ++
+    s!": hold ( x:{nest} -- y:{nest} ) ; : go ( -- n:Int ) 1;")
+  for (path, refused) in [("a.firth", false), ("".pushn 'd' 180 ++ ".firth", true)] do
+    match Firth.Agent.Elaborate.runRequest (elaborateRequest (large path) []) with
+    | .ok output => if output.contains "firth.type.type-size" != refused || output.contains "counts with the file's path" != refused then
+        fail s!"adapter: a large private type in {path}: {output.take 400}"
+    | .error error => fail s!"adapter: {error}"
+  -- The same where nothing uses the type: in a generic word's effect, in its
+  -- body alone and in a field. `Pp.pack` eight times over makes the 511 names.
+  let nestT := (List.range 8).foldl (init := "T") fun inner _ => s!"Pp ({inner}) ({inner})"
+  let packs := String.join (List.replicate 8 "dup Pp.pack ")
+  for (place, declared) in [("effect", s!": keep (forall ρ T; ρ x:{nestT} -- ρ x:{nestT}) ;"),
+      ("body", s!": keep (forall ρ T; ρ x:T -- ρ) {packs}drop;"), ("field", s!"record Big T \{ v:{nestT} }")] do
+    for (path, refused) in [("a.firth", false), ("".pushn 'd' 180 ++ ".firth", true)] do
+      let source := src path ("export go; record Pp A B { a:A b:B }\n: go ( -- n:Int ) 1;\n" ++ declared)
+      match Firth.Agent.Elaborate.runRequest (elaborateRequest source []) with
+      | .ok output => if output.contains "\"status\":\"success\"" == refused || output.contains "firth.type.type-size" != refused ||
+            output.contains "counts with the file's path" != refused then
+          fail s!"adapter: a large type in the {place} of what nothing uses, in {path}: {output.take 400}"
+      | .error error => fail s!"adapter: {error}"
+  -- A report about an instance says its word as it is written, with its file.
+  let generic := src "gen.firth" ("export keep;\n: keep (forall ρ T; ρ x:T -- ρ x:T) twice;\n" ++
+    ": twice (forall ρ T; ρ x:T -- ρ x:T) dup drop;")
+  match Firth.Agent.Elaborate.runRequest (elaborateRequest
+      (src "main.firth" "import \"gen.firth\"; : main (forall ρ; ρ w:World^linear -- ρ w:World^linear) keep;") [generic]) with
+  | .ok output =>
+      if !(output.contains "firth.linearity.type-argument-copied" && output.contains "`twice@gen.firth`") || output.contains "twice..gen" then
+        fail s!"adapter: a report about another file's private word {output}"
+  | .error error => fail s!"adapter: {error}"
+  -- An instance of the root's own word is asked for by its written name.
+  let asked := (elaborateRequest { generic with path := "std:gen.firth" } []).replace "\"files\":[]" "\"instances\":[\"twice[Int]\"]"
+  match Firth.Agent.Elaborate.runRequest asked with
+  | .ok output => if !output.contains "\"name\":\"twice..std!!gen[Int]\"" then fail s!"adapter: an instance by its written name {output}"
+  | .error error => fail s!"adapter: {error}"
+  -- It is the root's own word of the name, or one that another file exports,
+  -- and never the name in the dictionary. `far.firth`, which the root cannot
+  -- see, exports `plain`, `Item` and `Tag`, and uses `plain[Int]`, `Item.pack`
+  -- and `keep[@Item]`; for the root `plain` is an ordinary word, `Item` another
+  -- type, of the world and so of no instance, and `tag` nothing.
+  let far := src "far.firth" ("export plain keep Item Tag made; record Item { x:Int } record Tag { t:Int }\n" ++
+    ": plain (forall ρ T; ρ x:T -- ρ x:T); : keep (forall ρ T; ρ x:T -- ρ x:T); : hid (forall ρ T; ρ x:T -- ρ x:T);\n" ++
+    ": made ( -- i:Item ) 1 plain hid Item.pack keep;")
+  let near := src "near.firth" "import \"far.firth\"; export via; : via ( -- n:Int ) made Item.x;"
+  for head in ["", "export own;"] do
+    let root := src "main.firth" ("import \"near.firth\"; " ++ head ++ " record Item { y:Bool }\n" ++
+      ": plain ( n:Int -- n:Int ); : Tag ( -- n:Int ) 1; : own (forall ρ T; ρ x:T -- ρ x:T); : main ( -- n:Int ) via;")
+    let mark := if head.isEmpty then "..!" else "..main"
+    let ask (name : String) := Firth.Agent.Elaborate.runRequest ((elaborateRequest root [far, near]).replace
+      "\"language_version\"" s!"\"instances\":[\"{name}\"],\"language_version\"")
+    for (name, key) in [("own[Int]", "own[Int]"), ("keep[Int]", "keep[Int]"),
+        ("keep[@Item]", s!"keep[@Item{mark}]")] do
+      match ask name with
+      | .ok output => if !output.contains s!"\"name\":\"{key}\"" then fail s!"adapter: the instance {name} is {key}: {output.take 600}"
+      | .error error => fail s!"adapter: the instance {name}: {error}"
+    for name in ["plain[Int]", "hid[Int]", "hid..far[Int]", s!"keep[@Item{mark}]", "own[@Tag]", "Item[Int]", "via[Int]"] do
+      match ask name with
+      | .ok output => fail s!"adapter: the instance {name} was given: {output.take 600}"
+      | .error error => if !error.contains s!"no generic word has the instance {name}" then fail s!"adapter: the instance {name}: {error}"
+
 /-- The loader with a standard library in `scratch`, the source root. `outside`
 is a directory beside it that holds `secret.firth`, and `scratch` holds
 `lib.firth`. -/
@@ -298,10 +450,10 @@ def main : IO Unit := do
 
   -- An imported word is checked against, and named by, its own file's key.
   accept "import" (main₀ "2 double") [lib]
-    [("lib.firth", ["double", "helper"]), ("main.firth", ["main"])]
+    [("lib.firth", ["double", "helper..lib"]), ("main.firth", ["main"])]
   -- Files the program does not import are left out.
   accept "unused file" (main₀ "2 double") [lib, src "other.firth" ": other ( -- ) ;"]
-    [("lib.firth", ["double", "helper"]), ("main.firth", ["main"])]
+    [("lib.firth", ["double", "helper..lib"]), ("main.firth", ["main"])]
   -- The importer is checked against the imported effect: `double` leaves an
   -- Int, so treating its result as a Bool is a type error in main.
   checkerRefused "imported effect" "main.firth" (main₀ "2 double [ 1 ] [ 2 ] if") [lib]
@@ -343,6 +495,7 @@ def main : IO Unit := do
     [("firth.name.import-cycle", "b.firth", ["a.firth", "b.firth", "a.firth"]),
      ("firth.name.import-failed", "a.firth", ["b.firth"])]
   libraryNames
+  privateNames
   -- `import` opens the file; `export` stays out of vocabularies.
   reject "import after a word" (src "main.firth" ": w ( -- ) ; import \"lib.firth\";") [lib]
     [("firth.syntax.misplaced-import", "main.firth", [])]
@@ -364,17 +517,17 @@ def main : IO Unit := do
   reject "transitive" (src "top.firth" "import \"left.firth\"; : top ( -- r:Int^many ) one;") [base, left]
     [("firth.name.unresolved", "top.firth", [])]
 
-  -- One dictionary: a key defined by two files is refused, at the importer's
+  -- One dictionary: a key two files export is refused, at the importer's
   -- own word or at the second import that brings it in.
-  reject "own word collides" (src "main.firth" "import \"lib.firth\"; : helper ( -- ) ;") [lib]
+  reject "own word collides" (src "main.firth" "import \"lib.firth\"; : double ( -- ) ;") [lib]
     [("firth.name.duplicate-canonical", "main.firth", ["lib.firth"])]
-  let other := src "other.firth" "export w; : w ( -- ) ; : helper ( -- ) ;"
+  let other := src "other.firth" "export w double; : w ( -- ) ; : double ( -- ) ;"
   reject "imports collide" (src "main.firth" "import \"lib.firth\"; import \"other.firth\"; : main ( -- ) ;")
     [lib, other] [("firth.name.duplicate-canonical", "main.firth", ["lib.firth", "other.firth"])]
 
   -- A collision is reported once, where it happens; a file that imports that
   -- one gets the failed import, not the collision again.
-  let mid := src "mid.firth" "import \"lib.firth\"; export m; : m ( -- ) ; : helper ( -- ) ;"
+  let mid := src "mid.firth" "import \"lib.firth\"; export m double; : m ( -- ) ; : double ( -- ) ;"
   reject "collision reported once" (src "top.firth" "import \"mid.firth\"; : top ( -- ) m;") [lib, mid]
     [("firth.name.duplicate-canonical", "mid.firth", ["lib.firth"]),
      ("firth.name.import-failed", "top.firth", ["mid.firth"])]
@@ -387,9 +540,9 @@ def main : IO Unit := do
   -- A vocabulary of an imported file is a `use` target, with or without an alias.
   let core := src "core.firth" "vocab core { : id ( forall ρ; ρ -- ρ ) ; : hidden ( forall ρ; ρ -- ρ ) ; }\nexport core.id;"
   accept "use" (src "main.firth" "import \"core.firth\"; use core; : main ( -- ) id;") [core]
-    [("core.firth", ["core.id", "core.hidden"]), ("main.firth", ["main"])]
+    [("core.firth", ["core.id", "core.hidden..core"]), ("main.firth", ["main"])]
   accept "use as" (src "main.firth" "import \"core.firth\"; use core as c; : main ( -- ) c.id core.id;") [core]
-    [("core.firth", ["core.id", "core.hidden"]), ("main.firth", ["main"])]
+    [("core.firth", ["core.id", "core.hidden..core"]), ("main.firth", ["main"])]
   reject "hidden vocabulary word" (src "main.firth" "import \"core.firth\"; : main ( -- ) core.hidden;") [core]
     [("firth.name.not-exported", "main.firth", ["core.firth"])]
   reject "unexported vocabulary" (src "main.firth" "import \"lib.firth\"; use core; : main ( -- ) ;") [lib]
@@ -399,7 +552,7 @@ def main : IO Unit := do
   -- inside the importer's vocabularies too, beside their own words.
   accept "top-level import in a vocabulary"
     (src "main.firth" "import \"lib.firth\"; vocab app { : main ( -- r:Int^many ) 2 double; }") [lib]
-    [("lib.firth", ["double", "helper"]), ("main.firth", ["app.main"])]
+    [("lib.firth", ["double", "helper..lib"]), ("main.firth", ["app.main"])]
   reject "unexported top-level import in a vocabulary"
     (src "main.firth" "import \"lib.firth\"; vocab app { : main ( -- r:Int^many ) 2 helper; }") [lib]
     [("firth.name.not-exported", "main.firth", ["lib.firth"])]
@@ -426,7 +579,7 @@ def main : IO Unit := do
   let elaboration ← elaborateJson (main₀ "2 double") [lib]
   if (← member elaboration "status") != .str "success" then fail "adapter: refused"
   let sources := (← member elaboration "sources").compress
-  if !(sources.contains "\"source_path\":\"lib.firth\"" && sources.contains "\"words\":[\"double\",\"helper\"]") then
+  if !(sources.contains "\"source_path\":\"lib.firth\"" && sources.contains "\"words\":[\"double\",\"helper..lib\"]") then
     fail s!"adapter: sources {sources}"
   -- A warning's range is in its word's own file, so the warning names that file.
   let deep (name : String) : String :=

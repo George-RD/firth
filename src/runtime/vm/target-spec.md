@@ -956,8 +956,11 @@ after it is read. The image is decoded and admitted as any image is, at most
 1 MiB, and `exec` checks that the entry is one of its words and has the type of
 a program. Nothing here ties the code to checked source: the digests in an
 image detect damage, not a change by somebody who can compute them, and the
-type of a word is not checked against its code. The file holds no path, date or
-other trace of where it was built. Only `exec` reads program files; `firth-vm
+type of a word is not checked against its code. The file holds no date, and
+of where it was built only what the names of words and declared types say: that
+of a private one has its file's path from the source root
+(`dec.private-names`). A root that exports nothing and is no library file keeps
+its own names, which have no path. Only `exec` reads program files; `firth-vm
 run` takes a plain image.
 
 `firth-vm write-replacement <new-path> <old-path>` writes its standard input to

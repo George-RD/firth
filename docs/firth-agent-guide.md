@@ -97,12 +97,27 @@ import "lib/math.firth";
 : main ( -- r:Int^many ) 21 twice;
 ```
 
-An imported word keeps its own canonical name, with no file prefix, and the
-whole program is one dictionary. Two files that define the same name are
-refused (`firth.name.duplicate-canonical`), even if neither exports it. So wrap
-a library's helper words in a `vocab` (export `util.helper`, then `use util;`),
-or keep top-level names distinct. Calling an unexported word gives
-`firth.name.not-exported`.
+An imported word keeps its own canonical name, with no file prefix. A name that
+a file does not export is private to it: calling it from another file gives
+`firth.name.not-exported`, and any other file may use the same name for a word
+or type of its own. Two things are refused (`firth.name.duplicate-canonical`):
+two files of one program that export the same name, and a file that defines a
+name it also gets from a file it imports. So export only what others need, and
+put a library's exported words in a `vocab` (export `util.twice`, then
+`use util;`) so that they stay distinct.
+
+A message names another file's private word or type with its file, as in
+`Pair@lib/math.firth`. That is not a name to write in a program. The entry of a
+run or a case is written as in its source, private or not, when it is a word of
+the file that is run. `check --json` names words in the same way, as in
+`helper@lib/math.firth`. The answers of `firthElaborate` and `firthCompile`,
+traces, images and Lean exports have the kernel's name, in which a private name
+of a file that exports something or is imported carries its file, as in
+`helper..lib!math`. So giving a program its first `export` changes the kernel
+names of its private words, but not how anyone writes them. The path in such a
+name is from the source root, so under another `--root` the private words of the
+same file have other kernel names, and a proof about them does not carry over
+(files of the standard library do not have this limit).
 
 Files load once each, imports first, the root last; cycles are refused. Each
 file is checked on its own. An error in an imported file is reported with that

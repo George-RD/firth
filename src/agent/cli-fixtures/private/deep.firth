@@ -1,0 +1,18 @@
+\ A library file whose private words pass the 256 frames of the conformance
+\ executor and of the target semantics (`firthCliTest`, `privates`).
+\
+\ A level that calls costs 11, and the last 8: `n down` holds n + 1 frames
+\ and costs 11n + 8. `boxed` adds its call and `Level.pack`, 2 in all.
+\ `down-fault` divides by zero at the last level.
+export depth;
+: depth (forall ρ; ρ n:Int -- ρ r:Int) down;
+record Level { n:Int }
+: boxed (forall ρ; ρ n:Int -- ρ l:Level) down Level.pack;
+: down (forall ρ; ρ n:Int^many -- ρ r:Int^many)
+  dup 0 prim =
+  [ drop 0 ]
+  [ 1 prim - down 1 prim + ] if;
+: down-fault (forall ρ; ρ n:Int^many -- ρ r:Int^many)
+  dup 0 prim =
+  [ 0 prim div ]
+  [ 1 prim - down-fault 1 prim + ] if;
