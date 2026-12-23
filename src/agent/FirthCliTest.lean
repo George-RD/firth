@@ -273,7 +273,7 @@ private def privates (counter : IO.Ref Nat) : IO Unit := do
   for (file, count) in [("main", 6), ("library", 3), ("update", 1)] do
     let run ← expectRun counter s!"cases that name private words of {file}.firth" ["test", dir ++ file ++ ".firth"] 0
     expectThat counter s!"every case of {file}.firth ran"
-      (run.stdout.contains s!"{count} cases: {count} passed, 0 failed, 0 disagreed, 0 tool failures") run.stdout
+      (run.stdout.contains s!"{count} case{if count == 1 then "" else "s"}: {count} passed, 0 failed, 0 disagreed, 0 tool failures") run.stdout
 
 /-- Generic words of an imported file (`dec.generic-words`): what `check` and
 `run` say names the word the source has, never an instance alone. -/
