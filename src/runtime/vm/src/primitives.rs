@@ -192,7 +192,7 @@ fn data_eq(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
     }
     let right = context.pop_slot()?;
     let left = context.pop_slot()?;
-    context.push_bool(left.data_eq(&right))
+    context.push_bool(left.data_eq(&right)?)
 }
 
 /// `node.make[N,c]`: the value of case `c` of `N` with its operands as the

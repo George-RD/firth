@@ -220,7 +220,10 @@ impl<I: std::io::Read, O: std::io::Write, E: std::io::Write> Host for RealHost<I
         match std::fs::File::open(path)
             .and_then(|mut file| std::io::Read::read_to_end(&mut file, out))
         {
-            Ok(_) => Ok(true),
+            Ok(_) => match memory_counted(out.capacity()) {
+                Ok(()) => Ok(true),
+                Err(_) => Err(self.fail(None, std::io::ErrorKind::OutOfMemory.into())),
+            },
             Err(error) if error.kind() == std::io::ErrorKind::OutOfMemory => {
                 Err(self.fail(None, error))
             }

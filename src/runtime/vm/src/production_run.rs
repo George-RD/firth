@@ -23,8 +23,8 @@ impl ProdMachine<'_, '_> {
                 || !matches!(instruction, ProdInstr::Fast(..));
             #[cfg(not(test))]
             let checked = true;
-            if checked && self.cost.steps >= self.max_steps {
-                return Err(Halt::Limit(ProductionLimit::Steps));
+            if checked && self.cost.steps >= self.pause {
+                self.pause()?;
             }
             let before = self.cost.steps;
             if let Err(halt) = self.step(instruction) {
@@ -32,6 +32,21 @@ impl ProdMachine<'_, '_> {
                 return Err(halt);
             }
         }
+    }
+
+    /// Stops at the step limit, or checks that memory is left (`memory.rs`).
+    #[cold]
+    #[inline(never)]
+    fn pause(&mut self) -> Result<(), Halt> {
+        if self.cost.steps >= self.max_steps {
+            return Err(Halt::Limit(ProductionLimit::Steps));
+        }
+        self.pause = self
+            .cost
+            .steps
+            .saturating_add(STEPS_BETWEEN)
+            .min(self.max_steps);
+        memory_left().map_err(|error| self.trap(error))
     }
 
     /// What `instruction`, which has just stopped the run, was charged to the
@@ -103,7 +118,7 @@ impl ProdMachine<'_, '_> {
                 .dips
                 .pop()
                 .ok_or_else(|| trap_at(VmError::StackFault, None))?;
-            if self.stack.try_reserve(1).is_err() {
+            if reserve(&mut self.stack, 1).is_err() {
                 self.dips.push(saved);
                 #[cfg(test)]
                 {
@@ -210,7 +225,7 @@ impl ProdMachine<'_, '_> {
             return Err(Halt::Limit(ProductionLimit::Stack));
         }
         if self.stack.capacity() - self.stack.len() < additional
-            && self.stack.try_reserve(additional).is_err()
+            && reserve(&mut self.stack, additional).is_err()
         {
             return Err(self.trap(VmError::AllocationFailure));
         }
@@ -222,7 +237,7 @@ impl ProdMachine<'_, '_> {
         if self.frames.len() + 1 >= self.max_frames {
             return Err(Halt::Limit(ProductionLimit::Frames));
         }
-        if self.frames.capacity() == self.frames.len() && self.frames.try_reserve(1).is_err() {
+        if self.frames.capacity() == self.frames.len() && reserve(&mut self.frames, 1).is_err() {
             return Err(self.trap(VmError::AllocationFailure));
         }
         Ok(())
@@ -380,7 +395,7 @@ impl ProdMachine<'_, '_> {
                 let top = self.reach(1)? + 1;
                 self.ensure_quotation(top, VmError::ResourceFault)?;
                 self.frame_room()?;
-                if self.dips.try_reserve(1).is_err() {
+                if reserve(&mut self.dips, 1).is_err() {
                     return Err(self.trap(VmError::AllocationFailure));
                 }
                 self.charge(1, true);
@@ -397,7 +412,9 @@ impl ProdMachine<'_, '_> {
                 self.charge(1, true);
                 let right = self.pop();
                 let left = self.pop();
-                let composed = self.compose(left, right);
+                let composed = self
+                    .compose(left, right)
+                    .map_err(|error| self.trap(error))?;
                 self.stack.push(composed);
             }
             ProdInstr::Quote => {
@@ -476,14 +493,17 @@ impl ProdMachine<'_, '_> {
             None
         };
         self.room(1)?;
+        let slot = match self.code.push_quote(id) {
+            Ok(slot) => slot,
+            Err(error) => return Err(self.trap(error)),
+        };
         if let Some(origin) = origin {
-            if self.linear_origins.try_reserve(1).is_err() {
+            if reserve(&mut self.linear_origins, 1).is_err() {
                 return Err(self.trap(VmError::AllocationFailure));
             }
             self.linear_origins.push(origin);
         }
         self.charge(1, true);
-        let slot = self.code.push_quote(id);
         self.stack.push(slot);
         Ok(())
     }
@@ -694,9 +714,21 @@ impl ProdMachine<'_, '_> {
 
     /// `COMPOSE`: the right quotation's captures follow the left one's, and
     /// its segments read them from there on.
-    fn compose(&mut self, left: ProdSlot, right: ProdSlot) -> ProdSlot {
+    fn compose(&mut self, left: ProdSlot, right: ProdSlot) -> Result<ProdSlot, VmError> {
         let (mut composed, mut right) = (self.as_dyn(left), self.as_dyn(right));
+        let (segments, captures) = (right.segments.len(), right.captures.len());
+        // A frame and a segment number both with 32 bits.
+        if u32::try_from(composed.segments.len() + segments).is_err()
+            || u32::try_from(composed.captures.len() + captures).is_err()
+        {
+            return Err(VmError::AllocationFailure);
+        }
+        if Rc::get_mut(&mut composed).is_none() {
+            composed = Rc::new(composed.copied(segments, captures)?);
+        }
         let left = Rc::make_mut(&mut composed);
+        reserve(&mut left.segments, segments)?;
+        reserve(&mut left.captures, captures)?;
         let offset = left.captures.len() as u32;
         left.segments
             .extend(right.segments.iter().map(|segment| Segment {
@@ -708,7 +740,7 @@ impl ProdMachine<'_, '_> {
             Some(right) => left.captures.append(&mut right.captures),
             None => left.captures.extend(right.captures.iter().cloned()),
         }
-        ProdSlot::Dyn(composed)
+        Ok(ProdSlot::Dyn(composed))
     }
 
     fn as_dyn(&self, slot: ProdSlot) -> Rc<DynQuote> {
@@ -1037,7 +1069,7 @@ fn prod_slot_matches_type(slot: &ProdSlot, kind: &PrimitiveType) -> bool {
 /// `value` alone, with room for the three more that the first growth of a
 /// vector would give: a quotation built by `QUOTE` is usually composed next.
 fn with_room<T>(value: T) -> Vec<T> {
-    let mut values = Vec::with_capacity(4);
+    let mut values = Vec::with_capacity(SHORT_LIST);
     values.push(value);
     values
 }

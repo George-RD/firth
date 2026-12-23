@@ -495,7 +495,8 @@ fn equality_of_data_is_the_plain_one() {
     assert_eq!(wrong, 0);
     assert!((1_000..19_000).contains(&equals), "{equals} equal pairs");
     let shared = |value: &Value| share_data(value.clone()).expect("data");
-    let (wrong, _) = disagreements(|left, right| shared(left).data_eq(&shared(right)));
+    let (wrong, _) =
+        disagreements(|left, right| shared(left).data_eq(&shared(right)).expect("memory"));
     assert_eq!(wrong, 0);
     let forgets = |left: &Value, right: &Value| match (left, right) {
         (Value::Node(left), Value::Node(right)) if left.case == 2 && right.case == 2 => {
@@ -523,7 +524,10 @@ fn equality_of_data_compares_a_shared_pair_once() {
     // Each level once, and the leaf. `==` on `Value` starts inside the top one.
     let forms: [(&dyn Fn() -> bool, usize); 2] = [
         (&|| left == right, LEVELS),
-        (&|| left_slot.data_eq(&right_slot), LEVELS + 1),
+        (
+            &|| left_slot.data_eq(&right_slot).expect("memory"),
+            LEVELS + 1,
+        ),
     ];
     for (equal, once) in forms {
         assert_eq!(pairs(equal), once);

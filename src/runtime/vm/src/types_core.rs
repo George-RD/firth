@@ -581,7 +581,8 @@ impl PrimitiveContext<'_> {
         let (op, element) = match &self.definition.key {
             PrimKey::Eq(_) => {
                 let (right, left) = (pop(stack)?, pop(stack)?);
-                let equal = same_data(core::slice::from_ref(&left), core::slice::from_ref(&right));
+                let equal =
+                    compare_data(core::slice::from_ref(&left), core::slice::from_ref(&right))?;
                 push_reserved(stack, Slot::Value(Value::Bool(equal)))?;
                 return Ok(true);
             }

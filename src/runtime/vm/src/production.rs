@@ -308,7 +308,7 @@ impl Drop for DynQuote {
             if let ProdSlot::Dyn(quote) = slot
                 && let Some(mut quote) = Rc::into_inner(quote)
             {
-                pending.append(&mut quote.captures);
+                queue_dropped(&mut pending, &mut quote.captures);
             }
         }
     }
@@ -403,14 +403,28 @@ struct ProdCode {
 /// owns a linear capture is a new one, since the frame that runs it marks the
 /// linear captures it has taken. The rest is shared. It is for literals and
 /// values from outside the run, whose nesting `MAX_NESTING` bounds.
-fn unshared(slot: &ProdSlot) -> ProdSlot {
-    match slot {
-        ProdSlot::Dyn(quote) if quote.linear => ProdSlot::Dyn(Rc::new(DynQuote {
-            segments: quote.segments.clone(),
-            captures: quote.captures.iter().map(unshared).collect(),
-            linear: true,
-        })),
+fn unshared(slot: &ProdSlot) -> Result<ProdSlot, VmError> {
+    Ok(match slot {
+        ProdSlot::Dyn(quote) if quote.linear => {
+            let mut copy = quote.copied(0, 0)?;
+            for (slot, own) in quote.captures.iter().zip(&mut copy.captures) {
+                *own = unshared(slot)?;
+            }
+            ProdSlot::Dyn(Rc::new(copy))
+        }
         slot => slot.clone(),
+    })
+}
+
+impl DynQuote {
+    /// A copy with room for more segments and captures.
+    fn copied(&self, segments: usize, captures: usize) -> Result<Self, VmError> {
+        let (own_segments, own_captures) = (self.segments.len(), self.captures.len());
+        Ok(Self {
+            segments: copy_items(&self.segments, 0, own_segments, own_segments + segments)?,
+            captures: copy_items(&self.captures, 0, own_captures, own_captures + captures)?,
+            linear: self.linear,
+        })
     }
 }
 
@@ -696,7 +710,7 @@ impl ProductionProgram {
             }
         }
         let mut stack = Vec::new();
-        if stack.try_reserve(initial_stack.len()).is_err() {
+        if reserve(&mut stack, initial_stack.len()).is_err() {
             return refused(VmError::AllocationFailure);
         }
         for value in initial_stack {
@@ -725,6 +739,7 @@ impl ProductionProgram {
             kernel_before: 0,
             fault_kernel: 0,
             max_steps: limits.max_steps.unwrap_or(u64::MAX),
+            pause: 0,
             max_frames: limits.max_frames,
             max_stack: limits.max_stack,
             linear_origins: Vec::new(),
@@ -761,9 +776,19 @@ impl ProductionProgram {
             }
         };
         let mut stack = core::mem::take(&mut machine.stack);
-        if !report_stopped && status != ProductionStatus::Complete {
-            stack.clear();
+        // A run that memory ended has none for a report of its stack.
+        let out_of_memory = matches!(
+            status,
+            ProductionStatus::Trap {
+                error: VmError::AllocationFailure,
+                ..
+            }
+        );
+        if out_of_memory || !report_stopped && status != ProductionStatus::Complete {
+            stack = Vec::new();
         }
+        machine.frames = Vec::new();
+        machine.dips = Vec::new();
         let stack = stack
             .into_iter()
             .map(|slot| machine.code.export(slot))
@@ -1078,7 +1103,7 @@ impl ProdCode {
             Value::World => ProdSlot::World,
             Value::Quotation(quotation) => {
                 let id = self.quotation(quotation, program);
-                self.push_quote(id)
+                self.push_quote(id).expect("memory to load a value")
             }
             // `validate_image` and `validate_initial_stack` have checked that
             // what is left is data.
@@ -1087,16 +1112,16 @@ impl ProdCode {
     }
 
     /// The slot `PUSH_QUOTE` pushes for literal `id`.
-    fn push_quote(&self, id: u32) -> ProdSlot {
+    fn push_quote(&self, id: u32) -> Result<ProdSlot, VmError> {
         let quote = &self.quotes[id as usize];
-        match &quote.captured {
+        Ok(match &quote.captured {
             None => ProdSlot::Quote(id),
             #[cfg(test)]
             Some(captured) if quote.linear && self.shallow => {
                 ProdSlot::Dyn(Rc::new((**captured).clone()))
             }
-            Some(captured) => unshared(&ProdSlot::Dyn(Rc::clone(captured))),
-        }
+            Some(captured) => unshared(&ProdSlot::Dyn(Rc::clone(captured)))?,
+        })
     }
 
     fn segments_of(&self, range: u32, base: u32) -> Vec<Segment> {
@@ -1229,6 +1254,8 @@ struct ProdMachine<'p, 'h> {
     /// See `ProductionReport::fault_kernel`.
     fault_kernel: u64,
     max_steps: u64,
+    /// The steps at which `pause` is next called.
+    pause: u64,
     max_frames: usize,
     max_stack: usize,
     /// Where each linear quotation literal was pushed, as the conformance

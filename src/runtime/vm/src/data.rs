@@ -354,12 +354,12 @@ impl Data for Value {
         match self {
             Self::Node(node) => {
                 if let Some(mut node) = Arc::into_inner(node) {
-                    pending.append(&mut node.fields);
+                    queue_dropped(pending, &mut node.fields);
                 }
             }
             Self::Seq(SeqValue::Items { items, .. }) => {
                 if let Some(mut items) = Arc::into_inner(items) {
-                    pending.append(&mut items);
+                    queue_dropped(pending, &mut items);
                 }
             }
             _ => {}
@@ -456,12 +456,12 @@ impl Data for ProdSlot {
         match self {
             Self::Node(node) => {
                 if let Some(mut node) = Rc::into_inner(node) {
-                    pending.append(&mut node.fields);
+                    queue_dropped(pending, &mut node.fields);
                 }
             }
             Self::Seq(items) => {
                 if let Some(ProdSeq::Items { mut items, .. }) = Rc::into_inner(items) {
-                    pending.append(&mut items);
+                    queue_dropped(pending, &mut items);
                 }
             }
             _ => {}
@@ -485,8 +485,13 @@ fn drop_data<T: Data>(mut pending: Vec<T>) {
 /// it is that much when equal parts are shared in different ways
 /// (`todo.bulk-primitive-cost`), and never the size of the values written out.
 fn same_data<T: Data>(left: &[T], right: &[T]) -> bool {
+    compare_data(left, right).expect("memory to compare two values")
+}
+
+/// `same_data`, or an allocation failure: what it keeps grows with the values.
+fn compare_data<T: Data>(left: &[T], right: &[T]) -> Result<bool, VmError> {
     if left.len() != right.len() {
-        return false;
+        return Ok(false);
     }
     let mut compared = alloc::collections::BTreeSet::new();
     let mut top = left.iter().zip(right);
@@ -498,7 +503,7 @@ fn same_data<T: Data>(left: &[T], right: &[T]) -> bool {
         let Some((left, right)) = top.next() else {
             match pending.pop() {
                 Some(outside) => top = outside,
-                None => return true,
+                None => return Ok(true),
             }
             continue;
         };
@@ -516,7 +521,11 @@ fn same_data<T: Data>(left: &[T], right: &[T]) -> bool {
             let seen = if last {
                 compared.contains(&pair)
             } else {
-                (left_shared || right_shared) && !compared.insert(pair)
+                (left_shared || right_shared) && {
+                    // A pair in the set, which is a tree of small blocks.
+                    memory_counted(3 * size_of_val(&pair))?;
+                    !compared.insert(pair)
+                }
             };
             #[cfg(test)]
             let seen = seen && !(last && COMPARES_LAST_AGAIN.with(core::cell::Cell::get));
@@ -542,13 +551,14 @@ fn same_data<T: Data>(left: &[T], right: &[T]) -> bool {
             {
                 (inside, others)
             }
-            _ => return false,
+            _ => return Ok(false),
         };
         if inside.0.len() != inside.1.len() {
-            return false;
+            return Ok(false);
         }
         let outside = core::mem::replace(&mut top, inside.0.iter().zip(inside.1));
         if outside.len() > 0 {
+            reserve(&mut pending, 1)?;
             pending.push(outside);
         }
     }
@@ -746,8 +756,8 @@ impl ProdSlot {
     }
 
     /// Whether two data values are equal.
-    fn data_eq(&self, other: &Self) -> bool {
-        same_data(core::slice::from_ref(self), core::slice::from_ref(other))
+    fn data_eq(&self, other: &Self) -> Result<bool, VmError> {
+        compare_data(core::slice::from_ref(self), core::slice::from_ref(other))
     }
 }
 
