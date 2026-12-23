@@ -2842,6 +2842,20 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
     write "examples/io/copy.firth" (copy "right" kind)
     test s!"test a copy of 1.5 MiB of {kind} on a VM that changes its last byte" 67
       ["DIFF  right: the executors disagree: right: the world's files differs: conformance executor "] ["--vm", vm.toString]
+  -- A copy of 2,900,000 control characters, each 6 bytes in JSON: the reference shows
+  -- the two files twice, 69,600,000 bytes, over the 64 MiB that a trace may have.
+  let control := 2900000
+  IO.FS.writeBinFile (dir / "control") ⟨Array.replicate control 1⟩
+  let file (name : String) := s!"\{\"name\": \"{name}\", \"contents\": \{\"file\": \"control\"}}"
+  write "examples/io/copy.firth" (s!"\{\"name\": \"right\", \"world\": \{\"args\": [\"a\", \"b\"], \"files\": [{file "a"}]}, " ++
+    s!"\"expect_world\": \{\"files\": [{file "a"}, {file "b"}]}}")
+  test "test a case whose answer is over 64 MiB" 0 ["ok    right: stdout \"\", status 0 (kernel cost 45)"]
+  -- The three files take 130 bytes of memory for each byte, 1,131,000,000: a case let
+  -- through with no more than that is not stopped for its answer, nor one where the
+  -- free memory is not known.
+  for memory in [some 1131000000, none] do
+    expectThat counter s!"the limit of an answer with {memory.getD 0} bytes of memory"
+      (largestAnswer (3 * control) memory ≥ 24 * control && 24 * control > Pipeline.vmOutputLimit)
   -- What a case can name, and what it cannot.
   let named (path : String) := "{\"name\": \"n\", \"world\": {\"stdin\": " ++ path ++ "}, \"expect_world\": {}}"
   let _ ← (IO.FS.createDirAll (dir / "directory"))
@@ -2864,7 +2878,7 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
   for (memory, fits) in [(286000000, true), (285999999, false)] do
     let loaded ← loadFiles case (some memory)
     expectThat counter s!"a file of 2200000 bytes with {memory} bytes of memory" (match loaded with
-      | .ok case => fits && (case.world.map (·.stdin.length)) == some 2200000
+      | .ok (case, size) => fits && size == 2200000 && (case.world.map (·.stdin.length)) == some 2200000
       | .error error => !fits && (error.splitOn "nothing was run").length == 2 && (error.splitOn "2200000 bytes").length == 2)
   let loaded ← Pipeline.load "examples/io/line-count.firth" none
   let compiled ← Pipeline.compile loaded (← Pipeline.elaborate loaded "unit") "main" "unit"
@@ -2876,6 +2890,18 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
       expectThat counter s!"a VM with {memory} bytes of memory says that it has too little" (match ran with
         | .error error => (toString error).startsWith s!"firth-vm ran out of memory: {memory / 1048576} MiB was free when it started"
         | .ok _ => false) (match ran with | .error error => toString error | .ok _ => "it ran")
+    -- With 1 MiB the VM is not even loaded.
+    let ran ← (Pipeline.runVm (← findVm none) request "unit" (memory := some 1048576)).toBaseIO
+    expectThat counter "a VM that cannot start names its memory limit" (match ran with
+      | .error error => ((toString error).splitOn "its memory was limited to 1 MiB, what was free when it started, which is the likely cause").length == 2
+      | .ok _ => false) (match ran with | .error error => toString error | .ok _ => "it ran")
+  let killed := dir / "killed-vm.sh"
+  IO.FS.writeFile killed "#!/bin/sh\nkill -SEGV $$\n"
+  IO.setAccessRights killed { user := { read := true, write := true, execution := true } }
+  let ran ← (Pipeline.runVm killed.toString request "unit" (memory := some 900000000)).toBaseIO
+  expectThat counter "a VM killed by a signal names its memory limit" (match ran with
+    | .error error => toString error == "firth-vm: exit 139: ; its memory was limited to 858 MiB, what was free when it started, which is the likely cause"
+    | .ok _ => false) (match ran with | .error error => toString error | .ok _ => "it ran")
   -- A VM that answers with a fault for lack of memory, in place of the division by
   -- zero that the case expects: no verdict, whichever of the two subcodes it gives.
   let vm := dir / "allocation-vm.sh"

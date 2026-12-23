@@ -418,10 +418,11 @@ is read when the case runs; one that is missing or not a regular file is a tool
 failure (69).
 
 The size of a world is limited by the memory of the machine and not by a number.
-`firth test` takes about 130 bytes of memory for each byte of a file a case
-names, each time it names it, and about 200 if the file is not UTF-8. A case
-that needs more than is free is a tool failure that says how much, and nothing of
-it is run. Measured on a shared container with 4 cores (23 December 2026):
+`firth test` takes up to 130 bytes of memory for each byte of a file a case
+names, each time it names it, and up to 200 if the file is not UTF-8. A case
+that may need more than is free is a tool failure that says how much, and nothing of
+it is run. This is an estimate from the costliest contents measured (control
+characters), so a case can be refused that would have fitted: text takes about half. Measured on a shared container with 4 cores (23 December 2026):
 
 | Case | Time | Memory |
 | --- | --- | --- |
@@ -513,8 +514,11 @@ regression tests"). Each case's `fuel` (0 to 1,000,000,000, default 100,000) is
 its step budget; the conformance executor and the target semantics get at most
 1,000,000 of it. `test` sets no limit of frames or stack values on the production
 executor and no time limit, since the fuel bounds every run, and it reads answers
-as large as the memory of the machine allows (64 MiB where the system does not say
-how much is free, as on macOS). The reference interpreter runs in
+of 64 MiB and 12 bytes for each byte of the files the case names, which holds every
+world that such a case can expect, or more where much memory is free. Memory is what
+`/proc/meminfo` gives as available, without swap, and what control groups of version 2
+leave; other limits, and macOS, are not seen, and there the system may kill `firth`.
+The reference interpreter runs in
 `firth` itself and holds about 24 bytes for each byte of a text, so a program that
 builds texts larger than its input can still use up the memory during its run,
 and the system then kills `firth`. With `--trace` an answer holds up to 4096 trace

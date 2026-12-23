@@ -734,8 +734,8 @@ def mebibytes (bytes : Nat) : String := s!"{bytes / (1024 * 1024)} MiB"
 /-- The shell script that runs the VM: `$1` is the VM, `$2` to `$4` are the
 request, answer and error files, `$5` the prefix of the status file's name and
 `$6` their directory. `$7` is the most memory the VM may have, in KiB, or
-empty: past it an allocation fails, so the VM ends with a message where the
-system would have killed it, or something else, without one. `$8` and `$9` are
+empty: past it an allocation fails, so the VM ends itself, mostly with a message,
+where the system would have killed it, or something else. `$8` and `$9` are
 the limits of `vm-run`. The VM reads and writes files, not pipes, so nothing the
 VM leaves behind can hold up `firth`. The VM's exit status is recorded in the
 name of an empty file, `$5.<status>`, so `firth` learns it by listing the
@@ -894,7 +894,11 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := 
       let detail := (said.getLast?.getD "").trimAscii.toString
       -- What Rust says when an allocation fails, and `vm-run` of its request.
       if detail.startsWith "memory allocation of " then toolError outOfMemory
-      toolError s!"firth-vm: exit {code}: {detail}"
+      -- Below a few MiB the system may not load the VM (126, 127) or may kill it for
+      -- want of a larger native stack (128 and the signal), and nobody says why.
+      let limited := if code < 126 then "" else (memory.map fun memory =>
+        s!"; its memory was limited to {mebibytes memory}, what was free when it started, which is the likely cause").getD ""
+      toolError s!"firth-vm: exit {code}: {detail}{limited}"
     let observation ← parseResponse "vm-run" requestId output
     -- An allocation that failed without ending the process: of a value, or of
     -- what a primitive of the `World` reads or writes. Nothing else gives these.

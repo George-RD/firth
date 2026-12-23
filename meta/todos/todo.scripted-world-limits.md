@@ -27,7 +27,8 @@ give a text as `{"file": "<path>"}`. Tested in `largerWorlds` of the same file,
 each with a wrong byte or a wrong result planted: 1,100,000 lines (2.2 MB)
 reversed by plain recursion, 1,100,000 levels of `deep`, and a copy of 1.5 MiB of
 text and of bytes that are not UTF-8, also on a VM that changes the last byte.
-A program is limited by the 1 MiB of its image alone: the test has one of 1,150
+A program is limited by its image alone (1 MiB, 4096 words and 4096 instructions in
+a body): the test has one of 1,150
 words, whose request is larger, and one with an image of 1,047,569 bytes was judged
 by hand in 37 s. Worlds were measured by hand up to 16 MiB of text and 8 MiB of random bytes
 (`docs/getting-started.md`).

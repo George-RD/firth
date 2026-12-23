@@ -5,8 +5,9 @@
 //
 // The primitives over them are written once, on the shared form
 // (`primitives.rs`). The conformance executor converts its own values to that
-// form for one call and back, so it shares no text or packed sequence and
-// stays a check on the sharing. The operations on a node and on a sequence of
+// form for one call and back. Its own copies of a text or a packed sequence share
+// their contents, but no primitive changes one in place, so it stays a check on
+// the sharing. The operations on a node and on a sequence of
 // anything else are written for each (`PrimitiveContext`, `value_items`):
 // converting such a value for every call would lose what it shares with the
 // rest of the stack, and it can be too large to do without.
