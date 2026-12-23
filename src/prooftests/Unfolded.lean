@@ -61,6 +61,23 @@ theorem narrowed : narrowedContract.Holds int64Gamma
 
 def Hide._sunfold (_ : Unit) : Type := Prop
 
+def Relation (_ : Unit) : Type := (_ : Int) → (_ : Int) → Prop
+def equal : Relation () := fun x y => x = y
+
+/-- `diffContract`, narrowed to `x = 7`. Lean takes the arguments of `equal` for
+implicit ones and prints it alone. Only the complete text has them. -/
+def droppedContract : WordContract :=
+  { diffContract with
+    pre := fun args => InInt64 (args.1 - args.2) ∧ equal args.1 7
+    witness := ⟨(7, 7), zeroInRange, rfl⟩
+    property_holds := fun _ _ => trivial }
+
+theorem dropped : droppedContract.Holds int64Gamma
+    Firth.Exports.Programs.Signed.dictionary defaultCosts Firth.Exports.Programs.Signed.«diff».body :=
+  fun args tail h => int64Diff args tail h.1
+
+def Relation._sunfold (_ : Unit) : Type := {_ : Int} → {_ : Int} → Prop
+
 /-- A precondition nested so deep that Lean prints its end as `⋯`. -/
 def deepContract : WordContract :=
   { diffContract with

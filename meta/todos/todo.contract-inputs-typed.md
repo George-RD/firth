@@ -24,7 +24,7 @@ is done `src/proofs/README.md` tells the reader to compare the two.
   export, as it does the contract's.
 - The proof is part of what the record rests on, and every contract in
   `src/proofs/contracts.json` has it. None is weakened to get it.
-- Planted refusals: a contract for `first[Text]` over sequences of `Int`, and
+- Planted refusals: a contract for `first[Text]` over two `Int`s, and
   one whose input is a node of a type the program does not declare.
 
 ## Traceability

@@ -85,7 +85,7 @@ theorem misleading : misleadingContract.Holds int64Gamma Firth.Exports.Programs.
   int64Diff
 
 /-- `diffContract` with an order written in place, which prints as the usual one
-too. The record has to name `LE.mk`. -/
+too. Only the complete text of the property shows it. -/
 def inPlaceContract : WordContract :=
   { diffContract with
     property := fun args _ => (LE.mk fun _ _ => True : LE Int).le args.1 args.2
@@ -94,5 +94,33 @@ def inPlaceContract : WordContract :=
 theorem inPlace : inPlaceContract.Holds int64Gamma Firth.Exports.Programs.Signed.dictionary
     defaultCosts Firth.Exports.Programs.Signed.«diff».body :=
   int64Diff
+
+/-- `diffContract`, narrowed to `x = 0` by the type of a variable. Lean prints
+`∃ _ : x = 0, True` as `Exists fun x => True` unless told otherwise. -/
+def boundContract : WordContract :=
+  { diffContract with
+    pre := fun args => InInt64 (args.1 - args.2) ∧ ∃ _ : args.1 = 0, True
+    witness := ⟨(0, 0), by simp only [InInt64]; omega, rfl, trivial⟩
+    property_holds := fun _ _ => trivial }
+
+theorem bound : boundContract.Holds int64Gamma Firth.Exports.Programs.Signed.dictionary
+    defaultCosts Firth.Exports.Programs.Signed.«diff».body :=
+  fun args tail h => int64Diff args tail h.1
+
+/-- `diffContract` with arguments that Lean leaves out given to functions that are
+no constants. The precondition narrows to `x = 0`, and the order in the property
+always holds. Only the complete texts show either. -/
+def unnamedContract : WordContract :=
+  { diffContract with
+    pre := fun args => InInt64 (args.1 - args.2) ∧
+      (fun {p : Prop} (_ : p → p) => p) (p := args.1 = 0) id
+    witness := ⟨(0, 0), by simp only [InInt64]; omega, rfl⟩
+    property := fun args _ =>
+      (fun [order : LE Int] (_ : Unit) => args.1 ≤ args.2) (order := LE.mk fun _ _ => True) ()
+    property_holds := fun _ _ => trivial }
+
+theorem unnamed : unnamedContract.Holds int64Gamma Firth.Exports.Programs.Signed.dictionary
+    defaultCosts Firth.Exports.Programs.Signed.«diff».body :=
+  fun args tail h => int64Diff args tail h.1
 
 end Firth.ProofTests.Accepted

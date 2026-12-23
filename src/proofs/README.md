@@ -121,6 +121,11 @@ weaker conclusion (`∨ True`), a different dictionary or a hand-written
 precondition is refused, however it names the word, and so is one about another
 word that has the same body. It also refuses an entry when:
 
+- the proof module, or one it imports, declares a name that the interpreter, the
+  program logic or an export declares too. The audit always imports those three.
+  A module that imports none of them could otherwise declare the body of `fib`
+  itself, and its theorem would read as one about the real `fib`. Two proof
+  modules that declare one name clash in the same way, and the later is refused;
 - the theorem is not a `theorem` in the named module;
 - the theorem, its statement or any definition they use reaches an axiom
   other than `propext`, `Classical.choice` and `Quot.sound`. This refuses
@@ -144,15 +149,15 @@ Each record carries the contract's fields pretty-printed (`pre`, `input`,
 `output`, `property`, `steps`, `cost`) so a reader sees what was proved. A field taken
 from another contract, as in `{ old with cost := c }`, is printed as what it is there,
 and a contract that does not reduce to its fields, or has a field too deep to print
-whole, is refused. Lean's printer shows a helper by its name. Arguments Lean takes
-for implicit or instance ones are not printed, and a module can steer which those
-are (`X._sunfold`). So two lists stand beside the fields. `definitions` names every
-definition they rest on that is not Lean's, the interpreter's or an
-export's. `instances` names the constants in the instance arguments, Lean's
-own too: a `<=` on `Int` prints like the usual one under any order, and is the
-usual one where the list has `Int.instLEInt` and nothing else that gives an order.
-Where a helper is printed without an argument its definition needs, the lists name
-the helper and its type, not the argument: read it in the source.
+whole, is refused. That form is for reading. It is Lean's printer's, which leaves out
+parts of a term: implicit and instance arguments, coercions, universes and more, and
+a module can steer which (`X._sunfold`). A `<=` on `Int` looks like the usual one
+under any order. So `complete` holds every field again, whole: prefix form, every
+argument, every type, and `#0`, `#1` for the bound variables. It is written by
+`completeText` in `ProofRecords.lean`, which has one case for each kind of term and
+asks nothing of Lean's printer or elaborator. **Where the two differ, `complete` is
+what was proved.** Neither says what a helper means, so `definitions` names every definition the
+fields rest on that is not Lean's, the interpreter's or an export's: read those in the source.
 The statement digest covers all of these too. The record also carries a
 digest of the statement: its text and the declaration (type, value, and an
 inductive type's constructors) of every constant it names, followed through
@@ -174,13 +179,13 @@ What the audit cannot judge is whether a precondition is the right one. The
 witness shows it can be met, not that it is broad enough: a precondition of
 `x = 0` has a witness too. So review each record's printed `pre` against its
 `claim` in the `records.json` diff; a claim broader than the printed
-precondition is wrong even though the audit accepts it. Read what
-`definitions` names too.
+precondition is wrong even though the audit accepts it. Check `pre` against its
+`complete` form, and read what `definitions` names.
 
 Nor does the audit compare the contract's input with the word's type. The
 theorem is about the stacks `input` gives, and the interpreter runs a word on
 any stack, so a contract can hold for inputs no typed program passes: one that
-puts an `Int` where the word `first[Text]` takes a sequence of `Text`, or a
+puts `Int`s where the word `first[Text]` takes two `Text`s, or a
 node of a type nobody declared, is accepted and says nothing about the word's use.
 Compare the printed `input` with the record's `erased_type` and `types`
 (`todo.contract-inputs-typed`).
@@ -198,7 +203,7 @@ its expected reason, and every entry in `accepted.json` accepted with exactly
 its expected coverage and cost table. It also reads the new report back with
 `--status`, then plants a changed cost table digest, registry digest, body
 digest, erased type, statement digest, Lean version, precondition, property,
-digest of the types, order of two fields and a
+complete form, digest of the types, order of two fields and a
 forged cover, one at a time, and fails
 unless the record, read back alone, then makes no word `contract_verified`. Last, it narrows the helpers behind the preconditions
 of the `abs` fixtures in `src/prooftests/Helper.lean`, declared outside the

@@ -61,8 +61,21 @@ Also, the exporter leaves the declarations out, and the audit takes only
    returns, and that this is a sorted permutation is in a theorem the record
    never names. Nothing else is added.
    The record prints every field in full, also one taken from another contract,
-   as the kernel reduces it, and names the definitions the fields rest on and the
-   constants in their instance arguments, which Lean's printer leaves out.
+   as the kernel reduces it, and names the definitions the fields rest on.
+5. **Each field is recorded twice: as Lean prints it, to read, and complete, to
+   check.** Lean's printer leaves parts of a term out, and three reviews in a row
+   found one more part that hid an assumption: a proof shown as `⋯`, an argument
+   dropped by `X._sunfold`, and `x = 0` in `∃ _ : x = 0, True`. Options for each do not
+   end that. The complete form is written by a function of about 40 lines
+   (`completeText`) with one case for each constructor of a term, which reads no
+   option, no environment and no attribute. Two fields with the same complete
+   text are the same term, up to names of bound variables, `have` for `let`, and
+   annotations. A reader can check that by reading the function.
+6. **The names the audit builds a statement from are the trusted modules' own.** It
+   always imports the interpreter, the program logic, the target theorem and every
+   export, so a module that declares one of their names is refused, and it checks
+   which module declares each name it uses. Before, a proof module that imported no
+   export could declare the body of `fib` itself and have a record about it.
 
 The kernel, `Γ`, the image format and the VM do not change.
 
@@ -81,7 +94,9 @@ Each has a planted case in the PR that builds this:
 - a record whose `types_digest` or order of fields was changed;
 - a source with two fields of one type exchanged, exported again: the body
   digests stay the same and the record is withdrawn;
-- an image with the recorded words and other types.
+- an image with the recorded words and other types;
+- a proof module that declares the dictionary and body of an export, the types and
+  registry of one that declares types, or `WordContract` and `Holds`.
 
 ## What is not checked
 
@@ -129,6 +144,13 @@ and recorded in `src/proofs/records.json`:
   mentions the declarations.
 - **Lift the refusal and let a proof choose its registry.** This was the easiest.
   A theorem could then be about a program whose fields mean something else.
+- **Print the complete form with Lean's `pp.explicit` and its other options on.** It
+  needs less code. But a reader would have to know that no option is missing and
+  what each does, the printer asks Lean's elaborator, which a module can
+  steer, and a new version of Lean can add another.
+- **Refuse a field whose printed form does not elaborate back to the same term.** The
+  elaborator would have to run on text a module can steer, and would fail on honest
+  contracts whose printed form is ambiguous.
 - **State the property in a separate theorem, as `Spec.lean` does.** A reader of
   the record has to know that the theorem exists, and nothing fails when it
   goes.

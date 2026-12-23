@@ -19,6 +19,10 @@ cost table. The audit builds the only statement it will accept itself,
 
 and refuses the whole run unless, for every contract:
 
+* the proof module can be imported beside the interpreter, the program logic and
+  every export (`trustedModules`), and each name the audit builds the statement
+  from is declared where it belongs (`declaredIn`). So a module cannot declare an
+  export's body, or `WordContract.Holds`, itself;
 * the proof module's source file still exists, so a stale build of a deleted
   proof cannot be admitted;
 * the theorem is a `theorem` declared in the named module;
@@ -74,8 +78,9 @@ the record. A field taken from another contract, as in `{ old with cost := c }`,
 is printed as what it is there, reduced by the kernel. A helper is printed by its
 name, so the record also lists the `definitions` the fields rest on
 that are neither Lean's, the interpreter's nor an export's: a reader has to know
-those to know what is assumed. Lean's printer leaves instances out, so the record
-names the constants in them too (`instances`). The record's evidence id is the
+those to know what is assumed. Lean's printer is for reading and leaves parts of a
+term out, so each field is recorded a second time in `complete`, by `completeText`,
+which leaves out nothing that has a meaning. The record's evidence id is the
 SHA-256 of its canonical text.
 
 This audit reads the environment that `lake build` produced from source, and
@@ -137,8 +142,8 @@ structure Statement where
   cost : String
   /-- What the fields rest on beyond Lean, the interpreter and the exports. -/
   definitions : List Name
-  /-- The constants in the instance arguments of the fields, which `pp` leaves out. -/
-  instances : List Name
+  /-- Every field again, in the same order, as `completeText` writes it. -/
+  complete : List (String × String)
 
 /-- One word of the image a target theorem is about. -/
 structure ImageRow where
@@ -251,6 +256,10 @@ where
 
 private def moduleBase (module : String) : Name :=
   (module.splitOn ".").foldl Name.str `Firth.Exports
+
+/-- The Lean module that declares what `moduleBase` names. -/
+private def exportFile (module : String) : Name :=
+  (module.splitOn ".").foldl Name.str `exports
 
 /-- The form of `Firth.Exports.all`. -/
 abbrev Exports := List (String × String × Firth.Interpreter.Decls ×
@@ -400,9 +409,11 @@ def statementDigest (env : Environment) (statement : Expr) : Option String :=
 
 /-- Runs `x` against `env`, under a heartbeat limit. -/
 def runMeta (env : Environment) (x : MetaM α) : IO (Except String α) := do
-  -- Lean prints what it takes for a proof as `⋯`, and decides that with
-  -- `c._sunfold` too (`kernelSame`), so it must print those as well.
-  let options : Options := Options.setBool {} `pp.fieldNotation false |>.setBool `pp.proofs true
+  -- What Lean prints is only for reading (`completeText` is what binds). These make
+  -- it show more: proofs, which it prints as `⋯` and tells apart with `c._sunfold` too
+  -- (`kernelSame`), and the types of bound variables, as `x = 0` in `∃ _ : x = 0, True`.
+  let options : Options := [`pp.proofs, `pp.funBinderTypes, `pp.letVarTypes].foldl
+    (·.setBool · true) (Options.setBool {} `pp.fieldNotation false)
   let context : Core.Context :=
     { fileName := "<proof records>", fileMap := default, maxHeartbeats := 2000000, options }
   try
@@ -415,6 +426,29 @@ def runMeta (env : Environment) (x : MetaM α) : IO (Except String α) := do
 decides what is recorded asks the kernel, or compares terms as they are written. -/
 private def kernelSame (a b : Expr) : MetaM Bool := do
   ofExceptKernelException (Kernel.isDefEq (← getEnv) (← getLCtx) a b)
+
+/-- Refuses `name` unless `module` declares it. A name alone does not say what it
+stands for: any module can declare one that is not in its own imports. -/
+def declaredIn (env : Environment) (name module : Name) : Except String Unit :=
+  match (env.getModuleIdxFor? name).bind fun index => env.header.moduleNames[index.toNat]? with
+  | some found => unless found == module do err s!"{name} is declared in {found}, not in {module}"
+  | none => err s!"no imported module declares {name}"
+
+run_cmd do
+  let env ← getEnv
+  let answer (name module : Name) : String := match declaredIn env name module with
+    | .ok _ => "ok"
+    | .error message => message
+  let holds := ``Firth.Logic.WordContract.Holds
+  unless answer holds `Firth.ProgramLogic == "ok" &&
+      answer holds `proofs.Own == s!"{holds} is declared in Firth.ProgramLogic, not in proofs.Own" &&
+      answer `Firth.Nothing `Firth.ProgramLogic == "no imported module declares Firth.Nothing" do
+    throwError "declaredIn does not tell where a name comes from"
+
+/-- A constant the audit names itself, refused unless `module` declares it. -/
+private def constIn (module name : Name) (levels : List Level := []) : MetaM Expr := do
+  if let .error message := declaredIn (← getEnv) name module then throwError message
+  pure (mkConst name levels)
 
 private def constOfType (name : Name) (type : Name) (what : String) : MetaM Expr := do
   let some info := (← getEnv).find? name | throwError "{what} {name}: no such definition"
@@ -479,30 +513,102 @@ where
               let found := if info matches .ctorInfo _ | .recInfo _ then found else name :: found
               go (used ++ rest) seen found
 
-/-- The constants inside the instance arguments of `roots`, sorted. Lean's printer
-leaves those arguments out, so `a ≤ b` prints alike under any order: this names
-`Int.instLEInt` for the usual one, and `LE.mk` for one written in place. -/
-partial def instancesIn (env : Environment) (roots : List Expr) : List Name :=
-  ((roots.foldl walk {}).toList.map fun name => (privateToUserName? name).getD name).mergeSort
-    (fun a b => a.toString ≤ b.toString)
+/-- `text` in quotes and in ASCII alone, so that no character looks like another or
+is not seen. -/
+private def quoteAscii (text : String) : String :=
+  String.join ((quote text).toList.map fun c =>
+    if c.toNat < 127 then c.toString else s!"\\u\{{String.ofList (Nat.toDigits 16 c.toNat)}}")
+
+/-- A name as `completeText` writes it: a part with anything but ASCII letters,
+digits, `_` and `'`, or that starts with a digit, is quoted
+(`quoteAscii`). So no name reads as another, or as part of the text around it. -/
+def completeName : Name → String
+  | .anonymous => "[anonymous]"
+  | .str .anonymous part => piece part
+  | .num .anonymous part => toString part
+  | .str parent part => s!"{completeName parent}.{piece part}"
+  | .num parent part => s!"{completeName parent}.{part}"
 where
-  walk (found : NameSet) (e : Expr) : NameSet :=
-    match e with
-    | .app .. =>
-        let args := e.getAppArgs
-        let binders := match e.getAppFn with
-          | .const name _ => ((env.find? name).map (binderInfos ·.type)).getD []
-          | _ => []
-        let found := (args.toList.zip binders).foldl (init := found) fun found (arg, info) =>
-          if info.isInstImplicit then arg.getUsedConstants.foldl (·.insert ·) found else found
-        args.foldl walk (walk found e.getAppFn)
-    | .lam _ type body _ | .forallE _ type body _ => walk (walk found type) body
-    | .letE _ type value body _ => walk (walk (walk found type) value) body
-    | .mdata _ body | .proj _ _ body => walk found body
-    | _ => found
-  binderInfos : Expr → List BinderInfo
-    | .forallE _ _ body info => info :: binderInfos body
-    | _ => []
+  piece (part : String) : String :=
+    let plain (c : Char) := c.isAlphanum || c == '_' || c == '\''
+    if part.all plain && !part.isEmpty && !part.front.isDigit then part else quoteAscii part
+
+private def completeLevel : Level → Except String String
+  | .zero => pure "0"
+  | .succ level => do pure s!"({← completeLevel level}+1)"
+  | .max a b => do pure s!"(max {← completeLevel a} {← completeLevel b})"
+  | .imax a b => do pure s!"(imax {← completeLevel a} {← completeLevel b})"
+  | .param name => pure (completeName name)
+  | .mvar _ => err "a universe metavariable"
+
+/-- `e` written whole. There is a case for each constructor of `Expr` and no option,
+no notation, no environment and no limit, so nothing a module declares can change
+the text, and two terms with one text differ only in the names of bound variables,
+in whether a `let` is written `have`, and in annotations (`mdata`), none of which has
+a meaning to the kernel. Every argument is there, implicit or not, and so is every
+type of a bound variable. The variable bound under `n` others is `#n`. -/
+def completeText (e : Expr) : Except String String := go 0 false false e
+where
+  parens (needed : Bool) (text : String) : String := if needed then s!"({text})" else text
+  binder (depth : Nat) (info : BinderInfo) (type : String) : String :=
+    let (left, right) := match info with
+      | .default => ("(", ")")
+      | .implicit => ("{", "}")
+      | .strictImplicit => ("{{", "}}")
+      | .instImplicit => ("[", "]")
+    s!"{left}#{depth} : {type}{right}"
+  /-- `depth` variables are bound here. An application needs parentheses as an
+  argument, and what extends as far as it can also needs them as a function. -/
+  go (depth : Nat) (function argument : Bool) : Expr → Except String String
+    | .bvar index =>
+        if index < depth then pure s!"#{depth - 1 - index}" else err "a loose bound variable"
+    | .fvar _ => err "a free variable"
+    | .mvar _ => err "a metavariable"
+    | .sort level => do pure (parens (function || argument) s!"Sort {← completeLevel level}")
+    | .const name levels => do
+        let levels ← levels.mapM completeLevel
+        pure (completeName name ++
+          if levels.isEmpty then "" else s!".\{{", ".intercalate levels}}")
+    | .app f a => do
+        pure (parens argument s!"{← go depth true false f} {← go depth false true a}")
+    | .lam _ type body info => do
+        let bound := binder depth info (← go depth false false type)
+        pure (parens (function || argument) s!"fun {bound} => {← go (depth + 1) false false body}")
+    | .forallE _ type body info => do
+        let bound := binder depth info (← go depth false false type)
+        pure (parens (function || argument) s!"forall {bound}, {← go (depth + 1) false false body}")
+    | .letE _ type value body _ => do
+        pure (parens (function || argument) (s!"let #{depth} : {← go depth false false type} := " ++
+          s!"{← go depth false false value}; {← go (depth + 1) false false body}"))
+    | .lit (.natVal value) => pure (toString value)
+    | .lit (.strVal value) => pure (quoteAscii value)
+    | .mdata _ body => go depth function argument body
+    | .proj struct index body => do
+        pure s!"proj({completeName struct}, {index}, {← go depth false false body})"
+
+section Complete
+
+private def one : Expr := .app (.const `f []) (.lit (.natVal 1))
+private def written (e : Expr) : String := match completeText e with
+  | .ok text => text
+  | .error message => s!"error: {message}"
+
+#guard written (.lam `x (.const `Int []) (.app (.app (.const `f [.zero]) (.bvar 0)) one) .instImplicit) ==
+  "fun [#0 : Int] => f.{0} #0 (f 1)"
+#guard written (.app (.lam `x (.const `Int []) (.lam `y (.bvar 0) (.bvar 1) .implicit) .default) one) ==
+  "(fun (#0 : Int) => fun {#1 : #0} => #0) (f 1)"
+#guard written (.letE `x (.sort (.succ .zero)) (.const `Nat []) (.forallE `y (.bvar 0) (.bvar 1) .default) true) ==
+  "let #0 : Sort (0+1) := Nat; forall (#1 : #0), #0"
+#guard written (.proj `S 1 (.mdata {} one)) == "proj(S, 1, f 1)"
+/- Names that would read as something else: a bound variable, a number, a dot, and
+a Greek capital that looks like a Latin one. -/
+#guard [Name.str .anonymous "#0", .str .anonymous "1", .str .anonymous "Int.sub",
+    .str .anonymous "\u0399nt", .num `a 1, `a.b'].map completeName ==
+  ["\"#0\"", "\"1\"", "\"Int.sub\"", "\"\\u{399}nt\"", "a.1", "a.b'"]
+#guard written (.bvar 0) == "error: a loose bound variable"
+#guard written (.mvar ⟨`m⟩) == "error: a metavariable"
+
+end Complete
 
 /-- The statement the audit admits for `contract`, about an export with these
 `types`, checked against the theorem's own type, and the contract's fields as
@@ -520,13 +626,20 @@ def statementOf (contract : Contract) (types : Firth.Interpreter.Decls) (theorem
     "dictionary"
   let body ← constOfType (Name.str (Name.str base contract.word) "body")
     ``Firth.Interpreter.Program "body"
-  let expected := mkAppN (mkConst ``Firth.Logic.WordContract.Holds)
+  -- `gamma` is the export's own or `int64Gamma`, by its name (`registryOf`).
+  let own := exportFile contract.exportModule
+  for (name, module) in [(dictionary.constName!, own), (body.constName!, own),
+      (contract.gamma, if types.isEmpty then `Firth.Primitives else own),
+      (``Firth.Logic.WordContract, `Firth.ProgramLogic)] do
+    let _ ← constIn module name
+  let expected := mkAppN (← constIn `Firth.ProgramLogic ``Firth.Logic.WordContract.Holds)
     #[wordContract, gamma, dictionary, costs, body]
   unless theoremType == expected do
     throwError "its statement is not {← ppExpr expected}"
   let field (name : String) : MetaM Expr :=
     exposeFields (mkApp (mkConst (.str ``Firth.Logic.WordContract name)) wordContract)
-  let fields ← ["Args", "pre", "input", "output", "property", "steps", "cost"].mapM field
+  let names := ["Args", "pre", "input", "output", "property", "steps", "cost"]
+  let fields ← names.mapM field
   let printed ← fields.mapM pp
   let [args, pre, input, output, property, steps, cost] := printed
     | throwError "contract {contract.contract}: unexpected fields"
@@ -534,8 +647,11 @@ def statementOf (contract : Contract) (types : Firth.Interpreter.Decls) (theorem
   if printed.any (·.contains '⋯') then
     throwError "contract {contract.contract}: a field is too deep to print whole, so name a part of it"
   let definitions := ownDefinitions (← getEnv) (fields.flatMap (·.getUsedConstants.toList))
+  let whole ← fields.mapM fun field => match completeText field with
+    | .ok text => pure text
+    | .error message => throwError "contract {contract.contract}: a field holds {message}"
   let statement : Statement := { args, pre, input, output, property, steps, cost, definitions,
-                                 instances := instancesIn (← getEnv) fields }
+                                 complete := ("args" :: names.drop 1).zip whole }
   pure (expected, statement)
 
 /-- The statement the audit admits for a contract's target theorem, checked
@@ -545,12 +661,15 @@ def targetStatementOf (contract : Contract) (types : Firth.Interpreter.Decls) (t
   unless contract.costs == ``Firth.Interpreter.defaultCosts do
     throwError "a target theorem needs the contract under defaultCosts"
   let base := moduleBase contract.exportModule
-  let expected := mkAppN (mkConst ``Firth.Compiler.ContractTarget.TargetHolds)
+  let target := constIn `compiler.Firth.ContractTarget
+  let own := constIn (exportFile contract.exportModule)
+  let expected := mkAppN (← target ``Firth.Compiler.ContractTarget.TargetHolds)
     #[mkConst contract.contract,
-      mkApp (mkConst ``Firth.Compiler.ContractTarget.exportPrograms) (mkConst (Name.str base "words")),
+      mkApp (← target ``Firth.Compiler.ContractTarget.exportPrograms) (← own (Name.str base "words")),
       toExpr contract.word,
-      if types.isEmpty then mkApp (mkConst ``List.nil [0]) (mkConst ``Firth.Interpreter.TypeDecl)
-      else mkConst (Name.str base "types")]
+      ← if types.isEmpty then
+          return mkApp (mkConst ``List.nil [0]) (← constIn `Firth.Data ``Firth.Interpreter.TypeDecl)
+        else own (Name.str base "types")]
   unless theoremType == expected do
     throwError "its target statement is not {← ppExpr expected}"
   pure expected
@@ -714,7 +833,8 @@ private def recordBody (record : ProofRecord) : String :=
       \"steps\": {quote s.steps},
       \"cost\": {quote s.cost},
       \"definitions\": [{", ".intercalate (s.definitions.map (quote ·.toString))}],
-      \"instances\": [{", ".intercalate (s.instances.map (quote ·.toString))}]},
+      \"complete\": \{
+        {",\n        ".intercalate (s.complete.map fun (name, text) => s!"{quote name}: {quote text}")}}},
     \"statement_digest\": {quote record.statementDigest},
     \"axioms\": [{axioms}],
     \"lean\": {quote Lean.versionString},
@@ -748,33 +868,96 @@ private def presentModules (contracts : List Contract) : IO (List Name) :=
   (contracts.flatMap fun contract => contract.module :: (contract.target.map (·.2)).toList).filterM
     fun module => (sourceOf module).pathExists
 
-private def importFor (modules : List Name) : IO Environment := do
-  initSearchPath (← findSysroot)
-  importModules (modules.eraseDups.map ({ module := · })).toArray {}
+/-- What every audit imports first: what gives the names it builds statements from
+their meaning. Lean refuses an import that declares one of them again. -/
+def trustedModules : List Name :=
+  [`exports.All, `Firth.ProgramLogic, `compiler.Firth.ContractTarget]
 
-/-- `firthProofRecords --status REPORT`: the status of every exported word
-from a report written earlier. Each record's contract is audited again against
+/-- What of `modules` cannot be imported into `base` beside the ones before it, and
+why: a module, or one it imports, declares a name that is there already. Lean lets two
+modules have the same theorem, of one type, and so does this. -/
+private partial def clashes (base : Environment) (modules : List Name) :
+    IO (List (Name × String)) := do
+  let mut declared : Std.HashMap Name (Name × ConstantInfo) := {}
+  let mut accepted : NameSet := {}
+  let mut refused := []
+  for module in modules do
+    let added ← reached accepted [module] []
+    let known (name : Name) : Option (Name × ConstantInfo) := declared[name]? <|> do
+      let index ← base.getModuleIdxFor? name
+      pure (← base.header.moduleNames[index.toNat]?, ← base.find? name)
+    let clash := added.findSome? fun (own, data) =>
+      (data.constNames.zip data.constants).findSome? fun (name, info) => do
+        let (other, before) ← known name
+        if info matches .thmInfo _ && before matches .thmInfo _ && info.type == before.type then none
+        else some s!"{own} declares {name}, which {other} declares too"
+    match clash with
+    | some reason => refused := refused ++ [(module, reason)]
+    | none =>
+        for (own, data) in added do
+          accepted := accepted.insert own
+          for (name, info) in data.constNames.zip data.constants do
+            declared := declared.insertIfNew name (own, info)
+  return refused
+where
+  /-- The modules reached from `pending` that are not there yet. -/
+  reached (accepted : NameSet) : List Name → List (Name × ModuleData) → IO (List (Name × ModuleData))
+    | [], found => pure found
+    | module :: pending, found => do
+        if accepted.contains module || (base.getModuleIdx? module).isSome ||
+            found.any (·.1 == module) then
+          reached accepted pending found
+        else
+          let (data, _) ← readModuleData (← findOLean module)
+          reached accepted ((data.imports.map (·.module)).toList ++ pending) ((module, data) :: found)
+
+/-- The trusted modules with `modules`, without those that cannot be imported with
+them, and why each of these is left out. -/
+private def importFor (modules : List Name) : IO (Environment × List (Name × String)) := do
+  initSearchPath (← findSysroot)
+  let load (modules : List Name) :=
+    importModules ((trustedModules ++ modules).map ({ module := · })).toArray {}
+  let modules := modules.eraseDups
+  try return (← load modules, [])
+  catch _ =>
+    let refused ← clashes (← load []) modules
+    return (← load (modules.filter fun module => (refused.lookup module).isNone), refused)
+
+/-- `audit`, which refuses a contract with a module that could not be imported. -/
+private def auditFrom (loaded : Environment × List (Name × String)) (contract : Contract) :
+    IO (Except String ProofRecord) := do
+  for module in contract.module :: (contract.target.map (·.2)).toList do
+    if let some reason := loaded.2.lookup module then
+      return .error (s!"{contract.theoremName}: {module} cannot be imported beside the interpreter, " ++
+        s!"the exports and the modules before it: {reason}")
+  audit loaded.1 contract
+
+/-- `firthProofRecords --status REPORT...`: the status of every exported word
+from each report written earlier. Each record's contract is audited again against
 the current code, and the record counts only when that audit reproduces it
 exactly, evidence id included. Coverage, digests and statement are never read
 from the report. Prints `{"words": [...]}` in the form of the report's own
-`words`. -/
-def status (root : Name) (path : String) : IO UInt32 := do
-  let parsed := Json.parse (← IO.FS.readFile path) >>= fun json => do
-    let records ← json.getObjValAs? (Array Json) "records"
-    records.toList.mapM fun record => do
-      let fields := contractFields.filterMap fun key =>
-        (record.getObjVal? key).toOption.map (key, ·)
-      pure (← decodeContract root (Json.mkObj fields), record.compress)
-  let recorded ← match parsed with
-    | .ok recorded => pure recorded
+`words` for each report in turn; none depends on another, so many cost one import. -/
+def status (root : Name) (paths : List String) : IO UInt32 := do
+  let mut reports : List (List (Contract × String)) := []
+  for path in paths do
+    let parsed := Json.parse (← IO.FS.readFile path) >>= fun json => do
+      let records ← json.getObjValAs? (Array Json) "records"
+      records.toList.mapM fun record => do
+        let fields := contractFields.filterMap fun key =>
+          (record.getObjVal? key).toOption.map (key, ·)
+        pure (← decodeContract root (Json.mkObj fields), record.compress)
+    match parsed with
+    | .ok recorded => reports := reports ++ [recorded]
     | .error message => IO.eprintln s!"{path}: {message}"; return 1
-  let env ← importFor (← presentModules (recorded.map (·.1)))
-  let mut current : List ProofRecord := []
-  for (contract, text) in recorded do
-    if let .ok record ← audit env contract then
-      if (Json.parse (recordJson record)).toOption.map (·.compress) == some text then
-        current := current ++ [record]
-  IO.print s!"\{\"words\": [\n{statusJson current}]}\n"
+  let loaded ← importFor (← presentModules (reports.flatten.map (·.1)))
+  for recorded in reports do
+    let mut current : List ProofRecord := []
+    for (contract, text) in recorded do
+      if let .ok record ← auditFrom loaded contract then
+        if (Json.parse (recordJson record)).toOption.map (·.compress) == some text then
+          current := current ++ [record]
+    IO.print s!"\{\"words\": [\n{statusJson current}]}\n"
   pure 0
 
 /-- `firthProofRecords CONTRACTS`: audits every contract and prints the
@@ -784,21 +967,21 @@ audits the fixtures under `prooftests.` instead of the proofs under `proofs.`;
 it changes which modules may be named, not what the audit accepts. -/
 def main (args : List String) : IO UInt32 := do
   match args with
-  | ["--status", path] => return ← status `proofs path
-  | ["--fixtures", "--status", path] => return ← status `prooftests path
+  | "--status" :: path :: paths => return ← status `proofs (path :: paths)
+  | "--fixtures" :: "--status" :: path :: paths => return ← status `prooftests (path :: paths)
   | _ => pure ()
   let (root, path) ← match args with
     | [path] => pure (`proofs, path)
     | ["--fixtures", path] => pure (`prooftests, path)
-    | _ => IO.eprintln "usage: firthProofRecords [--fixtures] [--status] FILE"; return 2
+    | _ => IO.eprintln "usage: firthProofRecords [--fixtures] (CONTRACTS | --status REPORT...)"; return 2
   let contracts ← match Json.parse (← IO.FS.readFile path) >>= decodeContracts root with
     | .ok contracts => pure contracts
     | .error message => IO.eprintln s!"{path}: {message}"; return 1
-  let env ← importFor (← presentModules contracts)
+  let loaded ← importFor (← presentModules contracts)
   let mut records : List ProofRecord := []
   let mut failures : List String := []
   for contract in contracts do
-    match ← audit env contract with
+    match ← auditFrom loaded contract with
     | .ok record => records := records ++ [record]
     | .error message => failures := failures ++ [message]
   unless failures.isEmpty do

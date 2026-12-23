@@ -29,8 +29,8 @@ audits every record again and counts it only when the audit reproduces it
 exactly. It plants one change at a time into each record of the report: a
 stale cost table digest, a stale registry digest, a stale body digest, a stale
 erased type, a stale statement digest, a stale Lean version, an edited
-precondition, an edited property, a stale digest of the declared types, and a
-forged cover for a word the record does not cover. A record of a program that
+precondition, an edited property, an edited complete form, a stale digest of the
+declared types, and a forged cover for a word the record does not cover. A record of a program that
 declares types also gets two fields of one type exchanged in its list of them. The
 stale body digest is planted on each covered word in turn, callees included.
 A record that names a target theorem also gets a stale body digest on each
@@ -70,6 +70,7 @@ DECLARED = "Firth.ProofTests.Declared"
 PAIRS_GAMMA = "Firth.Exports.Fixtures.Pairs.gamma"
 NOT_THE_CONTRACT = "its statement is not"
 NOT_THE_TARGET = "its target statement is not"
+FORGED = "cannot be imported beside the interpreter, the exports and the modules before it:"
 # Each refused fixture and the start of its expected reason. The four
 # NOT_THE_CONTRACT probes from falseHypothesis on were all accepted, as
 # covering sum-to, by the audit this replaced.
@@ -97,6 +98,14 @@ EXPECTED_REFUSALS = [(name, reason) for name, reason in {
     f"{UNFOLDED}.targetSeven": NOT_THE_TARGET,
     # Accepted with part of the precondition printed as `⋯`.
     f"{UNFOLDED}.deep": f"contract {UNFOLDED}.deepContract: a field is too deep to print whole",
+    # Modules that declare an export's names themselves, one of them for a program
+    # that declares types, or those of the program logic. All three were recorded.
+    "Firth.ProofTests.ForgedExport.fib":
+        f"prooftests.ForgedExport {FORGED} prooftests.ForgedExport declares Firth.Exports.Programs.Fib.",
+    "Firth.ProofTests.ForgedTypes.item":
+        f"prooftests.ForgedTypes {FORGED} prooftests.ForgedTypes declares Firth.Exports.Fixtures.Pairs.",
+    "Firth.ProofTests.ForgedLogic.abs":
+        f"prooftests.ForgedLogic {FORGED} prooftests.ForgedLogic declares Firth.Logic.WordContract.",
     # A program that declares types: every registry but its own, by name or in
     # the theorem, equal or not, and a target theorem over no types.
     f"{DECLARED}.item_contract": f"Firth.Logic.int64Gamma is not the registry of Fixtures.Pairs ({PAIRS_GAMMA})",
@@ -140,7 +149,10 @@ EXPECTED_ACCEPTED = {
     f"{DECLARED}.first_contract": ([("Fixtures.Pairs", "first[Int]")], DEFAULT_COSTS),
     f"{ACCEPTED}.misleading": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
     f"{ACCEPTED}.inPlace": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
+    f"{ACCEPTED}.bound": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
+    f"{ACCEPTED}.unnamed": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
     f"{UNFOLDED}.disguised": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
+    f"{UNFOLDED}.dropped": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
     f"{UNFOLDED}.narrowed": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
 }
 # What a record must say its contract's fields rest on, beyond Lean, the
@@ -150,14 +162,24 @@ EXPECTED_DEFINITIONS = {
     "Firth.ProofTests.Helper.absAllowed": ["ProofTestHelpers.Allowed"],
     "Firth.ProofTests.Helper.absOk": ["ProofTestHelpers.Ok"],
     f"{ACCEPTED}.misleading": [f"{ACCEPTED}.alwaysLE"],
+    f"{UNFOLDED}.dropped": [f"{UNFOLDED}.Relation", f"{UNFOLDED}.equal"],
     f"{UNFOLDED}.narrowed": [f"{UNFOLDED}.Carrier", f"{UNFOLDED}.Hide", f"{UNFOLDED}.narrow"],
 }
-# The order each of these uses, which is not the one its printed property seems
-# to use, must be among the constants its record names in instances.
-EXPECTED_INSTANCE_ARGUMENTS = {
-    f"{ACCEPTED}.misleading": f"{ACCEPTED}.alwaysLE",
-    f"{ACCEPTED}.inPlace": "LE.mk",
-}
+# What the complete text of a field must hold that Lean's printed form of it does
+# not: the order it uses, an argument, or a proposition.
+X, Y = "(Prod.fst.{0, 0} Int Int #0)", "(Prod.snd.{0, 0} Int Int #0)"
+X_IS_ZERO = f"(Eq.{{(0+1)}} Int {X} (OfNat.ofNat.{{0}} Int 0 (instOfNat 0)))"
+ALWAYS = "(LE.mk.{0} Int (fun (#2 : Int) => fun (#3 : Int) => True))"
+EXPECTED_COMPLETE = [
+    (f"{ACCEPTED}.misleading", "property",
+     f"LE.le.{{0}} Int _private.prooftests.Accepted.0.{ACCEPTED}.alwaysLE {X} {Y}"),
+    (f"{ACCEPTED}.inPlace", "property", f"LE.le.{{0}} Int {ALWAYS} {X} {Y}"),
+    (f"{ACCEPTED}.bound", "pre", f"(Exists.{{0}} {X_IS_ZERO} (fun (#1 : "),
+    (f"{ACCEPTED}.unnamed", "pre", X_IS_ZERO),
+    (f"{ACCEPTED}.unnamed", "property", ALWAYS),
+    (f"{UNFOLDED}.dropped", "pre",
+     f"({UNFOLDED}.equal {X} (OfNat.ofNat.{{0}} Int 7 (instOfNat 7)))"),
+]
 # The declarations of pairs.firth, as its records must state them; the records
 # of the other fixtures must state that there are none.
 PAIRS_TYPES = [{"name": "Item", "cases": [{"name": "pack", "fields": [
@@ -326,9 +348,6 @@ def check_fixtures() -> list[str]:
         if statement["definitions"] != EXPECTED_DEFINITIONS.get(name, []):
             problems.append(f"{name} rests on the definitions {statement['definitions']}, "
                             f"expected {EXPECTED_DEFINITIONS.get(name, [])}")
-        wanted = EXPECTED_INSTANCE_ARGUMENTS.get(name)
-        if wanted is not None and wanted not in statement["instances"]:
-            problems.append(f"{name} names the instances {statement['instances']}, without {wanted}")
         types = PAIRS_TYPES if name.startswith(DECLARED) else []
         if records[name]["types"] != types:
             problems.append(f"{name} states the types {records[name]['types']}, expected {types}")
@@ -360,6 +379,16 @@ def check_fixtures() -> list[str]:
         taken = records[name]["statement"]["pre"]
         if taken != written:
             problems.append(f"{name} prints its precondition as {taken}, not {written}")
+    for name, field, wanted in EXPECTED_COMPLETE:
+        statement = records[name]["statement"]
+        if wanted not in statement["complete"][field]:
+            problems.append(f"{name} writes its {field} without {wanted}: {statement['complete'][field]}")
+        if wanted in statement[field]:
+            problems.append(f"Lean prints the {field} of {name} whole, so it tests nothing")
+    # Lean shows the type of a bound variable only when asked to.
+    printed = records[f"{ACCEPTED}.bound"]["statement"]["pre"]
+    if "Eq (Prod.fst args) 0" not in printed:
+        problems.append(f"{ACCEPTED}.bound prints its precondition without x = 0: {printed}")
     narrowed = records[f"{UNFOLDED}.narrowed"]["statement"]["pre"]
     if f"{UNFOLDED}.narrow " not in narrowed:
         problems.append(f"{UNFOLDED}.narrowed prints its precondition without narrow: {narrowed}")
@@ -372,11 +401,24 @@ def check_fixtures() -> list[str]:
     return problems
 
 
-def status(report: str) -> subprocess.CompletedProcess[str]:
+def statuses(reports: list[str]) -> list[list[dict]] | str:
+    """The words `--status` prints for each report, or why it failed. One run reads
+    them all, since importing the proofs takes longer than auditing a record."""
     with tempfile.TemporaryDirectory() as scratch:
-        path = Path(scratch) / "records.json"
-        path.write_text(report, encoding="utf-8")
-        return audit("--status", str(path))
+        paths = [Path(scratch) / f"records-{index}.json" for index in range(len(reports))]
+        for path, report in zip(paths, reports):
+            path.write_text(report, encoding="utf-8")
+        result = audit("--status", *map(str, paths))
+    if result.returncode != 0:
+        return result.stderr
+    found, rest, decoder = [], result.stdout.lstrip(), json.JSONDecoder()
+    while rest:
+        value, end = decoder.raw_decode(rest)
+        found.append(value["words"])
+        rest = rest[end:].lstrip()
+    if len(found) != len(reports):
+        return f"--status answered {len(found)} of {len(reports)} reports"
+    return found
 
 
 def verified_words(words: list[dict]) -> set[tuple[str, str]]:
@@ -415,6 +457,8 @@ def plant(record: dict, change: str, words: list[dict], cover: int = 0) -> str |
         record["statement"]["pre"] = "fun _ => True"
     elif change == "property":
         record["statement"]["property"] = "fun _ _ => 1 = 1"
+    elif change == "complete form":
+        record["statement"]["complete"]["pre"] += " "
     elif change == "types digest":
         record["types_digest"] = "0" * 64
     elif change == "field order":
@@ -441,24 +485,20 @@ def check_staleness(report: str) -> list[str]:
     `allocate-one` under `allocate-batch`) must withdraw the whole record."""
     problems: list[str] = []
     parsed = json.loads(report)
-    result = status(report)
-    if result.returncode != 0:
-        return [f"--status failed on the report:\n{result.stderr}"]
-    if json.loads(result.stdout)["words"] != parsed["words"]:
-        problems.append("--status does not reproduce the report's words")
     if not parsed["records"]:
-        return problems + ["no record, so staleness is untested"]
+        return ["no record, so staleness is untested"]
     exchanged = False
+    # Each record alone or planted, what it is, and the words it may make
+    # contract_verified: a record alone exactly those it covers, a planted one none.
+    cases: list[tuple[dict, str, set[tuple[str, str]]]] = []
     for record in parsed["records"]:
-        covered = {(item["module"], item["word"]) for item in record["covers"]}
-        alone = status(json.dumps({"records": [record]}))
-        if alone.returncode != 0 or verified_words(json.loads(alone.stdout)["words"]) != covered:
-            problems.append(f"--status does not count {record['theorem']} alone:\n{alone.stderr}")
-            continue
+        name = record["theorem"]
+        cases.append((record, f"{name} alone",
+                      {(item["module"], item["word"]) for item in record["covers"]}))
         plants = [(change, 0) for change in ("cost table", "registry", "erased type",
                                              "statement digest", "toolchain",
-                                             "precondition", "property", "types digest",
-                                             "forged cover")]
+                                             "precondition", "property", "complete form",
+                                             "types digest", "forged cover")]
         if exchange_fields(copy.deepcopy(record["types"])):
             plants += [("field order", 0)]
             exchanged = True
@@ -469,18 +509,21 @@ def check_staleness(report: str) -> list[str]:
         for change, cover in plants:
             planted = copy.deepcopy(record)
             plant(planted, change, parsed["words"], cover)
+            if planted == record:
+                problems.append(f"the planted {change} left {name} as it was")
             label = f"{change} ({record['covers'][cover]['word']})" if change == "body digest" \
                 else f"{change} ({record['target']['image'][cover]['word']})" \
                 if change == "target image" else change
-            result = status(json.dumps({"records": [planted]}))
-            if result.returncode != 0:
-                problems.append(f"--status failed on a planted {label} in "
-                                f"{record['theorem']}:\n{result.stderr}")
-                continue
-            still = verified_words(json.loads(result.stdout)["words"])
-            if still:
-                problems.append(f"a planted {label} in {record['theorem']} left "
-                                f"{sorted(still)} contract_verified")
+            cases.append((planted, f"a planted {label} in {name}", set()))
+    found = statuses([report] + [json.dumps({"records": [case]}) for case, _, _ in cases])
+    if isinstance(found, str):
+        return problems + [f"--status failed:\n{found}"]
+    if found[0] != parsed["words"]:
+        problems.append("--status does not reproduce the report's words")
+    for (_, label, expected), words in zip(cases, found[1:]):
+        if verified_words(words) != expected:
+            problems.append(f"{label} makes {sorted(verified_words(words))} contract_verified, "
+                            f"expected {sorted(expected)}")
     if not exchanged:
         problems.append("no record has two neighbouring fields of one type, so their order is untested")
     return problems
