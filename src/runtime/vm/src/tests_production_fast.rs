@@ -65,6 +65,7 @@ fn fast_corpus() -> Vec<ProductionCase> {
     );
     done("node.case[Tree]", vec![many(1, vec![])], int(1));
     done("node.get[Tree,1,0]", vec![many(66, vec![leaf()])], int(66));
+    done("node.get[Side,1,0]", vec![side(1, 66)], int(66));
     done(
         "node.get[Tree,1,1]",
         vec![many(66, vec![leaf()])],
@@ -151,6 +152,8 @@ fn fast_corpus() -> Vec<ProductionCase> {
         vec![two(leaf(), leaf())],
         "primitive-fault",
     );
+    // The other case has a field of the same type there.
+    faults("node.get[Side,1,0]", vec![side(0, 66)], "primitive-fault");
     cases
 }
 

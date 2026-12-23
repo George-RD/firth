@@ -54,6 +54,8 @@ enum T {
     U,
     /// A `Tree` of `node_types`, in its second case.
     N,
+    /// A `Side` of `node_types`, in its second case.
+    D,
     Q,
     W,
     X,
@@ -169,7 +171,7 @@ impl Gen {
             *st = vec![T::X; st.len()];
             return;
         }
-        if self.rng.chance(4) {
+        if self.rng.chance(3) {
             self.fast_path(code, st);
             return;
         }
@@ -545,19 +547,24 @@ impl Gen {
             17 => ("seq.at[Int]", &[T::S, T::I][..], T::I),
             18 => ("seq.at[Text]", &[T::U, T::I][..], T::Y),
             19 | 20 => ("node.case[Tree]", &[T::N][..], T::I),
+            21 => ("node.get[Side,1,0]", &[T::D][..], T::I),
             _ => ("node.get[Tree,1,0]", &[T::N][..], T::I),
         };
         for kind in operands {
-            let kind = if self.rng.chance(8) { T::X } else { *kind };
+            let kind = if self.rng.chance(6) { T::X } else { *kind };
             let value = match kind {
                 T::I => Value::Int(self.small()),
                 T::B => Value::Bool(self.rng.chance(50)),
                 T::Y => text(b"ab"),
+                // A sequence of another element type, now and then.
+                T::S if self.rng.chance(8) => seq_bool(&[true, false]),
                 T::S => seq_int(&[65, 66]),
+                T::U if self.rng.chance(8) => seq_int(&[65, 66]),
                 T::U => seq_text(&[b"a", b"b"]),
                 // Another case, now and then.
                 T::N if self.rng.chance(15) => leaf(),
                 T::N => many(65, vec![leaf()]),
+                T::D => side(u32::from(!self.rng.chance(15)), 65),
                 _ => match self.rng.below(5) {
                     0 => Value::Int(0),
                     1 => Value::Bool(false),

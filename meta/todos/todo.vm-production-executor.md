@@ -188,7 +188,7 @@ adds `src/runtime/vm/src/production.rs`):
   but for one case: when a primitive whose cost takes the total past `u64::MAX`
   fails to allocate, the total goes back to what it was before that primitive,
   where the executor before this branch reported a smaller one.
-- The corpus is 338 cases and the planted defects it rejects 23. It runs
+- The corpus is 340 cases and the planted defects it rejects 23. It runs
   with the fast paths and without them. The seeded generator counts how often
   each fast path runs and how each one that is left ends, and fails if one never
   does. A sweep stops every short case of the corpus after each of its
