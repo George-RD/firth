@@ -886,6 +886,20 @@ def analysis(tmp: Path) -> None:
         line = next(l for l in text.splitlines() if l.startswith("Within two rounds"))
         check(want in line and f"firth {3 * n}, closed {n}; python 0, closed 0. Tasks left out: {n}." in text,
               f"{n} closed tasks: {want}", text)
+        # Closed cells and the tasks ruled out may leave none. The rest of the report still stands.
+        bare = analyse.reports(tmp / "closed.tsv", base, manifest, known, ["m"], ruled_out={f"t{t}" for t in range(n, 5)})
+        check([l for l in bare.splitlines() if l not in text.splitlines()] == [
+              "- without the tasks ruled out: no task left, so no result"],
+              f"{n} closed tasks and the others ruled out: no result on that line alone", bare)
+    for i, l in enumerate(lines):  # and every task closed: the last two by their Python samples
+        if l.split("\t")[1] in ("t3", "t4") and l.split("\t")[2] == "python":
+            shutil.rmtree(base / l.split("\t")[0])
+            files(base / l.split("\t")[0], [10, 10], flagged=["x"])
+            lines[i] = l.replace("\tkept\t", "\tvoid\t")
+    (tmp / "closed.tsv").write_text("\n".join(lines) + "\n")
+    text = analyse.reports(tmp / "closed.tsv", base, manifest, known, ["m"])
+    check("Within two rounds: no task left, so no result\n" in text and "Answer: No answer from this run: no task is left.\n" in text
+          and "Tasks left out: 5." in text, "every task closed: no result, and a report", text)
     files(kept / "r8-011", [1, 10], flagged=["x"])
     manifest.write_text(before)
     (tmp / "plan.tsv").write_text("\n".join([*plan, "r8-011\tt1\tfirth\tm\ts1\tvoid\t"]) + "\n")

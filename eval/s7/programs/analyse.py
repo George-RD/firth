@@ -99,6 +99,8 @@ def boot_interval(scores: Scores) -> tuple[Fraction, Fraction]:
 
 
 def verdict(scores: Scores, incomplete: bool, perm=perm_p, boot=boot_interval) -> dict:
+    if not scores:
+        return {"rule": "no task left", "ceiling": []}
     firth, python = rate(scores, "firth"), rate(scores, "python")
     diff, p, (low, high) = firth - python, perm(scores), boot(scores)
     ceiling = [lang for lang, r in (("Firth", firth), ("Python", python)) if r >= CEILING]
@@ -115,6 +117,8 @@ def verdict(scores: Scores, incomplete: bool, perm=perm_p, boot=boot_interval) -
 
 
 def answer(v: dict, headroom_missed: bool) -> str:
+    if v["rule"] == "no task left":
+        return "No answer from this run: no task is left."
     text = {"incomplete": "No answer from this run: the comparison is incomplete.",
             "floor": "No answer from this run: both languages are at the floor.",
             "Python materially higher": "No.",
@@ -258,6 +262,8 @@ def tally(items) -> str:
 
 
 def line(v: dict) -> str:
+    if v["rule"] == "no task left":
+        return "no task left, so no result"
     return (f"Firth {float(v['firth']):.3f}, Python {float(v['python']):.3f}, difference {float(v['diff']):+.3f}, "
             f"p {v['p']:.4f}, interval {float(v['interval'][0]):+.3f} to {float(v['interval'][1]):+.3f}: {v['rule']}"
             + (f" (ceiling: {', '.join(v['ceiling'])})" if v["ceiling"] else ""))
