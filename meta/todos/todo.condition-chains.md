@@ -29,4 +29,5 @@ level also counts towards the 32 levels a word's quotations may nest.
 
 ## Traceability
 
-`dec.data-and-match-syntax`, `todo.branch-shape-types`.
+`dec.data-and-match-syntax`, `todo.branch-shape-types`. `todo.constants-and-cases`
+names the chains in `calc` and `json`.

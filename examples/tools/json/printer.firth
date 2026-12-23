@@ -1,0 +1,139 @@
+\ Writes a JSON value to standard output.
+\
+\ Like the parser, it keeps what is still to be written in a value, `Rest`,
+\ and does not call itself for a value inside another.
+import "std:text.firth";
+import "escape.firth";
+import "value.firth";
+export Layout printer.write;
+
+\ The white space of the output: none, or this text once for each level.
+variant Layout { compact indented:Text }
+
+\ What is still to be written after a value: the elements or members from
+\ number `next` on, the closing bracket, and then what `outer` says.
+variant Rest {
+  nothing
+  elements:RestOfArray
+  members:RestOfObject
+}
+record RestOfArray { level:Int outer:Rest elements:Seq Json next:Int }
+record RestOfObject { level:Int outer:Rest members:Seq Member next:Int }
+
+vocab printer {
+  : write
+    (forall ρ; ρ w:World^linear value:Json layout:Layout -- ρ w:World^linear)
+    locals { value layout } { layout value 0 Rest.nothing write-value };
+
+  \ Writes a value inside `level` arrays and objects, and then the rest.
+  : write-value
+    (forall ρ; ρ w:World^linear layout:Layout value:Json level:Int rest:Rest
+      -- ρ w:World^linear)
+    locals { layout value level rest }
+    { value Json match {
+        null [ "null" prim io.write-out layout rest write-rest ]
+        boolean { b }
+          [ b [ "true" ] [ "false" ] if prim io.write-out
+            layout rest write-rest ]
+        number { digits } [ digits prim io.write-out layout rest write-rest ]
+        string { text } [ text write-string layout rest write-rest ]
+        array { elements }
+          [ "[" prim io.write-out
+            layout level 1 prim + rest elements 0 RestOfArray.pack
+            write-elements ]
+        object { members }
+          [ "{" prim io.write-out
+            layout level 1 prim + rest members 0 RestOfObject.pack
+            write-members ]
+      } };
+
+  : write-rest
+    (forall ρ; ρ w:World^linear layout:Layout rest:Rest -- ρ w:World^linear)
+    Rest match {
+      nothing [ drop ]
+      elements [ write-elements ]
+      members [ write-members ]
+    };
+
+  : write-elements
+    (forall ρ; ρ w:World^linear layout:Layout rest:RestOfArray
+      -- ρ w:World^linear)
+    locals { layout rest }
+    { rest RestOfArray.level rest RestOfArray.next locals { level next }
+      { next rest RestOfArray.elements prim seq.len prim <
+        [ layout level next separate
+          layout rest RestOfArray.elements next prim seq.at level
+          rest next 1 prim + RestOfArray.set-next Rest.elements
+          write-value ]
+        [ layout level next close "]" prim io.write-out
+          layout rest RestOfArray.outer write-rest ] if } };
+
+  : write-members
+    (forall ρ; ρ w:World^linear layout:Layout rest:RestOfObject
+      -- ρ w:World^linear)
+    locals { layout rest }
+    { rest RestOfObject.level rest RestOfObject.next locals { level next }
+      { next rest RestOfObject.members prim seq.len prim <
+        [ layout level next separate
+          layout rest RestOfObject.members next prim seq.at write-key
+          level
+          rest next 1 prim + RestOfObject.set-next Rest.members
+          write-value ]
+        [ layout level next close "}" prim io.write-out
+          layout rest RestOfObject.outer write-rest ] if } };
+
+  \ Writes the key and the colon, and leaves the value to write next.
+  : write-key
+    (forall ρ; ρ w:World^linear layout:Layout member:Member
+      -- ρ w:World^linear layout:Layout value:Json)
+    locals { layout member }
+    { member Member.key write-string
+      layout Layout.is-compact [ ":" ] [ ": " ] if prim io.write-out
+      layout member Member.value };
+
+  \ ---- White space and commas
+
+  \ What goes before element or member number `next`.
+  : separate
+    (forall ρ; ρ w:World^linear layout:Layout level:Int next:Int
+      -- ρ w:World^linear)
+    locals { layout level next }
+    { next 0 prim = [ ] [ "," prim io.write-out ] if
+      layout level new-line };
+
+  \ What goes before a closing bracket. After no elements it is nothing.
+  : close
+    (forall ρ; ρ w:World^linear layout:Layout level:Int count:Int
+      -- ρ w:World^linear)
+    locals { layout level count }
+    { count 0 prim = [ ] [ layout level 1 prim - new-line ] if };
+
+  : new-line
+    (forall ρ; ρ w:World^linear layout:Layout level:Int -- ρ w:World^linear)
+    locals { layout level }
+    { layout Layout match {
+        compact [ ]
+        indented { margin }
+          [ "\n" prim io.write-out
+            margin level text.repeat prim io.write-out ]
+      } };
+
+  \ ---- Strings
+
+  : write-string
+    (forall ρ; ρ w:World^linear text:Text -- ρ w:World^linear)
+    locals { text }
+    { "\"" prim io.write-out text 0 write-from "\"" prim io.write-out };
+
+  \ Writes the bytes from `at` on: those before the next that needs an escape in
+  \ one piece, then the escape, and so on.
+  : write-from
+    (forall ρ; ρ w:World^linear text:Text at:Int -- ρ w:World^linear)
+    locals { text at }
+    { text at [ escape.needed? ] text.place-where locals { stop }
+      { text at stop prim text.slice prim io.write-out
+        stop text prim text.len prim <
+        [ text stop prim text.at escape.write prim io.write-out
+          text stop 1 prim + write-from ]
+        [ ] if } };
+}

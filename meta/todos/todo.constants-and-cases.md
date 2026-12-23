@@ -27,6 +27,13 @@ at its end:
 if ] if ] if ] if ] if ] if ] if ] if ] if ] if
 ```
 
+`json` has its kinds as variants and still nests, because it chooses by a byte or
+by a test: `length-from` in `examples/tools/json/utf8.firth` and `digit-value` in
+`escape.firth` go through three ranges, `read-constant` in `parser.firth` through
+three words, and `parse-from` in `options.firth` through the end and three
+arguments. An exhaustive `match` does not help there. `todo.condition-chains` is
+about the form of such a chain.
+
 The first criterion is not met as written: the kind `operator` has a payload,
 which operator it is. Without it the ten operators would be ten kinds as well,
 and the two lists would have to be kept in step. The other kinds and all faults
@@ -44,4 +51,4 @@ have none, the matches are exhaustive and the constants are gone.
 
 ## Traceability
 
-Found while writing `calc` (`todo.real-programs`).
+Found while writing `calc`, and again in `json` (`todo.real-programs`).
