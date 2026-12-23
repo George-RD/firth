@@ -207,7 +207,7 @@ def CallbackReason.code : CallbackReason → String
   | .captures => "firth.linearity.callback-captures-linear"
 
 /-- How the branches of an `if` leave different `^linear` quotation parameters
-in one place, written alike: the same ones in different orders, or not the
+in one place: the same ones in different orders, or not the
 same ones. -/
 inductive LinearLeft where
   | orders
@@ -257,7 +257,7 @@ structure Diagnostic where
   linearQuotations : List String := []
   /-- For an `if` whose branches leave two different `^linear` quotation
   parameters in one place: each has a usage of its own, so the two are not of
-  one type, though they are written alike. -/
+  one type, even if they are written alike. -/
   linearLeft : Option LinearLeft := none
   /-- The rows of the word's outputs that are quotations and name none. -/
   implicitRows : List String := []
@@ -809,6 +809,11 @@ private def locateProgram (fallback : Span) (spans : List Span) (program : Progr
     | span :: moreSpans, atom :: rest => { span, atom } :: go moreSpans rest
   go spans (programAtoms program)
 
+/-- What a quotation runs: the operations it carries, or else its body with the
+spans it carries. -/
+private def quotationBody (located : LocatedKernel) (body : Program) : KernelProgram :=
+  if located.children.isEmpty then locateProgram located.span located.childSpans body else located.children
+
 /-- The operations erasure runs beneath the top value (`dipWrap`): a
 quotation and the `dip` that runs it, both at the span of the source item.
 No source gives a quotation and a `dip` one span. -/
@@ -829,13 +834,11 @@ private def literalBranches : KernelProgram →
   | _ => none
 
 /-- Where two stacks of the same depth have, in one place, two `^linear`
-quotation parameters that are written alike and are not the same one: whether
-the stacks hold the same parameters in all. -/
+quotation parameters that are not the same one: whether the stacks hold the same parameters in all. -/
 private def linearLeftDiffers (left right : AStack) : Option LinearLeft :=
   let (first, second) := ((stackValues left).1, (stackValues right).1)
   let apart := first.length == second.length && (first.zip second).any fun
-    | (.quotation input output (.param one), .quotation input' output' (.param other)) =>
-        one != other && input == input' && output == output'
+    | (.quotation _ _ (.param one), .quotation _ _ (.param other)) => one != other
     | _ => false
   let parameters (values : List AType) := values.filterMap fun
     | .quotation _ _ (.param usage) => some usage
@@ -865,10 +868,9 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
   | .push value => pure (push current (← valueType env span current value))
   | .quotation body =>
       let input ← freshRow
-      let children ← if located.children.isEmpty then
-        pure (locateProgram span located.childSpans body)
-      else if stripLocations located.children == body then pure located.children
-      else failAt "firth.elaboration.provenance-mismatch" span current
+      let children := quotationBody located body
+      if stripLocations children != body then
+        failAt "firth.elaboration.provenance-mismatch" span current
       let (_, output) ← inferSequence env children input
       pure (push current (.quotation input output (algorithmicUsage (programUsage body))))
   | .dup =>
@@ -1038,7 +1040,9 @@ private partial def inferSequence (env : Env) : KernelProgram → AStack → Inf
       -- said to take, at the `if` that runs it. When such a report is made of
       -- an `if` after two quotations, the branch it is about is checked again
       -- on the stack it runs on, and an `if` inside whose own branches leave
-      -- different stacks there is reported instead.
+      -- different stacks there is reported instead. In the same way a branch
+      -- that hands a linear quotation to a word that may run it any number of
+      -- times seems to take one it may copy or drop, and the word is reported.
       let single (item : LocatedKernel) (input : AStack) : InferM AStack := do
         let next ← tryCatch (inferAtom env item input) fun diagnostic =>
           throw (if diagnostic.subject.isSome then diagnostic
@@ -1050,17 +1054,25 @@ private partial def inferSequence (env : Env) : KernelProgram → AStack → Inf
       let (next, rest) ← match literalBranches (item :: rest) with
         | some (onTrue, onFalse, choice, rest) =>
             let next ← tryCatch (do single choice (← single onFalse (← single onTrue input))) fun diagnostic => do
-              let some (onTrueBranch, _) := diagnostic.branchInput | throw diagnostic
               if diagnostic.primary != choice.span then throw diagnostic else
               let state ← get
               let below := match input with
                 | .snoc below _ => below
                 | other => other
-              let again := inferSequence env (if onTrueBranch then onTrue else onFalse).children below
-              match again.run state with
-              | .error inner =>
-                  throw (if inner.branchOutputs.isSome && inner.primary != choice.span then inner else diagnostic)
-              | .ok _ => throw diagnostic
+              let again (branch : LocatedKernel) : Option Diagnostic :=
+                let children := match branch.atom with
+                  | .quotation body => quotationBody branch body
+                  | _ => branch.children
+                match (inferSequence env children below).run state with
+                | .error inner => if inner.primary == choice.span then none else some inner
+                | .ok _ => none
+              throw <| Option.getD (dflt := diagnostic) <| match diagnostic.branchInput with
+                | some (onTrueBranch, _) =>
+                    (again (if onTrueBranch then onTrue else onFalse)).filter (·.branchOutputs.isSome)
+                | none =>
+                    if diagnostic.code != "firth.linearity.usage-mismatch" then none else
+                    [onTrue, onFalse].findSome? fun branch =>
+                      (again branch).filter (·.code == CallbackReason.captures.code)
             pure (next, rest)
         | none => match beneathTop (item :: rest) with
         | some (moved, rest) =>
