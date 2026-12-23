@@ -776,7 +776,7 @@ def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (cas
         | outcome => outcome
       else match agreement.limit with
         | some limit => .failed s!"--trace compares every step, and the conformance executor and the target semantics stopped at their limit of {limit.show}; without --trace the reference and the production executor judge this case"
-        | none => outcome (classify vmObservation target reference case.name case.fuel world.isSome decls)
+        | none => outcome (classify vmObservation target reference case.name (min case.fuel maxFuel) world.isSome decls)
             fun agreement => judge case agreement decls
 
 /-- Runs a step, an exception of it becoming its message. -/

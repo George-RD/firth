@@ -9,7 +9,7 @@ firth test examples/tools/calc/calc.cases.json
 ```
 
 The first prints `4500`. The second runs the 52 cases on the four executors
-and takes several minutes. `deep.cases.json` has the inputs that nest deeper than
+and takes about ten seconds. `deep.cases.json` has the inputs that nest deeper than
 two of the executors go (`dec.firth-test-executors`). `calc.cases.json` was written from `SPEC.md` before
 the program was. `planted.cases.json` has a case with a wrong expected value; CI
 checks that this case fails.

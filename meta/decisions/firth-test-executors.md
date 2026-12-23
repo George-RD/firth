@@ -1,7 +1,7 @@
 ---
 id: dec.firth-test-executors
 nodes: [firth.toolchain.agent, firth.runtime.vm]
-status: proposed
+status: accepted
 related: [dec.real-software-direction, dec.vm-host-interface]
 date: 2026-12-23
 ---
@@ -22,8 +22,8 @@ answer limit. Both kept roadmap row R2 open (`todo.scripted-world-limits`).
 1. Every case runs on all four executors: the reference, the production
    executor, the conformance executor and the target semantics.
 2. The reference and the production executor give the verdict. They must agree
-   on how the run ended, the fault, the final stack, the cost and the whole
-   world.
+   on how the run ended, the fault, the final stack, the kernel cost and the
+   whole world.
 3. The other two must agree with them as well, with one exception. An executor
    that stopped at its own stated limit, `call-depth-exceeded` at 256 frames or
    its budget of 1,000,000 steps, has not disagreed when the reference and the
@@ -60,6 +60,14 @@ answer limit. Both kept roadmap row R2 open (`todo.scripted-world-limits`).
   reference does not charge. It was read from the trace. So a fault after the
   4,096th step can be judged, where it was a tool failure.
 
+- Past a limit less is checked. The production executor's total cost, its step
+  count and the subcode of a fault are compared with nothing, since the
+  reference reports none of them. The target semantics, of which the compiler
+  theorem speaks, gives no verdict on the result. No step is compared.
+  `todo.production-checks-past-limits` is about the first two.
+- Plain `firth test` no longer sees two executors that differ at a step and end
+  alike. `--trace` does, within the limits.
+
 ## Alternatives rejected
 
 - Asking the limited executors only when the production executor reports few
@@ -72,5 +80,7 @@ answer limit. Both kept roadmap row R2 open (`todo.scripted-world-limits`).
 
 ## Approval
 
-Proposed under the delegation of `dec.real-software-direction`; the coordinator
-approves it in the review of the pull request that adds it.
+Approved by the coordinator (session
+https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K) on 23 December 2026,
+under the delegation of `dec.real-software-direction`. The independent review of
+the pull request that adds it judged it sound.

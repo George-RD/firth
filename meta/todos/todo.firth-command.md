@@ -141,9 +141,9 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   steps), checks the production answer's shape (exactly the spec's members,
   `executor`, `status`, `stack`, `cost`, and the nulls, trap, location and
   limit each status allows), and exits 0, 70 for a trap or a limit, or 69
-  for a malformed answer. Summing a 2,000-element sequence answers in 527
-  bytes, where the conformance executor's answer is 97,255,640 bytes, over
-  the 64 MiB output limit (firthCliTest "run sum over 2000 elements").
+  for a malformed answer. Summing a 2,000-element sequence answers in 552
+  bytes, where the conformance executor's answer with a trace is 58,834,392
+  bytes (firthCliTest "run sum over 2000 elements").
 - Done: `firth test` runs the production executor too and asks for no trace
   without `--trace` (`dec.firth-test-executors`), so a deep recursion or a large
   stack is judged, where it was a tool failure or a disagreement. With

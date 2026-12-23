@@ -464,20 +464,36 @@ private def executors (counter : IO.Ref Nat) : IO Unit := do
     "ok    deep 255: [255] (kernel cost 2813, trace unsupported-quotation-values)",
     "FAIL  deep 256: --trace compares every step, and the conformance executor and the target semantics stopped at their limit of 256 frames; without --trace the reference and the production executor judge this case",
     "2 cases: 1 passed, 1 failed, 0 disagreed, 0 tool failures"] ["--trace"]
-  -- A VM one of whose executors is wrong, on a case within the limits and on
-  -- one past them, where the conformance executor's answer cannot show it.
-  for (name, production, sed, item) in [
-      ("a production stack", true, "s/\"value\":255}/\"value\":254}/", deep 255 255),
-      ("a conformance stack", false, "s/\"value\":255}/\"value\":254}/", deep 255 255),
-      ("a production stack past the limit", true, "s/\"value\":300}/\"value\":299}/", deep 300 300),
-      ("a production cost past the limit", true, "s/\"kernel\":3308}/\"kernel\":3309}/", deep 300 300),
-      ("a conformance stop with a frame too few", false, "s/\"frames\":\\[{\"word\"[^}]*},/\"frames\":[/", deep 300 300),
-      ("a conformance stop with another stack", false, "s/\"value\":44}/\"value\":46}/", deep 300 300)] do
+  run "test --trace with a budget over 1000000" (counted "1000000" "[7]" 3000000) 0 [
+    "ok    1000000: [7] (kernel cost 1000000, trace unsupported-quotation-values)",
+    "1 case: 1 passed, 0 failed, 0 disagreed, 0 tool failures"] ["--trace"]
+  -- A VM one of whose executors is wrong, on cases within the limits and on
+  -- ones past them, where the conformance executor's answer cannot show it.
+  let fault := "{\"name\": \"deep-fault 3\", \"entry\": \"deep-fault\", \"stack\": [3], \"expect_trap\": \"primitive-fault\"}"
+  let lines := "{\"name\": \"deep lines\", \"entry\": \"main\", \"world\": {\"stdin\": \"a\\nb\\n\"}, \"expect_world\": {\"stdout\": \"b\\na\\n\", \"stdin_rest\": \"\"}}"
+  for (name, production, sed, item, status, shown) in [
+      ("a production stack", true, "s/\"value\":255}/\"value\":254}/", deep 255 255, 67, ": the final stack differs: conformance executor "),
+      ("a production fault", true, "s/\"primitive-fault\"/\"stack-fault\"/", fault, 67, ": the fault differs: conformance executor "),
+      ("a production subcode", true, "s/\"trap_subcode\":\"\"/\"trap_subcode\":\"other\"/", fault, 67, ": the fault's subcode differs: conformance executor "),
+      ("a production total cost", true, "s/\"total\":/\"total\":1/", deep 255 255, 67, ": the cost differs: conformance executor "),
+      ("a production world", true, "s/\"stderr\":\"\"/\"stderr\":\"x\"/", lines, 67, ": the world differs: conformance executor "),
+      ("a production world's form", true, "s/{\"states\"/{\"state\"/", lines, 69, "vm-run (production): the `world_observation` is not an object holding a `states` array"),
+      ("a faulting charge above the cost", true, "s/\"fault_kernel_cost\":1/\"fault_kernel_cost\":36/", fault, 69, "`fault_kernel_cost` must be a part of the kernel cost for a trap, and null otherwise"),
+      ("a faulting charge without a fault", true, "s/\"fault_kernel_cost\":null/\"fault_kernel_cost\":0/", deep 255 255, 69, "`fault_kernel_cost` must be a part of the kernel cost for a trap, and null otherwise"),
+      ("a conformance stack", false, "s/\"value\":255}/\"value\":254}/", deep 255 255, 67, ""),
+      ("a conformance answer without frames", false, "s/\"frames\":\\[\\],//", deep 255 255, 69, "vm-run: the answer has no `frames` array"),
+      ("a trace that was not asked for", false, "s/\"trace\":null/\"trace\":[]/", deep 255 255, 69, "vm-run: the answer has a `trace`, and none was asked for"),
+      ("a production stack past the limit", true, "s/\"value\":300}/\"value\":299}/", deep 300 300, 67, ""),
+      ("a production cost past the limit", true, "s/\"kernel\":3308}/\"kernel\":3309}/", deep 300 300, 67, ""),
+      ("a conformance stop with a frame too few", false, "s/\"frames\":\\[{\"word\"[^}]*},/\"frames\":[/", deep 300 300, 67, ""),
+      ("a conformance stop with another stack", false, "s/\"value\":44}/\"value\":46}/", deep 300 300, 67, "")] do
     let vm ← editing "executor" production sed
     IO.FS.writeFile cases ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", " ++
       "\"source\": \"../../src/agent/cli-fixtures/executors.firth\", \"cases\": [" ++ item ++ "]}")
-    let ran ← expectRun counter s!"test with {name} changed" ["test", cases.toString, "--vm", vm.toString] 67
-    expectThat counter s!"test with {name} changed is a disagreement" (ran.stdout.startsWith "DIFF  deep") ran.stdout
+    let ran ← expectRun counter s!"test with {name} changed" ["test", cases.toString, "--vm", vm.toString] status
+    let kind := if status == 67 then "DIFF  deep" else "ERROR deep"
+    expectThat counter s!"test with {name} changed is reported as that"
+      (ran.stdout.startsWith kind && (shown.isEmpty || (ran.stdout.splitOn shown).length == 2)) ran.stdout
   -- `decide` on what the four answered, and on each answer changed.
   let loaded ← Pipeline.load "src/agent/cli-fixtures/executors.firth" none
   let elaboration ← Pipeline.elaborate loaded "unit"
@@ -496,6 +512,21 @@ private def executors (counter : IO.Ref Nat) : IO Unit := do
     | [] => observation
   let disagrees (name : String) (v t p r : Json) (fuel : Nat) : IO Unit :=
     expectThat counter s!"decide: {name} is a disagreement" (decide v t p r "unit" fuel matches .disagreed _)
+  -- Within the limits the production answer is compared with the conformance
+  -- one, and the target's must say how many frames it held.
+  let (v, t, p, r) ← observe "deep-fault" [(3 : Json)] defaultFuel
+  expectThat counter "decide: another status of the production executor is a disagreement"
+    (match decide v t (set ["status"] (.str "success") p) r "unit" defaultFuel with
+     | .disagreed message => (message.splitOn "the status differs: conformance executor ").length == 2
+     | _ => false)
+  Pipeline.expectRun "target-run" t
+  let without ← (Pipeline.expectRun "target-run" (match t with
+    | .obj members => .obj (members.erase "live_frames")
+    | other => other)).toBaseIO
+  expectThat counter "a target answer without `live_frames` is refused"
+    (match without with
+     | .error error => ((toString error).splitOn "target-run: the answer has no `live_frames`").length == 2
+     | .ok () => false)
   let (v, t, p, r) ← observe "deep" [(300 : Json)] defaultFuel
   expectThat counter "decide: past 256 frames the other two decide"
     (match decide v t p r "unit" defaultFuel with
@@ -832,7 +863,7 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
     let _ ← expectRun counter s!"run on a planted VM answer ({name})" ["run", "examples/mvp/double.firth",
       "--entry", "main", "--stack", "[21]", "--vm", vm.toString] 69 (stdout := some "") (stderr := some message)
   -- Text. The expected results in `text.cases.json` are written by hand.
-  let _ ← expectRun counter "test the Text cases" ["test", "src/agent/cli-fixtures/text.cases.json"] 0
+  let _ ← expectRun counter "test the Text cases" ["test", "--trace", "src/agent/cli-fixtures/text.cases.json"] 0
   let text := "src/agent/cli-fixtures/text.firth"
   let _ ← expectRun counter "run with Text bytes that are UTF-8: printed as a string" ["run", text,
     "--entry", "same", "--stack", "[{\"bytes\": [104, 105]}]"] 0 (stdout := some "[\"hi\"]\n")
@@ -1660,7 +1691,7 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
     (ran.status == 65 && ran.stdout == "0\nimage is 1048577 bytes\n") s!"{ran.status} {ran.stdout}"
   -- Scripted worlds.
   for name in ["echo", "line-count", "copy", "wc", "cat-list", "underline"] do
-    let _ ← expectRun counter s!"test examples/io/{name}" ["test", s!"examples/io/{name}.firth"] 0
+    let _ ← expectRun counter s!"test examples/io/{name}" ["test", "--trace", s!"examples/io/{name}.firth"] 0
   let planted ← expectRun counter "test planted worlds" ["test", "src/agent/cli-fixtures/world-planted.cases.json"] 66
   for line in [
       "ok    copies: stdout \"\", status 0 (kernel cost 48)",
@@ -1760,7 +1791,7 @@ library with one word changed (which must change what is compiled), wrong names
 of library files, a relative path to one, and libraries that are not there. -/
 private def standardLibrary (counter : IO.Ref Nat) : IO Unit := do
   let root ← checkoutRoot
-  let _ ← expectRun counter "test stdlib/decimal" ["test", "stdlib/decimal.firth"] 0
+  let _ ← expectRun counter "test stdlib/decimal" ["test", "--trace", "stdlib/decimal.firth"] 0
   -- A warning in the library would be counted for every program that imports it.
   let _ ← expectRun counter "check stdlib/decimal" ["check", "stdlib/decimal.firth"] 0
     (stdout := some "stdlib/decimal.firth: ok (7 words checked and compiled, 0 warnings)\n")
@@ -1776,8 +1807,8 @@ private def standardLibrary (counter : IO.Ref Nat) : IO Unit := do
     ("{\"schema\":\"firth.cases.v1\",\"source\":\"total.firth\",\"cases\":[{\"name\":\"total\",\"entry\":\"main\",\"world\":{},\"expect_world\":{\"stdout\":\"" ++ out ++ "\\n\"}}]}")
   cases "total.cases.json" "42"
   cases "planted.cases.json" "43"
-  let ran ← shell away "cd \"$2\" && \"$1\" test total.firth"
-  expectThat counter "library: the three executors agree on a program outside the checkout"
+  let ran ← shell away "cd \"$2\" && \"$1\" test --trace total.firth"
+  expectThat counter "library: the executors agree step by step on a program outside the checkout"
     (ran.status == 0 && ran.stdout.startsWith "ok    total: stdout \"42\\n\"") s!"{ran.status}\n{ran.stdout}{ran.stderr}"
   let ran ← shell away "cd \"$2\" && \"$1\" test planted.cases.json"
   expectThat counter "library: a planted wrong output fails" (ran.status == 66) s!"{ran.status}\n{ran.stdout}{ran.stderr}"
@@ -2685,7 +2716,7 @@ private def longRuns (counter : IO.Ref Nat) : IO Unit := do
     ("{\"schema\": \"firth.cases.v1\", \"source\": \"firth-cli-test-long-body.firth\", " ++
       "\"cases\": [{\"name\": \"long\", \"entry\": \"main\", \"stack\": [], \"expect\": [5]}]}\n")
   expectWithinMemory counter "firth test of 8000 steps through a body of 4000 instructions"
-    (build / "bin" / "firth").toString #["test", (base.addExtension "cases.json").toString] 400
+    (build / "bin" / "firth").toString #["test", "--trace", (base.addExtension "cases.json").toString] 400
   let text := String.join ((List.range 10000).map fun i =>
     let digits := toString (i + 1)
     "line ".pushn '0' (5 - digits.length) ++ digits ++ " of 10000\n")
@@ -2699,7 +2730,7 @@ private def longRuns (counter : IO.Ref Nat) : IO Unit := do
       ("world", Json.mkObj [("stdin", .str text)]),
       ("expect_world", Json.mkObj [("stdout", .str text), ("stdin_rest", .str "")])]])]).compress
   expectWithinMemory counter "firth test of a program that writes 10,000 lines"
-    (build / "bin" / "firth").toString #["test", cases.toString] 400 (some 15000)
+    (build / "bin" / "firth").toString #["test", "--trace", cases.toString] 400 (some 15000)
 
 def main (args : List String) : IO UInt32 := do
   if let ["reference-run", kind] := args then return ← referenceRun (kind == "quotation")

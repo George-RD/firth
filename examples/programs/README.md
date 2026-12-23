@@ -54,7 +54,9 @@ loop is bounded by the step budget (100,000 steps per run by default, up to
 91,000 kernel steps. Its trace comparison is `unsupported-quotation-values`
 (every loop runs `if` on quotation branches), so it does not exercise the
 `agreed-prefix` path, which the gate's unit tests cover.
-A recursive call followed by more work still nests and traps past 256 frames.
+A recursive call followed by more work still nests, one frame for each level.
+`firth run` and `firth test` go 2^20 frames deep; the conformance executor, which
+`mvp_agent_gate.py` uses, traps past 256.
 
 ## Locals
 

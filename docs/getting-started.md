@@ -259,8 +259,8 @@ one), `source` (the source every case uses unless it names its own), `root`
 and `comment`. Paths are relative to the case file, never absolute.
 
 Each case has `entry`, `stack` (the starting stack, bottom to top), an
-optional `name`, `source` and `fuel` (default 100,000, at most 1,000,000),
-and exactly one expected outcome. A case without a `name` is named by its
+optional `name`, `source` and `fuel` (default 100,000, at most
+1,000,000,000), and exactly one expected outcome. A case without a `name` is named by its
 source path, entry and printed stack (or `world`), at most 256 characters of
 each, with its index added when that name is already
 taken, by another case's `name` or by an earlier unnamed case; a `name`
@@ -294,8 +294,8 @@ too.
 Every case that compiles runs on four executors: the VM's production executor,
 which `firth run` uses, the Lean reference interpreter, the VM's conformance
 executor and the Lean model of the target semantics. They must agree on the
-status, the fault, the final stack, the cost and, for a program, everything it
-left. The last two stop at 256 calls inside one another (tail calls do not
+status, the fault, the final stack, the kernel cost and, for a program,
+everything it left. The last two stop at 256 calls inside one another (tail calls do not
 count) and at 1,000,000 steps. A case that they stopped at such a limit is
 decided by the first two; its `ok` line ends with `(reference and production
 executor agree; conformance executor and target semantics stopped at their
@@ -476,7 +476,7 @@ swaps in after that check is beyond what `firth` guards against.
 `run` uses the VM's production executor, which records no trace, so its answer
 does not grow with the number of steps; it still holds the final stack,
 which can be large (summing a 2,000-element sequence, 64,023 steps, gives an
-answer of 527 bytes). `--fuel` is its step limit: an integer (digits only)
+answer of 552 bytes). `--fuel` is its step limit: an integer (digits only)
 from 0 to 1,000,000, default 100,000, so a run on a stack is bounded in steps. A program has no
 step limit unless `--fuel` gives one ("Programs with input and output"). The
 production executor also stops a run at 2^20 frames or 2^22 stack values.
@@ -489,7 +489,9 @@ its step budget; the conformance executor and the target semantics get at most
 1,000,000 of it. With `--trace` an answer holds up to 4096 trace
 events, each with the whole stack and the frames, so it grows with the
 steps times the size of the stack: for the same 2,000-element sum it is
-97,255,640 bytes (93 MiB), over the 64 MiB limit, a tool failure (69). In both, the VM refuses a request over 1 MiB, a body over
+58,834,392 bytes, and for `tri` in `src/agent/cli-fixtures/limits.firth` on
+`[255]`, which holds a frame for each level, it is over the 64 MiB limit, a tool
+failure (69). In both, the VM refuses a request over 1 MiB, a body over
 4096 instructions and more than 4096 words, and a starting stack holds at
 most 4096 values: `firth` refuses a longer `--stack` (64), and a case file
 with a longer case `stack` is malformed (64). In `test --trace`, each host records
