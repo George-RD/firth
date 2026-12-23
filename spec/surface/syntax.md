@@ -230,7 +230,9 @@ themselves, `/` is written `!`, the `std:` at the start `std!!`, `.` `?d`, `_`
 after its mark: `Pair..lib!math.first`, and `Seq (Pair)` is
 `Seq(@Pair..lib!math)`. The root of a program has no marks on its names when it
 exports nothing and is no library file, except for a private word or type with
-a key that a file it does not import exports: there `..!` follows it. A message
+a key that a file it does not import exports: there `..!` follows it. So it does
+after a type when such a file exports the key of one of its operations, as a
+word `Item.x` is for `record Item { x:Int }`. A message
 writes a private name as its file does, with `@` and the path when it is
 another file's.
 

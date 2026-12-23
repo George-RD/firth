@@ -110,8 +110,8 @@ seq.try-fold ( xs:Seq T acc:U f:[ acc:U x:T place:Int -- r:Result U E ] -- r:Res
 seq.map ( xs:Seq T f:[ x:T -- y:U ] -- ys:Seq U )
 seq.filter ( xs:Seq T keep:[ x:T -- r:Bool ] -- ys:Seq T )
 seq.find ( xs:Seq T wanted:[ x:T -- r:Bool ] -- o:Option T )
-seq.any? ( xs:Seq T test:[ x:T -- r:Bool ] -- r:Bool )
-seq.all? ( xs:Seq T test:[ x:T -- r:Bool ] -- r:Bool )
+seq.any? ( xs:Seq T test:[ x:T -- r:Bool ] -- r:Bool )   \ false for an empty xs
+seq.all? ( xs:Seq T test:[ x:T -- r:Bool ] -- r:Bool )   \ true for an empty xs
 seq.range ( start:Int stop:Int -- ns:Seq Int )   \ without stop
 seq.take ( xs:Seq T n:Int -- ys:Seq T )   \ the first n, or all
 seq.skip ( xs:Seq T n:Int -- ys:Seq T )   \ without the first n
@@ -169,7 +169,7 @@ record Entry K V { key:K value:V }     \ and the type Map K V; Map.empty is an e
 map.get ( m:Map Text V key:Text -- value:Option V )
 map.has? ( m:Map Text V key:Text -- r:Bool )
 map.put ( m:Map Text V key:Text value:V -- m:Map Text V )   \ adds or replaces
-map.update ( m:Map Text V key:Text absent:V change:[ v:V -- v:V ] -- m:Map Text V )   \ changes the value, or absent for a new key
+map.update ( m:Map Text V key:Text absent:V change:[ v:V -- v:V ] -- m:Map Text V )   \ change runs on the value, or on absent for a new key
 map.remove ( m:Map Text V key:Text -- m:Map Text V )
 map.get-by ( m:Map K V key:K before:[ a:K b:K -- r:Bool ] -- value:Option V )   \ the -by words are for keys of any type
 map.put-by ( m:Map K V key:K value:V before:[ a:K b:K -- r:Bool ] -- m:Map K V )

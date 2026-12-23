@@ -262,9 +262,10 @@ jobs:
           if-no-files-found: ignore
 
   tools:
-    # Its own job: the cases of calc and json, run with `--trace`, would lengthen
-    # the language job by minutes. The name still says three executors, since a
-    # required check may go by it.
+    # Its own job: the cases of the tools take minutes, which would lengthen the
+    # language job. `firth test` compares four executors, and `--trace` adds a
+    # comparison of the reference interpreter with the VM's conformance executor
+    # step by step. The name still says three, since a required check may go by it.
     name: Example tools on the three executors
     runs-on: ubuntu-24.04
     timeout-minutes: 35

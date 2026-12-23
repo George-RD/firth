@@ -58,6 +58,7 @@ vocab seq {
           error [ Result.error ] } ]
       [ acc Result.ok ] if };
 
+  \ What `f` leaves for each element, in the same order.
   : map
     (forall ρ T U; ρ xs:Seq T f:[ x:T -- y:U ] -- ρ ys:Seq U)
     locals { xs f } { xs prim seq.empty [ f call prim seq.push ] fold };
@@ -77,10 +78,12 @@ vocab seq {
       { i xs prim seq.len prim <
         [ xs i prim seq.at Option.some ] [ Option.none ] if } };
 
+  \ Whether `test` leaves true for some element; false when there is none.
   : any?
     (forall ρ T; ρ xs:Seq T test:[ x:T -- r:Bool ] -- ρ r:Bool)
     locals { xs test } { xs 0 test index-from xs prim seq.len prim < };
 
+  \ Whether `test` leaves true for every element; true when there is none.
   : all?
     (forall ρ T; ρ xs:Seq T test:[ x:T -- r:Bool ] -- ρ r:Bool)
     locals { xs test } { xs [ test call prim not ] any? prim not };
@@ -124,6 +127,7 @@ vocab seq {
     { n 0 prim < [ 0 ]
       [ n xs prim seq.len prim < [ n ] [ xs prim seq.len ] if ] if };
 
+  \ The elements in the opposite order.
   : reverse
     (forall ρ T; ρ xs:Seq T -- ρ ys:Seq T)
     locals { xs } { prim seq.empty xs xs prim seq.len push-back-from };
