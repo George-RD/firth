@@ -42,9 +42,10 @@ themselves would be shorter, and `firth run` and `firth test` would run them. Bu
 two of the four executors of `firth test` stop at 256 calls inside one another.
 The deepest cases would be judged by the other two alone, and would fail with
 `--trace`, which CI uses. As it is, all four judge the output, status and cost of
-every case. With `--trace` the three that keep a trace must also agree on the
-charge of each of the first 4,096 steps. Their stacks at each step are not
-compared, because the program keeps quotations on them.
+every case. With `--trace` the reference interpreter and the VM's conformance
+executor must also agree on the charge of each of the first 4,096 steps. Their
+stacks at each step are not compared, because the program keeps quotations on
+them.
 
 ## Measured times
 
