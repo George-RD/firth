@@ -566,9 +566,12 @@ def read(path: Path):
 
 def failed_and_alone(here: Path, log: dict | None) -> bool:
     """Whether the first answer failed and nothing shows a second round: neither the log,
-    which is kept only once a round is over, nor an answer, solutions or results of it."""
-    first = read(here / "results-1.json")
+    which is kept only once a round is over, nor an answer, solutions or results of it, nor
+    a second hand-back or a written second answer in the transcript."""
+    first, transcript = read(here / "results-1.json"), read(here / "transcript.json") or {}
+    handed = sum(c.get("tool") == "SubagentHandback" for c in transcript.get("tool_calls", []))
     return bool(log and len(log["rounds"]) == 1 and first and not first["passed"]
+                and handed < 2 and "answer-2.md" not in transcript.get("answer_writes", {})
                 and not any((here / name).exists() for name in ("answer-2.md", "solutions-2.json", "results-2.json")))
 
 
@@ -593,11 +596,11 @@ def undelivered(here: Path, log: dict) -> bool:
 
 def lost(here: Path, log: dict | None) -> int | None:
     """The round in which the author's container was lost, by `lost.json`: when the round
-    was `started`, when the loss was `seen` and the tool's `answer`. A container counts as
-    lost only if its author had not handed back in that round, so no finished sample can be
-    dropped with the file. In round 1 it must be the only file of the sample. In round 2 the
-    files of a failed first answer are there, and nothing shows a second round. Any other
-    file is refused."""
+    was `started`, when the loss was `seen` and the tool's `answer`. It counts as
+    lost only if nothing kept shows that the author's round was over. This sees only what
+    was kept: an author that handed back just before the loss counts as lost too. In round 1
+    the file must be the only one of the sample. In round 2 the files of a failed first
+    answer are there, and nothing shows a second round. Any other file is refused."""
     if not (here / "lost.json").is_file():
         return None
     try:

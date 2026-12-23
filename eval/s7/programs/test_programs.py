@@ -771,16 +771,27 @@ def analysis(tmp: Path) -> None:
         refused_for(f"a container lost after a second round that {ending}, {'with' if complete else 'without'} a program",
                     "lost.json needs", run)
     log.write_text(json.dumps(alone))
-    for name, data in (("answer-2.md", "x"), ("solutions-2.json", {}), ("results-2.json", {"passed": True, "refused": False})):
+    told_ = (kept / "r8-005/transcript.json").read_text()
+    calls, hand = json.loads(told_), {"tool": "SubagentHandback"}
+    for what, name, data in (
+            ("answer-2.md", "answer-2.md", "x"), ("solutions-2.json", "solutions-2.json", {}),
+            ("results-2.json", "results-2.json", {"passed": True, "refused": False}),
+            ("a transcript with two hand-backs", "transcript.json", {**calls, "tool_calls": [*calls["tool_calls"], hand, hand]}),
+            ("a transcript with one hand-back and a second answer", "transcript.json", {
+                **calls, "tool_calls": [*calls["tool_calls"], hand], "answer_writes": {"answer-2.md": 1}})):
         (kept / "r8-005" / name).write_text(json.dumps(data))
-        refused_for(f"a container lost beside {name}", "lost.json needs", run)
+        refused_for(f"a container lost beside {what}", "lost.json needs", run)
         gone.rename(kept / "aside.json")
         unsent = kept / "r8-005/undelivered-2.json"
         unsent.write_text(json.dumps([{"at": said_[k], "answer": "x"} for k in ("started", "seen")]))
-        refused_for(f"undelivered feedback beside {name}", "undelivered-2.json needs", run)
+        refused_for(f"undelivered feedback beside {what}", "undelivered-2.json needs", run)
         unsent.unlink()
         (kept / "aside.json").rename(gone)
         (kept / "r8-005" / name).unlink()
+        (kept / "r8-005/transcript.json").write_text(told_)
+    (kept / "r8-005/transcript.json").write_text(json.dumps({**calls, "tool_calls": [*calls["tool_calls"], hand]}))
+    check("container lost in round 2 1" in run(), "a container lost in round 2 after one hand-back is a crash")
+    (kept / "r8-005/transcript.json").write_text(told_)
     changed_ = json.loads((kept / "r8-005/results-1.json").read_text())
     (kept / "r8-005/results-1.json").write_text(json.dumps({**changed_, "passed": True}))
     refused_for("a container lost after a first answer that passed", "lost.json needs", run)
