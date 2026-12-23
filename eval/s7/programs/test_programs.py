@@ -762,13 +762,19 @@ def analysis(tmp: Path) -> None:
     said_ = {"started": "2026-01-01T00:00:00Z", "seen": "2026-01-01T00:09:00Z", "answer": "The container is gone"}
     gone = kept / "r8-005/lost.json"
     gone.write_text(json.dumps(said_))
-    for rounds in (alone, {**alone, "rounds": [*alone["rounds"], {"ending": "stopped", "complete": False}]}):
-        log.write_text(json.dumps(rounds))
-        check("container lost in round 2 1" in run().split("firth:\n")[1].split("python:\n")[0],
-              "a container lost in round 2 is a crash of that round")
-    log.write_text(text)
-    refused_for("a container lost beside a complete second answer", "lost.json needs", run)
+    check("container lost in round 2 1" in run().split("firth:\n")[1].split("python:\n")[0],
+          "a container lost in round 2 is a crash of that round")
+    # Finished samples that the file must not drop: one whose second round is over, with an
+    # answer or without, and one that passed its second round while the log is of the first.
+    for ending, complete in (("handed back", True), ("handed back", False), ("stopped", False)):
+        log.write_text(json.dumps({**alone, "rounds": [*alone["rounds"], {"ending": ending, "complete": complete}]}))
+        refused_for(f"a container lost after a second round that {ending}, {'with' if complete else 'without'} a program",
+                    "lost.json needs", run)
     log.write_text(json.dumps(alone))
+    for name, data in (("answer-2.md", "x"), ("solutions-2.json", {}), ("results-2.json", {"passed": True, "refused": False})):
+        (kept / "r8-005" / name).write_text(json.dumps(data))
+        refused_for(f"a container lost beside {name}", "lost.json needs", run)
+        (kept / "r8-005" / name).unlink()
     changed_ = json.loads((kept / "r8-005/results-1.json").read_text())
     (kept / "r8-005/results-1.json").write_text(json.dumps({**changed_, "passed": True}))
     refused_for("a container lost after a first answer that passed", "lost.json needs", run)
@@ -779,6 +785,9 @@ def analysis(tmp: Path) -> None:
     (tmp / "plan.tsv").write_text(with_five + "r8-012\tt1\tpython\tm\ts2\tcrash\t\n")
     check("container lost in round 1 1" in run().split("python:\n")[1], "a container lost in round 1 is a crash, by language")
     for what, name, data in (("beside a log", "log.json", alone), ("beside an answer", "answer-1.md", "x"),
+                             ("beside feedback that was built", "repair-1.md", "x"),
+                             ("and seen when it started", "lost.json", {**said_, "seen": said_["started"]}),
+                             ("and seen before it started", "lost.json", {**said_, "seen": "2025-12-31T23:59:00Z"}),
                              ("without the tool's answer", "lost.json", {**said_, "answer": ""})):
         before_ = (here / name).read_text() if (here / name).is_file() else None
         (here / name).write_text(json.dumps(data))

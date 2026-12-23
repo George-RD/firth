@@ -586,24 +586,27 @@ def undelivered(here: Path, log: dict) -> bool:
 
 def lost(here: Path, log: dict | None) -> int | None:
     """The round in which the author's container was lost, by `lost.json`: when the round
-    was `started`, when the loss was `seen` and the tool's `answer`. In round 1 nothing of
-    the author may be there. In round 2 the files of a failed first answer are, and the log
-    shows no complete second one. Any other file is refused."""
+    was `started`, when the loss was `seen` and the tool's `answer`. A container counts as
+    lost only if its author had not handed back in that round, so no finished sample can be
+    dropped with the file. In round 1 it must be the only file of the sample. In round 2 the
+    files of a failed first answer are there, and nothing shows a second round: neither the
+    log, which is kept only once a round is over, nor an answer, solutions or results of it.
+    Any other file is refused."""
     if not (here / "lost.json").is_file():
         return None
-    first, own = read(here / "results-1.json"), ("transcript.json", "context-seen.json", "log.json", "answer-*.md",
-                                                 "solutions-*.json", "results-*.json")
+    first, second = read(here / "results-1.json"), ("answer-2.md", "solutions-2.json", "results-2.json")
     try:
         said = read(here / "lost.json")
         valid = datetime.fromisoformat(said["started"]) < datetime.fromisoformat(said["seen"]) and said["answer"].strip()
     except (KeyError, TypeError, ValueError, AttributeError):
         valid = False
-    if valid and not any(list(here.glob(name)) for name in own):
+    if valid and [p.name for p in here.iterdir()] == ["lost.json"]:
         return 1
-    if valid and log and first and not first["passed"] and not any(r["complete"] for r in log["rounds"][1:]):
+    if (valid and log and len(log["rounds"]) == 1 and first and not first["passed"]
+            and not any((here / name).exists() for name in second)):
         return 2
-    raise SystemExit(f"{here}: lost.json needs both times and the tool's answer, and no file of the author, or those "
-                     "of a failed first answer without a complete second one")
+    raise SystemExit(f"{here}: lost.json needs both times in order and the tool's answer, and beside it no other file, "
+                     "or those of a failed first answer and nothing of a second round")
 
 
 def derived(r: dict, here: Path, known: set[str]) -> tuple[str, str]:
