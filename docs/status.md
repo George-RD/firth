@@ -79,10 +79,13 @@ What works, and where to check it:
 ## Verification and its limits
 
 Lean mechanises the core kernel metatheory, including determinism, preservation
-and progress. Preservation and progress are proved for a typing judgement that is
-narrower than the specification's, so goal S1 is open again; its row in the
-[roadmap](roadmap.md) says how. No theorem connects the checker to that judgement
-either: that a word it accepts is well typed is tested, not proved
+and progress. Preservation and progress are proved for well-typed configurations
+as the specification states them (`spec_preservation` and `spec_progress` in
+`src/interpreter/Firth/SpecTyping.lean`); a primitive declared partial may stop a
+run. The [roadmap](roadmap.md) still has goal S1 as reopened: its row describes an
+earlier, narrower judgement, and is to be updated in its own PR
+(`todo.kernel-typing-row-instantiation`). No theorem connects the checker to the
+kernel's judgement: that a word it accepts is well typed is tested, not proved
 (`todo.kernel-checked-elaboration`). The program proofs above run over the reference
 interpreter, and `src/proofs/records.json` binds each one to the digests of
 the word bodies it covers.
