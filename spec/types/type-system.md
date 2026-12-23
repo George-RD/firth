@@ -346,7 +346,8 @@ apply : forall ρ T U; ρ T [ρ T -> ρ U]^linear -- ρ U
 The kernel has no such words. The elaborator checks the word once with each
 variable `T` rigid: it unifies only with itself, and so does its usage, except
 that a `T` may be used where a `many` value is needed (it is copied, dropped,
-captured by a branch of an `if`, or by a quotation declared `many`). Then `T`
+dropped by one branch of an `if` that the other uses it in, or captured by a
+quotation declared `many`). Then `T`
 is recorded as having to be `many`. The usage of each `^linear` quotation
 input is rigid too, and is `linear` for every rule of section 3
 (`dec.linear-quotation-parameters`).
@@ -425,7 +426,8 @@ fixpoint, and so does not depend on how many instances the type leads to.
 A type of data has at most 1024 parts, itself and each argument counted each
 time it is held, and arguments at most 32 deep. A part whose name has more than
 60 bytes counts once for each 60 begun, so that the name of an instance stays
-within the kernel's 65,536 bytes (`dec.declared-data`). A call that would make a larger
+within the kernel's 65,536 bytes (`dec.declared-data`). The mark of a private
+type is part of its name in this. A call that would make a larger
 one is refused (`firth.type.type-size`), inside a quotation too, and so are a
 stack effect and a declaration that name one. A generic word is refused itself
 when a type in it is too large whatever its variables stand for. When it is so
@@ -519,13 +521,14 @@ signature-provenance diagnostics are delegated to their own contracts.
 | `firth.linearity.type-argument-copied` | a call has `World` for a type variable of a word that copies or drops the value, itself or through another word |
 | `firth.type.polymorphic-recursion` | a generic word reaches itself again at a type that grows |
 | `firth.type.instance-limit` | a program needs more than 4096 instances |
+| `firth.internal.private-name` | two files of an accepted program define one name, or one calls a word another does not export, after private names have their marks: a defect of the elaborator |
 | `firth.internal.instance-recheck` | an instance, or a word that calls one, was refused although the word in the source was accepted: a defect of the elaborator |
 | `firth.type.branch-mismatch` | `if` branch effects differ |
 | `firth.type.match-not-variant` | the value a match is on is not of its variant, or is linear, or there is none |
 | `firth.type.match-arm-mismatch` | the arms of a match leave different stacks |
 | `firth.type.match-arm-input` | an operation of an arm needs a value where the stack has none at all, or arms in a quotation take different values |
-| `firth.linearity.match-arm-capture` | an arm uses a linear local from around the match |
-| `firth.linearity.match-arm-usage` | one arm copies or drops a linear value on the stack that another uses once |
+| `firth.linearity.branch-usage` | one branch of an `if` uses a linear local and the other does not |
+| `firth.linearity.match-arm-usage` | one arm copies, drops or leaves out a linear value, on the stack or in a local, that another uses once |
 | `firth.type.composite-usage` | a usage is written on a declared type or a sequence of one |
 | `firth.type.match-nesting` | quotations around and inside a match nest deeper than a word may have them |
 | `firth.type.type-size` | a type of data has more than 1024 parts or arguments more than 32 deep |

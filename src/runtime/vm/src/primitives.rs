@@ -93,6 +93,9 @@ fn position(index: i64) -> Result<usize, VmError> {
 /// including `end`. It is a primitive fault unless
 /// `0 <= start <= end <= length`.
 fn slice_run<T: Run>(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    if context.value_items()? {
+        return Ok(());
+    }
     let end = context.pop_int()?;
     let start = context.pop_int()?;
     let value = context.pop_run::<T>()?;
@@ -106,6 +109,9 @@ fn slice_run<T: Run>(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> 
 
 /// `text.concat` and `seq.concat[T]`: the upper value at the end of the lower.
 fn concat_runs<T: Run>(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    if context.value_items()? {
+        return Ok(());
+    }
     let right = context.pop_run::<T>()?;
     let left = context.pop_run::<T>()?;
     let mut joined = context.held_once(left, right.len())?;
@@ -116,6 +122,9 @@ fn concat_runs<T: Run>(context: &mut PrimitiveContext<'_>) -> Result<(), VmError
 /// `text.len` and `seq.len[T]`. A length past `i64` is a primitive fault, as
 /// the reference's is; no value the VM can hold has one.
 fn len_run<T: Run>(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    if context.value_items()? {
+        return Ok(());
+    }
     let length = context.pop_run::<T>()?.len();
     context.push_int(i64::try_from(length).map_err(|_| VmError::PrimitiveFault)?)
 }
@@ -127,6 +136,9 @@ fn only<T>(value: &mut Rc<T>) -> Result<&mut T, VmError> {
 
 /// The empty sequence of the element type its key names.
 fn seq_empty(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    if context.value_items()? {
+        return Ok(());
+    }
     let PrimKey::Seq(_, element) = &context.definition.key else {
         return Err(VmError::PrimitiveFault);
     };
@@ -137,6 +149,9 @@ fn seq_empty(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 /// The item at an index, shared with the sequence it is in. An index past the
 /// end is a primitive fault, never a default.
 fn seq_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    if context.value_items()? {
+        return Ok(());
+    }
     let index = context.pop_int()?;
     let items = context.pop_run::<ProdSeq>()?;
     let item = items.get(position(index)?).ok_or(VmError::PrimitiveFault)?;
@@ -146,6 +161,9 @@ fn seq_at(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 }
 
 fn seq_push(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    if context.value_items()? {
+        return Ok(());
+    }
     let item = context.pop_slot()?;
     let items = context.pop_run::<ProdSeq>()?;
     let mut items = context.held_once(items, 1)?;
@@ -156,6 +174,9 @@ fn seq_push(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 /// Replaces the item at an index, keeping the length. An index that is
 /// negative or past the end is a primitive fault, like `seq.at`.
 fn seq_set(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    if context.value_items()? {
+        return Ok(());
+    }
     let item = context.pop_slot()?;
     let index = context.pop_int()?;
     let items = context.pop_run::<ProdSeq>()?;
@@ -166,6 +187,9 @@ fn seq_set(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
 
 /// Whether two data values of one type are equal.
 fn data_eq(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+    if context.value_items()? {
+        return Ok(());
+    }
     let right = context.pop_slot()?;
     let left = context.pop_slot()?;
     context.push_bool(left.data_eq(&right))

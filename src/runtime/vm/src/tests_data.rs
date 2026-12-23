@@ -456,7 +456,7 @@ fn the_json_form_goes_both_ways() {
         let whole = parse_json(&whole).expect("JSON");
         assert_eq!(rendered_value(&value, &NO_TYPES), whole);
         assert_eq!(
-            adapter_operand_value(&whole, &NO_TYPES, "value").ok(),
+            adapter_operand_value(&whole, &NO_TYPES, "value", 0).ok(),
             Some(value)
         );
     }

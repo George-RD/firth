@@ -114,20 +114,19 @@ def body : Program :=
   .cons (.pick 1) <|
   .cons (.pick 1) <|
   .cons (.prim (.cmp .lt)) <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons (.quotation (.empty)) <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons (.quotation (.empty)) <|
-  .cons .compose <|
+  .cons (.quotation (
+    .cons .drop <|
+    .empty)) <|
+  .cons (.quotation (
+    .cons .swap <|
+    .cons .drop <|
+    .empty)) <|
   .cons .ifThenElse <|
   .empty
 
 /-- The image's `body_digest` for `core.min-int`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "21569208c251a39273c0926881bb147dfb3eeec70c131f670c8111dd47898bee"
+def bodyDigest : String := "547a141067db0d2e56bf3195a06276d2d817f9ae716a2a007fb77b3f85a333f8"
 
 /-- The erased word type the image records for `core.min-int`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"
@@ -141,20 +140,19 @@ def body : Program :=
   .cons (.pick 1) <|
   .cons (.pick 1) <|
   .cons (.prim (.cmp .lt)) <|
-  .cons .swap <|
-  .cons .quote <|
-  .cons (.quotation (.empty)) <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons (.quotation (.empty)) <|
-  .cons .compose <|
+  .cons (.quotation (
+    .cons .swap <|
+    .cons .drop <|
+    .empty)) <|
+  .cons (.quotation (
+    .cons .drop <|
+    .empty)) <|
   .cons .ifThenElse <|
   .empty
 
 /-- The image's `body_digest` for `core.max-int`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "383fb18c792fc081587d6730eae4fcccdf4c3682f0c3df4b943595ddbca37b81"
+def bodyDigest : String := "0dc93a480d6a4ca95ce0d2832f64035868ff9c6ca80031202c0d25e5df11cf4a"
 
 /-- The erased word type the image records for `core.max-int`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"

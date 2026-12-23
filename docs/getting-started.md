@@ -106,7 +106,8 @@ stdout, and exits 65 on a refusal: the checker's answer with its diagnostic
 envelopes (`status` `failure`, `diagnostics`), or the compiler's answer with
 its `compile_error` (`code`, `word`, `message`), or on success
 `{"command":"check","status":"success","warnings":[...],"words":[...]}`. This
-is not what `python3 tools/loop/firth_run.py check` prints, which is spaced
+names words as the text does (`helper@lib/math.firth` for another file's private
+word). It is not what `python3 tools/loop/firth_run.py check` prints, which is spaced
 JSON on success and, on a refusal, one `error` string on stderr holding the
 diagnostics' Python repr.
 
@@ -342,9 +343,9 @@ The `World` stays on the stack, below the values each primitive takes and
 returns, and is never named (`docs/firth-agent-guide.md` section 8.3 lists the
 eight `prim io.*` primitives). Naming it and using it inside a quotation run
 by `call` or `dip`, or an explicit `quote`, would also leave the program
-outside the compiler theorem (`todo.compiler-linear-captures`); an `if` branch
-or a recursive body takes it from the stack and is covered, unless it quotes
-it there. Run the program like any other command:
+outside the compiler theorem (`todo.compiler-linear-captures`); a branch
+written at its `if` captures nothing and is covered, unless it quotes the
+`World` itself. Run the program like any other command:
 
 ```sh
 echo hello | firth run examples/io/wc.firth
@@ -356,12 +357,32 @@ follows `--` as the arguments, and exits with the program's status. The
 program has this command's own standard input, output and error. There is no
 time limit, and no step limit unless `--fuel` gives one. If `firth` is killed,
 the program is killed with it. It has no `--stack`.
-Arguments are passed as UTF-8, so a byte in one that is not becomes U+FFFD.
+The program gets the exact bytes of each argument, UTF-8 or not. On a system
+without `/proc/self/cmdline` (Linux has it), `firth` cannot see the bytes of an
+argument that is not UTF-8, and refuses it, or one that holds U+FFFD, with
+status 64. Descriptors 3 to 6 are the command's own, so one you open there does
+not reach the program.
 When the program stops with a fault, what it wrote stays written, and one line
 on standard error names the fault and the compiled word and instruction where
 it happened, for example `firth: primitive-fault at main@4`. A write to a
 closed standard output is not a fault: the program stops with status 141 and no
 such line.
+
+`firth build` checks and compiles a program once and writes it to one file, and
+`firth run` runs that file without the source:
+
+```sh
+firth build examples/io/wc.firth -o wc.image
+echo hello | firth run wc.image
+```
+
+It starts faster than the source, since nothing is checked or compiled again.
+Without `-o` the file is `<name>.image` beside `<name>.firth`, and `--entry`
+names a program other than `main`. A build never replaces a file that is not a
+built program. The file runs only on a `firth-vm` with the same image format and
+primitives; another one refuses it (65), and it must be built again from its
+source. Its code is not checked against source when it runs, so run one only if
+you trust who made it.
 
 A case gives a program its input and states everything it must leave:
 
@@ -449,7 +470,7 @@ swaps in after that check is beyond what `firth` guards against.
 `run` and `test` use different executors of the VM, with different limits.
 `run` uses the production executor, which records no trace, so its answer
 does not grow with the number of steps; it still holds the final stack,
-which can be large (summing a 2,000-element sequence, 64,023 steps, gives an
+which can be large (summing a 2,000-element sequence, 34,013 steps, gives an
 answer of 527 bytes). `--fuel` is its step limit: an integer (digits only)
 from 0 to 1,000,000, default 100,000, so a run on a stack is bounded in steps. A program has no
 step limit unless `--fuel` gives one ("Programs with input and output"). The
@@ -461,9 +482,8 @@ step limit. `test` uses the conformance executor, whose answer records a
 trace: each case's `fuel` (same range and default) is its step budget, and
 call depth over 256 frames would be a fault there. Its answer holds up to 4096 trace
 events, each with the whole stack and the frames, so it grows with the
-steps times the size of the stack: for the same 2,000-element sum it is
-97,255,640 bytes (93 MiB), over the 64 MiB limit, so that run is a `firth run`, not a
-`firth test` case. In both, the VM refuses a request over 1 MiB, a body over
+steps times the size of the stack: the same sum over 3,000 elements passes the
+64 MiB limit, so that run is a `firth run`, not a `firth test` case. In both, the VM refuses a request over 1 MiB, a body over
 4096 instructions and more than 4096 words, and a starting stack holds at
 most 4096 values: `firth` refuses a longer `--stack` (64), and a case file
 with a longer case `stack` is malformed (64). In `test`, each host records
@@ -516,18 +536,18 @@ execution-trace equivalence.
 | External inputs and final results | Signed 64-bit integers, Booleans, a sequence of any data as a JSON array (`[1, 2]` is a `Seq Int`, `[true]` a `Seq Bool`; `[]` takes its type from the word's signature); a `Text` as a JSON string (its UTF-8 bytes), or as `{"bytes": [255, 0]}` for any bytes, which is required when they are not UTF-8. A `Text` result prints as a string when its bytes are UTF-8 and as `{"bytes": [...]}` otherwise. `firth run` and `firth test` also take a record as an object of its fields and a variant as `{"some": {"value": 7}}` or `{"none": {}}`; `firth_run.py` does not | `sequences.firth` cases, including `[[]]` for `sum` and `count`; `text.firth` cases (`slice`, `from-bytes` and `reverse` give `{"bytes": ...}` results); `test_firth_run.py` (`test_only_exact_portable_values_are_allowed_in_both_stacks`, `test_sequences_are_arrays_of_one_element_type`, `test_text_inputs_take_one_portable_form`, `test_text_results_print_as_strings_or_byte_lists`); `tests_text.rs` (`portable_text_is_a_string_when_utf8_and_a_byte_list_otherwise`); `test_mvp_agent_gate.py` (`test_input_values_distinguish_booleans_from_integers`, `test_input_integers_cover_the_signed_64_bit_range`) |
 | Source type name for integers | `Int`, signed; literals may be negative (`-3`) | `signed.firth` and `division.firth` cases |
 | Primitive operations | `prim +`, `prim -`, `prim *`, `prim div`, `prim mod` : `Int Int -- Int` (`div` and `mod` trap on a zero divisor); `prim <`, `prim <=`, `prim >`, `prim >=` : `Int Int -- Bool`; `prim =` : `T T -- Bool` for any type of data; `prim and`, `prim or` : `Bool Bool -- Bool`; `prim not` : `Bool -- Bool`; `prim seq.empty`, `.len`, `.at`, `.push`, `.set`, `.slice`, `.concat` on a sequence of any type, and `prim seq-int.empty`, `.len`, `.at`, `.push`, `.set` and the same for `seq-bool` (a length of 2^63 or more would trap, as an overflow does); `prim text.len`, `.at`, `.slice`, `.concat`, `.eq`, `.lt`, `.to-bytes`, `.from-bytes` (see `examples/programs/README.md`) | `division.firth`, `comparisons.firth`, `booleans.firth`, `sequences.firth`, `sort.firth` (`seq-int.set`) and `sieve.firth` (`seq-bool.empty`, `seq-bool.set`) cases, with `refused/bool-plus.firth`; `tail_calls.rs` (`a_zero_divisor_faults` for `div` and `mod`, `comparisons_order_every_pair_of_edge_integers`, `boolean_primitives_match_the_reference_definitions`); overflow cases in `check_language_examples.py`, and the overflow trap cases of `factorial.firth` (`fact` of 21), `signed.firth` and `division.firth`, whose stacks at the trap `FirthCliTest.lean` states by hand |
-| Sequences | `Seq T` for any type of data `T`; a `Seq Int` or `Seq Bool` may be written `{ 1 2 3 }` or `{ true false }`, and any other is built with `prim seq.push`; a negative or out-of-range `at` or `set` index traps with `primitive-fault` on both hosts | `generic.firth` (`lengths`, `all-bytes`, `filled`), `orders.firth` and `sheet.firth` cases; `sequences.firth` trap cases (`element` and `third` for `Seq Int`, `flag` and `clear-flag` for `Seq Bool`), `signed.firth` trap cases, `sort.firth` `replace` trap cases; `tests_fixtures.rs` (`sequence_indexes_past_the_end_fault_at_every_magnitude`, `set_outside_the_sequence_faults_at_every_magnitude`) |
+| Sequences | `Seq T` for any type of data `T`; literals of one type are written `{ 1 2 3 }`, `{ "a" "b" }` or `{ { 1 } { } }`, and any other sequence is built with `prim seq.push`; a negative or out-of-range `at` or `set` index traps with `primitive-fault` on both hosts | `sequence-literals.firth` cases (`colours`, `colour`, `board`, `vowels`), `refused/mixed-sequence.firth` and `refused/empty-sequence.firth`; `generic.firth` (`lengths`, `all-bytes`, `filled`), `orders.firth` and `sheet.firth` cases; `sequences.firth` trap cases (`element` and `third` for `Seq Int`, `flag` and `clear-flag` for `Seq Bool`), `signed.firth` trap cases, `sort.firth` `replace` trap cases; `tests_fixtures.rs` (`sequence_indexes_past_the_end_fault_at_every_magnitude`, `set_outside_the_sequence_faults_at_every_magnitude`) |
 | Definitions | Explicit stack effects, multiple words, qualified vocabulary names, recursion with finite fuel | `factorial.firth` and `fib.firth` cases; `qualified-call.firth` in `check_language_examples.py`; `refused/if-branch-shape.firth`, `refused/reserved-type-name.firth`; the `fuel-exhausted` case in `check_language_examples.py` |
-| Composition | Core stack operations, quotations, `call`, `if`, named locals (a block takes its values off the stack; a local may be used any number of times, inside `if` branches, inside quotations and inside nested blocks. A local can't be used after running a quotation whose stack effect is unknown there, such as `[ call ]`, or one chosen by an `if` whose branches leave quotations of different effects; that is refused with `firth.elaboration.untracked-local`); matching checked effects are required | `locals.firth`, `quotations.firth` and `nested-loop.firth` cases; `refused/call-unknown-effect.firth`, `refused/dip-unknown-effect.firth`, `refused/nested-quotation-result.firth` |
-| Quotations as inputs and outputs of words | Declared in the stack effect, `f:[ x:Int -- y:Int ]`, over the source types and the word's type variables. A body may run one with other values and locals on the stack. A `^linear` quotation input is used exactly once and takes any quotation | `callbacks.firth` cases; `refused/callback-arity.firth`, `refused/callback-stack-below.firth`, `refused/callback-linear-twice.firth`, `refused/callback-row-not-written.firth`; `FirthQuotationTest.lean`; `check_locals_erasure.py --callbacks` |
-| Records and variants | `record R { f:T }`, `variant V { c:T d }`, with type parameters (`Option T`) and recursion; `R.pack`, `R.unpack`, `R.f`, `R.set-f`, `V.c`, `V.is-c`, and `V match { c { x } [ ... ] d [ ... ] }` with an arm for every case. Exported with `export R;`. `firth run` and `firth test` read and print a value by field and case name (`{"f": 1}`, `{"c": {"value": 1}}`); `tools/loop/firth_run.py` refuses one. A field holds data, not a quotation or the `World` | `results.firth`, `orders.firth`, `sheet.firth`, `expression.firth`, `trees.firth` and `data-quotations.firth` cases, and those of `data.cases.json` by `firth test`; `refused/match-missing-case.firth`, `refused/unknown-field.firth`; `FirthDataTest.lean` |
+| Composition | Core stack operations, quotations, `call`, `if`, named locals (a block takes its values off the stack; a local may be used any number of times, inside `if` branches, inside quotations and inside nested blocks. A local can't be used after running a quotation whose stack effect is unknown there, such as `[ call ]`, or one chosen by an `if` whose branches leave quotations of different effects; that is refused with `firth.elaboration.untracked-local`); matching checked effects are required | `locals.firth`, `quotations.firth` and `nested-loop.firth` cases; `refused/call-unknown-effect.firth`, `refused/dip-unknown-effect.firth`, `refused/nested-quotation-result.firth`; `check_locals_erasure.py --branches` |
+| Quotations as inputs and outputs of words | Declared in the stack effect, `f:[ x:Int -- y:Int ]`, over the source types and the word's type variables. A body may run one with other values and locals on the stack. A `^linear` quotation input is used exactly once on every path and takes any quotation | `callbacks.firth` and `linear-locals.firth` cases; `refused/linear-one-branch.firth`; `refused/callback-arity.firth`, `refused/callback-stack-below.firth`, `refused/callback-linear-twice.firth`, `refused/callback-row-not-written.firth`; `FirthQuotationTest.lean`; `check_locals_erasure.py --callbacks` |
+| Records and variants | `record R { f:T }`, `variant V { c:T d }`, with type parameters (`Option T`) and recursion; `R.pack`, `R.unpack`, `R.f`, `R.set-f`, `R.update-f` (with a quotation from the old value to the new), `V.c`, `V.is-c`, and `V match { c { x } [ ... ] d [ ... ] }` with an arm for every case. Exported with `export R;`. `firth run` and `firth test` read and print a value by field and case name (`{"f": 1}`, `{"c": {"value": 1}}`); `tools/loop/firth_run.py` refuses one. A field holds data, not a quotation or the `World` | `results.firth`, `orders.firth`, `sheet.firth`, `expression.firth`, `trees.firth` and `data-quotations.firth` cases, and those of `data.cases.json` by `firth test`, with `updates.firth` for `R.update-f`; `refused/update-type.firth`, `refused/update-clash.firth`, `refused/match-missing-case.firth`, `refused/unknown-field.firth`; `FirthDataTest.lean` |
 | Words over any type | Type variables in the `forall`, `(forall ρ T U; ...)`, chosen at each call from the values given; one compiled word for each choice a program uses. A type variable stands for a type of data or for `World` | `generic.firth` cases, whose `map`, `fold` and `filter` come from `generic-seqs.firth`; the ten `refused/generic-*.firth`; `FirthGenericTest.lean` |
 | Quotations as external inputs/results | Explicitly rejected; returned bodies and captures do not yet have a shared comparison format | `test_portable_observations.py` (`test_quotation_results_are_explicitly_unsupported`); a quotation-shaped input in `test_firth_run.py` |
 | Text and characters | `Text`, a sequence of bytes, written `"héllo"` (its UTF-8 bytes, six here; escapes `\\ \" \n \r \t`). `prim text.at` reads a byte, 0 to 255; `text.at` out of range, `text.slice` unless `0 <= start <= end <= length`, and `text.from-bytes` on an element outside 0 to 255 trap with `primitive-fault` on both hosts. `'a'` is the `Int` of its code point (97); only an ASCII character is one byte. Each text primitive costs one step, whatever the length | `text.firth` cases (each primitive, each fault, `count-spaces`, `reverse`), `text-literal.firth`, `char-literal.firth`, `refused/text-plus.firth`; `tests_text.rs`; the text section of `FirthLogicTest.lean` and the text examples in `TargetSemanticsExamples.lean` |
 | Input and output | Standard input, output and error, arguments and whole files, through the linear `World` and the `prim io.*` primitives (see "Programs with input and output"). No network, directories, clock or appending to a file | `examples/io/*.cases.json`; `refused/drop-world.firth`, `refused/dup-world.firth`; `firthCliTest`; `FirthWorldTest.lean`; `tests_host_real.rs` and `tests/exec.rs` for real files and streams |
 | Source refinement annotations `{...}` | Rejected with `firth.refinement.unsupported-source` until source predicates and bodies are translated and checked, even when the annotation happens to be true | `check_trust_boundaries.py` (`firth.refinement.unsupported-source`); `FirthPipelineTest.lean` (code, span and word of the refusal) |
-| Linear values | The `World`, and a quotation that captured it, which a word may take as a `^linear` input. The compiler theorem does not cover a run that captures the `World` (`todo.compiler-linear-captures`). Pushed linear quotation values in kernel input are not supported, and are rejected rather than erased | `underline.firth` cases in `examples/io/`; `check_compiler_admission.py` (linear kernel cases and a forged linear quotation push) |
-| Multi-file programs | `import "path.firth";` first in a file, then `export name ...;` to offer words; paths are relative to the importing file and stay inside the source root, or start with `std:` for a file of the standard library; an importer sees the exported words of its direct imports only; one program is one dictionary, so two files defining one name are refused; files load imports first, the root last, and cycles are refused | `FirthImportsTest.lean` (load order, a known-bad program for each import refusal, the loader's source-root refusals, the standard library's names and directory, the compiler's binding of imported files); `examples/inventory/policy_change.py` (both clients import `allocator.firth`); `test_firth_run.py` (`test_a_suite_source_resolves_its_imports_under_the_given_root`); `test_mvp_agent_gate.py` (`test_rebuild_passes_imported_files_to_elaborate_and_compile`) |
+| Linear values | The `World`, and a quotation that captured it, which a word may take as a `^linear` input. The compiler theorem does not cover a run that captures the `World` (`todo.compiler-linear-captures`). Pushed linear quotation values in kernel input are not supported, and are rejected rather than erased | `greet.firth` and `underline.firth` cases in `examples/io/`; `check_compiler_admission.py` (linear kernel cases and a forged linear quotation push) |
+| Multi-file programs | `import "path.firth";` first in a file, then `export name ...;` to offer words; paths are relative to the importing file and stay inside the source root, or start with `std:` for a file of the standard library; an importer sees the exported words of its direct imports only; a name a file does not export is private to it and clashes with no other file's, and two files exporting one name are refused; files load imports first, the root last, and cycles are refused | `FirthImportsTest.lean` (load order, a known-bad program for each import refusal, the loader's source-root refusals, the standard library's names and directory, private names, the compiler's binding of imported files); `examples/inventory/policy_change.py` (both clients import `allocator.firth`); `test_firth_run.py` (`test_a_suite_source_resolves_its_imports_under_the_given_root`); `test_mvp_agent_gate.py` (`test_rebuild_passes_imported_files_to_elaborate_and_compile`) |
 | Core vocabulary | `stdlib/core.firth` exports its words (`export core.identity ...`); a program imports it with `import "std:core.firth";` and may then write `use core;`. It is not automatically imported. `core.min-int` and `core.max-int` leave the smaller and the larger of two integers | `core.min-int` and `core.max-int` cases in `cases.json`, with contracts proved in `src/proofs/Stdlib/Core.lean`; `FirthPipelineTest.lean` (elaborates `stdlib/core.firth` and checks each word's lowered body); `refused/core-not-imported.firth`; the `use` and `use as` cases in `FirthImportsTest.lean` import a vocabulary of the same shape, not `stdlib/core.firth` itself |
 | Decimal text | `stdlib/decimal.firth`, imported with `import "std:decimal.firth";`: `decimal.show` writes an `Int`, and `decimal.parse` leaves a `Result` (`stdlib/result.firth`): the value, or whether the text is no number or a number no `Int` can hold | `stdlib/decimal.cases.json`; `firthCliTest` (a program outside the checkout imports it) |
 | Standard library | `stdlib/`, by file: `option`, `result`, `sequence`, `text`, `bytes`, `checked` (arithmetic that does not trap) and `map`, each imported as `std:<name>.firth`, beside the two above. Section 2 of `docs/firth-agent-guide.md` gives every word and its effect. Tested, not proved | `stdlib/*.cases.json` and `examples/library/*.cases.json`, run by `firth test` in CI and by `check_vm_executor_agreement.py` |

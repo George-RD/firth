@@ -968,6 +968,13 @@ def checked_dictionary(elaboration: dict[str, Any]) -> dict[str, dict[str, Any]]
     return dictionary
 
 
+def closure_atoms(program: list[dict[str, Any]]) -> int:
+    """How many `quote` and `compose` atoms a kernel program has: those that
+    build a quotation while it runs."""
+    return sum((atom.get("kind") in ("quote", "compose")) + closure_atoms(atom.get("body", []))
+               for atom in program)
+
+
 def generic_words(elaboration: dict[str, Any]) -> list[str]:
     """The generic words of an accepted program. `checked_words` has their
     instances, named as `map[Int,Bool]`, and not the words themselves."""
@@ -975,6 +982,45 @@ def generic_words(elaboration: dict[str, Any]) -> list[str]:
     if not isinstance(words, list) or not all(isinstance(word, dict) and isinstance(word.get("word"), str) for word in words):
         fail("elaborate: malformed generic words")
     return [word["word"] for word in words]
+
+
+# The mark of a name that a file does not export (`fileMark` in
+# `src/elaborator/Firth/Names.lean`, `dec.private-names`).
+PRIVATE_MARK = re.compile(r"\.\.[A-Za-z0-9?!-]+")
+
+
+def written_name(key: str) -> str:
+    """A name of the dictionary as its own file writes it."""
+    return PRIVATE_MARK.sub("", key)
+
+
+def root_words(elaboration: dict[str, Any]) -> tuple[str | None, list[str]]:
+    """The path of a program's root file and the words that it defines."""
+    sources = elaboration.get("sources") or [{}]
+    root = sources[-1].get("source_path")
+    return root, list(sources[-1].get("words", [])) + [
+        word["word"] for word in elaboration.get("generic_words", []) if word.get("source_path") == root]
+
+
+def dictionary_name(elaboration: dict[str, Any], words: list[str], name: str) -> str | None:
+    """The word of `words` that a person calls `name`: one of the root file, as
+    that file writes it, or else one that another file exports."""
+    if written_name(name) != name:
+        return None
+    _, own = root_words(elaboration)
+    return next((word for word in words if word in own and written_name(word) == name),
+                name if name in words else None)
+
+
+def shown_name(elaboration: dict[str, Any], key: str) -> str:
+    """A word as a person reads it: with its file when it is private to another
+    file or its name alone is the root's."""
+    own = root_words(elaboration)[1]
+    if key in own or (written_name(key) == key and not any(written_name(word) == key for word in own)):
+        return written_name(key)
+    paths = [source["source_path"] for source in elaboration.get("sources", []) if key in source.get("words", [])] + [
+        word.get("source_path") for word in elaboration.get("generic_words", []) if word["word"] == key]
+    return f"{written_name(key)}@{paths[0]}" if paths else key
 
 
 def declared_types(elaboration: dict[str, Any]) -> dict[str, Any]:
@@ -988,7 +1034,7 @@ def firth_type(item: dict[str, Any]) -> str:
     if item.get("kind") == "base" and isinstance(item.get("name"), str):
         usage = item.get("usage")
         data_type = parse_key_type(item["name"])
-        return (item["name"] if data_type is None else source_type(data_type)) + ("" if usage == "many" else f"^{usage}")
+        return written_name(item["name"] if data_type is None else source_type(data_type)) + ("" if usage == "many" else f"^{usage}")
     return "a quotation" if item.get("kind") == "quotation" else json.dumps(item, sort_keys=True)
 
 
@@ -997,11 +1043,11 @@ def validate_initial_stack(elaboration: dict[str, Any], entry: str,
     """Check external inputs against the selected word's erased boundary."""
     types = [item for item in elaboration["erased_word_types"] if item.get("word") == entry]
     if len(types) != 1:
-        fail(f"entry {entry}: missing or ambiguous checked type")
+        fail(f"entry {written_name(entry)}: missing or ambiguous checked type")
     boundary = types[0]["type"]["input"]
     items = boundary["items"]
     if len(stack) < len(items) or (boundary["row"] is None and len(stack) != len(items)):
-        fail(f"entry {entry}: initial stack does not match its declared input count")
+        fail(f"entry {written_name(entry)}: initial stack does not match its declared input count")
     suffix = stack[len(stack) - len(items):] if items else []
     for expected, value in zip(items, suffix):
         literal = value["literal"]
@@ -1010,7 +1056,7 @@ def validate_initial_stack(elaboration: dict[str, Any], entry: str,
         declared = parse_key_type(expected.get("name")) if expected.get("usage") == "many" else None
         read = read_plain(literal.get("value"), declared)["literal"]
         if declared is None or literal_data_type(read) != declared:
-            fail(f"entry {entry}: initial stack type mismatch; the input is declared as "
+            fail(f"entry {written_name(entry)}: initial stack type mismatch; the input is declared as "
                  f"`{firth_type(expected)}`, but the case gives `{source_type(given)}`")
         value["literal"] = read
 
@@ -1184,7 +1230,7 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
     generic = generic_words(elaboration)
     if "[" in str(entry_word) and str(entry_word).split("[")[0] in generic:
         fail(f"entry: `{entry_word}` is not a word of the source; name a word that calls `{entry_word.split('[')[0]}`")
-    if entry_word in generic:
+    if dictionary_name(elaboration, generic, str(entry_word)) is not None:
         fail(f"entry: `{entry_word}` is generic, so it is compiled only for the types a word calls it with; "
              "name a word that calls it")
     for key in ("checked_words", "erased_word_types", "kernel_programs"):
@@ -1192,8 +1238,10 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
             fail(f"{name} elaborate: {key} is empty")
 
     dictionary = checked_dictionary(elaboration)
-    if not isinstance(entry_word, str) or entry_word not in dictionary:
-        fail(f"entry: unknown checked word {entry_word!r}")
+    written_entry = entry_word
+    entry_word = dictionary_name(elaboration, list(dictionary), str(entry_word))
+    if entry_word is None:
+        fail(f"entry: unknown checked word {written_entry!r}")
     validate_initial_stack(elaboration, entry_word, initial_stack)
 
     target_program = adapter(
@@ -1263,7 +1311,7 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
     trace_comparison = compare(reference, vm, name, fuel, expected_trap=expected_trap)
     return {
         "name": name,
-        "entry": entry_word,
+        "entry": written_entry,
         "target_entry": target_program["target_program"]["entry"],
         "words": len(target_program["target_program"]["words"]),
         "image": [{"name": word["name"], "body_digest": word["body_digest"]}
@@ -1271,6 +1319,7 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
         "stack": vm["stack"],
         "cost": vm["cost"]["total"],
         "kernel_cost": vm["cost"]["kernel"],
+        "closure_atoms": sum(closure_atoms(word["program"]) for word in dictionary.values()),
         "fuel": fuel,
         "trap": vm["trap"],
         "trace_comparison": trace_comparison,

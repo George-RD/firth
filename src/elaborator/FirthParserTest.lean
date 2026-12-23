@@ -403,14 +403,14 @@ def runParserTests : IO Unit := do
   | _ => fail "choose-inc worked example AST shape"
   match parse ": neg ( -- ) -3 { -1 0 2 } prim - ;" with
   | .success { declarations := [.word { body := [.literal { value := .integer (-3), .. } _,
-      .literal { value := .integers [-1, 0, 2], .. } _, .primitive "-" _], .. }], .. } => pure ()
+      .literal { value := .sequence .int [.int (-1), .int 0, .int 2], .. } _, .primitive "-" _], .. }], .. } => pure ()
   | _ => fail "negative literals and the minus primitive AST shape"
   match parse ": xs ( -- ) { 1 2 3 } { true false } ;" with
-  | .success { declarations := [.word { body := [.literal { value := .integers [1, 2, 3], .. } _,
-      .literal { value := .booleans [true, false], .. } _], .. }], .. } => pure ()
+  | .success { declarations := [.word { body := [.literal { value := .sequence .int [.int 1, .int 2, .int 3], .. } _,
+      .literal { value := .sequence .bool [.bool true, .bool false], .. } _], .. }], .. } => pure ()
   | _ => fail "sequence literal AST shape"
   match parse ": xs ( -- ) [ { 4 } ] ;" with
-  | .success { declarations := [.word { body := [.quotation [.literal { value := .integers [4], .. } _] _], .. }], .. } => pure ()
+  | .success { declarations := [.word { body := [.quotation [.literal { value := .sequence .int [.int 4], .. } _] _], .. }], .. } => pure ()
   | _ => fail "sequence literal inside a quotation"
   -- `Int` followed by `:` labels the next stack item; it is not an element type.
   match parse ": xs ( x:Seq Int:Bool -- x:Seq Int:Bool ) ;" with
@@ -419,7 +419,37 @@ def runParserTests : IO Unit := do
   expectFailure ": xs ( -- ) { } ;" "firth.syntax.empty-sequence"
   expectFailure ": xs ( -- ) { 1 true } ;" "firth.syntax.mixed-sequence"
   expectFailure ": xs ( -- ) { 1 dup } ;" "firth.syntax.invalid-sequence-element"
-  expectFailure ": xs ( -- ) { { 1 } } ;" "firth.syntax.invalid-sequence-element"
+  expectFailure ": xs ( -- ) { { 1 } [ ] } ;" "firth.syntax.invalid-sequence-element"
+  -- Elements of any type of literal, and sequences of them. A `{ }` has the
+  -- type of the elements beside it, however deep, before or after it.
+  let sequences : List (String × Firth.Interpreter.DataType × List Firth.Interpreter.Literal) := [
+    ("{ \"a\" \"\" }", .text, [.text [97], .text []]),
+    ("{ 'a' 2 }", .int, [.int 97, .int 2]),
+    ("{ { 1 2 } { 3 } }", .seq .int, [.seq .int [.int 1, .int 2], .seq .int [.int 3]]),
+    ("{ { } { true } }", .seq .bool, [.seq .bool [], .seq .bool [.bool true]]),
+    ("{ { { } } { } { { \"a\" } } }", .seq (.seq .text),
+      [.seq (.seq .text) [.seq .text []], .seq (.seq .text) [], .seq (.seq .text) [.seq .text [.text [97]]]])]
+  for (text, element, values) in sequences do
+    match parse s!": xs ( -- ) {text} ;" with
+    | .success { declarations := [.word { body := [.literal { value := .sequence type found, .. } _], .. }], .. } =>
+        unless type == element && found == values do fail s!"{text} is {repr type}, {repr found}"
+    | _ => fail s!"{text} is no sequence literal"
+  for (text, code, at_) in [
+      ("{ { } }", "firth.syntax.empty-sequence", "{ }"), ("{ { } { { } } }", "firth.syntax.empty-sequence", "{ }"),
+      ("{ 1 2 \"a\" }", "firth.syntax.mixed-sequence", "\"a\""), ("{ { 1 } 2 }", "firth.syntax.mixed-sequence", "2"),
+      ("{ { 1 } { true } }", "firth.syntax.mixed-sequence", "{ true }"), ("{ { { } } { 1 } }", "firth.syntax.mixed-sequence", "{ 1 }"),
+      ("{ 1 { 2 x } }", "firth.syntax.invalid-sequence-element", "x")] do
+    let source := s!": xs ( -- ) {text} ;"
+    match parse source with
+    | .failure (error :: _) =>
+        let found := String.ofList ((source.toList.take error.primary.stop.offset).drop error.primary.start.offset)
+        unless error.code == code && found == at_ do fail s!"{text}: {error.code} at {found}"
+    | _ => fail s!"{text} was accepted"
+  let nested (depth : Nat) := String.join (List.replicate depth "{ ") ++ "1" ++ String.join (List.replicate depth " }")
+  match parse s!": xs ( -- ) {nested 32} ;" with
+  | .success _ => pure ()
+  | .failure _ => fail "32 sequences inside one another"
+  expectFailure s!": xs ( -- ) {nested 33} ;" "firth.syntax.sequence-nesting"
   expectFailure ": xs ( -- ) { 1 2 " "firth.syntax.unexpected-eof"
   -- Parentheses only enclose a stack effect; `;` ends a definition even
   -- inside an open bracket (S7 run 8, samples 4 and 5).

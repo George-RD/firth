@@ -136,7 +136,7 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
     (message, definitionShape)
   let written := error.actual.getD "name"
   let generatedNote := if (written.splitOn ".").any (·.front.isUpper) then
-      "A record `R` declares `R` and the words `R.pack`, `R.unpack`, and `R.f` and `R.set-f` for each field `f`; a variant `V` declares `V`, and `V.c` and `V.is-c` for each case `c`. " else ""
+      "A record `R` declares `R` and the words `R.pack`, `R.unpack`, and `R.f`, `R.set-f` and `R.update-f` for each field `f`; a variant `V` declares `V`, and `V.c` and `V.is-c` for each case `c`. " else ""
   let undefined (actual : String) : String × String :=
     (s!"{actual} is not a defined word, primitive or local.",
       "Define it (definitions may appear in any order), fix the spelling, or bind it as a local with `locals { name } { ... }`. Primitives are written with `prim`: " ++
@@ -257,11 +257,14 @@ private def parseParams (error : Firth.Elaborator.ParseError) : Json :=
             (s!"{actual} is defined more than once in this file. A program has one word, and one vocabulary, of each name.",
               generatedNote ++ "Rename one of the definitions, or delete the one you do not want. Words of the same name in different vocabularies are allowed, since each gets its vocabulary's prefix.")
         | [other] =>
-            (s!"{actual} is also defined in `{other}`, which this file imports. A program has one word of each name, whichever file defines it.",
-              s!"Rename one of the two words, or put one file's words in a vocabulary (`vocab name \{ ... }`), which gives them the keys `name.{error.actual.getD "word"}`.")
+            (s!"{actual} is also defined in `{other}`, a file of this program that exports it. An exported name has one meaning in every file that can see it.",
+              s!"Rename one of the two, or put one file's words in a vocabulary (`vocab name \{ ... }`), which gives them the keys `name.{error.actual.getD "word"}`.")
         | files =>
-            (s!"Two files this file imports both define {actual}: {" and ".intercalate (files.map (s!"`{·}`"))}. A program has one word of each name, whichever file defines it.",
-              s!"Rename the word in one of the files, or put one file's words in a vocabulary (`vocab name \{ ... }`), which gives them the keys `name.{error.actual.getD "word"}`.")
+            (s!"Two files of this program both export {actual}: {" and ".intercalate (files.map (s!"`{·}`"))}. A program has one exported word or type of each name.",
+              s!"Rename it in one of the files, put one file's words in a vocabulary (`vocab name \{ ... }`), which gives them the keys `name.{error.actual.getD "word"}`, or take it out of an `export` if no other file needs it: a name that a file does not export clashes with no other file's.")
+    | "firth.internal.private-name" =>
+        (s!"The elaborator joined this file to {", ".intercalate (error.files.map (s!"`{·}`"))} and left {actual} with two meanings, or reachable from outside its file.",
+          "This is a defect of the elaborator, not of the program. Renaming the word may avoid it.")
     | "firth.refinement.unsupported-source" =>
         (s!"The stack effect of {actual} has a refinement `\{ ... }` here, and the checker does not check refinements written in source yet, so the word is refused rather than accepted unchecked.",
           "Delete the `{ ... }` after the type, as in `n:Int^many` for `n:Int^many{n > 0}`. A property of the word's results can be stated and proved in Lean instead (see `src/proofs/README.md`).")
@@ -823,11 +826,23 @@ private def erasureDiagnostic (word : String) : Firth.Elaborator.ErasureError �
       { code := "firth.elaboration.untracked-local", cause := "elaboration", params, span }
   | .hiddenLocal name span =>
       { code := "firth.elaboration.hidden-local", cause := "elaboration", params := namedParams name, span }
+  | .linearBranch name span onTrue used quotation =>
+      { code := "firth.linearity.branch-usage", cause := "linearity"
+        params := withQuotation quotation (.mkObj [("name", .str name),
+          ("unused_in", .str (if onTrue then "true" else "false")),
+          ("used_line", .num used.start.line), ("used_column", .num used.start.column)]), span }
+  | .missingCondition span locals =>
+      let one := locals.length == 1
+      { code := "firth.type.stack-underflow", cause := "type-checking"
+        params := .mkObj ([("name", .str "if")] ++ (if word.isEmpty then [] else [("word", .str word)]) ++
+          [("message", .str s!"`if`{if word.isEmpty then "" else s!" in `{word}`"} has no condition: there is no value below its two quotations."),
+            ("hint", .str s!"`if` takes a Bool from below the two quotations. Push it before the first one, as in `x 0 prim = [ a ] [ b ] if`. {listing (locals.map (s!"`{·}`"))} {if one then "is a name and is" else "are names and are"} not on the stack until written.")])
+        span }
 
 /-- What a report about a `^linear` quotation parameter ends with. -/
 private def linearQuotationsHint (names : List String) : String :=
   let one := names.length == 1
-  s!"{listing (names.map (s!"`{·}`"))} {if one then "is a `^linear` quotation parameter" else "are `^linear` quotation parameters"}: use {if one then "it" else "each"} exactly once on every path, by `call`, `dip` or `compose` or by passing it to a word. A branch of an `if` cannot capture it as a local: leave it on the stack under the condition, and use it in both branches."
+  s!"{listing (names.map (s!"`{·}`"))} {if one then "is a `^linear` quotation parameter" else "are `^linear` quotation parameters"}: use {if one then "it" else "each"} exactly once on every path, by `call`, `dip` or `compose` or by passing it to a word. When a branch of an `if` uses it, the other branch has to use it once too."
 
 private def erasureExplanation (code name : String) (params : Json) : String × String :=
   let onceHint := "A linear value must be used exactly once." ++
@@ -885,6 +900,15 @@ private def erasureExplanation (code name : String) (params : Json) : String × 
       if (params.getObjValAs? Bool "dropped").toOption == some true then
         (s!"`drop` would discard `{name}`, which is linear.", onceHint) else
       (s!"The linear local `{name}` is never used.", onceHint)
+  | "firth.linearity.branch-usage" =>
+      let unused := (params.getObjValAs? String "unused_in").toOption.getD "other"
+      let using_ := if unused == "true" then "false" else "true"
+      let place := match (params.getObjValAs? Nat "used_line").toOption,
+          (params.getObjValAs? Nat "used_column").toOption with
+        | some line, some column => s!" at line {line}, column {column}"
+        | _, _ => ""
+      (s!"The {using_} branch of this `if` uses the linear local `{name}`{place}, and the {unused} branch does not use it.",
+        s!"A linear value must be used exactly once on every path. Use `{name}` once in the {unused} branch too, or use it after the `if` and in neither branch.")
   | "firth.linearity.usage-mismatch" =>
       let inWord := match (params.getObjValAs? String "word").toOption with
         | some word => s!" in `{word}`"
@@ -1587,7 +1611,11 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"The program needs more than {Firth.Elaborator.maxInstances} instances of its generic words, and the call of `{at_}`{inWord} asks for one too many.",
         "Each choice of types, and of a `^linear` quotation or not, is an instance. Use fewer different types, or fewer `^linear` parameters in one word.")
   | "firth.type.type-size", _, _ =>
-      let limits := s!"the most is {maxTypeSize} names, counting each argument every time it is held and a name of more than 60 bytes once for each 60, and arguments {maxTypeNesting} deep"
+      let limits := s!"the most is {maxTypeSize} names, counting each argument every time it is held and a name of more than 60 bytes once for each 60, and arguments {maxTypeNesting} deep" ++
+        if [diagnostic.subject, diagnostic.typePlace, diagnostic.typeMaker.map (·.1), diagnostic.typeMaker.map (·.2)].any
+            (·.any Firth.Elaborator.isPrivateName) then
+          ". The name of a word or type that its file does not export counts with the file's path, so a file with a shorter path, or an `export` of the name, makes it smaller"
+        else ""
       let at_ := (at_.splitOn "#").headD at_
       ((match diagnostic.typePlace with
         | some "" => s!"A type in the stack effect{(diagnostic.word.map (s!" of `{·}`")).getD ""} is too large: {limits}."
@@ -1645,6 +1673,12 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"`{at_}`{inWord} joins two quotations that do not fit: the first leaves {side first.1 diagnostic.expected} where the second takes {side second.1 diagnostic.actual}.",
         "`f g compose` runs `f` and then `g`, so what `f` leaves has to be what `g` takes.")
   | "firth.linearity.usage-mismatch", _, _ =>
+      if diagnostic.linearLeft == some .others then
+        (s!"The two branches of `if`{inWord} do not leave the same `^linear` quotation: they leave different ones in the same place.",
+          "Leave the same ones after both branches, and call the others inside the branches. Two `^linear` quotation parameters never have the same type, even when they are written alike: each call chooses a usage for each of them.") else
+      if diagnostic.linearLeft.isSome then
+        (s!"The two branches of `if`{inWord} leave two `^linear` quotations in different orders.",
+          "Leave them in the same order in both branches. Two `^linear` quotation parameters never have the same type, even when they are written alike: each call chooses a usage for each of them.") else
       (s!"`{at_}`{inWord} copies or drops a value that must be used exactly once.",
         "Linear values cannot be duplicated or dropped; pass them on instead.")
   | code, _, _ =>
@@ -1678,7 +1712,7 @@ private def stackEffectParams (diagnostic : Firth.Elaborator.StackEffect.Diagnos
   let hint := match rigid with
     | some name => hint ++ s!" `{name}` stands for whatever type a caller chooses, so this word can only move, copy or drop such a value, or pass it to a word or quotation that takes any type or that type."
     | none => hint
-  let hint := if diagnostic.linearQuotations.isEmpty then hint
+  let hint := if diagnostic.linearQuotations.isEmpty || diagnostic.linearLeft.isSome then hint
     else " ".intercalate ([hint].filter (!·.isEmpty) ++ [linearQuotationsHint diagnostic.linearQuotations])
   let hint := let note := undecidedNote message
     if hint.isEmpty then note.trimAscii.toString else hint ++ note
@@ -2111,13 +2145,31 @@ def elaboratePipeline (context : EmissionContext) (source : String)
           withDeclaredInputs config source declared ∘
           withClosedEffect context config source declared diagnostics))))
 
+/-- `envelope`, about a file `here` of a program of `files`, with the private
+names in it as a person reads them (`showNames`). -/
+private def showPrivateNames (here : String) (files : List String) (envelope : Envelope) : Envelope :=
+  let rec inJson (fuel : Nat) (json : Json) : Json := match fuel, json with
+    | 0, json => json
+    | _, .str text => .str (Firth.Elaborator.showNames here files text)
+    | fuel + 1, .arr items => .arr (items.map (inJson fuel))
+    | fuel + 1, .obj members => Json.mkObj (members.toList.map fun (key, value) => (key, inJson fuel value))
+    | _, json => json
+  let shown := inJson 64
+  match envelope.body with
+  | .diagnostic body => { envelope with body := .diagnostic { body with
+      messageParams := shown body.messageParams
+      cause := { body.cause with data := shown body.cause.data }
+      expectedStack := body.expectedStack.map fun stack => { stack with value := shown stack.value }
+      actualStack := body.actualStack.map fun stack => { stack with value := shown stack.value } } }
+  | _ => envelope
+
 /-- A program of several files (`dec.multi-file-imports`): `root` and the
 files it imports, transitively, from `files`. Each file is checked by
 `elaboratePipeline` against the words its direct imports export, and its
 diagnostics carry its own path. On success, every file's checked words in
 load order, the root last, with the instances of its generic words in their
-place (`monomorphise`), and those `instances` asks for besides. `library` is
-what the loader says of the standard library for the import errors. -/
+place (`monomorphise`), and those `instances` asks for besides, whose names are
+as the root writes them. `library` is what the loader says of the standard library for the import errors. -/
 def elaborateSources (context : EmissionContext) (root : Firth.Elaborator.Source)
     (files : List Firth.Elaborator.Source) (config : Firth.Elaborator.PipelineConfig := {})
     (instances : List (String × List Firth.Elaborator.StackEffect.AType × List Firth.Elaborator.StackEffect.AUsage) := [])
@@ -2125,18 +2177,37 @@ def elaborateSources (context : EmissionContext) (root : Firth.Elaborator.Source
     Except (List Envelope) (List (Firth.Elaborator.Source × Firth.Elaborator.CheckedProgram)) :=
   let contextFor (source : Firth.Elaborator.Source) : EmissionContext :=
     if source.path == root.path then context else { context with source := .path source.path }
+  let shown (source : Firth.Elaborator.Source) := showPrivateNames source.path (root.path :: files.map (·.path))
   let check (source : Firth.Elaborator.Source) (imported : Firth.Elaborator.ImportedNames) :
       Except (List Envelope) Firth.Elaborator.CheckedProgram :=
     match elaboratePipeline (contextFor source) source.text { config with imported } with
     | .success program => .ok program
-    | .failure diagnostics => .error diagnostics
+    | .failure diagnostics =>
+        -- A file that did not parse has no marked names, and its reports quote
+        -- its text, which may look like one.
+        match Firth.Elaborator.parse source.text with
+        | .success _ => .error (diagnostics.map (shown source))
+        | .failure _ => .error diagnostics
   match Firth.Elaborator.elaborateProgram check (fun source error => parserEnvelope (contextFor source) error)
       root files library with
   | .ok programs =>
-      match Firth.Elaborator.monomorphise config.typingEnv programs instances with
+      match Firth.Elaborator.monomorphise config.typingEnv programs (instances.map (ofRoot root programs)) with
       | .ok programs => .ok programs
       | .error reports => .error (uniquePayloadIds (sortDiagnosticEnvelopes
-          (reports.map fun (source, report) => pipelineDiagnosticEnvelope (contextFor source) report)))
+          (reports.map fun (source, report) => shown source (pipelineDiagnosticEnvelope (contextFor source) report))))
   | .error envelopes => .error (uniquePayloadIds (sortDiagnosticEnvelopes envelopes))
+where
+  /-- An instance as the root of `programs` writes it, by its names in the
+  program: a word or type of the root comes first. -/
+  ofRoot (root : Firth.Elaborator.Source)
+      (programs : List (Firth.Elaborator.Source × Firth.Elaborator.CheckedProgram))
+      (instance_ : String × List Firth.Elaborator.StackEffect.AType × List Firth.Elaborator.StackEffect.AUsage) :=
+    let names := (programs.filter (·.1.path == root.path)).foldl (init := ({} : Firth.Elaborator.Renaming))
+      fun names (_, program) =>
+        let names := program.words.foldl (init := names) fun names word =>
+          names.addWord (Firth.Elaborator.writtenName word.name) word.name
+        program.types.foldl (init := names) fun names type =>
+          names.addType { type with key := Firth.Elaborator.writtenName type.key } type.key
+    (names.word instance_.1, instance_.2.1.map names.inType, instance_.2.2)
 
 end Firth.Agent

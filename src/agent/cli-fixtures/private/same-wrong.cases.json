@@ -1,0 +1,7 @@
+{"schema": "firth.cases.v1",
+ "source": "same.firth",
+ "cases": [
+   {"entry": "held", "stack": [{"held": {"n": 1}}], "expect": [{"held": {"b": 1}}]},
+   {"entry": "rd", "stack": [{"y": true}], "expect": [1]},
+   {"entry": "twice", "stack": [1], "expect": [1]}
+ ]}

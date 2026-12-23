@@ -216,12 +216,27 @@ import "lib/math.firth";
 : main ( -- r:Int^many ) 21 twice;
 ```
 
-An imported word keeps its own canonical name, with no file prefix, and the
-whole program is one dictionary. Two files that define the same name are
-refused (`firth.name.duplicate-canonical`), even if neither exports it. So wrap
-a library's helper words in a `vocab` (export `util.helper`, then `use util;`),
-or keep top-level names distinct. Calling an unexported word gives
-`firth.name.not-exported`.
+An imported word keeps its own canonical name, with no file prefix. A name that
+a file does not export is private to it: calling it from another file gives
+`firth.name.not-exported`, and any other file may use the same name for a word
+or type of its own. Two things are refused (`firth.name.duplicate-canonical`):
+two files of one program that export the same name, and a file that defines a
+name it also gets from a file it imports. So export only what others need, and
+put a library's exported words in a `vocab` (export `util.twice`, then
+`use util;`) so that they stay distinct.
+
+A message names another file's private word or type with its file, as in
+`Pair@std:text.firth`. That is not a name to write in a program. The entry of a
+run or a case is written as in its source, private or not, when it is a word of
+the file that is run. `check --json` names words in the same way, as in
+`helper@lib/math.firth`. The answers of `firthElaborate` and `firthCompile`,
+traces, images and Lean exports have the kernel's name, in which a private name
+of a file that exports something or is imported carries its file, as in
+`helper..lib!math`. So giving a program its first `export` changes the kernel
+names of its private words, but not how anyone writes them. The path in such a
+name is from the source root, so under another `--root` the private words of the
+same file have other kernel names, and a proof about them does not carry over
+(files of the standard library do not have this limit).
 
 Files load once each, imports first, the root last; cycles are refused. Each
 file is checked on its own. An error in an imported file is reported with that
@@ -336,9 +351,10 @@ after the `]`:
   declares it as an input: `1 q call 2 q call` is refused.
 - `^linear` on an input quotation means that the body uses it exactly once on
   every path. Such a word takes any quotation, one that captured a linear
-  value included. An `if` branch cannot capture it as a local: keep it on the
-  stack under the condition, and use it in both branches. It cannot be an
-  output.
+  value included. In `[ ... ] [ ... ] if` use it in both branches, or in
+  neither and after the `if`; one that a single branch uses is refused with
+  `firth.linearity.branch-usage`. Two of them have to be left in the same order
+  by both branches. It cannot be an output.
 
 A word can be written once for many types. Bind type variables after the row:
 each is one capital letter, with digits after it if you like (`T`, `U1`), and
@@ -410,7 +426,8 @@ A quotation is written with brackets. It is code, not a list:
 A closed quotation containing only `many` values is `many`. A quotation that
 captures a linear value is `linear`, and cannot be copied or dropped. `if`
 requires both branches to have the same effect and to be `many`, because the
-unchosen branch may be discarded. `compose` preserves a linear ownership
+unchosen branch may be discarded. Branches written at the `if` capture nothing:
+they find the locals on the stack. `compose` preserves a linear ownership
 footprint instead of weakening it.
 
 Named locals are pure sugar. They do not create variables or an environment.
@@ -451,9 +468,10 @@ xs ys prim seq.concat \ Seq T Seq T -- Seq T
 a b prim =            \ T T -- Bool              (any type of data)
 ```
 
-An index out of range is a `primitive-fault`. The literal `{ 1 2 }` holds only
-integers or Booleans, so make any other sequence with `prim seq.empty` and
-`prim seq.push`. `prim seq.empty` needs its type from what it is pushed with,
+An index out of range is a `primitive-fault`. A literal holds literals of one
+type: `{ 1 2 }`, `{ "a" "b" }`, `{ { 1 2 } { } }`. Make a sequence of any other
+values, records and variants among them, with `prim seq.empty` and
+`prim seq.push`; `{ }` alone is refused. `prim seq.empty` needs its type from what it is pushed with,
 passed to or returned as; when nothing says it, the report is
 `firth.type.undetermined-type-argument`.
 
@@ -490,12 +508,18 @@ record Two { left:Expr right:Expr }
 | `Line.unpack` | a `Line`, and leaves the fields in order |
 | `Line.item` | a `Line`, and leaves the field |
 | `Line.set-item` | a `Line` and a new value, and leaves the changed `Line` |
+| `Line.update-item` | a `Line` and a quotation from the old value to the new, and leaves the changed `Line` |
 | `Option.some`, `Option.none` | the payload if the case has one, and leaves the variant |
 | `Option.is-some` | an `Option T`, and leaves a `Bool` |
 
 - Each of these takes its record or variant off the stack. Name it with
-  `locals`, or `dup` it, to use it again: `l l Line.quantity 1 prim +
-  Line.set-quantity`.
+  `locals`, or `dup` it, to use it again: `l Line.quantity l Line.item`.
+- Change a field from its old value with `update-`: `l [ 1 prim + ]
+  Line.update-quantity`, or `o [ x prim seq.push ] Order.update-lines` for a
+  local `x`. The record does not hold the field meanwhile, so the push is made
+  in place; `o o Order.lines x prim seq.push Order.set-lines` copies the whole
+  sequence at every push. In a record inside a record, nest them:
+  `[ [ 1 prim + ] Item.update-id ] Shelf.update-item`.
 - A type's name starts with a capital letter, and a type parameter is one
   capital letter. An argument follows with a space: `o:Option Int`,
   `r:Result (Seq Int) Text`. `Option` and `Result` are types of the standard
@@ -513,7 +537,7 @@ record Two { left:Expr right:Expr }
   `{"item": "pen", "quantity": 3}`, and a variant as an object of its case,
   `{"some": {"value": 7}}` or `{"none": {}}`.
 
-`examples/programs/` has more: `orders.firth`, `expression.firth`,
+`examples/programs/` has more: `updates.firth`, `orders.firth`, `expression.firth`,
 `trees.firth`, `sheet.firth` and `results.firth`.
 
 ## 5. Refinements and proof obligations
@@ -762,12 +786,19 @@ all of it if there is none. A last line without a `\n` is still a line, with
 `true`. The flag is `false` only when no input was left, and the text is then
 empty.
 
+`io.write-file` replaces a file that is there and keeps its permissions, group
+and owner, and on Linux its POSIX access control list. Where one of these cannot
+be kept, others can do less with the file afterwards, and the flag is still
+`true`. The lists of macOS, NFSv4 and SMB are not kept, so somebody whom such a
+list kept out may be able to use the new file.
+
 **Keep the `World` on the stack and do not name it.** Bind the values above it
 with `locals`, and the primitives find it below. A local that holds the
-`World` can be used only once, and not inside an `if` branch, which must be
-`many`. A branch may use a `World` that is on the stack below the condition,
-as both do here. Both branches start with the same values (the `World` and
-the text), so the second one drops the empty text.
+`World` can be used only once: once in each branch of an `if`, as in
+`examples/io/greet.firth`, or outside them. A branch may also use a `World`
+that is on the stack below the condition, as both do here. Both branches start
+with the same values (the `World` and the text), so the second one drops the
+empty text.
 
 **`dip` reaches the `World` under a value.** Here the second `prim io.arg` runs
 below the first argument, which comes back on top:
@@ -792,9 +823,9 @@ behaves as the reference interpreter does covers a run that holds the `World`,
 unless the run goes past the target's 256-frame call depth or quotes the
 `World`: a `World` named as a local and used inside a
 quotation run by `call` or `dip`, or an explicit `quote`
-(`todo.compiler-linear-captures`). An `if` branch, and so the body of a
-recursive loop, takes the `World` from the stack and is covered, unless the
-branch itself quotes it.
+(`todo.compiler-linear-captures`). A branch written at its `if`, and so the
+body of a recursive loop, captures nothing and is covered, unless the branch
+itself quotes the `World`.
 
 `firth run` gives a program its real standard input, output, arguments and
 files, and `firth test` gives it scripted ones (`docs/getting-started.md`,

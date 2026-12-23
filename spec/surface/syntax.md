@@ -45,16 +45,17 @@ literals inside quotations are checked recursively. A linear resource can enter
 a program only from an input, dictionary word, or primitive result, never from
 a replayable literal.
 
-A sequence literal `{ 1 2 3 }` or `{ true false }` elaborates to one `lit c`
-whose value is the whole sequence, of type `Seq Int` or `Seq Bool`. Its
-elements must all be integers or all Booleans (`firth.syntax.mixed-sequence`),
-and each must be a literal token, not an item to run
-(`firth.syntax.invalid-sequence-element`). `{ }` is refused
-(`firth.syntax.empty-sequence`) because it has no element type; an empty
-sequence is `prim seq.empty`, whose type comes from the values around it. A
-sequence of any other type of data is made from that one with `prim seq.push`
-(`todo.sequence-literals`). Elements may be
-negative, as integer literals may.
+A sequence literal, such as `{ 1 2 3 }`, `{ "a" "b" }` or `{ { 1 } { 2 3 } }`,
+elaborates to one `lit c` whose value is the whole sequence. Its type is `Seq T`,
+where every element is a literal of type `T`: an integer or a character (`Int`),
+a Boolean, a string (`Text`) or a sequence literal. An element that is no literal
+is refused (`firth.syntax.invalid-sequence-element`), and so is the first of
+another type than those before it (`firth.syntax.mixed-sequence`). A record or a
+variant has no literal. `{ }` within another literal takes its type from the
+elements beside it, as in `{ { 1 } { } }`. One that nothing says the type of is
+refused (`firth.syntax.empty-sequence`), as `{ }` alone is: an empty sequence is
+`prim seq.empty`, whose type comes from the values around it. Literals nest at
+most 32 deep (`firth.syntax.sequence-nesting`). Integers may be negative.
 
 A string literal `"..."` elaborates to one `lit c` of type `Text`, whose value
 is the UTF-8 bytes of the characters between the quotes, after the escapes
@@ -95,14 +96,16 @@ errors.
     body            = { item } ;
     item            = literal | sequence | quotation | kernel-atom | primitive
                     | name | local-block | match ;
-    sequence        = "{" , integer , { integer } , "}"
-                    | "{" , boolean , { boolean } , "}" ;
+    sequence        = "{" , { literal | sequence } , "}" ;
     quotation       = "[" , { item } , "]" ;
     primitive        = "prim" , name ;
     local-block     = "locals" , "{" , word-name , { word-name } , "}" ,
                       "{" , { item } , "}" ;
 
-`type-declaration` is in section 2.2 and `match` in section 4.1.
+`type-declaration` is in section 2.2 and `match` in section 4.1. The production
+`sequence` allows more than a program may have: all elements are of one type, and
+a `{ }` whose type no element beside it gives, as one that stands alone, is
+refused (section 1).
 
 The outermost file is an implicit vocabulary with an empty canonical prefix.
 A top-level word named `w` therefore has canonical dictionary key `w`. A
@@ -139,7 +142,7 @@ below.
 
 | Code | Condition |
 | --- | --- |
-| `firth.name.duplicate-canonical` | two declarations produce one canonical key, in one file or in two files of one program |
+| `firth.name.duplicate-canonical` | two declarations of one file produce one canonical key, two files of one program export one key, or a file declares a key that a file it imports exports to it (section 2.0) |
 | `firth.name.duplicate-alias` | an alias repeats or collides with a visible canonical vocabulary prefix |
 | `firth.name.ambiguous-use` | an unqualified reference has multiple candidates |
 | `firth.name.unresolved` | a use target, qualified or unqualified reference, or `export` name has no candidate (section 2.0 says what an `export` may name) |
@@ -211,9 +214,25 @@ file comes after everything it imports, and the root comes last. An import that
 reaches a file still being loaded is a cycle and is refused.
 
 A word's canonical key is the key it has in its own file, whoever imports it.
-Importing adds no prefix. The whole program is one dictionary, so two files
-that define one key cannot be in one program, even when neither exports it. A
-library avoids collisions by putting its words in a vocabulary.
+Importing adds no prefix. Two files that export one key cannot be in one
+program, and a file cannot declare a key that a file it imports exports to it.
+A library avoids both by putting its exported words in a vocabulary.
+
+A word or type that its file does not export is private to the file, and its key
+clashes with no key of another file that its file cannot see. In the program's
+one dictionary its key is the one it has in its file followed by `..` and the
+file's path (`dec.private-names`), which no source can write. The path is the
+normalised one without `.firth` (a file named `.firth` keeps it): a letter, a digit and `-` stand for
+themselves, `/` is written `!`, the `std:` at the start `std!!`, `.` `?d`, `_`
+`?u`, and any other character, which only the path of a root file may have,
+`?x`, its code point in lower-case hexadecimal and `?`. So `helper` in
+`lib/math.firth` is `helper..lib!math`. What follows the key of a type comes
+after its mark: `Pair..lib!math.first`, and `Seq (Pair)` is
+`Seq(@Pair..lib!math)`. The root of a program has no marks on its names when it
+exports nothing and is no library file, except for a private word or type with
+a key that a file it does not import exports: there `..!` follows it. A message
+writes a private name as its file does, with `@` and the path when it is
+another file's.
 
 `export a b.c T;` lists the words and types the file offers to its importers,
 by canonical key. A file may have several `export` declarations. Each name must
@@ -418,10 +437,16 @@ one, cannot name that type (`firth.name.not-exported`).
 | `R.unpack` | `r:R --` the fields in order | takes a record apart |
 | `R.f` | `r:R -- v:F` | reads the field `f` |
 | `R.set-f` | `r:R v:F -- r:R` | gives the record with `f` replaced |
+| `R.update-f` | `r:R change:[ ρ v:F -- ρ v:F ] -- r:R` | gives the record with `f` as `change` leaves it |
 | `V.c` | the payload, if any `-- v:V` | makes a value of the case `c` |
 | `V.is-c` | `v:V -- b:Bool` | tells whether the value is of the case `c` |
 
 Each consumes its inputs: `dup` a value first to keep it, `V.is-c` included.
+`R.update-f` runs its quotation on the stack below the record, which it may use
+and change if it leaves the same types there. The record no longer holds the
+field while it runs: a primitive that writes to a value held once writes in
+place, so a sequence in a field grows with no copy of it, where
+`r r R.f x prim seq.push R.set-f` copies it each time.
 The operations are exported with their type. A word, a vocabulary or a type
 may not have the key of an operation (`firth.name.duplicate-canonical`).
 
@@ -429,7 +454,7 @@ A field or case is named like a word, and may not be a keyword or kernel atom,
 `true` and `false` included, nor `pack`, `unpack` or `seq`, and a field may not
 start with `set-` (`firth.type.reserved-field-name`). Two members that would
 give the type one operation twice are refused, both named: a case `c` beside a
-case `is-c`, and a field `f` beside a field `set-f`
+case `is-c`, and a field `f` beside a field `set-f` or `update-f`
 (`firth.type.operation-clash`).
 
 **Fields.** A field or payload is data: `Int`, `Bool`, `Text`, a declared type
@@ -618,7 +643,7 @@ the case's payload, if it has one, on top. `c { x } [ body ]` names the
 payload: it means exactly `c [ locals { x } { body } ]`, and `x` is a local in
 every respect (section 5). Both forms may stand in one match. The braces hold
 one name, and only a case with a payload has them. An arm sees the locals
-around the match as a quotation does.
+around the match as the branch of an `if` does (section 5).
 
 Every case has one arm, in any order, and there is no arm for all other cases.
 To ask only whether a value is of one case, use `V.is-c`. All arms have the
@@ -646,10 +671,9 @@ checked in the match's place, in the order written, and the first that fails
 there is reported, where it fails. When none does, the first arm that leaves
 another stack than most arms do is.
 
-Since each arm becomes a quotation the kernel can discard, an arm may not use
-a linear local from around the match (`firth.linearity.match-arm-capture`).
-Such a value stays on the stack below the matched value, where every arm finds
-it.
+A linear local from around the match is used once in every arm, or in none.
+One that some arms use and others do not is refused at an arm that does not
+(`firth.linearity.match-arm-usage`).
 
 | Code | Condition |
 | --- | --- |
@@ -797,6 +821,32 @@ locals it uses where it is built: `[ s ]` using `x` and `y` becomes
 selected like any other use; when the quotation runs it pushes them and binds
 them again, so `s` is erased as the body of an ordinary block, and the
 constant prefix has the known effect `(0, 2)`.
+
+The two quotation literals written just before an `if` are not closed over
+anything (`dec.if-in-place`). In `c [ a ] [ b ] if` the condition is brought
+above the locals, and each branch is erased against the symbolic stack `S` that
+is left once `if` has taken it, so its uses select locals where they are:
+
+1. A branch first drops each `many` local that neither it nor anything after
+   the `if` uses.
+2. In a branch a use is the last one, and moves the local, when neither the
+   rest of the branch nor anything after the `if` uses it. Otherwise it copies.
+3. Both branches must leave the same number of values. A local used after the
+   `if` may then lie at different depths; moves at the end of one branch bring
+   its stack to the order of the other's.
+4. A linear local is used exactly once on every path: once in each branch, or
+   in neither. One used in one branch only is refused
+   (`firth.linearity.branch-usage`), and one used in a branch and again after
+   the `if` is a copy (`firth.linearity.copy`).
+
+When neither branch uses a local that is still on the stack, and something
+after the `if` uses one, the whole `if` may instead be run below the unused
+locals, under one `dip`. That way is taken when it is cheaper along a branch
+and no less is known of the stack after it. The two ways differ in cost only.
+
+When the effect of a branch is not known, `S` is inexact after the `if`, as
+above. A quotation that reaches an `if` in any other way, as a local or
+through a word, is a value and is closed over the locals it uses.
 
 The same algorithm is applied recursively to every nested quotation or local
 block. Each body is erased against its own typed symbolic stack, and each local

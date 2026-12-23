@@ -119,6 +119,17 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
   | "firth.syntax.arm-binding" =>
       some_ s!"The arm {actual} cannot bind its payload to a name here."
         s!"Write a name for the payload in braces before the body, as in `{written} \{ {error.listed.head?.getD "x"} } [ ... ]`, or leave it out: the payload is on top of the stack when the body starts. An arm that does nothing still has a body: `{written} [ ]`."
+  | "firth.syntax.empty-sequence" =>
+      some_ "Nothing says what `{ }` would hold."
+        "Write `prim seq.empty`, whose type comes from its use, as in `prim seq.empty 1 prim seq.push`. Inside another literal an element beside it says it, as in `{ { 1 } { } }`."
+  | "firth.syntax.mixed-sequence" =>
+      some_ s!"This element is of type {actual}, and the ones before it are of type `{wanted}`."
+        "All elements of a sequence have one type. For values of different types, declare a record or a variant."
+  | "firth.syntax.invalid-sequence-element" =>
+      some_ s!"{actual} cannot be an element of a sequence literal."
+        "It holds only literals: numbers, characters, `true` and `false`, strings and sequences of them. Put any other value in with `prim seq.push`, as in `prim seq.empty x prim seq.push`."
+  | "firth.syntax.sequence-nesting" =>
+      some_ s!"This sequence literal nests more than {(error.actual.getD "32")} deep." "Declare a record for an inner part."
   | "firth.syntax.empty-arm-binder" =>
       some_ s!"The braces of the arm {actual} are empty."
         s!"They hold a name for the payload, as in `{written} \{ x } [ ... ]`. To give it none, leave them out. The body of an arm is in brackets: `{written} [ ... ]`."
@@ -198,7 +209,7 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
         else rename)
   | "firth.type.operation-clash" =>
       let other := error.listed.head?.getD "?"
-      let (one, does, makes) := if error.listed.contains "record" then ("field", "replaces", "reads") else ("case", "asks for", "makes a value of")
+      let (one, does, makes) := if error.listed.contains "record" then ("field", if written.startsWith "update-" then "changes" else "replaces", "reads") else ("case", "asks for", "makes a value of")
       some_ s!"The {one}s `{other}` and {actual} of `{wanted}` would both give it an operation `{wanted}.{written}`: the one that {does} `{other}` and the one that {makes} {actual}."
         s!"Rename one of the two {one}s."
   | "firth.syntax.refinement-in-type" =>
@@ -268,7 +279,7 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
       some_ s!"A usage cannot be written on {actual}." "Leave it out: records, variants and sequences of them may always be copied and dropped."
   | "firth.name.unknown-field" =>
       some_ s!"The record `{wanted}` has no field {actual}."
-        s!"Its fields are {names error.listed}. `{wanted}.f` reads the field `f`, `{wanted}.set-f` replaces it, `{wanted}.pack` makes a record and `{wanted}.unpack` leaves every field on the stack."
+        s!"Its fields are {names error.listed}. `{wanted}.f` reads the field `f`, `{wanted}.set-f` replaces it, `{wanted}.update-f` changes it with a quotation, `{wanted}.pack` makes a record and `{wanted}.unpack` leaves every field on the stack."
   | "firth.name.unknown-case" =>
       some_ s!"The variant `{wanted}` has no case {actual}."
         s!"Its cases are {names error.listed}. `{wanted}.c` makes a value of the case `c`, `{wanted}.is-c` takes a value and tells whether it is of that case, and `{wanted} match \{ ... }` takes one apart."
@@ -385,13 +396,19 @@ def matchExplanation (word : String) (fault : MatchFault) : String × String :=
   | .nesting =>
       (s!"`{type} match`{inWord} has quotations nested more than {Firth.Elaborator.maxQuotationNesting} deep around or inside it, which is the most a compiled word can have.",
         "Each `[ ... ]` is one level, `locals` and a match add some, and an arm that itself matches adds its own. Move the body of an arm, or the code around the match, to a word of its own.")
-  | .spends others =>
+  | .spends others (some (name, here)) =>
+      let (using_, without) := if here then (armList others, armList [arm]) else (armList [arm], armList others)
+      (s!"The arms of `{type} match`{inWord} do not all use the linear local `{name}`: {using_} uses it, and {without} does not.",
+        s!"It must be used exactly once whatever the case. Use `{name}` once in every arm, or after the match and in none.")
+  | .leavesLinear others .others =>
+      (s!"The arms of `{type} match`{inWord} do not leave the same `^linear` quotation: {armList [arm]} on one side, and {armList others} on the other, leave different ones in the same place.",
+        "Leave the same ones after every arm, and call the others inside the arms. Two `^linear` quotation parameters never have the same type, even when they are written alike: each call chooses a usage for each of them.")
+  | .leavesLinear others .orders =>
+      (s!"The arms of `{type} match`{inWord} leave two `^linear` quotations in different orders: {armList [arm]} in one, and {armList others} in the other.",
+        "Leave them in the same order in every arm. Two `^linear` quotation parameters never have the same type, even when they are written alike: each call chooses a usage for each of them.")
+  | .spends others none =>
       (s!"The arms of `{type} match`{inWord} do not all use a value on the stack alike: between {armList [arm]} and {armList others}, one side uses it exactly once, as it must be, and the other copies or drops it.",
         "Pass the value on, or to a word that takes it, exactly once in every arm.")
-  | .captures name =>
-      let value := (name.map (s!"`{·}`")).getD "a value"
-      (s!"The arms of `{type} match`{inWord} cannot take {value} from a local: it must be used exactly once.",
-        "Leave it on the stack under the matched value and out of the `locals` around the match. Every arm then starts with it there, under the payload, and uses it once.")
 where
   beneath (others : List String) (this that verb : String) : String × String :=
     let inWord := if word.isEmpty then "" else s!" in `{word}`"

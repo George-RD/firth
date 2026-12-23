@@ -8,6 +8,101 @@ def qualified (scopeName name : String) : String :=
 def nameError (code name : String) (span : Span) : ParseError :=
   { code, primary := span, actual := some name, cause := .validation }
 
+/-! ### Marks of private names
+
+A name that a file does not export is private to it (`dec.private-names`).
+Where the files of a program are joined (`Imports.lean`) it gets its file's
+mark, `..` and the file's path without `.firth`: `text.space-start` in
+`std:text.firth` is `text.space-start..std!!text`. No source can write it, since
+no part of a dotted name is empty. It has only characters that the name of a
+declared type may have in the kernel, and `.` is none of the path's, so what
+follows the mark can be told from it: `Pair..lib.first`. -/
+
+/-- A path in the characters of a mark. Two paths never have one spelling: a
+letter, a digit and `-` stand for themselves, `/` is `!`, and every other
+character is `?` and what says which it is. -/
+private def markedPath (path : String) : String :=
+  String.join (path.toList.map fun c =>
+    if ('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z') || ('0' ≤ c && c ≤ '9') || c == '-' then c.toString
+    else match c with
+      | '/' => "!"
+      | '.' => "?d"
+      | '_' => "?u"
+      | c => s!"?x{String.ofList (Nat.toDigits 16 c.toNat)}?")
+
+/-- The mark of the private names of the file at `path`. `std:` is written
+`std!!`, which no other path is, since none has two `/` together. A path that
+is `.firth` alone keeps it, so that no mark is empty. Two paths that differ
+only by the ending have one mark, but are never in one program: a file whose
+path no import could have imports nothing (`normalisedPath`). -/
+def fileMark (path : String) : String :=
+  let path := if path.endsWith ".firth" && path != ".firth" then (path.dropEnd ".firth".length).toString else path
+  ".." ++ if path.startsWith "std:" then "std!!" ++ markedPath (path.drop 4).toString else markedPath path
+
+/-- The mark of a name that the root of a program keeps to itself and a file
+it does not import exports. No path is `/`, so it is no file's. -/
+def programMark : String := "..!"
+
+/-- `text` with each marked name in it given to `replace`: the mark, and what
+follows it of the name (`.first` in `Pair..lib.first`). -/
+private partial def mapMarks (replace : String → String → String) (text : String) : String :=
+  let isNameChar (c : Char) : Bool := c.isAlphanum || c == '-' || c == '!' || c == '?'
+  let rec suffix : List Char → List Char × List Char
+    | '.' :: c :: rest =>
+        if c.isAlpha then
+          let (name, rest) := (c :: rest).span isNameChar
+          let (more, rest) := suffix rest
+          ('.' :: (name ++ more), rest)
+        else ([], '.' :: c :: rest)
+    | rest => ([], rest)
+  let rec go (before : Option Char) (done : List Char) : List Char → List Char
+    | '.' :: '.' :: rest =>
+        let (mark, after) := rest.span isNameChar
+        if mark.isEmpty || !before.any isNameChar then go (some '.') ('.' :: '.' :: done) rest else
+        let (more, after) := suffix after
+        let shown := (replace (".." ++ String.ofList mark) (String.ofList more)).toList
+        go (some 'x') (shown.reverse ++ done) after
+    | c :: rest => go (some c) (c :: done) rest
+    | [] => done.reverse
+  String.ofList (go none [] text.toList)
+
+/-- A canonical key as its own file writes it: without its mark. -/
+def writtenName (key : String) : String := mapMarks (fun _ more => more) key
+
+/-- Whether a key is private to a file. -/
+def isPrivateName (key : String) : Bool := writtenName key != key
+
+/-- `text` as a person reads it who looks at the file `here`: the private
+names of that file as it writes them, and those of the others in `files` with
+their file, `Pair@std:text.firth`. -/
+def showNames (here : String) (files : List String) (text : String) : String :=
+  let own := fileMark here
+  mapMarks (fun mark more =>
+    if mark == own || mark == programMark then more else
+    match files.find? (fileMark · == mark) with
+    | some file => s!"{more}@{file}"
+    | none => mark ++ more) text
+
+/-- `text` with the file of the name `key` after it wherever it stands whole:
+for a name another file exports, where the reader has one of their own that is
+written the same and has `programMark` in `text`. -/
+partial def nameWithFile (key file text : String) : String :=
+  let isNamePart (c : Char) : Bool := c.isAlphanum || c == '-' || c == '!' || c == '?' || c == '_'
+  let sign := key.toList
+  -- `Item.` may end a sentence, but `Item.x` and `Item..!` are other names.
+  let ends : List Char → Bool
+    | '.' :: c :: _ => !(c == '.' || isNamePart c)
+    | c :: _ => !isNamePart c
+    | [] => true
+  let rec go (before : Option Char) (done : List Char) : List Char → List Char
+    | [] => done.reverse
+    | c :: rest =>
+        let after := (c :: rest).drop sign.length
+        if !before.any (fun c => isNamePart c || c == '.') && sign.isPrefixOf (c :: rest) && ends after then
+          go (some 'x') ((sign ++ '@' :: file.toList).reverse ++ done) after
+        else go (some c) (c :: done) rest
+  if sign.isEmpty then text else String.ofList (go none [] text.toList)
+
 private partial def collectNamedWords (scopeName : String) : List Declaration → List WordDefinition
   | [] => []
   | .import _ :: rest | .export _ _ :: rest | .use _ :: rest | .type _ :: rest =>
@@ -56,13 +151,13 @@ def DeclaredType.fields (type : DeclaredType) : List (LocatedName × TypeExpr) :
   | .variant => []
 
 /-- What follows the type's name in each operation it generates: `pack`,
-`unpack`, `f` and `set-f` for a record, and `c` and `is-c` for a variant. A name
+`unpack`, `f`, `set-f` and `update-f` for a record, and `c` and `is-c` for a variant. A name
 written twice is refused in the declaration (`Declarations.lean`) and counts
 once here. -/
 def DeclaredType.operations (type : DeclaredType) : List String :=
   match type.kind with
   | .record => (["pack", "unpack"] ++ (type.fields.flatMap fun (name, _) =>
-      [name.name, "set-" ++ name.name])).eraseDups
+      [name.name, "set-" ++ name.name, "update-" ++ name.name])).eraseDups
   | .variant =>
       let cases := type.cases.map (·.name.name)
       (cases ++ cases.map ("is-" ++ ·)).eraseDups
@@ -73,7 +168,8 @@ def DeclaredType.hasOperation (type : DeclaredType) (operation : String) : Bool 
   let «case» (name : String) := type.cases.any (·.name.name == name)
   match type.kind with
   | .record => operation == "pack" || operation == "unpack" || field operation ||
-      (operation.startsWith "set-" && field (operation.drop 4).toString)
+      (operation.startsWith "set-" && field (operation.drop 4).toString) ||
+      (operation.startsWith "update-" && field (operation.drop 7).toString)
   | .variant => «case» operation || (operation.startsWith "is-" && «case» (operation.drop 3).toString)
 
 /-- The names an author chose: a record's fields or a variant's cases. -/
@@ -84,7 +180,8 @@ def DeclaredType.members (type : DeclaredType) : List String :=
 
 /-- A type declared in another file that a directly imported file exports,
 or that one it exports is made of. `via` is that imported file and `source`
-the file the type is declared in. Only an exported one can be named. -/
+the file the type is declared in. Only an exported one can be named; the key
+of another may have its file's mark (`fileMark`). -/
 structure ImportedType where
   type : DeclaredType
   exported : Bool
@@ -128,12 +225,17 @@ private def TypeEntry.toType (entry : TypeEntry) (members : List MemberDecl) : D
 where it is written. They share one table with the words, so that no name
 has two meanings. -/
 def typeKeys (declarations : List Declaration) : List (String × Span) :=
-  (collectTypes "" [] declarations).flatMap fun entry =>
-    let type := entry.toType entry.decl.members
-    (entry.key, entry.decl.name.span) :: type.operations.map fun operation =>
-      let member := entry.decl.members.find? fun member =>
-        [member.name.name, "set-" ++ member.name.name, "is-" ++ member.name.name].contains operation
-      (entry.key ++ "." ++ operation, ((member.map (·.name.span)).getD entry.decl.name.span))
+  (typeKeysOf declarations).flatMap (·.2)
+where
+  /-- The same for each type, by its key. -/
+  typeKeysOf (declarations : List Declaration) : List (String × List (String × Span)) :=
+    (collectTypes "" [] declarations).map fun entry =>
+      let type := entry.toType entry.decl.members
+      (entry.key, (entry.key, entry.decl.name.span) :: type.operations.map fun operation =>
+        let member := entry.decl.members.find? fun member =>
+          [member.name.name, "set-" ++ member.name.name, "update-" ++ member.name.name,
+            "is-" ++ member.name.name].contains operation
+        (entry.key ++ "." ++ operation, ((member.map (·.name.span)).getD entry.decl.name.span)))
 
 private def checkUnique (values : List (String × Span)) : Except ParseError Unit := do
   let mut seen : List String := []
@@ -196,9 +298,9 @@ def resolveTypeName (scope : TypeScope) (scopeName : String) (uses : List UseDec
   let found := visible.eraseDups.filterMap fun key => scope.types.find? (·.key == key)
   match found with
   | [type] => pure (some type)
-  | [] => match scope.hidden.find? fun type => visible.contains type.type.key with
+  | [] => match scope.hidden.find? fun type => visible.contains (writtenName type.type.key) with
       | some type => throw { nameError "firth.name.not-exported" name span with
-          files := [type.via, type.source].eraseDups, expected := some type.type.key }
+          files := [type.via, type.source].eraseDups, expected := some (writtenName type.type.key) }
       | none => pure none
   | _ => throw { nameError "firth.name.ambiguous-use" name span with listed := found.map (·.key) }
 
@@ -405,7 +507,7 @@ private def badUse (vocabularies : List String) (hidden : List ImportedName) (ty
     match hidden.find? (inside ·.name), types.hidden.find? (inside ·.type.key),
         resolveTypeName types scopeName uses use.name use.span with
     | some word, _, _ => some (notExported word.name [word.source])
-    | none, some type, _ => some (notExported type.type.key [type.via, type.source].eraseDups)
+    | none, some type, _ => some (notExported (writtenName type.type.key) [type.via, type.source].eraseDups)
     | none, none, .ok (some type) => some { nameError "firth.name.type-as-word" use.name use.span with
         expected := some "use", listed := type.operations.map (type.key ++ "." ++ ·) }
     | none, none, _ => some (nameError "firth.name.unresolved" use.name use.span)
@@ -657,6 +759,22 @@ def exportedNames (declarations : List Declaration) : List LocatedName :=
     | .export names _ => names
     | _ => []
 
+/-- A name a file defines: an operation of a type belongs to the type. -/
+structure OwnName where
+  key : String
+  span : Span
+  /-- The word or type an `export` has to list to offer it. -/
+  owner : String
+  exported : Bool
+
+/-- Every name a file defines: its words, its types and their operations. -/
+def ownNames (declarations : List Declaration) : List OwnName :=
+  let exported := (exportedNames declarations).map (·.name)
+  (collectWords declarations).map (fun word =>
+      { key := word.name, span := word.span, owner := word.name, exported := exported.contains word.name }) ++
+    (typeKeys.typeKeysOf declarations).flatMap fun (owner, keys) =>
+      keys.map fun (key, span) => { key, span, owner, exported := exported.contains owner }
+
 /-- Each `export` name that is neither a word or type this file declares nor
 a type a file it imports exports (`firth.name.unresolved`), that is an
 operation of a type, which its type's export brings
@@ -675,7 +793,7 @@ def checkExports (declarations : List Declaration) (importedTypes : List Importe
         (seen, errors ++ [{ nameError "firth.name.export-operation" name.name name.span with
           expected := some type.key }])
       else if let some type := importedTypes.find? fun type =>
-          !type.exported && type.type.key == name.name && !words.contains name.name then
+          !type.exported && writtenName type.type.key == name.name && !words.contains name.name then
         (seen, errors ++ [{ nameError "firth.name.not-exported" name.name name.span with
           files := [type.via, type.source].eraseDups, expected := some name.name }])
       else if !words.contains name.name then (seen, errors ++ [nameError "firth.name.unresolved" name.name name.span])
