@@ -28,7 +28,8 @@ the consumers that decide what the language and its library need.
      encoding removed and the duplicate-ID contract stated on the strings
      and proved in Lean, with its proof record bound to the new word bodies
      (the third item of `todo.language-text-values`; no proved contract is
-     dropped, `dec.real-software-direction` section 10).
+     dropped, `dec.real-software-direction` section 10). The program comes
+     first and the proof in a later PR (`dec.inventory-proof-order`).
 - Each runs with `firth run` on the production executor and passes its cases
   under `firth test`, within stated input sizes. The reference and the
   production executor decide, and the other two must agree up to their limits

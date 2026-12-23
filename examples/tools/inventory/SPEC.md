@@ -158,8 +158,8 @@ Nothing in v1 is dropped or weakened. Each obligation reads over strings so:
 | 19 | changing the policy is one change and keeps all the rest | one argument; the two importing clients in `examples/inventory/policy-change/` still differ by one token |
 
 The Lean contracts must keep their strength. Today they are about the words that
-take encoded IDs. They are carried over in the PR after the one that
-adds the program (`dec.inventory-proof-order`), as
+take encoded IDs. They are carried over in a later PR, before row R6
+counts this program (`dec.inventory-proof-order`), as
 follows. The allocation word will take the stock, the policy, a sequence of ID
 strings and a sequence of quantities. For every input with as many IDs as
 quantities it must be proved to return what `hostSpec` in

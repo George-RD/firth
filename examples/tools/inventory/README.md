@@ -46,9 +46,11 @@ were worked out by hand.
 takes each ID as four integers. This program does not call it.
 `src/proofs/records.json` has no record for any word here.
 
-`SPEC.md` says of those contracts: "They are carried over in the PR after the one
-that adds the program (`dec.inventory-proof-order`)". The word they are carried
-over to is `batch.allocate`, and the work is open (`todo.inventory-tool-proof`).
+`SPEC.md` says of those contracts: "They are carried over in a later PR, before
+row R6 counts this program (`dec.inventory-proof-order`)". The word they are
+carried over to is `batch.allocate`. A draft of the proof exists for an earlier
+version of `batch.firth`, and counts as evidence for nothing
+(`todo.inventory-tool-proof`).
 
 For the proof `SPEC.md` sets a bound of `165 + 202n + 163n(n-1)/2` for `n` orders.
 That was the proved bound of `allocate-batch`, the word in `allocator.firth`, on
@@ -101,8 +103,9 @@ The run of 6,000 orders under `partial` costs 26,646,541, about 4,440 an order o
 230 a byte; `firth test` took six minutes for it.
 
 A large stock file costs more for each byte than orders do: 110,000 products
-(1,100,000 bytes) and no orders took 11 to 12 s and 167 MB, at a load of 14, where
-the 1,200,000 bytes of orders above took 4.3 to 5.1 s.
+(1,100,000 bytes) and no orders took 11 to 12 s and 167 MB, at a load of 14.
+Separate runs of the 1,200,000 bytes of orders at that load, not those of the
+table, took 4.3 to 5.1 s and 40 MB.
 
 **The time grows in proportion to the number of orders.** With 60,000 orders, the
 parts took about, from two runs each of programs that stop after each part:

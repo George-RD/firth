@@ -33,11 +33,16 @@ for three and 3,514 or 6,619 for ten, by where the IDs differ; `batch.allocate`
 costs 196, 355, 528 and 2,131. The table is in
 `examples/tools/inventory/README.md`.
 
-`SPEC.md` says of the contracts: "They are carried over in the PR after the one
-that adds the program (`dec.inventory-proof-order`)". A proof over a stand-in
-export is on `claude/library-proofs` (`ff9b320`). It has to be bound to the real
-word, and needs `claude/proofs-over-declared-types` and `claude/library-logic`
-first.
+`SPEC.md` says of the contracts: "They are carried over in a later PR, before
+row R6 counts this program (`dec.inventory-proof-order`)". That PR needs the
+branches `claude/proofs-over-declared-types` and `claude/library-logic` first.
+
+A draft over a stand-in for the export is on `claude/library-proofs` at
+`ff9b320`. Its `Batch.lean` says that its theorems "are not recorded and count as
+evidence for nothing yet". It is of `batch.firth` at `952f998`. Since then
+`batch.refusal` has changed and `batch.repeat-refusal` has replaced
+`batch.repeat-from`. Those parts, and what rests on them up to `batch.allocate`,
+have to be proved again, and the whole bound to the real word.
 
 ## Acceptance criteria
 
