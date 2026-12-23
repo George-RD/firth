@@ -40,7 +40,9 @@ answer limit. Both kept roadmap row R2 open (`todo.scripted-world-limits`).
    limited executors then get 1,000,000.
 5. Plain `firth test` asks for no trace. `firth test --trace` compares the steps
    too, and fails a case that a limited executor did not finish. CI passes it for
-   every case file it ran before this decision. So cases that pass a limit are
+   every case file whose cases it ran before this decision. Two of them,
+   `agree.cases.json` and `long-trap.cases.json` in `src/agent/cli-fixtures`, run
+   both with it and without. So cases that pass a limit are
    kept in files of their own, which CI runs without it: those of `calc` are in
    `examples/tools/calc/deep.cases.json`, where `todo.scripted-world-limits` had
    asked for them in `calc.cases.json`.
