@@ -144,12 +144,15 @@ Each record carries the contract's fields pretty-printed (`pre`, `input`,
 `output`, `property`, `steps`, `cost`) so a reader sees what was proved. A field taken
 from another contract, as in `{ old with cost := c }`, is printed as what it is there,
 and a contract that does not reduce to its fields, or has a field too deep to print
-whole, is refused. Lean's printer shows a
-helper by its name and leaves instances out, so `definitions` names every
-definition the fields rest on that is not Lean's, the interpreter's or an
+whole, is refused. Lean's printer shows a helper by its name. Arguments Lean takes
+for implicit or instance ones are not printed, and a module can steer which those
+are (`X._sunfold`). So two lists stand beside the fields. `definitions` names every
+definition they rest on that is not Lean's, the interpreter's or an
 export's. `instances` names the constants in the instance arguments, Lean's
 own too: a `<=` on `Int` prints like the usual one under any order, and is the
 usual one where the list has `Int.instLEInt` and nothing else that gives an order.
+Where a helper is printed without an argument its definition needs, the lists name
+the helper and its type, not the argument: read it in the source.
 The statement digest covers all of these too. The record also carries a
 digest of the statement: its text and the declaration (type, value, and an
 inductive type's constructors) of every constant it names, followed through

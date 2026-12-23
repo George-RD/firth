@@ -1,0 +1,2 @@
+\ All elements of a sequence have one type.
+: main (forall ρ; ρ -- ρ) { "red" 2 } drop;

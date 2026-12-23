@@ -56,13 +56,13 @@ def DeclaredType.fields (type : DeclaredType) : List (LocatedName × TypeExpr) :
   | .variant => []
 
 /-- What follows the type's name in each operation it generates: `pack`,
-`unpack`, `f` and `set-f` for a record, and `c` and `is-c` for a variant. A name
+`unpack`, `f`, `set-f` and `update-f` for a record, and `c` and `is-c` for a variant. A name
 written twice is refused in the declaration (`Declarations.lean`) and counts
 once here. -/
 def DeclaredType.operations (type : DeclaredType) : List String :=
   match type.kind with
   | .record => (["pack", "unpack"] ++ (type.fields.flatMap fun (name, _) =>
-      [name.name, "set-" ++ name.name])).eraseDups
+      [name.name, "set-" ++ name.name, "update-" ++ name.name])).eraseDups
   | .variant =>
       let cases := type.cases.map (·.name.name)
       (cases ++ cases.map ("is-" ++ ·)).eraseDups
@@ -73,7 +73,8 @@ def DeclaredType.hasOperation (type : DeclaredType) (operation : String) : Bool 
   let «case» (name : String) := type.cases.any (·.name.name == name)
   match type.kind with
   | .record => operation == "pack" || operation == "unpack" || field operation ||
-      (operation.startsWith "set-" && field (operation.drop 4).toString)
+      (operation.startsWith "set-" && field (operation.drop 4).toString) ||
+      (operation.startsWith "update-" && field (operation.drop 7).toString)
   | .variant => «case» operation || (operation.startsWith "is-" && «case» (operation.drop 3).toString)
 
 /-- The names an author chose: a record's fields or a variant's cases. -/
@@ -132,7 +133,7 @@ def typeKeys (declarations : List Declaration) : List (String × Span) :=
     let type := entry.toType entry.decl.members
     (entry.key, entry.decl.name.span) :: type.operations.map fun operation =>
       let member := entry.decl.members.find? fun member =>
-        [member.name.name, "set-" ++ member.name.name, "is-" ++ member.name.name].contains operation
+        [member.name.name, "set-" ++ member.name.name, "update-" ++ member.name.name, "is-" ++ member.name.name].contains operation
       (entry.key ++ "." ++ operation, ((member.map (·.name.span)).getD entry.decl.name.span))
 
 private def checkUnique (values : List (String × Span)) : Except ParseError Unit := do

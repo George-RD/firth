@@ -102,10 +102,8 @@ inductive Literal where
   | boolean (value : Bool)
   | character (value : Char)
   | string (value : String)
-  /-- `{ 1 2 3 }`: a non-empty sequence literal of integers. -/
-  | integers (values : List Int)
-  /-- `{ true false }`: a non-empty sequence literal of booleans. -/
-  | booleans (values : List Bool)
+  /-- `{ 1 2 3 }`: a sequence of values of one type, which may be sequences. -/
+  | sequence (element : Firth.Interpreter.DataType) (values : List Firth.Interpreter.Literal)
   deriving Repr, BEq
 
 structure LocatedName where
@@ -468,6 +466,19 @@ private def literalOf : TokenKind → Option Literal
   | .identifier "true" => some (.boolean true)
   | .identifier "false" => some (.boolean false)
   | _ => none
+
+/-- The value of a literal in the kernel: a text is its UTF-8 bytes, and a
+character the `Int` of its code point (`spec/surface/syntax.md`). -/
+def dataLiteral : Literal → Option Firth.Interpreter.Literal
+  | .integer value => some (.int value)
+  | .boolean value => some (.bool value)
+  | .string value => some (.text value.toUTF8.data.toList)
+  | .character value => some (.int value.toNat)
+  | .sequence element values => some (.seq element values)
+
+/-- How deep a sequence literal may nest: as deep as a type may
+(`maxTypeNesting`), which the kernel's primitives at that type take. -/
+def maxSequenceNesting : Nat := 32
 
 private def parsePrimitiveName (p : Parser) : Except ParseError (String × Span × Parser) :=
   match current p with
@@ -1009,7 +1020,7 @@ starts with: where `match` comes before it, the arms of a match. A literal
 with a `[` after it is an arm as other languages write one. -/
 private def opensArms (p : Parser) : Bool :=
   (current p).any (isSymbol "{") && match current (bump p) with
-    | some t => !isSymbol "}" t && ((literalOf t.kind).isNone || (current (bump (bump p))).any (isSymbol "["))
+    | some t => !isSymbol "}" t && !isSymbol "{" t && ((literalOf t.kind).isNone || (current (bump (bump p))).any (isSymbol "["))
     | none => false
 
 /-- Whether what follows a `match` that names no type is a match as other
@@ -1038,11 +1049,78 @@ private partial def bracedTokens (p : Parser) : Option (List Token × Parser × 
     | _ => go (bump q) (t :: acc)
   if (current p).any (isSymbol "{") then go (bump p) [] else none
 
-/-- Whether the tokens from `p` are braces round a literal that no sequence
-literal holds, as in `{ 1 "nut" }`. -/
+/-- Whether the tokens from `p` are braces round what no sequence literal
+holds together, as in `{ 1 "nut" }`. -/
 private def holdsNoSequence (p : Parser) : Bool :=
-  (bracedTokens p).any fun (inside, _) => inside.any fun token =>
-    !(literalOf token.kind matches some (.integer _) | some (.boolean _))
+  (bracedTokens p).any fun (inside, _) =>
+    let types := inside.map fun token => (literalOf token.kind >>= dataLiteral).map (·.dataType)
+    types.any fun type => type.isNone || type != types.head?.join
+
+/-- What a sequence literal holds, as written: a value, or a sequence. -/
+private inductive Element where
+  | value (value : Firth.Interpreter.Literal) (span : Span)
+  | sequence (elements : List Element) (span : Span)
+  deriving Nonempty
+
+private def Element.span : Element → Span
+  | .value (span := span) .. | .sequence (span := span) .. => span
+
+/-- What is known of the type of an element: of `{ }`, that it is a sequence. -/
+private inductive ElementType where
+  | unknown
+  | data (type : Firth.Interpreter.DataType)
+  | sequence (element : ElementType)
+
+private def ElementType.join : ElementType → ElementType → Option ElementType
+  | .unknown, other | other, .unknown => some other
+  | .data left, .data right => if left == right then some (.data left) else none
+  | .sequence left, .sequence right => (left.join right).map .sequence
+  | _, _ => none
+
+private def ElementType.known? : ElementType → Option Firth.Interpreter.DataType
+  | .unknown => none
+  | .data type => some type
+  | .sequence element => element.known?.map .seq
+
+/-- A type as a program writes it, `Seq ?` for a sequence of what nothing says. -/
+private def ElementType.written : ElementType → String
+  | .unknown => "?"
+  | .data .int => "Int"
+  | .data .bool => "Bool"
+  | .data _ => "Text"
+  | .sequence element => match element with
+      | .sequence _ => s!"Seq ({element.written})"
+      | _ => s!"Seq {element.written}"
+
+/-- The type of an element, or the first one that is of another type than those
+before it, with both types. -/
+private partial def Element.type : Element → Except (Span × String × String) ElementType
+  | .value held _ => .ok (.data held.dataType)
+  | .sequence elements _ => (elements.foldlM (init := ElementType.unknown) fun (known : ElementType) (next : Element) => do
+      let type ← next.type
+      match known.join type with
+      | some joined => .ok joined
+      | none => .error (next.span, known.written, type.written)).map .sequence
+
+/-- The first `{ }` within. -/
+private partial def Element.empty? : Element → Option Span
+  | .value .. => none
+  | .sequence [] span => some span
+  | .sequence elements _ => elements.findSome? Element.empty?
+
+/-- How deep sequences nest in it. -/
+private partial def Element.depth : Element → Nat
+  | .value .. => 0
+  | .sequence elements _ => 1 + (elements.map Element.depth).foldl max 0
+
+private instance : Nonempty Firth.Interpreter.Literal := ⟨.unit⟩
+
+/-- The value of an element of type `type`. -/
+private partial def Element.literal (type : Firth.Interpreter.DataType) : Element → Firth.Interpreter.Literal
+  | .value held _ => held
+  | .sequence elements _ => match type with
+      | .seq element => .seq element (elements.map (Element.literal element))
+      | _ => .seq type []
 
 mutual
 /-- `outer` lists the closers of the brackets around this one, innermost
@@ -1188,33 +1266,33 @@ private partial def parseArms (p : Parser) (type : LocatedName) (keyword : Span)
         .error (err "firth.syntax.literal-arm" t.span .validation (some type.name) (some (kindText t.kind)))
     | other => .error (err "firth.syntax.malformed-match" t.span .grammar (some "case [ body ]") (some (kindText other)))
 
-/-- `{ 1 2 3 }` or `{ true false }`: every element a literal of one type. An
-empty sequence has no element type here; it is written `prim seq-int.empty`. -/
+/-- The elements of a sequence literal whose `{` is `start`. -/
+private partial def parseElements (p : Parser) (start : Token) (acc : List Element := []) :
+    Except ParseError (Element × Parser) :=
+  match current p with
+  | none => expected p "}"
+  | some t =>
+      if isSymbol "}" t then .ok (.sequence acc.reverse (mkSpan start.span.start t.span.stop), bump p) else
+      if isSymbol "{" t then parseElements (bump p) t >>= fun (inner, after) => parseElements after start (inner :: acc) else
+      match literalOf t.kind >>= dataLiteral with
+      | some value => parseElements (bump p) start (.value value t.span :: acc)
+      | none => .error (err "firth.syntax.invalid-sequence-element" t.span .validation
+          (some "a literal") (some (kindText t.kind)))
+
+/-- `{ 1 2 3 }`, `{ "a" "b" }` or `{ { 1 } { } }`: every element a literal, and
+all of one type. An empty sequence takes its type from an element beside it; one
+with none is written `prim seq.empty`. -/
 private partial def parseSequence (p : Parser) (start : Token) : Except ParseError (Item × Parser) :=
-  let rec elements (fuel : Nat) (r : Parser) (acc : List Literal) :
-      Except ParseError (List Literal × Parser × Span) :=
-    if fuel = 0 then expected r "}" else
-    match current r with
-    | none => expected r "}"
-    | some t =>
-      if isSymbol "}" t then .ok (acc.reverse, bump r, t.span) else
-      match literalOf t.kind with
-      | some (.integer value) => elements (fuel - 1) (bump r) (.integer value :: acc)
-      | some (.boolean value) => elements (fuel - 1) (bump r) (.boolean value :: acc)
-      | _ => .error (err "firth.syntax.invalid-sequence-element" t.span .validation
-          (some "an integer or boolean literal") (some (kindText t.kind)))
-  elements (remaining (bump p) + 1) (bump p) [] >>= fun (values, after, close) =>
-    let span := mkSpan start.span.start close.stop
-    let ints := values.filterMap fun | .integer v => some v | _ => none
-    let bools := values.filterMap fun | .boolean v => some v | _ => none
-    if values.isEmpty then
-      .error (err "firth.syntax.empty-sequence" span .validation (some "at least one element") none)
-    else if ints.length == values.length then
-      .ok (.literal { span, value := .integers ints } span, after)
-    else if bools.length == values.length then
-      .ok (.literal { span, value := .booleans bools } span, after)
-    else
-      .error (err "firth.syntax.mixed-sequence" span .validation (some "elements of one type") none)
+  parseElements (bump p) start >>= fun (whole, after) =>
+    let span := whole.span
+    if whole.depth > maxSequenceNesting then
+      .error (err "firth.syntax.sequence-nesting" span .validation none (some (toString maxSequenceNesting))) else
+    match whole.type with
+    | .error (at_, before, found) =>
+        .error (err "firth.syntax.mixed-sequence" at_ .validation (some before) (some found))
+    | .ok type => match type.known?, type.known?.map fun type => whole.literal type with
+        | some (.seq element), some (.seq _ values) => .ok (.literal { span, value := .sequence element values } span, after)
+        | _, _ => .error (err "firth.syntax.empty-sequence" (whole.empty?.getD span) .validation (some "at least one element") none)
 
 private partial def parseLocals (p : Parser) (start : Token) (outer : List String := []) :
     Except ParseError (Item × Parser) :=

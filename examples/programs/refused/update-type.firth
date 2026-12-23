@@ -1,0 +1,3 @@
+\ The quotation leaves another type than the field has.
+record Item { id:Int name:Text }
+: main (forall ρ; ρ i:Item -- ρ i:Item) [ prim text.len ] Item.update-name;
