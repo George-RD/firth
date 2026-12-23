@@ -160,6 +160,8 @@ def own_result(msg: dict, mine: set[str]) -> bool:
 def kind(ev: dict, text: str) -> str:
     if ev.get("type") == "attachment":
         return "attachment:" + str((ev.get("attachment") or {}).get("type"))
+    if not ev.get("message"):  # a line of the harness's own, which `other` would not tell from the next kind
+        return "event:" + str(ev.get("type"))
     if text.startswith("[handback-send-enforce]"):
         return "handback-enforce"
     if text.startswith("[Your previous response"):
@@ -445,6 +447,10 @@ def self_test() -> None:
     planted = base + log({"type": "user", "timestamp": "t3", "message": {
         "role": "user", "content": [{"type": "tool_result", "tool_use_id": "other"}]}})
     assert len(scan(planted, "haiku-firth-3")["injected"]) == 1
+    # A line that is neither a message nor an attachment is listed by its type.
+    planted = base + log({"type": "data-flow-records", "records": []}, {"type": "system", "content": "x"})
+    assert [i["kind"] for i in scan(planted, "haiku-firth-3")["injected"]] == [
+        "event:data-flow-records", "event:system"]
     # The author's own instructions and results stay out of the list.
     assert scan(base + base, "haiku-firth-3")["injected"] == []
     print("self-test ok")
