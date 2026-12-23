@@ -151,11 +151,14 @@ A value a program made can hold one part so many times that writing it out would
 take more than any memory, and a trace has the stack of every step. So a runner
 counts what it is about to write before it builds any of it. -/
 
-/-- The most bytes an answer of a runner has, the VM's `MAX_RESPONSE_BYTES`. -/
+/-- The most bytes an answer of a runner has, the VM's `MAX_RESPONSE_BYTES`,
+unless its caller gives another limit. -/
 def maxResponseBytes : Nat := 64 * 1024 * 1024
 
+private def outputTooLargePrefix : String := "the response is larger than "
+
 /-- Why a runner does not answer. Its error has the code `output-too-large`. -/
-def outputTooLarge : String := s!"the response is larger than {maxResponseBytes} bytes"
+def outputTooLarge (limit : Nat) : String := s!"{outputTooLargePrefix}{limit} bytes"
 
 /-- `left` less `bytes`, if there are as many. -/
 def takeBytes (bytes left : Nat) : Option Nat :=
@@ -234,18 +237,19 @@ def takeLiteral (decls : Decls) (literal : Literal) (left : Nat) : Option Nat :=
 def takeStackLiteral (decls : Decls) (literal : Literal) (left : Nat) : Option Nat :=
   (takeBytes 29 left).bind (takeLiteral decls literal)
 
-/-- The answer `text` gives, unless it is too large. `size` counts what the
+/-- The answer `text` gives, unless it has more than `limit` bytes. `size` counts what the
 values in it take, at most what they are written with. -/
-def boundedResponse (size : Nat → Option Nat) (text : Unit → String) : Except String String :=
-  if (size maxResponseBytes).isNone then .error outputTooLarge
+def boundedResponse (limit : Nat) (size : Nat → Option Nat) (text : Unit → String) :
+    Except String String :=
+  if (size limit).isNone then .error (outputTooLarge limit)
   else
     let text := text ()
-    if maxResponseBytes < text.utf8ByteSize then .error outputTooLarge else .ok text
+    if limit < text.utf8ByteSize then .error (outputTooLarge limit) else .ok text
 
 /-- The members of a runner's error. -/
 def errorMembers (message : String) : List (String × Json) :=
   [("status", Json.str "error"), ("error", Json.str message)] ++
-    if message == outputTooLarge then [("code", Json.str "output-too-large")] else []
+    if message.startsWith outputTooLargePrefix then [("code", Json.str "output-too-large")] else []
 
 /-- Reads a data value with its type, in the form of `literalJson`. -/
 def decodeLiteral (decls : Decls) (context : String) (json : Json) : Except String Literal := do

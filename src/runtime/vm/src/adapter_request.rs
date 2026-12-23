@@ -143,14 +143,14 @@ fn adapter_leaf(value: &Json, data_type: &DataType, context: &str) -> Result<Val
         (DataType::Bool, _) => flag(value).map(Value::Bool),
         (DataType::Unit, Json::Null) => Ok(Value::Unit),
         (DataType::Unit, _) => Err(invalid("expected null")),
-        (DataType::Text, _) => adapter_text(value, context).map(Value::Text),
+        (DataType::Text, _) => adapter_text(value, context).map(Value::text),
         (DataType::Seq(element), Json::Array(items)) if **element == DataType::Bool => {
             let items = items.iter().map(flag).collect::<Result<_, _>>()?;
-            Ok(Value::Seq(SeqValue::Bools(items)))
+            Ok(Value::Seq(SeqValue::bools(items)))
         }
         (_, Json::Array(items)) => {
             let items = items.iter().map(|item| integer(item, context));
-            Ok(Value::Seq(SeqValue::Ints(items.collect::<Result<_, _>>()?)))
+            Ok(Value::Seq(SeqValue::ints(items.collect::<Result<_, _>>()?)))
         }
         _ => Err(invalid("expected array")),
     }
@@ -427,7 +427,16 @@ fn production_limits(json: &Json) -> Result<ProductionLimits, AdapterError> {
 /// trusted decoder, so every digest, ordering, identifier and word-type rule
 /// in the target contract is checked by the same code path a real image takes.
 pub fn decode_vm_run_request(input: &str) -> Result<VmRunRequest, AdapterError> {
-    let json = parse_json(input).map_err(|error| {
+    decode_vm_run_request_within(input, MAX_INPUT_BYTES)
+}
+
+/// `decode_vm_run_request` with the caller's bound on the bytes of the request.
+/// The program in it keeps the bounds of an image.
+pub fn decode_vm_run_request_within(
+    input: &str,
+    max_bytes: usize,
+) -> Result<VmRunRequest, AdapterError> {
+    let json = parse_json_within(input, max_bytes).map_err(|error| {
         AdapterError::new(
             error.stable_code(),
             "the request is not an accepted JSON document",

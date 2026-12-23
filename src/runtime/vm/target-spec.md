@@ -727,12 +727,21 @@ number the bounds above limit. A trace of many small stack slots can therefore
 take several GB before `vm-run` refuses it (`todo.bulk-primitive-cost`). The
 reference runner keeps the same prefix, and the gate compares the two prefixes
 and labels the result `agreed-prefix`. A `vm-run` request may say `"trace":
-false`: then nothing is recorded, the response's `trace` is `null`, and only the
-final values and the frames count towards its size. Both readers stop
+false`: then nothing is recorded, the response's `trace` is `null`, `live_frames`,
+the number of frames held at the end, stands in place of `frames`, and `stack` is
+`null` for a run that ended with `fuel-exhausted` or `call-depth-exceeded`, so
+only the other final stacks and the world count towards its size. The target
+semantics leaves the stack out in the same way. Both readers stop
 one byte past `MAX_INPUT_BYTES` (1 MiB) and classify the buffer as
-`InputTooLarge` at zero cost. Per-step rollback restores the stack and
+`InputTooLarge` at zero cost. The caller of `vm-run` may set another limit for
+the request, `--max-request <bytes>`, and for the response,
+`--max-response <bytes>`, since only it knows what it asks for and what the
+machine can hold. They bound the documents: the program in a request keeps the
+limits of an image, and a trace keeps `MAX_RESPONSE_BYTES`. Per-step rollback restores the stack and
 truncates the append-only trace, cost and frame vectors rather than copying
-the whole machine, so a step costs the stack, not the trace so far.
+the whole machine, so a step costs what the stack holds, not the trace so far: each slot,
+and the code and captures of each quotation. A text, a sequence and a node are
+held by a reference, so their contents are not copied.
 
 A quotation whose capture bitmap has a consumed bit set is refused with
 `InvalidCaptureBitmap` by the wire decoder, by direct validation and by the
@@ -743,7 +752,7 @@ uses no native recursion, so only the size of a document bounds its nesting. A
 quotation past 32 levels is refused with `nesting-limit` by the decoder's check
 or, from 34 levels, with `depth-limit` as it is read. The types in a request
 are sorted by name, as in an image. A response is at most 64 MiB
-(`MAX_RESPONSE_BYTES`), its names, trace and values together; one that would be
+(`MAX_RESPONSE_BYTES`) unless the caller gives another limit, its names, trace and values together; one that would be
 larger is the error `output-too-large`, which is found before the response is
 built, since a small value can share its parts so often that writing it out
 would exhaust any memory. The Lean runners refuse the same with the same code.
@@ -1125,7 +1134,7 @@ conformance executor and the Lean target semantics
 (`dec.firth-test-executors`). The first two decide it. The other two must agree
 with each other always, and with the production executor unless they stopped at
 `MAX_CALL_DEPTH` frames or `MAX_FUEL` steps: the response must show that many
-(`frames`, and `live_frames` of the target semantics; `cost.steps`), and the
+(`live_frames`; `cost.steps`), and the
 production executor must have gone at least as far.
 
 The production executor is trusted and tested against the conformance

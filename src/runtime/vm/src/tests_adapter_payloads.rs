@@ -363,6 +363,81 @@ fn a_json_document_over_max_bytes_is_refused() {
     );
 }
 
+/// The caller's limits hold at their edges, above the default ones and below,
+/// and the program in a request keeps the bound of an image.
+#[test]
+fn the_caller_sets_the_adapter_limits() {
+    // Two million bytes of input, which the program leaves unread, so that the
+    // answer has them too.
+    let world = |bytes: usize| {
+        format!(
+            ",\"world\":{{\"stdin\":\"{}\",\"args\":[],\"files\":[],\"stdout\":\"\",\"stderr\":\"\"}}}}",
+            "a".repeat(bytes)
+        )
+    };
+    let mut request = adapter_request(
+        "main",
+        r#"[{"op":"push-literal","literal":{"kind":"int","value":1}},{"op":"drop"}]"#,
+        10,
+    );
+    assert_eq!(request.pop(), Some('}'));
+    let request = request + &world(2_000_000);
+    let run = |max_request_bytes, max_response_bytes| {
+        let limits = AdapterLimits {
+            max_request_bytes,
+            max_response_bytes,
+        };
+        vm_run_bytes_within(request.as_bytes(), limits)
+    };
+    let answer = run(request.len(), MAX_RESPONSE_BYTES).expect("a request of the limit");
+    assert_eq!(answer.matches(&"a".repeat(2_000_000)).count(), 1);
+    assert_eq!(run(request.len(), answer.len()), Ok(answer.clone()));
+    let refused = |limits: Result<String, AdapterError>| limits.expect_err("refused").code;
+    let default = AdapterLimits::default();
+    assert_eq!(
+        refused(run(request.len() - 1, MAX_RESPONSE_BYTES)),
+        "input-too-large"
+    );
+    assert_eq!(
+        refused(run(request.len(), answer.len() - 1)),
+        "output-too-large"
+    );
+    assert_eq!(
+        refused(run(default.max_request_bytes, default.max_response_bytes)),
+        "input-too-large"
+    );
+    let long = format!(
+        "[{{\"op\":\"push-literal\",\"literal\":{{\"kind\":\"literal\",\"literal\":{{\"type\":\"text\",\"value\":\"{}\"}}}}}}]",
+        "a".repeat(MAX_BYTES)
+    );
+    let long = adapter_request("main", &long, 10);
+    let limits = AdapterLimits {
+        max_request_bytes: long.len(),
+        ..default
+    };
+    let error = vm_run_bytes_within(long.as_bytes(), limits).expect_err("an image over 1 MiB");
+    assert_eq!(error.code, "invalid-image", "{}", error.message);
+}
+
+/// The conformance executor copies its stack at each step, so a value must be
+/// shared by the copy: a million steps over a text of 8 MiB would copy 8 TB.
+#[test]
+fn a_copied_value_shares_its_bytes() {
+    let text = Value::text(vec![b'a'; 8]);
+    let ints = Value::Seq(SeqValue::ints(vec![1, 2]));
+    let bools = Value::Seq(SeqValue::bools(vec![true]));
+    let place = |value: &Value| match value {
+        Value::Text(bytes) => Arc::as_ptr(bytes).cast::<()>(),
+        Value::Seq(SeqValue::Ints(items)) => Arc::as_ptr(items).cast::<()>(),
+        Value::Seq(SeqValue::Bools(items)) => Arc::as_ptr(items).cast::<()>(),
+        _ => core::ptr::null(),
+    };
+    for value in [text, ints, bools] {
+        assert_eq!(place(&value), place(&value.clone()));
+        assert!(!place(&value).is_null());
+    }
+}
+
 #[test]
 fn surrogate_pairs_decode_and_lone_surrogates_are_refused() {
     // Before this change the escaped spelling Python emits by default was
