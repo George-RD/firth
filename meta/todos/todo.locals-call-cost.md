@@ -101,6 +101,21 @@ The kernel and `Γ` stay as they are in all of them.
    a word for each literal, larger images, new names in exports and errors, and
    proofs of a library word would have to carry over to each copy. It needs a
    decision of its own.
+
+   Measured on 23 December 2026 by hand, not with a compiler that does it: in
+   copies of `csv` and `json` (neither is on main yet, nor is the library they
+   use) each call of `text.place-where` in the tool with a literal, and
+   `text.byte-from`, got a loop of its own. On the production executor of
+   dfaaf37, with the same output:
+
+   | Program | Machine instructions | Kernel steps |
+   | --- | --- | --- |
+   | `csv` | 1,405 M to 1,228 M (-12.6%) | 109.0 M to 96.2 M (-12%) |
+   | `json` | 1,548 M to 1,294 M (-16.4%) | 125.1 M to 106.3 M (-15%) |
+
+   The steps are for a larger input than the instructions. `text.byte-from`
+   alone, which is a change to the library and not to the compiler, saves 1.6%
+   and 2.2% of the instructions.
 5. **Leave it, and name values in the programs.** No change to the compiler, and
    it works today. The cost then depends on a choice nothing tells the author of.
 

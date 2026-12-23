@@ -202,5 +202,32 @@ adds `src/runtime/vm/src/production.rs`):
   instructions in turn, on both executors.
 - The benchmark reports CPU time where the system gives it, also times `wc`
   and `calc` on a large input, and runs in CI
-  (`tools/loop/run_production_bench.py`), as a report with no threshold. The
-  scalar loop's number on the CI machine class is not recorded here yet.
+  (`tools/loop/run_production_bench.py`), as a report with no threshold. On the
+  CI machine class the scalar loop, `sum-to` 2,000,000, ran at 99.6 million
+  steps a second, and `sum-to` 70,000 at 99.3 million (job 158448281440,
+  commit 588347f, 23 December 2026).
+
+23 December 2026, measured and not taken: fused instructions. An integer
+literal with a scalar primitive, two quotation literals with `if`, and one with
+`dip` ran as one instruction where none of them would stop the run. Against
+dfaaf37, with the same output, steps and costs:
+
+| Program | Instructions (M) | Change | CPU s | Change |
+| --- | --- | --- | --- | --- |
+| `wc` | 688 to 450 | -34.6% | 0.65 to 0.45 | -30% |
+| `csv` | 1,405 to 1,055 | -24.9% | 1.72 to 1.29 | -25% |
+| `json` | 1,548 to 1,193 | -23.0% | 1.93 to 1.49 | -23% |
+| `calc` | 1,712 to 1,270 | -25.8% | 0.218 to 0.158 | -28% |
+| sorting | 3,582 to 3,073 | -14.2% | 0.41 to 0.36 | -13% |
+| maps | 1,561 to 1,188 | -23.9% | 0.195 to 0.154 | -21% |
+| scalar loop | 1,547 to 1,022 | -33.9% | 0.138 to 0.082 | -41% |
+
+Instructions are callgrind's. CPU time is the best of five interleaved runs on
+a machine with a load of 14 to 17; for `wc`, `csv` and `json` it is on a larger
+input than the instructions. `csv`, `json`, sorting and maps are programs that
+are not on main yet and use a standard library that is not either, so those
+rows cannot be repeated from main. The change adds about 270 lines to the Rust
+files of the trusted executor, planted defects included, and a second place
+where the limits and charges of `if` and `dip` are decided. The bar was a
+quarter fewer instructions on most of the real programs. Of the six above the
+scalar loop only `wc` and `calc` reach it, so the change was not taken.

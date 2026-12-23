@@ -493,6 +493,8 @@ fn same_data<T: Data>(left: &[T], right: &[T]) -> bool {
         // again, since no value is inside itself: it is looked up and not
         // recorded, which would allocate.
         let last = top.len() == 0 && pending.is_empty();
+        #[cfg(test)]
+        let last = last || top.len() == 0 && FORGETS_PENDING.with(core::cell::Cell::get);
         if let (Some((left, left_shared)), Some((right, right_shared))) =
             (left.place(), right.place())
         {
@@ -547,6 +549,9 @@ std::thread_local! {
     static COMPARED_PAIRS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
     /// A planted defect: `same_data` does not look up a pair it does not record.
     static COMPARES_LAST_AGAIN: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+    /// A planted defect: `same_data` takes the last pair of a list for the last
+    /// of all, though the lists around it have more.
+    static FORGETS_PENDING: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
 }
 
 /// Calls `visit` on a value and on everything inside it, a value before what
