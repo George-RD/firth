@@ -1,0 +1,17 @@
+\ A JSON document as a value.
+export Json Member;
+
+\ A number is the text it was written with, so none is rounded. A string is
+\ its decoded bytes.
+variant Json {
+  null
+  boolean:Bool
+  number:Text
+  string:Text
+  array:Seq Json
+  object:Seq Member
+}
+
+\ An object is a sequence, not a map: the order counts, and two members may
+\ have the same key.
+record Member { key:Text value:Json }
