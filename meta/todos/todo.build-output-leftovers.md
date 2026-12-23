@@ -42,6 +42,10 @@ planted defect; the first two failed on the code of ecdacb6 too.
   so a group that could read the old one no longer can. `build` says so. To keep
   them, the list has to be read, and copied or removed, which Rust's standard
   library cannot do without `unsafe` or another crate.
+- **macOS.** A question nobody has tested, for `firth build` and
+  `io.write-file` alike: whether a list that a new file inherits from its
+  directory there lets a user it names in even at mode 600. An old file of mode
+  600 is not asked about its list at all.
 
 ## Acceptance criteria
 
@@ -51,3 +55,5 @@ planted defect; the first two failed on the code of ecdacb6 too.
 - A mode 640 program built again in a directory with a default access control
   list can still be read by its group and by nobody the old file did not let in,
   or a decision accepts that it is its owner's alone.
+- The question about macOS is answered by a test there, and nobody gains, or a
+  decision accepts what happens.

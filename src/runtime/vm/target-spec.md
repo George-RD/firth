@@ -839,9 +839,11 @@ the reference has no answer, it does this:
   the program set them, and its mode, less whatever would let anybody but the
   owner do more than before. Where the group could not be set, the group and
   everybody else get only what both had; where the owner could not, neither
-  gets more than the old owner had. Where either file has an access control
-  list (the new one can inherit its directory's), only the owner's rights to
-  read and write are kept. Only GNU `ls` is trusted to say that there is none:
+  gets more than the old owner had, and the file belongs to whoever runs the
+  program, who then has the owner's rights. A file whose mode gives rights to
+  the owner alone keeps that mode. For any other, where either file has an
+  access control list (the new one can inherit its directory's), only the
+  owner's rights to read and write are kept. Only GNU `ls` is trusted to say that there is none:
   where the program's `PATH` has another `ls`, or no `ls`, the same holds.
   Nothing says that a mode was narrowed. A mode that gives rights to the owner
   alone needs no `ls`; for any other each write starts one, which took about
@@ -931,10 +933,12 @@ exclusively, with mode 600, and does everything through that descriptor, so a
 file, link or pipe already at the new path is an error (1) and is not opened.
 Once the bytes are written it sets the old file's group and owner, where it may,
 and then its mode, without set-user-ID, set-group-ID and sticky bits and less
-whatever would let anybody but the owner do more than before. Where either file has an access control list, or `ls` is not GNU's and
+whatever would let anybody but the owner do more than before. A mode that gives rights to the owner alone is kept. For any
+other, where either file has an access control list, or `ls` is not GNU's and
 cannot say, only the owner's rights to read and write are kept. Where the group
 could not be set, the group and everybody else get only what both had, and
-where the owner could not, neither gets more than the old owner had. One
+where the owner could not, neither gets more than the old owner had, and the
+file belongs to whoever runs the command, who then has the owner's rights. One
 line on standard error says when the mode is not the old one. Unix only.
 
 ### Production executor
