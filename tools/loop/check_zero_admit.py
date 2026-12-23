@@ -3,8 +3,9 @@
 
 Two checks, both under AGENTS.md rule 11:
 
-1. The source scan refuses the words `sorry`, `admit`, `axiom` and
-   `native_decide` in `src/**/*.lean`. It is quick and needs no build, but it
+1. The source scan refuses the words `sorry`, `admit`, `axiom`,
+   `native_decide` and `skipKernelTC` (the option that adds declarations
+   without the kernel's check) in `src/**/*.lean`. It is quick and needs no build, but it
    only knows those spellings.
 2. The environment audit (`firthAxiomAudit`) reads what `lake build`
    produced and refuses every repository declaration that rests on an axiom
@@ -12,13 +13,16 @@ Two checks, both under AGENTS.md rule 11:
    planted refusal the proof-record audit needs (`AxiomAudit.exempt`). That also
    refuses `decide +native`, a direct `Lean.ofReduceBool` or
    `Lean.ofReduceNat`, `Lean.trustCompiler` and the auxiliary `_native`
-   axioms, however they were written. Every `.lean` file under `src` is
+   axioms, however they were written. It also sends every declaration to the
+   Lean kernel again, so one that was added unchecked is refused, even by a
+   metaprogram that never spells the option's name. Every `.lean` file under `src` is
    audited: Lake modules after `lake build` has brought each up to date, and
    any file that is run with `lean --run` rather than built compiled from its
    current source into a scratch directory.
 
 Before auditing the repository, the audit is run on planted modules, each of
-which must be refused naming the axiom it rests on, and on a clean one, which
+which must be refused naming the axiom it rests on or the declaration the
+kernel does not accept, and on a clean one, which
 must pass. `--source-only` runs the scan alone (for hosts without Lean).
 """
 
@@ -32,7 +36,7 @@ import subprocess
 import sys
 import tempfile
 
-pattern = re.compile(r"\b(?:sorry|admit|axiom|native_decide)\b")
+pattern = re.compile(r"\b(?:sorry|admit|axiom|native_decide|skipKernelTC)\b")
 AUDIT = Path(".lake/build/bin/firthAxiomAudit")
 # Compiled into a scratch directory under this prefix, so their names cannot
 # collide with a repository module's.
@@ -60,6 +64,22 @@ PLANTS = {
     # declared anywhere else is audited.
     "Impostor": ("theorem Firth.ProofTests.Refused.trustsCompiler : True := Lean.trustCompiler\n",
                  "Lean.trustCompiler", "Firth.ProofTests.Refused.trustsCompiler"),
+}
+# Each of these is false, builds without a warning and rests on no axiom. The
+# refusal must name the declaration the kernel does not accept.
+KERNEL_PLANTS = {
+    "SkipKernel": ("set_option debug.skipKernelTC true in\n"
+                   "theorem absurdity : (1 : Nat) = 2 := by decide +kernel\n"
+                   "theorem t : False := absurd absurdity (by decide)\n",
+                   "absurdity._proof_1_1"),
+    # The option's name is put together by the program, so no scan finds it.
+    "SkipKernelMeta": ("import Lean\nopen Lean\n"
+                       "run_cmd Elab.Command.liftCoreM do\n"
+                       "  let unchecked := Name.mkStr2 \"debug\" (\"skipKernel\" ++ \"TC\")\n"
+                       "  withOptions (·.setBool unchecked true) do\n"
+                       "    let value := mkConst ``True.intro\n"
+                       "    addDecl (.thmDecl { name := `t, levelParams := [], type := mkConst ``False, value })\n"
+                       "theorem anything : 1 = 2 := t.elim\n", "'t'"),
 }
 CLEAN_PLANT = "theorem t : 2 + 2 = 4 := by decide\ndef n : Nat := 4\n"
 
@@ -135,6 +155,16 @@ def environment() -> None:
                     or axiom_name not in ("\n" + output).split("\n" + marker, 1)[1].splitlines()[0]:
                 fail(f"the planted {name} was not refused naming {axiom_name}", output)
 
+        for name, (source, declaration) in KERNEL_PLANTS.items():
+            module = f"{PLANT_PREFIX}.{name}"
+            compile_into(scratch, module, source, f"the planted {name}")
+            result = audit([module], scratch_path)
+            refusal = f"refused: {module}: the kernel does not accept it: while replaying declaration "
+            output = result.stdout + result.stderr
+            if result.returncode != 1 or refusal not in output \
+                    or declaration not in output.split(refusal, 1)[1].splitlines()[0]:
+                fail(f"the planted {name} was not refused naming {declaration}", output)
+
         # Build every Lake module, so no stale artefact is audited: `lake build`
         # brings each named module up to date, including those the default
         # targets leave out. A file Lake does not know is run with
@@ -162,12 +192,12 @@ def environment() -> None:
         for result in refused:
             print((result.stdout + result.stderr).rstrip())
         if refused:
-            fail(f"{len(refused)} of {len(modules)} modules rest on refused axioms")
+            fail(f"{len(refused)} of {len(modules)} modules rest on refused axioms or are not accepted by the kernel")
         declarations = sum(int(re.search(r"passed: (\d+) declarations", result.stdout).group(1))
                            for result in results)
         print(f"audit of axioms passed: {declarations} declarations in {len(modules)} modules "
-              "rest only on propext, Classical.choice and Quot.sound")
-        print(f"axiom audit refused all {len(PLANTS)} planted modules and passed the clean one")
+              "are accepted by the kernel and rest only on propext, Classical.choice and Quot.sound")
+        print(f"axiom audit refused all {len(PLANTS) + len(KERNEL_PLANTS)} planted modules and passed the clean one")
 
 
 def main(argv: list[str]) -> int:

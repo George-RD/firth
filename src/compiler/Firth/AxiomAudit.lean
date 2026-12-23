@@ -1,10 +1,11 @@
 import Lean
+import Lean.Replay
 import compiler.Firth.ProofRecords
 
 /-!
-The audit of axioms behind AGENTS.md rule 11: every declaration of this
-repository's built modules may rest only on `propext`, `Classical.choice` and
-`Quot.sound`, except the declarations in `exempt`.
+The audit behind AGENTS.md rule 11: the Lean kernel accepts every declaration of
+this repository's built modules, and each may rest only on `propext`,
+`Classical.choice` and `Quot.sound`, except the declarations in `exempt`.
 
 The source scan in `tools/loop/check_zero_admit.py` finds the escape-hatch
 keywords by name, but not every spelling of the same trust: `decide +native` and a direct use of
@@ -15,10 +16,20 @@ it sees the constant each spelling leaves behind (`sorryAx`,
 `_native` axioms and any other constant declared without a proof), however it
 was written.
 
+A build alone does not show that the kernel checked a declaration. Lean has a
+debugging option that adds declarations unchecked, a metaprogram can set it, and
+no constant records that it was on. So the audit sends each declaration of a
+module to the kernel again (`Lean.Environment.replay`, part of Lean), in an
+environment that holds what the module imports. Imported modules of this
+repository are checked in their own turn, and those of Lean's toolchain, which
+`lean-toolchain` pins, are trusted. As `replay` does, it passes over `unsafe` and
+`partial` declarations, on which the kernel lets no other declaration rest.
+
 `firthAxiomAudit MODULE...` imports the named modules and walks every constant
 declared in one of them, through types, values and inductive constructors, as
 `ProofRecords.reach` does for a record. It prints each constant that reaches any
-other axioms, naming them, and exits 1. `exempt` names the one declaration
+other axioms, naming them, each module that has a declaration the kernel does
+not accept, naming that, and exits 1. `exempt` names the one declaration
 that rests on refused axioms on purpose. `tools/loop/check_zero_admit.py` runs
 it once for each `.lean` file under `src`.
 -/
@@ -79,6 +90,18 @@ def auditModule (env : Environment) (module : Name) : Except (List String) Nat :
         | .error message => refusals := refusals ++ [s!"{root}: {message}"]
       return .error refusals
 
+/-- Sends every declaration of `module` to the kernel, over the module's imports.
+Returns what the kernel says of the first it does not accept. -/
+def replayModule (module : Name) : IO (Option String) := do
+  let (data, _) ← readModuleData (← findOLean module)
+  let constants := (data.constNames.zip data.constants).foldl
+    (fun constants (name, info) => constants.insert name info) ({} : Std.HashMap Name ConstantInfo)
+  let imports ← importModules data.imports {}
+  try
+    discard <| imports.replay constants
+    return none
+  catch error => return some (toString error)
+
 def main (args : List String) : IO UInt32 := do
   if args.isEmpty then
     IO.eprintln "usage: firthAxiomAudit MODULE..."
@@ -95,10 +118,12 @@ def main (args : List String) : IO UInt32 := do
     match auditModule env module with
     | .ok count => declarations := declarations + count
     | .error found => refusals := refusals ++ found
+    if let some message ← replayModule module then
+      refusals := refusals ++ [s!"{module}: the kernel does not accept it: {message}"]
   unless refusals.isEmpty do
     for refusal in refusals do IO.eprintln s!"refused: {refusal}"
     return 1
-  IO.println s!"audit of axioms passed: {declarations} declarations in {modules.length} modules rest only on {Firth.Compiler.ProofRecords.allowedAxioms}"
+  IO.println s!"audit of axioms passed: {declarations} declarations in {modules.length} modules are accepted by the kernel and rest only on {Firth.Compiler.ProofRecords.allowedAxioms}"
   return 0
 
 end Firth.Compiler.AxiomAudit

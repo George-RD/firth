@@ -71,8 +71,9 @@ contracts (`divmodContract`, `gcdContract`); `gcd`'s record also covers the
 `n ≥ 0` whose sum is in i64 range, `sum-to` returns `1 + ... + n` at a cost of
 exactly `13·n + 10`, the figure `firth_run.py` reports as `kernel_cost`.
 
-Proofs here are built by `lake build`, which has the Lean kernel check every
-declaration.
+Proofs here are built by `lake build`. A build can be told to add a declaration
+without the kernel's check, so `python3 tools/loop/check_zero_admit.py` sends
+every declaration under `src` to the Lean kernel again, and CI runs it.
 
 ## Contracts and proof records
 

@@ -30,6 +30,7 @@ class ZeroAdmitTests(unittest.TestCase):
             "admit": "theorem t : 1 = 2 := by admit\n",
             "axiom": "axiom bad : 1 = 2\n",
             "native_decide": "theorem t : 2 ^ 10 = 1024 := by native_decide\n",
+            "skipKernelTC": "set_option debug.skipKernelTC true in theorem t : 1 = 2 := by decide +kernel\n",
         }
         for name, source in planted.items():
             with self.subTest(name=name):

@@ -58,9 +58,12 @@ they rest on. The contract's arguments, precondition, stacks and bounds are prin
 the record, so a reader sees every assumption. The record's evidence id is the
 SHA-256 of its canonical text.
 
-The kernel check itself is `lake build`, which elaborates every proof module
-from source and has the Lean kernel check each declaration. This audit reads
-the environment that build produced.
+This audit reads the environment that `lake build` produced from source, and
+does not check proofs itself. A build has the Lean kernel check a declaration
+unless something in the source tells it not to. That none did is what
+`firthAxiomAudit` establishes, by sending every declaration of every module under
+`src` to the kernel again. `tools/loop/check_zero_admit.py` runs it, and CI runs
+both, so a record is evidence only where that check passes too.
 
 Every exported word is then reported as `contract_verified`, naming the
 theorems that cover it, or `type_checked` when none does. `--status` audits
