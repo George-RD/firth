@@ -1,6 +1,7 @@
 \ The words of std:sequence.firth in use, each at one type: a case can run no word
 \ of any type itself, so sequence.cases.json runs these.
 import "std:option.firth";
+import "std:result.firth";
 import "std:sequence.firth";
 
 record Card { suit:Text rank:Int }
@@ -13,6 +14,13 @@ record Card { suit:Text rank:Int }
 : digits-value
   (forall ρ; ρ digits:Seq Int -- ρ n:Int)
   0 [ locals { n d } { n 10 prim * d prim + } ] seq.fold;
+
+\ A sum that stops at a number below 0 and gives its place.
+: sum-of-positive
+  (forall ρ; ρ ns:Seq Int -- ρ r:Result Int Int)
+  0 [ locals { sum n place }
+      { n 0 prim < [ place Result.error ] [ sum n prim + Result.ok ] if } ]
+  seq.try-fold;
 
 : lengths
   (forall ρ; ρ words:Seq Text -- ρ ns:Seq Int) [ prim text.len ] seq.map;

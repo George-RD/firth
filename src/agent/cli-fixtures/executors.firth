@@ -1,0 +1,71 @@
+\ Programs that pass the limits of the conformance executor and of the target
+\ semantics: 256 frames and 1,000,000 steps (`firthCliTest`, `executors`).
+\
+\ `deep` calls itself where more code follows, so each level keeps a frame, and
+\ level k runs with k + 1 frames. A level that calls costs 11, and the last 8:
+\ `n deep` holds n + 1 frames and costs 11n + 8.
+: deep (forall ρ; ρ n:Int^many -- ρ result:Int^many)
+  dup 0 prim =
+  [ drop 0 ]
+  [ 1 prim - deep 1 prim + ] if ;
+
+\ The same, and the last level divides by zero.
+: deep-fault (forall ρ; ρ n:Int^many -- ρ result:Int^many)
+  dup 0 prim =
+  [ 0 prim div ]
+  [ 1 prim - deep-fault 1 prim + ] if ;
+
+\ Tail calls, in one frame: 9 steps for each of n rounds and 7 for the last.
+: down (forall ρ; ρ n:Int^many -- ρ)
+  dup 0 prim =
+  [ drop ]
+  [ 1 prim - down ] if ;
+
+\ 111110 rounds are 999,997 steps, and each literal, call or `dup` one more.
+: steps-1000000 (forall ρ; ρ -- ρ seven:Int^many) 111110 down 7 ;
+: steps-1000001 (forall ρ; ρ -- ρ seven:Int^many again:Int^many) 111110 down 7 dup ;
+
+\ `xs` stays on the stack under every level.
+: held (forall ρ; ρ xs:Seq Int^many n:Int^many -- ρ result:Int^many)
+  locals { xs n }
+  { n 0 prim =
+    [ xs prim seq-int.len ]
+    [ xs n 1 prim - held xs prim seq-int.len prim + ] if } ;
+
+\ The same over nested data: rows of integers.
+: held-rows (forall ρ; ρ rows:Seq (Seq Int)^many n:Int^many -- ρ result:Int^many)
+  locals { rows n }
+  { n 0 prim =
+    [ rows prim seq.len ]
+    [ rows n 1 prim - held-rows rows prim seq.len prim + ] if } ;
+
+\ Writes the lines of standard input in reverse, by plain recursion. A line
+\ holds its line feed.
+: main (w:World^linear -- w:World^linear) reverse ;
+: reverse (forall ρ; ρ w:World^linear -- ρ w:World^linear)
+  prim io.read-line
+  [ swap reverse swap prim io.write-out ]
+  [ drop ] if ;
+
+\ Writes, and then faults at the depth n.
+: fault-past-limit (w:World^linear -- w:World^linear)
+  "before\n" prim io.write-out 300 deep-fault drop ;
+
+\ A text on the stack under every level. `t n held-lengths` adds the length of `t`
+\ n + 1 times.
+: held-lengths (forall ρ; ρ t:Text^many n:Int^many -- ρ result:Int^many)
+  locals { t n }
+  { n 0 prim =
+    [ t prim text.len ]
+    [ t n 1 prim - held-lengths t prim text.len prim + ] if } ;
+: held-text (w:World^linear -- w:World^linear status:Int^many)
+  prim io.read-all 300 held-lengths 301000000 prim = [ 0 ] [ 1 ] if ;
+
+\ The same, and the last level divides by zero.
+: held-fault (forall ρ; ρ t:Text^many n:Int^many -- ρ result:Int^many)
+  locals { t n }
+  { n 0 prim =
+    [ t prim text.len 0 prim div ]
+    [ t n 1 prim - held-fault t prim text.len prim + ] if } ;
+: held-text-fault (w:World^linear -- w:World^linear status:Int^many)
+  prim io.read-all 20 held-fault ;

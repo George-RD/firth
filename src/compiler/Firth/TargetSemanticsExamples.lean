@@ -293,7 +293,7 @@ def runDeep (bottom : List Instruction) (levels : Int) : String × List Firth.Wo
       .pushLiteral (.int 0), .drop] [] [], .ifThenElse]
   let main := word "main" [.pushLiteral (txt [97]), .prim (.io .writeOut),
     .pushLiteral (.int levels), .callWord "sink"]
-  let outcome := execute [main, sink] "main" [.world outside] 100000
+  let outcome := execute [] [main, sink] "main" [.world outside] 100000
   (summary outcome, stateAfter outcome)
 
 -- `[] dip` over the `World`. `main` costs 5/4 with its entry, each level

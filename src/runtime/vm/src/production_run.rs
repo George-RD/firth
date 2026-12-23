@@ -17,20 +17,49 @@ impl ProdMachine<'_, '_> {
                 }
                 continue;
             }
-            if self.cost.steps >= self.max_steps {
+            let instruction = self.code.instrs[self.current.pc as usize];
+            #[cfg(test)]
+            let checked = self.mutant != Some(ProductionMutant::FastPastLimit)
+                || !matches!(instruction, ProdInstr::Fast(..));
+            #[cfg(not(test))]
+            let checked = true;
+            if checked && self.cost.steps >= self.max_steps {
                 return Err(Halt::Limit(ProductionLimit::Steps));
             }
-            let instruction = self.code.instrs[self.current.pc as usize];
-            self.step(instruction)?;
-            // A control transfer has already moved `pc` past itself in the
-            // caller, or replaced the frame.
-            if !matches!(
-                instruction,
-                ProdInstr::Call | ProdInstr::Dip | ProdInstr::If | ProdInstr::CallWord(_)
-            ) {
-                self.current.pc += 1;
+            let before = self.cost.steps;
+            if let Err(halt) = self.step(instruction) {
+                self.fault_kernel = self.fault_charge(instruction, before);
+                return Err(halt);
             }
         }
+    }
+
+    /// What `instruction`, which has just stopped the run, was charged to the
+    /// kernel cost, given the steps before it. Worked out only here, so that
+    /// the loop keeps one number and not the whole cost.
+    #[cold]
+    #[inline(never)]
+    fn fault_charge(&self, instruction: ProdInstr, steps: u64) -> u64 {
+        #[cfg(test)]
+        if self.mutant == Some(ProductionMutant::LostFaultCharge) {
+            return 0;
+        }
+        if self.cost.steps == steps {
+            return 0;
+        }
+        let cost = match instruction {
+            ProdInstr::PushCapture { .. } => 0,
+            ProdInstr::Prim(index) | ProdInstr::Fast(_, index) => {
+                self.code.prims[index as usize].definition.cost
+            }
+            _ => 1,
+        };
+        let before = match cost {
+            0 => return 0,
+            1 => StepCounts { steps, ..self.cost }.report().kernel,
+            _ => self.kernel_before,
+        };
+        self.cost.report().kernel - before
     }
 
     /// Moves a composed quotation on to its next segment, if it has one.
@@ -67,20 +96,20 @@ impl ProdMachine<'_, '_> {
             {
                 self.unlocated_at_end = true;
             }
-            return Err(Halt::Trap(VmError::ResourceFault, None));
+            return Err(trap_at(VmError::ResourceFault, None));
         }
         if self.current.flags & RESTORE_DIP != 0 {
             let saved = self
                 .dips
                 .pop()
-                .ok_or(Halt::Trap(VmError::StackFault, None))?;
+                .ok_or_else(|| trap_at(VmError::StackFault, None))?;
             if self.stack.try_reserve(1).is_err() {
                 self.dips.push(saved);
                 #[cfg(test)]
                 {
                     self.unlocated_at_end = true;
                 }
-                return Err(Halt::Trap(VmError::AllocationFailure, None));
+                return Err(trap_at(VmError::AllocationFailure, None));
             }
             self.stack.push(saved);
         }
@@ -138,8 +167,10 @@ impl ProdMachine<'_, '_> {
         self.stack[index].clone()
     }
 
+    #[cold]
+    #[inline(never)]
     fn trap(&self, error: VmError) -> Halt {
-        Halt::Trap(error, Some(self.here()))
+        trap_at(error, Some(self.here()))
     }
 
     /// Charges one instruction: `cost` to the target total, and to the kernel
@@ -147,9 +178,26 @@ impl ProdMachine<'_, '_> {
     #[inline(always)]
     fn charge(&mut self, cost: u64, kernel: bool) {
         self.cost.steps += 1;
-        self.cost.total = self.cost.total.saturating_add(cost);
-        if kernel {
-            self.cost.kernel = self.cost.kernel.saturating_add(cost);
+        if !kernel {
+            self.cost.free += 1;
+        }
+        if cost != 1 {
+            self.charge_other(cost);
+        }
+    }
+
+    /// The rest of the charge of a primitive that does not cost one.
+    #[cold]
+    fn charge_other(&mut self, cost: u64) {
+        #[cfg(test)]
+        if self.mutant == Some(ProductionMutant::LostExtraCost) {
+            return;
+        }
+        let steps = self.cost.steps - 1;
+        self.kernel_before = StepCounts { steps, ..self.cost }.report().kernel;
+        match cost.checked_sub(1) {
+            Some(extra) => self.cost.extra = self.cost.extra.saturating_add(extra),
+            None => self.cost.unpriced += 1,
         }
     }
 
@@ -219,7 +267,7 @@ impl ProdMachine<'_, '_> {
             && (matches!(self.stack[index], ProdSlot::World)
                 || self.usage(&self.stack[index]) == Usage::Linear)
         {
-            return Err(Halt::Trap(VmError::ResourceFault, None));
+            return Err(trap_at(VmError::ResourceFault, None));
         }
         match &self.stack[index] {
             ProdSlot::World => Err(self.trap(VmError::ResourceFault)),
@@ -243,6 +291,10 @@ impl ProdMachine<'_, '_> {
         self.stack.pop().unwrap_or(ProdSlot::Taken)
     }
 
+    /// Runs one instruction and moves `pc` past it. A control transfer has
+    /// already done so in the caller, or replaced the frame. Part of the loop
+    /// in `run`, its only caller.
+    #[inline(always)]
     fn step(&mut self, instruction: ProdInstr) -> Result<(), Halt> {
         match instruction {
             ProdInstr::PushInt(value) => {
@@ -280,6 +332,7 @@ impl ProdMachine<'_, '_> {
                 if self.mutant == Some(ProductionMutant::SkippedLinearDrop)
                     && self.usage(&self.stack[top]) == Usage::Linear
                 {
+                    self.current.pc += 1;
                     return Ok(());
                 }
                 self.ensure_many(top)?;
@@ -321,6 +374,7 @@ impl ProdMachine<'_, '_> {
                 self.charge(1, true);
                 let quote = self.pop();
                 self.enter_quote(quote, tail, 0);
+                return Ok(());
             }
             ProdInstr::Dip => {
                 let top = self.reach(1)? + 1;
@@ -334,6 +388,7 @@ impl ProdMachine<'_, '_> {
                 let protected = self.pop();
                 self.dips.push(protected);
                 self.enter_quote(quote, false, RESTORE_DIP);
+                return Ok(());
             }
             ProdInstr::Compose => {
                 let below = self.reach(1)?;
@@ -359,7 +414,7 @@ impl ProdMachine<'_, '_> {
                     linear,
                 })));
             }
-            ProdInstr::If => self.step_if()?,
+            ProdInstr::If => return self.step_if(),
             ProdInstr::CallWord(word) => {
                 let tail = self.in_tail();
                 if !tail {
@@ -368,9 +423,9 @@ impl ProdMachine<'_, '_> {
                 self.charge(1, true);
                 // The word's entry: one target unit, no kernel cost and no
                 // step (`enter_word`).
-                self.cost.total = self.cost.total.saturating_add(1);
                 self.cost.word_entries += 1;
                 self.enter_word(word, tail);
+                return Ok(());
             }
             ProdInstr::UnknownWord(name) => {
                 self.charge(1, true);
@@ -378,6 +433,11 @@ impl ProdMachine<'_, '_> {
                 return Err(self.trap(VmError::UnknownWord(name)));
             }
             ProdInstr::Prim(index) => self.run_primitive(index)?,
+            ProdInstr::Fast(op, index) => {
+                if !self.fast_primitive(op, index) {
+                    self.fall_back(op, index)?;
+                }
+            }
             ProdInstr::UnknownPrim(name) => {
                 let error = match self.code.unknown.get(name as usize) {
                     Some(key) => VmError::UnknownPrimitive(key.clone()),
@@ -386,6 +446,7 @@ impl ProdMachine<'_, '_> {
                 return Err(self.trap(error));
             }
         }
+        self.current.pc += 1;
         Ok(())
     }
 
@@ -406,7 +467,7 @@ impl ProdMachine<'_, '_> {
                         ResourceSite::LinearOrigin,
                     ))
                 {
-                    return Err(Halt::Trap(VmError::ResourceFault, None));
+                    return Err(trap_at(VmError::ResourceFault, None));
                 }
                 return Err(self.trap(VmError::ResourceFault));
             }
@@ -427,6 +488,7 @@ impl ProdMachine<'_, '_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn push_capture(&mut self, index: u32, last: bool) -> Result<(), Halt> {
         let frame = &self.current;
         let absolute = frame.quote.as_ref().and_then(|quote| {
@@ -454,7 +516,7 @@ impl ProdMachine<'_, '_> {
                     ResourceSite::TakenCapture,
                 ))
             {
-                return Err(Halt::Trap(VmError::ResourceFault, None));
+                return Err(trap_at(VmError::ResourceFault, None));
             }
             return Err(self.trap(VmError::ResourceFault));
         }
@@ -480,7 +542,7 @@ impl ProdMachine<'_, '_> {
         let kernel = false;
         self.charge(1, kernel);
         let Some(quote) = self.current.quote.as_mut() else {
-            return Err(Halt::Trap(VmError::StackFault, None));
+            return Err(trap_at(VmError::StackFault, None));
         };
         // A capture leaves its quotation only if nothing else holds the
         // quotation, as for every linear one (above).
@@ -536,7 +598,7 @@ impl ProdMachine<'_, '_> {
                     ResourceSite::LinearIf,
                 ))
             {
-                return Err(Halt::Trap(VmError::ResourceFault, None));
+                return Err(trap_at(VmError::ResourceFault, None));
             }
             return Err(self.trap(VmError::ResourceFault));
         }
@@ -673,6 +735,7 @@ impl ProdMachine<'_, '_> {
     /// `validation.rs`. Instead of copying the whole stack, a handler that
     /// fails is undone from the inputs kept for it, each a reference count,
     /// or ruled out by the definition's guard (`PrimGuard`).
+    #[inline(never)]
     fn run_primitive(&mut self, index: u32) -> Result<(), Halt> {
         let prim = Rc::clone(&self.code.prims[index as usize]);
         let prim = &*prim;
@@ -859,8 +922,10 @@ impl ProdMachine<'_, '_> {
             // The conformance executor rolls an allocation failure back to
             // before the charge.
             self.cost.steps -= 1;
-            self.cost.total = self.cost.total.saturating_sub(cost);
-            self.cost.kernel = self.cost.kernel.saturating_sub(cost);
+            match cost.checked_sub(1) {
+                Some(extra) => self.cost.extra = self.cost.extra.saturating_sub(extra),
+                None => self.cost.unpriced -= 1,
+            }
             self.cost.primitives -= 1;
         }
         self.trap(error)
@@ -886,7 +951,7 @@ impl ProdMachine<'_, '_> {
                     self.cost.primitives += 1;
                     #[cfg(test)]
                     if self.mutant == Some(ProductionMutant::DroppedFaultLocation) {
-                        return Err(Halt::Trap(VmError::PrimitiveFault, None));
+                        return Err(trap_at(VmError::PrimitiveFault, None));
                     }
                     return Err(self.trap(VmError::PrimitiveFault));
                 }
@@ -913,7 +978,7 @@ impl ProdMachine<'_, '_> {
                     self.cost.primitives += 1;
                     #[cfg(test)]
                     if self.mutant == Some(ProductionMutant::DroppedFaultLocation) {
-                        return Err(Halt::Trap(VmError::PrimitiveFault, None));
+                        return Err(trap_at(VmError::PrimitiveFault, None));
                     }
                     return Err(self.trap(VmError::PrimitiveFault));
                 }
@@ -924,7 +989,7 @@ impl ProdMachine<'_, '_> {
                     self.cost.primitives += 1;
                     #[cfg(test)]
                     if self.mutant == Some(ProductionMutant::DroppedFaultLocation) {
-                        return Err(Halt::Trap(VmError::PrimitiveFault, None));
+                        return Err(trap_at(VmError::PrimitiveFault, None));
                     }
                     return Err(self.trap(VmError::PrimitiveFault));
                 }

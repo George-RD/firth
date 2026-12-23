@@ -1,0 +1,12 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Written by hand from the comment on text.place-where in stdlib/text.firth.",
+  "source": "text.firth",
+  "cases": [
+    {"entry": "digit-from", "stack": ["ab23", 0], "expect": [2]},
+    {"entry": "digit-from", "stack": ["1ab23", 1], "expect": [3]},
+    {"entry": "digit-from", "stack": ["1ab", 1], "expect": [3]},
+    {"entry": "digit-from", "stack": ["1ab", 3], "expect": [3]},
+    {"entry": "digit-from", "stack": ["1ab", 7], "expect": [3]}
+  ]
+}

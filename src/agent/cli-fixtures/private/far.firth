@@ -1,0 +1,13 @@
+\ Exports words with the names of all that `own.firth` and `own-library.firth`,
+\ which cannot see this file, declare for themselves.
+export choose plain main Pick.go Kind.stop Pair Tone Box group count;
+: choose (forall ρ; ρ n:Int -- ρ r:Int) 100 prim +;
+: plain (forall ρ T; ρ x:T -- ρ x:T);
+: main ( w:World^linear -- w:World^linear status:Int ) 4;
+vocab Pick { : go (forall ρ; ρ n:Int -- ρ r:Int) 200 prim +; }
+vocab Kind { : stop (forall ρ; ρ -- ρ r:Int) 300; }
+: Pair (forall ρ; ρ n:Int -- ρ r:Int) 400 prim +;
+: Tone (forall ρ; ρ -- ρ r:Int) 500;
+: Box ( w:World^linear -- w:World^linear status:Int ) 5;
+: group (forall ρ; ρ -- ρ r:Int) 600;
+: count (forall ρ; ρ -- ρ r:Int) 700;

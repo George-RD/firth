@@ -72,9 +72,7 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   has no expected stack). Exact text is tested for a type error, a name
   error, a lexical error, a warning, a duplicate definition, a source
   refinement and a `dup` of a linear value. Not met: a compiler refusal has
-  no line, column, caret or hint (`todo.compile-error-location`), and
-  `firth.elaboration.unsupported-literal` has no message
-  (`todo.unsupported-literal-message`). `--json` prints the same content as
+  no line, column, caret or hint (`todo.compile-error-location`). `--json` prints the same content as
   the checker's (or compiler's) JSON, compact on stdout, and exits 65 on a
   refusal; `firth_run.py check` has no such mode and prints a Python repr in
   one `error` string. This does not close `todo.checker-cli-text-output`:
@@ -86,8 +84,8 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   a fault on stderr. The VM runs in its own process group under `/bin/sh`,
   reading and writing files, rather than pipes, in a directory made with
   `mktemp -d` under `$TMPDIR` (else `$TMP`, `$TEMP`, `/tmp`). The group is
-  killed with `SIGKILL` when the VM exits, after 60 seconds, or once its
-  answer or error output passes 64 MiB; `firth` goes on once the group is
+  killed with `SIGKILL` when the VM exits, under `run` after 60 seconds, or once its
+  answer or error output passes a limit; `firth` goes on once the group is
   killed and its leader reaped. If `firth` is interrupted while the VM
   runs, a watcher in the group removes the directory and kills the group;
   interrupted just before the VM starts or just after the group is killed,
@@ -132,21 +130,25 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   much, `--fuel 1_000`, and closed standard output and standard error.
 - Met: `docs/getting-started.md` uses `firth check`, `firth run` and
   `firth test`.
-- Open: `firth build <file> -o <image>`. It needs a `firth-vm` change (an
-  image written from Lean, or the VM writing one from a compiled program),
-  which the VM work owns.
+- Met: `firth build <file> [--entry <word>] [-o <image>]` writes a program file
+  (`target-spec.md`, "Program file"): the image `firth run` makes, after two
+  lines that name the form and the entry. `firth run <image>` and `firth-vm
+  exec <image>` run it. It is for programs, words that take the `World`; a word
+  that runs on a stack is refused (64). Planted bad files and outputs that must
+  not be replaced are in `firthCliTest` (`builds`).
 - Met for `run`: `firth run` sends `"executor": "production"` with
   `--fuel` as `limits.steps` (default 100,000, so a run is bounded in
   steps), checks the production answer's shape (exactly the spec's members,
   `executor`, `status`, `stack`, `cost`, and the nulls, trap, location and
   limit each status allows), and exits 0, 70 for a trap or a limit, or 69
-  for a malformed answer. Summing a 2,000-element sequence answers in 527
-  bytes, where the conformance executor's answer is 97,255,640 bytes, over
-  the 64 MiB output limit (firthCliTest "run sum over 2000 elements").
-- Open: `firth test` keeps the conformance executor, which it needs: it
-  compares traces. Its answer holds up to 4096 trace events, each with the
-  whole stack and the frames, so it grows with events times (stack plus
-  frames), and a case over a large stack can pass the 64 MiB limit
+  for a malformed answer. Summing a 2,000-element sequence answers in 552
+  bytes, where the conformance executor's answer with a trace is 49,435,113
+  bytes (firthCliTest "run sum over 2000 elements").
+- Done: `firth test` runs the production executor too and asks for no trace
+  without `--trace` (`dec.firth-test-executors`), so a deep recursion or a large
+  stack is judged, where it was a tool failure or a disagreement. With
+  `--trace` an answer holds up to 4096 events, each with the whole stack and the
+  frames, and can pass the 64 MiB limit
   (`todo.reference-trace-residual-program`).
 - Open: callers of `firth_run.py` (the S7 eval harness, the inventory runner,
   `check_language_examples.py`) still use it; it keeps working, and moving
@@ -170,7 +172,7 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   group is killed with Lean's `Child.kill`, which sends `SIGKILL` to the
   group in Lean 4.30 although its docstring says `SIGTERM`; firthCliTest
   fails if a toolchain update changes that. A fault after the
-  VM's 4096-event trace limit cannot be compared (the gate cannot either;
+  VM's 4096-event trace limit cannot be compared with `--trace` (the gate cannot either;
   a fault on the 4096th step itself is the last event kept and is
   compared, `edge-trap.cases.json`, where the gate, which counts events
   only, still refuses it),
@@ -181,12 +183,6 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   runs; `firth` refuses a longer `--stack` (64) and treats a longer case
   stack as a malformed case file (64), and
   `todo.vm-admission-refusal` asks the VM to report it as a refusal.
-- Open: under `firth test`, non-tail recursion is a tool failure well
-  before the conformance executor's 256-frame fault, because each VM trace
-  event carries the frames: `tri` (`src/agent/cli-fixtures/limits.firth`)
-  passes at depth 232 and passes the 64 MiB answer limit at depth 233
-  (measured 17 December 2026). Under `firth run` it reaches depth 300 and
-  beyond (`[45150]` on `[300]`). See `todo.reference-trace-residual-program`.
 - Open, small (review of 8ba627c): answer validation still accepts a null
   `trap_subcode` on a trap, junk quotation envelopes on a trap stack, and a
   trap named `fuel-exhausted` from the production executor. A VM trace
@@ -206,11 +202,18 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   ever larger values ends with the system's out-of-memory kill rather than a
   status. `firth` could cap the VM's address space in `vmScript` (`ulimit
   -v`) so that such a run ends with 69; not done yet.
-- Open: `firth test` needs memory that grows with trace events times
+- Open: `firth test --trace` needs memory that grows with trace events times
   (residual program plus stack size), quadratic in a body's length up to the
   4096-event cap, because each reference trace event carries the residual
   program and the whole stack, quotation bodies included
   (`todo.reference-trace-residual-program`, with measurements).
+- Open: only Linux is tested, in CI and by hand, though
+  `docs/getting-started.md` tells a macOS user what to install. The commands need
+  `/bin/sh`, `mktemp`, `mkfifo` and `rm`, and `/dev/fd`. Done is
+  `firthCliTest`, or a part of it that covers all four commands, passing on
+  macOS, or a statement that only Linux is supported.
+- Open: what `firth build` does not guard when it replaces a file
+  (`todo.build-output-leftovers`).
 - Gaps found: `todo.reference-trace-residual-program`,
-  `todo.compile-error-location`, `todo.unsupported-literal-message`, and
+  `todo.compile-error-location` and
   `todo.checker-scaling` (checking time on very large inputs).

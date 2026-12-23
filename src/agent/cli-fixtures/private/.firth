@@ -1,0 +1,3 @@
+export dbl;
+: dbl (forall ρ; ρ n:Int -- ρ r:Int) helper;
+: helper (forall ρ; ρ n:Int -- ρ r:Int) 2 prim *;

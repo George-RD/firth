@@ -1,0 +1,17 @@
+\ A literal holds values of any one type, sequences among them.
+: colours (forall ρ; ρ -- ρ names:Seq Text) { "red" "green" "blue" };
+
+: colour (forall ρ; ρ i:Int -- ρ name:Text)
+  locals { i } { colours i prim seq.at };
+
+\ The first row and the last are empty: the one between says what they hold.
+: board (forall ρ; ρ -- ρ rows:Seq (Seq Int)) { { } { 1 2 } { } };
+
+: vowels (forall ρ; ρ -- ρ codes:Seq Int) { 'a' 'e' 'i' 'o' 'u' };
+
+\ A literal in each branch, indexed by a local.
+: shade (forall ρ; ρ warm:Bool i:Int -- ρ count:Int name:Text)
+  locals { warm i } {
+    warm [ { "red" "amber" } dup i prim seq.at ] [ { "blue" "teal" "navy" } dup i prim seq.at ] if
+    swap prim seq.len swap
+  };

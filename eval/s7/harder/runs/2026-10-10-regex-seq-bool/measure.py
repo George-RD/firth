@@ -20,8 +20,18 @@ VM's `fuel-exhausted` trap is shown with that status and no step count:
 
     measure.py --drafted > drafted.tsv
 
-`test_harder.py` (`regex_drafted_bounds`) checks the record against these
-inputs and runs its first out-of-steps input again.
+The records here are of 10 October 2026. The compiler of `dec.if-in-place`
+(pull request 302) makes the same source cheaper, so every input of `DRAFTED`
+now finishes. `--drafted-again` runs them and the inputs of `LONGER`, within
+the same drafted bounds, which still run out:
+
+    measure.py > ../2026-12-23-steps-if-in-place/output.tsv
+    measure.py --drafted-again > ../2026-12-23-steps-if-in-place/drafted.tsv
+
+Those records name their compiler in `../2026-12-23-steps-if-in-place/compiler.txt`.
+
+`test_harder.py` (`regex_drafted_bounds`) checks each record against its
+inputs and runs the first out-of-steps input of the later one again.
 """
 from __future__ import annotations
 
@@ -61,6 +71,13 @@ DRAFTED = [
     (f"{name} on {alphabet}", _drafted(pattern, alphabet))
     for name, pattern in (("a*x15", [0, 27] * 15),
                           ("(a|b|c)*x3 .*x3", [31, 0, 30, 1, 30, 2, 32, 27] * 3 + [26, 27] * 3))
+    for alphabet in ("a", "abc")
+]
+
+# One alternation of the letters a to m, starred, then `.*`: 30 tokens too.
+LONGER = [
+    (f"(a|b|...|m)* .* on {alphabet}",
+     _drafted([31, 0] + [t for letter in range(1, 13) for t in (30, letter)] + [32, 27, 26, 27], alphabet))
     for alphabet in ("a", "abc")
 ]
 
@@ -105,9 +122,9 @@ def run(name: str, args: tuple, source: Path = HERE / "regex-seq-bool.firth") ->
 
 
 def main(argv: list[str]) -> int:
-    if argv not in ([], ["--drafted"]):
+    if argv not in ([], ["--drafted"], ["--drafted-again"]):
         raise SystemExit(__doc__)
-    jobs = DRAFTED if argv else inputs()
+    jobs = inputs() if not argv else DRAFTED if argv == ["--drafted"] else DRAFTED + LONGER
     with cf.ThreadPoolExecutor(os.cpu_count() or 4) as ex:
         for name, cost, status, ok in ex.map(lambda j: run(*j), jobs):
             print(f"{name}\t{cost}\t{status}\t{ok}", flush=True)

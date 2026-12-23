@@ -161,14 +161,14 @@ fn push_literal_accepts_only_scalars_and_canonical_sequences() {
     // value is not.
     let texts = |items| SeqValue::Items {
         element: DataType::Text,
-        items,
+        items: Arc::new(items),
     };
     let accepted = [
         Value::Unit,
-        Value::Text(vec![0xff, 0x00]),
-        Value::Seq(SeqValue::Ints(vec![7, -1])),
-        Value::Seq(SeqValue::Bools(vec![false, true])),
-        Value::Seq(texts(vec![Value::Text(vec![0xff])])),
+        Value::text(vec![0xff, 0x00]),
+        Value::Seq(SeqValue::ints(vec![7, -1])),
+        Value::Seq(SeqValue::bools(vec![false, true])),
+        Value::Seq(texts(vec![Value::text(vec![0xff])])),
     ];
     for value in accepted {
         let result = execute(&one_word(vec![push(value.clone())]));
@@ -185,20 +185,20 @@ fn push_literal_accepts_only_scalars_and_canonical_sequences() {
             tag: LINEAR_TAG,
             bytes: vec![],
         },
-        Value::Seq(texts(vec![Value::Text(vec![]), Value::Int(1)])),
+        Value::Seq(texts(vec![Value::text(vec![]), Value::Int(1)])),
         Value::Seq(texts(vec![Value::Unit])),
         Value::Seq(SeqValue::Items {
             element: DataType::Int,
-            items: vec![Value::Int(1)],
+            items: vec![Value::Int(1)].into(),
         }),
         Value::Seq(SeqValue::Items {
             element: DataType::Named(Arc::from("Request")),
-            items: vec![],
+            items: vec![].into(),
         }),
         // The inner sequence says it holds booleans, the outer integers.
         Value::Seq(SeqValue::Items {
             element: DataType::Seq(Arc::new(DataType::Int)),
-            items: vec![Value::Seq(SeqValue::Bools(vec![]))],
+            items: vec![Value::Seq(SeqValue::bools(vec![]))].into(),
         }),
     ];
     for value in refused {

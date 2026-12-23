@@ -1,7 +1,7 @@
 \ Words for a text, which is a sequence of bytes.
 \
-\ Places and lengths count bytes. A split, a trim or a search for a whole
-\ character never cuts a UTF-8 character in two.
+\ Places, lengths and widths count bytes. A split at an ASCII byte, a trim or a
+\ search for a whole character never cuts a UTF-8 character in two.
 \
 \ `prim text.eq` compares two texts, and `prim text.lt` orders them by their
 \ bytes. To build a long text, add to the end of it with `prim text.concat`:
@@ -10,9 +10,10 @@
 import "option.firth";
 import "sequence.firth";
 import "bytes.firth";
-export text.join text.split text.lines text.words text.trim
-  text.starts-with? text.ends-with? text.find text.find-byte text.has-byte?
-  text.byte-from text.place-where text.byte-or;
+export text.join text.split-byte text.lines text.words text.trim
+  text.starts-with? text.ends-with? text.holds-at? text.find
+  text.find-byte text.has-byte? text.byte-from text.place-where text.byte-or
+  text.repeat text.pad-left text.pad-right text.lower text.upper;
 
 vocab text {
   \ The parts with `separator` between them:  `names ", " text.join`
@@ -24,9 +25,9 @@ vocab text {
         [ locals { t part } { t separator prim text.concat part prim text.concat } ]
         seq.fold ] if };
 
-  \ What is between the bytes `separator`:  `row ',' text.split`. There is one
+  \ What is between the bytes `separator`:  `row ',' text.split-byte`. There is one
   \ part more than there are separators, so the empty text gives one part.
-  : split
+  : split-byte
     (forall ρ; ρ t:Text separator:Int -- ρ parts:Seq Text)
     locals { t separator } { prim seq.empty t separator 0 split-from };
 
@@ -46,7 +47,7 @@ vocab text {
     { t "" prim text.eq [ prim seq.empty ]
       [ t "\n" ends-with?
         [ t 0 t prim text.len 1 prim - prim text.slice ] [ t ] if
-        bytes.newline split ] if };
+        bytes.newline split-byte ] if };
 
   \ The parts between runs of white space. None of them is empty.
   : words
@@ -87,13 +88,14 @@ vocab text {
     (forall ρ; ρ t:Text end:Text -- ρ r:Bool)
     locals { t end } { t end t prim text.len end prim text.len prim - holds-at? };
 
-  \ Whether `wanted` is in `t` at place `i`, which may be outside `t`.
+  \ Whether the bytes of `t` from place `i` on start with `wanted`. A negative
+  \ place, or one with too few bytes after it, gives false and is no error.
   : holds-at?
     (forall ρ; ρ t:Text wanted:Text i:Int -- ρ r:Bool)
     locals { t wanted i }
-    { i wanted prim text.len prim + locals { stop }
-      { i 0 prim >= stop t prim text.len prim <= prim and
-        [ t i stop prim text.slice wanted prim text.eq ] [ false ] if } };
+    { i 0 prim >= i t prim text.len wanted prim text.len prim - prim <= prim and
+      [ t i i wanted prim text.len prim + prim text.slice wanted prim text.eq ]
+      [ false ] if };
 
   \ Where `wanted` first is in `t`. The time is at worst the product of the
   \ two lengths.
@@ -126,13 +128,15 @@ vocab text {
     (forall ρ; ρ t:Text b:Int -- ρ r:Bool)
     locals { t b } { t b 0 byte-from t prim text.len prim < };
 
-  \ Where the byte `b` first is from place `i` on, or else the length. A
-  \ scanner goes on from there.
+  \ Where the byte `b` first is from place `i` on, or else the length, also when
+  \ `i` is past the end. A scanner goes on from there. A negative `i` is a
+  \ fault, as in `prim text.at`.
   : byte-from
     (forall ρ; ρ t:Text b:Int i:Int -- ρ i:Int)
     locals { t b i } { t i [ b prim = ] place-where };
 
-  \ The first place from `i` on whose byte is `wanted`, or else the length:
+  \ The first place from `i` on whose byte is `wanted`, or else the length, with
+  \ the same rule for `i`:
   \ `line 0 [ bytes.digit? prim not ] text.place-where`
   : place-where
     (forall ρ; ρ t:Text i:Int wanted:[ b:Int -- r:Bool ] -- ρ i:Int)
@@ -140,7 +144,7 @@ vocab text {
     { i t prim text.len prim <
       [ t i prim text.at wanted call
         [ i ] [ t i 1 prim + wanted place-where ] if ]
-      [ i ] if };
+      [ t prim text.len ] if };
 
   \ The byte at `i`, or `other` when `i` is outside `t`. A scanner that takes
   \ -1 for `other` need not ask whether the text has ended: -1 is in no class
@@ -149,4 +153,46 @@ vocab text {
     (forall ρ; ρ t:Text i:Int other:Int -- ρ b:Int)
     locals { t i other }
     { i 0 prim >= i t prim text.len prim < prim and [ t i prim text.at ] [ other ] if };
+
+  \ `t` as many times as `n` says, one after the other; none when `n` is below 1.
+  : repeat
+    (forall ρ; ρ t:Text n:Int -- ρ all:Text)
+    locals { t n } { "" t n add-times };
+
+  : add-times
+    (forall ρ; ρ all:Text t:Text n:Int -- ρ all:Text)
+    locals { all t n }
+    { n 0 prim > [ all t prim text.concat t n 1 prim - add-times ] [ all ] if };
+
+  \ With spaces before it, for a column that ends straight. `width` is in bytes,
+  \ so a text with characters outside ASCII comes out narrower. A text that is
+  \ already as wide is left as it is.
+  : pad-left
+    (forall ρ; ρ t:Text width:Int -- ρ t:Text)
+    locals { t width } { t width missing-spaces t prim text.concat };
+
+  \ With spaces after it, by the same rule.
+  : pad-right
+    (forall ρ; ρ t:Text width:Int -- ρ t:Text)
+    locals { t width } { t t width missing-spaces prim text.concat };
+
+  : missing-spaces
+    (forall ρ; ρ t:Text width:Int -- ρ spaces:Text)
+    locals { t width }
+    { width t prim text.len prim >
+      [ " " width t prim text.len prim - repeat ] [ "" ] if };
+
+  \ The letters `A` to `Z` in lower case. No other byte changes, so `É` stays.
+  : lower
+    (forall ρ; ρ t:Text -- ρ t:Text)
+    prim text.to-bytes
+    [ locals { b } { b 'A' 'Z' bytes.between? [ b 32 prim + ] [ b ] if } ] seq.map
+    prim text.from-bytes;
+
+  \ The letters `a` to `z` in capitals. No other byte changes.
+  : upper
+    (forall ρ; ρ t:Text -- ρ t:Text)
+    prim text.to-bytes
+    [ locals { b } { b 'a' 'z' bytes.between? [ b 32 prim - ] [ b ] if } ] seq.map
+    prim text.from-bytes;
 }

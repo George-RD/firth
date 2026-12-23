@@ -247,7 +247,7 @@ fn named_root_reports_label_cost_events_traces_and_frames_correctly() {
         execute_report_entry(&image, "policy_run", vec![], 8, &default_registry()).unwrap();
     assert_eq!(report.stack, vec![Value::Int(7)]);
     assert_eq!(report.cost.total, 1);
-    assert_eq!(report.cost.steps[0].word, "policy_run");
+    assert_eq!(&*report.cost.steps[0].word, "policy_run");
     assert_eq!(report.trace[0].word, "policy_run");
     assert_eq!(report.trace[0].frames[0].word, "policy_run");
 }
@@ -274,7 +274,7 @@ fn named_nested_calls_keep_root_and_helper_attribution_separate() {
             .cost
             .steps
             .iter()
-            .map(|step| step.word.as_str())
+            .map(|step| &*step.word)
             .collect::<Vec<_>>(),
         ["policy_run", "policy_helper", "policy_helper", "policy_run"]
     );
@@ -321,7 +321,7 @@ fn quotation_steps_keep_the_named_enclosing_word() {
             .cost
             .steps
             .iter()
-            .all(|step| step.word == "policy_run")
+            .all(|step| &*step.word == "policy_run")
     );
     assert!(report.trace.iter().all(|event| event.word == "policy_run"));
     assert!(report.trace.iter().any(|event| event.frames.len() == 2));
@@ -353,7 +353,7 @@ fn default_main_execution_and_missing_entry_behaviour_are_unchanged() {
     let registry = default_registry();
     let report = execute_report(&image, 8).unwrap();
     assert_eq!(report.stack, vec![Value::Int(99)]);
-    assert_eq!(report.cost.steps[0].word, "main");
+    assert_eq!(&*report.cost.steps[0].word, "main");
     assert_eq!(report.trace[0].word, "main");
     assert_eq!(report.trace[0].frames[0].word, "main");
     assert_eq!(
@@ -368,6 +368,6 @@ fn retained_image_execution_keeps_main_attribution() {
     let store = firth_vm::ImageStore::new(named_image(vec![], vec![])).unwrap();
     let report = firth_vm::execute_active_report(&store, 8, &default_registry()).unwrap();
     assert_eq!(report.stack, vec![Value::Int(99)]);
-    assert_eq!(report.cost.steps[0].word, "main");
+    assert_eq!(&*report.cost.steps[0].word, "main");
     assert_eq!(report.trace[0].frames[0].word, "main");
 }

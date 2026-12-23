@@ -29,8 +29,8 @@ pub enum Value {
     Quotation(Quotation),
     /// The one value of `Unit`.
     Unit,
-    /// A `Text`: any bytes.
-    Text(Vec<u8>),
+    /// A `Text`: any bytes, held by a reference as a node is.
+    Text(Arc<Vec<u8>>),
     /// A sequence of data values.
     Seq(SeqValue),
     /// A value of a declared type. It is held by a reference, so copying one
@@ -63,6 +63,11 @@ impl Quotation {
 }
 
 impl Value {
+    /// The `Text` with these bytes.
+    pub fn text(bytes: Vec<u8>) -> Self {
+        Self::Text(Arc::new(bytes))
+    }
+
     /// Returns the encoded value's declared ownership class.
     pub fn usage(&self, registry: &PrimitiveRegistry) -> Usage {
         match self {
@@ -326,10 +331,12 @@ pub struct CostStep {
     pub cost: u64,
     /// Kernel-comparable charge; capture restoration and word entry are zero.
     pub kernel_cost: u64,
-    pub word: String,
+    /// Every step of one word shares its name, and every use of one primitive
+    /// its spelling: there is a step for each unit of fuel.
+    pub word: Arc<str>,
     pub pc: usize,
     pub image_version: u64,
-    pub primitive: Option<String>,
+    pub primitive: Option<Arc<str>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -543,6 +550,97 @@ impl PrimitiveContext<'_> {
             **copied = copied.saturating_add(bytes as u64);
         }
         Ok(Rc::new(copy))
+    }
+
+    /// Runs `eq[T]`, or an operation on a sequence of anything but integers and
+    /// booleans, on the values of the conformance executor as they are. It
+    /// gives `false`, and does nothing, for any other primitive and for the
+    /// production executor.
+    fn value_items(&mut self) -> Result<bool, VmError> {
+        fn pop(stack: &mut Vec<Slot>) -> Result<Value, VmError> {
+            match stack.pop().ok_or(VmError::StackFault)? {
+                Slot::Value(value) => Ok(value),
+                Slot::WorldMarker => Err(VmError::ResourceFault),
+            }
+        }
+        fn pop_index(stack: &mut Vec<Slot>) -> Result<usize, VmError> {
+            match pop(stack)? {
+                Value::Int(index) => position(index),
+                _ => Err(VmError::TypeFault),
+            }
+        }
+        fn pop_items(stack: &mut Vec<Slot>) -> Result<Arc<Vec<Value>>, VmError> {
+            match pop(stack)? {
+                Value::Seq(SeqValue::Items { items, .. }) => Ok(items),
+                _ => Err(VmError::TypeFault),
+            }
+        }
+        let ContextStack::Conformance(stack) = &mut self.stack else {
+            return Ok(false);
+        };
+        let (op, element) = match &self.definition.key {
+            PrimKey::Eq(_) => {
+                let (right, left) = (pop(stack)?, pop(stack)?);
+                let equal = same_data(core::slice::from_ref(&left), core::slice::from_ref(&right));
+                push_reserved(stack, Slot::Value(Value::Bool(equal)))?;
+                return Ok(true);
+            }
+            PrimKey::Seq(op, element) if !matches!(element, DataType::Int | DataType::Bool) => {
+                (op, element)
+            }
+            _ => return Ok(false),
+        };
+        let items = match op {
+            SeqOp::Empty => Arc::default(),
+            SeqOp::Len => {
+                let length = pop_items(stack)?.len();
+                let length = i64::try_from(length).map_err(|_| VmError::PrimitiveFault)?;
+                push_reserved(stack, Slot::Value(Value::Int(length)))?;
+                return Ok(true);
+            }
+            SeqOp::At => {
+                let index = pop_index(stack)?;
+                let items = pop_items(stack)?;
+                let item = items.get(index).cloned().ok_or(VmError::PrimitiveFault)?;
+                push_reserved(stack, Slot::Value(item))?;
+                return Ok(true);
+            }
+            SeqOp::Set => {
+                let item = pop(stack)?;
+                let index = pop_index(stack)?;
+                let mut items = pop_items(stack)?;
+                let place = Arc::make_mut(&mut items).get_mut(index);
+                *place.ok_or(VmError::PrimitiveFault)? = item;
+                items
+            }
+            SeqOp::Push => {
+                let item = pop(stack)?;
+                let mut items = pop_items(stack)?;
+                push_reserved(Arc::make_mut(&mut items), item)?;
+                items
+            }
+            SeqOp::Slice => {
+                let end = pop_index(stack)?;
+                let start = pop_index(stack)?;
+                let items = pop_items(stack)?;
+                let part = items.get(start..end).ok_or(VmError::PrimitiveFault)?;
+                Arc::new(part.to_vec())
+            }
+            SeqOp::Concat => {
+                let right = pop_items(stack)?;
+                let mut left = pop_items(stack)?;
+                let items = Arc::make_mut(&mut left);
+                reserve(items, right.len())?;
+                items.extend_from_slice(&right);
+                left
+            }
+        };
+        let element = element.clone();
+        push_reserved(
+            stack,
+            Slot::Value(Value::Seq(SeqValue::Items { element, items })),
+        )?;
+        Ok(true)
     }
 
     /// Pops the fields of a node, `count` of them with the last on top, and

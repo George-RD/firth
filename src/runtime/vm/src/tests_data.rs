@@ -415,7 +415,7 @@ fn the_deepest_type_goes_through_every_form() {
 /// The JSON of a stack value, which that of an operand equals.
 fn rendered_value(value: &Value, types: &Declarations) -> Json {
     let registry = default_registry();
-    let rendering = Rendering::new(&registry, types);
+    let rendering = Rendering::new(&registry, types, MAX_RESPONSE_BYTES);
     let text = render_json(&value_json(value, &rendering));
     if !matches!(value, Value::Int(_) | Value::Bool(_)) {
         assert_eq!(render_json(&operand_value_json(value, &rendering)), text);
@@ -456,7 +456,7 @@ fn the_json_form_goes_both_ways() {
         let whole = parse_json(&whole).expect("JSON");
         assert_eq!(rendered_value(&value, &NO_TYPES), whole);
         assert_eq!(
-            adapter_operand_value(&whole, &NO_TYPES, "value").ok(),
+            adapter_operand_value(&whole, &NO_TYPES, "value", 0).ok(),
             Some(value)
         );
     }

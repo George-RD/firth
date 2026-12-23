@@ -102,6 +102,42 @@ the checker wrote, not the author:
   `(forall r; x:Int r -- r)`, whose row variable is not `ρ`). The report
   should name the word and say what in its signature is wrong. Its callers
   are now reported as `firth.type.unchecked-word`, which names the word.
+- Two `^linear` quotations left in different orders by an `if` inside a
+  branch are reported at the outer `if`, with the advice to use each in both
+  branches, which the program already does (review of `dec.if-in-place`). With
+  `f` and `g` such quotations and `c` and `d` Bools:
+
+  ```firth
+  locals { f g c d } { d [ c [ f g ] [ g f ] if ] [ f g ] if locals { p q } { 1 p call q call } }
+  ```
+
+  Written as `[ c [ f g ] [ g f ] if ] call`, it is reported at a `compose`
+  the source does not have. Both should give the report of a plain `if` that
+  does this, at the inner `if` (`linearLeft` in `StackEffect.lean`, which is
+  set only where the two branches are compared). A `match` in a branch is
+  likely the same; it was not tried.
+- The stacks printed for an `if` in a `locals` block hold the block's locals,
+  as erasure left them, and a branch that uses a local is shown as taking
+  values (the same review). For inputs `z:Int x:Int c:Bool`,
+  `locals { x c } { [ x ] [ 0 ] if }` (a forgotten condition) says the stack is
+  "ρ Int Bool Int [ .. _ -- .. ] [ .. _ _ -- .. Int ]", where the author has
+  only `z` and two quotations. For inputs `h:Int a:Int`,
+  `locals { h a } { h a prim < [ a 0 prim = [ "q" ] [ "z" ] if ] [ h ] if }`
+  says "Below the condition and the two quotations the stack is ρ Int Int",
+  where the author has nothing there. Place, code and hint are right. The
+  locals should be left out or marked as locals.
+- A `^linear` quotation handed, inside a further quotation in a branch, to a
+  word that may run it many times is reported at the `if` as "copies or drops
+  a value", with the advice to use it once in both branches, which the program
+  already does (last review of #302; main before it gives a false cause too).
+  With `up` taking `f:[ x:Int -- y:Int ]` and `lup` the same with `^linear`:
+  `i c [ h lup ] [ [ h up ] lup ] if` for a linear `h`, and
+  `[ [ up ] call ] [ call ] if` on the stack. The report should be
+  `firth.linearity.callback-captures-linear` at `up`, as it is one level up.
+  Outside an `if`, the same body is reported at a `compose` nobody wrote.
+- In stack form, where the branches also leave different numbers of values, as
+  in `true [ 1 swap up prim + ] [ swap ] if`, the report says the same instead
+  of naming `up` or the depths (same review; the same before #302).
 
 ## Goal
 

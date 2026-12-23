@@ -1,6 +1,6 @@
 {
   "schema": "firth.cases.v1",
-  "comment": "The fault comes after the VM's 4096-event trace limit, so the comparison cannot take the faulting instruction's charges off the VM's cost. The case must be a tool failure (69), not a disagreement and not a pass.",
+  "comment": "The fault comes after the VM's 4096-event trace limit, so with --trace the comparison cannot take the faulting instruction's charges off the VM's cost: a tool failure (69), not a disagreement and not a pass. Without --trace the case passes.",
   "source": "long-trap.firth",
   "cases": [
     {"name": "fault after the trace limit", "entry": "main", "stack": [], "expect_trap": "primitive-fault"}

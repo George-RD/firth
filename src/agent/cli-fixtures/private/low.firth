@@ -1,0 +1,2 @@
+export low;
+: low (forall ρ; ρ -- ρ n:Int) 7;

@@ -978,6 +978,7 @@ fn production_corpus() -> Vec<ProductionCase> {
     // executor reaches its step limit at the same point.
     cases.push(case("fuel", bench::SUM_TO, vec![Value::Int(100_000)], None));
     cases.extend(sharing_corpus());
+    cases.extend(fast_corpus());
     cases
 }
 
@@ -996,32 +997,60 @@ fn written<T: PartialEq + core::fmt::Debug>(
 }
 
 /// Runs `case` on both executors and compares them, then compares the
-/// production result with the expected stack where one was written.
-fn production_verdict(
-    case: &ProductionCase,
-    mutant: Option<ProductionMutant>,
-) -> Result<Agreement, String> {
-    let registry = default_registry();
-    let fuel = 1_000_000;
-    let mut reference_host = case.world.clone().map(ScriptedHost::new);
-    let mut host = reference_host.clone();
-    let conformance = conformance_diagnostic_entry(
+/// production result with the expected stack where one was written. The
+/// production executor must report the same with its fast paths as without
+/// them.
+fn production_verdict(case: &ProductionCase) -> Result<Agreement, String> {
+    let reference = conformance_run(case);
+    let (agreement, fast) = production_against(case, &reference, None, true)?;
+    let (_, slow) = production_against(case, &reference, None, false)?;
+    same("report without fast paths", slow, fast)?;
+    Ok(agreement)
+}
+
+const CORPUS_FUEL: u64 = 1_000_000;
+
+/// What the conformance executor makes of a case, and the world it leaves.
+type ConformanceRun = (ExecutionOutcome, Option<WorldState>);
+
+fn conformance_run(case: &ProductionCase) -> ConformanceRun {
+    let mut host = case.world.clone().map(ScriptedHost::new);
+    let outcome = conformance_diagnostic_entry(
         &case.image,
         &case.entry,
         case.stack.clone(),
-        fuel,
-        &registry,
+        CORPUS_FUEL,
+        &default_registry(),
         None,
-        reference_host.as_mut().map(|host| host as &mut dyn Host),
+        host.as_mut().map(|host| host as &mut dyn Host),
+        MAX_TRACE_EVENTS,
     );
+    (outcome, host.map(ScriptedHost::into_state))
+}
+
+fn production_against(
+    case: &ProductionCase,
+    (conformance, reference_left): &ConformanceRun,
+    mutant: Option<ProductionMutant>,
+    fast: bool,
+) -> Result<(Agreement, ProductionReport), String> {
+    let registry = default_registry();
+    let mut host = case.world.clone().map(ScriptedHost::new);
     let production = match ProductionProgram::load(&case.image, &registry) {
-        Ok(program) => program.run_configured(
-            &case.entry,
-            case.stack.clone(),
-            limits_for_fuel(fuel),
-            host.as_mut().map(|host| host as &mut dyn Host),
-            mutant,
-        ),
+        Ok(program) => {
+            let program = if fast {
+                program
+            } else {
+                program.without_fast_paths()
+            };
+            program.run_configured(
+                &case.entry,
+                case.stack.clone(),
+                limits_for_fuel(CORPUS_FUEL),
+                host.as_mut().map(|host| host as &mut dyn Host),
+                mutant,
+            )
+        }
         Err(error) => refused(error),
     };
     if let Some(expected) = &case.expected {
@@ -1052,12 +1081,9 @@ fn production_verdict(
     if case.left.is_some() {
         written("world", &case.left, &left)?;
     }
-    same(
-        "world",
-        &reference_host.map(ScriptedHost::into_state),
-        &left,
-    )?;
-    compare_production(&conformance, &production, false)
+    same("world", reference_left, &left)?;
+    let agreement = compare_production(conformance, &production, false)?;
+    Ok((agreement, production))
 }
 
 #[test]
@@ -1065,7 +1091,7 @@ fn the_production_executor_agrees_with_the_conformance_executor_on_the_corpus() 
     let corpus = production_corpus();
     let mut one_sided = Vec::new();
     for case in &corpus {
-        match production_verdict(case, None) {
+        match production_verdict(case) {
             Ok(Agreement::Agree) => {}
             Ok(Agreement::OneSided(reason)) => one_sided.push((case.name.clone(), reason)),
             Err(mismatch) => panic!("{}: {mismatch}", case.name),
@@ -1074,7 +1100,7 @@ fn the_production_executor_agrees_with_the_conformance_executor_on_the_corpus() 
     // `deep 200` and the 2000-element sum are inside the conformance
     // executor's bounds; nothing in the corpus is compared one-sidedly.
     assert!(one_sided.is_empty(), "{one_sided:?}");
-    assert_eq!(corpus.len(), 208);
+    assert_eq!(corpus.len(), 353);
 }
 
 #[test]
@@ -1127,7 +1153,12 @@ fn the_corpus_covers_faults_fuel_and_quotation_results() {
     }
 }
 
-const MUTANTS: [ProductionMutant; 18] = [
+const MUTANTS: [ProductionMutant; 23] = [
+    ProductionMutant::FastWraps,
+    ProductionMutant::FastAnyElement,
+    ProductionMutant::FastAnyType,
+    ProductionMutant::FastAnyCase,
+    ProductionMutant::FastTakesOperand,
     ProductionMutant::ShallowRoll,
     ProductionMutant::ChargedCapture,
     ProductionMutant::AlwaysMove,
@@ -1148,16 +1179,26 @@ const MUTANTS: [ProductionMutant; 18] = [
     ProductionMutant::ShallowLiteral,
 ];
 
+/// The planted defects that are in a fast path, and gone without them.
+const FAST_MUTANTS: usize = 5;
+
 /// Planted defects (AGENTS.md rule 9): with any one, the corpus
-/// comparison fails.
+/// comparison fails, and so it does without the fast paths for those that
+/// are not in one.
 #[test]
 fn a_planted_defect_in_the_production_executor_fails_the_corpus() {
-    for mutant in MUTANTS {
-        let failures = production_corpus()
-            .iter()
-            .filter(|case| production_verdict(case, Some(mutant)).is_err())
-            .count();
-        assert!(failures > 0, "{mutant:?} was not detected");
+    let corpus: Vec<_> = production_corpus()
+        .into_iter()
+        .map(|case| (conformance_run(&case), case))
+        .collect();
+    for (index, mutant) in MUTANTS.into_iter().enumerate() {
+        for fast in [true, false] {
+            let detected = corpus.iter().any(|(reference, case)| {
+                production_against(case, reference, Some(mutant), fast).is_err()
+            });
+            let expected = fast || index >= FAST_MUTANTS;
+            assert_eq!(detected, expected, "{mutant:?}, fast paths {fast}");
+        }
     }
 }
 
@@ -1171,9 +1212,9 @@ fn a_wrong_expected_result_fails_although_the_executors_agree() {
         vec![Value::Int(10)],
         Some(vec![Value::Int(56)]),
     );
-    assert!(production_verdict(&wrong, None).is_err());
+    assert!(production_verdict(&wrong).is_err());
     wrong.expected = None;
-    assert_eq!(production_verdict(&wrong, None), Ok(Agreement::Agree));
+    assert_eq!(production_verdict(&wrong), Ok(Agreement::Agree));
 }
 
 #[test]
@@ -1198,6 +1239,7 @@ fn the_cross_check_rejects_a_disagreeing_result() {
         &registry,
         None,
         None,
+        MAX_TRACE_EVENTS,
     );
     let mut production = execute_production(
         &image,
@@ -1287,6 +1329,8 @@ fn vm_run_refuses_mixed_or_unknown_executor_members() {
     for changed in [
         // Fuel belongs to the conformance executor.
         production_request(&request, "\"executor\":\"production\",\"fuel\":100"),
+        // So does the trace.
+        production_request(&request, "\"executor\":\"production\",\"trace\":false"),
         // Limits belong to the production executor.
         production_request(&request, "\"fuel\":100,\"limits\":{\"steps\":1}"),
         production_request(&request, "\"executor\":\"fast\",\"fuel\":100"),
@@ -1307,6 +1351,38 @@ fn vm_run_refuses_mixed_or_unknown_executor_members() {
     let trap = response_of(&production_request(&request, "\"executor\":\"production\""));
     assert_eq!(member_str(&trap, "status"), "trap");
     assert_eq!(member_str(&trap, "trap"), "stack-fault");
+}
+
+/// The kernel charge of the instruction that faulted, by hand from the costs of
+/// `target-spec.md`: a primitive that fails is charged, one instruction whose
+/// operand is missing is not.
+#[test]
+fn a_production_fault_says_what_the_faulting_instruction_was_charged() {
+    let int = |value: i64| {
+        format!("{{\"op\":\"push-literal\",\"literal\":{{\"kind\":\"int\",\"value\":{value}}}}}")
+    };
+    let div = "{\"op\":\"prim\",\"primitive\":\"int.div\"}";
+    let word = "{\"op\":\"call-word\",\"name\":\"none\"}";
+    let drop = "{\"op\":\"drop\"}";
+    for (code, trap, kernel, fault) in [
+        (
+            format!("[{},{},{div}]", int(1), int(0)),
+            "primitive-fault",
+            3,
+            1,
+        ),
+        (format!("[{},{word}]", int(1)), "unknown-word", 2, 1),
+        (format!("[{},{drop},{drop}]", int(1)), "stack-fault", 2, 0),
+    ] {
+        let answer = response_of(&production_request(
+            &adapter_request("main", &code, 9),
+            "\"executor\":\"production\"",
+        ));
+        assert_eq!(member_str(&answer, "trap"), trap, "{code}");
+        let cost = answer.member("cost").expect("cost");
+        assert_eq!(member_int(cost, "kernel"), kernel, "{code}");
+        assert_eq!(member_int(&answer, "fault_kernel_cost"), fault, "{code}");
+    }
 }
 
 /// The documented default budgets (32 MiB of frames, 64 MiB of slots at
@@ -1336,7 +1412,8 @@ fn expected_response(members: &str) -> Json {
 
 /// The production response for each status, every member written by hand
 /// from `target-spec.md` ("Production executor"): one charge per literal
-/// and per `drop`, nothing charged for the faulting instruction.
+/// and per `drop`, nothing charged for the faulting instruction, whose
+/// operand was missing.
 #[test]
 fn production_responses_carry_the_documented_members() {
     let one = "{\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":1}}";
@@ -1352,7 +1429,7 @@ fn production_responses_carry_the_documented_members() {
         expected_response(
             "\"status\":\"success\",\"stack\":[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":1}}],\
                  \"cost\":{\"steps\":1,\"total\":1,\"kernel\":1},\"trap\":null,\
-                 \"trap_subcode\":null,\"location\":null,\"limit\":null"
+                 \"trap_subcode\":null,\"location\":null,\"fault_kernel_cost\":null,\"limit\":null"
         )
     );
     assert_eq!(
@@ -1364,7 +1441,7 @@ fn production_responses_carry_the_documented_members() {
             "\"status\":\"trap\",\"stack\":[],\
                  \"cost\":{\"steps\":4,\"total\":4,\"kernel\":4},\"trap\":\"stack-fault\",\
                  \"trap_subcode\":\"\",\
-                 \"location\":{\"word\":\"main\",\"pc\":4,\"image_version\":1},\"limit\":null"
+                 \"location\":{\"word\":\"main\",\"pc\":4,\"image_version\":1},\"fault_kernel_cost\":0,\"limit\":null"
         )
     );
     assert_eq!(
@@ -1376,7 +1453,7 @@ fn production_responses_carry_the_documented_members() {
             "\"status\":\"limit\",\
                  \"stack\":[{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":1}},{\"kind\":\"literal\",\"literal\":{\"type\":\"int\",\"value\":1}}],\
                  \"cost\":{\"steps\":2,\"total\":2,\"kernel\":2},\"trap\":null,\
-                 \"trap_subcode\":null,\"location\":null,\"limit\":\"step-limit\""
+                 \"trap_subcode\":null,\"location\":null,\"fault_kernel_cost\":null,\"limit\":\"step-limit\""
         )
     );
     let stack = run(

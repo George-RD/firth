@@ -8,8 +8,8 @@ created: 2026-12-15
 
 A program reads and writes the outside through the linear `World` token
 (`dec.real-software-direction` section 4, work order line 5; roadmap R2).
-Today the only input and output is a JSON stack, `prim send` is refused by
-the compiler, and `World` cannot be reached from source.
+When this was written the only input and output was a JSON stack, `prim send`
+was refused by the compiler, and `World` could not be reached from source.
 
 ## Acceptance criteria
 
@@ -60,7 +60,14 @@ the compiler, and `World` cannot be reached from source.
 
 ## Progress
 
-The work lands in five stages; this todo stays open until the last.
+The work landed in five stages. One criterion is not met, and this todo stays
+open for it: the VM and the reference agree on scripted worlds. `firth test`
+compares the reference with the production executor within the limits that
+`dec.firth-test-limits` states; what it cannot judge yet is in
+`todo.scripted-world-limits`. What else the stages left open is now in
+`todo.real-host-limits`, `todo.scripted-world-limits`,
+`todo.compiler-linear-captures`, `todo.firth-command` and
+`todo.program-fault-location`.
 
 - IO-1, the kernel: `World` carries the state (`Firth/World.lean`), the eight
   primitives are in `standardGamma` under their keys (`io.read-line`,
@@ -73,16 +80,14 @@ The work lands in five stages; this todo stays open until the last.
   scripted and a real host, `firth-vm exec` and its exit statuses
   (`dec.vm-host-interface`, `target-spec.md`). The `io-*` rows of `kernel.tsv`
   compare the VM with the reference on scripted worlds. Left open by it:
-  - A `vm-run` request is at most 1 MiB, so a scripted world is too.
   - The real host reads a whole file, and the real standard input, into memory
     with no limit of its own; `/dev/zero` ends in a host error or a kill.
   - A standard stream closed before the start is the null device, so what is
     written to it is lost and the status does not show it (`target-spec.md`,
     "Real host"). Telling needs code that runs before Rust's runtime, which
     the crate's `forbid(unsafe_code)` rules out.
-  - `io.write-file` does not `fsync`, loses access control lists and extended
-    attributes, gives the old group's permissions to the new file's group
-    where the two differ, and a killed run can leave `.firth-<process>-<n>.tmp`.
+  - `io.write-file` does not `fsync`, loses extended attributes, and a killed run
+    can leave `.firth-<process>-<n>.tmp` (`todo.real-host-limits`).
 - IO-3, the compiler proof: `Target.Value.world` carries the state in the Lean
   target semantics (its image bytes stay the one marker byte), which now has
   the eight primitives. `ValRel` relates a `World` to one with the same state,
@@ -101,9 +106,6 @@ The work lands in five stages; this todo stays open until the last.
   miscompile above.
   Examples with hand-written cases are in `examples/io/` (echo, a line counter,
   a file copy, `wc`, decimal numbers). Left open by it:
-  - A case is run through one `vm-run` request of at most 1 MiB, program and
-    input together. There is no form for a larger input or for one kept in a
-    file beside the case file.
   - `firth build`, which would write the image `firth run` makes, is in
     `todo.firth-command`.
   - `todo.program-fault-location`.
@@ -114,12 +116,10 @@ The work lands in five stages; this todo stays open until the last.
   also run with `firth run` in a new directory. Planted bugs, shared and of one
   executor, are found. `check_vm_executor_agreement.py` runs the `examples/io/`
   cases on both VM executors. Left open by it:
-  - The specification does not say that a file a program added can be written
-    again. Every executor lets it. A sentence in the kernel specification needs
-    a decision.
-  - `firth run` turns a byte of an argument that is not UTF-8 into U+FFFD
-    (`docs/getting-started.md`), so such an argument does not reach the program
-    as `io.arg` specifies. `firth-vm exec` passes it on unchanged.
+  - `firth run` finds the bytes of an argument that is not UTF-8 in
+    `/proc/self/cmdline`. A system without it, such as macOS, refuses such an
+    argument (64), and the campaign leaves those cases out of its real-host
+    comparison there.
   - The real host is compared on what a new directory can hold: no links,
     pipes, devices or full disks, which `tests_host_real.rs` covers in part.
 

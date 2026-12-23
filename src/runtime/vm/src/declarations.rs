@@ -21,6 +21,11 @@ pub struct TypeDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Declarations(Vec<TypeDecl>);
 
+/// The longest name of a type, a case or a field, in bytes. An answer repeats
+/// a type's name with every value of it. A generic type's name spells its
+/// arguments, so this is far past any name in source.
+pub const MAX_NAME_BYTES: usize = 65_536;
+
 /// The rule that declarations break.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeclarationFault {
@@ -38,6 +43,8 @@ pub enum DeclarationFault {
     RepeatedField,
     /// The type of a field nests past what a key can name.
     DeepType,
+    /// The name of a type, a case or a field is longer than `MAX_NAME_BYTES`.
+    LongName,
     /// The type of a field names a type that is not declared.
     UndeclaredType,
 }
@@ -49,6 +56,17 @@ impl Declarations {
         types.sort_by(|left, right| left.name.as_bytes().cmp(right.name.as_bytes()));
         let declared = Self(types);
         declared.check().map(|()| declared)
+    }
+
+    /// The same for types that must be in order already, as in an image.
+    fn in_order(types: Vec<TypeDecl>) -> Result<Self, DeclarationFault> {
+        if types
+            .windows(2)
+            .any(|pair| pair[0].name.as_bytes() > pair[1].name.as_bytes())
+        {
+            return Err(DeclarationFault::UnsortedTypes);
+        }
+        Self::new(types)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -77,11 +95,8 @@ impl Declarations {
     }
 
     /// Whether every type that `data_type` names is declared.
-    fn covers(&self, mut data_type: &DataType) -> bool {
-        while let DataType::Seq(element) = data_type {
-            data_type = element;
-        }
-        match data_type {
+    fn covers(&self, data_type: &DataType) -> bool {
+        match innermost(data_type) {
             DataType::Named(name) => self.cases(name).is_some(),
             _ => true,
         }
@@ -93,7 +108,9 @@ impl Declarations {
         for pair in self.0.windows(2) {
             require(pair[0].name != pair[1].name, Fault::RepeatedType)?;
         }
+        let short = |name: &String| require(name.len() <= MAX_NAME_BYTES, Fault::LongName);
         for decl in &self.0 {
+            short(&decl.name)?;
             require(KeyReader::is_type_name(&decl.name), Fault::TypeName)?;
             require(!decl.cases.is_empty(), Fault::NoCase)?;
             require(
@@ -101,12 +118,14 @@ impl Declarations {
                 Fault::RepeatedCase,
             )?;
             for case in &decl.cases {
+                short(&case.name)?;
                 require(is_member_name(&case.name), Fault::CaseName)?;
                 require(
                     distinct(case.fields.iter().map(|(name, _)| name)),
                     Fault::RepeatedField,
                 )?;
                 for (name, data_type) in &case.fields {
+                    short(name)?;
                     require(is_member_name(name), Fault::FieldName)?;
                     require(data_type.nesting() <= MAX_TYPE_NESTING, Fault::DeepType)?;
                     require(self.covers(data_type), Fault::UndeclaredType)?;
@@ -149,13 +168,7 @@ impl Declarations {
                 })?,
             })
         })?;
-        if types
-            .windows(2)
-            .any(|pair| pair[0].name.as_bytes() > pair[1].name.as_bytes())
-        {
-            return Err(DeclarationFault::UnsortedTypes.into());
-        }
-        Self::new(types).map_err(VmError::from)
+        Self::in_order(types).map_err(VmError::from)
     }
 
     /// Adds the size of that section.
@@ -174,6 +187,37 @@ impl Declarations {
             }
         }
         Ok(())
+    }
+}
+
+/// `Declarations` for reading or checking one value, which can name one type a
+/// great many times. A type is searched for by its name once for each place
+/// the name is held, and all the values of a sequence or a field share it.
+struct KnownTypes<'a> {
+    types: &'a Declarations,
+    found: alloc::collections::BTreeMap<usize, Option<&'a [CaseDecl]>>,
+}
+
+impl<'a> KnownTypes<'a> {
+    fn new(types: &'a Declarations) -> Self {
+        Self {
+            types,
+            found: alloc::collections::BTreeMap::new(),
+        }
+    }
+
+    /// `name` lives as long as this does, so no other takes its place.
+    fn cases(&mut self, name: &'a Arc<str>) -> Option<&'a [CaseDecl]> {
+        let types = self.types;
+        *self
+            .found
+            .entry(Arc::as_ptr(name).cast::<()>() as usize)
+            .or_insert_with(|| types.cases(name))
+    }
+
+    fn fields(&mut self, name: &'a Arc<str>, case: u32) -> Option<&'a [(String, DataType)]> {
+        let case = self.cases(name)?.get(usize::try_from(case).ok()?)?;
+        Some(&case.fields)
     }
 }
 

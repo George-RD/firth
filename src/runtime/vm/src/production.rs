@@ -114,6 +114,12 @@ pub struct ProductionReport {
     pub status: ProductionStatus,
     pub stack: Vec<Value>,
     pub cost: ProductionCost,
+    /// The part of `cost.kernel` that the instruction that faulted was
+    /// charged. It is 0 where the fault came before the charge, or when a
+    /// frame or the run ended, and says nothing of a run without a fault. The
+    /// reference charges only the steps it takes, so its cost is `cost.kernel`
+    /// less this.
+    pub fault_kernel: u64,
     /// How many times the run called the host.
     pub io_ops: u64,
     /// Bytes of sequences and texts the run copied because they were shared:
@@ -187,6 +193,31 @@ enum ProductionMutant {
     /// `IF` keeps the branch it does not run, and with it a count of
     /// everything the branch captures. Only the copied bytes show it.
     KeptBranch,
+    /// The fast paths of `int.add`, `int.sub` and `int.mul` wrap where the
+    /// primitive faults.
+    FastWraps,
+    /// The fast paths of `seq.len` and `seq.at` take a sequence of another
+    /// element type.
+    FastAnyElement,
+    /// The fast paths of `node.case` and `node.get` take a value of another
+    /// declared type.
+    FastAnyType,
+    /// The fast path of `node.get` takes a value of another case.
+    FastAnyCase,
+    /// The fast paths of `seq.at` and `node.get` do not check the type of what
+    /// they read.
+    FastAnyResult,
+    /// `fault_kernel` is 0 whatever the faulting instruction was charged.
+    LostFaultCharge,
+    /// A fast path that does not take the operands has already popped one.
+    FastTakesOperand,
+    /// A primitive keeps the default's fast path when the registry gives it
+    /// another handler or another cost.
+    FastReplaced,
+    /// The step limit is not checked before a fast path.
+    FastPastLimit,
+    /// What a primitive costs beyond one is not added to the totals.
+    LostExtraCost,
 }
 
 /// The instruction-level resource faults `DroppedSiteLocation` can plant at.
@@ -319,6 +350,9 @@ enum ProdInstr {
     /// only if it is executed, as in the conformance executor.
     UnknownWord(u32),
     Prim(u32),
+    /// `Prim` with a fast path (`production_fast.rs`), which leaves the operands
+    /// it does not take to `Prim`.
+    Fast(FastPrim, u32),
     UnknownPrim(u32),
 }
 
@@ -354,9 +388,15 @@ struct ProdCode {
     unknown: Vec<PrimKey>,
     /// The primitives the code uses, each once.
     prims: Vec<Rc<ProdPrim>>,
+    /// Where each is in `prims`, by its spelling. An image has room for tens
+    /// of thousands of keys. It is copied only for one that is new to a run.
+    prim_index: Rc<alloc::collections::BTreeMap<String, u32>>,
     /// `ProductionMutant::ShallowLiteral`.
     #[cfg(test)]
     shallow: bool,
+    /// `ProductionProgram::without_fast_paths`.
+    #[cfg(test)]
+    no_fast_paths: bool,
 }
 
 /// A copy of `slot` that shares nothing linear: every quotation in it that
@@ -423,6 +463,7 @@ impl PrimGuard {
 struct ProdPrim {
     definition: PrimitiveDefinition,
     guard: PrimGuard,
+    fast: Option<FastPrim>,
 }
 
 #[derive(Debug, Clone)]
@@ -441,6 +482,8 @@ pub struct ProductionProgram {
     words: Vec<ProdWord>,
     /// What a `PRIM` is looked up in when it is compiled.
     registry: PrimitiveRegistry,
+    /// The default registry, which says what `prim_guard` knows.
+    defaults: PrimitiveRegistry,
     /// The declared types of the image.
     types: Declarations,
     tags: &'static [(u64, Usage)],
@@ -514,6 +557,7 @@ fn refused(error: VmError) -> ProductionReport {
         },
         stack: Vec::new(),
         cost: ProductionCost::default(),
+        fault_kernel: 0,
         io_ops: 0,
         copied_bytes: 0,
         #[cfg(test)]
@@ -533,6 +577,7 @@ impl ProductionProgram {
             image_version: image.image_version,
             words: Vec::new(),
             registry: registry.clone(),
+            defaults: default_registry(),
             types: image.types.clone(),
             tags: registry.value_tags,
             code: ProdCode::empty(),
@@ -646,6 +691,9 @@ impl ProductionProgram {
         #[cfg(test)]
         {
             code.shallow = mutant == Some(ProductionMutant::ShallowLiteral);
+            if mutant == Some(ProductionMutant::FastReplaced) {
+                code.fast_by_name();
+            }
         }
         let mut stack = Vec::new();
         if stack.try_reserve(initial_stack.len()).is_err() {
@@ -673,7 +721,9 @@ impl ProductionProgram {
             current: root,
             host,
             io_ops: 0,
-            cost: ProductionCost::default(),
+            cost: StepCounts::default(),
+            kernel_before: 0,
+            fault_kernel: 0,
             max_steps: limits.max_steps.unwrap_or(u64::MAX),
             max_frames: limits.max_frames,
             max_stack: limits.max_stack,
@@ -703,7 +753,10 @@ impl ProductionProgram {
                     }
                     status
                 }
-                Err(Halt::Trap(error, location)) => ProductionStatus::Trap { error, location },
+                Err(Halt::Trap(trap)) => {
+                    let (error, location) = *trap;
+                    ProductionStatus::Trap { error, location }
+                }
                 Err(Halt::Limit(limit)) => ProductionStatus::Limit(limit),
             }
         };
@@ -718,7 +771,8 @@ impl ProductionProgram {
         ProductionReport {
             status,
             stack,
-            cost: machine.cost,
+            cost: machine.cost.report(),
+            fault_kernel: machine.fault_kernel,
             io_ops: machine.io_ops,
             copied_bytes: machine.copied_bytes,
             #[cfg(test)]
@@ -783,12 +837,14 @@ impl ProductionProgram {
     }
 }
 
-/// Chooses how a primitive's inputs survive a failing handler. An I/O
-/// primitive has no handler and no guard: see `run_io`. Only a
-/// handler that is the default registry's own, for the same name, gets a
-/// constant-time guard; anything else is treated as unknown.
-fn prim_guard(definition: &PrimitiveDefinition, types: &Declarations) -> PrimGuard {
-    let is_default = default_registry()
+/// Whether `definition` runs the default registry's own handler for its name,
+/// on the same types. Only then is anything known about the handler.
+fn is_default(
+    definition: &PrimitiveDefinition,
+    types: &Declarations,
+    defaults: &PrimitiveRegistry,
+) -> bool {
+    defaults
         .find(&definition.key, types)
         .is_some_and(|default| {
             matches!(
@@ -797,7 +853,13 @@ fn prim_guard(definition: &PrimitiveDefinition, types: &Declarations) -> PrimGua
                     if core::ptr::fn_addr_eq(default, own)
             ) && default.input == definition.input
                 && default.output == definition.output
-        });
+        })
+}
+
+/// Chooses how a primitive's inputs survive a failing handler. An I/O
+/// primitive has no handler and no guard: see `run_io`. Only a default
+/// handler gets a constant-time guard; anything else is treated as unknown.
+fn prim_guard(definition: &PrimitiveDefinition, is_default: bool) -> PrimGuard {
     if !is_default {
         return PrimGuard::KeepInputs;
     }
@@ -835,8 +897,11 @@ impl ProdCode {
             names: Vec::new(),
             unknown: Vec::new(),
             prims: Vec::new(),
+            prim_index: Rc::default(),
             #[cfg(test)]
             shallow: false,
+            #[cfg(test)]
+            no_fast_paths: false,
         }
     }
 
@@ -934,18 +999,26 @@ impl ProdCode {
                     // `validate_image` refuses a `PRIM` without its operand.
                     _ => return ProdInstr::UnknownPrim(u32::MAX),
                 };
-                if let Some(index) = self
-                    .prims
-                    .iter()
-                    .position(|prim| prim.definition.key == *key)
-                {
-                    return ProdInstr::Prim(index as u32);
+                let spelling = key.to_string();
+                if let Some(index) = self.prim_index.get(&spelling) {
+                    return self.prim_instr(*index);
                 }
                 match program.registry.find(key, &program.types) {
                     Some(definition) => {
-                        let guard = prim_guard(&definition, &program.types);
-                        self.prims.push(Rc::new(ProdPrim { definition, guard }));
-                        ProdInstr::Prim((self.prims.len() - 1) as u32)
+                        let default = is_default(&definition, &program.types, &program.defaults);
+                        let guard = prim_guard(&definition, default);
+                        // A fast path charges one.
+                        let fast = (default && definition.cost == 1)
+                            .then(|| FastPrim::of(&definition.key))
+                            .flatten();
+                        let index = self.prims.len() as u32;
+                        self.prims.push(Rc::new(ProdPrim {
+                            definition,
+                            guard,
+                            fast,
+                        }));
+                        Rc::make_mut(&mut self.prim_index).insert(spelling, index);
+                        self.prim_instr(index)
                     }
                     None => {
                         self.unknown.push(key.clone());
@@ -953,6 +1026,17 @@ impl ProdCode {
                     }
                 }
             }
+        }
+    }
+
+    fn prim_instr(&self, index: u32) -> ProdInstr {
+        #[cfg(test)]
+        if self.no_fast_paths {
+            return ProdInstr::Prim(index);
+        }
+        match self.prims[index as usize].fast {
+            Some(op) => ProdInstr::Fast(op, index),
+            None => ProdInstr::Prim(index),
         }
     }
 
@@ -1082,9 +1166,49 @@ struct ProdFrame {
     quote: Option<Rc<DynQuote>>,
 }
 
+/// Why a run stopped. A trap is boxed so that the result of every
+/// instruction stays small.
 enum Halt {
-    Trap(VmError, Option<TrapLocation>),
+    Trap(alloc::boxed::Box<(VmError, Option<TrapLocation>)>),
     Limit(ProductionLimit),
+}
+
+/// Out of the way of the instructions, which rarely trap.
+#[cold]
+fn trap_at(error: VmError, location: Option<TrapLocation>) -> Halt {
+    Halt::Trap(alloc::boxed::Box::new((error, location)))
+}
+
+/// What a run counts, from which `ProductionCost` follows: nearly every
+/// instruction costs one, to the target and to the kernel, so only the
+/// exceptions are counted beside the steps.
+#[derive(Debug, Clone, Copy, Default)]
+struct StepCounts {
+    steps: u64,
+    /// Steps with no kernel cost (`PUSH_CAPTURE`).
+    free: u64,
+    /// Steps of a primitive that costs nothing.
+    unpriced: u64,
+    /// What primitives cost beyond one each.
+    extra: u64,
+    word_entries: u64,
+    primitives: u64,
+}
+
+impl StepCounts {
+    /// Totals stop at `u64::MAX`, as the conformance executor's do.
+    fn report(&self) -> ProductionCost {
+        let priced = self.steps - self.unpriced;
+        ProductionCost {
+            steps: self.steps,
+            total: priced
+                .saturating_add(self.extra)
+                .saturating_add(self.word_entries),
+            kernel: (priced - self.free).saturating_add(self.extra),
+            word_entries: self.word_entries,
+            primitives: self.primitives,
+        }
+    }
 }
 
 struct ProdMachine<'p, 'h> {
@@ -1099,7 +1223,11 @@ struct ProdMachine<'p, 'h> {
     host: &'h mut (dyn Host + 'h),
     /// See `ProductionReport::io_ops`.
     io_ops: u64,
-    cost: ProductionCost,
+    cost: StepCounts,
+    /// The kernel cost before the last primitive that does not cost one.
+    kernel_before: u64,
+    /// See `ProductionReport::fault_kernel`.
+    fault_kernel: u64,
     max_steps: u64,
     max_frames: usize,
     max_stack: usize,

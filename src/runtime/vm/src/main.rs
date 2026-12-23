@@ -1,5 +1,7 @@
 #[cfg(feature = "std")]
 mod exec;
+#[cfg(all(feature = "std", unix))]
+mod replacement;
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -8,27 +10,30 @@ use std::io::{Read, Write};
 use std::process::ExitCode;
 
 use firth_vm::{
-    ConformanceStatus, DEFAULT_FUEL, MAX_FUEL, MAX_INPUT_BYTES, Value, decode, default_registry,
-    execute, observe_image_bytes, render_adapter_error, render_conformance_admission,
-    render_conformance_cost, render_conformance_trap, render_conformance_world, smoke_image,
-    vm_run_bytes,
+    AdapterLimits, ConformanceStatus, DEFAULT_FUEL, MAX_FUEL, MAX_INPUT_BYTES, Value, decode,
+    default_registry, execute, observe_image_bytes, render_adapter_error,
+    render_conformance_admission, render_conformance_cost, render_conformance_trap,
+    render_conformance_world, smoke_image, vm_run_bytes_within,
 };
 
 const USAGE: &str = "usage: firth-vm --smoke | firth-vm run <image-path> [--fuel <n>] | \
-     firth-vm vm-run | firth-vm exec <image-path> [--entry <word>] [--fuel <n>] [-- <arg>...]";
+     firth-vm vm-run [--max-request <bytes>] [--max-response <bytes>] | \
+     firth-vm exec <image-path> [--entry <word>] [--fuel <n>] \
+     [--args-file <path> | -- <arg>...] | \
+     firth-vm write-replacement <new-path> <old-path>";
 
 // The statuses every command shares (`target-spec.md`, "Running a program");
 // `exec` has more, and the others use 1 for a failure and 2 for usage.
 const EXIT_TOOL_FAILURE: u8 = 69;
 const EXIT_OUTPUT_CLOSED: u8 = 141;
 
-/// Reads at most one byte past the input bound, so an oversize or unbounded
+/// Reads at most one byte past `limit`, so an oversize or unbounded
 /// source is classified by the decoder as `InputTooLarge` instead of being
 /// buffered in full first.
-fn read_bounded(source: impl Read) -> std::io::Result<Vec<u8>> {
+fn read_bounded(source: impl Read, limit: usize) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     source
-        .take(MAX_INPUT_BYTES as u64 + 1)
+        .take((limit as u64).saturating_add(1))
         .read_to_end(&mut bytes)?;
     Ok(bytes)
 }
@@ -47,9 +52,11 @@ fn run(args: &[OsString]) -> u8 {
     match command.to_str() {
         Some("--smoke") if rest.is_empty() => smoke(),
         Some("run") => run_image(rest),
-        Some("vm-run") if rest.is_empty() => vm_run_adapter(),
+        Some("vm-run") => vm_run_adapter(rest),
         #[cfg(feature = "std")]
         Some("exec") => exec::exec(rest),
+        #[cfg(all(feature = "std", unix))]
+        Some("write-replacement") => replacement::write_replacement(rest),
         _ => usage(),
     }
 }
@@ -103,7 +110,7 @@ fn run_image(args: &[OsString]) -> u8 {
     let Some((path, fuel)) = parse_run_arguments(args) else {
         return usage();
     };
-    let bytes = match File::open(path).and_then(read_bounded) {
+    let bytes = match File::open(path).and_then(|file| read_bounded(file, MAX_INPUT_BYTES)) {
         Ok(bytes) => bytes,
         Err(_) => return complain(&format!("cannot read image: {}", path.to_string_lossy()), 1),
     };
@@ -128,14 +135,43 @@ fn run_image(args: &[OsString]) -> u8 {
 /// one `firth.observation.v1` object on stdout. A refused request prints its
 /// classified error on stderr and exits 1, so a caller can never mistake a
 /// refusal for an observation.
-fn vm_run_adapter() -> u8 {
-    let Ok(input) = read_bounded(std::io::stdin().lock()) else {
-        return complain("cannot read the request from stdin", 1);
+fn vm_run_adapter(args: &[OsString]) -> u8 {
+    let Some(limits) = parse_adapter_limits(args) else {
+        return usage();
     };
-    match vm_run_bytes(&input) {
+    let input = match read_bounded(std::io::stdin().lock(), limits.max_request_bytes) {
+        Ok(input) => input,
+        Err(error) if error.kind() == std::io::ErrorKind::OutOfMemory => {
+            // As Rust begins it when an allocation ends the process.
+            return complain("memory allocation of the request failed", 1);
+        }
+        Err(_) => return complain("cannot read the request from stdin", 1),
+    };
+    match vm_run_bytes_within(&input, limits) {
         Ok(response) => answer(&format!("{response}\n"), 0),
         Err(error) => complain(&render_adapter_error(&error), 1),
     }
+}
+
+/// Each option at most once, with a number of bytes.
+fn parse_adapter_limits(args: &[OsString]) -> Option<AdapterLimits> {
+    let (mut request, mut response) = (None, None);
+    for pair in args.chunks(2) {
+        let [flag, bytes] = pair else { return None };
+        let limit = match flag.to_str()? {
+            "--max-request" => &mut request,
+            "--max-response" => &mut response,
+            _ => return None,
+        };
+        if limit.replace(bytes.to_str()?.parse().ok()?).is_some() {
+            return None;
+        }
+    }
+    let default = AdapterLimits::default();
+    Some(AdapterLimits {
+        max_request_bytes: request.unwrap_or(default.max_request_bytes),
+        max_response_bytes: response.unwrap_or(default.max_response_bytes),
+    })
 }
 
 /// A fuel budget above `MAX_FUEL` is a usage error, the same bound the
@@ -207,10 +243,19 @@ mod tests {
         assert!(USAGE.contains("run <image-path>"));
         assert!(USAGE.contains("vm-run"));
         assert!(USAGE.contains("exec <image-path>"));
+        assert!(USAGE.contains("write-replacement <new-path> <old-path>"));
     }
 
     #[test]
-    fn vm_run_takes_no_argument() {
-        assert_eq!(run(arguments(&["vm-run", "request.json"])), 2);
+    fn vm_run_takes_each_limit_once_and_nothing_else() {
+        for wrong in [
+            &["vm-run", "request.json"][..],
+            &["vm-run", "--max-request"],
+            &["vm-run", "--max-request", "-1"],
+            &["vm-run", "--max-request", "1", "--max-request", "1"],
+            &["vm-run", "--max-response", "many"],
+        ] {
+            assert_eq!(run(arguments(wrong)), 2, "{wrong:?}");
+        }
     }
 }

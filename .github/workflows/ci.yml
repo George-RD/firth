@@ -149,21 +149,23 @@ jobs:
         run: |
           (cd src/runtime/vm && cargo build --release --locked)
           lake build firth firthCliTest
-          .lake/build/bin/firth test examples/programs/cases.json 2>&1 | tee /tmp/language-firth-test.log
-          .lake/build/bin/firth test examples/programs/data.cases.json 2>&1 | tee /tmp/language-firth-data.log
+          .lake/build/bin/firth test --trace examples/programs/cases.json 2>&1 | tee /tmp/language-firth-test.log
+          .lake/build/bin/firth test --trace examples/programs/data.cases.json 2>&1 | tee /tmp/language-firth-data.log
           for cases in stdlib/*.cases.json examples/library/*.cases.json; do
-            .lake/build/bin/firth test "$cases"
+            .lake/build/bin/firth test --trace "$cases"
           done 2>&1 | tee /tmp/language-firth-library.log
           .lake/build/bin/firthCliTest 2>&1 | tee /tmp/language-firth-cli.log
       - name: Check that planted wrong expected values of declared types fail
         run: |
           status=0
-          .lake/build/bin/firth test examples/programs/data-planted.cases.json > /tmp/data-planted.log || status=$?
+          .lake/build/bin/firth test --trace examples/programs/data-planted.cases.json > /tmp/data-planted.log || status=$?
           cat /tmp/data-planted.log
           test "$status" -eq 66
-          grep -qx "5 cases: 0 passed, 5 failed, 0 disagreed, 0 tool failures" /tmp/data-planted.log
+          grep -qx "6 cases: 0 passed, 6 failed, 0 disagreed, 0 tool failures" /tmp/data-planted.log
       - name: Run every example on both VM executors against each other and the expected results
         run: python3 tools/loop/check_vm_executor_agreement.py --no-build 2>&1 | tee /tmp/language-vm-executors.log
+      - name: Time the production executor on its benchmarks, wc and calc (a report, no threshold)
+        run: python3 tools/loop/run_production_bench.py 2>&1 | tee /tmp/language-production-bench.log
       - name: Check the frozen S7 MVP authoring tasks and their Firth references
         run: python3 eval/s7/test_mvp.py 2>&1 | tee /tmp/language-s7-mvp.log
       - name: Check that the S7 author tool-list check refuses planted logs
@@ -182,8 +184,11 @@ jobs:
         run: python3 src/diffharness/check_locals_erasure.py --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-locals 2>&1 | tee /tmp/language-locals.log
       - name: Compare words that take quotations against direct semantics
         run: python3 src/diffharness/check_locals_erasure.py --callbacks --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-callbacks 2>&1 | tee /tmp/language-callbacks.log
+      - name: Compare the branches of if against direct semantics
+        run: python3 src/diffharness/check_locals_erasure.py --branches --seed 0 --seed 1 --seed 2 --cases 100 --artifacts /tmp/firth-branches 2>&1 | tee /tmp/language-branches.log
       - name: Check that the comparison reports a planted bug
         run: |
+          python3 src/diffharness/check_locals_erasure.py --branches --planted-bug swapped-join --seed 0 --cases 30
           for helper in once later; do
             python3 src/diffharness/check_locals_erasure.py --callbacks --planted-bug "$helper" --seed 0 --cases 30
           done
@@ -211,6 +216,7 @@ jobs:
             /tmp/firth-differential
             /tmp/firth-locals
             /tmp/firth-callbacks
+            /tmp/firth-branches
             /tmp/firth-ingress-*
           retention-days: 7
           if-no-files-found: ignore
@@ -256,8 +262,9 @@ jobs:
           if-no-files-found: ignore
 
   tools:
-    # Its own job: the cases take minutes on the three executors (calc about
-    # 2.5), which would lengthen the language job by that much.
+    # Its own job: the cases of the tools, compared step by step on the four
+    # executors of `firth test`, would lengthen the language job by minutes. The
+    # name still says three, since a required check may go by it.
     name: Example tools on the three executors
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -277,26 +284,23 @@ jobs:
         run: |
           lake build firth
           (cd src/runtime/vm && cargo build --release --locked)
-      - name: Run the cases of calc's library words
-        run: |
-          for cases in table; do
-            .lake/build/bin/firth test "examples/tools/calc/lib/$cases.cases.json"
-          done
       - name: Run the cases of calc
-        run: .lake/build/bin/firth test examples/tools/calc/calc.cases.json
+        run: .lake/build/bin/firth test --trace examples/tools/calc/calc.cases.json
+      - name: Run the cases of calc that pass a limit of two of the executors
+        run: .lake/build/bin/firth test examples/tools/calc/deep.cases.json
       - name: Check that a planted wrong expected value fails
         run: |
           status=0
-          .lake/build/bin/firth test examples/tools/calc/planted.cases.json || status=$?
+          .lake/build/bin/firth test --trace examples/tools/calc/planted.cases.json || status=$?
           test "$status" -eq 66
       - name: Run the cases of inventory
         run: |
-          .lake/build/bin/firth test examples/tools/inventory/batch.cases.json
-          .lake/build/bin/firth test examples/tools/inventory/inventory.cases.json
+          .lake/build/bin/firth test --trace examples/tools/inventory/batch.cases.json
+          .lake/build/bin/firth test --trace examples/tools/inventory/inventory.cases.json
       - name: Check that planted wrong expected values of inventory fail
         run: |
           status=0
-          .lake/build/bin/firth test examples/tools/inventory/planted.cases.json > planted.txt || status=$?
+          .lake/build/bin/firth test --trace examples/tools/inventory/planted.cases.json > planted.txt || status=$?
           cat planted.txt
           test "$status" -eq 66
           ! grep '^ok' planted.txt
