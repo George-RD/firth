@@ -201,6 +201,8 @@ jobs:
       - name: Check that an S7 author cannot read the hidden tests
         # Last, because it runs as root; the environment keeps lake on PATH.
         run: sudo env "PATH=$PATH" "HOME=$HOME" python3 eval/s7/test_isolation.py 2>&1 | tee /tmp/language-s7-isolation.log
+      - name: Check the runner, audit and analysis of whole S7 programs with planted programs
+        run: sudo env "PATH=$PATH" "HOME=$HOME" python3 eval/s7/programs/test_programs.py 2>&1 | tee /tmp/language-s7-programs.log
       - name: Retain execution diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

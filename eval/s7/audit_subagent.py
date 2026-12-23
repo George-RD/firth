@@ -138,13 +138,16 @@ def allowed(name: str, inp: dict, prompt: Path, run_dir: Path, rounds: int,
 
 def audit(events: list[dict], prompt: Path, run_dir: Path, kept: Path, rounds: int,
           lang: str, check_cmd: Path | None = None,
-          shell_forms: bool | str = False, hook_log: Path | None = None) -> tuple[dict, list[str]]:
+          shell_forms: bool | str = False, hook_log: Path | None = None,
+          last_write: bool = False) -> tuple[dict, list[str]]:
     reads = {str(prompt)}
     answer = re.compile(re.escape(str(run_dir)) + r"/answer-([1-9][0-9]*)\.md")
     repair = re.compile(re.escape(str(run_dir)) + r"/repair-([1-9][0-9]*)\.md")
     checking = check_command(check_cmd, run_dir, shell_forms) if check_cmd else None
     files: dict[str, str | None] = {}  # arm B: each answer file as its writes and edits leave it
     produced = set()  # answer files a successful Write or Edit of the author's made
+    last: dict[str, str] = {}  # with `last_write`: the hash of each answer file's last successful write
+    writes: dict[str, int] = {}  # and how many of them there were
     calls, models, times, bad = [], set(), [], []
     failed = errored(events)
     denied, hook_bad = hook_denials(hook_log, events) if hook_log else (set(), [])
@@ -224,7 +227,10 @@ def audit(events: list[dict], prompt: Path, run_dir: Path, kept: Path, rounds: i
                     rec["tool_error"] = True
                 else:
                     produced.add(copy.name)
-                    if not copy.is_file() or hashlib.sha256(copy.read_bytes()).hexdigest() != rec["content_sha256"]:
+                    if last_write:
+                        last[copy.name] = rec["content_sha256"]
+                        writes[copy.name] = writes.get(copy.name, 0) + 1
+                    elif not copy.is_file() or hashlib.sha256(copy.read_bytes()).hexdigest() != rec["content_sha256"]:
                         bad.append(f"{copy}: not what the author wrote")
             elif name == "SubagentHandback":
                 # Whole, not truncated: the hand-back is evidence about what the
@@ -240,6 +246,9 @@ def audit(events: list[dict], prompt: Path, run_dir: Path, kept: Path, rounds: i
             bad.append(f"{copy}: an edit of it could not be replayed")
         elif not copy.is_file() or copy.read_text() != text:
             bad.append(f"{copy}: not what the author's writes and edits left")
+    bad += [f"{kept / name}: not what the author wrote last" for name, digest in sorted(last.items())
+            if not (kept / name).is_file()
+            or hashlib.sha256((kept / name).read_bytes()).hexdigest() != digest]
     # A kept answer the author's log never wrote was put there some other way
     # (reviewer, on #190).
     bad += [f"{kept / f'answer-{n}.md'}: no successful write or edit of the author's made it"
@@ -253,6 +262,8 @@ def audit(events: list[dict], prompt: Path, run_dir: Path, kept: Path, rounds: i
            "check_calls": sum("check" in c for c in calls), "blocked_calls": blocked,
            "models": sorted(models), "started": min(times, default=None),
            "finished": max(times, default=None), "tool_calls": calls, "flagged": bad}
+    if last_write:
+        log["answer_writes"] = writes
     return log, bad
 
 
@@ -386,6 +397,9 @@ def main() -> int:
                      help="arm B of S7 run 14: run 13's forms, with `$` also allowed before `)`")
     cli.add_argument("--hook-log", type=Path,
                      help="S7 run 14: the author hook's decision log; calls it stopped are kept, not flagged")
+    cli.add_argument("--last-write", action="store_true",
+                     help="compare only the last successful write of each answer file with the kept "
+                          "copy, and count the writes; without it every write must match")
     cli.add_argument("--lang", required=True, choices=["firth", "python"],
                      help="the language the author wrote, which decides how its feedback is rebuilt")
     a = cli.parse_args()
@@ -393,7 +407,7 @@ def main() -> int:
         cli.error("--shell-forms and --run14-forms need --check-cmd")
     events = [json.loads(l) for l in a.log.read_text().splitlines() if l.strip()]
     log, bad = audit(events, a.prompt, a.dir, a.kept or a.dir, a.rounds, a.lang, a.check_cmd,
-                     "run14" if a.run14_forms else a.shell_forms, a.hook_log)
+                     "run14" if a.run14_forms else a.shell_forms, a.hook_log, a.last_write)
     print(json.dumps(log, indent=2))
     for b in bad:
         print("FLAGGED", b, file=sys.stderr)

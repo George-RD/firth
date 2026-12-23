@@ -1,0 +1,570 @@
+#!/usr/bin/env python3
+"""Prompt, run, score and give feedback on whole programs, in Firth and in Python
+(`todo.s7-real-software-tier`).
+
+A task is a directory with `SPEC.md`, `visible.cases.json` and, when answers are
+scored, `hidden.cases.json`. The case files are `firth.cases.v1` with `world` and
+`expect_world` (`docs/getting-started.md`), so one file serves both languages and
+`firth test`. A case that expects a fault or gives a stack is refused: it means
+nothing in Python. A hidden case that turns on a 64-bit bound, on bytes that are
+not UTF-8, or on line ends and Python's text mode ends its name with the marks in
+brackets, such as `a sum past the bound [int64]`; `analyse.py` reads them.
+
+    programs.py prompt TASK --lang L               the author's prompt
+    programs.py take ANSWER [--after SOLUTIONS]    solutions-N.json
+    programs.py run SOLUTIONS --task TASK --lang L results-N.json, on the visible cases
+    programs.py repair SOLUTIONS RESULTS --lang L  repair-N.md, or nothing
+    programs.py log LOG --prompt P --sample S --ids IDS
+                                                   log.json, what the raw log shows
+    programs.py score --plan TSV --kept DIR --tasks DIR
+                                                   hidden-N.json in every kept sample
+    programs.py agree --plan TSV --kept DIR --tasks DIR
+                                                   agree.json: `firth test` on the passing
+                                                   Firth answers
+
+Every program runs in the sandbox of `isolate.py`, as a fresh user with no
+network, so `run` and `score` need root. `stdin_rest` is not compared, since it
+cannot be seen for Python. The Firth toolchain is a directory laid out as a
+checkout, holding only `firth`, `firth-vm` and `stdlib/`. It cannot be under
+`/tmp`, which the sandbox replaces.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import functools
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import harness  # noqa: E402
+import isolate  # noqa: E402
+from context_seen import OURS  # noqa: E402
+
+SECONDS = 60
+MEMORY = 2**30
+FILE_LIMIT = 16 * 2**20
+FEEDBACK_CHARS = 20_000
+KEEP = 20_000  # bytes of each output kept in a results file
+BUILD_SECONDS = 600
+AGREE_SECONDS, AGREE_BYTES = 120, 8 * 1024
+PROGRAM = {"firth": "main.image", "python": "main.py"}
+UNREADABLE = b"this file cannot be read\n"  # what an unreadable file holds
+KNOWN_GOOD = {"firth": ': main (w:World^linear -- w:World^linear)\n  "ok\\n" prim io.write-out;\n',
+              "python": 'print("ok")\n'}
+
+
+# Cases
+
+def octets(text) -> bytes:
+    """The bytes of a text in a case file."""
+    return bytes(text["bytes"]) if isinstance(text, dict) else text.encode()
+
+
+def text_of(data: bytes):
+    """DATA as a text of a case file, cut at KEEP bytes and then marked."""
+    if len(data) > KEEP:
+        return {"first": text_of(data[:KEEP]), "length": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    try:
+        return data.decode()
+    except UnicodeDecodeError:
+        return {"bytes": list(data)}
+
+
+def load_cases(path: Path) -> list[dict]:
+    """The cases, each with every member of `world` and `expect_world` filled in."""
+    out = []
+    for case in json.loads(path.read_text())["cases"]:
+        name = case["name"]
+        if "expect_world" not in case or case.get("stack") or case.get("entry", "main") != "main":
+            raise SystemExit(f"{path}: {name}: not a case of a whole program `main` with `expect_world`")
+        world = {"stdin": "", "args": [], "files": [], **case.get("world", {})}
+        want = {"stdout": "", "stderr": "", "status": 0, "files": world["files"], **case["expect_world"]}
+        want.pop("stdin_rest", None)
+        if any(octets(f["name"]) in (b"main.py", b"main.image") for f in world["files"] + want["files"]):
+            raise SystemExit(f"{path}: {name}: a file has the name of the program itself")
+        if any(b"\0" in octets(a) for a in world["args"]):
+            raise SystemExit(f"{path}: {name}: no command line can hold an argument with a zero byte")
+        out.append({"name": name, "world": world, "want": want})
+    return out
+
+
+# Running one program
+
+class Toolchain:
+    """The `firth` and `firth-vm` under ROOT, a directory laid out as a checkout."""
+
+    def __init__(self, root: Path):
+        self.root = Path(os.path.realpath(root))
+        self.firth = self.root / ".lake/build/bin/firth"
+        self.vm = self.root / "src/runtime/vm/target/release/firth-vm"
+
+    def hashes(self) -> dict[str, str]:
+        files = [self.firth, self.vm, *sorted((self.root / "stdlib").rglob("*.firth"))]
+        return {str(f.relative_to(self.root)): hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
+
+
+class Broken(Exception):
+    """The tools and not the program failed, as far as this one run shows."""
+
+
+def tool(chain: Toolchain, args: list[str], cwd: Path, seconds: int = BUILD_SECONDS) -> tuple[int, str]:
+    """Run `firth ARGS` in CWD, outside the sandbox: it runs nothing the author wrote."""
+    try:
+        p = subprocess.run([str(chain.firth), *args], cwd=cwd, capture_output=True, timeout=seconds,
+                           stdin=subprocess.DEVNULL, env=isolate.sandbox_env())
+    except subprocess.TimeoutExpired:
+        raise Broken(f"firth {args[0]} ran past {seconds} s") from None
+    out = (p.stdout + p.stderr).decode(errors="replace")
+    # 64: `build` found no program `main`, or one of another type.
+    if p.returncode not in (0, 64, 65, 66, 67):
+        raise Broken(f"firth {args[0]} ended with {p.returncode}: {out[-2000:]}")
+    return p.returncode, out
+
+
+def lay_out(work: Path, files: list[dict]) -> None:
+    for f in files:
+        path = Path(os.fsdecode(os.path.join(os.fsencode(work), octets(f["name"]))))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(UNREADABLE if f.get("unreadable") else octets(f["contents"]))
+        path.chmod((0 if f.get("unreadable") else 0o444) | (0 if f.get("writable") is False else 0o200))
+
+
+def left(work: Path, program: str, source: bytes) -> dict[bytes, bytes | None]:
+    """Every file under WORK but the program: its contents, or None for one that is
+    not a plain file. A directory is listed when it is empty, and the program when
+    it was changed."""
+    out: dict[bytes, bytes | None] = {}
+    top = os.fsencode(work)
+    for here, dirs, files in os.walk(top):
+        for name in files + [d for d in dirs if os.path.islink(os.path.join(here, d))]:
+            path = os.path.join(here, name)
+            plain = os.path.isfile(path) and not os.path.islink(path)
+            out[os.path.relpath(path, top)] = Path(os.fsdecode(path)).read_bytes() if plain else None
+        if here != top and not dirs and not files:
+            out[os.path.relpath(here, top) + b"/"] = None
+    if out.get(program.encode()) == source:
+        del out[program.encode()]
+    return out
+
+
+def run_case(command: list, program: str, code: bytes, case: dict, tools: tuple[str, ...]) -> dict:
+    """Run COMMAND with the case's arguments in a fresh directory that holds the
+    case's files and CODE as PROGRAM, and compare what it left, byte for byte."""
+    world, want = case["world"], case["want"]
+    top = Path(tempfile.mkdtemp(dir="/var/tmp", prefix="s7programs-"))
+    try:
+        work = top / "work"
+        work.mkdir()
+        lay_out(work, world["files"])
+        (work / program).write_bytes(code)
+        uid = isolate.fresh_uid()
+        isolate.hand_over(work, uid)
+        limited = ["prlimit", f"--fsize={FILE_LIMIT}", "--", *command, *(octets(a) for a in world["args"])]
+        boxed = isolate.sandbox_command(work, limited, network=False, uid=uid, tools=tools)
+        status = None
+        with open(top / "out", "wb") as out, open(top / "err", "wb") as err:
+            try:
+                status = isolate.contained(boxed, timeout=SECONDS, input=octets(world["stdin"]), stdout=out,
+                                           stderr=err, env=isolate.sandbox_env()).returncode
+            except subprocess.TimeoutExpired:
+                pass
+        stdout, stderr = (top / "out").read_bytes(), (top / "err").read_bytes()
+        files = left(work, program, code)
+    finally:
+        shutil.rmtree(top, ignore_errors=True)
+    firth = program == PROGRAM["firth"]
+    if firth and status in (64, 65, 69):  # its own refusals; a program's status is at most 63
+        raise Broken(f"firth run ended with {status}: {stderr.decode(errors='replace')[-2000:]}")
+    wanted = {octets(f["name"]): UNREADABLE if f.get("unreadable") else octets(f["contents"])
+              for f in want["files"]}
+    differs = [k for k, same in (("stdout", stdout == octets(want["stdout"])),
+                                 ("stderr", stderr == octets(want["stderr"])),
+                                 ("status", status == want["status"]), ("files", files == wanted)) if not same]
+    last = (stderr.rstrip().splitlines() or [b""])[-1]
+    limit = FILE_LIMIT in map(len, (stdout, stderr, *(f for f in files.values() if f is not None)))
+    out_of_memory = b"allocation-failure" in last if firth else last.startswith(b"MemoryError")
+    fault = status is not None and (status >= 64 if firth else status > 128 or b"Traceback (most" in stderr)
+    cause = (None if not differs else "output limit" if limit else "time" if status is None else
+             "memory" if fault and out_of_memory else "trap or traceback" if fault else
+             "wrong message or status" if {"stderr", "status"} & set(differs) else "wrong output")
+    shown = [{"name": text_of(n), **({"not a plain file": True} if d is None else
+                                     {"unreadable": True} if d == UNREADABLE else {"contents": text_of(d)})}
+             for n, d in sorted(files.items())]
+    return {"name": case["name"], "ok": not differs, "cause": cause, "differs": differs,
+            "got": {"stdout": text_of(stdout), "stderr": text_of(stderr), "status": status, "files": shown}}
+
+
+def attempt(source: str, lang: str, cases: list[dict], chain: Toolchain | None, jobs: int) -> dict:
+    """SOURCE checked and built, and run on every case. Raises Broken."""
+    if lang == "python":
+        exe = harness.sandbox_python()
+        run = functools.partial(run_case, ["prlimit", f"--data={MEMORY}", "--", exe, "-I", "main.py"], "main.py",
+                                source.encode(), tools=harness.python_install(exe))
+        with ThreadPoolExecutor(jobs) as pool:
+            return {"refused": False, "said": None, "cases": list(pool.map(run, cases))}
+    with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="s7build-") as d:
+        here = Path(d)
+        here.chmod(0o755)
+        (here / "main.firth").write_text(source)
+        lib = ["--stdlib", str(chain.root / "stdlib")]
+        status, said = tool(chain, ["check", "main.firth", *lib], here)
+        said = "$ firth check main.firth\n" + said
+        if status == 0:
+            # `check` accepts a file with no program `main`, and `build` refuses it.
+            status, more = tool(chain, ["build", "main.firth", *lib], here)
+            said += "$ firth build main.firth\n" + more if status else ""
+        if status:
+            return {"refused": True, "said": said, "cases": [
+                {"name": c["name"], "ok": False, "cause": "refused", "differs": [], "got": None} for c in cases]}
+        # `firth` does not start under a data limit, so the limit is on the VM alone.
+        vm = here / "limited-vm"
+        vm.write_text(f'#!/bin/sh\nexec prlimit --data={MEMORY} -- {chain.vm} "$@"\n')
+        vm.chmod(0o755)
+        command = [str(chain.firth), "run", "--vm", str(vm), "main.image", "--"]
+        run = functools.partial(run_case, command, "main.image", (here / "main.image").read_bytes(),
+                                tools=(str(chain.firth), str(chain.vm), str(vm)))
+        with ThreadPoolExecutor(jobs) as pool:
+            return {"refused": False, "said": said, "cases": list(pool.map(run, cases))}
+
+
+def preflight(lang: str, chain: Toolchain | None) -> None:
+    """Stop scoring unless a known good program runs here."""
+    case = {"name": "known good", "world": {"stdin": "", "args": [], "files": []},
+            "want": {"stdout": "ok\n", "stderr": "", "status": 0, "files": []}}
+    try:
+        got = attempt(KNOWN_GOOD[lang], lang, [case], chain, 1)
+    except Broken as e:
+        raise harness.ToolchainError(f"a known good {lang} program does not run: {e}") from None
+    if not got["cases"][0]["ok"]:
+        raise harness.ToolchainError(f"a known good {lang} program does not run: {got}")
+
+
+def run_program(source: str | None, lang: str, cases: list[dict], chain: Toolchain | None, jobs: int = 2) -> dict:
+    """The result of one answer. When the tools fail, a known good program is run: if
+    that fails too, scoring stops; if it runs, the failure belongs to this program."""
+    def failed(cause: str, said: str | None) -> dict:
+        return {"refused": False, "said": said, "cases": [
+            {"name": c["name"], "ok": False, "cause": cause, "differs": [], "got": None} for c in cases]}
+    if source is None:
+        out = failed("no answer", None)
+    else:
+        try:
+            out = attempt(source, lang, cases, chain, jobs)
+        except Broken as e:
+            preflight(lang, chain)
+            out = failed("toolchain", str(e))
+    for c, case in zip(out["cases"], cases):
+        c["want"] = case["want"]
+    out["passed"] = all(c["ok"] for c in out["cases"])
+    return out
+
+
+# The author's texts
+
+def fenced(text: str, lang: str = "") -> str:
+    ticks = "`" * max(3, 1 + max((len(t) for t in re.findall("`+", text)), default=0))
+    return f"{ticks}{lang}\n{text}{'' if text.endswith(chr(10)) else chr(10)}{ticks}\n"
+
+
+def show(text) -> str:
+    """A text of a case file for an author: as it is when nothing in it is hidden,
+    otherwise quoted."""
+    if isinstance(text, dict) and "first" in text:
+        return f"{text['length']} bytes, of which the first {KEEP}:\n{show(text['first'])}"
+    data = octets(text)
+    if not data:
+        return "nothing\n"
+    plain = isinstance(text, str) and text.endswith("\n") and all(c in "\n\t" or c.isprintable() for c in text)
+    if plain:
+        return "\n" + fenced(text)
+    quoted = "".join("\\\\" if b == 92 else '\\"' if b == 34 else chr(b) if 32 <= b < 127 else
+                     {10: "\\n", 13: "\\r", 9: "\\t"}.get(b, f"\\x{b:02x}") for b in data)
+    return f'the bytes "{quoted}"\n'
+
+
+def show_files(files: list[dict]) -> str:
+    if not files:
+        return "none\n"
+    parts = []
+    for f in files:
+        name = f["name"] if isinstance(f["name"], str) else show(f["name"]).strip()
+        note = ", which cannot be written" if f.get("writable") is False else ""
+        what = ("cannot be read\n" if f.get("unreadable") else "not a plain file\n" if "contents" not in f else
+                show(f["contents"]))
+        parts.append(f"\n- `{name}`{note}: {what}")
+    return "".join(parts)
+
+
+def show_input(world: dict) -> str:
+    args = " ".join(show(a).strip() if not isinstance(a, str) or not a.isprintable() else json.dumps(a, ensure_ascii=False)
+                    for a in world["args"]) or "none"
+    return f"Arguments: {args}\n\nFiles: {show_files(world['files'])}\nStandard input: {show(world['stdin'])}\n"
+
+
+def show_left(state: dict, files: bool = True) -> str:
+    status = "stopped at the time limit" if state["status"] is None else state["status"]
+    return (f"Standard output: {show(state['stdout'])}\nStandard error: {show(state['stderr'])}\n"
+            f"Exit status: {status}\n" + (f"\nFiles: {show_files(state['files'])}" if files else ""))
+
+
+def instructions(task: str, lang: str) -> str:
+    fence = "firth" if lang == "firth" else "python"
+    how = ("a complete Firth program in one source file, whose entry word is `main`. It may import "
+           "the standard library's files by their `std:` names, and no other file. It is checked and "
+           "built with `firth check main.firth` and `firth build main.firth`, and run with "
+           "`firth run main.image -- ARGUMENTS`. You have never seen Firth before: everything you know "
+           "about it is in the documents below" if lang == "firth" else
+           "a complete Python 3.13 program in one source file, with the standard library only. It is run "
+           "with `python3 -I main.py ARGUMENTS`. The locale is UTF-8. Standard input and output use the "
+           "error handler `surrogateescape`, standard error `backslashreplace`, and `open` uses `strict`")
+    return (f"Write the program that the specification describes, as {how}.\n\n"
+            "The program is run on the cases shown and on hidden cases. In each, its standard output, "
+            "standard error, exit status and the files it leaves must be right byte for byte. Input may "
+            "have CR LF line ends, no newline at its end, and bytes that are not UTF-8 where the "
+            "specification allows free text. Each run may take 60 seconds, 1 GiB of memory, and 16 MiB for "
+            "each output or file it writes.\n\n"
+            "Do not use any tool except reading this prompt file and writing your answer file, and do not "
+            "use the internet. After you answer, the program is run on the cases shown. If one fails you are "
+            "shown what happened and may answer once more; there is one such round.\n\n"
+            "Answer in this exact format, with one block that holds the whole program:\n\n"
+            f"### task: {task}\n```{fence}\n<source>\n```\n")
+
+
+def prompt(task: Path, lang: str, root: Path = harness.ROOT) -> str:
+    """The task first, since the Firth prompt is longer than one read of a file."""
+    parts = ["This file has @LINES@ lines. Read it to its last line; one read may not show all of it.\n",
+             "# What to do\n", instructions(task.name, lang), "# Specification\n",
+             (task / "SPEC.md").read_text(), "# Cases\n"]
+    for c in load_cases(task / "visible.cases.json"):
+        parts.append(f"## Case: {c['name']}\n\n{show_input(c['world'])}\nIt must leave:\n\n{show_left(c['want'])}")
+    if lang == "firth":
+        parts.append("# Documents\n\nPaths and links in the documents cannot be opened. The library's files "
+                     "follow the documents.\n")
+        documents = [(d, root / d) for d in harness.MVP_DOCS]
+        library = root / "stdlib"
+        documents += [(f"std:{f.relative_to(library).as_posix()}", f) for f in sorted(library.rglob("*.firth"))]
+        parts += [f'<document path="{name}">\n{path.read_text()}\n</document>\n' for name, path in documents]
+        parts += ["# What to do, again\n", instructions(task.name, lang)]
+    text = "\n".join(parts).rstrip("\n") + "\n"
+    return text.replace("@LINES@", str(text.count("\n")), 1)
+
+
+def repair(solutions: dict[str, str], results: dict, lang: str, _tasks=None) -> str:
+    """The feedback on one answer, from its results on the visible cases. Empty when
+    every one passed."""
+    if results["passed"]:
+        return ""
+    if results["task"] not in solutions:
+        text = (f"No program was found in your answer. It must hold one block that starts with the line "
+                f"`### task: {results['task']}`, in the format the prompt gives.\n")
+    else:
+        parts = ["Your program was not right on the cases of the prompt. Answer once more with the whole "
+                 "program, in the same format as before.\n"]
+        if results["said"]:
+            parts.append(f"What the tools printed:\n\n{fenced(results['said'])}")
+        for c in results["cases"] if any(c["got"] for c in results["cases"]) else []:
+            parts.append(f"## Case: {c['name']}: {'right' if c['ok'] else 'wrong'}\n")
+            if not c["ok"]:
+                limit = f" It passed the limit on {c['cause'].split()[0]}." if c["cause"] in (
+                    "time", "memory", "output limit") else ""
+                parts.append(f"Your program left:{limit}\n\n{show_left(c['got'])}\n"
+                             f"It must leave:\n\n{show_left(c['want'])}")
+        text = "\n".join(parts)
+    if len(text) > FEEDBACK_CHARS:
+        text = text[:FEEDBACK_CHARS] + f"\n[cut here: the whole text has {len(text)} characters]\n"
+    return text
+
+
+# The author's log
+
+INJECTED = {"task_status": "task_status", "notification": "<task-notification", "compaction":
+            "This session is being continued", "queued_command": "queued_command", "wake": "<wake "}
+
+
+def read_log(lines: list[str], prompt: str, sample: str, ids: dict[str, str]) -> dict:
+    """What `context_seen.py` and the audit do not say about an author's raw log.
+
+    `ending`, after the last message this evaluation sent the author: `handed back`;
+    `crash`, an API or infrastructure error, whose sample is replaced; or `stopped`,
+    when the author ended, ran out of output or ran out of context without handing
+    back, which is a failed sample. `prompt_lines`: how many different lines of the
+    prompt its reads showed, of how many. `other_agents`: the samples whose agent id
+    is in the log. `injected`: how many log lines hold each kind of notice."""
+    end, reads, shown, total = "stopped", set(), set(), 0
+    injected = dict.fromkeys(INJECTED, 0)
+    others = set()
+    for line in lines:
+        ev = json.loads(line)
+        others |= {name for name, i in ids.items() if name != sample and i in line}
+        msg = ev.get("message") or {}
+        content = msg.get("content")
+        blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else [
+            {"type": "text", "text": str(content or "")}]
+        text = "\n".join(str(b.get("text", "")) for b in blocks if b.get("type") == "text")
+        if ev.get("type") == "assistant":
+            reads |= {b.get("id") for b in blocks if b.get("name") == "Read"
+                      and (b.get("input") or {}).get("file_path") == prompt}
+            if any(b.get("name") == "SubagentHandback" for b in blocks):
+                end = "handed back"
+            elif end != "handed back":
+                out_of_room = ev.get("error") == "max_output_tokens" or re.search(
+                    r"output token|prompt is too long|context (window|limit)", text, re.I)
+                end = "crash" if ev.get("isApiErrorMessage") and not out_of_room else "stopped"
+            continue
+        if text.startswith(OURS):
+            end = "stopped"
+        for b in blocks:
+            if b.get("type") == "tool_result" and b.get("tool_use_id") in reads:
+                got = b.get("content")
+                got = got if isinstance(got, str) else "\n".join(str(x.get("text", "")) for x in got or [])
+                shown |= {int(n) for n in re.findall(r"^ *([0-9]+)\t", got, re.M)}
+        if (ev.get("attachment") or {}).get("type") != "prompt_snapshot" and not any(
+                b.get("tool_use_id") in reads for b in blocks):
+            for kind, mark in INJECTED.items():
+                injected[kind] += mark in line
+    if Path(prompt).is_file():
+        total = Path(prompt).read_text().count("\n")
+    return {"ending": end, "prompt_lines": [len(shown), total], "other_agents": sorted(others),
+            "injected": {k: n for k, n in injected.items() if n}}
+
+
+# Scoring the kept samples
+
+def read_plan(path: Path) -> list[dict]:
+    """The rows of the plan: sample, task, lang, model, status and cause. The status is
+    `kept`, `void` or `crash`; `analyse.py` reads the same file."""
+    with path.open(newline="") as f:
+        rows = list(csv.DictReader(f, delimiter="\t"))
+    for r in rows:
+        if r["status"] not in ("kept", "void", "crash") or r["lang"] not in PROGRAM:
+            raise SystemExit(f"{path}: {r['sample']}: status {r['status']!r} or language {r['lang']!r} not known; "
+                             "every sample is ruled on before any is scored")
+    return rows
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def result(source: str | None, lang: str, task: str, cases: Path, chain: Toolchain | None, jobs: int) -> dict:
+    here = Path(__file__).resolve()
+    return {"task": task, "lang": lang, **run_program(source, lang, load_cases(cases), chain, jobs),
+            "hashes": {"cases": digest(cases), "programs.py": digest(here),
+                       **{n: digest(here.parents[1] / n) for n in ("harness.py", "isolate.py")},
+                       "source": source and hashlib.sha256(source.encode()).hexdigest(),
+                       **(chain.hashes() if chain and lang == "firth" else {})}}
+
+
+def score(plan: Path, kept: Path, tasks: Path, chain: Toolchain, jobs: int) -> None:
+    rows = [r for r in read_plan(plan) if r["status"] == "kept"]
+    for lang in sorted({r["lang"] for r in rows}):
+        preflight(lang, chain)
+    for r in rows:
+        for n in (1, 2):
+            solutions = kept / r["sample"] / f"solutions-{n}.json"
+            if n == 2 and not solutions.is_file():
+                continue
+            source = json.loads(solutions.read_text()).get(r["task"]) if solutions.is_file() else None
+            got = result(source, r["lang"], r["task"], tasks / r["task"] / "hidden.cases.json", chain, jobs)
+            (kept / r["sample"] / f"hidden-{n}.json").write_text(json.dumps(got, indent=1) + "\n")
+            print(f"{r['sample']} answer {n}: {sum(c['ok'] for c in got['cases'])} of {len(got['cases'])}", flush=True)
+
+
+def agree(source: str, cases: Path, chain: Toolchain) -> list[dict]:
+    """`firth test` on each case whose input is small enough: whether the executors
+    agree, and the kernel's cost. A failure in `stdin_rest` alone is a pass."""
+    out = []
+    for case in json.loads(cases.read_text())["cases"]:
+        world = case.get("world", {})
+        size = len(octets(world.get("stdin", ""))) + sum(len(octets(f.get("contents", "")))
+                                                         for f in world.get("files", []))
+        if size > AGREE_BYTES:
+            out.append({"name": case["name"], "verdict": "too large"})
+            continue
+        with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="s7agree-") as d:
+            (Path(d) / "main.firth").write_text(source)
+            (Path(d) / "one.cases.json").write_text(json.dumps(
+                {"schema": "firth.cases.v1", "source": "main.firth", "cases": [case]}))
+            try:
+                status, said = tool(chain, ["test", "one.cases.json", "--stdlib", str(chain.root / "stdlib")],
+                                    Path(d), AGREE_SECONDS)
+            except Broken as e:
+                status, said = 69, str(e)
+        rest = status == 66 and ": wrong stdin_rest: expected " in said.splitlines()[0]
+        cost = re.search(r"\(kernel cost ([0-9]+)", said)
+        out.append({"name": case["name"], "cost": int(cost[1]) if cost and status == 0 else None, "said": said[:2000],
+                    "verdict": "passed" if status == 0 or rest else
+                    {66: "failed", 67: "disagreed"}.get(status, "not compared")})
+    return out
+
+
+def agree_all(plan: Path, kept: Path, tasks: Path, chain: Toolchain) -> None:
+    for r in read_plan(plan):
+        if r["status"] != "kept" or r["lang"] != "firth":
+            continue
+        for n in (2, 1):
+            hidden = kept / r["sample"] / f"hidden-{n}.json"
+            if hidden.is_file() and json.loads(hidden.read_text())["passed"]:
+                source = json.loads((kept / r["sample"] / f"solutions-{n}.json").read_text())[r["task"]]
+                got = agree(source, tasks / r["task"] / "hidden.cases.json", chain)
+                (kept / r["sample"] / "agree.json").write_text(json.dumps(got, indent=1) + "\n")
+                break
+
+
+def main() -> int:
+    cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    cli.add_argument("--toolchain", type=Path, default=Path("/opt/firth-r8"))
+    cli.add_argument("--jobs", type=int, default=2)
+    sub = cli.add_subparsers(dest="cmd", required=True)
+    commands = {n: sub.add_parser(n) for n in ("prompt", "take", "run", "repair", "log", "score", "agree")}
+    commands["prompt"].add_argument("task", type=Path)
+    commands["take"].add_argument("answer", type=Path)
+    commands["take"].add_argument("--after", type=Path)
+    commands["run"].add_argument("solutions", type=Path)
+    commands["run"].add_argument("--task", type=Path, required=True)
+    commands["repair"].add_argument("solutions", type=Path)
+    commands["repair"].add_argument("results", type=Path)
+    commands["log"].add_argument("log", type=Path)
+    commands["log"].add_argument("--prompt", required=True, help="its path, as the author read it")
+    commands["log"].add_argument("--sample", required=True)
+    commands["log"].add_argument("--ids", type=Path, required=True, help="lines of a sample and its agent id")
+    for n in ("prompt", "run", "repair"):
+        commands[n].add_argument("--lang", required=True, choices=sorted(PROGRAM))
+    for n in ("score", "agree"):
+        for option in ("--plan", "--kept", "--tasks"):
+            commands[n].add_argument(option, type=Path, required=True)
+    a = cli.parse_args()
+    chain = Toolchain(a.toolchain)
+    if a.cmd == "prompt":
+        print(prompt(a.task, a.lang), end="")
+    elif a.cmd == "take":
+        text = harness.read_regular(a.answer, harness.plain_parent(a.answer))
+        print(json.dumps({**(json.loads(a.after.read_text()) if a.after else {}), **harness.extract(text)}, indent=1))
+    elif a.cmd == "run":
+        preflight(a.lang, chain)
+        source = json.loads(a.solutions.read_text()).get(a.task.name)
+        print(json.dumps(result(source, a.lang, a.task.name, a.task / "visible.cases.json", chain, a.jobs), indent=1))
+    elif a.cmd == "repair":
+        print(repair(json.loads(a.solutions.read_text()), json.loads(a.results.read_text()), a.lang), end="")
+    elif a.cmd == "log":
+        ids = dict(line.split()[:2] for line in a.ids.read_text().splitlines() if line.strip())
+        lines = [line for line in a.log.read_text().splitlines() if line.strip()]
+        print(json.dumps(read_log(lines, a.prompt, a.sample, ids), indent=1))
+    elif a.cmd == "score":
+        score(a.plan, a.kept, a.tasks, chain, a.jobs)
+    else:
+        agree_all(a.plan, a.kept, a.tasks, chain)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

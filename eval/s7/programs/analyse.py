@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""The tables and the stated answer of a run of whole programs
+(`todo.s7-real-software-tier`), from the plan and the kept files alone.
+
+    analyse.py --plan run-plan.tsv --kept DIR --model M [--samples 3] [--headroom-missed]
+               [--ruled-out TASK ...]
+
+Each kept sample has `hidden-N.json` (`programs.py score`), `results-N.json`,
+`solutions-N.json`, `transcript.json` (`audit.py`) and `log.json`
+(`programs.py log`); Firth samples may have `agree.json`. A run with one
+language, such as a calibration pool, gets the tables and no comparison.
+
+The rule, for the mean over tasks of the pass rate, Firth minus Python: a language
+is materially higher when the difference is at least 1/6, p is below 0.05 in the
+exact two-sided permutation test within tasks, and the 95% bootstrap interval
+over tasks (10,000 draws, seed 0) excludes 0. The rate within two rounds decides.
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import json
+import random
+import re
+import sys
+from datetime import datetime
+from fractions import Fraction
+from math import comb
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from programs import read_plan  # noqa: E402
+
+GAP = Fraction(1, 6)
+CEILING, HEADROOM, FLOOR = Fraction(11, 12), Fraction(5, 6), Fraction(1, 12)
+BOOT, SEED = 10_000, 0
+VOIDS_CLOSE, TASKS_OUT = 3, 2
+MARKS = ("int64", "bytes", "text-mode")
+STACK_EFFECTS = {"firth.type." + n for n in (
+    "stack-underflow", "stack-mismatch", "branch-mismatch", "declared-effect-mismatch")}
+Scores = dict[str, dict[str, list[int]]]  # task, language, one 0 or 1 for each sample
+
+
+# The comparison
+
+def rate(scores: Scores, lang: str) -> Fraction:
+    return sum((Fraction(sum(by[lang]), len(by[lang])) for by in scores.values()), Fraction(0)) / len(scores)
+
+
+def gaps(scores: Scores) -> list[Fraction]:
+    return [Fraction(sum(by["firth"]), len(by["firth"])) - Fraction(sum(by["python"]), len(by["python"]))
+            for by in scores.values()]
+
+
+def perm_p(scores: Scores) -> float:
+    """Exact two-sided p over every way to assign each task's samples to the two
+    languages. A task contributes by how many of its passes fall to Firth."""
+    ways = {Fraction(0): 1}
+    for by in scores.values():
+        n, m, passed = len(by["firth"]), len(by["python"]), sum(by["firth"]) + sum(by["python"])
+        new: dict[Fraction, int] = collections.defaultdict(int)
+        for x in range(max(0, passed - m), min(n, passed) + 1):
+            step, count = Fraction(x, n) - Fraction(passed - x, m), comb(passed, x) * comb(n + m - passed, n - x)
+            for d, w in ways.items():
+                new[d + step] += w * count
+        ways = new
+    seen = abs(sum(gaps(scores)))
+    return sum(w for d, w in ways.items() if abs(d) >= seen) / sum(ways.values())
+
+
+def boot_interval(scores: Scores) -> tuple[float, float]:
+    rng, each = random.Random(SEED), [float(g) for g in gaps(scores)]
+    means = sorted(sum(rng.choices(each, k=len(each))) / len(each) for _ in range(BOOT))
+    return means[int(0.025 * BOOT)], means[int(0.975 * BOOT) - 1]
+
+
+def verdict(scores: Scores, incomplete: bool, perm=perm_p, boot=boot_interval) -> dict:
+    firth, python = rate(scores, "firth"), rate(scores, "python")
+    diff, p, (low, high) = firth - python, perm(scores), boot(scores)
+    ceiling = [lang for lang, r in (("Firth", firth), ("Python", python)) if r >= CEILING]
+    if incomplete:
+        rule = "incomplete"
+    elif max(firth, python) <= FLOOR:
+        rule = "floor"
+    elif abs(diff) >= GAP and p < 0.05 and (low > 0 or high < 0):
+        rule = "Firth materially higher" if diff > 0 else "Python materially higher"
+    else:
+        rule = "no material difference shown"
+    return {"rule": rule, "firth": firth, "python": python, "diff": diff, "p": p, "interval": (low, high),
+            "ceiling": ceiling}
+
+
+def answer(v: dict, headroom_missed: bool) -> str:
+    text = {"incomplete": "No answer from this run: the comparison is incomplete.",
+            "floor": "No answer from this run: both languages are at the floor.",
+            "Python materially higher": "No.",
+            "no material difference shown": "Not shown. This is not parity.",
+            "Firth materially higher": "Yes, for programs of this kind."}[v["rule"]]
+    if v["rule"] == "Firth materially higher" and v["ceiling"]:
+        text = "Higher on this set, but a language is at the ceiling, so S7 and the todo stay open."
+    elif v["ceiling"]:
+        text += f" At the ceiling: {' and '.join(v['ceiling'])}; the todo stays open until a further set."
+    if headroom_missed:
+        text += " As the pre-registration said, this set was not shown to have headroom above Python."
+    if v["python"] > HEADROOM:
+        text += " With Python above 0.833, this run could not have shown Firth materially higher."
+    return text
+
+
+# The kept samples
+
+def load(plan: list[dict], kept: Path) -> list[dict]:
+    out = []
+    for r in plan:
+        if r["status"] != "kept":
+            continue
+        here = kept / r["sample"]
+        read = lambda name: json.loads((here / name).read_text()) if (here / name).is_file() else None
+        s = {**r, "hidden": [h for n in (1, 2) if (h := read(f"hidden-{n}.json"))],
+             "results": [read(f"results-{n}.json") for n in (1, 2)],
+             "sources": [(read(f"solutions-{n}.json") or {}).get(r["task"]) for n in (1, 2)],
+             "transcript": read("transcript.json"), "log": read("log.json"), "agree": read("agree.json")}
+        if not s["hidden"]:
+            raise SystemExit(f"{here}: no hidden-1.json, so the sample is not scored")
+        for h in s["hidden"]:
+            if (h["task"], h["lang"]) != (r["task"], r["lang"]):
+                raise SystemExit(f"{here}: scored as {h['task']} in {h['lang']}, and the plan says otherwise")
+        out.append(s)
+    return out
+
+
+def case_ok(case: dict, view: str) -> bool:
+    return case["ok"] or view == "error text" and case["differs"] == ["stderr"]
+
+
+def passed(sample: dict, rounds: int, view: str = "") -> int:
+    """Whether every hidden case passed on the last answer within ROUNDS. VIEW is one
+    of the sensitivity results: `error text` or `marks`."""
+    cases = sample["hidden"][:rounds][-1]["cases"]
+    if view == "marks":
+        cases = [c for c in cases if not marks(c["name"])]
+    return int(all(case_ok(c, view) for c in cases))
+
+
+def marks(name: str) -> set[str]:
+    m = re.search(r"\[([a-z0-9, -]+)\]$", name)
+    found = set(re.split(r"[, ]+", m[1])) if m else set()
+    if found - set(MARKS):
+        raise SystemExit(f"case {name!r}: unknown mark; one of {', '.join(MARKS)}")
+    return found
+
+
+def by_task(samples: list[dict], rounds: int, view: str = "", out: set[str] = frozenset()) -> Scores:
+    scores: Scores = collections.defaultdict(lambda: collections.defaultdict(list))
+    for s in samples:
+        if s["task"] not in out:
+            scores[s["task"]][s["lang"]].append(passed(s, rounds, view))
+    return scores
+
+
+def kind(case: dict) -> str:
+    """A failed case as someone who runs the program unread meets it."""
+    if case["cause"] in ("wrong output", "wrong message or status") and "status" not in case["differs"]:
+        return "silent" if {"stdout", "files"} & set(case["differs"]) else "only the error text"
+    return "loud"
+
+
+def code_class(code: str) -> str:
+    return ("stack effects" if code in STACK_EFFECTS else "checked types" if code.startswith("firth.type.") else
+            "linear ownership" if code.startswith("firth.linearity.") else "other refusal")
+
+
+def minutes(sample: dict) -> float | None:
+    """From the author's first turn to its first answer."""
+    t = sample["transcript"] or {}
+    wrote = [c["at"] for c in t.get("tool_calls", []) if c.get("path") == "answer-1.md" and not c.get("tool_error")]
+    if not wrote or not t.get("started"):
+        return None
+    when = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))
+    return (when(max(wrote)) - when(t["started"])).total_seconds() / 60
+
+
+def spread(values: list) -> str:
+    values = sorted(v for v in values if v is not None)
+    return f"{values[len(values) // 2]:.0f} ({values[0]:.0f} to {values[-1]:.0f})" if values else "not kept"
+
+
+def tally(items) -> str:
+    return ", ".join(f"{k} {n}" for k, n in sorted(collections.Counter(items).items())) or "none"
+
+
+def closed_tasks(plan: list[dict], samples: int) -> set[str]:
+    """The tasks with a cell closed by its third void or crash. Any other cell must
+    have all its samples."""
+    out = set()
+    cells = collections.defaultdict(collections.Counter)
+    for r in plan:
+        cells[r["task"], r["lang"]]["kept" if r["status"] == "kept" else "lost"] += 1
+    for (task, lang), n in cells.items():
+        if n["lost"] >= VOIDS_CLOSE:
+            out.add(task)
+        elif n["kept"] != samples:
+            raise SystemExit(f"{task} in {lang}: {n['kept']} kept samples, not {samples}, and the cell is not closed")
+    langs = {lang for _, lang in cells}
+    for task in {t for t, _ in cells} - out:
+        if any((task, lang) not in cells for lang in langs):
+            raise SystemExit(f"{task}: not every language has samples")
+    return out
+
+
+def line(v: dict) -> str:
+    return (f"Firth {float(v['firth']):.3f}, Python {float(v['python']):.3f}, difference {float(v['diff']):+.3f}, "
+            f"p {v['p']:.4f}, interval {v['interval'][0]:+.3f} to {v['interval'][1]:+.3f}: {v['rule']}"
+            + (f" (ceiling: {', '.join(v['ceiling'])})" if v["ceiling"] else ""))
+
+
+def report(plan: list[dict], kept: Path, per_cell: int, headroom_missed: bool, ruled_out: set[str]) -> str:
+    samples, out = load(plan, kept), closed_tasks(plan, per_cell)
+    langs = sorted({s["lang"] for s in samples})
+    tasks = sorted({s["task"] for s in samples})
+    say = ["| Language | Passed, first answer | Passed, within two rounds | Hidden cases passed, last answer |",
+           "| --- | --- | --- | --- |"]
+    for lang in langs:
+        mine = [s for s in samples if s["lang"] == lang]
+        cases = [c for s in mine for c in s["hidden"][-1]["cases"]]
+        say.append(f"| {lang} | {sum(passed(s, 1) for s in mine)} of {len(mine)} | "
+                   f"{sum(passed(s, 2) for s in mine)} of {len(mine)} | {sum(c['ok'] for c in cases)} of {len(cases)} |")
+    if len(langs) == 2:
+        incomplete = len(out) > TASKS_OUT
+        first, second = (verdict(by_task(samples, n, out=out), incomplete) for n in (1, 2))
+        say += ["", f"Within two rounds: {line(second)}", f"First answer: {line(first)}",
+                f"Answer: {answer(second, headroom_missed)}", "", "Sensitivity, within two rounds, never the headline:"]
+        for name, view, less in (("without the tasks ruled out", "", ruled_out),
+                                 ("error text not compared", "error text", set()),
+                                 ("without the marked cases", "marks", set())):
+            say.append(f"- {name}: {line(verdict(by_task(samples, 2, view, out | less), incomplete))}")
+    say += ["", "| Task | " + " | ".join(f"{lang}, first | {lang}, two rounds" for lang in langs) + " |",
+            "| --- |" + " --- |" * (2 * len(langs))]
+    once, twice = by_task(samples, 1), by_task(samples, 2)
+    for t in tasks:
+        say.append(f"| {t}{' (closed)' if t in out else ''} | " + " | ".join(
+            f"{sum(got[t][lang])} of {len(got[t][lang])}" for lang in langs for got in (once, twice)) + " |")
+    lost = {lang: [r["cause"] for r in plan if r["lang"] == lang and r["status"] != "kept"] for lang in langs}
+    say.append("")
+    if len(langs) == 2 and abs(len(lost["firth"]) - len(lost["python"])) >= 2:
+        say.append("The voids and crashes of the two languages differ by 2 or more.")
+    for lang in langs:
+        mine = [s for s in samples if s["lang"] == lang]
+        failed = [(s, [c for c in s["hidden"][-1]["cases"] if not c["ok"]]) for s in mine]
+        sort = [("silent" if any(kind(c) == "silent" for c in cs) else "loud" if any(kind(c) == "loud" for c in cs)
+                 else "only the error text") for _, cs in failed if cs]
+        read = [s["log"]["prompt_lines"] for s in mine if s["log"]]
+        say += [f"{lang}:",
+                f"- voids and crashes: {tally(lost[lang])}",
+                f"- causes, failed cases of the last answer: {tally(c['cause'] for _, cs in failed for c in cs)}",
+                f"- failed samples by worst case: {tally(sort)}; failed cases: "
+                f"{tally(kind(c) for _, cs in failed for c in cs)}",
+                f"- minutes to the first answer, median and range: {spread([minutes(s) for s in mine])}",
+                f"- characters of the first program: {spread([s['sources'][0] and len(s['sources'][0]) for s in mine])}",
+                f"- read the prompt to all its lines: {sum(a >= b > 0 for a, b in read)} of {len(read)} with a log"]
+    if "firth" in langs:
+        refusals = [(s["sample"], n, r) for s in samples if s["lang"] == "firth"
+                    for n, r in enumerate(s["results"], 1) if r and r["refused"]]
+        codes = collections.Counter(c for _, _, r in refusals
+                                    for c in re.findall(r"^\s*code: (firth\.\S+)", r["said"], re.M))
+        say += ["", f"Refused answers: first {sum(n == 1 for _, n, _ in refusals)}, "
+                    f"second {sum(n == 2 for _, n, _ in refusals)}",
+                "| Class | Diagnostics | Codes |", "| --- | --- | --- |"]
+        for name in ("stack effects", "checked types", "linear ownership", "other refusal"):
+            here = {c: n for c, n in codes.items() if code_class(c) == name}
+            say.append(f"| {name} | {sum(here.values())} | {tally(collections.Counter(here).elements())} |")
+        agreed = [a for s in samples for a in s["agree"] or []]
+        say += ["", f"Executors on the passing answers, by case: {tally(a['verdict'] for a in agreed)}",
+                f"Kernel cost of a case, median and range: {spread([a['cost'] for a in agreed if 'cost' in a])}"]
+    return "\n".join(say)
+
+
+def main() -> int:
+    cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    cli.add_argument("--plan", type=Path, required=True)
+    cli.add_argument("--kept", type=Path, required=True)
+    cli.add_argument("--model", required=True)
+    cli.add_argument("--samples", type=int, default=3, help="the kept samples a task has in each language")
+    cli.add_argument("--headroom-missed", action="store_true", help="the last calibration pool was a miss")
+    cli.add_argument("--ruled-out", nargs="*", default=[], help="tasks where a reading nobody listed was admitted")
+    a = cli.parse_args()
+    plan = [r for r in read_plan(a.plan) if r["model"] == a.model]
+    if not plan:
+        raise SystemExit(f"no sample of {a.model} in {a.plan}")
+    print(f"# {a.model}\n\n" + report(plan, a.kept, a.samples, a.headroom_missed, set(a.ruled_out)))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
