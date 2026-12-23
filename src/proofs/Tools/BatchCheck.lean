@@ -61,14 +61,19 @@ private def short (n : Nat) : Option (Stack × Nat) :=
   some (refused 3 [.node "Repeat" 0 [.int 0, .int 1]])
 
 /-! `reason`, `policy` and `refusal` write a case by its number. These are the cases
-`batch.firth` declares, with the names the reasons have in v1. -/
+`batch.firth` declares, with the names the reasons have in v1. `repeatValue` writes
+its two fields by position, and both are numbers, so their names are checked too:
+`first` is the earlier place. The fields of `Grant` and `Allocation` differ in type. -/
 private def cases (type : String) : List String :=
   (types.filter (·.name == type)).flatMap fun type => type.cases.map (·.name)
+private def fieldNames (type : String) : List (List String) :=
+  (types.filter (·.name == type)).flatMap fun type => type.cases.map (·.fields.map (·.1))
 #guard (cases "Reason").map some == [0, 1, 2, 3].map Inventory.Host.reasonName
 #guard cases "Policy" == ["partial", "all-or-nothing"]
 #guard cases "Refusal" ==
   ["available-out-of-range", "quantity-out-of-range", "too-many-orders", "repeated-id"]
 #guard cases "Result(@Allocation,@Refusal)" == ["ok", "error"]
+#guard fieldNames "Repeat" == [["first", "second"]]
 
 /--
 error: Expression
@@ -86,5 +91,12 @@ did not evaluate to `true`
 #guard_msgs in
 #guard (outcome 5 false [b, a, a, a] [1, 1, 1, 1]).map (·.1) ==
   some (refused 3 [.node "Repeat" 0 [.int 2, .int 1]])
+/--
+error: Expression
+  fieldNames "Repeat" == [["second", "first"]]
+did not evaluate to `true`
+-/
+#guard_msgs in
+#guard fieldNames "Repeat" == [["second", "first"]]
 
 end Firth.Proofs.Tools.BatchCheck

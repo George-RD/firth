@@ -17,7 +17,8 @@ reason.
 ## State
 
 B1 to B14 are proved and recorded in `src/proofs/records.json`, in two records about
-`batch.allocate`, one on IDs of any bytes and one on ID strings. **B15 is open.**
+`batch.allocate`, one on IDs of any bytes and one on ID strings. B1 to B8 are lemmas
+under the two records, which bind the digests of their words. **B15 is open.**
 
 | | Where, in `src/proofs/Tools/` |
 | --- | --- |
@@ -27,7 +28,7 @@ B1 to B14 are proved and recorded in `src/proofs/records.json`, in two records a
 | B10, that is what `hostSpec` states | `allocate_strings_contract` and `view_batch_hostSpec` in `BatchHost.lean` |
 | B11, code 2 means `HasDuplicate ids` | `code_two_iff` in `BatchSpec.lean`, `hasDuplicate_utf8` in `BatchHost.lean`; in the `property` of both contracts |
 | B12, one grant for each ID, in order | `batch_ok` in `BatchSpec.lean`; in the `property` of both contracts |
-| B13, the target | `allocate_target` and `allocate_strings_target` in `BatchTarget.lean` |
+| B13, the target, unless a run goes past 256 call frames | `allocate_target` and `allocate_strings_target` in `BatchTarget.lean` |
 | B14, the cost | `batchCost_le` in `Batch.lean`; in the `property` of both contracts |
 
 The proved bound is `88 + 108n + 37(n-1) + 14n(n-1)/2`, which runs reach exactly at 0,
@@ -35,7 +36,9 @@ The proved bound is `88 + 108n + 37(n-1) + 14n(n-1)/2`, which runs reach exactly
 
 What is left is B15. It is about `inventory.firth`, which calls `batch.allocate`
 once for each product and prints the grants: words outside `batch.firth`, over the
-`World`. Nothing about those words is proved.
+`World`. Nothing about those words is proved. B15 also needs the contract of
+`batch.allocate` over the types and words of `inventory.firth`; the recorded one is
+over those of `batch.firth` alone.
 
 ## Acceptance criteria
 

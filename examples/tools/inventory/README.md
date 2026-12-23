@@ -61,6 +61,10 @@ each `order` line printed has its own ID with its own quantity and reason (B15 i
 means what its source says, or that the Rust VM runs an image as the Lean model does;
 both are tested.
 
+Both records are about `batch.firth` compiled by itself, with its 8 declared types.
+`inventory.firth` compiles the same body of `batch.allocate` in a program with 33
+types. That the contracts hold there too is not proved.
+
 The proved bound on the kernel cost of `n` orders is `88 + 108n + 37(n-1) +
 14n(n-1)/2`, with 0 for `37(n-1)` when there are none. It is reached exactly at every
 size in the table. `SPEC.md` asks for one no higher than `165 + 202n + 163n(n-1)/2`.

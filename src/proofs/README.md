@@ -83,10 +83,10 @@ that directory's `SPEC.md` what a batch comes to, without the program. The first
 contract is about IDs of any bytes. The second, in `Tools/BatchHost.lean`, is about ID
 strings: the answer is the one that `hostSpec` in `Inventory/Host.lean` states for
 the first allocator, without its precondition on the IDs. `Tools/BatchTarget.lean`
-carries both to the target semantics, and `Tools/BatchCheck.lean` runs the word on
-known values and finds the proved cost bound met exactly at six sizes. That each
-`order` line which `inventory.firth` prints has its own ID with its own quantity and
-reason is not proved (`todo.inventory-tool-proof`).
+carries both to the target semantics, unless a run goes past 256 call frames, and
+`Tools/BatchCheck.lean` runs the word on known values and finds the proved cost bound
+met exactly at six sizes. That each `order` line which `inventory.firth` prints has its
+own ID with its own quantity and reason is not proved (`todo.inventory-tool-proof`).
 
 `Programs/SumTo.lean` is the worked example: under `int64Gamma`, for every
 `n ≥ 0` whose sum is in i64 range, `sum-to` returns `1 + ... + n` at a cost of
@@ -262,9 +262,11 @@ proves it from the contract and a proof that the export's dictionary gives
 each word its body.
 The record then lists that image: each word, its target name and its body
 digest, which the audit recomputes by lowering the exported program. A refused
-target theorem refuses the whole contract. `examples/inventory/run_cases.py`
-checks that the image the VM runs is that one, with the record's types; the VM itself is tested against
-the target semantics, not proved (`specs/tcb-boundary.toml`).
+target theorem refuses the whole contract. For the records of `allocate-batch`
+in `Inventory.Allocator`, `examples/inventory/run_cases.py` checks that the image the
+VM runs is that one, with the record's types. For `batch.allocate` nothing does yet.
+The VM itself is tested against the target semantics, not proved
+(`specs/tcb-boundary.toml`).
 
 The fixtures cover it too: `sumToTarget` is accepted with its expected image,
 and `targetOrTrue`, `targetFalseHypothesis`, `targetOtherWord` and

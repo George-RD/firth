@@ -487,7 +487,8 @@ quantities. The property is what the answer is for: the result is a refusal for 
 repeated ID exactly when the batch is in range and two orders have the same ID, one
 for the range exactly when it is out of range, and otherwise a grant for each order,
 as `Granted` says. A repeated ID is reported by its first two places. The last line is
-row 18 of SPEC.md's table. -/
+row 18 of SPEC.md's table.
+Which range error is given is fixed by `output`. -/
 def allocateContract : WordContract where
   Args := Args
   pre a := a.ids.length = a.quantities.length ∧ a.quantities.length < 2 ^ 63
