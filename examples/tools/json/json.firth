@@ -1,0 +1,116 @@
+\ Prints a JSON document, or one value from it:  firth run json.firth < in.json
+\ SPEC.md beside this file says what it does.
+\
+\ The input is parsed to a `Json` before anything is written, so a document
+\ with an error in it prints nothing but the error.
+import "std:decimal.firth";
+import "std:option.firth";
+import "std:result.firth";
+import "options.firth";
+import "parser.firth";
+import "path.firth";
+import "printer.firth";
+import "reader.firth";
+import "utf8.firth";
+import "value.firth";
+
+\ A place in the input. Both count from 1, and columns count characters.
+record Position { line:Int column:Int }
+
+: main
+  (w:World^linear -- w:World^linear status:Int)
+  prim seq.empty 0 arguments-from options.parse
+  Option match {
+    some [ run ]
+    none [ "usage: json [--indent N] [--raw] [get PATH]\n" prim io.write-err 2 ]
+  };
+
+\ Adds the arguments from number `i` on to `arguments`.
+: arguments-from
+  (forall ρ; ρ w:World^linear arguments:Seq Text i:Int
+    -- ρ w:World^linear arguments:Seq Text)
+  locals { arguments i }
+  { i prim io.arg locals { argument given }
+    { given
+      [ arguments argument prim seq.push i 1 prim + arguments-from ]
+      [ arguments ] if } };
+
+: run
+  (forall ρ; ρ w:World^linear options:Options -- ρ w:World^linear status:Int)
+  locals { options }
+  { prim io.read-all locals { source }
+    { source parser.document
+      Result match {
+        ok { document } [ document options answer ]
+        error { fault } [ source fault describe 1 complain ]
+      } } };
+
+\ Prints the value that was asked for.
+: answer
+  (forall ρ; ρ w:World^linear document:Json options:Options
+    -- ρ w:World^linear status:Int)
+  locals { document options }
+  { document options Options.path path.find
+    Result match {
+      ok { found } [ found options print "\n" prim io.write-out 0 ]
+      error { prefix } [ "no value at " prefix prim text.concat 3 complain ]
+    } };
+
+: print
+  (forall ρ; ρ w:World^linear value:Json options:Options -- ρ w:World^linear)
+  locals { value options }
+  { options Options.raw [ value string-in ] [ Option.none ] if
+    Option match {
+      some [ prim io.write-out ]
+      none [ value options Options.layout printer.write ]
+    } };
+
+: string-in
+  (forall ρ; ρ value:Json -- ρ string:Option Text)
+  Json match {
+    string [ Option.some ]
+    null [ Option.none ]
+    boolean [ drop Option.none ]
+    number [ drop Option.none ]
+    array [ drop Option.none ]
+    object [ drop Option.none ]
+  };
+
+: complain
+  (forall ρ; ρ w:World^linear message:Text status:Int
+    -- ρ w:World^linear status:Int)
+  locals { message status }
+  { "json: " message prim text.concat "\n" prim text.concat prim io.write-err
+    status };
+
+\ A syntax error with its place, as people and editors count it.
+: describe
+  (forall ρ; ρ source:Text fault:Fault -- ρ message:Text)
+  locals { source fault }
+  { source fault Fault.at 0 1 1 Position.pack position-from
+    Position.unpack locals { line column }
+    { "line " line decimal.show prim text.concat
+      ", column " prim text.concat column decimal.show prim text.concat
+      ", byte " prim text.concat fault Fault.at decimal.show prim text.concat
+      ": " prim text.concat fault Fault.reason prim text.concat } };
+
+\ The position of byte `stop`, given that of byte `i` before it.
+: position-from
+  (forall ρ; ρ source:Text stop:Int i:Int position:Position
+    -- ρ position:Position)
+  locals { source stop i position }
+  { i stop prim =
+    [ position ]
+    [ source stop i 1 prim + position source i prim text.at pass
+      position-from ] if };
+
+\ The position after byte `b`. Only the first byte of a character counts.
+: pass
+  (forall ρ; ρ position:Position b:Int -- ρ position:Position)
+  locals { position b }
+  { b 10 prim =
+    [ position Position.line 1 prim + 1 Position.pack ]
+    [ b utf8.later-byte?
+      [ position ]
+      [ position position Position.column 1 prim + Position.set-column ] if ]
+    if };

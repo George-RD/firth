@@ -1,0 +1,138 @@
+\ Groups the rows of a CSV table by one column and totals another.
+import "std:checked.firth";
+import "std:core.firth";
+import "std:decimal.firth";
+import "std:map.firth";
+import "std:option.firth";
+import "std:result.firth";
+import "std:sequence.firth";
+import "problem.firth";
+import "reader.firth";
+export Totals totals.by-group;
+
+record Totals { count:Int sum:Int min:Int max:Int }
+
+\ What the header says about every row: how many fields it has, and where the
+\ group and the value are.
+record Layout { width:Int group:Int value:Int }
+
+\ What the program needs of a row, and the place after it.
+record Row { group:Text value:Int next:Int }
+
+\ The groups with one more row in them, and the place after it.
+record Step { groups:Map Text Totals next:Int }
+
+vocab totals {
+  \ The totals of each group in the table `input`.
+  : by-group
+    (forall ρ; ρ input:Text group-column:Text value-column:Text
+      -- ρ r:Result (Map Text Totals) Problem)
+    locals { input group-column value-column }
+    { input input reader.start reader.skip-empty-lines locals { at }
+      { at input prim text.len prim =
+        [ Problem.no-header Result.error ]
+        [ input at reader.record Result match {
+            ok { header }
+              [ header Record.fields group-column value-column find-columns
+                [ locals { layout }
+                  { Map.empty input header Record.next layout add-rows } ]
+                result.and-then ]
+            error { error } [ input at error RecordError.quoting fail ]
+          } ] if } };
+
+  : fail
+    (forall ρ; ρ input:Text at:Int error:RecordError
+      -- ρ r:Result (Map Text Totals) Problem)
+    locals { input at error }
+    { input at reader.line-at error RecordProblem.pack Problem.in-record
+      Result.error };
+
+  \ ---- The header
+
+  : find-columns
+    (forall ρ; ρ names:Seq Text group-column:Text value-column:Text
+      -- ρ r:Result Layout Problem)
+    locals { names group-column value-column }
+    { names group-column place
+      [ locals { group }
+        { names value-column place
+          [ locals { value } { names prim seq.len group value Layout.pack } ]
+          result.map } ]
+      result.and-then };
+
+  \ The place of the one column with this name.
+  : place
+    (forall ρ; ρ names:Seq Text name:Text -- ρ r:Result Int Problem)
+    locals { names name }
+    { 0 names prim seq.len seq.range
+      [ names swap prim seq.at name prim text.eq ] seq.filter locals { places }
+      { places prim seq.len 1 prim =
+        [ places 0 prim seq.at Result.ok ]
+        [ name places prim seq.len 0 prim =
+          [ Problem.no-column ] [ Problem.repeated-column ] if Result.error ]
+        if } };
+
+  \ ---- The rows
+
+  \ Adds the rows from `at` on.
+  : add-rows
+    (forall ρ; ρ groups:Map Text Totals input:Text at:Int layout:Layout
+      -- ρ r:Result (Map Text Totals) Problem)
+    locals { groups input at layout }
+    { input at reader.skip-empty-lines locals { start }
+      { start input prim text.len prim =
+        [ groups Result.ok ]
+        [ input start layout read-row
+          [ locals { row }
+            { groups row add-row [ row Row.next Step.pack ] result.map } ]
+          result.and-then Result match {
+            ok { step } [ step Step.groups input step Step.next layout add-rows ]
+            error { error } [ input start error fail ]
+          } ] if } };
+
+  : read-row
+    (forall ρ; ρ input:Text at:Int layout:Layout -- ρ r:Result Row RecordError)
+    locals { layout }
+    { reader.record [ RecordError.quoting ] result.map-error
+      [ layout row-of ] result.and-then };
+
+  : row-of
+    (forall ρ; ρ record:Record layout:Layout -- ρ r:Result Row RecordError)
+    locals { record layout }
+    { record Record.fields locals { fields }
+      { fields prim seq.len layout Layout.width prim =
+        [ fields layout Layout.value prim seq.at decimal.parse Result match {
+            ok { value }
+              [ fields layout Layout.group prim seq.at value record Record.next
+                Row.pack Result.ok ]
+            error [ drop RecordError.bad-value Result.error ]
+          } ]
+        [ fields prim seq.len layout Layout.width Lengths.pack
+          RecordError.wrong-length Result.error ] if } };
+
+  \ Adds a row to its group.
+  : add-row
+    (forall ρ; ρ groups:Map Text Totals row:Row
+      -- ρ r:Result (Map Text Totals) RecordError)
+    locals { groups row }
+    { groups row Row.group map.get row Row.value add-value Option match {
+        some { totals }
+          [ groups row Row.group totals map.put Result.ok ]
+        none [ RecordError.sum-too-large Result.error ]
+      } };
+
+  \ The totals with one more value. There are none when the sum does not fit.
+  : add-value
+    (forall ρ; ρ before:Option Totals value:Int -- ρ after:Option Totals)
+    locals { before value }
+    { before Option match {
+        none [ 1 value value value Totals.pack Option.some ]
+        some { t }
+          [ t Totals.sum value checked.add
+            [ locals { sum }
+              { t Totals.count 1 prim + sum
+                t Totals.min value core.min-int t Totals.max value core.max-int
+                Totals.pack } ]
+            option.map ]
+      } };
+}
