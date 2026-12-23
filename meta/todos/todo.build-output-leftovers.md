@@ -12,7 +12,7 @@ Replacing a built program never lets anybody read or write it who could not
 before, never waits for another process, never loses another process's file and
 leaves no other file behind. What is open below keeps this from being true.
 The code is `writeProgramFile` in `src/agent/Firth/Cli/Pipeline.lean` and
-`firth-vm write-replacement` (`src/runtime/vm/src/replacement.rs`).
+`firth-vm write-replacement` (`src/runtime/vm/src/replacement.rs` and `replaced.rs`).
 
 ## Done
 

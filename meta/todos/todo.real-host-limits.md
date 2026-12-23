@@ -32,11 +32,14 @@ accepts it for good and the row says so.
   script of `firth run`, as standard output has. Standard input closed before
   the start reads as empty.
 - **`io.write-file`.** It does not `fsync`, loses access control lists and
-  extended attributes, gives the old group's permissions to the new file's
-  group where the two differ, and a killed run can leave
-  `.firth-<process>-<n>.tmp`. The new file belongs to whoever runs the program;
-  where that changes the owner or the group, the set-user-ID and set-group-ID
-  bits are dropped. A file that may be written in a directory that may not gives
+  extended attributes, and a killed run can leave
+  `.firth-<process>-<n>.tmp`. A replaced file lets nobody but its owner do more than
+  before, and for that some lose rights: where there is an access control list, or
+  no GNU `ls` to say that there is none, the new file is its owner's alone, and
+  nothing says so. For a mode that gives others rights each write starts `ls`,
+  which costs about 1.7 ms. Reading and copying the list would end both, and needs
+  `unsafe` or another crate. Permissions that are taken away between the last
+  look at the old file and the rename are given back. A file that may be written in a directory that may not gives
   `false`. A device, a pipe, or the file a standard stream is open on is written
   directly, so `false` can follow some of the bytes; in the reference a write
   that gives `false` changes nothing (`State.writeFile_failed`).

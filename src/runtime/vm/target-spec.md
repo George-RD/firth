@@ -761,15 +761,27 @@ the reference has no answer, it does this:
   reader sees half of the new ones. A symbolic link is followed; one that
   leads nowhere gives `false`. A file without write permission gives `false`.
   On Unix a temporary file that replaces a file is created with mode 0600 and
-  has its final mode before the contents are written, so nobody can open it
-  early and read what the old file's mode keeps from them. A file that is new
-  gets the usual mode under the umask. Under one that takes the owner's
-  permission away (0222 or 0444, say), a file the program added cannot be
-  written again, or cannot be read; the reference has no such case.
-- That replacement has costs. The new file belongs to whoever runs the
-  program; where that changes the owner or the group, the set-user-ID and
-  set-group-ID bits are dropped. (The system may drop them in other cases too,
-  as it does when an unprivileged user writes to such a file.) Other hard links to the old file keep the old
+  has its final group, owner and mode before the contents are written, so
+  nobody can open it early and read what the old file's permissions keep from
+  them. If the old file changes meanwhile, the write starts again, and after
+  ten attempts gives `false`. A file that is new gets the usual mode under the
+  umask. Under one that takes the owner's permission away (0222 or 0444, say),
+  a file the program added cannot be written again, or cannot be read; the
+  reference has no such case.
+- On Unix the new file gets the old one's group and owner where the system lets
+  the program set them, and its mode, less whatever would let anybody but the
+  owner do more than before. Where the group could not be set, the group and
+  everybody else get only what both had; where the owner could not, neither
+  gets more than the old owner had. Where either file has an access control
+  list (the new one can inherit its directory's), only the owner's rights to
+  read and write are kept. Only GNU `ls` is trusted to say that there is none:
+  where the program's `PATH` has another `ls`, or no `ls`, the same holds.
+  Nothing says that a mode was narrowed. A mode that gives rights to the owner
+  alone needs no `ls`; for any other each write starts one, which took about
+  1.7 ms more than the write itself. The set-user-ID and set-group-ID bits stay
+  only on a file whose owner and group were those a new file of the program
+  gets.
+- That replacement has costs. Other hard links to the old file keep the old
   contents. Access control lists and extended attributes are lost. A file that
   may be written in a directory that may not gives `false`. Nothing is forced
   to the disk (`fsync`), so a crash of the system can lose the new contents. A

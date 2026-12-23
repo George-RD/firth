@@ -1217,6 +1217,18 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
         s!"printf '#!/bin/sh\\n{change}\\nexec %s \"$@\"\\n' \"$(command -v ls)\" > bin/ls; chmod +x bin/ls\n" ++
         "echo new | PATH=\"$PWD/bin:$PATH\" \"$3\" write-replacement new old; s=$?; ls -l new | cut -c1-10; cd ..; rm -r looked; exit $s") 1
       "-rw-------\n" "cannot make the new file new: what it is to replace has changed\n"
+  -- `io.write-file` replaces a file too. Here `ls` makes the old one private once
+  -- the write has looked at it, and the write starts again.
+  let copy := "\"$3\" exec \"$2/copy.image\" -- "
+  expect "write-file: an old file made private while it is replaced stays private"
+    (build "examples/io/copy.firth -o \"$2/copy.image\"" ++ " && mkdir \"$2/looked\" && cd \"$2/looked\" && mkdir bin && echo old > to && echo new > from && chmod 644 to\n" ++
+      "printf '#!/bin/sh\\nchmod 600 to\\nexec %s \"$@\"\\n' \"$(command -v ls)\" > bin/ls; chmod +x bin/ls\n" ++
+      "PATH=\"$PWD/bin:$PATH\" " ++ copy ++ "from to; s=$?; ls -l to | cut -c1-10; cat to; ls -A; cd ..; rm -r looked; exit $s") 0
+    "-rw-------\nnew\nbin\nfrom\nto\n" ""
+  expect "write-file: a file keeps its permissions"
+    ("mkdir \"$2/kept\"; cd \"$2/kept\"; echo new > from; for mode in 600 644 640 755; do echo old > $mode; chmod $mode $mode; " ++ copy ++
+      "from $mode; cat $mode; ls -l $mode | cut -c1-10; done") 0
+    "new\n-rw-------\nnew\n-rw-r--r--\nnew\n-rw-r-----\nnew\n-rwxr-xr-x\n" ""
   -- A directory that gives its new files its own group, B, which the old file
   -- of group A did not let in.
   let groups ← shell scratch "if [ \"$(id -u)\" = 0 ]; then echo 4321 1234; else set -- $(id -G); echo $1 $2; fi"
@@ -1226,6 +1238,14 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
         (s!"mkdir \"$2/setgid\"; chgrp {b} \"$2/setgid\"; chmod g+s \"$2/setgid\"; cd \"$2/setgid\"; : > new; ls -n new | (read _ _ _ g _; [ $g = {b} ] && echo gives B)\n" ++
           s!"cp ../echo.image p.image; chgrp {a} p.image; chmod 640 p.image; \"$1\" build \"$OLDPWD/examples/io/wc.firth\" -o p.image > ../out; r=$?; ls -n p.image | (read m _ _ g _; [ $g = {a} ] && echo $m A); exit $r")
         0 "gives B\n-rw-r----- A\n" ""
+      expect "write-file: a file keeps its group, not the one its directory gives"
+        (s!"cd \"$2/setgid\"; echo new > from; echo old > to; chgrp {a} to; chmod 640 to; " ++ copy ++
+          s!"from to; r=$?; cat to; ls -n to | (read m _ _ g _; [ $g = {a} ] && echo $m A); exit $r")
+        0 "new\n-rw-r----- A\n" ""
+      expect "write-file: a file keeps its group, not the writer's"
+        (s!"cd \"$2/races\"; echo new > from; echo old > to; chgrp {b} to; chmod 640 to; " ++ copy ++
+          s!"from to; r=$?; cat to; ls -n to | (read m _ _ g _; [ $g = {b} ] && echo $m B); exit $r")
+        0 "new\n-rw-r----- B\n" ""
   | _ =>
       if (← IO.getEnv "CI").isNone then IO.println "skip build: a directory's group: this user has one group"
       else expectThat counter "build: a directory's group can be tested here" false
@@ -1235,6 +1255,10 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
       ("cd \"$2\" && mkdir foreign && cp echo.image foreign/old && chmod 640 foreign/old && chown -R 1234:4321 foreign && chmod 755 foreign\n" ++
         "echo new | setpriv --reuid 1234 --regid 1234 --clear-groups \"$3\" write-replacement foreign/new foreign/old; r=$?; ls -n foreign/new | cut -d' ' -f1,3,4; exit $r")
       0 "-rw------- 1234 1234\n" "its permissions are 600 and were 640, so that nobody gains any: its group could not be kept\n"
+    expect "write-file: a file whose group cannot be kept lets in nobody of the new group"
+      ("chmod 755 \"$2\"; cd \"$2/foreign\"; echo old > to; echo new > from; chmod 660 to; chmod 644 from ../copy.image; chown 1234:4321 to\n" ++
+        "setpriv --reuid 1234 --regid 1234 --clear-groups \"$3\" exec ../copy.image -- from to; r=$?; cat to; ls -n to | cut -d' ' -f1,3,4; exit $r")
+      0 "new\n-rw------- 1234 1234\n" ""
     expect "build: root keeps another owner"
       ("cd \"$2/foreign\" && echo new | \"$3\" write-replacement owned old; r=$?; ls -n owned | cut -d' ' -f1,3,4; exit $r")
       0 "-rw-r----- 1234 4321\n" ""
@@ -1278,6 +1302,13 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
         build "examples/io/wc.firth -o \"$2/listed/$mode\"" ++ "; done\n" ++
         "cd \"$2/listed\"; python3 ../acl.py show 600 444 640 755") 0 "600 0\n400 0\n600 0\n600 0\n"
       ("".intercalate ([(400, 444), (600, 640), (600, 755)].map fun (new, old) => narrowed (scratch / "listed" / toString old) new old aList))
+    expect "write-file: a list a directory gives its new files lets nobody into a replaced one"
+      ("for mode in 600 640 755; do echo old > \"$2/$mode.old\"; chmod $mode \"$2/$mode.old\"; mv \"$2/$mode.old\" \"$2/listed/w$mode\"; done\n" ++
+        "cd \"$2/listed\"; echo new > ../from; for mode in 600 640 755; do " ++ copy ++ "../from w$mode; cat w$mode; done; python3 ../acl.py show w600 w640 w755") 0
+      "new\nnew\nnew\n600 0\n600 0\n600 0\n" ""
+    expect "write-file: a file with a list of its own is its owner's alone when replaced"
+      ("cd \"$2/races\"; echo old > listed; echo new > from; chmod 600 listed; python3 ../acl.py own listed; " ++ copy ++ "from listed; cat listed; python3 ../acl.py show listed") 0
+      "new\n600 0\n" ""
     -- What the new file holds here is its own mode and rights before the end of the input.
     expect "build: the new file is its owner's alone while it is written"
       ("cd \"$2/listed\"; { until [ -e early ]; do sleep 0.1; done; python3 ../acl.py show early; } | timeout 60 \"$3\" write-replacement early 600; cat early") 0 "600 0\n" ""

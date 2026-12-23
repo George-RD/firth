@@ -242,7 +242,7 @@ impl<I: std::io::Read, O: std::io::Write, E: std::io::Write> Host for RealHost<I
         let written = match self.stream_at(path) {
             Some(Stream::Out) => self.output.get_mut().write_all(contents),
             Some(Stream::Err) => self.error.write_all(contents),
-            None => replace_file(path, contents),
+            None => replace_file_again(path, contents),
         };
         match written {
             Ok(()) => Ok(true),
@@ -269,6 +269,19 @@ fn file_path(name: &[u8]) -> Option<&std::path::Path> {
     #[cfg(not(unix))]
     let name = core::str::from_utf8(name).ok()?;
     Some(std::path::Path::new(name))
+}
+
+/// `replace_file`, and again, a few times, when another process changed the old
+/// file meanwhile, so that the later write wins.
+fn replace_file_again(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+    let mut attempts = 10;
+    loop {
+        attempts -= 1;
+        match replace_file(path, contents) {
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && attempts > 0 => {}
+            result => return result,
+        }
+    }
 }
 
 /// Replaces the contents of the file at `path`, or creates it.
@@ -307,8 +320,8 @@ fn replace_file(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> 
     write_and_rename(target, old.as_ref(), contents)
 }
 
-/// Gives `target` these contents, and the mode of the file it replaces, by way
-/// of a temporary file, which is gone afterwards whatever happened.
+/// Gives `target` these contents, and the permissions of the file it replaces,
+/// less what would let others do more than before (`replaced`), by way of a temporary file, which is gone afterwards whatever happened.
 fn write_and_rename(
     target: &std::path::Path,
     old: Option<&std::fs::Metadata>,
@@ -321,10 +334,11 @@ fn write_and_rename(
         None => return Err(std::io::ErrorKind::IsADirectory.into()),
     };
     let (mut file, temporary) = temporary_file(directory, old.is_some())?;
-    // The final mode comes before the first byte.
+    // The final group, owner and mode come before the first byte.
     let written = old
-        .map_or(Ok(()), |old| keep_mode(&file, old))
+        .map_or(Ok(()), |old| keep_mode(&file, target, old))
         .and_then(|()| file.write_all(contents))
+        .and_then(|()| old.map_or(Ok(()), |old| unchanged(target, old)))
         .and_then(|()| std::fs::rename(&temporary, target));
     if written.is_err() {
         // The write has failed already; a leftover changes no named file.
@@ -333,30 +347,34 @@ fn write_and_rename(
     written
 }
 
-/// Gives a new file the mode of the one it replaces.
-fn keep_mode(file: &std::fs::File, old: &std::fs::Metadata) -> std::io::Result<()> {
-    let permissions = old.permissions();
-    #[cfg(unix)]
-    let permissions = {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let new = file.metadata()?;
-        std::fs::Permissions::from_mode(replaced_mode(
-            permissions.mode(),
-            (old.uid(), old.gid()) == (new.uid(), new.gid()),
-        ))
-    };
-    file.set_permissions(permissions)
+/// Gives a new file the permissions of the one at `target` that it replaces.
+#[cfg(unix)]
+fn keep_mode(
+    file: &std::fs::File,
+    target: &std::path::Path,
+    old: &std::fs::Metadata,
+) -> std::io::Result<()> {
+    replaced::keep_permissions(file, target, old, true).map(|_| ())
 }
 
-/// The mode a file takes over from the one it replaces. A set-user-ID or
-/// set-group-ID bit let everybody run the old file as its owner or group; on
-/// a file of another owner or group it would lend them someone else's rights.
-#[cfg(unix)]
-fn replaced_mode(old: u32, same_owner_and_group: bool) -> u32 {
-    if same_owner_and_group {
-        old
-    } else {
-        old & !0o6000
+#[cfg(not(unix))]
+fn keep_mode(
+    file: &std::fs::File,
+    _target: &std::path::Path,
+    old: &std::fs::Metadata,
+) -> std::io::Result<()> {
+    file.set_permissions(old.permissions())
+}
+
+/// Refuses to replace a file that has changed since `old` was seen: its owner
+/// may have taken a permission away that the new file still gives.
+fn unchanged(target: &std::path::Path, old: &std::fs::Metadata) -> std::io::Result<()> {
+    #[cfg(unix)]
+    return replaced::check_unchanged(target, old);
+    #[cfg(not(unix))]
+    {
+        let _ = (target, old);
+        Ok(())
     }
 }
 

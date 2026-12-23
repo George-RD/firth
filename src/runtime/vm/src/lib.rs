@@ -45,6 +45,10 @@ pub const MAX_INPUT_BYTES: usize = MAX_BYTES;
 /// operands it carries, so both refuse and only the stable code differs.
 const MAX_TRANSPORT_NESTING: usize = 3 * MAX_NESTING + 8 + MAX_VALUE_TYPE_NESTING + 2;
 
+#[cfg(all(feature = "std", unix))]
+#[doc(hidden)]
+pub mod replaced;
+
 include!("types.rs");
 include!("host.rs");
 include!("prim_key.rs");
