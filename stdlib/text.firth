@@ -178,7 +178,9 @@ vocab text {
 
   : missing-spaces
     (forall ρ; ρ t:Text width:Int -- ρ spaces:Text)
-    locals { t width } { " " width t prim text.len prim - repeat };
+    locals { t width }
+    { width t prim text.len prim >
+      [ " " width t prim text.len prim - repeat ] [ "" ] if };
 
   \ The letters `A` to `Z` in lower case. No other byte changes, so `É` stays.
   : lower
