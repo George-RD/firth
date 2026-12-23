@@ -36,7 +36,7 @@ open Firth.Elaborator.StackEffect
 def languageVersion : String := "0.1"
 
 /-- The `Gamma` version this adapter speaks. -/
-def gammaVersion : String := "0.14"
+def gammaVersion : String := "0.15"
 
 private def err (message : String) : Except String α := .error message
 
@@ -156,7 +156,7 @@ private def surfaceUsage : Firth.Interpreter.Usage → AUsage
   | .many => .many
   | .linear => .linear
 
-private def surfaceData (usage : AUsage) : Firth.Interpreter.DataType → AType
+def surfaceData (usage : AUsage) : Firth.Interpreter.DataType → AType
   | .int => .con "Int" [] usage
   | .bool => .con "Bool" [] usage
   | .unit => .con "Unit" [] usage
@@ -164,7 +164,9 @@ private def surfaceData (usage : AUsage) : Firth.Interpreter.DataType → AType
   | .seq element => .seq (surfaceData .many element) usage
   | .named name => .con name [] usage
 
-private def surfaceBase (usage : AUsage) : Firth.Interpreter.BaseType → AType
+/-- The checker's type for a base type of the kernel. A declared type has its
+canonical name, its arguments being part of it. -/
+def surfaceBase (usage : AUsage) : Firth.Interpreter.BaseType → AType
   | .data type => surfaceData usage type
   | .world => .con "World" [] usage
 
@@ -194,7 +196,7 @@ private def stackUsages : Firth.Interpreter.StackType → List Usage
 /-- The kernel primitive a surface primitive names, as `standardGamma` defines
 it. `surfacePrimitives` is the one table all hosts read. -/
 private def kernelSpec (name : String) : Option Firth.Interpreter.PrimitiveSpec :=
-  Firth.Interpreter.standardGamma.primitive (.ofSurface name)
+  (Firth.Interpreter.standardGamma []).primitive (.ofSurface name)
 
 /-- The row a kernel stack type sits on. -/
 private def stackRow : Firth.Interpreter.StackType → String
@@ -223,12 +225,14 @@ def gammaTyping : Env :=
 
 /-- `gammaTyping` for a kernel program, which may also name a key no source
 name stands for, by its spelling (`seq.at[Text]`). The compiler rechecks
-kernel programs with it, so it types every key of `standardGamma`. -/
-def kernelTyping : Env :=
+kernel programs with it, so it types every key of `standardGamma`, and a
+literal, at the types the program declares. -/
+def kernelTyping (decls : Firth.Interpreter.Decls) : Env :=
   { gammaTyping with
+    literal := literalTypeUnder decls
     primitive := fun name => (gammaTyping.primitive name).orElse fun _ =>
       ((Firth.Interpreter.PrimKey.parse name).bind
-        Firth.Interpreter.standardGamma.primitive).map specScheme }
+        (Firth.Interpreter.standardGamma decls).primitive).map specScheme }
 
 /-- A `find?` by key succeeds exactly when the key is listed. -/
 private theorem find?_key_isSome {β : Type} (table : List (String × β)) (name : String) :
@@ -239,7 +243,7 @@ private theorem find?_key_isSome {β : Type} (table : List (String × β)) (name
 /-- Every surface primitive's key has a `standardGamma` entry. -/
 private theorem surface_primitives_specified :
     ∀ entry ∈ Firth.Interpreter.surfacePrimitives,
-      (Firth.Interpreter.standardGamma.primitive entry.2).isSome = true := by
+      ((Firth.Interpreter.standardGamma []).primitive entry.2).isSome = true := by
   decide
 
 private theorem kernelSpec_isSome (name : String) :
@@ -287,7 +291,7 @@ mutual
     | .cons head tail => atomJson head :: atomsJson tail
 
   private def atomJson : Firth.Interpreter.Atom → String
-    | .lit value => obj [("kind", quote "lit"), ("value", (Firth.Agent.literalJson value).compress)]
+    | .lit value => obj [("kind", quote "lit"), ("value", (Firth.Agent.literalJson [] value).compress)]
     | .push value => obj [("kind", quote "push"), ("value", valueJson value)]
     | .quotation body => obj [("kind", quote "quotation"), ("body", programJson body)]
     | .dup => obj [("kind", quote "dup")]
@@ -304,7 +308,7 @@ mutual
     | .prim key => obj [("kind", quote "prim"), ("name", quote key.render)]
 
   private def valueJson : Firth.Interpreter.Value → String
-    | .literal value => obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson value).compress)]
+    | .literal value => obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson [] value).compress)]
     | .quotation body usage =>
         obj [("kind", quote "quotation"), ("body", programJson body),
              ("usage", quote (match usage with | .many => "many" | .linear => "linear"))]
@@ -328,11 +332,11 @@ private def usageJson : AUsage → Except String String
 
 mutual
 
-  /-- A type with a legacy name is written as a `base` type of that name
-  (`AType.legacyName?`), which is what the compile request carries for it. -/
+  /-- A type constructor is written as a `base` type with its canonical spelling,
+  which every word type has for it (`dec.declared-data` section 3). -/
   private partial def typeJson : AType → Except String String
     | type@(.con _ _ usage) => do
-        let some name := type.legacyName?
+        let some name := canonicalType type
           | err s!"no target type for {renderType type}"
         pure (obj [("kind", quote "base"), ("name", quote name), ("usage", ← usageJson usage)])
     | .quotation input output usage => do

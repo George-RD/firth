@@ -217,7 +217,7 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
     | none, some _ => pure (.arr #[])
     | none, none => fail s!"{label}: missing `stack` (or `world`, for a program that takes the World)"
   if !(stack matches .arr _) then fail s!"{label}.stack: expected an array, bottom to top"
-  if let .error error := Firth.Cli.Pipeline.initialValues stack [] s!"{label}.stack" then fail error
+  if let .error error := Firth.Cli.Pipeline.checkValues stack s!"{label}.stack" then fail error
   if let .error error := Firth.Cli.Pipeline.checkStartingCount stack s!"{label}.stack" then fail error
   let source ← match ← str s!"{label}.source" (member value "source"), defaultSource with
     | some path, _ => join dir path
@@ -248,7 +248,7 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
     | ["expect"] | ["expected_stack"] =>
         let values := (member value outcomes.head!).getD .null
         if !(values matches .arr _) then fail s!"{label}.{outcomes.head!}: expected an array, bottom to top"
-        if let .error error := Firth.Cli.Pipeline.initialValues values [] s!"{label}.{outcomes.head!}" then
+        if let .error error := Firth.Cli.Pipeline.checkValues values s!"{label}.{outcomes.head!}" then
           fail error
         pure (.stack values)
     | ["expect_trap"] =>

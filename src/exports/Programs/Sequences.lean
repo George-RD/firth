@@ -62,7 +62,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "98b6f4cb57fbd82cb8b7aef4025255ca9925a5ad1c3de92ad44bed9ef3acb1a5"
 
 /-- The erased word type the image records for `sum-from`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)"
 
 end «sum-from»
 
@@ -80,7 +80,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "f596758158828a459e4e181c5b0018d72f7ba43c7acaafd58b91028b6cd2af00"
 
 /-- The erased word type the image records for `sum`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many--ρ,v0:Int^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many--ρ,v0:Int^many)"
 
 end «sum»
 
@@ -122,7 +122,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "01da421cc356b07b66400ed191be772c75fe9c61b76bc3e6f1233700a2e1c091"
 
 /-- The erased word type the image records for `range-from`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Int^many,v2:Int^many--ρ,v0:SeqInt^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Int^many--ρ,v0:Seq(Int)^many)"
 
 end «range-from»
 
@@ -144,7 +144,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "648cb7b9ffb8a914c02ac9af08964c4e884a0dc4e6fac2d7392cc176e60a0a44"
 
 /-- The erased word type the image records for `range`. -/
-def erasedType : String := "(forallρ;ρ,v0:Int^many--ρ,v0:SeqInt^many)"
+def erasedType : String := "(forallρ;ρ,v0:Int^many--ρ,v0:Seq(Int)^many)"
 
 end «range»
 
@@ -199,7 +199,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "8027ccde87823947486ee6f01b4786428eca160184a2201ef6ad74b35614491f"
 
 /-- The erased word type the image records for `count-from`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqBool^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Bool)^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)"
 
 end «count-from»
 
@@ -217,7 +217,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "6e969eaaa75a3b3f4d96c12a1a8abc04600aed7ee8845c204ae7e2ae0f555d90"
 
 /-- The erased word type the image records for `count`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqBool^many--ρ,v0:Int^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Bool)^many--ρ,v0:Int^many)"
 
 end «count»
 
@@ -252,7 +252,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "4c150d09ceeb59d029eeb7116cd89f1b751177fd67cc2a09dd27242e7e621d79"
 
 /-- The erased word type the image records for `literal-mask`. -/
-def erasedType : String := "(forallρ;ρ--ρ,v0:SeqBool^many)"
+def erasedType : String := "(forallρ;ρ--ρ,v0:Seq(Bool)^many)"
 
 end «literal-mask»
 
@@ -269,7 +269,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "81cfad6861b084af0e1df352f01be976695eb5c8c5548398c997f4056a23d9d2"
 
 /-- The erased word type the image records for `third`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many--ρ,v0:Int^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many--ρ,v0:Int^many)"
 
 end «third»
 
@@ -285,7 +285,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "688471e6503c71775a5948edd7fc38abb1f12f47498ac864286e6a025ad636ba"
 
 /-- The erased word type the image records for `element`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Int^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Int^many)"
 
 end «element»
 
@@ -301,7 +301,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "5282662b3c4acd1019bb36f261be00bfc65f3d62dcb3096d8997fe32a6611d8d"
 
 /-- The erased word type the image records for `flag`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqBool^many,v1:Int^many--ρ,v0:Bool^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Bool)^many,v1:Int^many--ρ,v0:Bool^many)"
 
 end «flag»
 
@@ -318,7 +318,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "708b4da2cb2b913a150dcd2882c6bcc2c4fc33416333e0c91a29a4d89dfb94dd"
 
 /-- The erased word type the image records for `clear-flag`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqBool^many,v1:Int^many--ρ,v0:SeqBool^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Bool)^many,v1:Int^many--ρ,v0:Seq(Bool)^many)"
 
 end «clear-flag»
 

@@ -115,6 +115,9 @@ names the word. It also refuses an entry when:
   refused too, and so is one whose addition does not trap, under which a
   record could certify a result that overflows where the reference runner and
   the VM trap);
+- the word, or one it calls, uses a declared type: its body digest names the
+  type but does not cover the declaration, so the record would stay fresh when
+  the declaration changed (`dec.declared-data`);
 - the module's source file is gone, since its `.olean` may be stale.
 
 Coverage comes from the declared word alone: the record covers that word and

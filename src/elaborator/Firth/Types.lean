@@ -1,5 +1,6 @@
 import Firth.Data
 import elaborator.Firth.TypeSyntax
+import Firth.Data
 
 /-!
 # The checker's types
@@ -10,11 +11,9 @@ type, a type variable a word binds (`dec.generic-words`), or a type the
 checker has still to solve. They are built from the source's
 `TypeTree`s by `typeOfTree`.
 
-Two encodings keep the bytes other components see as they were when every
+One encoding keeps the bytes other components see as they were when every
 type was a name:
 
-- `AType.legacyName?` and `AType.ofLegacy` translate to and from the names
-  (`Int`, `Seq Int`) the compile request carries.
 - The `Repr` instances print a type that has a legacy name as the old
   constructor did, `Firth.Elaborator.StackEffect.AType.base "Seq Int" …`.
   The `lean_repr` field of a diagnostic envelope is this text, and S7
@@ -90,19 +89,13 @@ own, is `Seq` and the element's name, as the parser once wrote `Seq Int`.
 Any other type has none, and so does a constructor whose name has a space,
 which no source type has. The name leaves out the type's own usage, as the
 old names did (the usage was a separate field), so two types that have a
-legacy name share it only when they differ in nothing but that usage. -/
+legacy name share it only when they differ in nothing but that usage. Only
+`Repr` uses it. -/
 def legacyName? : AType → Option String
   | .con name [] _ => if name.contains ' ' then none else some name
   | .con "Seq" [.con element [] .many] _ =>
       if element.contains ' ' then none else some ("Seq " ++ element)
   | _ => none
-
-/-- The type a legacy name stands for, with `usage`: the inverse of
-`legacyName?`. -/
-def ofLegacy (name : String) (usage : AUsage) : AType :=
-  match name.splitOn " " with
-  | ["Seq", element] => .seq (.con element [] .many) usage
-  | _ => .con name [] usage
 
 /-- Whether the type is a constructor applied to its arguments, so what it is
 is known: not a type the checker has still to solve, nor a quotation, nor one
@@ -326,9 +319,9 @@ partial def dataType? : AType → Option Firth.Interpreter.DataType
       | name, args => if reservedTypeNames.contains name then none else some (.application name args)
   | _ => none
 
-/-- The spelling of a type in the name of an instance of a generic word
-(`dec.generic-words`): the kernel's, as in the key of a primitive (`Int`,
-`Seq(Int)`, and `@Request` or `@Pair(Int,Text)` for a declared type, with no
+/-- The spelling of a type in the name of an instance of a generic word and in a
+word type (`dec.generic-words`, `dec.declared-data`): the kernel's, as in the
+key of a primitive (`Int`, `Seq(Int)`, and `@Request` or `@Pair(Int,Text)` for a declared type, with no
 spaces), and `World`. The usage is not written: a type variable stands only for
 types with their own usage (`argumentFault`). `none` for a type that has no
 spelling: a quotation's, or one with a variable. -/

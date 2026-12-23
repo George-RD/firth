@@ -440,12 +440,11 @@ def parseStack (text : String) : CliM Json := do
 /-- Parses `--stack` and checks it against the entry's declared inputs. -/
 def startingStack (elaboration : Json) (entry : String) (text : String) : CliM (List Json) := do
   let json ← parseStack text
-  let values ← match initialValues json with
-    | .ok values => pure values
-    | .error error => stop exitUsage s!"--stack: {error}"
-  match validateInitialStack elaboration entry values with
+  if let .error error := checkValues json then stop exitUsage s!"--stack: {error}"
+  match startingValues elaboration entry json with
   | .ok values => pure values
-  | .error error => stop exitUsage error
+  -- A value of the wrong form, as `checkValues` reports one.
+  | .error error => stop exitUsage (if error.startsWith "initial stack: " then s!"--stack: {error}" else error)
 
 private def entryCheck (elaboration : Json) (entry : String) : Except String Unit :=
   let (words, generic) := sourceWords elaboration
@@ -533,7 +532,7 @@ def run (options : Options) : CliM UInt32 := do
   -- The starting stack's form is checked before the program is loaded, so a
   -- malformed one is a usage error whatever the program.
   let early ← parseStack (options.stack.getD "[]")
-  if let .error error := initialValues early then
+  if let .error error := checkValues early then
     stop exitUsage s!"--stack: {error}"
   if let .error error := checkStartingCount early "--stack" then stop exitUsage error
   let loaded ← tool (load file options.root options.stdlib)
@@ -569,6 +568,7 @@ def run (options : Options) : CliM UInt32 := do
   -- the number of steps. `--fuel` is its step limit.
   let observation ← tool (runVm vm (vmProductionRequest compiled stack fuel "run") "run")
   tool (expectProduction observation)
+  let decls ← tool (IO.ofExcept (declaredTypes elaboration))
   let finalStack := (member observation "stack").getD (.arr #[])
   if let .error error := validatePureWorld (Json.mkObj [("states", .arr #[])])
       ((member observation "world_observation").getD .null) s!"`{entry}`" then
@@ -577,7 +577,7 @@ def run (options : Options) : CliM UInt32 := do
   | some (.str "success") =>
       if holdsQuotation finalStack then
         stop exitToolFailure s!"`{entry}` finished, but its final stack holds a quotation, which has no JSON form: {plainStack finalStack}"
-      if let .error error := validatePortableStack finalStack "firth-vm" then
+      if let .error error := validatePortableStack finalStack "firth-vm" (decls := decls) then
         stop exitToolFailure error
       say (plainStack finalStack)
       return exitOk
@@ -588,7 +588,7 @@ def run (options : Options) : CliM UInt32 := do
       let stopped := if status == some (.str "limit") then "firth-vm limit" else "firth-vm trap"
       for (value, index) in ((asArray? finalStack).getD []).zipIdx do
         if !(member value "kind" == some (.str "quotation")) then
-          if let .error error := validatePortableStack (.arr #[value]) stopped then
+          if let .error error := validatePortableStack (.arr #[value]) stopped (decls := decls) then
             stop exitToolFailure (error.replace "stack[0]" s!"stack[{index}]")
       let trap := ((member observation "trap").bind asStr?).getD "?"
       let subcode := match (member observation "trap_subcode").bind asStr? with
@@ -661,11 +661,12 @@ private def uncheckedWrites (case : Cases.Case) (observed : Json) : String :=
         s!"; it left {", ".intercalate written}, which the case does not check (it has no expect_world)"
 
 /-- The executors' results compared with what the case expects. -/
-def judge (case : Cases.Case) (agreement : Agreement) : Outcome :=
+def judge (case : Cases.Case) (agreement : Agreement)
+    (decls : Interpreter.Decls := []) : Outcome :=
   match case.expect, agreement.trap with
   | .stack expected, none =>
       let observed := (asArray? agreement.stack).getD []
-      match initialValues expected (literalTypes observed) with
+      match initialValues expected (literalTypes decls observed) (decls := decls) with
       | .error error => .failed s!"the expected stack is not a portable stack: {error}"
       | .ok typed =>
           if typed == observed then .passed s!"{plainStack agreement.stack} (kernel cost {agreement.kernelCost}, trace {agreement.traceComparison})"
@@ -722,25 +723,26 @@ def runExecutors (vm : String) (compiled elaboration : Json) (case : Cases.Case)
       | .error error => some error
   if let some error := invalid then return .failed s!"invalid case: {error}"
   let stack ← if case.world.isSome then pure [] else
-    match initialValues case.stack >>= validateInitialStack elaboration case.entry with
+    match startingValues elaboration case.entry case.stack with
     | .ok stack => pure stack
     | .error error => return .failed s!"invalid case: {error}"
+  let decls ← IO.ofExcept (declaredTypes elaboration)
   let world := case.world.map Firth.Agent.worldJson
   let dictionary ← checkedDictionary elaboration
   let request := vmRequest compiled stack case.fuel "case" world
   if request.utf8ByteSize > maxRequestBytes then
     return .toolFailure s!"the request to the VM is {request.utf8ByteSize} bytes, and it reads at most {maxRequestBytes}: the program and the case's input together are too large"
   let vmObservation ← runVm vm request "case"
-  expectRun "vm-run" vmObservation world.isSome
+  expectRun "vm-run" vmObservation world.isSome decls
   let target ← runTarget request "case"
-  expectRun "target-run" target world.isSome
-  let reference ← runReference dictionary case.entry stack case.fuel "case" world
-  expectRun "reference-run" reference world.isSome
-  match classify vmObservation target reference case.name case.fuel world.isSome with
+  expectRun "target-run" target world.isSome decls
+  let reference ← runReference dictionary case.entry stack case.fuel "case" world decls
+  expectRun "reference-run" reference world.isSome decls
+  match classify vmObservation target reference case.name case.fuel world.isSome decls with
   | .unsupported reason => return .toolFailure reason
   | .disagreed reason => return .disagreed reason vmObservation target reference
   | .exhausted reason => return .failed reason
-  | .agreed agreement => return judge case agreement
+  | .agreed agreement => return judge case agreement decls
 
 /-- Runs a step, an exception of it becoming its message. -/
 private def attempt {α : Type} (step : IO α) : StateT Cache IO (Except String α) := do

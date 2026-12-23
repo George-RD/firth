@@ -240,15 +240,24 @@ def checkedDictionary (elaboration : Json) : IO Json := do
       ("proof_state", .str "available"), ("program", program)])]
   pure (Json.mkObj entries)
 
+/-- The member `types` of an elaboration, to copy into a request: none for a
+program that declares nothing. -/
+private def typesMember (elaboration : Json) : List (String × Json) :=
+  ((member elaboration "types").map (("types", ·))).toList
+
+/-- The types an elaboration's program declares. -/
+def declaredTypes (elaboration : Json) : Except String Interpreter.Decls :=
+  Firth.Agent.decodeTypesOf "elaborate" (member elaboration "types")
+
 /-- The `firth.compile.v1` response for an accepted elaboration: `status` is
 `success` (with `target_program`) or `failure` (with `compile_error`). Every
 word is compiled whatever the entry; the entry only selects the image's. -/
 def compile (loaded : Loaded) (elaboration : Json) (entry requestId : String) : IO Json := do
-  let request := Json.mkObj [("request_id", .str requestId), ("entry", .str entry),
+  let request := Json.mkObj (typesMember elaboration ++ [("request_id", .str requestId), ("entry", .str entry),
     ("checked_words", (member elaboration "checked_words").getD .null),
     ("erased_word_types", (member elaboration "erased_word_types").getD .null),
     ("gamma_version", .str gammaVersion), ("target_version", .str targetVersion),
-    ("source", Json.mkObj (sourceMembers loaded ++ [("language_version", .str languageVersion)]))]
+    ("source", Json.mkObj (sourceMembers loaded ++ [("language_version", .str languageVersion)]))])
   let response ← runAdapter "compile" requestId (Firth.Compiler.Compile.runRequest request.compress)
   match member response "status" with
   | some (.str "success") =>
@@ -259,8 +268,8 @@ def compile (loaded : Loaded) (elaboration : Json) (entry requestId : String) : 
   | _ => toolError s!"compile: unexpected status in {response.compress}"
 
 /-- A data value on a portable stack. -/
-private def portable (value : Interpreter.Literal) : Json :=
-  Json.mkObj [("kind", .str "literal"), ("literal", Firth.Agent.literalJson value)]
+private def portable (decls : Interpreter.Decls) (value : Interpreter.Literal) : Json :=
+  Json.mkObj [("kind", .str "literal"), ("literal", Firth.Agent.literalJson decls value)]
 
 /-- The most values a starting stack may hold: the VM refuses more than 4096
 initial values before the run (`target-spec.md`, its 4096-value limit) and
@@ -280,38 +289,57 @@ private def useValues : String :=
   "use booleans, signed 64-bit integers, strings, {\"bytes\": [...]} with bytes " ++
     "from 0 to 255, null, or arrays of values of one of those types or of arrays"
 
+/-- Whether a value a person wrote holds an object that is not the bytes of a
+text. Only a value of a declared type does, and one with the field `bytes` may
+look like a text. -/
+private partial def holdsNode : Json → Bool
+  | .arr items => items.any holdsNode
+  | .obj members => match members.toList with
+      | [("bytes", .arr items)] => !items.all fun item => (item.getNat?.toOption.any (· < 256))
+      | _ => true
+  | _ => false
+
 /-- Port of `initial_values`: plain JSON values as portable literals
 (`Firth.Agent.readPlainData`). An array is a sequence of values of one type,
 sequences among them; one with no item takes the type at its position in
 `types`, and holds integers when there is none. `null` is `Unit`. A string, or
 `{"bytes": [...]}` with bytes from 0 to 255, is a `Text`, written in its one
 portable form (`Firth.Agent.textJson`): a string when the bytes are UTF-8.
+Any other object is a value of the declared type at its position.
 The JSON text must already have passed `rejectDuplicateMembers`, which
 refuses a lone surrogate escape (Lean's own reader would make it U+FFFD). -/
 def initialValues (values : Json) (types : List (Option Interpreter.DataType) := [])
-    (label := "initial stack") : Except String (List Json) := do
+    (label := "initial stack") (decls : Interpreter.Decls := []) : Except String (List Json) := do
   let some items := asArray? values | .error s!"{label}: expected a JSON array"
   -- Arrays, so that a long stack is not copied once per value.
   let types := types.toArray
   let mut encoded : Array Json := #[]
   for (value, index) in items.zipIdx do
-    match Firth.Agent.readPlainData label value (types[index]?.join) with
-    | .ok literal => encoded := encoded.push (portable literal)
-    | .error _ => .error s!"{label}: {useValues}"
+    let type := types[index]?.join
+    match Firth.Agent.readPlainData decls label value type with
+    | .ok literal => encoded := encoded.push (portable decls literal)
+    | .error error =>
+        -- What a value of a declared type must be is in the error.
+        if type.any (·.namesType) then .error error else .error s!"{label}: {useValues}"
   pure encoded.toList
 
-/-- The data value an encoded stack holds at one position. -/
-private def dataAt (value : Json) : Option Interpreter.Literal :=
-  (member value "literal").bind fun literal => (Firth.Agent.decodeLiteral "" literal).toOption
+/-- Refuses values that no program can take, before the program is known. A
+value of a declared type is left to `startingValues`. -/
+def checkValues (values : Json) (label := "initial stack") : Except String Unit := do
+  let some items := asArray? values | .error s!"{label}: expected a JSON array"
+  let _ ← initialValues (.arr (items.filter (!holdsNode ·)).toArray) [] label
 
 /-- The data type at each position of an encoded stack (`literal_types`). -/
-def literalTypes (stack : List Json) : List (Option Interpreter.DataType) :=
-  stack.map fun value => (dataAt value).map (·.dataType)
+def literalTypes (decls : Interpreter.Decls) (stack : List Json) : List (Option Interpreter.DataType) :=
+  stack.map fun value => do
+    let literal ← member value "literal"
+    (·.dataType) <$> (Firth.Agent.decodeLiteral decls "" literal).toOption
 
 /-- A boundary item as a stack effect writes its type (`firth_type`). -/
 def firthType (item : Json) : String :=
   match member item "kind", (member item "name").bind asStr? with
   | some (.str "base"), some name =>
+      let name := ((Interpreter.DataType.parse name).map Firth.Agent.sourceDataName).getD name
       match member item "usage" with
       | some (.str "many") => name
       | some usage => name ++ "^" ++ ((asStr? usage).getD (canonical usage))
@@ -322,32 +350,33 @@ def firthType (item : Json) : String :=
 private def base (name : String) : Json :=
   Json.mkObj [("kind", .str "base"), ("name", .str name), ("usage", .str "many")]
 
-/-- Port of `validate_initial_stack`: the inputs against the entry word's
-erased input boundary. Returns the stack with each array that has no item to
-say its type read at the type the entry declares there. -/
-def validateInitialStack (elaboration : Json) (entry : String) (stack : List Json) :
+/-- Port of `initial_values` and `validate_initial_stack`: the values a person
+wrote as the entry word's starting stack, each read at the type the entry's
+erased input declares there. -/
+def startingValues (elaboration : Json) (entry : String) (values : Json) :
     Except String (List Json) := do
   let types := (((member elaboration "erased_word_types").bind asArray?).getD []).filter
     fun item => member item "word" == some (.str entry)
   let [declared] := types | .error s!"entry {entry}: missing or ambiguous checked type"
+  let decls ← declaredTypes elaboration
   let boundary := ((member declared "type").bind (member · "input")).getD .null
   let items := ((member boundary "items").bind asArray?).getD []
+  let types := items.map fun item => match member item "name", member item "usage" with
+    | some (.str name), some (.str "many") => Interpreter.DataType.parse name
+    | _, _ => none
+  let count := ((asArray? values).getD []).length
+  -- The declared items are at the top; anything below them is of any type.
+  let below := List.replicate (count - items.length) none
+  let stack ← initialValues values (if count < items.length then [] else below ++ types) (decls := decls)
   let closed := member boundary "row" == some .null
-  if stack.length < items.length || (closed && stack.length != items.length) then
+  if count < items.length || (closed && count != items.length) then
     .error s!"entry {entry}: initial stack does not match its declared input count"
-  let start := stack.length - items.length
-  let mut result : Array Json := (stack.take start).toArray
-  for (expected, value) in items.zip (stack.drop start) do
-    let some given := dataAt value | .error s!"entry {entry}: a starting value is no data value"
-    -- The entry's own type decides what an array with no item holds.
-    let declared := match member expected "name", member expected "usage" with
-      | some (.str name), some (.str "many") => Firth.Agent.parseSourceDataName name
-      | _, _ => none
-    let read := (Firth.Agent.readPlainData "" (Firth.Agent.dataJson given) declared).toOption.getD given
-    if some read.dataType != declared then
-      .error s!"entry {entry}: initial stack type mismatch; the input is declared as `{firthType expected}`, but the case gives `{Firth.Agent.sourceDataName given.dataType}`"
-    result := result.push (portable read)
-  pure result.toList
+  for ((expected, type), given) in
+      (items.zip types).zip ((literalTypes decls stack).drop below.length) do
+    let some given := given | .error s!"entry {entry}: a starting value is no data value"
+    if some given != type then
+      .error s!"entry {entry}: initial stack type mismatch; the input is declared as `{firthType expected}`, but the case gives `{Firth.Agent.sourceDataName given}`"
+  pure stack
 
 /-- Makes a fresh directory, mode 0700, under `$TMPDIR` (else `$TMP`, else
 `$TEMP`, else `/tmp`) with `mktemp -d`, which creates it atomically.
@@ -810,14 +839,15 @@ the `world` on its starting stack, and shows its state on the final one; the
 answer returned here has the marker there, as the other executors' do, since
 the state is in `world_observation` too. -/
 def runReference (dictionary : Json) (entry : String) (stack : List Json) (fuel : Nat)
-    (requestId : String) (world : Option Json := none) : IO Json := do
+    (requestId : String) (world : Option Json := none) (decls : Interpreter.Decls := []) :
+    IO Json := do
   let marker := Json.mkObj [("kind", .str "world")]
   let stack := (world.map (marker.setObjVal! "state" ·)).toList ++ stack
   let some word := member dictionary entry | toolError s!"entry: unknown checked word {entry}"
   let kernel := word.setObjVal! "gamma_version" (.str gammaVersion)
-  let request := Json.mkObj [("request_id", .str requestId), ("checked_kernel", kernel),
+  let request := Json.mkObj (Firth.Agent.typesMember decls ++ [("request_id", .str requestId), ("checked_kernel", kernel),
     ("initial_stack", .arr stack.toArray), ("dictionary", dictionary),
-    ("gamma_version", .str gammaVersion), ("fuel", (fuel : Json))]
+    ("gamma_version", .str gammaVersion), ("fuel", (fuel : Json))])
   let observation ← runAdapter "reference-run" requestId (Firth.ReferenceRun.runRequest request.compress)
   match (member observation "stack").bind asArray? with
   | some items =>
@@ -943,7 +973,8 @@ def writeProgramFile (path : System.FilePath) (found : Output) (bytes : ByteArra
 /-- The status every executor must answer with: a run finished or trapped,
 with a `stack` array, `trap` null on success and a fault name on a trap, and
 the other members the comparison reads. -/
-def expectRun (label : String) (observation : Json) (worlds : Bool := false) : IO Unit := do
+def expectRun (label : String) (observation : Json) (worlds : Bool := false)
+    (decls : Interpreter.Decls := []) : IO Unit := do
   match member observation "status" with
   | some (.str "success") | some (.str "trap") => pure ()
   | some (.str "unsupported") => if label == "target-run" then return else
@@ -953,7 +984,7 @@ def expectRun (label : String) (observation : Json) (worlds : Bool := false) : I
     toolError s!"{label}: the answer has no `stack` array"
   -- A malformed value on the final stack is a tool failure, not a
   -- disagreement; a quotation is left for the comparison.
-  if let .error error := validateTerminalStack ((member observation "stack").getD .null) label worlds then
+  if let .error error := validateTerminalStack ((member observation "stack").getD .null) label worlds decls then
     toolError error
   match member observation "status", member observation "trap" with
   | some (.str "success"), some .null => pure ()

@@ -1,8 +1,7 @@
 // A seeded differential fuzzer: type-directed programs that mostly run
 // (recursion in tail, non-tail, `call` and `dip` forms, captures read
-// once or twice, `quote` and `compose` closures, `if`, World, sequences and
-// texts copied and then written to), compared
-// on both executors. Adapted from a reviewer's fuzzer for PR #266. The
+// once or twice, `quote` and `compose` closures, `if`, World, sequences, texts
+// and nodes copied and then written to), compared on both executors. Adapted from a reviewer's fuzzer for PR #266. The
 // seeds and the case count are fixed, so a run is deterministic and
 // depends on no clock.
 //
@@ -53,6 +52,8 @@ enum T {
     Z,
     /// A `Seq Text`.
     U,
+    /// A `Tree` of `node_types`, in its second case.
+    N,
     Q,
     W,
     X,
@@ -105,6 +106,7 @@ fn write_to(kind: T) -> Option<Vec<Instruction>> {
             let other = ins(Op::PushLiteral, Some(Operand::Literal(text(b"!"))));
             Some(vec![other, p_("text.concat")])
         }
+        T::N => Some(vec![i_(66), p_("node.put[Tree,1,0]")]),
         _ => None,
     }
 }
@@ -403,11 +405,12 @@ impl Gen {
     // A sequence or a text, of one to three elements.
     fn shareable(&mut self) -> (T, Value) {
         let length = 1 + self.rng.below(3) as usize;
-        match self.rng.below(5) {
+        match self.rng.below(6) {
             0 => (T::S, seq_int(&vec![65; length])),
-            1 => (T::L, seq_bool(&vec![true; length])),
-            2 => (T::Z, rows(&vec![&[65, 66][..]; length])),
-            3 => (T::U, seq_text(&vec![&b"a"[..]; length])),
+            1 => (T::N, many(65, vec![leaf(); length])),
+            2 => (T::L, seq_bool(&vec![true; length])),
+            3 => (T::Z, rows(&vec![&[65, 66][..]; length])),
+            4 => (T::U, seq_text(&vec![&b"a"[..]; length])),
             _ => (T::Y, text(&vec![b'a'; length])),
         }
     }
@@ -418,7 +421,7 @@ impl Gen {
         let held = st
             .iter()
             .rev()
-            .position(|t| matches!(t, T::S | T::L | T::Y | T::Z | T::U));
+            .position(|t| matches!(t, T::S | T::L | T::Y | T::Z | T::U | T::N));
         let kind = match held {
             Some(depth) if self.rng.chance(70) => {
                 code.push(ins(Op::Pick, Some(Operand::Depth(depth as u64))));
@@ -446,6 +449,7 @@ impl Gen {
         // Not joined to themselves: `WriteThrough(Literals)` would then double a
         // literal at every turn of a loop.
         let item = |value| ins(Op::PushLiteral, Some(Operand::Literal(value)));
+        let kids = |count| seq_of(named("Tree"), vec![leaf(); count]);
         let (operands, name, result) = match (kind, self.rng.below(9)) {
             (T::S, 0 | 1) => (vec![index, i_(66)], "seq.set[Int]", T::S),
             (T::S, 2 | 3) => (vec![i_(67)], "seq.push[Int]", T::S),
@@ -472,6 +476,25 @@ impl Gen {
             (T::U, 2) => (vec![item(seq_text(&[b"d"]))], "seq.concat[Text]", T::U),
             (T::U, 3) => (vec![], "seq.len[Text]", T::I),
             (T::U, _) => (vec![index], "seq.at[Text]", T::Y),
+            (T::N, 0 | 1) => (vec![i_(67)], "node.put[Tree,1,0]", T::N),
+            (T::N, 2) => (vec![item(kids(2))], "node.put[Tree,1,1]", T::N),
+            // The children, which the tree holds, are taken out, written to
+            // and put back in it.
+            (T::N, 3 | 4) => (
+                vec![
+                    o_(Op::Dup),
+                    p_("node.get[Tree,1,1]"),
+                    item(leaf()),
+                    p_("seq.push[@Tree]"),
+                ],
+                "node.put[Tree,1,1]",
+                T::N,
+            ),
+            (T::N, 5) => (vec![], "node.get[Tree,1,0]", T::I),
+            (T::N, 6) => (vec![], "node.case[Tree]", T::I),
+            // Another case, which faults.
+            (T::N, 7) if index == i_(2) => (vec![], "node.get[Tree,2,1]", T::X),
+            (T::N, _) => (vec![o_(Op::Dup)], "eq[@Tree]", T::B),
             (T::L, 0..=2) => (vec![index, b_(false)], "seq.set[Bool]", T::L),
             (T::L, 3 | 4) => (vec![b_(false)], "seq.push[Bool]", T::L),
             (T::L, 5) => (vec![index], "seq.at[Bool]", T::B),
@@ -693,11 +716,12 @@ fn fuzz_structured(seed: u64, cases: u64, mutant: Option<ProductionMutant>) -> (
         if nested {
             main.insert(0, o_(Op::Call));
         }
-        let image = fixture_image(vec![
+        let words = vec![
             fixture_word("a", a),
             fixture_word("b", b),
             fixture_word("main", main),
-        ]);
+        ];
+        let image = seal_image_with_types(1, node_types(), words);
         let fuel = [5_u64, 50, 500, 2000][g.rng.below(4) as usize];
         let conformance = conformance_diagnostic_entry(
             &image,

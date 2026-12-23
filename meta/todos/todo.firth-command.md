@@ -72,9 +72,7 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   has no expected stack). Exact text is tested for a type error, a name
   error, a lexical error, a warning, a duplicate definition, a source
   refinement and a `dup` of a linear value. Not met: a compiler refusal has
-  no line, column, caret or hint (`todo.compile-error-location`), and
-  `firth.elaboration.unsupported-literal` has no message
-  (`todo.unsupported-literal-message`). `--json` prints the same content as
+  no line, column, caret or hint (`todo.compile-error-location`). `--json` prints the same content as
   the checker's (or compiler's) JSON, compact on stdout, and exits 65 on a
   refusal; `firth_run.py check` has no such mode and prints a Python repr in
   one `error` string. This does not close `todo.checker-cli-text-output`:
@@ -224,5 +222,5 @@ by hand) and `firth test examples/programs/cases.json` unless named.
 - Open: what `firth build` does not guard when it replaces a file
   (`todo.build-output-leftovers`).
 - Gaps found: `todo.reference-trace-residual-program`,
-  `todo.compile-error-location`, `todo.unsupported-literal-message`, and
+  `todo.compile-error-location` and
   `todo.checker-scaling` (checking time on very large inputs).

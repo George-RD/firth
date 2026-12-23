@@ -187,11 +187,11 @@ fn canonical_word_type_parser_accepts_and_rejects_structural_forms() {
         "(forallρ;ρ--ρ)",
         "(forallρ,σ;ρ--σ)",
         "(forallρ;ρ--ρ,x:Int^many)",
-        "(forallρ;ρ--ρ,x:Bytes^linear)",
+        "(forallρ;ρ--ρ,x:Text^linear)",
         "(forallρ;ρ--q:[ρ--ρ]^many)",
         "(forallρ,σ;ρ--q:[ρ--x:[ρ--σ]^linear]^many)",
     ] {
-        assert!(is_canonical_word_type(valid), "{valid}");
+        assert!(is_canonical_word_type(valid, &NO_TYPES), "{valid}");
     }
     for invalid in [
         "--",
@@ -211,7 +211,7 @@ fn canonical_word_type_parser_accepts_and_rejects_structural_forms() {
         "(forallρ;ρ--q:[ρ--ρ]^many)trailing",
         "(forallρ;ρ--q:[ρ--ρ]^many,)",
     ] {
-        assert!(!is_canonical_word_type(invalid), "{invalid}");
+        assert!(!is_canonical_word_type(invalid, &NO_TYPES), "{invalid}");
     }
 }
 
@@ -236,13 +236,15 @@ fn quotation_word_type_nesting_is_bounded() {
     for _ in 0..MAX_WORD_TYPE_NESTING {
         value = alloc::format!("[ρ--q:{value}]^many");
     }
-    assert!(is_canonical_word_type(&alloc::format!(
-        "(forallρ;ρ--q:{value})"
-    )));
+    assert!(is_canonical_word_type(
+        &alloc::format!("(forallρ;ρ--q:{value})"),
+        &NO_TYPES
+    ));
     value = alloc::format!("[ρ--q:{value}]^many");
-    assert!(!is_canonical_word_type(&alloc::format!(
-        "(forallρ;ρ--q:{value})"
-    )));
+    assert!(!is_canonical_word_type(
+        &alloc::format!("(forallρ;ρ--q:{value})"),
+        &NO_TYPES
+    ));
 }
 
 #[test]
@@ -272,7 +274,7 @@ fn row_names_follow_target_scalar_grammar() {
         "(forall@;@--@)",
         "(forall😀;😀--😀)",
     ] {
-        assert!(is_canonical_word_type(valid), "{valid}");
+        assert!(is_canonical_word_type(valid, &NO_TYPES), "{valid}");
     }
     for invalid in [
         "(forall;--)",
@@ -281,7 +283,7 @@ fn row_names_follow_target_scalar_grammar() {
         "(forall ;--)",
         "(forall\u{2003};--)",
     ] {
-        assert!(!is_canonical_word_type(invalid), "{invalid}");
+        assert!(!is_canonical_word_type(invalid, &NO_TYPES), "{invalid}");
     }
 }
 

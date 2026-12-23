@@ -107,6 +107,7 @@ def compile_program(name: str, source: Path, entry: str,
         [str(gate.LEAN_BIN / "firthCompile")],
         {"request_id": name, "entry": entry, "checked_words": elaboration["checked_words"],
          "erased_word_types": elaboration["erased_word_types"],
+         **gate.declared_types(elaboration),
          "gamma_version": gate.GAMMA_VERSION, "target_version": gate.TARGET_VERSION,
          "source": {**envelope, "language_version": gate.LANGUAGE_VERSION}},
         scratch, f"{name} compile")

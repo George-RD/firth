@@ -124,17 +124,17 @@ theorem mapM_except_ok {α β ε : Type} {f : α → Except ε β} :
           subst h
           exact .cons hy (mapM_except_ok hys)
 
-theorem prepareWord_ok {mapping : List (String × String)} {word : CheckedWord}
+theorem prepareWord_ok {decls : Firth.Interpreter.Decls} {mapping : List (String × String)} {word : CheckedWord}
     {prepared : CheckedWord × String × List Target.Instruction}
-    (h : prepareWord mapping word = .ok prepared) :
+    (h : prepareWord decls mapping word = .ok prepared) :
     prepared.1 = word ∧
-      lowerProgram { word := word.name, words := mapping } word.program = .ok prepared.2.2 := by
+      lowerProgram { word := word.name, words := mapping, decls } word.program = .ok prepared.2.2 := by
   unfold prepareWord at h
-  cases hc : lowerProgram { word := word.name, words := mapping } word.program with
+  cases hc : lowerProgram { word := word.name, words := mapping, decls } word.program with
   | error e => simp [hc, bind, Except.bind] at h
   | ok code =>
       cases hw : Target.wellFormedCode code <;> cases hb : Target.boundViolation code <;>
-        cases hr : WordType.render word.scheme <;>
+        cases hr : WordType.render word.scheme decls <;>
         simp_all [bind, Except.bind, pure, Except.pure]
       all_goals (subst h; exact ⟨rfl, rfl⟩)
 
@@ -151,14 +151,14 @@ theorem wordEntry_ok {mapping : List (String × String)}
       subst h
       exact ⟨rfl, found.1, by simp⟩
 
-theorem entries_of_prepared {mapping : List (String × String)} :
+theorem entries_of_prepared {decls : Firth.Interpreter.Decls} {mapping : List (String × String)} :
     ∀ {words : List CheckedWord} {prepared : List (CheckedWord × String × List Target.Instruction)}
       {entries : List Target.WordEntry},
-      ListRel (fun word p => prepareWord mapping word = .ok p) words prepared →
+      ListRel (fun word p => prepareWord decls mapping word = .ok p) words prepared →
       ListRel (fun p entry => wordEntry mapping p = .ok entry) prepared entries →
       ListRel (fun word entry =>
         mapping.find? (fun e => e.1 == word.name) = some (word.name, entry.name) ∧
-        lowerProgram { word := word.name, words := mapping } word.program = .ok entry.code)
+        lowerProgram { word := word.name, words := mapping, decls } word.program = .ok entry.code)
         words entries
   | _, _, _, .nil, .nil => .nil
   | _, _, _, .cons hw hp, .cons he hrest => by
@@ -175,12 +175,12 @@ theorem entries_of_prepared {mapping : List (String × String)} :
 /-- Every emitted entry is one source word, in order, lowered by
 `lowerProgram` under the dictionary's name map and published under the target
 name that map gives it. -/
-theorem compileWords_ok {words : List CheckedWord} {entries : List Target.WordEntry}
-    (h : compileWords words = .ok entries) :
+theorem compileWords_ok {decls : Firth.Interpreter.Decls} {words : List CheckedWord} {entries : List Target.WordEntry}
+    (h : compileWords words decls = .ok entries) :
     ∃ mapping, nameMap words = .ok mapping ∧
       ListRel (fun word entry =>
         mapping.find? (fun e => e.1 == word.name) = some (word.name, entry.name) ∧
-        lowerProgram { word := word.name, words := mapping } word.program = .ok entry.code)
+        lowerProgram { word := word.name, words := mapping, decls } word.program = .ok entry.code)
         words entries := by
   simp only [compileWords, bind, Except.bind] at h
   split at h

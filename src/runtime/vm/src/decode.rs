@@ -1,13 +1,13 @@
-fn decode_word(reader: &mut Reader<'_>) -> Result<WordEntry, VmError> {
+fn decode_word(reader: &mut Reader<'_>, types: &Declarations) -> Result<WordEntry, VmError> {
     let name = reader.string()?;
     if !is_canonical_identifier(name.as_bytes()) {
         return Err(VmError::InvalidIdentifier);
     }
     let erased_word_type = reader.string()?;
-    if !is_canonical_word_type(&erased_word_type) {
+    if !is_canonical_word_type(&erased_word_type, types) {
         return Err(VmError::InvalidWordType);
     }
-    let code = decode_code(reader, 0)?;
+    let code = decode_code(reader, types, 0)?;
     let body_digest = reader.digest()?;
     let kernel_evidence_digest = reader.digest()?;
     let refinement_evidence_digest = reader.digest()?;
@@ -29,28 +29,36 @@ fn decode_word(reader: &mut Reader<'_>) -> Result<WordEntry, VmError> {
     })
 }
 
-fn decode_code(reader: &mut Reader<'_>, depth: usize) -> Result<Vec<Instruction>, VmError> {
+fn decode_code(
+    reader: &mut Reader<'_>,
+    types: &Declarations,
+    depth: usize,
+) -> Result<Vec<Instruction>, VmError> {
     if depth > MAX_NESTING {
         return Err(VmError::NestingLimit);
     }
     let count = reader.count()?;
     let mut code = Vec::with_capacity(count);
     for _ in 0..count {
-        code.push(decode_instruction(reader, depth)?);
+        code.push(decode_instruction(reader, types, depth)?);
     }
     Ok(code)
 }
 
-fn decode_instruction(reader: &mut Reader<'_>, depth: usize) -> Result<Instruction, VmError> {
+fn decode_instruction(
+    reader: &mut Reader<'_>,
+    types: &Declarations,
+    depth: usize,
+) -> Result<Instruction, VmError> {
     let opcode = reader.byte()?;
     let (op, operand) = match opcode {
         0 => (
             Op::PushLiteral,
-            Some(Operand::Literal(decode_literal(reader)?)),
+            Some(Operand::Literal(decode_literal(reader, types)?)),
         ),
         1 => (
             Op::PushQuote,
-            Some(Operand::Quote(decode_quotation(reader, depth + 1)?)),
+            Some(Operand::Quote(decode_quotation(reader, types, depth + 1)?)),
         ),
         2 => (Op::PushCapture, Some(Operand::Capture(reader.unsigned()?))),
         3 => (Op::Dup, None),
@@ -79,8 +87,12 @@ fn decode_instruction(reader: &mut Reader<'_>, depth: usize) -> Result<Instructi
     Ok(Instruction { op, operand })
 }
 
-fn decode_quotation(reader: &mut Reader<'_>, depth: usize) -> Result<Quotation, VmError> {
-    let code = decode_code(reader, depth)?;
+fn decode_quotation(
+    reader: &mut Reader<'_>,
+    types: &Declarations,
+    depth: usize,
+) -> Result<Quotation, VmError> {
+    let code = decode_code(reader, types, depth)?;
     let capture_count = reader.count()?;
     let bitmap_bytes = reader.count_for(capture_count.div_ceil(8))?;
     let mut consumed = Vec::with_capacity(capture_count);
@@ -101,7 +113,7 @@ fn decode_quotation(reader: &mut Reader<'_>, depth: usize) -> Result<Quotation, 
     }
     let mut captures = Vec::with_capacity(capture_count);
     for _ in 0..capture_count {
-        captures.push(decode_value(reader, depth)?);
+        captures.push(decode_value(reader, types, depth)?);
     }
     validate_capture_indices(&code, capture_count as u64)?;
     Ok(Quotation {
@@ -139,28 +151,36 @@ fn validate_capture_value_indices(value: &Value) -> Result<(), VmError> {
     Ok(())
 }
 
-fn decode_value(reader: &mut Reader<'_>, depth: usize) -> Result<Value, VmError> {
+fn decode_value(
+    reader: &mut Reader<'_>,
+    types: &Declarations,
+    depth: usize,
+) -> Result<Value, VmError> {
     match reader.byte()? {
         0 => Ok(Value::Int(reader.signed()?)),
         1 => read_bool(reader).map(Value::Bool),
         2 => Ok(Value::Bytes(reader.bytes()?.to_vec())),
-        3 => Ok(Value::Quotation(decode_quotation(reader, depth + 1)?)),
+        3 => Ok(Value::Quotation(decode_quotation(
+            reader,
+            types,
+            depth + 1,
+        )?)),
         4 => Ok(Value::PrimitiveValue {
             tag: reader.unsigned()?,
             bytes: reader.bytes()?.to_vec(),
         }),
         5 => Ok(Value::World),
-        6 => read_typed_data(reader),
+        6 => read_typed_data(reader, types),
         tag => Err(VmError::InvalidValueTag(tag)),
     }
 }
 
-fn decode_literal(reader: &mut Reader<'_>) -> Result<Value, VmError> {
+fn decode_literal(reader: &mut Reader<'_>, types: &Declarations) -> Result<Value, VmError> {
     match reader.byte()? {
         0 => Ok(Value::Int(reader.signed()?)),
         1 => read_bool(reader).map(Value::Bool),
         2 => Ok(Value::Bytes(reader.bytes()?.to_vec())),
-        6 => read_typed_data(reader),
+        6 => read_typed_data(reader, types),
         3 | 4 => Err(VmError::InvalidLiteralEncoding),
         tag => Err(VmError::InvalidValueTag(tag)),
     }
@@ -230,7 +250,7 @@ fn execute_report_resolved(
     if registry.version != image.gamma_version {
         return Err(VmError::UnsupportedGamma(registry.version));
     }
-    validate_initial_stack(&initial_stack)?;
+    validate_initial_stack(&initial_stack, &image.types)?;
     if initial_stack.iter().any(value_contains_world) {
         return Err(VmError::WorldValue);
     }
@@ -374,7 +394,7 @@ fn conformance_diagnostic_entry(
         return refused_trap(VmError::UnknownWord(String::from(entry)));
     };
     let (_, word) = resolved.parts();
-    if let Err(error) = validate_initial_stack(&initial_stack) {
+    if let Err(error) = validate_initial_stack(&initial_stack, &image.types) {
         return refused_trap(error);
     }
     let mut no_world = ScriptedHost::default();

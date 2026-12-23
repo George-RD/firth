@@ -149,8 +149,8 @@ def main() -> int:
         gamma = data.get("gamma")
         if not isinstance(gamma, dict):
             fail("gamma: expected a table")
-        if gamma.get("version") != "0.14" or gamma.get("portable") is not True:
-            fail("gamma: expected portable version 0.14")
+        if gamma.get("version") != "0.15" or gamma.get("portable") is not True:
+            fail("gamma: expected portable version 0.15")
         if gamma.get("primitives") != ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not", "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set", "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set", "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes", "text.from-bytes", "io.read-line", "io.read-all", "io.write-out", "io.write-err", "io.arg-count", "io.arg", "io.read-file", "io.write-file"]:
             fail("gamma.primitives: unexpected profile")
         if gamma.get("values") != ["Int", "Bool", "Seq Int", "Seq Bool", "Text", "World"]:
@@ -404,6 +404,7 @@ def main() -> int:
                     "status:success|failure",
                     "checked_words:array",
                     "erased_word_types:array",
+                    "types:array (optional; present when the program declares types)",
                     "kernel_programs:array",
                     "warnings:array",
                     "sources:array",
@@ -419,6 +420,7 @@ def main() -> int:
                     "entry:string (required for multiword requests)",
                     "checked_words:array",
                     "erased_word_types:array",
+                    "types:array (optional; present when the program declares types)",
                     "gamma_version:string",
                     "target_version:string",
                 ],

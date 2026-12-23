@@ -80,9 +80,10 @@ fn canonical_value(bytes: &mut Vec<u8>, value: &Value) {
             put_string_bytes(bytes, value);
         }
         Value::World => bytes.push(5),
-        Value::Unit | Value::Text(_) | Value::Seq(_) => {
+        Value::Unit | Value::Text(_) | Value::Seq(_) | Value::Node(_) => {
             bytes.push(6);
-            put_typed_data(bytes, value);
+            // Only a value within the bounds of an image is encoded here.
+            put_typed_data(bytes, value, usize::MAX);
         }
     }
 }
@@ -106,12 +107,14 @@ fn canonical_image_identity(
     format_version: u16,
     image_version: u64,
     gamma_version: u64,
+    types: &Declarations,
     dictionary_digest: &[u8],
 ) -> Vec<u8> {
     let mut bytes = Vec::new();
     put_unsigned(&mut bytes, u64::from(format_version));
     put_unsigned(&mut bytes, image_version);
     put_unsigned(&mut bytes, gamma_version);
+    types.encode(&mut bytes);
     bytes.extend(dictionary_digest);
     bytes
 }
@@ -294,6 +297,27 @@ impl<'a> Reader<'a> {
             return Err(VmError::LengthLimit);
         }
         self.take(count)
+    }
+    /// The count of what follows, each of which takes at least a byte.
+    fn item_count(&mut self) -> Result<usize, VmError> {
+        let count = self.unsigned()?;
+        usize::try_from(count)
+            .ok()
+            .filter(|count| *count <= self.remaining().len())
+            .ok_or(VmError::Truncated)
+    }
+    /// A count and what it counts, however many there are. The vector grows as
+    /// they are read, so a false count reserves nothing.
+    fn counted<T>(
+        &mut self,
+        mut decode: impl FnMut(&mut Self) -> Result<T, VmError>,
+    ) -> Result<Vec<T>, VmError> {
+        let count = self.item_count()?;
+        let mut values = Vec::new();
+        for _ in 0..count {
+            values.push(decode(self)?);
+        }
+        Ok(values)
     }
     fn vector<T>(
         &mut self,
