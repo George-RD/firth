@@ -112,6 +112,9 @@ private structure Request where
   /-- The types the program declares. It runs under `standardGamma decls`. -/
   decls : Decls
   fuel : Nat
+  /-- Whether the answer has a trace. It has, unless the request says
+  `"trace": false`. -/
+  traced : Bool
 
 private def marker (context : String) (values : List (String × Json)) : Except String Unit := do
   if (← reqStr context "checking_state" values) != "checked" then err s!"{context}: checking unavailable"
@@ -182,7 +185,7 @@ version run this way; a request for an earlier version, whose integers were
 unbounded, is refused rather than run differently. -/
 private def decodeRequest (value : Json) : Except String Request := do
   let values ← object "request" value
-    ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel", "types"]
+    ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel", "types", "trace"]
     ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel"]
   let requestId ← nonempty "request_id" =<< reqStr "request" "request_id" values
   let version ← reqStr "request" "gamma_version" values
@@ -222,7 +225,11 @@ private def decodeRequest (value : Json) : Except String Request := do
   for dictionaryBody in dictionaryBodies do
     validateProgram gamma dictionary dictionaryBody
   let fuel ← reqNat "request" "fuel" values
-  pure { requestId, program := body, stack := initialStack, dictionary, decls, fuel }
+  let traced ← match field "trace" values with
+    | none => pure true
+    | some (.bool traced) => pure traced
+    | some _ => err "request.trace: expected boolean"
+  pure { requestId, program := body, stack := initialStack, dictionary, decls, fuel, traced }
 
 /-- One recorded step: the stack before it, and its charge. -/
 private structure TraceEntry where
@@ -253,6 +260,7 @@ included: a budget spent when a step is still to be taken is
 and the target semantics, which check their fuel before they validate an
 instruction. A finished program needs none. -/
 private def execute (request : Request) : Execution :=
+  let limit := if request.traced then traceLimit else 0
   let rec go (fuel : Nat) (config : Config) (trace : List TraceEntry) (steps cost : Nat) : Execution :=
     -- A function, so that the trace is reversed once, when the run ends.
     let exhausted (_ : Unit) : Execution :=
@@ -265,7 +273,7 @@ private def execute (request : Request) : Execution :=
     | .stepped next charge => match fuel with
       | 0 => exhausted ()
       | fuel + 1 =>
-        let trace := if steps < traceLimit then { stack := config.stack, cost := charge } :: trace else trace
+        let trace := if steps < limit then { stack := config.stack, cost := charge } :: trace else trace
         go fuel next trace (steps + 1) (cost + charge)
   go request.fuel { stack := request.stack, program := request.program } [] 0 0
 
@@ -353,7 +361,7 @@ private def takeExecution (decls : Decls) (execution : Execution) (left : Nat) :
 
 private def output (request : Request) (execution : Execution) : String := obj [
   ("request_id", quote request.requestId), ("status", quote execution.status),
-  ("stack", stackJson request.decls execution.config.stack), ("trace", traceJson request.decls execution.trace),
+  ("stack", stackJson request.decls execution.config.stack), ("trace", if request.traced then traceJson request.decls execution.trace else "null"),
   ("cost", obj [("steps", number execution.steps), ("total", number execution.cost)]),
   ("trap", match execution.trap with | none => "null" | some value => quote value),
   ("world_observation", worldObservationJson execution.config)]

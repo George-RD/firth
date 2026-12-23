@@ -149,16 +149,16 @@ jobs:
         run: |
           (cd src/runtime/vm && cargo build --release --locked)
           lake build firth firthCliTest
-          .lake/build/bin/firth test examples/programs/cases.json 2>&1 | tee /tmp/language-firth-test.log
-          .lake/build/bin/firth test examples/programs/data.cases.json 2>&1 | tee /tmp/language-firth-data.log
+          .lake/build/bin/firth test --trace examples/programs/cases.json 2>&1 | tee /tmp/language-firth-test.log
+          .lake/build/bin/firth test --trace examples/programs/data.cases.json 2>&1 | tee /tmp/language-firth-data.log
           for cases in stdlib/*.cases.json examples/library/*.cases.json; do
-            .lake/build/bin/firth test "$cases"
+            .lake/build/bin/firth test --trace "$cases"
           done 2>&1 | tee /tmp/language-firth-library.log
           .lake/build/bin/firthCliTest 2>&1 | tee /tmp/language-firth-cli.log
       - name: Check that planted wrong expected values of declared types fail
         run: |
           status=0
-          .lake/build/bin/firth test examples/programs/data-planted.cases.json > /tmp/data-planted.log || status=$?
+          .lake/build/bin/firth test --trace examples/programs/data-planted.cases.json > /tmp/data-planted.log || status=$?
           cat /tmp/data-planted.log
           test "$status" -eq 66
           grep -qx "6 cases: 0 passed, 6 failed, 0 disagreed, 0 tool failures" /tmp/data-planted.log
@@ -260,8 +260,9 @@ jobs:
           if-no-files-found: ignore
 
   tools:
-    # Its own job: the cases of calc take about 2.5 minutes on the three
-    # executors, which would lengthen the language job by that much.
+    # Its own job: the cases of calc, compared step by step on the four
+    # executors of `firth test`, would lengthen the language job by a minute. The
+    # name still says three, since a required check may go by it.
     name: Example tools on the three executors
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -282,11 +283,13 @@ jobs:
           lake build firth
           (cd src/runtime/vm && cargo build --release --locked)
       - name: Run the cases of calc
-        run: .lake/build/bin/firth test examples/tools/calc/calc.cases.json
+        run: .lake/build/bin/firth test --trace examples/tools/calc/calc.cases.json
+      - name: Run the cases of calc that pass a limit of two of the executors
+        run: .lake/build/bin/firth test examples/tools/calc/deep.cases.json
       - name: Check that a planted wrong expected value fails
         run: |
           status=0
-          .lake/build/bin/firth test examples/tools/calc/planted.cases.json || status=$?
+          .lake/build/bin/firth test --trace examples/tools/calc/planted.cases.json || status=$?
           test "$status" -eq 66
 
   # The autonomous loop is frozen (archive/loop/README.md). Cairn's

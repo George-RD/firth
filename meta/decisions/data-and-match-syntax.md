@@ -106,7 +106,9 @@ a type's argument, and carried to the callers as the need to copy is
    pushes takes 4.9 s of CPU with `firth run`, against 0.10 s for
    `r R.unpack x prim seq.push R.pack` and 0.13 s for this operation (the middle
    of three runs each, with `dec.if-in-place`, on a machine with other work).
-   Two records deep, the names and copies double.
+   Two records deep, the names and copies double. With this operation a push is
+   made in place unless something else still holds the sequence, such as the
+   record used again later: then the sequence is copied once.
 
    It lowers to atoms and primitives the kernel has. The other fields are read
    into one quotation for those before `f` and one for those after it, `f` is

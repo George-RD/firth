@@ -680,7 +680,7 @@ fn observation_json(
 /// The response to a production request (`target-spec.md`, "Production
 /// executor"): no trace and no frames. `status` is `success`, `trap` (with
 /// the conformance executor's trap code and subcode, and the faulting
-/// instruction's `location` where the executor knows it) or `limit` (with
+/// instruction's `location`, where the executor knows it, and kernel charge) or `limit` (with
 /// the limit reached); `cost` carries the same `steps`, `total` and `kernel`
 /// counters as a conformance observation, and `verification` the same
 /// admission label.
@@ -690,6 +690,10 @@ fn production_json(
     world: Option<&WorldState>,
     rendering: &Rendering<'_>,
 ) -> Json {
+    let fault_cost = match &report.status {
+        ProductionStatus::Trap { .. } => Json::Int(report.fault_kernel as i64),
+        _ => Json::Null,
+    };
     let (status, trap, subcode, limit, location) = match &report.status {
         ProductionStatus::Complete => ("success", Json::Null, Json::Null, Json::Null, Json::Null),
         ProductionStatus::Trap { error, location } => (
@@ -738,6 +742,7 @@ fn production_json(
         (String::from("trap"), trap),
         (String::from("trap_subcode"), subcode),
         (String::from("location"), location),
+        (String::from("fault_kernel_cost"), fault_cost),
         (String::from("limit"), limit),
         (
             String::from("world_observation"),
@@ -790,6 +795,24 @@ fn respond(request: &VmRunRequest, rendering: &Rendering<'_>) -> Json {
         return production_json(&request.request_id, &report, world.as_ref(), rendering);
     }
     let outcome = match &mut host {
+        // Without a trace nothing is copied for it either, so the size of the
+        // values on the stack does not limit how many steps can be answered.
+        host if !request.traced => {
+            let (stack, host) = match host {
+                Some(host) => (vec![Value::World], Some(host as &mut dyn Host)),
+                None => (request.initial_stack.clone(), None),
+            };
+            conformance_diagnostic_entry(
+                &request.image,
+                &request.entry,
+                stack,
+                request.fuel,
+                registry,
+                None,
+                host,
+                0,
+            )
+        }
         Some(host) => execute_world(&request.image, &request.entry, request.fuel, registry, host),
         None => execute_diagnostic_entry(
             &request.image,
@@ -809,13 +832,20 @@ fn respond(request: &VmRunRequest, rendering: &Rendering<'_>) -> Json {
         rendering.left.set(None);
         return Json::Null;
     }
+    let trace = |events: &[TraceEvent]| {
+        if request.traced {
+            trace_json(events, rendering)
+        } else {
+            Json::Null
+        }
+    };
     let world = world_observation_json(host.map(ScriptedHost::into_state).as_ref());
     match outcome {
         ExecutionOutcome::Complete(report) => observation_json(
             &request.request_id,
             "success",
             stack_json(&report.stack, rendering),
-            trace_json(&report.trace, rendering),
+            trace(&report.trace),
             cost_json(report.cost.instructions, &report.cost),
             Json::Null,
             world,
@@ -826,7 +856,7 @@ fn respond(request: &VmRunRequest, rendering: &Rendering<'_>) -> Json {
             &request.request_id,
             "trap",
             stack_json(&trap.stack, rendering),
-            trace_json(&trap.trace, rendering),
+            trace(&trap.trace),
             cost_json(trap.cost.instructions, &trap.cost),
             Json::Str(String::from(trap.code)),
             world,

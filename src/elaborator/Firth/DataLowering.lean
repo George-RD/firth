@@ -44,8 +44,8 @@ private def block (atoms : List Atom) : Atom := .quotation (programOf atoms)
 
 /-- `r q -- r'` for the field `field` of the `fields` a record has. The other
 fields go into two quotations, one that pushes those before it and one that
-pushes those after it. So the record is gone when `q` runs, and `q` has the
-only copy of the field and nothing of the record below it. With `before` and
+pushes those after it. So this copy of the record is gone when `q` runs, and
+`q` has the field and nothing of the record below it. With `before` and
 `after` those quotations, the stack goes
 
     q before after f  ->  f' before after  ->  the fields before, f', the fields after -/
