@@ -569,8 +569,9 @@ def runBuilt (vm path : String) (fuel : Option Nat) (args : List ByteArray) (reb
   let status ← execProgram vm (.inl path) fuel args rebuild
   pure (if status == 64 || status == 65 then none else some status)
 
-/-- A frame or stack limit that no run reaches: a step enters at most one frame
-and a case has at most 1,000,000,000 steps (`Cases.maxCaseFuel`). -/
+/-- A step, frame or stack limit that no run reaches: 2^53 steps take years, and
+a step enters at most one frame. It is the largest integer that every reader of JSON
+takes. -/
 def unlimited : Nat := 2 ^ 53
 
 /-- The `firth.vm-run.v2` request for the conformance executor, which the target
@@ -680,10 +681,6 @@ def readAtMost (path : System.FilePath) (limit : Nat) : IO ByteArray := do
     bytes := bytes ++ chunk
   pure bytes
 
-/-- How long `firth` waits for the VM to answer one request, as the gate's
-`timeout=60`. -/
-def vmTimeoutMs : Nat := 60000
-
 /-- The most bytes taken from the VM's standard output, and from its standard
 error, unless the caller gives another limit. A larger answer or error output is
 a tool failure. -/
@@ -776,8 +773,9 @@ whose leader is that shell, with its request, answer and error in files in a
 fresh temporary directory (`makeTempDir`). `firth` starts no thread for it
 and reads no pipe from it, so its own exit never waits on the VM or on
 anything the VM started. `firth` checks the files every 5 ms.
-One deadline (`timeoutMs`, from the start; `none` for no deadline) covers the VM's
-run. The VM reads the request whole, whatever its size: it gets the memory the
+A deadline (`timeoutMs`, from the start) covers the VM's run where the caller
+gives one; no command does, so what ends a run is its step limit, its memory or
+an interrupt. The VM reads the request whole, whatever its size: it gets the memory the
 machine has to spare when it starts (`availableMemory`), and a run that needs more
 is a tool failure that says so. The process
 group is killed when the VM exits, on the deadline, and once its answer or
@@ -799,7 +797,7 @@ interrupted while the VM runs, the watcher removes the directory and kills
 the group; interrupted just before the VM starts or just after the group is
 killed, it leaves the directory behind, since `firth` installs no signal
 handler. -/
-def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := some vmTimeoutMs)
+def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := none)
     (outputLimit : Nat := vmOutputLimit) (memory : Option Nat := none) : IO Json := do
   let memory ← match memory with
     | some memory => pure (some memory)

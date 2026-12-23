@@ -458,7 +458,7 @@ as success.
 | 65 | the checker or the compiler refused the program |
 | 66 | `test`: a case failed, including an invalid case (an unknown entry or a stack of the wrong type for it) and fuel that ran out |
 | 67 | `test`: the executors disagreed on a case |
-| 69 | tool failure: a file or case file could not be read, a program imports from a standard library that is not there, the VM is missing or failed (its message is shown after `firth-vm:`), did not answer `run` within 60 seconds or gave it an answer or error output over 64 MiB, the memory of the machine did not suffice for the VM or for a case, no temporary directory could be made, an executor's answer was malformed, a run the comparison cannot judge, or an internal error |
+| 69 | tool failure: a file or case file could not be read, a program imports from a standard library that is not there, the VM is missing or failed (its message is shown after `firth-vm:`), the memory of the machine did not suffice for the VM, its answer or a case, no temporary directory could be made, an executor's answer was malformed, a run the comparison cannot judge, or an internal error |
 | 70 | `run`: the program trapped, reached a limit (the `--fuel` step limit, or the VM's frame or stack budget) or returned a status outside 0 to 63 |
 | 74 | `run`: a host error: standard input, output or error, or memory, failed under a program |
 | 141 | a write to standard output failed because it was closed, for example when the output is piped into `head`; a command that writes nothing there, such as a `run` that traps, keeps its own status |
@@ -487,8 +487,8 @@ errors to files in a fresh directory under `$TMPDIR` (else `$TMP`, `$TEMP`
 or `/tmp`), so a process it leaves behind cannot hold up `firth` by keeping
 a pipe open. So `run` and `test` need `/bin/sh`, `mktemp` and a writable
 temporary directory. That group, with every process the VM started that stays in
-it, is killed when the VM exits, under `run` 60 seconds after it started, or once its
-answer or error output passes a limit, and `firth` goes on once the group is
+it, is killed when the VM exits, or once its
+answer or error output is larger than the memory of the machine allows, and `firth` goes on once the group is
 killed and its leader reaped. If `firth` itself is interrupted while the VM
 runs, the group is killed and the directory removed (interrupted just
 before or after, the directory may be left behind). An output file that is
@@ -500,10 +500,9 @@ swaps in after that check is beyond what `firth` guards against.
 does not grow with the number of steps; it still holds the final stack,
 which can be large (summing a 2,000-element sequence, 34,013 steps, gives an
 answer of 552 bytes). `--fuel` is its step limit: an integer (digits only)
-from 0 to 1,000,000, default 100,000, so a run on a stack is bounded in steps. A program has no
-step limit unless `--fuel` gives one ("Programs with input and output"). The
-production executor also stops a run at 2^20 frames or 2^22 stack values. The
-limit of an answer is 64 MiB.
+from 0 to 2^53. Without it `run` has no step limit, and it has no time limit, for
+a program and for a word on a stack alike: interrupt a run that does not end. The
+production executor stops a run at 2^20 frames or 2^22 stack values.
 A run that reaches any of these limits exits 70, naming the limit and
 showing the stack before the step that would have passed it. A run on a stack may
 use the memory that is free when it starts, where the system says how much (on

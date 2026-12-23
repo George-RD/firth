@@ -147,6 +147,9 @@ adds `src/runtime/vm/src/production.rs`):
   compiled, and each one the compiler accepts runs on both executors (the
   `examples/programs/refused` programs must be refused). It checks the production result against each
   case's written expected result, in CI.
+- Partly met: `firth run` has no step limit unless `--fuel` gives one, and no time
+  limit. It still stops at 2^20 frames and 2^22 stack values, the defaults of the
+  executor; without them an endless recursion ends when the memory is used up.
 - Partly met: the benchmark set (`examples/production_bench`), with numbers
   in the PR. The scalar loop ran at 28 to 32 million kernel steps a second
   on the development container (16 December 2026, two runs, load average 3

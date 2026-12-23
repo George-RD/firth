@@ -84,8 +84,8 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   a fault on stderr. The VM runs in its own process group under `/bin/sh`,
   reading and writing files, rather than pipes, in a directory made with
   `mktemp -d` under `$TMPDIR` (else `$TMP`, `$TEMP`, `/tmp`). The group is
-  killed with `SIGKILL` when the VM exits, after 60 seconds, or once its
-  answer or error output passes 64 MiB; `firth` goes on once the group is
+  killed with `SIGKILL` when the VM exits, or once its
+  answer or error output is larger than the memory allows; `firth` goes on once the group is
   killed and its leader reaped. If `firth` is interrupted while the VM
   runs, a watcher in the group removes the directory and kills the group;
   interrupted just before the VM starts or just after the group is killed,
@@ -137,8 +137,7 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   that runs on a stack is refused (64). Planted bad files and outputs that must
   not be replaced are in `firthCliTest` (`builds`).
 - Met for `run`: `firth run` sends `"executor": "production"` with
-  `--fuel` as `limits.steps` (default 100,000, so a run is bounded in
-  steps), checks the production answer's shape (exactly the spec's members,
+  `--fuel` as `limits.steps` (without it no step limit), checks the production answer's shape (exactly the spec's members,
   `executor`, `status`, `stack`, `cost`, and the nulls, trap, location and
   limit each status allows), and exits 0, 70 for a trap or a limit, or 69
   for a malformed answer. Summing a 2,000-element sequence answers in 552

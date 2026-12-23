@@ -283,12 +283,16 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
   -- With no steps allowed the stack before the first step is the starting one.
   let _ ← expectRun counter "run with a step limit of 0" ["run", "examples/programs/sum-to.firth",
     "--entry", "sum-to", "--stack", "[100]", "--fuel", "0"] 70 (stdout := some "")
-    (stderr := some "examples/programs/sum-to.firth: `sum-to` reached the step limit of 0 steps; --fuel raises it, up to 1000000\n  stack before the step that would pass it, bottom to top: [100]\n")
-  -- The default step limit: `spin` never ends and leaves its stack as it
-  -- was, so with no --fuel it stops at 100000 steps holding [5].
-  let _ ← expectRun counter "run a word that never ends, with the default step limit" ["run",
-    "src/agent/cli-fixtures/limits.firth", "--entry", "spin", "--stack", "[5]"] 70 (stdout := some "")
-    (stderr := some "src/agent/cli-fixtures/limits.firth: `spin` reached the step limit of 100000 steps; --fuel raises it, up to 1000000\n  stack before the step that would pass it, bottom to top: [5]\n")
+    (stderr := some "examples/programs/sum-to.firth: `sum-to` reached the limit of 0 steps that --fuel gave\n  stack before the step that would pass it, bottom to top: [100]\n")
+  -- `spin` never ends and leaves its stack as it was. A limit past the
+  -- 1,000,000 steps of the conformance executor is kept.
+  let _ ← expectRun counter "run a word that never ends, with a step limit" ["run",
+    "src/agent/cli-fixtures/limits.firth", "--entry", "spin", "--stack", "[5]", "--fuel", "3000000"] 70 (stdout := some "")
+    (stderr := some "src/agent/cli-fixtures/limits.firth: `spin` reached the limit of 3000000 steps that --fuel gave\n  stack before the step that would pass it, bottom to top: [5]\n")
+  -- With no --fuel nothing limits the steps: `down` takes 9 for each round and 7
+  -- at the end (`executors.firth`), so 3,000,004 here.
+  let _ ← expectRun counter "run 3000004 steps with no --fuel" ["run",
+    "src/agent/cli-fixtures/executors.firth", "--entry", "down", "--stack", "[333333]"] 0 (stdout := some "[]\n")
   -- Non-tail recursion 300 frames deep, past the conformance executor's 256:
   -- tri 300 = 300 * 301 / 2 = 45150.
   let _ ← expectRun counter "run non-tail recursion 300 frames deep" ["run",
@@ -326,10 +330,10 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "run stack not JSON" ["run", "examples/mvp/double.firth",
     "--entry", "main", "--stack", "[21"] 64 (stdout := some "")
   let _ ← expectRun counter "run fuel above the limit" ["run", "examples/mvp/double.firth",
-    "--entry", "main", "--stack", "[21]", "--fuel", "1000001"] 64 (stdout := some "")
+    "--entry", "main", "--stack", "[21]", "--fuel", "9007199254740993"] 64 (stdout := some "")
   let _ ← expectRun counter "run fuel with an underscore" ["run", "examples/mvp/double.firth",
     "--entry", "main", "--stack", "[21]", "--fuel", "1_000"] 64 (stdout := some "")
-    (stderr := some "firth: --fuel: expected an integer from 0 to 1000000\nRun `firth help` for usage.\n")
+    (stderr := some "firth: --fuel: expected an integer from 0 to 9007199254740992\nRun `firth help` for usage.\n")
   for bad in ["", "+5"] do
     let _ ← expectRun counter s!"run fuel {bad.quote}" ["run", "examples/mvp/double.firth",
       "--entry", "main", "--stack", "[21]", "--fuel", bad] 64 (stdout := some "")
@@ -341,7 +345,7 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
     "--entry", "main"] 69 (stdout := some "")
     (stderr := some "firth: examples/mvp/no-such-file.firth: no such file\n")
   let _ ← expectRun counter "run the largest fuel" ["run", "examples/mvp/double.firth",
-    "--entry", "main", "--stack", "[21]", "--fuel", "1000000"] 0 (stdout := some "[42]\n")
+    "--entry", "main", "--stack", "[21]", "--fuel", "9007199254740992"] 0 (stdout := some "[42]\n")
   let _ ← expectRun counter "run an exponent-form --stack" ["run", "examples/mvp/double.firth",
     "--entry", "main", "--stack", "[2.1e1]"] 64 (stdout := some "")
     (stderr := some "firth: --stack: a number has a fraction or an exponent; only integers are accepted\nRun `firth help` for usage.\n")
@@ -1198,10 +1202,8 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
     "--vm", "firth-vm-bare-test"] }
   expectThat counter "a bare --vm name runs the file in the current directory"
     (bare.exitCode == 0 && bare.stdout == "[42]\n") s!"status {bare.exitCode}\nstderr {bare.stderr}"
-  expectThat counter "the VM time limit is the 60 seconds help gives"
-    (Pipeline.vmTimeoutMs == 60000 && (helpText.splitOn "is killed after 60 seconds").length == 2)
   expectThat counter "the VM answer limit is the 64 MiB help gives"
-    (Pipeline.vmOutputLimit == 64 * 1024 * 1024 && (helpText.splitOn "answer or error output\n        passes 64 MiB").length == 2)
+    (Pipeline.vmOutputLimit == 64 * 1024 * 1024 && (helpText.splitOn "allows (64 MiB, or more where").length == 2)
 
 /-- Closed output streams. -/
 private def closedStreams (counter : IO.Ref Nat) : IO Unit := do

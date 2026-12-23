@@ -132,13 +132,14 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         the Lean executors; use `firth test` to compare them. The stack is
         printed on stdout; a refusal, a trap and every error go to stderr.
         A malformed answer from the VM is a tool failure.
-        The VM, with every process it started that stays in its process
-        group, is killed after 60 seconds, or once its answer or error output
-        passes 64 MiB; firth goes on once the group is killed and reaped. It
+        The run has no time limit, and no step limit unless --fuel gives one,
+        so interrupt a word that never ends. The VM, with every process it
+        started that stays in its process group, is killed when it is done, when
+        firth is interrupted, or once its answer or error output is larger than
+        the memory allows (64 MiB, or more where the system says how much is free). It
         makes a temporary directory under $TMPDIR (else $TMP, $TEMP, /tmp)
         per run. run uses the VM's production executor, which keeps no trace,
-        so its answer does not grow with the number of steps. Its limits: --fuel is a step
-        limit from 0 to 1000000 (default 100000), so a run is bounded in steps;
+        so its answer does not grow with the number of steps. Its limits:
         the VM stops a run at 2^20 frames or 2^22 stack values; a run that
         reaches a limit exits 70 with the stack before the step that would
         pass it. The VM refuses a body over 4096
@@ -199,8 +200,7 @@ Exit status:
   69  tool failure: a file or case file could not be read, or a built
       program written, there is no
       standard library for a program that imports from it, the VM is missing,
-      cannot run programs (an older build), failed, ran past 60 seconds or gave an answer or error output over 64
-      MiB, no temporary directory could be made, an executor's answer was
+      cannot run programs (an older build), failed, or gave an answer or error output larger than the memory allows, no temporary directory could be made, an executor's answer was
       malformed, a run the comparison cannot judge, or an internal
       error
   70  run: the program trapped, reached a limit (the --fuel step limit,
@@ -298,13 +298,14 @@ def tool (action : IO α) : CliM α := do
   | .ok value => pure value
   | .error error => stop exitToolFailure (toString error)
 
+/-- The step limit `--fuel` gives, or `unlimited`. -/
 def parseFuel (text : Option String) : CliM Nat :=
   match text with
-  | none => pure defaultFuel
+  | none => pure unlimited
   | some text => match (if !text.isEmpty && text.toList.all Char.isDigit then text.toNat? else none) with
-    | some n => if n ≤ maxFuel then pure n else
-        stop exitUsage s!"--fuel: expected an integer from 0 to {maxFuel}"
-    | none => stop exitUsage s!"--fuel: expected an integer from 0 to {maxFuel}"
+    | some n => if n ≤ unlimited then pure n else
+        stop exitUsage s!"--fuel: expected an integer from 0 to {unlimited}"
+    | none => stop exitUsage s!"--fuel: expected an integer from 0 to {unlimited}"
 
 /-! ## Finding the VM -/
 
@@ -543,6 +544,15 @@ private def runImage (options : Options) (file : String) : CliM UInt32 := do
   | some status => return status
   | none => stop exitRefused s!"{file} was not run: firth-vm ({vm}) refused it"
 
+/-- The most memory, in bytes, that reading an answer was measured to take for each
+byte of it. -/
+def memoryPerAnswerByte : Nat := 60
+
+/-- The largest answer to read from an executor: as large as `memory` can hold,
+and `vmOutputLimit` where that is more or the system does not say. -/
+def largestAnswer (memory : Option Nat) : Nat :=
+  max vmOutputLimit ((memory.map (· / memoryPerAnswerByte)).getD 0)
+
 /-- `firth run`. -/
 def run (options : Options) : CliM UInt32 := do
   let file ← match options.positional with
@@ -588,7 +598,9 @@ def run (options : Options) : CliM UInt32 := do
   let vm ← tool (findVm options.vm)
   -- The production executor: no trace, so the answer's size does not grow with
   -- the number of steps. `--fuel` is its step limit.
-  let observation ← tool (runVm vm (vmProductionRequest compiled stack fuel "run") "run")
+  let memory ← tool availableMemory
+  let observation ← tool (runVm vm (vmProductionRequest compiled stack fuel "run") "run"
+    (outputLimit := largestAnswer memory) (memory := memory))
   tool (expectProduction observation)
   let decls ← tool (IO.ofExcept (declaredTypes elaboration))
   let finalStack := (member observation "stack").getD (.arr #[])
@@ -619,7 +631,7 @@ def run (options : Options) : CliM UInt32 := do
       if status == some (.str "limit") then
         let limit := ((member observation "limit").bind asStr?).getD "?"
         let what := match limit with
-          | "step-limit" => s!"reached the step limit of {fuel} steps; --fuel raises it, up to {maxFuel}"
+          | "step-limit" => s!"reached the limit of {fuel} steps that --fuel gave"
           | "frame-limit" => "reached the VM's frame budget (frame-limit)"
           | _ => "reached the VM's value-stack budget (stack-limit)"
         warn s!"{loaded.display loaded.main.path}: `{entry}` {what}\n  stack before the step that would pass it, bottom to top: {plainStack finalStack}"
@@ -749,9 +761,6 @@ in a file that is UTF-8, and in another, whose bytes the executors exchange as
 numbers. -/
 def memoryPerByte (utf8 : Bool) : Nat := if utf8 then 130 else 200
 
-/-- The same for each byte of an answer. -/
-def memoryPerAnswerByte : Nat := 60
-
 /-- Reads the files a case names, unless `memory` does not suffice to judge a case
 with files of that size. A file too large for that is not read. -/
 def loadFiles (case : Cases.Case) (memory : Option Nat) : IO (Except String Cases.Case) := do
@@ -803,8 +812,7 @@ def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (cas
     | .error error => return .toolFailure error
   -- The answer of an executor may be as large as this machine can hold. A
   -- trace keeps the fixed limit, which the VM has for it too.
-  let largest := if trace then vmOutputLimit else
-    max vmOutputLimit ((memory.map (· / memoryPerAnswerByte)).getD 0)
+  let largest := if trace then vmOutputLimit else largestAnswer memory
   let decls ← IO.ofExcept (declaredTypes elaboration)
   let world := case.world.map Firth.Agent.worldJson
   let dictionary ← checkedDictionary elaboration
