@@ -1,0 +1,50 @@
+import "std:map.firth";
+import "std:option.firth";
+
+\ `tests/map_update.rs` runs `updates` and `puts`. Each makes a map with an empty
+\ sequence for the keys 1 to 5, adds `n` integers one by one to the sequence of
+\ `key`, and leaves the length of that sequence.
+: updates
+  (forall ρ; ρ key:Int n:Int -- ρ length:Int)
+  locals { key n } { five-keys key n update-times key length };
+
+\ With `map.get-by` and `map.put-by`: the map still holds the sequence when the
+\ integer is added.
+: puts
+  (forall ρ; ρ key:Int n:Int -- ρ length:Int)
+  locals { key n } { five-keys key n put-times key length };
+
+: update-times
+  (forall ρ; ρ m:Map Int (Seq Int) key:Int n:Int -- ρ m:Map Int (Seq Int))
+  locals { m key n }
+  { n 0 prim = [ m ]
+    [ m key prim seq.empty [ n prim seq.push ] [ prim < ] map.update-by
+      key n 1 prim - update-times ] if };
+
+: put-times
+  (forall ρ; ρ m:Map Int (Seq Int) key:Int n:Int -- ρ m:Map Int (Seq Int))
+  locals { m key n }
+  { n 0 prim = [ m ]
+    [ m key m key held n prim seq.push [ prim < ] map.put-by
+      key n 1 prim - put-times ] if };
+
+: held
+  (forall ρ; ρ m:Map Int (Seq Int) key:Int -- ρ xs:Seq Int)
+  [ prim < ] map.get-by prim seq.empty option.or-else;
+
+: length
+  (forall ρ; ρ m:Map Int (Seq Int) key:Int -- ρ length:Int)
+  held prim seq.len;
+
+: five-keys
+  (forall ρ; ρ -- ρ m:Map Int (Seq Int))
+  Map.empty 1 with 2 with 3 with 4 with 5 with;
+
+: with
+  (forall ρ; ρ m:Map Int (Seq Int) key:Int -- ρ m:Map Int (Seq Int))
+  prim seq.empty [ prim < ] map.put-by;
+
+\ Takes both, so that one compiled program has them.
+: main
+  (forall ρ; ρ key:Int n:Int -- ρ first:Int second:Int)
+  locals { key n } { key n updates key n puts };

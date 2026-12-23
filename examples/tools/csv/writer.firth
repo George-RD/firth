@@ -23,6 +23,6 @@ vocab writer {
 
   : quoted
     (forall ρ; ρ contents:Text -- ρ field:Text)
-    '"' text.split "\"\"" text.join locals { doubled }
+    '"' text.split-byte "\"\"" text.join locals { doubled }
     { "\"" doubled prim text.concat "\"" prim text.concat };
 }

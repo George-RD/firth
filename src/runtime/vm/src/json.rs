@@ -1,12 +1,13 @@
 // A bounded JSON reader and writer for the VM's structured adapter boundary.
 //
-// The trusted VM stays dependency-free (`target-spec.md` §7 asks for a
-// dependency-minimal, reviewable implementation), so the adapter parses its
-// own transport rather than pulling a serialisation crate into the trusted
+// The trusted VM stays dependency-minimal, as `target-spec.md` §7 asks (its
+// one crate is for access control lists and for giving a new file its name,
+// `dec.vm-system-calls`), so the adapter parses its own transport rather than
+// pulling a serialisation crate into the trusted
 // computing base. The grammar accepted here is deliberately narrower than
 // RFC 8259: numbers are integers only, duplicate object members are rejected,
-// and both nesting and input size are bounded. Nothing in this file can
-// change a semantic outcome: an adapter turns the parsed request into
+// and input size is bounded, and with it nesting, which takes no native stack
+// to read or to drop. Nothing in this file can change a semantic outcome: an adapter turns the parsed request into
 // canonical image bytes and hands those to the same decoder every other
 // caller uses.
 
@@ -38,8 +39,6 @@ pub enum JsonError {
     Malformed,
     /// An object repeated a member name.
     DuplicateMember,
-    /// Nesting exceeded the bound.
-    DepthLimit,
     /// The document exceeded the byte bound.
     TooLarge,
     /// A number was fractional, exponential, or outside `i64`.
@@ -52,9 +51,28 @@ impl JsonError {
         match self {
             Self::Malformed => "malformed-json",
             Self::DuplicateMember => "duplicate-member",
-            Self::DepthLimit => "depth-limit",
             Self::TooLarge => "input-too-large",
             Self::UnsupportedNumber => "unsupported-number",
+        }
+    }
+}
+
+impl Drop for Json {
+    /// Drops what is inside however deep it nests.
+    fn drop(&mut self) {
+        fn empty(value: &mut Json, pending: &mut Vec<Json>) {
+            match value {
+                Json::Array(items) => pending.append(items),
+                Json::Object(members) => {
+                    pending.extend(members.drain(..).map(|(_, value)| value));
+                }
+                _ => {}
+            }
+        }
+        let mut pending = Vec::new();
+        empty(self, &mut pending);
+        while let Some(mut value) = pending.pop() {
+            empty(&mut value, &mut pending);
         }
     }
 }
@@ -114,6 +132,15 @@ impl<'a> Reader1<'a> {
         }
     }
 
+    /// Reads the bracket at the cursor, and `end` too if nothing is between.
+    fn is_empty_pair(&mut self, end: u8) -> bool {
+        self.cursor += 1;
+        self.skip_whitespace();
+        let empty = self.peek() == Some(end);
+        self.cursor += usize::from(empty);
+        empty
+    }
+
     fn literal(&mut self, word: &[u8]) -> Result<(), JsonError> {
         if self.bytes.len() < self.cursor + word.len()
             || &self.bytes[self.cursor..self.cursor + word.len()] != word
@@ -126,13 +153,18 @@ impl<'a> Reader1<'a> {
 }
 
 /// Parses one JSON document, refusing anything outside the accepted grammar.
+/// One of more than `MAX_INPUT_BYTES` bytes is refused.
 pub fn parse_json(input: &str) -> Result<Json, JsonError> {
-    if input.len() > MAX_BYTES {
+    parse_json_within(input, MAX_INPUT_BYTES)
+}
+
+/// `parse_json` with the caller's bound on the bytes of the document.
+pub fn parse_json_within(input: &str, max_bytes: usize) -> Result<Json, JsonError> {
+    if input.len() > max_bytes {
         return Err(JsonError::TooLarge);
     }
     let mut reader = Reader1::new(input.as_bytes());
-    reader.skip_whitespace();
-    let value = parse_value(&mut reader, 0)?;
+    let value = parse_value(&mut reader)?;
     reader.skip_whitespace();
     if reader.cursor != reader.bytes.len() {
         return Err(JsonError::Malformed);
@@ -140,83 +172,108 @@ pub fn parse_json(input: &str) -> Result<Json, JsonError> {
     Ok(value)
 }
 
-fn parse_value(reader: &mut Reader1<'_>, depth: usize) -> Result<Json, JsonError> {
-    // The transport bound is derived from the decoder's quotation depth bound
-    // (three JSON levels per quotation level plus the request envelope), so
-    // the transport never refuses a structure the decoder would admit.
-    if depth > MAX_TRANSPORT_NESTING {
-        return Err(JsonError::DepthLimit);
-    }
-    match reader.peek().ok_or(JsonError::Malformed)? {
-        b'n' => {
-            reader.literal(b"null")?;
-            Ok(Json::Null)
+/// A value that contains the one being read.
+enum OpenJson {
+    Array(Vec<Json>),
+    Object {
+        members: Vec<(String, Json)>,
+        /// The names so far, in a set, so that a large object costs
+        /// O(n log n) to check for repeats and not a scan for each name.
+        names: alloc::collections::BTreeSet<String>,
+        /// The name of the member being read.
+        name: String,
+    },
+}
+
+/// Reads one value without native recursion. Only the size of the document
+/// bounds how deep it nests (`parse_json`).
+fn parse_value(reader: &mut Reader1<'_>) -> Result<Json, JsonError> {
+    let mut open: Vec<OpenJson> = Vec::new();
+    loop {
+        reader.skip_whitespace();
+        let mut done = match reader.peek().ok_or(JsonError::Malformed)? {
+            b'n' => reader.literal(b"null").map(|()| Json::Null)?,
+            b't' => reader.literal(b"true").map(|()| Json::Bool(true))?,
+            b'f' => reader.literal(b"false").map(|()| Json::Bool(false))?,
+            b'"' => Json::Str(parse_string(reader)?),
+            b'[' => {
+                if !reader.is_empty_pair(b']') {
+                    open.push(OpenJson::Array(Vec::new()));
+                    continue;
+                }
+                Json::Array(Vec::new())
+            }
+            b'{' => {
+                if !reader.is_empty_pair(b'}') {
+                    let mut names = alloc::collections::BTreeSet::new();
+                    let name = parse_member_name(reader, &mut names)?;
+                    open.push(OpenJson::Object {
+                        members: Vec::new(),
+                        names,
+                        name,
+                    });
+                    continue;
+                }
+                Json::Object(Vec::new())
+            }
+            b'-' | b'0'..=b'9' => parse_number(reader)?,
+            _ => return Err(JsonError::Malformed),
+        };
+        // Puts what is done where it belongs, and ends each value that ends
+        // with it.
+        loop {
+            let Some(top) = open.last_mut() else {
+                return Ok(done);
+            };
+            reader.skip_whitespace();
+            let next = reader.bump();
+            match top {
+                OpenJson::Array(items) => {
+                    items.push(done);
+                    match next {
+                        Some(b',') => break,
+                        Some(b']') => {}
+                        _ => return Err(JsonError::Malformed),
+                    }
+                }
+                OpenJson::Object {
+                    members,
+                    names,
+                    name,
+                } => {
+                    members.push((core::mem::take(name), done));
+                    match next {
+                        Some(b',') => {
+                            *name = parse_member_name(reader, names)?;
+                            break;
+                        }
+                        Some(b'}') => {}
+                        _ => return Err(JsonError::Malformed),
+                    }
+                }
+            }
+            done = match open.pop() {
+                Some(OpenJson::Array(items)) => Json::Array(items),
+                Some(OpenJson::Object { members, .. }) => Json::Object(members),
+                None => return Err(JsonError::Malformed),
+            };
         }
-        b't' => {
-            reader.literal(b"true")?;
-            Ok(Json::Bool(true))
-        }
-        b'f' => {
-            reader.literal(b"false")?;
-            Ok(Json::Bool(false))
-        }
-        b'"' => Ok(Json::Str(parse_string(reader)?)),
-        b'[' => parse_array(reader, depth),
-        b'{' => parse_object(reader, depth),
-        b'-' | b'0'..=b'9' => parse_number(reader),
-        _ => Err(JsonError::Malformed),
     }
 }
 
-fn parse_array(reader: &mut Reader1<'_>, depth: usize) -> Result<Json, JsonError> {
-    reader.expect(b'[')?;
-    let mut items = Vec::new();
+/// The name of a member and the colon after it. A repeated name is refused.
+fn parse_member_name(
+    reader: &mut Reader1<'_>,
+    names: &mut alloc::collections::BTreeSet<String>,
+) -> Result<String, JsonError> {
     reader.skip_whitespace();
-    if reader.peek() == Some(b']') {
-        reader.cursor += 1;
-        return Ok(Json::Array(items));
+    let name = parse_string(reader)?;
+    if !names.insert(name.clone()) {
+        return Err(JsonError::DuplicateMember);
     }
-    loop {
-        reader.skip_whitespace();
-        items.push(parse_value(reader, depth + 1)?);
-        reader.skip_whitespace();
-        match reader.bump().ok_or(JsonError::Malformed)? {
-            b',' => {}
-            b']' => return Ok(Json::Array(items)),
-            _ => return Err(JsonError::Malformed),
-        }
-    }
-}
-
-fn parse_object(reader: &mut Reader1<'_>, depth: usize) -> Result<Json, JsonError> {
-    reader.expect(b'{')?;
-    let mut members: Vec<(String, Json)> = Vec::new();
-    // Membership is tracked in a set so a large object costs O(n log n) to
-    // check for repeats rather than a scan of every earlier member per name.
-    let mut names: alloc::collections::BTreeSet<String> = alloc::collections::BTreeSet::new();
     reader.skip_whitespace();
-    if reader.peek() == Some(b'}') {
-        reader.cursor += 1;
-        return Ok(Json::Object(members));
-    }
-    loop {
-        reader.skip_whitespace();
-        let name = parse_string(reader)?;
-        if !names.insert(name.clone()) {
-            return Err(JsonError::DuplicateMember);
-        }
-        reader.skip_whitespace();
-        reader.expect(b':')?;
-        reader.skip_whitespace();
-        let value = parse_value(reader, depth + 1)?;
-        members.push((name, value));
-        reader.skip_whitespace();
-        match reader.bump().ok_or(JsonError::Malformed)? {
-            b',' => {}
-            b'}' => return Ok(Json::Object(members)),
-            _ => return Err(JsonError::Malformed),
-        }
-    }
+    reader.expect(b':')?;
+    Ok(name)
 }
 
 fn parse_string(reader: &mut Reader1<'_>) -> Result<String, JsonError> {

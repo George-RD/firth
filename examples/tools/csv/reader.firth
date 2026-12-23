@@ -50,7 +50,7 @@ vocab reader {
   : line-at
     (forall ρ; ρ input:Text at:Int -- ρ line:Int)
     locals { input at }
-    { input 0 at prim text.slice bytes.newline text.split prim seq.len };
+    { input 0 at prim text.slice bytes.newline text.split-byte prim seq.len };
 
   \ ---- Records
 

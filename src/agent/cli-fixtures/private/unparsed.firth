@@ -1,0 +1,2 @@
+: low ( -- n:Int ) 1;
+: main ( -- n:Int ) low..!;

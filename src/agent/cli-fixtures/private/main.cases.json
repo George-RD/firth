@@ -1,0 +1,10 @@
+{"schema": "firth.cases.v1",
+ "source": "main.firth",
+ "cases": [
+   {"entry": "low", "stack": [], "expect": [100]},
+   {"entry": "helper", "stack": [], "expect": [1]},
+   {"entry": "both", "stack": [], "expect": [171]},
+   {"entry": "mid", "stack": [], "expect": [70]},
+   {"entry": "inside", "stack": [{"b": true}], "expect": [true]},
+   {"entry": "marked", "stack": [], "expect": [{"inner": {"n": 3}}]}
+ ]}

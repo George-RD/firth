@@ -1,0 +1,2 @@
+import "mid.firth";
+: one ( -- n:Int ) mid;

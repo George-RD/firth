@@ -85,7 +85,10 @@ def compile_program(name: str, source: Path, root: Path, workspace: Path,
          "source": {**envelope, "language_version": gate.LANGUAGE_VERSION}},
         scratch, f"{name} compile")
     gate.expect_status(compiled, "success", f"{name} compile")
-    words = [word["name"] for word in elaboration["checked_words"]]
+    # As the source writes them: no word of `allocator.firth` that it keeps to
+    # itself has the name of another in these programs.
+    words = [gate.written_name(word["name"]) for word in elaboration["checked_words"]]
+    digests = {gate.written_name(name): digest for name, digest in compiled["word_digests"].items()}
     target = compiled["target_program"]["words"]
     if len(target) != len(words):
         raise SystemExit(f"{name}: {len(words)} checked words but {len(target)} compiled")
@@ -94,7 +97,7 @@ def compile_program(name: str, source: Path, root: Path, workspace: Path,
     calls = {by_source[word["name"]]: {by_source[callee] for callee in calls_in(word["code"])}
              for word in target}
     types = {by_source[word["name"]]: word["erased_word_type"] for word in target}
-    return {"digests": compiled["word_digests"], "types": types, "calls": calls}
+    return {"digests": digests, "types": types, "calls": calls}
 
 
 def mutant_program(workspace: Path) -> tuple[Path, Path]:

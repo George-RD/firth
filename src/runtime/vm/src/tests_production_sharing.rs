@@ -548,7 +548,7 @@ fn an_unknown_handler_cannot_change_a_shared_value() {
         let Value::Text(mut bytes) = context.pop_value()? else {
             return Err(VmError::TypeFault);
         };
-        bytes[0] += 1;
+        Arc::make_mut(&mut bytes)[0] += 1;
         if bytes[0] == b'y' {
             return Err(VmError::PrimitiveFault);
         }

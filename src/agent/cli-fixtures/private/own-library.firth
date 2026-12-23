@@ -1,0 +1,15 @@
+\ `own.firth` as a library file: its private names have its mark.
+import "near.firth";
+export picked;
+record Pick { go:Int }
+variant Kind { go stop }
+record Pair { a:Int b:Int }
+variant Tone { high low }
+record Box T { held:T }
+: choose (forall ρ T; ρ x:T -- ρ x:T);
+: main (forall ρ T; ρ x:T -- ρ x:T);
+: plain (forall ρ; ρ n:Int -- ρ r:Int) 1 prim + choose;
+vocab group { : count (forall ρ; ρ -- ρ r:Int) 2; }
+use group as count;
+: picked (forall ρ; ρ n:Int -- ρ r:Int) Pick.pack Pick.go;
+: stopped (forall ρ; ρ -- ρ k:Kind) Kind.stop;

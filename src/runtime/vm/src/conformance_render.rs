@@ -18,7 +18,7 @@ const INVALID_FRAME: &str = "invalid-frame";
 ///
 /// `data` is a unit, a sequence or a node: its canonical encoding without the
 /// value tag (`target-spec.md` §7), or `data:too-large` for one whose encoding
-/// is longer than `MAX_RENDERED_DATA`, which equals no reference rendering.
+/// is longer than `MAX_RESPONSE_BYTES`, which equals no reference rendering.
 /// `hex64` is the lowercase SHA-256 of the quotation's canonical code, so two
 /// quotations render alike exactly when their code and every capture slot are
 /// equal. Braces occur in no other alphabet of this grammar.
@@ -44,7 +44,7 @@ fn render_conformance_value(value: &Value, registry: &PrimitiveRegistry, out: &m
         Value::Unit | Value::Seq(_) | Value::Node(_) => {
             let mut bytes = Vec::new();
             out.push_str("data:");
-            if put_typed_data(&mut bytes, value, MAX_RENDERED_DATA) {
+            if put_typed_data(&mut bytes, value, MAX_RESPONSE_BYTES) {
                 out.push_str(&render_hex(&bytes));
             } else {
                 out.push_str("too-large");

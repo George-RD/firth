@@ -23,6 +23,13 @@ rejected:
   out of fuel is a disagreement too.
 * Fuel too small to conclude (`fuel.cases.json`), including a budget that ends
   just before a faulting step, where every executor must run out: each must be a failed case, exit 66.
+* Built programs (`firth build`) of another image format, another version of
+  the primitives or another file version, cut short, with a byte changed or
+  added, or whose entry is missing or is no program: each must be refused, 65,
+  before it writes anything. An output that is a source, under its own name, a
+  link or another name, must be left as it was, and so must notes that begin
+  as a program file does, and a file put there during the build. A rebuilt
+  file in a directory with a default access control list must let nobody else in.
 * VM answers with an exponent-form integer, a duplicate member, a non-pure
   world or a literal of an unknown type, a VM that does not answer in time,
   and a VM that fails on one case while another case disagrees: each must be
@@ -203,6 +210,104 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "check --json success" ["check", "--json", "examples/mvp/double.firth"] 0
     (stdout := some "{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"main\"]}\n")
 
+/-- Names that files keep to themselves (`dec.private-names`): people write and
+read them as their files do, and those of another file with that file. -/
+private def privates (counter : IO.Ref Nat) : IO Unit := do
+  let dir := "src/agent/cli-fixtures/private/"
+  let usage := "Run `firth help` for usage.\n"
+  let _ ← expectRun counter "check --json names each word's file where its name does not say it"
+    ["check", "--json", dir ++ "main.firth"] 0
+    (stdout := some ("{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"low@low.firth\",\"helper@mid.firth\"," ++
+      "\"mid\",\"mark\",\"low\",\"helper\",\"both\",\"inside\",\"marked\"]}\n"))
+  -- `low` is a word of this file and one that a file it cannot see exports
+  -- (7), and `helper` one of this file and a private one of `mid.firth`.
+  for (entry, result) in [("low", "[100]"), ("helper", "[1]"), ("both", "[171]"), ("mid", "[70]")] do
+    let _ ← expectRun counter s!"run the root's own {entry}" ["run", dir ++ "main.firth", "--entry", entry] 0
+      (stdout := some (result ++ "\n"))
+  -- The name in the dictionary is no name for a person.
+  let _ ← expectRun counter "a marked name is no entry" ["run", dir ++ "main.firth", "--entry", "low..!"] 64
+    (stdout := some "") (stderr := some ("firth: unknown entry word `low..!`; the program defines `mid`, `mark`, `low`, `helper`, `both`, `inside`, `marked`\n" ++ usage))
+  let _ ← expectRun counter "an entry that an imported file keeps to itself"
+    ["run", dir ++ "outer.firth", "--entry", "helper"] 64
+    (stdout := some "") (stderr := some ("firth: `helper` is a word of `mid.firth`, which does not export it, so no other file can name it and it is no entry of this program; export it there, or run that file by itself\n" ++ usage))
+  let _ ← expectRun counter "a starting value of a private type"
+    ["run", dir ++ "main.firth", "--entry", "inside", "--stack", "[{\"n\": 3}]"] 64
+    (stdout := some "") (stderr := some ("firth: --stack: initial stack: Inner has no field n here\n" ++ usage))
+  -- `item.firth`, out of sight, exports an `Item` too, and `between.firth`
+  -- keeps the generic word `twice` and the word `hh` to itself.
+  for (entry, type, field) in [("rd", "Item@item.firth", "y"), ("mine", "Item", "x")] do
+    let _ ← expectRun counter s!"a starting value of the wrong Item for {entry}"
+      ["run", dir ++ "same.firth", "--entry", entry, "--stack", s!"[\{\"{field}\": 3}]"] 64
+      (stdout := some "") (stderr := some (s!"firth: --stack: initial stack: {type} has no field {field} here\n" ++ usage))
+  let wrong ← expectRun counter "failing cases about types and words of other files" ["test", dir ++ "same-wrong.cases.json"] 66
+  for reason in ["the expected stack is not a portable stack: initial stack.held: Hold@item.firth has no field b here",
+      "initial stack: Item@item.firth has no field y here", "`twice` is a word of `between.firth`, which does not export it"] do
+    expectThat counter s!"the report says: {reason}" (wrong.stdout.contains reason) wrong.stdout
+  for (file, name) in [("same", "hh@between.firth"), ("between", "hh")] do
+    let run ← expectRun counter s!"check --json {file}.firth" ["check", "--json", dir ++ file ++ ".firth"] 0
+    expectThat counter s!"its words and its warning call the word {name}"
+      ((run.stdout.splitOn s!"\"{name}\"").length > 2 && run.stdout.contains s!"\"word\":\"{name}\"}" && !run.stdout.contains "hh..") run.stdout
+  -- A name the root declares that cannot be an entry is not the word of a file
+  -- it cannot see: `far.firth` exports a word of each name of `own.firth`. The
+  -- same holds where the root is a library file, whose names have its mark.
+  let generic (name : String) := s!"`{name}` is generic: it is compiled for the types a word calls it with, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {name} ... ;`"
+  let operation (name : String) := s!"`{name}` is an operation that a type generates: it is compiled where a word calls it, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {name} ... ;`"
+  let type (name kind : String) := s!"`{name}` is a {kind}, a type and not a word, so it cannot be the entry. Name a word that uses it"
+  let refusals := [("choose", "[5]", generic "choose"), ("Pick.go", "[5]", operation "Pick.go"), ("Kind.stop", "[]", operation "Kind.stop"),
+    ("Pair", "[5]", type "Pair" "record"), ("Tone", "[]", type "Tone" "variant"), ("Box", "{}", type "Box" "record"), ("main", "{}", generic "main")]
+  for file in ["own", "own-library"] do
+    let own := dir ++ file ++ ".firth"
+    for (name, input, message) in refusals do
+      let _ ← expectRun counter s!"run {name} of {file}.firth, which is no entry"
+        (["run", own, "--entry", name] ++ if input == "{}" then [] else ["--stack", input]) 64
+        (stdout := some "") (stderr := some s!"firth: {message}\n{usage}")
+      let _ ← expectRun counter s!"build {name} of {file}.firth, which is no entry"
+        ["build", own, "--entry", name, "-o", ".lake/build/firth-cli-test-own.image"] 64
+        (stdout := some "") (stderr := some s!"firth: {message}\n{usage}")
+    for (command, options) in [("run", []), ("build", ["-o", ".lake/build/firth-cli-test-own.image"])] do
+      let _ ← expectRun counter s!"{command} {file}.firth without an entry, where its main is generic" ([command, own] ++ options) 64
+        (stdout := some "") (stderr := some (s!"firth: {command} needs --entry <word>: the program has no `main` that can be the entry; " ++
+          s!"it defines `group`, `count`, `via`, `plain`, `group.count`, `picked`, `stopped`\n{usage}"))
+    let _ ← expectRun counter s!"cases whose entry {file}.firth declares and is none" ["test", dir ++ file ++ "-wrong.cases.json"] 66
+      (stdout := some (lines (refusals.map (fun (name, input, message) => s!"FAIL  {own} {name} {input}: invalid case: {message}") ++
+        ["7 cases: 0 passed, 7 failed, 0 disagreed, 0 tool failures"])))
+    let far := ["choose", "main", "Pick.go", "Kind.stop", "Pair", "Tone", "Box"].map (s!"\"{·}@far.firth\"")
+    let _ ← expectRun counter s!"check --json {file}.firth gives the file of each word of another" ["check", "--json", own] 0
+      (stdout := some ("{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[" ++ ",".intercalate far ++
+        ",\"group\",\"count\",\"via\",\"plain\",\"group.count\",\"picked\",\"stopped\",\"plain@far.firth\",\"choose\",\"main\"]}\n"))
+  -- An instance is no name in a source. The file that is run keeps nothing from it.
+  let _ ← expectRun counter "an instance of the root's own generic word is no entry"
+    ["run", dir ++ "own-library.firth", "--entry", "choose[Int]", "--stack", "[5]"] 64
+    (stdout := some "") (stderr := some ("firth: unknown entry word `choose[Int]`; the program defines `group`, `count`, `via`, " ++
+      s!"`plain`, `group.count`, `picked`, `stopped`\n{usage}"))
+  -- A file that does not parse is quoted as it is.
+  let unparsed ← expectRun counter "a name that looks like a marked one" ["check", dir ++ "unparsed.firth"] 65
+  expectThat counter "the name is quoted whole" (unparsed.stdout.contains "Unexpected `low..!`") unparsed.stdout
+  let _ ← expectRun counter "run a private word of a file named .firth" ["run", dir ++ ".firth", "--entry", "helper", "--stack", "[4]"] 0
+    (stdout := some "[8]\n")
+  -- A library file has marks as the root too; `main` and the rest are still
+  -- called what the file calls them.
+  let _ ← expectRun counter "run a library file that has a private main" ["run", dir ++ "library.firth"] 6 (stdout := some "")
+  let _ ← expectRun counter "run a private main of a library by name" ["run", dir ++ "library.firth", "--entry", "main"] 6 (stdout := some "")
+  let _ ← expectRun counter "run a private word of a library file" ["run", dir ++ "library.firth", "--entry", "scale", "--stack", "[5]"] 0
+    (stdout := some "[15]\n")
+  let _ ← expectRun counter "check --json of a library file" ["check", "--json", dir ++ "library.firth"] 0
+    (stdout := some "{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"triple\",\"scale\",\"main\"]}\n")
+  -- A refusal of the compiler, about a private word of a file whose directory
+  -- looks as if it had the file's mark: a path is not a name.
+  let odd := dir ++ "x..main/main.firth"
+  let message := "literal has no v0.1 target representation: int literal exceeds the target integer: 9223372036854775808"
+  let _ ← expectRun counter "a compiler refusal of a private word" ["check", odd] 65
+    (stdout := some (lines [s!"{odd}: error: the compiler refused `big`: {message}", "  word: big",
+      "  code: firth.compile.unsupported-literal", "", s!"{odd}: refused (1 error)"]))
+  let refused ← expectRun counter "a compiler refusal of a private word as JSON" ["check", "--json", odd] 65
+  expectThat counter "the JSON names the word as the text does"
+    (refused.stdout.contains "\"word\":\"big\"" && refused.stdout.contains message && !refused.stdout.contains "big..") refused.stdout
+  for (file, count) in [("main", 6), ("library", 4), ("update", 1), ("deep", 5), ("own", 6), ("own-library", 6)] do
+    let run ← expectRun counter s!"cases that name private words of {file}.firth" ["test", dir ++ file ++ ".firth"] 0
+    expectThat counter s!"every case of {file}.firth ran"
+      (run.stdout.contains s!"{count} case{if count == 1 then "" else "s"}: {count} passed, 0 failed, 0 disagreed, 0 tool failures") run.stdout
+
 /-- Generic words of an imported file (`dec.generic-words`): what `check` and
 `run` say names the word the source has, never an instance alone. -/
 private def generics (counter : IO.Ref Nat) : IO Unit := do
@@ -219,7 +324,7 @@ private def generics (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "check a program that imports generic words" ["check", dir ++ "main.firth"] 0
     (stdout := some (dir ++ "main.firth: ok (1 word checked and compiled, 3 generic words checked and compiled as 2 instances, 0 warnings)\n"))
   let _ ← expectRun counter "check --json lists generic words by name" ["check", "--json", dir ++ "main.firth"] 0
-    (stdout := some "{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"main\",\"both\",\"keep\",\"helper\"]}\n")
+    (stdout := some "{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"main\",\"both\",\"keep\",\"helper@words.firth\"]}\n")
   let _ ← expectRun counter "run a program that imports generic words" ["run", dir ++ "main.firth",
     "--entry", "main", "--stack", "[7, true]"] 0 (stdout := some "[true, true, 7]\n")
   let _ ← expectRun counter "run a generic word" ["run", dir ++ "main.firth", "--entry", "keep", "--stack", "[7]"] 64
@@ -297,14 +402,15 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
   for (n, status) in [(4096, 0), (4097, 64)] do
     IO.FS.writeFile countFile ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", \"source\": \"../../examples/mvp/double.firth\", \"cases\": [" ++
       s!"\{\"entry\": \"main\", \"stack\": {zeros n}, \"expect\": {zeros n}}]}")
-    let out ← expectRun counter s!"test a case stack of {n} values" ["test", ".lake/build/firth-cli-test-count.cases.json"] status
+    let out ← expectRun counter s!"test a case stack of {n} values" ["test", "--trace", ".lake/build/firth-cli-test-count.cases.json"] status
     if n == 4097 then
       expectThat counter "test a case stack of 4097 values: the reason"
         (out.stderr == "firth: .lake/build/firth-cli-test-count.cases.json: cases[0].stack: 4097 values, but the VM accepts a starting stack of at most 4096 values\nRun `firth help` for usage.\n")
         out.stderr
   -- `run` uses the production executor, whose answer does not grow with the
   -- run. The sum of 0 .. 1999 is 1999 * 2000 / 2 = 1999000. The conformance
-  -- executor's answer for this run passes the 64 MiB output limit.
+  -- executor's answer grows with the run, and passes the 64 MiB output limit
+  -- for a sum over 3,000 elements.
   let thousands := "[" ++ ", ".intercalate ((List.range 2000).map toString) ++ "]"
   let _ ← expectRun counter "run sum over 2000 elements" ["run", "examples/programs/sequences.firth", "--root", ".",
     "--entry", "sum", "--stack", s!"[{thousands}]"] 0 (stdout := some "[1999000]\n")
@@ -371,9 +477,220 @@ private def runs (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "check a file that is not UTF-8" ["check", ".lake/build/firth-cli-test-bad.firth"] 69
     (stderr := some "firth: .lake/build/firth-cli-test-bad.firth is not UTF-8\n")
 
+/-- A VM one of whose executors' answers, the production one's or the
+conformance one's, goes through `sed`. -/
+private def editing (name : String) (production : Bool) (sed : String) : IO System.FilePath := do
+  let path := (← checkoutRoot) / ".lake" / "build" / s!"firth-cli-test-{name}-vm.sh"
+  let real := shq (← findVm none)
+  let edited := s!"printf '%s' \"$request\" | {real} vm-run | sed '{sed}'"
+  let whole := s!"printf '%s' \"$request\" | {real} vm-run"
+  IO.FS.writeFile path (s!"#!/bin/sh\nrequest=$(cat)\ncase \"$request\" in *'\"executor\":\"production\"'*) " ++
+    s!"{if production then edited else whole};; *) {if production then whole else edited};; esac\n")
+  IO.setAccessRights path { user := { read := true, write := true, execution := true } }
+  pure path
+
+/-- The four executors of `firth test`, and the limits that only two of them
+have (`dec.firth-test-executors`). The costs and the step counts are worked out
+by hand in `src/agent/cli-fixtures/executors.firth`. -/
+private def executors (counter : IO.Ref Nat) : IO Unit := do
+  let build := (← checkoutRoot) / ".lake" / "build"
+  let cases := build / "firth-cli-test-executors.cases.json"
+  let run (name items : String) (status : UInt32) (expected : List String) (options : List String := []) : IO Unit := do
+    IO.FS.writeFile cases ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", " ++
+      "\"source\": \"../../src/agent/cli-fixtures/executors.firth\", \"cases\": [" ++ items ++ "]}")
+    let _ ← expectRun counter name (["test", cases.toString] ++ options) status (stdout := some (lines expected))
+  let frames := " (reference and production executor agree; conformance executor and target semantics stopped at their limit of 256 frames)"
+  let steps := " (reference and production executor agree; conformance executor and target semantics stopped at their limit of 1000000 steps)"
+  let alone (n : Nat) := s!"; {n} passed on the reference and the production executor alone, past a limit of the other two"
+  let deep (n expected : Nat) := s!"\{\"name\": \"deep {n}\", \"entry\": \"deep\", \"stack\": [{n}], \"expect\": [{expected}]}"
+  run "test at the limit of 256 frames and past it" (", ".intercalate [deep 255 255, deep 256 256, deep 2000 2000,
+      deep 300 301, "{\"name\": \"a fault\", \"entry\": \"deep-fault\", \"stack\": [300], \"expect_trap\": \"primitive-fault\"}",
+      "{\"name\": \"another fault\", \"entry\": \"deep-fault\", \"stack\": [300], \"expect_trap\": \"resource-fault\"}"]) 66 [
+    "ok    deep 255: [255] (kernel cost 2813)",
+    "ok    deep 256: [256] (kernel cost 2824)" ++ frames,
+    "ok    deep 2000: [2000] (kernel cost 22008)" ++ frames,
+    "FAIL  deep 300: wrong result: expected [301], the reference and the production executor gave [300]",
+    "ok    a fault: the reference and the production executor trapped with primitive-fault" ++ frames,
+    "FAIL  another fault: wrong result: expected the fault resource-fault, the reference and the production executor trapped with primitive-fault",
+    "6 cases: 4 passed, 2 failed, 0 disagreed, 0 tool failures" ++ alone 3]
+  let counted (steps results : String) (fuel : Nat) :=
+    s!"\{\"name\": \"{steps}\", \"entry\": \"steps-{steps}\", \"stack\": [], \"fuel\": {fuel}, \"expect\": {results}}"
+  run "test at the limit of 1000000 steps and past it"
+    (counted "1000000" "[7]" 3000000 ++ ", " ++ counted "1000001" "[7, 7]" 3000000) 0 [
+    "ok    1000000: [7] (kernel cost 1000000)",
+    "ok    1000001: [7, 7] (kernel cost 1000001)" ++ steps,
+    "2 cases: 2 passed, 0 failed, 0 disagreed, 0 tool failures" ++ alone 1]
+  run "test a budget over 1000000 that is too small" (counted "1000001" "[7, 7]" 1000000) 66 [
+    "FAIL  1000001: every executor ran out of fuel (1000000 steps), which is inconclusive; raise the case's `fuel`",
+    "1 case: 0 passed, 1 failed, 0 disagreed, 0 tool failures"]
+  -- Programs: 300 lines in reverse, and output before a fault.
+  let line (n : Nat) := s!"line {n}\n"
+  let numbers := List.range 300
+  let input := Json.str (String.join (numbers.map line))
+  let output := String.join (numbers.reverse.map line)
+  let world (expected : String) := s!"\{\"name\": \"reverse\", \"world\": \{\"stdin\": {input.compress}}, " ++
+    s!"\"expect_world\": \{\"stdout\": {(Json.str expected).compress}, \"stdin_rest\": \"\"}}"
+  IO.FS.writeFile cases ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", " ++
+    "\"source\": \"../../src/agent/cli-fixtures/executors.firth\", \"cases\": [" ++ world output ++ "]}")
+  let ran ← expectRun counter "test 300 lines in reverse" ["test", cases.toString] 0
+  expectThat counter "test 300 lines in reverse: past the frames of two executors"
+    ((ran.stdout.splitOn frames).length == 2) ran.stdout
+  IO.FS.writeFile cases ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", " ++
+    "\"source\": \"../../src/agent/cli-fixtures/executors.firth\", \"cases\": [" ++ world (output ++ "x") ++ "]}")
+  let _ ← expectRun counter "test 300 lines in reverse, a byte more expected" ["test", cases.toString] 66
+  run "test output before a fault past the limit"
+    "{\"name\": \"f\", \"entry\": \"fault-past-limit\", \"world\": {}, \"expect_trap\": \"primitive-fault\", \"expect_world\": {\"stdout\": \"before\\n\"}}" 0 [
+    "ok    f: the reference and the production executor trapped with primitive-fault, stdout \"before\\n\"" ++ frames,
+    "1 case: 1 passed, 0 failed, 0 disagreed, 0 tool failures" ++ alone 1]
+  -- 128 levels over 400 integers: 129 * 400. The stack at each step is no part
+  -- of an answer, unless `--trace` asks for it.
+  let held := s!"\{\"name\": \"held\", \"entry\": \"held\", \"stack\": [{(Json.arr (Array.replicate 400 (9 : Json))).compress}, 128], \"expect\": [51600]}"
+  IO.FS.writeFile cases ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", " ++
+    "\"source\": \"../../src/agent/cli-fixtures/executors.firth\", \"cases\": [" ++ held ++ "]}")
+  let _ ← expectRun counter "test 128 levels over a sequence" ["test", cases.toString] 0
+  -- And over nested data, 100 rows of four integers: 129 * 100.
+  let row := (Json.arr (Array.replicate 100 (Json.arr (Array.replicate 4 (9 : Json))))).compress
+  IO.FS.writeFile cases ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", " ++
+    "\"source\": \"../../src/agent/cli-fixtures/executors.firth\", \"cases\": [" ++
+    s!"\{\"name\": \"rows\", \"entry\": \"held-rows\", \"stack\": [{row}, 128], \"expect\": [12900]}" ++ "]}")
+  let _ ← expectRun counter "test 128 levels over nested data" ["test", cases.toString] 0
+  IO.FS.writeFile cases ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", " ++
+    "\"source\": \"../../src/agent/cli-fixtures/executors.firth\", \"cases\": [" ++ held ++ "]}")
+  let large ← expectRun counter "test --trace 128 levels over a sequence" ["test", cases.toString, "--trace"] 69
+  expectThat counter "test --trace 128 levels over a sequence: the answer is too large"
+    ((large.stdout.splitOn "is larger than 67108864 bytes").length == 2) large.stdout
+  run "test --trace past a limit fails" (deep 255 255 ++ ", " ++ deep 256 256) 66 [
+    "ok    deep 255: [255] (kernel cost 2813, trace unsupported-quotation-values)",
+    "FAIL  deep 256: --trace compares every step, and the conformance executor and the target semantics stopped at their limit of 256 frames; without --trace the reference and the production executor judge this case",
+    "2 cases: 1 passed, 1 failed, 0 disagreed, 0 tool failures"] ["--trace"]
+  run "test --trace with a budget over 1000000" (counted "1000000" "[7]" 3000000) 0 [
+    "ok    1000000: [7] (kernel cost 1000000, trace unsupported-quotation-values)",
+    "1 case: 1 passed, 0 failed, 0 disagreed, 0 tool failures"] ["--trace"]
+  -- A VM one of whose executors is wrong, on cases within the limits and on
+  -- ones past them, where the conformance executor's answer cannot show it.
+  let fault := "{\"name\": \"deep-fault 3\", \"entry\": \"deep-fault\", \"stack\": [3], \"expect_trap\": \"primitive-fault\"}"
+  let lines := "{\"name\": \"deep lines\", \"entry\": \"main\", \"world\": {\"stdin\": \"a\\nb\\n\"}, \"expect_world\": {\"stdout\": \"b\\na\\n\", \"stdin_rest\": \"\"}}"
+  for (name, production, sed, item, status, shown) in [
+      ("a production stack", true, "s/\"value\":255}/\"value\":254}/", deep 255 255, 67, ": the final stack differs: conformance executor "),
+      ("a production fault", true, "s/\"primitive-fault\"/\"stack-fault\"/", fault, 67, ": the fault differs: conformance executor "),
+      ("a production subcode", true, "s/\"trap_subcode\":\"\"/\"trap_subcode\":\"other\"/", fault, 67, ": the fault's subcode differs: conformance executor "),
+      ("a production total cost", true, "s/\"total\":/\"total\":1/", deep 255 255, 67, ": the cost differs: conformance executor "),
+      ("a production world", true, "s/\"stderr\":\"\"/\"stderr\":\"x\"/", lines, 67, ": the world differs: conformance executor "),
+      ("a production world's form", true, "s/{\"states\"/{\"state\"/", lines, 69, "vm-run (production): the `world_observation` is not an object holding a `states` array"),
+      ("a faulting charge above the cost", true, "s/\"fault_kernel_cost\":1/\"fault_kernel_cost\":36/", fault, 69, "`fault_kernel_cost` must be a part of the kernel cost for a trap, and null otherwise"),
+      ("a faulting charge without a fault", true, "s/\"fault_kernel_cost\":null/\"fault_kernel_cost\":0/", deep 255 255, 69, "`fault_kernel_cost` must be a part of the kernel cost for a trap, and null otherwise"),
+      ("a conformance stack", false, "s/\"value\":255}/\"value\":254}/", deep 255 255, 67, "target semantics: stack[0] (bottom is 0) differs: "),
+      ("a conformance answer without frames", false, "s/\"live_frames\":0,//", deep 255 255, 69, "vm-run: the answer has no `live_frames`"),
+      ("a trace that was not asked for", false, "s/\"trace\":null/\"trace\":[]/", deep 255 255, 69, "vm-run: the answer has a `trace`, and none was asked for"),
+      ("a production stack past the limit", true, "s/\"value\":300}/\"value\":299}/", deep 300 300, 67, "final stack: reference "),
+      ("a production cost past the limit", true, "s/\"kernel\":3308}/\"kernel\":3309}/", deep 300 300, 67, "cost: reference 3308, production executor 3309 "),
+      ("a conformance stop with a frame too few", false, "s/\"live_frames\":256/\"live_frames\":255/", deep 300 300, 67, ": the status differs: conformance executor "),
+      ("a conformance stop with a stack", false, "s/\"stack\":null/\"stack\":[]/", deep 300 300, 69, "vm-run: the answer has a `stack` where a budget ended a run without a trace")] do
+    let vm ← editing "executor" production sed
+    IO.FS.writeFile cases ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", " ++
+      "\"source\": \"../../src/agent/cli-fixtures/executors.firth\", \"cases\": [" ++ item ++ "]}")
+    let ran ← expectRun counter s!"test with {name} changed" ["test", cases.toString, "--vm", vm.toString] status
+    let kind := if status == 67 then "DIFF  deep" else "ERROR deep"
+    expectThat counter s!"test with {name} changed is reported as that"
+      (ran.stdout.startsWith kind && (ran.stdout.splitOn shown).length == 2) ran.stdout
+  -- A value of a private record, changed: the message names its type as the file
+  -- does. Within the limits it is the conformance executor's, past them the
+  -- production executor's, and last a value that is not one of the type's.
+  for (name, production, sed, item, status, shown) in [
+      ("a private record past the limit", true, "s/\"n\":300}/\"n\":299}/", "300", 67, "production executor "),
+      ("a private record within the limits", false, "s/\"n\":3}/\"n\":2}/", "3", 67, "VM "),
+      ("a private record that is malformed", true, "s/\"n\":300}/\"m\":300}/", "300", 69, "Level")] do
+    let vm ← editing "executor" production sed
+    IO.FS.writeFile cases ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", " ++
+      "\"source\": \"../../src/agent/cli-fixtures/private/deep.firth\", \"cases\": [" ++
+      "{\"entry\": \"boxed\", \"stack\": [" ++ item ++ "], \"expect\": [{\"n\": " ++ item ++ "}]}]}")
+    let ran ← expectRun counter s!"test with {name} changed" ["test", cases.toString, "--vm", vm.toString] status
+    expectThat counter s!"test with {name} changed names its type as written"
+      (ran.stdout.contains shown && ran.stdout.contains "Level" && !ran.stdout.contains "Level..") ran.stdout
+  -- `decide` on what the four answered, and on each answer changed.
+  let loaded ← Pipeline.load "src/agent/cli-fixtures/executors.firth" none
+  let elaboration ← Pipeline.elaborate loaded "unit"
+  let dictionary ← Pipeline.checkedDictionary elaboration
+  let observe (entry : String) (stack : List Json) (fuel : Nat) : IO (Json × Json × Json × Json) := do
+    let compiled ← Pipeline.compile loaded elaboration entry "unit"
+    let stack ← IO.ofExcept (Pipeline.initialValues (.arr stack.toArray))
+    let request := Pipeline.vmRequest compiled stack (min fuel maxFuel) "unit" (trace := false)
+    let vm ← findVm none
+    pure (← Pipeline.runVm vm request "unit", ← Pipeline.runTarget request "unit",
+      ← Pipeline.runVm vm (Pipeline.vmProductionRequest compiled stack fuel "unit") "unit",
+      ← Pipeline.runReference dictionary entry stack fuel "unit" (trace := false))
+  let set (path : List String) (value : Json) (observation : Json) : Json := match path with
+    | [outer, inner] => observation.setObjVal! outer (((member observation outer).getD .null).setObjVal! inner value)
+    | key :: _ => observation.setObjVal! key value
+    | [] => observation
+  -- Each changed answer is refused by the comparison it is meant for, which its
+  -- message tells.
+  let disagrees (name : String) (v t p r : Json) (fuel : Nat) (shown : String) : IO Unit :=
+    match decide v t p r "unit" fuel with
+    | .disagreed message =>
+        expectThat counter s!"decide: {name} is a disagreement, and says so" ((message.splitOn shown).length == 2) message
+    | _ => expectThat counter s!"decide: {name} is a disagreement" false
+  -- Within the limits the production answer is compared with the conformance
+  -- one, and the target's must say how many frames it held.
+  let (v, t, p, r) ← observe "deep-fault" [(3 : Json)] defaultFuel
+  expectThat counter "decide: another status of the production executor is a disagreement"
+    (match decide v t (set ["status"] (.str "success") p) r "unit" defaultFuel with
+     | .disagreed message => (message.splitOn "the status differs: conformance executor ").length == 2
+     | _ => false)
+  Pipeline.expectRun "target-run" t
+  let without ← (Pipeline.expectRun "target-run" (match t with
+    | .obj members => .obj (members.erase "live_frames")
+    | other => other)).toBaseIO
+  expectThat counter "a target answer without `live_frames` is refused"
+    (match without with
+     | .error error => ((toString error).splitOn "target-run: the answer has no `live_frames`").length == 2
+     | .ok () => false)
+  let (v, t, p, r) ← observe "deep" [(300 : Json)] defaultFuel
+  expectThat counter "decide: past 256 frames the other two decide"
+    (match decide v t p r "unit" defaultFuel with
+     | .agreed agreement => agreement.limit == some .frames && agreement.kernelCost == 3308
+     | _ => false)
+  expectThat counter "the limited executors hold 256 frames when they stop, and show no stack"
+    ([v, t].all fun answer => member answer "live_frames" == some (256 : Json) && member answer "stack" == some .null)
+  let fewer := set ["live_frames"] (255 : Json)
+  let shownStack ← (Pipeline.expectRun "vm-run" (set ["stack"] (.arr #[]) v) (trace := false)).toBaseIO
+  expectThat counter "a stack where a budget ended a run without a trace is refused"
+    (match shownStack with
+     | .error error => ((toString error).splitOn "vm-run: the answer has a `stack` where a budget ended").length == 2
+     | .ok () => false)
+  let seven := Json.arr #[Json.mkObj [("kind", .str "literal"), ("literal", Json.mkObj [("type", .str "int"), ("value", (7 : Json))])]]
+  let world := Json.mkObj [("states", .arr #[(1 : Json)])]
+  disagrees "both limited executors stopping with 255 frames" (fewer v) (set ["live_frames"] (255 : Json) t) p r defaultFuel "the status differs: conformance executor "
+  disagrees "only the target semantics showing 255 frames" v (set ["live_frames"] (255 : Json) t) p r defaultFuel "the status differs: conformance executor "
+  disagrees "another subcode for the stop" (set ["trap_subcode"] (.str "allocation-failure") v)
+    (set ["trap_subcode"] (.str "allocation-failure") t) p r defaultFuel "the status differs: conformance executor "
+  disagrees "a production run shorter than the limited ones" v t (set ["cost", "steps"] (100 : Json) p) r defaultFuel "stopped at their limit of 256 frames after "
+  disagrees "a different stack in the reference" v t p (set ["stack"] seven r) defaultFuel "final stack: reference "
+  disagrees "a different cost in the reference" v t p (set ["cost", "total"] (3309 : Json) r) defaultFuel "cost: reference "
+  disagrees "a world in the reference alone" v t p (set ["world_observation"] world r) defaultFuel "the reference shows a world in a run that was given none"
+  disagrees "a world in the conformance executor alone" (set ["world_observation"] world v) t p r defaultFuel "the conformance executor shows a world in a run that was given none"
+  let (v, t, p, r) ← observe "deep-fault" [(300 : Json)] defaultFuel
+  disagrees "another charge for the instruction that faulted" v t (set ["fault_kernel_cost"] (0 : Json) p) r defaultFuel "cost: reference "
+  disagrees "another fault in the reference" v t p (set ["trap"] (.str "stack-fault") r) defaultFuel "the production executor stopped with \"trap\" \"primitive-fault\", the reference with \"trap\" \"stack-fault\""
+  expectThat counter "decide: a production executor at a limit of its own gives no result"
+    (decide v t (set ["status"] (.str "limit") (set ["limit"] (.str "frame-limit") p)) r "unit" defaultFuel matches .unsupported _)
+  let (v, t, p, r) ← observe "steps-1000001" [] 3000000
+  expectThat counter "decide: past 1000000 steps the other two decide"
+    (match decide v t p r "unit" 3000000 with
+     | .agreed agreement => agreement.limit == some .steps
+     | _ => false)
+  -- One step less in every count that shows it, so that only `limitOf` can tell.
+  let short (observation : Json) : Json := ["steps", "instructions", "total", "kernel"].foldl (init := observation)
+    fun observation key => match ((member observation "cost").bind (member · key)).bind asInt? with
+      | some count => set ["cost", key] (toJson (count - 1)) observation
+      | none => observation
+  disagrees "both limited executors stopping after 999999 steps" (short v) (short t) p r 3000000
+    "the status differs: conformance executor "
+  disagrees "a stop on the last step of a run that finished" v t (set ["cost", "steps"] (1000000 : Json) p) r 3000000 "stopped at their limit of 1000000 steps after 1000000 steps"
+
 /-- `firth test` and its planted bugs. -/
 private def tests (counter : IO.Ref Nat) : IO Unit := do
-  let planted ← expectRun counter "test planted cases" ["test", "src/agent/cli-fixtures/planted.cases.json"] 66
+  let planted ← expectRun counter "test planted cases" ["test", "--trace", "src/agent/cli-fixtures/planted.cases.json"] 66
   for line in [
       "ok    fact 5: [120] (kernel cost 75, trace unsupported-quotation-values)",
       "FAIL  planted wrong stack: wrong result: expected [121], every executor gave [120]",
@@ -386,18 +703,22 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
       "8 cases: 3 passed, 5 failed, 0 disagreed, 0 tool failures"] do
     expectThat counter s!"test planted cases prints `{line}`" ((planted.stdout.splitOn "\n").contains line) planted.stdout
   let _ ← expectRun counter "test agreeing case" ["test", "src/agent/cli-fixtures/agree.cases.json"] 0
+  let _ ← expectRun counter "test --trace agreeing case" ["test", "src/agent/cli-fixtures/agree.cases.json", "--trace"] 0
+    (stdout := some (lines ["ok    fact 5: [120] (kernel cost 75, trace unsupported-quotation-values)",
+      "1 case: 1 passed, 0 failed, 0 disagreed, 0 tool failures"]))
   -- A VM whose final stack says 121 where the program computes 120.
   let root ← checkoutRoot
   let real ← findVm none
   let script := root / ".lake" / "build" / "firth-cli-test-planted-vm.sh"
   IO.FS.writeFile script s!"#!/bin/sh\n{shq real} vm-run | sed 's/\"value\":120}/\"value\":121}/'\n"
   IO.setAccessRights script { user := { read := true, write := true, execution := true } }
-  let diff ← expectRun counter "test planted disagreement" ["test", "src/agent/cli-fixtures/agree.cases.json",
+  let diff ← expectRun counter "test planted disagreement" ["test", "--trace", "src/agent/cli-fixtures/agree.cases.json",
     "--vm", script.toString] 67
   let out := diff.stdout.splitOn "\n"
   expectThat counter "test planted disagreement is reported as one, with each executor's result"
     (out.any (·.startsWith "DIFF  fact 5: the executors disagree: ") &&
-     out.contains "        VM:              success, stack [121], cost total 81, kernel 75" &&
+     out.contains "        production:      success, stack [121], cost total 81, kernel 75" &&
+     out.contains "        conformance:     success, stack [121], cost total 81, kernel 75" &&
      out.contains "        target model:    success, stack [120], cost total 81, kernel 75" &&
      out.contains "        reference:       success, stack [120], cost total 75" &&
      out.contains "1 case: 0 passed, 0 failed, 1 disagreed, 0 tool failures") diff.stdout
@@ -413,22 +734,22 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
     (stderr := some "firth: the source root /nonexistent (--root) does not exist\n")
   let _ ← expectRun counter "check a missing root" ["check", "examples/mvp/double.firth", "--root", "/nonexistent"] 69
     (stderr := some "firth: /nonexistent: the source root does not exist\n")
-  let _ ← expectRun counter "test too little fuel" ["test", "src/agent/cli-fixtures/fuel.cases.json"] 66
+  let _ ← expectRun counter "test too little fuel" ["test", "--trace", "src/agent/cli-fixtures/fuel.cases.json"] 66
     (stdout := some (lines [
       "FAIL  fact 5 on 3 steps: every executor ran out of fuel (3 steps), which is inconclusive; raise the case's `fuel`",
       "FAIL  divmod 7 0 on 2 steps: every executor ran out of fuel (2 steps), which is inconclusive; raise the case's `fuel`",
-      "FAIL  fact 5 on 75 steps: the reference interpreter ran out of fuel (75 steps) where the VM and the target semantics, which agree, did not: the reference spends fuel on administrative steps the VM does not count, so this is inconclusive; raise the case's `fuel`",
+      "FAIL  fact 5 on 75 steps: the reference interpreter ran out of fuel (75 steps) where the VM, which agrees with the target semantics, did not: the reference spends fuel on administrative steps the VM does not count, so this is inconclusive; raise the case's `fuel`",
       "3 cases: 0 passed, 3 failed, 0 disagreed, 0 tool failures"]))
   -- A quotation on a trap stack: the comparison cannot judge it, so each
   -- case is a tool failure whatever it expects, never a pass.
-  let _ ← expectRun counter "test a trap with a quotation on the stack" ["test", "src/agent/cli-fixtures/qtrap.cases.json"] 69
+  let _ ← expectRun counter "test a trap with a quotation on the stack" ["test", "--trace", "src/agent/cli-fixtures/qtrap.cases.json"] 69
     (stdout := some (lines [
       "ERROR expects the fault: tool failure: expects the fault: a final stack holds a quotation; body/capture equivalence is not implemented",
       "ERROR expects a stack: tool failure: expects a stack: a final stack holds a quotation; body/capture equivalence is not implemented",
       "2 cases: 0 passed, 0 failed, 0 disagreed, 2 tool failures"]))
   -- An i64 overflow faults on every executor (`dec.int64-arithmetic`): a
   -- passing case, unless a quotation on the stack keeps it from being judged.
-  let _ ← expectRun counter "test an overflow, without and with a quotation on the stack" ["test", "src/agent/cli-fixtures/qovf.cases.json"] 69
+  let _ ← expectRun counter "test an overflow, without and with a quotation on the stack" ["test", "--trace", "src/agent/cli-fixtures/qovf.cases.json"] 69
     (stdout := some (lines [
       "ok    overflow: every executor trapped with primitive-fault",
       "ERROR overflow with a quotation: tool failure: overflow with a quotation: a final stack holds a quotation; body/capture equivalence is not implemented",
@@ -449,16 +770,19 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "run a trap with a quotation on the stack" ["run", "src/agent/cli-fixtures/qtrap.firth",
     "--entry", "main"] 70 (stdout := some "")
     (stderr := some "src/agent/cli-fixtures/qtrap.firth: `main` trapped with primitive-fault\n  stack at the trap, bottom to top: [\"<quotation>\", 1, 0]\n")
-  let _ ← expectRun counter "test a fault after the trace limit" ["test", "src/agent/cli-fixtures/long-trap.cases.json"] 69
+  let _ ← expectRun counter "test a fault after the trace limit" ["test", "src/agent/cli-fixtures/long-trap.cases.json"] 0
+    (stdout := some (lines ["ok    fault after the trace limit: every executor trapped with primitive-fault",
+      "1 case: 1 passed, 0 failed, 0 disagreed, 0 tool failures"]))
+  let _ ← expectRun counter "test --trace a fault after the trace limit" ["test", "--trace", "src/agent/cli-fixtures/long-trap.cases.json"] 69
     (stdout := some (lines [
       "ERROR fault after the trace limit: tool failure: fault after the trace limit: the run faulted after the VM's trace reached its 4096-event limit, so the faulting instruction's charges cannot be taken off the VM's cost and the costs cannot be compared",
       "1 case: 0 passed, 0 failed, 0 disagreed, 1 tool failure"]))
-  let _ ← expectRun counter "test a run that finishes on the 4096th step" ["test", "src/agent/cli-fixtures/edge-complete.cases.json"] 0
+  let _ ← expectRun counter "test a run that finishes on the 4096th step" ["test", "--trace", "src/agent/cli-fixtures/edge-complete.cases.json"] 0
     (stdout := some (lines ["ok    finish on the 4096th step: [7] (kernel cost 4096, trace agreed)",
       "1 case: 1 passed, 0 failed, 0 disagreed, 0 tool failures"]))
   -- A fault on exactly the 4096th step is the last event the VM keeps: the
   -- trace is whole and the run is compared.
-  let _ ← expectRun counter "test a fault on the 4096th step" ["test", "src/agent/cli-fixtures/edge-trap.cases.json"] 0
+  let _ ← expectRun counter "test a fault on the 4096th step" ["test", "--trace", "src/agent/cli-fixtures/edge-trap.cases.json"] 0
     (stdout := some (lines [
       "ok    fault on the 4096th step: every executor trapped with primitive-fault",
       "1 case: 1 passed, 0 failed, 0 disagreed, 0 tool failures"]))
@@ -469,7 +793,7 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   IO.FS.writeFile namesFile ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", \"source\": \"../../examples/mvp/double.firth\", \"cases\": [" ++
     "{\"entry\": \"main\", \"stack\": [21], \"expect\": [42]}, " ++
     s!"\{\"name\": \"{made}\", \"entry\": \"main\", \"stack\": [21], \"expect\": [42]}]}")
-  let names ← expectRun counter "test a made-up name that a later case gives" ["test", ".lake/build/firth-cli-test-names.cases.json"] 0
+  let names ← expectRun counter "test a made-up name that a later case gives" ["test", "--trace", ".lake/build/firth-cli-test-names.cases.json"] 0
   let nameLines := names.stdout.splitOn "\n"
   expectThat counter "test a made-up name that a later case gives: both names"
     (nameLines.any (·.startsWith s!"ok    {made} (cases[0]): [42]") && nameLines.any (·.startsWith s!"ok    {made}: [42]"))
@@ -479,7 +803,7 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
     "{\"entry\": \"main\", \"stack\": [21], \"expect\": [42]}, " ++
     s!"\{\"name\": \"{made}\", \"entry\": \"main\", \"stack\": [21], \"expect\": [42]}, " ++
     s!"\{\"name\": \"{made} (cases[0])\", \"entry\": \"main\", \"stack\": [21], \"expect\": [42]}]}")
-  let names2 ← expectRun counter "test a made-up name whose first suffix is taken" ["test", ".lake/build/firth-cli-test-names.cases.json"] 0
+  let names2 ← expectRun counter "test a made-up name whose first suffix is taken" ["test", "--trace", ".lake/build/firth-cli-test-names.cases.json"] 0
   expectThat counter "test a made-up name whose first suffix is taken: the count"
     ((names2.stdout.splitOn "\n").any (·.startsWith s!"ok    {made} (cases[0], 2): [42]")) names2.stdout
   -- A generated name or a printed Text value cannot break or forge a line:
@@ -488,19 +812,19 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   IO.FS.writeFile forgeFile ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", \"source\": \"../../src/agent/cli-fixtures/text.firth\", \"cases\": [" ++
     "{\"entry\": \"same\", \"stack\": [\"x\\u2028ok    forged\"], \"expect\": [\"nope\"]}, " ++
     "{\"name\": \"named\", \"entry\": \"same\", \"stack\": [\"y\\u0085ok    forged\\u007f\"], \"expect\": [\"z\\u2029\"]}]}")
-  let forged ← expectRun counter "test values that would forge a result line" ["test", ".lake/build/firth-cli-test-forge.cases.json"] 66
+  let forged ← expectRun counter "test values that would forge a result line" ["test", "--trace", ".lake/build/firth-cli-test-forge.cases.json"] 66
   expectThat counter "test values that would forge a result line: no separator, C1 or DEL printed"
     (!forged.stdout.any (fun c => c == '\u2028' || c == '\u2029' || c == '\u0085' || c == '\u007f') &&
      (forged.stdout.splitOn "\\u2028ok    forged").length > 1 &&
      (forged.stdout.splitOn "\n").length == 4)
     forged.stdout
   -- A fault on step 4097, the first past the trace limit, cannot be compared.
-  let _ ← expectRun counter "test a fault on the 4097th step" ["test", "src/agent/cli-fixtures/edge-trap-4097.cases.json"] 69
+  let _ ← expectRun counter "test a fault on the 4097th step" ["test", "--trace", "src/agent/cli-fixtures/edge-trap-4097.cases.json"] 69
     (stdout := some (lines [
       "ERROR fault on the 4097th step: tool failure: fault on the 4097th step: the run faulted after the VM's trace reached its 4096-event limit, so the faulting instruction's charges cannot be taken off the VM's cost and the costs cannot be compared",
       "1 case: 0 passed, 0 failed, 0 disagreed, 1 tool failure"]))
   -- Wrong Text expectations, written by hand, must fail.
-  let _ ← expectRun counter "test planted wrong Text expectations" ["test", "src/agent/cli-fixtures/text-planted.cases.json"] 66
+  let _ ← expectRun counter "test planted wrong Text expectations" ["test", "--trace", "src/agent/cli-fixtures/text-planted.cases.json"] 66
     (stdout := some (lines [
       "FAIL  planted join order: wrong result: expected [\"cdab\"], every executor gave [\"abcd\"]",
       "FAIL  planted lost byte: wrong result: expected [{\"bytes\":[255]}], every executor gave [{\"bytes\":[255,0]}]",
@@ -513,13 +837,13 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
     let tail := "\"}"
     IO.FS.writeFile sizeFile (head ++ String.ofList (List.replicate (size - head.length - tail.length) 'x') ++ tail)
   sized (1024 * 1024)
-  let _ ← expectRun counter "test a case file of exactly 1 MiB" ["test", ".lake/build/firth-cli-test-size.cases.json"] 0
+  let _ ← expectRun counter "test a case file of exactly 1 MiB" ["test", "--trace", ".lake/build/firth-cli-test-size.cases.json"] 0
   sized (1024 * 1024 + 1)
   let _ ← expectRun counter "test a case file one byte over 1 MiB" ["test", ".lake/build/firth-cli-test-size.cases.json"] 64
     (stdout := some "")
-    (stderr := some "firth: .lake/build/firth-cli-test-size.cases.json: case file: larger than 1048576 bytes; split it into several case files\nRun `firth help` for usage.\n")
+    (stderr := some "firth: .lake/build/firth-cli-test-size.cases.json: case file: larger than 1048576 bytes; split it into several case files, or give a long input as {\"file\": \"<path>\"}\nRun `firth help` for usage.\n")
   -- A disagreement and a failed case in one file: the disagreement's status.
-  let diffFail ← expectRun counter "test a disagreement and a failed case" ["test", "src/agent/cli-fixtures/diff-fail.cases.json",
+  let diffFail ← expectRun counter "test a disagreement and a failed case" ["test", "--trace", "src/agent/cli-fixtures/diff-fail.cases.json",
     "--vm", script.toString] 67
   let out := diffFail.stdout.splitOn "\n"
   expectThat counter "test a disagreement and a failed case reports both"
@@ -531,7 +855,7 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
   IO.FS.writeFile mixed ("#!/bin/sh\nrequest=$(cat)\ncase \"$request\" in *'\"value\":7}'*) echo planted failure >&2; exit 1;; esac\n" ++
     s!"printf '%s' \"$request\" | {shq real} vm-run | sed 's/\"value\":120}/\"value\":121}/'\n")
   IO.setAccessRights mixed { user := { read := true, write := true, execution := true } }
-  let both ← expectRun counter "test a tool failure and a disagreement" ["test", "src/agent/cli-fixtures/mixed.cases.json",
+  let both ← expectRun counter "test a tool failure and a disagreement" ["test", "--trace", "src/agent/cli-fixtures/mixed.cases.json",
     "--vm", mixed.toString] 69
   let out := both.stdout.splitOn "\n"
   expectThat counter "test a tool failure and a disagreement reports both"
@@ -539,7 +863,7 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
      out.contains "ERROR fact 7: tool failure: firth-vm: exit 1: planted failure" &&
      out.contains "2 cases: 0 passed, 0 failed, 1 disagreed, 1 tool failure") both.stdout
   -- `agree.firth` names the case file `agree.cases.json` beside it.
-  let _ ← expectRun counter "test the case file beside a source" ["test", "src/agent/cli-fixtures/agree.firth"] 0
+  let _ ← expectRun counter "test the case file beside a source" ["test", "--trace", "src/agent/cli-fixtures/agree.firth"] 0
   let _ ← expectRun counter "test a malformed case file" ["test", "src/agent/cli-fixtures/malformed.cases.json"] 64
     (stdout := some "")
   let forged ← expectRun counter "test a case name with a newline" ["test", "src/agent/cli-fixtures/control-name.cases.json"] 64
@@ -554,7 +878,7 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
     IO.FS.writeFile nameFile ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", " ++
       "\"source\": \"../../examples/programs/factorial.firth\", \"cases\": [{\"name\": \"fact 5" ++ escape ++
       "x\", \"entry\": \"fact\", \"stack\": [5], \"expect\": [120]}]}")
-    let out ← firth ["test", nameFile.toString]
+    let out ← firth ["test", "--trace", nameFile.toString]
     if refused then
       expectThat counter s!"test a case name with {label} is refused"
         (out.status == 64 && out.stdout == "" &&
@@ -666,7 +990,7 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
     let _ ← expectRun counter s!"run on a planted VM answer ({name})" ["run", "examples/mvp/double.firth",
       "--entry", "main", "--stack", "[21]", "--vm", vm.toString] 69 (stdout := some "") (stderr := some message)
   -- Text. The expected results in `text.cases.json` are written by hand.
-  let _ ← expectRun counter "test the Text cases" ["test", "src/agent/cli-fixtures/text.cases.json"] 0
+  let _ ← expectRun counter "test the Text cases" ["test", "--trace", "src/agent/cli-fixtures/text.cases.json"] 0
   let text := "src/agent/cli-fixtures/text.firth"
   let _ ← expectRun counter "run with Text bytes that are UTF-8: printed as a string" ["run", text,
     "--entry", "same", "--stack", "[{\"bytes\": [104, 105]}]"] 0 (stdout := some "[\"hi\"]\n")
@@ -703,15 +1027,15 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
     textRun.stderr
   -- In `test` the same answer is malformed (bytes that are UTF-8 are not
   -- Text's portable form), so it is a tool failure, not a disagreement.
-  let textTest ← expectRun counter "test on a VM answer with Text bytes that are UTF-8" ["test",
+  let textTest ← expectRun counter "test on a VM answer with Text bytes that are UTF-8" ["test", "--trace",
     "src/agent/cli-fixtures/text.cases.json", "--vm", textVm.toString] 69
   expectThat counter "test on a VM answer with Text bytes that are UTF-8: a tool failure naming the value"
-    ((textTest.stdout.splitOn "\n").any (fun line => line.startsWith "ERROR UTF-8 bytes print as a string: tool failure: vm-run (terminal stack value 0) stack[0]: Text payload must be a UTF-8 string")) textTest.stdout
+    ((textTest.stdout.splitOn "\n").any (fun line => line.startsWith "ERROR UTF-8 bytes print as a string: tool failure: vm-run (production) (terminal stack value 0) stack[0]: Text payload must be a UTF-8 string")) textTest.stdout
   -- A well-formed Text that differs from the others' is a disagreement.
   let textOther := root / ".lake" / "build" / "firth-cli-test-text-other-vm.sh"
   IO.FS.writeFile textOther s!"#!/bin/sh\n{shq real} vm-run | sed 's/\"value\":\"hi\"/\"value\":\"ho\"/'\n"
   IO.setAccessRights textOther { user := { read := true, write := true, execution := true } }
-  let textDiff ← expectRun counter "test on a VM answer with a different, well-formed Text" ["test",
+  let textDiff ← expectRun counter "test on a VM answer with a different, well-formed Text" ["test", "--trace",
     "src/agent/cli-fixtures/text.cases.json", "--vm", textOther.toString] 67
   expectThat counter "test on a VM answer with a different, well-formed Text: a disagreement"
     ((textDiff.stdout.splitOn "\n").any (·.startsWith "DIFF  UTF-8 bytes print as a string: ")) textDiff.stdout
@@ -725,12 +1049,13 @@ private def tests (counter : IO.Ref Nat) : IO Unit := do
       ("event-misnamed", "s/\"kernel_cost\":/\"kernel_costs\":/", "vm-run trace[0]: malformed trace event"),
       ("world-misnamed", "s/\"world_observation\":{\"states\"/\"world_observation\":{\"state\"/", "vm-run: the `world_observation` is not an object holding a `states` array"),
       ("trace-not-array", "s/\"trace\":\\[/\"trace\":{\"events\":[/; s/,\"cost\":{/},\"cost\":{/", "vm-run: the answer has no `trace` array")] do
-    let vm ← planted s!"test-{name}" sed
-    let out ← expectRun counter s!"test on a VM answer with {name}" ["test", "src/agent/cli-fixtures/agree.cases.json", "--vm", vm.toString] 69
+    -- Only the conformance executor's answer is changed.
+    let vm ← editing s!"test-{name}" false sed
+    let out ← expectRun counter s!"test on a VM answer with {name}" ["test", "--trace", "src/agent/cli-fixtures/agree.cases.json", "--vm", vm.toString] 69
     expectThat counter s!"test on a VM answer with {name} is a tool failure"
       ((out.stdout.splitOn "\n").contains s!"ERROR fact 5: tool failure: {reason}") out.stdout
   let dupTest ← planted "duplicate-test" "s/\"status\":\"success\"/\"status\":\"success\",\"status\":\"success\"/"
-  let dup ← expectRun counter "test on a VM answer with a duplicate member" ["test",
+  let dup ← expectRun counter "test on a VM answer with a duplicate member" ["test", "--trace",
     "src/agent/cli-fixtures/agree.cases.json", "--vm", dupTest.toString] 69
   expectThat counter "test on a VM answer with a duplicate member is a tool failure"
     ((dup.stdout.splitOn "\n").contains "ERROR fact 5: tool failure: vm-run: response has a duplicate JSON member") dup.stdout
@@ -744,7 +1069,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   IO.FS.writeFile sleeper "#!/bin/sh\ncat >/dev/null\nexec sleep 30\n"
   IO.setAccessRights sleeper { user := { read := true, write := true, execution := true } }
   let started ← IO.monoMsNow
-  let timedOut ← (Pipeline.runVm sleeper.toString "{}" "unit" (timeoutMs := 300)).toBaseIO
+  let timedOut ← (Pipeline.runVm sleeper.toString "{}" "unit" (timeoutMs := some 300)).toBaseIO
   let took := (← IO.monoMsNow) - started
   expectThat counter "a VM that does not answer in time is stopped and reported"
     (match timedOut with
@@ -757,18 +1082,12 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   IO.setAccessRights deaf { user := { read := true, write := true, execution := true } }
   let large := String.ofList (List.replicate (1024 * 1024) 'x')
   let started ← IO.monoMsNow
-  let timedOut ← (Pipeline.runVm deaf.toString large "unit" (timeoutMs := 300)).toBaseIO
+  let timedOut ← (Pipeline.runVm deaf.toString large "unit" (timeoutMs := some 300)).toBaseIO
   let took := (← IO.monoMsNow) - started
   expectThat counter "a VM that never reads its request is stopped and reported"
     (match timedOut with
      | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped" && took < 10000
      | .ok _ => false) s!"took {took} ms"
-  -- One byte more than the VM reads is not sent.
-  let over ← (Pipeline.runVm deaf.toString (large.push 'x') "unit").toBaseIO
-  expectThat counter "a request over 1 MiB is refused before the VM starts"
-    (match over with
-     | .error error => toString error == "firth-vm reads at most 1048576 bytes, and the request takes 1048577; it holds the program and its starting stack"
-     | .ok _ => false) "the request was sent"
   -- A VM that exits without reading a large request, and answers nothing.
   let quitter := root / ".lake" / "build" / "firth-cli-test-quitting-vm.sh"
   IO.FS.writeFile quitter "#!/bin/sh\nexit 0\n"
@@ -812,7 +1131,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   -- (a) A wrapper that does not exec, whose child in the group never ends:
   -- after the deadline the child is gone.
   let groupie ← wrapper "group-child" s!"cat >/dev/null\nsleep 30 &\necho $! > {shq pidFile}\nwait\n"
-  let timedOut ← (Pipeline.runVm groupie.toString "{}" "unit" (timeoutMs := 500)).toBaseIO
+  let timedOut ← (Pipeline.runVm groupie.toString "{}" "unit" (timeoutMs := some 500)).toBaseIO
   expectThat counter "a VM stopped at the deadline: the error"
     (match timedOut with
      | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped"
@@ -820,7 +1139,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "a VM stopped at the deadline: its child in the process group is killed too" (← gone pidFile)
   -- (c) A wrapper and its child that ignore SIGTERM are killed all the same.
   let deafToTerm ← wrapper "ignores-term" s!"trap '' TERM\nsleep 30 &\necho $$ $! > {shq pidFile}\nwait\n"
-  let timedOut ← (Pipeline.runVm deafToTerm.toString "{}" "unit" (timeoutMs := 500)).toBaseIO
+  let timedOut ← (Pipeline.runVm deafToTerm.toString "{}" "unit" (timeoutMs := some 500)).toBaseIO
   expectThat counter "a VM that ignores SIGTERM is stopped at the deadline"
     (match timedOut with
      | .error error => toString error == "firth-vm: no answer within 0 s; the VM was stopped"
@@ -834,7 +1153,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
     defaultFuel "unit"
   let leaver ← wrapper "leaving" s!"sleep 30 &\necho $! > {shq pidFile}\n{shq real} vm-run\n"
   let started ← IO.monoMsNow
-  let left ← (Pipeline.runVm leaver.toString request "unit" (timeoutMs := 20000)).toBaseIO
+  let left ← (Pipeline.runVm leaver.toString request "unit" (timeoutMs := some 20000)).toBaseIO
   let took := (← IO.monoMsNow) - started
   expectThat counter "a VM that leaves a child holding its output: the answer comes at once"
     ((match left with
@@ -866,7 +1185,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   for (stream, redirect) in [("answer", ""), ("error output", " >&2")] do
     let flood ← wrapper "flooding" s!"cat >/dev/null\necho $$ > {shq pidFile}\nhead -c 100000 /dev/zero{redirect}\nexec sleep 30\n"
     let started ← IO.monoMsNow
-    let flooded ← (Pipeline.runVm flood.toString "{}" "unit" (timeoutMs := 20000) (outputLimit := 1000)).toBaseIO
+    let flooded ← (Pipeline.runVm flood.toString "{}" "unit" (timeoutMs := some 20000) (outputLimit := 1000)).toBaseIO
     let took := (← IO.monoMsNow) - started
     expectThat counter s!"a VM {stream} over the size limit is refused at once"
       ((match flooded with
@@ -878,7 +1197,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   -- reported, and the group, with the wrapper's `sleep`, is killed too.
   let parentKiller ← wrapper "parent-killer" s!"cat >/dev/null\necho $$ > {shq pidFile}\nkill -KILL $PPID\nexec sleep 30\n"
   let started ← IO.monoMsNow
-  let orphaned ← (Pipeline.runVm parentKiller.toString "{}" "unit" (timeoutMs := 20000)).toBaseIO
+  let orphaned ← (Pipeline.runVm parentKiller.toString "{}" "unit" (timeoutMs := some 20000)).toBaseIO
   let took := (← IO.monoMsNow) - started
   expectThat counter "a VM whose shell is killed is reported at once"
     ((match orphaned with
@@ -890,7 +1209,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   -- `firth`'s own kill can now stop the wrapper's `sleep`.
   let siblingKiller ← wrapper "sibling-killer" (s!"cat >/dev/null\necho $$ > {shq pidFile}\n" ++
     "for p in $(cat /proc/$PPID/task/$PPID/children); do [ \"$p\" = $$ ] || kill -KILL \"$p\"; done\nkill -KILL $PPID\nexec sleep 30\n")
-  let orphaned ← (Pipeline.runVm siblingKiller.toString "{}" "unit" (timeoutMs := 20000)).toBaseIO
+  let orphaned ← (Pipeline.runVm siblingKiller.toString "{}" "unit" (timeoutMs := some 20000)).toBaseIO
   expectThat counter "a VM that kills the watcher and the shell is reported"
     (match orphaned with
      | .error error => (toString error).startsWith "firth-vm: the shell running the VM ended (status "
@@ -922,7 +1241,7 @@ private def vmProcesses (counter : IO.Ref Nat) : IO Unit := do
   for (label, env) in [("TMPDIR names a missing directory", #[("TMPDIR", some "/nonexistent")]),
       ("TMP names a missing directory, TMPDIR unset", #[("TMPDIR", none), ("TMP", some "/nonexistent")])] do
     for command in [["run", "examples/mvp/double.firth", "--entry", "main", "--stack", "[21]"],
-        ["test", "src/agent/cli-fixtures/agree.cases.json"]] do
+        ["test", "--trace", "src/agent/cli-fixtures/agree.cases.json"]] do
       let spawn : IO.Process.SpawnArgs := { cmd := firthBin, cwd := root, args := command.toArray }
       let out ← IO.Process.output { spawn with env := env ++ #[("LC_ALL", some "C")] }
       let message := "firth-vm: cannot make a temporary directory: mktemp: failed to create directory via template '/nonexistent/firth.XXXXXX': No such file or directory"
@@ -1031,7 +1350,7 @@ private def closedStreams (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "run with standard input closed runs"
     (closedIn.exitCode == 0 && closedIn.stdout == "[42]\n") s!"status {closedIn.exitCode}\nstderr {closedIn.stderr}"
   let closedInTest ← IO.Process.output { cmd := "/bin/sh", cwd := root, args := #["-c",
-    "\"$1\" test src/agent/cli-fixtures/agree.cases.json <&-", "sh", firthBin] }
+    "\"$1\" test --trace src/agent/cli-fixtures/agree.cases.json <&-", "sh", firthBin] }
   expectThat counter "test with standard input closed runs" (closedInTest.exitCode == 0)
     s!"status {closedInTest.exitCode}\nstdout {closedInTest.stdout}\nstderr {closedInTest.stderr}"
   -- A reader that has gone: the pipe is closed before firth writes to it.
@@ -1041,7 +1360,7 @@ private def closedStreams (counter : IO.Ref Nat) : IO Unit := do
   try IO.FS.removeFile pipeStatus catch _ => pure ()
   -- The paths are arguments, not shell text, so a space in them is harmless.
   let _ ← IO.Process.output { cmd := "/bin/sh", cwd := root, args := #["-c",
-    "{ sleep 1; \"$1\" test src/agent/cli-fixtures/agree.cases.json 2>/dev/null; echo $? > \"$2\"; } | true",
+    "{ sleep 1; \"$1\" test --trace src/agent/cli-fixtures/agree.cases.json 2>/dev/null; echo $? > \"$2\"; } | true",
     "sh", firthBin, pipeStatus.toString] }
   let piped ← IO.FS.readFile pipeStatus
   expectThat counter "test into a pipe whose reader has gone exits 141" (piped.trimAscii.toString == "141") piped
@@ -1060,6 +1379,378 @@ private def expectShell (counter : IO.Ref Nat) (scratch : System.FilePath) (name
   expectThat counter s!"program: {name}"
     (ran.status == status && ran.stdout == stdout && ran.stderr == stderr)
     s!"  got {ran.status}\n  stdout: {ran.stdout}\n  stderr: {ran.stderr}"
+
+/-- `firth build`, and `firth run` on what it writes. -/
+private def builds (counter : IO.Ref Nat) : IO Unit := do
+  let root ← checkoutRoot
+  let scratch := root / ".lake" / "build" / "firth-cli-test-build"
+  try IO.FS.removeDirAll scratch catch _ => pure ()
+  IO.FS.createDirAll scratch
+  let expect := expectShell counter scratch
+  let usage := "Run `firth help` for usage.\n"
+  -- Built, then run without the source, from another directory.
+  let ran ← shell scratch
+    ("cp examples/io/wc.firth \"$2/wc.firth\"; cd \"$2\" || exit 1; \"../bin/firth\" build wc.firth || exit 1\n" ++
+     "rm wc.firth; printf 'a b\\nc' > one; mkdir -p away; cd away; echo hello | ../../bin/firth run ../wc.image; ../../bin/firth run ../wc.image -- ../one none")
+  expectThat counter "build: a built program runs without its source, with its input, arguments, files and status"
+    (ran.status == 1 && ran.stderr == "wc: cannot read none\n" &&
+      ((ran.stdout.splitOn "\n").drop 1) == ["1 1 6", "1 3 5 ../one", "1 3 5 total", ""] &&
+      ran.stdout.startsWith "wc.image: built from wc.firth (entry `main`, ") s!"{ran.status}\n{ran.stdout}{ran.stderr}"
+  let build (options : String) : String := s!"\"$1\" build {options} >/dev/null"
+  expect "build: arguments keep their exact bytes"
+    (build "examples/io/echo.firth -o \"$2/echo.image\"" ++
+      "; \"$1\" run \"$2/echo.image\" -- \"$(printf 'a\\377')\" --entry '' | od -An -v -tx1") 0
+    " 61 ff 20 2d 2d 65 6e 74 72 79 20 0a\n" ""
+  expect "build: --fuel stops a built program" "\"$1\" run \"$2/echo.image\" --fuel 3" 70 "" "firth: step-limit\n"
+  let world := "src/agent/cli-fixtures/world.firth"
+  expect "build: --entry is the word a built program starts at"
+    (build s!"{world} --entry status-63 -o \"$2/chosen.image\"" ++ "; \"$1\" run \"$2/chosen.image\"") 63 "" ""
+  -- A library file's private words have other names in the image.
+  let library := "src/agent/cli-fixtures/private/library.firth"
+  expect "build: a library file with a private main"
+    (s!"\"$1\" build {library} -o \"$2/library.image\" | sed 's/, [0-9]* bytes//; s/^.*built/built/'" ++ "; \"$1\" run \"$2/library.image\"") 6
+    s!"built from {library} (entry `main`)\n" ""
+  expect "build: a private word that is no program is named as it is written"
+    (s!"\"$1\" build {library} --entry scale -o \"$2/scale.image\"") 64 ""
+    ("firth: `scale` is not a program, which takes the World, so it cannot be built; `firth run --entry scale` runs it on a stack\n" ++ usage)
+  expect "build: a fault in a built program is named"
+    (build s!"{world} --entry fault -o \"$2/fault.image\"" ++ "; \"$1\" run \"$2/fault.image\"") 70
+    "before\n" "firth: primitive-fault at fault@4\n"
+  expect "build: a built program needs no firth, only the VM"
+    "\"$3\" exec \"$2/echo.image\" -- a b" 0 "a b\n" ""
+  -- The same source gives the same bytes wherever it is, with an import from
+  -- the standard library too, and none of them name a place.
+  expect "build: the same bytes from another directory, and no path in them"
+    ("for d in here 'some where/else'; do mkdir -p \"$2/$d\"; cp examples/io/line-count.firth \"$2/$d/\"; " ++
+      build "\"$2/$d/line-count.firth\"" ++ "; done\n" ++
+      "cmp \"$2/here/line-count.image\" \"$2/some where/else/line-count.image\" && ! grep -a -q -e line-count.firth -e decimal.firth -e \"$PWD\" -e \"$HOME\" -e 'some where' \"$2/here/line-count.image\"") 0 "" ""
+  -- An imported file's private words carry its path from the source root. So
+  -- the root makes a difference, and where the root is does not.
+  expect "build: the same bytes under one root in two places, and others under a root above"
+    ("for d in 'root one' root-two; do mkdir -p \"$2/$d/app\"; cp src/agent/cli-fixtures/private/*.firth \"$2/$d/app/\"; " ++
+      "printf 'import \"mid.firth\";\n: main ( w:World^linear -- w:World^linear status:Int ) mid drop 7;\n' > \"$2/$d/app/start.firth\"; " ++
+      build "\"$2/$d/app/start.firth\" --root \"$2/$d\" -o \"$2/$d/above.image\"" ++ "; " ++
+      build "\"$2/$d/app/start.firth\" -o \"$2/$d/own.image\"" ++ "; done\n" ++
+      "cmp \"$2/root one/above.image\" \"$2/root-two/above.image\" && cmp \"$2/root one/own.image\" \"$2/root-two/own.image\" || exit 1\n" ++
+      "cmp -s \"$2/root-two/above.image\" \"$2/root-two/own.image\" && exit 2\n" ++
+      "grep -a -q app \"$2/root-two/above.image\" && ! grep -a -q app \"$2/root-two/own.image\" || exit 3\n" ++
+      "\"$1\" run \"$2/root-two/above.image\"; test $? = 7 || exit 4; \"$1\" run \"$2/root-two/own.image\"") 7 "" ""
+  -- What a build must not write over.
+  let kept (file : String) := s!"firth: {scratch / file} is there and is not a built program, so build does not replace it; name another file with -o, or remove it\n" ++ usage
+  for (name, made, file) in [
+      ("the source", "cp examples/io/echo.firth \"$2/own.firth\"", "own.firth"),
+      ("the source by another link", "ln \"$2/own.firth\" \"$2/hard.firth\"", "hard.firth"),
+      ("a link to the source", "ln -s own.firth \"$2/soft.image\"", "soft.image"),
+      ("a directory", "mkdir \"$2/dir.image\"", "dir.image"),
+      ("a link that leads nowhere", "ln -s nowhere \"$2/broken.image\"", "broken.image"),
+      ("another file", "echo mine > \"$2/mine\"", "mine"),
+      ("notes that begin as a program file does", "printf 'firth program ideas\\nmy notes\\n' > \"$2/notes\"", "notes"),
+      ("a text with the whole header", "printf 'firth program 1\\nmain\\nmy notes\\n' > \"$2/header\"", "header")] do
+    expect s!"build: never over {name}"
+      (made ++ "; \"$1\" build \"$2/own.firth\" -o \"$2/" ++ file ++ "\"; s=$?; cmp examples/io/echo.firth \"$2/own.firth\"; exit $s")
+      64 "" (kept file)
+  expect "build: what was not replaced is as it was"
+    "cd \"$2\" && cat mine notes header && readlink broken.image && test ! -e nowhere" 0
+    "mine\nfirth program ideas\nmy notes\nfirth program 1\nmain\nmy notes\nnowhere\n" ""
+  -- What changes between the first look and the write, made here in that order.
+  let mine := "\\ a source\n"
+  let good := Pipeline.programFile "main" ⟨#[1, 1, 13]⟩
+  let races := scratch / "races"
+  let (output, link) := (races / "p.image", races / "link.image")
+  let writes (found : Pipeline.Output) (path : System.FilePath) : IO String := do
+    match ← (Pipeline.writeProgramFile path found "new".toUTF8 (Pipeline.writeReplacement (← findVm none) "")).toBaseIO with
+    | .ok _ => pure "written"
+    | .error error => pure (toString error)
+  let changed := "what is there changed during the build, so it is left as it is"
+  let clear : IO Unit := do
+    try IO.FS.removeDirAll races catch _ => pure ()
+    IO.FS.createDirAll races
+  let left (names : List String) : IO Bool := do
+    return ((← races.readDir).toList.map (·.fileName)).mergeSort (· ≤ ·) == names
+  clear
+  let found ← Pipeline.outputAt output
+  IO.FS.writeFile output mine
+  let said ← writes found output
+  expectThat counter "build: a file put there during the build is kept"
+    (found == .absent && said == changed && (← IO.FS.readFile output) == mine && (← left ["p.image"])) said
+  -- Even a built one: another build may have made it.
+  IO.FS.writeBinFile output good
+  let said ← writes found output
+  expectThat counter "build: a built program put there during the build is kept"
+    (said == changed && (← IO.FS.readBinFile output) == good && (← left ["p.image"])) said
+  let found ← Pipeline.outputAt output
+  IO.FS.writeFile output mine
+  let said ← writes found output
+  expectThat counter "build: a file that took a built program's place during the build is kept"
+    (found != .absent && found != .other && said == changed && (← IO.FS.readFile output) == mine && (← left ["p.image"])) said
+  -- The later of two builds wins.
+  IO.FS.writeBinFile output good
+  let found ← Pipeline.outputAt output
+  IO.FS.writeBinFile output (good.push 1)
+  let said ← writes found output
+  expectThat counter "build: a built program that took a built program's place during the build is replaced"
+    (said == "written" && (← IO.FS.readFile output) == "new" && (← left ["p.image"])) said
+  for (name, target) in [("a source", mine.toUTF8), ("another built program", good)] do
+    clear
+    IO.FS.writeBinFile output good
+    IO.FS.writeBinFile (races / "q") target
+    let _ ← shell scratch "ln -s p.image \"$2/races/link.image\""
+    let found ← Pipeline.outputAt link
+    let _ ← shell scratch "ln -sfn q \"$2/races/link.image\""
+    let said ← writes found link
+    expectThat counter s!"build: a link that leads to {name} since the build started is left alone"
+      (said == changed && (← IO.FS.readBinFile output) == good && (← IO.FS.readBinFile (races / "q")) == target &&
+        (← left ["link.image", "p.image", "q"])) said
+  clear
+  IO.FS.writeBinFile output (("firth program 9\nmain\n".toUTF8.push 7).push 7)
+  let said ← writes (← Pipeline.outputAt output) output
+  expectThat counter "build: a built program of another version is replaced"
+    (said == "written" && (← IO.FS.readFile output) == "new" && (← left ["p.image"])) said
+  -- The new file beside the output, in a directory others can write to. First
+  -- what may have its name already, then a link put there once it is made, while
+  -- the VM waits for its input. No real device is named: run by root, a wrong VM
+  -- would change its permissions.
+  let large := (List.replicate 20000 "an image\n").foldl (· ++ ·) "" |>.toUTF8
+  let _ ← shell scratch "cd \"$2/races\" && echo old > old && echo new > bytes && echo mine > victim && chmod 600 victim && ln -s victim to-file && ln -s missing to-nothing && mkfifo pipe && ln -s pipe to-pipe"
+  for name in ["victim", "to-file", "to-nothing", "pipe", "to-pipe"] do
+    expect s!"build: a new file is never what is there: {name}"
+      (s!"timeout 20 \"$3\" write-replacement \"$2/races/{name}\" \"$2/races/old\" < \"$2/races/bytes\"; s=$?; cd \"$2/races\"; test ! -e missing && echo mine | cmp - victim; exit $s")
+      1 "" s!"cannot make the new file {races / name}: File exists (os error 17)\n"
+  let _ ← Pipeline.writeReplacement (← findVm none) "" (races / "large") (races / "old") large
+  expectThat counter "build: a new file has all its bytes" ((← IO.FS.readBinFile (races / "large")) == large)
+  expect "build: a link put in place of the new file is not written through, and its file keeps its permissions"
+    ("cd \"$2/races\"; chmod 644 old; { until [ -e raced ]; do sleep 0.1; done; ln -sf victim raced; echo new; } | timeout 60 \"$3\" write-replacement raced old; s=$?; chmod 600 old\n" ++
+      "test -L raced && echo mine | cmp - victim; ls -l victim | cut -c1-10; exit $s") 0 "-rw-------\n" ""
+  let modes (names : String) : String :=
+    s!"for name in {names}; do " ++ build "examples/io/wc.firth -o \"$2/races/$name\"" ++
+      "; ls -l \"$2/races/$name\" | cut -c1-10; done"
+  let old (modes : String) : String :=
+    "for mode in " ++ modes ++ "; do cp \"$2/echo.image\" \"$2/races/$mode\"; chmod $mode \"$2/races/$mode\"; done\n"
+  expect "build: a rebuilt file keeps its permissions, and a new one has the usual ones"
+    ("umask 027; " ++ old "600 444 640 755" ++ modes "600 444 640 755 new" ++ "; cmp \"$2/races/600\" \"$2/races/new\"") 0
+    "-rw-------\n-r--r--r--\n-rw-r-----\n-rwxr-xr-x\n-rw-r-----\n" ""
+  let narrowed (file : System.FilePath) (new old : Nat) (why : String) : String :=
+    s!"firth: {file}: its permissions are {new} and were {old}, so that nobody gains any: {why}\n"
+  -- An `ls` that comes first on the path and is not run, by either command.
+  let copy := "\"$3\" exec \"$2/copy.image\" -- "
+  expect "build and write-file: no program on the path is asked about a file"
+    (build "examples/io/copy.firth -o \"$2/copy.image\"" ++ "; mkdir \"$2/other\"; printf '#!/bin/sh\\necho ran >> \"%s\"\\n' \"$2/other/log\" > \"$2/other/ls\"; chmod +x \"$2/other/ls\"\n" ++
+      "cd \"$2/other\"; for name in from to old; do echo $name > $name; chmod 644 $name; done\n" ++
+      "PATH=\"$2/other:$PATH\" " ++ copy ++ "from to && PATH=\"$2/other:$PATH\" \"$3\" write-replacement new old < from; s=$?\n" ++
+      "test ! -e log && ls -l to new | cut -c1-10; exit $s") 0 "-rw-r--r--\n-rw-r--r--\n" ""
+  expect "build: a set-user-ID bit is dropped, and that is said"
+    (old "4755" ++ modes "4755") 0 "-rwxr-xr-x\n"
+    s!"firth: {races / "4755"}: its permissions are 755 and were 4755, so that nobody gains any: its set-user-ID, set-group-ID or sticky bit is not kept\n"
+  expect "build: a pipe in place of the old file is not waited for"
+    "cd \"$2/races\"; timeout 20 \"$3\" write-replacement unused pipe < bytes" 1 "" "cannot make the new file unused: what it is to replace is not a file\n"
+  expect "write-file: a file keeps its permissions"
+    ("mkdir \"$2/kept\"; cd \"$2/kept\"; echo new > from; for mode in 600 644 640 755; do echo old > $mode; chmod $mode $mode; " ++ copy ++
+      "from $mode; cat $mode; ls -l $mode | cut -c1-10; done") 0
+    "new\n-rw-------\nnew\n-rw-r--r--\nnew\n-rw-r-----\nnew\n-rwxr-xr-x\n" ""
+  expect "write-file: programs that write one file at once all succeed"
+    ("mkdir \"$2/many\"; cd \"$2/many\"; echo new > from; echo old > to; chmod 644 to\n" ++
+      "for writer in 1 2 3 4 5 6 7 8; do (for turn in $(seq 60); do " ++ copy ++ "from to || echo failed; done) & done; wait\n" ++
+      "cat to; ls -A; ls -l to | cut -c1-10") 0 "new\nfrom\nto\n-rw-r--r--\n" ""
+  -- A directory that gives its new files its own group, B, which the old file
+  -- of group A did not let in.
+  let groups ← shell scratch "if [ \"$(id -u)\" = 0 ]; then echo 4321 1234; else set -- $(id -G); echo $1 $2; fi"
+  match (groups.stdout.trimAscii.toString.splitOn " ") with
+  | [a, b] =>
+      expect "build: a rebuilt file keeps its group, not the one its directory gives"
+        (s!"mkdir \"$2/setgid\"; chgrp {b} \"$2/setgid\"; chmod g+s \"$2/setgid\"; cd \"$2/setgid\"; : > new; ls -n new | (read _ _ _ g _; [ $g = {b} ] && echo gives B)\n" ++
+          s!"cp ../echo.image p.image; chgrp {a} p.image; chmod 640 p.image; \"$1\" build \"$OLDPWD/examples/io/wc.firth\" -o p.image > ../out; r=$?; ls -n p.image | (read m _ _ g _; [ $g = {a} ] && echo $m A); exit $r")
+        0 "gives B\n-rw-r----- A\n" ""
+      expect "write-file: a file keeps its group, not the one its directory gives"
+        (s!"cd \"$2/setgid\"; echo new > from; echo old > to; chgrp {a} to; chmod 640 to; " ++ copy ++
+          s!"from to; r=$?; cat to; ls -n to | (read m _ _ g _; [ $g = {a} ] && echo $m A); exit $r")
+        0 "new\n-rw-r----- A\n" ""
+      expect "write-file: a file keeps its group, not the writer's"
+        (s!"cd \"$2/races\"; echo new > from; echo old > to; chgrp {b} to; chmod 640 to; " ++ copy ++
+          s!"from to; r=$?; cat to; ls -n to | (read m _ _ g _; [ $g = {b} ] && echo $m B); exit $r")
+        0 "new\n-rw-r----- B\n" ""
+  | _ =>
+      if (← IO.getEnv "CI").isNone then IO.println "skip build: a directory's group: this user has one group"
+      else expectThat counter "build: a directory's group can be tested here" false
+  -- A group that whoever builds is not in. Only root can make the file.
+  if groups.stdout == "4321 1234\n" then
+    expect "build: a file whose group cannot be kept lets in nobody of the new group"
+      ("cd \"$2\" && mkdir foreign && cp echo.image foreign/old && chmod 640 foreign/old && chown -R 1234:4321 foreign && chmod 755 foreign\n" ++
+        "echo new | setpriv --reuid 1234 --regid 1234 --clear-groups \"$3\" write-replacement foreign/new foreign/old; r=$?; ls -n foreign/new | cut -d' ' -f1,3,4; exit $r")
+      0 "-rw------- 1234 1234\n" "its permissions are 600 and were 640, so that nobody gains any: its group could not be kept\n"
+    expect "write-file: a file whose group cannot be kept lets in nobody of the new group"
+      ("chmod 755 \"$2\"; cd \"$2/foreign\"; echo old > to; echo new > from; chmod 660 to; chmod 644 from ../copy.image; chown 1234:4321 to\n" ++
+        "setpriv --reuid 1234 --regid 1234 --clear-groups \"$3\" exec ../copy.image -- from to; r=$?; cat to; ls -n to | cut -d' ' -f1,3,4; exit $r")
+      0 "new\n-rw------- 1234 1234\n" ""
+    expect "build: root keeps another owner"
+      ("cd \"$2/foreign\" && echo new | \"$3\" write-replacement owned old; r=$?; ls -n owned | cut -d' ' -f1,3,4; exit $r")
+      0 "-rw-r----- 1234 4321\n" ""
+    -- Who may give a file away may still not change the mode of another's.
+    expect "write-file: root without CAP_FOWNER keeps another owner"
+      ("cd \"$2/foreign\"; echo old > given; chmod 664 given; chown 1234:4321 given; setpriv --bounding-set -fowner --inh-caps -fowner " ++ copy ++
+        "from given; r=$?; cat given; ls -n given | cut -d' ' -f1,3,4; exit $r")
+      0 "new\n-rw-rw-r-- 1234 4321\n" ""
+    -- 65534 is the id for whom the system cannot name (the sysctl's default), so
+    -- the new file goes to the writer's group, whose members had nothing.
+    expect "write-file: a group that the system cannot name is not kept"
+      ("cd \"$2/foreign\"; test $(cat /proc/sys/kernel/overflowgid) = 65534 || echo another; echo old > outside; chgrp 65534 outside; chmod 660 outside; " ++ copy ++
+        "from outside; r=$?; cat outside; ls -n outside | cut -d' ' -f1,3,4; exit $r")
+      0 "new\n-rw------- 0 0\n" ""
+    -- The directory and the file are other users', and its sticky bit keeps the
+    -- file's name.
+    expect "write-file: a refused rename leaves no file"
+      ("mkdir \"$2/sticky\"; cd \"$2/sticky\"; echo old > f; chmod 644 f; chown 1234 f; chown 4321 .; chmod 1777 .; setpriv --bounding-set -fowner --inh-caps -fowner " ++ copy ++
+        "../foreign/from f; r=$?; cat f; ls -A; exit $r")
+      1 "old\nf\n" "copy: cannot write f\n"
+  else IO.println "skip build: a group that cannot be kept, and another owner: it takes root to make such a file"
+  let ran ← shell scratch ("printf '#!/bin/sh\\nexit 2\\n' > \"$2/older\"; chmod +x \"$2/older\"\n" ++
+    "\"$1\" build examples/io/wc.firth --vm \"$2/older\" -o \"$2/races/600\"")
+  expectThat counter "build: a VM without write-replacement is a tool failure that says how to build one"
+    (ran.status == 69 && (ran.stderr.splitOn "has no `write-replacement` command").length == 2 &&
+      (ran.stderr.splitOn "cargo build --release --locked").length == 2) s!"{ran.status} {ran.stderr}"
+  -- Access control lists, in the form Linux keeps them: version 2, then a tag,
+  -- the permissions and an id for the owner, user 1234, the group, the mask and
+  -- everybody else. Lists 1234 read and write.
+  IO.FS.writeFile (scratch / "acl.py") <|
+    "import errno, os, struct, sys\n" ++
+    "everyone = 0xffffffff\n" ++
+    "def put(path, name, group, mask):\n" ++
+    "    entries = [(1, 6, everyone), (2, 6, 1234), (4, group, everyone), (16, mask, everyone), (32, 0, everyone)]\n" ++
+    "    os.setxattr(path, name, struct.pack('<I', 2) + b''.join(struct.pack('<HHI', *e) for e in entries))\n" ++
+    "def given(path):\n" ++
+    "    try: data = os.getxattr(path, 'system.posix_acl_access')\n" ++
+    "    except OSError as error:\n" ++
+    "        if error.errno == errno.ENODATA: return 0\n" ++
+    "        raise\n" ++
+    "    entries = [struct.unpack_from('<HHI', data, at) for at in range(4, len(data), 8)]\n" ++
+    "    mask = [rights for tag, rights, _ in entries if tag == 16][0]\n" ++
+    "    if sys.argv[1] == 'list': return ' '.join('%d:%d%s' % (tag, rights, '' if who == everyone else ':%d' % who) for tag, rights, who in entries)\n" ++
+    "    return [rights for tag, rights, who in entries if (tag, who) == (2, 1234)][0] & mask\n" ++
+    "if sys.argv[1] in ('show', 'list'):\n" ++
+    "    for path in sys.argv[2:]: print('%o' % (os.stat(path).st_mode & 0o7777), given(path))\n" ++
+    "else:\n" ++
+    "    try: put(sys.argv[2], *{'default': ('system.posix_acl_default', 4, 6), 'own': ('system.posix_acl_access', 0, 4)}[sys.argv[1]])\n" ++
+    "    except OSError as error:\n" ++
+    "        if error.errno != errno.ENOTSUP: raise\n" ++
+    "        print(error); sys.exit(3)\n"
+  let probed ← shell scratch "mkdir \"$2/listed\" && python3 \"$2/acl.py\" default \"$2/listed\""
+  if probed.status == 3 && (← IO.getEnv "CI").isNone then
+    IO.println s!"skip build: access control lists: this file system has none: {probed.stdout.trimAscii}"
+  else
+    expectThat counter "build: access control lists can be tested here" (probed.status == 0) s!"{probed.stdout}{probed.stderr}"
+    expect "build: a list a directory gives its new files lets nobody into a rebuilt one"
+      ("for mode in 600 444 640 755; do cp \"$2/echo.image\" \"$2/$mode.old\"; chmod $mode \"$2/$mode.old\"; mv \"$2/$mode.old\" \"$2/listed/$mode\"\n" ++
+        build "examples/io/wc.firth -o \"$2/listed/$mode\"" ++ "; done\n" ++
+        "cd \"$2/listed\"; python3 ../acl.py show 600 444 640 755") 0 "600 0\n444 0\n640 0\n755 0\n" ""
+    expect "write-file: a list a directory gives its new files lets nobody into a replaced one"
+      ("for mode in 600 640 755; do echo old > \"$2/$mode.old\"; chmod $mode \"$2/$mode.old\"; mv \"$2/$mode.old\" \"$2/listed/w$mode\"; done\n" ++
+        "cd \"$2/listed\"; echo new > ../from; for mode in 600 640 755; do " ++ copy ++ "../from w$mode; cat w$mode; done; python3 ../acl.py show w600 w640 w755") 0
+      "new\nnew\nnew\n600 0\n640 0\n755 0\n" ""
+    -- The list `own` gives, by hand: the owner 6, user 1234 6, the group 0, the
+    -- mask 4, everybody else 0. The directory's list would give the group 4 and
+    -- the mask 6.
+    let own := "1:6 2:6:1234 4:0 16:4 32:0"
+    expect "write-file: a file keeps a list of its own, not the one its directory gives"
+      ("cd \"$2/listed\"; echo old > \"$2/races/listed\"; mv \"$2/races/listed\" listed; chmod 600 listed; python3 ../acl.py own listed; " ++ copy ++ "../from listed; cat listed; python3 ../acl.py list listed") 0
+      s!"new\n640 {own}\n" ""
+    -- What the new file holds here is its own mode and rights before the end of the input.
+    expect "build: the new file is its owner's alone while it is written"
+      ("cd \"$2/listed\"; { until [ -e early ]; do sleep 0.1; done; python3 ../acl.py show early; } | timeout 60 \"$3\" write-replacement early 600; cat early") 0 "600 0\n" ""
+    expect "build: a file keeps a list of its own when rebuilt"
+      ("cp \"$2/echo.image\" \"$2/races/own\"; chmod 600 \"$2/races/own\"; python3 \"$2/acl.py\" own \"$2/races/own\"\n" ++
+        build "examples/io/wc.firth -o \"$2/races/own\"" ++ "; python3 \"$2/acl.py\" list \"$2/races/own\"; cmp \"$2/races/own\" \"$2/races/new\"") 0 s!"640 {own}\n" ""
+    if groups.stdout == "4321 1234\n" then
+      let list := "cd \"$2/foreign\"; for name in taken kept; do echo old > $name; chmod 600 $name; python3 ../acl.py own $name; done; chown 1234:4321 taken kept\n"
+      expect "build: a file with a list whose group cannot be kept is its owner's alone"
+        (list ++ "echo new | setpriv --reuid 1234 --regid 1234 --clear-groups \"$3\" write-replacement taken-new taken; r=$?; python3 ../acl.py show taken-new; ls -n taken-new | cut -d' ' -f1,3,4; exit $r")
+        0 "600 0\n-rw------- 1234 1234\n" "its permissions are 600 and were 640, so that nobody gains any: it has an access control list, and its owner or group could not be kept\n"
+      expect "write-file: root keeps another owner's list"
+        ("cd \"$2/foreign\"; " ++ copy ++ "from kept; r=$?; cat kept; python3 ../acl.py list kept; stat -c '%u %g' kept; exit $r")
+        0 s!"new\n640 {own}\n1234 4321\n" ""
+    expect "build: a new output has what its directory gives"
+      (build "examples/io/wc.firth -o \"$2/listed/new\"" ++ "; python3 \"$2/acl.py\" show \"$2/listed/new\"") 0 "660 6\n" ""
+  expect "build: a built program is replaced, through a link too"
+    ("ln -s chosen.image \"$2/link.image\"; " ++ build "examples/io/echo.firth -o \"$2/link.image\"" ++
+      "; test -L \"$2/link.image\" && cmp \"$2/chosen.image\" \"$2/echo.image\"") 0 "" ""
+  -- Whole or not at all: a write that fails part of the way (the shell limits
+  -- the size of a file) leaves the old file, and no other.
+  let ran ← shell scratch
+    ("mkdir \"$2/full\"; cp \"$2/echo.image\" \"$2/full/p.image\"; (trap '' XFSZ; ulimit -f 1; exec \"$1\" build examples/io/wc.firth -o \"$2/full/p.image\" 2>&1); s=$?\n" ++
+      "cmp \"$2/full/p.image\" \"$2/echo.image\" && ls -A \"$2/full\"; exit $s")
+  expectThat counter "build: a write that fails leaves the old file and nothing else"
+    (ran.status == 69 && ran.stdout.startsWith s!"firth: cannot write {scratch / "full" / "p.image"}: " &&
+      ran.stdout.endsWith "\np.image\n") s!"{ran.status} {ran.stdout}{ran.stderr}"
+  let ran ← shell scratch "\"$1\" build examples/io/echo.firth -o \"$2/absent/p.image\""
+  expectThat counter "build: a directory that is not there is a tool failure" (ran.status == 69) s!"{ran.status} {ran.stderr}"
+  let ran ← shell scratch "\"$1\" build examples/io/echo.firth -o \"$2/mine/p.image\""
+  expectThat counter "build: a directory that is a file is a tool failure" (ran.status == 69) s!"{ran.status} {ran.stderr}"
+  -- Lean reads \xfe in a name as U+FFFD, which is another file.
+  for (name, args, shown) in [
+      ("given", "examples/io/echo.firth -o \"$2/bytes/$(printf 'a\\376')\"", scratch / "bytes" / "a\uFFFD"),
+      ("derived", "\"$2/bytes/$(printf 'e\\376.firth')\"", scratch / "bytes" / "e\uFFFD.image")] do
+    expect s!"build: an output name that is not UTF-8 is refused: {name}"
+      ("mkdir -p \"$2/bytes\"; cp examples/io/echo.firth \"$2/bytes/$(printf 'e\\376.firth')\"; cp examples/io/echo.firth \"$2/bytes/$(printf 'e\\357\\277\\275.firth')\"\n" ++
+        s!"\"$1\" build {args}; s=$?; ls \"$2/bytes\" | wc -l | tr -d ' '; exit $s") 64 "2\n"
+      (s!"firth: the output's name {shown} is not UTF-8, or holds U+FFFD, and `firth` cannot write to it; name another file with -o\n" ++ usage)
+  -- What cannot be built, and what a built program does not take.
+  expect "build: a word that is no program" s!"\"$1\" build {world} --entry pure-word -o \"$2/no.image\"" 64 ""
+    ("firth: `pure-word` is not a program, which takes the World, so it cannot be built; `firth run --entry pure-word` runs it on a stack\n" ++ usage)
+  expect "build: no main" s!"\"$1\" build {world} -o \"$2/no.image\"" 64 ""
+    ("firth: build needs --entry <word>: the program has no `main`; it defines `fault`, `status-64`, `status-63`, `not-a-program`, `pure-word`\n" ++ usage)
+  let ran ← shell scratch "\"$1\" build examples/programs/refused/dup-world.firth -o \"$2/no.image\"; s=$?; test ! -e \"$2/no.image\" && exit $s"
+  expectThat counter "build: a refused program is not written" (ran.status == 65 && ran.stdout == "") s!"{ran.status} {ran.stderr}"
+  for flag in ["--entry main", "--stack '[]'", "--root .", "--stdlib stdlib"] do
+    let ran ← shell scratch s!"\"$1\" run \"$2/echo.image\" {flag}"
+    expectThat counter s!"build: run takes no {flag} with a built program" (ran.status == 64 && ran.stdout == "") s!"{ran.status} {ran.stderr}"
+  for command in ["check", "build"] do
+    expect s!"build: {command} takes source" s!"\"$1\" {command} \"$2/echo.image\"" 64 ""
+      (s!"firth: {scratch / "echo.image"} is a built program, and {command} takes its source; run it with `firth run`\n" ++ usage)
+  -- Planted bad files. The versions are found as the encoder writes them.
+  let whole ← IO.FS.readBinFile (scratch / "echo.image")
+  let image := whole.extract (Pipeline.programFile "main" .empty).size whole.size
+  let versions (format primitives : Nat) : ByteArray := Compiler.Target.putUnsigned format ++
+    Compiler.Target.putUnsigned Compiler.Target.imageVersion ++ Compiler.Target.putUnsigned primitives
+  let (format, primitives) := (Compiler.Target.formatVersion, Compiler.Target.registryVersion)
+  let start := versions format primitives
+  expectThat counter "build: the file is its two lines and the image"
+    (whole.toList == ("firth program 1\nmain\n".toUTF8 ++ image).toList && (image.extract 0 start.size).toList == start.toList)
+  let rest := image.extract start.size image.size
+  let chosen ← IO.FS.readBinFile (scratch / "fault.image")
+  let fixture := chosen.extract (Pipeline.programFile "fault" .empty).size chosen.size
+  let last := image.get! (image.size - 1)
+  for (name, bytes, why) in ([
+      ("another image format", Pipeline.programFile "main" (versions (format + 1) primitives ++ rest),
+        s!"was built for version {format + 1} of the image format, and this VM runs version {format}; build it again from its source"),
+      ("older primitives", Pipeline.programFile "main" (versions format (primitives - 1) ++ rest),
+        s!"was built for version {primitives - 1} of the primitives, and this VM runs version {primitives}; build it again from its source"),
+      ("another file version", "firth program 2\nmain\n".toUTF8 ++ image,
+        "is a program file of version 2, and this VM reads version 1; build it again from its source"),
+      ("no image", Pipeline.programFile "main" .empty, "is not an image this VM runs: "),
+      ("cut short", whole.extract 0 (whole.size - 1), "is not an image this VM runs: "),
+      ("a byte changed", (whole.extract 0 (whole.size - 1)).push (last ^^^ 1), "is not an image this VM runs: InvalidDigest"),
+      ("a byte added", whole.push 0, "is not an image this VM runs: TrailingBytes"),
+      ("an entry that is not there", Pipeline.programFile "absent" image, "has no word absent")] :
+        List (String × ByteArray × String)) do
+    let file := scratch / "bad.image"
+    IO.FS.writeBinFile file bytes
+    let ran ← shell scratch "\"$1\" run \"$2/bad.image\" -- printed"
+    expectThat counter s!"build: planted, refused: {name}"
+      (ran.status == 65 && ran.stdout == "" && ran.stderr.startsWith s!"firth: {file} {why}" &&
+        ran.stderr.endsWith s!"\nfirth: {file} was not run: firth-vm ({← findVm none}) refused it\n") s!"{ran.status} {ran.stdout}{ran.stderr}"
+  -- The VM checks the entry's type, whatever the file says.
+  for entry in ["pure_hword", "not_ha_hprogram"] do
+    IO.FS.writeBinFile (scratch / "bad.image") (Pipeline.programFile entry fixture)
+    let ran ← shell scratch "\"$1\" run \"$2/bad.image\""
+    expectThat counter s!"build: planted, refused: the entry {entry}"
+      (ran.status == 65 && ran.stdout == "" && (ran.stderr.splitOn s!"firth: {entry} is not a program").length == 2) s!"{ran.status} {ran.stderr}"
+  -- A file that goes between `firth`'s look and the VM's: a VM that removes it first.
+  IO.FS.writeFile (scratch / "removes")
+    s!"#!/bin/sh\n[ $# -gt 1 ] && rm {shq (scratch / "gone.image")}\nexec {shq (← findVm none)} \"$@\"\n"
+  let ran ← shell scratch ("cp \"$2/echo.image\" \"$2/gone.image\"; chmod +x \"$2/removes\"\n" ++
+    "\"$1\" run \"$2/gone.image\" --vm \"$2/removes\"")
+  expectThat counter "build: a built program that is gone when the VM opens it is a tool failure"
+    (ran.status == 69 && ran.stdout == "" && ran.stderr.startsWith s!"firth: cannot read the image {scratch / "gone.image"}: ")
+    s!"{ran.status} {ran.stderr}"
+  expect "build: nothing else is left behind" "ls -A \"$2\" | grep '^\\.'" 1 "" ""
 
 /-- Programs that take the `World`: `firth run` on real streams and files, and
 `firth test` on scripted ones. The planted bugs: wrong expectations for every
@@ -1080,6 +1771,29 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
     "1 3 5 one\n1 3 5 one\n2 6 10 total\n" "wc: cannot read none\n"
   expect "arguments are passed as they are, options among them"
     "\"$1\" run examples/io/echo.firth -- --entry 'a  b' '' -- '*'" 0 "--entry a  b  -- *\n" ""
+  -- A byte that is not UTF-8, U+FFFD itself, and two of the bytes Lean reads
+  -- the same: each reaches the program as it was given.
+  expect "arguments keep their exact bytes"
+    "\"$1\" run examples/io/echo.firth -- \"$(printf 'a\\377b')\" \"$(printf '\\357\\277\\275')\" 'é' '' \"$(printf '\\376\\300')\" | od -An -v -tx1" 0
+    " 61 ff 62 20 ef bf bd 20 c3 a9 20 20 fe c0 0a\n" ""
+  -- Where the system does not show the command line, or shows another.
+  let line (parts : List (List UInt8)) : IO ByteArray :=
+    pure ⟨(parts.flatMap (· ++ [0])).toArray⟩
+  let dashes : List UInt8 := [45, 45]
+  for (name, commandLine, args, wanted) in ([
+      ("not asked for when nothing is lost", throw (IO.userError "no /proc"), ["é", ""], some [[195, 169], []]),
+      ("found after the last `--`", line [[102], dashes, dashes, [255], [97]], ["\uFFFD", "a"], some [[255], [97]]),
+      ("missing", throw (IO.userError "no /proc"), ["\uFFFD"], none),
+      ("cut short", pure ⟨#[45, 45, 0, 255]⟩, ["\uFFFD"], none),
+      ("of another process", line [[102], dashes, [255], [98]], ["\uFFFD", "a"], none),
+      ("with a readable argument where one was lost", line [dashes, [97]], ["\uFFFD"], none),
+      ("without `--` where it should be", line [[102], [255], [97]], ["\uFFFD", "a"], none),
+      ("with too few arguments", line [[255]], ["\uFFFD"], none)] :
+        List (String × IO ByteArray × List String × Option (List (List UInt8)))) do
+    let got := match ← Pipeline.argumentBytes commandLine args with
+      | .ok bytes => some (bytes.map (·.toList))
+      | .error _ => none
+    expectThat counter s!"argument bytes: a command line {name}" (got == wanted) s!"{got}"
   expect "writes a file" "printf 'x\\377' > \"$2/from\"; \"$1\" run examples/io/copy.firth -- \"$2/from\" \"$2/to\" && cmp \"$2/from\" \"$2/to\"" 0 "" ""
   expect "output before a fault stays written" s!"\"$1\" run {world} --entry fault" 70
     "before\n" "firth: primitive-fault at fault@4\n"
@@ -1108,15 +1822,16 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   expectThat counter "program: a VM without exec is a tool failure that says how to build one"
     (ran.status == 69 && ran.stdout == "" && (ran.stderr.splitOn "it has no `exec` command").length == 2 &&
       (ran.stderr.splitOn "cargo build --release --locked").length == 2) s!"{ran.status} {ran.stderr}"
-  -- The longest arguments `firth` itself can be started with leave no room
-  -- for the shell's: from too long downwards until `firth` starts.
+  -- The longest arguments `firth` itself can be started with, which left no
+  -- room for the shell's when they were on its command line: from too long
+  -- downwards until `firth` starts.
   let ran ← shell scratch ("env -i \"PATH=$PATH\" sh -c 'ulimit -s 8192; firth=$1; shift; limit=$(getconf ARG_MAX)\n" ++
     "a=$(printf \"%0100000d\" 0); n=$((limit / 100000)); while [ $n -gt 0 ]; do set -- \"$@\" $a; n=$((n - 1)); done\n" ++
     "size=100000; status=126\n" ++
     "while [ $status -eq 126 ] && [ $size -gt 0 ]; do\n" ++
     "  \"$firth\" run examples/io/echo.firth -- \"$@\" $(printf \"%0${size}d\" 0) >/dev/null; status=$?\n" ++
     "  size=$((size - 300))\ndone 2>/dev/null; exit $status' sh \"$1\"")
-  expectThat counter "program: arguments too long for the shell are a tool failure" (ran.status == 69)
+  expectThat counter "program: the longest arguments reach the program" (ran.status == 0)
     s!"{ran.status} {ran.stdout.take 300} {ran.stderr.take 300}"
   expect "no temporary directory is left behind"
     "mkdir -p \"$2/tmp\"; TMPDIR=\"$2/tmp\" \"$1\" run examples/io/echo.firth -- a; ls \"$2/tmp\"" 0 "a\n" ""
@@ -1155,10 +1870,10 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
     (ran.status == 65 && ran.stdout == "0\nimage is 1048577 bytes\n") s!"{ran.status} {ran.stdout}"
   -- Scripted worlds.
   for name in ["echo", "line-count", "copy", "wc", "cat-list", "underline"] do
-    let _ ← expectRun counter s!"test examples/io/{name}" ["test", s!"examples/io/{name}.firth"] 0
-  let planted ← expectRun counter "test planted worlds" ["test", "src/agent/cli-fixtures/world-planted.cases.json"] 66
+    let _ ← expectRun counter s!"test examples/io/{name}" ["test", "--trace", s!"examples/io/{name}.firth"] 0
+  let planted ← expectRun counter "test planted worlds" ["test", "--trace", "src/agent/cli-fixtures/world-planted.cases.json"] 66
   for line in [
-      "ok    copies: stdout \"\", status 0 (kernel cost 48, trace unsupported-quotation-values)",
+      "ok    copies: stdout \"\", status 0 (kernel cost 45, trace unsupported-quotation-values)",
       "FAIL  planted wrong byte in a file: wrong files: expected [{\"contents\":\"xy\",\"name\":\"a\"},{\"contents\":\"xz\",\"name\":\"b\"}], every executor left [{\"contents\":\"xy\",\"name\":\"a\"},{\"contents\":\"xy\",\"name\":\"b\"}]",
       "FAIL  planted files left out: wrong files: expected [{\"contents\":\"xy\",\"name\":\"a\"}], every executor left [{\"contents\":\"xy\",\"name\":\"a\"},{\"contents\":\"xy\",\"name\":\"b\"}]",
       "FAIL  planted wrong byte on standard error: wrong stderr: expected \"usage: copy <from> <to>\", every executor left \"usage: copy <from> <to>\\n\"",
@@ -1199,9 +1914,9 @@ private def programs (counter : IO.Ref Nat) : IO Unit := do
   for (name, edit, file, key) in [
       ("a byte of standard output", "s/\"stdout\":\"1 3 5/\"stdout\":\"1 3 6/", "wc", "stdout"),
       ("a file", "s/\"name\":\"b\"/\"name\":\"c\"/", "copy", "files")] do
-    let ran ← shell scratch s!"printf '#!/bin/sh\\n\"%s\" vm-run | sed '\"'\"'%s'\"'\"'\\n' \"$3\" '{edit}' > \"$2/planted\"; chmod +x \"$2/planted\"; \"$1\" test examples/io/{file}.firth --vm \"$2/planted\""
+    let ran ← shell scratch s!"printf '#!/bin/sh\\n\"%s\" vm-run | sed '\"'\"'%s'\"'\"'\\n' \"$3\" '{edit}' > \"$2/planted\"; chmod +x \"$2/planted\"; \"$1\" test --trace examples/io/{file}.firth --vm \"$2/planted\""
     expectThat counter s!"test: a VM with {name} planted disagrees"
-      (ran.status == 67 && (ran.stdout.splitOn s!"the world's {key} differs: VM").length > 1) s!"{ran.status}\n{ran.stdout}"
+      (ran.status == 67 && (ran.stdout.splitOn s!"the world's {key} differs: conformance executor").length > 1) s!"{ran.status}\n{ran.stdout}"
   -- `classify` on a real run, and with each executor's world perturbed.
   let loaded ← Pipeline.load "examples/io/echo.firth" none
   let elaboration ← Pipeline.elaborate loaded "unit"
@@ -1255,10 +1970,10 @@ library with one word changed (which must change what is compiled), wrong names
 of library files, a relative path to one, and libraries that are not there. -/
 private def standardLibrary (counter : IO.Ref Nat) : IO Unit := do
   let root ← checkoutRoot
-  let _ ← expectRun counter "test stdlib/decimal" ["test", "stdlib/decimal.firth"] 0
+  let _ ← expectRun counter "test stdlib/decimal" ["test", "--trace", "stdlib/decimal.firth"] 0
   -- A warning in the library would be counted for every program that imports it.
   let _ ← expectRun counter "check stdlib/decimal" ["check", "stdlib/decimal.firth"] 0
-    (stdout := some "stdlib/decimal.firth: ok (48 words checked and compiled, 39 generic words checked and compiled as 7 instances, 0 warnings)\n")
+    (stdout := some "stdlib/decimal.firth: ok (55 words checked and compiled, 35 generic words checked and compiled as 9 instances, 0 warnings)\n")
   let away ← IO.FS.createTempDir
   try
   let away ← IO.FS.realPath away
@@ -1271,10 +1986,10 @@ private def standardLibrary (counter : IO.Ref Nat) : IO Unit := do
     ("{\"schema\":\"firth.cases.v1\",\"source\":\"total.firth\",\"cases\":[{\"name\":\"total\",\"entry\":\"main\",\"world\":{},\"expect_world\":{\"stdout\":\"" ++ out ++ "\\n\"}}]}")
   cases "total.cases.json" "42"
   cases "planted.cases.json" "43"
-  let ran ← shell away "cd \"$2\" && \"$1\" test total.firth"
-  expectThat counter "library: the three executors agree on a program outside the checkout"
+  let ran ← shell away "cd \"$2\" && \"$1\" test --trace total.firth"
+  expectThat counter "library: the executors agree step by step on a program outside the checkout"
     (ran.status == 0 && ran.stdout.startsWith "ok    total: stdout \"42\\n\"") s!"{ran.status}\n{ran.stdout}{ran.stderr}"
-  let ran ← shell away "cd \"$2\" && \"$1\" test planted.cases.json"
+  let ran ← shell away "cd \"$2\" && \"$1\" test --trace planted.cases.json"
   expectThat counter "library: a planted wrong output fails" (ran.status == 66) s!"{ran.status}\n{ran.stdout}{ran.stderr}"
   -- What is compiled does not say where the library is, and does say what is in it.
   let copy ← shell away "cp -R stdlib \"$2/moved\" && cp -R stdlib \"$2/edited\" && sed -i 's/\"0123456789\"/\"0123456798\"/' \"$2/edited/decimal.firth\""
@@ -1389,7 +2104,7 @@ private def commands (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "--version" ["--version"] 0
     (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.15, target 0.1)\n")
   let _ ← expectRun counter "no command" [] 64 (stdout := some "")
-  let _ ← expectRun counter "unknown command" ["build", "x.firth"] 64 (stdout := some "")
+  let _ ← expectRun counter "unknown command" ["make", "x.firth"] 64 (stdout := some "")
   let _ ← expectRun counter "unknown option" ["check", "--stack", "[]", "x.firth"] 64 (stdout := some "")
 
 /-- `Compare.classify` on real observations and on perturbed ones. -/
@@ -1475,7 +2190,7 @@ private def classification (counter : IO.Ref Nat) : IO Unit := do
   let reference ← Pipeline.runReference dictionary "main" stack defaultFuel "unit"
   expectThat counter "classify: double agrees, trace compared step by step"
     (match classify vm target reference "unit" defaultFuel with
-     | .agreed agreement => agreement.traceComparison == traceAgreed
+     | .agreed agreement => agreement.traceComparison == some traceAgreed
      | _ => false)
   let trace := ((member reference "trace").bind asArray?).getD []
   let planted := Json.arr #[Json.mkObj [("kind", .str "literal"),
@@ -1625,7 +2340,7 @@ private def caseFormat (counter : IO.Ref Nat) : IO Unit := do
   refuses "an absolute source path"
     "{\"schema\":\"firth.cases.v1\",\"source\":\"/p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[],\"expect\":[1]}]}"
   refuses "fuel above the limit"
-    "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[],\"fuel\":1000001,\"expect\":[1]}]}"
+    "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[],\"fuel\":1000000001,\"expect\":[1]}]}"
   refuses "an empty case list" "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[]}"
   refuses "an exponent in an expected stack"
     "{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"m\",\"stack\":[],\"expect\":[1.2e2]}]}"
@@ -1682,7 +2397,7 @@ private def followups (counter : IO.Ref Nat) : IO Unit := do
   let long := String.ofList (List.replicate 2000 'a')
   IO.FS.writeFile (work / "long.cases.json") (oneCase "" (long ++ ".firth"))
   let rel : System.FilePath := ".lake" / "build" / "firth-cli-test-followups"
-  let longRan ← expectRun counter "test with a very long default source" ["test", (rel / "long.cases.json").toString] 69
+  let longRan ← expectRun counter "test with a very long default source" ["test", "--trace", (rel / "long.cases.json").toString] 69
   expectThat counter "test with a very long default source: the generated name is cut, the reason keeps the path"
     ((longRan.stdout.splitOn long).length == 2) s!"{longRan.stdout.length} characters"
   -- The case file is named from the checkout, so the path in the name does not
@@ -1695,7 +2410,7 @@ private def followups (counter : IO.Ref Nat) : IO Unit := do
   IO.FS.writeFile (work / "entry.cases.json")
     ("{\"schema\":\"firth.cases.v1\",\"source\":\"p.firth\",\"cases\":[{\"entry\":\"" ++ entry ++ "\",\"stack\":[" ++
       String.intercalate "," (List.replicate 300 "21") ++ "],\"expect\":[42]}]}")
-  let entryRan ← expectRun counter "test with a very long entry and stack" ["test", (rel / "entry.cases.json").toString] 69
+  let entryRan ← expectRun counter "test with a very long entry and stack" ["test", "--trace", (rel / "entry.cases.json").toString] 69
   expectThat counter "test with a very long entry and stack: the name is bounded"
     (entryRan.stdout.startsWith s!"ERROR {(rel / "p.firth").toString.take 256} {entry.take 256} [21,21,21" &&
       (entryRan.stdout.splitOn "\n").head!.length < 256 * 3 + 100) (entryRan.stdout.take 900).toString
@@ -1706,7 +2421,7 @@ private def followups (counter : IO.Ref Nat) : IO Unit := do
   IO.FS.writeFile (work / "suites" / "suite.json")
     "{\"schema\":\"firth.tests.v1\",\"source\":\"../programs/double.firth\",\"cases\":[{\"name\":\"double\",\"entry\":\"main\",\"stack\":[21],\"expected_stack\":[42]}]}"
   sh "ln -s ../../suites/suite.json aliases/deep/suite.json"
-  let _ ← expectRun counter "test a firth.tests.v1 suite through a symlink" ["test",
+  let _ ← expectRun counter "test a firth.tests.v1 suite through a symlink" ["test", "--trace",
     (work / "aliases" / "deep" / "suite.json").toString] 0
     (stdout := some (lines ["ok    double: [42] (kernel cost 2, trace agreed)",
       "1 case: 1 passed, 0 failed, 0 disagreed, 0 tool failures"]))
@@ -1723,7 +2438,7 @@ private def followups (counter : IO.Ref Nat) : IO Unit := do
     s!"printf '%s\n' ': main (forall ρ; ρ n:Int^many -- ρ result:Int^many) drop 5 ;' > {shq (work / "cached.firth")}\n" ++
     "echo planted >&2; exit 3; fi\n" ++ s!"exec {shq real} vm-run\n")
   let _ ← expectRun counter "test keeps the source it loaded when a case's VM run fails"
-    ["test", (work / "cached.cases.json").toString, "--vm", flaky.toString] 69
+    ["test", "--trace", (work / "cached.cases.json").toString, "--vm", flaky.toString] 69
     (stdout := some (lines ["ERROR first: tool failure: firth-vm: exit 3: planted",
       "ok    second: [42] (kernel cost 2, trace agreed)",
       "2 cases: 1 passed, 0 failed, 0 disagreed, 1 tool failure"]))
@@ -1734,7 +2449,7 @@ private def followups (counter : IO.Ref Nat) : IO Unit := do
   IO.FS.createDirAll (root / newline)
   IO.FS.writeFile (root / newline / "p.firth") double
   IO.FS.writeFile (root / newline / "p.cases.json") (oneCase "" "p.firth")
-  let nl ← expectRun counter "test in a directory whose name holds a line feed" ["test",
+  let nl ← expectRun counter "test in a directory whose name holds a line feed" ["test", "--trace",
     (newline / "p.cases.json").toString] 0
   expectThat counter "test in a directory whose name holds a line feed: one result line, one summary"
     ((nl.stdout.splitOn "\n").length == 3 && nl.stdout.startsWith "ok    " && (nl.stdout.splitOn "nl\\u000adir").length == 2)
@@ -1793,7 +2508,7 @@ private def followups (counter : IO.Ref Nat) : IO Unit := do
   let wholeReference ← Pipeline.runReference (← Pipeline.checkedDictionary wholeElaboration) "main" [] defaultFuel "unit"
   expectThat counter "classify: a run of exactly 4096 steps is compared in full"
     (match classify wholeVm wholeTarget wholeReference "unit" defaultFuel with
-     | .agreed agreement => agreement.traceComparison == traceAgreed
+     | .agreed agreement => agreement.traceComparison == some traceAgreed
      | _ => false)
   let cut := ((((member wholeReference "trace").bind asArray?).getD []).dropLast).toArray
   expectThat counter "classify: at 4096 steps, a reference trace one event short is a disagreement"
@@ -1919,6 +2634,112 @@ private def dataValues (counter : IO.Ref Nat) : IO Unit := do
          "entry w: initial stack type mismatch; the input is declared as `Seq (Seq Text)`, but the case gives `Seq (Seq Int)`"
      | .ok _ => false)
     (match wrong with | .ok _ => "accepted" | .error error => error)
+
+private instance : Nonempty Interpreter.Literal := ⟨.unit⟩
+
+/-- A value of `type` that nests about `depth` deep, and the next state of the
+generator. Its texts have quotes, escapes, control characters, characters of
+one to four bytes and, one in three, a byte that no UTF-8 has. -/
+private partial def generated (decls : Interpreter.Decls) (type : Interpreter.DataType) (depth state : Nat) :
+    Interpreter.Literal × Nat :=
+  let next := (state * 1103515245 + 12345) % 2147483648
+  let pick (count : Nat) := next / 65536 % count
+  let many (count : Nat) (types : List Interpreter.DataType) (state : Nat) :=
+    ((List.replicate count types).flatten).foldl (init := (([] : List Interpreter.Literal), state))
+      fun (items, state) type => let (item, state) := generated decls type (depth - 1) state; (item :: items, state)
+  match type with
+  | .int => (.int ([0, 7, -7, 10, -10, 99, 100, 9223372036854775807, -9223372036854775808].getD (pick 9) 0), next)
+  | .bool => (.bool (pick 2 == 0), next)
+  | .unit => (.unit, next)
+  | .text =>
+      let pieces := ["", "a", "\"", "\\", "\n", "\r", "\t", "\x00", "\x1f", " ", "\x7f", "é", "€", "😀", "/", "long text"]
+      let text := (List.range (pick 6)).map fun index => pieces.getD ((next / 7 + index * (next / 131)) % pieces.length) ""
+      let bytes := (String.join text).toUTF8.data.toList
+      (.text (if pick 3 == 0 then bytes ++ [255, 5, 50, 150] else bytes), next)
+  | .seq element =>
+      let (items, state) := many (if depth == 0 then 0 else pick 4) [element] next
+      (.seq element items, state)
+  | .named name =>
+      let cases := ((decls.find name).map (·.cases)).getD []
+      let index := if depth == 0 then 0 else pick (max 1 cases.length)
+      let types := ((cases[index]?).map (·.fields.map (·.2))).getD []
+      let (fields, state) := many 1 types next
+      (.node name index fields.reverse, state)
+
+/-- Values from outside and answers at their bounds. A value can nest as deep as
+its numbers of links, so reading one back must not write out the path at each
+level: at 60,000 links that took more memory than a machine has. -/
+private def valueBounds (counter : IO.Ref Nat) : IO Unit := do
+  let decls : Interpreter.Decls :=
+    [⟨"Chain", [⟨"end", []⟩, ⟨"link", [("next", .named "Chain")]⟩]⟩, ⟨"Raw", [⟨"raw", [("bytes", .seq .int)]⟩]⟩]
+  let chain (links : Nat) (last : Interpreter.Literal) : Interpreter.Literal :=
+    (List.range links).foldl (fun inner _ => .node "Chain" 1 [inner]) last
+  let stop : Interpreter.Literal := .node "Chain" 0 []
+  let expect (name : String) (read : Except String Interpreter.Literal) (value : Except String Interpreter.Literal) :=
+    expectThat counter s!"value bounds: {name}"
+      (match read, value with | .ok read, .ok value => read == value | .error read, .error value => read == value | _, _ => false)
+      (match read with | .error error => (error.take 300).toString | .ok _ => "another value")
+  -- A value that a run made is read back at any depth.
+  let long := chain 60000 stop
+  expect "60,000 links are read back" (Firth.Agent.decodeLiteral decls "v" (Firth.Agent.literalJson decls long)) (.ok long)
+  -- The path is still in an error, whole.
+  let path (links : Nat) := String.join (List.replicate links ".link.next")
+  let broken (links : Nat) := Firth.Agent.dataJson decls (chain links (.node "Chain" 1 [.int 5]))
+  expect "an error far inside a value has its path"
+    (Firth.Agent.decodeData decls "v" (.named "Chain") (broken 1000))
+    (.error s!"v{path 1001}: expected an object with one case of Chain: end, link")
+  -- From outside, 49,999 links and their end are 100,000 levels.
+  let plain (links : Nat) :=
+    Firth.Agent.readPlainData decls "v" (Firth.Agent.dataJson decls (chain links stop)) (some (.named "Chain"))
+  expect "a value a person wrote may nest 100,000 levels" (plain 49999) (.ok (chain 49999 stop))
+  expect "and no deeper" (plain 50000) (.error "v: a value nests deeper than 100000 levels")
+  -- What a runner counts before it writes an answer is what it then writes, to
+  -- the byte, for values of every kind.
+  let long := "".pushn 'n' 300
+  let counted : Interpreter.Decls := decls ++
+    [⟨"Pair(Int,Seq(@Raw))", [⟨"p", [("a", .int), ("b-2", .seq (.named "Raw")), ("ok?", .bool)]⟩]⟩,
+     ⟨"Many", [⟨"none", []⟩, ⟨long, [(long, .text)]⟩, ⟨"two", [("l", .named "Many"), ("r", .seq (.named "Many"))]⟩]⟩]
+  let mut state := 1
+  let mut sizes := 0
+  let mut kinds : List String := []
+  for index in List.range 3000 do
+    let types : List Interpreter.DataType := [.int, .bool, .unit, .text, .seq .int, .seq .bool, .seq .text,
+      .seq .unit, .seq (.seq .int), .named "Chain", .named "Raw", .named "Pair(Int,Seq(@Raw))", .named "Many",
+      .seq (.named "Many"), .seq (.named "Pair(Int,Seq(@Raw))")]
+    let (value, next) := generated counted (types.getD (index % types.length) .int) 4 state
+    state := next
+    let json := (Firth.Agent.literalJson counted value).compress
+    let written := json.utf8ByteSize
+    sizes := sizes + written
+    for (kind, sign) in [("an escape", "\\"), ("a control character", "\\u00"), ("bytes", "{\"bytes\":["),
+        ("no item", "[]"), ("a case with no field", "{\"none\":{}}"), ("a long case", s!"\{\"{long}\":"),
+        ("a character of four bytes", "😀")] do
+      if !kinds.contains kind && (json.splitOn sign).length > 1 then kinds := kind :: kinds
+    if Firth.Agent.takeLiteral counted value written != some 0 ||
+        (Firth.Agent.takeLiteral counted value (written - 1)).isSome then
+      expectThat counter s!"value bounds: value {index} is counted as it is written" false
+        s!"{written} written, {Firth.Agent.takeLiteral counted value (2 * written + 1000)} left of {2 * written + 1000}: {json.take 300}"
+  expectThat counter "value bounds: 3000 values are counted as they are written, those of every kind among them"
+    (kinds.length == 7 && sizes > 100000) s!"{sizes} bytes, {kinds}"
+  expectThat counter "value bounds: a value of more than the limit is not counted to its end"
+    ((Firth.Agent.takeLiteral decls ((List.range 60).foldl (fun inner _ => .seq .int [inner, inner]) (.seq .int []))
+      Firth.Agent.maxResponseBytes).isNone)
+  -- `{"bytes": [...]}` is a text only where every item is a byte, and the type
+  -- at its position decides before its form does.
+  let elaboration := Json.mkObj [("types", Firth.Agent.typesJson decls),
+    ("erased_word_types", ← IO.ofExcept (Json.parse ("[{\"word\":\"w\",\"type\":{\"input\":{\"row\":null,\"items\":" ++
+      "[{\"kind\":\"base\",\"name\":\"@Raw\",\"usage\":\"many\"}]}}}]")))]
+  for text in ["[{\"bytes\":[1000]}]", "[{\"bytes\":[-1]}]", "[{\"bytes\":[65]}]", "[{\"bytes\":[]}]"] do
+    let given ← IO.ofExcept (Json.parse text)
+    expectThat counter s!"value bounds: {text} may be a record" ((Pipeline.checkValues given).toBool)
+    let read := Pipeline.startingValues elaboration "w" given
+    expectThat counter s!"value bounds: {text} is a record where one is declared"
+      (match read with
+       | .ok [value] => value.compress ==
+           "{\"kind\":\"literal\",\"literal\":{\"name\":\"Raw\",\"type\":\"node\",\"value\":" ++
+             ((text.drop 1).dropEnd 1).toString ++ "}}"
+       | _ => false)
+      (match read with | .ok values => (Json.arr values.toArray).compress | .error error => error)
 
 /-- The kernel programs of `examples/kernel`, whose values have types that no
 source text can name yet: each case compiled, run on the three executors and
@@ -2074,7 +2895,7 @@ private def longRuns (counter : IO.Ref Nat) : IO Unit := do
     ("{\"schema\": \"firth.cases.v1\", \"source\": \"firth-cli-test-long-body.firth\", " ++
       "\"cases\": [{\"name\": \"long\", \"entry\": \"main\", \"stack\": [], \"expect\": [5]}]}\n")
   expectWithinMemory counter "firth test of 8000 steps through a body of 4000 instructions"
-    (build / "bin" / "firth").toString #["test", (base.addExtension "cases.json").toString] 400
+    (build / "bin" / "firth").toString #["test", "--trace", (base.addExtension "cases.json").toString] 400
   let text := String.join ((List.range 10000).map fun i =>
     let digits := toString (i + 1)
     "line ".pushn '0' (5 - digits.length) ++ digits ++ " of 10000\n")
@@ -2088,22 +2909,187 @@ private def longRuns (counter : IO.Ref Nat) : IO Unit := do
       ("world", Json.mkObj [("stdin", .str text)]),
       ("expect_world", Json.mkObj [("stdout", .str text), ("stdin_rest", .str "")])]])]).compress
   expectWithinMemory counter "firth test of a program that writes 10,000 lines"
-    (build / "bin" / "firth").toString #["test", cases.toString] 400 (some 15000)
+    (build / "bin" / "firth").toString #["test", "--trace", cases.toString] 400 (some 15000)
+
+/-- Worlds and recursion past the VM's own defaults, 1 MiB of request and 2^20
+frames: `firth test` gives the VM the memory of the machine instead. The files
+are made here, and what a program must leave is counted from them, not taken
+from a run. The planted bugs: a wrong expected byte and a VM that reports one,
+both past the first MiB, a wrong result past 2^20 frames, and files and requests
+that the memory allowed cannot hold. -/
+private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
+  let root ← checkoutRoot
+  let dir := root / ".lake" / "build" / "firth-cli-test-larger"
+  IO.FS.createDirAll dir
+  let cases := dir / "larger.cases.json"
+  let write (source items : String) : IO Unit := IO.FS.writeFile cases
+    ("{\"schema\": \"firth.cases.v1\", \"root\": \"../../..\", \"source\": \"../../../" ++ source ++
+      "\", \"cases\": [" ++ items ++ "]}")
+  let test (name : String) (status : UInt32) (parts : List String) (options : List String := []) : IO Unit := do
+    let ran ← expectRun counter name (["test", cases.toString] ++ options) status
+    for part in parts do
+      expectThat counter s!"{name}: `{part}`" ((ran.stdout.splitOn part).length == 2) (ran.stdout.take 2000).toString
+  -- 1,150 words, whose request is over 1 MiB and whose image is about 250,000
+  -- bytes: the image has the only limit of a program's size.
+  -- 1 < 2, so the last word adds: 1 + 2 + 1150 = 1153; for 5 and 2 it gives (5 - 2) * 1150 = 3450.
+  let word (n : Nat) := s!": w{n} (a:Int b:Int -- r:Int) locals \{ a b } \{ a b prim < [ a b prim + {n} prim + ] [ a b prim - {n} prim * ] if };\n"
+  IO.FS.writeFile (dir / "many.firth") (Nat.fold 1150 (fun n _ text => text ++ word (n + 1)) "")
+  let last (stack expected : String) := s!"\{\"name\": \"{stack}\", \"entry\": \"w1150\", \"stack\": [{stack}], \"expect\": [{expected}]}"
+  write ".lake/build/firth-cli-test-larger/many.firth" (last "1, 2" "1153" ++ ", " ++ last "5, 2" "3451")
+  test "test a program of 1150 words" 66 ["ok    1, 2: [1153]", "FAIL  5, 2: wrong result: expected [3451], every executor gave [3450]"]
+  let many ← expectRun counter "run a word of a program of 1150 words"
+    ["run", (dir / "many.firth").toString, "--entry", "w1150", "--stack", "[5, 2]"] 0
+  expectThat counter "run a word of a program of 1150 words: 3450" (many.stdout == "[3450]\n") many.stdout
+  -- `reverse` holds a frame for each line. 1,100,000 lines are 2,200,000 bytes
+  -- and more than 2^20 = 1,048,576 frames.
+  let digit (n : Nat) := (toString (n % 10)).push '\n'
+  let lines := 1100000
+  IO.FS.writeFile (dir / "lines") (Nat.fold lines (fun n _ text => text ++ digit n) "")
+  let reversed := Nat.fold lines (fun n _ text => text ++ digit (lines - 1 - n)) ""
+  IO.FS.writeFile (dir / "reversed") reversed
+  let changed := reversed.toUTF8.set! 2000000 'x'.toUInt8
+  IO.FS.writeBinFile (dir / "changed") changed
+  let reverse (name expected : String) := s!"\{\"name\": \"{name}\", \"fuel\": 100000000, \"world\": \{\"stdin\": \{\"file\": \"lines\"}}, " ++
+    s!"\"expect_world\": \{\"stdin_rest\": \"\", \"stdout\": \{\"file\": \"{expected}\"}}}"
+  write "src/agent/cli-fixtures/executors.firth" (reverse "right" "reversed" ++ ", " ++ reverse "a wrong byte" "changed")
+  test "test 1100000 lines in reverse" 66 ["ok    right: stdout ", "stopped at their limit of 256 frames)",
+    "FAIL  a wrong byte: wrong stdout: expected ", "2 cases: 1 passed, 1 failed, 0 disagreed, 0 tool failures"]
+  -- `deep` costs 11 for each level and 8 for the last, by its source.
+  let deep (expected : Nat) := s!"\{\"name\": \"deep {expected}\", \"entry\": \"deep\", \"stack\": [1100000], \"fuel\": 100000000, \"expect\": [{expected}]}"
+  write "src/agent/cli-fixtures/executors.firth" (deep 1100000 ++ ", " ++ deep 1100001)
+  test "test 1100000 levels" 66 ["ok    deep 1100000: [1100000] (kernel cost 12100008)",
+    "FAIL  deep 1100001: wrong result: expected [1100001], the reference and the production executor gave [1100000]"]
+  -- A copy of 1.5 MiB, UTF-8 and not, whose last byte alone is a `Z`.
+  let size := 1536 * 1024
+  for (kind, byte, last, planted) in [("text", 'a'.toUInt8, "Z\"", "Y\""), ("bytes", 255, ",90]", ",91]")] do
+    let contents : ByteArray := ⟨(Array.replicate (size - 1) byte).push 'Z'.toUInt8⟩
+    IO.FS.writeBinFile (dir / kind) contents
+    IO.FS.writeBinFile (dir / s!"{kind}-changed") (contents.set! (size - 1) 'Y'.toUInt8)
+    let file (name path : String) := s!"\{\"name\": \"{name}\", \"contents\": \{\"file\": \"{path}\"}}"
+    let copy (name path : String) := s!"\{\"name\": \"{name}\", \"world\": \{\"args\": [\"a\", \"b\"], \"files\": [{file "a" kind}]}, " ++
+      s!"\"expect_world\": \{\"files\": [{file "a" kind}, {file "b" path}]}}"
+    write "examples/io/copy.firth" (copy "right" kind ++ ", " ++ copy "a wrong byte" s!"{kind}-changed")
+    test s!"test a copy of 1.5 MiB of {kind}" 66 ["ok    right: stdout \"\", status 0 (kernel cost 45)",
+      "FAIL  a wrong byte: wrong files: expected ", "2 cases: 1 passed, 1 failed, 0 disagreed, 0 tool failures"]
+    let vm := dir / "changing-vm.sh"
+    IO.FS.writeFile vm s!"#!/bin/sh\n{shq (← findVm none)} \"$@\" | sed 's/{last}/{planted}/'\n"
+    IO.setAccessRights vm { user := { read := true, write := true, execution := true } }
+    write "examples/io/copy.firth" (copy "right" kind)
+    test s!"test a copy of 1.5 MiB of {kind} on a VM that changes its last byte" 67
+      ["DIFF  right: the executors disagree: right: the world's files differs: conformance executor "] ["--vm", vm.toString]
+  -- A copy of 2,900,000 control characters, each 6 bytes in JSON: the reference shows
+  -- the two files twice, 69,600,000 bytes, over the 64 MiB that a trace may have.
+  let control := 2900000
+  IO.FS.writeBinFile (dir / "control") ⟨Array.replicate control 1⟩
+  let file (name : String) := s!"\{\"name\": \"{name}\", \"contents\": \{\"file\": \"control\"}}"
+  write "examples/io/copy.firth" (s!"\{\"name\": \"right\", \"world\": \{\"args\": [\"a\", \"b\"], \"files\": [{file "a"}]}, " ++
+    s!"\"expect_world\": \{\"files\": [{file "a"}, {file "b"}]}}")
+  test "test a case whose answer is over 64 MiB" 0 ["ok    right: stdout \"\", status 0 (kernel cost 45)"]
+  -- The three files take 130 bytes of memory for each byte, 1,131,000,000: a case let
+  -- through with no more than that is not stopped for its answer, nor one where the
+  -- free memory is not known.
+  for memory in [some 1131000000, none] do
+    expectThat counter s!"the limit of an answer with {memory.getD 0} bytes of memory"
+      (largestAnswer (3 * control) memory ≥ 24 * control && 24 * control > Pipeline.vmOutputLimit)
+  -- 1,000,000 control characters held by each of 300 levels: the conformance executor
+  -- and the target semantics stop with 256 of them, 1.5 GB of JSON if they showed it.
+  -- 301 times the length is added up, so the status is 0; planted, 1 is expected.
+  IO.FS.writeBinFile (dir / "held") ⟨Array.replicate 1000000 1⟩
+  let held (name status : String) := s!"\{\"name\": \"{name}\", \"entry\": \"held-text\", \"world\": \{\"stdin\": \{\"file\": \"held\"}}, \"expect_world\": \{\"stdin_rest\": \"\", \"status\": {status}}}"
+  write "src/agent/cli-fixtures/executors.firth" (held "right" "0" ++ ", " ++ held "a wrong status" "1")
+  test "test a text held past 256 frames" 66 ["ok    right: stdout \"\", status 0", "stopped at their limit of 256 frames)",
+    "FAIL  a wrong status: ", "2 cases: 1 passed, 1 failed, 0 disagreed, 0 tool failures"]
+  -- The stack at a fault is compared, so every executor shows it: here 21 texts of
+  -- 100,000 bytes.
+  IO.FS.writeBinFile (dir / "held") ⟨Array.replicate 100000 1⟩
+  write "src/agent/cli-fixtures/executors.firth" "{\"name\": \"fault\", \"entry\": \"held-text-fault\", \"world\": {\"stdin\": {\"file\": \"held\"}}, \"expect_trap\": \"primitive-fault\"}"
+  test "test a fault over texts that are held" 0 ["ok    fault: every executor trapped with primitive-fault"]
+  -- What a case can name, and what it cannot.
+  let named (path : String) := "{\"name\": \"n\", \"world\": {\"stdin\": " ++ path ++ "}, \"expect_world\": {}}"
+  let _ ← (IO.FS.createDirAll (dir / "directory"))
+  for (path, status, part) in [("{\"file\": \"none\"}", 69, "ERROR n: tool failure: cannot read "),
+      ("{\"file\": \"directory\"}", 69, "directory: it is not a regular file")] do
+    write "examples/io/line-count.firth" (named path)
+    test s!"test a world whose input is {path}" status [part]
+  for (path, part) in [("{\"file\": \"/dev/null\"}", "cases[0].world.stdin: /dev/null: absolute paths are not accepted"),
+      ("{\"file\": \"\"}", "cases[0].world.stdin: expected a non-empty string"),
+      ("{\"file\": 7}", "cases[0].world.stdin: expected a string or"),
+      ("{\"file\": \"lines\", \"bytes\": []}", "cases[0].world.stdin: expected a string or")] do
+    write "examples/io/line-count.firth" (named path)
+    let ran ← expectRun counter s!"test a world whose input is {path}" ["test", cases.toString] 64
+    expectThat counter s!"test a world whose input is {path}: the reason" ((ran.stderr.splitOn part).length > 1) ran.stderr
+  -- Memory: a case is refused before it runs, and the VM says when it has none.
+  write "examples/io/line-count.firth" (named "{\"file\": \"lines\"}")
+  let suite ← IO.ofExcept (Cases.decode dir.toString (← IO.FS.readFile cases))
+  let some case := suite.cases.head? | throw (IO.userError "no case")
+  -- 2,200,000 bytes times 130.
+  for (memory, fits) in [(286000000, true), (285999999, false)] do
+    let loaded ← loadFiles case (some memory)
+    expectThat counter s!"a file of 2200000 bytes with {memory} bytes of memory" (match loaded with
+      | .ok (case, size) => fits && size == 2200000 && (case.world.map (·.stdin.length)) == some 2200000
+      | .error error => !fits && (error.splitOn "nothing was run").length == 2 && (error.splitOn "2200000 bytes").length == 2)
+  let loaded ← Pipeline.load "examples/io/line-count.firth" none
+  let compiled ← Pipeline.compile loaded (← Pipeline.elaborate loaded "unit") "main" "unit"
+  let world := Json.mkObj [("stdin", .str reversed), ("args", .arr #[]), ("files", .arr #[]), ("stdout", .str ""), ("stderr", .str "")]
+  let request := Pipeline.vmProductionRequest compiled [] 100000000 "unit" (some world)
+  if (← Pipeline.availableMemory).isSome then
+    for memory in [6000000, 9000000] do
+      let ran ← (Pipeline.runVm (← findVm none) request "unit" (memory := some memory)).toBaseIO
+      expectThat counter s!"a VM with {memory} bytes of memory says that it has too little" (match ran with
+        | .error error => (toString error).startsWith s!"firth-vm ran out of memory: {memory / 1048576} MiB was free when it started"
+        | .ok _ => false) (match ran with | .error error => toString error | .ok _ => "it ran")
+    -- With 1 MiB the VM is not even loaded.
+    let ran ← (Pipeline.runVm (← findVm none) request "unit" (memory := some 1048576)).toBaseIO
+    expectThat counter "a VM that cannot start names its memory limit" (match ran with
+      | .error error => ((toString error).splitOn "its memory was limited to 1 MiB, what was free when it started").length == 2
+      | .ok _ => false) (match ran with | .error error => toString error | .ok _ => "it ran")
+  let killed := dir / "killed-vm.sh"
+  IO.FS.writeFile killed "#!/bin/sh\nkill -SEGV $$\n"
+  IO.setAccessRights killed { user := { read := true, write := true, execution := true } }
+  let ran ← (Pipeline.runVm killed.toString request "unit" (memory := some 900000000)).toBaseIO
+  expectThat counter "a VM killed by a signal names its memory limit" (match ran with
+    | .error error => toString error == "firth-vm: exit 139: ; its memory was limited to 858 MiB, what was free when it started"
+    | .ok _ => false) (match ran with | .error error => toString error | .ok _ => "it ran")
+  -- A VM that answers with a fault for lack of memory, in place of the division by
+  -- zero that the case expects: no verdict, whichever of the two subcodes it gives.
+  let vm := dir / "allocation-vm.sh"
+  for (trap, subcode) in [("resource-fault", "allocation-failure"), ("host-error", "allocation")] do
+    IO.FS.writeFile vm (s!"#!/bin/sh\n{shq (← findVm none)} \"$@\" | sed 's/\"trap\":\"primitive-fault\"/\"trap\":\"{trap}\"/; " ++
+      s!"s/\"trap_subcode\":[^,}]*/\"trap_subcode\":\"{subcode}\"/'\n")
+    IO.setAccessRights vm { user := { read := true, write := true, execution := true } }
+    write "examples/programs/division.firth" "{\"name\": \"n\", \"entry\": \"divmod\", \"stack\": [7, 0], \"expect_trap\": \"primitive-fault\"}"
+    test s!"test on a VM that answers {subcode}" 69 ["ERROR n: tool failure: firth-vm ran out of memory"] ["--vm", vm.toString]
+    let ran ← expectRun counter s!"run on a VM that answers {subcode}"
+      ["run", "examples/programs/division.firth", "--root", ".", "--entry", "divmod", "--stack", "[7, 0]", "--vm", vm.toString] 69 (stdout := some "")
+    expectThat counter s!"run on a VM that answers {subcode}: the reason" (ran.stderr.startsWith "firth: firth-vm ran out of memory") ran.stderr
+  let ran ← (Pipeline.runVm (← findVm none) request "unit").toBaseIO
+  expectThat counter "the VM reads a request of 2.2 MB when it has the memory" (ran matches .ok _)
+  expectThat counter "available memory: the line of /proc/meminfo, in KiB"
+    (Pipeline.meminfoAvailable "MemTotal:  9 kB\nMemAvailable:    2048 kB\n" == some 2097152 &&
+     Pipeline.meminfoAvailable "MemTotal:  9 kB\n" == none)
+  expectThat counter "available memory: what a control group has left, its cached files counted as free"
+    (Pipeline.groupAvailable "1000\n" "900\n" "active_file 50\ninactive_file 300\n" == some 400 &&
+     Pipeline.groupAvailable "max\n" "900\n" "" == none && Pipeline.groupAvailable "1000\n" "1200\n" "" == some 0)
 
 def main (args : List String) : IO UInt32 := do
   if let ["reference-run", kind] := args then return ← referenceRun (kind == "quotation")
   let counter ← failures
   longRuns counter
   dataValues counter
+  valueBounds counter
   kernelExamples counter
   diagnosticTexts counter
+  privates counter
   generics counter
   runs counter
   tests counter
+  executors counter
+  largerWorlds counter
   vmProcesses counter
   closedStreams counter
   commands counter
   programs counter
+  builds counter
   standardLibrary counter
   classification counter
   followups counter

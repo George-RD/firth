@@ -24,6 +24,9 @@ date: 2026-10-13
 > `dec.generic-words` amends the naming rules: a declared type may not have
 > the form of a type variable, one capital letter with only digits after it
 > (`T`, `A1`), and is refused with `firth.type.reserved-type-name`.
+> `dec.data-and-match-syntax` amends the generated operations, which gain
+> `V.is-c` and `R.update-f`, and what a sequence literal holds: literals of
+> any one type, and not only integers and Booleans as said below.
 
 ## Context
 
@@ -128,7 +131,8 @@ level of a file or of a `vocab`, never inside a word body) and only when the
 next two tokens are a type name and `{`, so in a body `record Foo { 1 }` still
 calls words `record` and `Foo`. `match` is a keyword only inside a body, and only when it is followed by `{`, a
 name and `[`, a shape a sequence literal never has (it holds only integer and
-boolean literals, `syntax.md`), so `match { 1 }` still calls a word `match`. Anywhere else they are ordinary names, so retained programs that define
+boolean literals, `syntax.md`; amended by `dec.data-and-match-syntax` point 5:
+literals of any one type, which leaves this rule as it is), so `match { 1 }` still calls a word `match`. Anywhere else they are ordinary names, so retained programs that define
 and call words named `record` or `match` (`eval/s7/harder/reference/scored/firth/sokoban.firth`,
 `eval/s7/harder/reference/calibration2/firth/order-book.firth`) keep checking
 and running unchanged; the implementation PR runs both as regression cases.

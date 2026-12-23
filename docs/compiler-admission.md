@@ -58,10 +58,12 @@ It also refuses, with the same code, a program of more than 4096 words once
 compiled, which one that uses generic words at many types can reach, and one
 whose image takes more than 1 MiB (1,048,576 bytes), which is the VM's own
 bound on it. A `vm-run` request, which `firth run --entry` and `firth test`
-use, is bounded at 1 MiB too, and is larger than the image: it is JSON, and
-also holds the entry's name, the fuel and the initial stack. So the VM can
-refuse a compiled program there as `input-too-large`
-(`todo.compiled-image-size-bound`). `firth run` of a program that takes the
+use, is larger than the image: it is JSON, and also holds the entry's name, the
+fuel, and the initial stack or the world. `vm-run` reads at most 1 MiB of it unless its caller
+gives another limit (`--max-request`), as `firth` does, so there a compiled
+program is not refused for the size of its request. The bounds inside a request
+stay: those of the image, and at most 4096 values of 1 MiB together in the initial
+stack. `firth run` of a program that takes the
 `World` hands over the image and has no such request.
 A data type is bounded in the same way: the type in a primitive's name nests
 at most 32 deep and the type of a literal 33, and the compiler reports
@@ -73,17 +75,12 @@ A program that declares types carries them in the request's optional member
 set does not have. It writes the set to the image sorted by name. With a bound
 source the member must be what the source declares.
 A value of a recursive type can nest deeper than its type: a literal nests at
-most 256 levels, a sequence counting one and a value of a declared type two,
+most 100,000 levels, a sequence counting one and a value of a declared type two,
 and the compiler reports `firth.compile.target-bound-exceeded` past that.
-Separately, the `vm-run` JSON transport bounds request nesting at
-`3 * 32 + 8 + 256 + 2` levels, the 256 for a literal's own nesting and the 2 for
-a text in it that is not UTF-8 (`{"bytes": [...]}`), chosen so that it admits
-every structure the decoder admits. A
-quotation nested beyond the decoder's 32 levels is therefore refused by
-whichever of the two sees it first, with `depth-limit` from the transport or
-`nesting-limit` from the decoder depending on the operands it carries. That
-transport limit belongs to the runtime adapter and is not enforced by the
-compiler.
+Every runner refuses a starting value past the same bound. A quotation nested
+beyond 32 levels is refused by the `vm-run` adapter, with `nesting-limit` or,
+from 34 levels, `depth-limit`. That limit belongs to the VM and is not enforced
+by the compiler.
 
 ## What is not proved
 

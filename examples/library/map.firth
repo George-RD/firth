@@ -3,6 +3,7 @@
 import "std:option.firth";
 import "std:sequence.firth";
 import "std:map.firth";
+import "std:decimal.firth";
 
 \ Each word with its place among the words; the last place when it is there
 \ more than once.
@@ -52,10 +53,46 @@ import "std:map.firth";
   locals { ns gone } { gone ns tree [ [ prim < ] map.remove-by ] seq.fold };
 
 \ Enough keys, already in order, that a tree of one long branch would run out
-\ of the frames of `firth test`.
+\ of the 256 frames that two of the executors of `firth test` have.
 : last-of-many
   (forall ρ; ρ n:Int -- ρ value:Option Int)
   locals { n }
   { 0 n seq.range Map.empty
     [ locals { m i } { m i i [ prim < ] map.put-by } ] seq.fold
     n 1 prim - [ prim < ] map.get-by };
+
+\ How often each word is there.
+: counts
+  (forall ρ; ρ words:Seq Text -- ρ entries:Seq (Entry Text Int))
+  Map.empty [ 0 [ 1 prim + ] map.update ] seq.fold map.entries;
+
+\ The places of each word.
+: all-places
+  (forall ρ; ρ words:Seq Text -- ρ entries:Seq (Entry Text (Seq Int)))
+  locals { words }
+  { 0 words prim seq.len seq.range Map.empty
+    [ locals { found i }
+      { found words i prim seq.at prim seq.empty [ i prim seq.push ] map.update } ]
+    seq.fold map.entries };
+
+\ The tree after 10 is added to the value of one key, or put in for a new one.
+: tree-with-ten
+  (forall ρ; ρ ns:Seq Int n:Int -- ρ tree:Map Int Int)
+  locals { ns n } { ns tree n 0 [ 10 prim + ] [ prim < ] map.update-by };
+
+: number-of-words
+  (forall ρ; ρ words:Seq Text -- ρ n:Int) places map.size;
+
+: has-word?
+  (forall ρ; ρ words:Seq Text word:Text -- ρ r:Bool)
+  locals { words word } { words places word map.has? };
+
+\ Each word and its place, as in `ink3pad2`.
+: written
+  (forall ρ; ρ words:Seq Text -- ρ t:Text)
+  places "" [ locals { t word place }
+    { t word prim text.concat place decimal.show prim text.concat } ] map.fold;
+
+: value-from-entries
+  (forall ρ; ρ entries:Seq (Entry Text Int) key:Text -- ρ value:Option Int)
+  locals { entries key } { entries map.from-entries key map.get };

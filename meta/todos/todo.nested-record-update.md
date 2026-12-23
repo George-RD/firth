@@ -1,6 +1,6 @@
 ---
 node: firth.language.surface
-status: open
+status: done
 created: 2026-12-22
 ---
 
@@ -30,6 +30,14 @@ setting the wrong level is not always a type error.
 An operation `R.update-f` could take the record and a quotation from the old
 field to the new one: `[ 1 prim + ] Item.update-qty`, and
 `[ [ 1 prim + ] Item.update-qty ] Order.update-item`.
+
+## State
+
+Done: `dec.data-and-match-syntax` point 1 has the operation, its effect and its
+lowering. The examples are in `examples/programs/updates.firth`, `orders.firth`,
+`results.firth` and `trees.firth`; `src/runtime/vm/tests/record_update.rs`
+counts the bytes an update copies. A sequence that is an element of a sequence
+is still copied (`todo.sequence-element-update`).
 
 ## Acceptance criteria
 

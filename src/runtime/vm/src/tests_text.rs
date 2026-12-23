@@ -3,7 +3,7 @@
 // 68 c3 a9 6c 6c 6f, so its length is 6 and its byte 2 is 0xa9 = 169.
 
 fn text(bytes: &[u8]) -> Value {
-    Value::Text(bytes.to_vec())
+    Value::text(bytes.to_vec())
 }
 
 /// Pushes `operands` as literals, then runs one primitive.
