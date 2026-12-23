@@ -10,7 +10,7 @@
 import "option.firth";
 import "sequence.firth";
 import "bytes.firth";
-export text.join text.split text.lines text.words text.trim
+export text.join text.split-byte text.lines text.words text.trim
   text.starts-with? text.ends-with? text.holds-at? text.find
   text.find-byte text.has-byte? text.byte-from text.place-where text.byte-or
   text.repeat text.pad-left text.pad-right text.lower text.upper;
@@ -25,9 +25,9 @@ vocab text {
         [ locals { t part } { t separator prim text.concat part prim text.concat } ]
         seq.fold ] if };
 
-  \ What is between the bytes `separator`:  `row ',' text.split`. There is one
+  \ What is between the bytes `separator`:  `row ',' text.split-byte`. There is one
   \ part more than there are separators, so the empty text gives one part.
-  : split
+  : split-byte
     (forall ρ; ρ t:Text separator:Int -- ρ parts:Seq Text)
     locals { t separator } { prim seq.empty t separator 0 split-from };
 
@@ -47,7 +47,7 @@ vocab text {
     { t "" prim text.eq [ prim seq.empty ]
       [ t "\n" ends-with?
         [ t 0 t prim text.len 1 prim - prim text.slice ] [ t ] if
-        bytes.newline split ] if };
+        bytes.newline split-byte ] if };
 
   \ The parts between runs of white space. None of them is empty.
   : words
