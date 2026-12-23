@@ -154,10 +154,12 @@ parts of a term: implicit and instance arguments, coercions, universes and more,
 a module can steer which (`X._sunfold`). A `<=` on `Int` looks like the usual one
 under any order. So `complete` holds every field again, whole: prefix form, every
 argument, every type, and `#0`, `#1` for the bound variables. It is written by
-`completeText` in `ProofRecords.lean`, which has one case for each kind of term and
-asks nothing of Lean's printer or elaborator. **Where the two differ, `complete` is
-what was proved.** Neither says what a helper means, so `definitions` names every definition the
-fields rest on that is not Lean's, the interpreter's or an export's: read those in the source.
+`completeText` in `ProofRecords.lean`, which has one case for each kind of term,
+asks nothing of Lean's printer or elaborator, and says in its comment how to read
+the text. **Where the two differ, `complete` is what was proved.** Neither says what
+a helper means, so `definitions` names every definition the fields rest on that is
+not from a module of Lean, the interpreter or the exports, also what Lean made from
+one (`triangle.match_1`): read those in the source.
 The statement digest covers all of these too. The record also carries a
 digest of the statement: its text and the declaration (type, value, and an
 inductive type's constructors) of every constant it names, followed through
@@ -207,7 +209,8 @@ complete form, digest of the types, order of two fields and a
 forged cover, one at a time, and fails
 unless the record, read back alone, then makes no word `contract_verified`. Last, it narrows the helpers behind the preconditions
 of the `abs` fixtures in `src/prooftests/Helper.lean`, declared outside the
-`Firth` namespace: a definition, `Allowed`, and an inductive type, `Ok`. For
+`Firth` namespace: a definition, `Allowed`, an inductive type, `Ok`, and a definition
+with a name that Lean gives to code in `Std`. For
 each it rebuilds that module (the proofs still hold and the printed
 preconditions are unchanged) and fails unless `--status` stops counting that
 record written before the edit. The file is restored and rebuilt afterwards. It

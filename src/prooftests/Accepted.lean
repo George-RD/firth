@@ -8,6 +8,9 @@ bindings `tools/loop/update_proof_records.py` expects. Their contracts are in
 `src/prooftests/accepted.json`.
 -/
 
+/-- A name that reads as a string once its quotes are written like a string's. -/
+def «no overflow» : String := "x"
+
 namespace Firth.ProofTests.Accepted
 open Firth.Interpreter Firth.Logic Firth.ReferenceRun
 
@@ -120,6 +123,33 @@ def unnamedContract : WordContract :=
     property_holds := fun _ _ => trivial }
 
 theorem unnamed : unnamedContract.Holds int64Gamma Firth.Exports.Programs.Signed.dictionary
+    defaultCosts Firth.Exports.Programs.Signed.«diff».body :=
+  fun args tail h => int64Diff args tail h.1
+
+/-- `diffContract` with a property that names a constant and the string of the same
+text, which the record must tell apart. -/
+def quotedContract : WordContract :=
+  { diffContract with
+    property := fun _ _ => «no overflow» = "x" ∧ "no overflow" = "no overflow"
+    property_holds := fun _ _ => ⟨rfl, rfl⟩ }
+
+theorem quoted : quotedContract.Holds int64Gamma Firth.Exports.Programs.Signed.dictionary
+    defaultCosts Firth.Exports.Programs.Signed.«diff».body :=
+  int64Diff
+
+def Limit : Int := 100
+
+/-- Named as Lean names what it derives from an inductive type, and written by hand. -/
+def Limit.below (x : Int) : Prop := x = 0
+
+/-- `diffContract`, narrowed by `Limit.below`. The record must name that beside `Limit`. -/
+def limitedContract : WordContract :=
+  { diffContract with
+    pre := fun args => InInt64 (args.1 - args.2) ∧ args.2 ≤ Limit ∧ Limit.below args.1
+    witness := ⟨(0, 0), by simp only [InInt64]; omega, by simp only [Limit]; omega, rfl⟩
+    property_holds := fun _ _ => trivial }
+
+theorem limited : limitedContract.Holds int64Gamma Firth.Exports.Programs.Signed.dictionary
     defaultCosts Firth.Exports.Programs.Signed.«diff».body :=
   fun args tail h => int64Diff args tail h.1
 

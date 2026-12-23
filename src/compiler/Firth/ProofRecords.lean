@@ -345,14 +345,58 @@ fields give `price` one digest, and `price` reads another field. -/
 
 end DeclaredTypes
 
+/-- An environment, and the modules that store each of its constants. Lean's own
+answer (`Environment.getModuleIdxFor?`) is not used: it also knows names that the
+compiler made and that are no constants, such as `f._boxed`, and gives the first
+module with the name. A proof module's own `def Std.f._boxed` would pass for Std's. -/
+structure Loaded where
+  env : Environment
+  /-- More than one module only for a theorem that Lean lets them share. -/
+  modules : Std.HashMap Name (List Name)
+
+def Loaded.of (env : Environment) : Loaded where
+  env
+  modules := Id.run do
+    let mut modules := {}
+    for (module, data) in env.header.moduleNames.zip env.header.moduleData do
+      for name in data.constNames do
+        modules := modules.alter name fun others => some (module :: others.getD [])
+    return modules
+
+/-- Whether every module that stores `name`, and there is one, has one of these roots. -/
+def Loaded.isUnder (loaded : Loaded) (roots : List Name) (name : Name) : Bool :=
+  match loaded.modules[name]? with
+  | some modules => modules.all (roots.contains ·.getRoot)
+  | none => false
+
+/-- Refuses `name` unless `module` declares it, and it alone. A name does not say what
+it stands for: any module can declare one that is not in its own imports. -/
+def Loaded.declaredIn (loaded : Loaded) (name module : Name) : Except String Unit :=
+  match loaded.modules[name]? with
+  | some [found] => unless found == module do err s!"{name} is declared in {found}, not in {module}"
+  | some modules => err s!"{name} is declared in {", ".intercalate (modules.map toString)}, not in {module} alone"
+  | none => err s!"no imported module declares {name}"
+
+run_cmd do
+  let loaded := Loaded.of (← getEnv)
+  let answer (name module : Name) : String := match loaded.declaredIn name module with
+    | .ok _ => "ok"
+    | .error message => message
+  let holds := ``Firth.Logic.WordContract.Holds
+  unless answer holds `Firth.ProgramLogic == "ok" &&
+      answer holds `proofs.Own == s!"{holds} is declared in Firth.ProgramLogic, not in proofs.Own" &&
+      answer `Firth.Nothing `Firth.ProgramLogic == "no imported module declares Firth.Nothing" do
+    throwError "declaredIn does not tell where a name comes from"
+  -- The name of compiled code that Lean says a module has, and no constant.
+  let boxed := `Std.DTreeMap.instRepr._boxed
+  unless (loaded.env.getModuleIdxFor? boxed).isSome &&
+      answer boxed `Std == s!"no imported module declares {boxed}" do
+    throwError "{boxed} is no longer a name that only the compiler has, so choose another"
+
 /-- Whether `name` comes from Lean's own toolchain (`Init`, `Std`, `Lean`,
 `Lake`), which `lean-toolchain` pins, rather than from this repository. -/
-def fromToolchain (env : Environment) (name : Name) : Bool :=
-  match env.getModuleIdxFor? name with
-  | some index => match env.header.moduleNames[index.toNat]? with
-      | some module => [`Init, `Std, `Lean, `Lake].contains module.getRoot
-      | none => false
-  | none => false
+def Loaded.fromToolchain (loaded : Loaded) : Name → Bool :=
+  loaded.isUnder [`Init, `Std, `Lean, `Lake]
 
 /-- The declarations of `roots` and of every declaration of this repository
 they rest on, whatever its namespace, as one line each in name order: its
@@ -362,7 +406,7 @@ inductive such as `Trace` changes the text as a changed definition does.
 Declarations from Lean's toolchain (`Nat`, `List`, …) are not followed: they
 are pinned by `lean-toolchain` and are not the language's semantics. `none`
 when a name is unknown. -/
-partial def firthDefinitionsOf (env : Environment) (roots : List Name) : Option String := do
+partial def firthDefinitionsOf (loaded : Loaded) (roots : List Name) : Option String := do
   let lines ← go roots {} [] roots
   pure <| "\n".intercalate ((lines.mergeSort (fun a b => a.1.toString ≤ b.1.toString)).map
       fun (name, text) => s!"{name} {text}")
@@ -371,10 +415,10 @@ where
       Option (List (Name × String))
     | [], _, lines, _ => some lines
     | name :: rest, seen, lines, roots =>
-        if seen.contains name || (!roots.contains name && fromToolchain env name) then
+        if seen.contains name || (!roots.contains name && loaded.fromToolchain name) then
           go rest seen lines roots
         else do
-          let info ← env.find? name
+          let info ← loaded.env.find? name
           let seen := seen.insert name
           let value := info.value? (allowOpaque := true)
           let ctors := match info with
@@ -388,23 +432,23 @@ where
           go (used ++ rest) seen (lines ++ [(name, text)]) roots
 
 /-- `firthDefinitionsOf` for one root. -/
-def firthDefinitions (env : Environment) (root : Name) : Option String :=
-  firthDefinitionsOf env [root]
+def firthDefinitions (loaded : Loaded) (root : Name) : Option String :=
+  firthDefinitionsOf loaded [root]
 
 /-- The digest of a definition and every definition of this repository it
 rests on, or `none` when there is no such definition. A change to it, or to
 anything of this repository it uses, changes the digest. -/
-def definitionDigest (env : Environment) (name : Name) : Option String := do
-  let _ ← (← env.find? name).value? (allowOpaque := true)
-  (firthDefinitions env name).map Digest.hexOfString
+def definitionDigest (loaded : Loaded) (name : Name) : Option String := do
+  let _ ← (← loaded.env.find? name).value? (allowOpaque := true)
+  (firthDefinitions loaded name).map Digest.hexOfString
 
 /-- The digest of a statement: its text, and the declarations of every
 constant it names with every declaration of this repository they rest on
 (`firthDefinitionsOf`). The text alone names `triangle` but not what
 `triangle` is, so a changed helper definition or inductive type in a
 contract's precondition or output would otherwise leave the digest as it was. -/
-def statementDigest (env : Environment) (statement : Expr) : Option String :=
-  (firthDefinitionsOf env statement.getUsedConstants.toList).map fun definitions =>
+def statementDigest (loaded : Loaded) (statement : Expr) : Option String :=
+  (firthDefinitionsOf loaded statement.getUsedConstants.toList).map fun definitions =>
     Digest.hexOfString (toString statement ++ "\n" ++ definitions)
 
 /-- Runs `x` against `env`, under a heartbeat limit. -/
@@ -427,28 +471,10 @@ decides what is recorded asks the kernel, or compares terms as they are written.
 private def kernelSame (a b : Expr) : MetaM Bool := do
   ofExceptKernelException (Kernel.isDefEq (← getEnv) (← getLCtx) a b)
 
-/-- Refuses `name` unless `module` declares it. A name alone does not say what it
-stands for: any module can declare one that is not in its own imports. -/
-def declaredIn (env : Environment) (name module : Name) : Except String Unit :=
-  match (env.getModuleIdxFor? name).bind fun index => env.header.moduleNames[index.toNat]? with
-  | some found => unless found == module do err s!"{name} is declared in {found}, not in {module}"
-  | none => err s!"no imported module declares {name}"
-
-run_cmd do
-  let env ← getEnv
-  let answer (name module : Name) : String := match declaredIn env name module with
-    | .ok _ => "ok"
-    | .error message => message
-  let holds := ``Firth.Logic.WordContract.Holds
-  unless answer holds `Firth.ProgramLogic == "ok" &&
-      answer holds `proofs.Own == s!"{holds} is declared in Firth.ProgramLogic, not in proofs.Own" &&
-      answer `Firth.Nothing `Firth.ProgramLogic == "no imported module declares Firth.Nothing" do
-    throwError "declaredIn does not tell where a name comes from"
-
 /-- A constant the audit names itself, refused unless `module` declares it. -/
-private def constIn (module name : Name) (levels : List Level := []) : MetaM Expr := do
-  if let .error message := declaredIn (← getEnv) name module then throwError message
-  pure (mkConst name levels)
+private def constIn (loaded : Loaded) (module name : Name) : MetaM Expr := do
+  if let .error message := loaded.declaredIn name module then throwError message
+  pure (mkConst name)
 
 private def constOfType (name : Name) (type : Name) (what : String) : MetaM Expr := do
   let some info := (← getEnv).find? name | throwError "{what} {name}: no such definition"
@@ -480,29 +506,22 @@ where
   fieldNames : List String :=
     ["Args", "pre", "input", "output", "steps", "cost", "witness", "property", "property_holds"]
 
-/-- The definitions that `roots` rest on and that come from a module other than
-Lean's, the interpreter's (`Firth.*`) and the exports. Proofs are not followed, and
-a constant Lean derives from a definition (a `match` in `f` is `f.match_1`) is
-left out only when that definition is itself named, since a writer can choose such a
-name too. -/
-partial def ownDefinitions (env : Environment) (roots : List Name) : List Name :=
-  let found := go roots {} []
-  let derived (name : Name) := found.contains name.getPrefix &&
-    (name.isInternalDetail || name.getString! ∈ ["casesOn", "recOn", "brecOn", "below"])
-  let named := (found.filter (!derived ·)).map fun name => (privateToUserName? name).getD name
-  named.mergeSort (fun a b => a.toString ≤ b.toString)
+/-- Every definition that `roots` rest on and that comes from a module other than
+Lean's, the interpreter's (`Firth.*`) and the exports, also one that Lean made (a
+`match` in `f` is `f.match_1`). Proofs are not followed, and a constructor or recursor
+is not listed beside its type. -/
+partial def ownDefinitions (loaded : Loaded) (roots : List Name) : List Name :=
+  ((go roots {} []).map fun name => (privateToUserName? name).getD name).mergeSort
+    (fun a b => a.toString ≤ b.toString)
 where
-  shared (name : Name) : Bool :=
-    match (env.getModuleIdxFor? name).bind fun index => env.header.moduleNames[index.toNat]? with
-    | some module => [`Init, `Std, `Lean, `Lake, `Firth, `exports].contains module.getRoot
-    | none => false
   go : List Name → NameSet → List Name → List Name
     | [], _, found => found
     | name :: rest, seen, found =>
-        if seen.contains name || shared name then go rest seen found
+        if seen.contains name ||
+            loaded.isUnder [`Init, `Std, `Lean, `Lake, `Firth, `exports] name then go rest seen found
         else
           let seen := seen.insert name
-          match env.find? name with
+          match loaded.env.find? name with
           | none | some (.thmInfo _) => go rest seen found
           | some info =>
               let used := info.type.getUsedConstants.toList ++
@@ -519,20 +538,22 @@ private def quoteAscii (text : String) : String :=
   String.join ((quote text).toList.map fun c =>
     if c.toNat < 127 then c.toString else s!"\\u\{{String.ofList (Nat.toDigits 16 c.toNat)}}")
 
-/-- A name as `completeText` writes it: a part with anything but ASCII letters,
-digits, `_` and `'`, or that starts with a digit, is quoted
-(`quoteAscii`), and so is a word of that text. So no name reads as another, or as part of the text around it. -/
+/-- A name as `completeText` writes it: its parts with dots between them. A part that is
+a number is written as that; one that is text and holds anything but ASCII letters,
+digits, `_` and `'`, or starts with a digit, stands between `«` and `»` (`quoteAscii`),
+and so does a word of that text. A name that starts with a number starts with
+`[anonymous]`. So a name starts with a letter, `_`, `'`, `«` or `[`. -/
 def completeName : Name → String
   | .anonymous => "[anonymous]"
   | .str .anonymous part =>
-      if ["fun", "forall", "let", "Sort", "proj"].contains part then quoteAscii part else piece part
-  | .num .anonymous part => toString part
+      if ["fun", "forall", "let", "Sort", "proj"].contains part then quoted part else piece part
   | .str parent part => s!"{completeName parent}.{piece part}"
   | .num parent part => s!"{completeName parent}.{part}"
 where
+  quoted (part : String) : String := s!"«{quoteAscii part}»"
   piece (part : String) : String :=
     let plain (c : Char) := c.isAlphanum || c == '_' || c == '\''
-    if part.all plain && !part.isEmpty && !part.front.isDigit then part else quoteAscii part
+    if part.all plain && !part.isEmpty && !part.front.isDigit then part else quoted part
 
 private def completeLevel : Level → Except String String
   | .zero => pure "0"
@@ -547,7 +568,27 @@ no notation, no environment and no limit, so nothing a module declares can chang
 the text, and two terms with one text differ only in the names of bound variables,
 in whether a `let` is written `have`, and in annotations (`mdata`), none of which has
 a meaning to the kernel. Every argument is there, implicit or not, and so is every
-type of a bound variable. The variable bound under `n` others is `#n`. -/
+type of a bound variable. The variable bound under `n` others is `#n`.
+
+A reader can take the text apart in one way only, because where a term starts, its
+first characters say which form it has:
+
+* `#`: a bound variable;
+* a digit: a number;
+* `"`: a string;
+* `(`: a term in parentheses;
+* `fun `, `forall `, `let `, `Sort `, `proj(`: that form. No constant is written with
+  one of these words;
+* anything else (`completeName`): a constant, with its universe levels in `.{` and `}`.
+
+An application is its function and its arguments with a space before each, and each is one of
+these. An argument that is an application, `fun`, `forall`, `let` or `Sort`, and a function that is
+one of the last four, is in parentheses. So an application goes on as long as a
+space and the start of a term follow. After a term comes the end or one of `)`, `}`,
+`]`, `,`, `;` and ` :=`, and with none of them can a term start or a constant go on: a
+`,` or `}` of levels is inside their `.{`. The body of `fun`, `forall` and `let` goes on
+to that sign, and each `let` takes one `;`. A level starts with a digit, a name or
+`(`, and after `(`, `max ` and `imax ` have a space where a level has `+`. -/
 def completeText (e : Expr) : Except String String := go 0 false false e
 where
   parens (needed : Bool) (text : String) : String := if needed then s!"({text})" else text
@@ -605,7 +646,44 @@ private def written (e : Expr) : String := match completeText e with
 Greek capital that looks like a Latin one, and a word of the text. -/
 #guard [Name.str .anonymous "#0", .str .anonymous "1", .str .anonymous "Int.sub",
     .str .anonymous "\u0399nt", .num `a 1, `a.b', `Sort, `a.fun].map completeName ==
-  ["\"#0\"", "\"1\"", "\"Int.sub\"", "\"\\u{399}nt\"", "a.1", "a.b'", "\"Sort\"", "a.fun"]
+  ["«\"#0\"»", "«\"1\"»", "«\"Int.sub\"»", "«\"\\u{399}nt\"»", "a.1", "a.b'", "«\"Sort\"»", "a.fun"]
+/- A constant and the literal it was once written as. -/
+#guard written (.const (.num .anonymous 7) []) == "[anonymous].7"
+#guard written (.lit (.natVal 7)) == "7"
+#guard written (.const `«no overflow» []) == "«\"no overflow\"»"
+#guard written (.lit (.strVal "no overflow")) == "\"no overflow\""
+
+private def names : List Name :=
+  [.anonymous, .num .anonymous 7, .str .anonymous "7", .str .anonymous "", .str .anonymous "«x»",
+   .str .anonymous "\"x\"", .str .anonymous "x y", .str .anonymous "#0", .str .anonymous "x.y", `x.y, `x,
+   .num `x 7, .str `x "7", .str .anonymous "x.{0}", `fun, `Sort, `proj, `max, `x.fun]
+private def levels : List Level :=
+  [.zero, .param `max, .succ (.param `max), .max .zero (.param `x), .imax .zero (.param `x),
+   .succ (.max .zero .zero), .max (.succ .zero) .zero]
+private def atoms : List Expr :=
+  names.map (.const · []) ++ levels.map (.const `x [·]) ++ levels.map .sort ++
+  [.const `x [.zero, .zero], .lit (.natVal 7), .lit (.natVal 77), .lit (.strVal "7"), .lit (.strVal ""),
+   .lit (.strVal "x y"), .lit (.strVal "x\" \"y"), .lit (.strVal "\"x\""), .bvar 0, .bvar 1]
+private def over (types terms : List Expr) : List Expr :=
+  terms.flatMap fun a => (.proj `x 0 a :: .proj `x 1 a :: .proj `y 0 a :: []) ++
+    types.flatMap fun b => [.app a b, .letE `v b a a false, .letE `v a b a false, .letE `v a a b false] ++
+      [BinderInfo.default, .implicit, .strictImplicit, .instImplicit].flatMap fun info =>
+        [.lam `v b a info, .forallE `v b a info]
+/-- The atoms, every form over them, and every form over some of those, with two
+variables bound around each so that `#0` and `#1` are there. -/
+private def samples : List Expr :=
+  let few : List Expr := [.const `x [], .bvar 0, .sort .zero, .lit (.natVal 7)]
+  (atoms ++ over few atoms ++ over (few ++ over [.bvar 0] [.const `x []]) (over few few)).map
+    fun e => .lam `v (.sort .zero) (.lam `v (.sort .zero) e .default) .default
+
+/- No two of these terms have one text. This is a test; the comment on
+`completeText` gives the reason. -/
+#guard samples.length > 10000 && (samples.foldl (init := some ({} : Std.HashMap String Expr)) fun seen e => do
+  let seen ← seen
+  match seen[written e]? with
+  | some other => if other == e then some seen else none
+  | none => pure (seen.insert (written e) e)).isSome
+
 #guard written (.bvar 0) == "error: a loose bound variable"
 #guard written (.mvar ⟨`m⟩) == "error: a metavariable"
 
@@ -614,7 +692,7 @@ end Complete
 /-- The statement the audit admits for `contract`, about an export with these
 `types`, checked against the theorem's own type, and the contract's fields as
 printed. -/
-def statementOf (contract : Contract) (types : Firth.Interpreter.Decls) (theoremType : Expr) :
+def statementOf (loaded : Loaded) (contract : Contract) (types : Firth.Interpreter.Decls) (theoremType : Expr) :
     MetaM (Expr × Statement) := do
   let registry := registryOf contract.exportModule types
   unless contract.gamma == registry do
@@ -632,8 +710,8 @@ def statementOf (contract : Contract) (types : Firth.Interpreter.Decls) (theorem
   for (name, module) in [(dictionary.constName!, own), (body.constName!, own),
       (contract.gamma, if types.isEmpty then `Firth.Primitives else own),
       (``Firth.Logic.WordContract, `Firth.ProgramLogic)] do
-    let _ ← constIn module name
-  let expected := mkAppN (← constIn `Firth.ProgramLogic ``Firth.Logic.WordContract.Holds)
+    let _ ← constIn loaded module name
+  let expected := mkAppN (← constIn loaded `Firth.ProgramLogic ``Firth.Logic.WordContract.Holds)
     #[wordContract, gamma, dictionary, costs, body]
   unless theoremType == expected do
     throwError "its statement is not {← ppExpr expected}"
@@ -647,7 +725,7 @@ def statementOf (contract : Contract) (types : Firth.Interpreter.Decls) (theorem
   -- Lean also cuts a deep term short, so a reader would not see all of it.
   if printed.any (·.contains '⋯') then
     throwError "contract {contract.contract}: a field is too deep to print whole, so name a part of it"
-  let definitions := ownDefinitions (← getEnv) (fields.flatMap (·.getUsedConstants.toList))
+  let definitions := ownDefinitions loaded (fields.flatMap (·.getUsedConstants.toList))
   let whole ← fields.mapM fun field => match completeText field with
     | .ok text => pure text
     | .error message => throwError "contract {contract.contract}: a field holds {message}"
@@ -657,19 +735,19 @@ def statementOf (contract : Contract) (types : Firth.Interpreter.Decls) (theorem
 
 /-- The statement the audit admits for a contract's target theorem, checked
 against that theorem's own type. The contract's registry has been checked. -/
-def targetStatementOf (contract : Contract) (types : Firth.Interpreter.Decls) (theoremType : Expr) :
+def targetStatementOf (loaded : Loaded) (contract : Contract) (types : Firth.Interpreter.Decls) (theoremType : Expr) :
     MetaM Expr := do
   unless contract.costs == ``Firth.Interpreter.defaultCosts do
     throwError "a target theorem needs the contract under defaultCosts"
   let base := moduleBase contract.exportModule
-  let target := constIn `compiler.Firth.ContractTarget
-  let own := constIn (exportFile contract.exportModule)
+  let target := constIn loaded `compiler.Firth.ContractTarget
+  let own := constIn loaded (exportFile contract.exportModule)
   let expected := mkAppN (← target ``Firth.Compiler.ContractTarget.TargetHolds)
     #[mkConst contract.contract,
       mkApp (← target ``Firth.Compiler.ContractTarget.exportPrograms) (← own (Name.str base "words")),
       toExpr contract.word,
       ← if types.isEmpty then
-          return mkApp (mkConst ``List.nil [0]) (← constIn `Firth.Data ``Firth.Interpreter.TypeDecl)
+          return mkApp (mkConst ``List.nil [0]) (← constIn loaded `Firth.Data ``Firth.Interpreter.TypeDecl)
         else own (Name.str base "types")]
   unless theoremType == expected do
     throwError "its target statement is not {← ppExpr expected}"
@@ -705,18 +783,14 @@ def sourceOf (module : Name) : System.FilePath :=
 compared: its module's source exists, it is a theorem declared in that module,
 and nothing it rests on is refused (`allowedAxioms`). Its type and the
 constants without a proof it rests on, or why it is refused. -/
-def theoremChecks (env : Environment) (theoremName module : Name) :
+def theoremChecks (loaded : Loaded) (theoremName module : Name) :
     IO (Except String (Expr × List Name)) := do
   unless ← (sourceOf module).pathExists do
     return .error s!"the source of {module} ({sourceOf module}) is gone, so its build may be stale"
-  let some info := env.find? theoremName | return .error "no such declaration"
+  let some info := loaded.env.find? theoremName | return .error "no such declaration"
   unless info matches .thmInfo _ do return .error "not a theorem"
-  match env.getModuleIdxFor? theoremName with
-  | some index =>
-      if env.header.moduleNames[index.toNat]? != some module then
-        return .error s!"not declared in {module}"
-  | none => return .error "not declared in an imported module"
-  let axioms ← match reach env theoremName with
+  if let .error message := loaded.declaredIn theoremName module then return .error message
+  let axioms ← match reach loaded.env theoremName with
     | .ok (_, axioms) => pure (axioms.toList.mergeSort (fun a b => a.toString ≤ b.toString))
     | .error message => return .error message
   let refused := axioms.filter (!allowedAxioms.contains ·)
@@ -724,27 +798,27 @@ def theoremChecks (env : Environment) (theoremName module : Name) :
   pure (.ok (info.type, axioms))
 
 /-- Audits a contract's target theorem. A refusal names the target theorem. -/
-def auditTarget (env : Environment) (contract : Contract) (types : Firth.Interpreter.Decls)
+def auditTarget (loaded : Loaded) (contract : Contract) (types : Firth.Interpreter.Decls)
     (theoremName module : Name) :
     IO (Except String TargetRecord) := do
   let fail (message : String) : IO (Except String TargetRecord) :=
     pure (.error s!"{theoremName}: {message}")
-  let (type, axioms) ← match ← theoremChecks env theoremName module with
+  let (type, axioms) ← match ← theoremChecks loaded theoremName module with
     | .ok result => pure result
     | .error message => return ← fail message
-  let expected ← match ← runMeta env (targetStatementOf contract types type) with
+  let expected ← match ← runMeta loaded.env (targetStatementOf loaded contract types type) with
     | .ok expected => pure expected
     | .error message => return ← fail message
-  let some statementDigest := statementDigest env expected
+  let some statementDigest := statementDigest loaded expected
     | fail "its target statement names an unknown constant"
   match targetImage contract.exportModule contract.word with
   | .ok (entry, image) => pure (.ok { statementDigest, axioms, entry, image })
   | .error message => fail message
 
-def audit (env : Environment) (contract : Contract) : IO (Except String ProofRecord) := do
+def audit (loaded : Loaded) (contract : Contract) : IO (Except String ProofRecord) := do
   let fail (message : String) : IO (Except String ProofRecord) :=
     pure (.error s!"{contract.theoremName}: {message}")
-  let (type, axioms) ← match ← theoremChecks env contract.theoremName contract.module with
+  let (type, axioms) ← match ← theoremChecks loaded contract.theoremName contract.module with
     | .ok result => pure result
     | .error message => return ← fail message
   let (_, types, _) ← match findExport contract.exportModule with
@@ -753,17 +827,17 @@ def audit (env : Environment) (contract : Contract) : IO (Except String ProofRec
   let covers ← match coveredWords contract.exportModule contract.word with
     | .ok covers => pure covers
     | .error message => return ← fail message
-  let (expected, statement) ← match ← runMeta env (statementOf contract types type) with
+  let (expected, statement) ← match ← runMeta loaded.env (statementOf loaded contract types type) with
     | .ok result => pure result
     | .error message => return ← fail message
-  let bind (name : Name) : Except String Binding := match definitionDigest env name with
+  let bind (name : Name) : Except String Binding := match definitionDigest loaded name with
     | some digest => .ok { name, digest }
     | none => .error s!"{name} has no definition to bind"
-  let some statementDigest := statementDigest env expected
+  let some statementDigest := statementDigest loaded expected
     | fail "its statement names an unknown constant"
   let target ← match contract.target with
     | none => pure none
-    | some (theoremName, module) => match ← auditTarget env contract types theoremName module with
+    | some (theoremName, module) => match ← auditTarget loaded contract types theoremName module with
         | .ok target => pure (some target)
         | .error message => return .error message
   match bind contract.gamma, bind contract.costs with
@@ -877,16 +951,17 @@ def trustedModules : List Name :=
 /-- What of `modules` cannot be imported into `base` beside the ones before it, and
 why: a module, or one it imports, declares a name that is there already. Lean lets two
 modules have the same theorem, of one type, and so does this. -/
-private partial def clashes (base : Environment) (modules : List Name) :
+private partial def clashes (base : Loaded) (modules : List Name) :
     IO (List (Name × String)) := do
   let mut declared : Std.HashMap Name (Name × ConstantInfo) := {}
   let mut accepted : NameSet := {}
   let mut refused := []
   for module in modules do
-    let added ← reached accepted [module] []
+    let added ← try reached accepted [module] [] catch error =>
+      refused := refused ++ [(module, toString error)]
+      continue
     let known (name : Name) : Option (Name × ConstantInfo) := declared[name]? <|> do
-      let index ← base.getModuleIdxFor? name
-      pure (← base.header.moduleNames[index.toNat]?, ← base.find? name)
+      pure (← (← base.modules[name]?).head?, ← base.env.find? name)
     let clash := added.findSome? fun (own, data) =>
       (data.constNames.zip data.constants).findSome? fun (name, info) => do
         let (other, before) ← known name
@@ -905,7 +980,7 @@ where
   reached (accepted : NameSet) : List Name → List (Name × ModuleData) → IO (List (Name × ModuleData))
     | [], found => pure found
     | module :: pending, found => do
-        if accepted.contains module || (base.getModuleIdx? module).isSome ||
+        if accepted.contains module || (base.env.getModuleIdx? module).isSome ||
             found.any (·.1 == module) then
           reached accepted pending found
         else
@@ -913,19 +988,19 @@ where
           reached accepted ((data.imports.map (·.module)).toList ++ pending) ((module, data) :: found)
 
 /-- The trusted modules with `modules`, without those that cannot be imported with
-them, and why each of these is left out. -/
-private def importFor (modules : List Name) : IO (Environment × List (Name × String)) := do
+them or have not been built, and why each of these is left out. -/
+private def importFor (modules : List Name) : IO (Loaded × List (Name × String)) := do
   initSearchPath (← findSysroot)
   let load (modules : List Name) :=
     importModules ((trustedModules ++ modules).map ({ module := · })).toArray {}
   let modules := modules.eraseDups
-  try return (← load modules, [])
+  try return (.of (← load modules), [])
   catch _ =>
-    let refused ← clashes (← load []) modules
-    return (← load (modules.filter fun module => (refused.lookup module).isNone), refused)
+    let refused ← clashes (.of (← load [])) modules
+    return (.of (← load (modules.filter fun module => (refused.lookup module).isNone)), refused)
 
 /-- `audit`, which refuses a contract with a module that could not be imported. -/
-private def auditFrom (loaded : Environment × List (Name × String)) (contract : Contract) :
+private def auditFrom (loaded : Loaded × List (Name × String)) (contract : Contract) :
     IO (Except String ProofRecord) := do
   for module in contract.module :: (contract.target.map (·.2)).toList do
     if let some reason := loaded.2.lookup module then
@@ -938,7 +1013,9 @@ from each report written earlier. Each record's contract is audited again agains
 the current code, and the record counts only when that audit reproduces it
 exactly, evidence id included. Coverage, digests and statement are never read
 from the report. Prints `{"words": [...]}` in the form of the report's own
-`words` for each report in turn; none depends on another, so many cost one import. -/
+`words` for each report in turn. The reports share one import, which is what takes
+long, so a report can lose a record that it has alone: the later of two modules
+that declare one name is refused, whichever reports they are from. -/
 def status (root : Name) (paths : List String) : IO UInt32 := do
   let mut reports : List (List (Contract × String)) := []
   for path in paths do

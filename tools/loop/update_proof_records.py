@@ -13,8 +13,8 @@ coverage, cost table, instance and types, and each with a target theorem with
 exactly its expected target image. An audit that stopped refusing, or began to
 overclaim coverage, fails here rather than admitting a proof.
 
-It also plants two narrowed helpers, a definition and an inductive type, in
-the preconditions of the `abs` fixtures in `src/prooftests/Helper.lean`. For
+It also plants three narrowed helpers, a definition, an inductive type and a
+definition with a name that Lean gives to code in `Std`, in the preconditions of the `abs` fixtures in `src/prooftests/Helper.lean`. For
 each it rebuilds that module and requires `--status` to stop counting that
 record written before the edit, although the printed precondition is
 unchanged. The file is restored and rebuilt afterwards.
@@ -127,7 +127,7 @@ EXPECTED_REFUSALS = [(name, reason) for name, reason in {
 DEFAULT_COSTS = "Firth.Interpreter.defaultCosts"
 HELPER = FIXTURES / "Helper.lean"
 # Each planted helper edit: the theorem whose record it must withdraw, the
-# text it replaces and what it puts there. Both narrow the precondition to
+# text it replaces and what it puts there. All narrow the precondition to
 # x = 0 without changing the printed precondition or the contract's own
 # definition. The second edits an inductive type, which has no value.
 HELPER_EDITS = [
@@ -135,6 +135,8 @@ HELPER_EDITS = [
      "InInt64 (0 - x) ∧ True", "InInt64 (0 - x) ∧ x = 0"),
     ("Firth.ProofTests.Helper.absOk",
      "→ 0 = x * 0 → ProofTestHelpers.Ok x", "→ 0 = x → ProofTestHelpers.Ok x"),
+    # A helper that Lean takes for one of Std's by its name.
+    ("Firth.ProofTests.Helper.absBoxed", "InInt64 (0 - x) ∧ 1 = 1", "InInt64 (0 - x) ∧ 0 = x"),
 ]
 EXPECTED_ACCEPTED = {
     f"{ACCEPTED}.sumTo": ([("Programs.SumTo", "sum-to"), ("Programs.SumTo", "sum-acc")],
@@ -145,23 +147,31 @@ EXPECTED_ACCEPTED = {
                                      f"{ACCEPTED}.doubledPrimitives"),
     "Firth.ProofTests.Helper.absAllowed": ([("Programs.Signed", "abs")], DEFAULT_COSTS),
     "Firth.ProofTests.Helper.absOk": ([("Programs.Signed", "abs")], DEFAULT_COSTS),
+    "Firth.ProofTests.Helper.absBoxed": ([("Programs.Signed", "abs")], DEFAULT_COSTS),
     f"{DECLARED}.item_contract": ([("Fixtures.Pairs", "item")], DEFAULT_COSTS),
     f"{DECLARED}.first_contract": ([("Fixtures.Pairs", "first[Int]")], DEFAULT_COSTS),
     f"{ACCEPTED}.misleading": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
     f"{ACCEPTED}.inPlace": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
     f"{ACCEPTED}.bound": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
     f"{ACCEPTED}.unnamed": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
+    f"{ACCEPTED}.quoted": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
+    f"{ACCEPTED}.limited": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
     f"{UNFOLDED}.disguised": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
     f"{UNFOLDED}.dropped": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
     f"{UNFOLDED}.narrowed": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
 }
 # What a record must say its contract's fields rest on, beyond Lean, the
-# interpreter and the exports; the other fixtures' must say nothing.
+# interpreter and the exports, what Lean made from a definition included; the
+# other fixtures' must say nothing.
 EXPECTED_DEFINITIONS = {
-    f"{ACCEPTED}.sumTo": ["Firth.Proofs.Programs.SumTo.triangle"],
+    f"{ACCEPTED}.sumTo": [f"Firth.Proofs.Programs.SumTo.triangle{made}"
+                          for made in ("", "._f", ".match_1")],
     "Firth.ProofTests.Helper.absAllowed": ["ProofTestHelpers.Allowed"],
     "Firth.ProofTests.Helper.absOk": ["ProofTestHelpers.Ok"],
+    "Firth.ProofTests.Helper.absBoxed": ["Std.DTreeMap.instRepr._boxed"],
     f"{ACCEPTED}.misleading": [f"{ACCEPTED}.alwaysLE"],
+    f"{ACCEPTED}.quoted": ["«no overflow»"],
+    f"{ACCEPTED}.limited": [f"{ACCEPTED}.Limit", f"{ACCEPTED}.Limit.below"],
     f"{UNFOLDED}.dropped": [f"{UNFOLDED}.Relation", f"{UNFOLDED}.equal"],
     f"{UNFOLDED}.narrowed": [f"{UNFOLDED}.Carrier", f"{UNFOLDED}.Hide", f"{UNFOLDED}.narrow"],
 }
@@ -177,6 +187,8 @@ EXPECTED_COMPLETE = [
     (f"{ACCEPTED}.bound", "pre", f"(Exists.{{0}} {X_IS_ZERO} (fun (#1 : "),
     (f"{ACCEPTED}.unnamed", "pre", X_IS_ZERO),
     (f"{ACCEPTED}.unnamed", "property", ALWAYS),
+    (f"{ACCEPTED}.quoted", "property",
+     'And (Eq.{(0+1)} String «"no overflow"» "x") (Eq.{(0+1)} String "no overflow" "no overflow")'),
     (f"{UNFOLDED}.dropped", "pre",
      f"({UNFOLDED}.equal {X} (OfNat.ofNat.{{0}} Int 7 (instOfNat 7)))"),
 ]

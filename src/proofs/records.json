@@ -1,6 +1,6 @@
 {"records": [
   {
-    "evidence": "5bb23f2bb648ba815b743b6055ee1ffbd6f8a1785d01ed4d3d84df209fa5c18b",
+    "evidence": "de948c988551446180900e667edad21efa62717b36b742b274d5b4b052f13eea",
     "theorem": "Firth.Proofs.Programs.SumTo.sum_to_contract",
     "module": "proofs.Programs.SumTo",
     "export": "Programs.SumTo",
@@ -17,7 +17,7 @@
       "property": "fun (x : Nat) (x_1 : Firth.Interpreter.Stack) => True",
       "steps": "fun (n : Nat) => HAdd.hAdd (HMul.hMul 14 n) 10",
       "cost": "fun (n : Nat) => HAdd.hAdd (HMul.hMul 13 n) 10",
-      "definitions": ["Firth.Proofs.Programs.SumTo.triangle"],
+      "definitions": ["Firth.Proofs.Programs.SumTo.triangle", "Firth.Proofs.Programs.SumTo.triangle._f", "Firth.Proofs.Programs.SumTo.triangle.match_1"],
       "complete": {
         "args": "Nat",
         "pre": "fun (#0 : Nat) => Firth.Interpreter.InInt64 (Firth.Proofs.Programs.SumTo.triangle #0)",
@@ -182,7 +182,7 @@
     "covers": [
       {"module": "Programs.Orders", "source": "examples/programs/orders.firth", "word": "line-total", "body_digest": "66dd0e7cda7480235894de7ab78a9c02cc4c11ccf3775c1cf3d161c229eee653", "erased_type": "(forallρ;ρ,v0:@Line^many--ρ,v0:Int^many)"}]},
   {
-    "evidence": "7bdeab0afef8224c2134d5743ddb2a4f87931cd65db87082d59cd1033f437e30",
+    "evidence": "dfa86c7dfca9fdae9ad726fb134f1bc2a3384b17863dfdc100397b240a5d3a80",
     "theorem": "Firth.Proofs.Inventory.Allocate.allocate_batch_contract",
     "module": "proofs.Inventory.Allocate",
     "export": "Inventory.Allocator",
@@ -199,7 +199,7 @@
       "property": "fun (x : Firth.Proofs.Inventory.Allocate.BatchArgs) (x_1 : Firth.Interpreter.Stack) => True",
       "steps": "fun (a : Firth.Proofs.Inventory.Allocate.BatchArgs) =>\n  Firth.Proofs.Inventory.Allocate.batchSteps (List.length (Firth.Proofs.Inventory.Allocate.BatchArgs.qs a))",
       "cost": "fun (a : Firth.Proofs.Inventory.Allocate.BatchArgs) =>\n  Firth.Proofs.Inventory.Allocate.batchCost (List.length (Firth.Proofs.Inventory.Allocate.BatchArgs.qs a))",
-      "definitions": ["Firth.Proofs.Inventory.Allocate.BatchArgs", "Firth.Proofs.Inventory.Allocate.BatchArgs.available", "Firth.Proofs.Inventory.Allocate.BatchArgs.ids", "Firth.Proofs.Inventory.Allocate.BatchArgs.qs", "Firth.Proofs.Inventory.Allocate.BatchArgs.whole", "Firth.Proofs.Inventory.Allocate.batchCost", "Firth.Proofs.Inventory.Allocate.batchIn", "Firth.Proofs.Inventory.Allocate.batchOut", "Firth.Proofs.Inventory.Allocate.batchSpec", "Firth.Proofs.Inventory.Allocate.batchSteps", "Firth.Proofs.Inventory.DupScan.HasRepeat", "Firth.Proofs.Inventory.DupScan.IdParts", "Firth.Proofs.Inventory.DupScan.blockMatch", "Firth.Proofs.Inventory.DupScan.instDecidableBlockMatch", "Firth.Proofs.Inventory.DupScan.instDecidableHasRepeat", "Firth.Proofs.Inventory.DupScan.partLimit", "Firth.Proofs.Inventory.DupScan.tri", "Firth.Proofs.Inventory.Spec.InRange", "Firth.Proofs.Inventory.Spec.allocateAll", "Firth.Proofs.Inventory.Spec.allocateOne", "Firth.Proofs.Inventory.Spec.instDecidableInRange"],
+      "definitions": ["Firth.Proofs.Inventory.Allocate.BatchArgs", "Firth.Proofs.Inventory.Allocate.BatchArgs.available", "Firth.Proofs.Inventory.Allocate.BatchArgs.ids", "Firth.Proofs.Inventory.Allocate.BatchArgs.qs", "Firth.Proofs.Inventory.Allocate.BatchArgs.whole", "Firth.Proofs.Inventory.Allocate.batchCost", "Firth.Proofs.Inventory.Allocate.batchIn", "Firth.Proofs.Inventory.Allocate.batchOut", "Firth.Proofs.Inventory.Allocate.batchSpec", "Firth.Proofs.Inventory.Allocate.batchSteps", "Firth.Proofs.Inventory.DupScan.HasRepeat", "Firth.Proofs.Inventory.DupScan.IdParts", "Firth.Proofs.Inventory.DupScan.blockMatch", "Firth.Proofs.Inventory.DupScan.instDecidableBlockMatch", "Firth.Proofs.Inventory.DupScan.instDecidableHasRepeat", "Firth.Proofs.Inventory.DupScan.partLimit", "Firth.Proofs.Inventory.DupScan.tri", "Firth.Proofs.Inventory.DupScan.tri._f", "Firth.Proofs.Inventory.DupScan.tri.match_1", "Firth.Proofs.Inventory.Spec.InRange", "Firth.Proofs.Inventory.Spec.allocateAll", "Firth.Proofs.Inventory.Spec.allocateAll._f", "Firth.Proofs.Inventory.Spec.allocateAll.match_1", "Firth.Proofs.Inventory.Spec.allocateOne", "Firth.Proofs.Inventory.Spec.instDecidableInRange"],
       "complete": {
         "args": "Firth.Proofs.Inventory.Allocate.BatchArgs",
         "pre": "fun (#0 : Firth.Proofs.Inventory.Allocate.BatchArgs) => And (Eq.{(0+1)} Nat (List.length.{0} Int (Firth.Proofs.Inventory.Allocate.BatchArgs.ids #0)) (HMul.hMul.{0, 0, 0} Nat Nat Nat (instHMul.{0} Nat instMulNat) (OfNat.ofNat.{0} Nat 4 (instOfNatNat 4)) (List.length.{0} Int (Firth.Proofs.Inventory.Allocate.BatchArgs.qs #0)))) (And (Firth.Proofs.Inventory.DupScan.IdParts (Firth.Proofs.Inventory.Allocate.BatchArgs.ids #0)) (LT.lt.{0} Nat instLTNat (List.length.{0} Int (Firth.Proofs.Inventory.Allocate.BatchArgs.qs #0)) (HPow.hPow.{0, 0, 0} Nat Nat Nat (instHPow.{0, 0} Nat Nat (instPowNat.{0} Nat instNatPowNat)) (OfNat.ofNat.{0} Nat 2 (instOfNatNat 2)) (OfNat.ofNat.{0} Nat 63 (instOfNatNat 63)))))",
@@ -244,7 +244,7 @@
         {"word": "allocate-from", "target_word": "allocate_hfrom", "body_digest": "a522718ce62ed675abafefd1c1e21e1df58f8a8007ab21abc942f9e3684b0127"},
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "2f4cc4e2745e6676b27dfa320240bf535e518274170607a43f1cef9426764979"}]}},
   {
-    "evidence": "3daa932d724f46986a71dbc867aa62b34b909328c00de695114ee1dc99fe6896",
+    "evidence": "ac356f24f5e9b5419b0f7a0eb43ff257da03259717801e00810043f92242c3b2",
     "theorem": "Firth.Proofs.Inventory.Host.allocate_batch_host_contract",
     "module": "proofs.Inventory.Host",
     "export": "Inventory.Allocator",
@@ -261,7 +261,7 @@
       "property": "fun (x : Firth.Proofs.Inventory.Host.HostArgs) (x_1 : Firth.Interpreter.Stack) => True",
       "steps": "fun (a : Firth.Proofs.Inventory.Host.HostArgs) =>\n  Firth.Proofs.Inventory.Allocate.batchSteps (List.length (Firth.Proofs.Inventory.Host.HostArgs.qs a))",
       "cost": "fun (a : Firth.Proofs.Inventory.Host.HostArgs) =>\n  Firth.Proofs.Inventory.Allocate.batchCost (List.length (Firth.Proofs.Inventory.Host.HostArgs.qs a))",
-      "definitions": ["Firth.Proofs.Inventory.Allocate.batchCost", "Firth.Proofs.Inventory.Allocate.batchIn", "Firth.Proofs.Inventory.Allocate.batchOut", "Firth.Proofs.Inventory.Allocate.batchSteps", "Firth.Proofs.Inventory.DupScan.tri", "Firth.Proofs.Inventory.Host.HasDuplicate", "Firth.Proofs.Inventory.Host.HostArgs", "Firth.Proofs.Inventory.Host.HostArgs.available", "Firth.Proofs.Inventory.Host.HostArgs.ids", "Firth.Proofs.Inventory.Host.HostArgs.qs", "Firth.Proofs.Inventory.Host.HostArgs.whole", "Firth.Proofs.Inventory.Host.ValidId", "Firth.Proofs.Inventory.Host.alphabet", "Firth.Proofs.Inventory.Host.chunk", "Firth.Proofs.Inventory.Host.digit", "Firth.Proofs.Inventory.Host.digits", "Firth.Proofs.Inventory.Host.encodeId", "Firth.Proofs.Inventory.Host.encodeIds", "Firth.Proofs.Inventory.Host.hostSpec", "Firth.Proofs.Inventory.Host.instDecidableHasDuplicate", "Firth.Proofs.Inventory.Host.part", "Firth.Proofs.Inventory.Spec.InRange", "Firth.Proofs.Inventory.Spec.allocateAll", "Firth.Proofs.Inventory.Spec.allocateOne", "Firth.Proofs.Inventory.Spec.instDecidableInRange"],
+      "definitions": ["Firth.Proofs.Inventory.Allocate.batchCost", "Firth.Proofs.Inventory.Allocate.batchIn", "Firth.Proofs.Inventory.Allocate.batchOut", "Firth.Proofs.Inventory.Allocate.batchSteps", "Firth.Proofs.Inventory.DupScan.tri", "Firth.Proofs.Inventory.DupScan.tri._f", "Firth.Proofs.Inventory.DupScan.tri.match_1", "Firth.Proofs.Inventory.Host.HasDuplicate", "Firth.Proofs.Inventory.Host.HostArgs", "Firth.Proofs.Inventory.Host.HostArgs.available", "Firth.Proofs.Inventory.Host.HostArgs.ids", "Firth.Proofs.Inventory.Host.HostArgs.qs", "Firth.Proofs.Inventory.Host.HostArgs.whole", "Firth.Proofs.Inventory.Host.ValidId", "Firth.Proofs.Inventory.Host.alphabet", "Firth.Proofs.Inventory.Host.chunk", "Firth.Proofs.Inventory.Host.digit", "Firth.Proofs.Inventory.Host.digits", "Firth.Proofs.Inventory.Host.encodeId", "Firth.Proofs.Inventory.Host.encodeIds", "Firth.Proofs.Inventory.Host.hostSpec", "Firth.Proofs.Inventory.Host.instDecidableHasDuplicate", "Firth.Proofs.Inventory.Host.part", "Firth.Proofs.Inventory.Spec.InRange", "Firth.Proofs.Inventory.Spec.allocateAll", "Firth.Proofs.Inventory.Spec.allocateAll._f", "Firth.Proofs.Inventory.Spec.allocateAll.match_1", "Firth.Proofs.Inventory.Spec.allocateOne", "Firth.Proofs.Inventory.Spec.instDecidableInRange"],
       "complete": {
         "args": "Firth.Proofs.Inventory.Host.HostArgs",
         "pre": "fun (#0 : Firth.Proofs.Inventory.Host.HostArgs) => And (Eq.{(0+1)} Nat (List.length.{0} String (Firth.Proofs.Inventory.Host.HostArgs.ids #0)) (List.length.{0} Int (Firth.Proofs.Inventory.Host.HostArgs.qs #0))) (And (forall (#1 : String), forall (#2 : Membership.mem.{0, 0} String (List.{0} String) (List.instMembership.{0} String) (Firth.Proofs.Inventory.Host.HostArgs.ids #0) #1), Firth.Proofs.Inventory.Host.ValidId #1) (LT.lt.{0} Nat instLTNat (List.length.{0} Int (Firth.Proofs.Inventory.Host.HostArgs.qs #0)) (HPow.hPow.{0, 0, 0} Nat Nat Nat (instHPow.{0, 0} Nat Nat (instPowNat.{0} Nat instNatPowNat)) (OfNat.ofNat.{0} Nat 2 (instOfNatNat 2)) (OfNat.ofNat.{0} Nat 63 (instOfNatNat 63)))))",
@@ -306,7 +306,7 @@
         {"word": "allocate-from", "target_word": "allocate_hfrom", "body_digest": "a522718ce62ed675abafefd1c1e21e1df58f8a8007ab21abc942f9e3684b0127"},
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "2f4cc4e2745e6676b27dfa320240bf535e518274170607a43f1cef9426764979"}]}},
   {
-    "evidence": "db391ed72aac86f63308a581f55f08e0cd7c8366b0312a0ef920c9a3cf5fc210",
+    "evidence": "65f953733140b74841472a965d6130c1994a5f112f6e8ad53a280674355997f7",
     "theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_contract",
     "module": "proofs.Inventory.Imported",
     "export": "Inventory.AllOrNothing",
@@ -323,7 +323,7 @@
       "property": "fun (x : Firth.Proofs.Inventory.Allocate.BatchArgs) (x_1 : Firth.Interpreter.Stack) => True",
       "steps": "fun (a : Firth.Proofs.Inventory.Allocate.BatchArgs) =>\n  Firth.Proofs.Inventory.Allocate.batchSteps (List.length (Firth.Proofs.Inventory.Allocate.BatchArgs.qs a))",
       "cost": "fun (a : Firth.Proofs.Inventory.Allocate.BatchArgs) =>\n  Firth.Proofs.Inventory.Allocate.batchCost (List.length (Firth.Proofs.Inventory.Allocate.BatchArgs.qs a))",
-      "definitions": ["Firth.Proofs.Inventory.Allocate.BatchArgs", "Firth.Proofs.Inventory.Allocate.BatchArgs.available", "Firth.Proofs.Inventory.Allocate.BatchArgs.ids", "Firth.Proofs.Inventory.Allocate.BatchArgs.qs", "Firth.Proofs.Inventory.Allocate.BatchArgs.whole", "Firth.Proofs.Inventory.Allocate.batchCost", "Firth.Proofs.Inventory.Allocate.batchIn", "Firth.Proofs.Inventory.Allocate.batchOut", "Firth.Proofs.Inventory.Allocate.batchSpec", "Firth.Proofs.Inventory.Allocate.batchSteps", "Firth.Proofs.Inventory.DupScan.HasRepeat", "Firth.Proofs.Inventory.DupScan.IdParts", "Firth.Proofs.Inventory.DupScan.blockMatch", "Firth.Proofs.Inventory.DupScan.instDecidableBlockMatch", "Firth.Proofs.Inventory.DupScan.instDecidableHasRepeat", "Firth.Proofs.Inventory.DupScan.partLimit", "Firth.Proofs.Inventory.DupScan.tri", "Firth.Proofs.Inventory.Spec.InRange", "Firth.Proofs.Inventory.Spec.allocateAll", "Firth.Proofs.Inventory.Spec.allocateOne", "Firth.Proofs.Inventory.Spec.instDecidableInRange"],
+      "definitions": ["Firth.Proofs.Inventory.Allocate.BatchArgs", "Firth.Proofs.Inventory.Allocate.BatchArgs.available", "Firth.Proofs.Inventory.Allocate.BatchArgs.ids", "Firth.Proofs.Inventory.Allocate.BatchArgs.qs", "Firth.Proofs.Inventory.Allocate.BatchArgs.whole", "Firth.Proofs.Inventory.Allocate.batchCost", "Firth.Proofs.Inventory.Allocate.batchIn", "Firth.Proofs.Inventory.Allocate.batchOut", "Firth.Proofs.Inventory.Allocate.batchSpec", "Firth.Proofs.Inventory.Allocate.batchSteps", "Firth.Proofs.Inventory.DupScan.HasRepeat", "Firth.Proofs.Inventory.DupScan.IdParts", "Firth.Proofs.Inventory.DupScan.blockMatch", "Firth.Proofs.Inventory.DupScan.instDecidableBlockMatch", "Firth.Proofs.Inventory.DupScan.instDecidableHasRepeat", "Firth.Proofs.Inventory.DupScan.partLimit", "Firth.Proofs.Inventory.DupScan.tri", "Firth.Proofs.Inventory.DupScan.tri._f", "Firth.Proofs.Inventory.DupScan.tri.match_1", "Firth.Proofs.Inventory.Spec.InRange", "Firth.Proofs.Inventory.Spec.allocateAll", "Firth.Proofs.Inventory.Spec.allocateAll._f", "Firth.Proofs.Inventory.Spec.allocateAll.match_1", "Firth.Proofs.Inventory.Spec.allocateOne", "Firth.Proofs.Inventory.Spec.instDecidableInRange"],
       "complete": {
         "args": "Firth.Proofs.Inventory.Allocate.BatchArgs",
         "pre": "fun (#0 : Firth.Proofs.Inventory.Allocate.BatchArgs) => And (Eq.{(0+1)} Nat (List.length.{0} Int (Firth.Proofs.Inventory.Allocate.BatchArgs.ids #0)) (HMul.hMul.{0, 0, 0} Nat Nat Nat (instHMul.{0} Nat instMulNat) (OfNat.ofNat.{0} Nat 4 (instOfNatNat 4)) (List.length.{0} Int (Firth.Proofs.Inventory.Allocate.BatchArgs.qs #0)))) (And (Firth.Proofs.Inventory.DupScan.IdParts (Firth.Proofs.Inventory.Allocate.BatchArgs.ids #0)) (LT.lt.{0} Nat instLTNat (List.length.{0} Int (Firth.Proofs.Inventory.Allocate.BatchArgs.qs #0)) (HPow.hPow.{0, 0, 0} Nat Nat Nat (instHPow.{0, 0} Nat Nat (instPowNat.{0} Nat instNatPowNat)) (OfNat.ofNat.{0} Nat 2 (instOfNatNat 2)) (OfNat.ofNat.{0} Nat 63 (instOfNatNat 63)))))",
@@ -369,7 +369,7 @@
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "2f4cc4e2745e6676b27dfa320240bf535e518274170607a43f1cef9426764979"},
         {"word": "reserve", "target_word": "reserve", "body_digest": "80b233fd40c84c2d4d1a5f05c70f9e0b2592a38f217e0748770f34bcf5a391d9"}]}},
   {
-    "evidence": "f841db7bfe33c2944f642b8de216f79cd38ae5bd54fd3d831f58531b8b8e0dbf",
+    "evidence": "711319a17fda31afb233973512bf567b7adb66f24a559c58ae2f1d9021624b4c",
     "theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_host_contract",
     "module": "proofs.Inventory.Imported",
     "export": "Inventory.AllOrNothing",
@@ -386,7 +386,7 @@
       "property": "fun (x : Firth.Proofs.Inventory.Host.HostArgs) (x_1 : Firth.Interpreter.Stack) => True",
       "steps": "fun (a : Firth.Proofs.Inventory.Host.HostArgs) =>\n  Firth.Proofs.Inventory.Allocate.batchSteps (List.length (Firth.Proofs.Inventory.Host.HostArgs.qs a))",
       "cost": "fun (a : Firth.Proofs.Inventory.Host.HostArgs) =>\n  Firth.Proofs.Inventory.Allocate.batchCost (List.length (Firth.Proofs.Inventory.Host.HostArgs.qs a))",
-      "definitions": ["Firth.Proofs.Inventory.Allocate.batchCost", "Firth.Proofs.Inventory.Allocate.batchIn", "Firth.Proofs.Inventory.Allocate.batchOut", "Firth.Proofs.Inventory.Allocate.batchSteps", "Firth.Proofs.Inventory.DupScan.tri", "Firth.Proofs.Inventory.Host.HasDuplicate", "Firth.Proofs.Inventory.Host.HostArgs", "Firth.Proofs.Inventory.Host.HostArgs.available", "Firth.Proofs.Inventory.Host.HostArgs.ids", "Firth.Proofs.Inventory.Host.HostArgs.qs", "Firth.Proofs.Inventory.Host.HostArgs.whole", "Firth.Proofs.Inventory.Host.ValidId", "Firth.Proofs.Inventory.Host.alphabet", "Firth.Proofs.Inventory.Host.chunk", "Firth.Proofs.Inventory.Host.digit", "Firth.Proofs.Inventory.Host.digits", "Firth.Proofs.Inventory.Host.encodeId", "Firth.Proofs.Inventory.Host.encodeIds", "Firth.Proofs.Inventory.Host.hostSpec", "Firth.Proofs.Inventory.Host.instDecidableHasDuplicate", "Firth.Proofs.Inventory.Host.part", "Firth.Proofs.Inventory.Spec.InRange", "Firth.Proofs.Inventory.Spec.allocateAll", "Firth.Proofs.Inventory.Spec.allocateOne", "Firth.Proofs.Inventory.Spec.instDecidableInRange"],
+      "definitions": ["Firth.Proofs.Inventory.Allocate.batchCost", "Firth.Proofs.Inventory.Allocate.batchIn", "Firth.Proofs.Inventory.Allocate.batchOut", "Firth.Proofs.Inventory.Allocate.batchSteps", "Firth.Proofs.Inventory.DupScan.tri", "Firth.Proofs.Inventory.DupScan.tri._f", "Firth.Proofs.Inventory.DupScan.tri.match_1", "Firth.Proofs.Inventory.Host.HasDuplicate", "Firth.Proofs.Inventory.Host.HostArgs", "Firth.Proofs.Inventory.Host.HostArgs.available", "Firth.Proofs.Inventory.Host.HostArgs.ids", "Firth.Proofs.Inventory.Host.HostArgs.qs", "Firth.Proofs.Inventory.Host.HostArgs.whole", "Firth.Proofs.Inventory.Host.ValidId", "Firth.Proofs.Inventory.Host.alphabet", "Firth.Proofs.Inventory.Host.chunk", "Firth.Proofs.Inventory.Host.digit", "Firth.Proofs.Inventory.Host.digits", "Firth.Proofs.Inventory.Host.encodeId", "Firth.Proofs.Inventory.Host.encodeIds", "Firth.Proofs.Inventory.Host.hostSpec", "Firth.Proofs.Inventory.Host.instDecidableHasDuplicate", "Firth.Proofs.Inventory.Host.part", "Firth.Proofs.Inventory.Spec.InRange", "Firth.Proofs.Inventory.Spec.allocateAll", "Firth.Proofs.Inventory.Spec.allocateAll._f", "Firth.Proofs.Inventory.Spec.allocateAll.match_1", "Firth.Proofs.Inventory.Spec.allocateOne", "Firth.Proofs.Inventory.Spec.instDecidableInRange"],
       "complete": {
         "args": "Firth.Proofs.Inventory.Host.HostArgs",
         "pre": "fun (#0 : Firth.Proofs.Inventory.Host.HostArgs) => And (Eq.{(0+1)} Nat (List.length.{0} String (Firth.Proofs.Inventory.Host.HostArgs.ids #0)) (List.length.{0} Int (Firth.Proofs.Inventory.Host.HostArgs.qs #0))) (And (forall (#1 : String), forall (#2 : Membership.mem.{0, 0} String (List.{0} String) (List.instMembership.{0} String) (Firth.Proofs.Inventory.Host.HostArgs.ids #0) #1), Firth.Proofs.Inventory.Host.ValidId #1) (LT.lt.{0} Nat instLTNat (List.length.{0} Int (Firth.Proofs.Inventory.Host.HostArgs.qs #0)) (HPow.hPow.{0, 0, 0} Nat Nat Nat (instHPow.{0, 0} Nat Nat (instPowNat.{0} Nat instNatPowNat)) (OfNat.ofNat.{0} Nat 2 (instOfNatNat 2)) (OfNat.ofNat.{0} Nat 63 (instOfNatNat 63)))))",
