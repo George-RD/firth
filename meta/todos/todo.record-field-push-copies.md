@@ -29,7 +29,8 @@ nothing:
 That needs the sequence to be the last field, or the others to be moved out of
 the way. Measured with `firth run` on 22 December 2026, one run each, on a
 machine with other work, start-up included: 40,000 calls of `add` took 2.3 s of
-CPU time and 80,000 took 10.8 s; 80,000 calls of `add-in-place` took 0.3 s.
+CPU time and 80,000 took 10.8 s; 80,000 calls of `add-in-place` took 0.3 s. That
+was with the compiler and VM of 45ff1bf, before the faster VM of #311.
 
 Nothing said so to an author, and `add-line` in `examples/programs/orders.firth`
 and `push` in `examples/programs/results.firth` taught the first form.

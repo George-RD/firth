@@ -31,7 +31,8 @@ if ] if ] if ] if ] if ] if ] if ] if ] if ] if
 by a test: `length-from` in `examples/tools/json/utf8.firth` and `digit-value` in
 `escape.firth` go through three ranges, `read-constant` in `parser.firth` through
 three words, and `parse-from` in `options.firth` through the end and three
-arguments. An exhaustive `match` does not help there.
+arguments. An exhaustive `match` does not help there. `todo.condition-chains` is
+about the form of such a chain.
 
 ## Acceptance criteria
 
