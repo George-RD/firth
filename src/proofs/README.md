@@ -73,8 +73,11 @@ exactly `13·n + 10`, the figure `firth_run.py` reports as `kernel_cost`.
 
 Proofs here are built by `lake build`. A build can be told to add a declaration
 without the kernel's check, so `python3 tools/loop/check_zero_admit.py` sends
-every declaration under `src` to the Lean kernel again, except `unsafe` and
-`partial` ones, which no proof can use. CI runs it.
+the declarations under `src` to the Lean kernel again, except `unsafe` and
+`partial` ones, which no proof can use. CI runs it. This holds for a module
+whose build-time code does not set out to defeat it. Code that a build runs
+(`run_cmd`, `elab`, `initialize`, a macro that puts a refused word together) can
+forge what the kernel reads or change files, so read it in the diff.
 
 ## Contracts and proof records
 
@@ -104,7 +107,8 @@ contract.Holds gamma <export>.dictionary costs <export>.«word».body
 ```
 
 and refuses the whole run if the theorem's type is not definitionally equal to
-it. So a theorem with an extra hypothesis, a weaker conclusion (`∨ True`), a
+it. The kernel has to say so, not only Lean's elaborator, which any module can
+teach to unfold a constant to something else; the same goes for the printed fields. So a theorem with an extra hypothesis, a weaker conclusion (`∨ True`), a
 different dictionary or a hand-written precondition is refused, however it
 names the word. It also refuses an entry when:
 

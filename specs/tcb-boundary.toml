@@ -34,7 +34,7 @@ required_component_ids = [
 [[trusted_components]]
 id = "lean-kernel"
 name = "Lean kernel"
-condition = "The pinned Lean kernel checks every accepted theorem, definition, type, and proof term: firthAxiomAudit, which tools/loop/check_zero_admit.py runs, sends every declaration under src to it again and compares the result with what is stored, except unsafe and partial ones, on which no accepted declaration can rest. The modules of Lean's pinned toolchain are trusted. No unproved escape hatch is accepted."
+condition = "The pinned Lean kernel checks every accepted theorem, definition, type, and proof term: firthAxiomAudit, which tools/loop/check_zero_admit.py runs, sends the declarations under src to it again and compares the result with what is stored, except unsafe and partial ones, on which no accepted declaration can rest. The modules of Lean's pinned toolchain are trusted. This holds for modules whose build-time code does not set out to defeat it: code that a build runs (run_cmd, elab, initialize, a macro that puts a refused word together) can forge what the kernel reads or change files, and is for the reviewer of the diff to read. No unproved escape hatch is accepted."
 
 [[trusted_components]]
 id = "vm"

@@ -5,8 +5,11 @@ Two checks, both under AGENTS.md rule 11:
 
 1. The source scan refuses the words `sorry`, `admit`, `axiom`,
    `native_decide` and `skipKernelTC` (the option that adds declarations
-   without the kernel's check) in `src/**/*.lean`. It is quick and needs no build, but it
-   only knows those spellings.
+   without the kernel's check) in `src/**/*.lean`, and `unsafe`, `unsafeCast`,
+   `implemented_by` and `extern`, with which code run by the build can forge
+   what the kernel reads. It is quick and needs no build, but it
+   only knows those spellings. It also refuses a symbolic link under `src`,
+   which Lake follows and neither check would.
 2. The environment audit (`firthAxiomAudit`) reads what `lake build`
    produced and refuses every repository declaration that rests on an axiom
    other than `propext`, `Classical.choice` and `Quot.sound`, except the one
@@ -17,7 +20,7 @@ Two checks, both under AGENTS.md rule 11:
    Lean kernel again and compares the result with what is stored, so one that was
    added unchecked is refused, even by a metaprogram that never spells the
    option's name. And it refuses an import that is neither audited nor in
-   Lean's toolchain. Every `.lean` file under `src` is
+   Lean's toolchain. `AxiomAudit.lean` says what it does not hold. Every `.lean` file under `src` is
    audited: Lake modules after `lake build` has brought each up to date, and
    any file that is run with `lean --run` rather than built compiled from its
    current source into a scratch directory.
@@ -38,7 +41,8 @@ import subprocess
 import sys
 import tempfile
 
-pattern = re.compile(r"\b(?:sorry|admit|axiom|native_decide|skipKernelTC)\b")
+pattern = re.compile(r"\b(?:sorry|admit|axiom|native_decide|skipKernelTC"
+                     r"|unsafe|unsafeCast|implemented_by|extern)\b")
 AUDIT = Path(".lake/build/bin/firthAxiomAudit")
 # Compiled into a scratch directory under this prefix, so their names cannot
 # collide with a repository module's.
@@ -117,8 +121,10 @@ CLEAN_PLANT = "theorem t : 2 + 2 = 4 := by decide\ndef n : Nat := 4\n"
 
 
 def scan() -> list[str]:
-    matches = []
-    for path in sorted(Path("src").rglob("*.lean")):
+    src = Path("src")
+    matches = [f"{path}: is a symbolic link" for path in [src, *sorted(src.rglob("*"))]
+               if path.is_symlink()]
+    for path in sorted(src.rglob("*.lean")):
         for line_number, line in enumerate(path.read_text().splitlines(), 1):
             if pattern.search(line):
                 matches.append(f"{path}:{line_number}:{line.strip()}")

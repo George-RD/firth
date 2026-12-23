@@ -55,6 +55,7 @@ REPORT = ROOT / "src" / "proofs" / "records.json"
 
 FIXTURES = ROOT / "src" / "prooftests"
 REFUSED = "Firth.ProofTests.Refused"
+UNFOLDED = "Firth.ProofTests.Unfolded"
 ACCEPTED = "Firth.ProofTests.Accepted"
 NOT_THE_CONTRACT = "its statement is not"
 NOT_THE_TARGET = "its target statement is not"
@@ -79,6 +80,11 @@ EXPECTED_REFUSALS = {
     f"{REFUSED}.targetOrTrue": NOT_THE_TARGET,
     f"{REFUSED}.targetFalseHypothesis": NOT_THE_TARGET,
     f"{REFUSED}.targetOtherWord": NOT_THE_TARGET,
+    # Accepted when only Lean's elaborator was asked.
+    f"{UNFOLDED}.seven": NOT_THE_CONTRACT,
+    f"{UNFOLDED}.disguised":
+        f"contract {UNFOLDED}.disguisedContract: its fields are not those the kernel sees",
+    f"{UNFOLDED}.targetSeven": NOT_THE_TARGET,
 }
 # Each accepted fixture, the exact (module, word) pairs it must cover, and the
 # cost table it must be bound to. sum-to calls sum-acc; abs calls nothing and

@@ -3,9 +3,10 @@ import Lean.Replay
 import compiler.Firth.ProofRecords
 
 /-!
-The audit behind AGENTS.md rule 11: the Lean kernel accepts every declaration of
+The audit behind AGENTS.md rule 11: the Lean kernel accepts the declarations of
 this repository's built modules, and each may rest only on `propext`,
-`Classical.choice` and `Quot.sound`, except the declarations in `exempt`.
+`Classical.choice` and `Quot.sound`, except the declarations in `exempt`. "What
+it does not hold", below, says where this stops.
 
 The source scan in `tools/loop/check_zero_admit.py` finds the escape-hatch
 keywords by name, but not every spelling of the same trust: `decide +native` and a direct use of
@@ -38,13 +39,21 @@ What each kind of constant is held to:
   those three, `Quot`, and the types the kernel computes on, such as `Nat`, are the toolchain's own;
 - a quotient constant: only the four that the kernel itself has, which `Init`
   declares, so one declared under `src` is refused;
-- an `unsafe` constant of any kind, and a `partial` definition: nothing. `replay`
-  passes over them, and the kernel refuses any other declaration that uses one.
+- a constant marked as not safe (`ConstantInfo.isUnsafe`) and a `partial`
+  definition: nothing. `replay` passes over them, and the kernel refuses any other
+  declaration that uses one.
 
 An imported module must be audited too, or belong to Lean's toolchain, which
-`lean-toolchain` pins and which is trusted, as are this program's own code and the
-build. The audit judges declarations; it does not catch a program that changes
-files while it is being built.
+`lean-toolchain` pins and which is trusted, as is this program's own code.
+
+What it does not hold: a module whose own code, run while it is built, sets out to
+defeat it. The kernel trusts data that Lean keeps inside an expression, such as
+whether it has a universe parameter. Code that casts one type to another unchecked can forge
+that, and the replay hands the kernel the same forged expression. Such code, or any
+with `IO`, can as well change files during the build, this audit's among them, so
+no audit in the same build can hold it. The source scan refuses the words such a cast needs.
+Code a build runs (`run_cmd`, `elab`, `initialize`, a macro that puts such a word
+together) is for the reviewer of the diff to read.
 
 `firthAxiomAudit MODULE... [--audited MODULE...]` imports the modules named first
 and audits every constant declared in one of them, walking through types,
