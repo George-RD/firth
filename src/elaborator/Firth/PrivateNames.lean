@@ -145,6 +145,28 @@ def Renaming.and (first second : Renaming) : Renaming :=
   { words := second.words.fold (·.insert) first.words
     types := second.types.fold (·.insert) first.types }
 
+/-- An instance that the root of a program asks for, by its names in the
+program. Like an entry, its word is the root's own of that name, or else the
+one that another file exports, and `none` when that is no generic word. So are
+the types in it. `files` are the names of each file (`CheckedProgram.names`),
+the root last. -/
+def wantedInstance (files : List (List (String × NameKind))) (word : String) (types : List AType)
+    (usages : List AUsage) : Option (String × List AType × List AUsage) :=
+  let own := files.getLast?.getD []
+  let found := (own.find? (writtenName ·.1 == word)).orElse fun _ =>
+    files.flatten.find? fun (key, _) => key == word && !isPrivateName key
+  let isType : NameKind → Bool := (· matches .type _)
+  let elsewhere := (files.dropLast.flatten.filter (isType ·.2)).map (·.1)
+  -- A word of the root hides a type of another file too, and its key is no
+  -- type's; but one with the name of a built-in type does not hide that.
+  let names := own.foldl (init := ({} : Renaming)) fun names (key, kind) =>
+    if isType kind || elsewhere.contains (writtenName key) then
+      { names with types := names.types.insert (writtenName key) key }
+    else names
+  match found with
+  | some (key, .generic) => some (key, types.map names.inType, usages)
+  | _ => none
+
 /-- What is wrong with the joined files of a program: a name two of them
 define, or a word of one that another calls although it is not exported.
 Names were given out so that there is none, and this looks at what came of

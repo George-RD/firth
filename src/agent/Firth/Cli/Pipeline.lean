@@ -245,10 +245,11 @@ those of the root file as it writes them, and others with their file. So has a
 type of another file where the root has one of the same name. -/
 def shown (elaboration : Json) (text : String) : String :=
   let files := declaredByFile elaboration
-  -- A type that a file the root cannot see exports, where the root has one of
-  -- that name too: the root's has `programMark`.
-  let types := files.flatMap fun (_, names) => names.filter fun name => ["record", "variant"].contains name.kind
-  let twice := types.filter fun type => types.any (·.key == type.key ++ programMark)
+  -- A type that a file the root cannot see exports, where the root has one that
+  -- is written the same: the root's has a mark.
+  let types (names : List Declared) := names.filter fun name => ["record", "variant"].contains name.kind
+  let own := types ((files.getLast?.map (·.2)).getD [])
+  let twice := (files.dropLast.flatMap (types ·.2)).filter fun type => own.any (writtenName ·.key == type.key)
   showNames ((files.getLast?.map (·.1)).getD "") (files.map (·.1))
     (twice.foldl (fun text type => nameWithFile type.key type.path text) text)
 
