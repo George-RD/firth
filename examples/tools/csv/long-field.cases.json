@@ -1,0 +1,10 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "The long field of SPEC.md, Sizes. The two texts hold what that section says, and were not made by the program.",
+  "source": "csv.firth",
+  "cases": [
+    {"name": "a field of 60,000 bytes", "fuel": 1000000000,
+     "world": {"args": ["k", "v"], "stdin": {"file": "long-field.csv"}},
+     "expect_world": {"stdout": {"file": "long-field.expected.csv"}, "stdin_rest": ""}}
+  ]
+}

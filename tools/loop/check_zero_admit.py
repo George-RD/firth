@@ -167,7 +167,12 @@ def fail(message: str, detail: str = "") -> None:
 def audit(modules: list[str], lean_path: str,
           audited: list[str] = []) -> subprocess.CompletedProcess:
     """Audit `modules`; `audited` are the modules other runs audit."""
-    return run([str(AUDIT), *modules, "--audited", *audited], env={**os.environ, "LEAN_PATH": lean_path})
+    result = run([str(AUDIT), *modules, "--audited", *audited], env={**os.environ, "LEAN_PATH": lean_path})
+    if result.returncode < 0:
+        # It printed nothing, and says nothing about the modules.
+        fail(f"the audit of {', '.join(modules)} was killed by signal {-result.returncode}, perhaps for "
+             "lack of memory: PYTHON_CPU_COUNT=2 runs two at a time (Python 3.13)")
+    return result
 
 
 def compile_into(scratch: Path, module: str, source: str, origin: str) -> None:

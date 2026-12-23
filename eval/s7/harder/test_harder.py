@@ -2021,6 +2021,31 @@ def prompt_and_repair() -> None:
           "repair is empty, so no round runs, when every answer passed its example")
 
 
+def audit_command() -> None:
+    """`audit.py`, run as the command that October's runs used, on the log of an author
+    that read its prompt, wrote one answer and handed back."""
+    import subprocess, tempfile
+    first = next(iter(SETS["calibration"])).id
+    with tempfile.TemporaryDirectory() as d:
+        here, prompt = Path(d) / "kept", Path(d) / "prompt.md"
+        here.mkdir()
+        text = f"### task: {first}\n```firth\nA\n```\n"
+        (here / "answer-1.md").write_text(text)
+        for kept, flagged in (("A\n", 0), ("B\n", 1)):
+            (here / "solutions-1.json").write_text(json.dumps({first: kept}))
+            calls = [("Read", {"file_path": str(prompt)}), ("Write", {"file_path": str(here / "answer-1.md"), "content": text}),
+                     ("SubagentHandback", {"message": "done"})]
+            (Path(d) / "log.jsonl").write_text("".join(json.dumps({"type": "assistant", "timestamp": "t", "message": {
+                "model": "m", "content": [{"type": "tool_use", "id": str(i), "name": name, "input": given}]}}) + "\n"
+                for i, (name, given) in enumerate(calls)))
+            p = subprocess.run([sys.executable, str(HERE / "audit.py"), str(Path(d) / "log.jsonl"), "--set", "calibration",
+                                "--prompt", str(prompt), "--dir", str(here), "--rounds", "1", "--lang", "firth"],
+                               capture_output=True, text=True)
+            got = json.loads(p.stdout) if p.stdout else {"flagged": None}
+            check(p.returncode == flagged and got["flagged"] is not None and len(got["flagged"]) == flagged,
+                  f"the audit command prints a transcript with {flagged} flagged: {p.stderr.strip()[-200:]}")
+
+
 def refusals() -> None:
     """The audit refuses any option that could widen what an author may do,
     however it is spelt, and scoring refuses a link named as answer directory."""
@@ -2046,6 +2071,7 @@ def refusals() -> None:
         check(tier.load(real, "firth") == {"lru": "x"} and tier.load(real, "python") == {"lru": "y"},
               "a directory's answers are read in the language scored only")
     sandbox_scan()
+    audit_command()
 
 
 def sandbox_scan() -> None:

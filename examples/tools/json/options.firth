@@ -1,0 +1,70 @@
+\ The arguments of `json`.
+import "std:bytes.firth";
+import "std:option.firth";
+import "std:text.firth";
+import "path.firth";
+import "printer.firth";
+import "reader.firth";
+export Options options.parse;
+
+record Options { layout:Layout raw:Bool path:Path }
+
+vocab options {
+  \ None if the arguments are not as SPEC.md says.
+  : parse
+    (forall ρ; ρ arguments:Seq Text -- ρ options:Option Options)
+    0 Layout.compact false path.whole Options.pack parse-from;
+
+  \ The arguments from number `i` on. Those before it gave `options`.
+  : parse-from
+    (forall ρ; ρ arguments:Seq Text i:Int options:Options
+      -- ρ options:Option Options)
+    locals { arguments i options }
+    { i arguments prim seq.len prim =
+      [ options Option.some ]
+      [ arguments i prim seq.at locals { argument }
+        { argument "--raw" prim text.eq
+          [ arguments i 1 prim + options true Options.set-raw parse-from ]
+          [ argument "--indent" prim text.eq
+            [ arguments i 1 prim + options indent ]
+            [ argument "get" prim text.eq
+              [ arguments i 1 prim + options get ]
+              [ Option.none ] if ] if ] if } ] if };
+
+  \ `i` is the number of the argument after `--indent`.
+  : indent
+    (forall ρ; ρ arguments:Seq Text i:Int options:Options
+      -- ρ options:Option Options)
+    locals { arguments i options }
+    { arguments i argument-at [ layout ] option.and-then
+      Option match {
+        some { layout }
+          [ arguments i 1 prim + options layout Options.set-layout parse-from ]
+        none [ Option.none ]
+      } };
+
+  : layout
+    (forall ρ; ρ width:Text -- ρ layout:Option Layout)
+    locals { width }
+    { width prim text.len 1 prim =
+      width 0 reader.byte-at '1' '8' bytes.between? prim and
+      [ " " width 0 prim text.at '0' prim - text.repeat
+        Layout.indented Option.some ]
+      [ Option.none ] if };
+
+  \ `i` is the number of the argument after `get`, which must be the last.
+  : get
+    (forall ρ; ρ arguments:Seq Text i:Int options:Options
+      -- ρ options:Option Options)
+    locals { arguments i options }
+    { i 1 prim + arguments prim seq.len prim =
+      [ arguments i argument-at [ path.parse ] option.and-then
+        [ locals { path } { options path Options.set-path } ] option.map ]
+      [ Option.none ] if };
+
+  : argument-at
+    (forall ρ; ρ arguments:Seq Text i:Int -- ρ argument:Option Text)
+    locals { arguments i }
+    { i arguments prim seq.len prim <
+      [ arguments i prim seq.at Option.some ] [ Option.none ] if };
+}

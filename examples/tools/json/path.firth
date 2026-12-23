@@ -1,0 +1,111 @@
+\ A path such as `users.0.name`, and the value it leads to.
+import "std:decimal.firth";
+import "std:option.firth";
+import "std:result.firth";
+import "reader.firth";
+import "value.firth";
+export Path path.whole path.parse path.find;
+
+record Path { text:Text segments:Seq Segment }
+
+\ One name of a path with its escapes decoded, and where it stops in the path.
+record Segment { name:Text stop:Int }
+
+vocab path {
+  \ The path of no segments, which leads to the document itself. No text gives
+  \ it: an empty text is one empty segment.
+  : whole (forall ρ; ρ -- ρ path:Path) "" prim seq.empty Path.pack;
+
+  \ There is no path if a backslash is before anything but a dot or another.
+  : parse
+    (forall ρ; ρ text:Text -- ρ path:Option Path)
+    locals { text }
+    { text prim seq.empty 0 "" segments-from
+      [ locals { segments } { text segments Path.pack } ] option.map };
+
+  \ Adds to `segments` those from the one that `name` is the start of.
+  : segments-from
+    (forall ρ; ρ text:Text segments:Seq Segment at:Int name:Text
+      -- ρ segments:Option (Seq Segment))
+    locals { text segments at name }
+    { text at reader.byte-at locals { b }
+      { b reader.end prim =
+        [ segments name at Segment.pack prim seq.push Option.some ]
+        [ b '.' prim =
+          [ text segments name at Segment.pack prim seq.push
+            at 1 prim + "" segments-from ]
+          [ b '\' prim =
+            [ text at 1 prim + reader.byte-at locals { escaped }
+              { escaped '.' prim = escaped '\' prim = prim or
+                [ text segments at 2 prim +
+                  name text at 1 prim + at 2 prim + prim text.slice
+                  prim text.concat segments-from ]
+                [ Option.none ] if } ]
+            [ text segments at 1 prim +
+              name text at at 1 prim + prim text.slice prim text.concat
+              segments-from ] if ] if ] if } };
+
+  \ The value that `path` leads to, or the path up to the first segment that
+  \ has no value.
+  : find
+    (forall ρ; ρ document:Json path:Path -- ρ value:Result Json Text)
+    0 find-from;
+
+  : find-from
+    (forall ρ; ρ value:Json path:Path i:Int -- ρ value:Result Json Text)
+    locals { value path i }
+    { i path Path.segments prim seq.len prim <
+      [ path Path.segments i prim seq.at locals { segment }
+        { value segment Segment.name child
+          Option match {
+            some { child } [ child path i 1 prim + find-from ]
+            none [ path Path.text 0 segment Segment.stop prim text.slice
+                   Result.error ]
+          } } ]
+      [ value Result.ok ] if };
+
+  : child
+    (forall ρ; ρ value:Json name:Text -- ρ child:Option Json)
+    locals { value name }
+    { value Json match {
+        object { members } [ members name members prim seq.len member ]
+        array { elements } [ elements name element ]
+        null [ Option.none ]
+        boolean [ drop Option.none ]
+        number [ drop Option.none ]
+        string [ drop Option.none ]
+      } };
+
+  \ The value of the last member before number `stop` that has the key `name`.
+  : member
+    (forall ρ; ρ members:Seq Member name:Text stop:Int -- ρ value:Option Json)
+    locals { members name stop }
+    { stop 0 prim =
+      [ Option.none ]
+      [ members stop 1 prim - prim seq.at locals { last }
+        { last Member.key name prim text.eq
+          [ last Member.value Option.some ]
+          [ members name stop 1 prim - member ] if } ] if };
+
+  : element
+    (forall ρ; ρ elements:Seq Json name:Text -- ρ value:Option Json)
+    locals { elements name }
+    { name index Option match {
+        some { i }
+          [ i elements prim seq.len prim <
+            [ elements i prim seq.at Option.some ] [ Option.none ] if ]
+        none [ Option.none ]
+      } };
+
+  \ The index that `name` writes, if an `Int` can hold it; no array is longer.
+  \ Showing the number again gives `name` only if it has no leading zero.
+  : index
+    (forall ρ; ρ name:Text -- ρ i:Option Int)
+    locals { name }
+    { name decimal.parse Result match {
+        ok { i }
+          [ i 0 prim >= i decimal.show name prim text.eq prim and
+            [ i Option.some ] [ Option.none ] if ]
+        error [ drop Option.none ]
+      } };
+}

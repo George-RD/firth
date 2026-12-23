@@ -16,7 +16,8 @@ checks that this case fails.
 
 | File | What it holds |
 | --- | --- |
-| `calc.firth` | the program, the parser and evaluator, the messages |
+| `calc.firth` | the program: the lines, the variables, the messages |
+| `parser.firth` | the grammar, and the value of a line |
 | `tokens.firth` | the tokens of a line |
 
 Checked arithmetic, classes of bytes, integers as text and back, and the map
@@ -35,21 +36,33 @@ print('v0 = 0'); [print(f'v{i} = v{i-1} + {i}\nv{i}') for i in range(1, n + 1)]"
 n=30000; python3 -c "print(' + '.join(['1'] * $n))" > long.txt
 ```
 
-User CPU time in seconds, one run each; checking and compiling the program is
-part of it, about 0.8 s. Every output was right.
+User CPU time in seconds, the higher of two runs; checking and compiling the
+program is part of it, about 0.4 s. Every output was right.
 
 | Input | Count | CPU | Twice the count |
 | --- | --- | --- | --- |
-| Running total | 10,000 lines | 7.5 | 15.1 |
-| Many variables | 5,000 names | 5.2 | 9.8 |
-| One long line | 30,000 terms | 3.6 | 5.5 |
-| 1,000 `(` | | 1.0 | |
-| 1,000 `-` | | 0.9 | |
+| Running total | 10,000 lines | 2.1 | 3.7 |
+| Many variables | 5,000 names | 1.4 | 2.2 |
+| One long line | 30,000 terms | 1.2 | 1.9 |
+| 1,000 `(` | | 0.6 | |
+| 1,000 `-` | | 0.5 | |
 
-Measured on 22 December 2026 with the `firth` and release `firth-vm` of
-`4ea6f21`, on 4 cores of a 2.8 GHz Xeon shared with other builds. The load
-average was near 30, so the time on the clock was several times longer and says
-nothing about a quiet machine.
+Measured on 23 December 2026 on 4 cores of a 2.3 GHz Xeon shared with other
+builds, so the time on the clock was longer.
+
+`calc` keeps its state in records and variants. The version before it (`d3dd14e`)
+kept it in a `Seq Int`. With the same library, compiler and VM, in turn with the
+runs above:
+
+| Input | `Seq Int` | Records and variants | |
+| --- | --- | --- | --- |
+| 500 terms on one line | 556,481 steps | 622,661 steps | 12% more |
+| First 60 lines of the running total | 464,615 steps | 476,119 steps | 2% more |
+| 60,000 terms on one line | 1.5 s | 1.9 s | |
+| Running total, 20,000 lines | 3.0 s | 3.7 s | |
+| Many variables, 10,000 names | 2.1 s | 2.2 s | |
+
+Steps, found with `--fuel`, do not depend on the load of the machine.
 
 The time grows in proportion to the input, but for the look-up of a variable:
 the library's map takes a number of steps in proportion to the logarithm of the
