@@ -359,41 +359,34 @@ fn a_replaced_file_keeps_its_owner_and_lends_nobody_new_rights() {
     }
 }
 
-/// What can happen to a file while it is replaced. Each change leaves another
+/// Something that happens to a file while it is replaced. Each leaves another
 /// time of the last change of state, also where the clock behind it is coarse.
 #[cfg(unix)]
-fn changes(old: &std::path::Path) -> Vec<(&'static str, alloc::boxed::Box<dyn Fn() + '_>)> {
+fn change(what: &str, old: &std::path::Path) {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let set = move |mode| {
-        std::fs::set_permissions(old, std::fs::Permissions::from_mode(mode)).expect("mode");
+    let set = |path: &std::path::Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("mode");
     };
-    let changed = move || {
+    let changed = || {
         let state = std::fs::metadata(old).expect("file");
         (state.ctime(), state.ctime_nsec())
     };
-    vec![
-        ("made private", alloc::boxed::Box::new(move || set(0o600))),
-        (
-            "made private and shared again",
-            alloc::boxed::Box::new(move || {
-                let before = changed();
-                while changed() == before {
-                    set(0o600);
-                    set(0o640);
-                }
-            }),
-        ),
-        (
-            "replaced",
-            alloc::boxed::Box::new(move || {
-                let other = old.with_file_name("other");
-                std::fs::write(&other, "other").expect("file");
-                std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o640))
-                    .expect("mode");
-                std::fs::rename(&other, old).expect("rename");
-            }),
-        ),
-    ]
+    match what {
+        "made private" => set(old, 0o600),
+        "made private and shared again" => {
+            let before = changed();
+            while changed() == before {
+                set(old, 0o600);
+                set(old, 0o640);
+            }
+        }
+        _ => {
+            let other = old.with_file_name("other");
+            std::fs::write(&other, "other").expect("file");
+            set(&other, 0o640);
+            std::fs::rename(&other, old).expect("rename");
+        }
+    }
 }
 
 /// The old file is looked at again before its permissions are given to the new
@@ -408,7 +401,7 @@ fn a_file_that_changes_while_it_is_replaced_is_left_as_it_is() {
     let blocked = |written: std::io::Result<()>| {
         written.expect_err("the old file changed").kind() == std::io::ErrorKind::WouldBlock
     };
-    for (name, change) in changes(&old) {
+    for name in ["made private", "made private and shared again", "replaced"] {
         for before in [true, false] {
             let _ = std::fs::remove_file(&old);
             std::fs::write(&old, "old").expect("file");
@@ -416,13 +409,13 @@ fn a_file_that_changes_while_it_is_replaced_is_left_as_it_is() {
             let was = std::fs::metadata(&old).expect("file");
             let mut filled = false;
             if before {
-                change();
+                change(name, &old);
             }
             let written = write_and_rename(&old, Some(&was), &mut |file| {
                 std::io::Write::write_all(file, b"new")?;
                 filled = true;
                 if !before {
-                    change();
+                    change(name, &old);
                 }
                 Ok(())
             });
