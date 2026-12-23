@@ -1,5 +1,6 @@
 import compiler.Firth.ExportLean
 import exports.All
+import Lean.Data.Json
 
 /-!
 Checks that every kernel export under `src/exports/` is bound to its source
@@ -26,7 +27,22 @@ private def digestOf (names : List String) (name : String) (program : Program) (
   | .ok digest => .ok (Digest.toHex digest)
   | .error error => .error error.message
 
-private def checkModule (module source : String) (types : Decls)
+/-- The instances `src/exports/manifest.json` asks for besides those a program
+reaches, by module. -/
+private def manifestInstances : IO (List (String × List String)) := do
+  let text ← IO.FS.readFile "src/exports/manifest.json"
+  let read : Except String (List (String × List String)) := do
+    (← (← Lean.Json.parse text).getArr?).toList.mapM fun entry => do
+      let asked := match entry.getObjVal? "instances" with
+        | .ok asked => asked
+        | .error _ => .arr #[]
+      return (← (← entry.getObjVal? "module").getStr?,
+        ← (← asked.getArr?).toList.mapM (·.getStr?))
+  match read with
+  | .ok modules => return modules
+  | .error message => throw <| IO.userError s!"src/exports/manifest.json: {message}"
+
+private def checkModule (asked : List (String × List String)) (module source : String) (types : Decls)
     (words : List (String × Program × String × String)) :
     IO Unit := do
   let names := words.map (·.1)
@@ -39,13 +55,11 @@ private def checkModule (module source : String) (types : Decls)
           fail s!"{module}.{name}: body lowers to {actual}, recorded {digest}"
   -- The source and the files it imports, from the repository root.
   let { main, files, .. } ← Firth.Agent.Sources.load "." source
-  -- A library of generic words reaches none of its instances itself, so those
-  -- it exports are asked for by name (`dec.generic-words`), as the source
-  -- writes it (`dec.private-names`). What the export lists is compared below
-  -- by the names in the program.
+  -- The export is made with the instances the manifest asks for, by the names
+  -- the source writes (`dec.private-names`). The others are reached by the
+  -- program, and it cannot ask for those private to a file it imports.
+  let some instances := asked.lookup module | fail s!"{module} is not in src/exports/manifest.json"
   let path := if files.isEmpty then source else main.path
-  let instances := (names.filter fun name => (Firth.Elaborator.readInstanceName name).isSome).map
-    (Firth.Elaborator.showNames path [])
   match ExportLean.exportedWords path main.text files instances with
   | .error message => fail s!"{module}: {source} no longer exports: {message}"
   | .ok { types := freshTypes, words := fresh } =>
@@ -124,8 +138,9 @@ private def checkWorldIsRefused : IO Unit := do
 
 def main : IO Unit := do
   if Firth.Exports.all.isEmpty then fail "no kernel exports"
+  let asked ← manifestInstances
   for (module, source, types, words) in Firth.Exports.all do
-    checkModule module source types words
+    checkModule asked module source types words
   checkDigestSeesEdits
   checkUnknownInstance
   checkDeclaredTypes
