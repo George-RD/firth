@@ -118,15 +118,18 @@ of tasks passed within two rounds, unless it says otherwise. The **ceiling** is
      comes, the round counts as finished and goes on as usual. If not, the whole
      sample is a crash and is replaced, in the first round and in the second alike,
      whatever the visible results were. A rate limit or an overload is always an API
-     error. Feedback on a failed or missing first answer that cannot be delivered is a
-     crash in the second round too, but only if neither the log nor an answer, solutions or
-     results show a second round and the driver has tried twice, at least a minute apart,
-     and kept both answers of the tool word for word. An author lost with its container is a crash of the round it was in,
-     by a kept record of its start, of when the loss was seen and of the tool's answer. A
-     container counts as lost only if its author had not handed back in that round: in the
-     first round no file of the author may be there, and in the second neither a second
-     round in the log nor an answer, solutions or results of one. The rule is the same in
-     both languages, and the report gives crashes by language and round.
+     error. Feedback on a failed or missing first answer that cannot be delivered is
+     a crash in the second round too, but only if nothing kept shows a second round
+     and the driver has tried twice, at least a minute apart, and kept both answers
+     of the tool word for word. An author lost with its container is a crash of the
+     round it was in, by a kept record of its start, of when the loss was seen and
+     of the tool's answer. It counts as lost only if nothing kept shows that the
+     author's round was over: in the first round no file of the author may be there,
+     and in the second neither a second round in the log, nor an answer, solutions
+     or results of one, nor a second hand-back or a written second answer in the
+     transcript. A raw log that survives is read again and decides, not the driver.
+     The rule is the same in both languages, and the report gives crashes by
+     language and round.
    - **Feedback.** Every author whose first answer is missing or fails a visible case
      gets the feedback round, unless the sample is a crash. The report counts by
      language the failed first answers that have no second.
