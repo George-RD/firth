@@ -478,7 +478,7 @@ def main() -> int:
     if a.self_test:
         self_test()
         return 0
-    events = [json.loads(l) for l in a.log.read_text().splitlines() if l.strip()]
+    events = [json.loads(l) for l in a.log.read_text().split("\n") if l.strip()]
     out = scan(events, a.sample, a.label, a.arm)
     print(json.dumps(out, indent=1, ensure_ascii=False))
     for item in out["cross_sample"]:

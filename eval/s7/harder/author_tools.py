@@ -63,7 +63,7 @@ def check_log(logs: Path, agent: str, cwd: str) -> tuple[dict, list[str]]:
     if record["type"] != AGENT_TYPE:
         errors.append(f"agent type is {record['type']!r}, not {AGENT_TYPE!r}")
     lists, cwds = [], []
-    for n, line in enumerate(log_path.read_text().splitlines(), 1):
+    for n, line in enumerate(log_path.read_text().split("\n"), 1):
         if not line.strip():
             continue
         o = json.loads(line)

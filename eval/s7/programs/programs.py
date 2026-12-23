@@ -872,7 +872,7 @@ def main() -> int:
         print(repair(json.loads(a.solutions.read_text()), json.loads(a.results.read_text()), a.lang), end="")
     elif a.cmd == "log":
         ids = dict(line.split()[:2] for line in a.ids.read_text().splitlines() if line.strip())
-        lines = [line for line in a.log.read_text().splitlines() if line.strip()]
+        lines = [line for line in a.log.read_text().split("\n") if line.strip()]
         print(json.dumps(read_log(lines, a.prompt, a.sample, a.task, ids), indent=1))
     elif a.cmd == "statuses":
         print(statuses(a.plan, a.kept, a.known), end="")

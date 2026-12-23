@@ -1003,6 +1003,27 @@ def scrubbed(tmp: Path) -> None:
           "a server's text that names a language needs a ruling", got)
 
 
+def one_line(tmp: Path) -> None:
+    """The harness writes U+2028 and U+0085 as they are, and Python's `splitlines` would cut the line there."""
+    (tmp / "ids.txt").write_text("")
+    (tmp / "prompt.md").write_text("x\n")
+    (tmp / "agent-a1.meta.json").write_text(json.dumps({"agentType": "s7-harder-author"}))
+    log = tmp / "agent-a1.jsonl"
+    log.write_text("".join(json.dumps({**e, "cwd": "/w"}, ensure_ascii=False) + "\n" for e in (
+        said("user", programs.OURS[0] + " Read the prompt."),
+        {"type": "attachment", "attachment": {"type": "prompt_snapshot", "tools": [
+            {"name": n} for n in ("Read", "Write", "SubagentHandback")]}},
+        use("Write", "w", file_path=f"{tmp}/answer-1.md", content="a\u2028b\x85c"), use("SubagentHandback", "h", message="done"))))
+    for name, args in (("programs/programs.py", ["log", log, "--prompt", tmp / "prompt.md", "--sample", "r8-001", "--task", "t",
+                                                 "--ids", tmp / "ids.txt"]),
+                       ("programs/audit.py", [log, "--prompt", tmp / "prompt.md", "--dir", tmp, "--rounds", "1", "--lang", "python"]),
+                       ("context_seen.py", [log, "--sample", "r8-001"]),
+                       ("harder/author_tools.py", ["--logs", tmp, "--probe", "a1", "--cwd", "/w"]),
+                       ("programs/scrub.py", ["copy", log, tmp / "copy.jsonl", "--ids", tmp / "ids.txt"])):
+        p = subprocess.run([sys.executable, "-B", HERE.parent / name, *map(str, args)], capture_output=True, text=True)
+        check("Traceback" not in p.stderr, f"{name} reads a log with a raw line separator in a line", p.stderr[-300:])
+
+
 def scoring(chain, tmp: Path) -> None:
     """`score` over kept samples, and `agree` on the one that passes."""
     task = tmp / "tasks/say-ok"
@@ -1221,6 +1242,8 @@ def main() -> int:
         logs(tmp)
         (tmp / "scrub").mkdir()
         scrubbed(tmp / "scrub")
+        (tmp / "line").mkdir()
+        one_line(tmp / "line")
         analysis(tmp)
         planted_programs(chain)
         broken_tools(chain)
