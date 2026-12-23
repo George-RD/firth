@@ -38,7 +38,10 @@ records, I/O or a library, and their task sets were shaped by a
   `todo.s7-harder-task-tier`); if Haiku 4.5 cannot be run, the report says
   so and this stays open. A cheap non-Anthropic subject (DeepSeek Flash) is
   added only if it can be reached without new credentials. If it cannot,
-  say so here and leave it out.
+  say so here and leave it out. It is left out: the environment "firth" has
+  no network secret for it and does not allow its host (`ollama.com`,
+  `eval/s7/harder/deepseek.py`), checked with `get_environment` on 23
+  December 2026.
 - The same tasks in Python as the baseline, by the same subject models,
   scored by the same cases, over several independent samples per task and
   language. The sample count and the rule for comparing the two languages

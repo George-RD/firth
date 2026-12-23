@@ -88,12 +88,23 @@ of tasks passed within two rounds, unless it says otherwise. The **ceiling** is
    lists what changed in `src/`, `stdlib/` and the documents between the day the
    task list was written and the freeze, with the cause.
 
+8. **Sessions and tokens.** About ten separate sessions, each with only its
+   driver and its authors, and at most 8 million output tokens for the subjects of
+   the pool and the scored run together, voids and crashes counted. The estimate is
+   made again from the pool's measured figures before the scored run starts. If it
+   is above the limit, the coordinating session decides again before the run, not
+   during it. Today's estimate, which may be off by a factor of two, is 5.4 million
+   for the primary subject with both pools, and 9.2 million with Haiku 4.5 if it
+   writes as much. So this decision may well be needed.
+
 ## Consequences
 
 - The trial can end with a rate for R8 and no answer on S7. That is worth its
   cost only because R8 asks for the rate.
 - A pool that clears the line makes headroom likely and not certain: a true Python
   rate of 0.85 passes at most 18 of 24 in 14 runs of 100, and one of 0.75 in 58.
+- `todo.s7-real-software-tier` says from now on that DeepSeek Flash is left out,
+  as it asks when that subject cannot be reached.
 - S7, R8 and the MVP row change only in their own PRs.
 
 ## Alternatives rejected
