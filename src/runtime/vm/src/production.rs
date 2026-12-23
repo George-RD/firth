@@ -116,9 +116,9 @@ pub struct ProductionReport {
     pub cost: ProductionCost,
     /// The part of `cost.kernel` that the instruction that faulted was
     /// charged. It is 0 where the fault came before the charge, or when a
-    /// frame or the run ended, and says nothing of a run without a fault. The reference
-    /// charges only the steps it takes, so its cost is `cost.kernel` less
-    /// this.
+    /// frame or the run ended, and says nothing of a run without a fault. The
+    /// reference charges only the steps it takes, so its cost is `cost.kernel`
+    /// less this.
     pub fault_kernel: u64,
     /// How many times the run called the host.
     pub io_ops: u64,
