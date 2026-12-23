@@ -121,7 +121,7 @@ seq.sort ( xs:Seq T before:[ a:T b:T -- r:Bool ] -- ys:Seq T )   \ stable; befor
 
 \ ---- std:text.firth
 text.join ( parts:Seq Text separator:Text -- t:Text )
-text.split ( t:Text separator:Int -- parts:Seq Text )   \ at each byte separator
+text.split-byte ( t:Text separator:Int -- parts:Seq Text )   \ at each byte separator
 text.lines ( t:Text -- lines:Seq Text )   \ without the newlines
 text.words ( t:Text -- words:Seq Text )   \ split at white space, none empty
 text.trim ( t:Text -- t:Text )
