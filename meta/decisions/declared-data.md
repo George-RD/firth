@@ -198,6 +198,8 @@ case number and its fields, read by the declarations, which come first
   that does (`coveredWords` in `src/compiler/Firth/ProofRecords.lean`, with
   planted cases). No such contract exists yet. The refusal goes when a word's
   digest covers the declarations it reaches (`todo.first-class-data`).
+  *Replaced by `dec.proofs-over-declared-types`:* the record and the statement hold
+  the declarations, and the digest stays as it is.
 - A proof about a program with declarations is stated under `standardGamma` of
   the declarations the export carries. The audit that checks which is a later
   PR (`todo.first-class-data`).

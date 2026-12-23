@@ -1,4 +1,6 @@
 import prooftests.Accepted
+import prooftests.Declared
+import exports.Fixtures.PairsClient
 
 /-!
 Theorems the proof-record audit must refuse. Their contracts are in
@@ -150,6 +152,18 @@ theorem otherRegistry :
       Firth.Exports.Programs.Signed.«diff».body :=
   int64Diff
 
+/-- Some contract that `diff` meets. Nothing says which, so its fields cannot
+be shown. -/
+noncomputable def chosen : { contract : WordContract // contract.Holds int64Gamma
+    Firth.Exports.Programs.Signed.dictionary defaultCosts Firth.Exports.Programs.Signed.«diff».body } :=
+  Classical.choice ⟨⟨diffContract, int64Diff⟩⟩
+
+noncomputable def hiddenContract : WordContract := chosen.1
+
+theorem hidden : hiddenContract.Holds int64Gamma Firth.Exports.Programs.Signed.dictionary
+    defaultCosts Firth.Exports.Programs.Signed.«diff».body :=
+  chosen.2
+
 /-- `diff`'s contract, but run under a dictionary of its own. -/
 theorem foreignDictionary :
     diffContract.Holds int64Gamma (fun _ => none) defaultCosts
@@ -173,5 +187,17 @@ word, contract and export, so not the statement the audit builds. -/
 theorem targetOtherWord : Firth.Compiler.ContractTarget.TargetHolds sumToContract
     (Firth.Compiler.ContractTarget.exportPrograms words) "sum-to" :=
   sumToTarget
+
+/-- The contract of `item` (`Declared.lean`), over the registry of another export,
+whose declarations are equal. -/
+theorem otherExportsRegistry : Declared.itemContract.Holds Firth.Exports.Fixtures.PairsClient.gamma
+    Firth.Exports.Fixtures.Pairs.dictionary defaultCosts Firth.Exports.Fixtures.Pairs.«item».body :=
+  Declared.item_contract
+
+/-- The same, listed with the name of that registry. -/
+theorem otherExportsRegistryNamed : Declared.itemContract.Holds
+    Firth.Exports.Fixtures.PairsClient.gamma Firth.Exports.Fixtures.Pairs.dictionary defaultCosts
+    Firth.Exports.Fixtures.Pairs.«item».body :=
+  Declared.item_contract
 
 end Firth.ProofTests.Refused

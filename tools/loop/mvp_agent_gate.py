@@ -1342,6 +1342,7 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
         "words": len(target_program["target_program"]["words"]),
         "image": [{"name": word["name"], "body_digest": word["body_digest"]}
                   for word in target_program["target_program"]["words"]],
+        "types": target_program["target_program"].get("types", []),
         "stack": vm["stack"],
         "cost": vm["cost"]["total"],
         "kernel_cost": vm["cost"]["kernel"],

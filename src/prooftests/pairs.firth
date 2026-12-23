@@ -1,0 +1,12 @@
+\ Words for the fixtures of the proof-record audit (tools/loop/update_proof_records.py).
+\ Item has two fields of one type. No body here changes when the declaration
+\ exchanges them, but the first argument of `item` is then the count.
+
+export Item item first;
+
+record Item { price:Int count:Int }
+
+: item (forall ρ; ρ price:Int count:Int -- ρ i:Item) Item.pack;
+
+\ Its instances have one body, whatever T is.
+: first (forall ρ T; ρ x:T y:T -- ρ x:T) drop;

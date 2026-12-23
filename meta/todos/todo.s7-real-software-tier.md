@@ -38,14 +38,18 @@ records, I/O or a library, and their task sets were shaped by a
   `todo.s7-harder-task-tier`); if Haiku 4.5 cannot be run, the report says
   so and this stays open. A cheap non-Anthropic subject (DeepSeek Flash) is
   added only if it can be reached without new credentials. If it cannot,
-  say so here and leave it out.
+  say so here and leave it out. It is left out: the environment "firth" has
+  no network secret for it and does not allow its host (`ollama.com`,
+  `eval/s7/harder/deepseek.py`), checked with `get_environment` on 23
+  December 2026.
 - The same tasks in Python as the baseline, by the same subject models,
   scored by the same cases, over several independent samples per task and
   language. The sample count and the rule for comparing the two languages
   are written down before any trial.
 - The protocol is the existing one, applied as written: fresh context, the
   public documents only, an audit of every tool call, a run with a flagged
-  call void, a toolchain failure stops scoring.
+  call void, a toolchain failure stops scoring. Amended by
+  `dec.r8-trial-readings`, point 6.
 - The pre-registration, written before any trial, also states:
   - what each author sees beyond the prompt. Project messages are kept out
     (fresh context). A harness item known to be injected (a hook's error
