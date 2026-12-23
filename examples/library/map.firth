@@ -53,7 +53,7 @@ import "std:decimal.firth";
   locals { ns gone } { gone ns tree [ [ prim < ] map.remove-by ] seq.fold };
 
 \ Enough keys, already in order, that a tree of one long branch would run out
-\ of the frames of `firth test`.
+\ of the 256 frames that two of the executors of `firth test` have.
 : last-of-many
   (forall ρ; ρ n:Int -- ρ value:Option Int)
   locals { n }

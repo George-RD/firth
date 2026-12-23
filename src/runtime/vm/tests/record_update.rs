@@ -1,6 +1,6 @@
 //! `R.update-f` changes a field with no copy of what the field holds
-//! (`dec.data-and-match-syntax`): the quotation has the only copy, so a write
-//! to it is made in place. The words are those the compiler makes of
+//! (`dec.data-and-match-syntax`), when nothing else holds it: the record is gone
+//! when the quotation runs, so a write is made in place. The words are those the compiler makes of
 //!
 //! ```text
 //! record Bag { name:Text items:Seq Int }

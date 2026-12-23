@@ -225,7 +225,7 @@ put a library's exported words in a `vocab` (export `util.twice`, then
 `use util;`) so that they stay distinct.
 
 A message names another file's private word or type with its file, as in
-`Pair@std:text.firth`. That is not a name to write in a program. The entry of a
+`Pair@lib/math.firth`. That is not a name to write in a program. The entry of a
 run or a case is written as in its source, private or not, when it is a word of
 the file that is run. `check --json` names words in the same way, as in
 `helper@lib/math.firth`. The answers of `firthElaborate` and `firthCompile`,
@@ -516,8 +516,10 @@ record Two { left:Expr right:Expr }
 - Change a field from its old value with `update-`: `l [ 1 prim + ]
   Line.update-quantity`, or `o [ x prim seq.push ] Order.update-lines` for a
   local `x`. The record does not hold the field meanwhile, so the push is made
-  in place; `o o Order.lines x prim seq.push Order.set-lines` copies the whole
-  sequence at every push. In a record inside a record, nest them:
+  in place, unless something else still holds the sequence, such as `o` used
+  again later: then it is copied once. `o o Order.lines x prim seq.push
+  Order.set-lines` copies the whole sequence at every push. In a record inside a
+  record, nest them:
   `[ [ 1 prim + ] Item.update-id ] Shelf.update-item`.
 - A type's name starts with a capital letter, and a type parameter is one
   capital letter. An argument follows with a space: `o:Option Int`,

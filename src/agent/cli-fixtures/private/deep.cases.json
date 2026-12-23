@@ -1,0 +1,8 @@
+{"schema": "firth.cases.v1",
+ "source": "deep.firth",
+ "cases": [
+   {"entry": "down", "stack": [255], "expect": [255]},
+   {"entry": "down", "stack": [300], "expect": [300]},
+   {"entry": "boxed", "stack": [300], "expect": [{"n": 300}]},
+   {"entry": "down-fault", "stack": [300], "expect_trap": "primitive-fault"}
+ ]}

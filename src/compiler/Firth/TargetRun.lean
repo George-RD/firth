@@ -322,12 +322,15 @@ structure Request where
   stack : List Value
   fuel : Nat
 
-/-- Decodes a `firth.vm-run.v2` request as the VM's adapter does. -/
+/-- Decodes a `firth.vm-run.v2` request as the VM's adapter does. `trace` says
+whether the VM's answer has a trace; this one never has. -/
 def decodeRequest (json : Json) : Except String Request := do
   let world := field "world" (← fields "request" json)
+  let trace := field "trace" (← fields "request" json)
   let values ← object "request" json
     (["request_id", "target_program", "initial_stack", "image", "gamma_version", "fuel"] ++
-      if world.isSome then ["world"] else [])
+      (if world.isSome then ["world"] else []) ++ (if trace.isSome then ["trace"] else []))
+  if let some trace := trace then let _ ← bool "request.trace" trace
   let requestId ← nonemptyStr "request.request_id" (← required "request" "request_id" values)
   if (← str "request.gamma_version" (← required "request" "gamma_version" values)) != gammaVersion then
     err "request.gamma_version: unsupported gamma version"
@@ -466,12 +469,14 @@ private def costJson (cost : Cost) : Json :=
     ("kernel", jsonNat cost.kernel), ("instructions", jsonNat cost.instructions),
     ("word_entries", jsonNat cost.wordEntries), ("primitives", jsonNat cost.primitives)]
 
-/-- The observation of one run. `unsupported` is its own status. -/
+/-- The observation of one run. `unsupported` is its own status, and
+`live_frames` how many frames the run held when it stopped. -/
 private def observation (decls : Firth.Interpreter.Decls) (requestId status : String) (stack : List Value) (cost : Cost)
-    (trap subcode : Json) (worlds : List Firth.World.State) : Except String String :=
+    (frames : Nat) (trap subcode : Json) (worlds : List Firth.World.State) : Except String String :=
   Firth.Agent.boundedResponse (fun left => stack.foldlM (takeValue decls) left) fun _ => (jsonObject [("request_id", requestId), ("status", status),
     ("stack", Json.arr ((stack.reverse.map (stackValueJson decls)).toArray)),
     ("cost", costJson cost), ("trap", trap), ("trap_subcode", subcode),
+    ("live_frames", jsonNat frames),
     ("world_observation",
       jsonObject [("states", Json.arr (worlds.map Firth.Agent.worldJson).toArray)])]).compress
 
@@ -480,11 +485,12 @@ the stack top first; the response lists it bottom to top, as the VM does. -/
 def runDecoded (request : Request) : Except String String :=
   match execute request.decls request.image request.entry request.stack request.fuel with
   | .halted stack machine =>
-      (observation request.decls request.requestId "success" stack machine.cost Json.null Json.null
+      (observation request.decls request.requestId "success" stack machine.cost 0 Json.null Json.null
         (stackWorlds stack))
   | .trapped trap machine =>
       let status := if trap == .unsupported then "unsupported" else "trap"
       (observation request.decls request.requestId status machine.stack machine.cost
+        (machine.heldFrames trap)
         (Json.str trap.code) (Json.str trap.subcode) (machineWorlds machine))
   | .outOfBound _ => err "internal: the run exceeded its proved step bound"
 
