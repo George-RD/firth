@@ -15,7 +15,8 @@ Every sample has `transcript.json` (`audit.py`), `context-seen.json`
 these three, and a plan that says otherwise is refused. FILE lists the injected items
 that are known, one kind for each line, with its length when the kind is `other`. A
 sample with another item needs `ruling.json`, with the status `kept` or `void` and the
-reason. When a sample was scored and its files make it a void after all, its
+reason. A sample whose feedback could not be delivered has `undelivered-2.json` (see
+`programs.undelivered`) and is a crash. When a sample was scored and its files make it a void after all, its
 `hidden-N.json` is moved to `late-hidden-N.json`, which the report names. A kept sample
 also has `answer-N.md`, `solutions-N.json`, `results-N.json` and
 `hidden-N.json` (`programs.py score`); Firth samples may have `agree.json`. A run with one

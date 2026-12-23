@@ -712,6 +712,46 @@ def analysis(tmp: Path) -> None:
           and "a kill: 0\n" in text_, "the report counts a program that was run again, by language", text_)
     again.write_text(text)
 
+    # Feedback that could not be delivered: r8-005 failed its first answer.
+    log, unsent = kept / "r8-005/log.json", kept / "r8-005/undelivered-2.json"
+    text, before, hidden = log.read_text(), (tmp / "plan.tsv").read_text(), kept / "r8-005/hidden-1.json"
+    one = {"at": "2026-01-01T00:05:00Z", "answer": "No such agent"}
+    two = {**one, "at": "2026-01-01T00:06:00Z"}
+    alone = {**json.loads(text), "rounds": json.loads(text)["rounds"][:1]}
+    log.write_text(json.dumps(alone))
+    unsent.write_text(json.dumps([one, two]))
+    aside = hidden.rename(tmp / "hidden-aside.json")
+    files(kept / "r8-011", [10, 10], rounds=2)
+    for name in ("results-1.json", "solutions-1.json"):
+        shutil.copy(kept / "r8-005" / name, kept / "r8-011")
+    shutil.copy(aside, kept / "r8-011/hidden-1.json")
+    (tmp / "plan.tsv").write_text(before.replace("r8-005\tt2\tfirth\tm\ts2\tkept", "r8-005\tt2\tfirth\tm\ts2\tcrash")
+                                  + "r8-011\tt2\tfirth\tm\ts2\tkept\t\n")
+    text_ = run()
+    check("feedback not delivered in round 2 1" in text_.split("firth:\n")[1].split("python:\n")[0] and "| firth | 2 of 4 |" in text_,
+          "feedback that two attempts could not deliver is a crash in round 2, by language, and is replaced", text_)
+    for what, attempts, rounds, passes in (
+            ("with one attempt", [one], alone, False), ("with two attempts within a minute", [one, one], alone, False),
+            ("beside a log with a second round", [one, two], json.loads(text), False),
+            ("beside a first answer that passed", [one, two], alone, True)):
+        unsent.write_text(json.dumps(attempts))
+        log.write_text(json.dumps(rounds))
+        told = kept / "r8-005/results-1.json"
+        kept_text = told.read_text()
+        told.write_text(json.dumps({**json.loads(kept_text), "passed": passes}))
+        try:
+            got = run()
+        except SystemExit as e:
+            check("undelivered-2.json needs" in str(e), f"undelivered feedback {what} is refused", e)
+        else:
+            check(False, f"undelivered feedback {what} is refused", got)
+        told.write_text(kept_text)
+    unsent.unlink()
+    log.write_text(text)
+    aside.rename(hidden)
+    shutil.rmtree(kept / "r8-011")
+    (tmp / "plan.tsv").write_text(before)
+
     # The plan against the disk.
     def planned(what: str, reason: str, lines: list, **k) -> None:
         before = (tmp / "plan.tsv").read_text()

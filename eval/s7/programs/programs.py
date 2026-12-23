@@ -49,6 +49,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -561,14 +562,36 @@ def read(path: Path):
     return json.loads(path.read_text()) if path.is_file() else None
 
 
+def undelivered(here: Path, log: dict) -> bool:
+    """Whether the feedback on a failed first answer could not be delivered, by
+    `undelivered-2.json`: the driver's two attempts, a minute or more apart, each with
+    its time `at` and the tool's `answer` word for word. A file that shows anything else
+    is refused, so that no failed sample can be dropped with it."""
+    if not (here / "undelivered-2.json").is_file():
+        return False
+    first = read(here / "results-1.json")
+    try:
+        one, two = read(here / "undelivered-2.json")
+        apart = datetime.fromisoformat(two["at"]) - datetime.fromisoformat(one["at"])
+        attempts = apart.total_seconds() >= 60 and one["answer"].strip() and two["answer"].strip()
+    except (KeyError, TypeError, ValueError, AttributeError):
+        attempts = False
+    if not attempts or len(log["rounds"]) != 1 or first is None or first["passed"]:
+        raise SystemExit(f"{here}: undelivered-2.json needs two attempts a minute apart, a log without a second "
+                         "round and a first answer that failed")
+    return True
+
+
 def derived(r: dict, here: Path, known: set[str]) -> tuple[str, str]:
     """The status of a sample and its cause, from the audit, the context scan and the
-    log alone. What these do not settle needs a ruling."""
+    log, and from `undelivered-2.json` when feedback did not reach the author. What
+    these do not settle needs a ruling."""
     transcript, seen, log = (read(here / f"{n}.json") for n in ("transcript", "context-seen", "log"))
     if not (transcript and seen and log):
         raise SystemExit(f"{here}: no transcript.json, context-seen.json or log.json")
     if not log["rounds"]:
         raise SystemExit(f"{here}: its log shows no message of this evaluation, so no round can be read")
+    unsent = undelivered(here, log)
     models = set(transcript["models"]) - {"<synthetic>"}  # what the harness puts on its own error lines
     if transcript["flagged"]:
         return "void", "audit"
@@ -578,6 +601,8 @@ def derived(r: dict, here: Path, known: set[str]) -> tuple[str, str]:
         return "void", "another sample in its context"
     if log["crash"]:
         return "crash", f"API error in round {log['crash']}"
+    if unsent:
+        return "crash", "feedback not delivered in round 2"
     if not models:
         return "void", "no model in its transcript"
     items = {i["kind"] + (f" {i['chars']}" if i["kind"] == "other" else "") for i in seen["injected"]}
