@@ -28,7 +28,8 @@ rejected:
   added, or whose entry is missing or is no program: each must be refused, 65,
   before it writes anything. An output that is a source, under its own name, a
   link or another name, must be left as it was, and so must notes that begin
-  as a program file does, and a file put there during the build.
+  as a program file does, and a file put there during the build. A rebuilt
+  file in a directory with a default access control list must let nobody else in.
 * VM answers with an exponent-form integer, a duplicate member, a non-pure
   world or a literal of an unknown type, a VM that does not answer in time,
   and a VM that fails on one case while another case disagrees: each must be
@@ -1122,8 +1123,8 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
   let races := scratch / "races"
   let (output, link) := (races / "p.image", races / "link.image")
   let writes (found : Pipeline.Output) (path : System.FilePath) : IO String := do
-    match ← (Pipeline.writeProgramFile path found "new".toUTF8).toBaseIO with
-    | .ok () => pure "written"
+    match ← (Pipeline.writeProgramFile path found "new".toUTF8 (Pipeline.writeReplacement (← findVm none) "")).toBaseIO with
+    | .ok _ => pure "written"
     | .error error => pure (toString error)
   let changed := "what is there changed during the build, so it is left as it is"
   let clear : IO Unit := do
@@ -1172,27 +1173,127 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
     (said == "written" && (← IO.FS.readFile output) == "new" && (← left ["p.image"])) said
   -- The new file beside the output, in a directory others can write to. First
   -- what may have its name already, then what may take it once it is made: `ls`
-  -- and `cat` here put a link to another file there, whenever it exists.
+  -- here, which the VM asks about it, puts a link to another file there. No real
+  -- device is named: run by root, a wrong VM would change its permissions.
   let large := (List.replicate 20000 "an image\n").foldl (· ++ ·) "" |>.toUTF8
-  let _ ← shell scratch "cd \"$2/races\" && echo mine > victim && ln -s victim to-file && ln -s missing to-nothing && ln -s /dev/null to-device"
-  for name in ["victim", "to-file", "to-nothing", "to-device"] do
-    let said ← (Pipeline.writeNewFile (races / name) "177" large).toBaseIO
-    expectThat counter s!"build: a new file is never what is there: {name}"
-      (said matches .error _ && (← IO.FS.readFile (races / "victim")) == "mine\n" &&
-        !(← (races / "missing").pathExists)) (match said with | .ok _ => "written" | .error error => toString error)
-  Pipeline.writeNewFile (races / "large") "177" large
+  let _ ← shell scratch "cd \"$2/races\" && echo old > old && echo new > bytes && echo mine > victim && chmod 600 victim && ln -s victim to-file && ln -s missing to-nothing && mkfifo pipe && ln -s pipe to-pipe"
+  for name in ["victim", "to-file", "to-nothing", "pipe", "to-pipe"] do
+    expect s!"build: a new file is never what is there: {name}"
+      (s!"timeout 20 \"$3\" write-replacement \"$2/races/{name}\" \"$2/races/old\" < \"$2/races/bytes\"; s=$?; cd \"$2/races\"; test ! -e missing && echo mine | cmp - victim; exit $s")
+      1 "" s!"cannot make the new file {races / name}: File exists (os error 17)\n"
+  let _ ← Pipeline.writeReplacement (← findVm none) "" (races / "large") (races / "old") large
   expectThat counter "build: a new file has all its bytes" ((← IO.FS.readBinFile (races / "large")) == large)
-  expect "build: a link put in place of the new file is not written through"
+  expect "build: a link put in place of the new file is not written through, and its file keeps its permissions"
     ("mkdir \"$2/planted\" \"$2/shared\"; export VICTIM=\"$2/races/victim\" SHARED=\"$2/shared\"\n" ++
-      "for tool in ls cat; do printf '#!/bin/sh\\nfor new in \"$SHARED\"/.firth-build-*.tmp; do [ ! -f \"$new\" ] || { echo swapped >> \"$SHARED/log\"; ln -sf \"$VICTIM\" \"$new\"; }; done\\nexec %s \"$@\"\\n' \"$(command -v $tool)\" > \"$2/planted/$tool\"; done\n" ++
-      "chmod +x \"$2/planted/ls\" \"$2/planted/cat\"; cp \"$2/echo.image\" \"$2/shared/p.image\"\n" ++
+      "printf '#!/bin/sh\\nfor new in \"$SHARED\"/.firth-build-*.tmp; do [ ! -f \"$new\" ] || [ -L \"$new\" ] || { echo swapped >> \"$SHARED/log\"; ln -sf \"$VICTIM\" \"$new\"; }; done\\nexec %s \"$@\"\\n' \"$(command -v ls)\" > \"$2/planted/ls\"\n" ++
+      "chmod +x \"$2/planted/ls\"; cp \"$2/echo.image\" \"$2/shared/p.image\"; chmod 644 \"$2/shared/p.image\"\n" ++
       "PATH=\"$2/planted:$PATH\" \"$1\" build examples/io/wc.firth -o \"$2/shared/p.image\" >/dev/null 2>&1\n" ++
-      "cat \"$SHARED/log\"; echo mine | cmp - \"$VICTIM\"") 0 "swapped\n" ""
-  expect "build: a rebuilt file keeps its permissions to read and write, and a new one has the usual ones"
-    ("umask 027; for mode in 600 444 755; do cp \"$2/echo.image\" \"$2/races/$mode\"; chmod $mode \"$2/races/$mode\"; done\n" ++
-      "for name in 600 444 755 new; do " ++ build "examples/io/wc.firth -o \"$2/races/$name\"" ++
-      "; ls -l \"$2/races/$name\" | cut -c1-10; done; cmp \"$2/races/600\" \"$2/races/new\"") 0
-    "-rw-------\n-r--r--r--\n-rw-r--r--\n-rw-r-----\n" ""
+      "cat \"$SHARED/log\"; echo mine | cmp - \"$VICTIM\"; ls -l \"$VICTIM\" | cut -c1-10") 0 "swapped\n-rw-------\n" ""
+  let modes (names : String) : String :=
+    s!"for name in {names}; do " ++ build "examples/io/wc.firth -o \"$2/races/$name\"" ++
+      "; ls -l \"$2/races/$name\" | cut -c1-10; done"
+  let old (modes : String) : String :=
+    "for mode in " ++ modes ++ "; do cp \"$2/echo.image\" \"$2/races/$mode\"; chmod $mode \"$2/races/$mode\"; done\n"
+  expect "build: a rebuilt file keeps its permissions, and a new one has the usual ones"
+    ("umask 027; " ++ old "600 444 640 755" ++ modes "600 444 640 755 new" ++ "; cmp \"$2/races/600\" \"$2/races/new\"") 0
+    "-rw-------\n-r--r--r--\n-rw-r-----\n-rwxr-xr-x\n-rw-r-----\n" ""
+  let narrowed (file : System.FilePath) (new old : Nat) (why : String) : String :=
+    s!"firth: {file}: its permissions are {new} and were {old}, so that nobody gains any: {why}\n"
+  let aList := "there is an access control list, or `ls` is not GNU's and cannot say"
+  expect "build: where `ls` may not show an access control list, a rebuilt file is its owner's alone"
+    ("mkdir \"$2/other\"; printf '#!/bin/sh\\n[ \"$1\" != --version ] || { echo another ls; exit; }\\nexec %s \"$@\"\\n' \"$(command -v ls)\" > \"$2/other/ls\"; chmod +x \"$2/other/ls\"\n" ++
+      old "644" ++ "PATH=\"$2/other:$PATH\"; " ++ modes "644") 0 "-rw-------\n" (narrowed (races / "644") 600 644 aList)
+  expect "build: a set-user-ID bit is dropped, and that is said"
+    (old "4755" ++ modes "4755") 0 "-rwxr-xr-x\n"
+    s!"firth: {races / "4755"}: its permissions are 755 and were 4755, so that nobody gains any: its set-user-ID, set-group-ID or sticky bit is not kept\n"
+  expect "build: a pipe in place of the old file is not waited for"
+    "cd \"$2/races\"; timeout 20 \"$3\" write-replacement unused pipe < bytes" 1 "" "cannot make the new file unused: what it is to replace is not a file\n"
+  -- An `ls`, which the VM asks about the old file, that changes it: as its owner
+  -- could at that moment, and as another file put in its place.
+  for (name, change) in [("made private", "chmod 600 old"),
+      ("replaced", "[ ! -e other ] || mv -f other old")] do
+    expect s!"build: an old file {name} while it is replaced is noticed"
+      ("mkdir \"$2/looked\" && cd \"$2/looked\" && mkdir bin && echo old > old && echo other > other && chmod 644 old other\n" ++
+        s!"printf '#!/bin/sh\\n{change}\\nexec %s \"$@\"\\n' \"$(command -v ls)\" > bin/ls; chmod +x bin/ls\n" ++
+        "echo new | PATH=\"$PWD/bin:$PATH\" \"$3\" write-replacement new old; s=$?; ls -l new | cut -c1-10; cd ..; rm -r looked; exit $s") 1
+      "-rw-------\n" "cannot make the new file new: what it is to replace has changed\n"
+  -- A directory that gives its new files its own group, B, which the old file
+  -- of group A did not let in.
+  let groups ← shell scratch "if [ \"$(id -u)\" = 0 ]; then echo 4321 1234; else set -- $(id -G); echo $1 $2; fi"
+  match (groups.stdout.trimAscii.toString.splitOn " ") with
+  | [a, b] =>
+      expect "build: a rebuilt file keeps its group, not the one its directory gives"
+        (s!"mkdir \"$2/setgid\"; chgrp {b} \"$2/setgid\"; chmod g+s \"$2/setgid\"; cd \"$2/setgid\"; : > new; ls -n new | (read _ _ _ g _; [ $g = {b} ] && echo gives B)\n" ++
+          s!"cp ../echo.image p.image; chgrp {a} p.image; chmod 640 p.image; \"$1\" build \"$OLDPWD/examples/io/wc.firth\" -o p.image > ../out; r=$?; ls -n p.image | (read m _ _ g _; [ $g = {a} ] && echo $m A); exit $r")
+        0 "gives B\n-rw-r----- A\n" ""
+  | _ =>
+      if (← IO.getEnv "CI").isNone then IO.println "skip build: a directory's group: this user has one group"
+      else expectThat counter "build: a directory's group can be tested here" false
+  -- A group that whoever builds is not in. Only root can make the file.
+  if groups.stdout == "4321 1234\n" then
+    expect "build: a file whose group cannot be kept lets in nobody of the new group"
+      ("cd \"$2\" && mkdir foreign && cp echo.image foreign/old && chmod 640 foreign/old && chown -R 1234:4321 foreign && chmod 755 foreign\n" ++
+        "echo new | setpriv --reuid 1234 --regid 1234 --clear-groups \"$3\" write-replacement foreign/new foreign/old; r=$?; ls -n foreign/new | cut -d' ' -f1,3,4; exit $r")
+      0 "-rw------- 1234 1234\n" "its permissions are 600 and were 640, so that nobody gains any: its group could not be kept\n"
+    expect "build: root keeps another owner"
+      ("cd \"$2/foreign\" && echo new | \"$3\" write-replacement owned old; r=$?; ls -n owned | cut -d' ' -f1,3,4; exit $r")
+      0 "-rw-r----- 1234 4321\n" ""
+  else IO.println "skip build: a group that cannot be kept, and another owner: it takes root to make such a file"
+  let ran ← shell scratch ("printf '#!/bin/sh\\nexit 2\\n' > \"$2/older\"; chmod +x \"$2/older\"\n" ++
+    "\"$1\" build examples/io/wc.firth --vm \"$2/older\" -o \"$2/races/600\"")
+  expectThat counter "build: a VM without write-replacement is a tool failure that says how to build one"
+    (ran.status == 69 && (ran.stderr.splitOn "has no `write-replacement` command").length == 2 &&
+      (ran.stderr.splitOn "cargo build --release --locked").length == 2) s!"{ran.status} {ran.stderr}"
+  -- Access control lists, in the form Linux keeps them: version 2, then a tag,
+  -- the permissions and an id for the owner, user 1234, the group, the mask and
+  -- everybody else. Lists 1234 read and write.
+  IO.FS.writeFile (scratch / "acl.py") <|
+    "import errno, os, struct, sys\n" ++
+    "everyone = 0xffffffff\n" ++
+    "def put(path, name, group, mask):\n" ++
+    "    entries = [(1, 6, everyone), (2, 6, 1234), (4, group, everyone), (16, mask, everyone), (32, 0, everyone)]\n" ++
+    "    os.setxattr(path, name, struct.pack('<I', 2) + b''.join(struct.pack('<HHI', *e) for e in entries))\n" ++
+    "def given(path):\n" ++
+    "    try: data = os.getxattr(path, 'system.posix_acl_access')\n" ++
+    "    except OSError as error:\n" ++
+    "        if error.errno == errno.ENODATA: return 0\n" ++
+    "        raise\n" ++
+    "    entries = [struct.unpack_from('<HHI', data, at) for at in range(4, len(data), 8)]\n" ++
+    "    mask = [rights for tag, rights, _ in entries if tag == 16][0]\n" ++
+    "    return [rights for tag, rights, who in entries if (tag, who) == (2, 1234)][0] & mask\n" ++
+    "if sys.argv[1] == 'show':\n" ++
+    "    for path in sys.argv[2:]: print('%o' % (os.stat(path).st_mode & 0o7777), given(path))\n" ++
+    "else:\n" ++
+    "    try: put(sys.argv[2], *{'default': ('system.posix_acl_default', 4, 6), 'own': ('system.posix_acl_access', 0, 4)}[sys.argv[1]])\n" ++
+    "    except OSError as error:\n" ++
+    "        if error.errno != errno.ENOTSUP: raise\n" ++
+    "        print(error); sys.exit(3)\n"
+  let probed ← shell scratch "mkdir \"$2/listed\" && python3 \"$2/acl.py\" default \"$2/listed\""
+  if probed.status == 3 && (← IO.getEnv "CI").isNone then
+    IO.println s!"skip build: access control lists: this file system has none: {probed.stdout.trimAscii}"
+  else
+    expectThat counter "build: access control lists can be tested here" (probed.status == 0) s!"{probed.stdout}{probed.stderr}"
+    expect "build: a list a directory gives its new files lets nobody into a rebuilt one"
+      ("for mode in 600 444 640 755; do cp \"$2/echo.image\" \"$2/$mode.old\"; chmod $mode \"$2/$mode.old\"; mv \"$2/$mode.old\" \"$2/listed/$mode\"\n" ++
+        build "examples/io/wc.firth -o \"$2/listed/$mode\"" ++ "; done\n" ++
+        "cd \"$2/listed\"; python3 ../acl.py show 600 444 640 755") 0 "600 0\n400 0\n600 0\n600 0\n"
+      ("".intercalate ([(400, 444), (600, 640), (600, 755)].map fun (new, old) => narrowed (scratch / "listed" / toString old) new old aList))
+    -- What the new file holds here is its own mode and rights before the end of the input.
+    expect "build: the new file is its owner's alone while it is written"
+      ("cd \"$2/listed\"; { until [ -e early ]; do sleep 0.1; done; python3 ../acl.py show early; } | timeout 60 \"$3\" write-replacement early 600; cat early") 0 "600 0\n" ""
+    -- This file shows 640, where 4 is what the list gives 1234; its group has nothing.
+    expect "build: a file with a list of its own is its owner's alone when rebuilt"
+      ("cp \"$2/echo.image\" \"$2/races/own\"; chmod 600 \"$2/races/own\"; python3 \"$2/acl.py\" own \"$2/races/own\"; python3 \"$2/acl.py\" show \"$2/races/own\"\n" ++
+        build "examples/io/wc.firth -o \"$2/races/own\"" ++ "; python3 \"$2/acl.py\" show \"$2/races/own\"") 0 "640 4\n600 0\n" (narrowed (races / "own") 600 640 aList)
+    -- Only the time of the last change of state tells this one: the list leaves
+    -- the mode as it is, and comes when `ls` has said that there is none.
+    expect "build: a list an old file gets while it is replaced is noticed"
+      ("mkdir \"$2/looked\" && cd \"$2/looked\" && mkdir bin && echo old > old && echo new > bytes && chmod 640 old\n" ++
+        "printf '#!/bin/sh\\n%s \"$@\"\\nfor last; do :; done\\n[ \"$last\" != old ] || python3 ../acl.py own old\\n' \"$(command -v ls)\" > bin/ls; chmod +x bin/ls\n" ++
+        "PATH=\"$PWD/bin:$PATH\" \"$3\" write-replacement new old < bytes; s=$?; python3 ../acl.py show old; ls -l new | cut -c1-10; cd ..; rm -r looked; exit $s") 1
+      "640 4\n-rw-------\n" "cannot make the new file new: what it is to replace has changed\n"
+    expect "build: a new output has what its directory gives"
+      (build "examples/io/wc.firth -o \"$2/listed/new\"" ++ "; python3 \"$2/acl.py\" show \"$2/listed/new\"") 0 "660 6\n" ""
   expect "build: a built program is replaced, through a link too"
     ("ln -s chosen.image \"$2/link.image\"; " ++ build "examples/io/echo.firth -o \"$2/link.image\"" ++
       "; test -L \"$2/link.image\" && cmp \"$2/chosen.image\" \"$2/echo.image\"") 0 "" ""

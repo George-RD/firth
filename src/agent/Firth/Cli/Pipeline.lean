@@ -901,34 +901,27 @@ def outputAt (path : System.FilePath) : IO Output := do
   if let .error _ ← path.symlinkMetadata.toBaseIO then return .absent
   if ← isBuiltFile path then return .built (← IO.FS.realPath path) else return .other
 
-/-- The `umask` under which a new file has the permissions `ls` shows, but for
-the right to execute, which an image has no use for. Lean cannot read the
-permissions of a file. -/
-def umaskFor (shown : String) : Option String :=
-  match shown.toList.drop 1 |>.take 9 with
-  | [ur, uw, _, gr, gw, _, or, ow, _] =>
-      let digit (r w : Char) : String := toString ((if r == 'r' then 0 else 4) + (if w == 'w' then 0 else 2) + 1)
-      some (digit ur uw ++ digit gr gw ++ digit or ow)
-  | _ => none
-
-/-- Writes a new file under a `umask`, which Lean cannot set, through the one
-descriptor that made it. Its name is never opened again: in a directory others
-can write to, the name may be a link to another file by then. With `set -C` the
-shell makes the file only if nothing has the name, but it does open a device or
-a pipe there, which the test of the open descriptor refuses. -/
-def writeNewFile (path : System.FilePath) (umask : String) (bytes : ByteArray) : IO Unit := do
-  let child ← IO.Process.spawn { cmd := "/bin/sh", stdin := .piped, stderr := .piped, args := #["-c",
-    "umask \"$2\" && set -C && exec >\"$1\" || exit 1\n[ -f /dev/fd/1 ] || { echo \"$1 is not a new file\" >&2; exit 1; }\nexec cat",
-    "sh", path.toString, umask] }
+/-- Makes the file that is to replace the one at `old`, with `firth-vm
+write-replacement`: Lean can neither read a file's permissions nor set those of
+an open file. Returns what the VM said, which is empty unless the new file has
+fewer permissions than the old one. `rebuild` says how to build a VM that has
+the command. -/
+def writeReplacement (vm rebuild : String) (path old : System.FilePath) (bytes : ByteArray) : IO String := do
+  let child ← IO.Process.spawn { cmd := vm, args := #["write-replacement", path.toString, old.toString],
+                                 stdin := .piped, stdout := .null, stderr := .piped }
   let (sent, child) ← do
-    -- The end of this block closes the input. If the shell has ended the write
-    -- fails, and the shell has said why.
+    -- The end of this block closes the input. If the VM has ended the write
+    -- fails, and the VM has said why.
     let (input, child) ← child.takeStdin
     let sent ← (do input.write bytes; input.flush : IO Unit).toBaseIO
     pure (sent, child)
   let said ← child.stderr.readToEnd
-  if (← child.wait) != 0 then throw <| IO.userError said.trimAscii.toString
-  if let .error error := sent then throw error
+  match ← child.wait with
+  | 0 =>
+      if let .error error := sent then throw error
+      return said.trimAscii.toString
+  | 2 => throw <| IO.userError s!"firth-vm ({vm}) has no `write-replacement` command, so it is an older build or not a firth-vm. Build it with {rebuild}"
+  | _ => throw <| IO.userError s!"firth-vm: {said.trimAscii}"
 
 /-- Writes a whole program file at `path`, or leaves what is there: the bytes go
 to a new file in the same directory, which then takes its name. `found` is what
@@ -937,12 +930,14 @@ was there when the build started.
 If nothing was, the name is made as a hard link, which fails if there is
 anything by now, a link that leads nowhere included. (A file system without
 hard links gets a last look and a rename.) If a built program was, it is looked
-at again just before the rename, by the same path, and the new file is made
-with its permissions to read and write. A built program that another build put
-there meanwhile is replaced too: the later build wins. Only between that look and the
-rename can another process's file be lost. -/
-def writeProgramFile (path : System.FilePath) (found : Output) (bytes : ByteArray) : IO Unit := do
-  let changed : IO Unit := throw <| IO.userError "what is there changed during the build, so it is left as it is"
+at again just before the rename, by the same path, and `replacement` makes the
+new file, with permissions that let nobody do more than before. A built program
+that another build put there meanwhile is replaced too: the later build wins.
+Only between that look and the rename can another process's file be lost.
+Returns what `replacement` said. -/
+def writeProgramFile (path : System.FilePath) (found : Output) (bytes : ByteArray)
+    (replacement : System.FilePath → System.FilePath → ByteArray → IO String) : IO String := do
+  let changed {α : Type} : IO α := throw <| IO.userError "what is there changed during the build, so it is left as it is"
   let target := match found with
     | .built target => target
     | _ => path
@@ -960,18 +955,17 @@ def writeProgramFile (path : System.FilePath) (found : Output) (bytes : ByteArra
           file.flush
         write
         match ← (IO.FS.hardLink part path).toBaseIO with
-        | .ok () => IO.FS.removeFile part
+        | .ok () => IO.FS.removeFile part; return ""
         | .error (.alreadyExists ..) => changed
         | .error _ =>
             if (← outputAt path) != .absent then changed
             IO.FS.rename part path
+            return ""
     | .built _ =>
-        let shown ← IO.Process.output { cmd := "ls", args := #["-ldn", "--", target.toString] }
-        let some umask := if shown.exitCode == 0 then umaskFor shown.stdout else none
-          | throw <| IO.userError s!"cannot read the permissions of the file there: {shown.stderr.trimAscii}"
-        writeNewFile part umask bytes
+        let said ← replacement part target bytes
         if (← outputAt path) != found then changed
         IO.FS.rename part target
+        return said
   catch error =>
     try IO.FS.removeFile part catch _ => pure ()
     throw error

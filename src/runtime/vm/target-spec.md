@@ -889,8 +889,8 @@ The line comes after everything the program wrote. The buffered output is
 handed over before the status is chosen, and failing to do so gives 141 or 74
 whatever else happened; if the run had failed already, 74 has a second line,
 with the first failure first. Output is lost in silence only to a stream that
-was closed before the start ("Real host"). The other commands (`run`, `vm-run`, `--smoke`) keep 1 for a
-failure and 2 for usage, and share 69 for a panic or output that could not be
+was closed before the start ("Real host"). The other commands (`run`, `vm-run`, `write-replacement`,
+`--smoke`) keep 1 for a failure and 2 for usage, and share 69 for a panic or output that could not be
 written and 141 for a closed standard output.
 
 ### Program file
@@ -912,6 +912,18 @@ image detect damage, not a change by somebody who can compute them, and the
 type of a word is not checked against its code. The file holds no path, date or
 other trace of where it was built. Only `exec` reads program files; `firth-vm
 run` takes a plain image.
+
+`firth-vm write-replacement <new-path> <old-path>` writes its standard input to
+a new file, which `firth build` then renames over the old one. It makes the file
+exclusively, with mode 600, and does everything through that descriptor, so a
+file, link or pipe already at the new path is an error (1) and is not opened.
+Once the bytes are written it sets the old file's group and owner, where it may,
+and then its mode, without set-user-ID, set-group-ID and sticky bits and less
+whatever would let anybody but the owner do more than before. Where either file has an access control list, or `ls` is not GNU's and
+cannot say, only the owner's rights to read and write are kept. Where the group
+could not be set, the group and everybody else get only what both had, and
+where the owner could not, neither gets more than the old owner had. One
+line on standard error says when the mode is not the old one. Unix only.
 
 ### Production executor
 
