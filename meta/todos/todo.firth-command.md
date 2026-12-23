@@ -211,8 +211,6 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   `/bin/sh`, `mktemp`, `mkfifo` and `rm`, and `/dev/fd`. Done is
   `firthCliTest`, or a part of it that covers all four commands, passing on
   macOS, or a statement that only Linux is supported.
-- Open: `firth test` stops a case after 60 seconds on the VM, and no option
-  changes that.
 - Open: what `firth build` does not guard when it replaces a file
   (`todo.build-output-leftovers`).
 - Gaps found: `todo.reference-trace-residual-program`,
