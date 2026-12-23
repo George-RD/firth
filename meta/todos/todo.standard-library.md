@@ -14,7 +14,7 @@ four stack shuffles, an example and two proved words.
 
 Still open below: abs and clamp on integers, and, or and not as words (`prim =`
 compares two `Bool`), the proofs, and the programs that use the library:
-`calc` and `json` do.
+`calc`, `json` and `csv` do.
 
 ## Acceptance criteria
 
