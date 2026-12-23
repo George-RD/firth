@@ -235,9 +235,11 @@ private def privates (counter : IO.Ref Nat) : IO Unit := do
     (stdout := some "") (stderr := some ("firth: --stack: initial stack: Inner has no field n here\n" ++ usage))
   -- `item.firth`, out of sight, exports an `Item` too, and `between.firth`
   -- keeps the generic word `twice` and the word `hh` to itself.
-  for (entry, type, field) in [("rd", "Item@item.firth", "y"), ("mine", "Item", "x")] do
-    let _ ← expectRun counter s!"a starting value of the wrong Item for {entry}"
-      ["run", dir ++ "same.firth", "--entry", entry, "--stack", s!"[\{\"{field}\": 3}]"] 64
+  -- `same-library.firth` is the same with an `export`.
+  for (file, entry, type, field) in [("same", "rd", "Item@item.firth", "y"), ("same", "mine", "Item", "x"),
+      ("same-library", "rd", "Item@item.firth", "y"), ("same-library", "mine", "Item", "x")] do
+    let _ ← expectRun counter s!"a starting value of the wrong Item for {entry} of {file}.firth"
+      ["run", dir ++ file ++ ".firth", "--entry", entry, "--stack", s!"[\{\"{field}\": 3}]"] 64
       (stdout := some "") (stderr := some (s!"firth: --stack: initial stack: {type} has no field {field} here\n" ++ usage))
   let wrong ← expectRun counter "failing cases about types and words of other files" ["test", dir ++ "same-wrong.cases.json"] 66
   for reason in ["the expected stack is not a portable stack: initial stack.held: Hold@item.firth has no field b here",

@@ -19,8 +19,10 @@ Three checks, all against what the toolchain itself produces:
    word and its callers are reported: the check can see an allocator change.
 2. The imported allocator is the allocator. Every allocator word must have,
    in each client's image, the digest and type it has when `allocator.firth`
-   is compiled alone, which the inventory runs and proofs use. The mutant
-   must fail this check too.
+   is compiled alone, and there each must have the digest that the proof
+   records (`src/proofs/records.json`) have for it. All are built from the
+   repository root, as the records are, and compared by their names in the
+   program. The mutant must fail both comparisons.
 3. Regression evidence. Every corpus case that reaches Firth runs through both
    clients on the VM and the reference interpreter, which must agree
    (`mvp_agent_gate.rebuild`). When a case's policy is the client's, the result
@@ -58,9 +60,13 @@ CHANGED = {ENTRY}
 CLIENT_COST = 6
 MUTANT_EDIT = ("[ remaining requested prim - requested 0 ]",
                "[ remaining requested prim - requested 0 prim + 0 ]")
-MUTANT_IMPACT = ({"allocate-one", "reserve"}, {"allocate-from", "allocate-batch"})
+# Every program is built from the repository root, as the proof records and
+# `run_cases.py` build the allocator: the names of the words it keeps to itself
+# end in its path under the root (`dec.private-names`).
+MARK = "..examples!inventory!allocator"
+MUTANT_IMPACT = ({"allocate-one" + MARK, "reserve"}, {"allocate-from" + MARK, "allocate-batch"})
 # Callers name `allocate-one`, so only its own digest moves.
-MUTANT_EDITED = {"allocate-one"}
+MUTANT_EDITED = {"allocate-one" + MARK}
 
 
 def compile_program(name: str, source: Path, root: Path, workspace: Path,
@@ -85,10 +91,8 @@ def compile_program(name: str, source: Path, root: Path, workspace: Path,
          "source": {**envelope, "language_version": gate.LANGUAGE_VERSION}},
         scratch, f"{name} compile")
     gate.expect_status(compiled, "success", f"{name} compile")
-    # As the source writes them: no word of `allocator.firth` that it keeps to
-    # itself has the name of another in these programs.
-    words = [gate.written_name(word["name"]) for word in elaboration["checked_words"]]
-    digests = {gate.written_name(name): digest for name, digest in compiled["word_digests"].items()}
+    words = [word["name"] for word in elaboration["checked_words"]]
+    digests = compiled["word_digests"]
     target = compiled["target_program"]["words"]
     if len(target) != len(words):
         raise SystemExit(f"{name}: {len(words)} checked words but {len(target)} compiled")
@@ -111,12 +115,13 @@ def mutant_program(workspace: Path) -> tuple[Path, Path]:
     fulfilled branch, and they must report that word and its callers.
     """
     root = workspace / "mutant-root"
-    (root / "policy-change").mkdir(parents=True)
+    here = root / host.HERE.relative_to(host.ROOT)
+    (here / "policy-change").mkdir(parents=True)
     text = host.SOURCE.read_text(encoding="utf-8")
     if MUTANT_EDIT[0] not in text:
         raise SystemExit(f"mutant: {MUTANT_EDIT[0]!r} is no longer in allocate-one; update MUTANT_EDIT")
-    (root / host.SOURCE.name).write_text(text.replace(*MUTANT_EDIT, 1), encoding="utf-8")
-    client = root / "policy-change" / CLIENTS["all-or-nothing"].name
+    (here / host.SOURCE.name).write_text(text.replace(*MUTANT_EDIT, 1), encoding="utf-8")
+    client = here / "policy-change" / CLIENTS["all-or-nothing"].name
     client.write_text(CLIENTS["all-or-nothing"].read_text(encoding="utf-8"), encoding="utf-8")
     return client, root
 
@@ -127,6 +132,16 @@ def standalone_differences(alone: dict[str, Any], program: dict[str, Any]) -> li
     return sorted(name for name in alone["digests"]
                   if program["digests"].get(name) != alone["digests"][name]
                   or program["types"].get(name) != alone["types"][name])
+
+
+def recorded_differences(alone: dict[str, Any]) -> list[str]:
+    """The allocator words, by their names in the program, whose digest is not
+    the one the proof records have."""
+    recorded = {word["word"]: word["body_digest"]
+                for word in json.loads(host.RECORDS.read_text(encoding="utf-8"))["words"]
+                if word["source"] == str(host.SOURCE.relative_to(host.ROOT))}
+    return sorted(name for name in set(recorded) | set(alone["digests"])
+                  if recorded.get(name) != alone["digests"].get(name))
 
 
 def calls_in(code: list[dict[str, Any]]) -> set[str]:
@@ -181,7 +196,7 @@ def run_client(policy: str, program: Path, index: int, case: dict[str, Any]) -> 
     with tempfile.TemporaryDirectory(prefix="firth-policy-change-") as directory:
         observation = gate.rebuild(
             {"name": f"{policy}-{index}", "entry": ENTRY, "source": str(program),
-             "source_path": program.name, "source_root": str(host.HERE)},
+             "source_path": program.name, "source_root": str(host.ROOT)},
             Path(directory), stack=[available, ids, quantities], fuel=host.FUEL)
     stack = [value["literal"]["value"] for value in observation["stack"]]
     actual = host.host_encode(case["input"]["requests"], stack)
@@ -214,7 +229,7 @@ def main() -> int:
     failed = False
     with tempfile.TemporaryDirectory(prefix="firth-policy-change-") as directory:
         workspace = Path(directory)
-        before, after = (compile_program(f"compile-{policy}", CLIENTS[policy], host.HERE, workspace)
+        before, after = (compile_program(f"compile-{policy}", CLIENTS[policy], host.ROOT, workspace)
                          for policy in CLIENTS)
         impact = change_impact(before, after)
         print(f"changed words: {impact['changed']}; dependents: {impact['dependents']}; "
@@ -222,14 +237,26 @@ def main() -> int:
         if set(impact["changed"]) != CHANGED or impact["dependents"]:
             print("fail: the change reaches beyond the client word")
             failed = True
-        mutant = compile_program("compile-mutant", *mutant_program(workspace), workspace)
+        mutant_client, mutant_root = mutant_program(workspace)
+        mutant = compile_program("compile-mutant", mutant_client, mutant_root, workspace)
         detected = change_impact(before, mutant)
         print(f"mutant: changed {detected['changed']}; dependents {detected['dependents']}")
         if (set(detected["changed"]), set(detected["dependents"])) != MUTANT_IMPACT:
             print("fail: the impact check missed an allocator edit")
             failed = True
-        alone = compile_program("compile-allocator", host.SOURCE, host.HERE, workspace,
+        alone = compile_program("compile-allocator", host.SOURCE, host.ROOT, workspace,
                                 entry="allocate-batch")
+        unrecorded = recorded_differences(alone)
+        print(f"allocator alone: words that are not those of the proof records: {unrecorded}")
+        if unrecorded:
+            print("fail: the allocator compiled here is not the one the proofs are about")
+            failed = True
+        # An edited allocator is not the recorded one either.
+        edited = compile_program("compile-edited-allocator", mutant_root / host.SOURCE.relative_to(host.ROOT),
+                                 mutant_root, workspace, entry="allocate-batch")
+        if set(recorded_differences(edited)) != MUTANT_EDITED:
+            print("fail: the check against the proof records missed an allocator edit")
+            failed = True
         for policy, program in zip(CLIENTS, (before, after), strict=True):
             differing = standalone_differences(alone, program)
             print(f"{policy}: {len(alone['digests']) - len(differing)} of {len(alone['digests'])} "
