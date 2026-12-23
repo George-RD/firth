@@ -22,8 +22,7 @@ conformance executor and the target semantics no longer make a case a `DIFF` or
 inconclusive, and an answer holds the stack at each step only with `--trace`.
 Tested in `src/agent/FirthCliTest.lean` (`executors`): a program that reverses
 300 lines by plain recursion, a run of 1,000,001 steps, 128 levels over a
-sequence of 400 integers (the source language has no type for nested data yet),
-and in `examples/tools/calc/deep.cases.json`: 1,000 levels of parentheses.
+sequence of 400 integers and over 100 rows of integers, and in `examples/tools/calc/deep.cases.json`: 1,000 levels of parentheses.
 
 ## Acceptance criteria
 

@@ -32,6 +32,13 @@
     [ xs prim seq-int.len ]
     [ xs n 1 prim - held xs prim seq-int.len prim + ] if } ;
 
+\ The same over nested data: rows of integers.
+: held-rows (forall ρ; ρ rows:Seq (Seq Int)^many n:Int^many -- ρ result:Int^many)
+  locals { rows n }
+  { n 0 prim =
+    [ rows prim seq.len ]
+    [ rows n 1 prim - held-rows rows prim seq.len prim + ] if } ;
+
 \ Writes the lines of standard input in reverse, by plain recursion. A line
 \ holds its line feed.
 : main (w:World^linear -- w:World^linear) reverse ;

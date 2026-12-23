@@ -449,6 +449,14 @@ private def executors (counter : IO.Ref Nat) : IO Unit := do
   IO.FS.writeFile cases ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", " ++
     "\"source\": \"../../src/agent/cli-fixtures/executors.firth\", \"cases\": [" ++ held ++ "]}")
   let _ ← expectRun counter "test 128 levels over a sequence" ["test", cases.toString] 0
+  -- And over nested data, 100 rows of four integers: 129 * 100.
+  let row := (Json.arr (Array.replicate 100 (Json.arr (Array.replicate 4 (9 : Json))))).compress
+  IO.FS.writeFile cases ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", " ++
+    "\"source\": \"../../src/agent/cli-fixtures/executors.firth\", \"cases\": [" ++
+    s!"\{\"name\": \"rows\", \"entry\": \"held-rows\", \"stack\": [{row}, 128], \"expect\": [12900]}" ++ "]}")
+  let _ ← expectRun counter "test 128 levels over nested data" ["test", cases.toString] 0
+  IO.FS.writeFile cases ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", " ++
+    "\"source\": \"../../src/agent/cli-fixtures/executors.firth\", \"cases\": [" ++ held ++ "]}")
   let large ← expectRun counter "test --trace 128 levels over a sequence" ["test", cases.toString, "--trace"] 69
   expectThat counter "test --trace 128 levels over a sequence: the answer is too large"
     ((large.stdout.splitOn "is larger than 67108864 bytes").length == 2) large.stdout
