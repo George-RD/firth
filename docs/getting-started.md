@@ -382,7 +382,9 @@ names a program other than `main`. A build never replaces a file that is not a
 built program. The file runs only on a `firth-vm` with the same image format and
 primitives; another one refuses it (65), and it must be built again from its
 source. Its code is not checked against source when it runs, so run one only if
-you trust who made it.
+you trust who made it. It holds the paths, from the source root, of files with
+words they do not export, so do not share one built with a `--root` above the
+project.
 
 A case gives a program its input and states everything it must leave:
 

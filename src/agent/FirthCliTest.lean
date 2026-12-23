@@ -1178,6 +1178,17 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
     ("for d in here 'some where/else'; do mkdir -p \"$2/$d\"; cp examples/io/line-count.firth \"$2/$d/\"; " ++
       build "\"$2/$d/line-count.firth\"" ++ "; done\n" ++
       "cmp \"$2/here/line-count.image\" \"$2/some where/else/line-count.image\" && ! grep -a -q -e line-count.firth -e decimal.firth -e \"$PWD\" -e \"$HOME\" -e 'some where' \"$2/here/line-count.image\"") 0 "" ""
+  -- An imported file's private words carry its path from the source root. So
+  -- the root makes a difference, and where the root is does not.
+  expect "build: the same bytes under one root in two places, and others under a root above"
+    ("for d in 'root one' root-two; do mkdir -p \"$2/$d/app\"; cp src/agent/cli-fixtures/private/*.firth \"$2/$d/app/\"; " ++
+      "printf 'import \"mid.firth\";\n: main ( w:World^linear -- w:World^linear status:Int ) mid drop 7;\n' > \"$2/$d/app/start.firth\"; " ++
+      build "\"$2/$d/app/start.firth\" --root \"$2/$d\" -o \"$2/$d/above.image\"" ++ "; " ++
+      build "\"$2/$d/app/start.firth\" -o \"$2/$d/own.image\"" ++ "; done\n" ++
+      "cmp \"$2/root one/above.image\" \"$2/root-two/above.image\" && cmp \"$2/root one/own.image\" \"$2/root-two/own.image\" || exit 1\n" ++
+      "cmp -s \"$2/root-two/above.image\" \"$2/root-two/own.image\" && exit 2\n" ++
+      "grep -a -q app \"$2/root-two/above.image\" && ! grep -a -q app \"$2/root-two/own.image\" || exit 3\n" ++
+      "\"$1\" run \"$2/root-two/above.image\"; test $? = 7 || exit 4; \"$1\" run \"$2/root-two/own.image\"") 7 "" ""
   -- What a build must not write over.
   let kept (file : String) := s!"firth: {scratch / file} is there and is not a built program, so build does not replace it; name another file with -o, or remove it\n" ++ usage
   for (name, made, file) in [

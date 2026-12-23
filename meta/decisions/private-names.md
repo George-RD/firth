@@ -14,10 +14,11 @@ Approved by the coordinator under the delegation in
 
 `dec.multi-file-imports` made a program one dictionary in which every key is
 the one its file gives it. Two files that define one key could not be in one
-program "even when neither exports it". So a program that imports
-`std:text.firth` and has a word `text.space-start` of its own was refused for a
-word of the library that it can neither see nor call, and a library could not
-gain a helper without the risk of breaking a program
+program "even when neither exports it". `std:text.firth`, on
+`claude/stdlib-data` and not merged when this was written, has a private word
+`text.space-start`. So a program that imports it and has a word of that name was
+refused for a word of the library that it can neither see nor call, and a
+library could not gain a helper without the risk of breaking a program
 (`todo.private-names-clash`). Private records, variants and the words these
 generate had the same problem.
 
@@ -44,7 +45,8 @@ path is written.
   of a primitive (`isDeclaredTypeName`). So no parser of keys changes, in Lean or
   in Rust.
 - It is made from the path that every request already has, relative to the
-  source root or to the library, so it holds nothing of the machine.
+  source root or to the library. So it holds nothing of the machine but what
+  the chosen root has below it.
 
 A type's operations and instances follow its name (`Pair..a.first`,
 `Seq(@Pair..a)`, `keep[@Pair..a]`). So two files that each have a private
@@ -133,9 +135,11 @@ about.
   more than about 60 bytes can be refused for its path. The report says that
   the path counts when the name it is about is a private one, and not when only
   an argument of the type is (`todo.type-size-private-argument`).
-- The bytes of an image (`firth build`) hold the marks, so they depend on the
-  paths of the program's files under its source root, and still on no path of
-  the machine.
+- An image (`firth build`) holds the marks, and so the paths of the program's
+  files under its source root, with `--root /` the absolute ones. The same
+  source gives the same bytes only under the same root, wherever that is.
+  `firth help` warns not to share an image built with a root above the project,
+  since it names the directories between.
 - Moving or renaming a library file changes the digests of its private words
   and their callers.
 - A library can add, rename and remove private words and types without

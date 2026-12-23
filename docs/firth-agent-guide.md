@@ -107,7 +107,7 @@ put a library's exported words in a `vocab` (export `util.twice`, then
 `use util;`) so that they stay distinct.
 
 A message names another file's private word or type with its file, as in
-`Pair@std:text.firth`. That is not a name to write in a program. The entry of a
+`Pair@lib/math.firth`. That is not a name to write in a program. The entry of a
 run or a case is written as in its source, private or not, when it is a word of
 the file that is run. `check --json` names words in the same way, as in
 `helper@lib/math.firth`. The answers of `firthElaborate` and `firthCompile`,

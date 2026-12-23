@@ -77,8 +77,12 @@ build   Checks and compiles a program once and writes it to one file, which
         `firth run <image>` runs without its source, and without checking or
         compiling again. <word> is `main` when --entry is left out, and must
         be a program (see run). Without -o the file is <name>.image beside
-        <name>.firth. It holds everything the program needs but the VM, and
-        no path of this machine; the same source gives the same bytes. It is
+        <name>.firth. It holds everything the program needs but the VM. The
+        same source under the same source root gives the same bytes. The file
+        holds the path from that root of each file with words it does not
+        export, unless that is the program's own file and exports nothing; so
+        before you share it, do not give a --root above the project, whose
+        directories' names would be in it (with --root /, the whole path). It is
         written whole or not at all, and -o never replaces a file that is not
         itself a built program (64), so never a source. A file put there
         during the build is kept too (69), except in the moment between the
