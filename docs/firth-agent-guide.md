@@ -81,7 +81,10 @@ transitive.
 A path that starts with `std:` names a file of the standard library, which comes
 with the toolchain: `import "std:decimal.firth";` works from any directory, with
 no option. These are all its types and words, with the row `ρ` left out of each
-effect. The comment above a word in its file says more.
+effect. The comment above a word in its file says more. `std:core.firth` also
+exports four stack shuffles and an example, which no program needs:
+`core.identity`, `core.duplicate-int`, `core.discard-int`, `core.exchange-int`
+and `core.example`.
 
 ```text
 \ ---- std:option.firth

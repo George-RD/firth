@@ -64,6 +64,8 @@ vocab map {
             [ n Node.key key before call [ n Node.right key before get-by ]
               [ n Node.value Option.some ] if ] if ] } };
 
+  \ Of two different keys that `before` calls equal, the first is kept, here and
+  \ in `update-by`: only the value changes.
   : put-by
     (forall ρ K V; ρ m:Map K V key:K value:V before:[ a:K b:K -- r:Bool ] -- ρ m:Map K V)
     locals { m key value before }
