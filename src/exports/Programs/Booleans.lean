@@ -140,7 +140,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "0eda9561a62692792f5aff3a1444b8ac678150e92c0f76ae437a5f726e12ce36"
 
 /-- The erased word type the image records for `all-from`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqBool^many,v1:Int^many--ρ,v0:Bool^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Bool)^many,v1:Int^many--ρ,v0:Bool^many)"
 
 end «all-from»
 
@@ -157,7 +157,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "c3d768c2a806d5b7e07576ae7fbb0567476a4943a80cabb132777155f410b139"
 
 /-- The erased word type the image records for `all`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqBool^many--ρ,v0:Bool^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Bool)^many--ρ,v0:Bool^many)"
 
 end «all»
 

@@ -42,7 +42,7 @@ open Lean
 open Firth.Compiler
 
 /-- The language `Gamma` version this adapter speaks. -/
-def gammaVersion : String := "0.14"
+def gammaVersion : String := "0.15"
 
 /-- The target contract version this adapter compiles to. -/
 def targetVersion : String := "0.1"
@@ -201,14 +201,14 @@ private structure RequestWord where
   program : Firth.Interpreter.Program
   spans : Option (List SpanTree)
 
-private def decodeCheckedWord (value : Json) : Except String RequestWord := do
+private def decodeCheckedWord (decls : Firth.Interpreter.Decls) (value : Json) : Except String RequestWord := do
   let values ← object "checked_word" value ["name", "checking_state", "proof_state", "program"]
     ["spans"]
   if (← reqStr "checked_word" "checking_state" values) != "checked" then
     err "checked_word: checking unavailable"
   if (← reqStr "checked_word" "proof_state" values) != "available" then
     err "checked_word: proof unavailable"
-  let program ← Firth.ReferenceRun.decodeProgram (← required "checked_word" "program" values)
+  let program ← Firth.ReferenceRun.decodeProgram decls (← required "checked_word" "program" values)
   let spans ← match field "spans" values with
     | none => pure none
     | some value =>
@@ -231,6 +231,8 @@ structure Request where
   entry : String
   words : List Lowering.CheckedWord
   spans : List (Option (List SpanTree))
+  /-- The types the program declares, in the order the request gives. -/
+  decls : Firth.Interpreter.Decls := []
   source : Option Firth.Agent.Elaborate.Request := none
 
 private def pairWords (words : List RequestWord) (types : List (String × WordType.Scheme)) :
@@ -252,7 +254,7 @@ names, the id and the versions. -/
 private def decodeEnvelope (value : Json) : Except String (List (String × Json) × String) := do
   let values ← object "request" value
     ["request_id", "checked_words", "erased_word_types", "gamma_version", "target_version"]
-    ["entry", "source"]
+    ["entry", "source", "types"]
   let requestId ← nonempty "request.request_id" =<< reqStr "request" "request_id" values
   if (← reqStr "request" "gamma_version" values) != gammaVersion then
     err "request: unsupported gamma version"
@@ -263,9 +265,10 @@ private def decodeEnvelope (value : Json) : Except String (List (String × Json)
 /-- Decodes a `firth.checked-kernel.v1` request. -/
 def decodeRequest (value : Json) : Except String Request := do
   let (values, requestId) ← decodeEnvelope value
+  let decls ← Firth.Agent.decodeTypesOf "request" (field "types" values)
   let rec decodeWords : List Json → Except String (List RequestWord)
     | [] => pure []
-    | item :: rest => do pure ((← decodeCheckedWord item) :: (← decodeWords rest))
+    | item :: rest => do pure ((← decodeCheckedWord decls item) :: (← decodeWords rest))
   let rec decodeTypes : List Json → Except String (List (String × WordType.Scheme))
     | [] => pure []
     | item :: rest => do pure ((← decodeErasedType item) :: (← decodeTypes rest))
@@ -299,7 +302,7 @@ def decodeRequest (value : Json) : Except String Request := do
           | none => pure []
           | some values => (← array "source.instances" values).mapM (str "source.instances")
         pure (some { requestId, sourcePath, sourceText, files, instances })
-  pure { requestId, entry, words := checked, spans, source }
+  pure { requestId, entry, words := checked, spans, decls, source }
 
 private def quote (value : String) : String := (Json.str value).compress
 
@@ -313,7 +316,7 @@ private def number (value : Nat) : String := toString value
 
 mutual
 
-  private partial def valueJson : Target.Value → String
+  private partial def valueJson (decls : Firth.Interpreter.Decls) : Target.Value → String
     | .int value =>
         obj [("kind", quote "int"), ("value", toString value)]
     | .bool value =>
@@ -321,26 +324,26 @@ mutual
     | .bytes value =>
         obj [("kind", quote "bytes"), ("value", quote (Digest.toHex value))]
     | .quotation code captures consumed =>
-        obj [("kind", quote "quotation"), ("code", codeJson code),
-             ("captures", arr (valuesJson captures)),
+        obj [("kind", quote "quotation"), ("code", codeJson decls code),
+             ("captures", arr (valuesJson decls captures)),
              ("consumed", arr (consumed.map (fun flag => if flag then "true" else "false")))]
     | .primitiveValue tag value =>
         obj [("kind", quote "primitive"), ("tag", number tag),
              ("bytes", quote (Digest.toHex value))]
     | .data literal =>
-        obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson literal).compress)]
+        obj [("kind", quote "literal"), ("literal", (Firth.Agent.literalJson decls literal).compress)]
     | .world _ => obj [("kind", quote "world")]
 
-  private partial def valuesJson : List Target.Value → List String
+  private partial def valuesJson (decls : Firth.Interpreter.Decls) : List Target.Value → List String
     | [] => []
-    | value :: rest => valueJson value :: valuesJson rest
+    | value :: rest => valueJson decls value :: valuesJson decls rest
 
-  private partial def instructionJson : Target.Instruction → String
-    | .pushLiteral value => obj [("op", quote "push-literal"), ("literal", valueJson value)]
+  private partial def instructionJson (decls : Firth.Interpreter.Decls) : Target.Instruction → String
+    | .pushLiteral value => obj [("op", quote "push-literal"), ("literal", valueJson decls value)]
     | .pushQuote code captures consumed =>
         obj [("op", quote "push-quote"),
-             ("quotation", obj [("kind", quote "quotation"), ("code", codeJson code),
-               ("captures", arr (valuesJson captures)),
+             ("quotation", obj [("kind", quote "quotation"), ("code", codeJson decls code),
+               ("captures", arr (valuesJson decls captures)),
                ("consumed", arr (consumed.map (fun flag => if flag then "true" else "false")))])]
     | .pushCapture index => obj [("op", quote "push-capture"), ("index", number index)]
     | .dup => obj [("op", quote "dup")]
@@ -356,19 +359,19 @@ mutual
     | .callWord name => obj [("op", quote "call-word"), ("name", quote name)]
     | .prim key => obj [("op", quote "prim"), ("primitive", quote key.render)]
 
-  private partial def instructionsJson : List Target.Instruction → List String
+  private partial def instructionsJson (decls : Firth.Interpreter.Decls) : List Target.Instruction → List String
     | [] => []
-    | instruction :: rest => instructionJson instruction :: instructionsJson rest
+    | instruction :: rest => instructionJson decls instruction :: instructionsJson decls rest
 
-  private partial def codeJson (code : List Target.Instruction) : String :=
-    arr (instructionsJson code)
+  private partial def codeJson (decls : Firth.Interpreter.Decls) (code : List Target.Instruction) : String :=
+    arr (instructionsJson decls code)
 
 end
 
-private def wordJson (word : Target.WordEntry) : String :=
+private def wordJson (decls : Firth.Interpreter.Decls) (word : Target.WordEntry) : String :=
   obj [("name", quote word.name),
        ("erased_word_type", quote word.erasedWordType),
-       ("code", codeJson word.code),
+       ("code", codeJson decls word.code),
        ("body_digest", quote (Digest.toHex (Target.bodyDigest word.code))),
        ("kernel_evidence_digest", quote (Digest.toHex word.kernelEvidenceDigest)),
        ("refinement_evidence_digest", quote (Digest.toHex word.refinementEvidenceDigest)),
@@ -440,13 +443,13 @@ private def verificationJson (source : Option Firth.Agent.Elaborate.Request)
     ("image_evidence", quote "legacy-content-identifiers-not-authenticated-proofs")]
 
 
-private def successJson (requestId : String) (entry : Target.WordEntry)
+private def successJson (requestId : String) (decls : Firth.Interpreter.Decls) (entry : Target.WordEntry)
     (sources : List (String × List SpanTree)) (words : List Target.WordEntry)
     (source : Option Firth.Agent.Elaborate.Request) (bound : SourceBinding) : String :=
   let program :=
-    obj [("format_version", number formatVersion),
-         ("entry", quote entry.name),
-         ("words", arr (words.map wordJson))]
+    obj ([("format_version", number formatVersion), ("entry", quote entry.name)] ++
+         (Firth.Agent.typesMember decls).map (fun (name, types) => (name, types.compress)) ++
+         [("words", arr (words.map (wordJson decls)))])
   let digests :=
     obj ((sources.zip words).map fun ((source, _), word) =>
       (source, quote (Digest.toHex (Target.bodyDigest word.code))))
@@ -490,10 +493,14 @@ private def verifySource (request : Request) : Except String (List (List SpanTre
         err "source: elaboration failed; no source-bound artefact may be compiled"
       let checked ← required "source elaboration" "checked_words" values
       let types ← required "source elaboration" "erased_word_types" values
-      let expected ← decodeRequest (← Json.parse (obj [
+      let expected ← decodeRequest (← Json.parse (obj ((match field "types" values with
+          | some types => [("types", types.compress)]
+          | none => []) ++ [
         ("request_id", quote request.requestId), ("entry", quote request.entry),
         ("checked_words", checked.compress), ("erased_word_types", types.compress),
-        ("gamma_version", quote gammaVersion), ("target_version", quote targetVersion)]))
+        ("gamma_version", quote gammaVersion), ("target_version", quote targetVersion)])))
+      if expected.decls.sorted != request.decls.sorted then
+        err "source: declared types mismatch"
       if expected.words.length != request.words.length then
         err "source: checked dictionary mismatch"
       let mut spans : List (List SpanTree) := []
@@ -542,7 +549,7 @@ requests must select it explicitly. A single-word request may omit it for
 backwards compatibility because its entry is unambiguous. -/
 def compileRequest (request : Request) : Except String String := do
   let (spans, bound) ← verifySource request
-  match Lowering.compileWords request.words with
+  match Lowering.compileWords request.words request.decls with
   | .error error => pure (failureJson request.requestId error)
   | .ok entries =>
       if entries.length != request.words.length then
@@ -555,9 +562,9 @@ def compileRequest (request : Request) : Except String String := do
         | some (_, entry) =>
             -- A bound on the whole program names the entry, having no one
             -- word to name.
-            if let some detail := Target.imageViolation entries then
+            if let some detail := Target.imageViolation entries request.decls then
               return failureJson request.requestId (.targetBoundExceeded request.entry detail)
-            pure (successJson request.requestId entry
+            pure (successJson request.requestId request.decls.sorted entry
               ((request.words.map (·.name)).zip spans) entries request.source bound)
 
 private def validateJsonMembers (input : String) : Except String Unit :=
@@ -570,17 +577,23 @@ private def validateJsonMembers (input : String) : Except String Unit :=
 or as the element type of a literal, that nests too deep for the VM to read. No
 reader takes such a spelling, so it is looked for before the program is decoded:
 otherwise the report would be of an unknown primitive or a malformed literal. -/
-private partial def tooDeepType? : Json → Option String
-  | .arr items => items.findSome? tooDeepType?
-  | .obj members =>
-      let named (member kind : String) (tooDeep : String → Bool) : Option String :=
-        match members.get? member, members.get? kind with
-        | some (.str _), some (.str spelling) => if tooDeep spelling then some spelling else none
-        | _, _ => none
-      let here := if members.get? "kind" == some (.str "prim") then named "kind" "name" Firth.Interpreter.PrimKey.tooDeep
-        else named "type" "element" Firth.Interpreter.DataType.tooDeep
-      here.or (members.foldl (fun found _ value => found.or (tooDeepType? value)) none)
-  | _ => none
+private partial def tooDeepType? (json : Json) : Option String :=
+  let member (json : Json) (name : String) : Option Json := (json.getObjVal? name).toOption
+  let spelled (json : Json) (name : String) (tooDeep : String → Bool) : Option String := do
+    let .str spelling ← member json name | none
+    if tooDeep spelling then some spelling else none
+  let nested := Firth.Interpreter.DataType.tooDeep
+  -- The type a literal states. What it holds is data, and may say anything.
+  let literal (json : Json) := (spelled json "element" nested).or (spelled json "name" (nested s!"@{·}"))
+  match json with
+  | .arr atoms => atoms.findSome? tooDeepType?
+  | json => match member json "kind" with
+    | some (.str "prim") => spelled json "name" Firth.Interpreter.PrimKey.tooDeep
+    | some (.str "lit") => (member json "value").bind literal
+    | some (.str "literal") => (member json "literal").bind literal
+    | some (.str "push") => (member json "value").bind tooDeepType?
+    | some (.str "quotation") => (member json "body").bind tooDeepType?
+    | _ => none
 
 /-- `firth.compile.type-too-deep` for a request whose envelope is right, with
 the word that holds the type. -/

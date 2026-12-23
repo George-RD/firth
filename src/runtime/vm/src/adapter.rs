@@ -17,7 +17,7 @@
 
 /// The language-level `Gamma` version this adapter speaks, matching the
 /// reference-run adapter's `gamma_version` check.
-pub const ADAPTER_GAMMA_VERSION: &str = "0.14";
+pub const ADAPTER_GAMMA_VERSION: &str = "0.15";
 
 /// Why a request was refused before any execution happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,13 +180,16 @@ fn render_hex(bytes: &[u8]) -> String {
     rendered
 }
 
-// The adapter functions below recurse over the parsed document. That recursion
-// is bounded by the transport's `MAX_TRANSPORT_NESTING`, which admits every
-// structure the sealed-image decoder admits (`MAX_NESTING`), so the adapter
-// does not count levels a second time in a different unit. Past that depth
-// either bound refuses; which one reports it depends on the operands carried.
+// The adapter functions below recurse over the quotations of the parsed
+// document, and each is given how many contain it. The sealed-image decoder
+// admits `MAX_NESTING` and refuses one more; the adapter stops past that.
 
-fn adapter_operand_value(value: &Json, context: &str) -> Result<Value, AdapterError> {
+fn adapter_operand_value(
+    value: &Json,
+    types: &Declarations,
+    context: &str,
+    depth: usize,
+) -> Result<Value, AdapterError> {
     let kind = string(member(value, context, "kind")?, context)?;
     match kind.as_str() {
         "int" => {
@@ -216,10 +219,12 @@ fn adapter_operand_value(value: &Json, context: &str) -> Result<Value, AdapterEr
             let text = string(member(value, context, "value")?, context)?;
             Ok(Value::Bytes(adapter_hex(&text, context)?))
         }
-        "quotation" => Ok(Value::Quotation(adapter_quotation(value, context)?)),
+        "quotation" => Ok(Value::Quotation(adapter_quotation(
+            value, types, context, depth,
+        )?)),
         "literal" => {
             object(value, context, &["kind", "literal"])?;
-            match adapter_literal(member(value, context, "literal")?, context)? {
+            match adapter_literal(member(value, context, "literal")?, types, context)? {
                 Value::Int(_) | Value::Bool(_) => Err(AdapterError::field(
                     "invalid-request",
                     context,
@@ -249,7 +254,12 @@ fn adapter_operand_value(value: &Json, context: &str) -> Result<Value, AdapterEr
 /// operand path alike: the same envelope, the same `kind`, and the same
 /// refusal of a capture already marked consumed, which no static quotation can
 /// carry because only an executing frame consumes a slot.
-fn adapter_quotation(value: &Json, context: &str) -> Result<Quotation, AdapterError> {
+fn adapter_quotation(
+    value: &Json,
+    types: &Declarations,
+    context: &str,
+    depth: usize,
+) -> Result<Quotation, AdapterError> {
     object(value, context, &["kind", "code", "captures", "consumed"])?;
     if string(member(value, context, "kind")?, context)? != "quotation" {
         return Err(AdapterError::field(
@@ -258,10 +268,18 @@ fn adapter_quotation(value: &Json, context: &str) -> Result<Quotation, AdapterEr
             "expected a quotation",
         ));
     }
-    let code = adapter_code(member(value, context, "code")?, context)?;
+    if depth > MAX_NESTING {
+        return Err(AdapterError::field(
+            "depth-limit",
+            context,
+            "quotations nest too deep",
+        ));
+    }
+    let depth = depth + 1;
+    let code = adapter_code(member(value, context, "code")?, types, context, depth)?;
     let mut captures = Vec::new();
     for capture in array(member(value, context, "captures")?, context)? {
-        captures.push(adapter_operand_value(capture, context)?);
+        captures.push(adapter_operand_value(capture, types, context, depth)?);
     }
     let mut consumed = Vec::new();
     for flag in array(member(value, context, "consumed")?, context)? {
@@ -299,15 +317,25 @@ fn adapter_quotation(value: &Json, context: &str) -> Result<Quotation, AdapterEr
     })
 }
 
-fn adapter_code(value: &Json, context: &str) -> Result<Vec<Instruction>, AdapterError> {
+fn adapter_code(
+    value: &Json,
+    types: &Declarations,
+    context: &str,
+    depth: usize,
+) -> Result<Vec<Instruction>, AdapterError> {
     let mut code = Vec::new();
     for item in array(value, context)? {
-        code.push(adapter_instruction(item, context)?);
+        code.push(adapter_instruction(item, types, context, depth)?);
     }
     Ok(code)
 }
 
-fn adapter_instruction(value: &Json, context: &str) -> Result<Instruction, AdapterError> {
+fn adapter_instruction(
+    value: &Json,
+    types: &Declarations,
+    context: &str,
+    depth: usize,
+) -> Result<Instruction, AdapterError> {
     let op = string(member(value, context, "op")?, context)?;
     let (op, operand) = match op.as_str() {
         "push-literal" => {
@@ -316,7 +344,9 @@ fn adapter_instruction(value: &Json, context: &str) -> Result<Instruction, Adapt
                 Op::PushLiteral,
                 Some(Operand::Literal(adapter_operand_value(
                     member(value, context, "literal")?,
+                    types,
                     context,
+                    depth,
                 )?)),
             )
         }
@@ -326,7 +356,9 @@ fn adapter_instruction(value: &Json, context: &str) -> Result<Instruction, Adapt
                 Op::PushQuote,
                 Some(Operand::Quote(adapter_quotation(
                     member(value, context, "quotation")?,
+                    types,
                     context,
+                    depth,
                 )?)),
             )
         }
@@ -397,7 +429,11 @@ fn adapter_instruction(value: &Json, context: &str) -> Result<Instruction, Adapt
     Ok(Instruction { op, operand })
 }
 
-fn adapter_word_entry(value: &Json, context: &str) -> Result<WordEntry, AdapterError> {
+fn adapter_word_entry(
+    value: &Json,
+    types: &Declarations,
+    context: &str,
+) -> Result<WordEntry, AdapterError> {
     object(
         value,
         context,
@@ -414,7 +450,7 @@ fn adapter_word_entry(value: &Json, context: &str) -> Result<WordEntry, AdapterE
     Ok(WordEntry {
         name: nonempty_string(member(value, context, "name")?, context)?,
         erased_word_type: nonempty_string(member(value, context, "erased_word_type")?, context)?,
-        code: adapter_code(member(value, context, "code")?, context)?,
+        code: adapter_code(member(value, context, "code")?, types, context, 0)?,
         body_digest: adapter_hex(
             &string(member(value, context, "body_digest")?, context)?,
             context,

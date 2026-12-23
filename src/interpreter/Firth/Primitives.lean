@@ -3,7 +3,8 @@ import Firth.Interpreter
 /-!
 The primitives of `Γ`, by key.
 
-`standardGamma` is the one registry: the reference runner executes under it,
+`standardGamma` is the one registry, a function of the types a program
+declares: the reference runner executes under it,
 every recorded contract is stated under it, the elaborator reads signatures
 from it and the Lean target semantics runs the same functions. Its integers
 are the VM's (`dec.int64-arithmetic`): a primitive whose result would leave
@@ -304,6 +305,66 @@ def eqPrim (type : DataType) : DataPrim where
         else none
     | _ => none
 
+/-! ## Declared types
+
+The four operations on a value of a declared type (`dec.declared-data`). -/
+
+/-- `x₀ … xₖ prim node.make[N,c]`: the value of case `c` of `N` whose fields are
+the arguments in the order declared, so the last is on top. `types` are the
+types of the fields. -/
+def makePrim (type : String) (case : Nat) (types : List DataType) : DataPrim where
+  inputs := types.reverse
+  outputs := [.named type]
+  eval arguments :=
+    if arguments.map Literal.dataType = types.reverse then
+      some [.node type case arguments.reverse]
+    else none
+
+/-- `v prim node.case[N]`: the index of the case of `v`, from 0 in the order
+declared. It does not branch: the kernel's one branch is `if`, and a program
+compares the index and uses it. -/
+def casePrim (type : String) : DataPrim where
+  inputs := [.named type]
+  outputs := [.int]
+  eval
+    | [.node name case _] => if name = type then some [.int case] else none
+    | _ => none
+
+/-- `v prim node.get[N,c,i]`: field `i` of `v`, of type `result`. It faults if `v` is of another
+case than `c`, so it cannot if `N` has one case. -/
+def getPrim (type : String) (case field : Nat) (result : DataType) (cases : Nat) : DataPrim where
+  inputs := [.named type]
+  outputs := [result]
+  eval
+    | [.node name actual fields] =>
+        if name = type ∧ actual = case then fields[field]?.map fun value => [value] else none
+    | _ => none
+  faults := decide (1 < cases)
+
+/-- `v x prim node.put[N,c,i]`: `v` with field `i` replaced by `x`, of type `value`. It faults as
+`node.get` does. -/
+def putPrim (type : String) (case field : Nat) (value : DataType) (cases : Nat) : DataPrim where
+  inputs := [value, .named type]
+  outputs := [.named type]
+  eval
+    | [new, .node name actual fields] =>
+        if name = type ∧ actual = case ∧ new.dataType = value ∧ field < fields.length then
+          some [.node type case (fields.set field new)]
+        else none
+    | _ => none
+  faults := decide (1 < cases)
+
+/-- The operation a key names, if the type is declared and has the case and
+the field. -/
+def nodePrim (decls : Decls) (op : NodeOp) (type : String) (case : Nat) : Option DataPrim :=
+  (decls.fields? type case).bind fun types =>
+    match op with
+    | .make => some (makePrim type case types)
+    | .get field =>
+        types[field]?.map fun result => getPrim type case field result (decls.caseCount type)
+    | .put field =>
+        types[field]?.map fun value => putPrim type case field value (decls.caseCount type)
+
 /-! ## The outside world
 
 The I/O primitives (`dec.real-software-direction` section 4). Each gives the
@@ -372,25 +433,30 @@ def ioPrim : IoOp → IoPrim
 
 /-! ## The registry -/
 
-/-- The data primitives of `Γ`, by key. The sequence operations and `eq` are
-families, with a primitive at every type that names only declared types. -/
-def dataPrim : PrimKey → Option DataPrim
+/-- The data primitives of `Γ` over the declared types of a program, by key.
+The sequence operations and `eq` are families, with a primitive at every type
+that names only declared types. -/
+def dataPrim (decls : Decls) : PrimKey → Option DataPrim
   | .int op => some (intPrim op)
   | .cmp op => some (cmpPrim op)
   | .bool op => some (boolPrim op)
-  | .eq type => if type.declared then some (eqPrim type) else none
-  | .seq op element => if element.declared then some (seqPrim element op) else none
+  | .eq type => if type.declared decls then some (eqPrim type) else none
+  | .seq op element => if element.declared decls then some (seqPrim element op) else none
   | .text op => some (textPrim op)
-  | _ => none
+  | .node op type case => nodePrim decls op type case
+  | .caseOf type => if (DataType.named type).declared decls then some (casePrim type) else none
+  | .io _ | .named _ => none
 
-def standardPrimitive : PrimKey → Option PrimitiveSpec
+def standardPrimitive (decls : Decls) : PrimKey → Option PrimitiveSpec
   | .io op => some (ioPrim op).toSpec
-  | key => (dataPrim key).map DataPrim.toSpec
+  | key => (dataPrim decls key).map DataPrim.toSpec
 
-/-- The reference `Γ`. A literal has a type only if it is well typed inside. -/
-def standardGamma : Gamma where
-  literalType literal := if literal.wellTyped then some (.data literal.dataType) else none
-  primitive := standardPrimitive
+/-- The reference `Γ` of a program with these declarations. A literal has a
+type only if it is well typed inside. -/
+def standardGamma (decls : Decls) : Gamma where
+  literalType literal :=
+    if literal.wellTyped decls then some (.data literal.dataType) else none
+  primitive := standardPrimitive decls
 
 /-! ## Source names -/
 
@@ -432,7 +498,7 @@ def PrimKey.surfaceName (key : PrimKey) : String :=
 
 /- Each name and each key is in the table once, and `Γ` has every key. -/
 #guard surfacePrimitives.all fun (name, key) =>
-  PrimKey.ofSurface name == key && key.surfaceName == name && (standardGamma.primitive key).isSome
+  PrimKey.ofSurface name == key && key.surfaceName == name && ((standardGamma []).primitive key).isSome
 
 end Firth.Interpreter
 
@@ -440,7 +506,8 @@ namespace Firth.Logic
 
 export Firth.Interpreter (InInt64)
 
-/-- The name the recorded contracts give the registry (`src/proofs`). -/
-abbrev int64Gamma : Firth.Interpreter.Gamma := Firth.Interpreter.standardGamma
+/-- The name the recorded contracts give the registry (`src/proofs`): that of a
+program that declares no type. -/
+abbrev int64Gamma : Firth.Interpreter.Gamma := Firth.Interpreter.standardGamma []
 
 end Firth.Logic

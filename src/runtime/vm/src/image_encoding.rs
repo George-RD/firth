@@ -3,6 +3,7 @@ pub fn encode_image(image: &Image) -> Vec<u8> {
     put_unsigned(&mut bytes, u64::from(image.format_version));
     put_unsigned(&mut bytes, image.image_version);
     put_unsigned(&mut bytes, image.gamma_version);
+    image.types.encode(&mut bytes);
     put_unsigned(&mut bytes, image.words.len() as u64);
     for word in &image.words {
         put_string(&mut bytes, &word.name);
@@ -36,13 +37,23 @@ pub fn evidence_digest(payload: &[u8]) -> Vec<u8> {
 /// Seals a word vector into an image at `image_version`: the dictionary is
 /// sorted by canonical name bytes and both identity digests are computed, so
 /// the result survives `decode(&encode_image(..))` unchanged.
-pub fn seal_image(image_version: u64, mut words: Vec<WordEntry>) -> Image {
+pub fn seal_image(image_version: u64, words: Vec<WordEntry>) -> Image {
+    seal_image_with_types(image_version, Declarations::default(), words)
+}
+
+/// `seal_image` for a program that declares types.
+pub fn seal_image_with_types(
+    image_version: u64,
+    types: Declarations,
+    mut words: Vec<WordEntry>,
+) -> Image {
     words.sort_by(|left, right| left.name.as_bytes().cmp(right.name.as_bytes()));
     let dictionary_digest = sha256(&canonical_dictionary(&words)).to_vec();
     let image_digest = sha256(&canonical_image_identity(
         FORMAT_VERSION,
         image_version,
         GAMMA_VERSION,
+        &types,
         &dictionary_digest,
     ))
     .to_vec();
@@ -50,6 +61,7 @@ pub fn seal_image(image_version: u64, mut words: Vec<WordEntry>) -> Image {
         format_version: FORMAT_VERSION,
         image_version,
         gamma_version: GAMMA_VERSION,
+        types,
         words,
         dictionary_digest,
         image_digest,

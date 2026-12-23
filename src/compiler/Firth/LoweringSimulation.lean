@@ -79,31 +79,33 @@ namespace Firth.Compiler.LoweringCorrect
 open Firth.Compiler Firth.Compiler.Lowering Firth.Compiler.TargetSemantics
 open Firth.Interpreter (Config)
 
+variable {T : Firth.Interpreter.Decls}
+
 /-- A frame as the lowering's code leaves it: its code stands for `p`, its
 capture slots hold no linear value and none is consumed, and a transfer from
 its last instruction may replace it. -/
-structure FrameOk (W : Bool) (M : List (String × String)) (f : Frame) (p : SProgram) : Prop where
-  code : CodeRel W M f.captures f.code p
+structure FrameOk (T : Firth.Interpreter.Decls) (W : Bool) (M : List (String × String)) (f : Frame) (p : SProgram) : Prop where
+  code : CodeRel T W M f.captures f.code p
   consumed : f.consumed = fresh f.captures
   many : linearValues f.captures = false
   tail : f.allowTail = true
 
 /-- What a frame's exit adds to the program after its code: nothing, or the
 value a `DIP` restores. -/
-inductive ExitRel (W : Bool) (M : List (String × String)) : Exit → SProgram → SProgram → Prop
-  | halt {q} : ExitRel W M .halt q q
-  | plain {q} : ExitRel W M .plain q q
-  | checked {q} : ExitRel W M .checked q q
-  | dip {q v saved} : ValRel W M v saved → ExitRel W M (.dip saved) q (.cons (.push v) q)
+inductive ExitRel (T : Firth.Interpreter.Decls) (W : Bool) (M : List (String × String)) : Exit → SProgram → SProgram → Prop
+  | halt {q} : ExitRel T W M .halt q q
+  | plain {q} : ExitRel T W M .plain q q
+  | checked {q} : ExitRel T W M .checked q q
+  | dip {q v saved} : ValRel T W M v saved → ExitRel T W M (.dip saved) q (.cons (.push v) q)
 
-inductive FramesRel (W : Bool) (M : List (String × String)) : List Frame → SProgram → Prop
-  | nil : FramesRel W M [] .empty
-  | cons {f callers p q q'} : FrameOk W M f p → ExitRel W M f.exit q q' → FramesRel W M callers q →
-      FramesRel W M (f :: callers) (p.append q')
+inductive FramesRel (T : Firth.Interpreter.Decls) (W : Bool) (M : List (String × String)) : List Frame → SProgram → Prop
+  | nil : FramesRel T W M [] .empty
+  | cons {f callers p q q'} : FrameOk T W M f p → ExitRel T W M f.exit q q' → FramesRel T W M callers q →
+      FramesRel T W M (f :: callers) (p.append q')
 
 /-! ## Small facts -/
 
-theorem CodeRel.nil_inv {W M caps p} (h : CodeRel W M caps [] p) : p = .empty := by
+theorem CodeRel.nil_inv {W M caps p} (h : CodeRel T W M caps [] p) : p = .empty := by
   cases h; rfl
 
 theorem fresh_length (caps : List TValue) : (fresh caps).length = caps.length := by
@@ -129,8 +131,8 @@ theorem program_cons_append (a : Firth.Interpreter.Atom) (p q : SProgram) :
 section Simulation
 variable {D : Firth.Interpreter.Dictionary}
 
-local notation "Reach" => Firth.Logic.Reaches Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts
-local notation "istep" => Firth.Interpreter.step Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts
+local notation "Reach" => Firth.Logic.Reaches (Firth.Interpreter.standardGamma T) D Firth.Interpreter.defaultCosts
+local notation "istep" => Firth.Interpreter.step (Firth.Interpreter.standardGamma T) D Firth.Interpreter.defaultCosts
 
 theorem istep_push (v : SValue) (S : List SValue) (q : SProgram) :
     istep ⟨S, .cons (.push v) q⟩ = .stepped ⟨v :: S, q⟩ 0 := rfl
@@ -138,10 +140,10 @@ theorem istep_push (v : SValue) (S : List SValue) (q : SProgram) :
 /-- Ending finished frames is a run of zero-cost interpreter steps: none for a
 plain return, one administrative `push` for each `DIP` restore. It never
 faults on related frames, which owe no capture. -/
-theorem unwind_sim {W M} {frames : List Frame} {P : SProgram} (hF : FramesRel W M frames P) :
-    ∀ {s : List TValue} {S : List SValue}, ListRel (ValRel W M) S s →
+theorem unwind_sim {W M} {frames : List Frame} {P : SProgram} (hF : FramesRel T W M frames P) :
+    ∀ {s : List TValue} {S : List SValue}, ListRel (ValRel T W M) S s →
       ∃ s' frames' S' P' n, unwind s frames = .ok (s', frames') ∧
-        Reach ⟨S, P⟩ ⟨S', P'⟩ n 0 ∧ ListRel (ValRel W M) S' s' ∧ FramesRel W M frames' P' ∧
+        Reach ⟨S, P⟩ ⟨S', P'⟩ n 0 ∧ ListRel (ValRel T W M) S' s' ∧ FramesRel T W M frames' P' ∧
         ∀ f rest, frames' = f :: rest → f.code ≠ [] := by
   induction hF with
   | nil =>
@@ -175,16 +177,16 @@ theorem unwind_sim {W M} {frames : List Frame} {P : SProgram} (hF : FramesRel W 
           intro g r h; cases h; simp
 
 /-- The interpreter cannot step. -/
-def Stuck (D : Firth.Interpreter.Dictionary) (cfg : Config) : Prop :=
-  ∃ c, Firth.Interpreter.step Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts cfg = .stuck c
+def Stuck (T : Firth.Interpreter.Decls) (D : Firth.Interpreter.Dictionary) (cfg : Config) : Prop :=
+  ∃ c, Firth.Interpreter.step (Firth.Interpreter.standardGamma T) D Firth.Interpreter.defaultCosts cfg = .stuck c
 
 /-- The image publishes, under each name the map gives a source word, code that
 stands for that word's body. No body holds a `World`, so the relation without
 one says this (`CodeRel.cast`). -/
-def ImageRel (M : List (String × String)) (D : Firth.Interpreter.Dictionary)
+def ImageRel (T : Firth.Interpreter.Decls) (M : List (String × String)) (D : Firth.Interpreter.Dictionary)
     (image : List Target.WordEntry) : Prop :=
   ∀ name entry, M.find? (fun e => e.1 == name) = some entry →
-    ∃ e w, D name = some e ∧ image.find? (·.name == entry.2) = some w ∧ CodeRel false M [] w.code e.body
+    ∃ e w, D name = some e ∧ image.find? (·.name == entry.2) = some w ∧ CodeRel T false M [] w.code e.body
 
 /-- The interpreter is about to copy or discard a `World`, which its rules
 allow and the target refuses with a `resource-fault`. No typed program does
@@ -203,24 +205,24 @@ def WorldCaptureAt (cfg : Config) : Prop :=
 
 /-- Why the target refuses to go on from `cfg`: the interpreter is stuck there
 too, or, if a `World` may be related, is about to copy or discard one. -/
-def Refused (W : Bool) (D : Firth.Interpreter.Dictionary) (cfg : Config) : Prop :=
-  Stuck D cfg ∨ W = true ∧ WorldCopyAt cfg
+def Refused (T : Firth.Interpreter.Decls) (W : Bool) (D : Firth.Interpreter.Dictionary) (cfg : Config) : Prop :=
+  Stuck T D cfg ∨ W = true ∧ WorldCopyAt cfg
 
 /-- The interpreter's run from `cfg` comes to a point where it quotes a
 `World`, which is where the simulation ends. -/
-def Escapes (W : Bool) (D : Firth.Interpreter.Dictionary) (cfg : Config) : Prop :=
+def Escapes (T : Firth.Interpreter.Decls) (W : Bool) (D : Firth.Interpreter.Dictionary) (cfg : Config) : Prop :=
   W = true ∧ ∃ cfg' n k,
-    Firth.Logic.Reaches Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts cfg cfg' n k ∧
+    Firth.Logic.Reaches (Firth.Interpreter.standardGamma T) D Firth.Interpreter.defaultCosts cfg cfg' n k ∧
       WorldCaptureAt cfg'
 
 /-- What one validated, charged instruction does, against the interpreter
 configuration `cfg` its frame stands for. -/
-def InstrOk (W : Bool) (M : List (String × String)) (D : Firth.Interpreter.Dictionary) (cfg : Config)
+def InstrOk (T : Firth.Interpreter.Decls) (W : Bool) (M : List (String × String)) (D : Firth.Interpreter.Dictionary) (cfg : Config)
     (cost : Cost) : Effect → Prop
   | .ok stack frames cost' => ∃ S' P' n k,
-      Firth.Logic.Reaches Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts cfg ⟨S', P'⟩ (n + 1) k ∧
-      cost'.kernel = cost.kernel + k ∧ ListRel (ValRel W M) S' stack ∧ FramesRel W M frames P'
-  | .fault trap _ _ _ => trap = .callDepthExceeded ∨ Stuck D cfg
+      Firth.Logic.Reaches (Firth.Interpreter.standardGamma T) D Firth.Interpreter.defaultCosts cfg ⟨S', P'⟩ (n + 1) k ∧
+      cost'.kernel = cost.kernel + k ∧ ListRel (ValRel T W M) S' stack ∧ FramesRel T W M frames P'
+  | .fault trap _ _ _ => trap = .callDepthExceeded ∨ Stuck T D cfg
 
 theorem listRel_length {α β} {R : α → β → Prop} : ∀ {a b}, ListRel R a b → a.length = b.length
   | _, _, .nil => rfl
@@ -232,14 +234,14 @@ theorem listRel_getElem? {α β} {R : α → β → Prop} : ∀ {a b}, ListRel R
   | _, _, .cons h _, 0 => .inr ⟨_, _, rfl, rfl, h⟩
   | _, _, .cons _ t, n + 1 => by simpa using listRel_getElem? t n
 
-theorem ValRel.usage {W M v t} (h : ValRel W M v t) (hl : linearValue t = false) :
+theorem ValRel.usage {W M v t} (h : ValRel T W M v t) (hl : linearValue t = false) :
     Firth.Interpreter.quotationUsage v = .many := by
   cases h with
   | world => simp [linearValue] at hl
   | _ => rfl
 
 theorem CodeRel.usage {W M caps} (hl : linearValues caps = false) :
-    ∀ {c p}, CodeRel W M caps c p → Firth.Interpreter.programUsage p = .many
+    ∀ {c p}, CodeRel T W M caps c p → Firth.Interpreter.programUsage p = .many
   | _, _, .nil => rfl
   | _, _, .lit _ h => by simp [Firth.Interpreter.programUsage, Firth.Interpreter.atomUsage, h.usage hl,
       Firth.Interpreter.usageMeet]
@@ -258,24 +260,24 @@ theorem CodeRel.usage {W M caps} (hl : linearValues caps = false) :
 theorem reach1 {a b : Config} {k : Nat} (h : istep a = .stepped b k) : Reach a b 1 k := by
   simpa using Firth.Logic.Reaches.head h (Firth.Logic.Reaches.refl b)
 
-theorem isLiteral_of {W M l v} (h : ValRel W M (.literal l) v) : isLiteral v = true := by
+theorem isLiteral_of {W M l v} (h : ValRel T W M (.literal l) v) : isLiteral T v = true := by
   cases h with
   | int h => exact h
   | bool => rfl
   | data boxed typed range =>
-      have typed : l.wellTyped = true := typed
+      have typed : l.wellTyped T = true := typed
       have range : l.inRange = true := range
       simp [isLiteral, boxed, typed, range]
 
-theorem stuck_self {cfg : Config} (h : istep cfg = .stuck cfg) : Stuck D cfg := ⟨cfg, h⟩
+theorem stuck_self {cfg : Config} (h : istep cfg = .stuck cfg) : Stuck T D cfg := ⟨cfg, h⟩
 
-theorem refused_self {W : Bool} {cfg : Config} (h : istep cfg = .stuck cfg) : Refused W D cfg :=
+theorem refused_self {W : Bool} {cfg : Config} (h : istep cfg = .stuck cfg) : Refused T W D cfg :=
   .inl (stuck_self h)
 
-theorem listRel_rollOut {W M} : ∀ {S : List SValue} {s : List TValue}, ListRel (ValRel W M) S s → ∀ n : Nat,
+theorem listRel_rollOut {W M} : ∀ {S : List SValue} {s : List TValue}, ListRel (ValRel T W M) S s → ∀ n : Nat,
     (Firth.Interpreter.rollOut S n = none ∧ TargetSemantics.rollOut s n = none) ∨
     ∃ x y S' s', Firth.Interpreter.rollOut S n = some (x, S') ∧ TargetSemantics.rollOut s n = some (y, s') ∧
-      ValRel W M x y ∧ ListRel (ValRel W M) S' s'
+      ValRel T W M x y ∧ ListRel (ValRel T W M) S' s'
   | _, _, .nil, _ => .inl ⟨rfl, rfl⟩
   | _, _, .cons h t, 0 => .inr ⟨_, _, _, _, rfl, rfl, h, t⟩
   | _, _, .cons h t, n + 1 => by
@@ -291,39 +293,39 @@ theorem rollOut_none_iff : ∀ (s : List TValue) (n : Nat), TargetSemantics.roll
 
 theorem istep_prim (name : Firth.Interpreter.PrimKey) (S : List SValue) (P : SProgram) :
     istep ⟨S, .cons (.prim name) P⟩ =
-      match sprim name S with
+      match sprim T name S with
       | some r => .stepped ⟨r, P⟩ 1
       | none => .stuck ⟨S, .cons (.prim name) P⟩ := by
   simp only [Firth.Interpreter.step, sprim]
-  cases Firth.Logic.int64Gamma.primitive name with
+  cases (Firth.Interpreter.standardGamma T).primitive name with
   | none => rfl
   | some spec =>
       simp only [Option.bind_some]
       cases spec.delta S <;> rfl
 
 theorem validate_prim (k : Firth.Interpreter.PrimKey) (s : List TValue) (caps : List TValue) (cons : List Bool) :
-    validate (.prim k) s caps cons = validate (.prim k) s [] [] := rfl
+    validate T (.prim k) s caps cons = validate T (.prim k) s [] [] := rfl
 
-theorem tprim_of_validate {k : Firth.Interpreter.PrimKey} {s : List TValue} (h : validate (.prim k) s [] [] = none) :
-    tprim k s = primitiveDelta k s := by simp [tprim, h]
+theorem tprim_of_validate {k : Firth.Interpreter.PrimKey} {s : List TValue} (h : validate T (.prim k) s [] [] = none) :
+    tprim T k s = primitiveDelta T k s := by simp [tprim, h]
 
-theorem instr_sim {W M image} (hI : ImageRel M D image) {f : Frame} {callers : List Frame}
+theorem instr_sim {W M image} (hI : ImageRel T M D image) {f : Frame} {callers : List Frame}
     {i : Target.Instruction} {rest : TCode} {P0 q q' : SProgram} {S : List SValue} {s : List TValue}
     {c : Cost}
-    (hcode : CodeRel W M f.captures (i :: rest) P0) (hcons : f.consumed = fresh f.captures)
+    (hcode : CodeRel T W M f.captures (i :: rest) P0) (hcons : f.consumed = fresh f.captures)
     (hmany : linearValues f.captures = false) (htail : f.allowTail = true)
-    (he : ExitRel W M f.exit q q') (hc : FramesRel W M callers q) (hS : ListRel (ValRel W M) S s) :
-    (∀ t, validate i s f.captures f.consumed = some t → Refused W D ⟨S, P0.append q'⟩) ∧
-    (validate i s f.captures f.consumed = none →
-      InstrOk W M D ⟨S, P0.append q'⟩ c (exec image f callers i rest s (charge c i)) ∨
+    (he : ExitRel T W M f.exit q q') (hc : FramesRel T W M callers q) (hS : ListRel (ValRel T W M) S s) :
+    (∀ t, validate T i s f.captures f.consumed = some t → Refused T W D ⟨S, P0.append q'⟩) ∧
+    (validate T i s f.captures f.consumed = none →
+      InstrOk T W M D ⟨S, P0.append q'⟩ c (exec T image f callers i rest s (charge c i)) ∨
         W = true ∧ WorldCaptureAt ⟨S, P0.append q'⟩) := by
-  have here : ∀ {pr}, CodeRel W M f.captures rest pr →
-      FramesRel W M ({ f with code := rest } :: callers) (pr.append q') :=
+  have here : ∀ {pr}, CodeRel T W M f.captures rest pr →
+      FramesRel T W M ({ f with code := rest } :: callers) (pr.append q') :=
     fun h => .cons (f := { f with code := rest }) ⟨h, hcons, hmany, htail⟩ he hc
-  suffices h : (∀ t, validate i s f.captures f.consumed = some t → Refused W D ⟨S, P0.append q'⟩) ∧
-      (validate i s f.captures f.consumed = none →
-        InstrOk W M D ⟨S, P0.append q'⟩ c (exec image f callers i rest s (charge c i))) ∨
-      W = true ∧ WorldCaptureAt ⟨S, P0.append q'⟩ ∧ validate i s f.captures f.consumed = none by
+  suffices h : (∀ t, validate T i s f.captures f.consumed = some t → Refused T W D ⟨S, P0.append q'⟩) ∧
+      (validate T i s f.captures f.consumed = none →
+        InstrOk T W M D ⟨S, P0.append q'⟩ c (exec T image f callers i rest s (charge c i))) ∨
+      W = true ∧ WorldCaptureAt ⟨S, P0.append q'⟩ ∧ validate T i s f.captures f.consumed = none by
     rcases h with h | ⟨hW, hcap, hv⟩
     · exact ⟨h.1, fun hv => .inl (h.2 hv)⟩
     · exact ⟨fun t ht => by (rw [hv] at ht; cases ht), fun _ => .inr ⟨hW, hcap⟩⟩
@@ -335,7 +337,7 @@ theorem instr_sim {W M image} (hI : ImageRel M D image) {f : Frame} {callers : L
       apply reach1
       cases hv with
       | data _ typed _ =>
-          have typed : Firth.Interpreter.Literal.wellTyped _ = true := typed
+          have typed : Firth.Interpreter.Literal.wellTyped T _ = true := typed
           simp [Firth.Interpreter.step, Firth.Interpreter.Program.append,
             Firth.Interpreter.standardGamma, typed]
       | _ => rfl
@@ -427,16 +429,16 @@ theorem instr_sim {W M image} (hI : ImageRel M D image) {f : Frame} {callers : L
       have hag := prim_agree hk hS
       rw [validate_prim]
       refine ⟨fun t ht => ?_, fun hv => ?_⟩
-      · cases hsp : sprim k S with
+      · cases hsp : sprim T k S with
         | none => exact refused_self (by rw [program_cons_append, istep_prim, hsp])
         | some r =>
             obtain ⟨r', ht', _⟩ := hag.1 r hsp
             simp [tprim, ht] at ht'
       · have htp := tprim_of_validate hv
         simp only [exec]
-        cases hpd : primitiveDelta k s with
+        cases hpd : primitiveDelta T k s with
         | some r' =>
-            cases hsp : sprim k S with
+            cases hsp : sprim T k S with
             | none => have := hag.2 hsp; rw [htp, hpd] at this; cases this
             | some r =>
                 obtain ⟨r'', h1, h2⟩ := hag.1 r hsp
@@ -446,7 +448,7 @@ theorem instr_sim {W M image} (hI : ImageRel M D image) {f : Frame} {callers : L
                 rw [program_cons_append, istep_prim, hsp]
         | none =>
             show _ ∨ _
-            cases hsp : sprim k S with
+            cases hsp : sprim T k S with
             | none => exact .inr (stuck_self (by rw [program_cons_append, istep_prim, hsp]))
             | some r =>
                 obtain ⟨r'', h1, _⟩ := hag.1 r hsp
@@ -509,7 +511,7 @@ theorem instr_sim {W M image} (hI : ImageRel M D image) {f : Frame} {callers : L
         rename_i rbody rcode rcaps hrq hrl lbody lcode lcaps hlq hll
         refine ⟨fun t ht => by simp [validate, isQuotation] at ht, fun _ => ?_⟩
         simp only [exec]
-        have hrel : ValRel W M (.quotation (lbody.append rbody) .many)
+        have hrel : ValRel T W M (.quotation (lbody.append rbody) .many)
             (.quotation (lcode ++ TargetSemantics.rebase lcaps.length rcode) (lcaps ++ rcaps)
               (fresh lcaps ++ fresh rcaps)) := by
           rw [← fresh_append]
@@ -563,7 +565,7 @@ theorem instr_sim {W M image} (hI : ImageRel M D image) {f : Frame} {callers : L
       left
       rename_i name entry _
       obtain ⟨e, w, hD, hW, hcw⟩ := hI name entry hfind
-      replace hcw : CodeRel W M [] w.code e.body := hcw.cast rfl
+      replace hcw : CodeRel T W M [] w.code e.body := hcw.cast rfl
       refine ⟨fun t ht => by simp [validate] at ht, fun _ => ?_⟩
       cases rest with
       | nil =>
@@ -583,47 +585,47 @@ end Simulation
 
 section Runs
 variable {D : Firth.Interpreter.Dictionary}
-local notation "Reach" => Firth.Logic.Reaches Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts
+local notation "Reach" => Firth.Logic.Reaches (Firth.Interpreter.standardGamma T) D Firth.Interpreter.defaultCosts
 
 /-- Only the fuel check traps for want of fuel. -/
 theorem validate_ne_fuel {i : Target.Instruction} {s c : List Target.Value} {k : List Bool} :
-    validate i s c k ≠ some .fuelExhausted := by
+    validate T i s c k ≠ some .fuelExhausted := by
   unfold validate
   split <;> (repeat' split) <;> simp <;> (repeat' split) <;> simp
 theorem exec_ne_fuel {image f callers i rest s cost} {s' fr c'} :
-    exec image f callers i rest s cost ≠ .fault .fuelExhausted s' fr c' := by
+    exec T image f callers i rest s cost ≠ .fault .fuelExhausted s' fr c' := by
   unfold exec
   split <;> (repeat' split) <;> simp <;> (repeat' split) <;> simp
 /-- What one target step says about the interpreter, from the configuration
 `cfg` the machine `m` stands for. -/
-def StepOk (W : Bool) (M : List (String × String)) (D : Firth.Interpreter.Dictionary) (cfg : Config)
+def StepOk (T : Firth.Interpreter.Decls) (W : Bool) (M : List (String × String)) (D : Firth.Interpreter.Dictionary) (cfg : Config)
     (m : Machine) : Step → Prop
   | .next m' => ∃ S' P' n k,
-      Firth.Logic.Reaches Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts cfg ⟨S', P'⟩ (n + 1) k ∧
+      Firth.Logic.Reaches (Firth.Interpreter.standardGamma T) D Firth.Interpreter.defaultCosts cfg ⟨S', P'⟩ (n + 1) k ∧
       m'.cost.kernel = m.cost.kernel + k ∧ m'.fuel + 1 = m.fuel ∧
-      ListRel (ValRel W M) S' m'.stack ∧ FramesRel W M m'.frames P'
+      ListRel (ValRel T W M) S' m'.stack ∧ FramesRel T W M m'.frames P'
   | .halted s m' => ∃ S' n,
-      Firth.Logic.Reaches Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts cfg ⟨S', .empty⟩ n 0 ∧
-      ListRel (ValRel W M) S' s ∧ m'.cost = m.cost
+      Firth.Logic.Reaches (Firth.Interpreter.standardGamma T) D Firth.Interpreter.defaultCosts cfg ⟨S', .empty⟩ n 0 ∧
+      ListRel (ValRel T W M) S' s ∧ m'.cost = m.cost
   | .trapped t _ => t = .callDepthExceeded ∨
       (t = .fuelExhausted ∧ m.fuel = 0 ∧ ∃ cfg' n,
-        Firth.Logic.Reaches Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts cfg cfg' n 0 ∧
+        Firth.Logic.Reaches (Firth.Interpreter.standardGamma T) D Firth.Interpreter.defaultCosts cfg cfg' n 0 ∧
         cfg'.program ≠ .empty) ∨
       t ≠ .fuelExhausted ∧ ∃ cfg' n k,
-        Firth.Logic.Reaches Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts cfg cfg' n k ∧
-        Refused W D cfg'
+        Firth.Logic.Reaches (Firth.Interpreter.standardGamma T) D Firth.Interpreter.defaultCosts cfg cfg' n k ∧
+        Refused T W D cfg'
 
 /-- Nothing linear is left on a related stack but a `World`, which the target
 reports. -/
-theorem terminalStack_rel {W M} : ∀ {S : List SValue} {s : List TValue}, ListRel (ValRel W M) S s →
+theorem terminalStack_rel {W M} : ∀ {S : List SValue} {s : List TValue}, ListRel (ValRel T W M) S s →
     terminalStack s = some s
   | _, _, .nil => rfl
   | _, _, .cons hv hr => by
       cases hv <;> simp_all [terminalStack, terminalStack_rel hr, linearValue]
 
-theorem step_sim {W M image} (hI : ImageRel M D image) {m : Machine} {P : SProgram} {S : List SValue}
-    (hF : FramesRel W M m.frames P) (hS : ListRel (ValRel W M) S m.stack) :
-    StepOk W M D ⟨S, P⟩ m (step image m) ∨ Escapes W D ⟨S, P⟩ := by
+theorem step_sim {W M image} (hI : ImageRel T M D image) {m : Machine} {P : SProgram} {S : List SValue}
+    (hF : FramesRel T W M m.frames P) (hS : ListRel (ValRel T W M) S m.stack) :
+    StepOk T W M D ⟨S, P⟩ m (step T image m) ∨ Escapes T W D ⟨S, P⟩ := by
   obtain ⟨s', frames', S', P', n, hu, hr, hs', hf', hne⟩ := unwind_sim (D := D) hF hS
   unfold step
   rw [hu]
@@ -645,7 +647,7 @@ theorem step_sim {W M image} (hI : ImageRel M D image) {m : Machine} {P : SProgr
           · simp only [hfuel, ↓reduceIte]
             have hI2 := instr_sim (D := D) hI (f := f) (callers := callers) (c := m.cost) hcode hcons hmany
               htail he hc hs'
-            cases hv : validate i s' f.captures f.consumed with
+            cases hv : validate T i s' f.captures f.consumed with
             | some t =>
                 exact .inl (.inr (.inr ⟨by rintro rfl; exact validate_ne_fuel hv, _, n, 0, hr, hI2.1 t hv⟩))
             | none =>
@@ -654,7 +656,7 @@ theorem step_sim {W M image} (hI : ImageRel M D image) {m : Machine} {P : SProgr
                 · exact .inr ⟨hW, _, n, 0, hr, hcap⟩
                 left
                 simp only
-                cases hex : exec image f callers i rest s' (charge m.cost i) with
+                cases hex : exec T image f callers i rest s' (charge m.cost i) with
                 | ok s2 fr2 c2 =>
                     rw [hex] at hx
                     obtain ⟨S2, P2, n2, k, hr2, hk, hs2, hf2⟩ := hx
@@ -694,7 +696,7 @@ theorem reaches_from_terminal {X : List SValue} {c : Config} {m k : Nat}
   | nil => exact ⟨hl.symm, rfl⟩
   | cons _ hstep _ => cases hstep
 
-theorem reaches_from_stuck {c d : Config} {m k : Nat} (hs : Stuck D c) (h : Reach c d m k) :
+theorem reaches_from_stuck {c d : Config} {m k : Nat} (hs : Stuck T D c) (h : Reach c d m k) :
     m = 0 ∧ d = c := by
   rcases h with ⟨tr, hl, _⟩
   cases tr with
@@ -703,7 +705,7 @@ theorem reaches_from_stuck {c d : Config} {m k : Nat} (hs : Stuck D c) (h : Reac
 
 /-- A run that reaches a terminal configuration never meets a stuck one. -/
 theorem not_stuck_of_terminal {a c : Config} {X : List SValue} {N K n k : Nat}
-    (ht : Reach a ⟨X, .empty⟩ N K) (hc : Reach a c n k) (hs : Stuck D c) : False := by
+    (ht : Reach a ⟨X, .empty⟩ N K) (hc : Reach a c n k) (hs : Stuck T D c) : False := by
   rcases Nat.le_total N n with hle | hle
   · obtain ⟨_, h, _⟩ := reaches_split ht hc hle
     obtain ⟨_, rfl⟩ := reaches_from_terminal h
@@ -750,23 +752,23 @@ theorem terminal_unique {a : Config} {X Y : List SValue} {n k n' k' : Nat}
 
 /-- What a bounded target run says about the interpreter, from the
 configuration `cfg` the starting machine `m` stands for. -/
-def RunOk (W : Bool) (M : List (String × String)) (D : Firth.Interpreter.Dictionary) (cfg : Config)
+def RunOk (T : Firth.Interpreter.Decls) (W : Bool) (M : List (String × String)) (D : Firth.Interpreter.Dictionary) (cfg : Config)
     (m : Machine) : Outcome → Prop
   | .halted s m' => ∃ S' n k,
-      Firth.Logic.Reaches Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts cfg ⟨S', .empty⟩ n k ∧
-      m'.cost.kernel = m.cost.kernel + k ∧ ListRel (ValRel W M) S' s
+      Firth.Logic.Reaches (Firth.Interpreter.standardGamma T) D Firth.Interpreter.defaultCosts cfg ⟨S', .empty⟩ n k ∧
+      m'.cost.kernel = m.cost.kernel + k ∧ ListRel (ValRel T W M) S' s
   | .trapped t _ => t = .callDepthExceeded ∨
       (t = .fuelExhausted ∧ ∃ cfg' n k,
-        Firth.Logic.Reaches Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts cfg cfg' n k ∧
+        Firth.Logic.Reaches (Firth.Interpreter.standardGamma T) D Firth.Interpreter.defaultCosts cfg cfg' n k ∧
         m.fuel ≤ n ∧ cfg'.program ≠ .empty) ∨
       t ≠ .fuelExhausted ∧ ∃ cfg' n k,
-        Firth.Logic.Reaches Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts cfg cfg' n k ∧
-        Refused W D cfg'
+        Firth.Logic.Reaches (Firth.Interpreter.standardGamma T) D Firth.Interpreter.defaultCosts cfg cfg' n k ∧
+        Refused T W D cfg'
   | .outOfBound _ => True
 
 theorem RunOk.prepend {W M} {cfg cfg' : Config} {m m' : Machine} {n k : Nat} {o : Outcome}
     (hr : Reach cfg cfg' (n + 1) k) (hk : m'.cost.kernel = m.cost.kernel + k) (hf : m'.fuel + 1 = m.fuel)
-    (h : RunOk W M D cfg' m' o) : RunOk W M D cfg m o := by
+    (h : RunOk T W M D cfg' m' o) : RunOk T W M D cfg m o := by
   cases o with
   | halted s m'' =>
       obtain ⟨S', n', k', h1, h2, h3⟩ := h
@@ -779,20 +781,20 @@ theorem RunOk.prepend {W M} {cfg cfg' : Config} {m m' : Machine} {n k : Nat} {o 
   | outOfBound _ => trivial
 
 theorem Escapes.prepend {W} {cfg cfg' : Config} {n k : Nat} (hr : Reach cfg cfg' n k)
-    (h : Escapes W D cfg') : Escapes W D cfg := by
+    (h : Escapes T W D cfg') : Escapes T W D cfg := by
   obtain ⟨hW, c, n', k', h1, h2⟩ := h
   exact ⟨hW, c, _, _, Firth.Logic.Reaches.trans hr h1, h2⟩
 
-theorem run_sim {W M image} (hI : ImageRel M D image) :
+theorem run_sim {W M image} (hI : ImageRel T M D image) :
     ∀ (bound : Nat) (m : Machine) {P : SProgram} {S : List SValue},
-      FramesRel W M m.frames P → ListRel (ValRel W M) S m.stack →
-        RunOk W M D ⟨S, P⟩ m (run image bound m) ∨ Escapes W D ⟨S, P⟩
+      FramesRel T W M m.frames P → ListRel (ValRel T W M) S m.stack →
+        RunOk T W M D ⟨S, P⟩ m (run T image bound m) ∨ Escapes T W D ⟨S, P⟩
   | bound, m, P, S, hF, hS => by
       rcases step_sim (D := D) hI hF hS with hs | hesc
       rotate_left
       · exact .inr hesc
       unfold run
-      cases hst : step image m with
+      cases hst : step T image m with
       | halted s m' =>
           rw [hst] at hs
           obtain ⟨S', n, h1, h2, h3⟩ := hs
@@ -813,24 +815,24 @@ theorem run_sim {W M image} (hI : ImageRel M D image) :
 
 /-! ## Running an entry word -/
 
-theorem start_rel {W M} {w : Target.WordEntry} {body : SProgram} (hbody : CodeRel W M [] w.code body)
-    (stack : List TValue) (fuel : Nat) : FramesRel W M (start w stack fuel).frames body := by
+theorem start_rel {W M} {w : Target.WordEntry} {body : SProgram} (hbody : CodeRel T W M [] w.code body)
+    (stack : List TValue) (fuel : Nat) : FramesRel T W M (start w stack fuel).frames body := by
   have := FramesRel.cons (M := M) (f := enter w.name w.code [] [] .halt) (q := .empty)
     ⟨hbody, rfl, rfl, rfl⟩ .halt .nil
   simpa [start, Firth.Logic.programAppend_empty] using this
 
-theorem execute_sim {W M image} (hI : ImageRel M D image) {entry : String} {w : Target.WordEntry}
+theorem execute_sim {W M image} (hI : ImageRel T M D image) {entry : String} {w : Target.WordEntry}
     {body : SProgram} (hentry : image.find? (·.name == entry) = some w)
-    (hbody : CodeRel false M [] w.code body)
-    {S : List SValue} {stack : List TValue} (hS : ListRel (ValRel W M) S stack) (fuel : Nat) :
-    RunOk W M D ⟨S, body⟩ (start w stack fuel) (execute image entry stack fuel) ∨
-      Escapes W D ⟨S, body⟩ := by
+    (hbody : CodeRel T false M [] w.code body)
+    {S : List SValue} {stack : List TValue} (hS : ListRel (ValRel T W M) S stack) (fuel : Nat) :
+    RunOk T W M D ⟨S, body⟩ (start w stack fuel) (execute T image entry stack fuel) ∨
+      Escapes T W D ⟨S, body⟩ := by
   unfold execute
   rw [hentry]
   exact run_sim hI fuel _ (start_rel (hbody.cast rfl) stack fuel) hS
 
 theorem listRel_no_world {M} : ∀ {S : List SValue} {stack : List TValue},
-    ListRel (ValRel true M) S stack → (¬ ∃ state, .world state ∈ S) → ListRel (ValRel false M) S stack
+    ListRel (ValRel T true M) S stack → (¬ ∃ state, .world state ∈ S) → ListRel (ValRel T false M) S stack
   | _, _, .nil, _ => .nil
   | _, _, .cons hv hr, hno => by
       refine .cons (hv.cast ?_) (listRel_no_world hr fun ⟨state, h⟩ => hno ⟨state, List.mem_cons_of_mem _ h⟩)
@@ -839,7 +841,7 @@ theorem listRel_no_world {M} : ∀ {S : List SValue} {stack : List TValue},
       · exact absurd ⟨state, List.mem_cons_self⟩ hno
 
 theorem listRel_any_world {M} : ∀ {S : List SValue} {stack : List TValue},
-    ListRel (ValRel false M) S stack → ListRel (ValRel true M) S stack
+    ListRel (ValRel T false M) S stack → ListRel (ValRel T true M) S stack
   | _, _, .nil => .nil
   | _, _, .cons hv hr => by
       refine .cons (hv.cast ?_) (listRel_any_world hr)
@@ -851,24 +853,24 @@ theorem listRel_any_world {M} : ∀ {S : List SValue} {stack : List TValue},
 `World`, and the interpreter's run from `cfg`, which starts on `S`, comes to
 a configuration where `P` holds. For a stack without a `World` it is false
 whatever `P` is. -/
-def WorldRun (D : Firth.Interpreter.Dictionary) (cfg : Config) (P : Config → Prop) : Prop :=
+def WorldRun (T : Firth.Interpreter.Decls) (D : Firth.Interpreter.Dictionary) (cfg : Config) (P : Config → Prop) : Prop :=
   (∃ state, .world state ∈ cfg.stack) ∧ ∃ cfg' n k,
-    Firth.Logic.Reaches Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts cfg cfg' n k ∧ P cfg'
+    Firth.Logic.Reaches (Firth.Interpreter.standardGamma T) D Firth.Interpreter.defaultCosts cfg cfg' n k ∧ P cfg'
 
 /-- Soundness: when the target halts, the interpreter runs the same body from
 the related stack to a terminal configuration, its stack related to the
 target's, charging exactly the target's kernel cost, unless its run quotes a
 `World`. A `World` left on the stack has the same state on both sides. -/
-theorem execute_halted {M image} (hI : ImageRel M D image) {entry : String} {w : Target.WordEntry}
+theorem execute_halted {M image} (hI : ImageRel T M D image) {entry : String} {w : Target.WordEntry}
     {body : SProgram} (hentry : image.find? (·.name == entry) = some w)
-    (hbody : CodeRel false M [] w.code body)
-    {S : List SValue} {stack : List TValue} (hS : ListRel (ValRel true M) S stack) {fuel : Nat}
-    {s : List TValue} {m' : Machine} (h : execute image entry stack fuel = .halted s m') :
-    (∃ S' n, Reach ⟨S, body⟩ ⟨S', .empty⟩ n m'.cost.kernel ∧ ListRel (ValRel true M) S' s) ∨
-      WorldRun D ⟨S, body⟩ WorldCaptureAt := by
-  have sound : ∀ {W}, ListRel (ValRel W M) S stack →
-      (∃ S' n, Reach ⟨S, body⟩ ⟨S', .empty⟩ n m'.cost.kernel ∧ ListRel (ValRel W M) S' s) ∨
-        Escapes W D ⟨S, body⟩ := by
+    (hbody : CodeRel T false M [] w.code body)
+    {S : List SValue} {stack : List TValue} (hS : ListRel (ValRel T true M) S stack) {fuel : Nat}
+    {s : List TValue} {m' : Machine} (h : execute T image entry stack fuel = .halted s m') :
+    (∃ S' n, Reach ⟨S, body⟩ ⟨S', .empty⟩ n m'.cost.kernel ∧ ListRel (ValRel T true M) S' s) ∨
+      WorldRun T D ⟨S, body⟩ WorldCaptureAt := by
+  have sound : ∀ {W}, ListRel (ValRel T W M) S stack →
+      (∃ S' n, Reach ⟨S, body⟩ ⟨S', .empty⟩ n m'.cost.kernel ∧ ListRel (ValRel T W M) S' s) ∨
+        Escapes T W D ⟨S, body⟩ := by
     intro W hS
     rcases execute_sim hI hentry hbody hS fuel with hsim | hesc
     · rw [h] at hsim
@@ -888,25 +890,25 @@ configuration in `N` steps charging `k`, the target given at least `N` fuel
 halts with a related stack and kernel cost `k`, unless it runs out of frames
 (`call-depth-exceeded`) or the interpreter's run copies, discards or quotes a
 `World`. -/
-theorem execute_of_reaches {M image} (hI : ImageRel M D image) {entry : String} {w : Target.WordEntry}
+theorem execute_of_reaches {M image} (hI : ImageRel T M D image) {entry : String} {w : Target.WordEntry}
     {body : SProgram} (hentry : image.find? (·.name == entry) = some w)
-    (hbody : CodeRel false M [] w.code body)
-    {S S' : List SValue} {stack : List TValue} (hS : ListRel (ValRel true M) S stack) {N k fuel : Nat}
+    (hbody : CodeRel T false M [] w.code body)
+    {S S' : List SValue} {stack : List TValue} (hS : ListRel (ValRel T true M) S stack) {N k fuel : Nat}
     (hrun : Reach ⟨S, body⟩ ⟨S', .empty⟩ N k) (hfuel : N ≤ fuel) :
-    (∃ s m', execute image entry stack fuel = .halted s m' ∧ ListRel (ValRel true M) S' s ∧
+    (∃ s m', execute T image entry stack fuel = .halted s m' ∧ ListRel (ValRel T true M) S' s ∧
         m'.cost.kernel = k) ∨
-      (∃ m', execute image entry stack fuel = .trapped .callDepthExceeded m') ∨
-      WorldRun D ⟨S, body⟩ fun cfg => WorldCopyAt cfg ∨ WorldCaptureAt cfg := by
-  have complete : ∀ {W}, ListRel (ValRel W M) S stack →
-      (∃ s m', execute image entry stack fuel = .halted s m' ∧ ListRel (ValRel W M) S' s ∧
+      (∃ m', execute T image entry stack fuel = .trapped .callDepthExceeded m') ∨
+      WorldRun T D ⟨S, body⟩ fun cfg => WorldCopyAt cfg ∨ WorldCaptureAt cfg := by
+  have complete : ∀ {W}, ListRel (ValRel T W M) S stack →
+      (∃ s m', execute T image entry stack fuel = .halted s m' ∧ ListRel (ValRel T W M) S' s ∧
         m'.cost.kernel = k) ∨
-      (∃ m', execute image entry stack fuel = .trapped .callDepthExceeded m') ∨
+      (∃ m', execute T image entry stack fuel = .trapped .callDepthExceeded m') ∨
       (W = true ∧ ∃ cfg n k', Reach ⟨S, body⟩ cfg n k' ∧ (WorldCopyAt cfg ∨ WorldCaptureAt cfg)) := by
     intro W hS
     rcases execute_sim hI hentry hbody hS fuel with hsim | ⟨hW, cfg, n, k', h1, h2⟩
     rotate_left
     · exact .inr (.inr ⟨hW, cfg, n, k', h1, .inr h2⟩)
-    cases ho : execute image entry stack fuel with
+    cases ho : execute T image entry stack fuel with
     | halted s m' =>
         rw [ho] at hsim
         obtain ⟨S'', n, k', h1, h2, h3⟩ := hsim
@@ -936,14 +938,14 @@ fuel traps, and not for want of fuel, unless the interpreter's run quotes a
 `World`. With `execute_trapped`, the trap is the depth bound, the
 interpreter's own fault, or the target's refusal to copy or discard a
 `World`. The kernel cost spent before a fault is not related. -/
-theorem execute_of_stuck {M image} (hI : ImageRel M D image) {entry : String} {w : Target.WordEntry}
+theorem execute_of_stuck {M image} (hI : ImageRel T M D image) {entry : String} {w : Target.WordEntry}
     {body : SProgram} (hentry : image.find? (·.name == entry) = some w)
-    (hbody : CodeRel false M [] w.code body)
-    {S : List SValue} {stack : List TValue} (hS : ListRel (ValRel true M) S stack) {c : Config} {n k : Nat}
-    (hc : Reach ⟨S, body⟩ c n k) (hstuck : Stuck D c) {fuel : Nat} (hfuel : n < fuel) :
-    (∃ t m', execute image entry stack fuel = .trapped t m' ∧ t ≠ .fuelExhausted) ∨
-      WorldRun D ⟨S, body⟩ WorldCaptureAt := by
-  cases ho : execute image entry stack fuel with
+    (hbody : CodeRel T false M [] w.code body)
+    {S : List SValue} {stack : List TValue} (hS : ListRel (ValRel T true M) S stack) {c : Config} {n k : Nat}
+    (hc : Reach ⟨S, body⟩ c n k) (hstuck : Stuck T D c) {fuel : Nat} (hfuel : n < fuel) :
+    (∃ t m', execute T image entry stack fuel = .trapped t m' ∧ t ≠ .fuelExhausted) ∨
+      WorldRun T D ⟨S, body⟩ WorldCaptureAt := by
+  cases ho : execute T image entry stack fuel with
   | halted s m' =>
       rcases execute_halted hI hentry hbody hS ho with ⟨S'', n', h1, _⟩ | hworld
       · exact (not_stuck_of_terminal h1 hc hstuck).elim
@@ -953,7 +955,7 @@ theorem execute_of_stuck {M image} (hI : ImageRel M D image) {entry : String} {w
       rotate_left
       · exact .inl ⟨t, m', rfl, ht⟩
       subst ht
-      have starved : ∀ {W}, ListRel (ValRel W M) S stack → Escapes W D ⟨S, body⟩ := by
+      have starved : ∀ {W}, ListRel (ValRel T W M) S stack → Escapes T W D ⟨S, body⟩ := by
         intro W hS
         rcases execute_sim hI hentry hbody hS fuel with hsim | hesc
         rotate_left
@@ -975,16 +977,16 @@ theorem execute_of_stuck {M image} (hI : ImageRel M D image) {entry : String} {w
 out of fuel means the interpreter, from the related start, reaches a
 configuration where it is stuck, or where it copies, discards or quotes a
 `World`. -/
-theorem execute_trapped {M image} (hI : ImageRel M D image) {entry : String} {w : Target.WordEntry}
+theorem execute_trapped {M image} (hI : ImageRel T M D image) {entry : String} {w : Target.WordEntry}
     {body : SProgram} (hentry : image.find? (·.name == entry) = some w)
-    (hbody : CodeRel false M [] w.code body)
-    {S : List SValue} {stack : List TValue} (hS : ListRel (ValRel true M) S stack) {fuel : Nat}
-    {t : Trap} {m' : Machine} (h : execute image entry stack fuel = .trapped t m')
+    (hbody : CodeRel T false M [] w.code body)
+    {S : List SValue} {stack : List TValue} (hS : ListRel (ValRel T true M) S stack) {fuel : Nat}
+    {t : Trap} {m' : Machine} (h : execute T image entry stack fuel = .trapped t m')
     (hdepth : t ≠ .callDepthExceeded) (hfuel : t ≠ .fuelExhausted) :
-    (∃ cfg n k, Reach ⟨S, body⟩ cfg n k ∧ Stuck D cfg) ∨
-      WorldRun D ⟨S, body⟩ fun cfg => WorldCopyAt cfg ∨ WorldCaptureAt cfg := by
-  have trapped : ∀ {W}, ListRel (ValRel W M) S stack →
-      (∃ cfg n k, Reach ⟨S, body⟩ cfg n k ∧ Stuck D cfg) ∨
+    (∃ cfg n k, Reach ⟨S, body⟩ cfg n k ∧ Stuck T D cfg) ∨
+      WorldRun T D ⟨S, body⟩ fun cfg => WorldCopyAt cfg ∨ WorldCaptureAt cfg := by
+  have trapped : ∀ {W}, ListRel (ValRel T W M) S stack →
+      (∃ cfg n k, Reach ⟨S, body⟩ cfg n k ∧ Stuck T D cfg) ∨
         (W = true ∧ ∃ cfg n k, Reach ⟨S, body⟩ cfg n k ∧ (WorldCopyAt cfg ∨ WorldCaptureAt cfg)) := by
     intro W hS
     rcases execute_sim hI hentry hbody hS fuel with hsim | ⟨hW, cfg, n, k, h1, h2⟩
@@ -1005,7 +1007,7 @@ end Runs
 
 section Compiled
 variable {D : Firth.Interpreter.Dictionary}
-local notation "Reach" => Firth.Logic.Reaches Firth.Logic.int64Gamma D Firth.Interpreter.defaultCosts
+local notation "Reach" => Firth.Logic.Reaches (Firth.Interpreter.standardGamma T) D Firth.Interpreter.defaultCosts
 
 theorem listRel_mem_left {α β} {R : α → β → Prop} :
     ∀ {as : List α} {bs : List β}, ListRel R as bs → ∀ {a}, a ∈ as → ∃ b ∈ bs, R a b
@@ -1044,9 +1046,9 @@ theorem eq_of_snd_eq {mapping : List (String × String)} (hnodup : (mapping.map 
 /-- The image `compileWords` emits stands for the dictionary `D`, when `D`
 gives each source word its checked body. -/
 theorem compileWords_image {words : List CheckedWord} {image : List Target.WordEntry}
-    (hc : compileWords words = .ok image)
+    (hc : compileWords words T = .ok image)
     (hD : ∀ word ∈ words, ∃ e, D word.name = some e ∧ e.body = word.program) :
-    ∃ M, nameMap words = .ok M ∧ ImageRel M D image := by
+    ∃ M, nameMap words = .ok M ∧ ImageRel T M D image := by
   obtain ⟨M, hM, hrel⟩ := compileWords_ok hc
   obtain ⟨hnames, hnd, _⟩ := nameMapOf_ok hM
   refine ⟨M, hM, fun name entry hfind => ?_⟩
@@ -1075,12 +1077,12 @@ theorem compileWords_image {words : List CheckedWord} {image : List Target.WordE
 /-- Each source word is published under its mangled name, as code that stands
 for its body in that image. -/
 theorem compileWords_entry {words : List CheckedWord} {image : List Target.WordEntry}
-    (hc : compileWords words = .ok image)
+    (hc : compileWords words T = .ok image)
     (hD : ∀ word ∈ words, ∃ e, D word.name = some e ∧ e.body = word.program)
     {word : CheckedWord} (hword : word ∈ words) :
-    ∃ M target w, nameMap words = .ok M ∧ ImageRel M D image ∧
+    ∃ M target w, nameMap words = .ok M ∧ ImageRel T M D image ∧
       M.find? (fun e => e.1 == word.name) = some (word.name, target) ∧
-      image.find? (·.name == target) = some w ∧ CodeRel false M [] w.code word.program := by
+      image.find? (·.name == target) = some w ∧ CodeRel T false M [] w.code word.program := by
   obtain ⟨M, hM, hI⟩ := compileWords_image hc hD
   obtain ⟨M', hM', hrel⟩ := compileWords_ok hc
   rw [hM] at hM'
@@ -1105,29 +1107,29 @@ word's published entry on the target from a stack that stands for `S`:
   or `S` holds a `World` and the interpreter's run copies, discards or quotes
   it.
 
-`ValRel true M` relates a `World` only to one with the same state. So where
+`ValRel T true M` relates a `World` only to one with the same state. So where
 these say the final stacks are related and a `World` is on them, every byte
 the program wrote, the input it left unread and every file are the same on
 both sides. That a `World` is still there is a fact about well-typed programs
 (`dec.world-primitives` item 1), which these do not assume: they hold of any
 program the compiler accepts. -/
 theorem compileWords_correct {words : List CheckedWord} {image : List Target.WordEntry}
-    (hc : compileWords words = .ok image)
+    (hc : compileWords words T = .ok image)
     (hD : ∀ word ∈ words, ∃ e, D word.name = some e ∧ e.body = word.program)
     {word : CheckedWord} (hword : word ∈ words) :
     ∃ M target, nameMap words = .ok M ∧
       M.find? (fun e => e.1 == word.name) = some (word.name, target) ∧
-      (∀ {S stack fuel s m'}, ListRel (ValRel true M) S stack →
-        execute image target stack fuel = .halted s m' →
+      (∀ {S stack fuel s m'}, ListRel (ValRel T true M) S stack →
+        execute T image target stack fuel = .halted s m' →
         (∃ S' n, Reach ⟨S, word.program⟩ ⟨S', .empty⟩ n m'.cost.kernel ∧
-            ListRel (ValRel true M) S' s) ∨
-          WorldRun D ⟨S, word.program⟩ WorldCaptureAt) ∧
-      (∀ {S S' stack N k fuel}, ListRel (ValRel true M) S stack →
+            ListRel (ValRel T true M) S' s) ∨
+          WorldRun T D ⟨S, word.program⟩ WorldCaptureAt) ∧
+      (∀ {S S' stack N k fuel}, ListRel (ValRel T true M) S stack →
         Reach ⟨S, word.program⟩ ⟨S', .empty⟩ N k → N ≤ fuel →
-        (∃ s m', execute image target stack fuel = .halted s m' ∧ ListRel (ValRel true M) S' s ∧
+        (∃ s m', execute T image target stack fuel = .halted s m' ∧ ListRel (ValRel T true M) S' s ∧
             m'.cost.kernel = k) ∨
-          (∃ m', execute image target stack fuel = .trapped .callDepthExceeded m') ∨
-          WorldRun D ⟨S, word.program⟩ fun cfg => WorldCopyAt cfg ∨ WorldCaptureAt cfg) := by
+          (∃ m', execute T image target stack fuel = .trapped .callDepthExceeded m') ∨
+          WorldRun T D ⟨S, word.program⟩ fun cfg => WorldCopyAt cfg ∨ WorldCaptureAt cfg) := by
   obtain ⟨M, target, w, hM, hI, hfind, hw, hcode⟩ := compileWords_entry hc hD hword
   exact ⟨M, target, hM, hfind, fun hS h => execute_halted hI hw hcode hS h,
     fun hS hrun hfuel => execute_of_reaches hI hw hcode hS hrun hfuel⟩

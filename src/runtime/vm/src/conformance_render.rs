@@ -16,8 +16,10 @@ const INVALID_FRAME: &str = "invalid-frame";
 /// slot      ::= value | "consumed"
 /// ```
 ///
-/// `data` is a unit or a sequence: its canonical encoding without the value
-/// tag (`target-spec.md` §7). `hex64` is the lowercase SHA-256 of the quotation's canonical code, so two
+/// `data` is a unit, a sequence or a node: its canonical encoding without the
+/// value tag (`target-spec.md` §7), or `data:too-large` for one whose encoding
+/// is longer than `MAX_RESPONSE_BYTES`, which equals no reference rendering.
+/// `hex64` is the lowercase SHA-256 of the quotation's canonical code, so two
 /// quotations render alike exactly when their code and every capture slot are
 /// equal. Braces occur in no other alphabet of this grammar.
 fn render_conformance_value(value: &Value, registry: &PrimitiveRegistry, out: &mut String) {
@@ -39,11 +41,14 @@ fn render_conformance_value(value: &Value, registry: &PrimitiveRegistry, out: &m
             out.push_str("text:");
             out.push_str(&render_hex(bytes));
         }
-        Value::Unit | Value::Seq(_) => {
+        Value::Unit | Value::Seq(_) | Value::Node(_) => {
             let mut bytes = Vec::new();
-            put_typed_data(&mut bytes, value);
             out.push_str("data:");
-            out.push_str(&render_hex(&bytes));
+            if put_typed_data(&mut bytes, value, MAX_RESPONSE_BYTES) {
+                out.push_str(&render_hex(&bytes));
+            } else {
+                out.push_str("too-large");
+            }
         }
         Value::Quotation(quotation) => {
             out.push_str("quotation:");

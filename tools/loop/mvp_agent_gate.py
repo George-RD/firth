@@ -68,10 +68,10 @@ ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "tools" / "loop" / "mvp_agent_manifest.toml"
 
 LANGUAGE_VERSION = "0.1"
-GAMMA_VERSION = "0.14"
+GAMMA_VERSION = "0.15"
 TARGET_VERSION = "0.1"
 IMAGE_FORMAT_VERSION = 1
-TARGET_GAMMA_VERSION = 14
+TARGET_GAMMA_VERSION = 15
 # The VM adapter refuses a larger budget (`firth_vm::MAX_FUEL`), so every
 # caller of this module shares one bound. `FUEL` is the default budget.
 MAX_FUEL = 1_000_000
@@ -816,15 +816,6 @@ def parse_key_type(text: Any) -> Any:
     return _parse_type(text, "(", ")") if isinstance(text, str) else None
 
 
-def parse_source_type(text: Any) -> Any:
-    """The data type a stack effect writes so, or nothing."""
-    if not isinstance(text, str):
-        return None
-    parsed = _parse_type(text.replace(" (", "(").replace("Seq ", "Seq(").replace(")", "")
-                         + ")" * text.count("Seq"), "(", ")")
-    return parsed if parsed is not None and source_type(parsed) == text else None
-
-
 def literal_data_type(literal: Any) -> Any:
     """The data type of a portable literal."""
     kind = literal.get("type") if isinstance(literal, dict) else None
@@ -986,11 +977,18 @@ def generic_words(elaboration: dict[str, Any]) -> list[str]:
     return [word["word"] for word in words]
 
 
+def declared_types(elaboration: dict[str, Any]) -> dict[str, Any]:
+    """The declarations of a program's types, as the member the compile and the
+    reference request each have for them: none for a program without any."""
+    return {"types": elaboration["types"]} if "types" in elaboration else {}
+
+
 def firth_type(item: dict[str, Any]) -> str:
     """An erased boundary item as a stack effect writes its type."""
     if item.get("kind") == "base" and isinstance(item.get("name"), str):
         usage = item.get("usage")
-        return item["name"] + ("" if usage == "many" else f"^{usage}")
+        data_type = parse_key_type(item["name"])
+        return (item["name"] if data_type is None else source_type(data_type)) + ("" if usage == "many" else f"^{usage}")
     return "a quotation" if item.get("kind") == "quotation" else json.dumps(item, sort_keys=True)
 
 
@@ -1009,7 +1007,7 @@ def validate_initial_stack(elaboration: dict[str, Any], entry: str,
         literal = value["literal"]
         given = literal_data_type(literal)
         # The entry's own type decides what an array with no item holds.
-        declared = parse_source_type(expected.get("name")) if expected.get("usage") == "many" else None
+        declared = parse_key_type(expected.get("name")) if expected.get("usage") == "many" else None
         read = read_plain(literal.get("value"), declared)["literal"]
         if declared is None or literal_data_type(read) != declared:
             fail(f"entry {entry}: initial stack type mismatch; the input is declared as "
@@ -1205,6 +1203,7 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
             "entry": entry_word,
             "checked_words": elaboration["checked_words"],
             "erased_word_types": elaboration["erased_word_types"],
+            **declared_types(elaboration),
             "gamma_version": GAMMA_VERSION,
             "target_version": TARGET_VERSION,
             "source": {**envelope, "language_version": LANGUAGE_VERSION},
@@ -1252,6 +1251,7 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
             },
             "initial_stack": initial_stack,
             "dictionary": dictionary,
+            **declared_types(elaboration),
             "gamma_version": GAMMA_VERSION,
             "fuel": fuel,
         },

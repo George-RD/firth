@@ -3,10 +3,12 @@
 Programs written as kernel terms, in the JSON form the compiler and the
 reference interpreter read, because the types of their values have no source
 spelling yet (`todo.first-class-data`): `rows.json` uses sequences of
-sequences and `texts.json` sequences of texts. Each file says in its
+sequences, `texts.json` sequences of texts and `trees.json` values of declared
+types, one of which names itself. A file whose program declares types gives
+them in `types`, as a compile request does. Each file says in its
 `comment` what its words do and gives its expected results, which are written
-by hand. A word's own type cannot name such a value yet either, so a loop over
-one takes a quotation that holds it.
+by hand. In `rows.json` and `texts.json` a loop over such a value takes a quotation
+that holds it; a word's own type can name the value too, as in `trees.json`.
 
 `lake exe firthCliTest` compiles each case and runs it on the VM, on the Lean
 target semantics and on the reference interpreter, which must agree and give

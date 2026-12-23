@@ -339,7 +339,7 @@ theorem induction_on_measure {α : Sort _} (size : α → Nat) {P : α → Prop}
 ## Primitives
 
 One rule for each primitive a program can name, and `runs_data` and `runs_io`
-for any other. They are stated under `int64Gamma`, the registry the reference
+for any other. They are stated under `standardGamma decls`, the registry the reference
 runner executes under, whose integers are the VM's: `+`, `-`, `*` and `div`
 fault on a result outside `i64` (for `div`, only `-2^63 div -1`) and a length
 of 2^63 or more faults. So a `Runs` fact also says that no step overflowed.
@@ -349,28 +349,28 @@ reference runner refuse one outside `i64` (`firth.compile.unsupported-literal`,
 -/
 
 section Primitives
-variable {dictionary : Dictionary} {costs : CostTable}
+variable {decls : Decls} {dictionary : Dictionary} {costs : CostTable}
 
 theorem runs_literal_int (value : Int) (stack : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.lit (.int value)) .empty) stack
+    Runs (standardGamma decls) dictionary costs (.cons (.lit (.int value)) .empty) stack
       (.literal (.int value) :: stack) 1 (costs.atom (.lit (.int value))) :=
   runs_lit (type := .int) stack rfl
 
 theorem runs_literal_bool (value : Bool) (stack : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.lit (.bool value)) .empty) stack
+    Runs (standardGamma decls) dictionary costs (.cons (.lit (.bool value)) .empty) stack
       (.literal (.bool value) :: stack) 1 (costs.atom (.lit (.bool value))) :=
   runs_lit (type := .bool) stack rfl
 
 theorem runs_literal_text (bytes : List UInt8) (stack : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.lit (.text bytes)) .empty) stack
+    Runs (standardGamma decls) dictionary costs (.cons (.lit (.text bytes)) .empty) stack
       (.literal (.text bytes) :: stack) 1 (costs.atom (.lit (.text bytes))) :=
   runs_lit (type := .text) stack rfl
 
 /-- A data primitive runs as its function on data computes. -/
 theorem runs_data {key : PrimKey} {primitive : DataPrim} {arguments results : List Literal}
-    (tail : Stack) (hFound : dataPrim key = some primitive)
+    (tail : Stack) (hFound : dataPrim decls key = some primitive)
     (hComputed : primitive.eval arguments = some results) :
-    Runs int64Gamma dictionary costs (.cons (.prim key) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim key) .empty)
       (arguments.map .literal ++ tail) (results.map .literal ++ tail) 1
       (costs.primitive key) :=
   runs_prim (standardPrimitive_of_data hFound)
@@ -379,10 +379,10 @@ theorem runs_data {key : PrimKey} {primitive : DataPrim} {arguments results : Li
 /-- An I/O primitive runs as its function on the world's state computes. -/
 theorem runs_io {op : IoOp} {world after : Firth.World.State} {arguments results : List Literal}
     (tail : Stack) (hComputed : (ioPrim op).eval world arguments = some (after, results)) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.io op)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.io op)) .empty)
       (arguments.map .literal ++ .world world :: tail)
       (results.map .literal ++ .world after :: tail) 1 (costs.primitive (.io op)) :=
-  runs_prim rfl (IoPrim.toSpec_delta (ioPrim_sound op) hComputed tail)
+  runs_prim rfl (IoPrim.toSpec_delta (ioPrim_sound (decls := decls) op) hComputed tail)
 
 /-! ### Integers and booleans -/
 
@@ -390,7 +390,7 @@ theorem runs_io {op : IoOp} {world after : Firth.World.State} {arguments results
 faults, so it has no rule. -/
 theorem runs_div {left right : Int} (tail : Stack) (hNonzero : right ≠ 0)
     (hRange : InInt64 (left / right)) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.int .div)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.int .div)) .empty)
       (.literal (.int right) :: .literal (.int left) :: tail)
       (.literal (.int (left / right)) :: tail) 1 (costs.primitive (.int .div)) :=
   runs_data (arguments := [.int right, .int left]) (results := [.int _]) tail rfl
@@ -399,61 +399,61 @@ theorem runs_div {left right : Int} (tail : Stack) (hNonzero : right ≠ 0)
 /-- `mod` is the Euclidean remainder, Lean's `Int.%` (`Int.emod`): at least 0
 and below `|right|`, so it needs no range. -/
 theorem runs_mod {left right : Int} (tail : Stack) (hNonzero : right ≠ 0) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.int .mod)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.int .mod)) .empty)
       (.literal (.int right) :: .literal (.int left) :: tail)
       (.literal (.int (left % right)) :: tail) 1 (costs.primitive (.int .mod)) :=
   runs_data (arguments := [.int right, .int left]) (results := [.int _]) tail rfl
     (by simp [intPrim, IntOp.eval, hNonzero])
 
 theorem runs_add {left right : Int} (tail : Stack) (hRange : InInt64 (left + right)) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.int .add)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.int .add)) .empty)
       (.literal (.int right) :: .literal (.int left) :: tail)
       (.literal (.int (left + right)) :: tail) 1 (costs.primitive (.int .add)) :=
   runs_data (arguments := [.int right, .int left]) (results := [.int _]) tail rfl
     (by simp [intPrim, IntOp.eval, checkedInt, hRange])
 
 theorem runs_sub {left right : Int} (tail : Stack) (hRange : InInt64 (left - right)) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.int .sub)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.int .sub)) .empty)
       (.literal (.int right) :: .literal (.int left) :: tail)
       (.literal (.int (left - right)) :: tail) 1 (costs.primitive (.int .sub)) :=
   runs_data (arguments := [.int right, .int left]) (results := [.int _]) tail rfl
     (by simp [intPrim, IntOp.eval, checkedInt, hRange])
 
 theorem runs_mul {left right : Int} (tail : Stack) (hRange : InInt64 (left * right)) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.int .mul)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.int .mul)) .empty)
       (.literal (.int right) :: .literal (.int left) :: tail)
       (.literal (.int (left * right)) :: tail) 1 (costs.primitive (.int .mul)) :=
   runs_data (arguments := [.int right, .int left]) (results := [.int _]) tail rfl
     (by simp [intPrim, IntOp.eval, checkedInt, hRange])
 
 theorem runs_lt (left right : Int) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.cmp .lt)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.cmp .lt)) .empty)
       (.literal (.int right) :: .literal (.int left) :: tail)
       (.literal (.bool (decide (left < right))) :: tail) 1 (costs.primitive (.cmp .lt)) :=
   runs_data (arguments := [.int right, .int left]) (results := [.bool _]) tail rfl rfl
 
 theorem runs_le (left right : Int) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.cmp .le)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.cmp .le)) .empty)
       (.literal (.int right) :: .literal (.int left) :: tail)
       (.literal (.bool (decide (left ≤ right))) :: tail) 1 (costs.primitive (.cmp .le)) :=
   runs_data (arguments := [.int right, .int left]) (results := [.bool _]) tail rfl rfl
 
 theorem runs_gt (left right : Int) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.cmp .gt)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.cmp .gt)) .empty)
       (.literal (.int right) :: .literal (.int left) :: tail)
       (.literal (.bool (decide (right < left))) :: tail) 1 (costs.primitive (.cmp .gt)) :=
   runs_data (arguments := [.int right, .int left]) (results := [.bool _]) tail rfl rfl
 
 theorem runs_ge (left right : Int) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.cmp .ge)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.cmp .ge)) .empty)
       (.literal (.int right) :: .literal (.int left) :: tail)
       (.literal (.bool (decide (right ≤ left))) :: tail) 1 (costs.primitive (.cmp .ge)) :=
   runs_data (arguments := [.int right, .int left]) (results := [.bool _]) tail rfl rfl
 
 /-- `eq` at any type: whether the two are the same value. -/
-theorem runs_eq_at {left right : Literal} (known : left.dataType.declared = true)
+theorem runs_eq_at {left right : Literal} (known : left.dataType.declared decls = true)
     (same : right.dataType = left.dataType) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.eq left.dataType)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.eq left.dataType)) .empty)
       (.literal right :: .literal left :: tail)
       (.literal (.bool (decide (left = right))) :: tail) 1
       (costs.primitive (.eq left.dataType)) :=
@@ -461,10 +461,10 @@ theorem runs_eq_at {left right : Literal} (known : left.dataType.declared = true
     (by simp only [eqPrim, same, and_self, if_true])
 
 theorem runs_eq (left right : Int) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.eq .int)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.eq .int)) .empty)
       (.literal (.int right) :: .literal (.int left) :: tail)
       (.literal (.bool (decide (left = right))) :: tail) 1 (costs.primitive (.eq .int)) := by
-  have := runs_eq_at (dictionary := dictionary) (costs := costs) (left := .int left)
+  have := runs_eq_at (decls := decls) (dictionary := dictionary) (costs := costs) (left := .int left)
     (right := .int right) rfl rfl tail
   simpa only [Literal.int.injEq] using this
 
@@ -477,16 +477,16 @@ first, and those for `Seq Int` and `Seq Bool` over lists of integers and
 booleans follow from them. -/
 
 section Family
-variable {element : DataType} (known : element.declared = true)
+variable {element : DataType} (known : element.declared decls = true)
 include known
 
 theorem runs_seq_empty (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .empty element)) .empty) tail
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .empty element)) .empty) tail
       (.literal (.seq element []) :: tail) 1 (costs.primitive (.seq .empty element)) :=
   runs_data (arguments := []) (results := [.seq element []]) tail (if_pos known) rfl
 
 theorem runs_seq_len {items : List Literal} (tail : Stack) (hRange : InInt64 items.length) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .len element)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .len element)) .empty)
       (.literal (.seq element items) :: tail) (.literal (.int items.length) :: tail) 1
       (costs.primitive (.seq .len element)) :=
   runs_data (arguments := [.seq element items]) (results := [.int _]) tail (if_pos known)
@@ -494,7 +494,7 @@ theorem runs_seq_len {items : List Literal} (tail : Stack) (hRange : InInt64 ite
 
 theorem runs_seq_at {items : List Literal} {index : Nat} {item : Literal} (tail : Stack)
     (h : items[index]? = some item) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .at element)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .at element)) .empty)
       (.literal (.int index) :: .literal (.seq element items) :: tail)
       (.literal item :: tail) 1 (costs.primitive (.seq .at element)) :=
   runs_data (arguments := [.int index, .seq element items]) (results := [item]) tail
@@ -502,7 +502,7 @@ theorem runs_seq_at {items : List Literal} {index : Nat} {item : Literal} (tail 
 
 theorem runs_seq_push (items : List Literal) {item : Literal} (hItem : item.dataType = element)
     (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .push element)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .push element)) .empty)
       (.literal item :: .literal (.seq element items) :: tail)
       (.literal (.seq element (items ++ [item])) :: tail) 1
       (costs.primitive (.seq .push element)) :=
@@ -512,7 +512,7 @@ theorem runs_seq_push (items : List Literal) {item : Literal} (hItem : item.data
 theorem runs_seq_set {items : List Literal} {index : Int} {item : Literal}
     (hItem : item.dataType = element) (tail : Stack)
     (hIndex : 0 ≤ index) (hBound : index.toNat < items.length) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .set element)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .set element)) .empty)
       (.literal item :: .literal (.int index) :: .literal (.seq element items) :: tail)
       (.literal (.seq element (items.set index.toNat item)) :: tail) 1
       (costs.primitive (.seq .set element)) := by
@@ -522,7 +522,7 @@ theorem runs_seq_set {items : List Literal} {index : Int} {item : Literal}
 
 theorem runs_seq_slice {items : List Literal} {start stop : Int} (tail : Stack)
     (hStart : 0 ≤ start) (hOrder : start ≤ stop) (hStop : stop ≤ items.length) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .slice element)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .slice element)) .empty)
       (.literal (.int stop) :: .literal (.int start) :: .literal (.seq element items) :: tail)
       (.literal (.seq element ((items.drop start.toNat).take (stop.toNat - start.toNat))) :: tail)
       1 (costs.primitive (.seq .slice element)) :=
@@ -530,7 +530,7 @@ theorem runs_seq_slice {items : List Literal} {start stop : Int} (tail : Stack)
     tail (if_pos known) (by simp [seqPrim, sliceAt?, hStart, hOrder, hStop])
 
 theorem runs_seq_concat (left right : List Literal) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .concat element)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .concat element)) .empty)
       (.literal (.seq element right) :: .literal (.seq element left) :: tail)
       (.literal (.seq element (left ++ right)) :: tail) 1
       (costs.primitive (.seq .concat element)) :=
@@ -540,101 +540,101 @@ theorem runs_seq_concat (left right : List Literal) (tail : Stack) :
 end Family
 
 theorem runs_intSeq_empty (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .empty .int)) .empty) tail
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .empty .int)) .empty) tail
       (.literal (.intSeq []) :: tail) 1 (costs.primitive (.seq .empty .int)) :=
   runs_seq_empty rfl tail
 
 theorem runs_intSeq_len {values : List Int} (tail : Stack) (hRange : InInt64 values.length) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .len .int)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .len .int)) .empty)
       (.literal (.intSeq values) :: tail) (.literal (.int values.length) :: tail) 1
       (costs.primitive (.seq .len .int)) := by
-  have := runs_seq_len (dictionary := dictionary) (costs := costs) (element := .int)
+  have := runs_seq_len (decls := decls) (dictionary := dictionary) (costs := costs) (element := .int)
     (items := values.map .int) rfl tail (by rwa [List.length_map])
   rwa [List.length_map] at this
 
 theorem runs_intSeq_at {values : List Int} {index : Nat} {value : Int} (tail : Stack)
     (h : values[index]? = some value) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .at .int)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .at .int)) .empty)
       (.literal (.int index) :: .literal (.intSeq values) :: tail)
       (.literal (.int value) :: tail) 1 (costs.primitive (.seq .at .int)) :=
   runs_seq_at (element := .int) rfl tail (by simp [h])
 
 theorem runs_intSeq_at_int {values : List Int} {index : Int} {value : Int} (tail : Stack)
     (hIndex : 0 ≤ index) (h : values[index.toNat]? = some value) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .at .int)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .at .int)) .empty)
       (.literal (.int index) :: .literal (.intSeq values) :: tail)
       (.literal (.int value) :: tail) 1 (costs.primitive (.seq .at .int)) := by
-  have := runs_intSeq_at (dictionary := dictionary) (costs := costs) tail h
+  have := runs_intSeq_at (decls := decls) (dictionary := dictionary) (costs := costs) tail h
   rwa [Int.toNat_of_nonneg hIndex] at this
 
 theorem runs_intSeq_push (values : List Int) (value : Int) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .push .int)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .push .int)) .empty)
       (.literal (.int value) :: .literal (.intSeq values) :: tail)
       (.literal (.intSeq (values ++ [value])) :: tail) 1 (costs.primitive (.seq .push .int)) := by
-  have := runs_seq_push (dictionary := dictionary) (costs := costs) (element := .int) rfl
+  have := runs_seq_push (decls := decls) (dictionary := dictionary) (costs := costs) (element := .int) rfl
     (values.map .int) (item := .int value) rfl tail
   rwa [show values.map Literal.int ++ [.int value] = (values ++ [value]).map .int by simp] at this
 
 theorem runs_intSeq_set {values : List Int} {index : Int} {value : Int} (tail : Stack)
     (hIndex : 0 ≤ index) (hBound : index.toNat < values.length) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .set .int)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .set .int)) .empty)
       (.literal (.int value) :: .literal (.int index) :: .literal (.intSeq values) :: tail)
       (.literal (.intSeq (values.set index.toNat value)) :: tail) 1
       (costs.primitive (.seq .set .int)) := by
-  have := runs_seq_set (dictionary := dictionary) (costs := costs) (element := .int)
+  have := runs_seq_set (decls := decls) (dictionary := dictionary) (costs := costs) (element := .int)
     (items := values.map .int) (item := .int value) rfl rfl tail hIndex (by rwa [List.length_map])
   rwa [← List.map_set] at this
 
 theorem runs_boolSeq_empty (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .empty .bool)) .empty) tail
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .empty .bool)) .empty) tail
       (.literal (.boolSeq []) :: tail) 1 (costs.primitive (.seq .empty .bool)) :=
   runs_seq_empty rfl tail
 
 theorem runs_boolSeq_len {values : List Bool} (tail : Stack) (hRange : InInt64 values.length) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .len .bool)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .len .bool)) .empty)
       (.literal (.boolSeq values) :: tail) (.literal (.int values.length) :: tail) 1
       (costs.primitive (.seq .len .bool)) := by
-  have := runs_seq_len (dictionary := dictionary) (costs := costs) (element := .bool)
+  have := runs_seq_len (decls := decls) (dictionary := dictionary) (costs := costs) (element := .bool)
     (items := values.map .bool) rfl tail (by rwa [List.length_map])
   rwa [List.length_map] at this
 
 theorem runs_boolSeq_at {values : List Bool} {index : Nat} {value : Bool} (tail : Stack)
     (h : values[index]? = some value) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .at .bool)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .at .bool)) .empty)
       (.literal (.int index) :: .literal (.boolSeq values) :: tail)
       (.literal (.bool value) :: tail) 1 (costs.primitive (.seq .at .bool)) :=
   runs_seq_at (element := .bool) rfl tail (by simp [h])
 
 theorem runs_boolSeq_at_int {values : List Bool} {index : Int} {value : Bool} (tail : Stack)
     (hIndex : 0 ≤ index) (h : values[index.toNat]? = some value) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .at .bool)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .at .bool)) .empty)
       (.literal (.int index) :: .literal (.boolSeq values) :: tail)
       (.literal (.bool value) :: tail) 1 (costs.primitive (.seq .at .bool)) := by
-  have := runs_boolSeq_at (dictionary := dictionary) (costs := costs) tail h
+  have := runs_boolSeq_at (decls := decls) (dictionary := dictionary) (costs := costs) tail h
   rwa [Int.toNat_of_nonneg hIndex] at this
 
 theorem runs_boolSeq_push (values : List Bool) (value : Bool) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .push .bool)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .push .bool)) .empty)
       (.literal (.bool value) :: .literal (.boolSeq values) :: tail)
       (.literal (.boolSeq (values ++ [value])) :: tail) 1 (costs.primitive (.seq .push .bool)) := by
-  have := runs_seq_push (dictionary := dictionary) (costs := costs) (element := .bool) rfl
+  have := runs_seq_push (decls := decls) (dictionary := dictionary) (costs := costs) (element := .bool) rfl
     (values.map .bool) (item := .bool value) rfl tail
   rwa [show values.map Literal.bool ++ [.bool value] = (values ++ [value]).map .bool by simp] at this
 
 theorem runs_boolSeq_set {values : List Bool} {index : Int} {value : Bool} (tail : Stack)
     (hIndex : 0 ≤ index) (hBound : index.toNat < values.length) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.seq .set .bool)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.seq .set .bool)) .empty)
       (.literal (.bool value) :: .literal (.int index) :: .literal (.boolSeq values) :: tail)
       (.literal (.boolSeq (values.set index.toNat value)) :: tail) 1
       (costs.primitive (.seq .set .bool)) := by
-  have := runs_seq_set (dictionary := dictionary) (costs := costs) (element := .bool)
+  have := runs_seq_set (decls := decls) (dictionary := dictionary) (costs := costs) (element := .bool)
     (items := values.map .bool) (item := .bool value) rfl rfl tail hIndex (by rwa [List.length_map])
   rwa [← List.map_set] at this
 
 /-! ### Text -/
 
 theorem runs_text_len {bytes : List UInt8} (tail : Stack) (hRange : InInt64 bytes.length) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.text .len)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.text .len)) .empty)
       (.literal (.text bytes) :: tail) (.literal (.int bytes.length) :: tail) 1
       (costs.primitive (.text .len)) :=
   runs_data (arguments := [.text bytes]) (results := [.int _]) tail rfl
@@ -643,7 +643,7 @@ theorem runs_text_len {bytes : List UInt8} (tail : Stack) (hRange : InInt64 byte
 /-- `text.at` at an index inside the text: the byte there, from 0 to 255. -/
 theorem runs_text_at {bytes : List UInt8} {index : Nat} {byte : UInt8} (tail : Stack)
     (h : bytes[index]? = some byte) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.text .at)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.text .at)) .empty)
       (.literal (.int index) :: .literal (.text bytes) :: tail)
       (.literal (.int byte.toNat) :: tail) 1 (costs.primitive (.text .at)) :=
   runs_data (arguments := [.int index, .text bytes]) (results := [.int _]) tail rfl
@@ -652,7 +652,7 @@ theorem runs_text_at {bytes : List UInt8} {index : Nat} {byte : UInt8} (tail : S
 /-- `text.slice` of a range inside the text. -/
 theorem runs_text_slice {bytes : List UInt8} {start stop : Int} (tail : Stack)
     (hStart : 0 ≤ start) (hOrder : start ≤ stop) (hStop : stop ≤ bytes.length) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.text .slice)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.text .slice)) .empty)
       (.literal (.int stop) :: .literal (.int start) :: .literal (.text bytes) :: tail)
       (.literal (.text ((bytes.drop start.toNat).take (stop.toNat - start.toNat))) :: tail) 1
       (costs.primitive (.text .slice)) :=
@@ -660,27 +660,27 @@ theorem runs_text_slice {bytes : List UInt8} {start stop : Int} (tail : Stack)
     (by simp [textPrim, sliceAt?, hStart, hOrder, hStop])
 
 theorem runs_text_concat (left right : List UInt8) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.text .concat)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.text .concat)) .empty)
       (.literal (.text right) :: .literal (.text left) :: tail)
       (.literal (.text (left ++ right)) :: tail) 1 (costs.primitive (.text .concat)) :=
   runs_data (arguments := [.text right, .text left]) (results := [.text _]) tail rfl rfl
 
 theorem runs_text_eq (left right : List UInt8) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.eq .text)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.eq .text)) .empty)
       (.literal (.text right) :: .literal (.text left) :: tail)
       (.literal (.bool (decide (left = right))) :: tail) 1 (costs.primitive (.eq .text)) := by
-  have := runs_eq_at (dictionary := dictionary) (costs := costs) (left := .text left)
+  have := runs_eq_at (decls := decls) (dictionary := dictionary) (costs := costs) (left := .text left)
     (right := .text right) rfl rfl tail
   simpa only [Literal.text.injEq] using this
 
 theorem runs_text_lt (left right : List UInt8) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.text .lt)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.text .lt)) .empty)
       (.literal (.text right) :: .literal (.text left) :: tail)
       (.literal (.bool (bytesLt left right)) :: tail) 1 (costs.primitive (.text .lt)) :=
   runs_data (arguments := [.text right, .text left]) (results := [.bool _]) tail rfl rfl
 
 theorem runs_text_to_bytes (bytes : List UInt8) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.text .toBytes)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.text .toBytes)) .empty)
       (.literal (.text bytes) :: tail)
       (.literal (.intSeq (bytes.map fun byte => (byte.toNat : Int))) :: tail) 1
       (costs.primitive (.text .toBytes)) :=
@@ -689,7 +689,7 @@ theorem runs_text_to_bytes (bytes : List UInt8) (tail : Stack) :
 /-- `text.from-bytes` of a sequence whose elements are all bytes. -/
 theorem runs_text_from_bytes {values : List Int} {bytes : List UInt8} (tail : Stack)
     (h : bytesOfInts? values = some bytes) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.text .fromBytes)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.text .fromBytes)) .empty)
       (.literal (.intSeq values) :: tail) (.literal (.text bytes) :: tail) 1
       (costs.primitive (.text .fromBytes)) :=
   runs_data (arguments := [.intSeq values]) (results := [.text bytes]) tail rfl
@@ -703,7 +703,7 @@ files it left. -/
 
 /-- Read a line of standard input. -/
 theorem runs_ioReadLine (world : Firth.World.State) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.io .readLine)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.io .readLine)) .empty)
       (.world world :: tail)
       (.literal (.bool world.readLine.2.2) :: .literal (.text world.readLine.2.1) ::
         .world world.readLine.1 :: tail) 1 (costs.primitive (.io .readLine)) :=
@@ -711,7 +711,7 @@ theorem runs_ioReadLine (world : Firth.World.State) (tail : Stack) :
 
 /-- Read the rest of standard input. -/
 theorem runs_ioReadAll (world : Firth.World.State) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.io .readAll)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.io .readAll)) .empty)
       (.world world :: tail)
       (.literal (.text world.readAll.2) :: .world world.readAll.1 :: tail) 1
       (costs.primitive (.io .readAll)) :=
@@ -719,14 +719,14 @@ theorem runs_ioReadAll (world : Firth.World.State) (tail : Stack) :
 
 /-- Write a text to standard output. -/
 theorem runs_ioWriteOut (text : List UInt8) (world : Firth.World.State) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.io .writeOut)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.io .writeOut)) .empty)
       (.literal (.text text) :: .world world :: tail)
       (.world (world.writeOut text) :: tail) 1 (costs.primitive (.io .writeOut)) :=
   runs_io (arguments := [.text text]) (results := []) tail rfl
 
 /-- Write a text to standard error. -/
 theorem runs_ioWriteErr (text : List UInt8) (world : Firth.World.State) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.io .writeErr)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.io .writeErr)) .empty)
       (.literal (.text text) :: .world world :: tail)
       (.world (world.writeErr text) :: tail) 1 (costs.primitive (.io .writeErr)) :=
   runs_io (arguments := [.text text]) (results := []) tail rfl
@@ -734,14 +734,14 @@ theorem runs_ioWriteErr (text : List UInt8) (world : Firth.World.State) (tail : 
 /-- Count the arguments, of which there are fewer than 2^63. -/
 theorem runs_ioArgCount (world : Firth.World.State) (tail : Stack)
     {count : Int} (hCount : world.argCount = some count) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.io .argCount)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.io .argCount)) .empty)
       (.world world :: tail) (.literal (.int count) :: .world world :: tail) 1
       (costs.primitive (.io .argCount)) :=
   runs_io (arguments := []) (results := [.int count]) tail (by simp [ioPrim, hCount])
 
 /-- Take the argument at an index. -/
 theorem runs_ioArg (index : Int) (world : Firth.World.State) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.io .arg)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.io .arg)) .empty)
       (.literal (.int index) :: .world world :: tail)
       (.literal (.bool (world.arg index).2) :: .literal (.text (world.arg index).1) ::
         .world world :: tail) 1 (costs.primitive (.io .arg)) :=
@@ -749,7 +749,7 @@ theorem runs_ioArg (index : Int) (world : Firth.World.State) (tail : Stack) :
 
 /-- Read a whole file. -/
 theorem runs_ioReadFile (name : List UInt8) (world : Firth.World.State) (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.io .readFile)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.io .readFile)) .empty)
       (.literal (.text name) :: .world world :: tail)
       (.literal (.bool (world.readFile name).2) :: .literal (.text (world.readFile name).1) ::
         .world world :: tail) 1 (costs.primitive (.io .readFile)) :=
@@ -758,7 +758,7 @@ theorem runs_ioReadFile (name : List UInt8) (world : Firth.World.State) (tail : 
 /-- Replace a whole file. -/
 theorem runs_ioWriteFile (contents name : List UInt8) (world : Firth.World.State)
     (tail : Stack) :
-    Runs int64Gamma dictionary costs (.cons (.prim (.io .writeFile)) .empty)
+    Runs (standardGamma decls) dictionary costs (.cons (.prim (.io .writeFile)) .empty)
       (.literal (.text contents) :: .literal (.text name) :: .world world :: tail)
       (.literal (.bool (world.writeFile name contents).2) ::
         .world (world.writeFile name contents).1 :: tail) 1

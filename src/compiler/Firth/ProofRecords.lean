@@ -226,13 +226,39 @@ where
     | .push (.quotation body _) => callees body
     | _ => []
 
+/-- Whether a kernel program names a declared type: in a primitive's key, or by
+a value it pushes, at any depth. -/
+partial def usesDeclaredType : Firth.Interpreter.Program → Bool
+  | .empty => false
+  | .cons atom rest => atomUses atom || usesDeclaredType rest
+where
+  atomUses : Firth.Interpreter.Atom → Bool
+    | .prim key => keyUses key
+    | .lit value | .push (.literal value) => value.dataType.namesType
+    | .quotation body | .push (.quotation body _) => usesDeclaredType body
+    | _ => false
+  keyUses : Firth.Interpreter.PrimKey → Bool
+    | .eq type | .seq _ type => type.namesType
+    | .node .. | .caseOf _ => true
+    | _ => false
+
 private def moduleBase (module : String) : Name :=
   (module.splitOn ".").foldl Name.str `Firth.Exports
 
+/-- The form of `Firth.Exports.all`. -/
+abbrev Exports := List (String × String × List (String × Firth.Interpreter.Program × String × String))
+
 /-- The named word of an export and every exported word it calls, closed under
-calls, in declaration order. -/
-def coveredWords (exportModule word : String) : Except String (List Covered) := do
-  let some (_, source, words) := Firth.Exports.all.find? (·.1 == exportModule)
+calls, in declaration order.
+
+It is refused when one of them names a declared type. A record holds the body
+digests of the words it covers, and a body names a type but does not say what
+the declaration is: with two fields of one type exchanged, the digest is the
+same and the word means something else. Until a digest covers the declarations a
+word reaches, no record is written for such a word (`dec.declared-data`). -/
+def coveredWords (exportModule word : String) (all : Exports := Firth.Exports.all) :
+    Except String (List Covered) := do
+  let some (_, source, words) := all.find? (·.1 == exportModule)
     | err s!"no export module {exportModule}"
   unless words.any (·.1 == word) do err s!"{exportModule} exports no word {word}"
   let mut pending := [word]
@@ -246,10 +272,50 @@ def coveredWords (exportModule word : String) : Except String (List Covered) := 
           reached := reached ++ [next]
           if let some (_, program, _, _) := words.find? (·.1 == next) then
             pending := pending ++ (callees program).filter fun callee => words.any (·.1 == callee)
+  for (name, program, _, erasedType) in words do
+    if reached.contains name && (usesDeclaredType program || erasedType.contains '@') then
+      err s!"{name} uses a declared type, whose declaration no body digest covers"
   pure <| words.filterMap fun (name, _, bodyDigest, erasedType) =>
     if reached.contains name then
       some { module := exportModule, source, word := name, bodyDigest, erasedType }
     else none
+
+section DeclaredTypes
+open Firth.Interpreter
+
+private def body (atoms : List Atom) : Program := atoms.foldr .cons .empty
+
+private def planted : Exports :=
+  let words : List (String × List Atom × String) :=
+    [("price", [.prim (.node (.get 0) "Item" 0)], "(@Item--Int)"),
+     ("total", [.word "price", .lit (.int 1), .prim (.int .add)], "(@Item--Int)"),
+     ("later", [.quotation (body [.lit (.seq (.named "Item") []), .drop]), .drop], "(--)"),
+     ("pushed", [.push (.quotation (body [.prim (.eq (.seq (.named "Item")))]) .many), .drop], "(--)"),
+     ("passed", [], "(@Item--@Item)"),
+     ("plain", [.lit (.int 1), .prim (.seq .empty (.seq .text)), .drop], "(--Int)")]
+  [("Planted", "planted.firth", words.map fun (name, atoms, type) => (name, body atoms, name, type))]
+
+private def coveredNames (word : String) : Except String (List String) :=
+  (coveredWords "Planted" word planted).map (·.map (·.word))
+
+/- A word that uses a declared type is refused, and so is one that only calls
+it, whether the type is in a key, a literal, a quotation or the word's type. -/
+#guard ["price", "total", "later", "pushed", "passed"].all fun word =>
+  match coveredNames word with
+  | .error message => message.contains "uses a declared type"
+  | .ok _ => false
+#guard (coveredNames "plain").toOption == some ["plain"]
+
+/- Why: two declarations that differ only in the order of two fields give
+`price` one digest, and `price` reads another field. -/
+private def item (first second : String) : Decls :=
+  [{ name := "Item", cases := [{ name := "pack", fields := [(first, .int), (second, .int)] }] }]
+#guard
+  let digest (decls : Decls) := (Lowering.bodyDigest ["price"] "price"
+    (body [.prim (.node (.get 0) "Item" 0)]) decls).toOption.map Digest.toHex
+  (digest (item "price" "count")).isSome && digest (item "price" "count") == digest (item "count" "price")
+
+end DeclaredTypes
 
 /-- Whether `name` comes from Lean's own toolchain (`Init`, `Std`, `Lean`,
 `Lake`), which `lean-toolchain` pins, rather than from this repository. -/

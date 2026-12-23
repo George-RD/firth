@@ -1627,7 +1627,7 @@ private def commands (counter : IO.Ref Nat) : IO Unit := do
       fun text => (help.stdout.splitOn text).length > 1) help.stdout
   let _ ← expectRun counter "--help" ["--help"] 0
   let _ ← expectRun counter "--version" ["--version"] 0
-    (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.14, target 0.1)\n")
+    (stdout := some "firth 0.1.0 (language 0.1, Gamma 0.15, target 0.1)\n")
   let _ ← expectRun counter "no command" [] 64 (stdout := some "")
   let _ ← expectRun counter "unknown command" ["make", "x.firth"] 64 (stdout := some "")
   let _ ← expectRun counter "unknown option" ["check", "--stack", "[]", "x.firth"] 64 (stdout := some "")
@@ -2077,10 +2077,10 @@ private def dataValues (counter : IO.Ref Nat) : IO Unit := do
        ("rows of texts", .seq (.seq .text) [.seq .text [hi], .seq .text []],
         "{\"type\":\"seq\",\"element\":\"Seq(Text)\",\"value\":[[\"hi\"],[]]}")] do
     let json ← parsed text
-    expectThat counter s!"data JSON: {name} is written so" (Firth.Agent.literalJson value == json)
-      (Firth.Agent.literalJson value).compress
+    expectThat counter s!"data JSON: {name} is written so" (Firth.Agent.literalJson [] value == json)
+      (Firth.Agent.literalJson [] value).compress
     expectThat counter s!"data JSON: {name} is read back"
-      (match Firth.Agent.decodeLiteral "v" json with | .ok read => read == value | .error _ => false)
+      (match Firth.Agent.decodeLiteral [] "v" json with | .ok read => read == value | .error _ => false)
   for (name, text, error) in
       [("an item of another type", "{\"type\":\"seq\",\"element\":\"Text\",\"value\":[\"a\",1]}",
         "v.value[]: expected a string or an object with exactly the member bytes"),
@@ -2100,7 +2100,7 @@ private def dataValues (counter : IO.Ref Nat) : IO Unit := do
        ("unit with a value", "{\"type\":\"unit\",\"value\":null}", "v: unit has value"),
        ("an unknown field", "{\"type\":\"seq-int\",\"element\":\"Int\",\"value\":[1]}", "v: unknown field"),
        ("an unknown type", "{\"type\":\"row\",\"value\":[]}", "v: unsupported literal type row")] do
-    let read := Firth.Agent.decodeLiteral "v" (← parsed text)
+    let read := Firth.Agent.decodeLiteral [] "v" (← parsed text)
     expectThat counter s!"data JSON: {name} is refused"
       (match read with | .error found => found == error | .ok _ => false)
       (match read with | .error found => found | .ok _ => "it was read")
@@ -2125,27 +2125,26 @@ private def dataValues (counter : IO.Ref Nat) : IO Unit := do
        ("33 arrays, the deepest value", none, "".pushn '[' 33 |>.pushn ']' 33,
         some ((List.range 32).foldl (fun inner _ => .seq inner.dataType [inner]) (intRow []))),
        ("34 arrays", none, "".pushn '[' 34 |>.pushn ']' 34, none)] do
-    let read := Firth.Agent.readPlainData "v" (← parsed text) declared
+    let read := Firth.Agent.readPlainData [] "v" (← parsed text) declared
     expectThat counter s!"plain data: {name}"
       (match read, value with | .ok read, some value => read == value | .error _, none => true | _, _ => false)
-      (match read with | .error error => error | .ok read => (Firth.Agent.literalJson read).compress)
+      (match read with | .error error => error | .ok read => (Firth.Agent.literalJson [] read).compress)
   let planted (json : Json) : Bool :=
     match json with
-    | .arr items => items.all fun item => (Firth.Agent.readPlainData "v" item).toOption.isSome
+    | .arr items => items.all fun item => (Firth.Agent.readPlainData [] "v" item).toOption.isSome
     | _ => false
   expectThat counter "plain data: a reader that types each item alone takes rows of two types"
     (planted (← parsed "[[1],[\"a\"]]"))
-  for (name, type) in [("Unit", some (.unit : Interpreter.DataType)), ("Seq Bool", some (.seq .bool)),
-      ("Seq (Seq (Seq Text))", some (.seq (.seq (.seq .text)))), ("Seq (Int)", none),
-      ("Seq Seq Int", none), ("Seq (Seq Int", none), ("SeqInt", none), ("World", none)] do
-    expectThat counter s!"data types: `{name}` is {if type.isSome then "a data type" else "none"}"
-      (Firth.Agent.parseSourceDataName name == type)
+  for (type, name) in [((.unit : Interpreter.DataType), "Unit"), (.seq .bool, "Seq Bool"),
+      (.seq (.seq (.seq .text)), "Seq (Seq (Seq Text))")] do
+    expectThat counter s!"data types: `{name}` is how source writes it"
+      (Firth.Agent.sourceDataName type == name)
   -- The entry's declared input decides what an array with no item holds, and
   -- a value of another type is refused in the source's own spelling.
   let elaboration ← parsed ("{\"erased_word_types\":[{\"word\":\"w\",\"type\":{\"input\":{\"row\":null,\"items\":" ++
-    "[{\"kind\":\"base\",\"name\":\"Seq (Seq Text)\",\"usage\":\"many\"}]}}}]}")
+    "[{\"kind\":\"base\",\"name\":\"Seq(Seq(Text))\",\"usage\":\"many\"}]}}}]}")
   let start (text : String) : IO (Except String (List Json)) := do
-    return Pipeline.initialValues (← parsed text) >>= Pipeline.validateInitialStack elaboration "w"
+    return Pipeline.startingValues elaboration "w" (← parsed text)
   let given ← start "[[[]]]"
   expectThat counter "starting stack: an array with no item takes the declared type"
     (match given with
@@ -2161,11 +2160,118 @@ private def dataValues (counter : IO.Ref Nat) : IO Unit := do
      | .ok _ => false)
     (match wrong with | .ok _ => "accepted" | .error error => error)
 
+private instance : Nonempty Interpreter.Literal := ⟨.unit⟩
+
+/-- A value of `type` that nests about `depth` deep, and the next state of the
+generator. Its texts have quotes, escapes, control characters, characters of
+one to four bytes and, one in three, a byte that no UTF-8 has. -/
+private partial def generated (decls : Interpreter.Decls) (type : Interpreter.DataType) (depth state : Nat) :
+    Interpreter.Literal × Nat :=
+  let next := (state * 1103515245 + 12345) % 2147483648
+  let pick (count : Nat) := next / 65536 % count
+  let many (count : Nat) (types : List Interpreter.DataType) (state : Nat) :=
+    ((List.replicate count types).flatten).foldl (init := (([] : List Interpreter.Literal), state))
+      fun (items, state) type => let (item, state) := generated decls type (depth - 1) state; (item :: items, state)
+  match type with
+  | .int => (.int ([0, 7, -7, 10, -10, 99, 100, 9223372036854775807, -9223372036854775808].getD (pick 9) 0), next)
+  | .bool => (.bool (pick 2 == 0), next)
+  | .unit => (.unit, next)
+  | .text =>
+      let pieces := ["", "a", "\"", "\\", "\n", "\r", "\t", "\x00", "\x1f", " ", "\x7f", "é", "€", "😀", "/", "long text"]
+      let text := (List.range (pick 6)).map fun index => pieces.getD ((next / 7 + index * (next / 131)) % pieces.length) ""
+      let bytes := (String.join text).toUTF8.data.toList
+      (.text (if pick 3 == 0 then bytes ++ [255, 5, 50, 150] else bytes), next)
+  | .seq element =>
+      let (items, state) := many (if depth == 0 then 0 else pick 4) [element] next
+      (.seq element items, state)
+  | .named name =>
+      let cases := ((decls.find name).map (·.cases)).getD []
+      let index := if depth == 0 then 0 else pick (max 1 cases.length)
+      let types := ((cases[index]?).map (·.fields.map (·.2))).getD []
+      let (fields, state) := many 1 types next
+      (.node name index fields.reverse, state)
+
+/-- Values from outside and answers at their bounds. A value can nest as deep as
+its numbers of links, so reading one back must not write out the path at each
+level: at 60,000 links that took more memory than a machine has. -/
+private def valueBounds (counter : IO.Ref Nat) : IO Unit := do
+  let decls : Interpreter.Decls :=
+    [⟨"Chain", [⟨"end", []⟩, ⟨"link", [("next", .named "Chain")]⟩]⟩, ⟨"Raw", [⟨"raw", [("bytes", .seq .int)]⟩]⟩]
+  let chain (links : Nat) (last : Interpreter.Literal) : Interpreter.Literal :=
+    (List.range links).foldl (fun inner _ => .node "Chain" 1 [inner]) last
+  let stop : Interpreter.Literal := .node "Chain" 0 []
+  let expect (name : String) (read : Except String Interpreter.Literal) (value : Except String Interpreter.Literal) :=
+    expectThat counter s!"value bounds: {name}"
+      (match read, value with | .ok read, .ok value => read == value | .error read, .error value => read == value | _, _ => false)
+      (match read with | .error error => (error.take 300).toString | .ok _ => "another value")
+  -- A value that a run made is read back at any depth.
+  let long := chain 60000 stop
+  expect "60,000 links are read back" (Firth.Agent.decodeLiteral decls "v" (Firth.Agent.literalJson decls long)) (.ok long)
+  -- The path is still in an error, whole.
+  let path (links : Nat) := String.join (List.replicate links ".link.next")
+  let broken (links : Nat) := Firth.Agent.dataJson decls (chain links (.node "Chain" 1 [.int 5]))
+  expect "an error far inside a value has its path"
+    (Firth.Agent.decodeData decls "v" (.named "Chain") (broken 1000))
+    (.error s!"v{path 1001}: expected an object with one case of Chain: end, link")
+  -- From outside, 49,999 links and their end are 100,000 levels.
+  let plain (links : Nat) :=
+    Firth.Agent.readPlainData decls "v" (Firth.Agent.dataJson decls (chain links stop)) (some (.named "Chain"))
+  expect "a value a person wrote may nest 100,000 levels" (plain 49999) (.ok (chain 49999 stop))
+  expect "and no deeper" (plain 50000) (.error "v: a value nests deeper than 100000 levels")
+  -- What a runner counts before it writes an answer is what it then writes, to
+  -- the byte, for values of every kind.
+  let long := "".pushn 'n' 300
+  let counted : Interpreter.Decls := decls ++
+    [⟨"Pair(Int,Seq(@Raw))", [⟨"p", [("a", .int), ("b-2", .seq (.named "Raw")), ("ok?", .bool)]⟩]⟩,
+     ⟨"Many", [⟨"none", []⟩, ⟨long, [(long, .text)]⟩, ⟨"two", [("l", .named "Many"), ("r", .seq (.named "Many"))]⟩]⟩]
+  let mut state := 1
+  let mut sizes := 0
+  let mut kinds : List String := []
+  for index in List.range 3000 do
+    let types : List Interpreter.DataType := [.int, .bool, .unit, .text, .seq .int, .seq .bool, .seq .text,
+      .seq .unit, .seq (.seq .int), .named "Chain", .named "Raw", .named "Pair(Int,Seq(@Raw))", .named "Many",
+      .seq (.named "Many"), .seq (.named "Pair(Int,Seq(@Raw))")]
+    let (value, next) := generated counted (types.getD (index % types.length) .int) 4 state
+    state := next
+    let json := (Firth.Agent.literalJson counted value).compress
+    let written := json.utf8ByteSize
+    sizes := sizes + written
+    for (kind, sign) in [("an escape", "\\"), ("a control character", "\\u00"), ("bytes", "{\"bytes\":["),
+        ("no item", "[]"), ("a case with no field", "{\"none\":{}}"), ("a long case", s!"\{\"{long}\":"),
+        ("a character of four bytes", "😀")] do
+      if !kinds.contains kind && (json.splitOn sign).length > 1 then kinds := kind :: kinds
+    if Firth.Agent.takeLiteral counted value written != some 0 ||
+        (Firth.Agent.takeLiteral counted value (written - 1)).isSome then
+      expectThat counter s!"value bounds: value {index} is counted as it is written" false
+        s!"{written} written, {Firth.Agent.takeLiteral counted value (2 * written + 1000)} left of {2 * written + 1000}: {json.take 300}"
+  expectThat counter "value bounds: 3000 values are counted as they are written, those of every kind among them"
+    (kinds.length == 7 && sizes > 100000) s!"{sizes} bytes, {kinds}"
+  expectThat counter "value bounds: a value of more than the limit is not counted to its end"
+    ((Firth.Agent.takeLiteral decls ((List.range 60).foldl (fun inner _ => .seq .int [inner, inner]) (.seq .int []))
+      Firth.Agent.maxResponseBytes).isNone)
+  -- `{"bytes": [...]}` is a text only where every item is a byte, and the type
+  -- at its position decides before its form does.
+  let elaboration := Json.mkObj [("types", Firth.Agent.typesJson decls),
+    ("erased_word_types", ← IO.ofExcept (Json.parse ("[{\"word\":\"w\",\"type\":{\"input\":{\"row\":null,\"items\":" ++
+      "[{\"kind\":\"base\",\"name\":\"@Raw\",\"usage\":\"many\"}]}}}]")))]
+  for text in ["[{\"bytes\":[1000]}]", "[{\"bytes\":[-1]}]", "[{\"bytes\":[65]}]", "[{\"bytes\":[]}]"] do
+    let given ← IO.ofExcept (Json.parse text)
+    expectThat counter s!"value bounds: {text} may be a record" ((Pipeline.checkValues given).toBool)
+    let read := Pipeline.startingValues elaboration "w" given
+    expectThat counter s!"value bounds: {text} is a record where one is declared"
+      (match read with
+       | .ok [value] => value.compress ==
+           "{\"kind\":\"literal\",\"literal\":{\"name\":\"Raw\",\"type\":\"node\",\"value\":" ++
+             ((text.drop 1).dropEnd 1).toString ++ "}}"
+       | _ => false)
+      (match read with | .ok values => (Json.arr values.toArray).compress | .error error => error)
+
 /-- The kernel programs of `examples/kernel`, whose values have types that no
 source text can name yet: each case compiled, run on the three executors and
 compared with the result written by hand in the file. Planted: an expected
 result with one value changed, and a program that takes a text out of rows,
-which the compiler's recheck must refuse. -/
+which the compiler's recheck must refuse, as it must one that takes the left of
+a tree that may be a leaf for its integer. -/
 private def kernelExamples (counter : IO.Ref Nat) : IO Unit := do
   let vm ← findVm none
   let root ← checkoutRoot
@@ -2174,15 +2280,21 @@ private def kernelExamples (counter : IO.Ref Nat) : IO Unit := do
       ("checked_words", (member program "checked_words").getD .null),
       ("erased_word_types", (member program "erased_word_types").getD .null),
       ("gamma_version", .str Pipeline.gammaVersion), ("target_version", .str Pipeline.targetVersion)]
+    let request := match member program "types" with
+      | some types => request.setObjVal! "types" types
+      | none => request
     IO.ofExcept (Compiler.Compile.runRequest request.compress >>= Json.parse)
   for (file, count, key, wrongKey, planted) in
       [("rows", 9, "seq.at[Seq(Int)]", "seq.at[Text]", "[[9,2,3],[1,2,4]]"),
-       ("texts", 7, "seq.at[Text]", "seq.at[Int]", "[\"zz\",\"abc\"]")] do
+       ("texts", 7, "seq.at[Text]", "seq.at[Int]", "[\"zz\",\"abc\"]"),
+       ("trees", 12, "node.get[Tree,0,0]", "node.get[Tree,1,0]",
+        "[{\"branch\":{\"left\":{\"leaf\":{\"value\":9}},\"right\":{\"leaf\":{\"value\":2}}}},{\"leaf\":{\"value\":1}}]")] do
     let text ← IO.FS.readFile (root / "examples" / "kernel" / s!"{file}.json")
     let program ← IO.ofExcept (Json.parse text)
     let cases := ((member program "cases").bind asArray?).getD []
     expectThat counter s!"kernel example {file}: {count} cases" (cases.length == count)
     let dictionary ← Pipeline.checkedDictionary program
+    let decls ← IO.ofExcept (Pipeline.declaredTypes program)
     for case in cases do
       let some entry := (member case "entry").bind asStr? | throw <| IO.userError s!"{file}: no entry"
       let given := (member case "stack").getD .null
@@ -2191,16 +2303,16 @@ private def kernelExamples (counter : IO.Ref Nat) : IO Unit := do
           (((member case "expect_trap").bind asStr?).map Cases.Expectation.trap)
         | throw <| IO.userError s!"{name}: no expected result"
       let compiled ← compile program entry
-      let stack ← IO.ofExcept (Pipeline.initialValues given >>= Pipeline.validateInitialStack program entry)
+      let stack ← IO.ofExcept (Pipeline.startingValues program entry given)
       let request := Pipeline.vmRequest compiled stack defaultFuel "unit"
       let vmRun ← Pipeline.runVm vm request "unit"
       let target ← Pipeline.runTarget request "unit"
-      let reference ← Pipeline.runReference dictionary entry stack defaultFuel "unit"
+      let reference ← Pipeline.runReference dictionary entry stack defaultFuel "unit" (decls := decls)
       let judged (expect : Cases.Expectation) : Outcome × String :=
-        match classify vmRun target reference name defaultFuel with
+        match classify vmRun target reference name defaultFuel (decls := decls) with
         | .agreed agreement =>
             let outcome := judge { name, source := "", entry, stack := given, world := none,
-                                   fuel := defaultFuel, expect } agreement
+                                   fuel := defaultFuel, expect } agreement decls
             (outcome, match outcome with | .passed detail | .failed detail => detail | _ => "")
         | .disagreed reason | .unsupported reason | .exhausted reason => (.toolFailure reason, reason)
       let (outcome, detail) := judged expect
@@ -2329,6 +2441,7 @@ def main (args : List String) : IO UInt32 := do
   let counter ← failures
   longRuns counter
   dataValues counter
+  valueBounds counter
   kernelExamples counter
   diagnosticTexts counter
   generics counter

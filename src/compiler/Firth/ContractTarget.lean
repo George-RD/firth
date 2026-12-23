@@ -64,13 +64,13 @@ def TargetHolds (contract : Firth.Logic.WordContract)
   ∀ M image, nameMapOf (words.map (·.1)) = .ok M → PublishesLowering M words image →
     ∃ target, M.find? (fun e => e.1 == word) = some (word, target) ∧
       ∀ (args : contract.Args) tail stack fuel, contract.pre args →
-        ListRel (ValRel true M) (contract.input args ++ tail) stack → contract.steps args ≤ fuel →
-        (∃ s m', execute image target stack fuel = .halted s m' ∧
-            ListRel (ValRel true M) (contract.output args ++ tail) s ∧ m'.cost.kernel ≤ contract.cost args) ∨
-          (∃ m', execute image target stack fuel = .trapped .callDepthExceeded m') ∨
+        ListRel (ValRel [] true M) (contract.input args ++ tail) stack → contract.steps args ≤ fuel →
+        (∃ s m', execute [] image target stack fuel = .halted s m' ∧
+            ListRel (ValRel [] true M) (contract.output args ++ tail) s ∧ m'.cost.kernel ≤ contract.cost args) ∨
+          (∃ m', execute [] image target stack fuel = .trapped .callDepthExceeded m') ∨
           ∃ D : Firth.Interpreter.Dictionary, (∀ p ∈ words, ∃ e, D p.1 = some e ∧ e.body = p.2) ∧
             ∃ body, (word, body) ∈ words ∧
-              WorldRun D ⟨contract.input args ++ tail, body⟩ fun cfg => WorldCopyAt cfg ∨ WorldCaptureAt cfg
+              WorldRun [] D ⟨contract.input args ++ tail, body⟩ fun cfg => WorldCopyAt cfg ∨ WorldCaptureAt cfg
 
 /-- An image that publishes the lowering of `words` stands for a dictionary
 that gives each of them its body. -/
@@ -79,7 +79,7 @@ theorem imageRel_of_publishes {D : Firth.Interpreter.Dictionary}
     {image : List Target.WordEntry}
     (hD : ∀ p ∈ words, ∃ e, D p.1 = some e ∧ e.body = p.2)
     (hM : nameMapOf (words.map (·.1)) = .ok M) (himage : PublishesLowering M words image) :
-    ImageRel M D image := by
+    ImageRel [] M D image := by
   intro name entry hfind
   obtain ⟨hnames, _, _⟩ := nameMapOf_ok hM
   have hname : entry.1 = name := by simpa using List.find?_some hfind
@@ -102,7 +102,7 @@ theorem targetHolds_of_holds {contract : Firth.Logic.WordContract} {D : Firth.In
   intro M image hM himage
   have hI := imageRel_of_publishes hD hM himage
   obtain ⟨target, w, hfind, hw, hlower⟩ := himage _ hmem
-  have hcode : CodeRel false M [] w.code body :=
+  have hcode : CodeRel [] false M [] w.code body :=
     lowerProgram_rel (context := { word := word, words := M }) rfl body w.code hlower []
   refine ⟨target, hfind, fun args tail stack fuel hpre hS hfuel => ?_⟩
   obtain ⟨steps, cost, hruns, hsteps, hcost⟩ := hH args tail hpre

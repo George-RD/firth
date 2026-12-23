@@ -125,7 +125,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "6a4156209f48d1568a2aeeec32dff8a56b4ef199586c15986bf20cfde028ea3e"
 
 /-- The erased word type the image records for `minimum-from`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)"
 
 end «minimum-from»
 
@@ -146,7 +146,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "4446ae2abbce5f933eb48b2c9ddca347062f32e379eb01e1877907dee3a23cc4"
 
 /-- The erased word type the image records for `minimum`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many--ρ,v0:Int^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many--ρ,v0:Int^many)"
 
 end «minimum»
 
@@ -164,7 +164,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "8b298b30f877e1d3047d282e3bb26044eb03f5a87ad8669b50ad392ab6716695"
 
 /-- The erased word type the image records for `offsets`. -/
-def erasedType : String := "(forallρ;ρ--ρ,v0:SeqInt^many)"
+def erasedType : String := "(forallρ;ρ--ρ,v0:Seq(Int)^many)"
 
 end «offsets»
 
@@ -180,7 +180,7 @@ target code, hex encoded. -/
 def bodyDigest : String := "688471e6503c71775a5948edd7fc38abb1f12f47498ac864286e6a025ad636ba"
 
 /-- The erased word type the image records for `element`. -/
-def erasedType : String := "(forallρ;ρ,v0:SeqInt^many,v1:Int^many--ρ,v0:Int^many)"
+def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Int^many)"
 
 end «element»
 

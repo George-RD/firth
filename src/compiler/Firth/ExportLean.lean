@@ -62,6 +62,8 @@ private partial def literalTerm : Literal → String
   | .seq .int items => s!"(.intSeq {listTerm (items.map scalar)})"
   | .seq .bool items => s!"(.boolSeq {listTerm (items.map scalar)})"
   | .seq element items => s!"(.seq {dataTypeTerm element} {listTerm (items.map literalTerm)})"
+  | .node type case fields =>
+      s!"(.node {quote type} {case} {listTerm (fields.map literalTerm)})"
 where
   /-- An item of `intSeq` or `boolSeq`, which take the bare values. -/
   scalar : Literal → String
