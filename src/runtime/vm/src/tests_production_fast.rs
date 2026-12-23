@@ -538,6 +538,28 @@ fn equality_of_data_compares_a_shared_pair_once() {
     }
 }
 
+/// A part that ends a list inside a value is recorded, since it can come again
+/// after that list.
+#[test]
+fn equality_of_data_records_the_last_part_of_an_inner_list() {
+    let boxed_twice = || {
+        let part = many(7, vec![]);
+        two(many(1, vec![part.clone()]), part)
+    };
+    let (left, right) = (boxed_twice(), boxed_twice());
+    let pairs = || {
+        COMPARED_PAIRS.set(0);
+        assert!(left == right);
+        COMPARED_PAIRS.get()
+    };
+    // The box, its label and its list, then the part, its label and its list.
+    assert_eq!(pairs(), 6);
+    FORGETS_PENDING.set(true);
+    let planted = pairs();
+    FORGETS_PENDING.set(false);
+    assert_eq!(planted, 9);
+}
+
 /// What a fast path reads out of a value has the type the primitive gives, or
 /// the handler reports the fault, also where another primitive of the registry
 /// put something else there.
