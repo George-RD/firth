@@ -1,0 +1,78 @@
+\ What can go wrong, and what the program says about it.
+import "std:decimal.firth";
+import "reader.firth";
+export Problem RecordProblem RecordError Lengths problem.message problem.status;
+
+variant Problem {
+  usage
+  unreadable-file:Text
+  no-header
+  no-column:Text
+  repeated-column:Text
+  in-record:RecordProblem
+}
+
+\ `line` is the line where the record starts.
+record RecordProblem { line:Int error:RecordError }
+
+variant RecordError {
+  quoting:QuoteError
+  wrong-length:Lengths
+  bad-value
+  sum-too-large
+}
+
+record Lengths { found:Int expected:Int }
+
+vocab problem {
+  : status
+    (forall ρ; ρ problem:Problem -- ρ status:Int)
+    Problem.is-usage [ 2 ] [ 1 ] if;
+
+  \ The message, with the newline that ends it.
+  : message
+    (forall ρ; ρ problem:Problem -- ρ message:Text)
+    locals { problem }
+    { problem Problem.is-usage [ "usage: " ] [ "csv: " ] if
+      problem description prim text.concat "\n" prim text.concat };
+
+  : description
+    (forall ρ; ρ problem:Problem -- ρ description:Text)
+    Problem match {
+      usage [ "csv <group-column> <value-column> [<file>]" ]
+      unreadable-file { name } [ "cannot read " name prim text.concat ]
+      no-header [ "the input has no header" ]
+      no-column { name } [ "no column named " name prim text.concat ]
+      repeated-column { name }
+        [ "more than one column named " name prim text.concat ]
+      in-record { problem }
+        [ "line " problem RecordProblem.line decimal.show prim text.concat
+          ": " prim text.concat
+          problem RecordProblem.error record-error prim text.concat ]
+    };
+
+  : record-error
+    (forall ρ; ρ error:RecordError -- ρ description:Text)
+    RecordError match {
+      quoting [ quote-error ]
+      wrong-length [ wrong-length ]
+      bad-value [ "the value is not a 64-bit integer" ]
+      sum-too-large [ "the sum does not fit in 64 bits" ]
+    };
+
+  : quote-error
+    (forall ρ; ρ error:QuoteError -- ρ description:Text)
+    QuoteError match {
+      stray-quote [ "quote in an unquoted field" ]
+      text-after-quote [ "text after a closing quote" ]
+      unclosed-quote [ "quote is not closed" ]
+    };
+
+  : wrong-length
+    (forall ρ; ρ lengths:Lengths -- ρ description:Text)
+    locals { lengths }
+    { "wrong number of fields: found "
+      lengths Lengths.found decimal.show prim text.concat
+      ", expected " prim text.concat
+      lengths Lengths.expected decimal.show prim text.concat };
+}

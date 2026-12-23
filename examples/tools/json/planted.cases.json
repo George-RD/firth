@@ -1,0 +1,9 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "A planted mistake: the missing comma is noticed at byte 23, as in SPEC.md. CI checks that this case fails.",
+  "source": "json.firth",
+  "cases": [
+    {"name": "a wrong place for a syntax error", "world": {"stdin": "{\n  \"a\": 1,\n  \"b\": 2\n  \"c\": 3\n}\n"},
+     "expect_world": {"stderr": "json: line 4, column 3, byte 22: expected ',' or '}'\n", "status": 1, "stdin_rest": ""}}
+  ]
+}

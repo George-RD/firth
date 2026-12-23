@@ -2169,7 +2169,7 @@ files it imports, transitively, from `files`. Each file is checked by
 diagnostics carry its own path. On success, every file's checked words in
 load order, the root last, with the instances of its generic words in their
 place (`monomorphise`), and those `instances` asks for besides, whose names are
-as the root writes them. `library` is what the loader says of the standard library for the import errors. -/
+as the root writes them (`wantedInstance`). `library` is what the loader says of the standard library for the import errors. -/
 def elaborateSources (context : EmissionContext) (root : Firth.Elaborator.Source)
     (files : List Firth.Elaborator.Source) (config : Firth.Elaborator.PipelineConfig := {})
     (instances : List (String × List Firth.Elaborator.StackEffect.AType × List Firth.Elaborator.StackEffect.AUsage) := [])
@@ -2191,23 +2191,12 @@ def elaborateSources (context : EmissionContext) (root : Firth.Elaborator.Source
   match Firth.Elaborator.elaborateProgram check (fun source error => parserEnvelope (contextFor source) error)
       root files library with
   | .ok programs =>
-      match Firth.Elaborator.monomorphise config.typingEnv programs (instances.map (ofRoot root programs)) with
+      match Firth.Elaborator.monomorphise config.typingEnv programs
+          (instances.filterMap fun (word, types, usages) =>
+            Firth.Elaborator.wantedInstance (programs.map (·.2.names)) word types usages) with
       | .ok programs => .ok programs
       | .error reports => .error (uniquePayloadIds (sortDiagnosticEnvelopes
           (reports.map fun (source, report) => shown source (pipelineDiagnosticEnvelope (contextFor source) report))))
   | .error envelopes => .error (uniquePayloadIds (sortDiagnosticEnvelopes envelopes))
-where
-  /-- An instance as the root of `programs` writes it, by its names in the
-  program: a word or type of the root comes first. -/
-  ofRoot (root : Firth.Elaborator.Source)
-      (programs : List (Firth.Elaborator.Source × Firth.Elaborator.CheckedProgram))
-      (instance_ : String × List Firth.Elaborator.StackEffect.AType × List Firth.Elaborator.StackEffect.AUsage) :=
-    let names := (programs.filter (·.1.path == root.path)).foldl (init := ({} : Firth.Elaborator.Renaming))
-      fun names (_, program) =>
-        let names := program.words.foldl (init := names) fun names word =>
-          names.addWord (Firth.Elaborator.writtenName word.name) word.name
-        program.types.foldl (init := names) fun names type =>
-          names.addType { type with key := Firth.Elaborator.writtenName type.key } type.key
-    (names.word instance_.1, instance_.2.1.map names.inType, instance_.2.2)
 
 end Firth.Agent
