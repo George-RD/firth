@@ -2618,6 +2618,10 @@ private def runIfInPlaceTests : IO Unit := do
             emitted.contains "Leave them in the same order in both branches." && !emitted.contains "copies or drops" do
           fail s!"two `^linear` quotations in two orders: {emitted}"
     | envelopes => fail s!"two `^linear` quotations in two orders: expected one report, got {envelopes.length}"
+  match reportsWithCode (elaboratePipeline pipelineContext "variant Vt { a b }\n: g (forall ρ; ρ f:[ x:Int -- y:Int ]^linear h:[ x:Int -- y:Int ]^linear v:Vt -- ρ r:Int) Vt match { a [ ] b [ swap ] } locals { p q } { 1 p call q call } ;" agentConfig) "firth.linearity.match-arm-usage" with
+  | [envelope] => unless (encode envelope).contains "leave two `^linear` quotations in different orders: the arm `b` in one, and the arm `a` in the other." do
+      fail s!"two `^linear` quotations in two orders, from a match: {encode envelope}"
+  | envelopes => fail s!"two `^linear` quotations in two orders, from a match: expected one report, got {envelopes.length}"
   -- One wrong arm in a long chain of `if`s: the report is of that arm. The
   -- work this takes is held to a bound in FirthErasureTest; if it doubled at
   -- each level, this test would not end.
