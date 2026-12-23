@@ -2,15 +2,16 @@ import elaborator.Firth.Parser
 
 namespace Firth.Elaborator
 
-private def qualified (scopeName name : String) : String :=
+def qualified (scopeName name : String) : String :=
   if scopeName.isEmpty then name else scopeName ++ "." ++ name
 
-private def nameError (code name : String) (span : Span) : ParseError :=
+def nameError (code name : String) (span : Span) : ParseError :=
   { code, primary := span, actual := some name, cause := .validation }
 
 private partial def collectNamedWords (scopeName : String) : List Declaration → List WordDefinition
   | [] => []
-  | .import _ :: rest | .export _ _ :: rest | .use _ :: rest => collectNamedWords scopeName rest
+  | .import _ :: rest | .export _ _ :: rest | .use _ :: rest | .type _ :: rest =>
+      collectNamedWords scopeName rest
   | .word word :: rest =>
       { word with name := qualified scopeName word.name } :: collectNamedWords scopeName rest
   | .vocabulary name body _ :: rest =>
@@ -23,10 +24,116 @@ def collectWords (declarations : List Declaration) : List WordDefinition :=
 private partial def collectVocabularies (scopeName : String) : List Declaration → List (String × Span)
   | [] => []
   | .import _ :: rest | .export _ _ :: rest | .use _ :: rest => collectVocabularies scopeName rest
-  | .word _ :: rest => collectVocabularies scopeName rest
+  | .word _ :: rest | .type _ :: rest => collectVocabularies scopeName rest
   | .vocabulary name body span :: rest =>
       let key := qualified scopeName name
       (key, span) :: (collectVocabularies key body ++ collectVocabularies scopeName rest)
+
+/-! ### Declared types -/
+
+/-- A case of a declared type: a variant's case, with one field `value` when
+it has a payload, or the one case `pack` of a record, with the record's
+fields (`dec.declared-data`). -/
+structure DeclaredCase where
+  name : LocatedName
+  fields : List (LocatedName × TypeExpr)
+  deriving Repr, BEq
+
+/-- A type declaration under its canonical key, with every type its fields
+name under its own. -/
+structure DeclaredType where
+  key : String
+  kind : TypeKind
+  name : LocatedName
+  params : List String
+  cases : List DeclaredCase
+  deriving Repr, BEq
+
+/-- The fields of a record, or none for a variant. -/
+def DeclaredType.fields (type : DeclaredType) : List (LocatedName × TypeExpr) :=
+  match type.kind with
+  | .record => type.cases.flatMap (·.fields)
+  | .variant => []
+
+/-- What follows the type's name in each operation it generates: `pack`,
+`unpack`, `f` and `set-f` for a record, and `c` and `is-c` for a variant. A name
+written twice is refused in the declaration (`Declarations.lean`) and counts
+once here. -/
+def DeclaredType.operations (type : DeclaredType) : List String :=
+  match type.kind with
+  | .record => (["pack", "unpack"] ++ (type.fields.flatMap fun (name, _) =>
+      [name.name, "set-" ++ name.name])).eraseDups
+  | .variant =>
+      let cases := type.cases.map (·.name.name)
+      (cases ++ cases.map ("is-" ++ ·)).eraseDups
+
+/-- Whether `operation` is one of `operations`, without the list. -/
+def DeclaredType.hasOperation (type : DeclaredType) (operation : String) : Bool :=
+  let field (name : String) := type.cases.any (·.fields.any (·.1.name == name))
+  let «case» (name : String) := type.cases.any (·.name.name == name)
+  match type.kind with
+  | .record => operation == "pack" || operation == "unpack" || field operation ||
+      (operation.startsWith "set-" && field (operation.drop 4).toString)
+  | .variant => «case» operation || (operation.startsWith "is-" && «case» (operation.drop 3).toString)
+
+/-- The names an author chose: a record's fields or a variant's cases. -/
+def DeclaredType.members (type : DeclaredType) : List String :=
+  match type.kind with
+  | .record => type.fields.map (·.1.name)
+  | .variant => type.cases.map (·.name.name)
+
+/-- A type declared in another file that a directly imported file exports,
+or that one it exports is made of. `via` is that imported file and `source`
+the file the type is declared in. Only an exported one can be named. -/
+structure ImportedType where
+  type : DeclaredType
+  exported : Bool
+  via : String
+  source : String
+  deriving Repr, BEq
+
+/-- A type declaration with its canonical key and where it is written, which
+is where the types it names are looked up. -/
+private structure TypeEntry where
+  key : String
+  decl : TypeDecl
+  scopeName : String
+  uses : List UseDecl
+
+private partial def collectTypes (scopeName : String) (uses : List UseDecl) :
+    List Declaration → List TypeEntry
+  | [] => []
+  | .use use :: rest => collectTypes scopeName (uses ++ [use]) rest
+  | .type decl :: rest =>
+      { key := qualified scopeName decl.name.name, decl, scopeName, uses } :: collectTypes scopeName uses rest
+  | .vocabulary name body _ :: rest =>
+      collectTypes (qualified scopeName name) uses body ++ collectTypes scopeName uses rest
+  | _ :: rest => collectTypes scopeName uses rest
+
+/-- The keys of the types a file declares, in source order. -/
+def declaredTypeKeys (declarations : List Declaration) : List (String × Span) :=
+  (collectTypes "" [] declarations).map fun entry => (entry.key, entry.decl.name.span)
+
+private def TypeEntry.toType (entry : TypeEntry) (members : List MemberDecl) : DeclaredType :=
+  let payload (member : MemberDecl) : List (LocatedName × TypeExpr) :=
+    member.type.toList.map fun type => ({ name := "value", span := member.name.span }, type)
+  { key := entry.key, kind := entry.decl.kind, name := entry.decl.name
+    params := entry.decl.params.map (·.name)
+    cases := match entry.decl.kind with
+      | .record => [{ name := { name := "pack", span := entry.decl.name.span }
+                      fields := members.filterMap fun member => member.type.map (member.name, ·) }]
+      | .variant => members.map fun member => { name := member.name, fields := payload member } }
+
+/-- The keys of a file's types and of the operations they generate, each with
+where it is written. They share one table with the words, so that no name
+has two meanings. -/
+def typeKeys (declarations : List Declaration) : List (String × Span) :=
+  (collectTypes "" [] declarations).flatMap fun entry =>
+    let type := entry.toType entry.decl.members
+    (entry.key, entry.decl.name.span) :: type.operations.map fun operation =>
+      let member := entry.decl.members.find? fun member =>
+        [member.name.name, "set-" ++ member.name.name, "is-" ++ member.name.name].contains operation
+      (entry.key ++ "." ++ operation, ((member.map (·.name.span)).getD entry.decl.name.span))
 
 private def checkUnique (values : List (String × Span)) : Except ParseError Unit := do
   let mut seen : List String := []
@@ -62,6 +169,127 @@ private def missingName (hidden : List ImportedName) (keys : List String) (name 
       { nameError "firth.name.not-exported" name span with files := [word.source], expected := some word.name }
   | none => nameError "firth.name.unresolved" name span
 
+/-- An error of a name that an imported file has and does not export, with the
+words and types that file does export. -/
+def withExports (words : List ImportedName) (types : List ImportedType) (error : ParseError) : ParseError :=
+  if error.code != "firth.name.not-exported" then error else
+  let from_ (file : String) : Bool := error.files.head? == some file
+  { error with exports := (types.filter fun type => type.exported && from_ type.via).map (·.type.key) ++
+      (words.filter fun word => word.exported && from_ word.source).map (·.name) }
+
+/-- The types a file can see: its own and the ones its imports export, which
+it can name, and the ones it can only hold (`ImportedType`). -/
+structure TypeScope where
+  types : List DeclaredType := []
+  hidden : List ImportedType := []
+
+/-- The declared type a name written in `scopeName` names. Lookup is the one
+words use: the vocabulary around it, the top level, the vocabularies `use`
+makes visible, and a qualified name after its alias is expanded. `none` when
+no declared type has the name; a type the file may not name is
+`firth.name.not-exported`. -/
+def resolveTypeName (scope : TypeScope) (scopeName : String) (uses : List UseDecl)
+    (name : String) (span : Span) : Except ParseError (Option DeclaredType) :=
+  let visible := if (name.splitOn ".").length > 1 then [expandAlias uses name] else
+    qualified scopeName name :: (if scopeName.isEmpty then [] else [name]) ++
+      uses.map fun declaration => qualified declaration.name name
+  let found := visible.eraseDups.filterMap fun key => scope.types.find? (·.key == key)
+  match found with
+  | [type] => pure (some type)
+  | [] => match scope.hidden.find? fun type => visible.contains type.type.key with
+      | some type => throw { nameError "firth.name.not-exported" name span with
+          files := [type.via, type.source].eraseDups, expected := some type.type.key }
+      | none => pure none
+  | _ => throw { nameError "firth.name.ambiguous-use" name span with listed := found.map (·.key) }
+
+/-- `tree` with each declared type in it named by its canonical key. A name
+that is no type is left for the check of types to refuse, with its alias
+expanded: as written it could be the key of a type the file cannot see. -/
+private partial def resolveTree (uses : List UseDecl) (resolve : String → Span → Except ParseError (Option DeclaredType)) :
+    TypeTree → Except ParseError TypeTree
+  | .name written span => do
+      if isTypeVariable written then return .name written span
+      pure (.name (((← resolve written span).map (·.key)).getD (expandAlias uses written)) span)
+  | .app head headSpan args span => do
+      let args ← args.mapM (resolveTree uses resolve)
+      pure (.app (((← resolve head headSpan).map (·.key)).getD (expandAlias uses head)) headSpan args span)
+  | .quotation input output span => do
+      let side (items : List TypeItem) : Except ParseError (List TypeItem) := items.mapM fun
+        | .value name type usage at_ => do pure (.value name (← resolveTree uses resolve type) usage at_)
+        | row => pure row
+      pure (.quotation (← side input) (← side output) span)
+
+/-- The report of a case whose name is that of a type the file can use, after
+the cases `before`. -/
+private def strayPayload (before : List MemberDecl) (name : LocatedName) : ParseError :=
+  { nameError "firth.syntax.malformed-payload" name.name name.span with
+    expected := match before.getLast? with
+      | some { name := «case», type := none } => some s!"{case.name}:{name.name}"
+      | _ => none
+    listed := match before.getLast? with
+      | some { name := «case», type := some type } => [case.name, type.name]
+      | _ => [] }
+
+/-- The types a file declares, with the types their fields name resolved, and
+the first name in each that a file may not use or that means two types. -/
+def resolveTypes (declarations : List Declaration) (imported : List ImportedType := []) :
+    List DeclaredType × List ParseError :=
+  let entries := collectTypes "" [] declarations
+  let (visible, hidden) := imported.partition (·.exported)
+  -- Only the keys matter here, so the declarations as written do.
+  let scope : TypeScope :=
+    { types := entries.map (fun entry => entry.toType entry.decl.members) ++ visible.map (·.type), hidden }
+  entries.foldl (init := (([] : List DeclaredType), ([] : List ParseError))) fun (types, errors) entry =>
+    let resolve := resolveTypeName scope entry.scopeName entry.uses
+    let (members, found) := entry.decl.members.foldl
+      (init := (([] : List MemberDecl), ([] : List ParseError))) fun (members, found) member =>
+        match member.type with
+        -- `variant Shape { circle Item }`, for `circle:Item`.
+        | none => (members ++ [member], found ++ match resolve member.name.name member.name.span with
+            | .ok (some _) => if entry.decl.kind == .record then [] else
+                [strayPayload (entry.decl.members.takeWhile (·.name.span != member.name.span)) member.name]
+            | _ => [])
+        | some type => match resolveTree entry.uses resolve type.tree with
+            | .ok tree => (members ++ [{ member with type := some { type with tree } }], found)
+            | .error error => (members ++ [member], found ++ [error])
+    (types ++ [entry.toType members], errors ++ found)
+
+/-- `effect` with every declared type named by its canonical key. -/
+private def resolveEffectTypes (scope : TypeScope) (scopeName : String) (uses : List UseDecl)
+    (effect : StackEffect) : Except ParseError StackEffect := do
+  let side (items : List StackItem) : Except ParseError (List StackItem) := items.mapM fun
+    | .value name type span => do
+        let tree ← resolveTree uses (resolveTypeName scope scopeName uses) type.tree
+        pure (.value name { type with tree } span)
+    | row => pure row
+  pure { effect with input := ← side effect.input, output := ← side effect.output }
+
+/-- A name that would be an operation of a declared type: the operation's
+key, or a report that the type has none of that name. `none` when what comes
+before the last point is no declared type. -/
+private def resolveOperation (scope : TypeScope) (scopeName : String) (uses : List UseDecl)
+    (name : String) (span : Span) : Except ParseError (Option String) := do
+  let segments := name.splitOn "."
+  let operation := segments.getLastD name
+  let some type ← resolveTypeName scope scopeName uses (".".intercalate segments.dropLast) span
+    | return none
+  if type.hasOperation operation then return some (type.key ++ "." ++ operation)
+  throw { nameError (match type.kind with
+      | .record => "firth.name.unknown-field"
+      | .variant => "firth.name.unknown-case") operation span with
+    expected := some type.key, listed := type.members }
+
+/-- An error of a name that is an operation without its type, whatever its
+capitals, lists the operations it was likely meant for: `Option.some` for
+`some`, `Pt.set-x` for `set-x`, and `Item.id` for `item.id`. Every record has
+a `pack`, so there may be many. -/
+private def withOperations (types : List DeclaredType) (name : String) (error : ParseError) : ParseError :=
+  if error.code != "firth.name.unresolved" then error else
+  let lower := name.toLower
+  { error with listed := (types.flatMap fun type => type.operations.filterMap fun operation =>
+      let key := type.key ++ "." ++ operation
+      if operation.toLower == lower || key.toLower == lower then some key else none).take 6 }
+
 /-- Resolves one word reference to its canonical dictionary key.
 
 `external` names the words the caller's environment supplies outside this
@@ -70,14 +298,31 @@ names a dictionary key or an external word; a reference with no candidate is
 `firth.name.unresolved` here, from the resolver, and never reaches erasure as
 an unresolved effect. `keys` holds the file's own words and the words its
 imports export; `hidden` the words its imports define and do not export. -/
-private def resolveWord (keys : List String) (hidden : List ImportedName) (external : String → Bool)
-    (scopeName : String) (uses : List UseDecl) (locals : List String) (name : String) (span : Span) :
+private def resolveWord (keys : List String) (hidden : List ImportedName) (types : TypeScope)
+    (external : String → Bool) (scopeName : String) (uses : List UseDecl) (locals : List String) (name : String) (span : Span) :
     Except ParseError String := do
   if locals.contains name then return name
   if (name.splitOn ".").length > 1 then
     let canonical := expandAlias uses name
-    if keys.contains canonical || external canonical then return canonical
-    throw (missingName hidden [canonical] name span)
+    if keys.contains canonical || external canonical then
+      -- `Shape.red` may be a word of a vocabulary and an operation of a type
+      -- in scope.
+      let parts := name.splitOn "."
+      if let .ok (some type) := resolveTypeName types scopeName uses (".".intercalate parts.dropLast) span then
+        let operation := parts.getLastD name
+        let key := type.key ++ "." ++ operation
+        if key != canonical && type.hasOperation operation then
+          throw { nameError "firth.name.ambiguous-use" name span with listed := [canonical, key] }
+      return canonical
+    if let some operation ← resolveOperation types scopeName uses name span then return operation
+    -- `r.id`, as other languages read a field.
+    if let [held, field] := name.splitOn "." then
+      if locals.contains held then
+        throw { nameError "firth.name.field-of-local" name span with
+          expected := some field
+          listed := types.types.filterMap fun type =>
+            if type.kind == .record && type.members.contains field then some type.key else none }
+    throw (withOperations types.types name (missingName hidden [canonical] name span))
   let imported : List String := uses.map (fun (declaration : UseDecl) => qualified declaration.name name)
   -- A word declared outside any vocabulary has no qualified spelling, so
   -- inside a vocabulary its key is a candidate too (`dec.top-level-words-in-vocabularies`).
@@ -88,26 +333,45 @@ private def resolveWord (keys : List String) (hidden : List ImportedName) (exter
   | [candidate] => return candidate
   | [] =>
       if external name then return name
-      throw (missingName hidden visible name span)
-  | _ => throw (nameError "firth.name.ambiguous-use" name span)
+      if let some type ← resolveTypeName types scopeName uses name span then
+        throw { nameError "firth.name.type-as-word" name span with
+          expected := some type.kind.keyword
+          listed := type.operations.map (type.key ++ "." ++ ·) }
+      throw (withOperations types.types name (missingName hidden visible name span))
+  | _ => throw { nameError "firth.name.ambiguous-use" name span with listed := candidates }
 
-private partial def resolveItems (keys : List String) (hidden : List ImportedName)
+private partial def resolveItems (keys : List String) (hidden : List ImportedName) (types : TypeScope)
     (external : String → Bool) (scopeName : String) (uses : List UseDecl) (locals : List String) :
     List Item → Except ParseError (List Item)
   | [] => pure []
   | item :: rest => do
       let resolved : Item ← match item with
         | .word name span => do
-            let canonical ← resolveWord keys hidden external scopeName uses locals name span
-            pure (Item.word canonical span)
+            match resolveWord keys hidden types external scopeName uses locals name span, rest with
+            | .ok canonical, _ => pure (Item.word canonical span)
+            -- `Option match [ ... ]` and `Option Int match { ... }`.
+            | .error error, .word "match" _ :: _ | .error error, .matchOn .. :: _ =>
+                throw (if error.code == "firth.name.type-as-word" then { error with expected := some "match" } else error)
+            | .error error, _ => throw error
         | .quotation body span => do
-            let body ← resolveItems keys hidden external scopeName uses locals body
+            let body ← resolveItems keys hidden types external scopeName uses locals body
             pure (Item.quotation body span)
         | .locals names body span => do
-            let body ← resolveItems keys hidden external scopeName uses (names.map (·.name) ++ locals) body
+            let body ← resolveItems keys hidden types external scopeName uses (names.map (·.name) ++ locals) body
             pure (Item.locals names body span)
+        | .matchOn type arms keyword span => do
+            let some declared ← resolveTypeName types scopeName uses type.name type.span
+              | throw { nameError "firth.type.match-not-type" type.name type.span with
+                  expected := if locals.contains type.name || keys.contains type.name then some "value" else none
+                  -- The variants with these cases, the ones it may mean.
+                  listed := types.types.filterMap fun candidate =>
+                    if candidate.kind == .variant && !arms.isEmpty &&
+                      arms.all (candidate.members.contains ·.caseName.name) then some candidate.key else none }
+            let arms ← arms.mapM fun arm => do
+              pure { arm with body := ← resolveItems keys hidden types external scopeName uses locals arm.body }
+            pure (Item.matchOn { type with name := declared.key } arms keyword span)
         | other => pure other
-      let tail ← resolveItems keys hidden external scopeName uses locals rest
+      let tail ← resolveItems keys hidden types external scopeName uses locals rest
       pure (resolved :: tail)
 
 private def effectNames (items : List StackItem) : List String :=
@@ -131,13 +395,28 @@ private def withEffectNames (effect : StackEffect) (error : ParseError) : ParseE
 
 /-- A `use` declaration names a vocabulary the file does not declare and no
 directly imported file exports a word of, or an alias already taken. -/
-private def badUse (vocabularies : List String) (uses : List UseDecl) (use : UseDecl) :
-    Option ParseError :=
-  if !vocabularies.contains use.name then some (nameError "firth.name.unresolved" use.name use.span)
+private def badUse (vocabularies : List String) (hidden : List ImportedName) (types : TypeScope)
+    (scopeName : String) (uses : List UseDecl) (use : UseDecl) : Option ParseError :=
+  if !vocabularies.contains use.name then
+    let inside (key : String) := key.startsWith (use.name ++ ".")
+    let notExported (key : String) (files : List String) : ParseError :=
+      { nameError "firth.name.not-exported" use.name use.span with
+        files, expected := some key, listed := ["vocabulary"] }
+    match hidden.find? (inside ·.name), types.hidden.find? (inside ·.type.key),
+        resolveTypeName types scopeName uses use.name use.span with
+    | some word, _, _ => some (notExported word.name [word.source])
+    | none, some type, _ => some (notExported type.type.key [type.via, type.source].eraseDups)
+    | none, none, .ok (some type) => some { nameError "firth.name.type-as-word" use.name use.span with
+        expected := some "use", listed := type.operations.map (type.key ++ "." ++ ·) }
+    | none, none, _ => some (nameError "firth.name.unresolved" use.name use.span)
   else match use.alias with
     | some alias =>
         if uses.any (fun prior => prior.alias == some alias) ||
-            vocabularies.any (fun name => (name.splitOn ".").head? == some alias) then
+            vocabularies.any (fun name => (name.splitOn ".").head? == some alias) ||
+            -- An alias is expanded first, so one that is a type's name would
+            -- make `R.pack` another vocabulary's word.
+            types.types.any (fun type => (type.key.splitOn ".").head? == some alias ||
+              (type.key.splitOn ".").getLast? == some alias) then
           some (nameError "firth.name.duplicate-alias" alias use.span)
         else none
     | none => none
@@ -147,27 +426,32 @@ the first name in it that does not resolve. A bad `use` declaration ends the
 walk: the words before it are returned with it, since the ones after it
 cannot be resolved as their author meant. -/
 private partial def resolveScope (keys vocabularies : List String) (hidden : List ImportedName)
+    (types : TypeScope)
     (external : String → Bool) (scopeName : String) (uses : List UseDecl) :
     List Declaration → List (WordDefinition × Option ParseError) × Option ParseError
   | [] => ([], none)
-  | .import _ :: rest | .export _ _ :: rest =>
-      resolveScope keys vocabularies hidden external scopeName uses rest
+  | .import _ :: rest | .export _ _ :: rest | .type _ :: rest =>
+      resolveScope keys vocabularies hidden types external scopeName uses rest
   | .use use :: rest =>
-      match badUse vocabularies uses use with
+      match badUse vocabularies hidden types scopeName uses use with
       | some error => ([], some error)
-      | none => resolveScope keys vocabularies hidden external scopeName (uses ++ [use]) rest
+      | none => resolveScope keys vocabularies hidden types external scopeName (uses ++ [use]) rest
   | .word word :: rest =>
       let name := qualified scopeName word.name
-      let this := match resolveItems keys hidden external scopeName uses [] word.body with
-        | .ok body => ({ word with name, body }, none)
-        | .error error => ({ word with name }, some (withEffectNames word.effect error))
-      let (tail, stop) := resolveScope keys vocabularies hidden external scopeName uses rest
+      -- The types of the stack effect come first: with one refused, the
+      -- others are still named by their keys for the words that call this one.
+      let this := match resolveEffectTypes types scopeName uses word.effect with
+        | .error error => ({ word with name }, some error)
+        | .ok effect => match resolveItems keys hidden types external scopeName uses [] word.body with
+            | .ok body => ({ word with name, effect, body }, none)
+            | .error error => ({ word with name, effect }, some (withEffectNames word.effect error))
+      let (tail, stop) := resolveScope keys vocabularies hidden types external scopeName uses rest
       (this :: tail, stop)
   | .vocabulary name body _ :: rest =>
-      match resolveScope keys vocabularies hidden external (qualified scopeName name) uses body with
+      match resolveScope keys vocabularies hidden types external (qualified scopeName name) uses body with
       | (inside, some error) => (inside, some error)
       | (inside, none) =>
-          let (outside, stop) := resolveScope keys vocabularies hidden external scopeName uses rest
+          let (outside, stop) := resolveScope keys vocabularies hidden types external scopeName uses rest
           (inside ++ outside, stop)
 
 /-- The locals a body binds whose names no local around them (`bound`) has. -/
@@ -189,7 +473,7 @@ partial def localsHidingWords (keys : List String) (declarations : List Declarat
   | .use use :: rest => localsHidingWords keys rest scopeName (uses ++ [use])
   | .word word :: rest =>
       (bodyBinders [] word.body).filterMap (fun bound =>
-        match resolveWord keys [] (fun _ => false) scopeName uses [] bound.name bound.span with
+        match resolveWord keys [] {} (fun _ => false) scopeName uses [] bound.name bound.span with
         | .ok key => some (qualified scopeName word.name, bound, key)
         | .error _ => none) ++ localsHidingWords keys rest scopeName uses
   | .vocabulary name body _ :: rest =>
@@ -218,6 +502,7 @@ private partial def innerBinders : List Item → List String
   | [] => []
   | .quotation items _ :: rest => innerBinders items ++ innerBinders rest
   | .locals names items _ :: rest => names.map (·.name) ++ innerBinders items ++ innerBinders rest
+  | .matchOn _ arms _ _ :: rest => arms.flatMap (innerBinders ·.body) ++ innerBinders rest
   | _ :: rest => innerBinders rest
 
 /-- Every name a body refers to or binds, at any depth. -/
@@ -226,6 +511,7 @@ private partial def bodyNames : List Item → List String
   | .word name _ :: rest => name :: bodyNames rest
   | .quotation items _ :: rest => bodyNames items ++ bodyNames rest
   | .locals names items _ :: rest => names.map (·.name) ++ bodyNames items ++ bodyNames rest
+  | .matchOn _ arms _ _ :: rest => arms.flatMap (bodyNames ·.body) ++ bodyNames rest
   | _ :: rest => bodyNames rest
 
 /-- The `locals` block that opens a word's body, when a name the stack
@@ -303,6 +589,9 @@ private partial def renameItems (renames : List (String × String)) : List Item 
   | .quotation items span :: rest => .quotation (renameItems renames items) span :: renameItems renames rest
   | .locals names items span :: rest =>
       .locals names (renameItems renames items) span :: renameItems renames rest
+  | .matchOn type arms keyword span :: rest =>
+      .matchOn type (arms.map fun arm => { arm with body := renameItems renames arm.body }) keyword span ::
+        renameItems renames rest
   | item :: rest => item :: renameItems renames rest
 
 /-- The word with the edit `block` states applied, as an author reading the
@@ -338,27 +627,29 @@ Local names remain sugar; they must not be rewritten into dictionary calls.
 `external` names words the caller's environment defines outside the file; any
 other reference without a candidate is refused as `firth.name.unresolved`. -/
 def resolveEach (declarations : List Declaration) (external : String → Bool := fun _ => false)
-    (imported : List ImportedName := []) :
+    (imported : List ImportedName := []) (importedTypes : List ImportedType := []) :
     Except ParseError (List (WordDefinition × Option ParseError) × Option ParseError) := do
   let words := collectWords declarations
   let vocabularies := collectVocabularies "" declarations
-  checkUnique (words.map (fun word => (word.name, word.span)))
-  checkUnique vocabularies
+  let ownTypes := typeKeys declarations
+  checkUnique (words.map (fun word => (word.name, word.span)) ++ ownTypes)
+  checkUnique (vocabularies ++ declaredTypeKeys declarations)
   let (exported, hidden) := imported.partition (·.exported)
+  let (visibleTypes, hiddenTypes) := importedTypes.partition (·.exported)
+  let types : TypeScope :=
+    { types := (resolveTypes declarations importedTypes).1 ++ visibleTypes.map (·.type), hidden := hiddenTypes }
   -- A vocabulary of an imported file is a `use` target when the file exports
   -- a word of it.
-  let importedVocabularies := (exported.filterMap fun word =>
-    match word.name.splitOn "." with
+  let importedVocabularies := ((exported.map (·.name) ++ visibleTypes.map (·.type.key)).filterMap fun name =>
+    match name.splitOn "." with
     | vocabulary :: _ :: _ => some vocabulary
     | _ => none).eraseDups
   let ownVocabularies := vocabularies.map (·.1)
-  let withExports (error : ParseError) : ParseError :=
-    if error.code != "firth.name.not-exported" then error else
-      { error with exports := (exported.filter (error.files.contains ·.source)).map (·.name) }
+  let withExports := withExports imported importedTypes
   let (resolved, stop) := resolveScope (words.map (·.name) ++ exported.map (·.name))
-    (ownVocabularies ++ importedVocabularies.filter (!ownVocabularies.contains ·)) hidden external "" []
+    (ownVocabularies ++ importedVocabularies.filter (!ownVocabularies.contains ·)) hidden types external "" []
     declarations
-  pure (resolved.map fun (word, error) => (word, error.map withExports), stop)
+  pure (resolved.map fun (word, error) => (word, error.map withExports), stop.map withExports)
 
 /-- The names of every `export` declaration in the file, in order. -/
 def exportedNames (declarations : List Declaration) : List LocatedName :=
@@ -366,14 +657,28 @@ def exportedNames (declarations : List Declaration) : List LocatedName :=
     | .export names _ => names
     | _ => []
 
-/-- Each `export` name that is not a word this file defines
-(`firth.name.unresolved`) or that is listed again
+/-- Each `export` name that is neither a word or type this file declares nor
+a type a file it imports exports (`firth.name.unresolved`), that is an
+operation of a type, which its type's export brings
+(`firth.name.export-operation`), or that is listed again
 (`firth.name.duplicate-export`), in source order. -/
-def checkExports (declarations : List Declaration) : List ParseError :=
-  let words := (collectWords declarations).map (·.name)
+def checkExports (declarations : List Declaration) (importedTypes : List ImportedType := []) :
+    List ParseError :=
+  let types := (resolveTypes declarations importedTypes).1 ++
+    (importedTypes.filter (·.exported)).map (·.type)
+  let words := (collectWords declarations).map (·.name) ++ types.map (·.key)
+  let operationOf (name : String) := types.find? fun type =>
+    name.startsWith (type.key ++ ".") && type.hasOperation (name.drop (type.key.length + 1)).toString
   let (_, errors) := (exportedNames declarations).foldl (init := (([] : List String), ([] : List ParseError)))
     fun (seen, errors) name =>
-      if !words.contains name.name then (seen, errors ++ [nameError "firth.name.unresolved" name.name name.span])
+      if let some type := operationOf name.name then
+        (seen, errors ++ [{ nameError "firth.name.export-operation" name.name name.span with
+          expected := some type.key }])
+      else if let some type := importedTypes.find? fun type =>
+          !type.exported && type.type.key == name.name && !words.contains name.name then
+        (seen, errors ++ [{ nameError "firth.name.not-exported" name.name name.span with
+          files := [type.via, type.source].eraseDups, expected := some name.name }])
+      else if !words.contains name.name then (seen, errors ++ [nameError "firth.name.unresolved" name.name name.span])
       else if seen.contains name.name then
         (seen, errors ++ [nameError "firth.name.duplicate-export" name.name name.span])
       else (seen ++ [name.name], errors)

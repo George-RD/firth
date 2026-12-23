@@ -1,0 +1,4 @@
+export Item Option;
+
+record Item { id:Int name:Text }
+variant Option T { some:T none }

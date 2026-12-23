@@ -139,10 +139,10 @@ and a byte outside 0 to 255 trap with `primitive-fault`. A character literal
 byte, so `'a'` equals `"a" 0 prim text.at` but `'é'` (233) is not a byte of
 `"é"` (195 169).
 
-The guide's MVP profile permits source-visible `Int`, `Bool`, `Seq Int`,
-`Seq Bool` and `Text` values, plus the linear `World` that the input and
-output primitives (`prim io.*`, section 8.3) take and give back. The gate validates the same
-profile in the companion manifest.
+The guide's MVP profile permits source-visible `Int`, `Bool` and `Text` values,
+sequences, records and variants of them (sections 4.1 and 4.2), plus the linear `World` that the input and
+output primitives (`prim io.*`, section 8.3) take and give back. The companion
+manifest lists the part of it that the MVP corpus uses.
 
 ## 3. Stack effects
 
@@ -217,9 +217,10 @@ after the `]`:
   declares it as an input: `1 q call 2 q call` is refused.
 - `^linear` on an input quotation means that the body uses it exactly once on
   every path. Such a word takes any quotation, one that captured a linear
-  value included. An `if` branch cannot capture it as a local: keep it on the
-  stack under the condition, and use it in both branches. It cannot be an
-  output.
+  value included. In `[ ... ] [ ... ] if` use it in both branches, or in
+  neither and after the `if`; one that a single branch uses is refused with
+  `firth.linearity.branch-usage`. Two of them have to be left in the same order
+  by both branches. It cannot be an output.
 
 A word can be written once for many types. Bind type variables after the row:
 each is one capital letter, with digits after it if you like (`T`, `U1`), and
@@ -241,9 +242,11 @@ has no usage.
   type. A word that copies or drops its `T` cannot be used at `World`.
   A value declared `Int^linear` cannot be given for a `T`: write a word that
   declares it.
-- `Seq T` may be declared, for elements `Int` and `Bool`. No primitive works
-  on every sequence yet, so pass the ones for the element type as quotations:
+- `Seq T` is a sequence of any type of data, and `prim seq.len`, `prim seq.at`
+  and the others of section 4.1 work on every one:
   `examples/programs/generic-seqs.firth` has `map`, `fold` and `filter`.
+  A word that puts a `T` in a sequence, a record or a variant, or compares it
+  with `prim =`, cannot be used at `World`.
 - A generic word may call itself with its own type variables, not with
   a larger type such as `Seq T`.
 - A generic word cannot be the `--entry` of a run. Write a word that calls it.
@@ -289,7 +292,8 @@ A quotation is written with brackets. It is code, not a list:
 A closed quotation containing only `many` values is `many`. A quotation that
 captures a linear value is `linear`, and cannot be copied or dropped. `if`
 requires both branches to have the same effect and to be `many`, because the
-unchosen branch may be discarded. `compose` preserves a linear ownership
+unchosen branch may be discarded. Branches written at the `if` capture nothing:
+they find the locals on the stack. `compose` preserves a linear ownership
 footprint instead of weakening it.
 
 Named locals are pure sugar. They do not create variables or an environment.
@@ -312,6 +316,88 @@ For example, this word adds its two inputs:
 Its canonical structural prefix is `swap swap`, followed by `prim +` when the
 primitive consumes the selected values in that order. The source local names
 are not runtime names.
+
+### 4.1 Sequences of any type
+
+`Seq T` holds values of one type of data: `Seq Text`, `Seq (Seq Int)`, or a
+sequence of a type the program declares. These primitives take every one, and
+the type comes from the values on the stack:
+
+```text
+prim seq.empty        \ -- Seq T
+xs prim seq.len       \ Seq T -- Int
+xs i prim seq.at      \ Seq T Int -- T
+xs x prim seq.push    \ Seq T T -- Seq T
+xs i x prim seq.set   \ Seq T Int T -- Seq T
+xs s e prim seq.slice \ Seq T Int Int -- Seq T   (from s up to but not e)
+xs ys prim seq.concat \ Seq T Seq T -- Seq T
+a b prim =            \ T T -- Bool              (any type of data)
+```
+
+An index out of range is a `primitive-fault`. The literal `{ 1 2 }` holds only
+integers or Booleans, so make any other sequence with `prim seq.empty` and
+`prim seq.push`. `prim seq.empty` needs its type from what it is pushed with,
+passed to or returned as; when nothing says it, the report is
+`firth.type.undetermined-type-argument`.
+
+### 4.2 Records and variants
+
+A `record` has fields and a `variant` has cases, each with at most one payload.
+A declaration stands beside the words of a file, in any order, and ends at its
+`}` with no `;`:
+
+```text
+record Line { item:Text quantity:Int }
+record Order { id:Int lines:Seq Line }
+variant Option T { some:T none }
+variant Expr { number:Int add:Two }
+record Two { left:Expr right:Expr }
+
+: quantity-of (forall ρ; ρ lines:Seq Line i:Int -- ρ o:Option Int)
+  locals { lines i } {
+    i lines prim seq.len prim <
+    [ lines i prim seq.at Line.quantity Option.some ]
+    [ Option.none ] if
+  };
+
+: evaluate (forall ρ; ρ e:Expr -- ρ n:Int)
+  Expr match {
+    number [ ]
+    add { two } [ two Two.left evaluate two Two.right evaluate prim + ]
+  };
+```
+
+| Word | Takes and leaves |
+| --- | --- |
+| `Line.pack` | the fields in order, and leaves a `Line` |
+| `Line.unpack` | a `Line`, and leaves the fields in order |
+| `Line.item` | a `Line`, and leaves the field |
+| `Line.set-item` | a `Line` and a new value, and leaves the changed `Line` |
+| `Option.some`, `Option.none` | the payload if the case has one, and leaves the variant |
+| `Option.is-some` | an `Option T`, and leaves a `Bool` |
+
+- Each of these takes its record or variant off the stack. Name it with
+  `locals`, or `dup` it, to use it again: `l l Line.quantity 1 prim +
+  Line.set-quantity`.
+- A type's name starts with a capital letter, and a type parameter is one
+  capital letter. An argument follows with a space: `o:Option Int`,
+  `r:Result (Seq Int) Text`. There are no built-in `Option` or `Result`:
+  declare them, or import a file that exports them, as
+  `examples/programs/options.firth` does (`export Option;` offers the type with
+  its words).
+- A value of a declared type is one stack slot. It can be a field, an element or
+  a payload, and a type may hold itself (`Expr`).
+- `V match { ... }` takes the value on top of the stack. It has one arm for each
+  case, in any order, with no arm for the rest. An arm starts with the payload
+  on top of what was below the value; `some { x } [ ... ]` names it. All arms
+  leave the same types.
+- A field holds data, not a quotation or the `World`.
+- `firth run --stack` and case files write a record as an object of its fields,
+  `{"item": "pen", "quantity": 3}`, and a variant as an object of its case,
+  `{"some": {"value": 7}}` or `{"none": {}}`.
+
+`examples/programs/` has more: `orders.firth`, `expression.firth`,
+`trees.firth`, `sheet.firth` and `results.firth`.
 
 ## 5. Refinements and proof obligations
 
@@ -459,8 +545,9 @@ request.
 For each application:
 
 1. Write a source file containing only the syntax in this guide and primitive
-names permitted by the validated MVP Gamma profile (`Int`, `Bool`, `Seq Int`,
-`Seq Bool`, `Text`, and `World^linear` for input and output).
+names permitted by the validated MVP Gamma profile (`Int`, `Bool`, `Text`,
+`Seq T`, the types the program declares, and `World^linear` for input and
+output).
 2. Declare every word's complete boundary effect before writing its body.
 3. Run the validated elaboration adapter. Its logical contract is
 `firth.elaborate.v1`; a successful result is a checked word dictionary and
@@ -558,12 +645,19 @@ all of it if there is none. A last line without a `\n` is still a line, with
 `true`. The flag is `false` only when no input was left, and the text is then
 empty.
 
+`io.write-file` replaces a file that is there and keeps its permissions, group
+and owner, and on Linux its POSIX access control list. Where one of these cannot
+be kept, others can do less with the file afterwards, and the flag is still
+`true`. The lists of macOS, NFSv4 and SMB are not kept, so somebody whom such a
+list kept out may be able to use the new file.
+
 **Keep the `World` on the stack and do not name it.** Bind the values above it
 with `locals`, and the primitives find it below. A local that holds the
-`World` can be used only once, and not inside an `if` branch, which must be
-`many`. A branch may use a `World` that is on the stack below the condition,
-as both do here. Both branches start with the same values (the `World` and
-the text), so the second one drops the empty text.
+`World` can be used only once: once in each branch of an `if`, as in
+`examples/io/greet.firth`, or outside them. A branch may also use a `World`
+that is on the stack below the condition, as both do here. Both branches start
+with the same values (the `World` and the text), so the second one drops the
+empty text.
 
 A word can take a quotation that uses the `World`, when the quotation's type
 has it as an input and an output: `f:[ w:World^linear line:Text -- w:World^linear ]`
@@ -577,9 +671,9 @@ behaves as the reference interpreter does covers a run that holds the `World`,
 unless the run goes past the target's 256-frame call depth or quotes the
 `World`: a `World` named as a local and used inside a
 quotation run by `call` or `dip`, or an explicit `quote`
-(`todo.compiler-linear-captures`). An `if` branch, and so the body of a
-recursive loop, takes the `World` from the stack and is covered, unless the
-branch itself quotes it.
+(`todo.compiler-linear-captures`). A branch written at its `if`, and so the
+body of a recursive loop, captures nothing and is covered, unless the branch
+itself quotes the `World`.
 
 `firth run` gives a program its real standard input, output, arguments and
 files, and `firth test` gives it scripted ones (`docs/getting-started.md`,

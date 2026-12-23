@@ -1,0 +1,63 @@
+\ Orders, each a record that holds a sequence of records.
+import "generic-seqs.firth";
+import "options.firth";
+
+record Line { item:Text quantity:Int price:Int }
+record Order { id:Int paid:Bool lines:Seq Line }
+
+: line-total (forall ρ; ρ l:Line -- ρ n:Int)
+  locals { l } { l Line.quantity l Line.price prim * };
+
+: order-total (forall ρ; ρ o:Order -- ρ n:Int)
+  Order.lines 0 [ line-total prim + ] fold;
+
+: sample (forall ρ; ρ -- ρ orders:Seq Order)
+  prim seq.empty
+  1 true
+  prim seq.empty "pen" 3 2 Line.pack prim seq.push "ink" 1 9 Line.pack prim seq.push
+  Order.pack prim seq.push
+  2 false
+  prim seq.empty "pad" 2 5 Line.pack prim seq.push
+  Order.pack prim seq.push
+  3 false prim seq.empty Order.pack prim seq.push;
+
+: totals (forall ρ; ρ orders:Seq Order -- ρ ns:Seq Int) [ order-total ] map;
+
+: unpaid (forall ρ; ρ orders:Seq Order -- ρ orders:Seq Order)
+  [ Order.paid prim not ] filter;
+
+: owed (forall ρ; ρ orders:Seq Order -- ρ n:Int)
+  unpaid 0 [ order-total prim + ] fold;
+
+\ Puts a line at the end of the order at place i.
+: add-line (forall ρ; ρ orders:Seq Order i:Int l:Line -- ρ orders:Seq Order)
+  locals { orders i l } {
+    orders i prim seq.at
+    locals { o } { orders i o o Order.lines l prim seq.push Order.set-lines prim seq.set }
+  };
+
+: line-counts (forall ρ; ρ orders:Seq Order -- ρ ns:Seq Int)
+  [ Order.lines prim seq.len ] map;
+
+: find-order (forall ρ; ρ orders:Seq Order id:Int -- ρ o:Option Order)
+  locals { orders id } { orders [ Order.id id prim = ] find };
+
+: has-line (forall ρ; ρ o:Order l:Line -- ρ b:Bool)
+  locals { o l } { o Order.lines [ l prim = ] find Option.is-some };
+
+: sample-totals (forall ρ; ρ -- ρ ns:Seq Int) sample totals;
+
+: sample-owed (forall ρ; ρ -- ρ n:Int) sample owed;
+
+\ The order at place i gets four caps at 7 each.
+: capped (forall ρ; ρ i:Int -- ρ counts:Seq Int totals:Seq Int)
+  locals { i } {
+    sample i "cap" 4 7 Line.pack add-line
+    locals { orders } { orders line-counts orders totals }
+  };
+
+: last-item (forall ρ; ρ i:Int -- ρ t:Text)
+  locals { i } {
+    sample i prim seq.at Order.lines
+    locals { lines } { lines lines prim seq.len 1 prim - prim seq.at Line.item }
+  };

@@ -326,10 +326,12 @@ pub struct CostStep {
     pub cost: u64,
     /// Kernel-comparable charge; capture restoration and word entry are zero.
     pub kernel_cost: u64,
-    pub word: String,
+    /// Every step of one word shares its name, and every use of one primitive
+    /// its spelling: there is a step for each unit of fuel.
+    pub word: Arc<str>,
     pub pc: usize,
     pub image_version: u64,
-    pub primitive: Option<String>,
+    pub primitive: Option<Arc<str>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -10,11 +10,11 @@ kernel atoms `pick` and `roll`.
 The host passes the request IDs as one flat `Seq Int`, four parts per ID, each
 part eight base-65 digits, so every part is in `[0, 65^8)`. For such a
 sequence of `n` IDs, `has-repeat` leaves `true` exactly when two of the IDs are
-equal, within `172·n(n−1)/2 + 49n + 44` transitions and a kernel cost of
-`163·n(n−1)/2 + 45n + 42`. The 163 per pair is the measured worst case of
-`examples/inventory/measure_cost.py`: `same-id` costs 120 when the first parts
+equal, within `130·n(n−1)/2 + 25n + 24` transitions and a kernel cost of the same. The 130
+per pair is the measured worst case of
+`examples/inventory/measure_cost.py`: `same-id` costs 111 when the first parts
 agree and every other part takes the negating branch of `distance`, and
-`repeat-from` adds 43.
+`repeat-from` adds 19.
 
 Every fact is proved under `int64Gamma`, the registry the reference runner
 executes under, where `+`, `-`, `*` and `seq-int.len` fault outside i64 as the
@@ -151,7 +151,7 @@ theorem same_id_first_differs {ids : List Int} {p q : Int} {a0 b0 : Int}
     (hCond : decide (absDiff a0 b0 = 0) = false) (tail : Stack) :
     R (.cons (.word "same-id") .empty)
       (.literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
-      (.literal (.bool false) :: tail) (31 + distanceCost a0 b0) (31 + distanceCost a0 b0) := by
+      (.literal (.bool false) :: tail) (25 + distanceCost a0 b0) (25 + distanceCost a0 b0) := by
   have pd0 := part_distance hp0 hq0 ha0 hb0 hA0 hB0 hpr hqr
     (.literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
   runs_unfold
@@ -187,8 +187,8 @@ theorem same_id_first_equal {ids : List Int} {p q : Int} {a0 b0 a1 b1 a2 b2 a3 b
     R (.cons (.word "same-id") .empty)
       (.literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
       (.literal (.bool (decide (absDiff a1 b1 + absDiff a2 b2 + absDiff a3 b3 = 0))) :: tail)
-      (82 + distanceCost a0 b0 + distanceCost a1 b1 + distanceCost a2 b2 + distanceCost a3 b3)
-      (79 + distanceCost a0 b0 + distanceCost a1 b1 + distanceCost a2 b2 + distanceCost a3 b3) := by
+      (70 + distanceCost a0 b0 + distanceCost a1 b1 + distanceCost a2 b2 + distanceCost a3 b3)
+      (70 + distanceCost a0 b0 + distanceCost a1 b1 + distanceCost a2 b2 + distanceCost a3 b3) := by
   have pd0 := h0.run (.literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
   have pd1 := h1.run (.literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
   have pd2 := h2.run (.literal (.int (absDiff a1 b1)) :: .literal (.int q) :: .literal (.int p) ::
@@ -233,15 +233,15 @@ theorem partsAt {ids : List Int} (hIds : IdParts ids) (hLen : ids.length < index
   · simp only [InInt64]; omega
 
 /-- `same-id` on `ids p q` leaves whether the IDs at `p` and `q` are equal:
-within 123 transitions at a cost of 120 when their first parts agree, and 42
-otherwise. -/
+within 111 transitions, at a cost of as much, when their first parts agree, and
+36 otherwise. -/
 theorem same_id {ids : List Int} (hIds : IdParts ids) (hLen : ids.length < indexLimit)
     {p q : Nat} (hp : p + 3 < ids.length) (hq : q + 3 < ids.length) (tail : Stack) :
     ∃ found, RW (.cons (.word "same-id") .empty)
       (.literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
       (.literal (.bool found) :: tail)
-      (if ids.getD p 0 = ids.getD q 0 then 123 else 42)
-      (if ids.getD p 0 = ids.getD q 0 then 120 else 42) ∧
+      (if ids.getD p 0 = ids.getD q 0 then 111 else 36)
+      (if ids.getD p 0 = ids.getD q 0 then 111 else 36) ∧
       (found = true ↔ blockMatch ids p q) := by
   have P0 := partsAt hIds hLen p q 0 0 rfl (by omega) (by omega)
   have P1 := partsAt hIds hLen p q 1 1 rfl (by omega) (by omega)
@@ -321,7 +321,7 @@ theorem repeat_from_same (hShort : ids.length < 2 ^ 63) (hCond : decide (q < ids
       (args ids p q (args ids p q tail)) (.literal (.bool true) :: args ids p q tail) s₁ c₁) :
     R (.cons (.word "repeat-from") .empty)
       (.literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
-      (.literal (.bool true) :: tail) (42 + s₁) (39 + c₁) := by
+      (.literal (.bool true) :: tail) (18 + s₁) (18 + c₁) := by
   word_chain
 
 /-- `q` is inside the sequence and the IDs differ: go on with `q + 4`. -/
@@ -334,7 +334,7 @@ theorem repeat_from_next (hShort : ids.length < 2 ^ 63) (hCond : decide (q < ids
       (.literal (.bool found) :: tail) s₂ c₂) :
     R (.cons (.word "repeat-from") .empty)
       (.literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
-      (.literal (.bool found) :: tail) (49 + s₁ + s₂) (43 + c₁ + c₂) := by
+      (.literal (.bool found) :: tail) (19 + s₁ + s₂) (19 + c₁ + c₂) := by
   word_chain
 
 /-- `q` is past the end and another row remains: go on with `(p + 4, p + 8)`. -/
@@ -346,7 +346,7 @@ theorem repeat_from_row (hShort : ids.length < 2 ^ 63) (hCond : decide (q < ids.
       (.literal (.bool found) :: tail) s₂ c₂) :
     R (.cons (.word "repeat-from") .empty)
       (.literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
-      (.literal (.bool found) :: tail) (49 + s₂) (45 + c₂) := by
+      (.literal (.bool found) :: tail) (25 + s₂) (25 + c₂) := by
   word_chain
 
 /-- No pair remains. -/
@@ -355,7 +355,7 @@ theorem repeat_from_done (hShort : ids.length < 2 ^ 63) (hCond : decide (q < ids
     (hpBig : p < 4611686018427387904) :
     R (.cons (.word "repeat-from") .empty)
       (.literal (.int q) :: .literal (.int p) :: .literal (.intSeq ids) :: tail)
-      (.literal (.bool false) :: tail) 41 39 := by
+      (.literal (.bool false) :: tail) 21 21 := by
   word_chain
 
 end Branches
@@ -388,7 +388,7 @@ def RepeatSpec (ids : List Int) (pq : Nat × Nat) : Prop :=
     ∃ found, RW (.cons (.word "repeat-from") .empty)
       (.literal (.int pq.2) :: .literal (.int pq.1) :: .literal (.intSeq ids) :: tail)
       (.literal (.bool found) :: tail)
-      (scanBound 172 49 41 ids.length pq.1 pq.2) (scanBound 163 45 39 ids.length pq.1 pq.2) ∧
+      (scanBound 130 25 21 ids.length pq.1 pq.2) (scanBound 130 25 21 ids.length pq.1 pq.2) ∧
       (found = true ↔ RepeatFrom ids pq.1 pq.2)
 
 theorem repeat_from {ids : List Int} (hIds : IdParts ids) (hLen : ids.length < indexLimit)
@@ -404,8 +404,8 @@ theorem repeat_from {ids : List Int} (hIds : IdParts ids) (hLen : ids.length < i
   · have hCond : decide ((q : Int) < ids.length) = true := decide_eq_true (by omega)
     obtain ⟨same, ⟨s₁, c₁, hSame, hs₁, hc₁⟩, hSameIff⟩ :=
       same_id hIds hLenI (p := p) (q := q) (by omega) (by omega) (args ids p q tail)
-    have hs₁' : s₁ ≤ 123 := by split at hs₁ <;> omega
-    have hc₁' : c₁ ≤ 120 := by split at hc₁ <;> omega
+    have hs₁' : s₁ ≤ 111 := by split at hs₁ <;> omega
+    have hc₁' : c₁ ≤ 111 := by split at hc₁ <;> omega
     cases same with
     | true =>
       refine ⟨true, ⟨_, _, repeat_from_same (by omega) hCond hSame, ?_, ?_⟩, ?_⟩
@@ -491,13 +491,13 @@ theorem scanBound_start (perPair perRow finish n : Nat) :
 
 /-- For `ids` holding `n` IDs of four parts each, as the host encodes them,
 `has-repeat` leaves `true` exactly when two of the IDs are equal, within
-`172·n(n−1)/2 + 49n + 44` transitions at a kernel cost of at most
-`163·n(n−1)/2 + 45n + 42`, and no arithmetic leaves i64. -/
+`130·n(n−1)/2 + 25n + 24` transitions at a kernel cost of at most
+`130·n(n−1)/2 + 25n + 24`, and no arithmetic leaves i64. -/
 theorem has_repeat (ids : List Int) (n : Nat) (hn : ids.length = 4 * n) (hIds : IdParts ids)
     (hSize : n < 2 ^ 32) (tail : Stack) :
     ∃ found, RW (.cons (.word "has-repeat") .empty)
       (.literal (.intSeq ids) :: tail) (.literal (.bool found) :: tail)
-      (172 * tri n + 49 * n + 44) (163 * tri n + 45 * n + 42) ∧
+      (130 * tri n + 25 * n + 24) (130 * tri n + 25 * n + 24) ∧
       (found = true ↔ HasRepeat ids n) := by
   obtain ⟨found, ⟨steps, cost, hRun, hs, hc⟩, hIff⟩ :=
     repeat_from hIds (by simp only [indexLimit]; omega) (by omega) (0, 4) rfl rfl (by decide)

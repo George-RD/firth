@@ -31,15 +31,23 @@ accepts it for good and the row says so.
   which the crate's `forbid(unsafe_code)` rules out, or a test in the shell
   script of `firth run`, as standard output has. Standard input closed before
   the start reads as empty.
-- **`io.write-file`.** It does not `fsync`, loses access control lists and
-  extended attributes, gives the old group's permissions to the new file's
-  group where the two differ, and a killed run can leave
-  `.firth-<process>-<n>.tmp`. The new file belongs to whoever runs the program;
-  where that changes the owner or the group, the set-user-ID and set-group-ID
-  bits are dropped. A file that may be written in a directory that may not gives
+- **`io.write-file`.** It does not `fsync`, loses extended attributes other than
+  a POSIX access control list, and a killed run can leave
+  `.firth-<process>-<n>.tmp`. A replaced file lets nobody but its owner do more than
+  before; where the group, the owner or the list cannot be kept, some lose
+  rights, and nothing says so. An owner or group shown as 65534, for those the
+  system cannot name, is never kept, also where it is the real `nobody` or
+  `nogroup`. Permissions that are taken away between the last
+  look at the old file and the rename are given back. A file that may be written in a directory that may not gives
   `false`. A device, a pipe, or the file a standard stream is open on is written
   directly, so `false` can follow some of the bytes; in the reference a write
   that gives `false` changes nothing (`State.writeFile_failed`).
+- **Other access control lists.** macOS and other Unix systems keep lists in ways
+  of their own, and so do NFSv4 and SMB file systems on Linux. `io.write-file` and
+  `firth build` neither read nor keep them, so whoever such a list kept out of
+  the old file can use the new one, and whoever it let in may not. Done is a
+  test on macOS, and one on NFSv4, that nobody gains, or a decision that accepts
+  it. Neither was tried.
 - **Names.** Two names can stand for one file (`f` and `./f`, a link), so a
   write to one changes the other. In the reference they are two files. Another hard
   link to a file that is replaced keeps the old contents.

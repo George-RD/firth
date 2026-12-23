@@ -670,7 +670,10 @@ type. The canonical `Name` lexical form is exactly
 The trusted implementation should therefore remain dependency-minimal and
 reviewable: bounded LEB128 decoding, explicit bounds checks, no dynamic code
 generation, no host I/O outside the host a run is given, and no unsafe code unless a separately
-reviewed implementation need is recorded. The VM may be built `no_std` with
+reviewed implementation need is recorded. The system calls for access control
+lists, and the rename that gives a new file its name only where no file has it,
+which Rust's standard library lacks, come from one crate, `rustix`
+(`dec.vm-system-calls`); a build without `std` has no dependency. The VM may be built `no_std` with
 an injected allocator and host adapters supplied only at the embedding layer;
 the core must not require an operating system. Runtime and emitted artefacts
 use the project's MIT/Apache-2.0 dual-licensing posture.
@@ -714,9 +717,16 @@ depth inside a 2 MiB thread. The `firth.vm-run.v2` adapter and the `run`
 command refuse a fuel budget above `MAX_FUEL` (1,000,000; the default budget
 is 100,000). The trace is bounded separately from fuel: an execution records
 only its first `MAX_TRACE_EVENTS` (4096) events, each of at most 256 frames,
-and later steps are executed and charged without an event. The reference
-runner keeps the same prefix, and the gate compares the two prefixes and
-labels the result `agreed-prefix`. Both readers stop
+and later steps are executed and charged without an event. It also records no
+more once the texts, packed sequences, names, quotations and captures of frames
+copied into the events it has are written with more than 64 MiB
+(`TraceEvent::copied_bytes`), and `vm-run` refuses that run with
+`output-too-large`. Not counted there are the slots of the stack (at most 4096
+at the start and two more for each step before the event) and the frames, whose
+number the bounds above limit. A trace of many small stack slots can therefore
+take several GB before `vm-run` refuses it (`todo.bulk-primitive-cost`). The
+reference runner keeps the same prefix, and the gate compares the two prefixes
+and labels the result `agreed-prefix`. Both readers stop
 one byte past `MAX_INPUT_BYTES` (1 MiB) and classify the buffer as
 `InputTooLarge` at zero cost. Per-step rollback restores the stack and
 truncates the append-only trace, cost and frame vectors rather than copying
@@ -816,24 +826,57 @@ the reference has no answer, it does this:
 - `io.read-file` gives `false` for whatever the system refuses to open or read.
   Only running out of memory is a `host-error`.
 - `io.write-file` writes the new contents to a temporary file in the same
-  directory (`.firth-<process>-<n>.tmp`), gives it the mode of the old file
-  and renames it into place, so a failure leaves the old contents and no
-  reader sees half of the new ones. A symbolic link is followed; one that
-  leads nowhere gives `false`. A file without write permission gives `false`.
-  On Unix a temporary file that replaces a file is created with mode 0600 and
-  has its final mode before the contents are written, so nobody can open it
-  early and read what the old file's mode keeps from them. A file that is new
-  gets the usual mode under the umask. Under one that takes the owner's
-  permission away (0222 or 0444, say), a file the program added cannot be
-  written again, or cannot be read; the reference has no such case.
-- That replacement has costs. The new file belongs to whoever runs the
-  program; where that changes the owner or the group, the set-user-ID and
-  set-group-ID bits are dropped. (The system may drop them in other cases too,
-  as it does when an unprivileged user writes to such a file.) Other hard links to the old file keep the old
-  contents. Access control lists and extended attributes are lost. A file that
-  may be written in a directory that may not gives `false`. Nothing is forced
-  to the disk (`fsync`), so a crash of the system can lose the new contents. A
-  run that is killed can leave its temporary file.
+  directory (`.firth-<process>-<n>.tmp`), gives it the mode of the old file and
+  renames it into place, so a failure leaves the old contents and no reader sees
+  half of the new ones. A symbolic link is followed; one that leads nowhere
+  gives `false`. A file without write permission gives `false`. On Unix a
+  temporary file that replaces a file is created with mode 0600 and stays so
+  until it has its contents. Then the program looks at the old file again, and
+  once more just before the rename. If the old file has changed or gone, the
+  write starts again; after ten attempts it gives `false`, so several programs
+  that write one file at once can get `false`. Eight that did nothing else, on a
+  busy machine with four cores, got it for 6 of 48,000 writes; eight at a time
+  that wrote once each got none in 9,600. Whoever the old file was closed to
+  before the contents were complete cannot read them through the temporary file.
+  Between a look and the system calls that rely on it a moment stays: whoever is
+  shut out in it can still have opened the new file, and what is taken away
+  between the last look and the rename is given back. A file that is new gets
+  the usual mode under the umask, also while it is written, and also where an
+  old file was deleted during the write. It takes the name only if no file has
+  it by then; otherwise the write starts again and replaces that file, with its
+  permissions. Whoever opened the new file before that may have read the
+  contents. On Linux the look and the rename are one step, except on a file
+  system without `RENAME_NOREPLACE`; there and on other systems a moment stays
+  between them. Under a umask that takes the owner's permission away (0222 or
+  0444, say), a file the program added cannot be written again, or cannot be
+  read; the reference has no such case.
+- On Unix the new file gets the old one's group and owner where the system lets
+  the program set them, and then its access control list and its mode. If the
+  old file has no list, one that the directory gives its new files is removed.
+  Whatever would let anybody but the owner do more than before is left out.
+  Where the group could not be set, the group and everybody else get only what
+  both had; where the owner could not, neither gets more than the old owner had,
+  and the file belongs to whoever runs the program, who then has the owner's
+  rights. Where a list could not be read, given or removed, or the old file has
+  one and its group or owner could not be set, only the owner's rights are kept.
+  An owner or group shown as the id for those the system cannot name
+  (`/proc/sys/kernel/overflowuid` and `overflowgid`, usually 65534), such as one
+  from outside a container, counts as one that could not be set, also where it
+  is a real one. Nothing tells the program that a mode was narrowed. The
+  set-user-ID and set-group-ID bits stay only on a file whose owner and group
+  were those a new file of the program gets. A sticky bit is not kept.
+- The lists meant are Linux's POSIX ones (`system.posix_acl_access`). Others,
+  which are macOS's, those of other Unix systems, and on Linux those of NFSv4
+  and SMB file systems, are neither read, given nor removed: the new file has
+  the old mode and the list its directory gives, if any, and not the old file's.
+  So whoever only the old list let in loses that, and whoever only it kept out,
+  or only the directory's lets in, can gain, on macOS perhaps even at mode 600.
+  No such system was tried.
+- That replacement has costs. Other hard links to the old file keep the old
+  contents. Extended attributes other than the access control list are lost. A
+  file that may be written in a directory that may not gives `false`. Nothing is
+  forced to the disk (`fsync`), so a crash of the system can lose the new
+  contents. A run that is killed can leave its temporary file.
 - Two things are written to directly, not replaced, and there `false` may come
   after some of the bytes. One is what is not a regular file: a terminal, a
   device, a named pipe. The other, on Unix, is whatever standard output or
@@ -853,12 +896,13 @@ the reference has no answer, it does this:
 
 ### Running a program
 
-`firth-vm exec <image> [--entry <word>] [--fuel <n>] [--args-file <path> | --
+`firth-vm exec <image or program file> [--entry <word>] [--fuel <n>] [--args-file <path> | --
 <argument>...]` runs a program on the production executor over the real host.
 The program's arguments are what follows `--`, or what the file of
 `--args-file` holds: each argument's bytes and then a zero byte, at most 16 MiB
 in all. (Linux passes a process at most 6 MiB.) A file that holds more, or that
-does not end in a zero byte, is a usage error. The entry, `main` by default,
+does not end in a zero byte, is a usage error. The entry, by default the one a
+program file names and `main` for a plain image,
 must have the type `World^linear -- World^linear` or `World^linear --
 World^linear Int^many` over one row; the `Int` is the exit status. Without
 `--fuel` a run has no step limit. The exit status is:
@@ -867,9 +911,9 @@ World^linear Int^many` over one row; the `Int` is the exit status. Without
 | --- | --- |
 | 0 | The program ended, and returned 0 or no status. |
 | 1 to 63 | The status the program returned. |
-| 64 | Usage: bad arguments, an image or argument file that cannot be read, no such entry, or an entry of another type. |
-| 65 | The file is not an image this VM accepts. |
-| 69 | A tool failure: a panic in the VM, or an entry that did not leave the stack its type states. |
+| 64 | Usage: bad arguments, an argument file that cannot be read, no such entry, or an entry of another type. |
+| 65 | The file is not an image or program file this VM accepts. One built for another version of the image format, the primitives or the program file is named so. |
+| 69 | A tool failure: an image that cannot be read, a panic in the VM, or an entry that did not leave the stack its type states. |
 | 70 | The program trapped, reached a limit, or returned a status outside 0 to 63. |
 | 74 | `host-error`, other than a closed standard output. |
 | 141 | Nobody reads standard output any more (a closed pipe). Nothing is said about it. |
@@ -881,9 +925,43 @@ The line comes after everything the program wrote. The buffered output is
 handed over before the status is chosen, and failing to do so gives 141 or 74
 whatever else happened; if the run had failed already, 74 has a second line,
 with the first failure first. Output is lost in silence only to a stream that
-was closed before the start ("Real host"). The other commands (`run`, `vm-run`, `--smoke`) keep 1 for a
-failure and 2 for usage, and share 69 for a panic or output that could not be
+was closed before the start ("Real host"). The other commands (`run`, `vm-run`, `write-replacement`,
+`--smoke`) keep 1 for a failure and 2 for usage, and share 69 for a panic or output that could not be
 written and 141 for a closed standard output.
+
+### Program file
+
+A program file is what `firth build` writes, so that whoever has it need not
+know the entry. It is these bytes, in order:
+
+1. the text `firth program 1` and a newline (U+000A), where 1 is the version of
+   this form;
+2. the entry's name in the image, in UTF-8, and a newline;
+3. an image ("Image format and word replacement"), to the end of the file.
+
+An image starts with the number of its format, so it is never taken for a
+program file, nor is a Firth source. Another version is refused before anything
+after it is read. The image is decoded and admitted as any image is, at most
+1 MiB, and `exec` checks that the entry is one of its words and has the type of
+a program. Nothing here ties the code to checked source: the digests in an
+image detect damage, not a change by somebody who can compute them, and the
+type of a word is not checked against its code. The file holds no path, date or
+other trace of where it was built. Only `exec` reads program files; `firth-vm
+run` takes a plain image.
+
+`firth-vm write-replacement <new-path> <old-path>` writes its standard input to
+a new file, which `firth build` then renames over the old one. It makes the file
+exclusively, with mode 600, and does everything through that descriptor, so a
+file, link or pipe already at the new path is an error (1) and is not opened.
+Once the bytes are written it sets the old file's group and owner, where it may,
+and then its mode, without set-user-ID, set-group-ID and sticky bits and less
+whatever would let anybody but the owner do more than before. An access control
+list is kept, or its directory's removed, by the same code and rule as in
+`io.write-file` ("Real host"), limits included. Where the group could not be
+set, the group and everybody else get only what both had, and where the owner
+could not, neither gets more than the old owner had, and the file belongs to
+whoever runs the command, who then has the owner's rights. One line on standard
+error says when the mode is not the old one. Unix only.
 
 ### Production executor
 
@@ -934,13 +1012,12 @@ budget is 64 MiB of slots at its final size; a run measured to the
 `stack-limit` stop at 4,194,304 values peaked at about 68 MB resident, and at
 about 360 MB when the report writes the final stack out.
 
-The values of a report share nothing, so writing out a stack of many copies of
-one value can need far more memory than the run did, and so can one sequence
-that holds the same item many times: 32 steps of `dup` and `push` at growing
-types make a small value with 2^32 items written out. A `vm-run` response
-is at most 64 MiB (`output-too-large`). `eq` of two such values
-that are not one shared value takes time in proportion to that size, except that
-a pair of shared parts it has compared already is not compared again. `firth-vm exec` reads the
+A report keeps nodes, and sequences of items other than integers and booleans,
+shared as the run did. It writes out each copy of a text and of a sequence of
+integers or booleans, so a stack of many copies of one can need far more memory
+in the report than in the run. A `vm-run` response is at most 64 MiB
+(`output-too-large`). `eq` compares a pair of shared parts once, however often
+two values hold it. `firth-vm exec` reads the
 stack only of a run that completes, and asks for no other
 (`execute_production_program`).
 

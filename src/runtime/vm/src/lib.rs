@@ -35,6 +35,10 @@ pub const MAX_CALL_DEPTH: usize = 256;
 /// Equal to the wire decoder's own bound, so an oversize input is classified
 /// as `InputTooLarge` rather than buffered first.
 pub const MAX_INPUT_BYTES: usize = MAX_BYTES;
+#[cfg(all(feature = "std", unix))]
+#[doc(hidden)]
+pub mod replaced;
+
 include!("types.rs");
 include!("host.rs");
 include!("prim_key.rs");

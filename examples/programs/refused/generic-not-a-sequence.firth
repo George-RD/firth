@@ -1,4 +1,5 @@
-\ With `T` as `Text`, `count` would take a `Seq Text`, which is no type yet.
-: count (forall ρ T; ρ x:T len:[ xs:Seq T -- n:Int ] -- ρ x:T) drop;
+\ With `T` as `World`, `keep` would take a `Seq World`, and a sequence holds
+\ only data.
+: keep (forall ρ T; ρ x:T f:[ xs:Seq T -- n:Int ] -- ρ x:T) drop;
 
-: main (forall ρ; ρ -- ρ t:Text) "a" [ drop 0 ] count;
+: main (forall ρ; ρ w:World^linear -- ρ w:World^linear) [ drop 0 ] keep;

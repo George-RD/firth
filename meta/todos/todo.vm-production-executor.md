@@ -188,7 +188,14 @@ adds `src/runtime/vm/src/production.rs`):
   but for one case: when a primitive whose cost takes the total past `u64::MAX`
   fails to allocate, the total goes back to what it was before that primitive,
   where the executor before this branch reported a smaller one.
-- The corpus is 340 cases and the planted defects it rejects 23. It runs
+- Open: that total is still wrong when the primitives before the failed one had
+  already cost nearly `u64::MAX` together. The part of the sum past `u64::MAX`
+  is lost, so taking the failed primitive's cost back leaves too little. A
+  first primitive of cost `u64::MAX - 5`, a `dup`, and then one of cost
+  `u64::MAX` that fails to allocate give a total of 3, where the conformance
+  executor gives `u64::MAX - 4`. The executor before this branch lost it in the
+  same way. No primitive of the default registry costs more than one.
+- The corpus is 353 cases and the planted defects it rejects 23. It runs
   with the fast paths and without them. The seeded generator counts how often
   each fast path runs and how each one that is left ends, and fails if one never
   does. A sweep stops every short case of the corpus after each of its
@@ -203,7 +210,7 @@ adds `src/runtime/vm/src/production.rs`):
 - An integer literal with a scalar primitive, two quotation literals with
   `if`, and one with `dip` run as one instruction where none of them would
   stop the run, and apart otherwise. Nothing a run reports changes.
-- The corpus is 342 cases and the planted defects it rejects 27. A second
+- The corpus is 355 cases and the planted defects it rejects 27. A second
   sweep runs every short case under every frame limit and stack limit that
   stops it, with fused instructions and without, and the seeded generator runs
   each program under a frame limit and a stack limit of its own.

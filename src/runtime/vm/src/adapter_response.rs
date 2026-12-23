@@ -191,6 +191,88 @@ fn least_bytes(value: &Value) -> usize {
     }
 }
 
+/// The names in an instruction, each written with it.
+fn name_bytes(instruction: &Instruction) -> usize {
+    match instruction.operand.as_ref() {
+        Some(Operand::Word(name)) => name.len(),
+        Some(Operand::Primitive(PrimKey::Node(_, name, _) | PrimKey::CaseOf(name))) => name.len(),
+        Some(Operand::Primitive(PrimKey::Eq(data_type) | PrimKey::Seq(_, data_type))) => {
+            match innermost(data_type) {
+                DataType::Named(name) => name.len(),
+                _ => 0,
+            }
+        }
+        _ => 0,
+    }
+}
+
+impl TraceEvent {
+    /// A lower bound on what the event is written with, which counts everything
+    /// it copies whose number or length has no bound of its own: the names, the
+    /// bytes of texts, the items of packed sequences, the code of quotations,
+    /// and the captures of quotations and of frames. It leaves out the slots of
+    /// the stack, which are at most the 4096 a run can start with and two more
+    /// for each step before the event, the frames (`MAX_CALL_DEPTH`) and the one
+    /// value a frame can set aside; the contents of all these are counted. What
+    /// is inside a node or an unpacked sequence is shared, as are the names of
+    /// their types. The machine stops recording once a trace counts more than a
+    /// response may hold, and `respond` refuses that trace by the same count.
+    fn copied_bytes(&self) -> usize {
+        fn live<'a>(values: &'a [Value], consumed: &'a [bool]) -> impl Iterator<Item = &'a Value> {
+            let gone = |index: usize| consumed.get(index).copied().unwrap_or(false);
+            let values = values.iter().enumerate();
+            values.filter_map(move |(index, value)| (!gone(index)).then_some(value))
+        }
+        // `{"kind":"int"}` or more for each capture, consumed or not.
+        let slots = |captures: &[Value]| captures.len().saturating_mul(14);
+        let mut total = self.word.len();
+        let mut values: Vec<&Value> = self.stack.iter().collect();
+        for frame in &self.frames {
+            total = total
+                .saturating_add(frame.word.len())
+                .saturating_add(slots(&frame.capture_values));
+            values.extend(&frame.saved);
+            values.extend(live(&frame.capture_values, &frame.captures));
+        }
+        let mut quotations: Vec<&Quotation> = Vec::new();
+        loop {
+            while let Some(value) = values.pop() {
+                let copied = match value {
+                    Value::Text(bytes) => bytes.len(),
+                    // A digit and a comma, and `true` and a comma.
+                    Value::Seq(SeqValue::Ints(items)) => items.len().saturating_mul(2),
+                    Value::Seq(SeqValue::Bools(items)) => items.len().saturating_mul(5),
+                    Value::Bytes(bytes) | Value::PrimitiveValue { bytes, .. } => {
+                        bytes.len().saturating_mul(2)
+                    }
+                    Value::Quotation(quotation) => {
+                        quotations.push(quotation);
+                        0
+                    }
+                    _ => 0,
+                };
+                total = total.saturating_add(copied);
+            }
+            let Some(quotation) = quotations.pop() else {
+                return total;
+            };
+            total = total.saturating_add(slots(&quotation.captures));
+            values.extend(live(&quotation.captures, &quotation.consumed));
+            for instruction in &quotation.code {
+                // `{"op":"if"}`.
+                total = total
+                    .saturating_add(name_bytes(instruction))
+                    .saturating_add(11);
+                match instruction.operand.as_ref() {
+                    Some(Operand::Literal(value)) => values.push(value),
+                    Some(Operand::Quote(quotation)) => quotations.push(quotation),
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
 /// `literal_json` of a unit, a text, a sequence or a node, which an operand and a
 /// stack value show alike.
 fn boxed_literal_json(value: &Value, rendering: &Rendering<'_>) -> Option<Json> {
@@ -336,17 +418,7 @@ fn consumed_json(consumed: &[bool]) -> Json {
 /// One instruction in the request grammar (`adapter_instruction`).
 fn instruction_json(instruction: &Instruction, rendering: &Rendering<'_>) -> Json {
     let op = |name: &str| (String::from("op"), Json::Str(String::from(name)));
-    let named = match instruction.operand.as_ref() {
-        Some(Operand::Word(name)) => name.len(),
-        Some(Operand::Primitive(PrimKey::Node(_, name, _) | PrimKey::CaseOf(name))) => name.len(),
-        Some(Operand::Primitive(PrimKey::Eq(data_type) | PrimKey::Seq(_, data_type))) => {
-            match innermost(data_type) {
-                DataType::Named(name) => name.len(),
-                _ => 0,
-            }
-        }
-        _ => 0,
-    };
+    let named = name_bytes(instruction);
     // `{"op":"if"}`.
     if !rendering.take(named.saturating_add(11)) {
         return Json::Null;
@@ -728,6 +800,15 @@ fn respond(request: &VmRunRequest, rendering: &Rendering<'_>) -> Json {
             None,
         ),
     };
+    let trace = match &outcome {
+        ExecutionOutcome::Complete(report) => &report.trace,
+        ExecutionOutcome::Trap(trap) => &trap.trace,
+    };
+    let traced = trace.iter().map(TraceEvent::copied_bytes);
+    if traced.fold(0, usize::saturating_add) > MAX_RESPONSE_BYTES {
+        rendering.left.set(None);
+        return Json::Null;
+    }
     let world = world_observation_json(host.map(ScriptedHost::into_state).as_ref());
     match outcome {
         ExecutionOutcome::Complete(report) => observation_json(
