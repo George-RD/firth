@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import io
 import json
 import re
@@ -125,6 +126,14 @@ PY = {  # planted program, the case, the cause it must get
     "an endless file writer": ("f = open('f', 'w')\nwhile True: f.write('x' * 65536)\n", case(), "output limit"),
     "growth without end": ("a = []\nwhile True: a.append('x' * 10**6 + str(len(a)))\n", case(), "memory"),
     "the repository read": (f"print(open({str(ROOT / 'AGENTS.md')!r}).read())\n", case(status=1), "trap or traceback"),
+    "/dev/stdin and /dev/stdout opened": ("t = open('/dev/stdin').read()\nopen('/dev/stdout', 'w').write(t)\n",
+                                          case("x\n", stdout="x\n"), None),
+    "/dev/stderr opened": ("open('/dev/stderr', 'w').write('e')\n", case(stderr="e"), None),
+    "a package that is not of the standard library": ("import pip\n", case(), "trap or traceback"),
+    "many files": ("n = 0\nwhile True:\n    open(str(n), 'w').write('x' * 10**6)\n    n += 1\n", case(), "output limit"),
+    "many empty files": ("n = 0\nwhile True:\n    open(str(n), 'w').close()\n    n += 1\n", case(), "output limit"),
+    "a mark of its own": ("import os, sys\nprint('started', [f for f in os.listdir('/proc/self/fd') if int(f) > 3])\n"
+                          "sys.exit(127)\n", case(stdout="started []\n", status=127), None),
     "an unreadable file read as empty": (
         "try: open('f').read()\nexcept PermissionError: print('no')\n",
         case(files=[{"name": "f", "unreadable": True}], stdout="no\n"), None),
@@ -147,6 +156,11 @@ FIRTH = {
     "a growing file": (": main (w:World^linear -- w:World^linear)\n  \"x\" grow;\n: grow\n" + GROW
                        + "  locals { t }\n  { \"f\" t prim io.write-file drop t t prim text.concat grow };\n",
                        case(), "output limit"),
+    "many files": (": main (w:World^linear -- w:World^linear)\n  \"x\" \"" + "x" * 50_000 + "\" twice twice twice twice fill;\n"
+                   ": twice (forall ρ; ρ t:Text -- ρ t:Text)\n  dup prim text.concat;\n"
+                   ": fill\n  (forall ρ; ρ w:World^linear n:Text t:Text -- ρ w:World^linear)\n  locals { n t }\n"
+                   "  { n t prim io.write-file [ n \"x\" prim text.concat t fill ] [ ] if };\n",
+                   case(), "output limit"),
     "one byte of standard output wrong": (programs.KNOWN_GOOD["firth"], case(stdout="ok"), "wrong output"),
 }
 
@@ -167,7 +181,10 @@ def planted_programs(chain) -> None:
     got = one("import sys, locale\nprint(sys.version_info[:2], sys.stdin.encoding, sys.stdin.errors, sys.stdout.errors,"
               " sys.stderr.errors, open('/dev/null').errors, open('/dev/null').encoding.lower())\n", "python",
               case(stdout="(3, 13) utf-8 surrogateescape surrogateescape backslashreplace strict utf-8\n"), chain)
-    check(got["ok"] or sys.version_info[:2] != (3, 13), "the Python prompt describes the sandbox", got)
+    if sys.version_info[:2] == (3, 13):
+        check(got["ok"], "the Python prompt describes the sandbox", got)
+    else:
+        print("not run: what the Python prompt says of the sandbox needs Python 3.13")
     none = programs.run_program(None, "firth", [case()], chain)
     check(not none["passed"] and none["cases"][0]["cause"] == "no answer", "no program is a failed answer")
 
@@ -180,19 +197,50 @@ def broken_tools(chain) -> None:
     chain.vm = real.with_name("none")
     refuses("scoring stops when no program runs", lambda: programs.run_program(good, "firth", [case()], chain),
             harness.ToolchainError)
-    # A run that fails the first time alone.
-    calls, run_case = [], programs.run_case
+    # A run that fails twice around a known good one, and one that fails the first time alone.
+    chain.vm, run_case = real, programs.run_case
+    for breaks, cause, what in (((1, 3), "toolchain", "a tool failure that comes again, while a known good program runs, "
+                                 "counts against the program"), ((1,), None, "one that does not come again does not")):
+        calls = []
 
-    def first_breaks(*a, **k):
-        calls.append(1)
-        if len(calls) == 1:
-            raise programs.Broken("firth run ended with 69: planted")
-        return run_case(*a, **k)
-    programs.run_case, chain.vm = first_breaks, real
-    got = programs.run_program(good, "firth", [case(stdout="ok\n")], chain)
+        def planted(*a, **k):
+            calls.append(1)
+            if len(calls) in breaks:
+                raise programs.Broken("firth run ended with 69: planted")
+            return run_case(*a, **k)
+        programs.run_case = planted
+        got = programs.run_program(good, "firth", [case(stdout="ok\n")], chain)
+        check(got["cases"][0]["cause"] == cause and len(calls) == 3, what, got)
     programs.run_case = run_case
-    check(got["cases"][0]["cause"] == "toolchain" and len(calls) == 2,
-          "a tool failure counts against the program when a known good one runs", got)
+
+    # A sandbox whose mount fails after the preflight: on every start, and on one.
+    boxed = programs.isolate.sandbox_command
+    for lang, source in programs.KNOWN_GOOD.items():
+        for fails, what in ((range(2, 99), "always"), ((2, 3), "twice")):
+            starts = []
+
+            def broken_mount(*a, **k):
+                starts.append(1)
+                command = boxed(*a, **k)
+                return [c.replace("mount -t proc proc", "mount -t no-such-type proc") if len(starts) in fails else c
+                        for c in command]
+            programs.isolate.sandbox_command = broken_mount
+            try:
+                programs.preflight(lang, chain)
+                run = lambda: programs.run_program(source, lang, [case(stdout="ok\n")], chain)
+                if what == "always":
+                    refuses(f"{lang}: a sandbox that fails after the preflight stops everything", run, harness.ToolchainError)
+                    check(len(starts) == 1 + programs.STARTS, f"{lang}: after {programs.STARTS} starts", starts)
+                else:
+                    check(run()["passed"], f"{lang}: a sandbox that fails twice is tried again")
+            finally:
+                programs.isolate.sandbox_command = boxed
+    refuses("an interpreter that cannot be started is not the program's failure",
+            lambda: programs.run_case(["/usr/bin/no-such"], "main.py", b"", case(), ()), harness.ToolchainError)
+    promised, programs.PYTHON = programs.PYTHON, (3, 1)
+    refuses("another Python than the promised one is refused", lambda: programs.preflight("python", chain),
+            harness.ToolchainError)
+    programs.PYTHON = promised
 
 
 # Cases, prompt and feedback
@@ -217,7 +265,7 @@ def texts(chain, tmp: Path) -> None:
     for lang, text in p.items():
         check(text.startswith(f"This file has {len(text.splitlines())} lines."), f"the {lang} prompt states its length")
         check(all(s in text for s in ("Write the input.", '"\\xff\\r\\n"', 'Arguments: "-x" "a b"', "### task: copy-line",
-                                      "60 seconds, 1 GiB", "one such round")), f"the {lang} prompt has the task and the limits")
+                                      "60 seconds, 1 GiB", "64 MiB", "one such round")), f"the {lang} prompt has the task and the limits")
     shared = p["python"].split("# Specification\n")[1]
     check(shared.strip() in p["firth"], "both prompts show the same task")
     check(all(f'<document path="{d}">' in p["firth"] for d in (*harness.MVP_DOCS, "std:decimal.firth"))
@@ -225,24 +273,27 @@ def texts(chain, tmp: Path) -> None:
           "the Firth prompt has the documents and the library, and the Python prompt does not name Firth")
     check(p["firth"].index("# Specification") < p["firth"].index("<document"), "the Firth prompt puts the task first")
 
-    visible = task / "visible.cases.json"
+    def result(source: str | None, lang: str) -> dict:
+        return programs.result(source, lang, task, (programs.VISIBLE,), chain, 2)
     upper = "import sys\nsys.stdout.write(sys.stdin.read().upper())\n"
-    got = programs.result(upper, "python", "copy-line", visible, None, 2)
+    got = result(upper, "python")
     text = programs.repair({"copy-line": upper}, got, "python")
+    check(got["hashes"]["python"] == sys.version and len(got["hashes"]["interpreter"]) == 64,
+          "a Python result names its interpreter", got["hashes"])
     check("## Case: plain: wrong" in text and "```\nA\n```" in text and "```\na\n```" in text
           and "## Case: bytes: right" in text, "the feedback shows what came and what was wanted", text)
     cat = "import sys\nsys.stdout.write(sys.stdin.read())\n"
-    check(programs.repair({"copy-line": cat}, programs.result(cat, "python", "copy-line", visible, None, 2), "python") == "",
+    check(programs.repair({"copy-line": cat}, result(cat, "python"), "python") == "",
           "there is no feedback when every visible case passes")
     long = "print('\\n'.join(str(n) for n in range(100000)))\n"
-    text = programs.repair({"copy-line": long}, programs.result(long, "python", "copy-line", visible, None, 2), "python")
+    text = programs.repair({"copy-line": long}, result(long, "python"), "python")
     check(len(text) < 20_100 and "[cut here: the whole text has" in text, "long feedback is cut and says so", text[-200:])
     bad = ": main (w:World^linear -- w:World^linear)\n  nothing;\n"
-    refused = programs.result(bad, "firth", "copy-line", visible, chain, 2)
+    refused = result(bad, "firth")
     text = programs.repair({"copy-line": bad}, refused, "firth")
     check("$ firth check main.firth\nmain.firth:2:" in text and "code: firth." in text and "## Case" not in text,
           "a refused program gets the checker's text and no cases", text)
-    check("No program was found" in programs.repair({}, programs.result(None, "firth", "copy-line", visible, chain, 2), "firth"),
+    check("No program was found" in programs.repair({}, result(None, "firth"), "firth"),
           "an answer without a program gets the format again")
 
     # The audit rebuilds the feedback from the kept results.
@@ -266,6 +317,12 @@ def texts(chain, tmp: Path) -> None:
     got = programs.agree(ok, tmp / "agree.json", chain)
     check([a["verdict"] for a in got] == ["passed", "failed", "passed", "too large"] and got[0]["cost"] > 0,
           "`firth test` is read for agreement and cost", got)
+    # Loops of about 6 steps a turn: past the 100,000 steps of a case that names no fuel, and past the most there are.
+    count = (": main (w:World^linear -- w:World^linear)\n  {} down \"ok\\n\" prim io.write-out;\n"
+             ": down (forall ρ; ρ n:Int -- ρ)\n  dup 0 prim = [ drop ] [ 1 prim - down ] if;\n").format
+    (tmp / "loop.json").write_text(json.dumps({"cases": [{"name": "a", "world": {}, "expect_world": {"stdout": "ok\n"}}]}))
+    got = [programs.agree(count(n), tmp / "loop.json", chain)[0] for n in (20_000, 2_000_000)]
+    check([a["verdict"] for a in got] == ["passed", "not compared"], "a case out of fuel is not called a failure", got)
 
 
 # Logs
@@ -379,6 +436,33 @@ def analysis(tmp: Path) -> None:
         v = analyse.verdict(scores(*pairs), False)
         check(v["rule"] == rule and (float(v["firth"]), float(v["python"])) == (firth, python),
               f"{firth} against {python} is {rule!r}", v)
+    # Each condition of the rule alone, worked out by hand. Every other condition holds.
+    # Gap: 9 tasks of 20 with 2 of 3 against 1 of 3 give 0.15, below 1/6; p is 2 of 2**9 or less.
+    # p: 4 tasks with 3 of 3 against 2 of 3 give 1/3 in every draw, and p is 2 of 2**4.
+    # Interval: 2 tasks of 12 with 3 against 0 give 1/6 and p 2 of 400; (10/12)**12, 11% of the draws, have neither.
+    for what, pairs, holds in (
+            ("a gap below 1/6", [([1, 1, 0], [1, 0, 0])] * 9 + [(none, none)] * 11, (False, True, True)),
+            ("p of 0.05 or more", [(all3, [1, 1, 0])] * 4, (True, False, True)),
+            ("an interval that holds 0", [(all3, none)] * 2 + [(none, none)] * 10, (True, True, False))):
+        v1 = analyse.verdict(scores(*pairs), False)
+        flipped = analyse.verdict(scores(*[(p, f) for f, p in pairs]), False)
+        seen = (v1["diff"] >= Fraction(1, 6), v1["p"] < 0.05, v1["interval"][0] > 0)
+        check(seen == holds and v1["rule"] == flipped["rule"] == "no material difference shown",
+              f"{what} alone is no material difference, either way", v1)
+    # The review's set: the lower end is exactly 0, and rounded sums put it above 0.
+    given = "22 02 22 31 11 10 31 12 02 32 20 10 21 30 32 11 31 21 22 22".split()
+    near = scores(*[([1] * int(f) + [0] * (3 - int(f)), [1] * int(p) + [0] * (3 - int(p))) for f, p in given])
+
+    def rounded(s):
+        """Planted: the same draws summed as floats."""
+        rng, each = analyse.random.Random(analyse.SEED), [float(g) for g in analyse.gaps(s)]
+        means = sorted(sum(rng.choices(each, k=len(each))) / len(each) for _ in range(analyse.BOOT))
+        return means[250], means[9749]
+    exact = analyse.verdict(near, False)
+    check(exact["interval"][0] == 0 and exact["rule"] == "no material difference shown",
+          "an interval that ends at exactly 0 does not exclude it", exact)
+    check(analyse.verdict(near, False, boot=rounded)["rule"] == "Firth materially higher",
+          "a planted interval of rounded sums is caught by that set")
     check(analyse.answer(v, False).startswith("Higher on this set, but"), "a ceiling keeps S7 open")
     check(analyse.verdict(scores(*table[0][3]), True)["rule"] == "incomplete", "an incomplete comparison has no winner")
     level = analyse.verdict(scores(*[(all3, all3)] * 20), False)
@@ -391,10 +475,17 @@ def analysis(tmp: Path) -> None:
     # t2 Python prints wrong output with the wanted status in one marked case (silent),
     # Firth is refused once and wrong in its error text alone once.
     kept, plan = tmp / "run", ["sample\ttask\tlang\tmodel\tstatus\tcause"]
-    good = {"name": "a", "ok": True, "cause": None, "differs": []}
-    silent = {"name": "b [int64]", "ok": False, "cause": "wrong output", "differs": ["stdout"]}
-    message = {"name": "a", "ok": False, "cause": "wrong message or status", "differs": ["stderr"]}
-    refused = {"name": "a", "ok": False, "cause": "refused", "differs": []}
+    def got(name="a", cause=None, differs=(), status=0, visible=False) -> dict:
+        return {"name": name, "ok": cause is None, "cause": cause, "differs": list(differs), "visible": visible,
+                "got": {"status": status}}
+    good, silent = got(), got("b [int64]", "wrong output", ["stdout"])
+    message, refused = got(cause="wrong message or status", differs=["stderr"]), got(cause="refused")
+    for what, c, want in (("status 0 where an error was wanted", got(cause="wrong message or status", differs=[
+            "stderr", "status"]), "silent"), ("a wrong error status", got(cause="wrong message or status", differs=[
+                "status"], status=2), "loud"), ("wrong output with a traceback", got(cause="trap or traceback", differs=[
+                    "stdout"]), "loud"), ("wrong output with the status wanted", got(cause="wrong output", differs=[
+                        "stdout"], status=1), "silent")):
+        check(analyse.kind(c) == want, f"{what} is {want}", analyse.kind(c))
     rows = [("t1", "firth", [[good]]), ("t1", "firth", [[good]]), ("t1", "python", [[silent], [good]]),
             ("t1", "python", [[good]]), ("t2", "firth", [[refused]]), ("t2", "firth", [[message]]),
             ("t2", "python", [[good, silent]]), ("t2", "python", [[good]])]
@@ -403,9 +494,10 @@ def analysis(tmp: Path) -> None:
         here.mkdir(parents=True)
         plan.append(f"{here.name}\t{task}\t{lang}\tm\tkept\t")
         for n, cases in enumerate(answers, 1):
-            (here / f"hidden-{n}.json").write_text(json.dumps({"task": task, "lang": lang, "cases": cases}))
+            (here / f"hidden-{n}.json").write_text(json.dumps({"task": task, "lang": lang, "cases": cases, "hashes": {
+                "source": hashlib.sha256(b"x" * 10).hexdigest(), "cases": {"hidden.cases.json": task}}}))
             (here / f"solutions-{n}.json").write_text(json.dumps({task: "x" * 10}))
-        (here / "log.json").write_text(json.dumps({"output_tokens": 100, "prompt_lines": [9, 10] if i == 1 else [10, 10]}))
+        (here / "log.json").write_text(json.dumps({"ending": "handed back", "output_tokens": 100, "prompt_lines": [9, 10] if i == 1 else [10, 10]}))
         (here / "transcript.json").write_text(json.dumps({"started": "2026-01-01T00:00:00Z", "tool_calls": [
             {"path": "answer-1.md", "at": "2026-01-01T00:04:00Z"}]}))
     (kept / "r8-005/results-1.json").write_text(json.dumps({"refused": True, "said":
@@ -414,13 +506,14 @@ def analysis(tmp: Path) -> None:
     (kept / "r8-009").mkdir()
     (kept / "r8-009/log.json").write_text(json.dumps({"output_tokens": 7, "prompt_lines": [1, 10]}))
     (tmp / "plan.tsv").write_text("\n".join(plan) + "\n")
-    run = lambda n=2: analyse.report(programs.read_plan(tmp / "plan.tsv"), kept, n, False, {"t2"})
+    run = lambda n=2, out=("t2",): analyse.report(programs.read_plan(tmp / "plan.tsv"), kept, n, False, set(out))
     text = run()
     for what in ("| firth | 2 of 4 | 2 of 4 | 2 of 4 |", "| python | 2 of 4 | 3 of 4 | 4 of 5 |",
                  "Within two rounds: Firth 0.500, Python 0.750, difference -0.250",
                  "First answer: Firth 0.500, Python 0.500, difference +0.000",
                  "without the tasks ruled out: Firth 1.000, Python 1.000", "error text not compared: Firth 0.750, Python 0.750",
                  "without the marked cases: Firth 0.500, Python 1.000", "| t1 | 2 of 2 | 2 of 2 | 1 of 2 | 2 of 2 |",
+                 "cells closed by three of them: firth 2, closed 0; python 0, closed 0. Tasks left out: 0.",
                  "The voids and crashes of the two languages differ by 2 or more.", "- voids and crashes: api 1, audit 1",
                  "loud 1, only the error text 1; failed cases:", "failed samples by worst case: silent 1; failed cases: silent 1",
                  "median and range: 4 (4 to 4)", "3 of 4 with a log", "Output tokens: 807, from the logs of 9 of 10 samples", "| stack effects | 1 | firth.type.stack-mismatch 1 |",
@@ -428,10 +521,56 @@ def analysis(tmp: Path) -> None:
         check(what in text, f"the report has {what!r}", text if failures == [] else "")
     refuses("a cell with too few samples is refused", lambda: run(3))
     refuses("an unknown mark is refused", lambda: analyse.marks("x [int46]"))
-    check(analyse.closed_tasks([{"task": "t", "lang": "firth", "status": "void"}] * 3, 3) == {"t"},
-          "a third void closes the cell")
-    (kept / "r8-001/hidden-1.json").write_text(json.dumps({"task": "t2", "lang": "firth", "cases": [good]}))
-    refuses("a sample scored as another task is refused", run)
+    refuses("a ruled-out task that is not in the plan is refused", lambda: run(out=("t11",)))
+
+    def changed(name: str, change) -> None:
+        """The report must refuse the kept files with one of them changed."""
+        path = kept / name
+        before = path.read_text()
+        data = json.loads(before)
+        what = change(data)
+        path.write_text(json.dumps(data))
+        refuses(f"{what} is refused", run)
+        path.write_text(before)
+    changed("r8-001/hidden-1.json", lambda d: d.update(task="t2") or "a sample scored as another task")
+    changed("r8-001/hidden-1.json", lambda d: d["hashes"].update(source="0") or "a score of another text than the kept answer")
+    changed("r8-001/hidden-1.json", lambda d: d["hashes"].update(cases={}) or "a score on other cases than the task's")
+    changed("r8-001/log.json", lambda d: d.update(ending="crash") or "a kept sample whose log ends in a crash")
+    second = kept / "r8-003/hidden-2.json"
+    text = second.read_text()
+    second.unlink()
+    refuses("a second answer that was not scored is refused", run)
+    second.write_text(text)
+    # A visible case that fails, with every hidden case right, is a failed answer.
+    first = kept / "r8-001/hidden-1.json"
+    text, data = first.read_text(), json.loads(first.read_text())
+    data["cases"].append(got(cause="wrong output", differs=["stdout"], visible=True))
+    first.write_text(json.dumps(data))
+    check("| firth | 1 of 4 | 1 of 4 | 2 of 4 |" in run(), "a failed visible case fails the answer and is no hidden case")
+    first.write_text(text)
+
+    # Plans with two and with three closed tasks among five. In the others Firth passes and Python does not.
+    for n, want in ((2, "Firth materially higher"), (3, "incomplete")):
+        lines, base = [plan[0]], tmp / f"closed-{n}"
+        for t in range(5):
+            for lang in ("firth", "python"):
+                shut = t < n and lang == "firth"
+                for i in range(3):
+                    name = f"r8-{len(lines):03}"
+                    lines.append(f"{name}\tt{t}\t{lang}\tm\t{'void' if shut else 'kept'}\taudit")
+                    if shut:
+                        continue
+                    (base / name).mkdir(parents=True)
+                    (base / name / "log.json").write_text((kept / "r8-002/log.json").read_text())
+                    (base / name / "solutions-1.json").write_text(json.dumps({f"t{t}": "x" * 10}))
+                    (base / name / "hidden-1.json").write_text(json.dumps({
+                        "task": f"t{t}", "lang": lang, "cases": [good if lang == "firth" else silent], "hashes": {
+                            "source": hashlib.sha256(b"x" * 10).hexdigest(), "cases": {}}}))
+        (tmp / "closed.tsv").write_text("\n".join(lines) + "\n")
+        text = analyse.report(programs.read_plan(tmp / "closed.tsv"), base, 3, False, set())
+        line = next(l for l in text.splitlines() if l.startswith("Within two rounds"))
+        check(want in line and f"firth {3 * n}, closed {n}; python 0, closed 0. Tasks left out: {n}." in text,
+              f"{n} closed tasks: {want}", text)
     (tmp / "plan.tsv").write_text(plan[0] + "\nr8-001\tt1\tfirth\tm\tplanned\t\n")
     refuses("a sample that is not ruled on is refused", run)
 
@@ -440,6 +579,7 @@ def scoring(chain, tmp: Path) -> None:
     """`score` over kept samples, and `agree` on the one that passes."""
     task = tmp / "tasks/say-ok"
     task.mkdir(parents=True)
+    (task / "visible.cases.json").write_text(json.dumps({"cases": [{"name": "v", "world": {}, "expect_world": {"stdout": "ok\n"}}]}))
     (task / "hidden.cases.json").write_text(json.dumps({"cases": [{"name": "a", "world": {}, "expect_world": {"stdout": "ok\n"}}]}))
     good, wrong = programs.KNOWN_GOOD["firth"], programs.KNOWN_GOOD["firth"].replace("ok", "no")
     plan = ["sample\ttask\tlang\tmodel\tstatus\tcause"]
@@ -456,6 +596,8 @@ def scoring(chain, tmp: Path) -> None:
     programs.agree_all(tmp / "p.tsv", tmp / "samples", tmp / "tasks", chain)
     read = lambda s: json.loads((tmp / "samples" / s).read_text())
     check([read(f"r8-001/hidden-{n}.json")["passed"] for n in (1, 2)] == [False, True], "each answer is scored on its own")
+    check([c["visible"] for c in read("r8-001/hidden-2.json")["cases"]] == [True, False],
+          "the visible and the hidden cases are both scored")
     check(read("r8-002/hidden-1.json")["cases"][0]["cause"] == "no answer", "a sample without a program fails")
     check(not (tmp / "samples/r8-003/hidden-1.json").exists(), "a void sample is not scored")
     check(read("r8-001/agree.json")[0]["verdict"] == "passed", "the passing answer goes through `firth test`")
@@ -520,6 +662,10 @@ def main() -> int:
             shutil.copy(a.checkout / f, copy / f)
         shutil.copytree(a.checkout / "stdlib", copy / "stdlib")
         chain = programs.Toolchain(copy)
+        if sys.version_info[:2] != programs.PYTHON:
+            refuses("this Python is not the promised one", lambda: programs.preflight("python", chain), harness.ToolchainError)
+            print("not run: the prompt's Python; the Python programs run in this one instead")
+            programs.PYTHON = sys.version_info[:2]
         for lang in programs.PROGRAM:
             programs.preflight(lang, chain)
         logs(tmp)

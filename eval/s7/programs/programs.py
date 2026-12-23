@@ -23,8 +23,11 @@ brackets, such as `a sum past the bound [int64]`; `analyse.py` reads them.
                                                    Firth answers
 
 Every program runs in the sandbox of `isolate.py`, as a fresh user with no
-network, so `run` and `score` need root. `stdin_rest` is not compared, since it
-cannot be seen for Python. The Firth toolchain is a directory laid out as a
+network, so `run` and `score` need root. A mark is written as the last step before
+the program starts. Without it the author's code did not run, so the start is tried
+again and then the command stops: that is never the program's failure. An answer
+passes when every visible and every hidden case passes. `stdin_rest` is not compared,
+since it cannot be seen for Python. The Firth toolchain is a directory laid out as a
 checkout, holding only `firth`, `firth-vm` and `stdlib/`. It cannot be under
 `/tmp`, which the sandbox replaces.
 """
@@ -38,9 +41,11 @@ import json
 import os
 import re
 import shutil
+import site
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -52,12 +57,17 @@ from context_seen import OURS  # noqa: E402
 SECONDS = 60
 MEMORY = 2**30
 FILE_LIMIT = 16 * 2**20
+TOTAL_LIMIT, FILES_LIMIT = 64 * 2**20, 1000  # of everything a program leaves in its directory
+PYTHON = (3, 13)  # what the prompt promises
+STARTS = 3  # how often a start is tried
 FEEDBACK_CHARS = 20_000
 KEEP = 20_000  # bytes of each output kept in a results file
 BUILD_SECONDS = 600
-AGREE_SECONDS, AGREE_BYTES = 120, 8 * 1024
+AGREE_SECONDS, AGREE_BYTES, AGREE_FUEL = 120, 8 * 1024, 1_000_000
 PROGRAM = {"firth": "main.image", "python": "main.py"}
+SHOWN_FILES = 20  # the files of one case kept in a results file
 UNREADABLE = b"this file cannot be read\n"  # what an unreadable file holds
+VISIBLE, HIDDEN = "visible.cases.json", "hidden.cases.json"
 KNOWN_GOOD = {"firth": ': main (w:World^linear -- w:World^linear)\n  "ok\\n" prim io.write-out;\n',
               "python": 'print("ok")\n'}
 
@@ -156,32 +166,74 @@ def left(work: Path, program: str, source: bytes) -> dict[bytes, bytes | None]:
     return out
 
 
+class NotStarted(harness.ToolchainError):
+    """The sandbox failed before the program started. Nothing is scored or shown."""
+
+
+# Standard input comes from descriptor {0} and the mark goes to {1}. The program gets
+# neither, so it can neither see the mark nor make it.
+LAUNCH = 'printf started >&{1}; exec 0<&{0} {0}<&- {1}>&-; exec "$@"'
+
+
+def hidden_packages() -> tuple[str, ...]:
+    """The directories of installed packages, which `python3 -I` would still show."""
+    return tuple(d for d in map(os.path.realpath, site.getsitepackages()) if os.path.isdir(d))
+
+
 def run_case(command: list, program: str, code: bytes, case: dict, tools: tuple[str, ...]) -> dict:
+    """`run_once`, tried again when the program did not start."""
+    for n in range(STARTS):
+        try:
+            return run_once(command, program, code, case, tools)
+        except NotStarted:
+            if n == STARTS - 1:
+                raise
+            time.sleep(1)
+    raise AssertionError
+
+
+def run_once(command: list, program: str, code: bytes, case: dict, tools: tuple[str, ...]) -> dict:
     """Run COMMAND with the case's arguments in a fresh directory that holds the
     case's files and CODE as PROGRAM, and compare what it left, byte for byte."""
-    world, want = case["world"], case["want"]
+    world, want, firth = case["world"], case["want"], program == PROGRAM["firth"]
     top = Path(tempfile.mkdtemp(dir="/var/tmp", prefix="s7programs-"))
     try:
         work = top / "work"
         work.mkdir()
+        # A file system of fixed size, so no program can fill the disk.
+        subprocess.run(["mount", "-t", "tmpfs", "-o", f"mode=755,size={TOTAL_LIMIT},nr_inodes={FILES_LIMIT}",
+                        "tmpfs", str(work)], check=True)
         lay_out(work, world["files"])
         (work / program).write_bytes(code)
         uid = isolate.fresh_uid()
         isolate.hand_over(work, uid)
-        limited = ["prlimit", f"--fsize={FILE_LIMIT}", "--", *command, *(octets(a) for a in world["args"])]
-        boxed = isolate.sandbox_command(work, limited, network=False, uid=uid, tools=tools)
-        status = None
-        with open(top / "out", "wb") as out, open(top / "err", "wb") as err:
+        (top / "in").write_bytes(octets(world["stdin"]))
+        status, token = None, f"start-{uid}"
+        with (open(top / "in", "rb") as given, open(top / "out", "wb") as out, open(top / "err", "wb") as err,
+              open(top / "mark", "wb") as mark):
+            # The streams are the program's own, so it may also open /dev/stdin and the like.
+            for f in (given, out, err):
+                os.fchown(f.fileno(), uid, uid)
+            launch = LAUNCH.format(given.fileno(), mark.fileno())
+            limited = ["prlimit", f"--fsize={FILE_LIMIT}", *([] if firth else [f"--data={MEMORY}"]), "--",
+                       "bash", "-c", launch, token, *command, *(octets(a) for a in world["args"])]
+            boxed = isolate.sandbox_command(work, limited, network=False, uid=uid, tools=tools,
+                                            hide=() if firth else hidden_packages(),
+                                            scratch=f"size={TOTAL_LIMIT},nr_inodes={FILES_LIMIT}")
             try:
-                status = isolate.contained(boxed, timeout=SECONDS, input=octets(world["stdin"]), stdout=out,
-                                           stderr=err, env=isolate.sandbox_env()).returncode
+                status = isolate.contained(boxed, timeout=SECONDS, stdout=out, stderr=err, env=isolate.sandbox_env(),
+                                           pass_fds=(given.fileno(), mark.fileno())).returncode
             except subprocess.TimeoutExpired:
                 pass
         stdout, stderr = (top / "out").read_bytes(), (top / "err").read_bytes()
+        # `bash` names itself by the token when it cannot start the command.
+        if (top / "mark").read_bytes() != b"started" or status in (126, 127) and stderr.startswith(token.encode()):
+            raise NotStarted(f"the program did not start: status {status}, {stderr.decode(errors='replace')[-500:]}")
+        space = os.statvfs(work)
         files = left(work, program, code)
     finally:
+        subprocess.run(["umount", "-l", str(top / "work")], stderr=subprocess.DEVNULL)
         shutil.rmtree(top, ignore_errors=True)
-    firth = program == PROGRAM["firth"]
     if firth and status in (64, 65, 69):  # its own refusals; a program's status is at most 63
         raise Broken(f"firth run ended with {status}: {stderr.decode(errors='replace')[-2000:]}")
     wanted = {octets(f["name"]): UNREADABLE if f.get("unreadable") else octets(f["contents"])
@@ -190,7 +242,10 @@ def run_case(command: list, program: str, code: bytes, case: dict, tools: tuple[
                                  ("stderr", stderr == octets(want["stderr"])),
                                  ("status", status == want["status"]), ("files", files == wanted)) if not same]
     last = (stderr.rstrip().splitlines() or [b""])[-1]
-    limit = FILE_LIMIT in map(len, (stdout, stderr, *(f for f in files.values() if f is not None)))
+    # Firth removes a file it could not write whole, so a full directory can look nearly full.
+    full = 16 * space.f_bfree < space.f_blocks or 16 * space.f_ffree < space.f_files
+    limit = full or FILE_LIMIT in map(
+        len, (stdout, stderr, *(f for f in files.values() if f is not None)))
     out_of_memory = b"allocation-failure" in last if firth else last.startswith(b"MemoryError")
     fault = status is not None and (status >= 64 if firth else status > 128 or b"Traceback (most" in stderr)
     cause = (None if not differs else "output limit" if limit else "time" if status is None else
@@ -200,15 +255,16 @@ def run_case(command: list, program: str, code: bytes, case: dict, tools: tuple[
                                      {"unreadable": True} if d == UNREADABLE else {"contents": text_of(d)})}
              for n, d in sorted(files.items())]
     return {"name": case["name"], "ok": not differs, "cause": cause, "differs": differs,
-            "got": {"stdout": text_of(stdout), "stderr": text_of(stderr), "status": status, "files": shown}}
+            "got": {"stdout": text_of(stdout), "stderr": text_of(stderr), "status": status,
+                    "files": shown[:SHOWN_FILES], "more_files": len(shown[SHOWN_FILES:])}}
 
 
 def attempt(source: str, lang: str, cases: list[dict], chain: Toolchain | None, jobs: int) -> dict:
-    """SOURCE checked and built, and run on every case. Raises Broken."""
+    """SOURCE checked and built, and run on every case. Raises Broken, and NotStarted."""
     if lang == "python":
         exe = harness.sandbox_python()
-        run = functools.partial(run_case, ["prlimit", f"--data={MEMORY}", "--", exe, "-I", "main.py"], "main.py",
-                                source.encode(), tools=harness.python_install(exe))
+        run = functools.partial(run_case, [exe, "-I", "main.py"], "main.py", source.encode(),
+                                tools=harness.python_install(exe))
         with ThreadPoolExecutor(jobs) as pool:
             return {"refused": False, "said": None, "cases": list(pool.map(run, cases))}
     with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="s7build-") as d:
@@ -237,7 +293,10 @@ def attempt(source: str, lang: str, cases: list[dict], chain: Toolchain | None, 
 
 
 def preflight(lang: str, chain: Toolchain | None) -> None:
-    """Stop scoring unless a known good program runs here."""
+    """Stop scoring unless a known good program runs here, in the Python the prompt promises."""
+    if lang == "python" and sys.version_info[:2] != PYTHON:
+        raise harness.ToolchainError(f"this is Python {sys.version.split()[0]}, and the prompt promises "
+                                     + ".".join(map(str, PYTHON)))
     case = {"name": "known good", "world": {"stdin": "", "args": [], "files": []},
             "want": {"stdout": "ok\n", "stderr": "", "status": 0, "files": []}}
     try:
@@ -249,8 +308,10 @@ def preflight(lang: str, chain: Toolchain | None) -> None:
 
 
 def run_program(source: str | None, lang: str, cases: list[dict], chain: Toolchain | None, jobs: int = 2) -> dict:
-    """The result of one answer. When the tools fail, a known good program is run: if
-    that fails too, scoring stops; if it runs, the failure belongs to this program."""
+    """The result of one answer. When the tools fail after the program started, a known
+    good program is run: if that fails too, scoring stops; if it runs and the tools fail
+    on this program again, the failure belongs to this program. A program that does not
+    start raises NotStarted, a ToolchainError, which stops scoring in both languages."""
     def failed(cause: str, said: str | None) -> dict:
         return {"refused": False, "said": said, "cases": [
             {"name": c["name"], "ok": False, "cause": cause, "differs": [], "got": None} for c in cases]}
@@ -259,9 +320,12 @@ def run_program(source: str | None, lang: str, cases: list[dict], chain: Toolcha
     else:
         try:
             out = attempt(source, lang, cases, chain, jobs)
-        except Broken as e:
+        except Broken:
             preflight(lang, chain)
-            out = failed("toolchain", str(e))
+            try:
+                out = attempt(source, lang, cases, chain, jobs)
+            except Broken as e:
+                out = failed("toolchain", str(e))
     for c, case in zip(out["cases"], cases):
         c["want"] = case["want"]
     out["passed"] = all(c["ok"] for c in out["cases"])
@@ -310,10 +374,11 @@ def show_input(world: dict) -> str:
     return f"Arguments: {args}\n\nFiles: {show_files(world['files'])}\nStandard input: {show(world['stdin'])}\n"
 
 
-def show_left(state: dict, files: bool = True) -> str:
+def show_left(state: dict) -> str:
     status = "stopped at the time limit" if state["status"] is None else state["status"]
     return (f"Standard output: {show(state['stdout'])}\nStandard error: {show(state['stderr'])}\n"
-            f"Exit status: {status}\n" + (f"\nFiles: {show_files(state['files'])}" if files else ""))
+            f"Exit status: {status}\n\nFiles: {show_files(state['files'])}"
+            + (f"\n- and {state['more_files']} more\n" if state.get("more_files") else ""))
 
 
 def instructions(task: str, lang: str) -> str:
@@ -331,7 +396,7 @@ def instructions(task: str, lang: str) -> str:
             "standard error, exit status and the files it leaves must be right byte for byte. Input may "
             "have CR LF line ends, no newline at its end, and bytes that are not UTF-8 where the "
             "specification allows free text. Each run may take 60 seconds, 1 GiB of memory, and 16 MiB for "
-            "each output or file it writes.\n\n"
+            "each output or file it writes; its files may take 64 MiB and be 900 in all.\n\n"
             "Do not use any tool except reading this prompt file and writing your answer file, and do not "
             "use the internet. After you answer, the program is run on the cases shown. If one fails you are "
             "shown what happened and may answer once more; there is one such round.\n\n"
@@ -344,7 +409,7 @@ def prompt(task: Path, lang: str, root: Path = harness.ROOT) -> str:
     parts = ["This file has @LINES@ lines. Read it to its last line; one read may not show all of it.\n",
              "# What to do\n", instructions(task.name, lang), "# Specification\n",
              (task / "SPEC.md").read_text(), "# Cases\n"]
-    for c in load_cases(task / "visible.cases.json"):
+    for c in load_cases(task / VISIBLE):
         parts.append(f"## Case: {c['name']}\n\n{show_input(c['world'])}\nIt must leave:\n\n{show_left(c['want'])}")
     if lang == "firth":
         parts.append("# Documents\n\nPaths and links in the documents cannot be opened. The library's files "
@@ -460,10 +525,17 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def result(source: str | None, lang: str, task: str, cases: Path, chain: Toolchain | None, jobs: int) -> dict:
+def result(source: str | None, lang: str, task: Path, files: tuple[str, ...], chain: Toolchain | None,
+           jobs: int) -> dict:
+    """The result of SOURCE on the cases of FILES in TASK, with what made it."""
     here = Path(__file__).resolve()
-    return {"task": task, "lang": lang, **run_program(source, lang, load_cases(cases), chain, jobs),
-            "hashes": {"cases": digest(cases), "programs.py": digest(here),
+    cases = [(name, c) for name in files for c in load_cases(task / name)]
+    got = run_program(source, lang, [c for _, c in cases], chain, jobs)
+    for c, (name, _) in zip(got["cases"], cases):
+        c["visible"] = name == VISIBLE
+    python = {"python": sys.version, "interpreter": digest(Path(harness.sandbox_python()))} if lang == "python" else {}
+    return {"task": task.name, "lang": lang, **got,
+            "hashes": {"cases": {name: digest(task / name) for name in files}, "programs.py": digest(here), **python,
                        **{n: digest(here.parents[1] / n) for n in ("harness.py", "isolate.py")},
                        "source": source and hashlib.sha256(source.encode()).hexdigest(),
                        **(chain.hashes() if chain and lang == "firth" else {})}}
@@ -479,7 +551,7 @@ def score(plan: Path, kept: Path, tasks: Path, chain: Toolchain, jobs: int) -> N
             if n == 2 and not solutions.is_file():
                 continue
             source = json.loads(solutions.read_text()).get(r["task"]) if solutions.is_file() else None
-            got = result(source, r["lang"], r["task"], tasks / r["task"] / "hidden.cases.json", chain, jobs)
+            got = result(source, r["lang"], tasks / r["task"], (VISIBLE, HIDDEN), chain, jobs)
             (kept / r["sample"] / f"hidden-{n}.json").write_text(json.dumps(got, indent=1) + "\n")
             print(f"{r['sample']} answer {n}: {sum(c['ok'] for c in got['cases'])} of {len(got['cases'])}", flush=True)
 
@@ -498,16 +570,18 @@ def agree(source: str, cases: Path, chain: Toolchain) -> list[dict]:
         with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="s7agree-") as d:
             (Path(d) / "main.firth").write_text(source)
             (Path(d) / "one.cases.json").write_text(json.dumps(
-                {"schema": "firth.cases.v1", "source": "main.firth", "cases": [case]}))
+                {"schema": "firth.cases.v1", "source": "main.firth", "cases": [{"fuel": AGREE_FUEL, **case}]}))
             try:
                 status, said = tool(chain, ["test", "one.cases.json", "--stdlib", str(chain.root / "stdlib")],
                                     Path(d), AGREE_SECONDS)
             except Broken as e:
                 status, said = 69, str(e)
-        rest = status == 66 and ": wrong stdin_rest: expected " in said.splitlines()[0]
+        first = said.splitlines()[0]
+        rest = status == 66 and ": wrong stdin_rest: expected " in first
+        inconclusive = status == 66 and "ran out of fuel" in first
         cost = re.search(r"\(kernel cost ([0-9]+)", said)
         out.append({"name": case["name"], "cost": int(cost[1]) if cost and status == 0 else None, "said": said[:2000],
-                    "verdict": "passed" if status == 0 or rest else
+                    "verdict": "passed" if status == 0 or rest else "not compared" if inconclusive else
                     {66: "failed", 67: "disagreed"}.get(status, "not compared")})
     return out
 
@@ -520,7 +594,7 @@ def agree_all(plan: Path, kept: Path, tasks: Path, chain: Toolchain) -> None:
             hidden = kept / r["sample"] / f"hidden-{n}.json"
             if hidden.is_file() and json.loads(hidden.read_text())["passed"]:
                 source = json.loads((kept / r["sample"] / f"solutions-{n}.json").read_text())[r["task"]]
-                got = agree(source, tasks / r["task"] / "hidden.cases.json", chain)
+                got = agree(source, tasks / r["task"] / HIDDEN, chain)
                 (kept / r["sample"] / "agree.json").write_text(json.dumps(got, indent=1) + "\n")
                 break
 
@@ -557,7 +631,7 @@ def main() -> int:
     elif a.cmd == "run":
         preflight(a.lang, chain)
         source = json.loads(a.solutions.read_text()).get(a.task.name)
-        print(json.dumps(result(source, a.lang, a.task.name, a.task / "visible.cases.json", chain, a.jobs), indent=1))
+        print(json.dumps(result(source, a.lang, a.task, (VISIBLE,), chain, a.jobs), indent=1))
     elif a.cmd == "repair":
         print(repair(json.loads(a.solutions.read_text()), json.loads(a.results.read_text()), a.lang), end="")
     elif a.cmd == "log":

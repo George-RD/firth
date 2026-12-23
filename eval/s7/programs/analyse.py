@@ -10,6 +10,10 @@ Each kept sample has `hidden-N.json` (`programs.py score`), `results-N.json`,
 (`programs.py log`); Firth samples may have `agree.json`. A run with one
 language, such as a calibration pool, gets the tables and no comparison.
 
+An answer passes when every visible and every hidden case passes. A second round
+without a program leaves the first answer standing, which then fails, since only an
+answer that failed a visible case gets a second round.
+
 The rule, for the mean over tasks of the pass rate, Firth minus Python: a language
 is materially higher when the difference is at least 1/6, p is below 0.05 in the
 exact two-sided permutation test within tasks, and the 95% bootstrap interval
@@ -19,13 +23,14 @@ from __future__ import annotations
 
 import argparse
 import collections
+import hashlib
 import json
 import random
 import re
 import sys
 from datetime import datetime
 from fractions import Fraction
-from math import comb
+from math import comb, lcm
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -68,10 +73,14 @@ def perm_p(scores: Scores) -> float:
     return sum(w for d, w in ways.items() if abs(d) >= seen) / sum(ways.values())
 
 
-def boot_interval(scores: Scores) -> tuple[float, float]:
-    rng, each = random.Random(SEED), [float(g) for g in gaps(scores)]
-    means = sorted(sum(rng.choices(each, k=len(each))) / len(each) for _ in range(BOOT))
-    return means[int(0.025 * BOOT)], means[int(0.975 * BOOT) - 1]
+def boot_interval(scores: Scores) -> tuple[Fraction, Fraction]:
+    """Exact, in whole numbers over one denominator: a rounded sum of thirds can make an
+    end that is 0 look as if it were above 0."""
+    rng, each = random.Random(SEED), gaps(scores)
+    unit = lcm(*(g.denominator for g in each))
+    whole = [int(g * unit) for g in each]
+    sums = sorted(sum(rng.choices(whole, k=len(whole))) for _ in range(BOOT))
+    return tuple(Fraction(sums[i], unit * len(whole)) for i in (int(0.025 * BOOT), int(0.975 * BOOT) - 1))
 
 
 def verdict(scores: Scores, incomplete: bool, perm=perm_p, boot=boot_interval) -> dict:
@@ -110,7 +119,7 @@ def answer(v: dict, headroom_missed: bool) -> str:
 # The kept samples
 
 def load(plan: list[dict], kept: Path) -> list[dict]:
-    out = []
+    out, cases = [], {}
     for r in plan:
         if r["status"] != "kept":
             continue
@@ -120,11 +129,20 @@ def load(plan: list[dict], kept: Path) -> list[dict]:
              "results": [read(f"results-{n}.json") for n in (1, 2)],
              "sources": [(read(f"solutions-{n}.json") or {}).get(r["task"]) for n in (1, 2)],
              "transcript": read("transcript.json"), "log": read("log.json"), "agree": read("agree.json")}
+        if not s["log"] or s["log"]["ending"] == "crash":
+            raise SystemExit(f"{here}: kept, but its log {'ends in a crash' if s['log'] else 'was not read'}")
+        for n in (1, 2):
+            if (here / f"solutions-{n}.json").is_file() and not (here / f"hidden-{n}.json").is_file():
+                raise SystemExit(f"{here}: answer {n} is kept and not scored")
         if not s["hidden"]:
             raise SystemExit(f"{here}: no hidden-1.json, so the sample is not scored")
-        for h in s["hidden"]:
+        for h, source in zip(s["hidden"], s["sources"]):
             if (h["task"], h["lang"]) != (r["task"], r["lang"]):
                 raise SystemExit(f"{here}: scored as {h['task']} in {h['lang']}, and the plan says otherwise")
+            if h["hashes"]["source"] != (source and hashlib.sha256(source.encode()).hexdigest()):
+                raise SystemExit(f"{here}: what was scored is not the kept answer")
+            if cases.setdefault(r["task"], h["hashes"]["cases"]) != h["hashes"]["cases"]:
+                raise SystemExit(f"{here}: scored on other cases than another sample of {r['task']}")
         out.append(s)
     return out
 
@@ -134,7 +152,7 @@ def case_ok(case: dict, view: str) -> bool:
 
 
 def passed(sample: dict, rounds: int, view: str = "") -> int:
-    """Whether every hidden case passed on the last answer within ROUNDS. VIEW is one
+    """Whether every case, visible and hidden, passed on the last answer within ROUNDS. VIEW is one
     of the sensitivity results: `error text` or `marks`."""
     cases = sample["hidden"][:rounds][-1]["cases"]
     if view == "marks":
@@ -159,10 +177,14 @@ def by_task(samples: list[dict], rounds: int, view: str = "", out: set[str] = fr
 
 
 def kind(case: dict) -> str:
-    """A failed case as someone who runs the program unread meets it."""
-    if case["cause"] in ("wrong output", "wrong message or status") and "status" not in case["differs"]:
-        return "silent" if {"stdout", "files"} & set(case["differs"]) else "only the error text"
-    return "loud"
+    """A failed case as someone who runs the program unread meets it. `silent`: it ended
+    with status 0, or with the status wanted, and something other than the error text is
+    wrong, so nothing tells them."""
+    if case["cause"] not in ("wrong output", "wrong message or status"):
+        return "loud"
+    if case["differs"] == ["stderr"]:
+        return "only the error text"
+    return "silent" if "status" not in case["differs"] or case["got"]["status"] == 0 else "loud"
 
 
 def code_class(code: str) -> str:
@@ -189,20 +211,20 @@ def tally(items) -> str:
     return ", ".join(f"{k} {n}" for k, n in sorted(collections.Counter(items).items())) or "none"
 
 
-def closed_tasks(plan: list[dict], samples: int) -> set[str]:
-    """The tasks with a cell closed by its third void or crash. Any other cell must
-    have all its samples."""
+def closed_cells(plan: list[dict], samples: int) -> set[tuple[str, str]]:
+    """The cells, a task and a language, closed by their third void or crash. Any other
+    cell must have all its samples."""
     out = set()
     cells = collections.defaultdict(collections.Counter)
     for r in plan:
         cells[r["task"], r["lang"]]["kept" if r["status"] == "kept" else "lost"] += 1
     for (task, lang), n in cells.items():
         if n["lost"] >= VOIDS_CLOSE:
-            out.add(task)
+            out.add((task, lang))
         elif n["kept"] != samples:
             raise SystemExit(f"{task} in {lang}: {n['kept']} kept samples, not {samples}, and the cell is not closed")
     langs = {lang for _, lang in cells}
-    for task in {t for t, _ in cells} - out:
+    for task in {t for t, _ in cells}:
         if any((task, lang) not in cells for lang in langs):
             raise SystemExit(f"{task}: not every language has samples")
     return out
@@ -210,26 +232,33 @@ def closed_tasks(plan: list[dict], samples: int) -> set[str]:
 
 def line(v: dict) -> str:
     return (f"Firth {float(v['firth']):.3f}, Python {float(v['python']):.3f}, difference {float(v['diff']):+.3f}, "
-            f"p {v['p']:.4f}, interval {v['interval'][0]:+.3f} to {v['interval'][1]:+.3f}: {v['rule']}"
+            f"p {v['p']:.4f}, interval {float(v['interval'][0]):+.3f} to {float(v['interval'][1]):+.3f}: {v['rule']}"
             + (f" (ceiling: {', '.join(v['ceiling'])})" if v["ceiling"] else ""))
 
 
 def report(plan: list[dict], kept: Path, per_cell: int, headroom_missed: bool, ruled_out: set[str]) -> str:
-    samples, out = load(plan, kept), closed_tasks(plan, per_cell)
+    samples, closed = load(plan, kept), closed_cells(plan, per_cell)
+    out = {task for task, _ in closed}
+    if unknown := ruled_out - {r["task"] for r in plan}:
+        raise SystemExit(f"--ruled-out names no task of the plan: {', '.join(sorted(unknown))}")
     langs = sorted({s["lang"] for s in samples})
     tasks = sorted({s["task"] for s in samples})
     say = ["| Language | Passed, first answer | Passed, within two rounds | Hidden cases passed, last answer |",
            "| --- | --- | --- | --- |"]
     for lang in langs:
         mine = [s for s in samples if s["lang"] == lang]
-        cases = [c for s in mine for c in s["hidden"][-1]["cases"]]
+        cases = [c for s in mine for c in s["hidden"][-1]["cases"] if not c["visible"]]
         say.append(f"| {lang} | {sum(passed(s, 1) for s in mine)} of {len(mine)} | "
                    f"{sum(passed(s, 2) for s in mine)} of {len(mine)} | {sum(c['ok'] for c in cases)} of {len(cases)} |")
     if len(langs) == 2:
         incomplete = len(out) > TASKS_OUT
         first, second = (verdict(by_task(samples, n, out=out), incomplete) for n in (1, 2))
         say += ["", f"Within two rounds: {line(second)}", f"First answer: {line(first)}",
-                f"Answer: {answer(second, headroom_missed)}", "", "Sensitivity, within two rounds, never the headline:"]
+                f"Answer: {answer(second, headroom_missed)}",
+                "Voids and crashes, and cells closed by three of them: " + "; ".join(
+                    f"{lang} {sum(r['lang'] == lang and r['status'] != 'kept' for r in plan)}, "
+                    f"closed {sum(l == lang for _, l in closed)}" for lang in langs)
+                + f". Tasks left out: {len(out)}.", "", "Sensitivity, within two rounds, never the headline:"]
         for name, view, less in (("without the tasks ruled out", "", ruled_out),
                                  ("error text not compared", "error text", set()),
                                  ("without the marked cases", "marks", set())):
