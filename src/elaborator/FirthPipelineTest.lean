@@ -86,7 +86,10 @@ def runPipelineTests : IO Unit := do
       erasureEnv := Firth.Agent.Elaborate.gammaErasure
       typingEnv := Firth.Agent.Elaborate.gammaTyping }
   match elaborateWith stdlibConfig stdlibSource with
-  | .success { words := [identity, duplicate, discard, exchange, exampleWord, minInt, maxInt] } =>
+  | .success { words := [identity, duplicate, discard, exchange, exampleWord, minInt, maxInt], names } =>
+      expectEq names [("core.identity", .word), ("core.duplicate-int", .word), ("core.discard-int", .word),
+          ("core.exchange-int", .word), ("core.example", .word), ("core.min-int", .word), ("core.max-int", .word)]
+        "the names core declares are its seven words"
       expectEq (identity.program.map (·.atom)) []
         "core identity lowers to an empty kernel program"
       expectEq (duplicate.program.map (·.atom)) [.dup]
@@ -135,7 +138,7 @@ def runPipelineTests : IO Unit := do
 
   match elaborate
       ": choose ( b:Bool^many -- x:Int^many ) [ 1 ] [ 2 ] if ;" with
-  | .success { words := [word] } =>
+  | .success { words := [word], names := [("choose", .word)] } =>
       match word.program.map (·.atom) with
       | [Atom.quotation (Program.cons (Atom.lit (.int 1)) Program.empty),
           Atom.quotation (Program.cons (Atom.lit (.int 2)) Program.empty),
@@ -165,7 +168,7 @@ def runPipelineTests : IO Unit := do
 
   match elaborateWith linearUsageConfig
       ": single-use ( h:World^linear -- ) locals { h } { h prim consumeLinear } ;" with
-  | .success { words := [word] } =>
+  | .success { words := [word], names := [("single-use", .word)] } =>
       expectEq (word.program.map (·.atom)) [.prim (.named "consumeLinear")]
         "a linear value consumed exactly once elaborates successfully"
   | result => fail s!"single-use linear value failed: {repr result}"
@@ -229,7 +232,7 @@ def runPipelineTests : IO Unit := do
   | result => fail s!"expected Seq World to be refused, got {repr result}"
   match elaborateWith { typingEnv := { literal := defaultLiteralType } }
       ": keep ( x:Seq (Seq Int) -- x:Seq (Seq Int) ) ;" with
-  | .success { words := [word] } =>
+  | .success { words := [word], names := [("keep", .word)] } =>
       let nested : AType := .con "Seq" [.con "Seq" [.con "Int" [] .many] .many] .many
       expectEq word.scheme.input (.snoc .empty nested) "Seq (Seq Int) as a tree, unrestricted"
   | result => fail s!"expected an unrestricted environment to accept Seq (Seq Int), got {repr result}"
@@ -239,13 +242,13 @@ def runPipelineTests : IO Unit := do
       expectTrue (error.code.startsWith "firth.syntax") "parse diagnostic retains its syntax code"
   | result => fail s!"expected a parse diagnostic, got {repr result}"
   match elaborate ": one ( -- x:Int ) 1 ;" with
-  | .success { words := [word] } =>
+  | .success { words := [word], names := [("one", .word)] } =>
       expectEq (word.program.map (·.atom)) [.lit (.int 1)]
         "literal source lowers to the expected kernel atom"
   | result => fail s!"checked kernel output failed: {repr result}"
 
   match elaborate ": recursive ( -- ) recursive ;" with
-  | .success { words := [word] } =>
+  | .success { words := [word], names := [("recursive", .word)] } =>
       expectEq word.name "recursive" "recursive dictionary word is checked"
       expectEq (word.program.map (·.atom)) [.word "recursive"]
         "recursive reference lowers to the dictionary word atom"
