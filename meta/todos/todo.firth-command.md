@@ -214,6 +214,15 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   4096-event cap, because each reference trace event carries the residual
   program and the whole stack, quotation bodies included
   (`todo.reference-trace-residual-program`, with measurements).
+- Open: only Linux is tested, in CI and by hand, though
+  `docs/getting-started.md` tells a macOS user what to install. The commands need
+  `/bin/sh`, `mktemp`, `mkfifo`, `rm`, `ls` and `cat`, and `/dev/fd`. Done is
+  `firthCliTest`, or a part of it that covers all four commands, passing on
+  macOS, or a statement that only Linux is supported.
+- Open: `firth test` stops a case after 60 seconds on the VM, and no option
+  changes that.
+- Open: what `firth build` does not guard when it replaces a file
+  (`todo.build-output-leftovers`).
 - Gaps found: `todo.reference-trace-residual-program`,
   `todo.compile-error-location`, `todo.unsupported-literal-message`, and
   `todo.checker-scaling` (checking time on very large inputs).
