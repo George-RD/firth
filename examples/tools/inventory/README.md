@@ -28,7 +28,7 @@ program was.
 | `batch.firth` | 125 | allocates the stock of one product to its orders |
 | `problem.firth` | 41 | what is wrong with the input, and which problem comes first |
 | `batch.cases.json` | | 35 cases of `batch.allocate` alone |
-| `problem.cases.json` | | two cases of which problem is reported when two products have one |
+| `problem.cases.json` | | three cases of which problem is reported when two products have one |
 | `planted.cases.json` | | two cases with wrong expected results; CI checks that both fail |
 
 Lists, maps, text and numbers come from the standard library.
@@ -46,29 +46,32 @@ were worked out by hand.
 takes each ID as four integers. This program does not call it.
 `src/proofs/records.json` has no record for any word here.
 
-`SPEC.md`, "The v1 contract, kept", asks for those contracts to be carried over
-to the word that takes ID strings. That word is `batch.allocate`, and the work
-is open (`todo.inventory-tool-proof`).
+`SPEC.md` says of those contracts: "They are carried over in the PR after the one
+that adds the program (`dec.inventory-proof-order`)". The word they are carried
+over to is `batch.allocate`, and the work is open (`todo.inventory-tool-proof`).
 
 For the proof `SPEC.md` sets a bound of `165 + 202n + 163n(n-1)/2` for `n` orders.
 That was the proved bound of `allocate-batch`, the word in `allocator.firth`, on
-the day the page was written. Every size measured is under it. `allocate-batch`
-has become cheaper since, with a proved bound of `89 + 101n + 130n(n-1)/2`
-(`dec.if-in-place`). Against that, `batch.allocate` costs 6 more for one order,
-and less at every measured size from two on:
+the day the page was written. Every size measured is under it. The proved bound
+of `allocate-batch` is lower now, `89 + 101n + 130n(n-1)/2` (`dec.if-in-place`):
+`batch.allocate` is above that bound by 6 for one order, and under it at every
+other size measured.
 
-| Orders | Highest measured kernel cost | Bound in `SPEC.md` | Bound of `allocate-batch` today |
-| --- | --- | --- | --- |
-| 0 | 88 | 165 | 89 |
-| 1 | 196 | 367 | 190 |
-| 2 | 355 | 732 | 421 |
-| 3 | 528 | 1,260 | 782 |
-| 10 | 2,131 | 9,520 | 6,949 |
-| 64 | 37,555 | 341,701 | 268,633 |
+| Orders | `batch.allocate`, measured | Bound in `SPEC.md` | `allocate-batch`, measured | Its bound now |
+| --- | --- | --- | --- | --- |
+| 0 | 88 | 165 | 89 | 89 |
+| 1 | 196 | 367 | 165 | 190 |
+| 2 | 355 | 732 | 294 or 363 | 421 |
+| 3 | 528 | 1,260 | 504 or 711 | 782 |
+| 10 | 2,131 | 9,520 | 3,514 or 6,619 | 6,949 |
+| 64 | 37,555 | 341,701 | 117,319 or 256,423 | 268,633 |
 
-Each is the highest of six batches: stock for all, for part of the first order
-and none, under each policy. The highest in `batch.cases.json` is 37,569, for 64
-orders. **These costs are measured. No bound is proved for `batch.allocate`.**
+Each figure is the highest kernel cost of six batches: stock for all, for part of
+the first order and none, under each policy. `allocate-batch` has two, for IDs that
+differ only in the first of their four encoded parts and for IDs that differ only
+in the last. So the new word costs more for one order, something between the two
+figures for two and three, and less for ten and for 64. **These costs are measured. No bound is proved
+for `batch.allocate`.**
 
 ## Measured times
 
@@ -86,17 +89,23 @@ separate script from the rule in `SPEC.md`, and was right.
 | 250,000 | 5,000 | 5,400,000 | `all-or-nothing` | 19 | 156 MB |
 
 CPU is the user time of `firth` and the VM, checking and compiling included,
-which is about 0.5 s of it. Measured on 23 December 2026 with the compiler and VM of
-`c17d523`, on 4 cores of a 2.3 GHz Xeon that other work kept at a load of 8 to
-10. The time on the clock was up to 1.6 times the CPU time.
+which is about 0.5 s of it. Measured on 23 December 2026 with `firth` and
+`firth-vm` of `b834b3e`, whose `src/` and `stdlib/` equal those of this commit, on
+4 cores of a 2.3 GHz Xeon that other work kept at a load of 8 to 10. The time on
+the clock was up to 1.6 times the CPU time.
 
 `firth run` does not report steps, and its step limit is too low to find them
 for these inputs. `firth test` gives the kernel cost of smaller runs of the same
-pattern: 1,284,910 for 300 orders, 2,588,311 for 600 and 5,219,229 for 1,200,
-so about 4,350 for an order, or 230 for a byte of input.
+pattern: 1,284,910 for 300 orders, 2,588,311 for 600 and 5,219,229 for 1,200.
+The run of 6,000 orders under `partial` costs 26,646,541, about 4,440 an order or
+230 a byte; `firth test` took six minutes for it.
 
-**The time grows in proportion to the input.** With 60,000 orders, the parts took
-about, from two runs each of programs that stop after each part:
+A large stock file costs more for each byte than orders do: 110,000 products
+(1,100,000 bytes) and no orders took 11 to 12 s and 167 MB, at a load of 14, where
+the 1,200,000 bytes of orders above took 4.3 to 5.1 s.
+
+**The time grows in proportion to the number of orders.** With 60,000 orders, the
+parts took about, from two runs each of programs that stop after each part:
 
 | Part | CPU, s |
 | --- | --- |

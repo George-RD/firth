@@ -24,12 +24,20 @@ quantities, and leaves a `Result Allocation Refusal`: records and variants where
 blame. It calls the library's `seq.fold`.
 
 Its cost is measured, not proved. Every size measured is under the bound of the
-last criterion, for example 196 against 367 for one order and 37,555 against
-341,701 for 64. That bound is the one `allocate-batch` had on the day `SPEC.md`
-was written. `allocate-batch` has become cheaper since
-(`89 + 101n + 130n(n-1)/2`, `dec.if-in-place`), and against that the word costs 6
-more for one order, 196 against 190, and less at every measured size from two on.
-The table is in `examples/tools/inventory/README.md`.
+last criterion, which `allocate-batch` had on the day `SPEC.md` was written: 196
+against 367 for one order, 37,555 against 341,701 for 64. The proved bound of
+`allocate-batch` is lower now (`89 + 101n + 130n(n-1)/2`, `dec.if-in-place`):
+`batch.allocate` is above it by 6 for one order, and under it at the other sizes.
+Measured, `allocate-batch` costs 165 for one order, 294 or 363 for two, 504 or 711
+for three and 3,514 or 6,619 for ten, by where the IDs differ; `batch.allocate`
+costs 196, 355, 528 and 2,131. The table is in
+`examples/tools/inventory/README.md`.
+
+`SPEC.md` says of the contracts: "They are carried over in the PR after the one
+that adds the program (`dec.inventory-proof-order`)". A proof over a stand-in
+export is on `claude/library-proofs` (`ff9b320`). It has to be bound to the real
+word, and needs `claude/proofs-over-declared-types` and `claude/library-logic`
+first.
 
 ## Acceptance criteria
 
@@ -49,4 +57,5 @@ Those of `examples/tools/inventory/SPEC.md`, "The v1 contract, kept":
 
 ## Traceability
 
-`todo.real-programs` item 5, `todo.inventory-host-proof`, `dec.if-in-place`.
+`todo.real-programs` item 5, `todo.inventory-host-proof`, `dec.if-in-place`,
+`dec.inventory-proof-order`.

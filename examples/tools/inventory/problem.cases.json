@@ -1,6 +1,6 @@
 {
   "schema": "firth.cases.v1",
-  "comment": "Which of the problems of two products is reported, worked out by hand from SPEC.md: the first in the input, though its product is the later one in the stock file.",
+  "comment": "Which of the problems of two products is reported, worked out by hand from SPEC.md: by code first, and within one code the first line, whatever the order of the products in the stock file.",
   "source": "inventory.firth",
   "cases": [
     {"name": "a quantity out of range on the earlier line, of the later product", "fuel": 1000000,
@@ -12,6 +12,11 @@
      "world": {"args": ["partial", "stock.txt"],
                "files": [{"name": "stock.txt", "contents": "bolt 5\nnut 5\n"}],
                "stdin": "A bolt 1\nA nut 1\nA nut 1\nA bolt 1\n"},
-     "expect_world": {"stderr": "inventory: duplicate-id: orders line 3: order ID repeats line 2\n", "status": 1, "stdin_rest": ""}}
+     "expect_world": {"stderr": "inventory: duplicate-id: orders line 3: order ID repeats line 2\n", "status": 1, "stdin_rest": ""}},
+    {"name": "a quantity out of range comes before a repeat on an earlier line, of the earlier product", "fuel": 1000000,
+     "world": {"args": ["partial", "stock.txt"],
+               "files": [{"name": "stock.txt", "contents": "bolt 5\nnut 5\n"}],
+               "stdin": "A bolt 1\nA bolt 1\nA nut 0\n"},
+     "expect_world": {"stderr": "inventory: invalid-range: orders line 3: quantity must be 1 to 1000000\n", "status": 1, "stdin_rest": ""}}
   ]
 }
