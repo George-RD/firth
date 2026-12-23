@@ -48,7 +48,8 @@ records, I/O or a library, and their task sets were shaped by a
   are written down before any trial.
 - The protocol is the existing one, applied as written: fresh context, the
   public documents only, an audit of every tool call, a run with a flagged
-  call void, a toolchain failure stops scoring.
+  call void, a toolchain failure stops scoring. Amended by
+  `dec.r8-trial-readings`, point 6.
 - The pre-registration, written before any trial, also states:
   - what each author sees beyond the prompt. Project messages are kept out
     (fresh context). A harness item known to be injected (a hook's error
