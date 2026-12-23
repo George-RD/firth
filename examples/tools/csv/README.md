@@ -23,8 +23,12 @@ The second runs the 75 cases on the four executors and takes about 15 seconds.
 `csv.cases.json` was written from `SPEC.md` before the program was.
 `long-field.cases.json` has the field of 60,000 bytes of `SPEC.md`, "Sizes". It
 takes about 40 seconds, and more steps than two of the executors go
-(`dec.firth-test-executors`). `planted.cases.json` has a case with a wrong
-expected value; CI checks that this case fails.
+(`dec.firth-test-executors`). The other input of "Sizes", 20,000 rows, passed too
+on 23 December 2026, with the build named below, but took 23 minutes, since the
+reference interpreter walks to each place from the start of the text
+(`meta/todos/todo.reference-text-cost.md`); so it is not in a case file.
+`planted.cases.json` has a case with a wrong expected value; CI checks that this
+case fails.
 
 | File | Lines | What it holds |
 | --- | --- | --- |
