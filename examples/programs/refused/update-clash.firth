@@ -1,0 +1,3 @@
+\ `Pt.update-x` would be the field `update-x` and the change of `x`.
+record Pt { x:Int update-x:Int }
+: main (forall ρ; ρ -- ρ) ;

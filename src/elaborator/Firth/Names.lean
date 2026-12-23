@@ -1,3 +1,4 @@
+import Std.Data.HashMap
 import elaborator.Firth.Parser
 
 namespace Firth.Elaborator
@@ -55,17 +56,22 @@ def DeclaredType.fields (type : DeclaredType) : List (LocatedName × TypeExpr) :
   | .record => type.cases.flatMap (·.fields)
   | .variant => []
 
+/-- The names of the operations a type generates, each with the field or case it
+is generated for, if any. Two members may give one name, which is refused
+(`firth.type.operation-clash`). -/
+def DeclaredType.operationSources (type : DeclaredType) : List (String × Option LocatedName) :=
+  match type.kind with
+  | .record => ("pack", none) :: ("unpack", none) :: type.fields.flatMap fun (name, _) =>
+      [(name.name, some name), ("set-" ++ name.name, some name), ("update-" ++ name.name, some name)]
+  | .variant => type.cases.map (fun «case» => (case.name.name, some case.name)) ++
+      type.cases.map fun «case» => ("is-" ++ case.name.name, some case.name)
+
 /-- What follows the type's name in each operation it generates: `pack`,
-`unpack`, `f` and `set-f` for a record, and `c` and `is-c` for a variant. A name
+`unpack`, `f`, `set-f` and `update-f` for a record, and `c` and `is-c` for a variant. A name
 written twice is refused in the declaration (`Declarations.lean`) and counts
 once here. -/
 def DeclaredType.operations (type : DeclaredType) : List String :=
-  match type.kind with
-  | .record => (["pack", "unpack"] ++ (type.fields.flatMap fun (name, _) =>
-      [name.name, "set-" ++ name.name])).eraseDups
-  | .variant =>
-      let cases := type.cases.map (·.name.name)
-      (cases ++ cases.map ("is-" ++ ·)).eraseDups
+  (type.operationSources.map (·.1)).eraseDups
 
 /-- Whether `operation` is one of `operations`, without the list. -/
 def DeclaredType.hasOperation (type : DeclaredType) (operation : String) : Bool :=
@@ -73,7 +79,8 @@ def DeclaredType.hasOperation (type : DeclaredType) (operation : String) : Bool 
   let «case» (name : String) := type.cases.any (·.name.name == name)
   match type.kind with
   | .record => operation == "pack" || operation == "unpack" || field operation ||
-      (operation.startsWith "set-" && field (operation.drop 4).toString)
+      (operation.startsWith "set-" && field (operation.drop 4).toString) ||
+      (operation.startsWith "update-" && field (operation.drop 7).toString)
   | .variant => «case» operation || (operation.startsWith "is-" && «case» (operation.drop 3).toString)
 
 /-- The names an author chose: a record's fields or a variant's cases. -/
@@ -130,10 +137,19 @@ has two meanings. -/
 def typeKeys (declarations : List Declaration) : List (String × Span) :=
   (collectTypes "" [] declarations).flatMap fun entry =>
     let type := entry.toType entry.decl.members
+    let spans := written type
     (entry.key, entry.decl.name.span) :: type.operations.map fun operation =>
-      let member := entry.decl.members.find? fun member =>
-        [member.name.name, "set-" ++ member.name.name, "is-" ++ member.name.name].contains operation
-      (entry.key ++ "." ++ operation, ((member.map (·.name.span)).getD entry.decl.name.span))
+      (entry.key ++ "." ++ operation, (spans.get? operation).getD entry.decl.name.span)
+where
+  /-- Where each operation is written: at the member of its name, or else at the
+  one it is generated for. `record R { a:Int set-a:Int }`, which is refused, has
+  both for `set-a`. -/
+  written (type : DeclaredType) : Std.HashMap String Span :=
+    type.operationSources.foldl (init := {}) fun spans (operation, member) =>
+      match member with
+      | none => spans
+      | some member => if member.name == operation then spans.insert operation member.span
+          else spans.insertIfNew operation member.span
 
 private def checkUnique (values : List (String × Span)) : Except ParseError Unit := do
   let mut seen : List String := []

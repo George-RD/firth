@@ -206,7 +206,18 @@ private def refusals : List Refusal :=
     ⟨option ++ "variant Ne T { one:T more:Mo (Option T) } record Mo T { m:Ne T }" ++ f, "firth.type.non-regular-recursive-type", "Mo (Option T)", ["without end"]⟩,
     -- Names.
     ⟨item ++ "record Item { x:Int }" ++ f, "firth.name.duplicate-canonical", "Item", ["Rename"]⟩,
+    ⟨"record Pt { a:Int update-a:Int }" ++ f, "firth.type.operation-clash", "update-a", ["`a` and `update-a`", "`Pt.update-a`", "changes `a`"]⟩,
+    ⟨"record Pt { update-a:Int a:Int }" ++ f, "firth.type.operation-clash", "update-a", ["`a` and `update-a`"]⟩,
+    ⟨item ++ "vocab Item { : update-id (forall ρ; ρ -- ρ n:Int) 1 ; }", "firth.name.duplicate-canonical", "id", ["`R.update-f`"]⟩,
+    -- The quotation of `R.update-f` takes the field and leaves one of its type.
+    ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ i:Item) [ 1 prim + ] Item.update-name ;", "firth.type.callback-mismatch", "Item.update-name", ["takes Text and leaves Text"]⟩,
+    -- One that uses a linear local is refused there, and not at the `if` round it.
+    ⟨item ++ ": f (forall ρ; ρ i:Item c:Bool h:[ n:Int -- m:Int ]^linear -- ρ i:Item) locals { i c h } { i c [ [ h call ] Item.update-id ] [ [ 0 h call prim + ] Item.update-id ] if } ;",
+      "firth.linearity.callback-captures-linear", "Item.update-id", ["any number of times"]⟩,
     ⟨item ++ "vocab Item { : id (forall ρ; ρ -- ρ n:Int) 1 ; }", "firth.name.duplicate-canonical", "id", ["`R.set-f`"]⟩,
+    -- At the member of that name, and not at one that a record would give it.
+    ⟨"vocab Vee { : update-a ( -- n:Int ) 1; } variant Vee { a update-a }", "firth.name.duplicate-canonical", "update-a", ["`V.is-c`"]⟩,
+    ⟨"vocab Vee { : is-a ( -- n:Int ) 1; } record Vee { a:Int is-a:Int }", "firth.name.duplicate-canonical", "is-a", ["`R.set-f`"]⟩,
     ⟨option ++ "vocab Option { : is-none (forall ρ; ρ -- ρ n:Int) 1 ; }", "firth.name.duplicate-canonical", "none", ["`V.is-c`"]⟩,
     ⟨"vocab inv { record Item { x:Int } } use inv as Item;" ++ f, "firth.name.duplicate-alias", "use inv as Item;", ["another name"]⟩,
     ⟨item ++ "export Item.id;" ++ f, "firth.name.export-operation", "Item.id", ["`export Item;`"]⟩,
@@ -382,6 +393,12 @@ private def refusals : List Refusal :=
     -- 32 deep is allowed and is what `deep` is called at: what it makes is not.
     ⟨option ++ s!": deep (forall ρ T; ρ v:T -- ρ) Option.some drop ;\n: f (forall ρ; ρ -- ρ) 1 {somes 32} deep ;", "firth.type.type-size", "deep",
       ["The call of `deep` in `f` leads to `Option.some` in `deep`"]⟩,
+    -- Sequence literals.
+    ⟨": f (forall ρ; ρ -- ρ xs:Seq Text) { } ;", "firth.syntax.empty-sequence", "{ }", ["`prim seq.empty`"]⟩,
+    ⟨": f (forall ρ; ρ -- ρ) { { 1 } { { true } } } drop ;", "firth.syntax.mixed-sequence", "{ { true } }", ["is of type `Seq (Seq Bool)`", "are of type `Seq Int`"]⟩,
+    ⟨": f (forall ρ; ρ x:Int -- ρ) locals { x } { { 1 x } drop } ;", "firth.syntax.invalid-sequence-element", "x", ["`x` cannot be an element", "`prim seq.push`"]⟩,
+    ⟨": f (forall ρ; ρ -- ρ n:Int) { \"a\" } prim seq-int.len ;", "firth.type.primitive-input-mismatch", "prim seq-int.len", ["Seq Text"]⟩,
+    ⟨item ++ ": f (forall ρ; ρ -- ρ i:Item) Item { 1 \"nut\" } ;", "firth.syntax.record-literal", "Item {", ["`Item.pack`"]⟩,
     -- The primitives that take any type of data.
     ⟨": f (forall ρ; ρ -- ρ) [ prim = ] drop ;", "firth.type.undetermined-type-argument", "prim =", ["the `T` of `prim =` in `f`", "the values `prim =` is given"]⟩,
     -- The arm `none` is right: it lacks a type only because `some` is wrong.
@@ -542,6 +559,17 @@ private def runLoweringTests : IO Unit := do
   one (itemWord "i:Item -- ρ n:Int" "Item.id") "prim:node.get[Item,0,0]"
   one (itemWord "i:Item -- ρ n:Text" "Item.name") "prim:node.get[Item,0,1]"
   one (itemWord "i:Item n:Text -- ρ i:Item" "Item.set-name") "prim:node.put[Item,0,1]"
+  -- An update, by hand: of the only field, the first, the last and one between.
+  one "record One { a:Int } : f (forall ρ; ρ t:One -- ρ t:One) [ 1 prim + ] One.update-a ;"
+    "[ 1 prim:+ ] swap prim:node.get[One,0,0] swap call prim:node.make[One,0]"
+  one (itemWord "i:Item -- ρ i:Item" "[ 1 prim + ] Item.update-id")
+    "[ 1 prim:+ ] swap dup prim:node.get[Item,0,1] quote swap prim:node.get[Item,0,0] swap [ swap call ] dip call prim:node.make[Item,0]"
+  one (itemWord "i:Item -- ρ i:Item" "[ drop \"\" ] Item.update-name")
+    "[ drop text:0 ] swap dup prim:node.get[Item,0,0] quote swap prim:node.get[Item,0,1] swap [ swap call ] dip dip prim:node.make[Item,0]"
+  one "record Four { a:Int b:Text c:Bool d:Int } : f (forall ρ; ρ t:Four -- ρ t:Four) [ prim not ] Four.update-c ;"
+    ("[ prim:not ] swap dup prim:node.get[Four,0,0] quote swap dup prim:node.get[Four,0,1] quote swap [ compose ] dip " ++
+      "dup prim:node.get[Four,0,3] quote swap prim:node.get[Four,0,2] " ++
+      "swap [ swap [ swap call ] dip dip ] dip call prim:node.make[Four,0]")
   one (itemWord "i:Item -- ρ id:Int name:Text" "Item.unpack")
     "dup prim:node.get[Item,0,0] swap prim:node.get[Item,0,1]"
   one "record Tri { a:Int b:Text c:Bool } : f (forall ρ; ρ t:Tri -- ρ a:Int b:Text c:Bool) Tri.unpack ;"
@@ -993,7 +1021,28 @@ private def runRecheckTests : IO Unit := do
       expectEq (programText (toProgram (swappedArms word.program)) == colorMatch "10" "20" "30") false "swapped arms are seen"
   | _ => fail "the colours were refused"
 
+/-- A clash with a generated name is reported at the member the name comes from,
+by the words its kind of type generates. -/
+private def runOperationSpanTests : IO Unit := do
+  -- `declaration`, the operation and the column of the member it comes from.
+  forEach [
+      ("variant Vee { a update-a }", "update-a", 17), ("variant Vee { a set-a }", "set-a", 17),
+      ("variant Vee { a b }", "is-a", 15), ("variant Vee { a b }", "b", 17),
+      ("record Vee { a:Int is-a:Int }", "is-a", 20), ("record Vee { b:Int a:Int }", "a", 20),
+      ("record Vee { b:Int a:Int }", "set-a", 20), ("record Vee { b:Int a:Int }", "update-a", 20),
+      ("record Vee { a:Int }", "pack", 8),
+      -- Two members give the name: the one that has it.
+      ("record Vee { a:Int set-a:Int }", "set-a", 20), ("record Vee { set-a:Int a:Int }", "set-a", 14),
+      ("record Vee { a:Int update-a:Int }", "update-a", 20), ("variant Vee { a is-a }", "is-a", 17),
+      ("variant Vee { is-a a }", "is-a", 15)] fun (declaration, operation, column) => do
+    let file ← match parse declaration with
+      | .success file => pure file
+      | .failure error => fail s!"{declaration}: {repr error}"
+    let found := (typeKeys file.declarations).filterMap fun (key, span) =>
+      if key == s!"Vee.{operation}" then some span.start.column else none
+    unless found == [column] do fail s!"{declaration}: {operation} is at {found}, expected {column}"
+
 def main : IO Unit := do
   forEach [runRefusalTests, runEditTests, runLoweringTests, runInstanceTests, runSizeTests,
-    runInhabitedTests, runImportTests, runRecheckTests, runBackstopTests] id
+    runInhabitedTests, runOperationSpanTests, runImportTests, runRecheckTests, runBackstopTests] id
   IO.println "record, variant and match tests passed"

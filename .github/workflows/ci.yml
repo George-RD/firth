@@ -158,7 +158,7 @@ jobs:
           .lake/build/bin/firth test --trace examples/programs/data-planted.cases.json > /tmp/data-planted.log || status=$?
           cat /tmp/data-planted.log
           test "$status" -eq 66
-          grep -qx "5 cases: 0 passed, 5 failed, 0 disagreed, 0 tool failures" /tmp/data-planted.log
+          grep -qx "6 cases: 0 passed, 6 failed, 0 disagreed, 0 tool failures" /tmp/data-planted.log
       - name: Run every example on both VM executors against each other and the expected results
         run: python3 tools/loop/check_vm_executor_agreement.py --no-build 2>&1 | tee /tmp/language-vm-executors.log
       - name: Check the frozen S7 MVP authoring tasks and their Firth references
