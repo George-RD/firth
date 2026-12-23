@@ -257,7 +257,7 @@ fn text_copies(code: &str, stack: Vec<Value>) -> (u64, Vec<Value>) {
 }
 
 fn text_of(size: usize) -> Value {
-    Value::Text(vec![b'a'; size])
+    Value::text(vec![b'a'; size])
 }
 
 /// The text primitives copy none of a text held once, at any size. On a text
@@ -294,7 +294,7 @@ fn text_primitives_copy_only_what_they_must() {
             assert_eq!(text_copies(code, stack), (0, expected), "{code} at {size}");
         }
         // A `Seq Int` of `size` elements holding 97 is 8 bytes an element.
-        let sequence = Value::Seq(SeqValue::Ints(vec![97; size]));
+        let sequence = Value::Seq(SeqValue::ints(vec![97; size]));
         let kept = |result: Value| vec![text_of(size), result];
         for (code, stack, expected) in [
             (
@@ -373,13 +373,16 @@ fn a_join_written_in_firth_is_linear() {
         };
         let pieces = Value::Seq(SeqValue::Items {
             element: DataType::Text,
-            items: (0..size).map(|index| Value::Text(piece(index))).collect(),
+            items: (0..size)
+                .map(|index| Value::text(piece(index)))
+                .collect::<Vec<_>>()
+                .into(),
         });
         let report = run(&image, vec![pieces], ProductionLimits::default());
         assert_eq!(report.status, ProductionStatus::Complete);
         let joined: Vec<u8> = (0..size).flat_map(piece).collect();
         assert!(
-            report.stack == [Value::Text(joined)],
+            report.stack == [Value::text(joined)],
             "wrong text at {size}"
         );
         assert_eq!(report.copied_bytes, 0, "at {size}");

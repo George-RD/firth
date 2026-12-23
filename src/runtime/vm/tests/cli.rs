@@ -4,8 +4,11 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 const USAGE: &[u8] =
-    b"usage: firth-vm --smoke | firth-vm run <image-path> [--fuel <n>] | firth-vm vm-run | \
-      firth-vm exec <image-path> [--entry <word>] [--fuel <n>] [-- <arg>...]\n";
+    b"usage: firth-vm --smoke | firth-vm run <image-path> [--fuel <n>] | firth-vm vm-run [--max-request <bytes>] \
+    [--max-response <bytes>] | \
+      firth-vm exec <image-path> [--entry <word>] [--fuel <n>] \
+      [--args-file <path> | -- <arg>...] | \
+      firth-vm write-replacement <new-path> <old-path>\n";
 
 const ADMISSION: &str = "admission: admission=structural-digest-recheck \
      image-evidence=legacy-content-identifiers-not-authenticated-proofs \

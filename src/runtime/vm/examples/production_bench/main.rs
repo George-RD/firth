@@ -9,9 +9,11 @@
 //! a second count executed instructions (`steps`) over execution time;
 //! loading and checking the image is not timed.
 //!
-//! Every timing is the fastest of `REPEATS` runs on whatever machine runs
-//! the bench, with no isolation from other load, so the figures are
-//! indicative only. A per-iteration time is the difference of two such
+//! Every timing is the fastest of `REPEATS` runs, in CPU time of the thread
+//! where the system says it (Linux, `/proc/thread-self/schedstat`) and in wall
+//! time elsewhere; the first line printed says which. CPU time leaves out the
+//! time other programs ran, but not what they do to the caches and the clock
+//! rate, so the figures are indicative only. A per-iteration time is the difference of two such
 //! timings over the iteration count; where that difference is under a tenth
 //! of the baseline run it is reported as noise rather than as a number.
 //!
@@ -22,12 +24,18 @@
 //! `limits` for the production executor and the conformance executor's
 //! largest budget for the other. Where both executors complete, or both
 //! trap, their results must agree; any other pair of outcomes is reported.
+//! A request whose program runs over a world is timed on the production
+//! executor alone. `--stdin FILE` before a request gives its world the bytes
+//! of a file as standard input, which need not fit in the request, and
+//! `--stdout FILE` the standard output that the run must leave.
+//! `tools/loop/run_production_bench.py` compiles `wc` and `calc` and runs
+//! them so, in CI.
 
 use std::time::{Duration, Instant};
 
 use firth_vm::{
     ExecutionOutcome, Image, ProductionLimits, ProductionProgram, ProductionReport,
-    ProductionStatus, SeqValue, Value, decode_fixture_line, decode_vm_run_request,
+    ProductionStatus, ScriptedHost, SeqValue, Value, decode_fixture_line, decode_vm_run_request,
     default_registry, execute_diagnostic_entry,
 };
 
@@ -37,6 +45,8 @@ mod programs;
 /// The conformance executor's largest budget (`firth_vm::MAX_FUEL`).
 const CONFORMANCE_FUEL: u64 = 1_000_000;
 const REPEATS: usize = 5;
+/// The least time one measurement takes.
+const MEASURED: Duration = Duration::from_millis(50);
 
 fn image<S: AsRef<str>>(words: &[(&str, S)]) -> Image {
     decode_fixture_line(&programs::fixture_row(words, &[]))
@@ -44,14 +54,35 @@ fn image<S: AsRef<str>>(words: &[(&str, S)]) -> Image {
         .image
 }
 
+/// The time this thread has run, if the system says it.
+fn cpu_time() -> Option<Duration> {
+    let schedstat = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+    let nanoseconds = schedstat.split_whitespace().next()?.parse().ok()?;
+    // Zero where the kernel does not keep the count.
+    (nanoseconds > 0).then(|| Duration::from_nanos(nanoseconds))
+}
+
+/// The result of `run` and its time, the fastest of `REPEATS` measurements.
+/// The system adds to a thread's CPU time only every few milliseconds, so one
+/// measurement repeats a short run until `MEASURED` has gone by.
 fn best<T>(mut run: impl FnMut() -> T) -> (T, Duration) {
     let mut fastest = Duration::MAX;
     let mut result = None;
     for _ in 0..REPEATS {
-        let start = Instant::now();
-        let value = run();
-        fastest = fastest.min(start.elapsed());
-        result = Some(value);
+        let start = (cpu_time(), Instant::now());
+        let mut runs = 0;
+        let time = loop {
+            result = Some(run());
+            runs += 1;
+            let time = match (start.0, cpu_time()) {
+                (Some(start), Some(end)) => end.saturating_sub(start),
+                _ => start.1.elapsed(),
+            };
+            if time >= MEASURED {
+                break time;
+            }
+        };
+        fastest = fastest.min(time / runs);
     }
     (result.expect("at least one run"), fastest)
 }
@@ -84,7 +115,7 @@ fn rate(steps: u64, time: Duration) -> String {
 }
 
 fn seq_int(values: &[i64]) -> Value {
-    Value::Seq(SeqValue::Ints(values.to_vec()))
+    Value::Seq(SeqValue::ints(values.to_vec()))
 }
 
 /// Runs one benchmark at each size on the production executor, and on the
@@ -141,11 +172,48 @@ fn per_operation(body: &str, size: i64, count: i64) -> (u64, Option<f64>) {
     (copied, time)
 }
 
-fn requests(paths: &[String]) {
+/// One request, with the standard input and output given for it.
+#[derive(Default)]
+struct Timed {
+    path: String,
+    stdin: Option<String>,
+    stdout: Option<String>,
+}
+
+fn arguments() -> Result<Vec<Timed>, String> {
+    let mut requests = Vec::new();
+    let mut next = Timed::default();
+    let mut arguments = std::env::args().skip(1);
+    while let Some(argument) = arguments.next() {
+        let place = match argument.as_str() {
+            "--stdin" => &mut next.stdin,
+            "--stdout" => &mut next.stdout,
+            option if option.starts_with("--") => return Err(format!("unknown option {option}")),
+            _ => {
+                next.path = argument;
+                requests.push(std::mem::take(&mut next));
+                continue;
+            }
+        };
+        let file = arguments.next();
+        *place = Some(file.ok_or_else(|| format!("{argument} takes a file"))?);
+    }
+    if next.stdin.is_some() || next.stdout.is_some() {
+        return Err(String::from("no request follows the last option"));
+    }
+    Ok(requests)
+}
+
+fn requests(requests: &[Timed]) {
     let registry = default_registry();
     println!("| request | steps | bytes copied | production | conformance |");
     println!("|---|---:|---:|---:|---:|");
-    for path in paths {
+    for Timed {
+        path,
+        stdin,
+        stdout,
+    } in requests
+    {
         let text = std::fs::read_to_string(path).expect("readable request");
         let request = decode_vm_run_request(&text).expect("valid request");
         // The request's own budget: `limits` for a production request, its
@@ -161,6 +229,27 @@ fn requests(paths: &[String]) {
             ),
         };
         let program = ProductionProgram::load(&request.image, &registry).expect("loads");
+        let bytes = |file: &String| std::fs::read(file).expect("readable file");
+        if let Some(mut world) = request.world {
+            if let Some(stdin) = stdin {
+                world.stdin = bytes(stdin);
+            }
+            let ((report, left), time) = best(|| {
+                let mut host = ScriptedHost::new(world.clone());
+                let report = program.run_world(&request.entry, limits, &mut host);
+                (report, host.into_state())
+            });
+            assert_eq!(report.status, ProductionStatus::Complete, "{path}");
+            if let Some(stdout) = stdout {
+                assert!(left.stdout == bytes(stdout), "{path}: wrong output");
+            }
+            row(path, &report, time, "not run");
+            continue;
+        }
+        assert!(
+            stdin.is_none() && stdout.is_none(),
+            "{path}: the program runs over no world"
+        );
         let (report, time) =
             best(|| program.run(&request.entry, request.initial_stack.clone(), limits));
         let steps = report.cost.steps;
@@ -190,20 +279,33 @@ fn requests(paths: &[String]) {
             (ExecutionOutcome::Trap(trap), _) => format!("trap {}", trap.code),
             (ExecutionOutcome::Complete(_), _) => String::from("complete"),
         };
-        println!(
-            "| {path} | {steps} | {} | {:.1} ms {} M/s ({:?}) | {conformance} |",
-            report.copied_bytes,
-            time.as_secs_f64() * 1e3,
-            rate(steps, time),
-            report.status
-        );
+        row(path, &report, time, &conformance);
     }
 }
 
+fn row(path: &str, report: &ProductionReport, time: Duration, conformance: &str) {
+    println!(
+        "| {path} | {} | {} | {:.1} ms {} M/s ({:?}) | {conformance} |",
+        report.cost.steps,
+        report.copied_bytes,
+        time.as_secs_f64() * 1e3,
+        rate(report.cost.steps, time),
+        report.status
+    );
+}
+
 fn main() {
-    let paths: Vec<String> = std::env::args().skip(1).collect();
-    if !paths.is_empty() {
-        requests(&paths);
+    let timed = arguments().unwrap_or_else(|error| {
+        eprintln!("production_bench: {error}");
+        std::process::exit(64);
+    });
+    let clock = match cpu_time() {
+        Some(_) => "CPU time",
+        None => "wall time (the system does not say the CPU time of a thread)",
+    };
+    println!("Times are {clock}, the fastest of {REPEATS} runs.\n");
+    if !timed.is_empty() {
+        requests(&timed);
         return;
     }
     println!("| program | n | steps | production | conformance |");

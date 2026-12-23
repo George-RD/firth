@@ -27,6 +27,25 @@ fn count_cross_check() {
     CROSS_CHECKS.with(|count| count.set(count.get() + 1));
 }
 
+// How many times each fast path ran on this thread (`"fast"`), and how each
+// primitive that fell back to its handler ended (`"done"`, or the code of its
+// trap).
+#[cfg(feature = "std")]
+type FastCounts = alloc::collections::BTreeMap<(FastPrim, &'static str), u64>;
+
+#[cfg(feature = "std")]
+std::thread_local! {
+    static FAST_COUNTS: core::cell::RefCell<FastCounts> =
+        const { core::cell::RefCell::new(FastCounts::new()) };
+}
+
+fn count_fast(op: FastPrim, outcome: &'static str) {
+    #[cfg(feature = "std")]
+    FAST_COUNTS.with(|counts| *counts.borrow_mut().entry((op, outcome)).or_default() += 1);
+    #[cfg(not(feature = "std"))]
+    let _ = (op, outcome);
+}
+
 /// The production limits that mirror a conformance fuel budget: the step
 /// limit is the fuel, so a fuel-exhausted run is compared at the same point.
 fn limits_for_fuel(fuel: u64) -> ProductionLimits {

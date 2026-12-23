@@ -6,21 +6,18 @@
 \ `World` below, `lines [ prim io.write-out ] seq.each` writes every line.
 \
 \ `prim seq.len`, `at`, `push`, `set`, `slice` and `concat` are the primitives.
-\ Every word takes time in proportion to the length, but `seq.find`, `seq.any?`
-\ and `seq.all?` stop at the element that decides, and `seq.sort` takes
+\ Every word takes time in proportion to the length, but `seq.find`, `seq.any?`,
+\ `seq.all?` and `seq.try-fold` stop at the element that decides, and `seq.sort` takes
 \ n log n steps.
-\
-\ In `fold-from` and `merge-from` the branches take the state of the loop from
-\ the stack. A branch that names a local has to be built on every turn, and
-\ most other words go through these two loops.
 import "option.firth";
-export seq.each seq.fold seq.map seq.filter seq.find seq.any? seq.all?
-  seq.range seq.take seq.skip seq.reverse seq.zip-with seq.sort;
-
-\ What `seq.merge` has still to take: the items from place `at` on.
-record Unread T { items:Seq T at:Int }
+import "result.firth";
+export seq.each seq.fold seq.try-fold seq.map seq.filter seq.find seq.any?
+  seq.all? seq.range seq.take seq.skip seq.reverse seq.zip-with seq.sort;
 
 vocab seq {
+  \ What `seq.merge` has still to take: the items from place `at` on.
+  record Unread T { items:Seq T at:Int }
+
   \ Runs `f` on each element in turn.
   : each
     (forall ρ T; ρ xs:Seq T f:[ x:T -- ] -- ρ)
@@ -40,13 +37,26 @@ vocab seq {
   : fold-from
     (forall ρ T U; ρ xs:Seq T i:Int acc:U f:[ acc:U x:T -- acc:U ] -- ρ acc:U)
     locals { xs i acc f }
-    { xs i acc f  i xs prim seq.len prim <
-      [ fold-next ] [ locals { xs i acc f } { acc } ] if };
+    { i xs prim seq.len prim <
+      [ xs i 1 prim +  acc xs i prim seq.at f call  f fold-from ] [ acc ] if };
 
-  : fold-next
-    (forall ρ T U; ρ xs:Seq T i:Int acc:U f:[ acc:U x:T -- acc:U ] -- ρ acc:U)
+  \ A fold whose step can fail. The first failure ends it and is the result.
+  \ The step also gets the place of the element, for a message that says where:
+  \ `lines 0 [ add-line ] seq.try-fold`
+  : try-fold
+    (forall ρ T U E; ρ xs:Seq T acc:U f:[ acc:U x:T place:Int -- r:Result U E ]
+      -- ρ r:Result U E)
+    locals { xs acc f } { xs 0 acc f try-fold-from };
+
+  : try-fold-from
+    (forall ρ T U E; ρ xs:Seq T i:Int acc:U
+      f:[ acc:U x:T place:Int -- r:Result U E ] -- ρ r:Result U E)
     locals { xs i acc f }
-    { xs i 1 prim +  acc xs i prim seq.at f call  f fold-from };
+    { i xs prim seq.len prim <
+      [ acc xs i prim seq.at i f call Result match {
+          ok { next } [ xs i 1 prim + next f try-fold-from ]
+          error [ Result.error ] } ]
+      [ acc Result.ok ] if };
 
   : map
     (forall ρ T U; ρ xs:Seq T f:[ x:T -- y:U ] -- ρ ys:Seq U)
@@ -100,7 +110,9 @@ vocab seq {
     (forall ρ T; ρ xs:Seq T n:Int -- ρ ys:Seq T)
     locals { xs n } { xs 0 xs n cut prim seq.slice };
 
-  \ What `seq.take` leaves out.
+  \ What `seq.take` leaves out. It copies the rest, so a loop that goes through
+  \ a sequence uses `seq.each`, `seq.fold` or a place that it counts up, and
+  \ not a `skip` on every turn.
   : skip
     (forall ρ T; ρ xs:Seq T n:Int -- ρ ys:Seq T)
     locals { xs n } { xs xs n cut xs prim seq.len prim seq.slice };
@@ -147,35 +159,18 @@ vocab seq {
     locals { xs ys before }
     { prim seq.empty xs 0 Unread.pack ys 0 Unread.pack before merge-from };
 
-  \ Adds the rest of `xs` and of `ys` to `zs`.
+  \ Adds the rest of `xs` and of `ys` to `zs`. An element of `ys` goes first only
+  \ when it must, so equal elements keep their order.
   : merge-from
     (forall ρ T; ρ zs:Seq T xs:Unread T ys:Unread T
       before:[ a:T b:T -- r:Bool ] -- ρ zs:Seq T)
     locals { zs xs ys before }
-    { zs xs ys before  xs unread? ys unread? prim and
-      [ merge-next ]
-      [ locals { zs xs ys before }
-        { zs xs rest prim seq.concat ys rest prim seq.concat } ] if };
-
-  \ An element of `ys` goes first only when it must, so equal elements keep
-  \ their order.
-  : merge-next
-    (forall ρ T; ρ zs:Seq T xs:Unread T ys:Unread T
-      before:[ a:T b:T -- r:Bool ] -- ρ zs:Seq T)
-    locals { zs xs ys before }
-    { zs xs ys  ys next xs next before call
-      [ take-from-ys ] [ take-from-xs ] if
-      before merge-from };
-
-  : take-from-xs
-    (forall ρ T; ρ zs:Seq T xs:Unread T ys:Unread T
-      -- ρ zs:Seq T xs:Unread T ys:Unread T)
-    locals { zs xs ys } { zs xs next prim seq.push xs after-next ys };
-
-  : take-from-ys
-    (forall ρ T; ρ zs:Seq T xs:Unread T ys:Unread T
-      -- ρ zs:Seq T xs:Unread T ys:Unread T)
-    locals { zs xs ys } { zs ys next prim seq.push xs ys after-next };
+    { xs unread? ys unread? prim and
+      [ ys next xs next before call
+        [ zs ys next prim seq.push xs ys after-next ]
+        [ zs xs next prim seq.push xs after-next ys ] if
+        before merge-from ]
+      [ zs xs rest prim seq.concat ys rest prim seq.concat ] if };
 
   : unread?
     (forall ρ T; ρ xs:Unread T -- ρ r:Bool)
@@ -187,7 +182,7 @@ vocab seq {
 
   : after-next
     (forall ρ T; ρ xs:Unread T -- ρ xs:Unread T)
-    Unread.unpack 1 prim + Unread.pack;
+    [ 1 prim + ] Unread.update-at;
 
   : rest
     (forall ρ T; ρ xs:Unread T -- ρ xs:Seq T)

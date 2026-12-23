@@ -291,8 +291,8 @@ def checkTypes (table : String → Option TypeInfo) (types own : List DeclaredTy
       fun (seen, errors) name =>
         -- The operation it would share with another member: `V.is-c` is what
         -- asks for the case `c`, and what makes the case `is-c`.
-        let derived := if type.kind == .record then "set-" else "is-"
-        if let some other := members.find? (derived ++ ·.name == name.name) then
+        let derived := if type.kind == .record then ["set-", "update-"] else ["is-"]
+        if let some other := members.find? fun other => derived.any (· ++ other.name == name.name) then
           (seen, errors ++ [report "firth.type.operation-clash" name.span name.name (some type.key) [other.name, kind]])
         else if ["pack", "unpack", "seq"].contains name.name || reservedWord name.name ||
             (type.kind == .record && name.name.startsWith "set-") then
@@ -302,9 +302,11 @@ def checkTypes (table : String → Option TypeInfo) (types own : List DeclaredTy
           (seen, errors ++ [report (if type.kind == .record then "firth.type.duplicate-field"
             else "firth.type.duplicate-case") name.span name.name (some type.key)])
         else (name.name :: seen, errors)).2
+    let long := (({ type.name with name := type.key } :: members).filter (·.name.utf8ByteSize > maxMemberName)).map fun name =>
+      report "firth.type.name-too-long" name.span type.name.name (some kind)
     let fields := type.cases.flatMap fun «case» => case.fields.filterMap fun (name, written) =>
       fieldFault table type (if type.kind == .record then name else case.name) written
-    size ++ names ++ fields
+    size ++ names ++ long ++ fields
   if !single.isEmpty then single else
   -- What a type holds is only followed once every declaration is one.
   let growing := (own.zip (leadingTo types own)).filterMap fun (type, leading) => type.cases.findSome? fun «case» =>
@@ -337,6 +339,9 @@ inductive TypeOperation where
   | get («case» field : Nat)
   /-- `R.set-f`: the value with a field replaced. -/
   | put («case» field : Nat)
+  /-- `R.update-f`: the record with a field changed by a quotation. The
+  record does not hold the field while it runs. -/
+  | update (field : Nat)
   /-- `R.unpack`: every field of a record, in order. -/
   | unpack
   /-- What a `match` tests: which case a value is. -/
@@ -358,7 +363,8 @@ def DeclaredType.generated (type : DeclaredType) : List (String × TypeOperation
   | .record =>
       (type.key ++ ".pack", .make 0) :: (type.key ++ ".unpack", .unpack) ::
         type.fields.zipIdx.flatMap fun ((name, _), field) =>
-          [(s!"{type.key}.{name.name}", .get 0 field), (s!"{type.key}.set-{name.name}", .put 0 field)]
+          [(s!"{type.key}.{name.name}", .get 0 field), (s!"{type.key}.set-{name.name}", .put 0 field),
+            (s!"{type.key}.update-{name.name}", .update field)]
   | .variant =>
       (caseWord type.key, .caseOf) :: type.cases.zipIdx.flatMap fun («case», index) =>
         (s!"{type.key}.{case.name.name}", .make index) ::
@@ -384,6 +390,11 @@ def generatedWords (type : DeclaredType) : List WordDefinition :=
       | .make index => (fields index, [self])
       | .get index field => ([self], (fields index)[field]?.toList)
       | .put index field => (self :: (fields index)[field]?.toList, [self])
+      -- The quotation runs on the stack of the call, so that it can use what is below.
+      | .update field =>
+          let sides : List TypeItem := (type.fields[field]?.map fun (name, written) =>
+            [.row "ρ" span true, .value name.name written.tree .many span]).getD []
+          ([self, value "change" (.quotation sides sides span)], [self])
       | .unpack => ([self], fields 0)
       | .caseOf => ([self], [value "case" (.name "Int" span)])
       | .isCase _ => ([self], [value "result" (.name "Bool" span)])
@@ -515,12 +526,14 @@ inductive MatchReason where
   /-- The operation `operation` of an arm finds no value at all on the
   stack. -/
   | short (operation : String)
-  /-- An arm uses a value that must be used exactly once and that it can only
-  have from a local or a parameter: `name`, when it is known. -/
-  | captures (name : Option String)
   /-- An arm copies or drops a value on the stack that must be used exactly
-  once and that the arms `others` use once, or they do and it does not. -/
-  | spends (others : List String)
+  once and that the arms `others` use once, or they do and it does not.
+  `unused` names the value when it is a local that one side does not use, and
+  tells whether that is this arm. -/
+  | spends (others : List String) (unused : Option (String × Bool) := none)
+  /-- An arm and the arms `others` leave different `^linear` quotation
+  parameters in one place (`Diagnostic.linearLeft`). -/
+  | leavesLinear (others : List String) (left : StackEffect.LinearLeft)
   /-- The arms do not agree, and nothing more is known. -/
   | unlike
   /-- The match has too many quotations inside each other. -/
@@ -540,8 +553,7 @@ def MatchFault.code (fault : MatchFault) : String :=
   | .notVariant _ | .onLinear => "firth.type.match-not-variant"
   | .leaves .. | .depth .. | .unlike => "firth.type.match-arm-mismatch"
   | .takes .. | .short _ => "firth.type.match-arm-input"
-  | .captures _ => "firth.linearity.match-arm-capture"
-  | .spends _ => "firth.linearity.match-arm-usage"
+  | .spends .. | .leavesLinear .. => "firth.linearity.match-arm-usage"
   | .nesting => "firth.type.match-nesting"
 
 def Span.contains (outer inner : Span) : Bool :=
@@ -566,8 +578,7 @@ def matchAt (matches_ : List MatchInfo) (span : Span) : Option MatchInfo :=
 /-- Where the payload is counted, an arm with one leaves it to its body. -/
 private def armDepth (effect : Nat × Nat) : Int := (effect.2 : Int) - (effect.1 : Int) + 1
 
-/-- An erasure error at the value of a match, or at a local that two of its
-arms share. -/
+/-- An erasure error at the value of a match. -/
 def matchValueFault (matches_ : List MatchInfo) : ErasureError → Option MatchFault
   | .effectUnderflow _ span .. | .missingStackValue span _ | .hiddenLocal _ span => do
       let info ← matches_.find? (·.keyword == span)
@@ -575,14 +586,6 @@ def matchValueFault (matches_ : List MatchInfo) : ErasureError → Option MatchF
   | .linearCopy _ span none _ => do
       let info ← matches_.find? (·.keyword == span)
       some { type := info.type, primary := span, reason := .onLinear }
-  -- A linear local used once in each of two arms of one match.
-  | .linearCopy name span (some first) _ => matches_.findSome? fun info => do
-      let (one, at_) ← info.arms.find? fun (_, arm) => arm.contains first
-      let (other, otherAt) ← info.arms.find? fun (_, arm) => arm.contains span
-      if one == other then none
-      else some { type := info.type, reason := .captures (some name)
-                  arm := some (if at_.start.offset < otherAt.start.offset then one else other)
-                  primary := if at_.start.offset < otherAt.start.offset then at_ else otherAt }
   | _ => none
 
 /-- A checker error at the value of a match. -/
@@ -596,10 +599,10 @@ def matchValueTypeFault (matches_ : List MatchInfo) (diagnostic : StackEffect.Di
     | _ => none
 
 /-- How the two arms of an `if` that stands for a match disagree: the true
-one against `others`, by the erasure error or the checker's at that `if`.
-`captures` tells whether an arm uses a linear local. -/
-def armsReason (others : List String) (captures : Bool) : ErasureError ⊕ StackEffect.Diagnostic → MatchReason
+one against `others`, by the erasure error or the checker's at that `if`. -/
+def armsReason (others : List String) : ErasureError ⊕ StackEffect.Diagnostic → MatchReason
   | .inl (.branchShape _ onTrue onFalse ..) => .depth others (armDepth onTrue) (armDepth onFalse)
+  | .inl (.linearBranch name _ onTrue ..) => .spends others (some (name, onTrue))
   | .inl _ => .unlike
   | .inr diagnostic => match diagnostic.branchOutputs, diagnostic.branchInput with
       | some (this, that), _ => .leaves others this that
@@ -607,8 +610,8 @@ def armsReason (others : List String) (captures : Bool) : ErasureError ⊕ Stack
       | none, some (onTrue, takes) =>
           if onTrue then .takes others takes diagnostic.state else .takes others diagnostic.state takes
       | none, none =>
-          if diagnostic.code == "firth.linearity.usage-mismatch" then
-            if captures then .captures diagnostic.linearQuotations.head? else .spends others
+          if let some left := diagnostic.linearLeft then .leavesLinear others left
+          else if diagnostic.code == "firth.linearity.usage-mismatch" then .spends others
           else .unlike
 
 end Firth.Elaborator

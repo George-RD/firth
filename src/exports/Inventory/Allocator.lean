@@ -21,136 +21,116 @@ open Firth.ReferenceRun
 /-- SHA-256 of the source text these definitions were generated from. -/
 def sourceDigest : String := "ea52e0abb0cad4c7fe895ee9cd9001e3ca981b84e938a1748ea43e3df5fc2c6d"
 
-namespace «quantities-in-range-from»
+namespace «quantities-in-range-from..examples!inventory!allocator»
 
-/-- The erased kernel program of `quantities-in-range-from`. -/
+/-- The erased kernel program of `quantities-in-range-from..examples!inventory!allocator`. -/
 def body : Program :=
   .cons .dup <|
   .cons (.pick 2) <|
   .cons (.prim (.seq .len .int)) <|
   .cons (.prim (.cmp .lt)) <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
     .cons (.lit (.int 0)) <|
     .cons (.pick 2) <|
     .cons (.pick 2) <|
     .cons (.prim (.seq .at .int)) <|
     .cons (.prim (.cmp .lt)) <|
-    .cons (.roll 2) <|
-    .cons .quote <|
-    .cons (.roll 2) <|
-    .cons .quote <|
-    .cons .compose <|
     .cons (.quotation (
       .cons (.pick 1) <|
       .cons (.pick 1) <|
       .cons (.prim (.seq .at .int)) <|
       .cons (.lit (.int 1000001)) <|
       .cons (.prim (.cmp .lt)) <|
-      .cons (.roll 2) <|
-      .cons .quote <|
-      .cons (.roll 2) <|
-      .cons .quote <|
-      .cons .compose <|
       .cons (.quotation (
         .cons .swap <|
         .cons .swap <|
         .cons (.lit (.int 1)) <|
         .cons (.prim (.int .add)) <|
-        .cons (.word "quantities-in-range-from") <|
+        .cons (.word "quantities-in-range-from..examples!inventory!allocator") <|
         .empty)) <|
-      .cons .compose <|
       .cons (.quotation (
+        .cons .drop <|
+        .cons .drop <|
         .cons (.lit (.bool false)) <|
         .empty)) <|
       .cons .ifThenElse <|
       .empty)) <|
-    .cons .compose <|
     .cons (.quotation (
+      .cons .drop <|
+      .cons .drop <|
       .cons (.lit (.bool false)) <|
       .empty)) <|
     .cons .ifThenElse <|
     .empty)) <|
-  .cons .compose <|
   .cons (.quotation (
+    .cons .drop <|
+    .cons .drop <|
     .cons (.lit (.bool true)) <|
     .empty)) <|
   .cons .ifThenElse <|
   .empty
 
-/-- The image's `body_digest` for `quantities-in-range-from`: SHA-256 of `body` lowered to
+/-- The image's `body_digest` for `quantities-in-range-from..examples!inventory!allocator`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "0c5c0e3826ac57365250faca1eec9e5bfdb0a839f2ce62864a01eb1e8a7846ed"
+def bodyDigest : String := "d98853bfb79fdca559e190c66756f8aad483eb227f76fa2725ca0b1a6aa23888"
 
-/-- The erased word type the image records for `quantities-in-range-from`. -/
+/-- The erased word type the image records for `quantities-in-range-from..examples!inventory!allocator`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Bool^many)"
 
-end «quantities-in-range-from»
+end «quantities-in-range-from..examples!inventory!allocator»
 
-namespace «in-range»
+namespace «in-range..examples!inventory!allocator»
 
-/-- The erased kernel program of `in-range`. -/
+/-- The erased kernel program of `in-range..examples!inventory!allocator`. -/
 def body : Program :=
   .cons (.lit (.int (-1))) <|
   .cons (.pick 2) <|
   .cons (.prim (.cmp .lt)) <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
     .cons .swap <|
     .cons (.lit (.int 1000001)) <|
     .cons (.prim (.cmp .lt)) <|
-    .cons .swap <|
-    .cons .quote <|
     .cons (.quotation (
       .cons .dup <|
       .cons (.prim (.seq .len .int)) <|
       .cons (.lit (.int 65)) <|
       .cons (.prim (.cmp .lt)) <|
-      .cons .swap <|
-      .cons .quote <|
       .cons (.quotation (
         .cons (.lit (.int 0)) <|
-        .cons (.word "quantities-in-range-from") <|
+        .cons (.word "quantities-in-range-from..examples!inventory!allocator") <|
         .empty)) <|
-      .cons .compose <|
       .cons (.quotation (
+        .cons .drop <|
         .cons (.lit (.bool false)) <|
         .empty)) <|
       .cons .ifThenElse <|
       .empty)) <|
-    .cons .compose <|
     .cons (.quotation (
+      .cons .drop <|
       .cons (.lit (.bool false)) <|
       .empty)) <|
     .cons .ifThenElse <|
     .empty)) <|
-  .cons .compose <|
   .cons (.quotation (
+    .cons .drop <|
+    .cons .drop <|
     .cons (.lit (.bool false)) <|
     .empty)) <|
   .cons .ifThenElse <|
   .empty
 
-/-- The image's `body_digest` for `in-range`: SHA-256 of `body` lowered to
+/-- The image's `body_digest` for `in-range..examples!inventory!allocator`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "a34b52dabda875eedfce2f92d44eeb2d5e41c207305464c0f55c0e9fa6148e2c"
+def bodyDigest : String := "3c7bdc6944790b79d6144e16dcc2e592d56793c7f344899d4991342f43ef320f"
 
-/-- The erased word type the image records for `in-range`. -/
+/-- The erased word type the image records for `in-range..examples!inventory!allocator`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Seq(Int)^many--ρ,v0:Bool^many)"
 
-end «in-range»
+end «in-range..examples!inventory!allocator»
 
-namespace «distance»
+namespace «distance..examples!inventory!allocator»
 
-/-- The erased kernel program of `distance`. -/
+/-- The erased kernel program of `distance..examples!inventory!allocator`. -/
 def body : Program :=
   .cons (.prim (.int .sub)) <|
   .cons .dup <|
@@ -165,18 +145,18 @@ def body : Program :=
   .cons .ifThenElse <|
   .empty
 
-/-- The image's `body_digest` for `distance`: SHA-256 of `body` lowered to
+/-- The image's `body_digest` for `distance..examples!inventory!allocator`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
 def bodyDigest : String := "50427fd460d5217a8a56c9df508342cfe48dad0dae0b8c15a6675aa6d5b57c28"
 
-/-- The erased word type the image records for `distance`. -/
+/-- The erased word type the image records for `distance..examples!inventory!allocator`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"
 
-end «distance»
+end «distance..examples!inventory!allocator»
 
-namespace «part-distance»
+namespace «part-distance..examples!inventory!allocator»
 
-/-- The erased kernel program of `part-distance`. -/
+/-- The erased kernel program of `part-distance..examples!inventory!allocator`. -/
 def body : Program :=
   .cons (.pick 3) <|
   .cons (.roll 3) <|
@@ -188,135 +168,105 @@ def body : Program :=
   .cons (.roll 3) <|
   .cons (.prim (.int .add)) <|
   .cons (.prim (.seq .at .int)) <|
-  .cons (.word "distance") <|
+  .cons (.word "distance..examples!inventory!allocator") <|
   .empty
 
-/-- The image's `body_digest` for `part-distance`: SHA-256 of `body` lowered to
+/-- The image's `body_digest` for `part-distance..examples!inventory!allocator`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "62b8a58f43669f01f63d1b41ed20f1c43f678dd2e1c45df3c85a22b86ca020d5"
+def bodyDigest : String := "4b9a45cd44d83baa75e40241f5579fd1d4074ce97c5f6717e7d8544962d5cab2"
 
-/-- The erased word type the image records for `part-distance`. -/
+/-- The erased word type the image records for `part-distance..examples!inventory!allocator`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Int^many,v3:Int^many--ρ,v0:Int^many)"
 
-end «part-distance»
+end «part-distance..examples!inventory!allocator»
 
-namespace «same-id»
+namespace «same-id..examples!inventory!allocator»
 
-/-- The erased kernel program of `same-id`. -/
+/-- The erased kernel program of `same-id..examples!inventory!allocator`. -/
 def body : Program :=
   .cons (.pick 2) <|
   .cons (.pick 2) <|
   .cons (.pick 2) <|
   .cons (.lit (.int 0)) <|
-  .cons (.word "part-distance") <|
+  .cons (.word "part-distance..examples!inventory!allocator") <|
   .cons (.lit (.int 0)) <|
   .cons (.prim (.eq .int)) <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
     .cons (.pick 2) <|
     .cons (.pick 2) <|
     .cons (.pick 2) <|
     .cons (.lit (.int 1)) <|
-    .cons (.word "part-distance") <|
+    .cons (.word "part-distance..examples!inventory!allocator") <|
     .cons (.pick 3) <|
     .cons (.pick 3) <|
     .cons (.pick 3) <|
     .cons (.lit (.int 2)) <|
-    .cons (.word "part-distance") <|
+    .cons (.word "part-distance..examples!inventory!allocator") <|
     .cons (.prim (.int .add)) <|
     .cons (.roll 3) <|
     .cons (.roll 3) <|
     .cons (.roll 3) <|
     .cons (.lit (.int 3)) <|
-    .cons (.word "part-distance") <|
+    .cons (.word "part-distance..examples!inventory!allocator") <|
     .cons (.prim (.int .add)) <|
     .cons (.lit (.int 0)) <|
     .cons (.prim (.eq .int)) <|
     .empty)) <|
-  .cons .compose <|
   .cons (.quotation (
+    .cons .drop <|
+    .cons .drop <|
+    .cons .drop <|
     .cons (.lit (.bool false)) <|
     .empty)) <|
   .cons .ifThenElse <|
   .empty
 
-/-- The image's `body_digest` for `same-id`: SHA-256 of `body` lowered to
+/-- The image's `body_digest` for `same-id..examples!inventory!allocator`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "2a21638c1f3d65cd3fa4d0ce8a5c547d0b3a9e38195a2f23548392771fa22dd6"
+def bodyDigest : String := "5689a635babcaa6ce47635afbc658cb51cb6e16f33aff71da76c0f426afab803"
 
-/-- The erased word type the image records for `same-id`. -/
+/-- The erased word type the image records for `same-id..examples!inventory!allocator`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Int^many--ρ,v0:Bool^many)"
 
-end «same-id»
+end «same-id..examples!inventory!allocator»
 
-namespace «repeat-from»
+namespace «repeat-from..examples!inventory!allocator»
 
-/-- The erased kernel program of `repeat-from`. -/
+/-- The erased kernel program of `repeat-from..examples!inventory!allocator`. -/
 def body : Program :=
   .cons .dup <|
   .cons (.pick 3) <|
   .cons (.prim (.seq .len .int)) <|
   .cons (.prim (.cmp .lt)) <|
-  .cons (.pick 3) <|
-  .cons .quote <|
-  .cons (.pick 3) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
     .cons (.pick 2) <|
     .cons (.pick 2) <|
     .cons (.pick 2) <|
-    .cons (.word "same-id") <|
+    .cons (.word "same-id..examples!inventory!allocator") <|
     .cons (.quotation (
+      .cons .drop <|
+      .cons .drop <|
+      .cons .drop <|
       .cons (.lit (.bool true)) <|
       .empty)) <|
-    .cons (.roll 4) <|
-    .cons .quote <|
-    .cons (.roll 4) <|
-    .cons .quote <|
-    .cons .compose <|
-    .cons (.roll 3) <|
-    .cons .quote <|
-    .cons .compose <|
     .cons (.quotation (
       .cons (.roll 2) <|
       .cons (.roll 2) <|
       .cons (.roll 2) <|
       .cons (.lit (.int 4)) <|
       .cons (.prim (.int .add)) <|
-      .cons (.word "repeat-from") <|
+      .cons (.word "repeat-from..examples!inventory!allocator") <|
       .empty)) <|
-    .cons .compose <|
     .cons .ifThenElse <|
     .empty)) <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
-    .cons (.pick 1) <|
+    .cons .drop <|
+    .cons .dup <|
     .cons (.lit (.int 8)) <|
     .cons (.prim (.int .add)) <|
-    .cons (.pick 1) <|
+    .cons (.pick 2) <|
     .cons (.prim (.seq .len .int)) <|
     .cons (.prim (.cmp .lt)) <|
-    .cons .swap <|
-    .cons .quote <|
-    .cons (.roll 2) <|
-    .cons .quote <|
-    .cons .compose <|
     .cons (.quotation (
       .cons .swap <|
       .cons (.pick 1) <|
@@ -325,158 +275,119 @@ def body : Program :=
       .cons (.roll 2) <|
       .cons (.lit (.int 8)) <|
       .cons (.prim (.int .add)) <|
-      .cons (.word "repeat-from") <|
+      .cons (.word "repeat-from..examples!inventory!allocator") <|
       .empty)) <|
-    .cons .compose <|
     .cons (.quotation (
+      .cons .drop <|
+      .cons .drop <|
       .cons (.lit (.bool false)) <|
       .empty)) <|
     .cons .ifThenElse <|
     .empty)) <|
-  .cons .compose <|
   .cons .ifThenElse <|
   .empty
 
-/-- The image's `body_digest` for `repeat-from`: SHA-256 of `body` lowered to
+/-- The image's `body_digest` for `repeat-from..examples!inventory!allocator`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "94fc109182d8a307ab9e40961666d4b4091d2869a2e15104141a745952a7dc7d"
+def bodyDigest : String := "facbea13022577474c4b01ae19aefc0b16ee2dd091fa548c197d84003ae7bd69"
 
-/-- The erased word type the image records for `repeat-from`. -/
+/-- The erased word type the image records for `repeat-from..examples!inventory!allocator`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Int^many--ρ,v0:Bool^many)"
 
-end «repeat-from»
+end «repeat-from..examples!inventory!allocator»
 
-namespace «has-repeat»
+namespace «has-repeat..examples!inventory!allocator»
 
-/-- The erased kernel program of `has-repeat`. -/
+/-- The erased kernel program of `has-repeat..examples!inventory!allocator`. -/
 def body : Program :=
   .cons (.lit (.int 0)) <|
   .cons (.lit (.int 4)) <|
-  .cons (.word "repeat-from") <|
+  .cons (.word "repeat-from..examples!inventory!allocator") <|
   .empty
 
-/-- The image's `body_digest` for `has-repeat`: SHA-256 of `body` lowered to
+/-- The image's `body_digest` for `has-repeat..examples!inventory!allocator`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "ef7b0fab3ac8bb31861ad1158a4c015f6eb4de93e10cf12da5ed1d6803f0d1e9"
+def bodyDigest : String := "134b3ec59d605e70ebfc9400f0539da47e93742b7438344713da99bce8d36ee9"
 
-/-- The erased word type the image records for `has-repeat`. -/
+/-- The erased word type the image records for `has-repeat..examples!inventory!allocator`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many--ρ,v0:Bool^many)"
 
-end «has-repeat»
+end «has-repeat..examples!inventory!allocator»
 
-namespace «allocate-one»
+namespace «allocate-one..examples!inventory!allocator»
 
-/-- The erased kernel program of `allocate-one`. -/
+/-- The erased kernel program of `allocate-one..examples!inventory!allocator`. -/
 def body : Program :=
   .cons (.pick 2) <|
   .cons (.lit (.int 0)) <|
   .cons (.prim (.eq .int)) <|
   .cons (.quotation (
+    .cons .drop <|
+    .cons .drop <|
+    .cons .drop <|
     .cons (.lit (.int 0)) <|
     .cons (.lit (.int 0)) <|
     .cons (.lit (.int 2)) <|
     .empty)) <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons (.roll 4) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
-    .cons (.pick 2) <|
-    .cons (.pick 2) <|
+    .cons (.pick 1) <|
+    .cons (.pick 3) <|
     .cons (.lit (.int 1)) <|
     .cons (.prim (.int .add)) <|
     .cons (.prim (.cmp .lt)) <|
-    .cons (.pick 2) <|
-    .cons .quote <|
-    .cons (.roll 4) <|
-    .cons .quote <|
-    .cons .compose <|
     .cons (.quotation (
+      .cons .drop <|
       .cons .swap <|
       .cons (.pick 1) <|
       .cons (.prim (.int .sub)) <|
       .cons .swap <|
       .cons (.lit (.int 0)) <|
       .empty)) <|
-    .cons .compose <|
-    .cons (.roll 2) <|
-    .cons .quote <|
-    .cons (.roll 3) <|
-    .cons .quote <|
-    .cons .compose <|
     .cons (.quotation (
       .cons .swap <|
-      .cons (.pick 1) <|
-      .cons .quote <|
+      .cons .drop <|
       .cons (.quotation (
         .cons (.lit (.int 0)) <|
         .cons (.lit (.int 3)) <|
         .empty)) <|
-      .cons .compose <|
-      .cons (.roll 2) <|
-      .cons .quote <|
       .cons (.quotation (
         .cons (.lit (.int 0)) <|
         .cons .swap <|
         .cons (.lit (.int 1)) <|
         .empty)) <|
-      .cons .compose <|
       .cons .ifThenElse <|
       .empty)) <|
-    .cons .compose <|
     .cons .ifThenElse <|
     .empty)) <|
-  .cons .compose <|
   .cons .ifThenElse <|
   .empty
 
-/-- The image's `body_digest` for `allocate-one`: SHA-256 of `body` lowered to
+/-- The image's `body_digest` for `allocate-one..examples!inventory!allocator`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "7fa5be80222731fedb1c8a0fd204e91cfdfe24b6c90d09a312bbee456497882d"
+def bodyDigest : String := "5978ef9119b87b587bd949f7efc2c006dcd321a53c3e1e475b6773df2609556d"
 
-/-- The erased word type the image records for `allocate-one`. -/
+/-- The erased word type the image records for `allocate-one..examples!inventory!allocator`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many,v2:Bool^many--ρ,v0:Int^many,v1:Int^many,v2:Int^many)"
 
-end «allocate-one»
+end «allocate-one..examples!inventory!allocator»
 
-namespace «allocate-from»
+namespace «allocate-from..examples!inventory!allocator»
 
-/-- The erased kernel program of `allocate-from`. -/
+/-- The erased kernel program of `allocate-from..examples!inventory!allocator`. -/
 def body : Program :=
   .cons (.pick 2) <|
   .cons (.pick 6) <|
   .cons (.prim (.seq .len .int)) <|
   .cons (.prim (.cmp .lt)) <|
-  .cons (.pick 4) <|
-  .cons .quote <|
-  .cons (.roll 7) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.roll 4) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.roll 5) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.pick 3) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.pick 2) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
-    .cons (.roll 5) <|
+    .cons (.roll 3) <|
     .cons (.pick 5) <|
-    .cons (.pick 5) <|
-    .cons (.prim (.seq .at .int)) <|
     .cons (.pick 4) <|
-    .cons (.word "allocate-one") <|
+    .cons (.prim (.seq .at .int)) <|
+    .cons (.pick 5) <|
+    .cons (.word "allocate-one..examples!inventory!allocator") <|
     .cons (.roll 7) <|
-    .cons (.roll 6) <|
+    .cons (.roll 7) <|
     .cons (.roll 4) <|
     .cons (.roll 7) <|
     .cons (.lit (.int 1)) <|
@@ -487,34 +398,30 @@ def body : Program :=
     .cons (.roll 6) <|
     .cons (.roll 6) <|
     .cons (.prim (.seq .push .int)) <|
-    .cons (.word "allocate-from") <|
+    .cons (.word "allocate-from..examples!inventory!allocator") <|
     .empty)) <|
-  .cons .compose <|
-  .cons (.roll 4) <|
-  .cons .quote <|
-  .cons (.roll 4) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
     .cons (.roll 2) <|
+    .cons .drop <|
+    .cons (.roll 3) <|
+    .cons .drop <|
+    .cons (.roll 3) <|
+    .cons .drop <|
+    .cons (.roll 2) <|
     .cons (.roll 2) <|
     .cons (.roll 2) <|
     .empty)) <|
-  .cons .compose <|
   .cons .ifThenElse <|
   .empty
 
-/-- The image's `body_digest` for `allocate-from`: SHA-256 of `body` lowered to
+/-- The image's `body_digest` for `allocate-from..examples!inventory!allocator`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "22ec33e053c45145986f7133e072bd718233f6e263e5944ff8917b1f5673049e"
+def bodyDigest : String := "86e4c4d41cdbe090782537f34a209f7d36eb9cd01eee1416a0ea11a5b035ca37"
 
-/-- The erased word type the image records for `allocate-from`. -/
+/-- The erased word type the image records for `allocate-from..examples!inventory!allocator`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Bool^many,v2:Int^many,v3:Int^many,v4:Seq(Int)^many,v5:Seq(Int)^many--ρ,v0:Int^many,v1:Seq(Int)^many,v2:Seq(Int)^many)"
 
-end «allocate-from»
+end «allocate-from..examples!inventory!allocator»
 
 namespace «allocate-batch»
 
@@ -522,50 +429,36 @@ namespace «allocate-batch»
 def body : Program :=
   .cons (.pick 3) <|
   .cons (.pick 1) <|
-  .cons (.word "in-range") <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons .compose <|
+  .cons (.word "in-range..examples!inventory!allocator") <|
   .cons (.quotation (
-    .cons (.roll 3) <|
-    .cons (.word "has-repeat") <|
+    .cons .swap <|
+    .cons (.word "has-repeat..examples!inventory!allocator") <|
     .cons (.quotation (
+      .cons .drop <|
+      .cons .drop <|
+      .cons .drop <|
       .cons (.lit (.int 2)) <|
       .cons (.lit (.int 0)) <|
       .cons (.prim (.seq .empty .int)) <|
       .cons (.prim (.seq .empty .int)) <|
       .empty)) <|
-    .cons (.roll 4) <|
-    .cons .quote <|
-    .cons (.roll 4) <|
-    .cons .quote <|
-    .cons .compose <|
-    .cons (.roll 3) <|
-    .cons .quote <|
-    .cons .compose <|
     .cons (.quotation (
       .cons (.lit (.int 0)) <|
-      .cons (.roll 3) <|
-      .cons (.roll 3) <|
+      .cons .swap <|
+      .cons (.roll 2) <|
       .cons (.roll 3) <|
       .cons (.lit (.int 0)) <|
       .cons (.prim (.seq .empty .int)) <|
       .cons (.prim (.seq .empty .int)) <|
-      .cons (.word "allocate-from") <|
+      .cons (.word "allocate-from..examples!inventory!allocator") <|
       .empty)) <|
-    .cons .compose <|
     .cons .ifThenElse <|
     .empty)) <|
-  .cons .compose <|
   .cons (.quotation (
+    .cons .drop <|
+    .cons .drop <|
+    .cons .drop <|
+    .cons .drop <|
     .cons (.lit (.int 1)) <|
     .cons (.lit (.int 0)) <|
     .cons (.prim (.seq .empty .int)) <|
@@ -576,7 +469,7 @@ def body : Program :=
 
 /-- The image's `body_digest` for `allocate-batch`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "ea9e055dafad8d892df203a8833cdcc4d9e6aa323851daa26d531681a1e0a9d7"
+def bodyDigest : String := "ea800f3f7e060d279b2b610356726b6c2ac51eb85194052698876e714c3f6bf9"
 
 /-- The erased word type the image records for `allocate-batch`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Bool^many,v2:Seq(Int)^many,v3:Seq(Int)^many--ρ,v0:Int^many,v1:Int^many,v2:Seq(Int)^many,v3:Seq(Int)^many)"
@@ -586,59 +479,59 @@ end «allocate-batch»
 /-- Every word, in declaration order: its name, body, body digest and erased
 type. -/
 def words : List (String × Program × String × String) := [
-  ("quantities-in-range-from", «quantities-in-range-from».body, «quantities-in-range-from».bodyDigest, «quantities-in-range-from».erasedType),
-  ("in-range", «in-range».body, «in-range».bodyDigest, «in-range».erasedType),
-  ("distance", «distance».body, «distance».bodyDigest, «distance».erasedType),
-  ("part-distance", «part-distance».body, «part-distance».bodyDigest, «part-distance».erasedType),
-  ("same-id", «same-id».body, «same-id».bodyDigest, «same-id».erasedType),
-  ("repeat-from", «repeat-from».body, «repeat-from».bodyDigest, «repeat-from».erasedType),
-  ("has-repeat", «has-repeat».body, «has-repeat».bodyDigest, «has-repeat».erasedType),
-  ("allocate-one", «allocate-one».body, «allocate-one».bodyDigest, «allocate-one».erasedType),
-  ("allocate-from", «allocate-from».body, «allocate-from».bodyDigest, «allocate-from».erasedType),
+  ("quantities-in-range-from..examples!inventory!allocator", «quantities-in-range-from..examples!inventory!allocator».body, «quantities-in-range-from..examples!inventory!allocator».bodyDigest, «quantities-in-range-from..examples!inventory!allocator».erasedType),
+  ("in-range..examples!inventory!allocator", «in-range..examples!inventory!allocator».body, «in-range..examples!inventory!allocator».bodyDigest, «in-range..examples!inventory!allocator».erasedType),
+  ("distance..examples!inventory!allocator", «distance..examples!inventory!allocator».body, «distance..examples!inventory!allocator».bodyDigest, «distance..examples!inventory!allocator».erasedType),
+  ("part-distance..examples!inventory!allocator", «part-distance..examples!inventory!allocator».body, «part-distance..examples!inventory!allocator».bodyDigest, «part-distance..examples!inventory!allocator».erasedType),
+  ("same-id..examples!inventory!allocator", «same-id..examples!inventory!allocator».body, «same-id..examples!inventory!allocator».bodyDigest, «same-id..examples!inventory!allocator».erasedType),
+  ("repeat-from..examples!inventory!allocator", «repeat-from..examples!inventory!allocator».body, «repeat-from..examples!inventory!allocator».bodyDigest, «repeat-from..examples!inventory!allocator».erasedType),
+  ("has-repeat..examples!inventory!allocator", «has-repeat..examples!inventory!allocator».body, «has-repeat..examples!inventory!allocator».bodyDigest, «has-repeat..examples!inventory!allocator».erasedType),
+  ("allocate-one..examples!inventory!allocator", «allocate-one..examples!inventory!allocator».body, «allocate-one..examples!inventory!allocator».bodyDigest, «allocate-one..examples!inventory!allocator».erasedType),
+  ("allocate-from..examples!inventory!allocator", «allocate-from..examples!inventory!allocator».body, «allocate-from..examples!inventory!allocator».bodyDigest, «allocate-from..examples!inventory!allocator».erasedType),
   ("allocate-batch", «allocate-batch».body, «allocate-batch».bodyDigest, «allocate-batch».erasedType)]
 
 /-- The dictionary the reference runner builds for this source. -/
 def dictionary : Dictionary
-  | "quantities-in-range-from" => some { type := adapterWordType, body := «quantities-in-range-from».body }
-  | "in-range" => some { type := adapterWordType, body := «in-range».body }
-  | "distance" => some { type := adapterWordType, body := «distance».body }
-  | "part-distance" => some { type := adapterWordType, body := «part-distance».body }
-  | "same-id" => some { type := adapterWordType, body := «same-id».body }
-  | "repeat-from" => some { type := adapterWordType, body := «repeat-from».body }
-  | "has-repeat" => some { type := adapterWordType, body := «has-repeat».body }
-  | "allocate-one" => some { type := adapterWordType, body := «allocate-one».body }
-  | "allocate-from" => some { type := adapterWordType, body := «allocate-from».body }
+  | "quantities-in-range-from..examples!inventory!allocator" => some { type := adapterWordType, body := «quantities-in-range-from..examples!inventory!allocator».body }
+  | "in-range..examples!inventory!allocator" => some { type := adapterWordType, body := «in-range..examples!inventory!allocator».body }
+  | "distance..examples!inventory!allocator" => some { type := adapterWordType, body := «distance..examples!inventory!allocator».body }
+  | "part-distance..examples!inventory!allocator" => some { type := adapterWordType, body := «part-distance..examples!inventory!allocator».body }
+  | "same-id..examples!inventory!allocator" => some { type := adapterWordType, body := «same-id..examples!inventory!allocator».body }
+  | "repeat-from..examples!inventory!allocator" => some { type := adapterWordType, body := «repeat-from..examples!inventory!allocator».body }
+  | "has-repeat..examples!inventory!allocator" => some { type := adapterWordType, body := «has-repeat..examples!inventory!allocator».body }
+  | "allocate-one..examples!inventory!allocator" => some { type := adapterWordType, body := «allocate-one..examples!inventory!allocator».body }
+  | "allocate-from..examples!inventory!allocator" => some { type := adapterWordType, body := «allocate-from..examples!inventory!allocator».body }
   | "allocate-batch" => some { type := adapterWordType, body := «allocate-batch».body }
   | _ => none
 
 /-! Each word's dictionary entry, which a proof unfolding a call to it needs. -/
 
-theorem «quantities-in-range-from».entry :
-    dictionary "quantities-in-range-from" = some { type := adapterWordType, body := «quantities-in-range-from».body } := rfl
+theorem «quantities-in-range-from..examples!inventory!allocator».entry :
+    dictionary "quantities-in-range-from..examples!inventory!allocator" = some { type := adapterWordType, body := «quantities-in-range-from..examples!inventory!allocator».body } := rfl
 
-theorem «in-range».entry :
-    dictionary "in-range" = some { type := adapterWordType, body := «in-range».body } := rfl
+theorem «in-range..examples!inventory!allocator».entry :
+    dictionary "in-range..examples!inventory!allocator" = some { type := adapterWordType, body := «in-range..examples!inventory!allocator».body } := rfl
 
-theorem «distance».entry :
-    dictionary "distance" = some { type := adapterWordType, body := «distance».body } := rfl
+theorem «distance..examples!inventory!allocator».entry :
+    dictionary "distance..examples!inventory!allocator" = some { type := adapterWordType, body := «distance..examples!inventory!allocator».body } := rfl
 
-theorem «part-distance».entry :
-    dictionary "part-distance" = some { type := adapterWordType, body := «part-distance».body } := rfl
+theorem «part-distance..examples!inventory!allocator».entry :
+    dictionary "part-distance..examples!inventory!allocator" = some { type := adapterWordType, body := «part-distance..examples!inventory!allocator».body } := rfl
 
-theorem «same-id».entry :
-    dictionary "same-id" = some { type := adapterWordType, body := «same-id».body } := rfl
+theorem «same-id..examples!inventory!allocator».entry :
+    dictionary "same-id..examples!inventory!allocator" = some { type := adapterWordType, body := «same-id..examples!inventory!allocator».body } := rfl
 
-theorem «repeat-from».entry :
-    dictionary "repeat-from" = some { type := adapterWordType, body := «repeat-from».body } := rfl
+theorem «repeat-from..examples!inventory!allocator».entry :
+    dictionary "repeat-from..examples!inventory!allocator" = some { type := adapterWordType, body := «repeat-from..examples!inventory!allocator».body } := rfl
 
-theorem «has-repeat».entry :
-    dictionary "has-repeat" = some { type := adapterWordType, body := «has-repeat».body } := rfl
+theorem «has-repeat..examples!inventory!allocator».entry :
+    dictionary "has-repeat..examples!inventory!allocator" = some { type := adapterWordType, body := «has-repeat..examples!inventory!allocator».body } := rfl
 
-theorem «allocate-one».entry :
-    dictionary "allocate-one" = some { type := adapterWordType, body := «allocate-one».body } := rfl
+theorem «allocate-one..examples!inventory!allocator».entry :
+    dictionary "allocate-one..examples!inventory!allocator" = some { type := adapterWordType, body := «allocate-one..examples!inventory!allocator».body } := rfl
 
-theorem «allocate-from».entry :
-    dictionary "allocate-from" = some { type := adapterWordType, body := «allocate-from».body } := rfl
+theorem «allocate-from..examples!inventory!allocator».entry :
+    dictionary "allocate-from..examples!inventory!allocator" = some { type := adapterWordType, body := «allocate-from..examples!inventory!allocator».body } := rfl
 
 theorem «allocate-batch».entry :
     dictionary "allocate-batch" = some { type := adapterWordType, body := «allocate-batch».body } := rfl

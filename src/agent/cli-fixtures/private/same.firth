@@ -1,0 +1,6 @@
+\ `item.firth`, which this file cannot see, exports an `Item` too.
+import "between.firth";
+record Item { y:Bool }
+: mine ( i:Item -- i:Item ) ;
+: held ( r:Rec -- r:Rec ) ;
+: main ( -- n:Int ) go;

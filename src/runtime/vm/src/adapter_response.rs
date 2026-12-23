@@ -19,27 +19,41 @@ fn text_json(bytes: &[u8]) -> Json {
     }
 }
 
-/// The most bytes of data values one response holds. A value that a program
-/// made can hold one part so many times that writing it out would take more
-/// than any memory, and a trace shows the stack before every step.
-const MAX_RENDERED_DATA: usize = 64 << 20;
+/// The most bytes one response has, unless the caller gives another limit
+/// (`AdapterLimits`). A value that a program made can hold one
+/// part so many times that writing it out would take more than any memory, and
+/// a trace shows the stack before every step.
+pub const MAX_RESPONSE_BYTES: usize = 64 << 20;
 
 /// What a response is rendered with.
 struct Rendering<'a> {
     registry: &'a PrimitiveRegistry,
     types: &'a Declarations,
-    /// The bytes of `MAX_RENDERED_DATA` that are left, or `None` once they did
-    /// not suffice, and the response is an error.
+    /// The bytes of the response's limit that are left, or `None` once they did
+    /// not suffice, and the response is an error. Each part takes no more than
+    /// it is written with, before it is built, and `vm_run` counts the whole
+    /// response in the end: this keeps what is built within a few times that.
     left: core::cell::Cell<Option<usize>>,
 }
 
 impl<'a> Rendering<'a> {
-    fn new(registry: &'a PrimitiveRegistry, types: &'a Declarations) -> Self {
+    fn new(
+        registry: &'a PrimitiveRegistry,
+        types: &'a Declarations,
+        max_response_bytes: usize,
+    ) -> Self {
         Self {
             registry,
             types,
-            left: core::cell::Cell::new(Some(MAX_RENDERED_DATA)),
+            left: core::cell::Cell::new(Some(max_response_bytes)),
         }
+    }
+
+    /// Takes `bytes` from what is left, and says whether they sufficed.
+    fn take(&self, bytes: usize) -> bool {
+        let left = self.left.get().and_then(|left| left.checked_sub(bytes));
+        self.left.set(left);
+        left.is_some()
     }
 
     /// A data value where its type is known from the outside: a number, a
@@ -68,6 +82,7 @@ fn write_data(out: &mut String, value: &Value, types: &Declarations, limit: usiz
         first: bool,
         end: &'static str,
     }
+    let mut known = KnownTypes::new(types);
     let mut open: Vec<Open<'_>> = Vec::new();
     let mut value = value;
     loop {
@@ -93,7 +108,7 @@ fn write_data(out: &mut String, value: &Value, types: &Declarations, limit: usiz
                 });
             }
             View::Node(name, case, fields) => {
-                let cases = types.cases(name).unwrap_or_default();
+                let cases = known.cases(name).unwrap_or_default();
                 // A node on a stack is of a declared case, so there is one.
                 if let Some(own) = cases.get(case as usize) {
                     out.push('{');
@@ -140,6 +155,17 @@ fn write_data(out: &mut String, value: &Value, types: &Declarations, limit: usiz
 /// A data value with its type, as the portable literal both hosts report
 /// (`adapter_literal` reads it back).
 fn literal_json(kind: &str, value: &Value, rendering: &Rendering<'_>) -> Json {
+    let named = match value {
+        Value::Seq(SeqValue::Items { element, .. }) => match innermost(element) {
+            DataType::Named(name) => name.len(),
+            _ => 0,
+        },
+        Value::Node(node) => node.name().len(),
+        _ => 0,
+    };
+    if !rendering.take(named) {
+        return Json::Null;
+    }
     let mut members = vec![(String::from("type"), Json::Str(String::from(kind)))];
     match value {
         Value::Seq(SeqValue::Items { element, .. }) => {
@@ -159,6 +185,99 @@ fn literal_json(kind: &str, value: &Value, rendering: &Rendering<'_>) -> Json {
     ])
 }
 
+/// What a value is written with at least, besides its literal, code and
+/// captures: `{"kind":"int"}`, and two digits for each byte.
+fn least_bytes(value: &Value) -> usize {
+    match value {
+        Value::Bytes(bytes) | Value::PrimitiveValue { bytes, .. } => {
+            bytes.len().saturating_mul(2).saturating_add(14)
+        }
+        _ => 14,
+    }
+}
+
+/// The names in an instruction, each written with it.
+fn name_bytes(instruction: &Instruction) -> usize {
+    match instruction.operand.as_ref() {
+        Some(Operand::Word(name)) => name.len(),
+        Some(Operand::Primitive(PrimKey::Node(_, name, _) | PrimKey::CaseOf(name))) => name.len(),
+        Some(Operand::Primitive(PrimKey::Eq(data_type) | PrimKey::Seq(_, data_type))) => {
+            match innermost(data_type) {
+                DataType::Named(name) => name.len(),
+                _ => 0,
+            }
+        }
+        _ => 0,
+    }
+}
+
+impl TraceEvent {
+    /// A lower bound on what the event is written with, which counts everything
+    /// it copies whose number or length has no bound of its own: the names, the
+    /// bytes of texts, the items of packed sequences, the code of quotations,
+    /// and the captures of quotations and of frames. It leaves out the slots of
+    /// the stack, which are at most the 4096 a run can start with and two more
+    /// for each step before the event, the frames (`MAX_CALL_DEPTH`) and the one
+    /// value a frame can set aside; the contents of all these are counted. What
+    /// is inside a node or an unpacked sequence is shared, as are the names of
+    /// their types. The machine stops recording once a trace counts more than a
+    /// response may hold, and `respond` refuses that trace by the same count.
+    fn copied_bytes(&self) -> usize {
+        fn live<'a>(values: &'a [Value], consumed: &'a [bool]) -> impl Iterator<Item = &'a Value> {
+            let gone = |index: usize| consumed.get(index).copied().unwrap_or(false);
+            let values = values.iter().enumerate();
+            values.filter_map(move |(index, value)| (!gone(index)).then_some(value))
+        }
+        // `{"kind":"int"}` or more for each capture, consumed or not.
+        let slots = |captures: &[Value]| captures.len().saturating_mul(14);
+        let mut total = self.word.len();
+        let mut values: Vec<&Value> = self.stack.iter().collect();
+        for frame in &self.frames {
+            total = total
+                .saturating_add(frame.word.len())
+                .saturating_add(slots(&frame.capture_values));
+            values.extend(&frame.saved);
+            values.extend(live(&frame.capture_values, &frame.captures));
+        }
+        let mut quotations: Vec<&Quotation> = Vec::new();
+        loop {
+            while let Some(value) = values.pop() {
+                let copied = match value {
+                    Value::Text(bytes) => bytes.len(),
+                    // A digit and a comma, and `true` and a comma.
+                    Value::Seq(SeqValue::Ints(items)) => items.len().saturating_mul(2),
+                    Value::Seq(SeqValue::Bools(items)) => items.len().saturating_mul(5),
+                    Value::Bytes(bytes) | Value::PrimitiveValue { bytes, .. } => {
+                        bytes.len().saturating_mul(2)
+                    }
+                    Value::Quotation(quotation) => {
+                        quotations.push(quotation);
+                        0
+                    }
+                    _ => 0,
+                };
+                total = total.saturating_add(copied);
+            }
+            let Some(quotation) = quotations.pop() else {
+                return total;
+            };
+            total = total.saturating_add(slots(&quotation.captures));
+            values.extend(live(&quotation.captures, &quotation.consumed));
+            for instruction in &quotation.code {
+                // `{"op":"if"}`.
+                total = total
+                    .saturating_add(name_bytes(instruction))
+                    .saturating_add(11);
+                match instruction.operand.as_ref() {
+                    Some(Operand::Literal(value)) => values.push(value),
+                    Some(Operand::Quote(quotation)) => quotations.push(quotation),
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
 /// `literal_json` of a unit, a text, a sequence or a node, which an operand and a
 /// stack value show alike.
 fn boxed_literal_json(value: &Value, rendering: &Rendering<'_>) -> Option<Json> {
@@ -175,6 +294,9 @@ fn boxed_literal_json(value: &Value, rendering: &Rendering<'_>) -> Option<Json> 
 }
 
 fn value_json(value: &Value, rendering: &Rendering<'_>) -> Json {
+    if !rendering.take(least_bytes(value)) {
+        return Json::Null;
+    }
     if let Some(literal) = boxed_literal_json(value, rendering) {
         return literal;
     }
@@ -230,6 +352,9 @@ fn value_json(value: &Value, rendering: &Rendering<'_>) -> Json {
 /// One value in the request operand grammar (`adapter_operand_value`), so a
 /// reported quotation body can be fed back to the adapter unchanged.
 fn operand_value_json(value: &Value, rendering: &Rendering<'_>) -> Json {
+    if !rendering.take(least_bytes(value)) {
+        return Json::Null;
+    }
     if let Some(literal) = boxed_literal_json(value, rendering) {
         return literal;
     }
@@ -298,6 +423,11 @@ fn consumed_json(consumed: &[bool]) -> Json {
 /// One instruction in the request grammar (`adapter_instruction`).
 fn instruction_json(instruction: &Instruction, rendering: &Rendering<'_>) -> Json {
     let op = |name: &str| (String::from("op"), Json::Str(String::from(name)));
+    let named = name_bytes(instruction);
+    // `{"op":"if"}`.
+    if !rendering.take(named.saturating_add(11)) {
+        return Json::Null;
+    }
     match (instruction.op, instruction.operand.as_ref()) {
         (Op::PushLiteral, Some(Operand::Literal(value))) => Json::Object(vec![
             op("push-literal"),
@@ -394,6 +524,10 @@ fn frame_slots_json(values: &[Value], consumed: &[bool], rendering: &Rendering<'
 /// One administrative frame with every field `target-spec.md` §4 requires of
 /// a residual configuration.
 fn frame_json(frame: &FrameTrace, rendering: &Rendering<'_>) -> Json {
+    // The names of the members and the digest are more than this.
+    if !rendering.take(frame.word.len().saturating_add(100)) {
+        return Json::Null;
+    }
     Json::Object(vec![
         (String::from("word"), Json::Str(frame.word.clone())),
         (String::from("pc"), Json::Int(frame.pc as i64)),
@@ -431,6 +565,10 @@ fn trace_json(trace: &[TraceEvent], rendering: &Rendering<'_>) -> Json {
             .iter()
             .enumerate()
             .map(|(index, event)| {
+                // The names of the members alone are more than this.
+                if !rendering.take(event.word.len().saturating_add(80)) {
+                    return Json::Null;
+                }
                 Json::Object(vec![
                     (String::from("index"), Json::Int(index as i64)),
                     (String::from("word"), Json::Str(event.word.clone())),
@@ -514,7 +652,8 @@ fn world_observation_json(world: Option<&WorldState>) -> Json {
 
 /// The `firth.observation.v1` members in their pinned order, followed by the
 /// VM-only extensions `frames`, `trap_subcode` and `verification` that the
-/// manifest declares for this adapter.
+/// manifest declares for this adapter. An answer without a trace has the number
+/// `live_frames` in place of `frames`.
 #[allow(clippy::too_many_arguments)]
 fn observation_json(
     request_id: &str,
@@ -524,7 +663,7 @@ fn observation_json(
     cost: Json,
     trap: Json,
     world: Json,
-    frames: Json,
+    frames: (&str, Json),
     trap_subcode: Json,
 ) -> Json {
     Json::Object(vec![
@@ -538,7 +677,7 @@ fn observation_json(
         (String::from("cost"), cost),
         (String::from("trap"), trap),
         (String::from("world_observation"), world),
-        (String::from("frames"), frames),
+        (String::from(frames.0), frames.1),
         (String::from("trap_subcode"), trap_subcode),
         (String::from("verification"), verification_json()),
     ])
@@ -547,7 +686,7 @@ fn observation_json(
 /// The response to a production request (`target-spec.md`, "Production
 /// executor"): no trace and no frames. `status` is `success`, `trap` (with
 /// the conformance executor's trap code and subcode, and the faulting
-/// instruction's `location` where the executor knows it) or `limit` (with
+/// instruction's `location`, where the executor knows it, and kernel charge) or `limit` (with
 /// the limit reached); `cost` carries the same `steps`, `total` and `kernel`
 /// counters as a conformance observation, and `verification` the same
 /// admission label.
@@ -557,6 +696,10 @@ fn production_json(
     world: Option<&WorldState>,
     rendering: &Rendering<'_>,
 ) -> Json {
+    let fault_cost = match &report.status {
+        ProductionStatus::Trap { .. } => Json::Int(report.fault_kernel as i64),
+        _ => Json::Null,
+    };
     let (status, trap, subcode, limit, location) = match &report.status {
         ProductionStatus::Complete => ("success", Json::Null, Json::Null, Json::Null, Json::Null),
         ProductionStatus::Trap { error, location } => (
@@ -605,6 +748,7 @@ fn production_json(
         (String::from("trap"), trap),
         (String::from("trap_subcode"), subcode),
         (String::from("location"), location),
+        (String::from("fault_kernel_cost"), fault_cost),
         (String::from("limit"), limit),
         (
             String::from("world_observation"),
@@ -615,21 +759,34 @@ fn production_json(
 }
 
 /// Runs one decoded request and renders its `firth.observation.v1` response,
-/// or, for a production request, the production response. A response with more
-/// than `MAX_RENDERED_DATA` bytes of data is refused.
+/// or, for a production request, the production response. `vm_run` refuses one
+/// of more than `MAX_RESPONSE_BYTES`; one that is larger by far is refused
+/// here, before it is built.
 pub fn run_vm_request(
     request: &VmRunRequest,
     registry: &PrimitiveRegistry,
 ) -> Result<Json, AdapterError> {
-    let rendering = Rendering::new(registry, &request.image.types);
+    run_vm_request_within(request, registry, MAX_RESPONSE_BYTES)
+}
+
+fn run_vm_request_within(
+    request: &VmRunRequest,
+    registry: &PrimitiveRegistry,
+    max_response_bytes: usize,
+) -> Result<Json, AdapterError> {
+    let rendering = Rendering::new(registry, &request.image.types, max_response_bytes);
     let response = respond(request, &rendering);
     if rendering.left.get().is_none() {
-        return Err(AdapterError::new(
-            "output-too-large",
-            "the values of the response are larger than it may be",
-        ));
+        return Err(too_large(max_response_bytes));
     }
     Ok(response)
+}
+
+fn too_large(max_response_bytes: usize) -> AdapterError {
+    AdapterError::new(
+        "output-too-large",
+        &alloc::format!("the response is larger than {max_response_bytes} bytes"),
+    )
 }
 
 fn respond(request: &VmRunRequest, rendering: &Rendering<'_>) -> Json {
@@ -652,6 +809,24 @@ fn respond(request: &VmRunRequest, rendering: &Rendering<'_>) -> Json {
         return production_json(&request.request_id, &report, world.as_ref(), rendering);
     }
     let outcome = match &mut host {
+        // Without a trace nothing is copied for it either, so the size of the
+        // values on the stack does not limit how many steps can be answered.
+        host if !request.traced => {
+            let (stack, host) = match host {
+                Some(host) => (vec![Value::World], Some(host as &mut dyn Host)),
+                None => (request.initial_stack.clone(), None),
+            };
+            conformance_diagnostic_entry(
+                &request.image,
+                &request.entry,
+                stack,
+                request.fuel,
+                registry,
+                None,
+                host,
+                0,
+            )
+        }
         Some(host) => execute_world(&request.image, &request.entry, request.fuel, registry, host),
         None => execute_diagnostic_entry(
             &request.image,
@@ -662,28 +837,64 @@ fn respond(request: &VmRunRequest, rendering: &Rendering<'_>) -> Json {
             None,
         ),
     };
+    let trace = match &outcome {
+        ExecutionOutcome::Complete(report) => &report.trace,
+        ExecutionOutcome::Trap(trap) => &trap.trace,
+    };
+    let traced = trace.iter().map(TraceEvent::copied_bytes);
+    if traced.fold(0, usize::saturating_add) > MAX_RESPONSE_BYTES {
+        rendering.left.set(None);
+        return Json::Null;
+    }
+    let trace = |events: &[TraceEvent]| {
+        if request.traced {
+            trace_json(events, rendering)
+        } else {
+            Json::Null
+        }
+    };
+    // Without a trace only how many frames there are, whose values can be many
+    // times the program's.
+    let frames = |frames: &[FrameTrace]| {
+        if request.traced {
+            ("frames", frames_json(frames, rendering))
+        } else {
+            ("live_frames", Json::Int(frames.len() as i64))
+        }
+    };
     let world = world_observation_json(host.map(ScriptedHost::into_state).as_ref());
     match outcome {
         ExecutionOutcome::Complete(report) => observation_json(
             &request.request_id,
             "success",
             stack_json(&report.stack, rendering),
-            trace_json(&report.trace, rendering),
+            trace(&report.trace),
             cost_json(report.cost.instructions, &report.cost),
             Json::Null,
             world,
-            frames_json(&report.frames, rendering),
+            frames(&report.frames),
             Json::Null,
         ),
         ExecutionOutcome::Trap(trap) => observation_json(
             &request.request_id,
             "trap",
-            stack_json(&trap.stack, rendering),
-            trace_json(&trap.trace, rendering),
+            // Where the run got to when its budget ended decides nothing, and it
+            // can hold a copy of a text for every frame.
+            if !request.traced
+                && matches!(
+                    trap.error,
+                    VmError::FuelExhausted | VmError::CallDepthExceeded
+                )
+            {
+                Json::Null
+            } else {
+                stack_json(&trap.stack, rendering)
+            },
+            trace(&trap.trace),
             cost_json(trap.cost.instructions, &trap.cost),
             Json::Str(String::from(trap.code)),
             world,
-            frames_json(&trap.frames, rendering),
+            frames(&trap.frames),
             Json::Str(String::from(trap.error.stable_subcode())),
         ),
     }
@@ -691,8 +902,39 @@ fn respond(request: &VmRunRequest, rendering: &Rendering<'_>) -> Json {
 
 /// The whole `firth.vm-run.v2` adapter: request bytes in, response bytes out.
 pub fn vm_run(input: &str) -> Result<String, AdapterError> {
-    let request = decode_vm_run_request(input)?;
-    Ok(render_json(&run_vm_request(&request, &default_registry())?))
+    vm_run_within(input, AdapterLimits::default())
+}
+
+/// The most bytes the adapter reads and answers with. The caller sets them
+/// (`firth-vm vm-run --max-request <n> --max-response <n>`), since only it knows
+/// what it asks for and what the machine can hold. A trace keeps
+/// `MAX_RESPONSE_BYTES`, whatever the caller gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdapterLimits {
+    pub max_request_bytes: usize,
+    pub max_response_bytes: usize,
+}
+
+impl Default for AdapterLimits {
+    fn default() -> Self {
+        Self {
+            max_request_bytes: MAX_INPUT_BYTES,
+            max_response_bytes: MAX_RESPONSE_BYTES,
+        }
+    }
+}
+
+fn vm_run_within(input: &str, limits: AdapterLimits) -> Result<String, AdapterError> {
+    let request = decode_vm_run_request_within(input, limits.max_request_bytes)?;
+    let response = render_json(&run_vm_request_within(
+        &request,
+        &default_registry(),
+        limits.max_response_bytes,
+    )?);
+    if response.len() > limits.max_response_bytes {
+        return Err(too_large(limits.max_response_bytes));
+    }
+    Ok(response)
 }
 
 /// The adapter on raw bytes: an input over `MAX_INPUT_BYTES` is refused as
@@ -700,7 +942,12 @@ pub fn vm_run(input: &str) -> Result<String, AdapterError> {
 /// caller's read bound is classified as oversize rather than as unreadable, and
 /// bytes that are not UTF-8 are not a JSON document.
 pub fn vm_run_bytes(input: &[u8]) -> Result<String, AdapterError> {
-    if input.len() > MAX_INPUT_BYTES {
+    vm_run_bytes_within(input, AdapterLimits::default())
+}
+
+/// `vm_run_bytes` with the caller's limits.
+pub fn vm_run_bytes_within(input: &[u8], limits: AdapterLimits) -> Result<String, AdapterError> {
+    if input.len() > limits.max_request_bytes {
         return Err(AdapterError::new(
             JsonError::TooLarge.stable_code(),
             "the request exceeds the input bound",
@@ -712,7 +959,7 @@ pub fn vm_run_bytes(input: &[u8]) -> Result<String, AdapterError> {
             "the request is not an accepted JSON document",
         )
     })?;
-    vm_run(input)
+    vm_run_within(input, limits)
 }
 
 /// Renders a refusal as the same `{"status":"error","error":...}` shape the

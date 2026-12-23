@@ -51,12 +51,12 @@ The VM's conformance answer, which `firth test` also reads, grows the same
 way in the other factor: each of its trace events (up to 4096) carries the
 whole stack and the frames, so it grows with events times (stack plus
 frames). For `sum` in `examples/programs/sequences.firth` over the numbers
-0 to 1999 (64,023 steps, 4096 events recorded) the conformance answer is
-97,255,640 bytes, over `firth`'s 64 MiB output limit, so that run cannot be a
-`firth test` case; the production executor's answer for it, which `firth
-run` now uses, is 527 bytes (measured 16 December 2026, release
-`firth-vm`). This bounds `firth test` until the conformance trace stops
-repeating the stack (or `firth test` stops needing it), which is VM work.
+0 to 1999 (34,013 steps, 4096 events recorded) the conformance answer with a
+trace is 49,435,113 bytes, near `firth`'s 64 MiB output limit; the production
+executor's answer for it is 552 bytes (measured 23 December 2026, release
+`firth-vm`). Plain `firth test` asks for no trace (`dec.firth-test-executors`),
+so this bounds only `firth test --trace`, until the conformance trace stops
+repeating the stack, which is VM work.
 
 To close: a reference answer's size is linear in the run's length, not in
 length times the size of the residual program or of the stack. That needs

@@ -39,8 +39,7 @@ diagnostic as text with the fields `readable` shows (code, word, location
 with the source line and a caret, message, expected, actual, hint), wherever
 the diagnostic has them, tested in `src/agent/FirthCliTest.lean`. Not every
 refusal has them all: a compiler refusal has no location or hint
-(`todo.compile-error-location`), and `firth.elaboration.unsupported-literal` has
-no message (`todo.unsupported-literal-message`). Still open: `eval/s7/harness.py`
+(`todo.compile-error-location`). Still open: `eval/s7/harness.py`
 does not use it yet; it still calls `firth_run.py` and rebuilds the view
 itself. Moving the eval is a change to the S7 protocol's inputs, so it is
 left to its own PR.

@@ -173,7 +173,7 @@ def parseResponse (label requestId : String) (output : String) : IO Json := do
   if !(json matches .obj _) then toolError s!"{label}: response is not an object"
   if member json "request_id" != some (.str requestId) then
     toolError s!"{label}: response does not echo the request id"
-  pure json
+  pure (Firth.Agent.shareBytes json)
 
 private def runAdapter (label requestId : String) (result : Except String String) : IO Json :=
   match result with
@@ -223,6 +223,57 @@ def sourceWords (elaboration : Json) : List String × List String :=
   let generic := genericWords elaboration
   ((wordNames elaboration).filter fun name =>
     !(name.contains '[' && generic.contains (Firth.Elaborator.StackEffect.sourceWordOf name)), generic)
+
+/-- A name that a file of a program declares: its name in the dictionary, what
+it is (`NameKind`), and the file. -/
+structure Declared where
+  key : String
+  kind : String
+  path : String
+  deriving BEq, Inhabited
+
+/-- The files of an accepted elaboration in load order, the root last, each
+with every name it declares. -/
+private def declaredByFile (elaboration : Json) : List (String × List Declared) :=
+  (((member elaboration "sources").bind asArray?).getD []).filterMap fun file => do
+    let path ← (member file "source_path").bind asStr?
+    pure (path, (((member file "names").bind asArray?).getD []).filterMap fun name => do
+      pure { key := ← (member name "name").bind asStr?, kind := ← (member name "kind").bind asStr?, path })
+
+/-- `text` with the private names in it as a person reads them (`showNames`):
+those of the root file as it writes them, and others with their file. So has a
+type of another file where the root has one of the same name. -/
+def shown (elaboration : Json) (text : String) : String :=
+  let files := declaredByFile elaboration
+  -- A type that a file the root cannot see exports, where the root has one of
+  -- that name too: the root's has `programMark`.
+  let types := files.flatMap fun (_, names) => names.filter fun name => ["record", "variant"].contains name.kind
+  let twice := types.filter fun type => types.any (·.key == type.key ++ programMark)
+  showNames ((files.getLast?.map (·.1)).getD "") (files.map (·.1))
+    (twice.foldl (fun text type => nameWithFile type.key type.path text) text)
+
+/-- What a person calls `name`: the root file's own of that name, as the file
+writes it, or else the one that another file exports. So where the root keeps a
+name to itself that a file it cannot see exports too, it is the root's, whatever
+that is. Whether it can be an entry is asked after (`entryWord`): a name of the
+root that cannot is not another file's. -/
+def named (elaboration : Json) (name : String) : Option Declared :=
+  if isPrivateName name then none else
+  let files := (declaredByFile elaboration).map (·.2)
+  ((files.getLast?.getD []).find? (writtenName ·.key == name)).orElse fun _ =>
+    files.flatten.find? (·.key == name)
+
+/-- The declaration of a word of the dictionary: for an instance, of the generic
+word it is one of. -/
+def declaredWord (elaboration : Json) (key : String) : Option Declared :=
+  let word := Firth.Elaborator.StackEffect.sourceWordOf key
+  (declaredByFile elaboration).findSome? (·.2.find? (·.key == word))
+
+/-- The imported file that keeps to itself a word it calls `name`. -/
+def keptIn (elaboration : Json) (name : String) : Option String :=
+  ((declaredByFile elaboration).dropLast.flatMap (·.2)).findSome? fun declared =>
+    if ["word", "generic"].contains declared.kind && declared.key != name && writtenName declared.key == name
+    then some declared.path else none
 
 /-- Port of `checked_dictionary`: every checked word with its markers and
 body, as the reference interpreter's `dictionary` member. -/
@@ -291,11 +342,12 @@ private def useValues : String :=
     "from 0 to 255, null, or arrays of values of one of those types or of arrays"
 
 /-- Whether a value a person wrote holds an object that is not the bytes of a
-text. Only a value of a declared type does. -/
+text. Only a value of a declared type does, and one with the field `bytes` may
+look like a text. -/
 private partial def holdsNode : Json → Bool
   | .arr items => items.any holdsNode
   | .obj members => match members.toList with
-      | [("bytes", .arr _)] => false
+      | [("bytes", .arr items)] => !items.all fun item => (item.getNat?.toOption.any (· < 256))
       | _ => true
   | _ => false
 
@@ -432,11 +484,29 @@ def programType (elaboration : Json) (entry : String) : Except String ProgramTyp
   else if input == [worldItem] && output == [worldItem, base "Int"] then .ok .withStatus
   else .error s!"`{entry}` takes a World but is not a program, which has the type `( World^linear -- World^linear )` or, to return an exit status, `( World^linear -- World^linear Int )`"
 
+/-- How a program file starts (`target-spec.md`, "Program file"). No source
+does: a word that is neither a definition nor an `import` is refused. -/
+def programFileStart : String := "firth program "
+
+/-- A program file, as `firth build` writes it: two lines of text, the form's
+version and the entry's name in the image, and then the image. -/
+def programFile (entry : String) (image : ByteArray) : ByteArray :=
+  s!"{programFileStart}1\n{entry}\n".toUTF8 ++ image
+
+/-- The compiled entry's name in the image, and the image. -/
+def programImage (compiled : Json) : IO (String × ByteArray) := do
+  let program := (member compiled "target_program").getD .null
+  let image ← match Firth.Compiler.TargetRun.programImage program with
+    | .ok image => pure image
+    | .error error => toolError s!"the compiled program cannot be written as an image: {error}"
+  let some entry := (member program "entry").bind asStr? | toolError "compile: malformed target program"
+  pure (entry, image)
+
 /-- The shell script that runs a program: `$1` is the temporary directory,
-which holds the image and a FIFO, `$2` the VM and the rest the VM's
-arguments. The image is opened and the directory removed before the VM starts,
+which holds the image (unless the VM opens a file of the user's), the program's arguments and a FIFO, `$2` the VM and the rest the VM's
+arguments. The two files are opened and the directory removed before the VM starts,
 so nothing is left behind however the run ends. The VM then takes the shell's
-place, with `firth`'s own standard input, output and error. 125 says the image
+place, with `firth`'s own standard input, output and error. 125 says a file
 could not be opened, and 124 that the VM has no `exec` command (without
 arguments, `exec` is a usage error, 64; a VM older than the command gives 2,
 which a program could return). A program's own status is at most 63.
@@ -456,35 +526,61 @@ a failed `exec` from ending the shell with status 2.) -/
 def programScript : String :=
   "if ! (: 4>&1) 2>/dev/null; then\n" ++
   "  mkfifo -- \"$1/closed\" && command exec 4<>\"$1/closed\" 1>\"$1/closed\" 4>&- || exit 125\nfi\n" ++
-  "command exec 3<\"$1/image\" 4<>\"$1/alive\" 5<\"$1/alive\" 4>&- || exit 125\n" ++
+  "if [ -e \"$1/image\" ]; then command exec 3<\"$1/image\" || exit 125; else exec 3<&-; fi\n" ++
+  "command exec 6<\"$1/args\" 4<>\"$1/alive\" 5<\"$1/alive\" 4>&- || exit 125\n" ++
   "rm -rf -- \"$1\"\nvm=$2\nshift 2\n" ++
-  "\"$vm\" exec </dev/null >/dev/null 2>&1 3<&- 5<&-\n" ++
+  "\"$vm\" exec </dev/null >/dev/null 2>&1 3<&- 5<&- 6<&-\n" ++
   "case $? in 64) ;; 126|127) exit 126 ;; *) exit 124 ;; esac\n" ++
-  "{ trap '' HUP INT QUIT TERM; read _ <&5 || kill -KILL $$; } </dev/null >/dev/null 2>&1 3<&- &\n" ++
+  "{ trap '' HUP INT QUIT TERM; read _ <&5 || kill -KILL $$; } </dev/null >/dev/null 2>&1 3<&- 6<&- &\n" ++
   "exec \"$vm\" \"$@\" 5<&-\n"
 
-/-- Runs a compiled program with `firth-vm exec` on the process's own streams
+/-- The exact bytes of a program's arguments. Lean decodes the command line
+and puts U+FFFD for what is not UTF-8, so an argument with that character may
+not be what was given. `commandLine` is then asked for the bytes the system
+holds: the whole command line, each argument with a zero byte after it. They
+are used only if they are the same arguments, `--` before them included.
+Without them such an argument is refused, never passed on altered. -/
+def argumentBytes (commandLine : IO ByteArray) (args : List String) :
+    IO (Except String (List ByteArray)) := do
+  if !args.any (·.contains '\uFFFD') then return .ok (args.map (·.toUTF8))
+  let whole ← try commandLine catch _ => pure .empty
+  let (ended, last) := whole.foldl (init := ((#[] : Array ByteArray), ByteArray.empty))
+    fun (ended, current) byte => if byte == 0 then (ended.push current, .empty) else (ended, current.push byte)
+  let given := ended.toList.drop (ended.size - (args.length + 1))
+  let same (bytes : ByteArray) (shown : String) : Bool := match String.fromUTF8? bytes with
+    | some text => text == shown
+    | none => shown.contains '\uFFFD'
+  match given with
+  | dashes :: given =>
+      if last.isEmpty && dashes.toList == "--".toUTF8.toList && given.length == args.length
+          && (given.zip args).all fun (bytes, shown) => same bytes shown then
+        return .ok given
+  | [] => pure ()
+  return .error "an argument after `--` is not UTF-8, or holds U+FFFD, and this system does not show `firth` its exact bytes (they are read from /proc/self/cmdline)"
+
+/-- Runs `firth-vm exec` on an image, or on the program file at a path, on the process's own streams
 and returns its exit status. Nothing limits it but `--fuel`: a program may
 wait for its input as long as it likes. If `firth` is killed, the VM is too.
+The program's arguments go through a file, since Lean starts a process with
+strings, and an argument is any bytes (`argumentBytes`).
 `rebuild` says how to build a VM that fits this compiler. -/
-def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List String)
-    (rebuild : String) : IO UInt32 := do
-  let program := (member compiled "target_program").getD .null
-  let image ← match Firth.Compiler.TargetRun.programImage program with
-    | .ok image => pure image
-    | .error error => toolError s!"the compiled program cannot be written as an image: {error}"
-  let some entry := (member program "entry").bind asStr? | toolError "compile: malformed target program"
+private def execProgram (vm : String) (program : String ⊕ (String × ByteArray)) (fuel : Option Nat)
+    (args : List ByteArray) (rebuild : String) : IO UInt32 := do
+  let given := match program with
+    | .inl path => #[path]
+    | .inr (entry, _) => #["/dev/fd/3", "--entry", entry]
   let dir ← makeTempDir
   let (alive, child) ← try
-      IO.FS.writeBinFile (dir / "image") image
+      if let .inr (_, image) := program then IO.FS.writeBinFile (dir / "image") image
+      IO.FS.writeBinFile (dir / "args") (args.foldl (fun file arg => (file ++ arg).push 0) .empty)
       let made ← IO.Process.output { cmd := "mkfifo", args := #["--", (dir / "alive").toString] }
       if made.exitCode != 0 then throw <| IO.userError s!"mkfifo: {made.stderr.trimAscii}"
       -- Open for reading too, so that this waits for nobody. The VM does not
       -- inherit it: Lean opens files close-on-exec.
       let alive ← IO.FS.Handle.mk (dir / "alive") .readWrite
       let child ← IO.Process.spawn { cmd := "/bin/sh", args :=
-        #["-c", programScript, "firth-vm", dir.toString, vm, "exec", "/dev/fd/3", "--entry", entry] ++
-          (match fuel with | some n => #["--fuel", toString n] | none => #[]) ++ #["--"] ++ args.toArray }
+        #["-c", programScript, "firth-vm", dir.toString, vm, "exec"] ++ given ++
+          (match fuel with | some n => #["--fuel", toString n] | none => #[]) ++ #["--args-file", "/dev/fd/6"] }
       pure (alive, child)
     catch error =>
       try IO.FS.removeDirAll dir catch _ => pure ()
@@ -495,28 +591,44 @@ def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List 
     alive.flush
   catch _ => pure ()
   match status with
-  -- `firth` has already checked what these two report, so they mean that this
-  -- VM does not fit this compiler. The VM has said what it refused.
-  | 64 | 65 => toolError s!"firth-vm ({vm}) refused the image `firth` made for it; it may be an older build. Build it with {rebuild}"
   | 124 => toolError s!"firth-vm ({vm}) cannot run programs: it has no `exec` command, so it is an older build or not a firth-vm. Build it with {rebuild}"
   | 125 =>
       try IO.FS.removeDirAll dir catch _ => pure ()
       toolError "firth-vm: the image could not be opened"
   | 126 | 127 => toolError s!"firth-vm: {vm} could not be started"
   -- What Lean's child process exits with when it cannot start the shell, as
-  -- when the arguments and the environment are too long together.
+  -- when the environment is too long.
   | 255 =>
       try IO.FS.removeDirAll dir catch _ => pure ()
-      toolError "firth-vm: /bin/sh could not be started to run the program; its arguments may be too long"
+      toolError "firth-vm: /bin/sh could not be started to run the program"
   | _ => pure status
 
-/-- The largest request the VM reads (`MAX_INPUT_BYTES`). -/
-def maxRequestBytes : Nat := 1024 * 1024
+/-- Runs a compiled program. -/
+def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List ByteArray)
+    (rebuild : String) : IO UInt32 := do
+  let status ← execProgram vm (.inr (← programImage compiled)) fuel args rebuild
+  -- `firth` has already checked what these two report, so they mean that this
+  -- VM does not fit this compiler. The VM has said what it refused.
+  if status == 64 || status == 65 then
+    toolError s!"firth-vm ({vm}) refused the image `firth` made for it; it may be an older build. Build it with {rebuild}"
+  pure status
 
-/-- The `firth.vm-run.v2` request, which the target semantics also takes. -/
+/-- Runs the program file at `path`, which the VM reads itself, so that what it
+says names the file. `none` when it refused the file, and has said why. -/
+def runBuilt (vm path : String) (fuel : Option Nat) (args : List ByteArray) (rebuild : String) :
+    IO (Option UInt32) := do
+  let status ← execProgram vm (.inl path) fuel args rebuild
+  pure (if status == 64 || status == 65 then none else some status)
+
+/-- A frame or stack limit that no run reaches: a step enters at most one frame
+and a case has at most 1,000,000,000 steps (`Cases.maxCaseFuel`). -/
+def unlimited : Nat := 2 ^ 53
+
+/-- The `firth.vm-run.v2` request for the conformance executor, which the target
+semantics also takes. Without `trace` the answer has none. -/
 def vmRequest (compiled : Json) (stack : List Json) (fuel : Nat) (requestId : String)
-    (world : Option Json := none) : String :=
-  (Json.mkObj ((world.map (("world", ·))).toList ++ [("request_id", .str requestId),
+    (world : Option Json := none) (trace : Bool := true) : String :=
+  (Json.mkObj ((world.map (("world", ·))).toList ++ (if trace then [] else [("trace", .bool false)]) ++ [("request_id", .str requestId),
     ("target_program", (member compiled "target_program").getD .null),
     ("initial_stack", .arr stack.toArray),
     ("image", Json.mkObj [("image_version", (imageFormatVersion : Json)),
@@ -526,21 +638,24 @@ def vmRequest (compiled : Json) (stack : List Json) (fuel : Nat) (requestId : St
 /-- The `vm-run` request for the VM's production executor
 (`target-spec.md`, "Production executor"), which `firth run` uses: no trace
 and no frames, so its answer does not grow with the number of steps. `steps` is its step
-limit; the request carries no `fuel`. -/
-def vmProductionRequest (compiled : Json) (stack : List Json) (steps : Nat) (requestId : String) :
-    String :=
-  (Json.mkObj [("request_id", .str requestId), ("executor", .str "production"),
+limit; the request carries no `fuel`. `depth` limits its frames and stack values
+in place of the VM's defaults, 2^20 and 2^22. -/
+def vmProductionRequest (compiled : Json) (stack : List Json) (steps : Nat) (requestId : String)
+    (world : Option Json := none) (depth : Option Nat := none) : String :=
+  (Json.mkObj ((world.map (("world", ·))).toList ++ [("request_id", .str requestId), ("executor", .str "production"),
     ("target_program", (member compiled "target_program").getD .null),
     ("initial_stack", .arr stack.toArray),
     ("image", Json.mkObj [("image_version", (imageFormatVersion : Json)),
       ("gamma_version", (targetGammaVersion : Json))]),
     ("gamma_version", .str gammaVersion),
-    ("limits", Json.mkObj [("steps", (steps : Json))])]).compress
+    ("limits", Json.mkObj ([("steps", (steps : Json))] ++ match depth with
+      | none => []
+      | some depth => [("frames", (depth : Json)), ("stack", (depth : Json))]))])).compress
 
 /-- The members of a production response, as the spec lists them. -/
 def productionMembers : List String :=
   ["request_id", "executor", "status", "stack", "cost", "trap", "trap_subcode", "location",
-    "limit", "world_observation", "verification"]
+    "fault_kernel_cost", "limit", "world_observation", "verification"]
 
 /-- Checks a production response's shape before `run` uses it: exactly the
 spec's members, `executor` `production`, a `stack` array, a `cost` with
@@ -549,7 +664,8 @@ that go with it. `success`: `trap`, `trap_subcode`, `limit` and `location`
 null. `trap`: a fault name in `trap`, `limit` null, and `location` null or
 the faulting instruction's `word`, `pc` and `image_version`. `limit`: one of
 `step-limit`, `frame-limit`, `stack-limit` in `limit`, and `trap`,
-`trap_subcode` and `location` null. `verification` must be an object whose
+`trap_subcode` and `location` null. `fault_kernel_cost` is a part of the kernel
+cost for a trap, and null otherwise. `verification` must be an object whose
 `schema` is `firth.vm-verification.v1`; it is the VM's own statement of its
 admission check, not authenticated evidence. -/
 def expectProduction (observation : Json) : IO Unit := do
@@ -575,6 +691,11 @@ def expectProduction (observation : Json) : IO Unit := do
   if !(hasExactly cost ["steps", "total", "kernel"] && ["steps", "total", "kernel"].all (counted cost)) then
     toolError s!"{label}: `cost` must hold non-negative integers `steps`, `total` and `kernel`"
   let isNull (key : String) : Bool := member observation key == some .null
+  let fault := (member observation "fault_kernel_cost").bind asInt?
+  let kernel := ((member cost "kernel").bind asInt?).getD 0
+  if !(if member observation "status" == some (.str "trap") then fault.any (fun n => 0 ≤ n && n ≤ kernel)
+      else isNull "fault_kernel_cost") then
+    toolError s!"{label}: `fault_kernel_cost` must be a part of the kernel cost for a trap, and null otherwise"
   match member observation "status" with
   | some (.str "success") =>
       if !(["trap", "trap_subcode", "limit", "location"].all isNull) then
@@ -615,12 +736,58 @@ def readAtMost (path : System.FilePath) (limit : Nat) : IO ByteArray := do
 def vmTimeoutMs : Nat := 60000
 
 /-- The most bytes taken from the VM's standard output, and from its standard
-error. A larger answer or error output is a tool failure. -/
-def vmOutputLimit : Nat := 64 * 1024 * 1024
+error, unless the caller gives another limit. A larger answer or error output is
+a tool failure. -/
+def vmOutputLimit : Nat := Firth.Agent.maxResponseBytes
+
+/-- The bytes a `/proc/meminfo` text says are available. -/
+def meminfoAvailable (text : String) : Option Nat := do
+  let line ← (text.splitOn "\n").find? (·.startsWith "MemAvailable:")
+  let digits := (line.drop "MemAvailable:".length).trimAscii.toString.takeWhile Char.isDigit
+  (· * 1024) <$> digits.toString.toNat?
+
+/-- The bytes a control group (version 2) still allows, from the texts of its
+`memory.max`, `memory.current` and `memory.stat`. The kernel takes back the
+files it caches, so they count as free. `none` for a group without a limit. -/
+def groupAvailable (max current stat : String) : Option Nat := do
+  let max ← max.trimAscii.toString.toNat?
+  let current ← current.trimAscii.toString.toNat?
+  let cached := ((stat.splitOn "\n").findSome? fun line =>
+    match line.splitOn " " with
+    | ["inactive_file", bytes] => bytes.toNat?
+    | _ => none).getD 0
+  pure (max - (current - cached))
+
+/-- The memory a process started now can have: the least of what the machine and
+each control group (version 2) around this process have left. `none` where the
+system does not say, as on macOS. -/
+def availableMemory : IO (Option Nat) := do
+  let read (path : System.FilePath) : IO (Option String) := do
+    try pure (some (← IO.FS.readFile path)) catch _ => pure none
+  let mut left := (← read "/proc/meminfo").bind meminfoAvailable
+  let group := (((← read "/proc/self/cgroup").getD "").splitOn "\n").find? (·.startsWith "0::/")
+  let mut parts := ((group.getD "").drop "0::/".length).toString.splitOn "/"
+  repeat
+    let dir := parts.foldl (init := System.FilePath.mk "/sys/fs/cgroup") fun dir part =>
+      if part.isEmpty then dir else dir / part
+    if let some max ← read (dir / "memory.max") then
+      let allowed := groupAvailable max ((← read (dir / "memory.current")).getD "0")
+        ((← read (dir / "memory.stat")).getD "")
+      left := match left, allowed with
+        | some a, some b => some (min a b)
+        | a, b => a <|> b
+    if parts.isEmpty then break
+    parts := parts.dropLast
+  pure left
+
+def mebibytes (bytes : Nat) : String := s!"{bytes / (1024 * 1024)} MiB"
 
 /-- The shell script that runs the VM: `$1` is the VM, `$2` to `$4` are the
 request, answer and error files, `$5` the prefix of the status file's name and
-`$6` their directory. The VM reads and writes files, not pipes, so nothing the
+`$6` their directory. `$7` is the most memory the VM may have, in KiB, or
+empty: past it an allocation fails, so the VM ends itself, mostly with a message,
+where the system would have killed it, or something else. `$8` and `$9` are
+the limits of `vm-run`. The VM reads and writes files, not pipes, so nothing the
 VM leaves behind can hold up `firth`. The VM's exit status is recorded in the
 name of an empty file, `$5.<status>`, so `firth` learns it by listing the
 directory without opening anything a process in the group could have
@@ -633,7 +800,8 @@ keeps its id until `firth` kills it. -/
 def vmScript : String :=
   "exec 3<&0\n" ++
   "{ read _ <&3; rm -rf -- \"$6\"; kill -KILL 0; } &\n" ++
-  "\"$1\" vm-run <\"$2\" >\"$3\" 2>\"$4\" 3<&-\n" ++
+  "(if [ -n \"$7\" ] && (ulimit -v \"$7\") 2>/dev/null; then ulimit -v \"$7\"; fi\n" ++
+  "exec \"$1\" vm-run --max-request \"$8\" --max-response \"$9\") <\"$2\" >\"$3\" 2>\"$4\" 3<&-\n" ++
   ": >\"$5.$?\"\nread _ || :\n"
 
 /-- Whether the file at `path` is missing, a regular file, or something else
@@ -659,7 +827,10 @@ whose leader is that shell, with its request, answer and error in files in a
 fresh temporary directory (`makeTempDir`). `firth` starts no thread for it
 and reads no pipe from it, so its own exit never waits on the VM or on
 anything the VM started. `firth` checks the files every 5 ms.
-One deadline (`timeoutMs`, from the start) covers the VM's run. The process
+One deadline (`timeoutMs`, from the start; `none` for no deadline) covers the VM's
+run. The VM reads the request whole, whatever its size: it gets the memory the
+machine has to spare when it starts (`availableMemory`), and a run that needs more
+is a tool failure that says so. The process
 group is killed when the VM exits, on the deadline, and once its answer or
 its error output passes `outputLimit` bytes; the shell, which leads the
 group, is reaped only after that, so the group's id cannot be reused before
@@ -679,11 +850,14 @@ interrupted while the VM runs, the watcher removes the directory and kills
 the group; interrupted just before the VM starts or just after the group is
 killed, it leaves the directory behind, since `firth` installs no signal
 handler. -/
-def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeoutMs)
-    (outputLimit : Nat := vmOutputLimit) : IO Json := do
-  -- The compiler bounds the image alone, since it does not know the stack.
-  if request.utf8ByteSize > maxRequestBytes then
-    toolError s!"firth-vm reads at most {maxRequestBytes} bytes, and the request takes {request.utf8ByteSize}; it holds the program and its starting stack"
+def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := some vmTimeoutMs)
+    (outputLimit : Nat := vmOutputLimit) (memory : Option Nat := none) : IO Json := do
+  let memory ← match memory with
+    | some memory => pure (some memory)
+    | none => availableMemory
+  let outOfMemory : String := match memory with
+    | some memory => s!"firth-vm ran out of memory: {mebibytes memory} was free when it started, and its request takes {request.utf8ByteSize} bytes"
+    | none => "firth-vm ran out of memory"
   let dir ← makeTempDir
   try
     let input := dir / "request.json"
@@ -695,7 +869,8 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeo
     let config : IO.Process.SpawnArgs :=
       { cmd := "/bin/sh",
         args := #["-c", vmScript, "firth-vm", vm, input.toString, answer.toString, errors.toString,
-          status.toString, dir.toString],
+          status.toString, dir.toString, (memory.map fun memory => toString (memory / 1024)).getD "",
+          toString request.utf8ByteSize, toString outputLimit],
         stdin := .piped, stdout := .null, stderr := .null, setsid := true }
     let started ← IO.monoMsNow
     let child ← try IO.Process.spawn config
@@ -736,9 +911,10 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeo
       if let some code := ended then
         try child.kill catch _ => pure ()
         toolError s!"firth-vm: the shell running the VM ended (status {code}) before the VM's status was recorded"
-      if (← IO.monoMsNow) - started ≥ timeoutMs then
-        stop
-        toolError s!"firth-vm: no answer within {timeoutMs / 1000} s; the VM was stopped"
+      if let some timeoutMs := timeoutMs then
+        if (← IO.monoMsNow) - started ≥ timeoutMs then
+          stop
+          toolError s!"firth-vm: no answer within {timeoutMs / 1000} s; the VM was stopped"
       IO.sleep 5
     let code := code?.getD 0
     -- Read through a handle and bounded, so memory stays bounded even if a
@@ -767,30 +943,43 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Nat := vmTimeo
       let said := ((if errorText.trimAscii.isEmpty then output else errorText).splitOn "\n").filter
         fun line => !line.trimAscii.isEmpty && !line.startsWith "note: "
       let detail := (said.getLast?.getD "").trimAscii.toString
-      toolError s!"firth-vm: exit {code}: {detail}"
-    parseResponse "vm-run" requestId output
+      -- What Rust says when an allocation fails, and `vm-run` of its request.
+      if detail.startsWith "memory allocation of " then toolError outOfMemory
+      -- Below a few MiB the system may not load the VM (126, 127) or may kill it for
+      -- want of a larger native stack (128 and the signal), and nobody says why. The
+      -- cause can be another, so the message names the limit and concludes nothing.
+      let limited := if code < 126 then "" else (memory.map fun memory =>
+        s!"; its memory was limited to {mebibytes memory}, what was free when it started").getD ""
+      toolError s!"firth-vm: exit {code}: {detail}{limited}"
+    let observation ← parseResponse "vm-run" requestId output
+    -- An allocation that failed without ending the process: of a value, or of
+    -- what a primitive of the `World` reads or writes. Nothing else gives these.
+    if [some (.str "allocation-failure"), some (.str "allocation")].contains (member observation "trap_subcode") then
+      toolError outOfMemory
+    pure observation
   finally
     try IO.FS.removeDirAll dir catch _ => pure ()
 
 /-- Runs the Lean target semantics on the request the VM ran. -/
-def runTarget (request requestId : String) : IO Json :=
-  runAdapter "target-run" requestId (Firth.Compiler.TargetRun.runRequest request)
+def runTarget (request requestId : String) (outputLimit : Nat := vmOutputLimit) : IO Json :=
+  runAdapter "target-run" requestId (Firth.Compiler.TargetRun.runRequest request outputLimit)
 
 /-- Runs the reference interpreter on the entry word's checked body. It takes
 the `world` on its starting stack, and shows its state on the final one; the
 answer returned here has the marker there, as the other executors' do, since
 the state is in `world_observation` too. -/
 def runReference (dictionary : Json) (entry : String) (stack : List Json) (fuel : Nat)
-    (requestId : String) (world : Option Json := none) (decls : Interpreter.Decls := []) :
-    IO Json := do
+    (requestId : String) (world : Option Json := none) (decls : Interpreter.Decls := [])
+    (trace : Bool := true) (outputLimit : Nat := vmOutputLimit) : IO Json := do
   let marker := Json.mkObj [("kind", .str "world")]
   let stack := (world.map (marker.setObjVal! "state" ·)).toList ++ stack
   let some word := member dictionary entry | toolError s!"entry: unknown checked word {entry}"
   let kernel := word.setObjVal! "gamma_version" (.str gammaVersion)
-  let request := Json.mkObj (Firth.Agent.typesMember decls ++ [("request_id", .str requestId), ("checked_kernel", kernel),
+  let request := Json.mkObj (Firth.Agent.typesMember decls ++
+    (if trace then [] else [("trace", .bool false)]) ++ [("request_id", .str requestId), ("checked_kernel", kernel),
     ("initial_stack", .arr stack.toArray), ("dictionary", dictionary),
     ("gamma_version", .str gammaVersion), ("fuel", (fuel : Json))])
-  let observation ← runAdapter "reference-run" requestId (Firth.ReferenceRun.runRequest request.compress)
+  let observation ← runAdapter "reference-run" requestId (Firth.ReferenceRun.runRequest request.compress outputLimit)
   match (member observation "stack").bind asArray? with
   | some items =>
       pure (observation.setObjVal! "stack" (.arr (items.map fun item =>
@@ -798,22 +987,159 @@ def runReference (dictionary : Json) (entry : String) (stack : List Json) (fuel 
         then marker else item).toArray))
   | none => pure observation
 
+/-- Whether a path names a program file. Only a regular file is looked into, so
+that nothing is taken from a pipe. -/
+def isProgramFile (path : System.FilePath) : IO Bool := do
+  try
+    if (← path.metadata).type != .file then return false
+    let start := programFileStart.toUTF8
+    return (← readAtMost path start.size).toList == start.toList
+  catch _ => return false
+
+/-- Whether a path names a file that `firth build` wrote, of this version or
+another, and so one that a build may replace: the two lines of the header, and
+then an image, which starts with the number of its format. That number is a
+control character no text has there, so a text whose first line only looks like
+a header is not taken for one. -/
+def isBuiltFile (path : System.FilePath) : IO Bool := do
+  if !(← isProgramFile path) then return false
+  try
+    let bytes ← readAtMost path (Firth.Compiler.Target.maxImageBytes + 64)
+    let line (from' : Nat) : Nat := Id.run do
+      let mut at' := from'
+      while at' < bytes.size && bytes.get! at' != 10 do at' := at' + 1
+      return at'
+    let version := programFileStart.utf8ByteSize
+    let first := line version
+    let second := line (first + 1)
+    let digits := (bytes.extract version first).toList
+    return !digits.isEmpty && digits.all (fun byte => 48 ≤ byte && byte ≤ 57) && first + 1 < second &&
+      second + 1 < bytes.size && 1 ≤ bytes.get! (second + 1) && bytes.get! (second + 1) ≤ 8
+  catch _ => return false
+
+/-- What is at the path a build writes to. -/
+inductive Output where
+  | absent
+  /-- A built program, by its real path, which a link may lead to. -/
+  | built (target : System.FilePath)
+  | other
+  deriving BEq
+
+/-- Looks at an output path. A link that leads nowhere is something there, and
+no built program. A path that cannot be looked at is `absent`: writing to it
+then says why. -/
+def outputAt (path : System.FilePath) : IO Output := do
+  if let .error _ ← path.symlinkMetadata.toBaseIO then return .absent
+  if ← isBuiltFile path then return .built (← IO.FS.realPath path) else return .other
+
+/-- Makes the file that is to replace the one at `old`, with `firth-vm
+write-replacement`: Lean can neither read a file's permissions nor set those of
+an open file. Returns what the VM said, which is empty unless the new file has
+fewer permissions than the old one. `rebuild` says how to build a VM that has
+the command. -/
+def writeReplacement (vm rebuild : String) (path old : System.FilePath) (bytes : ByteArray) : IO String := do
+  let child ← IO.Process.spawn { cmd := vm, args := #["write-replacement", path.toString, old.toString],
+                                 stdin := .piped, stdout := .null, stderr := .piped }
+  let (sent, child) ← do
+    -- The end of this block closes the input. If the VM has ended the write
+    -- fails, and the VM has said why.
+    let (input, child) ← child.takeStdin
+    let sent ← (do input.write bytes; input.flush : IO Unit).toBaseIO
+    pure (sent, child)
+  let said ← child.stderr.readToEnd
+  match ← child.wait with
+  | 0 =>
+      if let .error error := sent then throw error
+      return said.trimAscii.toString
+  | 2 => throw <| IO.userError s!"firth-vm ({vm}) has no `write-replacement` command, so it is an older build or not a firth-vm. Build it with {rebuild}"
+  | _ => throw <| IO.userError s!"firth-vm: {said.trimAscii}"
+
+/-- Writes a whole program file at `path`, or leaves what is there: the bytes go
+to a new file in the same directory, which then takes its name. `found` is what
+was there when the build started.
+
+If nothing was, the name is made as a hard link, which fails if there is
+anything by now, a link that leads nowhere included. (A file system without
+hard links gets a last look and a rename.) If a built program was, it is looked
+at again just before the rename, by the same path, and `replacement` makes the
+new file, with permissions that let nobody do more than before. A built program
+that another build put there meanwhile is replaced too: the later build wins.
+Only between that look and the rename can another process's file be lost.
+Returns what `replacement` said. -/
+def writeProgramFile (path : System.FilePath) (found : Output) (bytes : ByteArray)
+    (replacement : System.FilePath → System.FilePath → ByteArray → IO String) : IO String := do
+  let changed {α : Type} : IO α := throw <| IO.userError "what is there changed during the build, so it is left as it is"
+  let target := match found with
+    | .built target => target
+    | _ => path
+  let dir : System.FilePath := match target.parent with
+    | some dir => if dir.toString.isEmpty then "." else dir
+    | none => "."
+  let part := dir / s!".firth-build-{← IO.Process.getPID}-{← IO.monoNanosNow}.tmp"
+  try
+    match found with
+    | .other => changed
+    | .absent =>
+        let write : IO Unit := do
+          let file ← IO.FS.Handle.mk part .writeNew
+          file.write bytes
+          file.flush
+        write
+        match ← (IO.FS.hardLink part path).toBaseIO with
+        | .ok () => IO.FS.removeFile part; return ""
+        | .error (.alreadyExists ..) => changed
+        | .error _ =>
+            if (← outputAt path) != .absent then changed
+            IO.FS.rename part path
+            return ""
+    | .built _ =>
+        let said ← replacement part target bytes
+        if (← outputAt path) != found then changed
+        IO.FS.rename part target
+        return said
+  catch error =>
+    try IO.FS.removeFile part catch _ => pure ()
+    throw error
+
+/-- The form of a world observation. What it holds is for the comparison. -/
+private def expectStates (label : String) (world : Json) : IO Unit := do
+  if !(hasExactly world ["states"] && ((member world "states").bind asArray?).isSome) then
+    toolError s!"{label}: the `world_observation` is not an object holding a `states` array"
+
+/-- Checks a production answer that is to be compared: its shape
+(`expectProduction`), the values on its stack and its world observation. -/
+def expectProductionRun (observation : Json) (worlds : Bool := false)
+    (decls : Interpreter.Decls := []) : IO Unit := do
+  expectProduction observation
+  let label := "vm-run (production)"
+  if let .error error := validateTerminalStack ((member observation "stack").getD .null) label worlds decls then
+    toolError error
+  expectStates label ((member observation "world_observation").getD .null)
+
 /-- The status every executor must answer with: a run finished or trapped,
 with a `stack` array, `trap` null on success and a fault name on a trap, and
-the other members the comparison reads. -/
+the other members the comparison reads. `trace` says whether a trace was asked
+for. -/
 def expectRun (label : String) (observation : Json) (worlds : Bool := false)
-    (decls : Interpreter.Decls := []) : IO Unit := do
+    (decls : Interpreter.Decls := []) (trace : Bool := true) : IO Unit := do
   match member observation "status" with
   | some (.str "success") | some (.str "trap") => pure ()
   | some (.str "unsupported") => if label == "target-run" then return else
       toolError s!"{label}: status unsupported"
   | _ => toolError s!"{label}: {(member observation "error").map canonical |>.getD (canonical observation)}"
-  if !((member observation "stack").getD .null matches .arr _) then
-    toolError s!"{label}: the answer has no `stack` array"
-  -- A malformed value on the final stack is a tool failure, not a
-  -- disagreement; a quotation is left for the comparison.
-  if let .error error := validateTerminalStack ((member observation "stack").getD .null) label worlds decls then
-    toolError error
+  -- The limited two show no stack where a budget ended a run without a trace.
+  let ended := member observation "trap" == some (.str "fuel-exhausted") ||
+    member observation "trap_subcode" == some (.str "call-depth-exceeded")
+  let shown := trace || label == "reference-run" || !ended
+  if shown then
+    if !((member observation "stack").getD .null matches .arr _) then
+      toolError s!"{label}: the answer has no `stack` array"
+    -- A malformed value on the final stack is a tool failure, not a
+    -- disagreement; a quotation is left for the comparison.
+    if let .error error := validateTerminalStack ((member observation "stack").getD .null) label worlds decls then
+      toolError error
+  else if member observation "stack" != some .null then
+    toolError s!"{label}: the answer has a `stack` where a budget ended a run without a trace"
   match member observation "status", member observation "trap" with
   | some (.str "success"), some .null => pure ()
   | some (.str "success"), _ => toolError s!"{label}: a successful run has a `trap` other than null"
@@ -824,7 +1150,9 @@ def expectRun (label : String) (observation : Json) (worlds : Bool := false)
   -- array; from all three a `world_observation`; from the VM and the target semantics a
   -- `trap_subcode`; and the `cost` members each reports, as non-negative
   -- integers.
-  let traced := label != "target-run"
+  let traced := trace && label != "target-run"
+  if !trace && label != "target-run" && member observation "trace" != some .null then
+    toolError s!"{label}: the answer has a `trace`, and none was asked for"
   if traced && !((member observation "trace").getD .null matches .arr _) then
     toolError s!"{label}: the answer has no `trace` array"
   -- Each trace event's members and charges, as `compare` reads them.
@@ -838,8 +1166,12 @@ def expectRun (label : String) (observation : Json) (worlds : Bool := false)
   -- The world observation's form, `states` from all three. What it holds is
   -- for the comparison.
   let world := (member observation "world_observation").getD .null
-  if !(hasExactly world ["states"] && ((member world "states").bind asArray?).isSome) then
-    toolError s!"{label}: the `world_observation` is not an object holding a `states` array"
+  expectStates label world
+  if (label == "target-run" || label == "vm-run" && !trace) &&
+      !((member observation "live_frames").bind asInt?).any (0 ≤ ·) then
+    toolError s!"{label}: the answer has no `live_frames`"
+  if label == "vm-run" && trace && !((member observation "frames").getD .null matches .arr _) then
+    toolError s!"{label}: the answer has no `frames` array"
   if label != "reference-run" then
     match member observation "trap_subcode" with
     | some (.str _) | some .null => pure ()

@@ -131,6 +131,19 @@ def rejectDuplicateMembers (source : String) : Except MemberScanError Unit := do
   let stop ← scanValue input 0
   if skipSpace input stop == input.size then pure () else throw .malformed
 
+/-- The number of each byte, made once: a long text that is not UTF-8 then takes
+one reference for a byte, and not a number of its own. -/
+private def byteNumbers : Array Json := (Array.range 256).map fun (byte : Nat) => (byte : Json)
+
+/-- The same document, with the numbers of a text's bytes shared. -/
+partial def shareBytes : Json → Json
+  | .arr items => .arr (items.map shareBytes)
+  | .obj members => .obj (members.foldl (init := members) fun out name value =>
+      out.insert name (shareBytes value))
+  | .num { mantissa := .ofNat value, exponent := 0 } =>
+      byteNumbers[value]?.getD (.num value)
+  | json => json
+
 /-- The JSON form of a text value, which every host shares: a JSON string when
 the bytes are valid UTF-8, and otherwise `{"bytes": [b0, b1, ...]}` with each
 byte as an integer from 0 to 255. Each text has exactly one form here, and
@@ -138,7 +151,8 @@ each form reads back as the bytes it was made from (`decodeTextJson`). -/
 def textJson (bytes : List UInt8) : Json :=
   match String.fromUTF8? ⟨bytes.toArray⟩ with
   | some text => .str text
-  | none => Json.mkObj [("bytes", Json.arr (bytes.map fun byte => Json.num byte.toNat).toArray)]
+  | none => Json.mkObj [("bytes", Json.arr (bytes.foldl (init := #[]) fun out byte =>
+      out.push (byteNumbers[byte.toNat]?.getD (.num byte.toNat))))]
 
 /-- Reads either form of `textJson`: a JSON string is its UTF-8 bytes, and
 `{"bytes": [...]}` is those bytes, each an integer from 0 to 255. The second

@@ -1,0 +1,11 @@
+{"schema": "firth.cases.v1",
+ "source": "own-library.firth",
+ "cases": [
+   {"entry": "choose", "stack": [5], "expect": [105]},
+   {"entry": "Pick.go", "stack": [5], "expect": [205]},
+   {"entry": "Kind.stop", "stack": [], "expect": [300]},
+   {"entry": "Pair", "stack": [5], "expect": [405]},
+   {"entry": "Tone", "stack": [], "expect": [500]},
+   {"entry": "Box", "world": {}, "expect_world": {"status": 5}},
+   {"entry": "main", "world": {}, "expect_world": {"status": 4}}
+ ]}

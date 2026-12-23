@@ -18,8 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_cost_bound as check  # noqa: E402
 
 # batchCost as Allocate.lean defines it, written out independently of both
-# sides: 165 + 202 n + 163 n (n - 1) / 2.
-EXPECTED = {n: 165 + 202 * n + 163 * n * (n - 1) // 2 for n in range(66)}
+# sides: 89 + 101 n + 130 n (n - 1) / 2.
+EXPECTED = {n: 89 + 101 * n + 130 * n * (n - 1) // 2 for n in range(66)}
 
 
 def run(proved: dict[int, int] | Exception) -> int:

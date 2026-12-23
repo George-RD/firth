@@ -8,8 +8,13 @@ created: 2026-12-15
 
 A standard library written in Firth that real programs use
 (`dec.real-software-direction` section 1 R3, work order line 10; PRD S4).
-Today `stdlib/core.firth` holds four stack shuffles, an example and two
-proved words, and `stdlib/decimal.firth` decimal text.
+Today `stdlib/` has option, result, sequence, text, bytes, checked, decimal and
+map, each word with a comment and hand-written cases, and `core.firth` with
+four stack shuffles, an example and two proved words.
+
+Still open below: abs and clamp on integers, and, or and not as words (`prim =`
+compares two `Bool`), the proofs, and the programs that use the library: `calc`
+does.
 
 ## Acceptance criteria
 
@@ -44,12 +49,9 @@ proved words, and `stdlib/decimal.firth` decimal text.
 - Integer to decimal and back are `decimal.show` and `decimal.parse` in
   `stdlib/decimal.firth`, with cases at both ends of the range, and programs
   import them with `import "std:decimal.firth";`
-  (`dec.standard-library-imports`). Their contract for now is
-  `decimal.parse ( t:Text -- value:Int number:Bool fits:Bool )`, where `number`
-  is false for a text that is not a number and `fits` is false for a number
-  that no `Int` can hold. `calc` reports the second as `number too large`. The
-  two flags should become a `Result` with those two errors once declared data
-  lands (`todo.data-declarations-and-match`).
+  (`dec.standard-library-imports`). `decimal.parse` leaves a
+  `Result Int DecimalError`: `malformed` for a text that is not a number and
+  `too-large` for a number that no `Int` can hold.
 - Every missing primitive found while writing it is a todo, not a
   workaround.
 
@@ -64,6 +66,5 @@ whose programs need `todo.world-io`. Gaps reported by
 S7 authors (`todo.harder-tier-sequence-gaps`, `eval/s7/README.md`): slice,
 concat, min, max, abs, Bool equality, short-circuit and/or. `calc` had to
 write its own table from names to integers, byte classes, decimal text and
-checked arithmetic (`examples/tools/calc/lib/`, decimal text now in `stdlib/`); its table is a candidate for
-the map, and its search of a set of bytes one at a time was slow enough to be
-replaced by ranges.
+checked arithmetic, which have moved here. Its search of a set of bytes one at a
+time was slow enough to be replaced by ranges.

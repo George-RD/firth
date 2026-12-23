@@ -376,6 +376,7 @@ fn effects_reported_as_undone() -> (Vec<usize>, usize) {
             &default_registry(),
             Some(budget),
             Some(&mut host),
+            MAX_TRACE_EVENTS,
         );
         let stdout = host.into_state().stdout;
         match outcome {
@@ -437,6 +438,7 @@ fn a_rolled_back_call_reports_the_effect_it_cannot_undo() {
             &default_registry(),
             Some(budget),
             Some(&mut host),
+            MAX_TRACE_EVENTS,
         );
         let stdout = host.into_state().stdout;
         if let ExecutionOutcome::Trap(trap) = outcome

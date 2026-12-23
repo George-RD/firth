@@ -1,0 +1,258 @@
+sokoban	_random_sokoban(100, 12, 12, 6, 200)	47218	True
+sokoban	_random_sokoban(101, 12, 12, 6, 200)	47828	True
+sokoban	_random_sokoban(102, 12, 12, 6, 200)	47162	True
+sokoban	_random_sokoban(103, 12, 12, 6, 200)	47579	True
+sokoban	_random_sokoban(104, 12, 12, 6, 200)	46698	True
+sokoban	_random_sokoban(105, 12, 12, 6, 200)	45971	True
+sokoban	_random_sokoban(106, 12, 12, 6, 200)	46789	True
+sokoban	_random_sokoban(107, 12, 12, 6, 200)	42625	True
+sokoban	_random_sokoban(108, 12, 12, 6, 200)	50244	True
+sokoban	_random_sokoban(109, 12, 12, 6, 200)	41275	True
+sokoban	_random_sokoban(110, 12, 12, 6, 200)	47224	True
+sokoban	_random_sokoban(111, 12, 12, 6, 200)	51713	True
+sokoban	_random_sokoban(112, 12, 12, 6, 200)	55241	True
+sokoban	_random_sokoban(113, 12, 12, 6, 200)	48380	True
+sokoban	_random_sokoban(114, 12, 12, 6, 200)	49314	True
+sokoban	_random_sokoban(115, 12, 12, 6, 200)	44272	True
+sokoban	_random_sokoban(116, 12, 12, 6, 200)	47022	True
+sokoban	_random_sokoban(117, 12, 12, 6, 200)	46709	True
+sokoban	_random_sokoban(118, 12, 12, 6, 200)	49380	True
+sokoban	_random_sokoban(119, 12, 12, 6, 200)	46145	True
+sokoban	_random_sokoban(120, 12, 12, 6, 200)	46923	True
+sokoban	_random_sokoban(121, 12, 12, 6, 200)	43077	True
+sokoban	_random_sokoban(122, 12, 12, 6, 200)	45212	True
+sokoban	_random_sokoban(123, 12, 12, 6, 200)	48464	True
+sokoban	_random_sokoban(124, 12, 12, 6, 200)	48772	True
+sokoban	_random_sokoban(125, 12, 12, 6, 200)	51039	True
+sokoban	_random_sokoban(126, 12, 12, 6, 200)	53507	True
+sokoban	_random_sokoban(127, 12, 12, 6, 200)	47909	True
+sokoban	_random_sokoban(128, 12, 12, 6, 200)	47533	True
+sokoban	_random_sokoban(129, 12, 12, 6, 200)	50477	True
+sokoban	_random_sokoban(130, 12, 12, 6, 200)	49973	True
+sokoban	_random_sokoban(131, 12, 12, 6, 200)	43490	True
+sokoban	_random_sokoban(132, 12, 12, 6, 200)	42350	True
+sokoban	_random_sokoban(133, 12, 12, 6, 200)	43785	True
+sokoban	_random_sokoban(134, 12, 12, 6, 200)	48015	True
+sokoban	_random_sokoban(135, 12, 12, 6, 200)	47019	True
+sokoban	_random_sokoban(136, 12, 12, 6, 200)	44520	True
+sokoban	_random_sokoban(137, 12, 12, 6, 200)	46085	True
+sokoban	_random_sokoban(138, 12, 12, 6, 200)	42003	True
+sokoban	_random_sokoban(139, 12, 12, 6, 200)	42636	True
+checkers	_largest_checkers(100)	100416	True
+checkers	_largest_checkers(101)	101971	True
+checkers	_largest_checkers(102)	99060	True
+checkers	_largest_checkers(103)	104026	True
+checkers	_largest_checkers(104)	97391	True
+checkers	_largest_checkers(105)	89498	True
+checkers	_largest_checkers(106)	108186	True
+checkers	_largest_checkers(107)	62121	True
+checkers	_largest_checkers(108)	103916	True
+checkers	_largest_checkers(109)	101522	True
+checkers	_largest_checkers(110)	116622	True
+checkers	_largest_checkers(111)	97914	True
+checkers	_largest_checkers(112)	62445	True
+checkers	_largest_checkers(113)	103648	True
+checkers	_largest_checkers(114)	103208	True
+checkers	_largest_checkers(115)	97227	True
+checkers	_largest_checkers(116)	109087	True
+checkers	_largest_checkers(117)	104314	True
+checkers	_largest_checkers(118)	100884	True
+checkers	_largest_checkers(119)	69361	True
+checkers	_largest_checkers(120)	106564	True
+checkers	_largest_checkers(121)	92941	True
+checkers	_largest_checkers(122)	98660	True
+checkers	_largest_checkers(123)	96533	True
+checkers	_largest_checkers(124)	104824	True
+checkers	_largest_checkers(125)	101269	True
+checkers	_largest_checkers(126)	90562	True
+checkers	_largest_checkers(127)	102809	True
+checkers	_largest_checkers(128)	99688	True
+checkers	_largest_checkers(129)	97144	True
+checkers	_largest_checkers(130)	100413	True
+checkers	_largest_checkers(131)	103616	True
+checkers	_largest_checkers(132)	86578	True
+checkers	_largest_checkers(133)	106683	True
+checkers	_largest_checkers(134)	104644	True
+checkers	_largest_checkers(135)	106778	True
+checkers	_largest_checkers(136)	106545	True
+checkers	_largest_checkers(137)	108650	True
+checkers	_largest_checkers(138)	101902	True
+checkers	_largest_checkers(139)	98480	True
+checkers	opening, turn 0, 40 plies	98610	True
+checkers	opening, turn 1, 40 plies	98780	True
+regex	a*x10 on a	61069	True
+regex	a*x10 on ab	29565	True
+regex	a*x10 on abc	27031	True
+regex	.*x10 on a	61029	True
+regex	.*x10 on ab	61029	True
+regex	.*x10 on abc	61029	True
+regex	(a*)*x4 on a	23671	True
+regex	(a*)*x4 on ab	10471	True
+regex	(a*)*x4 on abc	9393	True
+regex	(a|b)*x5 on a	44877	True
+regex	(a|b)*x5 on ab	44877	True
+regex	(a|b)*x5 on abc	19471	True
+regex	(.*)+x4 on a	23655	True
+regex	(.*)+x4 on ab	23655	True
+regex	(.*)+x4 on abc	23655	True
+regex	a?x10 on a	46797	True
+regex	a?x10 on ab	26053	True
+regex	a?x10 on abc	23519	True
+regex	(a*b*)* on a	27843	True
+regex	(a*b*)* on ab	27843	True
+regex	(a*b*)* on abc	15721	True
+regex	a+x10 on a	42813	True
+regex	a+x10 on ab	20557	True
+regex	a+x10 on abc	19493	True
+regex	(a|.)*x3 on a	44861	True
+regex	(a|.)*x3 on ab	44861	True
+regex	(a|.)*x3 on abc	44861	True
+regex	((a*)*)* on a	40440	True
+regex	((a*)*)* on ab	34568	True
+regex	((a*)*)* on abc	32984	True
+regex	(.?)*x4 on a	23077	True
+regex	(.?)*x4 on ab	23077	True
+regex	(.?)*x4 on abc	23077	True
+regex	(a|b|c)* on a	46474	True
+regex	(a|b|c)* on ab	46474	True
+regex	(a|b|c)* on abc	46474	True
+swiss	_random_swiss(100, 12, 7)	67765	True
+swiss	_random_swiss(101, 12, 7)	68782	True
+swiss	_random_swiss(102, 12, 7)	67247	True
+swiss	_random_swiss(103, 12, 7)	68054	True
+swiss	_random_swiss(104, 12, 7)	68445	True
+swiss	_random_swiss(105, 12, 7)	68242	True
+swiss	_random_swiss(106, 12, 7)	68185	True
+swiss	_random_swiss(107, 12, 7)	68498	True
+swiss	_random_swiss(108, 12, 7)	67889	True
+swiss	_random_swiss(109, 12, 7)	67850	True
+swiss	_random_swiss(110, 12, 7)	67362	True
+swiss	_random_swiss(111, 12, 7)	67528	True
+swiss	_random_swiss(112, 12, 7)	67755	True
+swiss	_random_swiss(113, 12, 7)	67866	True
+swiss	_random_swiss(114, 12, 7)	68216	True
+swiss	_random_swiss(115, 12, 7)	67487	True
+swiss	_random_swiss(116, 12, 7)	67585	True
+swiss	_random_swiss(117, 12, 7)	67474	True
+swiss	_random_swiss(118, 12, 7)	67904	True
+swiss	_random_swiss(119, 12, 7)	68228	True
+swiss	_random_swiss(120, 12, 7)	67426	True
+swiss	_random_swiss(121, 12, 7)	68624	True
+swiss	_random_swiss(122, 12, 7)	67765	True
+swiss	_random_swiss(123, 12, 7)	67659	True
+swiss	_random_swiss(124, 12, 7)	67975	True
+swiss	_random_swiss(125, 12, 7)	68144	True
+swiss	_random_swiss(126, 12, 7)	68463	True
+swiss	_random_swiss(127, 12, 7)	67622	True
+swiss	_random_swiss(128, 12, 7)	67408	True
+swiss	_random_swiss(129, 12, 7)	68025	True
+swiss	_random_swiss(130, 12, 7)	67908	True
+swiss	_random_swiss(131, 12, 7)	66962	True
+swiss	_random_swiss(132, 12, 7)	68008	True
+swiss	_random_swiss(133, 12, 7)	68047	True
+swiss	_random_swiss(134, 12, 7)	67984	True
+swiss	_random_swiss(135, 12, 7)	67549	True
+swiss	_random_swiss(136, 12, 7)	67802	True
+swiss	_random_swiss(137, 12, 7)	67992	True
+swiss	_random_swiss(138, 12, 7)	67624	True
+swiss	_random_swiss(139, 12, 7)	67602	True
+swiss	_random_swiss(100, 11, 7)	60379	True
+swiss	_random_swiss(101, 11, 7)	59688	True
+swiss	_random_swiss(102, 11, 7)	60146	True
+swiss	_random_swiss(103, 11, 7)	60438	True
+swiss	_random_swiss(104, 11, 7)	59822	True
+swiss	_random_swiss(105, 11, 7)	60121	True
+swiss	_random_swiss(106, 11, 7)	59880	True
+swiss	_random_swiss(107, 11, 7)	59697	True
+swiss	_random_swiss(108, 11, 7)	59754	True
+swiss	_random_swiss(109, 11, 7)	60165	True
+warehouse	_random_warehouse(100, 5, 60, 80)	88723	True
+warehouse	_random_warehouse(101, 5, 60, 80)	84931	True
+warehouse	_random_warehouse(102, 5, 60, 80)	87141	True
+warehouse	_random_warehouse(103, 5, 60, 80)	95157	True
+warehouse	_random_warehouse(104, 5, 60, 80)	104797	True
+warehouse	_random_warehouse(105, 5, 60, 80)	79353	True
+warehouse	_random_warehouse(106, 5, 60, 80)	78311	True
+warehouse	_random_warehouse(107, 5, 60, 80)	80688	True
+warehouse	_random_warehouse(108, 5, 60, 80)	87609	True
+warehouse	_random_warehouse(109, 5, 60, 80)	68989	True
+warehouse	_random_warehouse(110, 5, 60, 80)	102803	True
+warehouse	_random_warehouse(111, 5, 60, 80)	74543	True
+warehouse	_random_warehouse(112, 5, 60, 80)	69518	True
+warehouse	_random_warehouse(113, 5, 60, 80)	86827	True
+warehouse	_random_warehouse(114, 5, 60, 80)	90479	True
+warehouse	_random_warehouse(115, 5, 60, 80)	87694	True
+warehouse	_random_warehouse(116, 5, 60, 80)	83301	True
+warehouse	_random_warehouse(117, 5, 60, 80)	81491	True
+warehouse	_random_warehouse(118, 5, 60, 80)	70009	True
+warehouse	_random_warehouse(119, 5, 60, 80)	90149	True
+warehouse	_random_warehouse(120, 5, 60, 80)	88196	True
+warehouse	_random_warehouse(121, 5, 60, 80)	98748	True
+warehouse	_random_warehouse(122, 5, 60, 80)	77024	True
+warehouse	_random_warehouse(123, 5, 60, 80)	89815	True
+warehouse	_random_warehouse(124, 5, 60, 80)	77997	True
+warehouse	_random_warehouse(125, 5, 60, 80)	102060	True
+warehouse	_random_warehouse(126, 5, 60, 80)	101547	True
+warehouse	_random_warehouse(127, 5, 60, 80)	83350	True
+warehouse	_random_warehouse(128, 5, 60, 80)	94103	True
+warehouse	_random_warehouse(129, 5, 60, 80)	83069	True
+warehouse	_random_warehouse(130, 5, 60, 80)	83849	True
+warehouse	_random_warehouse(131, 5, 60, 80)	81308	True
+warehouse	_random_warehouse(132, 5, 60, 80)	68097	True
+warehouse	_random_warehouse(133, 5, 60, 80)	91900	True
+warehouse	_random_warehouse(134, 5, 60, 80)	89981	True
+warehouse	_random_warehouse(135, 5, 60, 80)	74346	True
+warehouse	_random_warehouse(136, 5, 60, 80)	115055	True
+warehouse	_random_warehouse(137, 5, 60, 80)	91148	True
+warehouse	_random_warehouse(138, 5, 60, 80)	88392	True
+warehouse	_random_warehouse(139, 5, 60, 80)	75317	True
+cache-sim	_largest_cache(100)	110650	True
+cache-sim	_largest_cache(101)	52111	True
+cache-sim	_largest_cache(102)	110319	True
+cache-sim	_largest_cache(103)	111431	True
+cache-sim	_largest_cache(104)	82516	True
+cache-sim	_largest_cache(105)	86867	True
+cache-sim	_largest_cache(106)	83734	True
+cache-sim	_largest_cache(107)	52943	True
+cache-sim	_largest_cache(108)	112217	True
+cache-sim	_largest_cache(109)	53447	True
+cache-sim	_largest_cache(110)	87346	True
+cache-sim	_largest_cache(111)	109661	True
+cache-sim	_largest_cache(112)	52703	True
+cache-sim	_largest_cache(113)	84123	True
+cache-sim	_largest_cache(114)	53207	True
+cache-sim	_largest_cache(115)	86951	True
+cache-sim	_largest_cache(116)	112662	True
+cache-sim	_largest_cache(117)	113908	True
+cache-sim	_largest_cache(118)	86669	True
+cache-sim	_largest_cache(119)	53319	True
+cache-sim	_largest_cache(120)	88457	True
+cache-sim	_largest_cache(121)	52079	True
+cache-sim	_largest_cache(122)	52175	True
+cache-sim	_largest_cache(123)	89915	True
+cache-sim	_largest_cache(124)	112020	True
+cache-sim	_largest_cache(125)	92626	True
+cache-sim	_largest_cache(126)	113615	True
+cache-sim	_largest_cache(127)	86370	True
+cache-sim	_largest_cache(128)	112453	True
+cache-sim	_largest_cache(129)	83882	True
+cache-sim	_largest_cache(130)	53383	True
+cache-sim	_largest_cache(131)	88350	True
+cache-sim	_largest_cache(132)	51951	True
+cache-sim	_largest_cache(133)	85830	True
+cache-sim	_largest_cache(134)	113117	True
+cache-sim	_largest_cache(135)	53367	True
+cache-sim	_largest_cache(136)	52623	True
+cache-sim	_largest_cache(137)	53407	True
+cache-sim	_largest_cache(138)	52431	True
+cache-sim	_largest_cache(139)	93430	True
+cache-sim	_largest_cache(140)	53511	True
+cache-sim	_largest_cache(141)	53207	True
+cache-sim	_largest_cache(142)	88259	True
+cache-sim	_largest_cache(143)	52479	True
+cache-sim	_largest_cache(144)	52447	True
+cache-sim	_largest_cache(145)	86769	True
+cache-sim	_largest_cache(146)	52671	True
+cache-sim	_largest_cache(147)	52335	True
+cache-sim	_largest_cache(148)	86323	True
+cache-sim	_largest_cache(149)	52591	True

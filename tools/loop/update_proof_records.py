@@ -55,6 +55,7 @@ REPORT = ROOT / "src" / "proofs" / "records.json"
 
 FIXTURES = ROOT / "src" / "prooftests"
 REFUSED = "Firth.ProofTests.Refused"
+UNFOLDED = "Firth.ProofTests.Unfolded"
 ACCEPTED = "Firth.ProofTests.Accepted"
 NOT_THE_CONTRACT = "its statement is not"
 NOT_THE_TARGET = "its target statement is not"
@@ -79,6 +80,13 @@ EXPECTED_REFUSALS = {
     f"{REFUSED}.targetOrTrue": NOT_THE_TARGET,
     f"{REFUSED}.targetFalseHypothesis": NOT_THE_TARGET,
     f"{REFUSED}.targetOtherWord": NOT_THE_TARGET,
+    # Accepted when only Lean's elaborator was asked.
+    f"{UNFOLDED}.seven": NOT_THE_CONTRACT,
+    f"{UNFOLDED}.disguised":
+        f"contract {UNFOLDED}.disguisedContract: its fields are not those the kernel sees",
+    f"{UNFOLDED}.targetSeven": NOT_THE_TARGET,
+    # Accepted with part of the precondition printed as `⋯`.
+    f"{UNFOLDED}.deep": f"contract {UNFOLDED}.deepContract: a field is too deep to print whole",
 }
 # Each accepted fixture, the exact (module, word) pairs it must cover, and the
 # cost table it must be bound to. sum-to calls sum-acc; abs calls nothing and
@@ -105,6 +113,7 @@ EXPECTED_ACCEPTED = {
                                      f"{ACCEPTED}.doubledPrimitives"),
     "Firth.ProofTests.Helper.absAllowed": ([("Programs.Signed", "abs")], DEFAULT_COSTS),
     "Firth.ProofTests.Helper.absOk": ([("Programs.Signed", "abs")], DEFAULT_COSTS),
+    f"{UNFOLDED}.narrowed": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
 }
 # The accepted fixture with a target theorem: its entry's target name and the
 # (word, target name) of every word of its export, in declaration order.
@@ -234,6 +243,9 @@ def check_fixtures() -> list[str]:
                                     f"the export's is {exported.get(row['word'])}")
         elif target is not None:
             problems.append(f"{name} names a target it does not claim")
+    narrowed = records[f"{UNFOLDED}.narrowed"]["statement"]["pre"]
+    if f"{UNFOLDED}.narrow " not in narrowed:
+        problems.append(f"{UNFOLDED}.narrowed prints its precondition without narrow: {narrowed}")
     if len(set(digests.values())) != len(digests):
         problems.append(f"different cost tables share a digest: {digests}")
     problems += check_malformed_targets()

@@ -13,11 +13,19 @@ A constant is a word with a full stack effect, and the short effect
 : overflow (forall ρ; ρ -- ρ fault:Int) 7;
 ```
 
-`calc` has 13 such words for the kinds of token and of fault
-(`examples/tools/calc/tokens.firth`, `calc.firth`). They are plain integers,
-so nothing stops a kind being used as a fault, or tells the author that a new
-fault has no message. Choosing by one of them is a chain of `if`s, each inside
-the last: `message` closes six at its end and `compare` five.
+`calc` had 13 such words for the kinds of token and of fault. They are now cases
+of variants, taken apart with an exhaustive `match`, so a new fault without a
+message is an error. What is left is the choice by a value that is no variant.
+`kind-of-byte` in `examples/tools/calc/tokens.firth` turns a byte into the kind
+of a token with a chain of ten `if`s, each inside the last, and closes them all
+at its end:
+
+```text
+[ b '<' prim = [ Operator.less Kind.operator ]
+[ b '>' prim = [ Operator.more Kind.operator ]
+[ Kind.bad ]
+if ] if ] if ] if ] if ] if ] if ] if ] if ] if
+```
 
 `json` has its kinds as variants and still nests, because it chooses by a byte or
 by a test: `length-from` in `examples/tools/json/utf8.firth` and `digit-value` in
@@ -29,7 +37,8 @@ arguments. An exhaustive `match` does not help there.
 
 - The kinds and faults of `calc` are variants without payloads, taken apart
   with an exhaustive `match` (`todo.data-declarations-and-match`), and the
-  constants for them are gone.
+  constants for them are gone. Done with the rewrite of `calc`; only the kind
+  `operator` has a payload, which operator it is.
 - What is left is decided: a short form for a constant that is a number or a
   text, and a choice between several conditions or integer values (an operator
   given as a byte) that does not nest. If either is refused, the decision says

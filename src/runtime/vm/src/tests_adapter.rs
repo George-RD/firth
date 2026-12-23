@@ -30,14 +30,14 @@ fn adapter_request(entry: &str, code: &str, fuel: u64) -> String {
 /// Decodes the same instruction array the request carries, so a test never
 /// has to restate a word body in two notations.
 fn adapter_code_of(code: &str) -> Vec<Instruction> {
-    let json = parse_json(code).expect("test code parses");
+    let json = parse_json_within(code, usize::MAX).expect("test code parses");
     let Json::Array(items) = &json else {
         panic!("test code is an array")
     };
     let mut instructions = Vec::new();
     for item in items {
         instructions
-            .push(adapter_instruction(item, &node_types(), "test").expect("test instruction"));
+            .push(adapter_instruction(item, &node_types(), "test", 0).expect("test instruction"));
     }
     instructions
 }
@@ -89,23 +89,30 @@ fn the_json_grammar_accepts_and_round_trips_what_it_does_accept() {
 }
 
 #[test]
-fn a_json_document_nested_past_the_bound_is_refused() {
-    let mut deep = String::new();
-    for _ in 0..(MAX_TRANSPORT_NESTING + 2) {
-        deep.push('[');
-    }
-    for _ in 0..(MAX_TRANSPORT_NESTING + 2) {
-        deep.push(']');
-    }
-    assert_eq!(parse_json(&deep), Err(JsonError::DepthLimit));
-    let mut bounded = String::new();
-    for _ in 0..(MAX_TRANSPORT_NESTING + 1) {
-        bounded.push('[');
-    }
-    for _ in 0..(MAX_TRANSPORT_NESTING + 1) {
-        bounded.push(']');
-    }
-    assert!(parse_json(&bounded).is_ok());
+fn a_document_nested_to_any_depth_takes_no_native_stack() {
+    on_stack_of(256, || {
+        const DEPTH: usize = 130_000;
+        let document = |end: &str| {
+            let (open, close) = (r#"[{"a":"#.repeat(DEPTH), "}]".repeat(DEPTH));
+            format!("{open}1{close}{end}")
+        };
+        let mut parsed = &parse_json(&document("")).expect("a document");
+        for _ in 0..DEPTH {
+            let Json::Array(items) = parsed else {
+                panic!("an array")
+            };
+            parsed = items[0].member("a").expect("a member");
+        }
+        assert_eq!(*parsed, Json::Int(1));
+        for end in ["]", "x"] {
+            assert_eq!(parse_json(&document(end)), Err(JsonError::Malformed));
+        }
+        // As deep as the size of a document allows, and never closed.
+        assert_eq!(
+            parse_json(&"[".repeat(MAX_BYTES)),
+            Err(JsonError::Malformed)
+        );
+    });
 }
 
 #[test]
@@ -219,6 +226,66 @@ fn fuel_exhaustion_is_reported_as_a_trap_with_its_own_class() {
     assert_eq!(
         response.member("cost"),
         Some(&parse_json("{\"steps\":0,\"total\":0,\"kernel\":0}").unwrap())
+    );
+}
+
+/// Without a trace the answer is the same but for the trace, and the values on
+/// the stack at each step are not in its size: here a text of 32 KiB, over
+/// 4,000 steps, is 128 MiB of trace.
+#[test]
+fn a_request_without_a_trace_is_answered_without_one() {
+    let push = "{\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":1}}";
+    let untraced = |request: &str| request.replacen("\"fuel\":", "\"trace\":false,\"fuel\":", 1);
+    let small = adapter_request(
+        "main",
+        &alloc::format!("[{push},{{\"op\":\"drop\"}},{push}]"),
+        9,
+    );
+    let whole = render_json(&response_of(&small));
+    let trace = render_json(response_of(&small).member("trace").expect("trace"));
+    assert_eq!(
+        render_json(&response_of(&untraced(&small))),
+        whole
+            .replacen(&trace, "null", 1)
+            .replacen("\"frames\":[]", "\"live_frames\":0", 1)
+    );
+    // A run that a budget ended shows no stack: here fuel, and 256 frames below.
+    let stopped = small.replacen("\"fuel\":9", "\"fuel\":2", 1);
+    assert_eq!(member_str(&response_of(&stopped), "trap"), "fuel-exhausted");
+    assert!(matches!(
+        response_of(&stopped).member("stack"),
+        Some(Json::Array(_))
+    ));
+    assert_eq!(
+        response_of(&untraced(&stopped)).member("stack"),
+        Some(&Json::Null)
+    );
+    let deep = untraced(&adapter_request(
+        "main",
+        &alloc::format!("[{push},{{\"op\":\"call-word\",\"name\":\"main\"}},{push}]"),
+        9000,
+    ));
+    let deep = response_of(&deep);
+    assert_eq!(member_str(&deep, "trap_subcode"), "call-depth-exceeded");
+    assert_eq!(deep.member("stack"), Some(&Json::Null));
+    assert_eq!(deep.member("live_frames"), Some(&Json::Int(256)));
+    let text = "a".repeat(32 * 1024);
+    let large = adapter_request(
+        "main",
+        &alloc::format!(
+            "[{{\"op\":\"push-literal\",\"literal\":{{\"kind\":\"literal\",\"literal\":{{\"type\":\"text\",\"value\":\"{text}\"}}}}}},{}{push}]",
+            alloc::format!("{push},{{\"op\":\"drop\"}},").repeat(2000)
+        ),
+        9000,
+    );
+    assert_eq!(vm_run(&large).expect_err("traced").code, "output-too-large");
+    let answer = response_of(&untraced(&large));
+    assert_eq!(member_str(&answer, "status"), "success");
+    assert_eq!(answer.member("trace"), Some(&Json::Null));
+    let word = small.replacen("\"fuel\":", "\"trace\":1,\"fuel\":", 1);
+    assert_eq!(
+        vm_run(&word).expect_err("no boolean").code,
+        "invalid-request"
     );
 }
 

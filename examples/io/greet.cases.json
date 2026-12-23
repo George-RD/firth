@@ -1,0 +1,9 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Written by hand.",
+  "source": "greet.firth",
+  "cases": [
+    {"name": "a name", "world": {"stdin": "Ada\n"}, "expect_world": {"stdout": "hello Ada\n", "stdin_rest": "", "status": 0}},
+    {"name": "no input", "world": {"stdin": ""}, "expect_world": {"stderr": "no name given\n", "status": 1}}
+  ]
+}

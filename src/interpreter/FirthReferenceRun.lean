@@ -112,6 +112,9 @@ private structure Request where
   /-- The types the program declares. It runs under `standardGamma decls`. -/
   decls : Decls
   fuel : Nat
+  /-- Whether the answer has a trace. It has, unless the request says
+  `"trace": false`. -/
+  traced : Bool
 
 private def marker (context : String) (values : List (String × Json)) : Except String Unit := do
   if (← reqStr context "checking_state" values) != "checked" then err s!"{context}: checking unavailable"
@@ -143,27 +146,30 @@ private def decodeDictionary (decls : Decls) (value : Json) : Except String (Dic
 /-- Refuses a literal holding an integer outside the signed 64-bit range, as the
 target does (the compiler's `firth.compile.unsupported-literal` and the target
 request check in `TargetRun.lean`), so no run starts from a value no VM run can
-hold (`dec.int64-arithmetic`). -/
-private def validateLiteral (literal : Literal) : Except String Unit :=
+hold (`dec.int64-arithmetic`). One that nests too deep is refused as every host
+does. -/
+private def validateLiteral (context : String) (literal : Literal) : Except String Unit := do
+  if let some error := Firth.Agent.tooDeep? context literal then err error
   match literal.firstOutOfRange with
   | none => pure ()
   | some value => err s!"literal {value}: integer outside the signed 64-bit range"
 
 /- What `decodeRequest` requires of every program and value it runs, at any
-quotation depth: words and primitives exist, and integers are in range. -/
+quotation depth: words and primitives exist, integers are in range, and no
+literal nests too deep. -/
 mutual
   private partial def validateProgram (gamma : Gamma) (dictionary : Dictionary) : Program → Except String Unit
     | .empty => pure ()
     | .cons head tail => do
         validateAtom gamma dictionary head
         validateProgram gamma dictionary tail
-  private partial def validateValue (gamma : Gamma) (dictionary : Dictionary) : Value → Except String Unit
-    | .literal value => validateLiteral value
+  private partial def validateValue (gamma : Gamma) (dictionary : Dictionary) (context : String) : Value → Except String Unit
+    | .literal value => validateLiteral context value
     | .world _ => pure ()
     | .quotation body _ => validateProgram gamma dictionary body
   private partial def validateAtom (gamma : Gamma) (dictionary : Dictionary) : Atom → Except String Unit
-    | .lit value => validateLiteral value
-    | .push value => validateValue gamma dictionary value
+    | .lit value => validateLiteral "literal" value
+    | .push value => validateValue gamma dictionary "literal" value
     | .quotation body => validateProgram gamma dictionary body
     | .word name => if dictionary name |>.isSome then pure () else err s!"unknown dictionary word {name}"
     | .prim name => if gamma.primitive name |>.isSome then pure () else err s!"unknown primitive {name.render}"
@@ -179,7 +185,7 @@ version run this way; a request for an earlier version, whose integers were
 unbounded, is refused rather than run differently. -/
 private def decodeRequest (value : Json) : Except String Request := do
   let values ← object "request" value
-    ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel", "types"]
+    ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel", "types", "trace"]
     ["request_id", "checked_kernel", "initial_stack", "dictionary", "gamma_version", "fuel"]
   let requestId ← nonempty "request_id" =<< reqStr "request" "request_id" values
   let version ← reqStr "request" "gamma_version" values
@@ -202,7 +208,7 @@ private def decodeRequest (value : Json) : Except String Request := do
   let rec validateStack : Stack → Except String Unit
     | [] => pure ()
     | value :: rest => do
-        validateValue gamma dictionary value
+        validateValue gamma dictionary "request.initial_stack" value
         validateStack rest
   validateStack initialStack
   -- A program that is run twice, or a word, would copy a World in its body.
@@ -219,7 +225,11 @@ private def decodeRequest (value : Json) : Except String Request := do
   for dictionaryBody in dictionaryBodies do
     validateProgram gamma dictionary dictionaryBody
   let fuel ← reqNat "request" "fuel" values
-  pure { requestId, program := body, stack := initialStack, dictionary, decls, fuel }
+  let traced ← match field "trace" values with
+    | none => pure true
+    | some (.bool traced) => pure traced
+    | some _ => err "request.trace: expected boolean"
+  pure { requestId, program := body, stack := initialStack, dictionary, decls, fuel, traced }
 
 /-- One recorded step: the stack before it, and its charge. -/
 private structure TraceEntry where
@@ -250,6 +260,7 @@ included: a budget spent when a step is still to be taken is
 and the target semantics, which check their fuel before they validate an
 instruction. A finished program needs none. -/
 private def execute (request : Request) : Execution :=
+  let limit := if request.traced then traceLimit else 0
   let rec go (fuel : Nat) (config : Config) (trace : List TraceEntry) (steps cost : Nat) : Execution :=
     -- A function, so that the trace is reversed once, when the run ends.
     let exhausted (_ : Unit) : Execution :=
@@ -262,7 +273,7 @@ private def execute (request : Request) : Execution :=
     | .stepped next charge => match fuel with
       | 0 => exhausted ()
       | fuel + 1 =>
-        let trace := if steps < traceLimit then { stack := config.stack, cost := charge } :: trace else trace
+        let trace := if steps < limit then { stack := config.stack, cost := charge } :: trace else trace
         go fuel next trace (steps + 1) (cost + charge)
   go request.fuel { stack := request.stack, program := request.program } [] 0 0
 
@@ -315,9 +326,42 @@ captured. A run holds at most the one it started with. -/
 private def worldObservationJson (config : Config) : String :=
   obj [("states", arr ((observeWorld config.stack ++ observeWorldProgram config.program).map
     fun state => (Firth.Agent.worldJson state).compress))]
+mutual
+  /-- What is left of `left` bytes after a value is written out, or `none` if
+  it takes more (`Firth.Agent.boundedResponse`). Its literals and the names in
+  its program count whole, and the rest as less than it is written with. -/
+  private partial def takeValue (decls : Decls) (left : Nat) (value : Value) : Option Nat := do
+    match value with
+    | .literal literal => Firth.Agent.takeStackLiteral decls literal left
+    | .quotation body _ => takeProgram decls (← Firth.Agent.takeBytes 14 left) body
+    | .world _ => Firth.Agent.takeBytes 14 left
+
+  private partial def takeProgram (decls : Decls) (left : Nat) : Program → Option Nat
+    | .empty => some left
+    | .cons atom rest => do
+        let left ← Firth.Agent.takeBytes 13 left
+        let left ← match atom with
+          | .lit literal => Firth.Agent.takeLiteral decls literal left
+          | .push value => takeValue decls left value
+          | .quotation body => takeProgram decls left body
+          | .word name => Firth.Agent.takeBytes name.utf8ByteSize left
+          | .prim key => Firth.Agent.takeBytes key.render.utf8ByteSize left
+          | _ => pure left
+        takeProgram decls left rest
+end
+
+/-- The same for all the values of an answer: the last stack, and that of each
+step, where a quotation has no body. -/
+private def takeExecution (decls : Decls) (execution : Execution) (left : Nat) : Option Nat := do
+  let left ← execution.config.stack.foldlM (takeValue decls) left
+  execution.trace.foldlM (init := left) fun left entry =>
+    entry.stack.foldlM (init := left) fun left value => match value with
+      | .literal _ => takeValue decls left value
+      | _ => Firth.Agent.takeBytes 14 left
+
 private def output (request : Request) (execution : Execution) : String := obj [
   ("request_id", quote request.requestId), ("status", quote execution.status),
-  ("stack", stackJson request.decls execution.config.stack), ("trace", traceJson request.decls execution.trace),
+  ("stack", stackJson request.decls execution.config.stack), ("trace", if request.traced then traceJson request.decls execution.trace else "null"),
   ("cost", obj [("steps", number execution.steps), ("total", number execution.cost)]),
   ("trap", match execution.trap with | none => "null" | some value => quote value),
   ("world_observation", worldObservationJson execution.config)]
@@ -328,17 +372,19 @@ private def validateJsonMembers (input : String) : Except String Unit :=
   | .error .duplicate => err "duplicate JSON field"
   | .error .malformed => err "malformed JSON"
 
-def runRequest (input : String) : Except String String := do
+/-- Request bytes in, response bytes out, at most `maxResponse` of them. -/
+def runRequest (input : String) (maxResponse : Nat := Firth.Agent.maxResponseBytes) : Except String String := do
   validateJsonMembers input
   let json ← match Json.parse input with | .ok value => pure value | .error error => err s!"malformed JSON: {error}"
   let request ← decodeRequest json
-  pure (output request (execute request))
+  let execution := execute request
+  Firth.Agent.boundedResponse maxResponse (takeExecution request.decls execution) fun _ => output request execution
 
 def main (args : List String) : IO Unit := do
   if !args.isEmpty then throw <| IO.userError "firthReferenceRun accepts stdin JSON only"
   let input ← (← IO.getStdin).readToEnd
   match runRequest input with
   | .ok value => IO.println value
-  | .error error => IO.eprintln (obj [("status", quote "error"), ("error", quote error)]); throw <| IO.userError error
+  | .error error => IO.eprintln (Json.mkObj (Firth.Agent.errorMembers error)).compress; throw <| IO.userError error
 
 end Firth.ReferenceRun

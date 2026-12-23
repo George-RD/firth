@@ -832,6 +832,37 @@ def DataType.parse (spelling : String) : Option DataType :=
 
 #guard PrimKey.refusedSpellings.all fun spelling => PrimKey.parse spelling == none
 
+/-! ## Bounds on values and names from outside -/
+
+/-- How deep a value from outside may nest, in a request or an image. A value a
+program makes may be deeper. The runners and the compiler recurse over a value,
+and Lean gives their main thread room for several times this; the VM needs no
+bound and keeps the same one (`MAX_VALUE_NESTING`), so that all of them take
+the same values. -/
+def maxValueNesting : Nat := 100000
+
+mutual
+
+/-- How deep a data value nests: a sequence is one level and a value of a
+declared type two, as in the JSON of a value. -/
+def Literal.nesting : Literal → Nat
+  | .int _ | .bool _ | .unit | .text _ => 0
+  | .seq _ items => 1 + Literal.itemsNesting items
+  | .node _ _ fields => 2 + Literal.itemsNesting fields
+
+def Literal.itemsNesting : List Literal → Nat
+  | [] => 0
+  | item :: items => max item.nesting (Literal.itemsNesting items)
+
+end
+
+#guard (Literal.seq (.named "R") [.node "R" 0 [.int 1], .node "R" 0 [.seq .text []]]).nesting == 4
+
+/-- The longest name of a type, a case or a field, in bytes of UTF-8. An answer
+repeats a type's name with every value of it. The name of a generic type
+spells its arguments, so this is far past any name in source. -/
+def maxNameBytes : Nat := 65536
+
 /-! ## Well-formed declarations -/
 
 /-- Whether `name` is `N` of the grammar: the canonical name of a declared type. -/
@@ -861,18 +892,22 @@ another; one with no finite value is allowed, and no program can make a value
 of it. How many arguments a generic type takes is not known here: each
 instance is a declaration of its own. -/
 def Decls.fault? (decls : Decls) : Option String :=
+  let tooLong (name : String) : Option String :=
+    if maxNameBytes < name.utf8ByteSize then
+      some s!"a name of {name.utf8ByteSize} bytes is longer than {maxNameBytes}"
+    else none
   (firstRepeated (decls.map (·.name))).map (s!"type {·} is declared twice")
-    |>.or (decls.findSome? fun decl =>
+    |>.or (decls.findSome? fun decl => (tooLong decl.name).or <|
       if !isTypeName decl.name then some s!"{decl.name} is not the canonical name of a declared type"
       else if decl.cases.isEmpty then some s!"type {decl.name} has no case"
       else
         ((firstRepeated (decl.cases.map (·.name))).map (s!"type {decl.name} has two cases {·}")).or
-          (decl.cases.findSome? fun case =>
+          (decl.cases.findSome? fun case => (tooLong case.name).or <|
             if !isMemberName case.name then some s!"{case.name} is not a case name, in type {decl.name}"
             else
               ((firstRepeated (case.fields.map (·.1))).map
                 (s!"case {case.name} of type {decl.name} has two fields {·}")).or
-              (case.fields.findSome? fun (name, type) =>
+              (case.fields.findSome? fun (name, type) => (tooLong name).or <|
                 if !isMemberName name then some s!"{name} is not a field name, in type {decl.name}"
                 else if maxTypeNesting < type.nesting then
                   some s!"the type of field {name} of type {decl.name} nests too deep"
@@ -908,9 +943,18 @@ def Decls.refused : List (Decls × String) :=
    (field "0" .int, "0 is not a field name, in type R"),
    (field "x" ((List.replicate 33 ()).foldl (fun type _ => .seq type) .int),
     "the type of field x of type R nests too deep"),
+   -- Its own name nests 32 deep, so in a sequence it is a level too deep.
+   (let name := (List.replicate 31 ()).foldl (fun type _ => s!"Seq({type})") "Int"
+    one s!"Box({name})" [⟨"pack", []⟩] ++ field "x" (.seq (.named s!"Box({name})")),
+    "the type of field x of type R nests too deep"),
+   (one ("".pushn 'a' 65537) [⟨"pack", []⟩], "a name of 65537 bytes is longer than 65536"),
+   (one "R" [⟨"".pushn 'a' 65537, []⟩], "a name of 65537 bytes is longer than 65536"),
+   (field ("".pushn 'a' 65537) .int, "a name of 65537 bytes is longer than 65536"),
    (field "x" (.named "S"), "field x of type R has the undeclared type @S"),
    (field "x" (.seq (.named "World")), "field x of type R has the undeclared type Seq(@World)")]
 
 #guard Decls.refused.all fun (decls, fault) => decls.fault? == some fault
+-- The longest name is no fault.
+#guard Decls.fault? [⟨"R", [⟨"".pushn 'a' 65536, []⟩]⟩] == none
 
 end Firth.Interpreter

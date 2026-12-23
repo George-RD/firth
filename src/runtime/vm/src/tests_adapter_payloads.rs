@@ -67,7 +67,8 @@ fn quotation_values_round_trip_through_the_request_grammar() {
         adapter_operand_value(
             &without_projection_members(&stack[0]),
             &NO_TYPES,
-            "round-trip"
+            "round-trip",
+            0,
         )
         .expect("the reported body is a request value"),
         Value::Quotation(Quotation {
@@ -93,7 +94,8 @@ fn quotation_values_round_trip_through_the_request_grammar() {
         adapter_operand_value(
             &without_projection_members(&stack[0]),
             &NO_TYPES,
-            "round-trip"
+            "round-trip",
+            0,
         )
         .expect("request value"),
         Value::Quotation(sent)
@@ -361,6 +363,81 @@ fn a_json_document_over_max_bytes_is_refused() {
     );
 }
 
+/// The caller's limits hold at their edges, above the default ones and below,
+/// and the program in a request keeps the bound of an image.
+#[test]
+fn the_caller_sets_the_adapter_limits() {
+    // Two million bytes of input, which the program leaves unread, so that the
+    // answer has them too.
+    let world = |bytes: usize| {
+        format!(
+            ",\"world\":{{\"stdin\":\"{}\",\"args\":[],\"files\":[],\"stdout\":\"\",\"stderr\":\"\"}}}}",
+            "a".repeat(bytes)
+        )
+    };
+    let mut request = adapter_request(
+        "main",
+        r#"[{"op":"push-literal","literal":{"kind":"int","value":1}},{"op":"drop"}]"#,
+        10,
+    );
+    assert_eq!(request.pop(), Some('}'));
+    let request = request + &world(2_000_000);
+    let run = |max_request_bytes, max_response_bytes| {
+        let limits = AdapterLimits {
+            max_request_bytes,
+            max_response_bytes,
+        };
+        vm_run_bytes_within(request.as_bytes(), limits)
+    };
+    let answer = run(request.len(), MAX_RESPONSE_BYTES).expect("a request of the limit");
+    assert_eq!(answer.matches(&"a".repeat(2_000_000)).count(), 1);
+    assert_eq!(run(request.len(), answer.len()), Ok(answer.clone()));
+    let refused = |limits: Result<String, AdapterError>| limits.expect_err("refused").code;
+    let default = AdapterLimits::default();
+    assert_eq!(
+        refused(run(request.len() - 1, MAX_RESPONSE_BYTES)),
+        "input-too-large"
+    );
+    assert_eq!(
+        refused(run(request.len(), answer.len() - 1)),
+        "output-too-large"
+    );
+    assert_eq!(
+        refused(run(default.max_request_bytes, default.max_response_bytes)),
+        "input-too-large"
+    );
+    let long = format!(
+        "[{{\"op\":\"push-literal\",\"literal\":{{\"kind\":\"literal\",\"literal\":{{\"type\":\"text\",\"value\":\"{}\"}}}}}}]",
+        "a".repeat(MAX_BYTES)
+    );
+    let long = adapter_request("main", &long, 10);
+    let limits = AdapterLimits {
+        max_request_bytes: long.len(),
+        ..default
+    };
+    let error = vm_run_bytes_within(long.as_bytes(), limits).expect_err("an image over 1 MiB");
+    assert_eq!(error.code, "invalid-image", "{}", error.message);
+}
+
+/// The conformance executor copies its stack at each step, so a value must be
+/// shared by the copy: a million steps over a text of 8 MiB would copy 8 TB.
+#[test]
+fn a_copied_value_shares_its_bytes() {
+    let text = Value::text(vec![b'a'; 8]);
+    let ints = Value::Seq(SeqValue::ints(vec![1, 2]));
+    let bools = Value::Seq(SeqValue::bools(vec![true]));
+    let place = |value: &Value| match value {
+        Value::Text(bytes) => Arc::as_ptr(bytes).cast::<()>(),
+        Value::Seq(SeqValue::Ints(items)) => Arc::as_ptr(items).cast::<()>(),
+        Value::Seq(SeqValue::Bools(items)) => Arc::as_ptr(items).cast::<()>(),
+        _ => core::ptr::null(),
+    };
+    for value in [text, ints, bools] {
+        assert_eq!(place(&value), place(&value.clone()));
+        assert!(!place(&value).is_null());
+    }
+}
+
 #[test]
 fn surrogate_pairs_decode_and_lone_surrogates_are_refused() {
     // Before this change the escaped spelling Python emits by default was
@@ -419,23 +496,26 @@ fn a_max_nesting_quotation_passes_transport_and_depth_33_is_refused_by_the_decod
         error.message
     );
     assert!(!error.message.contains("depth-limit"));
-    // The same with a literal operand. A quotation nested far deeper reaches
-    // the transport's own bound first. Either refusal is correct; admitting
-    // the program is not.
+    // The same with a literal operand. A quotation nested deeper than that is
+    // refused by the adapter.
     let error = vm_run(&nested_push_quote_request(MAX_NESTING + 1, literal))
         .expect_err("depth 33 with a literal operand is refused");
     assert_eq!(error.code, "invalid-image");
-    for (depth, code) in [
-        (3 * MAX_NESTING, "invalid-image"),
-        (4 * MAX_NESTING, "depth-limit"),
-    ] {
-        let error = vm_run(&nested_push_quote_request(depth, literal)).expect_err("too deep");
-        assert_eq!(error.code, code, "{depth}");
+    // Reading a quotation takes native stack, so the adapter stops there.
+    let deeper = |more: usize| {
+        let open = r#"[{"op":"push-quote","quotation":{"kind":"quotation","code":"#;
+        let close = r#","captures":[],"consumed":[]}}]"#;
+        let inner = alloc::format!("{}{literal}{}", open.repeat(more), close.repeat(more));
+        nested_push_quote_request(MAX_NESTING, literal).replacen(literal, &inner, 1)
+    };
+    for more in [2, 5000] {
+        let error = vm_run(&deeper(more)).expect_err("too deep");
+        assert_eq!(error.code, "depth-limit", "{more}");
     }
 }
 
-/// The deepest literal inside the deepest quotation passes the transport too,
-/// and so does the deepest form of an item: a text that is not UTF-8 is an
+/// A literal of the deepest type inside the deepest quotation is admitted, and
+/// so is the deepest form of an item: a text that is not UTF-8 is an
 /// object with an array.
 #[test]
 fn the_deepest_literal_in_the_deepest_quotation_is_admitted() {
