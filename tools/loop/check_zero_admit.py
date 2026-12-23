@@ -3,22 +3,31 @@
 
 Two checks, both under AGENTS.md rule 11:
 
-1. The source scan refuses the words `sorry`, `admit`, `axiom` and
-   `native_decide` in `src/**/*.lean`. It is quick and needs no build, but it
-   only knows those spellings.
+1. The source scan refuses the words `sorry`, `admit`, `axiom`,
+   `native_decide` and `skipKernelTC` (the option that adds declarations
+   without the kernel's check) in `src/**/*.lean`, and `unsafe`, `unsafeCast`,
+   `implemented_by` and `extern`, with which code run by the build can forge
+   what the kernel reads. It is quick and needs no build, but it
+   only knows those spellings. It also refuses a symbolic link under `src`,
+   which Lake follows and neither check would.
 2. The environment audit (`firthAxiomAudit`) reads what `lake build`
    produced and refuses every repository declaration that rests on an axiom
    other than `propext`, `Classical.choice` and `Quot.sound`, except the one
    planted refusal the proof-record audit needs (`AxiomAudit.exempt`). That also
    refuses `decide +native`, a direct `Lean.ofReduceBool` or
    `Lean.ofReduceNat`, `Lean.trustCompiler` and the auxiliary `_native`
-   axioms, however they were written. Every `.lean` file under `src` is
+   axioms, however they were written. It also sends every declaration to the
+   Lean kernel again and compares the result with what is stored, so one that was
+   added unchecked is refused, even by a metaprogram that never spells the
+   option's name. And it refuses an import that is neither audited nor in
+   Lean's toolchain. `AxiomAudit.lean` says what it does not hold. Every `.lean` file under `src` is
    audited: Lake modules after `lake build` has brought each up to date, and
    any file that is run with `lean --run` rather than built compiled from its
    current source into a scratch directory.
 
 Before auditing the repository, the audit is run on planted modules, each of
-which must be refused naming the axiom it rests on, and on a clean one, which
+which must be refused naming the axiom it rests on or what is wrong with
+it, and on a clean one, which
 must pass. `--source-only` runs the scan alone (for hosts without Lean).
 """
 
@@ -32,7 +41,8 @@ import subprocess
 import sys
 import tempfile
 
-pattern = re.compile(r"\b(?:sorry|admit|axiom|native_decide)\b")
+pattern = re.compile(r"\b(?:sorry|admit|axiom|native_decide|skipKernelTC"
+                     r"|unsafe|unsafeCast|implemented_by|extern)\b")
 AUDIT = Path(".lake/build/bin/firthAxiomAudit")
 # Compiled into a scratch directory under this prefix, so their names cannot
 # collide with a repository module's.
@@ -61,12 +71,60 @@ PLANTS = {
     "Impostor": ("theorem Firth.ProofTests.Refused.trustsCompiler : True := Lean.trustCompiler\n",
                  "Lean.trustCompiler", "Firth.ProofTests.Refused.trustsCompiler"),
 }
+# Each of these builds without a warning and rests on no refused axiom. All but
+# the last two give a proof of something false. The refusal must hold the text given.
+UNCHECKED = """open Lean
+run_cmd Elab.Command.liftCoreM do
+  let unchecked := Name.mkStr2 "debug" ("skipKernel" ++ "TC")
+  withOptions (·.setBool unchecked true) do
+    let value := mkConst ``True.intro
+    addDecl (.thmDecl { name := `t, levelParams := [], type := mkConst ``False, value })
+"""
+# Writes a constant into the environment without asking the kernel.
+WRITE = """module
+public import Lean
+import all Lean.Environment
+open Lean
+def write (info : ConstantInfo) : Elab.Command.CommandElabM Unit :=
+  modifyEnv (·.lakeAdd info)
+"""
+KERNEL_PLANTS = {
+    "SkipKernel": ("set_option debug.skipKernelTC true in\n"
+                   "theorem absurdity : (1 : Nat) = 2 := by decide +kernel\n"
+                   "theorem t : False := absurd absurdity (by decide)\n",
+                   "while replaying declaration 'absurdity._proof_1_1'"),
+    # The option's name is put together by the program, so no scan finds it.
+    "SkipKernelMeta": (f"import Lean\n{UNCHECKED}theorem anything : 1 = 2 := t.elim\n",
+                       "while replaying declaration 't'"),
+    # The proof is in the private part of the build, and the public part has an axiom.
+    "ModuleHeader": (f"module\npublic import Lean\n{UNCHECKED}"
+                     "public theorem anything : 1 = 2 := t.elim\n",
+                     "while replaying declaration 't'"),
+    # `replay` does not look at what a quotient constant says, and any module
+    # that imports this one could use `bad`.
+    "ForgedQuotient": (WRITE + "run_cmd write (.quotInfo\n"
+                       "  { name := `bad, levelParams := [], type := mkConst ``False, kind := .type })\n",
+                       "the kernel has no constant 'bad'"),
+    # With no `Init`, one of the three axioms can say anything.
+    "OwnAxiom": ("prelude\naxiom propext : (p : Prop) → p\ntheorem t : (p : Prop) → p := propext\n",
+                 "Init is not imported"),
+    # Nor does `replay` compare an inductive type with the kernel's.
+    "ForgedInductive": (WRITE + "public inductive T | one\nrun_cmd do\n"
+                        "  let some (.inductInfo info) := (← getEnv).find? ``T | throwError \"no T\"\n"
+                        "  write (.inductInfo { info with isRec := true })\n",
+                        "'T' is stored otherwise than the kernel has it"),
+    # True itself, but nobody audits the module it imports.
+    "UnauditedImport": (f"import {PLANT_PREFIX}.Clean\ntheorem u : 2 + 2 = 4 := t\n",
+                        f"{PLANT_PREFIX}.Clean is imported, and is neither audited nor in Lean's toolchain"),
+}
 CLEAN_PLANT = "theorem t : 2 + 2 = 4 := by decide\ndef n : Nat := 4\n"
 
 
 def scan() -> list[str]:
-    matches = []
-    for path in sorted(Path("src").rglob("*.lean")):
+    src = Path("src")
+    matches = [f"{path}: is a symbolic link" for path in [src, *sorted(src.rglob("*"))]
+               if path.is_symlink()]
+    for path in sorted(src.rglob("*.lean")):
         for line_number, line in enumerate(path.read_text().splitlines(), 1):
             if pattern.search(line):
                 matches.append(f"{path}:{line_number}:{line.strip()}")
@@ -95,17 +153,21 @@ def fail(message: str, detail: str = "") -> None:
     sys.exit(1)
 
 
-def audit(modules: list[str], lean_path: str) -> subprocess.CompletedProcess:
-    return run([str(AUDIT), *modules], env={**os.environ, "LEAN_PATH": lean_path})
+def audit(modules: list[str], lean_path: str,
+          audited: list[str] = []) -> subprocess.CompletedProcess:
+    """Audit `modules`; `audited` are the modules other runs audit."""
+    return run([str(AUDIT), *modules, "--audited", *audited], env={**os.environ, "LEAN_PATH": lean_path})
 
 
 def compile_into(scratch: Path, module: str, source: str, origin: str) -> None:
-    """Compile `source` as `module` into the scratch directory."""
+    """Compile `source` as `module` into the scratch directory, whose modules it
+    may import (`lake env` adds the repository's to LEAN_PATH)."""
     target = olean(scratch, module)
     file = target.with_suffix(".lean")
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(source)
-    result = run(["lake", "env", "lean", f"--root={scratch}", str(file), "-o", str(target)])
+    result = run(["lake", "env", "lean", f"--root={scratch}", str(file), "-o", str(target)],
+                 env={**os.environ, "LEAN_PATH": str(scratch)})
     if result.returncode != 0:
         fail(f"cannot compile {origin}", result.stdout + result.stderr)
 
@@ -135,6 +197,15 @@ def environment() -> None:
                     or axiom_name not in ("\n" + output).split("\n" + marker, 1)[1].splitlines()[0]:
                 fail(f"the planted {name} was not refused naming {axiom_name}", output)
 
+        for name, (source, refusal) in KERNEL_PLANTS.items():
+            module = f"{PLANT_PREFIX}.{name}"
+            compile_into(scratch, module, source, f"the planted {name}")
+            result = audit([module], scratch_path)
+            output = result.stdout + result.stderr
+            if result.returncode != 1 or not any(
+                    line.startswith("refused: ") and refusal in line for line in output.splitlines()):
+                fail(f"the planted {name} was not refused with: {refusal}", output)
+
         # Build every Lake module, so no stale artefact is audited: `lake build`
         # brings each named module up to date, including those the default
         # targets leave out. A file Lake does not know is run with
@@ -157,17 +228,17 @@ def environment() -> None:
         # imported together may declare the same name (every executable's
         # `main`, for one).
         with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
-            results = list(pool.map(lambda module: audit([module], scratch_path), modules))
+            results = list(pool.map(lambda module: audit([module], scratch_path, modules), modules))
         refused = [result for result in results if result.returncode != 0]
         for result in refused:
             print((result.stdout + result.stderr).rstrip())
         if refused:
-            fail(f"{len(refused)} of {len(modules)} modules rest on refused axioms")
+            fail(f"{len(refused)} of {len(modules)} modules rest on refused axioms or are not accepted by the kernel")
         declarations = sum(int(re.search(r"passed: (\d+) declarations", result.stdout).group(1))
                            for result in results)
         print(f"audit of axioms passed: {declarations} declarations in {len(modules)} modules "
-              "rest only on propext, Classical.choice and Quot.sound")
-        print(f"axiom audit refused all {len(PLANTS)} planted modules and passed the clean one")
+              "are accepted by the kernel and rest only on propext, Classical.choice and Quot.sound")
+        print(f"axiom audit refused all {len(PLANTS) + len(KERNEL_PLANTS)} planted modules and passed the clean one")
 
 
 def main(argv: list[str]) -> int:

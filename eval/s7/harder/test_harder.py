@@ -1100,6 +1100,11 @@ def scored_costliest() -> None:
     record = (HERE / "costliest.tsv").read_text()
     check(costliest_problems(record) == [], "each scored task's last hidden test is the costliest candidate "
           "in the recorded search (costliest.tsv)")
+    # The same search with the compiler of `dec.if-in-place`, which more than
+    # halves some of the steps, keeps each task's costliest input.
+    for name, set_name in (("costliest.tsv", "scored"), ("costliest-candidates.tsv", "candidates")):
+        check(costliest_problems((IF_IN_PLACE_RUN / name).read_text(), set_name) == [],
+              f"each {set_name} task's last hidden test is still the costliest candidate ({IF_IN_PLACE_RUN.name}/{name})")
     # Planted: another candidate recorded as costlier than the one kept.
     lines = record.splitlines()
     k = next(i for i, line in enumerate(lines) if line.startswith("warehouse\t")
@@ -1124,6 +1129,7 @@ def scored_costliest() -> None:
 
 
 SEQ_BOOL_RUN = HERE / "runs/2026-10-10-regex-seq-bool"
+IF_IN_PLACE_RUN = HERE / "runs/2026-12-23-steps-if-in-place"
 
 
 def _seq_bool_measure():
@@ -1148,6 +1154,19 @@ DRAFTED_EXPECTED = {
     "(a|b|c)*x3 .*x3 on a": ([31, 0, 30, 1, 30, 2, 32, 27] * 3 + [26, 27] * 3, "a", "fuel-exhausted", "None"),
     "(a|b|c)*x3 .*x3 on abc": ([31, 0, 30, 1, 30, 2, 32, 27] * 3 + [26, 27] * 3, "abc", "fuel-exhausted", "None"),
 }
+# The same inputs with the compiler of `dec.if-in-place`, which runs all four to
+# the end, and one alternation of the letters a to m, starred, then `.*`, which
+# still runs out of steps.
+_A_TO_M = [31, 0, 30, 1, 30, 2, 30, 3, 30, 4, 30, 5, 30, 6, 30, 7, 30, 8, 30, 9, 30, 10, 30, 11, 30, 12, 32, 27,
+           26, 27]
+DRAFTED_AGAIN = {
+    "a*x15 on a": ([0, 27] * 15, "a", "success", "142100"),
+    "a*x15 on abc": ([0, 27] * 15, "abc", "success", "97232"),
+    "(a|b|c)*x3 .*x3 on a": ([31, 0, 30, 1, 30, 2, 32, 27] * 3 + [26, 27] * 3, "a", "success", "939346"),
+    "(a|b|c)*x3 .*x3 on abc": ([31, 0, 30, 1, 30, 2, 32, 27] * 3 + [26, 27] * 3, "abc", "success", "943126"),
+    "(a|b|...|m)* .* on a": (_A_TO_M, "a", "fuel-exhausted", "None"),
+    "(a|b|...|m)* .* on abc": (_A_TO_M, "abc", "fuel-exhausted", "None"),
+}
 
 
 def _letters(alphabet: str) -> list[int]:
@@ -1155,10 +1174,11 @@ def _letters(alphabet: str) -> list[int]:
     return [0 if alphabet == "a" else random.Random(i).randint(0, 2) for i in range(200)]
 
 
-def drafted_problems(record: str, drafted: list[tuple[str, tuple]]) -> list[str]:
+def drafted_problems(record: str, drafted: list[tuple[str, tuple]], expected: dict) -> list[str]:
     """What is wrong with the README's claim about the `Seq Bool` regex
     reference at the drafted bounds, given a recorded output of
-    `measure.py --drafted` (RECORD) and its inputs (DRAFTED): the inputs
+    `measure.py --drafted` or `--drafted-again` (RECORD), its inputs (DRAFTED)
+    and what the README reports (EXPECTED): the inputs
     must be the ones the README names, each a valid pattern within the
     drafted bounds and outside the scored ones; the record must hold one row
     for each; and each row must show the outcome the README reports, a
@@ -1166,11 +1186,11 @@ def drafted_problems(record: str, drafted: list[tuple[str, tuple]]) -> list[str]
     b = DRAFTED_BOUNDS
     t = BY_ID["regex"]
     problems = []
-    if [name for name, _ in drafted] != list(DRAFTED_EXPECTED):
+    if [name for name, _ in drafted] != list(expected):
         problems.append("the drafted inputs are not the ones the README names")
     for name, (pattern, lens, chars) in drafted:
-        if name in DRAFTED_EXPECTED:
-            pat, alphabet, _, _ = DRAFTED_EXPECTED[name]
+        if name in expected:
+            pat, alphabet, _, _ = expected[name]
             if json.dumps([pattern, lens, chars]) != json.dumps([pat, [20] * 10, _letters(alphabet)]):
                 problems.append(f"{name}: not the input the README names")
         if not (len(pattern) <= b["tokens"] and _all_in(pattern, 0, 32) and _in(len(lens), 1, b["strings"])
@@ -1189,7 +1209,7 @@ def drafted_problems(record: str, drafted: list[tuple[str, tuple]]) -> list[str]
     if set(rows) != {name for name, _ in drafted}:
         return problems + ["the record does not cover exactly the drafted inputs"]
     for name, (cost, status, ok) in rows.items():
-        _, _, want, want_cost = DRAFTED_EXPECTED.get(name, (None, None, None, None))
+        _, _, want, want_cost = expected.get(name, (None, None, None, None))
         if status != want:
             problems.append(f"{name}: recorded {status}, where the README reports {want}")
         elif cost != want_cost:
@@ -1203,10 +1223,23 @@ def drafted_problems(record: str, drafted: list[tuple[str, tuple]]) -> list[str]
 
 def regex_drafted_bounds() -> None:
     measure = _seq_bool_measure()
-    record = (SEQ_BOOL_RUN / "drafted.tsv").read_text()
-    check(drafted_problems(record, measure.DRAFTED) == [],
+    drafted_record(SEQ_BOOL_RUN, measure.DRAFTED, DRAFTED_EXPECTED, "395604")
+    drafted_record(IF_IN_PLACE_RUN, measure.DRAFTED + measure.LONGER, DRAFTED_AGAIN, "943126")
+    # Planted: either compiler's record in place of the other's.
+    old, new = ((run / "drafted.tsv").read_text() for run in (SEQ_BOOL_RUN, IF_IN_PLACE_RUN))
+    check(drafted_problems(new, measure.DRAFTED, DRAFTED_EXPECTED) != []
+          and drafted_problems(old, measure.DRAFTED + measure.LONGER, DRAFTED_AGAIN) != [],
+          "a drafted record of the other compiler is refused")
+    outcome_readings(measure)
+
+
+def drafted_record(run: Path, drafted: list[tuple[str, tuple]], expected: dict, count: str) -> None:
+    """Checks one recorded measurement at the drafted bounds, and that planted
+    changes to it, one to the step count COUNT among them, are refused."""
+    record = (run / "drafted.tsv").read_text()
+    check(drafted_problems(record, drafted, expected) == [],
           "the Seq Bool regex reference ran out of steps on the inputs within the drafted bounds that the "
-          "README names, and finished on the others (drafted.tsv)")
+          f"README names, and finished on the others ({run.name}/drafted.tsv)")
     # Planted: records where a run that ran out finished, where one of the
     # two that ran out finished, where a row is recorded twice, and where a
     # finished run disagreed; inputs over the drafted bounds, inside the
@@ -1219,20 +1252,24 @@ def regex_drafted_bounds() -> None:
                       (record.replace("\tsuccess\tTrue", "\tsuccess\tFalse", 1), "a finished run that disagreed"),
                       (record.replace("\tfuel-exhausted\tFalse", "\tfuel-exhausted\tTrue", 1),
                        "a run that ran out of steps recorded as agreeing"),
-                      (record.replace("395604", "395605", 1), "a finished run's steps changed"),
+                      (record.replace(count, str(int(count) + 1), 1), "a finished run's steps changed"),
                       (record.replace("None\tfuel-exhausted", "999999\tfuel-exhausted", 1),
                        "a step count on a run that ran out")):
-        check(bad != record and drafted_problems(bad, measure.DRAFTED) != [], f"a drafted record with {what} is refused")
-    (name, (pattern, lens, chars)), *rest = measure.DRAFTED
+        check(bad != record and drafted_problems(bad, drafted, expected) != [],
+              f"a drafted record with {what} is refused ({run.name})")
+    (name, (pattern, lens, chars)), *rest = drafted
     for bad, why in (([*pattern, 0], "not within the drafted bounds"),
                      ([0, 27], "within the scored bounds"),
                      ([32, *pattern[1:]], "not a valid pattern"),
                      ([0, 27] * 14 + [1, 27], "not the input the README names")):
         args = (bad, lens, chars) if why != "within the scored bounds" else (bad, [12] * 8, chars[:96])
-        check(any(why in q for q in drafted_problems(record, [(name, args), *rest])),
+        check(any(why in q for q in drafted_problems(record, [(name, args), *rest], expected)),
               f"a drafted input that is {why} is refused")
-    check("the drafted inputs are not the ones the README names" in drafted_problems(record, rest),
+    check("the drafted inputs are not the ones the README names" in drafted_problems(record, rest, expected),
           "a drafted list missing an input the README names is refused")
+
+
+def outcome_readings(measure) -> None:
     # The run's outcome is read from firth_run.py's error report: only the
     # fuel-exhausted trap after the whole budget counts as running out.
     trap = "application vm-run: status 'trap', expected 'success': {{'trap': '{}', 'steps': {}}}"
@@ -1242,14 +1279,15 @@ def regex_drafted_bounds() -> None:
         check(got == want, f"a {kind} trap after {steps:,} steps reads as {want}")
 
 
-def rerun_problems(source: Path) -> list[str]:
-    """Runs SOURCE on the toolchain on the first drafted input the README
-    reports as running out of steps, which must run out again, and on the
+def rerun_problems(source: Path, expected: dict = DRAFTED_AGAIN) -> list[str]:
+    """Runs SOURCE on the toolchain on the first input within the drafted
+    bounds that EXPECTED, by default what the README reports of this
+    compiler, says runs out of steps, which must run out again, and on the
     regex example, which must finish and agree with the meaning."""
     measure = _seq_bool_measure()
-    name = next(n for n, (_, _, want, _) in DRAFTED_EXPECTED.items() if want == "fuel-exhausted")
+    name = next(n for n, (_, _, want, _) in expected.items() if want == "fuel-exhausted")
     problems = []
-    got = measure.run(name, dict(measure.DRAFTED)[name], source)
+    got = measure.run(name, dict(measure.DRAFTED + measure.LONGER)[name], source)
     if got[2] != "fuel-exhausted":
         problems.append(f"{name}: {got[2]}, not fuel-exhausted")
     got = measure.run("example", SCORED_EX["regex"], source)
@@ -1260,10 +1298,13 @@ def rerun_problems(source: Path) -> list[str]:
 
 def regex_drafted_rerun() -> None:
     source = SEQ_BOOL_RUN / "regex-seq-bool.firth"
-    check(rerun_problems(source) == [], "the Seq Bool regex reference runs out of steps on a drafted input "
-          "again and finishes the regex example, agreeing")
-    # Planted: the bitset reference, which finishes where the Seq Bool one
-    # ran out, and a Seq Bool reference that counts each whole match twice.
+    check(rerun_problems(source) == [], "the Seq Bool regex reference runs out of steps on an input within the "
+          "drafted bounds again and finishes the regex example, agreeing")
+    # Planted: the input that ran out before `dec.if-in-place` and finishes
+    # now, the bitset reference, which finishes where the Seq Bool one runs
+    # out, and a Seq Bool reference that counts each whole match twice.
+    check(any("not fuel-exhausted" in q for q in rerun_problems(source, DRAFTED_EXPECTED)),
+          "an input that this compiler no longer runs out of steps on is refused")
     import tempfile
     bitset = HERE / "reference/scored/firth/regex.firth"
     check(any("not fuel-exhausted" in q for q in rerun_problems(bitset)),

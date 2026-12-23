@@ -242,7 +242,7 @@ impl<I: std::io::Read, O: std::io::Write, E: std::io::Write> Host for RealHost<I
         let written = match self.stream_at(path) {
             Some(Stream::Out) => self.output.get_mut().write_all(contents),
             Some(Stream::Err) => self.error.write_all(contents),
-            None => replace_file(path, contents),
+            None => replace_file_again(path, &mut |file| std::io::Write::write_all(file, contents)),
         };
         match written {
             Ok(()) => Ok(true),
@@ -271,6 +271,22 @@ fn file_path(name: &[u8]) -> Option<&std::path::Path> {
     Some(std::path::Path::new(name))
 }
 
+/// Writes the new contents, from the start each time it is called.
+type Fill<'a> = &'a mut dyn FnMut(&mut std::fs::File) -> std::io::Result<()>;
+
+/// `replace_file`, and again, a few times, when another process changed the old
+/// file meanwhile, so that the later write wins.
+fn replace_file_again(path: &std::path::Path, fill: Fill) -> std::io::Result<()> {
+    let mut attempts = 10;
+    loop {
+        attempts -= 1;
+        match replace_file(path, fill) {
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && attempts > 0 => {}
+            result => return result,
+        }
+    }
+}
+
 /// Replaces the contents of the file at `path`, or creates it.
 ///
 /// The new contents go to a temporary file in the same directory, which then
@@ -281,8 +297,7 @@ fn file_path(name: &[u8]) -> Option<&std::path::Path> {
 /// permissions. Something that is not a file (a terminal, `/dev/null`, a
 /// named pipe) is written to directly, since a rename would put a file in its
 /// place.
-fn replace_file(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
+fn replace_file(path: &std::path::Path, fill: Fill) -> std::io::Result<()> {
     // `Path` drops a final `/` or `/.`, but such a name is a directory's.
     let bytes = path.as_os_str().as_encoded_bytes();
     if bytes.ends_with(b"/") || bytes.ends_with(b"/.") {
@@ -295,74 +310,132 @@ fn replace_file(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> 
         Ok(_) => {
             // Refuses a directory, a link that leads nowhere and a file
             // without write permission; nothing is truncated.
-            let mut file = std::fs::OpenOptions::new().write(true).open(path)?;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .map_err(|error| gone(path, error))?;
             let metadata = file.metadata()?;
             if !metadata.is_file() {
-                return file.write_all(contents);
+                return fill(&mut file);
             }
-            resolved = std::fs::canonicalize(path)?;
+            resolved = std::fs::canonicalize(path).map_err(|error| gone(path, error))?;
             (resolved.as_path(), Some(metadata))
         }
     };
-    write_and_rename(target, old.as_ref(), contents)
+    write_and_rename(target, old.as_ref(), fill)
 }
 
-/// Gives `target` these contents, and the mode of the file it replaces, by way
-/// of a temporary file, which is gone afterwards whatever happened.
+/// The error of a call on a file that was there: that it has changed, if nothing
+/// has the name now. A link that leads nowhere still has it.
+fn gone(path: &std::path::Path, error: std::io::Error) -> std::io::Error {
+    let kind = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+    if kind(&error) && std::fs::symlink_metadata(path).is_err_and(|error| kind(&error)) {
+        return std::io::ErrorKind::WouldBlock.into();
+    }
+    error
+}
+
+/// Gives `target` the contents that `fill` writes, and the permissions of the
+/// file it replaces, less what would let others do more than before
+/// (`replaced`), by way of a temporary file, which is gone afterwards whatever
+/// happened.
 fn write_and_rename(
     target: &std::path::Path,
     old: Option<&std::fs::Metadata>,
-    contents: &[u8],
+    fill: Fill,
 ) -> std::io::Result<()> {
-    use std::io::Write;
     let directory = match target.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         Some(_) => std::path::Path::new("."),
         None => return Err(std::io::ErrorKind::IsADirectory.into()),
     };
     let (mut file, temporary) = temporary_file(directory, old.is_some())?;
-    // The final mode comes before the first byte.
-    let written = old
-        .map_or(Ok(()), |old| keep_mode(&file, old))
-        .and_then(|()| file.write_all(contents))
-        .and_then(|()| std::fs::rename(&temporary, target));
+    #[cfg(unix)]
+    let maker = std::os::unix::fs::MetadataExt::uid(&file.metadata()?);
+    // The contents come first. Whoever could open the file before them would
+    // read all that is written after the old file was closed to them. Who can
+    // open it at which moment is written down in `replaced`.
+    let written = fill(&mut file)
+        .and_then(|()| old.map_or(Ok(()), |old| keep_mode(&file, target, old)))
+        .and_then(|()| {
+            #[cfg(test)]
+            BEFORE_LAST_LOOK.with_borrow_mut(|happens| happens());
+            old.map_or(Ok(()), |old| unchanged(target, old))
+        })
+        .and_then(|()| match old {
+            Some(_) => std::fs::rename(&temporary, target),
+            None => rename_new(&temporary, target),
+        });
     if written.is_err() {
+        // In a directory with the sticky bit only its owner may remove it.
+        #[cfg(unix)]
+        replaced::take_back(&file, maker);
         // The write has failed already; a leftover changes no named file.
         let _ = std::fs::remove_file(&temporary);
     }
     written
 }
 
-/// Gives a new file the mode of the one it replaces.
-fn keep_mode(file: &std::fs::File, old: &std::fs::Metadata) -> std::io::Result<()> {
-    let permissions = old.permissions();
-    #[cfg(unix)]
-    let permissions = {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let new = file.metadata()?;
-        std::fs::Permissions::from_mode(replaced_mode(
-            permissions.mode(),
-            (old.uid(), old.gid()) == (new.uid(), new.gid()),
-        ))
-    };
-    file.set_permissions(permissions)
+/// Gives the new file at `from` the name `to`, or says that it has changed if
+/// something has that name by now: it may let in fewer than the new file does.
+fn rename_new(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if replaced::rename_new(from, to)? {
+        return Ok(());
+    }
+    look_and_rename(from, to)
 }
 
-/// The mode a file takes over from the one it replaces. A set-user-ID or
-/// set-group-ID bit let everybody run the old file as its owner or group; on
-/// a file of another owner or group it would lend them someone else's rights.
+/// `rename_new` in two steps: what gets the name between them is replaced.
+fn look_and_rename(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(to) {
+        Ok(_) => Err(std::io::ErrorKind::WouldBlock.into()),
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        Err(_) => std::fs::rename(from, to),
+    }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// What a test lets happen between the permissions and the last look.
+    static BEFORE_LAST_LOOK: core::cell::RefCell<alloc::boxed::Box<dyn FnMut()>> =
+        core::cell::RefCell::new(alloc::boxed::Box::new(|| {}));
+}
+
+/// Gives a new file the permissions of the one at `target` that it replaces.
 #[cfg(unix)]
-fn replaced_mode(old: u32, same_owner_and_group: bool) -> u32 {
-    if same_owner_and_group {
-        old
-    } else {
-        old & !0o6000
+fn keep_mode(
+    file: &std::fs::File,
+    target: &std::path::Path,
+    old: &std::fs::Metadata,
+) -> std::io::Result<()> {
+    replaced::keep_permissions(file, target, old, true).map(|_| ())
+}
+
+#[cfg(not(unix))]
+fn keep_mode(
+    file: &std::fs::File,
+    _target: &std::path::Path,
+    old: &std::fs::Metadata,
+) -> std::io::Result<()> {
+    file.set_permissions(old.permissions())
+}
+
+/// Refuses to replace a file that has changed since `old` was seen: its owner
+/// may have taken a permission away that the new file still gives.
+fn unchanged(target: &std::path::Path, old: &std::fs::Metadata) -> std::io::Result<()> {
+    #[cfg(unix)]
+    return replaced::check_unchanged(target, old);
+    #[cfg(not(unix))]
+    {
+        let _ = (target, old);
+        Ok(())
     }
 }
 
 /// A new file in `directory` under a name nothing had. One that is to replace
-/// a file is its owner's alone from the start: whoever opened it before
-/// `keep_mode` narrowed its mode could read all that is written later.
+/// a file is its owner's alone from the start, until `keep_mode`: whoever opened
+/// it before could read all that is written later.
 fn temporary_file(
     directory: &std::path::Path,
     replaces: bool,

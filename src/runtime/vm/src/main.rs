@@ -1,5 +1,7 @@
 #[cfg(feature = "std")]
 mod exec;
+#[cfg(all(feature = "std", unix))]
+mod replacement;
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -15,7 +17,9 @@ use firth_vm::{
 };
 
 const USAGE: &str = "usage: firth-vm --smoke | firth-vm run <image-path> [--fuel <n>] | \
-     firth-vm vm-run | firth-vm exec <image-path> [--entry <word>] [--fuel <n>] [-- <arg>...]";
+     firth-vm vm-run | firth-vm exec <image-path> [--entry <word>] [--fuel <n>] \
+     [--args-file <path> | -- <arg>...] | \
+     firth-vm write-replacement <new-path> <old-path>";
 
 // The statuses every command shares (`target-spec.md`, "Running a program");
 // `exec` has more, and the others use 1 for a failure and 2 for usage.
@@ -50,6 +54,8 @@ fn run(args: &[OsString]) -> u8 {
         Some("vm-run") if rest.is_empty() => vm_run_adapter(),
         #[cfg(feature = "std")]
         Some("exec") => exec::exec(rest),
+        #[cfg(all(feature = "std", unix))]
+        Some("write-replacement") => replacement::write_replacement(rest),
         _ => usage(),
     }
 }
@@ -207,6 +213,7 @@ mod tests {
         assert!(USAGE.contains("run <image-path>"));
         assert!(USAGE.contains("vm-run"));
         assert!(USAGE.contains("exec <image-path>"));
+        assert!(USAGE.contains("write-replacement <new-path> <old-path>"));
     }
 
     #[test]

@@ -5,10 +5,11 @@
 //
 // The primitives over them are written once, on the shared form
 // (`primitives.rs`). The conformance executor converts its own values to that
-// form for one call and back, so it shares no text or sequence and stays a
-// check on the sharing. Making, reading and changing a node is written for
-// each (`PrimitiveContext`), since a node can be too large to convert for
-// every call.
+// form for one call and back, so it shares no text or packed sequence and
+// stays a check on the sharing. The operations on a node and on a sequence of
+// anything else are written for each (`PrimitiveContext`, `value_items`):
+// converting such a value for every call would lose what it shares with the
+// rest of the stack, and it can be too large to do without.
 //
 // A value of a type that names itself nests to any depth, so no function here
 // recurses into a value: each keeps what is still to do in a vector. The same
@@ -21,7 +22,9 @@ const MAX_VALUE_TYPE_NESTING: usize = MAX_NESTING + 1;
 /// How deep a value may nest that comes from outside, in an image or an
 /// initial stack: a sequence counts one level and a node two, as they do in
 /// the portable JSON of a value. A value that a program makes may be deeper.
-pub const MAX_VALUE_NESTING: usize = 256;
+/// Nothing in the VM needs this bound, but the Lean runners recurse over a
+/// value and keep the same one (`maxValueNesting`).
+pub const MAX_VALUE_NESTING: usize = 100_000;
 
 /// The bytes one item of a sequence, or one field of a node, counts for in
 /// `ProductionReport::copied_bytes`, when the items are not integers or
@@ -31,15 +34,37 @@ const ITEM_BYTES: usize = 16;
 /// The items of a sequence. A sequence of integers or of booleans is packed
 /// and has only that form. `Items` states its element type, so that an empty
 /// one has a type too.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// The items are shared when a sequence is copied, since the sequences in it
+/// and in its nodes can hold one part many times over.
+#[derive(Debug, Clone)]
 pub enum SeqValue {
     Ints(Vec<i64>),
     Bools(Vec<bool>),
     Items {
         element: DataType,
-        items: Vec<Value>,
+        items: Arc<Vec<Value>>,
     },
 }
+
+impl PartialEq for SeqValue {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Ints(items), Self::Ints(others)) => items == others,
+            (Self::Bools(items), Self::Bools(others)) => items == others,
+            (
+                Self::Items { element, items },
+                Self::Items {
+                    element: other,
+                    items: others,
+                },
+            ) => element == other && (Arc::ptr_eq(items, others) || same_data(items, others)),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for SeqValue {}
 
 /// A value of a declared type: the index of its case, from 0 in the order
 /// declared, and the case's fields. It does not change once it is made.
@@ -266,7 +291,9 @@ impl Data for Value {
             Self::Text(bytes) => Level::Leaf(Leaf::Text(bytes)),
             Self::Seq(SeqValue::Ints(items)) => Level::Leaf(Leaf::Ints(items)),
             Self::Seq(SeqValue::Bools(items)) => Level::Leaf(Leaf::Bools(items)),
-            Self::Seq(SeqValue::Items { element, items }) => Level::Items(element, items),
+            Self::Seq(SeqValue::Items { element, items }) => {
+                Level::Items(element, Arc::unwrap_or_clone(items))
+            }
             Self::Node(mut node) => {
                 let fields = match Arc::get_mut(&mut node) {
                     Some(node) => core::mem::take(&mut node.fields),
@@ -288,7 +315,10 @@ impl Data for Value {
             Level::Leaf(Leaf::Text(bytes)) => Self::Text(bytes),
             Level::Leaf(Leaf::Ints(items)) => Self::Seq(SeqValue::Ints(items)),
             Level::Leaf(Leaf::Bools(items)) => Self::Seq(SeqValue::Bools(items)),
-            Level::Items(element, items) => Self::Seq(SeqValue::Items { element, items }),
+            Level::Items(element, items) => Self::Seq(SeqValue::Items {
+                element,
+                items: Arc::new(items),
+            }),
             Level::Node(name, case, fields) => Self::Node(Arc::new(Node { name, case, fields })),
         }
     }
@@ -298,6 +328,10 @@ impl Data for Value {
             Self::Node(node) => Some((
                 Arc::as_ptr(node).cast::<()>() as usize,
                 Arc::strong_count(node) > 1,
+            )),
+            Self::Seq(SeqValue::Items { items, .. }) => Some((
+                Arc::as_ptr(items).cast::<()>() as usize,
+                Arc::strong_count(items) > 1,
             )),
             _ => None,
         }
@@ -310,7 +344,11 @@ impl Data for Value {
                     pending.append(&mut node.fields);
                 }
             }
-            Self::Seq(SeqValue::Items { mut items, .. }) => pending.append(&mut items),
+            Self::Seq(SeqValue::Items { items, .. }) => {
+                if let Some(mut items) = Arc::into_inner(items) {
+                    pending.append(&mut items);
+                }
+            }
             _ => {}
         }
     }
@@ -429,8 +467,10 @@ fn drop_data<T: Data>(mut pending: Vec<T>) {
 }
 
 /// Whether two lists of values are equal, one for one. Two references to one
-/// value are, without reading it, and no pair of places is compared twice, so
-/// a value that holds one part many times takes no longer than it is large.
+/// value are, without reading it, and no pair of places is compared twice. So
+/// the time is at most the number of places in one times that in the other:
+/// it is that much when equal parts are shared in different ways
+/// (`todo.bulk-primitive-cost`), and never the size of the values written out.
 fn same_data<T: Data>(left: &[T], right: &[T]) -> bool {
     if left.len() != right.len() {
         return false;
@@ -516,8 +556,8 @@ impl Shape {
     }
 }
 
-/// The same data value in the other form. A node held in several places in
-/// `value` is one node held in as many places in the result, so the result is
+/// The same data value in the other form. A node or a sequence held in several
+/// places in `value` is held in as many places in the result, so the result is
 /// no larger. `None` for a value that is not data.
 fn convert<A: Data, B: Data>(mut value: A) -> Option<B> {
     struct Open<A, B> {
@@ -541,19 +581,19 @@ fn convert<A: Data, B: Data>(mut value: A) -> Option<B> {
     let mut open: Vec<Open<A, B>> = Vec::new();
     loop {
         let place = match value.view() {
-            View::Node(..) => value.place(),
+            View::Node(..) | View::Items(..) => value.place(),
             _ => None,
         };
+        let shared = place.and_then(|(place, shared)| shared.then_some(place));
         let mut done = match place.and_then(|(place, _)| converted.get(&place)) {
             Some(known) => Some(known.clone()),
             None => match value.open()? {
                 Level::Leaf(leaf) => Some(B::close(Level::Leaf(leaf))),
                 Level::Items(element, items) => {
-                    open.push(Open::new(Shape::Items(element), None, items));
+                    open.push(Open::new(Shape::Items(element), shared, items));
                     None
                 }
                 Level::Node(name, case, fields) => {
-                    let shared = place.and_then(|(place, shared)| shared.then_some(place));
                     open.push(Open::new(Shape::Node(name, case), shared, fields));
                     None
                 }
@@ -586,8 +626,9 @@ fn share_data(value: Value) -> Option<ProdSlot> {
     convert(value)
 }
 
-/// The value a data slot stands for: every text and sequence written out
-/// whole, and every node held in as many places as it was. `None` for a slot
+/// The value a data slot stands for: every text and packed sequence written
+/// out whole, and every other sequence and node held in as many places as it
+/// was. `None` for a slot
 /// that is not data.
 fn unshare_data(slot: ProdSlot) -> Option<Value> {
     convert(slot)
@@ -616,8 +657,9 @@ impl ProdSlot {
             if top.len() == 0 {
                 pending.pop();
             }
-            // A node is written out once, wherever it is held.
-            if let (View::Node(..), Some((place, true))) = (slot.view(), place)
+            // A node or a sequence of items is written out once, wherever it is
+            // held.
+            if let (View::Node(..) | View::Items(..), Some((place, true))) = (slot.view(), place)
                 && !seen.insert(place)
             {
                 continue;
@@ -947,6 +989,10 @@ fn read_data_type(reader: &mut Reader<'_>) -> Result<DataType, VmError> {
     for _ in 0..nesting {
         data_type = DataType::Seq(Arc::new(data_type));
     }
+    // The name of a declared type nests too.
+    if data_type.nesting() > MAX_VALUE_TYPE_NESTING {
+        return Err(VmError::NestingLimit);
+    }
     Ok(data_type)
 }
 
@@ -1010,6 +1056,7 @@ fn read_data(
         levels: usize,
         done: Vec<Value>,
     }
+    let mut known = KnownTypes::new(types);
     let mut open: Vec<Open<'_>> = Vec::new();
     let mut nesting = 0;
     let mut data_type = data_type;
@@ -1048,7 +1095,7 @@ fn read_data(
             DataType::Named(name) => {
                 let case = u32::try_from(reader.unsigned()?)
                     .map_err(|_| VmError::InvalidLiteralEncoding)?;
-                let fields = types
+                let fields = known
                     .fields(name, case)
                     .ok_or(VmError::InvalidLiteralEncoding)?;
                 open.push(Open {
@@ -1096,16 +1143,17 @@ fn check_data(
     mut size: Option<&mut usize>,
 ) -> Result<(), VmError> {
     const INVALID: VmError = VmError::InvalidLiteralEncoding;
-    let known = match value.view() {
+    let valid = match value.view() {
         View::Items(element, _) => {
             element.nesting() < MAX_VALUE_TYPE_NESTING && types.covers(element)
         }
         View::Other => false,
         _ => true,
     };
-    if !known {
+    if !valid {
         return Err(INVALID);
     }
+    let mut known = KnownTypes::new(types);
     let mut seen = alloc::collections::BTreeSet::new();
     let mut pending = vec![(core::slice::from_ref(value).iter(), None, 0)];
     while let Some((top, expected, nesting)) = pending.last_mut() {
@@ -1132,7 +1180,7 @@ fn check_data(
                 Some(Expected::Items(element, items.len()))
             }
             View::Node(name, case, inside) => {
-                let fields = types.fields(name, case).ok_or(INVALID)?;
+                let fields = known.fields(name, case).ok_or(INVALID)?;
                 if fields.len() != inside.len() {
                     return Err(INVALID);
                 }

@@ -132,19 +132,21 @@ def warning (display : String → String) (text? : String → Option String) (it
 
 /-- Renders a compiler refusal (`compile_error`: `code`, `word`, `message`).
 The compiler does not report a source position, so only the file that
-defines the word is named (`todo.compile-error-location`). -/
+defines the word is named (`todo.compile-error-location`). `fileOf` takes the
+word's name in the dictionary, and `shown` is how a person reads it. It is not
+for the file, whose path may look like a name. -/
 def compileError (display : String → String) (fileOf : String → Option String)
-    (error : Json) : String :=
+    (error : Json) (shown : String → String := id) : String :=
   let code := ((member error "code").bind asStr?).getD "?"
   let word := ((member error "word").bind asStr?).getD ""
-  let message := ((member error "message").bind asStr?).getD ""
+  let message := shown (((member error "message").bind asStr?).getD "")
   -- An instance of a generic word is said as the source has it.
   let source := Firth.Elaborator.StackEffect.sourceWordOf word
-  let named := if source == word then s!"`{word}`"
-    else s!"`{source}`, compiled as `{word}`"
+  let named := if source == word then s!"`{shown word}`"
+    else s!"`{shown source}`, compiled as `{shown word}`"
   let file := ((fileOf word).map display).getD "<unknown file>"
   located file none "error" none none s!"the compiler refused {named}: {message}"
-    [("word", source), ("code", code)]
+    [("word", shown source), ("code", code)]
 
 /-- "1 error", "2 warnings". -/
 def count (n : Nat) (noun : String) : String :=

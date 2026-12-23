@@ -143,27 +143,30 @@ private def decodeDictionary (decls : Decls) (value : Json) : Except String (Dic
 /-- Refuses a literal holding an integer outside the signed 64-bit range, as the
 target does (the compiler's `firth.compile.unsupported-literal` and the target
 request check in `TargetRun.lean`), so no run starts from a value no VM run can
-hold (`dec.int64-arithmetic`). -/
-private def validateLiteral (literal : Literal) : Except String Unit :=
+hold (`dec.int64-arithmetic`). One that nests too deep is refused as every host
+does. -/
+private def validateLiteral (context : String) (literal : Literal) : Except String Unit := do
+  if let some error := Firth.Agent.tooDeep? context literal then err error
   match literal.firstOutOfRange with
   | none => pure ()
   | some value => err s!"literal {value}: integer outside the signed 64-bit range"
 
 /- What `decodeRequest` requires of every program and value it runs, at any
-quotation depth: words and primitives exist, and integers are in range. -/
+quotation depth: words and primitives exist, integers are in range, and no
+literal nests too deep. -/
 mutual
   private partial def validateProgram (gamma : Gamma) (dictionary : Dictionary) : Program → Except String Unit
     | .empty => pure ()
     | .cons head tail => do
         validateAtom gamma dictionary head
         validateProgram gamma dictionary tail
-  private partial def validateValue (gamma : Gamma) (dictionary : Dictionary) : Value → Except String Unit
-    | .literal value => validateLiteral value
+  private partial def validateValue (gamma : Gamma) (dictionary : Dictionary) (context : String) : Value → Except String Unit
+    | .literal value => validateLiteral context value
     | .world _ => pure ()
     | .quotation body _ => validateProgram gamma dictionary body
   private partial def validateAtom (gamma : Gamma) (dictionary : Dictionary) : Atom → Except String Unit
-    | .lit value => validateLiteral value
-    | .push value => validateValue gamma dictionary value
+    | .lit value => validateLiteral "literal" value
+    | .push value => validateValue gamma dictionary "literal" value
     | .quotation body => validateProgram gamma dictionary body
     | .word name => if dictionary name |>.isSome then pure () else err s!"unknown dictionary word {name}"
     | .prim name => if gamma.primitive name |>.isSome then pure () else err s!"unknown primitive {name.render}"
@@ -202,7 +205,7 @@ private def decodeRequest (value : Json) : Except String Request := do
   let rec validateStack : Stack → Except String Unit
     | [] => pure ()
     | value :: rest => do
-        validateValue gamma dictionary value
+        validateValue gamma dictionary "request.initial_stack" value
         validateStack rest
   validateStack initialStack
   -- A program that is run twice, or a word, would copy a World in its body.
@@ -315,6 +318,39 @@ captured. A run holds at most the one it started with. -/
 private def worldObservationJson (config : Config) : String :=
   obj [("states", arr ((observeWorld config.stack ++ observeWorldProgram config.program).map
     fun state => (Firth.Agent.worldJson state).compress))]
+mutual
+  /-- What is left of `left` bytes after a value is written out, or `none` if
+  it takes more (`Firth.Agent.boundedResponse`). Its literals and the names in
+  its program count whole, and the rest as less than it is written with. -/
+  private partial def takeValue (decls : Decls) (left : Nat) (value : Value) : Option Nat := do
+    match value with
+    | .literal literal => Firth.Agent.takeStackLiteral decls literal left
+    | .quotation body _ => takeProgram decls (← Firth.Agent.takeBytes 14 left) body
+    | .world _ => Firth.Agent.takeBytes 14 left
+
+  private partial def takeProgram (decls : Decls) (left : Nat) : Program → Option Nat
+    | .empty => some left
+    | .cons atom rest => do
+        let left ← Firth.Agent.takeBytes 13 left
+        let left ← match atom with
+          | .lit literal => Firth.Agent.takeLiteral decls literal left
+          | .push value => takeValue decls left value
+          | .quotation body => takeProgram decls left body
+          | .word name => Firth.Agent.takeBytes name.utf8ByteSize left
+          | .prim key => Firth.Agent.takeBytes key.render.utf8ByteSize left
+          | _ => pure left
+        takeProgram decls left rest
+end
+
+/-- The same for all the values of an answer: the last stack, and that of each
+step, where a quotation has no body. -/
+private def takeExecution (decls : Decls) (execution : Execution) (left : Nat) : Option Nat := do
+  let left ← execution.config.stack.foldlM (takeValue decls) left
+  execution.trace.foldlM (init := left) fun left entry =>
+    entry.stack.foldlM (init := left) fun left value => match value with
+      | .literal _ => takeValue decls left value
+      | _ => Firth.Agent.takeBytes 14 left
+
 private def output (request : Request) (execution : Execution) : String := obj [
   ("request_id", quote request.requestId), ("status", quote execution.status),
   ("stack", stackJson request.decls execution.config.stack), ("trace", traceJson request.decls execution.trace),
@@ -332,13 +368,14 @@ def runRequest (input : String) : Except String String := do
   validateJsonMembers input
   let json ← match Json.parse input with | .ok value => pure value | .error error => err s!"malformed JSON: {error}"
   let request ← decodeRequest json
-  pure (output request (execute request))
+  let execution := execute request
+  Firth.Agent.boundedResponse (takeExecution request.decls execution) fun _ => output request execution
 
 def main (args : List String) : IO Unit := do
   if !args.isEmpty then throw <| IO.userError "firthReferenceRun accepts stdin JSON only"
   let input ← (← IO.getStdin).readToEnd
   match runRequest input with
   | .ok value => IO.println value
-  | .error error => IO.eprintln (obj [("status", quote "error"), ("error", quote error)]); throw <| IO.userError error
+  | .error error => IO.eprintln (Json.mkObj (Firth.Agent.errorMembers error)).compress; throw <| IO.userError error
 
 end Firth.ReferenceRun

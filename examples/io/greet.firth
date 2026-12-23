@@ -1,0 +1,9 @@
+\ Greets the name on the first line of standard input. The `World` is a local
+\ here, which each branch uses once.
+: main
+  (w:World^linear -- w:World^linear status:Int)
+  prim io.read-line
+  locals { world line given }
+  { given
+    [ world "hello " prim io.write-out line prim io.write-out 0 ]
+    [ world "no name given\n" prim io.write-err 1 ] if };

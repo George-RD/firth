@@ -35,14 +35,9 @@ pub const MAX_CALL_DEPTH: usize = 256;
 /// Equal to the wire decoder's own bound, so an oversize input is classified
 /// as `InputTooLarge` rather than buffered first.
 pub const MAX_INPUT_BYTES: usize = MAX_BYTES;
-/// The JSON nesting bound of the adapter transport. A level-`k` quotation
-/// object sits at JSON depth `3k + 3` and its literal operands at `3k + 6`, and
-/// a value in one nests `MAX_VALUE_NESTING` deeper at most, with two more for a
-/// text that is not UTF-8 (`{"bytes": [...]}`), so this admits every structure
-/// the sealed-image decoder admits (`MAX_NESTING`). Beyond that depth the two bounds overlap: a quotation past
-/// 32 levels is refused by the transport or by the decoder depending on the
-/// operands it carries, so both refuse and only the stable code differs.
-const MAX_TRANSPORT_NESTING: usize = 3 * MAX_NESTING + 8 + MAX_VALUE_NESTING + 2;
+#[cfg(all(feature = "std", unix))]
+#[doc(hidden)]
+pub mod replaced;
 
 include!("types.rs");
 include!("host.rs");

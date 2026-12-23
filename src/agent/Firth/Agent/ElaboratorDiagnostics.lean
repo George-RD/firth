@@ -826,11 +826,23 @@ private def erasureDiagnostic (word : String) : Firth.Elaborator.ErasureError 鈫
       { code := "firth.elaboration.untracked-local", cause := "elaboration", params, span }
   | .hiddenLocal name span =>
       { code := "firth.elaboration.hidden-local", cause := "elaboration", params := namedParams name, span }
+  | .linearBranch name span onTrue used quotation =>
+      { code := "firth.linearity.branch-usage", cause := "linearity"
+        params := withQuotation quotation (.mkObj [("name", .str name),
+          ("unused_in", .str (if onTrue then "true" else "false")),
+          ("used_line", .num used.start.line), ("used_column", .num used.start.column)]), span }
+  | .missingCondition span locals =>
+      let one := locals.length == 1
+      { code := "firth.type.stack-underflow", cause := "type-checking"
+        params := .mkObj ([("name", .str "if")] ++ (if word.isEmpty then [] else [("word", .str word)]) ++
+          [("message", .str s!"`if`{if word.isEmpty then "" else s!" in `{word}`"} has no condition: there is no value below its two quotations."),
+            ("hint", .str s!"`if` takes a Bool from below the two quotations. Push it before the first one, as in `x 0 prim = [ a ] [ b ] if`. {listing (locals.map (s!"`{路}`"))} {if one then "is a name and is" else "are names and are"} not on the stack until written.")])
+        span }
 
 /-- What a report about a `^linear` quotation parameter ends with. -/
 private def linearQuotationsHint (names : List String) : String :=
   let one := names.length == 1
-  s!"{listing (names.map (s!"`{路}`"))} {if one then "is a `^linear` quotation parameter" else "are `^linear` quotation parameters"}: use {if one then "it" else "each"} exactly once on every path, by `call`, `dip` or `compose` or by passing it to a word. A branch of an `if` cannot capture it as a local: leave it on the stack under the condition, and use it in both branches."
+  s!"{listing (names.map (s!"`{路}`"))} {if one then "is a `^linear` quotation parameter" else "are `^linear` quotation parameters"}: use {if one then "it" else "each"} exactly once on every path, by `call`, `dip` or `compose` or by passing it to a word. When a branch of an `if` uses it, the other branch has to use it once too."
 
 private def erasureExplanation (code name : String) (params : Json) : String 脳 String :=
   let onceHint := "A linear value must be used exactly once." ++
@@ -888,6 +900,15 @@ private def erasureExplanation (code name : String) (params : Json) : String 脳 
       if (params.getObjValAs? Bool "dropped").toOption == some true then
         (s!"`drop` would discard `{name}`, which is linear.", onceHint) else
       (s!"The linear local `{name}` is never used.", onceHint)
+  | "firth.linearity.branch-usage" =>
+      let unused := (params.getObjValAs? String "unused_in").toOption.getD "other"
+      let using_ := if unused == "true" then "false" else "true"
+      let place := match (params.getObjValAs? Nat "used_line").toOption,
+          (params.getObjValAs? Nat "used_column").toOption with
+        | some line, some column => s!" at line {line}, column {column}"
+        | _, _ => ""
+      (s!"The {using_} branch of this `if` uses the linear local `{name}`{place}, and the {unused} branch does not use it.",
+        s!"A linear value must be used exactly once on every path. Use `{name}` once in the {unused} branch too, or use it after the `if` and in neither branch.")
   | "firth.linearity.usage-mismatch" =>
       let inWord := match (params.getObjValAs? String "word").toOption with
         | some word => s!" in `{word}`"
@@ -1652,6 +1673,12 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"`{at_}`{inWord} joins two quotations that do not fit: the first leaves {side first.1 diagnostic.expected} where the second takes {side second.1 diagnostic.actual}.",
         "`f g compose` runs `f` and then `g`, so what `f` leaves has to be what `g` takes.")
   | "firth.linearity.usage-mismatch", _, _ =>
+      if diagnostic.linearLeft == some .others then
+        (s!"The two branches of `if`{inWord} do not leave the same `^linear` quotation: they leave different ones in the same place.",
+          "Leave the same ones after both branches, and call the others inside the branches. Two `^linear` quotation parameters never have the same type, even when they are written alike: each call chooses a usage for each of them.") else
+      if diagnostic.linearLeft.isSome then
+        (s!"The two branches of `if`{inWord} leave two `^linear` quotations in different orders.",
+          "Leave them in the same order in both branches. Two `^linear` quotation parameters never have the same type, even when they are written alike: each call chooses a usage for each of them.") else
       (s!"`{at_}`{inWord} copies or drops a value that must be used exactly once.",
         "Linear values cannot be duplicated or dropped; pass them on instead.")
   | code, _, _ =>
@@ -1685,7 +1712,7 @@ private def stackEffectParams (diagnostic : Firth.Elaborator.StackEffect.Diagnos
   let hint := match rigid with
     | some name => hint ++ s!" `{name}` stands for whatever type a caller chooses, so this word can only move, copy or drop such a value, or pass it to a word or quotation that takes any type or that type."
     | none => hint
-  let hint := if diagnostic.linearQuotations.isEmpty then hint
+  let hint := if diagnostic.linearQuotations.isEmpty || diagnostic.linearLeft.isSome then hint
     else " ".intercalate ([hint].filter (!路.isEmpty) ++ [linearQuotationsHint diagnostic.linearQuotations])
   let hint := let note := undecidedNote message
     if hint.isEmpty then note.trimAscii.toString else hint ++ note

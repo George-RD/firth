@@ -346,7 +346,8 @@ apply : forall ρ T U; ρ T [ρ T -> ρ U]^linear -- ρ U
 The kernel has no such words. The elaborator checks the word once with each
 variable `T` rigid: it unifies only with itself, and so does its usage, except
 that a `T` may be used where a `many` value is needed (it is copied, dropped,
-captured by a branch of an `if`, or by a quotation declared `many`). Then `T`
+dropped by one branch of an `if` that the other uses it in, or captured by a
+quotation declared `many`). Then `T`
 is recorded as having to be `many`. The usage of each `^linear` quotation
 input is rigid too, and is `linear` for every rule of section 3
 (`dec.linear-quotation-parameters`).
@@ -526,8 +527,8 @@ signature-provenance diagnostics are delegated to their own contracts.
 | `firth.type.match-not-variant` | the value a match is on is not of its variant, or is linear, or there is none |
 | `firth.type.match-arm-mismatch` | the arms of a match leave different stacks |
 | `firth.type.match-arm-input` | an operation of an arm needs a value where the stack has none at all, or arms in a quotation take different values |
-| `firth.linearity.match-arm-capture` | an arm uses a linear local from around the match |
-| `firth.linearity.match-arm-usage` | one arm copies or drops a linear value on the stack that another uses once |
+| `firth.linearity.branch-usage` | one branch of an `if` uses a linear local and the other does not |
+| `firth.linearity.match-arm-usage` | one arm copies, drops or leaves out a linear value, on the stack or in a local, that another uses once |
 | `firth.type.composite-usage` | a usage is written on a declared type or a sequence of one |
 | `firth.type.match-nesting` | quotations around and inside a match nest deeper than a word may have them |
 | `firth.type.type-size` | a type of data has more than 1024 parts or arguments more than 32 deep |
