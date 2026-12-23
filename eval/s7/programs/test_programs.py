@@ -54,6 +54,15 @@ def refuses(what: str, call, *errors) -> None:
         check(False, what, got)
 
 
+def refused_for(what: str, reason: str, call) -> None:
+    try:
+        got = call()
+    except SystemExit as e:
+        check(reason in str(e), f"{what} is refused", e)
+    else:
+        check(False, f"{what} is refused", got)
+
+
 def case(stdin="", args=(), files=(), **want) -> dict:
     world = {"stdin": stdin, "args": list(args), "files": list(files)}
     return {"name": "c", "world": world,
@@ -732,6 +741,7 @@ def analysis(tmp: Path) -> None:
           "feedback that two attempts could not deliver is a crash in round 2, by language, and is replaced", text_)
     for what, attempts, rounds, passes in (
             ("with one attempt", [one], alone, False), ("with two attempts within a minute", [one, one], alone, False),
+            ("with an attempt without an answer", [one, {**two, "answer": " "}], alone, False),
             ("beside a log with a second round", [one, two], json.loads(text), False),
             ("beside a first answer that passed", [one, two], alone, True)):
         unsent.write_text(json.dumps(attempts))
@@ -747,6 +757,35 @@ def analysis(tmp: Path) -> None:
             check(False, f"undelivered feedback {what} is refused", got)
         told.write_text(kept_text)
     unsent.unlink()
+
+    # The same sample with its container lost in the second round, and one lost in the first.
+    said_ = {"started": "2026-01-01T00:00:00Z", "seen": "2026-01-01T00:09:00Z", "answer": "The container is gone"}
+    gone = kept / "r8-005/lost.json"
+    gone.write_text(json.dumps(said_))
+    for rounds in (alone, {**alone, "rounds": [*alone["rounds"], {"ending": "stopped", "complete": False}]}):
+        log.write_text(json.dumps(rounds))
+        check("container lost in round 2 1" in run().split("firth:\n")[1].split("python:\n")[0],
+              "a container lost in round 2 is a crash of that round")
+    log.write_text(text)
+    refused_for("a container lost beside a complete second answer", "lost.json needs", run)
+    log.write_text(json.dumps(alone))
+    changed_ = json.loads((kept / "r8-005/results-1.json").read_text())
+    (kept / "r8-005/results-1.json").write_text(json.dumps({**changed_, "passed": True}))
+    refused_for("a container lost after a first answer that passed", "lost.json needs", run)
+    (kept / "r8-005/results-1.json").write_text(json.dumps(changed_))
+    here, with_five = kept / "r8-012", (tmp / "plan.tsv").read_text()
+    here.mkdir()
+    (here / "lost.json").write_text(json.dumps(said_))
+    (tmp / "plan.tsv").write_text(with_five + "r8-012\tt1\tpython\tm\ts2\tcrash\t\n")
+    check("container lost in round 1 1" in run().split("python:\n")[1], "a container lost in round 1 is a crash, by language")
+    for what, name, data in (("beside a log", "log.json", alone), ("beside an answer", "answer-1.md", "x"),
+                             ("without the tool's answer", "lost.json", {**said_, "answer": ""})):
+        before_ = (here / name).read_text() if (here / name).is_file() else None
+        (here / name).write_text(json.dumps(data))
+        refused_for(f"a container lost {what}", "lost.json needs", run)
+        (here / name).unlink() if before_ is None else (here / name).write_text(before_)
+    shutil.rmtree(here)
+    gone.unlink()
     log.write_text(text)
     aside.rename(hidden)
     shutil.rmtree(kept / "r8-011")
@@ -824,8 +863,11 @@ def analysis(tmp: Path) -> None:
     files(kept / "r8-011", [1, 10], flagged=["x"])
     manifest.write_text(before)
     (tmp / "plan.tsv").write_text("\n".join([*plan, "r8-011\tt1\tfirth\tm\ts1\tvoid\t"]) + "\n")
-    check("Tasks left out: 1." in run(out=()) and "Tasks left out: 0." in run(out=(), pool=True),
-          "a third void closes a cell in the scored run and not in a pool")
+    text, pooled = run(out=()), run(out=(), pool=True)
+    check("Judged as a scored run." in text and "Tasks left out: 1." in text, "a third void closes a cell in the scored run", text)
+    check("Judged as a pool:" in pooled and "| firth | 2 of 4 |" in pooled and "(closed)" not in pooled
+          and not any(t in pooled for t in ("Judged as a scored", "Within two rounds:", "Answer:", "difference", "interval")),
+          "and not in a pool, which prints no comparison", pooled)
     (tmp / "plan.tsv").write_text(plan[0] + "\nr8-001\tt1\tfirth\tm\ts1\tplanned\t\n")
     refuses("a sample that is not ruled on is refused", run)
 
@@ -850,25 +892,38 @@ def scoring(chain, tmp: Path) -> None:
     plan, samples, known = ["sample\ttask\tlang\tmodel\tsession\tstatus\tcause"], tmp / "samples", tmp / "none.txt"
     known.write_text("")
     for i, (lang, status, answers) in enumerate((("firth", "kept", [wrong, good]), ("python", "kept", [None]), (
-            "python", "void", ["print('ok')"]), ("python", "kept", [chance, chance])), 1):
+            "python", "void", ["print('ok')"]), ("python", "kept", [chance, chance]), ("firth", "kept", [good])), 1):
         here = samples / f"r8-{i:03}"
         here.mkdir(parents=True)
         plan.append(f"{here.name}\tsay-ok\t{lang}\tm\ts1\t{status}\t")
         for n, a in enumerate(answers, 1):
             (here / f"solutions-{n}.json").write_text(json.dumps({"say-ok": a} if a else {}))
-        sample_files(here, len(answers), ["x"] if status == "void" else [])
+        sample_files(here, 2 if i in (1, 2, 4) else 1, ["x"] if status == "void" else [])
+        (here / "results-1.json").write_text(json.dumps({"passed": i not in (1, 2, 4)}))
     p = tmp / "p.tsv"
 
     def score() -> str:
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            programs.score(p, samples, tmp / "tasks", known, chain, 1)
+            programs.score(p, samples, tmp / "tasks", known, chain, 1, 2)
         return out.getvalue()
     # A flagged sample that the plan calls kept.
     p.write_text("\n".join(plan).replace("void", "kept") + "\n")
     refuses("scoring refuses a flagged sample that the plan keeps", score)
-    check(not list(samples.glob("*/hidden-*")), "and has run no hidden case, of that sample or another")
+    # A void that is not replaced, and a failed first answer that got no feedback.
+    p.write_text("\n".join(l for l in plan if "r8-005" not in l) + "\n")
+    (samples / "r8-005").rename(tmp / "r8-005")
+    refused_for("scoring a cell without all its samples", "firth: 1 kept samples, not 2", score)
+    (tmp / "r8-005").rename(samples / "r8-005")
+    p.write_text("\n".join(plan) + "\n")
+    log = (samples / "r8-002/log.json").read_text()
+    sample_files(samples / "r8-002", 1)
+    refused_for("scoring a failed first answer without a feedback round", "no feedback round", score)
+    check("r8-002\topen\t" in (got := programs.statuses(p, samples, known)) and "no feedback round" in got,
+          "and its status is open, with the reason", got)
+    (samples / "r8-002/log.json").write_text(log)
+    check(not list(samples.glob("*/hidden-*")), "and none of these has run a hidden case, of its sample or another")
     p.write_text("\n".join(plan).replace("\tvoid\t", "\tplanned\t") + "\n")
-    check(programs.statuses(p, samples, known) == "r8-001\tkept\t\nr8-002\tkept\t\nr8-003\tvoid\taudit\nr8-004\tkept\t\n",
+    check(programs.statuses(p, samples, known) == "r8-001\tkept\t\nr8-002\tkept\t\nr8-003\tvoid\taudit\nr8-004\tkept\t\nr8-005\tkept\t\n",
           "the statuses come from the files, before scoring and whatever the plan says", programs.statuses(p, samples, known))
     p.write_text("\n".join(plan) + "\n")
     score()
@@ -997,6 +1052,15 @@ def missing_answers(tmp: Path, tool: tuple, cli) -> None:
         check(("answer-1.md: missing" in p.stderr) == lost and p.returncode == lost,
               f"{what}: the audit {'flags it' if lost else 'passes it'}", p.stderr)
         rows.append(f"{here.name}\tsay\tfirth\tm\ts1\t{status}\t")
+    # Solutions kept for a round without an answer that hold a program nobody wrote.
+    for n, name in ((1, "r8-001"), (2, "r8-003")):
+        solutions = base / name / f"solutions-{n}.json"
+        text = solutions.read_text()
+        solutions.write_text(json.dumps({"say": "planted\n"}))
+        found = audit_subagent.solutions_mismatch(solutions.parent, {"answer-2.md"} if n == 1 else {"answer-1.md"})
+        check(any(f"answer-{n}.md: missing" in m for m in found),
+              f"solutions for a round {n} without an answer that differ from those before are flagged", found)
+        solutions.write_text(text)
     plan.write_text("\n".join(rows) + "\n")
     where = ("--plan", plan, "--kept", base, "--known", known)
     check([l.split("\t")[1] for l in cli("programs.py", "statuses", *where).splitlines()] == ["kept", "kept", "kept", "void"],

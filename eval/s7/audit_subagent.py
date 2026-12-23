@@ -253,7 +253,8 @@ def audit(events: list[dict], prompt: Path, run_dir: Path, kept: Path, rounds: i
     # (reviewer, on #190).
     bad += [f"{kept / f'answer-{n}.md'}: no successful write or edit of the author's made it"
             for n in numbered(kept, "answer", "md") if f"answer-{n}.md" not in produced]
-    bad += solutions_mismatch(kept, produced if last_write else None)
+    # `harder/audit.py` puts a function of KEPT alone in this one's place.
+    bad += solutions_mismatch(kept, produced) if last_write else solutions_mismatch(kept)
     bad += repair_mismatch(kept, lang)
     bad += [f"{p}: beyond the {rounds} feedback round(s) the prompt allowed"
             for p in sorted(kept.iterdir()) if beyond(p.name, rounds)]

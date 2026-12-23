@@ -18,7 +18,7 @@ brackets, such as `a sum past the bound [int64]`; `analyse.py` reads them.
                                                    log.json, what the raw log shows
     programs.py statuses --plan TSV --kept DIR --known FILE
                                                    the status that each sample's files give
-    programs.py score --plan TSV --kept DIR --known FILE --tasks DIR
+    programs.py score --plan TSV --kept DIR --known FILE --tasks DIR [--samples 3] [--pool]
                                                    hidden-N.json in every kept sample
     programs.py agree --plan TSV --kept DIR --tasks DIR
                                                    agree.json: `firth test` on the passing
@@ -36,6 +36,7 @@ checkout, holding only `firth`, `firth-vm` and `stdlib/`. It cannot be under
 from __future__ import annotations
 
 import argparse
+import collections
 import csv
 import functools
 import hashlib
@@ -65,6 +66,7 @@ PROCESSES = 256
 FILE_LIMIT = 16 * 2**20
 TOTAL_LIMIT, FILES_LIMIT = 64 * 2**20, 1000  # of everything a program leaves in its directory
 PYTHON = (3, 13)  # what the prompt promises
+VOIDS_CLOSE = 3  # voids and crashes that close a cell
 STARTS = 3  # how often a start is tried
 KILLED = b"unshare: sigprocmask unblock failed: Invalid argument\n"  # what is left of a program killed from outside
 FEEDBACK_CHARS = 20_000
@@ -582,11 +584,36 @@ def undelivered(here: Path, log: dict) -> bool:
     return True
 
 
+def lost(here: Path, log: dict | None) -> int | None:
+    """The round in which the author's container was lost, by `lost.json`: when the round
+    was `started`, when the loss was `seen` and the tool's `answer`. In round 1 nothing of
+    the author may be there. In round 2 the files of a failed first answer are, and the log
+    shows no complete second one. Any other file is refused."""
+    if not (here / "lost.json").is_file():
+        return None
+    first, own = read(here / "results-1.json"), ("transcript.json", "context-seen.json", "log.json", "answer-*.md",
+                                                 "solutions-*.json", "results-*.json")
+    try:
+        said = read(here / "lost.json")
+        valid = datetime.fromisoformat(said["started"]) < datetime.fromisoformat(said["seen"]) and said["answer"].strip()
+    except (KeyError, TypeError, ValueError, AttributeError):
+        valid = False
+    if valid and not any(list(here.glob(name)) for name in own):
+        return 1
+    if valid and log and first and not first["passed"] and not any(r["complete"] for r in log["rounds"][1:]):
+        return 2
+    raise SystemExit(f"{here}: lost.json needs both times and the tool's answer, and no file of the author, or those "
+                     "of a failed first answer without a complete second one")
+
+
 def derived(r: dict, here: Path, known: set[str]) -> tuple[str, str]:
     """The status of a sample and its cause, from the audit, the context scan and the
-    log, and from `undelivered-2.json` when feedback did not reach the author. What
-    these do not settle needs a ruling."""
+    log, from `undelivered-2.json` when feedback did not reach the author, and from
+    `lost.json` when its container was lost. What these do not settle needs a ruling."""
     transcript, seen, log = (read(here / f"{n}.json") for n in ("transcript", "context-seen", "log"))
+    gone = lost(here, log)
+    if gone == 1:
+        return "crash", "container lost in round 1"
     if not (transcript and seen and log):
         raise SystemExit(f"{here}: no transcript.json, context-seen.json or log.json")
     if not log["rounds"]:
@@ -603,6 +630,8 @@ def derived(r: dict, here: Path, known: set[str]) -> tuple[str, str]:
         return "crash", f"API error in round {log['crash']}"
     if unsent:
         return "crash", "feedback not delivered in round 2"
+    if gone:
+        return "crash", "container lost in round 2"
     if not models:
         return "void", "no model in its transcript"
     items = {i["kind"] + (f" {i['chars']}" if i["kind"] == "other" else "") for i in seen["injected"]}
@@ -613,8 +642,33 @@ def derived(r: dict, here: Path, known: set[str]) -> tuple[str, str]:
     if ruling:
         if ruling["status"] not in ("kept", "void") or not ruling["reason"].strip():
             raise SystemExit(f"{here}: a ruling says `kept` or `void`, and why")
-        return ruling["status"], "ruled on: " + ", ".join(sorted(new))
-    return "kept", ""
+        if ruling["status"] == "void":
+            return "void", "ruled on: " + ", ".join(sorted(new))
+    first = read(here / "results-1.json")
+    if first is None:
+        raise SystemExit(f"{here}: no results-1.json, so what its author was told is not known")
+    if not first["passed"] and len(log["rounds"]) < 2:
+        raise SystemExit(f"{here}: a first answer that is missing or failed, and no feedback round")
+    return "kept", "ruled on: " + ", ".join(sorted(new)) if ruling else ""
+
+
+def closed_cells(plan: list[dict], samples: int, pool: bool) -> set[tuple[str, str]]:
+    """The cells, a task and a language, closed by their third void or crash. Any other
+    cell must have all its samples, and in a POOL every cell."""
+    out = set()
+    cells = collections.defaultdict(collections.Counter)
+    for r in plan:
+        cells[r["task"], r["lang"]]["kept" if r["status"] == "kept" else "lost"] += 1
+    for (task, lang), n in cells.items():
+        if n["lost"] >= VOIDS_CLOSE and not pool:
+            out.add((task, lang))
+        elif n["kept"] != samples:
+            raise SystemExit(f"{task} in {lang}: {n['kept']} kept samples, not {samples}, and the cell is not closed")
+    langs = {lang for _, lang in cells}
+    for task in {t for t, _ in cells}:
+        if any((task, lang) not in cells for lang in langs):
+            raise SystemExit(f"{task}: not every language has samples")
+    return out
 
 
 def read_known(path: Path) -> set[str]:
@@ -674,12 +728,17 @@ def result(source: str | None, lang: str, task: Path, files: tuple[str, ...], ch
     return {"task": task.name, "lang": lang, **got, "hashes": makers(source, lang, task, files, chain)}
 
 
-def score(plan: Path, kept: Path, tasks: Path, known: Path, chain: Toolchain, jobs: int) -> None:
+def score(plan: Path, kept: Path, tasks: Path, known: Path, chain: Toolchain, jobs: int, per_cell: int = 3,
+          pool: bool = False) -> None:
     """Every kept answer on every case, once: a result that is there already stays when the
     same things made it, and stops scoring when others did. Nothing runs before the whole
-    plan agrees with the files. A second round without a new program keeps the first result."""
+    plan agrees with the files and every open cell has its samples. A second round without a
+    new program keeps the first result. To score a whole run again with a mended scorer, move
+    all its `hidden-N.json` to a named directory outside the samples and commit that first."""
     rows, todo = read_plan(plan), []
     settled(rows, kept, read_known(known))
+    for model in sorted({r["model"] for r in rows}):
+        closed_cells([r for r in rows if r["model"] == model], per_cell, pool)
     files = (VISIBLE, HIDDEN)
     for r in rows:
         for n in (1, 2) if r["status"] == "kept" else ():
@@ -771,6 +830,8 @@ def main() -> int:
     for n, options in (("statuses", "plan kept known"), ("score", "plan kept known tasks"), ("agree", "plan kept tasks")):
         for option in options.split():
             commands[n].add_argument("--" + option, type=Path, required=True)
+    commands["score"].add_argument("--samples", type=int, default=3, help="the kept samples a task has in each language")
+    commands["score"].add_argument("--pool", action="store_true", help="a calibration pool, whose cells never close")
     a = cli.parse_args()
     chain = Toolchain(a.toolchain)
     if a.cmd == "prompt":
@@ -792,7 +853,7 @@ def main() -> int:
     elif a.cmd == "statuses":
         print(statuses(a.plan, a.kept, a.known), end="")
     elif a.cmd == "score":
-        score(a.plan, a.kept, a.tasks, a.known, chain, a.jobs)
+        score(a.plan, a.kept, a.tasks, a.known, chain, a.jobs, a.samples, a.pool)
     else:
         agree_all(a.plan, a.kept, a.tasks, chain)
     return 0

@@ -16,16 +16,17 @@ these three, and a plan that says otherwise is refused. FILE lists the injected 
 that are known, one kind for each line, with its length when the kind is `other`. A
 sample with another item needs `ruling.json`, with the status `kept` or `void` and the
 reason. A sample whose feedback could not be delivered has `undelivered-2.json` (see
-`programs.undelivered`) and is a crash. When a sample was scored and its files make it a void after all, its
+`programs.undelivered`) and is a crash, as is one with `lost.json` (`programs.lost`),
+whose container was lost. When a sample was scored and its files make it a void after all, its
 `hidden-N.json` is moved to `late-hidden-N.json`, which the report names. A kept sample
 also has `answer-N.md`, `solutions-N.json`, `results-N.json` and
 `hidden-N.json` (`programs.py score`); Firth samples may have `agree.json`. A run with one
 language, such as a calibration pool, gets the tables and no comparison. With `--pool`
-no cell closes: the pool needs all its samples.
+no cell closes, since the pool needs all its samples, and the languages are not compared.
 
 An answer passes when every visible and every hidden case passes. A second round
-without a program leaves the first answer standing, which then fails, since only an
-answer that failed a visible case gets a second round.
+without a program leaves the first answer standing, which then fails, since only a
+missing answer or a failed visible case brings a second round.
 
 The rule, for the mean over tasks of the pass rate, Firth minus Python: a language
 is materially higher when the difference is at least 1/6, p is below 0.05 in the
@@ -48,12 +49,12 @@ from math import comb, lcm
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from programs import HIDDEN, VISIBLE, digest, read, read_known, read_plan, settled  # noqa: E402
+from programs import HIDDEN, VISIBLE, closed_cells, digest, read, read_known, read_plan, settled  # noqa: E402
 
 GAP = Fraction(1, 6)
 CEILING, HEADROOM, FLOOR = Fraction(11, 12), Fraction(5, 6), Fraction(1, 12)
 BOOT, SEED = 10_000, 0
-VOIDS_CLOSE, TASKS_OUT = 3, 2
+TASKS_OUT = 2
 MARKS = ("int64", "bytes", "text-mode")
 STACK_EFFECTS = {"firth.type." + n for n in (
     "stack-underflow", "stack-mismatch", "branch-mismatch", "declared-effect-mismatch")}
@@ -168,12 +169,8 @@ def load(plan: list[dict], kept: Path, cases: dict[str, dict[str, str]]) -> list
         if not s["hidden"]:
             raise SystemExit(f"{here}: no hidden-1.json, so the sample is not scored")
         # What the author was told rests on the run of that time, which `results-1.json` keeps.
-        if s["results"][0] is None:
-            raise SystemExit(f"{here}: no results-1.json, so what its author was told is not known")
         if len(s["hidden"]) == 2 and s["results"][0]["passed"]:
             raise SystemExit(f"{here}: a second answer after a first that passed every visible case")
-        if not s["results"][0]["passed"] and len(s["log"]["rounds"]) < 2:
-            raise SystemExit(f"{here}: a first answer that is missing or failed, and no feedback round")
         for h, source in zip(s["hidden"], s["sources"]):
             made = {k: v for k, v in h["hashes"].items() if k not in ("cases", "source")}
             for who, what in ((r["lang"], made), ("all", {k: made.get(k) for k in SCORERS})):
@@ -260,25 +257,6 @@ def tally(items) -> str:
     return ", ".join(f"{k} {n}" for k, n in sorted(collections.Counter(items).items())) or "none"
 
 
-def closed_cells(plan: list[dict], samples: int, pool: bool) -> set[tuple[str, str]]:
-    """The cells, a task and a language, closed by their third void or crash. Any other
-    cell must have all its samples, and in a POOL every cell."""
-    out = set()
-    cells = collections.defaultdict(collections.Counter)
-    for r in plan:
-        cells[r["task"], r["lang"]]["kept" if r["status"] == "kept" else "lost"] += 1
-    for (task, lang), n in cells.items():
-        if n["lost"] >= VOIDS_CLOSE and not pool:
-            out.add((task, lang))
-        elif n["kept"] != samples:
-            raise SystemExit(f"{task} in {lang}: {n['kept']} kept samples, not {samples}, and the cell is not closed")
-    langs = {lang for _, lang in cells}
-    for task in {t for t, _ in cells}:
-        if any((task, lang) not in cells for lang in langs):
-            raise SystemExit(f"{task}: not every language has samples")
-    return out
-
-
 def line(v: dict) -> str:
     return (f"Firth {float(v['firth']):.3f}, Python {float(v['python']):.3f}, difference {float(v['diff']):+.3f}, "
             f"p {v['p']:.4f}, interval {float(v['interval'][0]):+.3f} to {float(v['interval'][1]):+.3f}: {v['rule']}"
@@ -298,7 +276,8 @@ def reports(plan: Path, kept: Path, manifest: Path, known: Path, models: list[st
                              f"{', '.join(sorted(tasks ^ set(cases)))}")
     settled(rows, kept, read_known(known))
     say = [f"Plan {digest(plan)}, known items {digest(known)}, manifest {digest(manifest)}.",
-           f"Tasks expected: {len(cases)}."]
+           f"Tasks expected: {len(cases)}.",
+           "Judged as a pool: no cell closes and the languages are not compared." if pool else "Judged as a scored run."]
     for model in models:
         mine = [r for r in rows if r["model"] == model]
         say += ["", f"# {model}", "", report(mine, kept, cases, per_cell, pool, headroom_missed, ruled_out)]
@@ -320,7 +299,7 @@ def report(plan: list[dict], kept: Path, hashes: dict, per_cell: int, pool: bool
         cases = [c for s in mine for c in s["hidden"][-1]["cases"] if not c["visible"]]
         say.append(f"| {lang} | {sum(passed(s, 1) for s in mine)} of {len(mine)} | "
                    f"{sum(passed(s, 2) for s in mine)} of {len(mine)} | {sum(c['ok'] for c in cases)} of {len(cases)} |")
-    if len(langs) == 2:
+    if len(langs) == 2 and not pool:
         incomplete = len(out) > TASKS_OUT
         first, second = (verdict(by_task(samples, n, out=out), incomplete) for n in (1, 2))
         say += ["", f"Within two rounds: {line(second)}", f"First answer: {line(first)}",
