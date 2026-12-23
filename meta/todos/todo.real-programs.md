@@ -34,7 +34,10 @@ the consumers that decide what the language and its library need.
      `order` line printed has its own ID with its own quantity and reason, is
      separate work with a PR of its own, and is needed too.
 - Each runs with `firth run` on the production executor and passes its cases
-  under `firth test` on all three executors, within stated input sizes.
+  under `firth test`, within stated input sizes. The reference and the
+  production executor decide, and the other two must agree up to their limits
+  (`dec.firth-test-executors`, which changed this from "on all three
+  executors").
 - The host does only what the specification gives it: starting the program
   and supplying the world. No parsing, formatting or data handling in host
   code (rule 6).

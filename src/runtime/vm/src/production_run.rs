@@ -21,7 +21,11 @@ impl ProdMachine<'_, '_> {
                 return Err(Halt::Limit(ProductionLimit::Steps));
             }
             let instruction = self.code.instrs[self.current.pc as usize];
-            self.step(instruction)?;
+            let before = self.cost.kernel;
+            if let Err(halt) = self.step(instruction) {
+                self.fault_kernel = self.cost.kernel - before;
+                return Err(halt);
+            }
             // A control transfer has already moved `pc` past itself in the
             // caller, or replaced the frame.
             if !matches!(

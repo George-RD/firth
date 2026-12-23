@@ -182,7 +182,7 @@
     "covers": [
       {"module": "Programs.Orders", "source": "examples/programs/orders.firth", "word": "line-total", "body_digest": "66dd0e7cda7480235894de7ab78a9c02cc4c11ccf3775c1cf3d161c229eee653", "erased_type": "(forallρ;ρ,v0:@Line^many--ρ,v0:Int^many)"}]},
   {
-    "evidence": "1ccd3aff550eec53019682034419302151fc594b464f8bd97eda33b6ae559f3b",
+    "evidence": "7bdeab0afef8224c2134d5743ddb2a4f87931cd65db87082d59cd1033f437e30",
     "theorem": "Firth.Proofs.Inventory.Allocate.allocate_batch_contract",
     "module": "proofs.Inventory.Allocate",
     "export": "Inventory.Allocator",
@@ -229,7 +229,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Target.allocate_batch_target",
     "target_module": "proofs.Inventory.Target",
     "target": {
-      "statement_digest": "984efb7d180541dca4fbde6405f85776d255ebad468ac7a5b358847a0c5d92f4",
+      "statement_digest": "865a1b0062440c03a77681baac19afe72587ecfe930c0312ffc090dbe920ffda",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
@@ -244,7 +244,7 @@
         {"word": "allocate-from", "target_word": "allocate_hfrom", "body_digest": "a522718ce62ed675abafefd1c1e21e1df58f8a8007ab21abc942f9e3684b0127"},
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "2f4cc4e2745e6676b27dfa320240bf535e518274170607a43f1cef9426764979"}]}},
   {
-    "evidence": "0b4c54dc4b4897f062640b8b5c22fea1edf249f709641ee9ebd43867a5073976",
+    "evidence": "3daa932d724f46986a71dbc867aa62b34b909328c00de695114ee1dc99fe6896",
     "theorem": "Firth.Proofs.Inventory.Host.allocate_batch_host_contract",
     "module": "proofs.Inventory.Host",
     "export": "Inventory.Allocator",
@@ -291,7 +291,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Target.allocate_batch_host_target",
     "target_module": "proofs.Inventory.Target",
     "target": {
-      "statement_digest": "a8884898aa1fac95489455744b856a78189a10d5c8df1327c277e03256dbdfe5",
+      "statement_digest": "bffacddcb1afed71ad25382e1e760cd0b35c944d8d4d6da160296d0ec7a9da73",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
@@ -306,7 +306,7 @@
         {"word": "allocate-from", "target_word": "allocate_hfrom", "body_digest": "a522718ce62ed675abafefd1c1e21e1df58f8a8007ab21abc942f9e3684b0127"},
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "2f4cc4e2745e6676b27dfa320240bf535e518274170607a43f1cef9426764979"}]}},
   {
-    "evidence": "553e52db285418f49ee322b4e71e7063101da94dcbd31c560248bc6d55a5a19e",
+    "evidence": "db391ed72aac86f63308a581f55f08e0cd7c8366b0312a0ef920c9a3cf5fc210",
     "theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_contract",
     "module": "proofs.Inventory.Imported",
     "export": "Inventory.AllOrNothing",
@@ -353,7 +353,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_target",
     "target_module": "proofs.Inventory.Imported",
     "target": {
-      "statement_digest": "cf0e5cf169248cd31ef9c8374470cd0f11e309aa6fca4d0ef6e60548a66441c6",
+      "statement_digest": "7a1e66c12559f518e7438629c4ca75948b540ab7c32ca99b0c76d9adb28d6d4b",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
@@ -369,7 +369,7 @@
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "2f4cc4e2745e6676b27dfa320240bf535e518274170607a43f1cef9426764979"},
         {"word": "reserve", "target_word": "reserve", "body_digest": "80b233fd40c84c2d4d1a5f05c70f9e0b2592a38f217e0748770f34bcf5a391d9"}]}},
   {
-    "evidence": "b5545c9090cf0eac833cef539f085efa261f560377428e8ae43b14d1cd665018",
+    "evidence": "f841db7bfe33c2944f642b8de216f79cd38ae5bd54fd3d831f58531b8b8e0dbf",
     "theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_host_contract",
     "module": "proofs.Inventory.Imported",
     "export": "Inventory.AllOrNothing",
@@ -416,7 +416,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_host_target",
     "target_module": "proofs.Inventory.Imported",
     "target": {
-      "statement_digest": "2b845c414c01b625c45150faf3818cea3e25e1ebf05f989ce5c9de15cffad59a",
+      "statement_digest": "2fcc8c4be9c88bffc979ae9377d42d9f19fff54737b3471fb5004250804e7f12",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [

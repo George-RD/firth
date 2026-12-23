@@ -136,7 +136,8 @@ eval README.
   imported by name (`import "std:decimal.firth";`), not loaded automatically.
 - Input and output use standard streams, arguments and whole files; there is no
   network. Source refinement annotations are rejected rather than checked.
-- Non-tail recursion deeper than 256 frames traps on the VM.
+- Non-tail recursion stops at 2^20 frames under `firth run` and `firth test`,
+  which say so (`todo.scripted-world-limits`).
 - No package manager, general standard library or language server.
 - Goals S2 (sustained differential fuzzing), S3 (live patching), S4 (a
   self-hosted standard library), S6 (a third-party VM) and S7 (measured

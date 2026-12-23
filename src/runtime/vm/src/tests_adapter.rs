@@ -229,6 +229,44 @@ fn fuel_exhaustion_is_reported_as_a_trap_with_its_own_class() {
     );
 }
 
+/// Without a trace the answer is the same but for the trace, and the values on
+/// the stack at each step are not in its size: here a text of 32 KiB, over
+/// 4,000 steps, is 128 MiB of trace.
+#[test]
+fn a_request_without_a_trace_is_answered_without_one() {
+    let push = "{\"op\":\"push-literal\",\"literal\":{\"kind\":\"int\",\"value\":1}}";
+    let untraced = |request: &str| request.replacen("\"fuel\":", "\"trace\":false,\"fuel\":", 1);
+    let small = adapter_request(
+        "main",
+        &alloc::format!("[{push},{{\"op\":\"drop\"}},{push}]"),
+        9,
+    );
+    let whole = render_json(&response_of(&small));
+    let trace = render_json(response_of(&small).member("trace").expect("trace"));
+    assert_eq!(
+        render_json(&response_of(&untraced(&small))),
+        whole.replacen(&trace, "null", 1)
+    );
+    let text = "a".repeat(32 * 1024);
+    let large = adapter_request(
+        "main",
+        &alloc::format!(
+            "[{{\"op\":\"push-literal\",\"literal\":{{\"kind\":\"literal\",\"literal\":{{\"type\":\"text\",\"value\":\"{text}\"}}}}}},{}{push}]",
+            alloc::format!("{push},{{\"op\":\"drop\"}},").repeat(2000)
+        ),
+        9000,
+    );
+    assert_eq!(vm_run(&large).expect_err("traced").code, "output-too-large");
+    let answer = response_of(&untraced(&large));
+    assert_eq!(member_str(&answer, "status"), "success");
+    assert_eq!(answer.member("trace"), Some(&Json::Null));
+    let word = small.replacen("\"fuel\":", "\"trace\":1,\"fuel\":", 1);
+    assert_eq!(
+        vm_run(&word).expect_err("no boolean").code,
+        "invalid-request"
+    );
+}
+
 #[test]
 fn a_body_digest_the_compiler_computed_wrongly_is_refused_before_execution() {
     let honest = adapter_request(

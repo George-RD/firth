@@ -726,7 +726,9 @@ at the start and two more for each step before the event) and the frames, whose
 number the bounds above limit. A trace of many small stack slots can therefore
 take several GB before `vm-run` refuses it (`todo.bulk-primitive-cost`). The
 reference runner keeps the same prefix, and the gate compares the two prefixes
-and labels the result `agreed-prefix`. Both readers stop
+and labels the result `agreed-prefix`. A `vm-run` request may say `"trace":
+false`: then nothing is recorded, the response's `trace` is `null`, and only the
+final values and the frames count towards its size. Both readers stop
 one byte past `MAX_INPUT_BYTES` (1 MiB) and classify the buffer as
 `InputTooLarge` at zero cost. Per-step rollback restores the stack and
 truncates the append-only trace, cost and frame vectors rather than copying
@@ -1074,7 +1076,7 @@ The adapter is `firth.vm-run.v2`: up to `v1` the member did not exist and
 `firth.vm-execution.v1` request above, `fuel` required, and the response is
 the `firth.observation.v1` response, unchanged. With `"executor":
 "production"` the request carries no `fuel` (a `fuel` member is refused with
-`invalid-request`) and may carry `limits`, an object with any of `steps`,
+`invalid-request`), nor `trace`, and may carry `limits`, an object with any of `steps`,
 `frames` and `stack`, each a non-negative integer; an absent member keeps the
 default above (no step limit). A production request without
 `limits.steps` therefore has no bound on run time: a program that does not
@@ -1098,6 +1100,10 @@ an unknown member of `limits` and an unknown executor are refused with
   keeps no saved stacks or capture slots per frame, so it reports this
   location rather than a `frames` array, which would have to leave those
   members out;
+- `fault_kernel_cost`: for a trap, the part of `cost.kernel` that the faulting
+  instruction was charged, 0 where it faulted before its charge or where a
+  frame or the run ended, otherwise `null`. The reference charges only the steps it
+  takes, so its cost is `cost.kernel` less this;
 - `limit`: `"step-limit"`, `"frame-limit"` or `"stack-limit"` for a limit,
   otherwise `null`;
 - `world_observation`, as in an observation: `{"states": [...]}`, which is
@@ -1105,6 +1111,14 @@ an unknown member of `limits` and an unknown executor are refused with
   run left, also when it trapped or was stopped;
 - `verification`: the same `firth.vm-verification.v1` label as an
   observation.
+
+`firth test` runs each case on the production executor, the reference, the
+conformance executor and the Lean target semantics
+(`dec.firth-test-executors`). The first two decide it. The other two must agree
+with each other always, and with the production executor unless they stopped at
+`MAX_CALL_DEPTH` frames or `MAX_FUEL` steps: the response must show that many
+(`frames`, and `live_frames` of the target semantics; `cost.steps`), and the
+production executor must have gone at least as far.
 
 The production executor is trusted and tested against the conformance
 executor, not proved (`specs/tcb-boundary.toml`, part

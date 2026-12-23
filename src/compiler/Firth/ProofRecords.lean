@@ -521,10 +521,11 @@ private def quoteAscii (text : String) : String :=
 
 /-- A name as `completeText` writes it: a part with anything but ASCII letters,
 digits, `_` and `'`, or that starts with a digit, is quoted
-(`quoteAscii`). So no name reads as another, or as part of the text around it. -/
+(`quoteAscii`), and so is a word of that text. So no name reads as another, or as part of the text around it. -/
 def completeName : Name → String
   | .anonymous => "[anonymous]"
-  | .str .anonymous part => piece part
+  | .str .anonymous part =>
+      if ["fun", "forall", "let", "Sort", "proj"].contains part then quoteAscii part else piece part
   | .num .anonymous part => toString part
   | .str parent part => s!"{completeName parent}.{piece part}"
   | .num parent part => s!"{completeName parent}.{part}"
@@ -600,11 +601,11 @@ private def written (e : Expr) : String := match completeText e with
 #guard written (.letE `x (.sort (.succ .zero)) (.const `Nat []) (.forallE `y (.bvar 0) (.bvar 1) .default) true) ==
   "let #0 : Sort (0+1) := Nat; forall (#1 : #0), #0"
 #guard written (.proj `S 1 (.mdata {} one)) == "proj(S, 1, f 1)"
-/- Names that would read as something else: a bound variable, a number, a dot, and
-a Greek capital that looks like a Latin one. -/
+/- Names that would read as something else: a bound variable, a number, a dot, a
+Greek capital that looks like a Latin one, and a word of the text. -/
 #guard [Name.str .anonymous "#0", .str .anonymous "1", .str .anonymous "Int.sub",
-    .str .anonymous "\u0399nt", .num `a 1, `a.b'].map completeName ==
-  ["\"#0\"", "\"1\"", "\"Int.sub\"", "\"\\u{399}nt\"", "a.1", "a.b'"]
+    .str .anonymous "\u0399nt", .num `a 1, `a.b', `Sort, `a.fun].map completeName ==
+  ["\"#0\"", "\"1\"", "\"Int.sub\"", "\"\\u{399}nt\"", "a.1", "a.b'", "\"Sort\"", "a.fun"]
 #guard written (.bvar 0) == "error: a loose bound variable"
 #guard written (.mvar ⟨`m⟩) == "error: a metavariable"
 
