@@ -449,7 +449,9 @@ attribute its debug metadata to source positions. Each `warnings` entry
 carries `word`, `code`, `source_path` (the word's own file) and `range`.
 
 A name that a file keeps to itself has the file's mark in every member
-(`dec.private-names`).
+(`dec.private-names`). `names` of each `sources` entry has every name the file
+declares, each with its `kind`: `word`, `generic`, `record`, `variant` or
+`operation`. What a name is, and whose, is asked there.
 
 A generic word is not in `checked_words`: its instances are, under names such
 as `map[Int,Bool]`. When the program has generic words, `generic_words` lists
@@ -475,15 +477,13 @@ def successJson (request : Request) (programs : List (Source × CheckedProgram))
   for (source, word, _) in generic do
     warnings := warnings ++ warningsJson source word
   -- Each file of the program in load order, the root last, with the words
-  -- it defines (the compile adapter attributes debug locations to them) and,
-  -- if it declares any, the types and the operations they generate.
+  -- it defines (the compile adapter attributes debug locations to them), and
+  -- every name it declares with what it is (`ownNames`).
   let sources := programs.map fun (source, program) =>
     obj ([("source_path", quote source.path),
          ("source_sha256", quote (Firth.Compiler.Digest.hexOfString source.text)),
-         ("words", arr (program.words.map (quote ·.name)))] ++
-      if program.types.isEmpty then [] else
-        [("types", arr (program.types.map (quote ·.key))),
-         ("operations", arr (program.types.flatMap (·.generated.map (quote ·.1))))])
+         ("words", arr (program.words.map (quote ·.name))),
+         ("names", arr (program.names.map fun (name, kind) => obj [("name", quote name), ("kind", quote kind.text)]))])
   let types := programs.flatMap (·.2.instances)
   pure (obj ([("request_id", quote request.requestId), ("status", quote "success"),
              ("checked_words", arr checked), ("erased_word_types", arr erased),

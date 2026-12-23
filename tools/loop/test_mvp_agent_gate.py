@@ -533,7 +533,8 @@ class ExecutionWiringTests(unittest.TestCase):
                   "program": [{"kind": "lit", "value": {"type": "int", "value": 42}}]}
         elaboration = {
             "status": "success", "checked_words": [main, helper],
-            "sources": [{"source_path": "source.firth", "words": ["main", "helper"]}],
+            "sources": [{"source_path": "source.firth", "names": [
+                {"name": "main", "kind": "word"}, {"name": "helper", "kind": "word"}]}],
             "kernel_programs": [{"word": word["name"], "program": word["program"]} for word in (main, helper)],
             "erased_word_types": [{"word": "main", "type": {"input": {"row": None, "items": []}}}],
         }
@@ -603,7 +604,7 @@ class ExecutionWiringTests(unittest.TestCase):
                 "program": [{"kind": "lit", "value": {"type": "int", "value": 42}}]}
         elaboration = {
             "status": "success", "checked_words": [main],
-            "sources": [{"source_path": "main.firth", "words": ["main"]}],
+            "sources": [{"source_path": "main.firth", "names": [{"name": "main", "kind": "word"}]}],
             "kernel_programs": [{"word": "main", "program": main["program"]}],
             "erased_word_types": [{"word": "main", "type": {"input": {"row": None, "items": []}}}],
         }

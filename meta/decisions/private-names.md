@@ -113,10 +113,13 @@ as written. The root file's words are looked up first, and then those that
 other files export. A private word of an imported file, generic or not, is
 refused, with that file named. So `--entry main` runs a private `main` of a
 library file, and an entry is never another file's word of the same name. That
-holds too where the root's own name is a generic word or an operation of a
-type, which no run can start at: the entry is refused, and the message says
-which of the two it is. The `sources` of the elaborate answer list each file's
-operations for this, beside its types.
+holds too where the root's own name is a generic word, a type or an operation
+of a type, which no run can start at: the entry is refused, and the message
+says which it is. Words, types and operations share one table, and `ownNames`
+(`Names.lean`) is the one list of them. The `sources` of the elaborate answer
+have it as `names`, each with its kind, and an entry and a displayed name are
+looked up there alone. The name of a vocabulary or an alias names no word, and
+a word may have the same, so neither hides one.
 
 The elaborate and compile adapters' answers, traces, images, Lean exports and
 the records of proofs have the dictionary's name, since that is what they are

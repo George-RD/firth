@@ -994,51 +994,65 @@ def written_name(key: str) -> str:
     return PRIVATE_MARK.sub("", key)
 
 
-def dictionary_name(elaboration: dict[str, Any], name: str) -> tuple[str, str] | None:
-    """What a person calls `name`, as its kind (`word`, `generic` or
-    `operation`) and its name in the dictionary: the root file's own, as that
-    file writes it, or else the one that another file exports. A name of the
-    root that cannot be an entry is not another file's (`named` in
+def declared_names(elaboration: dict[str, Any]) -> list[list[tuple[str, str, str]]]:
+    """Every name the files of a program declare, a list for each file, the root
+    last: its name in the dictionary, its kind (`word`, `generic`, `record`,
+    `variant` or `operation`) and the file."""
+    try:
+        return [[(name["name"], name["kind"], source["source_path"]) for name in source["names"]]
+                for source in elaboration["sources"]]
+    except (KeyError, TypeError):
+        fail("elaborate: malformed sources")
+
+
+def dictionary_name(elaboration: dict[str, Any], name: str) -> tuple[str, str, str] | None:
+    """What a person calls `name`, as `declared_names` has it: the root file's
+    own, as that file writes it, or else the one that another file exports. A
+    name of the root that cannot be an entry is not another file's (`named` in
     `src/agent/Firth/Cli/Pipeline.lean`)."""
-    if written_name(name) != name:
+    files = declared_names(elaboration)
+    if written_name(name) != name or not files:
         return None
-    generic = generic_words(elaboration)
-    files = [
-        [("word", word) for word in source.get("words", []) if word.split("[")[0] not in generic]
-        + [("generic", word["word"]) for word in elaboration.get("generic_words", [])
-           if word.get("source_path") == source.get("source_path")]
-        + [("operation", word) for word in source.get("operations", [])]
-        for source in elaboration.get("sources", [])]
-    return next((found for found in (files[-1] if files else []) if written_name(found[1]) == name),
-                next((found for file in files for found in file if found[1] == name), None))
+    return next((found for found in files[-1] if written_name(found[0]) == name),
+                next((found for file in files for found in file if found[0] == name), None))
 
 
 def dictionary_entry(elaboration: dict[str, Any], name: str) -> str:
     """The dictionary's name for the entry a person names. One that names no
     word that can be an entry fails."""
-    generic = generic_words(elaboration)
-    if "[" in name and name.split("[")[0] in generic:
-        fail(f"entry: `{name}` is not a word of the source; name a word that calls `{name.split('[')[0]}`")
-    kind, key = dictionary_name(elaboration, name) or (None, name)
+    found = dictionary_name(elaboration, name.split("[")[0])
+    if found is None:
+        fail(f"entry: unknown checked word {name!r}")
+    key, kind, _ = found
+    if "[" in name:
+        fail(f"entry: `{name}` is not a word of the source; name a word that calls `{name.split('[')[0]}`"
+             if kind == "generic" else f"entry: unknown checked word {name!r}")
     if kind == "generic":
         fail(f"entry: `{name}` is generic, so it is compiled only for the types a word calls it with; "
              "name a word that calls it")
     if kind == "operation":
         fail(f"entry: `{name}` is an operation that a type generates, so it is compiled only where a word calls it; "
              "name a word that calls it")
-    if kind is None:
-        fail(f"entry: unknown checked word {name!r}")
+    if kind != "word":
+        fail(f"entry: `{name}` is a {kind}, a type and not a word; name a word that uses it")
     return key
 
 
 def shown_name(elaboration: dict[str, Any], key: str) -> str:
-    """A word as a person reads it: with its file when it is private to another
-    file or its name alone is the root's."""
-    if (dictionary_name(elaboration, written_name(key)) or ("", ""))[1] == key:
-        return written_name(key)
-    paths = [source["source_path"] for source in elaboration.get("sources", []) if key in source.get("words", [])] + [
-        word.get("source_path") for word in elaboration.get("generic_words", []) if word["word"] == key]
-    return f"{written_name(key)}@{paths[0]}" if paths else key
+    """A word of the dictionary as a person reads it: with its file when it is
+    private to another file or its name alone is the root's. An instance is
+    shown as its generic word is, and so is each type in it."""
+    declared = {name: (kind, path) for file in declared_names(elaboration) for name, kind, path in file}
+
+    def one(name: str, kinds: tuple[str, ...]) -> str:
+        kind, path = declared.get(name, ("", ""))
+        if kind not in kinds or (dictionary_name(elaboration, written_name(name)) or ("",))[0] == name:
+            return written_name(name)
+        return f"{written_name(name)}@{path}"
+
+    word, bracket, types = key.partition("[")
+    return one(word, ("word", "generic")) + bracket + re.sub(
+        r"[A-Za-z][A-Za-z0-9?!.-]*", lambda name: one(name.group(), ("record", "variant")), types)
 
 
 def declared_types(elaboration: dict[str, Any]) -> dict[str, Any]:

@@ -1,11 +1,18 @@
-\ `far.firth` exports a word of each name here. `choose` and `main` are generic
-\ words and `Pick.go` and `Kind.stop` operations, so none can be an entry;
-\ `plain` can, and the one of `far.firth` is generic.
+\ A name of each kind of declaration that `far.firth` exports a word of. The
+\ generic words `choose` and `main`, the operations `Pick.go` and `Kind.stop`
+\ and the types `Pair`, `Tone` and `Box` cannot be an entry; `plain` can, and
+\ the one of `far.firth` is generic. The vocabulary `group` and the alias
+\ `count` name no word, so those two are the words of `far.firth`.
 import "near.firth";
 record Pick { go:Int }
 variant Kind { go stop }
+record Pair { a:Int b:Int }
+variant Tone { high low }
+record Box T { held:T }
 : choose (forall ρ T; ρ x:T -- ρ x:T);
 : main (forall ρ T; ρ x:T -- ρ x:T);
 : plain (forall ρ; ρ n:Int -- ρ r:Int) 1 prim + choose;
+vocab group { : count (forall ρ; ρ -- ρ r:Int) 2; }
+use group as count;
 : picked (forall ρ; ρ n:Int -- ρ r:Int) Pick.pack Pick.go;
 : stopped (forall ρ; ρ -- ρ k:Kind) Kind.stop;

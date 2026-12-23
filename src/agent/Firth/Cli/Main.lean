@@ -349,11 +349,7 @@ def plainStack (stack : Json) : String :=
 /-! ## check -/
 
 private def fileOfWord (elaboration : Json) (word : String) : Option String :=
-  ((((member elaboration "sources").bind asArray?).getD []).findSome? fun entry =>
-    if (((member entry "words").bind asArray?).getD []).contains (.str word) then
-      (member entry "source_path").bind asStr?
-    else none) <|> (((member elaboration "generic_words").bind asArray?).getD []).findSome? fun entry =>
-    if member entry "word" == some (.str word) then (member entry "source_path").bind asStr? else none
+  (declaredWord elaboration word).map (·.path)
 
 private def diagnostics (elaboration : Json) : List Json :=
   ((member elaboration "diagnostics").bind asArray?).getD []
@@ -404,7 +400,7 @@ def refusalText (loaded : Loaded) (elaboration : Json) (compiled : Option Json) 
 another's. -/
 private def shownWord (elaboration : Json) (word : String) : String :=
   let name := shown elaboration word
-  if name == word && !([some (.word word), some (.generic word)].contains (named elaboration word)) then
+  if name == word && (named elaboration word).map (·.key) != some word then
     s!"{name}@{(fileOfWord elaboration word).getD "?"}" else name
 
 /-- `json` with every string in it as a person reads it (`shown`). -/
@@ -490,17 +486,20 @@ file's, and those another file exports. -/
 private def entryNames (elaboration : Json) (words : List String) : List String :=
   words.filterMap fun word =>
     let name := Firth.Elaborator.writtenName word
-    if named elaboration name == some (.word word) then some name else none
+    if (named elaboration name).any fun found => found.key == word && found.kind == "word" then some name else none
 
 /-- The dictionary's name for the entry a person names, or why it is none. -/
 private def entryWord (elaboration : Json) (entry : String) : Except String String :=
   let (words, generic) := sourceWords elaboration
   match named elaboration entry with
-  | some (.word word) => pure word
-  | some (.operation _) =>
-    .error s!"`{entry}` is an operation that a type generates: it is compiled where a word calls it, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {entry} ... ;`"
-  | some (.generic _) =>
-    .error s!"`{entry}` is generic: it is compiled for the types a word calls it with, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {entry} ... ;`"
+  | some found => match found.kind with
+    | "word" => pure found.key
+    | "generic" =>
+      .error s!"`{entry}` is generic: it is compiled for the types a word calls it with, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {entry} ... ;`"
+    | "operation" =>
+      .error s!"`{entry}` is an operation that a type generates: it is compiled where a word calls it, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {entry} ... ;`"
+    | kind =>
+      .error s!"`{entry}` is a {kind}, a type and not a word, so it cannot be the entry. Name a word that uses it"
   | none =>
   if words.isEmpty && generic.isEmpty then
     .error s!"unknown entry word `{entry}`; the program declares types and no words"
@@ -520,8 +519,9 @@ private def chooseEntry (options : Options) (elaboration : Json) (command : Stri
       | .ok word => pure word
   | none =>
       let words := wordNames elaboration
-      let some (.word word) := named elaboration "main"
-        | stop exitUsage s!"{command} needs --entry <word>: the program has no `main`{if (named elaboration "main").isSome then " that can be the entry" else ""}; it defines {", ".intercalate ((entryNames elaboration words).map (s!"`{·}`"))}"
+      let main := named elaboration "main"
+      let some word := main.bind fun found => if found.kind == "word" then some found.key else none
+        | stop exitUsage s!"{command} needs --entry <word>: the program has no `main`{if main.isSome then " that can be the entry" else ""}; it defines {", ".intercalate ((entryNames elaboration words).map (s!"`{·}`"))}"
       if !takesWorld elaboration word then
         stop exitUsage s!"{command} needs --entry <word>: `main` is {if command == "run" then "run" else "built"} without it only when it is a program, which takes the World"
       pure word

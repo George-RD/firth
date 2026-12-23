@@ -224,58 +224,56 @@ def sourceWords (elaboration : Json) : List String × List String :=
   ((wordNames elaboration).filter fun name =>
     !(name.contains '[' && generic.contains (Firth.Elaborator.StackEffect.sourceWordOf name)), generic)
 
+/-- A name that a file of a program declares: its name in the dictionary, what
+it is (`NameKind`), and the file. -/
+structure Declared where
+  key : String
+  kind : String
+  path : String
+  deriving BEq, Inhabited
+
 /-- The files of an accepted elaboration in load order, the root last, each
-with the words it defines. -/
-private def fileWords (elaboration : Json) : List (String × List String) :=
+with every name it declares. -/
+private def declaredByFile (elaboration : Json) : List (String × List Declared) :=
   (((member elaboration "sources").bind asArray?).getD []).filterMap fun file => do
-    pure (← (member file "source_path").bind asStr?,
-      (((member file "words").bind asArray?).getD []).filterMap asStr?)
+    let path ← (member file "source_path").bind asStr?
+    pure (path, (((member file "names").bind asArray?).getD []).filterMap fun name => do
+      pure { key := ← (member name "name").bind asStr?, kind := ← (member name "kind").bind asStr?, path })
 
 /-- `text` with the private names in it as a person reads them (`showNames`):
 those of the root file as it writes them, and others with their file. So has a
 type of another file where the root has one of the same name. -/
 def shown (elaboration : Json) (text : String) : String :=
-  let files := (fileWords elaboration).map (·.1)
+  let files := declaredByFile elaboration
   -- A type that a file the root cannot see exports, where the root has one of
   -- that name too: the root's has `programMark`.
-  let types := (((member elaboration "sources").bind asArray?).getD []).flatMap fun file =>
-    let path := ((member file "source_path").bind asStr?).getD "?"
-    (((member file "types").bind asArray?).getD []).filterMap fun type => (asStr? type).map (·, path)
-  let twice := types.filter fun (key, _) => types.any (·.1 == key ++ programMark)
-  showNames (files.getLast?.getD "") files (twice.foldl (fun text (key, path) => nameWithFile key path text) text)
+  let types := files.flatMap fun (_, names) => names.filter fun name => ["record", "variant"].contains name.kind
+  let twice := types.filter fun type => types.any (·.key == type.key ++ programMark)
+  showNames ((files.getLast?.map (·.1)).getD "") (files.map (·.1))
+    (twice.foldl (fun text type => nameWithFile type.key type.path text) text)
 
-/-- What a name of a program names, with its name in the dictionary: a word, a
-generic word, or an operation that a type generates. -/
-inductive Named where
-  | word (key : String)
-  | generic (key : String)
-  | operation (key : String)
-  deriving BEq
-
-/-- What a person calls `name`: the root file's own word or operation of that
-name, as the file writes it, or else the one that another file exports. So
-where the root keeps a name to itself that a file it cannot see exports too, it
-is the root's, whatever that is. Whether it can be an entry is asked after
-(`entryWord`): a name of the root that cannot is not another file's. -/
-def named (elaboration : Json) (name : String) : Option Named :=
+/-- What a person calls `name`: the root file's own of that name, as the file
+writes it, or else the one that another file exports. So where the root keeps a
+name to itself that a file it cannot see exports too, it is the root's, whatever
+that is. Whether it can be an entry is asked after (`entryWord`): a name of the
+root that cannot is not another file's. -/
+def named (elaboration : Json) (name : String) : Option Declared :=
   if isPrivateName name then none else
-  let (words, _) := sourceWords elaboration
-  let strings (file : Json) (key : String) : List String := (((member file key).bind asArray?).getD []).filterMap asStr?
-  let generic := ((member elaboration "generic_words").bind asArray?).getD []
-  let files := (((member elaboration "sources").bind asArray?).getD []).map fun file =>
-    ((strings file "words").filter words.contains).map (fun key => (key, Named.word key)) ++
-    (generic.filter fun word => member word "source_path" == member file "source_path").filterMap (fun word =>
-      ((member word "word").bind asStr?).map fun key => (key, Named.generic key)) ++
-    (strings file "operations").map fun key => (key, Named.operation key)
-  (((files.getLast?.getD []).find? (writtenName ·.1 == name)).orElse fun _ =>
-    files.flatten.find? (·.1 == name)).map (·.2)
+  let files := (declaredByFile elaboration).map (·.2)
+  ((files.getLast?.getD []).find? (writtenName ·.key == name)).orElse fun _ =>
+    files.flatten.find? (·.key == name)
+
+/-- The declaration of a word of the dictionary: for an instance, of the generic
+word it is one of. -/
+def declaredWord (elaboration : Json) (key : String) : Option Declared :=
+  let word := Firth.Elaborator.StackEffect.sourceWordOf key
+  (declaredByFile elaboration).findSome? (·.2.find? (·.key == word))
 
 /-- The imported file that keeps to itself a word it calls `name`. -/
 def keptIn (elaboration : Json) (name : String) : Option String :=
-  let generic := (((member elaboration "generic_words").bind asArray?).getD []).filterMap fun word => do
-    pure (← (member word "source_path").bind asStr?, [← (member word "word").bind asStr?])
-  (fileWords elaboration ++ generic).findSome? fun (path, words) =>
-    if words.any fun word => word != name && writtenName word == name then some path else none
+  ((declaredByFile elaboration).dropLast.flatMap (·.2)).findSome? fun declared =>
+    if ["word", "generic"].contains declared.kind && declared.key != name && writtenName declared.key == name
+    then some declared.path else none
 
 /-- Port of `checked_dictionary`: every checked word with its markers and
 body, as the reference interpreter's `dictionary` member. -/

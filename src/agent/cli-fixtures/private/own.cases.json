@@ -3,5 +3,8 @@
  "cases": [
    {"entry": "plain", "stack": [5], "expect": [6]},
    {"entry": "picked", "stack": [5], "expect": [5]},
+   {"entry": "group.count", "stack": [], "expect": [2]},
+   {"entry": "group", "stack": [], "expect": [600]},
+   {"entry": "count", "stack": [], "expect": [700]},
    {"entry": "via", "stack": [], "expect": [101]}
  ]}
