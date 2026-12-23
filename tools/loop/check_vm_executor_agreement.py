@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Run the compiled examples through both VM executors and check them.
 
-The cases come from six sources:
+The cases come from seven sources:
 
 - each case of `examples/programs/cases.json`;
 - each case of the `examples/io/*.cases.json` files, whose runs over a scripted
   world must also leave the state its `expect_world` gives;
+- each case of the standard library's `*.cases.json` files, in `stdlib/` and,
+  for words of any type, which no case can run themselves, in
+  `examples/library/`. A case that starts with a value of a declared type is
+  counted and left to `firth test`, since this runner cannot read one;
 - each case of the `examples/mvp/*.tests.json` files;
 - each MVP application in `tools/loop/mvp_agent_manifest.toml`, with the
   result written in `APPLICATION_RESULTS` below;
@@ -65,6 +69,7 @@ import mvp_agent_gate as gate  # noqa: E402
 
 PROGRAMS = ROOT / "examples" / "programs"
 IO = ROOT / "examples" / "io"
+LIBRARY = [ROOT / "stdlib", ROOT / "examples" / "library"]
 MVP = ROOT / "examples" / "mvp"
 PRIVATE = ROOT / "src" / "agent" / "cli-fixtures" / "private"
 S5_SPEC = ROOT / "examples" / "s5" / "protocol-handler.spec.toml"
@@ -96,7 +101,7 @@ def compile_program(name: str, source: Path, entry: str,
     would build for `entry` of `source`."""
     scratch = workspace / name
     scratch.mkdir()
-    loaded = gate.load_sources(name, source, ROOT, workspace)
+    loaded = gate.load_sources(name, source, ROOT, workspace, ROOT / "stdlib")
     envelope = gate.source_envelope(loaded)
     elaboration = gate.adapter(
         [str(gate.LEAN_BIN / "firthElaborate")],
@@ -116,6 +121,19 @@ def compile_program(name: str, source: Path, entry: str,
         scratch, f"{name} compile")
     gate.expect_status(compiled, "success", f"{name} compile")
     return elaboration, compiled["target_program"]
+
+
+class DeclaredStart(Exception):
+    """A case starts with a value of a declared type, which `gate.initial_values`
+    cannot read. `firth test` can, and compares the same executors."""
+
+
+def starts_with_declared_type(elaboration: dict[str, Any], word: str) -> bool:
+    """Whether an input of `word` holds a declared type, `@` in its name, at any
+    depth. It asks the type and not the case, whose `[]` does not tell."""
+    return any("@" in item.get("name", "")
+               for entry in elaboration["erased_word_types"] if entry.get("word") == word
+               for item in entry["type"]["input"]["items"])
 
 
 class Compiler:
@@ -145,8 +163,11 @@ class Compiler:
             # The entry starts with the `World` alone, stated in `world`.
             initial_stack, world = [], {"world": whole_world(case["world"])}
         else:
+            word = gate.dictionary_entry(elaboration, case["entry"])
+            if case.get("library") and starts_with_declared_type(elaboration, word):
+                raise DeclaredStart
             initial_stack = gate.initial_values(case["stack"])
-            gate.validate_initial_stack(elaboration, gate.dictionary_entry(elaboration, case["entry"]), initial_stack)
+            gate.validate_initial_stack(elaboration, word, initial_stack)
         return {
             **world,
             "request_id": "case",
@@ -402,6 +423,27 @@ def self_test() -> None:
         raise SystemExit("self-test: 1 was taken for true")
     print(f"self-test: {len(planted)} planted disagreements rejected")
 
+    typed = {"erased_word_types": [
+        {"word": word, "type": {"input": {"row": "r", "items": [
+            {"kind": "base", "name": name, "usage": "many"}, {"kind": "quotation"}]}}}
+        for word, name in (("plain", "Seq(Int)"), ("nested", "Seq(@Entry(Text,Int))"))]}
+    if [starts_with_declared_type(typed, word) for word in ("plain", "nested")] != [False, True]:
+        raise SystemExit("self-test: an input of a declared type was not told from another")
+
+    with tempfile.TemporaryDirectory(prefix="firth-cases-") as scratch:
+        empty, hollow = Path(scratch) / "empty", Path(scratch) / "hollow"
+        empty.mkdir()
+        hollow.mkdir()
+        (hollow / "none.cases.json").write_text('{"source": "none.firth", "cases": []}')
+        for directory in (Path(scratch) / "missing", empty, hollow):
+            try:
+                case_files(directory)
+            except SystemExit:
+                continue
+            raise RuntimeError(f"self-test: {directory.name} case files were accepted")
+    print("self-test: a missing directory, one without case files and a file without "
+          "cases rejected")
+
 
 def inventory_cases() -> tuple[list[dict[str, Any]], list[str]]:
     """The inventory corpus cases that reach the component, and the names of
@@ -439,6 +481,26 @@ def inventory_cases() -> tuple[list[dict[str, Any]], list[str]]:
     return runnable, host_only
 
 
+def case_files(directory: Path) -> list[dict[str, Any]]:
+    """Each case of the `*.cases.json` files of `directory`. A directory or a
+    file with no case is an error: its runs would be missing from the count and
+    from nothing else."""
+    files = sorted(directory.glob("*.cases.json"))
+    if not files:
+        raise SystemExit(f"{directory} has no *.cases.json file")
+    found = []
+    for tests in files:
+        suite = json.loads(tests.read_text(encoding="utf-8"))
+        if not suite["cases"]:
+            raise SystemExit(f"{tests} has no case")
+        for index, case in enumerate(suite["cases"]):
+            source = case.get("source", suite.get("source"))
+            found.append({"entry": "main", **with_files(case, directory), "path": directory / source,
+                          "label": f"{directory.name}/{source} "
+                                   f"{case.get('name', f'{index} ' + case.get('entry', 'main'))}"})
+    return found
+
+
 def cases() -> list[dict[str, Any]]:
     """Every case but the inventory corpus, with its source, entry, stack and
     expectation."""
@@ -446,11 +508,9 @@ def cases() -> list[dict[str, Any]]:
     for case in json.loads((PROGRAMS / "cases.json").read_text(encoding="utf-8"))["cases"]:
         found.append({**case, "path": PROGRAMS / case["source"],
                       "label": f"programs/{case['source']} {case['entry']} {json.dumps(case['stack'])}"})
-    for tests in sorted(IO.glob("*.cases.json")):
-        suite = json.loads(tests.read_text(encoding="utf-8"))
-        for index, case in enumerate(suite["cases"]):
-            found.append({"entry": "main", **with_files(case, IO), "path": IO / suite["source"],
-                          "label": f"io/{suite['source']} {case.get('name', index)}"})
+    found += case_files(IO)
+    for directory in LIBRARY:
+        found += [{**case, "library": True} for case in case_files(directory)]
     for tests in sorted(MVP.glob("*.tests.json")):
         suite = json.loads(tests.read_text(encoding="utf-8"))
         for case in suite["cases"]:
@@ -500,6 +560,7 @@ def main() -> int:
                  stdin=None, timeout=gate.BUILD_TIMEOUT_SECONDS)
     inventory, host_only = inventory_cases()
     failures = refused = compared = expected_checked = 0
+    unread = []
     with tempfile.TemporaryDirectory(prefix="firth-executors-") as directory:
         compiler = Compiler(Path(directory))
         for index, case in enumerate(cases() + inventory):
@@ -508,6 +569,9 @@ def main() -> int:
             workspace.mkdir()
             try:
                 request = compiler.request(case)
+            except DeclaredStart:
+                unread.append(case["label"])
+                continue
             except gate.GateError as error:
                 if case.get("expect_error") and f"'code': '{case['expect_error']}'" in str(error):
                     refused += 1
@@ -534,6 +598,8 @@ def main() -> int:
             print(f"ok   {case['label']} -> {result} (kernel cost {production['cost']['kernel']})")
     print(f"{len(host_only)} inventory cases answered by the host alone and not run: "
           f"{', '.join(host_only)}")
+    print(f"{len(unread)} library cases start with a value of a declared type and are left to "
+          f"`firth test`: {', '.join(unread)}")
     print(f"{compared} runs agree on both executors, {expected_checked} of them also checked "
           f"against a written expected result; {refused} cases refused by the compiler as "
           f"expected and not run; {failures} failures")

@@ -1,0 +1,20 @@
+\ The words of std:option.firth in use, each at one type: a case can run no word
+\ of any type itself, so option.cases.json runs these.
+import "std:option.firth";
+
+: or-else-text
+  (forall ρ; ρ o:Option Text other:Text -- ρ t:Text) option.or-else;
+
+: length-of
+  (forall ρ; ρ o:Option Text -- ρ n:Option Int) [ prim text.len ] option.map;
+
+: first-byte-of
+  (forall ρ; ρ o:Option Text -- ρ b:Option Int) [ first-byte ] option.and-then;
+
+: first-byte
+  (forall ρ; ρ t:Text -- ρ b:Option Int)
+  locals { t }
+  { t "" prim = [ Option.none ] [ t 0 prim text.at Option.some ] if };
+
+: or-numbers
+  (forall ρ; ρ o:Option Int p:Option Int -- ρ q:Option Int) option.or;

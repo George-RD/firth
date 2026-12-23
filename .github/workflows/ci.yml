@@ -151,6 +151,9 @@ jobs:
           lake build firth firthCliTest
           .lake/build/bin/firth test --trace examples/programs/cases.json 2>&1 | tee /tmp/language-firth-test.log
           .lake/build/bin/firth test --trace examples/programs/data.cases.json 2>&1 | tee /tmp/language-firth-data.log
+          for cases in stdlib/*.cases.json examples/library/*.cases.json; do
+            .lake/build/bin/firth test --trace "$cases"
+          done 2>&1 | tee /tmp/language-firth-library.log
           .lake/build/bin/firthCliTest 2>&1 | tee /tmp/language-firth-cli.log
       - name: Check that planted wrong expected values of declared types fail
         run: |
@@ -281,11 +284,6 @@ jobs:
         run: |
           lake build firth
           (cd src/runtime/vm && cargo build --release --locked)
-      - name: Run the cases of calc's library words
-        run: |
-          for cases in checked table; do
-            .lake/build/bin/firth test --trace "examples/tools/calc/lib/$cases.cases.json"
-          done
       - name: Run the cases of calc
         run: .lake/build/bin/firth test --trace examples/tools/calc/calc.cases.json
       - name: Run the cases of calc that pass a limit of two of the executors

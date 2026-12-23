@@ -1,0 +1,190 @@
+\ Words for a sequence of any type.
+\
+\ The sequence comes first and what to do with it last:
+\ `orders [ Order.paid ] seq.filter`. A quotation here may use what is below
+\ the sequence on the stack, if it leaves the same types there: with the
+\ `World` below, `lines [ prim io.write-out ] seq.each` writes every line.
+\
+\ `prim seq.len`, `at`, `push`, `set`, `slice` and `concat` are the primitives.
+\ Every word takes time in proportion to the length, but `seq.find`, `seq.any?`,
+\ `seq.all?` and `seq.try-fold` stop at the element that decides, and `seq.sort` takes
+\ n log n steps.
+import "option.firth";
+import "result.firth";
+export seq.each seq.fold seq.try-fold seq.map seq.filter seq.find seq.any?
+  seq.all? seq.range seq.take seq.skip seq.reverse seq.zip-with seq.sort;
+
+vocab seq {
+  \ What `seq.merge` has still to take: the items from place `at` on.
+  record Unread T { items:Seq T at:Int }
+
+  \ Runs `f` on each element in turn.
+  : each
+    (forall ρ T; ρ xs:Seq T f:[ x:T -- ] -- ρ)
+    locals { xs f } { xs 0 f each-from };
+
+  : each-from
+    (forall ρ T; ρ xs:Seq T i:Int f:[ x:T -- ] -- ρ)
+    locals { xs i f }
+    { i xs prim seq.len prim <
+      [ xs i prim seq.at f call  xs i 1 prim + f each-from ] [ ] if };
+
+  \ Takes each element in turn into `acc`:  `prices 0 [ prim + ] seq.fold`
+  : fold
+    (forall ρ T U; ρ xs:Seq T acc:U f:[ acc:U x:T -- acc:U ] -- ρ acc:U)
+    locals { xs acc f } { xs 0 acc f fold-from };
+
+  : fold-from
+    (forall ρ T U; ρ xs:Seq T i:Int acc:U f:[ acc:U x:T -- acc:U ] -- ρ acc:U)
+    locals { xs i acc f }
+    { i xs prim seq.len prim <
+      [ xs i 1 prim +  acc xs i prim seq.at f call  f fold-from ] [ acc ] if };
+
+  \ A fold whose step can fail. The first failure ends it and is the result.
+  \ The step also gets the place of the element, for a message that says where:
+  \ `lines 0 [ add-line ] seq.try-fold`
+  : try-fold
+    (forall ρ T U E; ρ xs:Seq T acc:U f:[ acc:U x:T place:Int -- r:Result U E ]
+      -- ρ r:Result U E)
+    locals { xs acc f } { xs 0 acc f try-fold-from };
+
+  : try-fold-from
+    (forall ρ T U E; ρ xs:Seq T i:Int acc:U
+      f:[ acc:U x:T place:Int -- r:Result U E ] -- ρ r:Result U E)
+    locals { xs i acc f }
+    { i xs prim seq.len prim <
+      [ acc xs i prim seq.at i f call Result match {
+          ok { next } [ xs i 1 prim + next f try-fold-from ]
+          error [ Result.error ] } ]
+      [ acc Result.ok ] if };
+
+  : map
+    (forall ρ T U; ρ xs:Seq T f:[ x:T -- y:U ] -- ρ ys:Seq U)
+    locals { xs f } { xs prim seq.empty [ f call prim seq.push ] fold };
+
+  \ The elements for which `keep` leaves true.
+  : filter
+    (forall ρ T; ρ xs:Seq T keep:[ x:T -- r:Bool ] -- ρ ys:Seq T)
+    locals { xs keep }
+    { xs prim seq.empty
+      [ locals { ys x } { x keep call [ ys x prim seq.push ] [ ys ] if } ] fold };
+
+  \ The first element for which `wanted` leaves true.
+  : find
+    (forall ρ T; ρ xs:Seq T wanted:[ x:T -- r:Bool ] -- ρ o:Option T)
+    locals { xs wanted }
+    { xs 0 wanted index-from locals { i }
+      { i xs prim seq.len prim <
+        [ xs i prim seq.at Option.some ] [ Option.none ] if } };
+
+  : any?
+    (forall ρ T; ρ xs:Seq T test:[ x:T -- r:Bool ] -- ρ r:Bool)
+    locals { xs test } { xs 0 test index-from xs prim seq.len prim < };
+
+  : all?
+    (forall ρ T; ρ xs:Seq T test:[ x:T -- r:Bool ] -- ρ r:Bool)
+    locals { xs test } { xs [ test call prim not ] any? prim not };
+
+  \ Where the first wanted element from `i` on is, or else the length.
+  : index-from
+    (forall ρ T; ρ xs:Seq T i:Int wanted:[ x:T -- r:Bool ] -- ρ i:Int)
+    locals { xs i wanted }
+    { i xs prim seq.len prim <
+      [ xs i prim seq.at wanted call
+        [ i ] [ xs i 1 prim + wanted index-from ] if ]
+      [ i ] if };
+
+  \ The integers from `start` up to but not including `stop`.
+  : range
+    (forall ρ; ρ start:Int stop:Int -- ρ ns:Seq Int)
+    locals { start stop } { prim seq.empty start stop push-range };
+
+  : push-range
+    (forall ρ; ρ ns:Seq Int i:Int stop:Int -- ρ ns:Seq Int)
+    locals { ns i stop }
+    { i stop prim < [ ns i prim seq.push i 1 prim + stop push-range ] [ ns ] if };
+
+  \ The first `n` elements, or all when there are fewer; none when `n` is
+  \ below 0.
+  : take
+    (forall ρ T; ρ xs:Seq T n:Int -- ρ ys:Seq T)
+    locals { xs n } { xs 0 xs n cut prim seq.slice };
+
+  \ What `seq.take` leaves out. It copies the rest, so a loop that goes through
+  \ a sequence uses `seq.each`, `seq.fold` or a place that it counts up, and
+  \ not a `skip` on every turn.
+  : skip
+    (forall ρ T; ρ xs:Seq T n:Int -- ρ ys:Seq T)
+    locals { xs n } { xs xs n cut xs prim seq.len prim seq.slice };
+
+  \ `n`, or the end of `xs` that is nearer when `n` is outside it.
+  : cut
+    (forall ρ T; ρ xs:Seq T n:Int -- ρ n:Int)
+    locals { xs n }
+    { n 0 prim < [ 0 ]
+      [ n xs prim seq.len prim < [ n ] [ xs prim seq.len ] if ] if };
+
+  : reverse
+    (forall ρ T; ρ xs:Seq T -- ρ ys:Seq T)
+    locals { xs } { prim seq.empty xs xs prim seq.len push-back-from };
+
+  \ The elements of `xs` below `i`, the last first.
+  : push-back-from
+    (forall ρ T; ρ ys:Seq T xs:Seq T i:Int -- ρ ys:Seq T)
+    locals { ys xs i }
+    { i 0 prim = [ ys ]
+      [ i 1 prim - locals { last }
+        { ys xs last prim seq.at prim seq.push xs last push-back-from } ] if };
+
+  \ `f` of the first of each, of the second of each, and so on, as far as the
+  \ shorter goes.
+  : zip-with
+    (forall ρ T U V; ρ xs:Seq T ys:Seq U f:[ x:T y:U -- z:V ] -- ρ zs:Seq V)
+    locals { xs ys f }
+    { 0 xs ys prim seq.len cut range
+      [ locals { i } { xs i prim seq.at ys i prim seq.at f call } ] map };
+
+  \ In the order of `before`, which says whether `a` must come before `b`:
+  \ `names [ prim text.lt ] seq.sort`. Elements of which neither comes before
+  \ the other keep their order. This is a merge sort.
+  : sort
+    (forall ρ T; ρ xs:Seq T before:[ a:T b:T -- r:Bool ] -- ρ ys:Seq T)
+    locals { xs before }
+    { xs prim seq.len 2 prim < [ xs ]
+      [ xs prim seq.len 2 prim div locals { half }
+        { xs half take before sort  xs half skip before sort  before merge } ] if };
+
+  : merge
+    (forall ρ T; ρ xs:Seq T ys:Seq T before:[ a:T b:T -- r:Bool ] -- ρ zs:Seq T)
+    locals { xs ys before }
+    { prim seq.empty xs 0 Unread.pack ys 0 Unread.pack before merge-from };
+
+  \ Adds the rest of `xs` and of `ys` to `zs`. An element of `ys` goes first only
+  \ when it must, so equal elements keep their order.
+  : merge-from
+    (forall ρ T; ρ zs:Seq T xs:Unread T ys:Unread T
+      before:[ a:T b:T -- r:Bool ] -- ρ zs:Seq T)
+    locals { zs xs ys before }
+    { xs unread? ys unread? prim and
+      [ ys next xs next before call
+        [ zs ys next prim seq.push xs ys after-next ]
+        [ zs xs next prim seq.push xs after-next ys ] if
+        before merge-from ]
+      [ zs xs rest prim seq.concat ys rest prim seq.concat ] if };
+
+  : unread?
+    (forall ρ T; ρ xs:Unread T -- ρ r:Bool)
+    Unread.unpack locals { items at } { at items prim seq.len prim < };
+
+  : next
+    (forall ρ T; ρ xs:Unread T -- ρ x:T)
+    Unread.unpack prim seq.at;
+
+  : after-next
+    (forall ρ T; ρ xs:Unread T -- ρ xs:Unread T)
+    [ 1 prim + ] Unread.update-at;
+
+  : rest
+    (forall ρ T; ρ xs:Unread T -- ρ xs:Seq T)
+    Unread.unpack skip;
+}

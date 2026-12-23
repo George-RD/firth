@@ -167,7 +167,9 @@ CI is authoritative.
   corpus still builds and runs. It is not evidence for S5 or S7.
 - **The S7 eval** measures S7 and the MVP agent authoring row. Its protocol
   is applied as written: a run with a flagged audit call is void, and a
-  toolchain build failure stops scoring with `ToolchainError`.
+  toolchain build failure stops scoring with `ToolchainError`. The trial of
+  whole programs (`todo.s7-real-software-tier`) is planned with the departures
+  that `dec.r8-trial-readings`, point 6, lists.
   The eval's input is `docs/getting-started.md`,
   `docs/firth-agent-guide.md`, `examples/programs/README.md` (MVP tier,
   `eval/s7/harness.py`) and this file, which a sub-agent author sees through

@@ -236,10 +236,10 @@ the same output length, steps and status:
   1.0 MB and 0.97 MB for the time.
 - Sorting is not `examples/programs/sort.firth`. It is a program of its own that
   sorts 20,000 integers with `seq.sort`. Maps makes 5,000 puts of decimal keys
-  in a `Map Text Int`. Both use the extended library of `claude/stdlib-data` at
-  d3dd14e. On main the library is `core.firth` and `decimal.firth` only.
-- The commits are on GitHub, and those of the tools and the extended library are
-  not on main yet. The commands, the sources of the scalar, sorting and maps
+  in a `Map Text Int`. Both use the library as it was at d3dd14e, on the branch
+  that brought `seq` and `map` to main. Both words have changed since.
+- The commits are on GitHub, and d3dd14e and those of the tools `csv` and `json`
+  are not in main's history. The commands, the sources of the scalar, sorting and maps
   programs, the generator of the inputs and the raw output are in the
   description of pull request #313.
 
