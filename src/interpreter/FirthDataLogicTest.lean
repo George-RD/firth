@@ -309,17 +309,21 @@ values of declared types. -/
 section Exported
 open Firth.Exports.Programs.GenericSeqs
 
-example : «fold[Int,Seq(Bool)]».body = Fold.fold "fold-from[Int,Seq(Bool)]" := rfl
-example : dictionary "fold-from[Int,Seq(Bool)]" = some
+example : «fold[Int,Seq(Bool)]».body =
+    Fold.fold "fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]" := rfl
+example : dictionary "fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]" = some
     { type := ReferenceRun.adapterWordType
-      body := Fold.foldFrom .int "fold-from[Int,Seq(Bool)]" } := rfl
-example : «fold-from[Int,Seq(Int)]».body = Fold.foldFrom .int "fold-from[Int,Seq(Int)]" := rfl
+      body := Fold.foldFrom .int "fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]" } := rfl
+example : «fold-from..examples!programs!generic-seqs[Int,Seq(Int)]».body =
+    Fold.foldFrom .int "fold-from..examples!programs!generic-seqs[Int,Seq(Int)]" := rfl
 
 -- Another element type, or a call of another instance, is another body.
-example : «fold-from[Int,Seq(Int)]».body ≠ Fold.foldFrom .bool "fold-from[Int,Seq(Int)]" := by
-  simp [«fold-from[Int,Seq(Int)]».body, Fold.foldFrom]
-example : «fold-from[Int,Seq(Int)]».body ≠ Fold.foldFrom .int "fold-from[Int,Seq(Bool)]" := by
-  simp [«fold-from[Int,Seq(Int)]».body, Fold.foldFrom, Fold.next]
+example : «fold-from..examples!programs!generic-seqs[Int,Seq(Int)]».body ≠
+    Fold.foldFrom .bool "fold-from..examples!programs!generic-seqs[Int,Seq(Int)]" := by
+  simp [«fold-from..examples!programs!generic-seqs[Int,Seq(Int)]».body, Fold.foldFrom]
+example : «fold-from..examples!programs!generic-seqs[Int,Seq(Int)]».body ≠
+    Fold.foldFrom .int "fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]" := by
+  simp [«fold-from..examples!programs!generic-seqs[Int,Seq(Int)]».body, Fold.foldFrom, Fold.next]
 
 end Exported
 
@@ -328,13 +332,14 @@ open Firth.Exports.Programs
 
 abbrev order : DataType := .named "Order"
 
-example : Orders.«fold[@Order,Seq(Int)]».body = Fold.fold "fold-from[@Order,Seq(Int)]" := rfl
-example : Orders.dictionary "fold-from[@Order,Seq(Int)]" = some
+example : Orders.«fold[@Order,Seq(Int)]».body =
+    Fold.fold "fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]" := rfl
+example : Orders.dictionary "fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]" = some
     { type := ReferenceRun.adapterWordType
-      body := Fold.foldFrom order "fold-from[@Order,Seq(Int)]" } := rfl
-example : Orders.dictionary "fold-from[@Line,@Option(@Line)]" = some
+      body := Fold.foldFrom order "fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]" } := rfl
+example : Orders.dictionary "fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]" = some
     { type := ReferenceRun.adapterWordType
-      body := Fold.foldFrom (.named "Line") "fold-from[@Line,@Option(@Line)]" } := rfl
+      body := Fold.foldFrom (.named "Line") "fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]" } := rfl
 
 -- The callback `has-line` makes: `eq` at `Line`, composed onto the line looked for.
 example (line item : Literal) (hLine : line.dataType = .named "Line")
@@ -369,7 +374,7 @@ theorem map_orders {program : Program} {usage : Usage} {f : Literal → Int} {st
       (24 + (40 + steps) * orders.length) (24 + (35 + cost) * orders.length) := by
   -- `usage` stays general: it is the composed quotation's.
   have fold := fun composed => (fold_rule (decls := Orders.types)
-    (dictionary := Orders.dictionary) (from_ := "fold-from[@Order,Seq(Int)]")
+    (dictionary := Orders.dictionary) (from_ := "fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]")
     (usage := composed) (element := order) rfl rfl hLength
     (fun _ acc => ∃ done, acc = .literal (.seq .int done)) (pushItem f)
     (f := .cons (.push (.quotation program usage)) <| .cons (.roll 2) <|

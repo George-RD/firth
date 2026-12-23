@@ -99,9 +99,10 @@ theorem fold_from_rule (known : element.declared decls = true)
 in, holds at each call and of the result.
 
 `usage` is the one the callback's quotation has on the stack. When the callback
-comes from `compose` that is a computed term, so leave `usage` to be found from the
-goal, or general in a lemma about the fold; naming a usage such as `.many` there
-gives a fact about another stack. -/
+comes from `compose` that is a computed term. If it depends on a variable, as when
+the quotation it captures has a general usage, leave `usage` general or to be found
+from the goal: a fact that names `.many` is then about another stack. With concrete
+usages it reduces, and naming the result works. -/
 theorem fold_rule (known : element.declared decls = true)
     (hFrom : dictionary from_ = some { type := fromType, body := Fold.foldFrom element from_ })
     {f : Program} {usage : Usage} {items : List Literal} (hLength : InInt64 items.length)
