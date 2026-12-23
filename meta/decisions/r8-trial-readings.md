@@ -94,7 +94,7 @@ of tasks passed within two rounds, unless it says otherwise. The **ceiling** is
    | An answer passes when every visible and every hidden case passes. October's verdict was the hidden cases alone. A second round without a program leaves the first answer standing, which fails, since only a missing answer or a failed visible case brings a second round | Neither, as far as is known |
    | The prompt gives the task first and shows three to five cases. A Firth author also gets the library's files. The feedback shows every visible case and is cut at 20,000 characters | Firth, through the library, which October's authors did not have. Perhaps Python through the cut, since the checker's text is long |
    | Voids and crashes close a cell of one task and language, not of a whole language (below) | The language that loses more samples, since the comparison still gives a result. In October that was Firth: the only cell that reached the cap was Haiku in Firth |
-   | Every void is ruled on before any hidden case is run (below) | The visible results are known by then and the hidden ones are not, and no rule on voids and crashes looks at the hidden ones. Only the crashes for undelivered feedback and for a container lost in the second round depend on a visible one, since only a failed or missing first answer gets feedback. That favours the language that fails more first answers, if either |
+   | Every void is ruled on before any hidden case is run (below) | The visible results are known by then and the hidden ones are not, and no rule on voids and crashes looks at the hidden ones. Only the crashes for undelivered feedback and for a container lost in the second round depend on a visible one, since only a failed or missing first answer gets feedback. An API error in the second round also reaches only such samples, though its rule reads no result. That favours the language that fails more first answers, if either |
    | Four authors work at a time, unless the probe shows that they see each other. Then they work one at a time, as October's did | Not known. The scan of each log for other samples covers what they could see of each other |
    | A refusal counts as a caught error only with a witness: an input of the task on which the refused program would have gone wrong. October asked whether the corrected answer behaves differently on a hidden test | Python: Firth is credited with a caught error less often |
    | Cost in kernel steps is measured only for answers that pass, on hidden cases of at most 8 KiB of input. October measured every case that ran to its end | Neither for the pass rate. Firth in what is said of cost: failed answers and large inputs, where cost is highest, are not measured |
@@ -122,10 +122,11 @@ of tasks passed within two rounds, unless it says otherwise. The **ceiling** is
      crash in the second round too, but only if the log shows no second round and the
      driver has tried twice, at least a minute apart, and kept both answers of the tool
      word for word. An author lost with its container is a crash of the round it was in,
-     by a kept record of its start, of when the loss was seen and of the tool's answer: in
-     the first round only if no file of the author is left, and in the second only if the
-     log shows no complete second answer. The rule is the same in both languages, and the report gives crashes by
-     language and round.
+     by a kept record of its start, of when the loss was seen and of the tool's answer. A
+     container counts as lost only if its author had not handed back in that round: in the
+     first round no file of the author may be there, and in the second neither a second
+     round in the log nor an answer, solutions or results of one. The rule is the same in
+     both languages, and the report gives crashes by language and round.
    - **Feedback.** Every author whose first answer is missing or fails a visible case
      gets the feedback round, unless the sample is a crash. The report counts by
      language the failed first answers that have no second.
