@@ -1,6 +1,6 @@
 ---
 node: firth.language.surface
-status: open
+status: done
 created: 2026-12-22
 ---
 
@@ -31,15 +31,15 @@ the way. Measured with `firth run` on 22 December 2026, one run each, on a
 machine with other work, start-up included: 40,000 calls of `add` took 2.3 s of
 CPU time and 80,000 took 10.8 s; 80,000 calls of `add-in-place` took 0.3 s.
 
-Nothing says so to an author, and `add-line` in `examples/programs/orders.firth`
-and `push` in `examples/programs/results.firth` teach the first form. `json`
-uses the second, with a comment (`after-value` in
-`examples/tools/json/parser.firth`).
+Nothing said so to an author, and `add-line` in `examples/programs/orders.firth`
+and `push` in `examples/programs/results.firth` taught the first form.
 
-`R.update-f` (`todo.nested-record-update`) is the natural place for the fix, if
-it takes the field out of the record before it runs the quotation:
-`b [ n prim seq.push ] Bag.update-items`. An operation that only stands for
-the read and the set would copy as they do.
+Resolved by `R.update-f` (`dec.data-and-match-syntax`), which takes the field out
+of the record before it runs the quotation: `b [ n prim seq.push ]
+Bag.update-items`. `src/runtime/vm/tests/record_update.rs` counts the copied
+bytes and has the first form as its planted defect, the guide says what each
+form costs, and the two examples and `json` use it (`after-value` and
+`add-member` in `examples/tools/json/parser.firth`).
 
 ## Acceptance criteria
 

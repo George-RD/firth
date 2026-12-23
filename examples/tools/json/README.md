@@ -11,7 +11,7 @@ firth test examples/tools/json/json.cases.json
 ```
 
 The second prints the document over seven lines and the third prints `Ann`. The
-last runs the 121 cases on the three executors and takes several minutes.
+last runs the 121 cases on the four executors and takes about half a minute.
 `json.cases.json` was written from `SPEC.md` before the program was.
 `planted.cases.json` has a case with a wrong place for an error; CI checks that
 this case fails.
@@ -37,48 +37,50 @@ worked out from the place, and only when there is an error to report.
 The parser and the printer do not call themselves for a value inside another.
 Each keeps what is still open in a value (`Open`, `Rest`), so 128 levels, the
 most that `SPEC.md` allows, use no more call depth than one. Words that call
-themselves would be shorter, and `firth run` would run them. `firth test` would
-not: it records every call that is open at each step, and a small recursive
-printer of nested sequences already passed its 64 MiB limit at 40 levels.
+themselves would be shorter, and `firth run` and `firth test` would run them. But
+two of the executors of `firth test` stop at 256 calls inside one another, so
+the deepest cases would be judged by the other two alone, and
+`firth test --trace`, which CI uses, compares all four at each step and fails
+such a case.
 
 ## Measured times
 
 `SPEC.md`, "Sizes", gives the first two inputs and the commands that write them.
 The others are these two with another number of records or of letters, a query,
-and a document of one word, which shows what every run costs. Two runs of each with `firth run`, in seconds.
-Wall is what a user waits and CPU is the time of the processes; checking and
-compiling the program is part of both. Every output was right.
+and a document of one word, which shows what every run costs. Two runs of each
+with `firth run`, in seconds: CPU is the time of the processes, and checking and
+compiling the program is part of it. Every output was right.
 
-| Input | Bytes | Wall | CPU |
+| Input | Bytes | CPU | Time on the clock |
 | --- | --- | --- | --- |
-| 2,000 records | 183,783 | 9.2, 16.5 | 3.7, 5.0 |
-| one string | 100,003 | 7.0, 9.6 | 2.6, 2.6 |
-| 1,100 records | 100,083 | 9.6, 11.1 | 3.5, 3.0 |
-| 11,000 records | 1,022,783 | 55.7, 58.1 | 19.5, 17.7 |
-| 54,000 records | 5,107,783 | 281.0, 360.9 | 91.5, 86.1 |
-| one string | 1,000,003 | 30.2, 33.3 | 10.4, 10.5 |
-| `--raw get 1999.name` on 2,000 records | 183,783 | 13.4, 14.3 | 4.3, 4.3 |
-| `null` | 5 | 5.5, 6.0 | 1.8, 1.9 |
+| 2,000 records | 183,783 | 1.2, 1.1 | 1.3, 1.9 |
+| one string | 100,003 | 0.8, 0.9 | 0.9, 1.4 |
+| 1,100 records | 100,083 | 1.0, 1.0 | 1.2, 1.6 |
+| 11,000 records | 1,022,783 | 2.4, 2.6 | 3.4, 3.6 |
+| 54,000 records | 5,107,783 | 9.1, 10.3 | 11.2, 12.8 |
+| one string | 1,000,003 | 1.7, 1.8 | 3.0, 2.6 |
+| `--raw get 1999.name` on 2,000 records | 183,783 | 1.1, 0.9 | 1.2, 1.4 |
+| `null` | 5 | 0.8, 0.8 | 0.9, 1.4 |
 
-**The time grows in proportion to the input**, at 16 to 18 s of CPU time a
-megabyte of records here and 9 s a megabyte of string. What costs is the number
-of steps: 138 for each letter of a string, and 217 for each byte of records
-without white space (the kernel cost that `firth test` prints).
-The largest process used 180 MB on the largest input, and about 80 MB on
-the others, which is the compiler.
+**The time grows in proportion to the input**, at just under 2 s of CPU time a
+megabyte of records and 1 s a megabyte of string. What costs is the number of
+steps: 92 for each letter of a string, and 140 for each byte of records without
+white space (the kernel cost that `firth test` prints). The largest process used
+178 MB on the largest input, and about 90 MB on the others, which is the
+compiler.
 
-Measured on 22 December 2026, on 4 cores shared with other builds: the load
-average was between 16 and 26, so a quiet machine is faster. An earlier version
-of the program, which scanned with loops of its own in place of
-`text.place-where`, took 56 s of CPU time on the largest input at a load of 14.
+Measured on 23 December 2026 with the compiler, VM and library of `b834b3e`, on
+4 cores shared with other builds: the load average was between 6 and 9.
+
+`firth test` can take the inputs of `SPEC.md` from files, but not quickly: the
+reference interpreter walks to a place in a text from its start
+(`todo.reference-text-cost`), so its time grows faster than the
+input. The three runs that `SPEC.md` asks for passed on it and the production
+executor, in 198 s (the records), 196 s (the query) and 71 s (the string) of CPU
+time. They pass the step limit of the other two, and are not in CI.
 
 ## What was awkward
 
-- **A sequence in a record is easily copied.** `a a OpenArray.elements x prim
-  seq.push OpenArray.set-elements` copies all the elements for each one added,
-  because the record still holds them during the push. `after-value` unpacks the
-  record and packs it again, which copies nothing. Nothing warns of the first
-  (`todo.record-field-push-copies`).
 - **Choices are nested.** `if` has no form for several conditions in a row, so a
   choice between four things ends in `] if ] if ] if` (`todo.constants-and-cases`).
 - **A text cannot be written with every byte.** There is no escape for a

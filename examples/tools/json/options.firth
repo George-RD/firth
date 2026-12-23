@@ -1,6 +1,7 @@
 \ The arguments of `json`.
 import "std:bytes.firth";
 import "std:option.firth";
+import "std:text.firth";
 import "path.firth";
 import "printer.firth";
 import "reader.firth";
@@ -47,7 +48,7 @@ vocab options {
     locals { width }
     { width prim text.len 1 prim =
       width 0 reader.byte-at '1' '8' bytes.between? prim and
-      [ "        " 0 width 0 prim text.at '0' prim - prim text.slice
+      [ " " width 0 prim text.at '0' prim - text.repeat
         Layout.indented Option.some ]
       [ Option.none ] if };
 

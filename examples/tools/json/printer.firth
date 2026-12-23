@@ -113,14 +113,10 @@ vocab printer {
     locals { layout level }
     { layout Layout match {
         compact [ ]
-        indented { margin } [ "\n" prim io.write-out margin level write-times ]
+        indented { margin }
+          [ "\n" prim io.write-out
+            margin level text.repeat prim io.write-out ]
       } };
-
-  : write-times
-    (forall ρ; ρ w:World^linear text:Text times:Int -- ρ w:World^linear)
-    locals { text times }
-    { times 0 prim = [ ]
-      [ text prim io.write-out text times 1 prim - write-times ] if };
 
   \ ---- Strings
 

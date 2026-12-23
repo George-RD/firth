@@ -32,21 +32,13 @@ vocab parser {
   : skip-mark
     (forall ρ; ρ source:Text -- ρ at:Int)
     locals { source }
-    { source 0 { 239 187 191 } prim text.from-bytes starts?
+    { source { 239 187 191 } prim text.from-bytes text.starts-with?
       [ 3 ] [ 0 ] if };
 
   \ The white space of JSON is that of `bytes.space?`.
   : skip-space
     (forall ρ; ρ source:Text at:Int -- ρ at:Int)
     [ bytes.space? prim not ] text.place-where;
-
-  \ Whether `word` is in the source at `at`.
-  : starts?
-    (forall ρ; ρ source:Text at:Int word:Text -- ρ r:Bool)
-    locals { source at word }
-    { at word prim text.len prim + locals { stop }
-      { stop source prim text.len prim <=
-        [ source at stop prim text.slice word prim text.eq ] [ false ] if } };
 
   \ ---- Values
 
@@ -91,17 +83,15 @@ vocab parser {
     (forall ρ; ρ source:Text start:Int expected:Text
       -- ρ value:Result (Read Json) Fault)
     locals { source start expected }
-    { source start "true" starts?
+    { source "true" start text.holds-at?
       [ true Json.boolean start 4 prim + Read.pack Result.ok ]
-      [ source start "false" starts?
+      [ source "false" start text.holds-at?
         [ false Json.boolean start 5 prim + Read.pack Result.ok ]
-        [ source start "null" starts?
+        [ source "null" start text.holds-at?
           [ Json.null start 4 prim + Read.pack Result.ok ]
           [ source start expected reader.fault Result.error ] if ] if ] if };
 
-  \ Puts a finished value, which ends before `at`, where it belongs. The array
-  \ is unpacked and packed again because a push to a sequence that the record
-  \ still holds would copy it, and take quadratic time.
+  \ Puts a finished value, which ends before `at`, where it belongs.
   : after-value
     (forall ρ; ρ source:Text at:Int open:Open value:Json
       -- ρ document:Result Json Fault)
@@ -110,8 +100,9 @@ vocab parser {
       { open Open match {
           outside [ source next value finish ]
           array { array }
-            [ source next array OpenArray.unpack value prim seq.push
-              OpenArray.pack after-element ]
+            [ source next
+              array [ value prim seq.push ] OpenArray.update-elements
+              after-element ]
           member { member }
             [ source next member value add-member after-member ]
         } } };
@@ -195,8 +186,8 @@ vocab parser {
     (forall ρ; ρ member:OpenMember value:Json -- ρ object:OpenObject)
     locals { member value }
     { member OpenMember.unpack locals { object key }
-      { object OpenObject.unpack key value Member.pack prim seq.push
-        OpenObject.pack } };
+      { object [ key value Member.pack prim seq.push ]
+        OpenObject.update-members } };
 
   : after-member
     (forall ρ; ρ source:Text at:Int object:OpenObject
