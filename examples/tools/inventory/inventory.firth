@@ -1,0 +1,156 @@
+\ Allocates stock to orders:  firth run inventory.firth -- partial stock.txt < orders.txt
+\ SPEC.md beside this file says what it does.
+\
+\ The input is read (reading.firth) into one batch of orders for each product,
+\ each batch is allocated by itself (batch.firth), and the report goes through
+\ the orders again as they came.
+import "std:decimal.firth";
+import "std:option.firth";
+import "std:result.firth";
+import "std:sequence.firth";
+import "batch.firth";
+import "problem.firth";
+import "reading.firth";
+
+: main
+  (w:World^linear -- w:World^linear status:Int)
+  prim io.arg-count 2 prim =
+  [ 0 argument policy-named Option match {
+      some { policy } [ 1 argument policy with-stock-file ]
+      none [ "invalid-input: policy must be partial or all-or-nothing" 1 fail ]
+    } ]
+  [ "usage: inventory <policy> <stock-file>\n" prim io.write-err 2 ] if;
+
+\ Argument `i`, which must be there.
+: argument
+  (forall ρ; ρ w:World^linear i:Int -- ρ w:World^linear argument:Text)
+  prim io.arg drop;
+
+: policy-named
+  (forall ρ; ρ name:Text -- ρ policy:Option Policy)
+  locals { name }
+  { name "partial" prim text.eq [ Policy.partial Option.some ]
+    [ name "all-or-nothing" prim text.eq
+      [ Policy.all-or-nothing Option.some ] [ Option.none ] if ] if };
+
+: with-stock-file
+  (forall ρ; ρ w:World^linear file:Text policy:Policy -- ρ w:World^linear status:Int)
+  locals { file policy }
+  { file prim io.read-file
+    [ locals { stock } { prim io.read-all locals { orders }
+        { policy stock orders allocate Result match {
+            ok [ prim io.write-out 0 ]
+            error [ problem.message 1 fail ]
+          } } } ]
+    [ drop "cannot read " file prim text.concat 3 fail ] if };
+
+: fail
+  (forall ρ; ρ w:World^linear message:Text status:Int -- ρ w:World^linear status:Int)
+  locals { message status }
+  { "inventory: " message prim text.concat "\n" prim text.concat prim io.write-err status };
+
+\ The report for the texts of the two inputs.
+: allocate
+  (forall ρ; ρ policy:Policy stock:Text orders:Text -- ρ report:Result Text Problem)
+  locals { policy stock orders }
+  { stock read.stock-file
+    [ locals { stock }
+      { orders stock read.order-list
+        [ locals { orders }
+          { policy stock orders allocate-all
+            [ locals { allocations } { stock orders allocations report-of } ] result.map } ]
+        result.and-then } ]
+    result.and-then };
+
+\ ---- The batches
+
+\ An allocation for each product, or the first problem in any batch.
+: allocate-all
+  (forall ρ; ρ policy:Policy stock:Stock orders:Orders
+    -- ρ r:Result (Seq Allocation) Problem)
+  locals { policy stock orders }
+  { stock Stock.products orders Orders.batches
+    [ policy allocate-product ] seq.zip-with
+    prim seq.empty Result.ok [ gather ] seq.fold };
+
+: allocate-product
+  (forall ρ; ρ p:Product b:Batch policy:Policy -- ρ r:Result Allocation Problem)
+  locals { p b policy }
+  { p Product.available policy b Batch.ids b Batch.quantities batch.allocate
+    [ p b explain ] result.map-error };
+
+\ Adds an allocation to those before it. Of two problems the first stays.
+: gather
+  (forall ρ; ρ all:Result (Seq Allocation) Problem one:Result Allocation Problem
+    -- ρ all:Result (Seq Allocation) Problem)
+  locals { all one }
+  { all Result match {
+      ok { done } [ one [ done swap prim seq.push ] result.map ]
+      error { a }
+        [ one Result match {
+            ok [ drop a ]
+            error { b } [ a b problem.first ]
+          } Result.error ]
+    } };
+
+\ Says of a refused batch which line of the input is to blame.
+: explain
+  (forall ρ; ρ refusal:Refusal p:Product b:Batch -- ρ p:Problem)
+  locals { refusal p b }
+  { refusal Refusal match {
+      available-out-of-range
+        [ Code.invalid-range Source.stock p Product.line
+          "available must be 0 to 1000000" ]
+      quantity-out-of-range { i }
+        [ Code.invalid-range Source.orders b i line-of
+          "quantity must be 1 to 1000000" ]
+      too-many-orders { i }
+        [ Code.invalid-range Source.orders b i line-of
+          "more than 64 orders for this product" ]
+      repeated-id { r }
+        [ Code.duplicate-id Source.orders b r Repeat.second line-of
+          "order ID repeats line " b r Repeat.first line-of decimal.show prim text.concat ]
+    } Problem.pack };
+
+\ The line of the order at place `i` in the batch.
+: line-of
+  (forall ρ; ρ b:Batch i:Int -- ρ line:Int)
+  locals { b i } { b Batch.lines i prim seq.at };
+
+\ ---- The report
+
+: report-of
+  (forall ρ; ρ stock:Stock orders:Orders allocations:Seq Allocation -- ρ report:Text)
+  locals { stock orders allocations }
+  { orders Orders.orders "" [ stock allocations add-order-line ] seq.fold
+    locals { order-lines }
+    { stock Stock.products allocations [ remaining-line ] seq.zip-with
+      order-lines [ prim text.concat ] seq.fold } };
+
+: add-order-line
+  (forall ρ; ρ report:Text o:Order stock:Stock allocations:Seq Allocation
+    -- ρ report:Text)
+  locals { report o stock allocations }
+  { allocations o Order.product prim seq.at Allocation.grants o Order.place prim seq.at
+    locals { grant }
+    { report "order " prim text.concat
+      o Order.id prim text.concat " " prim text.concat
+      stock Stock.products o Order.product prim seq.at Product.name prim text.concat
+      " " prim text.concat
+      grant Grant.quantity decimal.show prim text.concat " " prim text.concat
+      grant Grant.reason reason-word prim text.concat "\n" prim text.concat } };
+
+: reason-word
+  (forall ρ; ρ reason:Reason -- ρ word:Text)
+  Reason match {
+    fulfilled [ "fulfilled" ]
+    partial [ "partial" ]
+    out-of-stock [ "out-of-stock" ]
+    insufficient-stock [ "insufficient-stock" ]
+  };
+
+: remaining-line
+  (forall ρ; ρ p:Product a:Allocation -- ρ line:Text)
+  locals { p a }
+  { "remaining " p Product.name prim text.concat " " prim text.concat
+    a Allocation.left decimal.show prim text.concat "\n" prim text.concat };

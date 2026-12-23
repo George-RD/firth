@@ -6,26 +6,27 @@ created: 2026-12-22
 
 # A name for a stack effect that many words share
 
-Words that pass the same state to each other repeat the same stack effect.
-In `examples/tools/calc/calc.firth` seven words of the grammar each carry
+Words that pass the same state to each other repeat the same stack effect. When
+`calc` kept its state in several values, seven words of its grammar each carried
+an effect of two lines, and two more differed only by one more input.
+
+`calc` now has its state in a record, and what the words of the grammar repeat
+(`examples/tools/calc/parser.firth`) is one line:
 
 ```text
-(forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
-  -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
+(forall ρ; ρ now:Parser -- ρ now:Parser value:Result Int Problem)
 ```
 
-and two more differ only by one more input. A change to the state, such as one
-more value, edits all nine, and a reader must compare them to see that they
-agree.
+A change to the state is one change, in the record. A change to what the words
+give, such as another type for `Problem`, would still edit each of them.
 
 ## Acceptance criteria
 
 - A decision says whether a program can name a stack effect, or a part of one
   such as a run of inputs, and how the name is written, exported and shown in
   diagnostics; or it records why declared records
-  (`todo.data-declarations-and-match`) are enough. With records the state
-  above is one or two values, so decide after `calc` has been rewritten with
-  them.
+  (`todo.data-declarations-and-match`) are enough. `calc` has been rewritten
+  with them, so this can be decided.
 - If names are added they are sugar: the checked type of a word is the same
   with the name and with the effect written out, and a test shows it.
 

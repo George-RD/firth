@@ -1,0 +1,259 @@
+\ A recursive-descent parser that works out the value of a line as it goes,
+\ with a word for each rule of the grammar in SPEC.md.
+\
+\ Two kinds of error are kept apart, because a syntax error comes before an
+\ error in a value, even one further left.
+\ - A value is a `Result Int Problem`. An operator on a failed value fails with
+\   the same problem, so the first in the order of evaluation is what is left.
+\ - A syntax error is put in the parser, which then moves to the end of the
+\   line. No rule goes on from there, so every open rule ends.
+import "std:option.firth";
+import "std:result.firth";
+import "std:checked.firth";
+import "std:decimal.firth";
+import "std:map.firth";
+import "tokens.firth";
+export Parser Problem Fault parser.start parser.advance parser.at?
+  parser.expression;
+
+\ `token` is the one to look at next.
+record Parser {
+  variables:Map Text Int line:Text token:Token syntax-error:Option Problem
+}
+
+\ What is wrong, and the token to blame.
+record Problem { fault:Fault token:Token }
+
+variant Fault {
+  unexpected-character unexpected-token unexpected-end number-too-large
+  unknown-variable division-by-zero overflow
+}
+
+\ The groups of operators, from the loosest to the tightest.
+variant Group { comparison sum product }
+
+vocab parser {
+  \ At the first token of the line.
+  : start
+    (forall ρ; ρ variables:Map Text Int line:Text -- ρ now:Parser)
+    locals { variables line }
+    { variables line line 0 token.next Option.none Parser.pack };
+
+  \ On to the next token. The end of the line has none after it.
+  : advance
+    (forall ρ; ρ now:Parser -- ρ now:Parser)
+    locals { now }
+    { now Kind.end at?
+      [ now ]
+      [ now now Parser.line now Parser.token Token.stop token.next
+        Parser.set-token ] if };
+
+  : at?
+    (forall ρ; ρ now:Parser kind:Kind -- ρ r:Bool)
+    locals { now kind } { now Parser.token Token.kind kind prim = };
+
+  \ The operator at the token, if it is one of the group.
+  : operator-in
+    (forall ρ; ρ now:Parser group:Group -- ρ operator:Option Operator)
+    locals { now group }
+    { now Parser.token Token.kind Kind match {
+        operator { op } [ op group-of group prim = [ op Option.some ] [ Option.none ] if ]
+        number [ Option.none ] name [ Option.none ] assign [ Option.none ]
+        open [ Option.none ] close [ Option.none ]
+        end [ Option.none ] bad [ Option.none ]
+      } };
+
+  : group-of
+    (forall ρ; ρ op:Operator -- ρ group:Group)
+    Operator match {
+      add [ Group.sum ] subtract [ Group.sum ]
+      multiply [ Group.product ] divide [ Group.product ] remainder [ Group.product ]
+      less [ Group.comparison ] at-most [ Group.comparison ]
+      more [ Group.comparison ] at-least [ Group.comparison ]
+      equal [ Group.comparison ] not-equal [ Group.comparison ]
+    };
+
+  \ ---- Syntax errors
+
+  \ The token cannot follow the ones before it.
+  : unexpected
+    (forall ρ; ρ now:Parser -- ρ now:Parser)
+    locals { now }
+    { now now Kind.end at? [ Fault.unexpected-end ] [ Fault.unexpected-token ] if
+      reject };
+
+  \ Puts in the syntax error, unless there is one already, and moves to the end
+  \ of the line. A bad byte in the rest of the line is the error instead.
+  : reject
+    (forall ρ; ρ now:Parser fault:Fault -- ρ now:Parser)
+    locals { now fault }
+    { now Parser.syntax-error Option.is-some
+      [ now ]
+      [ now bad-or-end locals { last }
+        { last to-end
+          last Kind.bad at?
+          [ Fault.unexpected-character last ] [ fault now ] if
+          Parser.token Problem.pack Option.some Parser.set-syntax-error } ] if };
+
+  \ At the first bad byte from here on, or else at the end of the line.
+  : bad-or-end
+    (forall ρ; ρ now:Parser -- ρ now:Parser)
+    locals { now }
+    { now Kind.bad at? now Kind.end at? prim or
+      [ now ] [ now advance bad-or-end ] if };
+
+  : to-end
+    (forall ρ; ρ now:Parser -- ρ now:Parser)
+    locals { now }
+    { now [ Kind.end Token.set-kind ] Parser.update-token };
+
+  \ ---- The grammar
+  \
+  \ Each rule starts at its first token and ends at the first token after it.
+  \ After a syntax error nothing asks for the value; `no-value` stands for it.
+
+  \ A comparison with nothing after it.
+  : expression
+    (forall ρ; ρ now:Parser -- ρ now:Parser value:Result Int Problem)
+    comparison locals { now value }
+    { now Kind.end at? [ now ] [ now unexpected ] if value };
+
+  : comparison
+    (forall ρ; ρ now:Parser -- ρ now:Parser value:Result Int Problem)
+    sum locals { now left }
+    { now Group.comparison operator-in Option match {
+        none [ now left ]
+        some { op }
+          [ now advance sum locals { next right }
+            { next left right op now Parser.token apply } ]
+      } };
+
+  : sum
+    (forall ρ; ρ now:Parser -- ρ now:Parser value:Result Int Problem)
+    product more-terms;
+
+  : more-terms
+    (forall ρ; ρ now:Parser left:Result Int Problem
+      -- ρ now:Parser value:Result Int Problem)
+    locals { now left }
+    { now Group.sum operator-in Option match {
+        none [ now left ]
+        some { op }
+          [ now advance product locals { next right }
+            { next left right op now Parser.token apply more-terms } ]
+      } };
+
+  : product
+    (forall ρ; ρ now:Parser -- ρ now:Parser value:Result Int Problem)
+    unary more-factors;
+
+  : more-factors
+    (forall ρ; ρ now:Parser left:Result Int Problem
+      -- ρ now:Parser value:Result Int Problem)
+    locals { now left }
+    { now Group.product operator-in Option match {
+        none [ now left ]
+        some { op }
+          [ now advance unary locals { next right }
+            { next left right op now Parser.token apply more-factors } ]
+      } };
+
+  \ The minus is part of a number right after it, for the sake of the least
+  \ integer.
+  : unary
+    (forall ρ; ρ now:Parser -- ρ now:Parser value:Result Int Problem)
+    locals { now }
+    { now Operator.subtract Kind.operator at?
+      [ now advance locals { next }
+        { next Kind.number at?
+          [ next "-" number ]
+          [ next unary [ now Parser.token negate ] result.and-then ] if } ]
+      [ now primary ] if };
+
+  : primary
+    (forall ρ; ρ now:Parser -- ρ now:Parser value:Result Int Problem)
+    locals { now }
+    { now Kind.number at? [ now "" number ]
+      [ now Kind.name at? [ now advance now variable ]
+      [ now Kind.open at? [ now advance comparison close ]
+      [ now unexpected no-value ]
+      if ] if ] if };
+
+  : close
+    (forall ρ; ρ now:Parser value:Result Int Problem
+      -- ρ now:Parser value:Result Int Problem)
+    locals { now value }
+    { now Kind.close at? [ now advance ] [ now unexpected ] if value };
+
+  \ The text of a number token is all digits, so it can only be too large.
+  : number
+    (forall ρ; ρ now:Parser sign:Text -- ρ now:Parser value:Result Int Problem)
+    locals { now sign }
+    { sign now token-text prim text.concat decimal.parse Result match {
+        ok { n } [ now advance n Result.ok ]
+        error { problem } [ now Fault.number-too-large reject no-value ]
+      } };
+
+  \ The value of the variable that the token names.
+  : variable
+    (forall ρ; ρ now:Parser -- ρ value:Result Int Problem)
+    locals { now }
+    { now Parser.variables now token-text map.get
+      Fault.unknown-variable result.from-option now Parser.token blame };
+
+  : token-text
+    (forall ρ; ρ now:Parser -- ρ t:Text)
+    locals { now } { now Parser.line now Parser.token token.text };
+
+  : no-value (forall ρ; ρ -- ρ value:Result Int Problem) 0 Result.ok;
+
+  \ ---- Values
+
+  : blame
+    (forall ρ; ρ value:Result Int Fault token:Token -- ρ value:Result Int Problem)
+    locals { value token } { value [ token Problem.pack ] result.map-error };
+
+  : negate
+    (forall ρ; ρ n:Int minus:Token -- ρ value:Result Int Problem)
+    locals { n minus } { n checked.negate or-overflow minus blame };
+
+  \ The operator `op`, whose token is `token`, on two values.
+  : apply
+    (forall ρ; ρ left:Result Int Problem right:Result Int Problem
+      op:Operator token:Token -- ρ value:Result Int Problem)
+    locals { left right op token }
+    { left [ locals { a }
+        { right [ locals { b } { a b op operate token blame } ] result.and-then } ]
+      result.and-then };
+
+  : operate
+    (forall ρ; ρ a:Int b:Int op:Operator -- ρ value:Result Int Fault)
+    Operator match {
+      add [ checked.add or-overflow ]
+      subtract [ checked.sub or-overflow ]
+      multiply [ checked.mul or-overflow ]
+      divide [ [ checked.quotient ] by-nonzero ]
+      remainder [ [ checked.remainder ] by-nonzero ]
+      less [ prim < truth ]
+      at-most [ prim <= truth ]
+      more [ prim > truth ]
+      at-least [ prim >= truth ]
+      equal [ prim = truth ]
+      not-equal [ prim = prim not truth ]
+    };
+
+  : by-nonzero
+    (forall ρ; ρ a:Int b:Int f:[ a:Int b:Int -- r:Option Int ]
+      -- ρ value:Result Int Fault)
+    locals { a b f }
+    { b 0 prim = [ Fault.division-by-zero Result.error ] [ a b f call or-overflow ] if };
+
+  : or-overflow
+    (forall ρ; ρ value:Option Int -- ρ value:Result Int Fault)
+    Fault.overflow result.from-option;
+
+  \ A comparison has the value 1 or 0.
+  : truth
+    (forall ρ; ρ r:Bool -- ρ value:Result Int Fault)
+    [ 1 ] [ 0 ] if Result.ok;
+}

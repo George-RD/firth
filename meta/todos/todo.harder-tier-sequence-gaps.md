@@ -46,6 +46,14 @@ programs, hit these as well, again written by hand in each program:
   runs out by having the draw word set the position past the end of the
   shoe, every drawing loop test that position, and both arms of every `if`
   on the way return the same shape with dummy values.
+  Since 22 December 2026 the standard library has `Result`, and
+  `result.and-then` runs a step only if the one before it succeeded. What is
+  left was met in the CSV aggregator: `add-rows` in
+  `examples/tools/csv/totals.firth` reads a row and adds it to its group, and
+  either can fail. `result.and-then` passes one value on, so the two steps leave
+  a record, `Step`, with the groups and the next place, declared for this word
+  alone. The first version had no `Step`: one `match` stood inside the other,
+  and both had an arm that reported the error.
 - No records still costs most here: `mini-cpu` packs its whole machine
   (registers, memory, two stacks, flags, status, program, output) into one
   `Seq Int` with named slot offsets; `bank-days` and `blackjack` pack

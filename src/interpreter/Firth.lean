@@ -8,3 +8,5 @@ import Firth.Progress
 import Firth.PrimitiveSafety
 import Firth.CostInvariance
 import Firth.ProgramLogic
+import Firth.DataLogic
+import Firth.SeqLogic
