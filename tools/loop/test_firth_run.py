@@ -403,7 +403,8 @@ class SavedCaseTests(unittest.TestCase):
 
     def test_check_lists_generic_words_and_run_refuses_one_as_the_entry(self) -> None:
         response = {"status": "success", "checked_words": [], "warnings": [], "erased_word_types": [],
-                    "kernel_programs": [], "generic_words": [{"word": "id", "source_path": "double.firth", "instances": []}]}
+                    "kernel_programs": [], "sources": [{"source_path": "double.firth", "words": []}],
+                    "generic_words": [{"word": "id", "source_path": "double.firth", "instances": []}]}
         for arguments, expected in ((["check"], None), (["run", "--entry", "id"], "`id` is generic"),
                                     (["run", "--entry", "id[Int]"], "`id[Int]` is not a word of the source")):
             stdout, stderr = io.StringIO(), io.StringIO()
@@ -438,16 +439,32 @@ class SavedCaseTests(unittest.TestCase):
                         {"source_path": "main.firth", "words": ["low..!", "help", "main"]}],
             "generic_words": [{"word": "keep..low", "source_path": "low.firth", "instances": []}]}
         words = ["low", "help..low", "low..!", "help", "main"]
-        self.assertEqual([gate.dictionary_name(elaboration, words, name) for name in
+        self.assertEqual([gate.dictionary_name(elaboration, name) for name in
                           ("low", "help", "main", "low..!", "help..low", "none")],
-                         ["low..!", "help", "main", None, None, None])
+                         [("word", "low..!"), ("word", "help"), ("word", "main"), None, None, None])
         self.assertEqual([gate.shown_name(elaboration, word) for word in [*words, "keep..low"]],
                          ["low@low.firth", "help@low.firth", "low", "help", "main", "keep@low.firth"])
         # A library file as the root has marks on its own names.
         library = {"sources": [{"source_path": "std:text.firth", "words": ["text.find", "text.holds?..std!!text"]}]}
-        self.assertEqual(gate.dictionary_name(library, library["sources"][0]["words"], "text.holds?"),
-                         "text.holds?..std!!text")
+        self.assertEqual(gate.dictionary_entry(library, "text.holds?"), "text.holds?..std!!text")
         self.assertEqual(gate.shown_name(library, "text.holds?..std!!text"), "text.holds?")
+
+    def test_a_name_of_the_root_is_the_entry_or_none_is(self) -> None:
+        # `far.firth`, out of the root's sight, exports a word of each name.
+        elaboration = {
+            "sources": [{"source_path": "far.firth", "words": ["choose", "Pick.go", "plain[Int]", "far"]},
+                        {"source_path": "main.firth", "words": ["plain..!", "choose..![Int]"],
+                         "types": ["Pick..!"], "operations": ["Pick..!.pack", "Pick..!.unpack", "Pick..!.go"]}],
+            "generic_words": [{"word": "plain", "source_path": "far.firth", "instances": ["plain[Int]"]},
+                              {"word": "choose..!", "source_path": "main.firth", "instances": ["choose..![Int]"]}]}
+        self.assertEqual([gate.dictionary_entry(elaboration, name) for name in ("plain", "far")], ["plain..!", "far"])
+        for name, reason in (("choose", "is generic"), ("Pick.go", "is an operation that a type generates"),
+                             ("Pick.pack", "is an operation"), ("plain[Int]", "is not a word of the source"),
+                             ("choose..!", "unknown checked word"), ("none", "unknown checked word")):
+            with self.subTest(name=name), self.assertRaisesRegex(gate.GateError, reason):
+                gate.dictionary_entry(elaboration, name)
+        self.assertEqual([gate.shown_name(elaboration, word) for word in ("choose", "Pick.go", "plain", "plain..!")],
+                         ["choose@far.firth", "Pick.go@far.firth", "plain@far.firth", "plain"])
 
     def test_display_names_never_become_scratch_paths(self) -> None:
         self.write({**self.suite, "cases": [{**self.case, "name": "../human readable label"}]})

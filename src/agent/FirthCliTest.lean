@@ -247,6 +247,29 @@ private def privates (counter : IO.Ref Nat) : IO Unit := do
     let run ← expectRun counter s!"check --json {file}.firth" ["check", "--json", dir ++ file ++ ".firth"] 0
     expectThat counter s!"its words and its warning call the word {name}"
       ((run.stdout.splitOn s!"\"{name}\"").length > 2 && run.stdout.contains s!"\"word\":\"{name}\"}" && !run.stdout.contains "hh..") run.stdout
+  -- A name of the root's own that cannot be an entry is not that of a file it
+  -- cannot see: `far.firth` exports a word of each of these names.
+  let own := dir ++ "own.firth"
+  let generic (name : String) := s!"`{name}` is generic: it is compiled for the types a word calls it with, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {name} ... ;`"
+  let operation (name : String) := s!"`{name}` is an operation that a type generates: it is compiled where a word calls it, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {name} ... ;`"
+  let refusals := [("choose", "[5]", generic "choose"), ("Pick.go", "[5]", operation "Pick.go"), ("Kind.stop", "[]", operation "Kind.stop")]
+  for (name, stack, message) in refusals ++ [("main", "[5]", generic "main")] do
+    let _ ← expectRun counter s!"run the root's own {name}, which is no entry" ["run", own, "--entry", name, "--stack", stack] 64
+      (stdout := some "") (stderr := some s!"firth: {message}\n{usage}")
+    let _ ← expectRun counter s!"build the root's own {name}, which is no entry" ["build", own, "--entry", name] 64
+      (stdout := some "") (stderr := some s!"firth: {message}\n{usage}")
+  let entries := "it defines `via`, `plain`, `picked`, `stopped`"
+  for command in ["run", "build"] do
+    let _ ← expectRun counter s!"{command} without an entry where the root's main is generic" [command, own] 64
+      (stdout := some "") (stderr := some s!"firth: {command} needs --entry <word>: the program has no `main` that can be the entry; {entries}\n{usage}")
+  let _ ← expectRun counter "cases whose entry is the root's own and is none" ["test", dir ++ "own-wrong.cases.json"] 66
+    (stdout := some (lines (refusals.map (fun (name, stack, message) => s!"FAIL  {own} {name} {stack}: invalid case: {message}") ++
+      ["3 cases: 0 passed, 3 failed, 0 disagreed, 0 tool failures"])))
+  let _ ← expectRun counter "run a word of the root whose name is a generic word's elsewhere"
+    ["run", own, "--entry", "plain", "--stack", "[5]"] 0 (stdout := some "[6]\n")
+  let _ ← expectRun counter "check --json gives the file of each of those" ["check", "--json", own] 0
+    (stdout := some ("{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"choose@far.firth\",\"Pick.go@far.firth\"," ++
+      "\"Kind.stop@far.firth\",\"main@far.firth\",\"via\",\"plain\",\"picked\",\"stopped\",\"plain@far.firth\",\"choose\",\"main\"]}\n"))
   -- A file that does not parse is quoted as it is.
   let unparsed ← expectRun counter "a name that looks like a marked one" ["check", dir ++ "unparsed.firth"] 65
   expectThat counter "the name is quoted whole" (unparsed.stdout.contains "Unexpected `low..!`") unparsed.stdout
@@ -270,7 +293,7 @@ private def privates (counter : IO.Ref Nat) : IO Unit := do
   let refused ← expectRun counter "a compiler refusal of a private word as JSON" ["check", "--json", odd] 65
   expectThat counter "the JSON names the word as the text does"
     (refused.stdout.contains "\"word\":\"big\"" && refused.stdout.contains message && !refused.stdout.contains "big..") refused.stdout
-  for (file, count) in [("main", 6), ("library", 3), ("update", 1), ("deep", 4)] do
+  for (file, count) in [("main", 6), ("library", 3), ("update", 1), ("deep", 4), ("own", 3)] do
     let run ← expectRun counter s!"cases that name private words of {file}.firth" ["test", dir ++ file ++ ".firth"] 0
     expectThat counter s!"every case of {file}.firth ran"
       (run.stdout.contains s!"{count} case{if count == 1 then "" else "s"}: {count} passed, 0 failed, 0 disagreed, 0 tool failures") run.stdout

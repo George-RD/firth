@@ -1,0 +1,7 @@
+\ Exports names that `own.firth`, which cannot see this file, keeps to itself.
+export choose plain Pick.go Kind.stop main;
+: choose (forall ρ; ρ n:Int -- ρ r:Int) 100 prim +;
+: plain (forall ρ T; ρ x:T -- ρ x:T);
+vocab Pick { : go (forall ρ; ρ n:Int -- ρ r:Int) 200 prim +; }
+vocab Kind { : stop (forall ρ; ρ -- ρ r:Int) 300; }
+: main ( w:World^linear -- w:World^linear status:Int ) 4;

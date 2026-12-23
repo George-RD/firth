@@ -349,10 +349,11 @@ def plainStack (stack : Json) : String :=
 /-! ## check -/
 
 private def fileOfWord (elaboration : Json) (word : String) : Option String :=
-  (((member elaboration "sources").bind asArray?).getD []).findSome? fun entry =>
+  ((((member elaboration "sources").bind asArray?).getD []).findSome? fun entry =>
     if (((member entry "words").bind asArray?).getD []).contains (.str word) then
       (member entry "source_path").bind asStr?
-    else none
+    else none) <|> (((member elaboration "generic_words").bind asArray?).getD []).findSome? fun entry =>
+    if member entry "word" == some (.str word) then (member entry "source_path").bind asStr? else none
 
 private def diagnostics (elaboration : Json) : List Json :=
   ((member elaboration "diagnostics").bind asArray?).getD []
@@ -399,11 +400,11 @@ def refusalText (loaded : Loaded) (elaboration : Json) (compiled : Option Json) 
     | some _ => [Json.null]
   "\n\n".intercalate parts ++ s!"\n\n{display loaded.main.path}: refused ({Render.count errors.length "error"})"
 
-/-- A word among `words` as a person reads it: with its file when its name
-alone is another's. -/
-private def shownWord (elaboration : Json) (words : List String) (word : String) : String :=
+/-- A word as a person reads it: with its file when its name alone is
+another's. -/
+private def shownWord (elaboration : Json) (word : String) : String :=
   let name := shown elaboration word
-  if name == word && namedWord elaboration words word != some word then
+  if name == word && !([some (.word word), some (.generic word)].contains (named elaboration word)) then
     s!"{name}@{(fileOfWord elaboration word).getD "?"}" else name
 
 /-- `json` with every string in it as a person reads it (`shown`). -/
@@ -428,7 +429,7 @@ def check (options : Options) : CliM UInt32 := do
     say (if options.json then elaboration.compress else refusalText loaded elaboration none)
     return exitRefused
   let (words, generic) := sourceWords elaboration
-  let shownWord := shownWord elaboration (words ++ generic)
+  let shownWord := shownWord elaboration
   -- A generic word is checked for every type, and compiled at each type a
   -- word of the program uses it at. A library of generic words alone leaves
   -- nothing to compile.
@@ -475,7 +476,7 @@ def parseStack (text : String) : CliM Json := do
   | .error error => stop exitUsage s!"--stack: not JSON ({error})"
 
 /-- Parses `--stack` and checks it against the entry's declared inputs.
-`entry` is its name in the dictionary (`namedWord`). -/
+`entry` is its name in the dictionary (`named`). -/
 def startingStack (elaboration : Json) (entry : String) (text : String) : CliM (List Json) := do
   let json ← parseStack text
   if let .error error := checkValues json then stop exitUsage s!"--stack: {error}"
@@ -489,15 +490,19 @@ file's, and those another file exports. -/
 private def entryNames (elaboration : Json) (words : List String) : List String :=
   words.filterMap fun word =>
     let name := Firth.Elaborator.writtenName word
-    if namedWord elaboration words name == some word then some name else none
+    if named elaboration name == some (.word word) then some name else none
 
 /-- The dictionary's name for the entry a person names, or why it is none. -/
 private def entryWord (elaboration : Json) (entry : String) : Except String String :=
   let (words, generic) := sourceWords elaboration
-  if let some word := namedWord elaboration words entry then pure word
-  else if (namedWord elaboration generic entry).isSome then
+  match named elaboration entry with
+  | some (.word word) => pure word
+  | some (.operation _) =>
+    .error s!"`{entry}` is an operation that a type generates: it is compiled where a word calls it, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {entry} ... ;`"
+  | some (.generic _) =>
     .error s!"`{entry}` is generic: it is compiled for the types a word calls it with, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {entry} ... ;`"
-  else if words.isEmpty && generic.isEmpty then
+  | none =>
+  if words.isEmpty && generic.isEmpty then
     .error s!"unknown entry word `{entry}`; the program declares types and no words"
   else if let some file := keptIn elaboration entry then
     .error s!"`{entry}` is a word of `{file}`, which does not export it, so no other file can name it and it is no entry of this program; export it there, or run that file by itself"
@@ -515,8 +520,8 @@ private def chooseEntry (options : Options) (elaboration : Json) (command : Stri
       | .ok word => pure word
   | none =>
       let words := wordNames elaboration
-      let some word := namedWord elaboration words "main"
-        | stop exitUsage s!"{command} needs --entry <word>: the program has no `main`; it defines {", ".intercalate ((entryNames elaboration words).map (s!"`{·}`"))}"
+      let some (.word word) := named elaboration "main"
+        | stop exitUsage s!"{command} needs --entry <word>: the program has no `main`{if (named elaboration "main").isSome then " that can be the entry" else ""}; it defines {", ".intercalate ((entryNames elaboration words).map (s!"`{·}`"))}"
       if !takesWorld elaboration word then
         stop exitUsage s!"{command} needs --entry <word>: `main` is {if command == "run" then "run" else "built"} without it only when it is a program, which takes the World"
       pure word

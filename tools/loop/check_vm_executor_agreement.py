@@ -105,7 +105,7 @@ def compile_program(name: str, source: Path, entry: str,
         scratch, f"{name} elaborate")
     gate.expect_status(elaboration, "success", f"{name} elaborate")
     # A case names its entry as the source does (`dec.private-names`).
-    entry = entry_word(elaboration, entry)
+    entry = gate.dictionary_entry(elaboration, entry)
     compiled = gate.adapter(
         [str(gate.LEAN_BIN / "firthCompile")],
         {"request_id": name, "entry": entry, "checked_words": elaboration["checked_words"],
@@ -116,12 +116,6 @@ def compile_program(name: str, source: Path, entry: str,
         scratch, f"{name} compile")
     gate.expect_status(compiled, "success", f"{name} compile")
     return elaboration, compiled["target_program"]
-
-
-def entry_word(elaboration: dict[str, Any], entry: str) -> str:
-    """The dictionary's name for a case's entry. An unknown one is left for the
-    compiler to refuse."""
-    return gate.dictionary_name(elaboration, list(gate.checked_dictionary(elaboration)), entry) or entry
 
 
 class Compiler:
@@ -152,7 +146,7 @@ class Compiler:
             initial_stack, world = [], {"world": whole_world(case["world"])}
         else:
             initial_stack = gate.initial_values(case["stack"])
-            gate.validate_initial_stack(elaboration, entry_word(elaboration, case["entry"]), initial_stack)
+            gate.validate_initial_stack(elaboration, gate.dictionary_entry(elaboration, case["entry"]), initial_stack)
         return {
             **world,
             "request_id": "case",

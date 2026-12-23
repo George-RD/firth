@@ -244,18 +244,31 @@ def shown (elaboration : Json) (text : String) : String :=
   let twice := types.filter fun (key, _) => types.any (·.1 == key ++ programMark)
   showNames (files.getLast?.getD "") files (twice.foldl (fun text (key, path) => nameWithFile key path text) text)
 
-/-- The dictionary's name for the word that a person calls `name`: one of the
-root file, as that file writes it, or else one that another file exports. So
-where the root keeps a word to itself that a file it cannot see exports too,
-it is the root's. `words` are the words to look among. -/
-def namedWord (elaboration : Json) (words : List String) (name : String) : Option String :=
-  let own := (((fileWords elaboration).getLast?.map (·.2)).getD []) ++
-    (((member elaboration "generic_words").bind asArray?).getD []).filterMap fun word =>
-      if member word "source_path" == (fileWords elaboration).getLast?.map (.str ·.1) then
-        (member word "word").bind asStr? else none
+/-- What a name of a program names, with its name in the dictionary: a word, a
+generic word, or an operation that a type generates. -/
+inductive Named where
+  | word (key : String)
+  | generic (key : String)
+  | operation (key : String)
+  deriving BEq
+
+/-- What a person calls `name`: the root file's own word or operation of that
+name, as the file writes it, or else the one that another file exports. So
+where the root keeps a name to itself that a file it cannot see exports too, it
+is the root's, whatever that is. Whether it can be an entry is asked after
+(`entryWord`): a name of the root that cannot is not another file's. -/
+def named (elaboration : Json) (name : String) : Option Named :=
   if isPrivateName name then none else
-  (words.find? fun word => own.contains word && writtenName word == name).orElse fun _ =>
-    words.find? (· == name)
+  let (words, _) := sourceWords elaboration
+  let strings (file : Json) (key : String) : List String := (((member file key).bind asArray?).getD []).filterMap asStr?
+  let generic := ((member elaboration "generic_words").bind asArray?).getD []
+  let files := (((member elaboration "sources").bind asArray?).getD []).map fun file =>
+    ((strings file "words").filter words.contains).map (fun key => (key, Named.word key)) ++
+    (generic.filter fun word => member word "source_path" == member file "source_path").filterMap (fun word =>
+      ((member word "word").bind asStr?).map fun key => (key, Named.generic key)) ++
+    (strings file "operations").map fun key => (key, Named.operation key)
+  (((files.getLast?.getD []).find? (writtenName ·.1 == name)).orElse fun _ =>
+    files.flatten.find? (·.1 == name)).map (·.2)
 
 /-- The imported file that keeps to itself a word it calls `name`. -/
 def keptIn (elaboration : Json) (name : String) : Option String :=

@@ -994,29 +994,47 @@ def written_name(key: str) -> str:
     return PRIVATE_MARK.sub("", key)
 
 
-def root_words(elaboration: dict[str, Any]) -> tuple[str | None, list[str]]:
-    """The path of a program's root file and the words that it defines."""
-    sources = elaboration.get("sources") or [{}]
-    root = sources[-1].get("source_path")
-    return root, list(sources[-1].get("words", [])) + [
-        word["word"] for word in elaboration.get("generic_words", []) if word.get("source_path") == root]
-
-
-def dictionary_name(elaboration: dict[str, Any], words: list[str], name: str) -> str | None:
-    """The word of `words` that a person calls `name`: one of the root file, as
-    that file writes it, or else one that another file exports."""
+def dictionary_name(elaboration: dict[str, Any], name: str) -> tuple[str, str] | None:
+    """What a person calls `name`, as its kind (`word`, `generic` or
+    `operation`) and its name in the dictionary: the root file's own, as that
+    file writes it, or else the one that another file exports. A name of the
+    root that cannot be an entry is not another file's (`named` in
+    `src/agent/Firth/Cli/Pipeline.lean`)."""
     if written_name(name) != name:
         return None
-    _, own = root_words(elaboration)
-    return next((word for word in words if word in own and written_name(word) == name),
-                name if name in words else None)
+    generic = generic_words(elaboration)
+    files = [
+        [("word", word) for word in source.get("words", []) if word.split("[")[0] not in generic]
+        + [("generic", word["word"]) for word in elaboration.get("generic_words", [])
+           if word.get("source_path") == source.get("source_path")]
+        + [("operation", word) for word in source.get("operations", [])]
+        for source in elaboration.get("sources", [])]
+    return next((found for found in (files[-1] if files else []) if written_name(found[1]) == name),
+                next((found for file in files for found in file if found[1] == name), None))
+
+
+def dictionary_entry(elaboration: dict[str, Any], name: str) -> str:
+    """The dictionary's name for the entry a person names. One that names no
+    word that can be an entry fails."""
+    generic = generic_words(elaboration)
+    if "[" in name and name.split("[")[0] in generic:
+        fail(f"entry: `{name}` is not a word of the source; name a word that calls `{name.split('[')[0]}`")
+    kind, key = dictionary_name(elaboration, name) or (None, name)
+    if kind == "generic":
+        fail(f"entry: `{name}` is generic, so it is compiled only for the types a word calls it with; "
+             "name a word that calls it")
+    if kind == "operation":
+        fail(f"entry: `{name}` is an operation that a type generates, so it is compiled only where a word calls it; "
+             "name a word that calls it")
+    if kind is None:
+        fail(f"entry: unknown checked word {name!r}")
+    return key
 
 
 def shown_name(elaboration: dict[str, Any], key: str) -> str:
     """A word as a person reads it: with its file when it is private to another
     file or its name alone is the root's."""
-    own = root_words(elaboration)[1]
-    if key in own or (written_name(key) == key and not any(written_name(word) == key for word in own)):
+    if (dictionary_name(elaboration, written_name(key)) or ("", ""))[1] == key:
         return written_name(key)
     paths = [source["source_path"] for source in elaboration.get("sources", []) if key in source.get("words", [])] + [
         word.get("source_path") for word in elaboration.get("generic_words", []) if word["word"] == key]
@@ -1227,21 +1245,15 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
         f"{name} elaborate",
     )
     expect_status(elaboration, "success", f"{name} elaborate")
-    generic = generic_words(elaboration)
-    if "[" in str(entry_word) and str(entry_word).split("[")[0] in generic:
-        fail(f"entry: `{entry_word}` is not a word of the source; name a word that calls `{entry_word.split('[')[0]}`")
-    if dictionary_name(elaboration, generic, str(entry_word)) is not None:
-        fail(f"entry: `{entry_word}` is generic, so it is compiled only for the types a word calls it with; "
-             "name a word that calls it")
+    written_entry = entry_word
+    entry_word = dictionary_entry(elaboration, str(entry_word))
     for key in ("checked_words", "erased_word_types", "kernel_programs"):
         if not isinstance(elaboration.get(key), list) or not elaboration[key]:
             fail(f"{name} elaborate: {key} is empty")
 
     dictionary = checked_dictionary(elaboration)
-    written_entry = entry_word
-    entry_word = dictionary_name(elaboration, list(dictionary), str(entry_word))
-    if entry_word is None:
-        fail(f"entry: unknown checked word {written_entry!r}")
+    if entry_word not in dictionary:
+        fail(f"entry: unknown checked word {entry_word!r}")
     validate_initial_stack(elaboration, entry_word, initial_stack)
 
     target_program = adapter(

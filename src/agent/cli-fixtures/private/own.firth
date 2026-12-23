@@ -1,0 +1,11 @@
+\ `far.firth` exports a word of each name here. `choose` and `main` are generic
+\ words and `Pick.go` and `Kind.stop` operations, so none can be an entry;
+\ `plain` can, and the one of `far.firth` is generic.
+import "near.firth";
+record Pick { go:Int }
+variant Kind { go stop }
+: choose (forall ρ T; ρ x:T -- ρ x:T);
+: main (forall ρ T; ρ x:T -- ρ x:T);
+: plain (forall ρ; ρ n:Int -- ρ r:Int) 1 prim + choose;
+: picked (forall ρ; ρ n:Int -- ρ r:Int) Pick.pack Pick.go;
+: stopped (forall ρ; ρ -- ρ k:Kind) Kind.stop;

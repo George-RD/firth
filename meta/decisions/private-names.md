@@ -112,7 +112,11 @@ the file's mark where it is private, as in `helper_x2e_x2emid@1`
 as written. The root file's words are looked up first, and then those that
 other files export. A private word of an imported file, generic or not, is
 refused, with that file named. So `--entry main` runs a private `main` of a
-library file, and an entry is never another file's word of the same name.
+library file, and an entry is never another file's word of the same name. That
+holds too where the root's own name is a generic word or an operation of a
+type, which no run can start at: the entry is refused, and the message says
+which of the two it is. The `sources` of the elaborate answer list each file's
+operations for this, beside its types.
 
 The elaborate and compile adapters' answers, traces, images, Lean exports and
 the records of proofs have the dictionary's name, since that is what they are

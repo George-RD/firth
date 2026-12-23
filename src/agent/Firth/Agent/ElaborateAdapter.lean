@@ -475,13 +475,15 @@ def successJson (request : Request) (programs : List (Source × CheckedProgram))
   for (source, word, _) in generic do
     warnings := warnings ++ warningsJson source word
   -- Each file of the program in load order, the root last, with the words
-  -- it defines (the compile adapter attributes debug locations to them) and
-  -- the types it declares, if any.
+  -- it defines (the compile adapter attributes debug locations to them) and,
+  -- if it declares any, the types and the operations they generate.
   let sources := programs.map fun (source, program) =>
     obj ([("source_path", quote source.path),
          ("source_sha256", quote (Firth.Compiler.Digest.hexOfString source.text)),
          ("words", arr (program.words.map (quote ·.name)))] ++
-      if program.types.isEmpty then [] else [("types", arr (program.types.map (quote ·.key)))])
+      if program.types.isEmpty then [] else
+        [("types", arr (program.types.map (quote ·.key))),
+         ("operations", arr (program.types.flatMap (·.generated.map (quote ·.1))))])
   let types := programs.flatMap (·.2.instances)
   pure (obj ([("request_id", quote request.requestId), ("status", quote "success"),
              ("checked_words", arr checked), ("erased_word_types", arr erased),
