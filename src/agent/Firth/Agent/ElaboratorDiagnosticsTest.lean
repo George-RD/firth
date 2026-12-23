@@ -2622,6 +2622,22 @@ private def runIfInPlaceTests : IO Unit := do
   | [envelope] => unless (encode envelope).contains "leave two `^linear` quotations in different orders: the arm `b` in one, and the arm `a` in the other." do
       fail s!"two `^linear` quotations in two orders, from a match: {encode envelope}"
   | envelopes => fail s!"two `^linear` quotations in two orders, from a match: expected one report, got {envelopes.length}"
+  -- Each branch calls one of the two and leaves the other: the places differ,
+  -- but not in their order. The third body leaves one and the same besides.
+  for (parameters, body) in [("", "locals { f h c } { c [ 1 f call h ] [ 1 h call f ] if locals { x q } { x q call } }"),
+      ("", "locals { f h c } { 1 c [ f call h ] [ h call f ] if call }"),
+      ("k:[ x:Int -- y:Int ]^linear ", "locals { k f h c } { 1 c [ f call k h ] [ h call k f ] if locals { p q } { p call q call } }")] do
+    match reportsWithCode (elaboratePipeline pipelineContext s!": g (forall ρ; ρ {parameters}{quotations} -- ρ r:Int) {body} ;" agentConfig) "firth.linearity.usage-mismatch" with
+    | [envelope] =>
+        let emitted := encode envelope
+        unless emitted.contains "do not leave the same `^linear` quotation" && !emitted.contains "order" &&
+            !emitted.contains "copies or drops" do
+          fail s!"different `^linear` quotations left by two branches: {emitted}"
+    | envelopes => fail s!"different `^linear` quotations left by two branches: expected one report, got {envelopes.length}"
+  match reportsWithCode (elaboratePipeline pipelineContext "variant Vt { a b }\n: g (forall ρ; ρ f:[ x:Int -- y:Int ]^linear h:[ x:Int -- y:Int ]^linear v:Vt -- ρ r:Int) locals { f h v } { 1 v Vt match { a [ f call h ] b [ h call f ] } call } ;" agentConfig) "firth.linearity.match-arm-usage" with
+  | [envelope] => unless (encode envelope).contains "do not leave the same `^linear` quotation: the arm `b` on one side, and the arm `a` on the other," do
+      fail s!"different `^linear` quotations left by a match: {encode envelope}"
+  | envelopes => fail s!"different `^linear` quotations left by a match: expected one report, got {envelopes.length}"
   -- One wrong arm in a long chain of `if`s: the report is of that arm. The
   -- work this takes is held to a bound in FirthErasureTest; if it doubled at
   -- each level, this test would not end.

@@ -206,6 +206,14 @@ def CallbackReason.code : CallbackReason → String
   | .below => "firth.type.callback-changes-stack"
   | .captures => "firth.linearity.callback-captures-linear"
 
+/-- How the branches of an `if` leave different `^linear` quotation parameters
+in one place, written alike: the same ones in different orders, or not the
+same ones. -/
+inductive LinearLeft where
+  | orders
+  | others
+  deriving Repr, BEq
+
 structure Diagnostic where
   code : String
   primary : Span
@@ -247,10 +255,10 @@ structure Diagnostic where
   /-- The word's inputs that are `^linear` quotations, when this may be about
   one: each has to be used exactly once on every path. -/
   linearQuotations : List String := []
-  /-- For an `if` whose branches leave two `^linear` quotation parameters in
-  different orders: each has a usage of its own, so the two are not of one
-  type, though they are written alike. -/
-  linearOrder : Bool := false
+  /-- For an `if` whose branches leave two different `^linear` quotation
+  parameters in one place: each has a usage of its own, so the two are not of
+  one type, though they are written alike. -/
+  linearLeft : Option LinearLeft := none
   /-- The rows of the word's outputs that are quotations and name none. -/
   implicitRows : List String := []
   /-- For a call of a generic word: the type it cannot be used at. -/
@@ -820,14 +828,20 @@ private def literalBranches : KernelProgram →
       | _, _, _ => none
   | _ => none
 
-/-- Whether two stacks of the same depth have, in one place, two `^linear`
-quotation parameters that are written alike and are not the same one. -/
-private def linearOrderDiffers (left right : AStack) : Bool :=
+/-- Where two stacks of the same depth have, in one place, two `^linear`
+quotation parameters that are written alike and are not the same one: whether
+the stacks hold the same parameters in all. -/
+private def linearLeftDiffers (left right : AStack) : Option LinearLeft :=
   let (first, second) := ((stackValues left).1, (stackValues right).1)
-  first.length == second.length && (first.zip second).any fun
+  let apart := first.length == second.length && (first.zip second).any fun
     | (.quotation input output (.param one), .quotation input' output' (.param other)) =>
         one != other && input == input' && output == output'
     | _ => false
+  let parameters (values : List AType) := values.filterMap fun
+    | .quotation _ _ (.param usage) => some usage
+    | _ => none
+  if !apart then none
+  else if (parameters first).isPerm (parameters second) then some .orders else some .others
 
 mutual
 private partial def valueType (env : Env) (span : Span) (current : AStack)
@@ -966,8 +980,8 @@ private partial def inferAtom (env : Env) (located : LocatedKernel)
           -- that leave different depths over the same row fail the occurs
           -- check, and that is a branch mismatch too.
           let (left, right) := (resolveStack before onTrue, resolveStack before onFalse)
-          if error.code == "firth.linearity.usage-mismatch" && linearOrderDiffers left right then
-            throw { error with linearOrder := true } else
+          let apart := if error.code == "firth.linearity.usage-mismatch" then linearLeftDiffers left right else none
+          if apart.isSome then throw { error with linearLeft := apart } else
           if asItIs error then throw error else
           throw {
             code := "firth.type.branch-mismatch"

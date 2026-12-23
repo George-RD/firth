@@ -1666,7 +1666,10 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"`{at_}`{inWord} joins two quotations that do not fit: the first leaves {side first.1 diagnostic.expected} where the second takes {side second.1 diagnostic.actual}.",
         "`f g compose` runs `f` and then `g`, so what `f` leaves has to be what `g` takes.")
   | "firth.linearity.usage-mismatch", _, _ =>
-      if diagnostic.linearOrder then
+      if diagnostic.linearLeft == some .others then
+        (s!"The two branches of `if`{inWord} do not leave the same `^linear` quotation: they leave different ones in the same place.",
+          "Leave the same ones after both branches, and call the others inside the branches. Two `^linear` quotation parameters never have the same type, even when they are written alike: each call chooses a usage for each of them.") else
+      if diagnostic.linearLeft.isSome then
         (s!"The two branches of `if`{inWord} leave two `^linear` quotations in different orders.",
           "Leave them in the same order in both branches. Two `^linear` quotation parameters never have the same type, even when they are written alike: each call chooses a usage for each of them.") else
       (s!"`{at_}`{inWord} copies or drops a value that must be used exactly once.",
@@ -1702,7 +1705,7 @@ private def stackEffectParams (diagnostic : Firth.Elaborator.StackEffect.Diagnos
   let hint := match rigid with
     | some name => hint ++ s!" `{name}` stands for whatever type a caller chooses, so this word can only move, copy or drop such a value, or pass it to a word or quotation that takes any type or that type."
     | none => hint
-  let hint := if diagnostic.linearQuotations.isEmpty || diagnostic.linearOrder then hint
+  let hint := if diagnostic.linearQuotations.isEmpty || diagnostic.linearLeft.isSome then hint
     else " ".intercalate ([hint].filter (!·.isEmpty) ++ [linearQuotationsHint diagnostic.linearQuotations])
   let hint := let note := undecidedNote message
     if hint.isEmpty then note.trimAscii.toString else hint ++ note

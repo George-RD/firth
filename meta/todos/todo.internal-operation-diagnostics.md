@@ -113,7 +113,7 @@ the checker wrote, not the author:
 
   Written as `[ c [ f g ] [ g f ] if ] call`, it is reported at a `compose`
   the source does not have. Both should give the report of a plain `if` that
-  does this, at the inner `if` (`linearOrder` in `StackEffect.lean`, which is
+  does this, at the inner `if` (`linearLeft` in `StackEffect.lean`, which is
   set only where the two branches are compared). A `match` in a branch is
   likely the same; it was not tried.
 - The stacks printed for an `if` in a `locals` block hold the block's locals,
