@@ -293,9 +293,16 @@ jobs:
         run: .lake/build/bin/firth test --trace examples/tools/json/json.cases.json
       - name: Run the case of json at the end of the low surrogates
         run: .lake/build/bin/firth test --trace examples/tools/json/surrogate.cases.json
+      - name: Run the cases of csv
+        run: |
+          for cases in csv empty-last-field; do
+            .lake/build/bin/firth test --trace "examples/tools/csv/$cases.cases.json"
+          done
+      - name: Run the case of csv that passes a limit of two of the executors
+        run: .lake/build/bin/firth test examples/tools/csv/long-field.cases.json
       - name: Check that a planted wrong expected value fails
         run: |
-          for tool in calc json; do
+          for tool in calc json csv; do
             status=0
             .lake/build/bin/firth test --trace "examples/tools/$tool/planted.cases.json" || status=$?
             test "$status" -eq 66

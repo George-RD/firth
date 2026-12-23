@@ -1,0 +1,10 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Found by the review of the program, and worked out by hand from the specification: rule 2 ends a record at CR LF, so the CR is not in the last field, which is empty here.",
+  "source": "csv.firth",
+  "cases": [
+    {"name": "an empty last field before CR LF",
+     "world": {"args": ["k", "v"], "stdin": "v,k\r\n1,\r\n2,\r\n"},
+     "expect_world": {"stdout": "k,count,sum,min,max\n,2,3,1,2\n", "stdin_rest": ""}}
+  ]
+}
