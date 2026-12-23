@@ -1,0 +1,7 @@
+\ text.place-where in use, for text.cases.json: a case cannot give a quotation.
+\ The other words of std:text.firth have their cases in stdlib/text.cases.json.
+import "std:bytes.firth";
+import "std:text.firth";
+
+: digit-from
+  (forall ρ; ρ t:Text i:Int -- ρ i:Int) [ bytes.digit? ] text.place-where;

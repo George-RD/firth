@@ -1,11 +1,11 @@
-\ Integer arithmetic that reports overflow in place of trapping. Each word
-\ but `remainder` leaves its result and a flag; the flag is false, with 0 below
-\ it, when the exact result does not fit an `Int`. A remainder always fits, so
-\ `remainder` leaves no flag.
+\ Integer arithmetic that leaves `Option.none` where the primitives trap: when
+\ the exact result does not fit an `Int`, and for a divisor of 0. A caller that
+\ must tell the two apart compares the divisor with 0 first.
 \
-\ `quotient` rounds towards zero and `remainder` has the sign of `a`, where
-\ `prim div` and `prim mod` are Euclidean. The divisor of either must not be
-\ 0: that traps, as it does in the primitives.
+\ `checked.quotient` rounds towards zero and `checked.remainder` has the sign
+\ of `a`, where `prim div` and `prim mod` are Euclidean: -7 divided by 2 is -3
+\ and leaves -1.
+import "option.firth";
 export checked.add checked.sub checked.negate checked.mul
   checked.quotient checked.remainder;
 
@@ -14,29 +14,30 @@ vocab checked {
   : least (forall ρ; ρ -- ρ n:Int) -9223372036854775808;
 
   : add
-    (forall ρ; ρ a:Int b:Int -- ρ r:Int fits:Bool)
+    (forall ρ; ρ a:Int b:Int -- ρ sum:Option Int)
     locals { a b }
     { b 0 prim >
       [ a greatest b prim - prim <= ]
       [ a least b prim - prim >= ] if
-      [ a b prim + true ] [ 0 false ] if };
+      [ a b prim + Option.some ] [ Option.none ] if };
 
+  \ `a` less `b`.
   : sub
-    (forall ρ; ρ a:Int b:Int -- ρ r:Int fits:Bool)
+    (forall ρ; ρ a:Int b:Int -- ρ difference:Option Int)
     locals { a b }
     { b 0 prim >
       [ a least b prim + prim >= ]
       [ a greatest b prim + prim <= ] if
-      [ a b prim - true ] [ 0 false ] if };
+      [ a b prim - Option.some ] [ Option.none ] if };
 
   : negate
-    (forall ρ; ρ a:Int -- ρ r:Int fits:Bool)
+    (forall ρ; ρ a:Int -- ρ negated:Option Int)
     locals { a } { 0 a sub };
 
   : mul
-    (forall ρ; ρ a:Int b:Int -- ρ r:Int fits:Bool)
+    (forall ρ; ρ a:Int b:Int -- ρ product:Option Int)
     locals { a b }
-    { a b mul-fits? [ a b prim * true ] [ 0 false ] if };
+    { a b mul-fits? [ a b prim * Option.some ] [ Option.none ] if };
 
   \ Compares `b` with the bound divided by `a`. A positive factor is made the
   \ divisor when there is one, so the least `Int` is never divided by -1.
@@ -49,11 +50,12 @@ vocab checked {
         [ a 0 prim > [ b greatest a toward-zero prim <= ] [ b a mul-fits? ] if ]
         [ b a 0 prim > [ least ] [ greatest ] if a toward-zero prim >= ] if ] if };
 
+  \ `a` divided by `b`.
   : quotient
-    (forall ρ; ρ a:Int b:Int -- ρ q:Int fits:Bool)
+    (forall ρ; ρ a:Int b:Int -- ρ quotient:Option Int)
     locals { a b }
-    { a least prim = b -1 prim = prim and
-      [ 0 false ] [ a b toward-zero true ] if };
+    { b 0 prim =  a least prim = b -1 prim = prim and  prim or
+      [ Option.none ] [ a b toward-zero Option.some ] if };
 
   \ The Euclidean quotient is one further from zero than the exact one when
   \ `a` is negative and the division leaves something over.
@@ -64,7 +66,14 @@ vocab checked {
       a 0 prim < a b prim mod 0 prim = prim not prim and
       [ b 0 prim > [ 1 prim + ] [ 1 prim - ] if ] [ ] if };
 
+  \ What `checked.quotient` leaves over.
   : remainder
+    (forall ρ; ρ a:Int b:Int -- ρ remainder:Option Int)
+    locals { a b }
+    { b 0 prim = [ Option.none ] [ a b remainder-of Option.some ] if };
+
+  \ For a `b` other than 0.
+  : remainder-of
     (forall ρ; ρ a:Int b:Int -- ρ r:Int)
     locals { a b }
     { a b prim mod locals { r }

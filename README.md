@@ -140,7 +140,8 @@ eval README.
 - Non-tail recursion stops at 2^20 frames under `firth run`, which says so
   (`todo.vm-production-executor`). `firth test` goes as deep as a case's `fuel`
   and the memory allow.
-- No package manager, general standard library or language server.
+- No package manager or language server. The standard library is small:
+  `docs/firth-agent-guide.md` section 2 lists all of it.
 - Goals S2 (sustained differential fuzzing), S3 (live patching), S4 (a
   self-hosted standard library), S6 (a third-party VM) and S7 (measured
   machine authorship against a mainstream-language baseline) are open.
