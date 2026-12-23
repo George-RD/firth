@@ -117,7 +117,10 @@ of tasks passed within two rounds, unless it says otherwise. The **ceiling** is
      comes, the round counts as finished and goes on as usual. If not, the whole
      sample is a crash and is replaced, in the first round and in the second alike,
      whatever the visible results were. A rate limit or an overload is always an API
-     error. The rule is the same in both languages, and the report gives crashes by
+     error. Feedback on a failed or missing first answer that cannot be delivered is a
+     crash in the second round too, but only if the log shows no second round and the
+     driver has tried twice, at least a minute apart, and kept both answers of the tool
+     word for word. The rule is the same in both languages, and the report gives crashes by
      language and round.
    - **Feedback.** Every author whose first answer is missing or fails a visible case
      gets the feedback round, unless the sample is a crash. The report counts by
