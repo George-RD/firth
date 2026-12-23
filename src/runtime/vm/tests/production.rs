@@ -373,7 +373,10 @@ fn a_join_written_in_firth_is_linear() {
         };
         let pieces = Value::Seq(SeqValue::Items {
             element: DataType::Text,
-            items: (0..size).map(|index| Value::Text(piece(index))).collect(),
+            items: (0..size)
+                .map(|index| Value::Text(piece(index)))
+                .collect::<Vec<_>>()
+                .into(),
         });
         let report = run(&image, vec![pieces], ProductionLimits::default());
         assert_eq!(report.status, ProductionStatus::Complete);

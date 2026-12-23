@@ -49,24 +49,18 @@ def body : Program :=
   .cons .dup <|
   .cons (.lit (.int 0)) <|
   .cons (.prim (.cmp .lt)) <|
-  .cons (.pick 1) <|
-  .cons .quote <|
   .cons (.quotation (
     .cons (.lit (.int 0)) <|
     .cons .swap <|
     .cons (.prim (.int .sub)) <|
     .empty)) <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
   .cons (.quotation (.empty)) <|
-  .cons .compose <|
   .cons .ifThenElse <|
   .empty
 
 /-- The image's `body_digest` for `abs`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "2b30e9cbd24c6890fd219a4a6a728d0eb27493ddf6671ce7666d57d30ed6d75f"
+def bodyDigest : String := "1a97a01e353d9d2207d9460243b3eb50acae86e132d1b09a4c106874a0188e0e"
 
 /-- The erased word type the image records for `abs`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many--ρ,v0:Int^many)"
@@ -80,15 +74,10 @@ def body : Program :=
   .cons (.pick 1) <|
   .cons (.lit (.int 0)) <|
   .cons (.prim (.eq .int)) <|
-  .cons (.pick 1) <|
-  .cons .quote <|
-  .cons (.quotation (.empty)) <|
-  .cons .compose <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons .compose <|
+  .cons (.quotation (
+    .cons .swap <|
+    .cons .drop <|
+    .empty)) <|
   .cons (.quotation (
     .cons (.pick 1) <|
     .cons (.lit (.int 10)) <|
@@ -100,13 +89,12 @@ def body : Program :=
     .cons (.prim (.int .add)) <|
     .cons (.word "digit-sum-from") <|
     .empty)) <|
-  .cons .compose <|
   .cons .ifThenElse <|
   .empty
 
 /-- The image's `body_digest` for `digit-sum-from`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "605332dd8aa5851b384ed38d52f0136f18b65a144a57891aaef256b5f347a071"
+def bodyDigest : String := "df3dd5a3c8e89ffa67a428aba84be83c1ddbb898da12d99684a416bd7ca96199"
 
 /-- The erased word type the image records for `digit-sum-from`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"
@@ -144,8 +132,6 @@ def body : Program :=
   .cons .dup <|
   .cons (.lit (.int 0)) <|
   .cons (.prim (.cmp .lt)) <|
-  .cons (.pick 1) <|
-  .cons .quote <|
   .cons (.quotation (
     .cons .dup <|
     .cons (.lit (.int 10)) <|
@@ -157,20 +143,16 @@ def body : Program :=
     .cons (.prim (.int .mod)) <|
     .cons (.word "digit-sum-negative") <|
     .empty)) <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
   .cons (.quotation (
     .cons (.lit (.int 0)) <|
     .cons (.word "digit-sum-from") <|
     .empty)) <|
-  .cons .compose <|
   .cons .ifThenElse <|
   .empty
 
 /-- The image's `body_digest` for `digit-sum`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "12c77f798c7b7a8bc0c1ca7963e1e6d9d85546ae438c15688e8f4a2292a717b0"
+def bodyDigest : String := "47bf764ba86763e45f33cebd1d5ea60abd394af5ee9900d693fc9e285ff6e1f8"
 
 /-- The erased word type the image records for `digit-sum`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many--ρ,v0:Int^many)"
@@ -184,31 +166,23 @@ def body : Program :=
   .cons .dup <|
   .cons (.lit (.int 0)) <|
   .cons (.prim (.eq .int)) <|
-  .cons (.pick 2) <|
-  .cons .quote <|
   .cons (.quotation (
+    .cons .drop <|
     .cons (.word "abs") <|
     .empty)) <|
-  .cons .compose <|
-  .cons (.roll 2) <|
-  .cons .quote <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
-    .cons (.pick 1) <|
-    .cons .swap <|
+    .cons .dup <|
+    .cons (.roll 2) <|
     .cons (.roll 2) <|
     .cons (.prim (.int .mod)) <|
     .cons (.word "gcd") <|
     .empty)) <|
-  .cons .compose <|
   .cons .ifThenElse <|
   .empty
 
 /-- The image's `body_digest` for `gcd`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "02faa60736f3ce65c199b567a013bc02da74785c92fd152bbaf0390fa20751ac"
+def bodyDigest : String := "754915ed9670cdf0992e987f843b8b487ee62422d1d4f52192095cd28c440859"
 
 /-- The erased word type the image records for `gcd`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"

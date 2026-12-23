@@ -35,30 +35,33 @@ print('v0 = 0'); [print(f'v{i} = v{i-1} + {i}\nv{i}') for i in range(1, n + 1)]"
 n=30000; python3 -c "print(' + '.join(['1'] * $n))" > long.txt
 ```
 
-User CPU time in seconds, one run each; checking and compiling the program is
-part of it, about 0.8 s. Every output was right.
+User CPU time in seconds, the higher of two runs; checking and compiling the
+program is part of it, about 0.5 s. Every output was right.
 
 | Input | Count | CPU | Twice the count |
 | --- | --- | --- | --- |
-| Running total | 10,000 lines | 10.8 | 22.5 |
-| Many variables | 5,000 names | 5.4 | 10.8 |
-| One long line | 30,000 terms | 5.7 | 8.9 |
-| 1,000 `(` | | 1.1 | |
-| 1,000 `-` | | 0.9 | |
+| Running total | 10,000 lines | 3.0 | 5.3 |
+| Many variables | 5,000 names | 1.7 | 3.0 |
+| One long line | 30,000 terms | 1.7 | 2.6 |
+| 1,000 `(` | | 0.5 | |
+| 1,000 `-` | | 0.5 | |
 
-Measured on 22 December 2026 with the `firth` and release `firth-vm` of
-`4ea6f21`, on 4 cores of a 2.8 GHz Xeon shared with other builds. The load
-average was near 25, so the time on the clock was several times longer and says
-nothing about a quiet machine.
+Measured on 23 December 2026 on 4 cores of a 2.1 GHz Xeon shared with other
+builds, so the time on the clock was longer.
 
-`calc` keeps its state in records and variants. An earlier version kept it in a
-`Seq Int` and took fewer steps: the records and variants cost 21 per cent more
-on one line of 500 terms (987,724 steps against 815,946) and 11 per cent more on
-the first 60 lines of the running total (750,310 against 674,906). Steps, found
-with `--fuel`, do not depend on the load of the machine.
+`calc` keeps its state in records and variants. The version before it (`d3dd14e`)
+kept it in a `Seq Int`. With the same library, compiler and VM, in turn with the
+runs above:
 
-<!-- Once the `if` that builds no closures is merged: steps and CPU time of both
-versions, d3dd14e and this one, with one toolchain on one machine. -->
+| Input | `Seq Int` | Records and variants | |
+| --- | --- | --- | --- |
+| 500 terms on one line | 556,481 steps | 622,661 steps | 12% more |
+| First 60 lines of the running total | 464,615 steps | 476,119 steps | 2% more |
+| 60,000 terms on one line | 2.1 s | 2.6 s | |
+| Running total, 20,000 lines | 4.8 s | 5.3 s | |
+| Many variables, 10,000 names | 3.0 s | 3.0 s | |
+
+Steps, found with `--fuel`, do not depend on the load of the machine.
 
 The time grows in proportion to the input, but for the look-up of a variable:
 the library's map takes a number of steps in proportion to the logarithm of the

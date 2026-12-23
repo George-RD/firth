@@ -353,7 +353,8 @@ private def declaredTypeTests : IO Unit := do
     (Firth.Agent.typesJson [row] == .arr one)
   -- A field's type that nests past what a key can name, or names `World`, has
   -- no spelling, and is refused for that before the rule is looked at.
-  let unspelled := ["Seq(@World)", String.join (List.replicate 33 "Seq(") ++ "Int" ++ "".pushn ')' 33]
+  let nested (levels : Nat) := String.join (List.replicate levels "Seq(") ++ "Int" ++ "".pushn ')' levels
+  let unspelled := ["Seq(@World)", nested 33, "Seq(@Box(" ++ nested 31 ++ "))"]
   for (decls, fault) in Firth.Interpreter.Decls.refused do
     let types := decls.flatMap (·.cases) |>.flatMap (·.fields) |>.map (·.2.render)
     expectRefused s!"declarations: {fault}"
@@ -368,9 +369,9 @@ private def declaredTypeTests : IO Unit := do
   expectRefused "types the source does not declare"
     (withTypes rowTypes (sourceRequest ": main ( -- n:Int^many ) 7 ;" ("[" ++ literal 7 ++ "]")))
     "source: declared types mismatch"
-  -- A literal nests at most 256 levels, a sequence one and a value of a
+  -- A literal nests at most 100,000 levels, a sequence one and a value of a
   -- declared type two. 32 sequences nest a type to its own bound, so only a
-  -- type that names itself reaches it: 127 links and their end are 256.
+  -- type that names itself reaches it: 49,999 links and their end are 100,000.
   let chain : Firth.Interpreter.TypeDecl :=
     { name := "C", cases := [{ name := "end", fields := [] }, { name := "link", fields := [("c", .named "C")] }] }
   let deep (links : Nat) : Firth.Interpreter.Literal :=
@@ -379,8 +380,8 @@ private def declaredTypeTests : IO Unit := do
     Compile.runRequest (withTypes (Firth.Agent.typesJson [chain]).compress
       (request "main" ("[{\"kind\":\"lit\",\"value\":" ++
         (Firth.Agent.literalJson [chain] (deep links)).compress ++ "}]") (output "@C")))
-  for (links, needle) in [(127, "\"status\":\"success\""),
-      (128, "a literal nests 258 levels deep, past the target bound of 256")] do
+  for (links, needle) in [(49999, "\"status\":\"success\""),
+      (50000, "a literal nests 100002 levels deep, past the target bound of 100000")] do
     match compiled links with
     | .ok output => expectBool s!"a literal of {links} links" true (output.contains needle)
     | .error error => fail s!"a literal of {links} links: {error}"

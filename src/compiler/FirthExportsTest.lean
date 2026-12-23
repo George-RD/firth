@@ -74,6 +74,15 @@ private def checkUnknownInstance : IO Unit := do
       unless message.contains "no generic word has the instance id[Int,Bool]" do
         fail s!"id[Int,Bool]: {message}"
 
+/-- A word at a declared type is refused, in its body or its stack effect. -/
+private def checkDeclaredTypeIsRefused : IO Unit := do
+  for word in [": f (forall ρ; ρ -- ρ n:Int) 1 Item.pack Item.id;", ": f (forall ρ; ρ i:Item -- ρ i:Item) ;"] do
+    match ExportLean.exportedWords "planted.firth" ("record Item { id:Int }\n" ++ word) with
+    | .ok words => fail s!"{word}: {words.map (·.name)} were exported"
+    | .error message =>
+        unless message.contains "a word uses a declared record or variant" do
+          fail s!"{word}: {message}"
+
 /-- The exported dictionary runs under the reference runner's registry. -/
 private def checkRuns : IO Unit := do
   let config : Config :=
@@ -102,6 +111,7 @@ def main : IO Unit := do
     checkModule module source words
   checkDigestSeesEdits
   checkUnknownInstance
+  checkDeclaredTypeIsRefused
   checkRuns
   checkWorldIsRefused
   IO.println s!"kernel exports: {Firth.Exports.all.length} modules bound to their sources and digests"

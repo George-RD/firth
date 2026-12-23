@@ -206,6 +206,14 @@ private def refusals : List Refusal :=
     ⟨option ++ "variant Ne T { one:T more:Mo (Option T) } record Mo T { m:Ne T }" ++ f, "firth.type.non-regular-recursive-type", "Mo (Option T)", ["without end"]⟩,
     -- Names.
     ⟨item ++ "record Item { x:Int }" ++ f, "firth.name.duplicate-canonical", "Item", ["Rename"]⟩,
+    ⟨"record Pt { a:Int update-a:Int }" ++ f, "firth.type.operation-clash", "update-a", ["`a` and `update-a`", "`Pt.update-a`", "changes `a`"]⟩,
+    ⟨"record Pt { update-a:Int a:Int }" ++ f, "firth.type.operation-clash", "update-a", ["`a` and `update-a`"]⟩,
+    ⟨item ++ "vocab Item { : update-id (forall ρ; ρ -- ρ n:Int) 1 ; }", "firth.name.duplicate-canonical", "id", ["`R.update-f`"]⟩,
+    -- The quotation of `R.update-f` takes the field and leaves one of its type.
+    ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ i:Item) [ 1 prim + ] Item.update-name ;", "firth.type.callback-mismatch", "Item.update-name", ["takes Text and leaves Text"]⟩,
+    -- One that uses a linear local is refused there, and not at the `if` round it.
+    ⟨item ++ ": f (forall ρ; ρ i:Item c:Bool h:[ n:Int -- m:Int ]^linear -- ρ i:Item) locals { i c h } { i c [ [ h call ] Item.update-id ] [ [ 0 h call prim + ] Item.update-id ] if } ;",
+      "firth.linearity.callback-captures-linear", "Item.update-id", ["any number of times"]⟩,
     ⟨item ++ "vocab Item { : id (forall ρ; ρ -- ρ n:Int) 1 ; }", "firth.name.duplicate-canonical", "id", ["`R.set-f`"]⟩,
     ⟨option ++ "vocab Option { : is-none (forall ρ; ρ -- ρ n:Int) 1 ; }", "firth.name.duplicate-canonical", "none", ["`V.is-c`"]⟩,
     ⟨"vocab inv { record Item { x:Int } } use inv as Item;" ++ f, "firth.name.duplicate-alias", "use inv as Item;", ["another name"]⟩,
@@ -360,13 +368,13 @@ private def refusals : List Refusal :=
     ⟨option ++ ": f (forall ρ; ρ -- ρ o:Option Int) 1 Some ;", "firth.name.unresolved", "Some", ["`Option.some`"]⟩,
     ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ n:Int) item.id ;", "firth.name.unresolved", "item.id", ["`Item.id`"]⟩,
     ⟨option ++ ": g (forall ρ; ρ o:Option<Int> -- ρ) drop ;", "firth.syntax.expected-name", "<", ["`o:Option Int`"]⟩,
-    -- A value that must be used once cannot be a local the arms share.
-    ⟨option ++ ": g (forall ρ; ρ w:World^linear o:Option Int -- ρ w:World^linear n:Int) locals { w o } { o Option match { some [ w swap ] none [ w 2 ] } } ;",
-      "firth.linearity.match-arm-capture", "some [ w swap ]", ["`w` from a local", "on the stack under the matched value"]⟩,
+    -- A local that must be used once is used in every arm or in none.
+    ⟨option ++ ": g (forall ρ; ρ w:World^linear o:Option Int -- ρ w:World^linear n:Int) locals { w o } { o Option match { some [ w swap ] none [ 2 ] } } ;",
+      "firth.linearity.match-arm-usage", "none [ 2 ]", ["the linear local `w`", "the arm `some` uses it", "the arm `none` does not"]⟩,
     ⟨option ++ ": g (forall ρ; ρ o:Option Int h:[ ρ n:Int -- ρ n:Int ]^linear -- ρ n:Int) locals { o h } { o Option match { some [ h call ] none [ 2 ] } } ;",
-      "firth.linearity.match-arm-capture", "none [ 2 ]", ["`h` from a local"]⟩,
-    ⟨option ++ ": g (forall ρ; ρ w:World^linear o:Option Int -- ρ w:World^linear n:Int) locals { w o } { o Option match { some { x } [ w x ] none [ w 2 ] } } ;",
-      "firth.linearity.match-arm-capture", "some { x } [ w x ]", ["`w` from a local"]⟩,
+      "firth.linearity.match-arm-usage", "none [ 2 ]", ["the linear local `h`"]⟩,
+    ⟨"variant Vt { a b c d } : g (forall ρ; ρ w:World^linear v:Vt -- ρ w:World^linear) locals { w v } { v Vt match { a [ w ] b [ w ] c [ ] d [ w ] } } ;",
+      "firth.linearity.match-arm-usage", "c [ ]", ["the linear local `w`", "the arm `c` does not"]⟩,
     -- What a type holds is data, also where only the body of a generic word
     -- puts a value of its variable in one: `World` is refused at the call.
     ⟨holds ++ two ++ atWorld "two" "a:World^linear b:World^linear", "firth.type.non-data-type-argument", "two", ["`two` makes or uses `Ho T`", "main.firth:2:40", "`World^linear`"]⟩,
@@ -382,7 +390,28 @@ private def refusals : List Refusal :=
     -- 32 deep is allowed and is what `deep` is called at: what it makes is not.
     ⟨option ++ s!": deep (forall ρ T; ρ v:T -- ρ) Option.some drop ;\n: f (forall ρ; ρ -- ρ) 1 {somes 32} deep ;", "firth.type.type-size", "deep",
       ["The call of `deep` in `f` leads to `Option.some` in `deep`"]⟩,
+    -- Sequence literals.
+    ⟨": f (forall ρ; ρ -- ρ xs:Seq Text) { } ;", "firth.syntax.empty-sequence", "{ }", ["`prim seq.empty`"]⟩,
+    ⟨": f (forall ρ; ρ -- ρ) { { 1 } { { true } } } drop ;", "firth.syntax.mixed-sequence", "{ { true } }", ["is of type `Seq (Seq Bool)`", "are of type `Seq Int`"]⟩,
+    ⟨": f (forall ρ; ρ x:Int -- ρ) locals { x } { { 1 x } drop } ;", "firth.syntax.invalid-sequence-element", "x", ["`x` cannot be an element", "`prim seq.push`"]⟩,
+    ⟨": f (forall ρ; ρ -- ρ n:Int) { \"a\" } prim seq-int.len ;", "firth.type.primitive-input-mismatch", "prim seq-int.len", ["Seq Text"]⟩,
+    ⟨item ++ ": f (forall ρ; ρ -- ρ i:Item) Item { 1 \"nut\" } ;", "firth.syntax.record-literal", "Item {", ["`Item.pack`"]⟩,
     -- The primitives that take any type of data.
+    ⟨": f (forall ρ; ρ -- ρ) [ prim = ] drop ;", "firth.type.undetermined-type-argument", "prim =", ["the `T` of `prim =` in `f`", "the values `prim =` is given"]⟩,
+    -- The arm `none` is right: it lacks a type only because `some` is wrong.
+    ⟨option ++ ": f (forall ρ; ρ o:Option Int -- ρ b:Bool) Option match { some { x } [ x 0 prim < x Option.some ] none [ Option.none ] } Option.is-some ;",
+      "firth.type.match-arm-mismatch", "none [ Option.none ]", ["`none` ends with 1 value more", "`some` with 2 values more"]⟩,
+    ⟨option ++ ": f (forall ρ; ρ o:Option Int -- ρ n:Int) Option match { some { x } [ prim seq.empty x prim seq.push 1 ] none [ prim seq.empty ] } prim seq.len ;",
+      "firth.type.match-arm-mismatch", "none [ prim seq.empty ]", ["`none` ends with 1 value more", "`some` with 2 values more"]⟩,
+    ⟨option ++ ": f (forall ρ; ρ o:Option Int -- ρ b:Bool) Option match { some { x } [ x ] none [ Option.none ] } Option.is-some ;",
+      "firth.type.match-arm-mismatch", "none [ Option.none ]", ["`some` leaves `ρ Int`"]⟩,
+    -- A name that is a word of the language is reported where it is declared,
+    -- and not where the operation is used, before it or after it.
+    ⟨"variant Answer { true maybe } : f (forall ρ; ρ -- ρ a:Answer) Answer.true ;", "firth.type.reserved-field-name", "true", ["a word of the language", "`yes`"]⟩,
+    ⟨": f (forall ρ; ρ i:It -- ρ n:Int) It.use ; record It { use:Int }", "firth.type.reserved-field-name", "use", ["a word of the language", "`use-field`"]⟩,
+    ⟨"variant Cmd { many other } : f (forall ρ; ρ -- ρ c:Cmd) Cmd.many ;", "firth.type.reserved-field-name", "many", ["`many-case`"]⟩,
+    ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ) Item.dup ;", "firth.name.unknown-field", "Item.dup", ["no field `dup`"]⟩,
+    ⟨": f (forall ρ; ρ -- ρ) inv.dup ;", "firth.syntax.invalid-name", "inv.dup", []⟩,
     ⟨": f (forall ρ; ρ -- ρ) prim seq.empty drop ;", "firth.type.undetermined-type-argument", "prim seq.empty", ["the `T` of `prim seq.empty` in `f`"]⟩,
     ⟨": f (forall ρ; ρ xs:Seq Text -- ρ ys:Seq Text) 1 prim seq.push ;", "firth.type.primitive-input-mismatch", "prim seq.push", ["`1` (Int)", "takes there (Text)"]⟩,
     ⟨": f (forall ρ; ρ xs:Seq Text -- ρ y:Int) 0 prim seq.at ;", "firth.type.declared-effect-mismatch", "(forall ρ; ρ xs:Seq Text -- ρ y:Int)", ["leaves ρ Text"]⟩,
@@ -527,6 +556,17 @@ private def runLoweringTests : IO Unit := do
   one (itemWord "i:Item -- ρ n:Int" "Item.id") "prim:node.get[Item,0,0]"
   one (itemWord "i:Item -- ρ n:Text" "Item.name") "prim:node.get[Item,0,1]"
   one (itemWord "i:Item n:Text -- ρ i:Item" "Item.set-name") "prim:node.put[Item,0,1]"
+  -- An update, by hand: of the only field, the first, the last and one between.
+  one "record One { a:Int } : f (forall ρ; ρ t:One -- ρ t:One) [ 1 prim + ] One.update-a ;"
+    "[ 1 prim:+ ] swap prim:node.get[One,0,0] swap call prim:node.make[One,0]"
+  one (itemWord "i:Item -- ρ i:Item" "[ 1 prim + ] Item.update-id")
+    "[ 1 prim:+ ] swap dup prim:node.get[Item,0,1] quote swap prim:node.get[Item,0,0] swap [ swap call ] dip call prim:node.make[Item,0]"
+  one (itemWord "i:Item -- ρ i:Item" "[ drop \"\" ] Item.update-name")
+    "[ drop text:0 ] swap dup prim:node.get[Item,0,0] quote swap prim:node.get[Item,0,1] swap [ swap call ] dip dip prim:node.make[Item,0]"
+  one "record Four { a:Int b:Text c:Bool d:Int } : f (forall ρ; ρ t:Four -- ρ t:Four) [ prim not ] Four.update-c ;"
+    ("[ prim:not ] swap dup prim:node.get[Four,0,0] quote swap dup prim:node.get[Four,0,1] quote swap [ compose ] dip " ++
+      "dup prim:node.get[Four,0,3] quote swap prim:node.get[Four,0,2] " ++
+      "swap [ swap [ swap call ] dip dip ] dip call prim:node.make[Four,0]")
   one (itemWord "i:Item -- ρ id:Int name:Text" "Item.unpack")
     "dup prim:node.get[Item,0,0] swap prim:node.get[Item,0,1]"
   one "record Tri { a:Int b:Text c:Bool } : f (forall ρ; ρ t:Tri -- ρ a:Int b:Text c:Bool) Tri.unpack ;"
@@ -554,6 +594,10 @@ private def runLoweringTests : IO Unit := do
   -- and no arm follows them.
   expectEq (← programsOf (option ++ ": match (forall ρ; ρ -- ρ) ; : record (forall ρ; ρ -- ρ) ; : f (forall ρ; ρ a:Int o:Option Int -- ρ n:Int) record match swap swap Option match { some [ prim + ] none [ ] } ;")).getLast?
     (some ("f", "record match swap swap dup prim:node.case[Option(Int)] 1 prim:< [ prim:node.get[Option(Int),0,0] prim:+ ] [ drop ] if")) "words named `match` and `record`"
+  -- Arms that share a local that must be used once: each moves it, `some` by
+  -- bringing `w` above `x` and then `x` above `w`.
+  one (option ++ ": g (forall ρ; ρ w:World^linear o:Option Int -- ρ w:World^linear n:Int) locals { w o } { o Option match { some { x } [ w x ] none [ w 2 ] } } ;")
+    "dup prim:node.case[Option(Int)] 1 prim:< [ prim:node.get[Option(Int),0,0] swap swap ] [ drop 2 ] if"
   -- The primitives that take any type of data, at the type each is used at.
   one ": f (forall ρ; ρ a:Int b:Int -- ρ b:Bool) prim = ;" "prim:="
   one ": f (forall ρ; ρ a:Bool b:Bool -- ρ b:Bool) prim = ;" "prim:eq[Bool]"
@@ -734,6 +778,20 @@ private def runSizeTests : IO Unit := do
       s!"record Rx{i} \{ x:{if i == 0 then "Int" else s!"Rx{i - 1}"} }") ++ [f])) []
   each "a ring of 200 records" (lines ((List.range 200).map (fun i => s!"record Rx{i} \{ x:Rx{(i + 1) % 200} }") ++ [f]))
     (List.replicate 200 "firth.type.uninhabited-type")
+  -- A long name counts for more, so that no instance's name passes what the
+  -- kernel takes: 65,536 bytes. The type here has 511 records and 512 `Int`s.
+  let named (bytes : Nat) : String :=
+    let name := "P" ++ String.ofList (List.replicate (bytes - 1) 'p')
+    s!"record {name} A B \{ first:A second:B }\n: f (forall ρ; ρ -- ρ) 1 {(packs 9).replace "Pair" name} drop ;"
+  let longest ← instancesOf [("main.firth", named 60)]
+  let bytes := (longest.flatMap (·.2.map (·.1.utf8ByteSize))).foldl max 0
+  unless 30000 < bytes && bytes ≤ 65536 do fail s!"the longest name has {bytes} bytes"
+  each "names of 61 bytes" (named 61) ["firth.type.type-size"]
+  let letters (count : Nat) := String.ofList (List.replicate count 'a')
+  each "a field's name of 65,536 bytes" s!"record Re \{ {letters 65536}:Int }\n{f}" []
+  each "a field's name of 65,537 bytes" s!"record Re \{ {letters 65537}:Int }\n{f}" ["firth.type.name-too-long"]
+  each "a case's name of 65,537 bytes" s!"variant Va \{ {letters 65537} b }\n{f}" ["firth.type.name-too-long"]
+  each "a type's name of 65,537 bytes" s!"record R{letters 65536} \{ a:Int }\n{f}" ["firth.type.name-too-long"]
   let calls (count : Nat) : String := lines
     ["record Pair A B { a:A b:B }", ": p (forall ρ T; ρ x:T -- ρ o:Pair T T) locals { x } { x x Pair.pack } ;",
       s!": g (forall ρ; ρ -- ρ) 1 {" ".intercalate (List.replicate count "p")} drop ;"]
@@ -858,8 +916,32 @@ private def runImportTests : IO Unit := do
   refused [("main.firth", "import \"a.firth\";\nrecord Item { x:Int }\n"), a]
     ("main.firth", "firth.name.duplicate-canonical", "Item") "`a.firth`"
   -- A type two imports declare is one clash, not one for each operation.
-  refused [("main.firth", "import \"a.firth\";\nimport \"d.firth\";\n: f (forall ρ; ρ -- ρ) ;\n"), a, ("d.firth", "record Item { x:Int }\n")]
+  refused [("main.firth", "import \"a.firth\";\nimport \"d.firth\";\n: f (forall ρ; ρ -- ρ) ;\n"), a, ("d.firth", "export Item;\nrecord Item { x:Int }\n")]
     ("main.firth", "firth.name.duplicate-canonical", "import \"d.firth\"") "`a.firth` and `d.firth`"
+  -- Unless each keeps it to itself: a type of its own for each file, also as the
+  -- argument of one generic type and of one generic word.
+  let pairs (path field : String) := (path, s!"import \"box.firth\";\nexport {field}s;\nrecord Pair \{ {field}:Int }\n: {field}s (forall ρ; ρ -- ρ b:Box Pair) 1 Pair.pack Box.pack keep ;\n")
+  let box := ("box.firth", "export Box keep;\nrecord Box T { held:T }\n: keep (forall ρ T; ρ x:T -- ρ x:T) ;\n")
+  let shared := ("main.firth", "import \"box.firth\";\nimport \"a.firth\";\nimport \"b.firth\";\nrecord Pair { mine:Bool }\n: f (forall ρ; ρ -- ρ) xs drop ys drop true Pair.pack Box.pack keep drop ;\n")
+  expectEq (← instancesOf [shared, box, pairs "a.firth" "x", pairs "b.firth" "y"])
+    [("box.firth", [("Box(@Pair..a)", [("pack", [("held", "@Pair..a")])]), ("Box(@Pair..b)", [("pack", [("held", "@Pair..b")])]),
+       ("Box(@Pair)", [("pack", [("held", "@Pair")])])]),
+     ("a.firth", [("Pair..a", [("pack", [("x", "Int")])])]), ("b.firth", [("Pair..b", [("pack", [("y", "Int")])])]),
+     ("main.firth", [("Pair", [("pack", [("mine", "Bool")])])])] "three types of one name"
+  -- One does not pass for another, and the report says whose it is.
+  refused [("main.firth", "import \"box.firth\";\nimport \"a.firth\";\nrecord Pair { mine:Bool }\n: f (forall ρ; ρ -- ρ b:Box Pair) xs ;\n"), box, pairs "a.firth" "x"]
+    ("main.firth", "firth.type.declared-effect-mismatch", "(forall ρ; ρ -- ρ b:Box Pair)") "Box Pair@a.firth"
+  -- A type two files away that this file cannot name does not take its name either.
+  let apart := ("main.firth", "import \"b.firth\";\nrecord Item { mine:Bool }\n: f (forall ρ; ρ b:Batch -- ρ b:Batch i:Item) Batch.unpack Batch.pack true Item.pack ;\n")
+  match built [apart, a, closed] with
+  | .ok programs =>
+      expectEq ((programs.map fun (source, program) => (source.path, declared program.instances)))
+        [("a.firth", [("Item", [("pack", [("qty", "Int")])])]),
+         ("b.firth", [("Batch", [("pack", [("items", "Seq(@Item)"), ("last", "@Item")])])]),
+         ("main.firth", [("Item..!", [("pack", [("mine", "Bool")])])])] "a type of the name of one that is only held"
+  | .error reports => fail s!"a type of the name of one that is only held was refused: {repr reports}"
+  refused [("main.firth", apart.2.replace "true Item.pack" "dup Batch.last"), a, closed]
+    ("main.firth", "firth.type.declared-effect-mismatch", "(forall ρ; ρ b:Batch -- ρ b:Batch i:Item)") "Item@a.firth"
   -- An alias does not reach a type that its file keeps to itself.
   let hidden := ("a.firth", "export mk;\nvocab inv { record Item { qty:Int } }\n: mk (forall ρ; ρ -- ρ i:inv.Item) 1 inv.Item.pack ;\n")
   let aliased (rest : String) := ("main.firth", "import \"a.firth\";\nvocab mine { : w (forall ρ; ρ -- ρ) ; }\nuse mine as inv;\n" ++ rest)

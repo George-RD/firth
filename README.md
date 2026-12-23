@@ -128,14 +128,18 @@ eval README.
 
 ## Known gaps
 
-- No typed records or results yet (`todo.language-12-data-and-modules`).
-  Programs of several files work through `import` and `export`
+- Records and variants hold data only, not a quotation or the `World`. A proof
+  record cannot cover a word that names a declared type, and
+  `tools/loop/firth_run.py` does not read or print values of one; the `firth`
+  command does (`todo.first-class-data`, `todo.data-declarations-and-match`).
+- Programs of several files work through `import` and `export`
   (`dec.multi-file-imports`), and the standard library is
   imported by name (`import "std:decimal.firth";`), not loaded automatically.
 - Input and output use standard streams, arguments and whole files; there is no
   network. Source refinement annotations are rejected rather than checked.
 - Non-tail recursion deeper than 256 frames traps on the VM.
-- No package manager, general standard library or language server.
+- No package manager or language server. The standard library is small:
+  `docs/firth-agent-guide.md` section 2 lists all of it.
 - Goals S2 (sustained differential fuzzing), S3 (live patching), S4 (a
   self-hosted standard library), S6 (a third-party VM) and S7 (measured
   machine authorship against a mainstream-language baseline) are open.

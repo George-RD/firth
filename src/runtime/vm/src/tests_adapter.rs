@@ -37,7 +37,7 @@ fn adapter_code_of(code: &str) -> Vec<Instruction> {
     let mut instructions = Vec::new();
     for item in items {
         instructions
-            .push(adapter_instruction(item, &node_types(), "test").expect("test instruction"));
+            .push(adapter_instruction(item, &node_types(), "test", 0).expect("test instruction"));
     }
     instructions
 }
@@ -89,23 +89,30 @@ fn the_json_grammar_accepts_and_round_trips_what_it_does_accept() {
 }
 
 #[test]
-fn a_json_document_nested_past_the_bound_is_refused() {
-    let mut deep = String::new();
-    for _ in 0..(MAX_TRANSPORT_NESTING + 2) {
-        deep.push('[');
-    }
-    for _ in 0..(MAX_TRANSPORT_NESTING + 2) {
-        deep.push(']');
-    }
-    assert_eq!(parse_json(&deep), Err(JsonError::DepthLimit));
-    let mut bounded = String::new();
-    for _ in 0..(MAX_TRANSPORT_NESTING + 1) {
-        bounded.push('[');
-    }
-    for _ in 0..(MAX_TRANSPORT_NESTING + 1) {
-        bounded.push(']');
-    }
-    assert!(parse_json(&bounded).is_ok());
+fn a_document_nested_to_any_depth_takes_no_native_stack() {
+    on_stack_of(256, || {
+        const DEPTH: usize = 130_000;
+        let document = |end: &str| {
+            let (open, close) = (r#"[{"a":"#.repeat(DEPTH), "}]".repeat(DEPTH));
+            format!("{open}1{close}{end}")
+        };
+        let mut parsed = &parse_json(&document("")).expect("a document");
+        for _ in 0..DEPTH {
+            let Json::Array(items) = parsed else {
+                panic!("an array")
+            };
+            parsed = items[0].member("a").expect("a member");
+        }
+        assert_eq!(*parsed, Json::Int(1));
+        for end in ["]", "x"] {
+            assert_eq!(parse_json(&document(end)), Err(JsonError::Malformed));
+        }
+        // As deep as the size of a document allows, and never closed.
+        assert_eq!(
+            parse_json(&"[".repeat(MAX_BYTES)),
+            Err(JsonError::Malformed)
+        );
+    });
 }
 
 #[test]

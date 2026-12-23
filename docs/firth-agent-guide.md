@@ -80,26 +80,130 @@ transitive.
 
 A path that starts with `std:` names a file of the standard library, which comes
 with the toolchain: `import "std:decimal.firth";` works from any directory, with
-no option. These are its files; each says at the top what it is for, and each
-word has a comment.
+no option. These are all its types and words, with the row `ρ` left out of each
+effect. The comment above a word in its file says more. `std:core.firth` also
+exports four stack shuffles and an example, which no program needs:
+`core.identity`, `core.duplicate-int`, `core.discard-int`, `core.exchange-int`
+and `core.example`.
 
-| File | Words |
-| --- | --- |
-| `std:option.firth` | the type `Option T` (`some`, `none`), `option.or-else`, `map`, `and-then`, `or` |
-| `std:result.firth` | the type `Result T E` (`ok`, `error`), `result.or-else`, `map`, `map-error`, `and-then`, `to-option`, `from-option` |
-| `std:sequence.firth` | `seq.each`, `fold`, `try-fold`, `map`, `filter`, `find`, `any?`, `all?`, `range`, `take`, `skip`, `reverse`, `zip-with`, `sort` |
-| `std:text.firth` | `text.join`, `split`, `lines`, `words`, `trim`, `starts-with?`, `ends-with?`, `find`, `find-byte`, `has-byte?`, `byte-from`, `place-where`, `byte-or` |
-| `std:bytes.firth` | `bytes.tab`, `newline`, `carriage-return`, `between?`, `digit?`, `letter?`, `blank?`, `space?` |
-| `std:checked.firth` | `checked.add`, `sub`, `negate`, `mul`, `quotient`, `remainder`: an `Option Int`, with `none` where a primitive would trap |
-| `std:decimal.firth` | `decimal.show ( n:Int -- t:Text )`, `decimal.parse ( t:Text -- number:Result Int DecimalError )`, the type `DecimalError` (`malformed`, `too-large`) |
-| `std:map.firth` | the type `Map K V` (`Map.empty`), `map.get`, `put`, `remove`, `entries`, and `get-by`, `put-by`, `remove-by` for keys other than `Text` |
-| `std:core.firth` | `core.min-int`, `core.max-int` |
+```text
+\ ---- std:option.firth
+variant Option T { some:T none }
+option.or-else ( o:Option T other:T -- x:T )   \ the value, or other
+option.map ( o:Option T f:[ x:T -- y:U ] -- p:Option U )
+option.and-then ( o:Option T f:[ x:T -- p:Option U ] -- p:Option U )
+option.or ( o:Option T p:Option T -- q:Option T )   \ the first that holds a value
+
+\ ---- std:result.firth
+variant Result T E { ok:T error:E }
+result.or-else ( r:Result T E other:T -- x:T )   \ the value, or other
+result.map ( r:Result T E f:[ x:T -- y:U ] -- s:Result U E )
+result.map-error ( r:Result T E f:[ e:E -- g:F ] -- s:Result T F )
+result.and-then ( r:Result T E f:[ x:T -- s:Result U E ] -- s:Result U E )
+result.to-option ( r:Result T E -- o:Option T )
+result.from-option ( o:Option T e:E -- r:Result T E )   \ e when there is no value
+
+\ ---- std:sequence.firth
+seq.each ( xs:Seq T f:[ x:T -- ] -- )
+seq.fold ( xs:Seq T acc:U f:[ acc:U x:T -- acc:U ] -- acc:U )
+seq.try-fold ( xs:Seq T acc:U f:[ acc:U x:T place:Int -- r:Result U E ] -- r:Result U E )   \ ends at the first error
+seq.map ( xs:Seq T f:[ x:T -- y:U ] -- ys:Seq U )
+seq.filter ( xs:Seq T keep:[ x:T -- r:Bool ] -- ys:Seq T )
+seq.find ( xs:Seq T wanted:[ x:T -- r:Bool ] -- o:Option T )
+seq.any? ( xs:Seq T test:[ x:T -- r:Bool ] -- r:Bool )
+seq.all? ( xs:Seq T test:[ x:T -- r:Bool ] -- r:Bool )
+seq.range ( start:Int stop:Int -- ns:Seq Int )   \ without stop
+seq.take ( xs:Seq T n:Int -- ys:Seq T )   \ the first n, or all
+seq.skip ( xs:Seq T n:Int -- ys:Seq T )   \ without the first n
+seq.reverse ( xs:Seq T -- ys:Seq T )
+seq.zip-with ( xs:Seq T ys:Seq U f:[ x:T y:U -- z:V ] -- zs:Seq V )   \ as far as the shorter goes
+seq.sort ( xs:Seq T before:[ a:T b:T -- r:Bool ] -- ys:Seq T )   \ stable; before says whether a must come before b
+
+\ ---- std:text.firth
+text.join ( parts:Seq Text separator:Text -- t:Text )
+text.split ( t:Text separator:Int -- parts:Seq Text )   \ at each byte separator
+text.lines ( t:Text -- lines:Seq Text )   \ without the newlines
+text.words ( t:Text -- words:Seq Text )   \ split at white space, none empty
+text.trim ( t:Text -- t:Text )
+text.starts-with? ( t:Text start:Text -- r:Bool )
+text.ends-with? ( t:Text end:Text -- r:Bool )
+text.holds-at? ( t:Text wanted:Text i:Int -- r:Bool )   \ whether t has wanted at place i
+text.find ( t:Text wanted:Text -- place:Option Int )
+text.find-byte ( t:Text b:Int -- place:Option Int )
+text.has-byte? ( t:Text b:Int -- r:Bool )
+text.byte-from ( t:Text b:Int i:Int -- i:Int )   \ the first b from i on, or the length
+text.place-where ( t:Text i:Int wanted:[ b:Int -- r:Bool ] -- i:Int )   \ the first such byte from i on, or the length
+text.byte-or ( t:Text i:Int other:Int -- b:Int )   \ the byte at i, or other outside t
+text.repeat ( t:Text n:Int -- all:Text )
+text.pad-left ( t:Text width:Int -- t:Text )   \ spaces before, up to width bytes
+text.pad-right ( t:Text width:Int -- t:Text )   \ spaces after
+text.lower ( t:Text -- t:Text )   \ ASCII letters only
+text.upper ( t:Text -- t:Text )   \ ASCII letters only
+
+\ ---- std:bytes.firth
+bytes.tab ( -- b:Int )
+bytes.newline ( -- b:Int )
+bytes.carriage-return ( -- b:Int )
+bytes.between? ( b:Int low:Int high:Int -- r:Bool )   \ both ends included
+bytes.digit? ( b:Int -- r:Bool )
+bytes.letter? ( b:Int -- r:Bool )
+bytes.blank? ( b:Int -- r:Bool )   \ space, tab, carriage return
+bytes.space? ( b:Int -- r:Bool )   \ those and newline
+
+\ ---- std:checked.firth
+\ none when the exact result does not fit an Int
+checked.add ( a:Int b:Int -- sum:Option Int )
+checked.sub ( a:Int b:Int -- difference:Option Int )
+checked.negate ( a:Int -- negated:Option Int )
+checked.mul ( a:Int b:Int -- product:Option Int )
+checked.quotient ( a:Int b:Int -- quotient:Option Int )   \ rounds towards zero; none for a divisor of 0
+checked.remainder ( a:Int b:Int -- remainder:Option Int )   \ the sign of a; none for a divisor of 0
+
+\ ---- std:decimal.firth
+variant DecimalError { malformed too-large }
+decimal.show ( n:Int -- t:Text )
+decimal.parse ( t:Text -- number:Result Int DecimalError )   \ optional -, then digits; leading zeros allowed
+
+\ ---- std:map.firth
+record Entry K V { key:K value:V }     \ and the type Map K V; Map.empty is an empty map
+map.get ( m:Map Text V key:Text -- value:Option V )
+map.has? ( m:Map Text V key:Text -- r:Bool )
+map.put ( m:Map Text V key:Text value:V -- m:Map Text V )   \ adds or replaces
+map.update ( m:Map Text V key:Text absent:V change:[ v:V -- v:V ] -- m:Map Text V )   \ changes the value, or absent for a new key
+map.remove ( m:Map Text V key:Text -- m:Map Text V )
+map.get-by ( m:Map K V key:K before:[ a:K b:K -- r:Bool ] -- value:Option V )   \ the -by words are for keys of any type
+map.put-by ( m:Map K V key:K value:V before:[ a:K b:K -- r:Bool ] -- m:Map K V )
+map.update-by ( m:Map K V key:K absent:V change:[ v:V -- v:V ] before:[ a:K b:K -- r:Bool ] -- m:Map K V )
+map.remove-by ( m:Map K V key:K before:[ a:K b:K -- r:Bool ] -- m:Map K V )
+map.size ( m:Map K V -- n:Int )
+map.fold ( m:Map K V acc:U f:[ acc:U key:K value:V -- acc:U ] -- acc:U )   \ in the order of the keys
+map.entries ( m:Map K V -- entries:Seq (Entry K V) )   \ in the order of the keys
+map.from-entries ( entries:Seq (Entry Text V) -- m:Map Text V )   \ the later of two with one key counts
+
+\ ---- std:core.firth
+core.min-int ( first:Int second:Int -- smaller:Int )
+core.max-int ( first:Int second:Int -- larger:Int )
+```
 
 What a word works on comes first and a quotation last:
 `prices 0 [ prim + ] seq.fold`, `names [ prim text.lt ] seq.sort`. A file that
-names `Option` imports `std:option.firth` itself. No file of yours can define a
-word with the same full name as one in a library file that the program uses. A
-wrong name after `std:` is reported with the files there are.
+names `Option` imports `std:option.firth` itself. A wrong name after `std:` is
+reported with the files there are.
+
+This counts the words of a text. `map.update` is also the way to collect values
+in a sequence for each key: after a `map.get` the map still holds the sequence,
+so a push on it copies all of it.
+
+```text
+import "std:map.firth";
+import "std:sequence.firth";
+import "std:text.firth";
+
+: count-words
+  (forall ρ; ρ t:Text -- ρ counts:Map Text Int)
+  text.words Map.empty
+  [ locals { counts word } { counts word 0 [ 1 prim + ] map.update } ] seq.fold;
+```
 
 ```text
 \ lib/math.firth
@@ -111,12 +215,27 @@ import "lib/math.firth";
 : main ( -- r:Int^many ) 21 twice;
 ```
 
-An imported word keeps its own canonical name, with no file prefix, and the
-whole program is one dictionary. Two files that define the same name are
-refused (`firth.name.duplicate-canonical`), even if neither exports it. So wrap
-a library's helper words in a `vocab` (export `util.helper`, then `use util;`),
-or keep top-level names distinct. Calling an unexported word gives
-`firth.name.not-exported`.
+An imported word keeps its own canonical name, with no file prefix. A name that
+a file does not export is private to it: calling it from another file gives
+`firth.name.not-exported`, and any other file may use the same name for a word
+or type of its own. Two things are refused (`firth.name.duplicate-canonical`):
+two files of one program that export the same name, and a file that defines a
+name it also gets from a file it imports. So export only what others need, and
+put a library's exported words in a `vocab` (export `util.twice`, then
+`use util;`) so that they stay distinct.
+
+A message names another file's private word or type with its file, as in
+`Pair@std:text.firth`. That is not a name to write in a program. The entry of a
+run or a case is written as in its source, private or not, when it is a word of
+the file that is run. `check --json` names words in the same way, as in
+`helper@lib/math.firth`. The answers of `firthElaborate` and `firthCompile`,
+traces, images and Lean exports have the kernel's name, in which a private name
+of a file that exports something or is imported carries its file, as in
+`helper..lib!math`. So giving a program its first `export` changes the kernel
+names of its private words, but not how anyone writes them. The path in such a
+name is from the source root, so under another `--root` the private words of the
+same file have other kernel names, and a proof about them does not carry over
+(files of the standard library do not have this limit).
 
 Files load once each, imports first, the root last; cycles are refused. Each
 file is checked on its own. An error in an imported file is reported with that
@@ -231,9 +350,10 @@ after the `]`:
   declares it as an input: `1 q call 2 q call` is refused.
 - `^linear` on an input quotation means that the body uses it exactly once on
   every path. Such a word takes any quotation, one that captured a linear
-  value included. An `if` branch cannot capture it as a local: keep it on the
-  stack under the condition, and use it in both branches. It cannot be an
-  output.
+  value included. In `[ ... ] [ ... ] if` use it in both branches, or in
+  neither and after the `if`; one that a single branch uses is refused with
+  `firth.linearity.branch-usage`. Two of them have to be left in the same order
+  by both branches. It cannot be an output.
 
 A word can be written once for many types. Bind type variables after the row:
 each is one capital letter, with digits after it if you like (`T`, `U1`), and
@@ -305,7 +425,8 @@ A quotation is written with brackets. It is code, not a list:
 A closed quotation containing only `many` values is `many`. A quotation that
 captures a linear value is `linear`, and cannot be copied or dropped. `if`
 requires both branches to have the same effect and to be `many`, because the
-unchosen branch may be discarded. `compose` preserves a linear ownership
+unchosen branch may be discarded. Branches written at the `if` capture nothing:
+they find the locals on the stack. `compose` preserves a linear ownership
 footprint instead of weakening it.
 
 Named locals are pure sugar. They do not create variables or an environment.
@@ -346,9 +467,10 @@ xs ys prim seq.concat \ Seq T Seq T -- Seq T
 a b prim =            \ T T -- Bool              (any type of data)
 ```
 
-An index out of range is a `primitive-fault`. The literal `{ 1 2 }` holds only
-integers or Booleans, so make any other sequence with `prim seq.empty` and
-`prim seq.push`. `prim seq.empty` needs its type from what it is pushed with,
+An index out of range is a `primitive-fault`. A literal holds literals of one
+type: `{ 1 2 }`, `{ "a" "b" }`, `{ { 1 2 } { } }`. Make a sequence of any other
+values, records and variants among them, with `prim seq.empty` and
+`prim seq.push`; `{ }` alone is refused. `prim seq.empty` needs its type from what it is pushed with,
 passed to or returned as; when nothing says it, the report is
 `firth.type.undetermined-type-argument`.
 
@@ -385,18 +507,24 @@ record Two { left:Expr right:Expr }
 | `Line.unpack` | a `Line`, and leaves the fields in order |
 | `Line.item` | a `Line`, and leaves the field |
 | `Line.set-item` | a `Line` and a new value, and leaves the changed `Line` |
+| `Line.update-item` | a `Line` and a quotation from the old value to the new, and leaves the changed `Line` |
 | `Option.some`, `Option.none` | the payload if the case has one, and leaves the variant |
 | `Option.is-some` | an `Option T`, and leaves a `Bool` |
 
 - Each of these takes its record or variant off the stack. Name it with
-  `locals`, or `dup` it, to use it again: `l l Line.quantity 1 prim +
-  Line.set-quantity`.
+  `locals`, or `dup` it, to use it again: `l Line.quantity l Line.item`.
+- Change a field from its old value with `update-`: `l [ 1 prim + ]
+  Line.update-quantity`, or `o [ x prim seq.push ] Order.update-lines` for a
+  local `x`. The record does not hold the field meanwhile, so the push is made
+  in place; `o o Order.lines x prim seq.push Order.set-lines` copies the whole
+  sequence at every push. In a record inside a record, nest them:
+  `[ [ 1 prim + ] Item.update-id ] Shelf.update-item`.
 - A type's name starts with a capital letter, and a type parameter is one
   capital letter. An argument follows with a space: `o:Option Int`,
-  `r:Result (Seq Int) Text`. There are no built-in `Option` or `Result`:
-  declare them, or import a file that exports them, as
-  `examples/programs/options.firth` does (`export Option;` offers the type with
-  its words).
+  `r:Result (Seq Int) Text`. `Option` and `Result` are types of the standard
+  library: import `std:option.firth` and `std:result.firth`. A file that declares
+  its own, as the example above does, cannot import the library's too, and its
+  own is another type than the one that words such as `text.find` leave.
 - A value of a declared type is one stack slot. It can be a field, an element or
   a payload, and a type may hold itself (`Expr`).
 - `V match { ... }` takes the value on top of the stack. It has one arm for each
@@ -408,7 +536,7 @@ record Two { left:Expr right:Expr }
   `{"item": "pen", "quantity": 3}`, and a variant as an object of its case,
   `{"some": {"value": 7}}` or `{"none": {}}`.
 
-`examples/programs/` has more: `orders.firth`, `expression.firth`,
+`examples/programs/` has more: `updates.firth`, `orders.firth`, `expression.firth`,
 `trees.firth`, `sheet.firth` and `results.firth`.
 
 ## 5. Refinements and proof obligations
@@ -657,12 +785,30 @@ all of it if there is none. A last line without a `\n` is still a line, with
 `true`. The flag is `false` only when no input was left, and the text is then
 empty.
 
+`io.write-file` replaces a file that is there and keeps its permissions, group
+and owner, and on Linux its POSIX access control list. Where one of these cannot
+be kept, others can do less with the file afterwards, and the flag is still
+`true`. The lists of macOS, NFSv4 and SMB are not kept, so somebody whom such a
+list kept out may be able to use the new file.
+
 **Keep the `World` on the stack and do not name it.** Bind the values above it
 with `locals`, and the primitives find it below. A local that holds the
-`World` can be used only once, and not inside an `if` branch, which must be
-`many`. A branch may use a `World` that is on the stack below the condition,
-as both do here. Both branches start with the same values (the `World` and
-the text), so the second one drops the empty text.
+`World` can be used only once: once in each branch of an `if`, as in
+`examples/io/greet.firth`, or outside them. A branch may also use a `World`
+that is on the stack below the condition, as both do here. Both branches start
+with the same values (the `World` and the text), so the second one drops the
+empty text.
+
+**`dip` reaches the `World` under a value.** Here the second `prim io.arg` runs
+below the first argument, which comes back on top:
+
+```text
+: main
+  (w:World^linear -- w:World^linear status:Int)
+  0 prim io.arg drop [ 1 prim io.arg drop ] dip locals { second first }
+  { first " then " prim text.concat second prim text.concat "\n" prim text.concat
+    prim io.write-out 0 };
+```
 
 A word can take a quotation that uses the `World`, when the quotation's type
 has it as an input and an output: `f:[ w:World^linear line:Text -- w:World^linear ]`
@@ -676,9 +822,9 @@ behaves as the reference interpreter does covers a run that holds the `World`,
 unless the run goes past the target's 256-frame call depth or quotes the
 `World`: a `World` named as a local and used inside a
 quotation run by `call` or `dip`, or an explicit `quote`
-(`todo.compiler-linear-captures`). An `if` branch, and so the body of a
-recursive loop, takes the `World` from the stack and is covered, unless the
-branch itself quotes it.
+(`todo.compiler-linear-captures`). A branch written at its `if`, and so the
+body of a recursive loop, captures nothing and is covered, unless the branch
+itself quotes the `World`.
 
 `firth run` gives a program its real standard input, output, arguments and
 files, and `firth test` gives it scripted ones (`docs/getting-started.md`,

@@ -1,6 +1,6 @@
 ---
 node: firth.toolchain.elaborator
-status: open
+status: done
 created: 2026-12-22
 ---
 
@@ -28,6 +28,14 @@ is part of a library's interface: adding one to a file of `stdlib/` can break a
 program that was correct, and it does so for files that the program imports only
 through others. `calc` could not keep its own `checked` words once
 `std:decimal.firth` used the library's.
+
+## State
+
+Done by `dec.private-names`, which says how a private word is named from
+outside. The example checks. `privateNames` in
+`src/compiler/FirthImportsTest.lean` has a case in which each file calls its own
+word, and planted joins that are refused, one of which leaves private names as
+they are.
 
 ## Acceptance criteria
 

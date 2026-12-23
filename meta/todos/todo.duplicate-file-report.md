@@ -26,4 +26,5 @@ is the wrong thing to do for a copy.
 ## Traceability
 
 Found while moving `calc` onto the standard library (`todo.standard-library`).
-`todo.private-names-clash` makes this rarer: private words no longer count.
+Since `dec.private-names` only exported words clash, so there are fewer errors,
+one for each exported word that the two share.

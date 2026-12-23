@@ -60,8 +60,9 @@ A recursive call followed by more work still nests and traps past 256 frames.
 
 `locals { a b } { ... }` names the top values. Inside the block a name can be
 used any number of times, inside `if` branches, and inside quotations (the
-value is captured when the quotation is built). `locals.firth` has factorial,
-Fibonacci and an allocation step written this way. A `locals` block nested
+value is captured when the quotation is built; the two quotation literals
+written just before an `if` run where they are written and capture nothing).
+`locals.firth` has factorial, Fibonacci and an allocation step written this way. A `locals` block nested
 inside a quotation can use the outer block's names too.
 
 A block takes its values off the stack: in `locals { a } { swap }` the
@@ -176,7 +177,9 @@ copies or drops the value (`refused/generic-copies-world.firth`).
 
 A quotation declared `^linear` is used exactly once by the word that takes it
 (`apply`). It may be any quotation, one that captured a value that must be
-used exactly once included.
+used exactly once included. Exactly once means on every path: in both branches
+of an `if` and every arm of a `match`, or in none of them
+(`linear-locals.firth`, `refused/linear-one-branch.firth`).
 
 ## Sequences
 
@@ -204,8 +207,9 @@ xs ys prim seq.concat      \ Seq T Seq T -- Seq T
 `primitive-fault` on both hosts; `at` never returns a default and `set`
 never grows the sequence. A case with `expect_trap` checks that: both hosts
 must stop with that trap at the same stack and kernel cost. `{ }` is refused
-because it has no element type; write `prim seq.empty`. A sequence of texts,
-records or sequences has no literal: push its elements. On the command
+because it has no element type; write `prim seq.empty`. A literal holds literals
+of one type, as in `{ "red" "green" }` and `{ { 1 2 } { } }`; push the elements
+of any other sequence. On the command
 line and in `cases.json` a sequence is a JSON array, and `[]` takes its type
 from the word's signature:
 
@@ -221,6 +225,7 @@ python3 tools/loop/firth_run.py run examples/programs/sequences.firth --entry su
 | --- | --- |
 | `options.firth` | `Option T`, `Result T E` and generic words on them, exported to other files |
 | `results.firth` | those types at several arguments, and a record with a type parameter |
+| `updates.firth` | `R.update-f`: a field changed by a quotation, in a record inside a record too |
 | `orders.firth` | a sequence of records that each hold a sequence of records |
 | `sheet.firth` | a sequence of a variant whose payload can be a sequence |
 | `expression.firth` | an expression tree evaluated by a recursive word, with errors |
@@ -228,8 +233,8 @@ python3 tools/loop/firth_run.py run examples/programs/sequences.firth --entry su
 | `data-quotations.firth` | quotations that copy, drop, move and hold such values |
 
 `cases.json` has the cases whose values are numbers, Booleans, texts and
-sequences. `data.cases.json` has those that take or leave a record or a variant,
-written by field and case name, which `firth test` reads and the Python host
+sequences, with none but these on the stack at an expected fault.
+`data.cases.json` has those with a record or a variant there, written by field and case name, which `firth test` reads and the Python host
 does not. `data-planted.cases.json` expects wrong results, and `firth test` has
 to fail each.
 

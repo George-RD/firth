@@ -254,13 +254,8 @@ private def pushTyped (walk : Walk) (values : List (String × Option AType)) : W
   { walk with stack := values.reverse.map (fun (label, type) => { label, type }) ++ walk.stack }
 
 /-- The type of a literal. -/
-def literalType : Firth.Elaborator.Literal → Option AType
-  | .integer _ => some .int
-  | .boolean _ => some .bool
-  | .string _ => some .text
-  | .character _ => some .int
-  | .integers _ => some (.seq .int)
-  | .booleans _ => some (.seq .bool)
+def literalType (literal : Firth.Elaborator.Literal) : Option AType :=
+  (dataLiteral literal).map fun value => dataAType value.dataType
 
 /-- A label for each result of an operation. One of several is told apart by
 its name, or by its type where the operation gives it none: no primitive
@@ -356,6 +351,7 @@ private def called (context : Context) (walk : Walk) (operation : String) (input
   { operation, inputs, span
     values := if taken.length == count then taken.map (·.label) else []
     types := taken.map (·.type)
+    valuesStart := (taken.mapM fun (entry : Entry) => entry.origin.map (·.1)).bind (·.min?)
     missing := count - taken.length
     present := if taken.length == count then [] else taken.map (·.label)
     locals := walk.locals

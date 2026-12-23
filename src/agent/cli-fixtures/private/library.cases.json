@@ -1,0 +1,7 @@
+{"schema": "firth.cases.v1",
+ "source": "library.firth",
+ "cases": [
+   {"entry": "scale", "stack": [5], "expect": [15]},
+   {"entry": "triple", "stack": [5], "expect": [15]},
+   {"world": {}, "expect_world": {"status": 6}}
+ ]}

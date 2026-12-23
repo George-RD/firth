@@ -55,7 +55,9 @@ frames). For `sum` in `examples/programs/sequences.firth` over the numbers
 97,255,640 bytes, over `firth`'s 64 MiB output limit, so that run cannot be a
 `firth test` case; the production executor's answer for it, which `firth
 run` now uses, is 527 bytes (measured 16 December 2026, release
-`firth-vm`). This bounds `firth test` until the conformance trace stops
+`firth-vm`). On 23 December 2026 that run takes 34,013 steps
+(`dec.if-in-place`) and passes `firth test`, and the same sum over 3,000
+numbers does not. This bounds `firth test` until the conformance trace stops
 repeating the stack (or `firth test` stops needing it), which is VM work.
 
 To close: a reference answer's size is linear in the run's length, not in

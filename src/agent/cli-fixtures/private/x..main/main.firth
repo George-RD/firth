@@ -1,0 +1,4 @@
+\ The directory is named as the mark of this file is, and is no name.
+export one;
+: one ( -- n:Int ) 1;
+: big ( -- n:Int ) 9223372036854775808;

@@ -724,8 +724,9 @@ strings of 20 letters): `(a|b|c)*` three times then `.*` three times,
 against strings of `a` or of `a`, `b` and `c`, ends with the VM's
 `fuel-exhausted` trap after 1,000,000 steps, while `a*` fifteen times
 finishes in up to 395,604 (`measure.py --drafted`, recorded in
-`drafted.tsv`; `test_harder.py` checks the record and runs one of the
-traps again). The bounds were cut to 20 tokens and 8 strings of 12 letters
+`drafted.tsv`; `test_harder.py` checks the record). Those are the figures of
+the compiler of that day ("Steps since `dec.if-in-place`" below has today's).
+The bounds were cut to 20 tokens and 8 strings of 12 letters
 and the reference rewritten as a position automaton with sets held as bits
 in one `Int` (Firth has no bitwise operations, so it ORs through a
 literal table). The first version is kept, with its measurement, in
@@ -743,6 +744,34 @@ pieces on a draughts board, string lengths that add up to the letters, a
 result for every game, events in day order) with a planted bad input for
 each kind, and a Python mutant per task and a Firth `sokoban` mutant that
 the hidden tests fail.
+
+#### Steps since `dec.if-in-place`
+
+Every step figure in this file is of the compiler of its date. On 23 December
+2026 the branches of an `if` stopped building closures, and the same sources
+take fewer steps. What was measured again is in
+`runs/2026-12-23-steps-if-in-place/`, whose `compiler.txt` names the compiler:
+
+- The costliest inputs of the scored and the candidate sets (`costliest.py`,
+  636 runs, all agreeing with the meaning, none dearer than before). Each
+  task's last hidden test is still its costliest candidate. The scored set
+  takes at most 116,622 steps (`checkers`) and the candidate set at most
+  95,902 (`huffman`).
+- The `Seq Bool` version of `regex` at the scored bounds, on the same 41
+  inputs: at most 313,295 steps, where it took 816,497.
+- The same version on the inputs within the drafted bounds. All four finish
+  now and agree with the meaning: `a*` fifteen times in up to 142,100, and
+  `(a|b|c)*` three times then `.*` three times in up to 943,126, which is
+  94 per cent of the budget. One alternation of the letters `a` to `m`,
+  starred, then `.*` (30 tokens) still runs out against both kinds of string,
+  and `test_harder.py` runs it again.
+
+So the reason for the cut holds: at the drafted bounds a correct answer
+written that way can run out of steps. It no longer does so on the inputs that
+led to the cut. The scored bounds have not changed. On the hidden tests of the
+calibration pools, `test_harder.py` prints a most of 48,034 steps
+(`edit-cost`) for the first, 36,610 (`order-book`) for the second and 132,274
+(`stacker`) for the third.
 
 One rule cannot be seen in any result: `warehouse` takes stock from lots
 with equal expiry in order of arrival, but such lots are always thrown

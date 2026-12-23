@@ -1,0 +1,8 @@
+\ `low` and `helper` are also words of other files that this one cannot see.
+import "mid.firth";
+record Inner { b:Bool }
+: low ( -- n:Int ) 100;
+: helper (forall ρ; ρ -- ρ n:Int) 1;
+: both ( -- n:Int ) low mid prim + helper prim +;
+: inside ( i:Inner -- b:Bool ) Inner.b;
+: marked ( -- m:Mark ) 3 mark;
