@@ -27,8 +27,9 @@ and refuses the whole run unless, for every contract:
   refused;
 * `gamma` is `int64Gamma`, `costs` is a `CostTable`, the
   contract is a `WordContract`, and the export and word exist;
-* Lean's definitional equality (`isDefEq`) says the theorem's statement is that
-  statement. A statement with an extra hypothesis, a disjunction, another
+* the kernel's definitional equality, and the elaborator's, say the theorem's
+  statement is that statement, and the kernel's that the printed fields are the
+  contract's. A statement with an extra hypothesis, a disjunction, another
   registry or another dictionary is a different proposition and is refused.
 
 A contract may also name a target theorem (`target_theorem`, `target_module`),
@@ -58,9 +59,13 @@ they rest on. The contract's arguments, precondition, stacks and bounds are prin
 the record, so a reader sees every assumption. The record's evidence id is the
 SHA-256 of its canonical text.
 
-The kernel check itself is `lake build`, which elaborates every proof module
-from source and has the Lean kernel check each declaration. This audit reads
-the environment that build produced.
+This audit reads the environment that `lake build` produced from source, and
+does not check proofs itself. A build has the Lean kernel check a declaration
+unless something in the source tells it not to. That none did is what
+`firthAxiomAudit` establishes, by sending the declarations of every module under
+`src` to the kernel again (its header says what each kind is held to, and what it
+does not hold). `tools/loop/check_zero_admit.py` runs it, and CI runs
+both, so a record is evidence only where that check passes too.
 
 Every exported word is then reported as `contract_verified`, naming the
 theorems that cover it, or `type_checked` when none does. `--status` audits
@@ -381,16 +386,30 @@ def statementDigest (env : Environment) (statement : Expr) : Option String :=
 
 /-- Runs `x` against `env`, under a heartbeat limit. -/
 def runMeta (env : Environment) (x : MetaM α) : IO (Except String α) := do
-  let options : Options := Options.setBool {} `pp.fieldNotation false
+  -- Lean prints what it takes for a proof as `⋯`, and decides that with
+  -- `c._sunfold` too (`kernelSame`), so it must print those as well.
+  let options : Options := Options.setBool {} `pp.fieldNotation false |>.setBool `pp.proofs true
   let context : Core.Context :=
     { fileName := "<proof records>", fileMap := default, maxHeartbeats := 2000000, options }
   try
     pure (Except.ok (← (x.run' {} {}).toIO' context { env }))
   catch error => pure (Except.error (toString error))
 
+/-- Whether the kernel takes `a` and `b` to be the same. The elaborator's answer
+(`Meta.isDefEq`, `whnf`) is not evidence: it unfolds a constant `c` through
+`c._sunfold`, which any module can declare to say something else. So whatever
+decides what is recorded asks the kernel. -/
+private def kernelSame (a b : Expr) : MetaM Bool := do
+  ofExceptKernelException (Kernel.isDefEq (← getEnv) (← getLCtx) a b)
+
+/-- Whether a theorem's type states `expected`, which has to be well typed. -/
+private def states (theoremType expected : Expr) : MetaM Bool := do
+  discard <| ofExceptKernelException (Kernel.check (← getEnv) (← getLCtx) expected)
+  withTransparency .default (isDefEq theoremType expected) <&&> kernelSame theoremType expected
+
 private def constOfType (name : Name) (type : Name) (what : String) : MetaM Expr := do
   let some info := (← getEnv).find? name | throwError "{what} {name}: no such definition"
-  unless ← isDefEq info.type (mkConst type) do
+  unless ← kernelSame info.type (mkConst type) do
     throwError "{what} {name}: not a {type}"
   pure (mkConst name)
 
@@ -412,17 +431,22 @@ def statementOf (contract : Contract) (theoremType : Expr) : MetaM (Expr × Stat
     ``Firth.Interpreter.Program "body"
   let expected := mkAppN (mkConst ``Firth.Logic.WordContract.Holds)
     #[wordContract, gamma, dictionary, costs, body]
-  unless ← withTransparency .default (isDefEq theoremType expected) do
+  unless ← states theoremType expected do
     throwError "its statement is not {← ppExpr expected}"
   -- The fields as written in the contract's definition.
-  let some value ← unfoldDefinition? wordContract
+  let some value := (← getEnv).find? contract.contract |>.bind (·.value?)
     | throwError "contract {contract.contract}: cannot unfold its definition"
   let value ← whnfCore value
   unless value.isAppOfArity ``Firth.Logic.WordContract.mk 7 do
     throwError "contract {contract.contract}: not a structure instance"
+  unless ← kernelSame value wordContract do
+    throwError "contract {contract.contract}: its fields are not those the kernel sees"
   let fields ← value.getAppArgs.toList.take 6 |>.mapM pp
   let [args, pre, input, output, steps, cost] := fields
     | throwError "contract {contract.contract}: unexpected fields"
+  -- Lean also cuts a deep term short, so a reader would not see all of it.
+  if fields.any (·.contains '⋯') then
+    throwError "contract {contract.contract}: a field is too deep to print whole, so name a part of it"
   let statement : Statement := { args, pre, input, output, steps, cost }
   pure (expected, statement)
 
@@ -436,8 +460,7 @@ def targetStatementOf (contract : Contract) (theoremType : Expr) : MetaM Expr :=
     #[mkConst contract.contract,
       mkApp (mkConst ``Firth.Compiler.ContractTarget.exportPrograms) (mkConst (Name.str base "words")),
       toExpr contract.word]
-  check expected
-  unless ← withTransparency .default (isDefEq theoremType expected) do
+  unless ← states theoremType expected do
     throwError "its target statement is not {← ppExpr expected}"
   pure expected
 

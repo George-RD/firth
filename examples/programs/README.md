@@ -24,7 +24,7 @@ a b prim <    \ Int Int -- Bool   (a less than b)
 a b prim <=   \ Int Int -- Bool   (a at most b: 3 3 prim <= gives true)
 a b prim >    \ Int Int -- Bool   (a greater than b)
 a b prim >=   \ Int Int -- Bool   (a at least b)
-a b prim =    \ Int Int -- Bool
+a b prim =    \ T T -- Bool     (two values of any one type of data)
 p q prim and  \ Bool Bool -- Bool
 p q prim or   \ Bool Bool -- Bool
 p prim not    \ Bool -- Bool
@@ -60,8 +60,9 @@ A recursive call followed by more work still nests and traps past 256 frames.
 
 `locals { a b } { ... }` names the top values. Inside the block a name can be
 used any number of times, inside `if` branches, and inside quotations (the
-value is captured when the quotation is built). `locals.firth` has factorial,
-Fibonacci and an allocation step written this way. A `locals` block nested
+value is captured when the quotation is built; the two quotation literals
+written just before an `if` run where they are written and capture nothing).
+`locals.firth` has factorial, Fibonacci and an allocation step written this way. A `locals` block nested
 inside a quotation can use the outer block's names too.
 
 A block takes its values off the stack: in `locals { a } { swap }` the
@@ -166,8 +167,8 @@ values, and hand them to quotations and to other generic words. A primitive
 that takes an `Int` is refused (`refused/generic-uses-int.firth`), also in a
 word no other word calls.
 
-No primitive works on every sequence yet, so `fold` takes the ones for its
-element type as quotations: `[ prim seq-int.len ] [ prim seq-int.at ]`.
+`prim seq.len`, `prim seq.at` and the other `seq` primitives work on every
+sequence, and `prim =` on every type of data, so a generic word can use them.
 
 A program is compiled with one copy of the word for each choice of types it
 uses, named `exchange[Int,Text]`, so a call costs what it would cost had the
@@ -176,12 +177,15 @@ copies or drops the value (`refused/generic-copies-world.firth`).
 
 A quotation declared `^linear` is used exactly once by the word that takes it
 (`apply`). It may be any quotation, one that captured a value that must be
-used exactly once included.
+used exactly once included. Exactly once means on every path: in both branches
+of an `if` and every arm of a `match`, or in none of them
+(`linear-locals.firth`, `refused/linear-one-branch.firth`).
 
 ## Sequences
 
-`Seq Int` and `Seq Bool` hold any number of integers or Booleans. They are
-ordinary values: a sequence can be used any number of times, and `push` and
+`Seq T` holds any number of values of one type of data: `Seq Int`, `Seq Text`,
+`Seq (Seq Int)`, or a sequence of a record. It is an
+ordinary value: a sequence can be used any number of times, and `push` and
 `set` return a new one. `sequences.firth` sums, counts, builds a range and
 indexes. `sieve.firth` finds primes with a sieve of Eratosthenes that clears
 entries in place, and `sort.firth` sorts by insertion, swapping neighbours
@@ -189,25 +193,56 @@ with `set`.
 
 ```
 { 1 2 3 }                  \ -- Seq Int      (a literal; { true false } is a Seq Bool)
-prim seq-int.empty         \ -- Seq Int
-xs prim seq-int.len        \ Seq Int -- Int
-xs i prim seq-int.at       \ Seq Int Int -- Int
-xs x prim seq-int.push     \ Seq Int Int -- Seq Int
-xs i x prim seq-int.set    \ Seq Int Int Int -- Seq Int   (element i becomes x)
+prim seq.empty             \ -- Seq T        (the type comes from its use)
+xs prim seq.len            \ Seq T -- Int
+xs i prim seq.at           \ Seq T Int -- T
+xs x prim seq.push         \ Seq T T -- Seq T
+xs i x prim seq.set        \ Seq T Int T -- Seq T   (element i becomes x)
+xs s e prim seq.slice      \ Seq T Int Int -- Seq T (elements s up to but not including e)
+xs ys prim seq.concat      \ Seq T Seq T -- Seq T
 ```
 
-`seq-bool.empty`, `.len`, `.at`, `.push` and `.set` are the same for
-`Seq Bool`. A negative index, or one at or past the length, traps with
+`prim seq-int.empty`, `.len`, `.at`, `.push` and `.set` are the same for
+`Seq Int` alone, and so are the `seq-bool` ones for `Seq Bool`. A negative index, or one at or past the length, traps with
 `primitive-fault` on both hosts; `at` never returns a default and `set`
 never grows the sequence. A case with `expect_trap` checks that: both hosts
 must stop with that trap at the same stack and kernel cost. `{ }` is refused
-because it has no element type; write `prim seq-int.empty`. On the command
+because it has no element type; write `prim seq.empty`. A sequence of texts,
+records or sequences has no literal: push its elements. On the command
 line and in `cases.json` a sequence is a JSON array, and `[]` takes its type
 from the word's signature:
 
 ```sh
 python3 tools/loop/firth_run.py run examples/programs/sequences.firth --entry sum --stack '[[4, 5, 6]]'
 ```
+
+## Records, variants and `match`
+
+`docs/firth-agent-guide.md` section 4.2 says how to declare and use them.
+
+| Program | What it shows |
+| --- | --- |
+| `options.firth` | `Option T`, `Result T E` and generic words on them, exported to other files |
+| `results.firth` | those types at several arguments, and a record with a type parameter |
+| `orders.firth` | a sequence of records that each hold a sequence of records |
+| `sheet.firth` | a sequence of a variant whose payload can be a sequence |
+| `expression.firth` | an expression tree evaluated by a recursive word, with errors |
+| `trees.firth` | a binary tree of any type, sorting, and folders within folders |
+| `data-quotations.firth` | quotations that copy, drop, move and hold such values |
+
+`cases.json` has the cases whose values are numbers, Booleans, texts and
+sequences, with none but these on the stack at an expected fault.
+`data.cases.json` has those with a record or a variant there, written by field and case name, which `firth test` reads and the Python host
+does not. `data-planted.cases.json` expects wrong results, and `firth test` has
+to fail each.
+
+```sh
+firth test examples/programs/data.cases.json
+firth run examples/programs/results.firth --root examples/programs --entry divide --stack '[7, 0]'
+```
+
+`refused/match-missing-case.firth` and `refused/unknown-field.firth` are
+refused.
 
 ## Text
 

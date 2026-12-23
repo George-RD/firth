@@ -100,6 +100,7 @@ fn fast_corpus() -> Vec<ProductionCase> {
     ] {
         faults(key, vec![boolean(true), int(1)], "type-fault");
         faults(key, vec![int(1), boolean(true)], "type-fault");
+        faults(key, vec![boolean(true), boolean(true)], "type-fault");
         faults(key, vec![int(1)], "stack-fault");
     }
     for key in ["bool.and", "bool.or"] {
@@ -140,11 +141,14 @@ fn fast_corpus() -> Vec<ProductionCase> {
     ] {
         faults(key, vec![value, int(0)], "type-fault");
     }
+    faults("seq.at[Int]", vec![text(b"a"), int(0)], "type-fault");
     // Another declared type, and another case of the same one.
     faults("node.case[Tree]", vec![chain(&[1])], "type-fault");
     faults("node.case[Chain]", vec![leaf()], "type-fault");
     faults("node.case[Tree]", vec![int(0)], "type-fault");
+    faults("node.case[Tree]", vec![trees(vec![leaf()])], "type-fault");
     faults("node.get[Tree,1,0]", vec![chain(&[1])], "type-fault");
+    faults("node.get[Tree,1,0]", vec![seq_int(&[1])], "type-fault");
     faults("node.get[Chain,1,0]", vec![many(1, vec![])], "type-fault");
     faults("node.get[Tree,1,0]", vec![leaf()], "primitive-fault");
     faults(

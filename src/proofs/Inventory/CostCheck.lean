@@ -4,9 +4,9 @@ import proofs.Inventory.Allocate
 `allocate-batch`'s body under `int64Gamma`, the reference runner's registry,
 as the host runs the entry word. On an empty batch the
 cost is exactly `batchCost 0`, so the proved constant cannot be lowered. For
-larger batches the proved bound is not attained: one partial request costs 312
-against `batchCost 1 = 367`, and `examples/inventory/measure_cost.py` measures
-at most 340,907 at 64 requests against 341,701. -/
+larger batches the proved bound is not attained: one partial request costs 165
+against `batchCost 1 = 190`, and `examples/inventory/measure_cost.py` measures
+at most 268,519 at 64 requests against 268,633. -/
 
 namespace Firth.Proofs.Inventory.CostCheck
 open Firth.Interpreter
@@ -32,7 +32,7 @@ def run (program : Program) (stack : Stack) : Option (Stack × Nat) :=
 -- One request for 2 with 1 in stock under the partial policy: 1 allocated,
 -- reason partial (code 1), within the bound.
 #guard run «allocate-batch».body (batchIn 1 false [0, 0, 0, 1] [2] []) ==
-  some (batchOut 0 0 [1] [1] [], 312)
-#guard 312 ≤ batchCost 1
+  some (batchOut 0 0 [1] [1] [], 165)
+#guard 165 ≤ batchCost 1
 
 end Firth.Proofs.Inventory.CostCheck

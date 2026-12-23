@@ -268,11 +268,21 @@ leaves two values of one type. -/
 private def resultLabels (operation : String) (values : List (String × Option AType)) :
     List String :=
   match values with
-  | [_] => [s!"the result of {operation}"]
+  -- What an arm of a match starts with (`payloadWord`).
+  | [_] => if operation.endsWith "#value`" then
+      [s!"the payload of `{((operation.splitOn "#").headD "").splitOn "." |>.getLastD ""}`"]
+    else [s!"the result of {operation}"]
   | _ => values.map fun (name, type) => match name, type with
     | "", some type => s!"the {renderType type} output of {operation}"
     | "", none => s!"an output of {operation}"
     | _, _ => s!"the output `{name}` of {operation}"
+
+/-- What the `if` at `span` leaves: a match is `if`s by now, the first at the
+match and each other at one of its arms. -/
+private def resultOfIf (context : Context) (span : Span) : String :=
+  match context.words.findSome? fun word => word.matches_.find? fun info => info.span == span || info.arms.any (·.2 == span) with
+  | some info => s!"the result of `{info.type} match`"
+  | none => "the result of an `if`"
 
 private def ownValues (walk : Walk) : List String :=
   (walk.stack.takeWhile (·.own)).reverse.map (·.label)
@@ -346,6 +356,7 @@ private def called (context : Context) (walk : Walk) (operation : String) (input
   { operation, inputs, span
     values := if taken.length == count then taken.map (·.label) else []
     types := taken.map (·.type)
+    valuesStart := (taken.mapM fun (entry : Entry) => entry.origin.map (·.1)).bind (·.min?)
     missing := count - taken.length
     present := if taken.length == count then [] else taken.map (·.label)
     locals := walk.locals
@@ -400,7 +411,8 @@ mutual
             let chosen := (chosenBy taken (inputs.map (·.2))).1
             let result (type : AType) : Option AType :=
               if type.anyVariable fun | .var name => (chosen.lookup name).isNone | _ => false then none
-              else some (({ types := chosen } : Substitution).type type)
+              -- Nor has one that is too large to be used.
+              else some (({ types := chosen } : Substitution).type type) |>.filter (·.fits)
             .next (pushResults context walk s!"`{name}`" ((resultLabels s!"`{name}`" (outputs.map fun (label, type) => (label, result type))).zip (outputs.map fun (_, type) => result type)) taken span)
         | none => match context.external name with
           | some (inputs, outputs) =>
@@ -412,14 +424,20 @@ mutual
     | .primitive name span => match context.primitive name with
         | some (inputs, outputs) =>
             let operation := s!"`prim {name}`"
-            let described : List DeclaredValue := inputs.map fun type => { type }
+            -- At the types its values choose, where they do.
+            let chosen := (chosenBy (walk.stack.take inputs.length) inputs).1
+            let decided (type : AType) : AType := ({ types := chosen } : Substitution).type type
+            let result (type : AType) : Option AType :=
+              if type.anyVariable fun | .var name => (chosen.lookup name).isNone | _ => false then none
+              else some (decided type) |>.filter (·.fits)
+            let described : List DeclaredValue := inputs.map fun type => { type := decided type }
             if span.start.offset == context.target ||
                 (context.misfed && (misfedAt (walk.stack.take inputs.length) inputs ||
                   walk.stack.length < inputs.length)) then
               .called (called context walk operation described inputs.length span) else
             let (taken, after) := take walk operation described inputs.length (some span)
             let walk := noteMisread after taken inputs
-            .next (pushResults context walk operation ((resultLabels operation (outputs.map fun output => ("", some output))).zip (outputs.map some)) taken span)
+            .next (pushResults context walk operation ((resultLabels operation (outputs.map fun output => ("", result output))).zip (outputs.map result)) taken span)
         | none => .lost
     | .locals names body _ =>
         let (taken, inner) := take walk "`locals`" [] names.length
@@ -588,7 +606,7 @@ mutual
                                     -- Two results of an `if` look alike
                                     -- but may stand for different locals.
                                     stands := if onTrue.stands == onFalse.stands then onTrue.stands else none }
-                    else { label := "the result of an `if`", own := onTrue.own,
+                    else { label := resultOfIf context span, own := onTrue.own,
                            type := if onTrue.type == onFalse.type then onTrue.type else none
                            stands := if source onTrue == source onFalse then source onTrue else none }
                   -- A reach both paths still trust is trusted merged.
@@ -613,6 +631,8 @@ mutual
               | _, _ => .lost
         | _ => .lost
     | .atom _ _ => .lost
+    -- Written out as `if`s before a walk starts.
+    | .matchOn .. => .lost
 end
 
 /-- The account of the `if` starting at `context.target` in `word`, if the

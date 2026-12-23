@@ -204,8 +204,9 @@ def elaborate (loaded : Loaded) (requestId : String) : IO Json := do
       for key in ["checked_words", "erased_word_types", "kernel_programs"] do
         match (member response key).bind asArray? with
         | some (_ :: _) => pure ()
-        -- A library of generic words alone has no program to run.
-        | some [] => if (genericWords response).isEmpty then toolError s!"elaborate: {key} is empty"
+        -- A library of generic words or types alone has no program to run.
+        -- (A file that declares nothing is refused.)
+        | some [] => pure ()
         | _ => toolError s!"elaborate: {key} is empty"
       pure response
   | some (.str "failure") => pure response
@@ -432,8 +433,26 @@ def programType (elaboration : Json) (entry : String) : Except String ProgramTyp
   else if input == [worldItem] && output == [worldItem, base "Int"] then .ok .withStatus
   else .error s!"`{entry}` takes a World but is not a program, which has the type `( World^linear -- World^linear )` or, to return an exit status, `( World^linear -- World^linear Int )`"
 
+/-- How a program file starts (`target-spec.md`, "Program file"). No source
+does: a word that is neither a definition nor an `import` is refused. -/
+def programFileStart : String := "firth program "
+
+/-- A program file, as `firth build` writes it: two lines of text, the form's
+version and the entry's name in the image, and then the image. -/
+def programFile (entry : String) (image : ByteArray) : ByteArray :=
+  s!"{programFileStart}1\n{entry}\n".toUTF8 ++ image
+
+/-- The compiled entry's name in the image, and the image. -/
+def programImage (compiled : Json) : IO (String × ByteArray) := do
+  let program := (member compiled "target_program").getD .null
+  let image ← match Firth.Compiler.TargetRun.programImage program with
+    | .ok image => pure image
+    | .error error => toolError s!"the compiled program cannot be written as an image: {error}"
+  let some entry := (member program "entry").bind asStr? | toolError "compile: malformed target program"
+  pure (entry, image)
+
 /-- The shell script that runs a program: `$1` is the temporary directory,
-which holds the image, the program's arguments and a FIFO, `$2` the VM and the rest the VM's
+which holds the image (unless the VM opens a file of the user's), the program's arguments and a FIFO, `$2` the VM and the rest the VM's
 arguments. The two files are opened and the directory removed before the VM starts,
 so nothing is left behind however the run ends. The VM then takes the shell's
 place, with `firth`'s own standard input, output and error. 125 says a file
@@ -456,7 +475,8 @@ a failed `exec` from ending the shell with status 2.) -/
 def programScript : String :=
   "if ! (: 4>&1) 2>/dev/null; then\n" ++
   "  mkfifo -- \"$1/closed\" && command exec 4<>\"$1/closed\" 1>\"$1/closed\" 4>&- || exit 125\nfi\n" ++
-  "command exec 3<\"$1/image\" 6<\"$1/args\" 4<>\"$1/alive\" 5<\"$1/alive\" 4>&- || exit 125\n" ++
+  "if [ -e \"$1/image\" ]; then command exec 3<\"$1/image\" || exit 125; else exec 3<&-; fi\n" ++
+  "command exec 6<\"$1/args\" 4<>\"$1/alive\" 5<\"$1/alive\" 4>&- || exit 125\n" ++
   "rm -rf -- \"$1\"\nvm=$2\nshift 2\n" ++
   "\"$vm\" exec </dev/null >/dev/null 2>&1 3<&- 5<&- 6<&-\n" ++
   "case $? in 64) ;; 126|127) exit 126 ;; *) exit 124 ;; esac\n" ++
@@ -487,22 +507,20 @@ def argumentBytes (commandLine : IO ByteArray) (args : List String) :
   | [] => pure ()
   return .error "an argument after `--` is not UTF-8, or holds U+FFFD, and this system does not show `firth` its exact bytes (they are read from /proc/self/cmdline)"
 
-/-- Runs a compiled program with `firth-vm exec` on the process's own streams
+/-- Runs `firth-vm exec` on an image, or on the program file at a path, on the process's own streams
 and returns its exit status. Nothing limits it but `--fuel`: a program may
 wait for its input as long as it likes. If `firth` is killed, the VM is too.
 The program's arguments go through a file, since Lean starts a process with
 strings, and an argument is any bytes (`argumentBytes`).
 `rebuild` says how to build a VM that fits this compiler. -/
-def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List ByteArray)
-    (rebuild : String) : IO UInt32 := do
-  let program := (member compiled "target_program").getD .null
-  let image ← match Firth.Compiler.TargetRun.programImage program with
-    | .ok image => pure image
-    | .error error => toolError s!"the compiled program cannot be written as an image: {error}"
-  let some entry := (member program "entry").bind asStr? | toolError "compile: malformed target program"
+private def execProgram (vm : String) (program : String ⊕ (String × ByteArray)) (fuel : Option Nat)
+    (args : List ByteArray) (rebuild : String) : IO UInt32 := do
+  let given := match program with
+    | .inl path => #[path]
+    | .inr (entry, _) => #["/dev/fd/3", "--entry", entry]
   let dir ← makeTempDir
   let (alive, child) ← try
-      IO.FS.writeBinFile (dir / "image") image
+      if let .inr (_, image) := program then IO.FS.writeBinFile (dir / "image") image
       IO.FS.writeBinFile (dir / "args") (args.foldl (fun file arg => (file ++ arg).push 0) .empty)
       let made ← IO.Process.output { cmd := "mkfifo", args := #["--", (dir / "alive").toString] }
       if made.exitCode != 0 then throw <| IO.userError s!"mkfifo: {made.stderr.trimAscii}"
@@ -510,7 +528,7 @@ def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List 
       -- inherit it: Lean opens files close-on-exec.
       let alive ← IO.FS.Handle.mk (dir / "alive") .readWrite
       let child ← IO.Process.spawn { cmd := "/bin/sh", args :=
-        #["-c", programScript, "firth-vm", dir.toString, vm, "exec", "/dev/fd/3", "--entry", entry] ++
+        #["-c", programScript, "firth-vm", dir.toString, vm, "exec"] ++ given ++
           (match fuel with | some n => #["--fuel", toString n] | none => #[]) ++ #["--args-file", "/dev/fd/6"] }
       pure (alive, child)
     catch error =>
@@ -522,9 +540,6 @@ def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List 
     alive.flush
   catch _ => pure ()
   match status with
-  -- `firth` has already checked what these two report, so they mean that this
-  -- VM does not fit this compiler. The VM has said what it refused.
-  | 64 | 65 => toolError s!"firth-vm ({vm}) refused the image `firth` made for it; it may be an older build. Build it with {rebuild}"
   | 124 => toolError s!"firth-vm ({vm}) cannot run programs: it has no `exec` command, so it is an older build or not a firth-vm. Build it with {rebuild}"
   | 125 =>
       try IO.FS.removeDirAll dir catch _ => pure ()
@@ -536,6 +551,23 @@ def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List 
       try IO.FS.removeDirAll dir catch _ => pure ()
       toolError "firth-vm: /bin/sh could not be started to run the program"
   | _ => pure status
+
+/-- Runs a compiled program. -/
+def runProgram (vm : String) (compiled : Json) (fuel : Option Nat) (args : List ByteArray)
+    (rebuild : String) : IO UInt32 := do
+  let status ← execProgram vm (.inr (← programImage compiled)) fuel args rebuild
+  -- `firth` has already checked what these two report, so they mean that this
+  -- VM does not fit this compiler. The VM has said what it refused.
+  if status == 64 || status == 65 then
+    toolError s!"firth-vm ({vm}) refused the image `firth` made for it; it may be an older build. Build it with {rebuild}"
+  pure status
+
+/-- Runs the program file at `path`, which the VM reads itself, so that what it
+says names the file. `none` when it refused the file, and has said why. -/
+def runBuilt (vm path : String) (fuel : Option Nat) (args : List ByteArray) (rebuild : String) :
+    IO (Option UInt32) := do
+  let status ← execProgram vm (.inl path) fuel args rebuild
+  pure (if status == 64 || status == 65 then none else some status)
 
 /-- The largest request the VM reads (`MAX_INPUT_BYTES`). -/
 def maxRequestBytes : Nat := 1024 * 1024
@@ -824,6 +856,120 @@ def runReference (dictionary : Json) (entry : String) (stack : List Json) (fuel 
         if world.isSome && hasExactly item ["kind", "state"] && member item "kind" == some (.str "world")
         then marker else item).toArray))
   | none => pure observation
+
+/-- Whether a path names a program file. Only a regular file is looked into, so
+that nothing is taken from a pipe. -/
+def isProgramFile (path : System.FilePath) : IO Bool := do
+  try
+    if (← path.metadata).type != .file then return false
+    let start := programFileStart.toUTF8
+    return (← readAtMost path start.size).toList == start.toList
+  catch _ => return false
+
+/-- Whether a path names a file that `firth build` wrote, of this version or
+another, and so one that a build may replace: the two lines of the header, and
+then an image, which starts with the number of its format. That number is a
+control character no text has there, so a text whose first line only looks like
+a header is not taken for one. -/
+def isBuiltFile (path : System.FilePath) : IO Bool := do
+  if !(← isProgramFile path) then return false
+  try
+    let bytes ← readAtMost path (Firth.Compiler.Target.maxImageBytes + 64)
+    let line (from' : Nat) : Nat := Id.run do
+      let mut at' := from'
+      while at' < bytes.size && bytes.get! at' != 10 do at' := at' + 1
+      return at'
+    let version := programFileStart.utf8ByteSize
+    let first := line version
+    let second := line (first + 1)
+    let digits := (bytes.extract version first).toList
+    return !digits.isEmpty && digits.all (fun byte => 48 ≤ byte && byte ≤ 57) && first + 1 < second &&
+      second + 1 < bytes.size && 1 ≤ bytes.get! (second + 1) && bytes.get! (second + 1) ≤ 8
+  catch _ => return false
+
+/-- What is at the path a build writes to. -/
+inductive Output where
+  | absent
+  /-- A built program, by its real path, which a link may lead to. -/
+  | built (target : System.FilePath)
+  | other
+  deriving BEq
+
+/-- Looks at an output path. A link that leads nowhere is something there, and
+no built program. A path that cannot be looked at is `absent`: writing to it
+then says why. -/
+def outputAt (path : System.FilePath) : IO Output := do
+  if let .error _ ← path.symlinkMetadata.toBaseIO then return .absent
+  if ← isBuiltFile path then return .built (← IO.FS.realPath path) else return .other
+
+/-- Makes the file that is to replace the one at `old`, with `firth-vm
+write-replacement`: Lean can neither read a file's permissions nor set those of
+an open file. Returns what the VM said, which is empty unless the new file has
+fewer permissions than the old one. `rebuild` says how to build a VM that has
+the command. -/
+def writeReplacement (vm rebuild : String) (path old : System.FilePath) (bytes : ByteArray) : IO String := do
+  let child ← IO.Process.spawn { cmd := vm, args := #["write-replacement", path.toString, old.toString],
+                                 stdin := .piped, stdout := .null, stderr := .piped }
+  let (sent, child) ← do
+    -- The end of this block closes the input. If the VM has ended the write
+    -- fails, and the VM has said why.
+    let (input, child) ← child.takeStdin
+    let sent ← (do input.write bytes; input.flush : IO Unit).toBaseIO
+    pure (sent, child)
+  let said ← child.stderr.readToEnd
+  match ← child.wait with
+  | 0 =>
+      if let .error error := sent then throw error
+      return said.trimAscii.toString
+  | 2 => throw <| IO.userError s!"firth-vm ({vm}) has no `write-replacement` command, so it is an older build or not a firth-vm. Build it with {rebuild}"
+  | _ => throw <| IO.userError s!"firth-vm: {said.trimAscii}"
+
+/-- Writes a whole program file at `path`, or leaves what is there: the bytes go
+to a new file in the same directory, which then takes its name. `found` is what
+was there when the build started.
+
+If nothing was, the name is made as a hard link, which fails if there is
+anything by now, a link that leads nowhere included. (A file system without
+hard links gets a last look and a rename.) If a built program was, it is looked
+at again just before the rename, by the same path, and `replacement` makes the
+new file, with permissions that let nobody do more than before. A built program
+that another build put there meanwhile is replaced too: the later build wins.
+Only between that look and the rename can another process's file be lost.
+Returns what `replacement` said. -/
+def writeProgramFile (path : System.FilePath) (found : Output) (bytes : ByteArray)
+    (replacement : System.FilePath → System.FilePath → ByteArray → IO String) : IO String := do
+  let changed {α : Type} : IO α := throw <| IO.userError "what is there changed during the build, so it is left as it is"
+  let target := match found with
+    | .built target => target
+    | _ => path
+  let dir : System.FilePath := match target.parent with
+    | some dir => if dir.toString.isEmpty then "." else dir
+    | none => "."
+  let part := dir / s!".firth-build-{← IO.Process.getPID}-{← IO.monoNanosNow}.tmp"
+  try
+    match found with
+    | .other => changed
+    | .absent =>
+        let write : IO Unit := do
+          let file ← IO.FS.Handle.mk part .writeNew
+          file.write bytes
+          file.flush
+        write
+        match ← (IO.FS.hardLink part path).toBaseIO with
+        | .ok () => IO.FS.removeFile part; return ""
+        | .error (.alreadyExists ..) => changed
+        | .error _ =>
+            if (← outputAt path) != .absent then changed
+            IO.FS.rename part path
+            return ""
+    | .built _ =>
+        let said ← replacement part target bytes
+        if (← outputAt path) != found then changed
+        IO.FS.rename part target
+        return said
+  catch error =>
+    try IO.FS.removeFile part catch _ => pure ()
+    throw error
 
 /-- The status every executor must answer with: a run finished or trapped,
 with a `stack` array, `trap` null on success and a fault name on a trap, and

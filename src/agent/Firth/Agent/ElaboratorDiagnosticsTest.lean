@@ -1011,7 +1011,8 @@ private def runClosedCalleeTests : IO Unit := do
   closedCase "closed callee in a branch" "firth.type.branch-mismatch"
     ": main\n  (n:Int^many -- primes:Seq Int^many)\n  locals { n } { prim seq-int.empty 2 n prime-loop };\n\n: prime-loop\n  (forall ρ; ρ result:Seq Int^many candidate:Int^many n:Int^many -- ρ res:Seq Int^many)\n  locals { result candidate n } {\n    candidate n prim < prim not\n    [ result ]\n    [\n      candidate locals { num } {\n        num is-prime\n        [ result num prim seq-int.push ]\n        [ result ]\n        if\n      }\n      candidate 1 prim + n prime-loop\n    ]\n    if\n  };\n\n: is-prime\n  (num:Int^many -- result:Bool^many)\n  locals { num } {\n    num 2 prim <\n    [ false ]\n    [ 2 num check-prime ]\n    if\n  };\n\n: check-prime\n  (forall ρ; ρ divisor:Int^many num:Int^many -- ρ result:Bool^many)\n  locals { divisor num } {\n    divisor divisor prim * num prim < prim not\n    [ true ]\n    [\n      num divisor prim mod 0 prim =\n      [ false ]\n      [ divisor 1 prim + num check-prime ]\n      if\n    ]\n    if\n  };\n" "is-prime" "(num:Int^many -- result:Bool^many)"
     ["The false branch of `if` in `prime-loop` cannot run on the stack it is given, because of its call to `is-prime`",
-      "can run only on an empty stack",
+      -- The branch runs on the three locals, with the row below them.
+      "so the false branch takes Seq Int Int Int, but below the condition and the two quotations the stack is ρ Seq Int Int Int",
       "declare it `: is-prime (forall ρ; ρ num:Int^many -- ρ result:Bool^many)`"]
   -- A value the body pushed is below the call
   -- (examples/programs/refused/closed-effect-value-below.firth).
@@ -1235,7 +1236,7 @@ private def runCallAccountTests : IO Unit := do
       ": main\n  (forall ρ; ρ xs:Seq Int^many -- ρ total:Int^many)\n  0 swap 0 sum-loop;\n\n: sum-loop\n  (forall ρ; ρ acc:Int^many xs:Seq Int^many idx:Int^many -- ρ total:Int^many)\n  locals { acc xs idx } {\n    idx xs prim seq-int.len prim < [\n      acc idx xs prim seq-int.at prim + xs idx 1 prim + sum-loop\n    ] [ acc ] if\n  };"
       ["`prim seq-int.at` in `sum-loop` takes the sequence (Seq Int) and the index (Int), bottom to top, but here it gets, bottom to top, `idx` (Int) and `xs` (Seq Int).",
        "write `xs idx` in place of `idx xs` on line 9. With that edit `sum-loop` checks."]
-      ["`prim +` in `sum-loop`", "?t"] "main" [.intSeq [4, 5, 6]] [.int 15]
+      ["`prim +` in `sum-loop`", "?t", " _"] "main" [.intSeq [4, 5, 6]] [.int 15]
   -- count-distinct at cec3707 (haiku-firth-2, answer 1), the helper
   -- verbatim: the push in a branch was reported as a `compose` the author
   -- never wrote. Adding 3 to [1, 2]; 2 is there already.
@@ -1502,7 +1503,7 @@ private def runCallAccountTests : IO Unit := do
   -- #187).
   let ledger := ": ledger-loop\n  (forall ρ; ρ txs:Seq Int^many i:Int^many bal:Int^many rej:Int^many -- ρ result1:Int^many result2:Int^many)\n  locals { txs i bal rej } {\n    txs prim seq-int.len i prim < [\n      bal txs i prim seq-int.at prim + dup 0 prim < [\n        drop bal rej 1 prim + txs swap i swap\n        ledger-loop\n      ] [\n        i 1 prim + txs swap rej swap\n        ledger-loop\n      ] if\n    ] [\n      bal rej\n    ] if\n  };\n\n: main\n  (forall ρ; ρ start:Int^many txs:Seq Int^many -- ρ balance:Int^many rejected:Int^many)\n  locals { start txs } {\n    txs 0 start 0 ledger-loop\n  };\n"
   let (hint, _) ← callReport "the next error after an edit before a line break" "firth.type.word-input-mismatch" ledger
-    ["write `txs i bal rej 1 prim +` in place of `bal rej 1 prim + txs swap i swap` on line 6. With that edit, the next error in `ledger-loop` is at line 10, column 9."]
+    ["write `txs i bal rej 1 prim +` in place of `bal rej 1 prim + txs swap i swap` on line 6. With that edit, the next error in `ledger-loop` is at line 11, column 9."]
   -- Applied on line 6, where the text replaced is found once, with the
   -- source's line breaks kept as the author's would be.
   let written := "bal rej 1 prim + txs swap i swap"
@@ -1510,10 +1511,14 @@ private def runCallAccountTests : IO Unit := do
       (ledger.splitOn written).length == 2 && (((ledger.splitOn "\n")[5]?).getD "").contains written do
     fail s!"ledger: the hint's edit is not the one on line 6: {hint}"
   let edited := ledger.replace written "txs i bal rej 1 prim +"
-  match reportsWithCode (elaboratePipeline pipelineContext edited agentConfig) "firth.type.word-input-mismatch" with
+  match reportsWithCode (elaboratePipeline pipelineContext edited agentConfig) "firth.type.branch-mismatch" with
   | [envelope] =>
-      unless (encode envelope).contains "\"start\":{\"line\":10,\"column\":9}" do
-        fail s!"ledger: the edited source is not refused at line 10, column 9: {encode envelope}"
+      -- At the `if` that ends on line 11, since the call on line 10 takes a
+      -- value from below it.
+      for needle in ["\"start\":{\"line\":11,\"column\":9}",
+          "It gets, bottom to top, the result of `prim +` from below the `if`, `txs`, `rej` and the result of `prim +`."] do
+        unless (encode envelope).contains needle do
+          fail s!"ledger: the edited source is not refused at line 11, column 9 with {needle}: {encode envelope}"
   | _ => fail "ledger: expected one report for the edited source"
   -- Where values of one type could go either way, the report says which
   -- values are certain and leaves the rest to the author, with no edit:
@@ -1986,13 +1991,11 @@ private def runPrimitiveRolesTests : IO Unit := do
           fail s!"primitive roles: `{surface}` repeats an input type beside another but has no roles"
 
 mutual
-  /-- A type as a stack effect writes it, `Seq Int` for a sequence: written
-  out here, not read from the elaborator, so that the comparison with
-  `sourceTypes` does not rest on the code it checks. -/
+  /-- The constructors of a type, `Seq` and `Int` for `Seq Int`: found here,
+  not by the elaborator, so that the comparison with `sourceTypes` does not
+  rest on the code it checks. -/
   private partial def typeBaseNames : Firth.Elaborator.StackEffect.AType → List String
-    | .con name [] _ => [name]
-    | .con name args _ => [name ++ String.join (args.map fun arg =>
-        " " ++ " ".intercalate (typeBaseNames arg))]
+    | .con name args _ => name :: args.flatMap typeBaseNames
     | .quotation input output _ => stackBaseNamesDeep input ++ stackBaseNamesDeep output
     | .mvar _ _ | .var _ => []
   private partial def stackBaseNamesDeep : Firth.Elaborator.StackEffect.AStack → List String
@@ -2015,6 +2018,10 @@ private def writableTypes : List String :=
 program can make. -/
 private def typeListGaps (types : List String) : List String × List String :=
   (writableTypes.filter (!types.contains ·), types.filter (!writableTypes.contains ·))
+
+/-- Types made of `sourceTypes`. -/
+private def acceptedTypes : List String :=
+  ["Int", "Bool", "Text", "Seq Int", "Seq Bool", "Seq Text", "Seq (Seq Int)", "Seq (Seq (Seq Bool))", "World"]
 
 /-- A stack effect may declare exactly the types a program can make a value
 of (`dec.source-type-names`), and the three reports S7 authors got wrong
@@ -2230,49 +2237,43 @@ private def runSourceTypeTests : IO Unit := do
     "`a_b` is not a name: a name cannot contain `_`." "" 1 24
   -- `todo.unknown-base-type`'s program and its three planted types, and
   -- the target spelling `SeqInt`.
-  let typeHint := "The types a stack effect can declare are `Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, and `World`, written `World^linear`, for input and output. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`."
+  let typeHint := "The types a stack effect can declare are `Int`, `Bool`, `Text`, a sequence of any type of data, as `Seq Int`, `Seq Text` or `Seq (Seq Int)`, and `World`, written `World^linear`, for input and output. The type of a quotation is what it takes and leaves, with a name for each value: `f:[ x:Int -- y:Int ]`."
   expectReport "a made-up type" ": main\n  (forall ρ; ρ s:Foo^many -- ρ n:Int^many)\n  drop 0 ;"
     "firth.type.unknown-type" "`Foo` in the stack effect of `main` is not a type." typeHint 2 18
   expectReport "Seq alone" ": main\n  (forall ρ; ρ cells:Seq^many -- ρ n:Int^many)\n  drop 0 ;"
     "firth.type.unknown-type" "`Seq` in the stack effect of `main` needs its element type."
-    s!"Write `Seq Int` or `Seq Bool`. {typeHint}" 2 22
+    s!"Write the type of its elements after it, as in `Seq Int`. {typeHint}" 2 22
   expectReport "a sequence of a made-up type" ": main ( s:Seq Foo -- n:Int ) drop 0 ;"
     "firth.type.unknown-type"
-    "`Seq Foo` in the stack effect of `main` is not a type: a sequence holds `Int` or `Bool`."
-    typeHint 1 12
+    "`Foo` in the stack effect of `main` is not a type." typeHint 1 16
   expectReport "the target spelling" ": main ( s:SeqInt -- n:Int ) drop 0 ;"
     "firth.type.unknown-type" "`SeqInt` in the stack effect of `main` is not a type." typeHint 1 12
-  -- Every type in the list is accepted.
-  for type in sourceTypes do
+  -- Every type in the list is accepted, `Seq` of any data.
+  for type in acceptedTypes do
     let source := s!": keep ( x:{type}^linear -- x:{type}^linear ) ;"
     let (code, message, _, _, _) := report source
     unless code == "accepted" do
       fail s!"source types: `{type}` was refused: {code} {message}"
   -- Types as trees (`todo.type-expression-trees`): a type application is
-  -- read whole, so a sequence of sequences and a made-up type applied to a
-  -- known one reach the type check and get its report, at the type.
-  expectReport "a sequence of sequences" ": main ( s:Seq (Seq Int) -- n:Int ) drop 0 ;"
+  -- read whole, so a sequence of what is no data and a made-up type applied
+  -- to a known one reach the type check and get its report, at the type.
+  expectReport "a sequence of worlds" ": main ( s:Seq (Seq World) -- n:Int ) drop 0 ;"
     "firth.type.unknown-type"
-    "`Seq (Seq Int)` in the stack effect of `main` is not a type: a sequence holds `Int` or `Bool`."
-    typeHint 1 12
-  expectReport "a sequence of text" ": main ( s:Seq Text -- n:Int ) drop 0 ;"
-    "firth.type.unknown-type"
-    "`Seq Text` in the stack effect of `main` is not a type: a sequence holds `Int` or `Bool`."
-    typeHint 1 12
+    "`Seq World` in the stack effect of `main` is not a type: a sequence holds data, and the world and quotations are not."
+    "Pass them on the stack beside the sequence." 1 17
   expectReport "a made-up type applied to a known one" ": main ( s:Option Int -- n:Int ) drop 0 ;"
     "firth.type.unknown-type" "`Option Int` in the stack effect of `main` is not a type." typeHint 1 12
   expectReport "a sequence with two element types" ": main ( s:Seq Int Bool -- n:Int ) drop 0 ;"
     "firth.type.unknown-type"
-    "`Seq Int Bool` in the stack effect of `main` is not a type: a sequence holds `Int` or `Bool`."
-    typeHint 1 12
-  -- Planted: the report main gave for the sequence of sequences (at
-  -- 62d0b44), at the inner `(`, fails the check.
+    "`Seq Int Bool` in the stack effect of `main` is not a type: `Seq` takes one argument."
+    "Write the one type of its elements, as in `Seq Int`." 1 12
+  -- Planted: a report at the inner `(` fails the check.
   if (mismatch ("firth.syntax.expected-name", "Unexpected `(`, expected `name`.",
       "A definition looks like `: name (forall ρ; ρ n:Int^many -- ρ r:Int^many) body;`.", 1, 16)
       "firth.type.unknown-type"
-      "`Seq (Seq Int)` in the stack effect of `main` is not a type: a sequence holds `Int` or `Bool`."
-      typeHint 1 12).isNone then
-    fail "source types: the old report for `Seq (Seq Int)` passes the check"
+      "`Seq World` in the stack effect of `main` is not a type: a sequence holds data, and the world and quotations are not."
+      "Pass them on the stack beside the sequence." 1 17).isNone then
+    fail "source types: a report at the `(` passes the check"
   -- A grouped element is the element: `Seq (Int)` is `Seq Int`.
   for (grouped, plain) in [("Seq (Int)", "Seq Int"), ("Seq ( Bool )", "Seq Bool")] do
     let (code, message, _, _, _) := report s!": main ( s:{grouped} -- t:{plain} ) ;"
@@ -2295,8 +2296,8 @@ private def runSourceTypeTests : IO Unit := do
   -- pipeline accepts each listed type and refuses each candidate outside
   -- the list. Planted tables, one with `Unit`, one without `World` and one
   -- whose `Seq` holds anything, are each caught.
-  let refusedCandidates := ["Unit", "Foo", "Seq", "Seq Text", "Seq World",
-    "Handle", "Bytes", "Seq Unit", "Seq (Seq Int)", "Seq (Seq Bool)", "Option Int", "Seq Int Bool", "SeqInt"]
+  let refusedCandidates := ["Unit", "Foo", "Seq", "Seq World", "Seq [ -- ]",
+    "Handle", "Bytes", "Seq Unit", "Seq (Seq World)", "Option Int", "Seq Int Bool", "SeqInt"]
   let acceptedUnder (table : String → Option Firth.Elaborator.StackEffect.TypeInfo) (type : String) : Bool :=
     let config : Firth.Elaborator.PipelineConfig :=
       { erasureEnv := Elaborate.gammaErasure,
@@ -2307,13 +2308,13 @@ private def runSourceTypeTests : IO Unit := do
   -- What a table gets wrong: listed types it refuses, then candidates it
   -- accepts.
   let tableGaps (table : String → Option Firth.Elaborator.StackEffect.TypeInfo) : List String × List String :=
-    (sourceTypes.filter (!acceptedUnder table ·), refusedCandidates.filter (acceptedUnder table ·))
+    (acceptedTypes.filter (!acceptedUnder table ·), refusedCandidates.filter (acceptedUnder table ·))
   let tableGapsFound := tableGaps Firth.Elaborator.StackEffect.sourceTypeTable
   unless tableGapsFound.1.isEmpty && tableGapsFound.2.isEmpty do
     fail s!"source types: the type table refuses {tableGapsFound.1} and accepts {tableGapsFound.2}"
   let withUnit : String → Option Firth.Elaborator.StackEffect.TypeInfo := fun name =>
     if name == "Unit" then some { arity := 0 } else Firth.Elaborator.StackEffect.sourceTypeTable name
-  unless (tableGaps withUnit).2 == ["Unit"] do
+  unless (tableGaps withUnit).2 == ["Unit", "Seq Unit"] do
     fail "source types: a table with `Unit` was not caught"
   let withoutWorld : String → Option Firth.Elaborator.StackEffect.TypeInfo := fun name =>
     if name == "World" then none else Firth.Elaborator.StackEffect.sourceTypeTable name
@@ -2321,8 +2322,7 @@ private def runSourceTypeTests : IO Unit := do
     fail "source types: a table without `World` was not caught"
   let anySeq : String → Option Firth.Elaborator.StackEffect.TypeInfo := fun name =>
     if name == "Seq" then some { arity := 1 } else Firth.Elaborator.StackEffect.sourceTypeTable name
-  unless (tableGaps anySeq).2 == ["Seq Text", "Seq World",
-      "Seq (Seq Int)", "Seq (Seq Bool)"] do
+  unless (tableGaps anySeq).2 == ["Seq World", "Seq [ -- ]", "Seq (Seq World)"] do
     fail s!"source types: a table whose `Seq` holds anything was not caught: {(tableGaps anySeq).2}"
 
 /-- `locals` blocks bound out of order: what the report says, and the edits
@@ -2576,6 +2576,152 @@ private def runLocalsOrderTests : IO Unit := do
         unless emitted.contains "In `get` the body was written for the values the names hold now, so changing the block alone does not fix it" do
           fail s!"{label}: the report does not fall back: {emitted}"
     | _ => fail s!"{label}: expected a refusal"
+
+/-- Reports about an `if` whose branches are erased in place: a missing
+condition, an inner `if`, two orders, and one wrong arm in a long chain. -/
+private def runIfInPlaceTests : IO Unit := do
+  let pipelineContext := contextWithSource "pipeline-if-in-place" "main.fth"
+  let agentConfig : Firth.Elaborator.PipelineConfig :=
+    { erasureEnv := Elaborate.gammaErasure, typingEnv := Elaborate.gammaTyping }
+  -- An `if` in a block, with nothing but the block's unused locals below its
+  -- quotations: the report is of the condition, not of the moves that would
+  -- have brought it up. The mistake is common.
+  for (block, names) in [("locals { c } { [ c 1 prim + ] [ 0 ] if }", "`c` is a name and is not on the stack"),
+      ("locals { c d } { [ c 1 prim + ] [ d ] if }", "`c` and `d` are names and are not on the stack")] do
+    let inputs := if block.contains " d " then "c:Int d:Int" else "c:Int"
+    match reportsWithCode (elaboratePipeline pipelineContext s!": g (forall ρ; ρ {inputs} -- ρ r:Int) {block} ;" agentConfig) "firth.type.stack-underflow" with
+    | [envelope] =>
+        for needle in ["`if` in `g` has no condition: there is no value below its two quotations.", names] do
+          unless (encode envelope).contains needle do fail s!"an `if` with no condition: {encode envelope}"
+    | envelopes => fail s!"an `if` with no condition: expected one report, got {envelopes.length}"
+  -- The branches of an inner `if` leave different types: reported there, and
+  -- not at the outer `if` as a value the branch around it would take.
+  for (source, column, needle) in [
+      (": g (forall ρ; ρ h:Int a:Int -- ρ o:Int) locals { h a } { h a prim < [ h ] [ a 0 prim = [ h ] [ \"z\" ] if ] if } ;", 103,
+        "the top value is Int after the true branch and Text after the false branch"),
+      (": g (forall ρ; ρ h:Int a:Int -- ρ o:Int) locals { h a } { h a prim < [ a 0 prim = [ true ] [ h ] if ] [ a ] if } ;", 98,
+        "the top value is Bool after the true branch and Int after the false branch")] do
+    match reportsWithCode (elaboratePipeline pipelineContext source agentConfig) "firth.type.branch-mismatch" with
+    | [envelope] =>
+        for needle in [needle, s!"\"start\":\{\"line\":1,\"column\":{column}}"] do
+          unless (encode envelope).contains needle do fail s!"an inner `if` that leaves two types: {encode envelope}"
+    | envelopes => fail s!"an inner `if` that leaves two types: expected one report, got {envelopes.length}"
+  -- Two `^linear` quotations left in two orders: each is used once on every
+  -- path, so the report does not ask for that.
+  let quotations := "f:[ x:Int -- y:Int ]^linear h:[ x:Int -- y:Int ]^linear c:Bool"
+  for body in ["locals { f h c } { c [ f h ] [ h f ] if locals { p q } { 1 p call q call } }",
+      "[ ] [ swap ] if locals { p q } { 1 p call q call }"] do
+    match reportsWithCode (elaboratePipeline pipelineContext s!": g (forall ρ; ρ {quotations} -- ρ r:Int) {body} ;" agentConfig) "firth.linearity.usage-mismatch" with
+    | [envelope] =>
+        let emitted := encode envelope
+        unless emitted.contains "leave two `^linear` quotations in different orders" &&
+            emitted.contains "Leave them in the same order in both branches." && !emitted.contains "copies or drops" do
+          fail s!"two `^linear` quotations in two orders: {emitted}"
+    | envelopes => fail s!"two `^linear` quotations in two orders: expected one report, got {envelopes.length}"
+  match reportsWithCode (elaboratePipeline pipelineContext "variant Vt { a b }\n: g (forall ρ; ρ f:[ x:Int -- y:Int ]^linear h:[ x:Int -- y:Int ]^linear v:Vt -- ρ r:Int) Vt match { a [ ] b [ swap ] } locals { p q } { 1 p call q call } ;" agentConfig) "firth.linearity.match-arm-usage" with
+  | [envelope] => unless (encode envelope).contains "leave two `^linear` quotations in different orders: the arm `b` in one, and the arm `a` in the other." do
+      fail s!"two `^linear` quotations in two orders, from a match: {encode envelope}"
+  | envelopes => fail s!"two `^linear` quotations in two orders, from a match: expected one report, got {envelopes.length}"
+  -- The same for two that are not written alike, on the stack, in locals and
+  -- in a match.
+  let unlike := "f:[ x:Int -- y:Int ]^linear k:[ x:Text -- y:Int ]^linear"
+  let both := "locals { p q } { 1 p call \"a\" q call prim + }"
+  for (source, code, needle) in [
+      (s!": g (forall ρ; ρ {unlike} c:Bool -- ρ r:Int) [ ] [ swap ] if {both} ;", "firth.linearity.usage-mismatch",
+        "leave two `^linear` quotations in different orders"),
+      (s!": g (forall ρ; ρ {unlike} c:Bool -- ρ r:Int) locals \{ f k c } \{ c [ f k ] [ k f ] if {both} } ;", "firth.linearity.usage-mismatch",
+        "leave two `^linear` quotations in different orders"),
+      (s!": g (forall ρ; ρ {unlike} c:Bool -- ρ r:Int) locals \{ f k c } \{ c [ 1 f call k ] [ \"a\" k call f ] if locals \{ x q } \{ 1 q call x prim + } } ;",
+        "firth.linearity.usage-mismatch", "do not leave the same `^linear` quotation"),
+      (s!"variant Vt \{ a b }\n: g (forall ρ; ρ {unlike} v:Vt -- ρ r:Int) Vt match \{ a [ ] b [ swap ] } {both} ;",
+        "firth.linearity.match-arm-usage", "leave two `^linear` quotations in different orders: the arm `b` in one"),
+      (s!"variant Vt \{ a b }\n: g (forall ρ; ρ {unlike} v:Vt -- ρ r:Int) locals \{ f k v } \{ v Vt match \{ a [ 1 f call k ] b [ \"a\" k call f ] } locals \{ x q } \{ 1 q call x prim + } } ;",
+        "firth.linearity.match-arm-usage", "do not leave the same `^linear` quotation: the arm `b` on one side")] do
+    match reportsWithCode (elaboratePipeline pipelineContext source agentConfig) code with
+    | [envelope] => unless (encode envelope).contains needle && !(encode envelope).contains "copies or drops" do
+        fail s!"two `^linear` quotations of two types: {encode envelope}"
+    | envelopes => fail s!"two `^linear` quotations of two types: expected one report, got {envelopes.length}: {source}"
+  -- Each branch calls one of the two and leaves the other: the places differ,
+  -- but not in their order. The third body leaves one and the same besides.
+  for (parameters, body) in [("", "locals { f h c } { c [ 1 f call h ] [ 1 h call f ] if locals { x q } { x q call } }"),
+      ("", "locals { f h c } { 1 c [ f call h ] [ h call f ] if call }"),
+      ("k:[ x:Int -- y:Int ]^linear ", "locals { k f h c } { 1 c [ f call k h ] [ h call k f ] if locals { p q } { p call q call } }")] do
+    match reportsWithCode (elaboratePipeline pipelineContext s!": g (forall ρ; ρ {parameters}{quotations} -- ρ r:Int) {body} ;" agentConfig) "firth.linearity.usage-mismatch" with
+    | [envelope] =>
+        let emitted := encode envelope
+        unless emitted.contains "do not leave the same `^linear` quotation" && !emitted.contains "order" &&
+            !emitted.contains "copies or drops" do
+          fail s!"different `^linear` quotations left by two branches: {emitted}"
+    | envelopes => fail s!"different `^linear` quotations left by two branches: expected one report, got {envelopes.length}"
+  match reportsWithCode (elaboratePipeline pipelineContext "variant Vt { a b }\n: g (forall ρ; ρ f:[ x:Int -- y:Int ]^linear h:[ x:Int -- y:Int ]^linear v:Vt -- ρ r:Int) locals { f h v } { 1 v Vt match { a [ f call h ] b [ h call f ] } call } ;" agentConfig) "firth.linearity.match-arm-usage" with
+  | [envelope] => unless (encode envelope).contains "do not leave the same `^linear` quotation: the arm `b` on one side, and the arm `a` on the other," do
+      fail s!"different `^linear` quotations left by a match: {encode envelope}"
+  | envelopes => fail s!"different `^linear` quotations left by a match: expected one report, got {envelopes.length}"
+  -- A branch hands a quotation that uses the linear `h` to a word that may run
+  -- it any number of times: reported at that word, and not at the `if` as an `h`
+  -- that one branch does not use. Columns counted by hand.
+  let up := ": up (forall ρ; ρ i:Int f:[ x:Int -- y:Int ] -- ρ r:Int) call ;\n"
+  for (source, line, column) in [
+      (": g (forall ρ; ρ i:Int c:Bool h:[ x:Int -- y:Int ]^linear -- ρ r:Int)\nlocals { i c h } { i c [ [ 1 h call prim + ] up ] [ [ h call ] up ] if } ;", 3, 46),
+      (": g (forall ρ; ρ i:Int c:Bool h:[ x:Int -- y:Int ]^linear -- ρ r:Int)\nlocals { i c h } { i c [ h call ] [ [ h call ] up ] if } ;", 3, 48),
+      (": g (forall ρ; ρ i:Int h:[ x:Int -- y:Int ]^linear c:Bool -- ρ r:Int)\n[ up ] [ up ] if ;", 3, 3),
+      ("variant Vt { a b }\n: g (forall ρ; ρ i:Int v:Vt h:[ x:Int -- y:Int ]^linear -- ρ r:Int)\nlocals { i v h } { i v Vt match { a [ h call ] b [ [ h call ] up ] } } ;", 4, 63),
+      ("variant Vt { a b }\n: g (forall ρ; ρ i:Int h:[ x:Int -- y:Int ]^linear v:Vt -- ρ r:Int)\nVt match { a [ up ] b [ up ] } ;", 4, 16)] do
+    match reportsWithCode (elaboratePipeline pipelineContext (up ++ source) agentConfig) "firth.linearity.callback-captures-linear" with
+    | [envelope] =>
+        for needle in ["`up` in `g` is given a quotation for `f` that must be used exactly once", s!"\"start\":\{\"line\":{line},\"column\":{column}}"] do
+          unless (encode envelope).contains needle do fail s!"a linear quotation handed on in a branch: {encode envelope}"
+    | envelopes => fail s!"a linear quotation handed on in a branch: expected one report, got {envelopes.length}: {source}"
+  -- What is wrong about the `if` itself is still reported there: `h` used in
+  -- one branch only, though that branch hands it on as well, the same in a
+  -- match, and two linear quotations taken for the branches.
+  for (source, code, needle) in [
+      (up ++ ": g (forall ρ; ρ i:Int c:Bool h:[ x:Int -- y:Int ]^linear -- ρ r:Int)\nlocals { i c h } { i c [ [ h call ] up ] [ 1 prim + ] if } ;",
+        "firth.linearity.branch-usage", "`h`"),
+      (up ++ "variant Vt { a b }\n: g (forall ρ; ρ i:Int v:Vt h:[ x:Int -- y:Int ]^linear -- ρ r:Int)\nlocals { i v h } { i v Vt match { a [ h call ] b [ 1 prim + ] } } ;",
+        "firth.linearity.match-arm-usage", "do not all use the linear local `h`"),
+      (": g (forall ρ; ρ i:Int c:Bool p:[ x:Int -- y:Int ]^linear q:[ x:Int -- y:Int ]^linear -- ρ r:Int) if ;",
+        "firth.linearity.usage-mismatch", "`if` in `g` copies or drops a value that must be used exactly once.")] do
+    match reportsWithCode (elaboratePipeline pipelineContext source agentConfig) code with
+    | [envelope] => unless (encode envelope).contains needle do fail s!"a mismatch of the `if` itself: {encode envelope}"
+    | envelopes => fail s!"a mismatch of the `if` itself: expected one {code}, got {envelopes.length}: {source}"
+  -- An inner `if` whose branches leave Int and Bool is reported there also when
+  -- the quotation around it carries only the spans of its operations.
+  let keeps := Firth.Interpreter.Program.empty
+  let replaces := Firth.Interpreter.Program.cons .drop (.cons (.lit (.bool false)) .empty)
+  let inner := Firth.Interpreter.Program.cons (.lit (.bool true)) (.cons (.quotation keeps) (.cons (.quotation replaces) (.cons .ifThenElse .empty)))
+  match Firth.Elaborator.StackEffect.infer { literal := Firth.Elaborator.StackEffect.defaultLiteralType } [{ span := span 1 1 2, atom := .lit (.int 1) },
+      { span := span 1 2 3, atom := .lit (.bool true) },
+      { span := span 1 3 30, atom := .quotation inner, childSpans := [span 1 5 9, span 1 10 12, span 1 13 25, span 1 26 28] },
+      { span := span 1 31 34, atom := .quotation keeps },
+      { span := span 1 35 37, atom := .ifThenElse }] with
+  | .ok _ => fail "an inner if whose branches leave Int and Bool was accepted"
+  | .error diagnostic => unless diagnostic.primary == span 1 26 28 && diagnostic.branchOutputs.isSome do
+      fail s!"an inner `if` in a quotation with spans alone: {repr diagnostic.primary}"
+  -- One wrong arm in a long chain of `if`s: the report is of that arm. The
+  -- work this takes is held to a bound in FirthErasureTest; if it doubled at
+  -- each level, this test would not end.
+  for levels in [25, 50] do
+    for wrong in [0, levels / 2, levels] do
+      for (mistake, code, needle) in [
+          ("1 2", "firth.type.branch-mismatch", "leave different numbers of values"),
+          ("prim +", "firth.type.branch-mismatch", "`prim +` needs 2 values (Int, Int)"),
+          ("\"z\"", "firth.type.branch-mismatch", "Text"),
+          ("x true prim +", "firth.type.primitive-input-mismatch", "`prim +` in `g` needs Int Int")] do
+        let arm (index : Nat) := if index == wrong then mistake else toString index
+        let lines := (List.range levels).map fun index => s!"x {index} prim = [ {arm index} ] ["
+        let source := ": g (forall ρ; ρ x:Int -- ρ r:Int) locals { x } {\n" ++ "\n".intercalate lines ++
+          s!"\n{arm levels}\n" ++ "\n".intercalate ((List.range levels).map fun _ => "] if") ++ " } ;"
+        match reportsWithCode (elaboratePipeline pipelineContext source agentConfig) code with
+        | [envelope] =>
+            -- A disagreement is reported at the `if` of the wrong arm, which
+            -- ends on the line that closes its false branch.
+            let line := if code == "firth.type.branch-mismatch" then
+                levels + 3 + (levels - 1 - min wrong (levels - 1)) else wrong + 2
+            for needle in [needle, s!"\"start\":\{\"line\":{line},"] do
+              unless (encode envelope).contains needle do
+                fail s!"arm {wrong} of {levels} is `{mistake}`: the report does not say {needle}: {encode envelope}"
+        | envelopes => fail s!"arm {wrong} of {levels} is `{mistake}`: expected one report, got {envelopes.length}"
 
 /-- A refused `if` whose branch takes a value from below because an
 operation in a quotation inside it, such as a branch of an inner `if`, is
@@ -3046,6 +3192,7 @@ def runElaboratorDiagnosticTests : IO Unit := do
 
   runLocalsOrderTests
   runInnerReachTests
+  runIfInPlaceTests
   match elaboratePipeline pipelineContext
       s!": pair {repeated} locals \{ n n2 } \{ n n2 prim + } ;" agentConfig with
   | .success _ => pure ()
@@ -3267,7 +3414,7 @@ def runElaboratorDiagnosticTests : IO Unit := do
         "Check whether `swap` belongs in this branch"],
       -- The `swap` removed.
       ": main\n  (forall ρ; ρ flags:Seq Bool^many -- ρ all:Bool^many)\n  dup prim seq-bool.len 0 prim = [\n    drop true\n  ] [\n    0 true all-loop\n  ] if;\n\n: all-loop\n  (forall ρ; ρ flags:Seq Bool^many idx:Int^many result:Bool^many -- ρ all:Bool^many)\n  locals { flags idx result } {\n    result [\n      idx flags prim seq-bool.len prim < [\n        idx flags prim seq-bool.at [\n          flags idx 1 prim + true all-loop\n        ] [\n          false flags idx 1 prim + all-loop\n        ] if\n      ] [ true ] if\n    ] [ false ] if\n  };\n",
-      "code: firth.type.branch-mismatch\nmessage: The false branch of `if` in `main` cannot run on the stack it is given. Below the condition and the two quotations the stack is ρ Seq Bool, but the false branch takes .. Seq Bool ?t2.\nexpected: .. Seq Bool ?t2\nactual: ρ Seq Bool\nhint: The top value there is Seq Bool, but the false branch expects ?t2. Check the order of the values the branch uses (`swap` exchanges the top two), or what was pushed before the condition. Both branches run on the stack that is left once `if` has taken the condition and the two quotations, so each branch must start from that stack."),
+      "code: firth.type.branch-mismatch\nmessage: The false branch of `if` in `main` cannot run on the stack it is given. Below the condition and the two quotations the stack is ρ Seq Bool, but the false branch takes .. Seq Bool _.\nexpected: .. Seq Bool _\nactual: ρ Seq Bool\nhint: The top value there is Seq Bool, but the false branch expects _. Check the order of the values the branch uses (`swap` exchanges the top two), or what was pushed before the condition. Both branches run on the stack that is left once `if` has taken the condition and the two quotations, so each branch must start from that stack."),
     ("ledger (answer 3)",
       ": main\n  (forall ρ; ρ start:Int^many txs:Seq Int^many -- ρ balance:Int^many rejected:Int^many)\n  0 swap 0 process-txns;\n\n: process-txns\n  (forall ρ; ρ balance:Int^many rejected:Int^many txs:Seq Int^many idx:Int^many -- ρ final-bal:Int^many final-rej:Int^many)\n  locals { balance rejected txs idx } {\n    idx txs prim seq-int.len prim < [\n      balance idx txs prim seq-int.at prim + dup 0 prim < [\n        drop balance rejected 1 prim + txs idx 1 prim + process-txns\n      ] [\n        balance rejected txs idx 1 prim + process-txns\n      ] if\n    ] [ balance rejected ] if\n  };\n",
       ["The true branch takes the result of `prim +` from below the `if` and leaves 2 values, bottom to top: the output `final-bal` of `process-txns` and the output `final-rej` of `process-txns`",
@@ -3474,7 +3621,7 @@ def runElaboratorDiagnosticTests : IO Unit := do
   | _ => fail "branch pushed the first operands: expected one diagnostic"
   -- Types are compared with their usage: `w` is the linear World `p` takes
   -- first, so the missing Text goes after it (Codex on #166).
-  branchReport "a word short of its Text" ": p ( forall ρ; ρ w:World^linear t:Text^linear -- ρ w:World^linear ) p ;\n: g ( forall ρ; ρ w:World^linear b:Bool^many -- ρ w:World^linear ) locals { w b } { b [ w p ] [ 0 ] if } ;"
+  branchReport "a word short of its Text" ": p ( forall ρ; ρ w:World^linear t:Text^linear -- ρ w:World^linear ) p ;\n: g ( forall ρ; ρ w:World^linear b:Bool^many -- ρ w:World^linear ) locals { w b } { b [ w p ] [ w ] if } ;"
     ["The branch already pushes `w`, in the place of the first one (w:World^linear): keep it where it has that type and replace it where it does not. Then push the last one (t:Text^linear) after it"]
   -- Where the missing value is `^many`, the linear `w` would be in its place,
   -- which erasure refuses first. The report is of the value missing.
@@ -3482,6 +3629,15 @@ def runElaboratorDiagnosticTests : IO Unit := do
   | [envelope] => unless (encode envelope).contains "takes 2 values (World^linear, Text), bottom to top, but only 1 value is on the stack before it: `w` (World^linear)." do
       fail s!"io.write-out short of its Text: {encode envelope}"
   | envelopes => fail s!"io.write-out short of its Text: expected one report, got {envelopes.length}"
+  -- A linear local used by one branch only, reported at the other, on the
+  -- line and column each is at.
+  for (branches, needle) in [
+      ("[ w ] [ 0 ]", "The true branch of this `if` uses the linear local `w` at line 2, column 5, and the false branch does not use it."),
+      ("[ 0 ] [ w ]", "The false branch of this `if` uses the linear local `w` at line 2, column 11, and the true branch does not use it.")] do
+    match reportsWithCode (elaboratePipeline pipelineContext s!": g ( forall ρ; ρ w:World^linear b:Bool^many -- ρ w:World^linear ) locals \{ w b } \{ b\n  {branches} if } ;" agentConfig) "firth.linearity.branch-usage" with
+    | [envelope] => unless (encode envelope).contains needle do
+        fail s!"a linear local in one branch: {encode envelope}"
+    | envelopes => fail s!"a linear local in one branch: expected one report, got {envelopes.length}"
   -- Declared `^many`, it is not what `prim io.write-out` takes, so the hint
   -- names no side: an edit that keeps it is refused for linearity (review of
   -- #166).
@@ -3503,8 +3659,14 @@ def runElaboratorDiagnosticTests : IO Unit := do
         if (emitted.splitOn "cannot run on the stack it is given").length == 1 then
           fail s!"{label}: expected the checker's account: {emitted}"
     | _ => fail s!"{label}: expected one diagnostic"
-  branchReport "io.write-out given swapped operands" ": g ( forall ρ; ρ x:Text w:World^linear b:Bool^many -- ρ w:World^linear ) [ prim io.write-out ] [ swap prim io.write-out ] if ;"
-    ["`prim io.write-out` takes 2 values (World^linear, Text, bottom to top). It gets, bottom to top, the input `x` from below the `if` and the input `w` from below the `if`."]
+  -- The branch is erased where it runs, so the World in the Text's place is
+  -- refused there as it is outside an `if`.
+  match reportsWithCode (elaboratePipeline pipelineContext ": g ( forall ρ; ρ x:Text w:World^linear b:Bool^many -- ρ w:World^linear ) [ prim io.write-out ] [ swap prim io.write-out ] if ;" agentConfig) "firth.linearity.usage-mismatch" with
+  | [envelope] =>
+      for needle in ["\"start\":{\"line\":1,\"column\":77}", "an `io` primitive takes the `World` from below its other inputs"] do
+        unless (encode envelope).contains needle do
+          fail s!"io.write-out given swapped operands: no {needle}: {encode envelope}"
+  | envelopes => fail s!"io.write-out given swapped operands: expected one report, got {envelopes.length}"
   -- Where the pushed values fit the inputs in more than one way, the hint
   -- names no side: Haiku's histogram answer at c6a964a (haiku-firth-2,
   -- solutions-1) pushes `0 xs idx` for `count-value (cnt xs idx v)`, which
@@ -3610,12 +3772,15 @@ def runElaboratorDiagnosticTests : IO Unit := do
   | .failure [envelope] =>
       let emitted := encode envelope
       expectValidCode "filter-helper" "firth.type.branch-mismatch" emitted
+      -- The stacks have the locals, which the branches find there: `i result
+      -- xs` and the element, where the branch takes the element for the
+      -- sequence and `result` for the Int pushed on it.
       for needle in ["In the false branch of the `if` in `filter-helper` whose true branch is `[ drop result ]`, `prim seq-int.push` takes 2 values (Seq Int, Int, bottom to top). It gets, bottom to top, the result of `prim seq-int.at` from below the `if` and `result`.",
-          "\"expected\":\".. Seq Int\"", "\"actual\":\".. Seq Int Int Int\""] do
+          "\"expected\":\".. Int _ Seq Int\"", "\"actual\":\".. Int _ Seq Int Int\""] do
         unless emitted.contains needle do
           fail s!"filter-helper: the report does not say {needle}: {emitted}"
-      unless emitted.contains (structuredStack "expected_stack" ".. Seq Int") &&
-          emitted.contains (structuredStack "actual_stack" ".. Seq Int Int Int") do
+      unless emitted.contains (structuredStack "expected_stack" ".. Int _ Seq Int") &&
+          emitted.contains (structuredStack "actual_stack" ".. Int _ Seq Int Int") do
         fail s!"filter-helper: the envelope's stacks are not the branch's input and the stack below the condition: {emitted}"
   | _ => fail "filter-helper: expected one diagnostic"
   -- Counts and types both differ: the report names the values each branch
@@ -3748,6 +3913,7 @@ def runElaboratorDiagnosticTests : IO Unit := do
   let everyPrimitive := ["+", "-", "*", "<", "=", "<=", ">", ">=", "div", "mod", "and", "or", "not",
     "seq-int.empty", "seq-int.len", "seq-int.at", "seq-int.push", "seq-int.set",
     "seq-bool.empty", "seq-bool.len", "seq-bool.at", "seq-bool.push", "seq-bool.set",
+    "seq.empty", "seq.len", "seq.at", "seq.push", "seq.set", "seq.slice", "seq.concat",
     "text.len", "text.at", "text.slice", "text.concat", "text.eq", "text.lt", "text.to-bytes",
     "text.from-bytes", "io.read-line", "io.read-all", "io.write-out", "io.write-err",
     "io.arg-count", "io.arg", "io.read-file", "io.write-file"]

@@ -61,6 +61,9 @@ What works, and where to check it:
   words (`examples/programs/callbacks.firth`). A word can bind type variables
   (`forall ρ T;`) and be used at every type its body allows
   (`examples/programs/generic-seqs.firth`).
+- **Data.** `record` and `variant` declarations, with type parameters and
+  recursion, `match` with an arm for every case, and sequences of any type of
+  data (`examples/programs/expression.firth`, `examples/programs/orders.firth`).
 - **Diagnostics.** The checker reports the first error in each word it
   checks, not just the first in the program, and names the word. Where it
   can, a hint states an edit the checker has applied and rechecked. A
@@ -125,8 +128,11 @@ eval README.
 
 ## Known gaps
 
-- No typed records or results yet (`todo.language-12-data-and-modules`).
-  Programs of several files work through `import` and `export`
+- Records and variants hold data only, not a quotation or the `World`. A proof
+  record cannot cover a word that names a declared type, and
+  `tools/loop/firth_run.py` does not read or print values of one; the `firth`
+  command does (`todo.first-class-data`, `todo.data-declarations-and-match`).
+- Programs of several files work through `import` and `export`
   (`dec.multi-file-imports`), and the standard library is
   imported by name (`import "std:decimal.firth";`), not loaded automatically.
 - Input and output use standard streams, arguments and whole files; there is no

@@ -1,0 +1,5 @@
+\ A match has an arm for every case, and `rule` has none here.
+variant Part { title:Text row:Seq Int rule }
+
+: width (forall ρ; ρ p:Part -- ρ n:Int)
+  Part match { title [ prim text.len ] row [ prim seq.len ] };

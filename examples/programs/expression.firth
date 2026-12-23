@@ -1,0 +1,83 @@
+\ Arithmetic expressions with variables, evaluated by a recursive word.
+import "options.firth";
+
+variant Expr {
+  number:Int
+  variable:Text
+  add:Two
+  multiply:Two
+  divide:Two
+}
+record Two { left:Expr right:Expr }
+record Binding { name:Text value:Int }
+
+: lookup (forall ρ; ρ env:Seq Binding name:Text -- ρ r:Result Int Text)
+  locals { env name } {
+    env [ Binding.name name prim = ] find
+    Option match {
+      some [ Binding.value Result.ok ]
+      none [ "unknown " name prim text.concat Result.error ]
+    }
+  };
+
+: evaluate (forall ρ; ρ e:Expr env:Seq Binding -- ρ r:Result Int Text)
+  locals { e env } {
+    e Expr match {
+      number [ Result.ok ]
+      variable { name } [ env name lookup ]
+      add { two } [ two env [ prim + Result.ok ] both ]
+      multiply { two } [ two env [ prim * Result.ok ] both ]
+      divide { two } [ two env [ divide-ints ] both ]
+    }
+  };
+
+: divide-ints (forall ρ; ρ a:Int b:Int -- ρ r:Result Int Text)
+  locals { a b } {
+    b 0 prim = [ "division by zero" Result.error ] [ a b prim div Result.ok ] if
+  };
+
+\ The left side first: if both fail, its error is the answer.
+: both (forall ρ;
+    ρ two:Two env:Seq Binding f:[ a:Int b:Int -- r:Result Int Text ]
+    -- ρ r:Result Int Text)
+  locals { two env f } {
+    two Two.left env evaluate
+    [ locals { a } { two Two.right env evaluate [ a swap f call ] and-then } ]
+    and-then
+  };
+
+: depth (forall ρ; ρ e:Expr -- ρ n:Int)
+  Expr match {
+    number [ drop 1 ] variable [ drop 1 ]
+    add [ depth-below ] multiply [ depth-below ] divide [ depth-below ]
+  };
+
+: depth-below (forall ρ; ρ two:Two -- ρ n:Int)
+  Two.unpack depth swap depth
+  locals { a b } { a b prim < [ b ] [ a ] if 1 prim + };
+
+\ (x + 3) * (20 / y)
+: sample (forall ρ; ρ -- ρ e:Expr)
+  "x" Expr.variable 3 Expr.number Two.pack Expr.add
+  20 Expr.number "y" Expr.variable Two.pack Expr.divide
+  Two.pack Expr.multiply;
+
+: sample-at (forall ρ; ρ x:Int y:Int -- ρ r:Result Int Text)
+  locals { x y } {
+    sample
+    prim seq.empty "x" x Binding.pack prim seq.push "y" y Binding.pack prim seq.push
+    evaluate
+  };
+
+: sample-value (forall ρ; ρ x:Int y:Int other:Int -- ρ n:Int)
+  locals { x y other } {
+    x y sample-at Result match { ok [ ] error [ drop other ] }
+  };
+
+: sample-error (forall ρ; ρ x:Int y:Int -- ρ t:Text)
+  sample-at Result match { ok [ drop "" ] error [ ] };
+
+: unbound-error (forall ρ; ρ -- ρ t:Text)
+  sample prim seq.empty evaluate Result match { ok [ drop "" ] error [ ] };
+
+: sample-depth (forall ρ; ρ -- ρ n:Int) sample depth;

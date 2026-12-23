@@ -1045,6 +1045,177 @@ fn the_names_in_a_response_count() {
     assert_eq!(run(900).expect_err("too large").code, "output-too-large");
 }
 
+/// What the trace copies is counted as it is recorded: a text, a packed
+/// sequence and a name that no value shares. A run that copies too much is
+/// refused before it has taken that memory, and one that does not is answered.
+#[test]
+fn a_trace_too_large_is_refused_as_it_is_recorded() {
+    let bytes = |report: &ExecutionReport| {
+        report
+            .trace
+            .iter()
+            .map(TraceEvent::copied_bytes)
+            .sum::<usize>()
+    };
+    let text = Value::Text(vec![b'a'; 100_000]);
+    let ints = Value::Seq(SeqValue::Ints(vec![7; 50_000]));
+    let bools = Value::Seq(SeqValue::Bools(vec![true; 20_000]));
+    let pushes = |value: &Value| Quotation {
+        code: vec![push(value.clone())],
+        captures: vec![],
+        consumed: vec![],
+    };
+    let quoted = instruction(Op::PushQuote, Some(Operand::Quote(pushes(&text))));
+    // Each capture is written with 14 bytes at least, and each byte with two.
+    let ones = |count: usize| vec![Value::Int(1); count];
+    let quote = |code: Vec<Instruction>, captures: Vec<Value>| {
+        let consumed = vec![false; captures.len()];
+        let quotation = Quotation {
+            code,
+            captures,
+            consumed,
+        };
+        instruction(Op::PushQuote, Some(Operand::Quote(quotation)))
+    };
+    // 4000 captures, one of them a text of 44,000 bytes.
+    let mut held = ones(3999);
+    held.push(Value::Text(vec![b'a'; 44_000]));
+    let captures = quote(vec![], held);
+    let digits = push(Value::Bytes(vec![1; 50_000]));
+    let texts = push(text.clone());
+    for first in [texts, push(ints), push(bools), quoted, captures, digits] {
+        let run = |dups: usize| {
+            let mut code = vec![first.clone()];
+            code.resize(dups + 1, instruction(Op::Dup, None));
+            let image = seal_image(1, vec![word("main", code)]);
+            execute_report(&image, 1000).expect("runs")
+        };
+        // A stack of n is 100,000 n bytes at least: after 36 the trace is
+        // 66,600,000, and with the next it is past 67,108,864.
+        let report = run(36);
+        assert_eq!(report.trace.len(), 37);
+        assert!((66_600_000..67_108_864).contains(&bytes(&report)));
+        let report = run(100);
+        assert_eq!(report.trace.len(), 38);
+        assert!(bytes(&report) > MAX_RESPONSE_BYTES);
+        assert_eq!(report.stack.len(), 101);
+        assert_eq!(report.cost.instructions, 101);
+    }
+
+    // The count is of bytes that are written, so it refuses no other answer.
+    let literal = r#"{"kind":"literal","literal":{"type":"text","value":"TEXT"}}"#;
+    let literal = literal.replace("TEXT", &"a".repeat(100_000));
+    let first = format!(r#"{{"op":"push-literal","literal":{literal}}}"#);
+    let run = |dups: usize| {
+        let code = format!("[{first}{}]", r#",{"op":"dup"}"#.repeat(dups));
+        vm_run(&adapter_request("main", &code, 1000))
+    };
+    let answer = run(30).expect("small enough");
+    assert_eq!(
+        answer.matches(&"a".repeat(100_000)).count(),
+        30 * 31 / 2 + 31
+    );
+    assert_eq!(run(699).expect_err("too large").code, "output-too-large");
+
+    // A word that calls itself has its name in every step, and twice in every
+    // event: with the frame it runs in. 4096 events of 2 * 5000 bytes fit.
+    let run = |letters: usize| {
+        let name = "w".repeat(letters);
+        let code = format!(r#"[{{"op":"call-word","name":"{name}"}}]"#);
+        vm_run(&adapter_request(&name, &code, 20_000))
+    };
+    let answer = run(5000).expect("small enough");
+    assert!(answer.contains(r#""trap":"fuel-exhausted""#));
+    assert_eq!(run(10_000).expect_err("too large").code, "output-too-large");
+    // Twice 100,000 bytes an event: the 336th passes the limit, and is the last.
+    let name = "w".repeat(100_000);
+    let code = vec![instruction(Op::CallWord, Some(Operand::Word(name.clone())))];
+    let image = seal_image(1, vec![word(&name, code)]);
+    let outcome = execute_diagnostic_entry(&image, &name, vec![], 1000, &default_registry(), None);
+    let ExecutionOutcome::Trap(trap) = outcome else {
+        panic!("the word calls itself for ever")
+    };
+    assert_eq!(trap.trace.len(), 336);
+
+    // Many small captures, in two frames that wait while `loop` calls itself.
+    // The outer has 3999 integers and a text of 1000 bytes, the inner 4000
+    // integers.
+    let call = |name: &str| instruction(Op::CallWord, Some(Operand::Word(name.into())));
+    let run = instruction(Op::Call, None);
+    let last = push(Value::Int(0));
+    let inner = quote(vec![call("loop"), last.clone()], ones(4000));
+    let mut held = ones(3999);
+    held.push(Value::Text(vec![b'a'; 1000]));
+    let outer = quote(vec![inner, run.clone(), last], held);
+    let words = vec![
+        word("loop", vec![call("loop")]),
+        word("main", vec![outer, run]),
+    ];
+    let image = seal_image(1, words);
+    let outcome = execute_diagnostic_entry(&image, "main", vec![], 1000, &default_registry(), None);
+    let ExecutionOutcome::Trap(trap) = outcome else {
+        panic!("the word calls itself for ever")
+    };
+    let counts: Vec<_> = trap.trace.iter().map(TraceEvent::copied_bytes).collect();
+    // The names; the outer quotation on the stack, with three instructions and
+    // the inner one in it; its frame; the inner quotation on the stack too; and
+    // both frames, at `call-word` and then in `loop`.
+    let (outer, inner) = (4000 * 14 + 1000, 4000 * 14);
+    let inner_quote = inner + 2 * 11 + 4;
+    let start = [
+        8,
+        8 + outer + 3 * 11 + inner_quote,
+        8 + outer,
+        8 + outer + inner_quote,
+        12 + outer + inner,
+    ];
+    assert_eq!(counts[..5], start);
+    assert!(counts[5..].iter().all(|count| *count == 16 + outer + inner));
+    // 396,129 bytes and 591 times 113,016 are the first sum past the limit.
+    assert_eq!(counts.len(), 5 + 591);
+}
+
+/// The steps of one word share its name, and the uses of one primitive its
+/// spelling, whatever runs between them.
+#[test]
+fn the_names_of_the_cost_steps_are_shared() {
+    let call = |name: &str| instruction(Op::CallWord, Some(Operand::Word(name.into())));
+    let add = instruction(
+        Op::Prim,
+        Some(Operand::Primitive(
+            PrimKey::parse("int.add").expect("a key"),
+        )),
+    );
+    let words = vec![
+        word(
+            "main",
+            vec![push(Value::Int(1)), call("next"), call("next")],
+        ),
+        word("next", vec![push(Value::Int(2)), add]),
+    ];
+    let image = seal_image(1, words);
+    let report = execute_report(&image, 100).expect("runs");
+    let steps = &report.cost.steps;
+    let of = |name: &str| {
+        steps
+            .iter()
+            .map(|step| &step.word)
+            .filter(|word| &***word == name)
+            .collect::<Vec<_>>()
+    };
+    for (name, count) in [("main", 3), ("next", 6)] {
+        let words = of(name);
+        assert_eq!(words.len(), count);
+        assert!(words.iter().all(|word| Arc::ptr_eq(word, words[0])));
+    }
+    let primitives: Vec<_> = steps
+        .iter()
+        .filter_map(|step| step.primitive.as_ref())
+        .collect();
+    assert_eq!(primitives.len(), 2);
+    assert!(Arc::ptr_eq(primitives[0], primitives[1]));
+}
+
 /// A value from outside nests as deep as `MAX_VALUE_NESTING` and no deeper, in
 /// an image, on an initial stack and in a request, on a small native stack.
 #[test]
