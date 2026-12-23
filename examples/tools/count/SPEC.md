@@ -52,8 +52,8 @@ The arguments are read from left to right.
 At `--help` or an unknown option the reading stops. That argument alone decides
 the outcome, whatever follows it, and no file and no standard input is read.
 
-Options may be given in any order and more than once; neither changes the
-output. Without any option from the table, the counts are lines, words and bytes.
+The options in the table may be given in any order and more than once; neither
+changes the output. Without any of them, the counts are lines, words and bytes.
 
 The file `-` is standard input, before or after `--`. A file that has that name
 is reached as `./-`. Without a file, standard input is counted. Otherwise it is
@@ -156,6 +156,12 @@ A file that cannot be read does not stop the program. There is one message for
 each time such a file is named, in the order of the arguments, and the other
 files are counted and printed as above. After an unknown option nothing is
 written to standard output.
+
+The second row is not about standard input, named `-` or not. If that cannot be
+read (`count < some-directory`), or standard output cannot be written,
+`firth run` stops the program with a status of its own
+(`docs/getting-started.md`, "Errors and finite execution"). A program cannot
+notice either, so this page asks nothing of it there.
 
 This page fixes what goes to each of the two streams. It does not fix which is
 written first, so on a terminal the messages may come before the counts.
