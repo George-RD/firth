@@ -39,6 +39,8 @@ vocab decimal {
     (forall ρ; ρ d:Int -- ρ t:Text)
     locals { d } { "0123456789" d d 1 prim + prim text.slice };
 
+  \ The number that `t` writes: one digit or more, after at most one `-`.
+  \ White space and `+` are refused.
   : parse
     (forall ρ; ρ t:Text -- ρ number:Result Int DecimalError)
     locals { t }
