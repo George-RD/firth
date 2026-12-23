@@ -62,9 +62,9 @@ was refused by the compiler, and `World` could not be reached from source.
 
 The work landed in five stages. One criterion is not met, and this todo stays
 open for it: the VM and the reference agree on scripted worlds. `firth test`
-compares the reference with the production executor, which stops at 2^20 frames
-where the reference goes on, and only on a program and world of at most 1 MiB
-together (`todo.scripted-world-limits`). What else the stages left open is now in
+compares the reference with the production executor within the limits that
+`dec.firth-test-limits` states; what it cannot judge yet is in
+`todo.scripted-world-limits`. What else the stages left open is now in
 `todo.real-host-limits`, `todo.scripted-world-limits`,
 `todo.compiler-linear-captures`, `todo.firth-command` and
 `todo.program-fault-location`.

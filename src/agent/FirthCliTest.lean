@@ -2794,6 +2794,17 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
     let ran ← expectRun counter name (["test", cases.toString] ++ options) status
     for part in parts do
       expectThat counter s!"{name}: `{part}`" ((ran.stdout.splitOn part).length == 2) (ran.stdout.take 2000).toString
+  -- 1,150 words, whose request is over 1 MiB and whose image is about 250,000
+  -- bytes: the image has the only limit of a program's size.
+  -- 1 < 2, so the last word adds: 1 + 2 + 1150 = 1153; for 5 and 2 it gives (5 - 2) * 1150 = 3450.
+  let word (n : Nat) := s!": w{n} (a:Int b:Int -- r:Int) locals \{ a b } \{ a b prim < [ a b prim + {n} prim + ] [ a b prim - {n} prim * ] if };\n"
+  IO.FS.writeFile (dir / "many.firth") (Nat.fold 1150 (fun n _ text => text ++ word (n + 1)) "")
+  let last (stack expected : String) := s!"\{\"name\": \"{stack}\", \"entry\": \"w1150\", \"stack\": [{stack}], \"expect\": [{expected}]}"
+  write ".lake/build/firth-cli-test-larger/many.firth" (last "1, 2" "1153" ++ ", " ++ last "5, 2" "3451")
+  test "test a program of 1150 words" 66 ["ok    1, 2: [1153]", "FAIL  5, 2: wrong result: expected [3451], every executor gave [3450]"]
+  let many ← expectRun counter "run a word of a program of 1150 words"
+    ["run", (dir / "many.firth").toString, "--entry", "w1150", "--stack", "[5, 2]"] 0
+  expectThat counter "run a word of a program of 1150 words: 3450" (many.stdout == "[3450]\n") many.stdout
   -- `reverse` holds a frame for each line. 1,100,000 lines are 2,200,000 bytes
   -- and more than 2^20 = 1,048,576 frames.
   let digit (n : Nat) := (toString (n % 10)).push '\n'
