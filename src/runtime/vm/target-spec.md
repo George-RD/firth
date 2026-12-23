@@ -722,8 +722,8 @@ copied into the events it has are written with more than 64 MiB
 at the start and two more for each step before the event) and the frames, whose
 number the bounds above limit. A trace of many small stack slots can therefore
 take several GB before `vm-run` refuses it (`todo.bulk-primitive-cost`). The
-reference runner keeps the same prefix, and the gate compares the two prefixes and
-labels the result `agreed-prefix`. Both readers stop
+reference runner keeps the same prefix, and the gate compares the two prefixes
+and labels the result `agreed-prefix`. Both readers stop
 one byte past `MAX_INPUT_BYTES` (1 MiB) and classify the buffer as
 `InputTooLarge` at zero cost. Per-step rollback restores the stack and
 truncates the append-only trace, cost and frame vectors rather than copying

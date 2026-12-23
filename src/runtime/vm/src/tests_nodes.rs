@@ -1135,7 +1135,10 @@ fn a_trace_too_large_is_refused_as_it_is_recorded() {
     let mut held = ones(3999);
     held.push(Value::Text(vec![b'a'; 1000]));
     let outer = quote(vec![inner, run.clone(), last], held);
-    let words = vec![word("loop", vec![call("loop")]), word("main", vec![outer, run])];
+    let words = vec![
+        word("loop", vec![call("loop")]),
+        word("main", vec![outer, run]),
+    ];
     let image = seal_image(1, words);
     let outcome = execute_diagnostic_entry(&image, "main", vec![], 1000, &default_registry(), None);
     let ExecutionOutcome::Trap(trap) = outcome else {
