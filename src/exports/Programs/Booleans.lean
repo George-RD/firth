@@ -10,7 +10,7 @@ compiler accepted, and `bodyDigest` is the `body_digest` of that program in the
 VM image. `FirthExportsTest` lowers every `body` again and fails unless it
 hashes to `bodyDigest`.
 
-`dictionary`, `standardGamma` and `defaultCosts` are exactly what the
+`dictionary`, `standardGamma types` and `defaultCosts` are exactly what the
 reference runner executes these words with.
 -/
 
@@ -20,6 +20,9 @@ open Firth.ReferenceRun
 
 /-- SHA-256 of the source text these definitions were generated from. -/
 def sourceDigest : String := "380dc8df318758a63e16bd0d4c3900f0b9e2cb401f3746154ff201630250e7e3"
+
+/-- The types the program declares, in the order an image has them. -/
+def types : Decls := []
 
 namespace «in-range»
 

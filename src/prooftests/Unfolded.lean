@@ -3,10 +3,11 @@ import prooftests.Accepted
 /-!
 Fixtures that mislead Lean's elaborator and not its kernel, or that its printer
 does not show whole. The elaborator unfolds a constant `c` through `c._sunfold` when
-there is one, and any module can declare that. The kernel knows nothing of it, so
-everything the record audit decides needs the kernel's answer. With the
-elaborator's alone it accepted `seven`, `disguised` and `targetSeven`. All but
-`narrowed` must be refused.
+there is one, and any module can declare that. So the record audit compares
+statements as they are written, and reduces what it prints with the kernel. When it
+asked the elaborator, unfolding definitions, it accepted `seven` and `targetSeven`,
+which it must refuse, as it must `deep`, and it printed the precondition of
+`disguised` as `True`.
 -/
 
 open Firth.Interpreter Firth.Logic Firth.ProofTests.Accepted
@@ -29,14 +30,16 @@ def pair (_ : Unit) : WordContract × Unit := (diffContract, ())
 /-- `diffContract` again, taken from `pair`. -/
 noncomputable def disguisedContract : WordContract := Prod.rec (fun contract _ => contract) (pair ())
 
-/-- True, but by the elaborator alone its record would print the precondition
-`True`. -/
+/-- True, and its record must print the precondition of `diffContract`. -/
 theorem disguised : disguisedContract.Holds int64Gamma
     Firth.Exports.Programs.Signed.dictionary defaultCosts Firth.Exports.Programs.Signed.«diff».body :=
   int64Diff
 
 def pair._sunfold (_ : Unit) : WordContract × Unit :=
-  ({ diffContract with pre := fun _ => True, witness := ⟨(0, 0), trivial⟩ }, ())
+  ({ diffContract with
+     pre := fun _ => True
+     witness := ⟨(0, 0), trivial⟩
+     property_holds := fun _ _ => trivial }, ())
 
 theorem zeroInRange : InInt64 (0 - 0) := by simp only [InInt64]; omega
 
@@ -49,13 +52,31 @@ proof, which Lean prints as `⋯` unless told otherwise. The record must name it
 def narrowedContract : WordContract :=
   { diffContract with
     pre := fun args => InInt64 (args.1 - args.2) ∧ narrow args.1 args.2
-    witness := ⟨(0, 0), zeroInRange, zeroInRange, rfl⟩ }
+    witness := ⟨(0, 0), zeroInRange, zeroInRange, rfl⟩
+    property_holds := fun _ _ => trivial }
 
 theorem narrowed : narrowedContract.Holds int64Gamma
     Firth.Exports.Programs.Signed.dictionary defaultCosts Firth.Exports.Programs.Signed.«diff».body :=
   fun args tail h => int64Diff args tail h.1
 
 def Hide._sunfold (_ : Unit) : Type := Prop
+
+def Relation (_ : Unit) : Type := (_ : Int) → (_ : Int) → Prop
+def equal : Relation () := fun x y => x = y
+
+/-- `diffContract`, narrowed to `x = 7`. Lean takes the arguments of `equal` for
+implicit ones and prints it alone. Only the complete text has them. -/
+def droppedContract : WordContract :=
+  { diffContract with
+    pre := fun args => InInt64 (args.1 - args.2) ∧ equal args.1 7
+    witness := ⟨(7, 7), zeroInRange, rfl⟩
+    property_holds := fun _ _ => trivial }
+
+theorem dropped : droppedContract.Holds int64Gamma
+    Firth.Exports.Programs.Signed.dictionary defaultCosts Firth.Exports.Programs.Signed.«diff».body :=
+  fun args tail h => int64Diff args tail h.1
+
+def Relation._sunfold (_ : Unit) : Type := {_ : Int} → {_ : Int} → Prop
 
 /-- A precondition nested so deep that Lean prints its end as `⋯`. -/
 def deepContract : WordContract :=
@@ -64,7 +85,8 @@ def deepContract : WordContract :=
       20 = 20 ∧ 21 = 21 ∧ 22 = 22 ∧ 23 = 23 ∧ 24 = 24 ∧ 25 = 25 ∧ 26 = 26 ∧ 27 = 27 ∧ 28 = 28 ∧ 29 = 29 ∧ 30 = 30 ∧ 31 = 31 ∧ 32 = 32 ∧ 33 = 33 ∧ 34 = 34 ∧ 35 = 35 ∧ 36 = 36 ∧ 37 = 37 ∧
       38 = 38 ∧ 39 = 39 ∧ 40 = 40 ∧ 41 = 41 ∧ 42 = 42 ∧ 43 = 43 ∧ 44 = 44 ∧ 45 = 45 ∧ 46 = 46 ∧ 47 = 47 ∧ 48 = 48 ∧ 49 = 49 ∧ 50 = 50 ∧ 51 = 51 ∧ 52 = 52 ∧ 53 = 53 ∧ 54 = 54 ∧ 55 = 55 ∧
       56 = 56 ∧ 57 = 57 ∧ 58 = 58 ∧ 59 = 59
-    witness := ⟨(0, 0), zeroInRange, by decide⟩ }
+    witness := ⟨(0, 0), zeroInRange, by decide⟩
+    property_holds := fun _ _ => trivial }
 
 theorem deep : deepContract.Holds int64Gamma
     Firth.Exports.Programs.Signed.dictionary defaultCosts Firth.Exports.Programs.Signed.«diff».body :=
@@ -79,7 +101,7 @@ def Firth.Logic.WordContract.Holds._sunfold (_ : WordContract) (_ : Gamma) (_ : 
 theorem Firth.ProofTests.Unfolded.seven : True := trivial
 
 def Firth.Compiler.ContractTarget.TargetHolds._sunfold (_ : WordContract)
-    (_ : List (String × Program)) (_ : String) : Prop := True
+    (_ : List (String × Program)) (_ : String) (_ : Decls) : Prop := True
 
 /-- Listed as the target theorem of `sumTo`. -/
 theorem Firth.ProofTests.Unfolded.targetSeven : True := trivial

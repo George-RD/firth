@@ -1,0 +1,205 @@
+---
+id: dec.r8-trial-readings
+nodes: [firth.toolchain.agent]
+status: accepted
+related: [dec.real-software-direction, dec.agent-development-rules]
+date: 2026-12-23
+---
+# How the acceptance criteria of the R8 author trial are read
+
+Accepted on 23 December 2026 by the coordinating session
+(`https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K`), after an independent
+review, under the delegation in `dec.real-software-direction`. When it was written
+no subject model had been given a task of this trial.
+
+## Context
+
+`todo.s7-real-software-tier` says how the author trial for R8 is to be run. Some
+of its lines can be taken in two ways, and some of October's protocol
+(`eval/s7/harder/scored-run/preregistration.md`) does not fit programs that one
+author writes whole. Rule 2 asks for a record where a criterion is read or
+changed. Points 1 and 2 are readings. Point 3 adds a test that is stricter than the
+todo's. Point 6 changes a criterion. The others settle what the todo leaves open.
+
+"Pool" is a set of calibration tasks, apart from the scored set. A rate is that
+of tasks passed within two rounds, unless it says otherwise. The **ceiling** is
+11 of 12 (0.917), as in October.
+
+## Decision
+
+1. **"Before any trial" means before any scored sample, for the hidden cases
+   and references.** The todo puts the pool before the freeze, so the pool is not
+   the trial that the set must come before. The specifications, the sample count
+   and the rule for comparing the languages are written and hashed before the
+   first pool sample as well. If the difficulty changes (point 3), the changed
+   specifications are hashed before the first sample of the second pool.
+2. **"With the pass rate retained" in R8 means kept on record**, with the
+   transcripts. The roadmap uses the word so elsewhere, and no earlier rate exists
+   for programs of this kind. R8 may be proposed when the scored run is complete,
+   its rate and transcripts are committed, and at least one scored Firth sample
+   of the primary subject passed in each of the five shapes, one of them on a task
+   whose reference is over 500 lines. The row states the rate, however low, and
+   every line of the todo that is reported as not met.
+3. **A line for headroom, below the ceiling.** "Materially higher" needs a gap of
+   1/6, which cannot exist above a Python rate of 0.833. So the pool's Python arm,
+   24 samples, must pass **at most 18**. The todo asks only that neither language is
+   at the ceiling. This line exists to leave room for a gain in Firth, so it picks
+   tasks that Python fails some of the time. The report says that the tasks are not
+   a sample of ordinary work and that the rates say nothing about it.
+   - On a miss the scored set is made harder once, in ways written down
+     beforehand, and a second pool of new tasks of the changed kind checks it:
+     at most 13 of 18 in Python.
+   - A pool needs all its 24 or 18 samples, so in the pool a void or crash is
+     replaced however many there are, and no cell closes.
+   - The Firth arm runs on the last pool used, at the freeze. At its ceiling (22
+     of 24, or 17 of 18) it counts as a miss too. There is one change of
+     difficulty and one second pool in all, whichever language causes it.
+   - **After a second miss the trial does not stop.** R8 asks for a rate, which
+     needs no room above Python. The set is frozen and run as it is. A search that
+     goes on until Python fails would choose the result.
+   - The pre-registration and the report then say, before any scored sample, that
+     the set was not shown to have headroom, that it is not expected to show Firth
+     materially higher, and that it cannot if the scored Python rate is above
+     0.833. The rule of comparison stays the same.
+   - If a language was at the ceiling in the last pool, the todo's line on the
+     calibration pool is reported as not met. If one is at the ceiling in the
+     scored run, the todo's line on the ceiling stays unmet until a further set, as
+     it says.
+4. **The primary subject is Sonnet 5.5, by its exact id**
+   (`claude-sonnet-5-5`), if the probe before the pool shows that id in the
+   transcript. If it cannot be had, another subject needs a record of its own,
+   accepted before the first pool sample. Haiku 4.5 goes by its exact id too; if
+   it cannot be run, that line of the todo stays open.
+5. **Authors get no tool to check or run a program.** They read and write files,
+   as in October, and see the text of `firth check` in the feedback round. The
+   report says that nothing was measured about an author who runs its own tests.
+   Each author writes one program, and each task has **3 authors for each language
+   and subject**.
+6. **Departures from October's protocol.** The todo asks for the existing
+   protocol "applied as written". This record changes that line for the points
+   below and for nothing else. The pre-registration states each one, and the
+   rules under the table in full.
+
+   | Departure | Side it could favour |
+   | --- | --- |
+   | Only the last successful write of an answer file is compared with the kept copy. The todo allows this change | Firth: its answers are longer and are written in pieces more often. In the harder tier, where both languages ran, both samples that the old rule voided were Firth's |
+   | An author that stops, or runs out of output, without a complete answer is a failed sample. October replaced it as a crash. What an API or infrastructure error does is under the table | Python: in October the output limit reached 7 of 8 Sonnet authors in Firth, who all went on, and none in Python |
+   | A complete answer counts although its author never handed back, after an API or infrastructure error too. October replaced such a sample as a crash | Not known: October had no crash in either language. Perhaps Firth, whose longer runs meet the output limit and errors more often |
+   | An injected item that is not on the list of known items is ruled on, and the sample may be kept. October voided it | Firth: both samples that October voided this way were Firth's |
+   | `AGENTS.md` is not in the authors' directory, unless the probe shows that it cannot be kept out. Then it stays, the pre-registration names its version by commit, and the report lists it as a limit | Python, slightly: the file has some facts about Firth and its commands, though the public documents have them too. It also tells an author that Firth is being measured, and which way that worked is not known |
+   | The verdict comes from `firth run`, with no step limit | Firth: only Firth had a step limit in October |
+   | Each run may take 60 s in both languages, in place of 300 s in Firth and 30 s in Python. The limits on memory, processes and output are the same in both, and new. The memory limit of 1 GiB is on the data of each process, not on all of them together | Python for the time: it gets twice as much, and Firth a fifth. Not known for the others |
+   | A program that did not start is started again, and then scoring stops. A tool that fails after the start is tried again beside a known good program. If the known good one runs and the tool fails again, the failure counts against the program and scoring goes on. A program killed from outside, for example by a machine out of memory, falls under the same rule | Python: a defect of Firth's own tools can fail a Firth sample |
+   | One author writes one program and not the whole set | Firth, through the output limit, which reached only Firth authors when each wrote six programs. Perhaps Python, because feedback on one task no longer helps with another |
+   | An answer passes when every visible and every hidden case passes. October's verdict was the hidden cases alone. A second round without a program leaves the first answer standing, which fails, since only a missing answer or a failed visible case brings a second round | Neither, as far as is known |
+   | The prompt gives the task first and shows three to five cases. A Firth author also gets the library's files. The feedback shows every visible case and is cut at 20,000 characters | Firth, through the library, which October's authors did not have. Perhaps Python through the cut, since the checker's text is long |
+   | Voids and crashes close a cell of one task and language, not of a whole language (below) | The language that loses more samples, since the comparison still gives a result. In October that was Firth: the only cell that reached the cap was Haiku in Firth |
+   | Every void is ruled on before any hidden case is run (below) | The visible results are known by then and the hidden ones are not, and no rule on voids and crashes looks at the hidden ones. Only the crashes for undelivered feedback and for a container lost in the second round depend on a visible one, since only a failed or missing first answer gets feedback. An API error in the second round also reaches only such samples, though its rule reads no result. That favours the language that fails more first answers, if either |
+   | Four authors work at a time, unless the probe shows that they see each other. Then they work one at a time, as October's did | Not known. The scan of each log for other samples covers what they could see of each other |
+   | A refusal counts as a caught error only with a witness: an input of the task on which the refused program would have gone wrong. October asked whether the corrected answer behaves differently on a hidden test | Python: Firth is credited with a caught error less often |
+   | Cost in kernel steps is measured only for answers that pass, on hidden cases of at most 8 KiB of input. October measured every case that ran to its end | Neither for the pass rate. Firth in what is said of cost: failed answers and large inputs, where cost is highest, are not measured |
+   | The permutation test assigns samples within each task, and the bootstrap draws tasks. October's worked over authors, who each wrote every task | Neither: both tests treat the languages alike |
+
+   - **Voids.** A void or crashed sample keeps its number and is replaced by the
+     next unused one. Three voids and crashes in a cell, one task in one language,
+     close it, and its task leaves the comparison in both languages. If more than
+     two tasks are out, the comparison is incomplete and is not a result. As this
+     rule can favour a language, the report gives voids, crashes and closed cells
+     by language beside the result.
+   - **Who rules.** Voids and crashes follow from the audit, the scan of the
+     context and the log, and, for feedback that could not be delivered or a container
+     that was lost, from the driver's kept record of it. The analysis derives them again
+     from the kept files and refuses a list that differs. When a sample is ruled on, its visible
+     results are known and its hidden ones are not. What these do not settle, an
+     injected item that is not on the list, is ruled on by a fresh agent that gets
+     that one item, without the language, the answer or its results. The ruling is
+     committed with its reason.
+   - **API errors.** If the round's answer is complete in the files when the error
+     comes, the round counts as finished and goes on as usual. If not, the whole
+     sample is a crash and is replaced, in the first round and in the second alike,
+     whatever the visible results were. A rate limit or an overload is always an API
+     error. Feedback on a failed or missing first answer that cannot be delivered is
+     a crash in the second round too, but only if nothing kept shows a second round
+     and the driver has tried twice, at least a minute apart, and kept both answers
+     of the tool word for word. An author lost with its container is a crash of the
+     round it was in, by a kept record of its start, of when the loss was seen and
+     of the tool's answer. It counts as lost only if nothing kept shows that the
+     author's round was over: in the first round no file of the author may be there,
+     and in the second neither a second round in the log, nor an answer, solutions
+     or results of one, nor a second hand-back or a written second answer in the
+     transcript. A raw log that survives is read again and decides, not the driver.
+     The rule is the same in both languages, and the report gives crashes by
+     language and round.
+   - **Feedback.** Every author whose first answer is missing or fails a visible case
+     gets the feedback round, unless the sample is a crash. The report counts by
+     language the failed first answers that have no second.
+   - **Order.** When the last author has handed back, every void is ruled on and
+     the list is committed. Then the hidden cases of all kept answers are scored
+     once, in one pass. If a sample is found after that to be a void or a crash, its
+     files decide: its hidden results are moved to a named file and reported, and its
+     replacement is run and scored whatever they show.
+7. **A freeze for the trial.** One commit of `main` fixes the language, the
+   library, the public documents, the prompts and the author type until the last
+   answer is scored. It is chosen before the pool's Firth arm runs, and that arm's
+   result cannot move it.
+   - No Firth program for a scored task is written before it. A gap that one meets
+     later becomes a todo and is fixed after the run.
+   - A scored task that proves impossible to write in Firth stays in the set,
+     without a Firth reference. Its Firth samples count as they fall, nothing is
+     fixed before the run, and the report names the task. There is no new freeze,
+     and the pool's Firth arm does not run again.
+   - Nobody who has written or reviewed the guide, the library, the compiler or a
+     diagnostic writes a specification, a hidden case or a Firth reference of a
+     scored task, or rules on one, before the freeze. Nobody who has done one of
+     those touches the guide, the library, the compiler or a diagnostic after it
+     until the last answer is scored.
+   - The report lists what changed in `src/`, `stdlib/` and the documents between
+     the day the task list was written and the freeze, with the cause.
+8. **The scored run goes ahead.** The primary subject's scored run has all tasks,
+   3 samples for each language and the rule written down before the pool, whatever
+   either arm of the pool shows, a Firth rate near zero included, and whatever it
+   costs.
+   - About ten separate sessions, each with only its driver and its authors.
+   - The limit is 8 million output tokens for the subjects of the pool and the
+     scored run together, voids and crashes counted. Today's estimate, which may be
+     off by a factor of two, is 5.4 million for the primary subject with both
+     pools, and 9.2 million with Haiku 4.5 if it writes as much.
+   - The estimate is made again from the pool's measured figures before the scored
+     run. If it is above the limit, the coordinating session may do one of two
+     things, on token figures alone and before the run: raise the limit, or leave
+     out the whole Haiku row. Without that row the todo's line on Haiku stays open
+     and the report gives the reason.
+   - Passing the limit during a run does not stop it.
+
+## Consequences
+
+- The trial can end with a rate for R8 and no answer on S7. That is worth its
+  cost only because R8 asks for the rate.
+- A pool that clears the line makes headroom likely and not certain. At a true
+  Python rate of 0.85 the first pool clears it in 14 runs of 100, the second in 12,
+  and one of the two in 24. At 0.75 these are 58, 48 and 78. The figures treat the
+  samples as independent, though three authors share each task, and tasks that
+  differ in difficulty raise the odds at 0.85.
+- `todo.s7-real-software-tier` says from now on that DeepSeek Flash is left out,
+  as it asks when that subject cannot be reached, and its line on the protocol
+  points to point 6. So does `AGENTS.md`.
+- S7, R8 and the MVP row change only in their own PRs.
+
+## Alternatives rejected
+
+- **Stop after a second miss.** It saves the cost of a run that may not decide
+  S7, and leaves R8 without the rate it asks for.
+- **Change the tasks until Python misses enough.** Each further pool raises the
+  odds of clearing the line by luck. The second pool does so too, from 14 to 24 of
+  100 at a true rate of 0.85, and is kept so that one wrong guess at the difficulty
+  does not decide the trial.
+- **Decide on the scored run after the pool.** By then both languages' results are
+  known, and any choice but the two of point 8 could be made on them.
+- **A new freeze when a scored task cannot be written in Firth.** It would mend the
+  language for a task of the trial.
+- **The ceiling as the pool's only line.** A pool at 21 of 24 would pass and leave
+  no room for a gap of 1/6.
+- **Take the `sonnet` alias.** It is the easier way. The alias moved from 5.5 to
+  5.6 on 22 December, so the subject would change with no decision.
+- **October's protocol without change.** Its rules on crashes and on repeated
+  writes would each take samples from the longer language only.
