@@ -210,8 +210,10 @@ def declarationExplanation (error : ParseError) : Option (String × String) :=
         "Leave out the `^linear`. A value that must be used exactly once stays on the stack beside the record or variant."
   | "firth.type.type-size" =>
       let field := (error.listed.head?.map (s!"`{·}`")).getD "This field"
-      some_ s!"The type of {field} is too large: the most is {Firth.Elaborator.StackEffect.maxTypeSize} names, with arguments {Firth.Elaborator.StackEffect.maxTypeNesting} deep."
+      some_ s!"The type of {field} is too large: the most is {Firth.Elaborator.StackEffect.maxTypeSize} names, one of more than 60 bytes counting once for each 60, with arguments {Firth.Elaborator.StackEffect.maxTypeNesting} deep."
         "Declare a record or variant for an inner part of it, which counts as one name."
+  | "firth.type.name-too-long" =>
+      some_ s!"The name here is too long, in the {wanted} `{written.take 40}`: a type, field or case has a name of at most {Firth.Elaborator.StackEffect.maxMemberName} bytes." "Give it a shorter name."
   | "firth.type.recursion-limit" =>
       some_ s!"It takes too many steps to tell whether {actual} and the types declared with it have values."
         "This comes from types with many parameters that hold themselves with the parameters in another order. Give them fewer parameters."

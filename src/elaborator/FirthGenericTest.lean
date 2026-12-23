@@ -324,6 +324,18 @@ private def runRecheckTests : IO Unit := do
   expectEq (accepts (written.program.zip word.program |>.map fun (new, old) => { new with children := old.children }))
     false "a quotation's two forms at odds"
 
+/-- In the comparison with the source, a primitive may become a key of its own
+family and no other. -/
+private def runPrimitiveNameTests : IO Unit := do
+  let written : KernelProgram := [located emptySpan (.prim (.named "="))]
+  let keyed (key : PrimKey) : KernelProgram := [located emptySpan (.prim key)]
+  expectEq (onlyNamed written (keyed (.eq .text))) true "the equality of texts"
+  expectEq (onlyNamed written (keyed (.cmp .lt))) false "another primitive"
+  expectEq (onlyNamed written (keyed (.seq .push .text))) false "another family"
+  let push : KernelProgram := [located emptySpan (.prim (.named "seq.push"))]
+  expectEq (onlyNamed push (keyed (.seq .push .text))) true "a push of texts"
+  expectEq (onlyNamed push (keyed (.seq .at .text))) false "another operation on sequences"
+
 /-- `monomorphise` itself refuses what it would write, on files whose words
 were tampered with after they were checked. Without its checks, each of these
 is accepted. -/
@@ -366,6 +378,7 @@ private def runTamperedTests : IO Unit := do
   expectEq (onlyNamed word.program (named.map fun (item : LocatedKernel) => match item.atom with
     | .quotation _ => { item with atom := .quotation .empty }
     | _ => item)) false "a quotation emptied"
+  runPrimitiveNameTests
 
 /-! ## A primitive with a type parameter -/
 

@@ -307,6 +307,11 @@ theorem gammaErasure_primitive_isSome (name : String) :
   rw [← kernelSpec_isSome]
   exact Option.isSome_map
 
+/- Each family has a signature in both, though `Γ` has no key of its name:
+`PrimKey.ofSurface` gives a name without a type. -/
+#guard ["=", "seq.empty", "seq.len", "seq.at", "seq.set", "seq.push", "seq.slice", "seq.concat"].all fun name =>
+  ((gammaTyping.primitive name).any (!·.typeVariables.isEmpty)) && (gammaErasure.primitive name).isSome
+
 private def quote (value : String) : String := (Json.str value).compress
 
 private def obj (values : List (String × String)) : String :=

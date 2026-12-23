@@ -302,9 +302,11 @@ def checkTypes (table : String → Option TypeInfo) (types own : List DeclaredTy
           (seen, errors ++ [report (if type.kind == .record then "firth.type.duplicate-field"
             else "firth.type.duplicate-case") name.span name.name (some type.key)])
         else (name.name :: seen, errors)).2
+    let long := (({ type.name with name := type.key } :: members).filter (·.name.utf8ByteSize > maxMemberName)).map fun name =>
+      report "firth.type.name-too-long" name.span type.name.name (some kind)
     let fields := type.cases.flatMap fun «case» => case.fields.filterMap fun (name, written) =>
       fieldFault table type (if type.kind == .record then name else case.name) written
-    size ++ names ++ fields
+    size ++ names ++ long ++ fields
   if !single.isEmpty then single else
   -- What a type holds is only followed once every declaration is one.
   let growing := (own.zip (leadingTo types own)).filterMap fun (type, leading) => type.cases.findSome? fun «case» =>
