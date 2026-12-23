@@ -84,8 +84,8 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   a fault on stderr. The VM runs in its own process group under `/bin/sh`,
   reading and writing files, rather than pipes, in a directory made with
   `mktemp -d` under `$TMPDIR` (else `$TMP`, `$TEMP`, `/tmp`). The group is
-  killed with `SIGKILL` when the VM exits, after 60 seconds, or once its
-  answer or error output passes 64 MiB; `firth` goes on once the group is
+  killed with `SIGKILL` when the VM exits, under `run` after 60 seconds, or once its
+  answer or error output passes a limit; `firth` goes on once the group is
   killed and its leader reaped. If `firth` is interrupted while the VM
   runs, a watcher in the group removes the directory and kills the group;
   interrupted just before the VM starts or just after the group is killed,
@@ -212,8 +212,6 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   `/bin/sh`, `mktemp`, `mkfifo` and `rm`, and `/dev/fd`. Done is
   `firthCliTest`, or a part of it that covers all four commands, passing on
   macOS, or a statement that only Linux is supported.
-- Open: `firth test` stops a case after 60 seconds on the VM, and no option
-  changes that.
 - Open: what `firth build` does not guard when it replaces a file
   (`todo.build-output-leftovers`).
 - Gaps found: `todo.reference-trace-residual-program`,
