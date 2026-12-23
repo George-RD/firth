@@ -43,7 +43,7 @@ def helpText : String := "firth " ++ version ++ ": check, build, run and test Fi
 Usage:
   firth check <file> [--root <dir>] [--stdlib <dir>] [--json]
   firth build <file> [--entry <word>] [-o <image>] [--root <dir>]
-              [--stdlib <dir>]
+              [--stdlib <dir>] [--vm <path>]
   firth run <image> [--fuel <n>] [--vm <path>] [-- <arg>...]
   firth run <file> [--entry <word>] [--fuel <n>] [--root <dir>] [--stdlib <dir>]
             [--vm <path>] [-- <arg>...]
@@ -90,9 +90,10 @@ build   Checks and compiles a program once and writes it to one file, which
         permissions, group and owner, and nobody more than they had. Where
         either file has an access control list, or `ls` is not GNU's and so
         may not show one, a file that others could use becomes its owner's
-        alone. Where the group or the owner cannot be kept, nobody gets more
-        than both the old group and everybody else had. A line on stderr says
-        when either has happened.
+        alone. Where the group cannot be kept, the new group and everybody
+        else get only what both the old group and everybody else had. Where
+        the owner cannot, neither gets more than the old owner had. A line on
+        stderr says when the permissions are not the old ones.
         A built program runs only on a firth-vm with the same image format
         and primitives; another version is refused by name (65).
         The VM checks that the file is a sound image and that its entry has
@@ -499,7 +500,7 @@ def build (options : Options) : CliM UInt32 := do
   let (name, image) ← tool (programImage compiled)
   let bytes := programFile name image
   let replace (path old : System.FilePath) (bytes : ByteArray) : IO String := do
-    writeReplacement (← findVm none) (← vmBuildCommand) path old bytes
+    writeReplacement (← findVm options.vm) (← vmBuildCommand) path old bytes
   match ← (writeProgramFile output found bytes replace).toBaseIO with
   | .ok said => if !said.isEmpty then warn (printableLine s!"firth: {output}: {said}")
   | .error error => stop exitToolFailure s!"cannot write {output}: {error}"
@@ -890,7 +891,7 @@ def dispatch : List String → CliM UInt32
       let allowed := match command with
         | "check" => ["--root", "--stdlib", "--json"]
         | "run" => ["--root", "--stdlib", "--entry", "--stack", "--fuel", "--vm", "--"]
-        | "build" => ["--root", "--stdlib", "--entry", "-o"]
+        | "build" => ["--root", "--stdlib", "--entry", "-o", "--vm"]
         | "test" => ["--root", "--stdlib", "--vm"]
         | _ => []
       if allowed.isEmpty then stop exitUsage s!"unknown command `{command}`; see `firth help`"

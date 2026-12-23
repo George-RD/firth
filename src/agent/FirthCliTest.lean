@@ -1203,6 +1203,11 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
   expect "build: where `ls` may not show an access control list, a rebuilt file is its owner's alone"
     ("mkdir \"$2/other\"; printf '#!/bin/sh\\n[ \"$1\" != --version ] || { echo another ls; exit; }\\nexec %s \"$@\"\\n' \"$(command -v ls)\" > \"$2/other/ls\"; chmod +x \"$2/other/ls\"\n" ++
       old "644" ++ "PATH=\"$2/other:$PATH\"; " ++ modes "644") 0 "-rw-------\n" (narrowed (races / "644") 600 644 aList)
+  expect "build: a set-user-ID bit is dropped, and that is said"
+    (old "4755" ++ modes "4755") 0 "-rwxr-xr-x\n"
+    s!"firth: {races / "4755"}: its permissions are 755 and were 4755, so that nobody gains any: its set-user-ID, set-group-ID or sticky bit is not kept\n"
+  expect "build: a pipe in place of the old file is not waited for"
+    "cd \"$2/races\"; echo new | timeout 20 \"$3\" write-replacement unused pipe" 1 "" "cannot make the new file unused: what it is to replace is not a file\n"
   -- A directory that gives its new files its own group, B, which the old file
   -- of group A did not let in.
   let groups ← shell scratch "if [ \"$(id -u)\" = 0 ]; then echo 4321 1234; else set -- $(id -G); echo $1 $2; fi"
@@ -1223,7 +1228,7 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
       0 "-rw------- 1234 1234\n" "its permissions are 600 and were 640, so that nobody gains any: its group could not be kept\n"
   else IO.println "skip build: a group that cannot be kept: it takes root to make such a file"
   let ran ← shell scratch ("printf '#!/bin/sh\\nexit 2\\n' > \"$2/older\"; chmod +x \"$2/older\"\n" ++
-    "FIRTH_VM=\"$2/older\" \"$1\" build examples/io/wc.firth -o \"$2/races/600\"")
+    "\"$1\" build examples/io/wc.firth --vm \"$2/older\" -o \"$2/races/600\"")
   expectThat counter "build: a VM without write-replacement is a tool failure that says how to build one"
     (ran.status == 69 && (ran.stderr.splitOn "has no `write-replacement` command").length == 2 &&
       (ran.stderr.splitOn "cargo build --release --locked").length == 2) s!"{ran.status} {ran.stderr}"

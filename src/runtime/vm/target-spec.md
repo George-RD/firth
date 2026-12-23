@@ -851,8 +851,8 @@ a new file, which `firth build` then renames over the old one. It makes the file
 exclusively, with mode 600, and does everything through that descriptor, so a
 file, link or pipe already at the new path is an error (1) and is not opened.
 Once the bytes are written it sets the old file's group and owner, where it may,
-and then its mode, less whatever would let anybody but the owner do more than
-before. Where either file has an access control list, or `ls` is not GNU's and
+and then its mode, without set-user-ID, set-group-ID and sticky bits and less
+whatever would let anybody but the owner do more than before. Where either file has an access control list, or `ls` is not GNU's and
 cannot say, only the owner's rights to read and write are kept. Where the group
 could not be set, the group and everybody else get only what both had, and
 where the owner could not, neither gets more than the old owner had. One

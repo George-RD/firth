@@ -46,26 +46,31 @@ fn replacement(new: &Path, old: &Path) -> Result<Option<String>> {
         .open(new)?;
     std::io::copy(&mut std::io::stdin().lock(), &mut file)?;
 
-    let named = std::fs::symlink_metadata(old)?;
-    if !named.is_file() {
+    // The old file is only looked at: opening it would wait if a pipe had
+    // taken its place.
+    let was = std::fs::symlink_metadata(old)?;
+    if !was.is_file() {
         return Err(Error::other("what it is to replace is not a file"));
-    }
-    let old = File::open(old)?;
-    let was = old.metadata()?;
-    if (was.dev(), was.ino()) != (named.dev(), named.ino()) {
-        return Err(Error::other("what it is to replace has changed"));
     }
     keep_group_and_owner(&file, &was)?;
     let now = file.metadata()?;
     let (same_owner, same_group) = (was.uid() == now.uid(), was.gid() == now.gid());
     // What only the owner may do needs no look at a list.
-    let plain = was.mode() & 0o077 == 0 || (has_no_list(&old) && has_no_list(&file));
+    let plain = was.mode() & 0o077 == 0
+        || (shows_no_list(old, Stdio::null())
+            && shows_no_list(Path::new("/dev/stdin"), file.try_clone()?.into()));
+    let still = std::fs::symlink_metadata(old)?;
+    if (was.dev(), was.ino()) != (still.dev(), still.ino()) {
+        return Err(Error::other("what it is to replace has changed"));
+    }
     let mode = replacement_mode(was.mode(), same_owner, same_group, plain);
     file.set_permissions(Permissions::from_mode(mode))?;
-    let before = was.mode() & 0o777;
+    let before = was.mode() & 0o7777;
     Ok((mode != before).then(|| {
         let why = if !plain {
             "there is an access control list, or `ls` is not GNU's and cannot say"
+        } else if mode == before & 0o777 {
+            "its set-user-ID, set-group-ID or sticky bit is not kept"
         } else if same_group {
             "its owner could not be kept"
         } else {
@@ -120,23 +125,28 @@ fn replacement_mode(old: u32, same_owner: bool, same_group: bool, plain: bool) -
 /// Whether a file is known to have no access control list. Only a tool can
 /// tell without `unsafe` code or another crate: GNU `ls` puts a `+` after the
 /// permissions of a file that has one. Others may not, so theirs is no answer.
-/// It is given the descriptor, not a name.
-fn has_no_list(file: &File) -> bool {
-    let ask = |args: &[&str], input: Stdio| {
-        Command::new("ls")
-            .args(args)
-            .stdin(input)
+/// The new file is asked about as `/dev/stdin`, by its descriptor, not its name.
+fn shows_no_list(path: &Path, input: Stdio) -> bool {
+    let ask = |command: &mut Command| {
+        command
             .stderr(Stdio::null())
             .output()
             .ok()
             .filter(|output| output.status.success())
             .map(|output| output.stdout)
     };
-    let Ok(file) = file.try_clone() else {
-        return false;
+    let follow = if path == Path::new("/dev/stdin") {
+        "-ldnL"
+    } else {
+        "-ldn"
     };
-    ask(&["--version"], Stdio::null()).is_some_and(|said| said.starts_with(b"ls (GNU coreutils)"))
-        && ask(&["-ldnL", "/dev/stdin"], file.into()).is_some_and(|line| {
+    ask(Command::new("ls").arg("--version").stdin(Stdio::null()))
+        .is_some_and(|said| said.starts_with(b"ls (GNU coreutils)"))
+        && ask(Command::new("ls")
+            .args([follow, "--"])
+            .arg(path)
+            .stdin(input))
+        .is_some_and(|line| {
             line.first() == Some(&b'-') && matches!(line.get(10), Some(b' ' | b'.'))
         })
 }
