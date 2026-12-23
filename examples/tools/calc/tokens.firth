@@ -3,7 +3,7 @@
 \ Each word here keeps `line` on the stack, below what it takes and leaves.
 \ The line must end with a newline byte, which stops every scan, so no index
 \ is compared with the length.
-import "lib/bytes.firth";
+import "std:bytes.firth";
 export token.scan token.number token.name token.end token.bad token.or-equal;
 
 vocab token {

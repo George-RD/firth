@@ -1,0 +1,74 @@
+\ The words of std:sequence.firth in use, each at one type: a case can run no word
+\ of any type itself, so sequence.cases.json runs these.
+import "std:option.firth";
+import "std:result.firth";
+import "std:sequence.firth";
+
+record Card { suit:Text rank:Int }
+
+\ Uses the text below the sequence on each element.
+: written-after
+  (forall ρ; ρ start:Text words:Seq Text -- ρ all:Text)
+  [ prim text.concat ] seq.each;
+
+: digits-value
+  (forall ρ; ρ digits:Seq Int -- ρ n:Int)
+  0 [ locals { n d } { n 10 prim * d prim + } ] seq.fold;
+
+\ A sum that stops at a number below 0 and gives its place.
+: sum-of-positive
+  (forall ρ; ρ ns:Seq Int -- ρ r:Result Int Int)
+  0 [ locals { sum n place }
+      { n 0 prim < [ place Result.error ] [ sum n prim + Result.ok ] if } ]
+  seq.try-fold;
+
+: lengths
+  (forall ρ; ρ words:Seq Text -- ρ ns:Seq Int) [ prim text.len ] seq.map;
+
+: above
+  (forall ρ; ρ ns:Seq Int least:Int -- ρ ns:Seq Int)
+  locals { ns least } { ns [ least prim > ] seq.filter };
+
+: first-above
+  (forall ρ; ρ ns:Seq Int least:Int -- ρ o:Option Int)
+  locals { ns least } { ns [ least prim > ] seq.find };
+
+: any-above?
+  (forall ρ; ρ ns:Seq Int least:Int -- ρ r:Bool)
+  locals { ns least } { ns [ least prim > ] seq.any? };
+
+: all-above?
+  (forall ρ; ρ ns:Seq Int least:Int -- ρ r:Bool)
+  locals { ns least } { ns [ least prim > ] seq.all? };
+
+\ Divides by each element, so it stops with a fault if it goes past the one it
+\ wants to a 0.
+: first-over-ten
+  (forall ρ; ρ ns:Seq Int -- ρ o:Option Int)
+  [ locals { n } { 100 n prim div 10 prim > } ] seq.find;
+
+: range
+  (forall ρ; ρ start:Int stop:Int -- ρ ns:Seq Int) seq.range;
+
+: take-texts
+  (forall ρ; ρ words:Seq Text n:Int -- ρ words:Seq Text) seq.take;
+
+: skip-texts
+  (forall ρ; ρ words:Seq Text n:Int -- ρ words:Seq Text) seq.skip;
+
+: reverse-texts
+  (forall ρ; ρ words:Seq Text -- ρ words:Seq Text) seq.reverse;
+
+: cards
+  (forall ρ; ρ suits:Seq Text ranks:Seq Int -- ρ cards:Seq Card)
+  [ Card.pack ] seq.zip-with;
+
+: sort-numbers
+  (forall ρ; ρ ns:Seq Int -- ρ ns:Seq Int) [ prim < ] seq.sort;
+
+: sort-texts
+  (forall ρ; ρ words:Seq Text -- ρ words:Seq Text) [ prim text.lt ] seq.sort;
+
+: sort-by-rank
+  (forall ρ; ρ cards:Seq Card -- ρ cards:Seq Card)
+  [ locals { a b } { a Card.rank b Card.rank prim < } ] seq.sort;

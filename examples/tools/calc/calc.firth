@@ -14,30 +14,32 @@
 \   so every rule that is still open ends there.
 \ - A byte that starts no token comes before both, wherever it is, so `reject`
 \   looks for one in the rest of the line.
+import "std:option.firth";
+import "std:result.firth";
+import "std:checked.firth";
 import "std:decimal.firth";
-import "lib/checked.firth";
-import "lib/table.firth";
+import "std:map.firth";
 import "tokens.firth";
 
 : main
   (w:World^linear -- w:World^linear status:Int)
   prim io.arg-count 0 prim =
-  [ table.empty 1 0 lines ]
+  [ Map.empty 1 0 lines ]
   [ "calc: takes no arguments; it reads expressions from standard input\n"
     prim io.write-err 2 ] if;
 
 \ The lines from `line-number` on, given the variables and the status so far.
 : lines
-  (forall ρ; ρ w:World^linear names:Text slots:Seq Int line-number:Int status:Int
+  (forall ρ; ρ w:World^linear variables:Map Text Int line-number:Int status:Int
     -- ρ w:World^linear status:Int)
-  locals { names slots line-number status }
+  locals { variables line-number status }
   { prim io.read-line locals { line more }
-    { names slots line more
-      [ with-newline calculate locals { new-names new-slots output problem }
+    { variables line more
+      [ with-newline calculate locals { new-variables output problem }
         { output prim io.write-out
           problem line-number status report locals { new-status }
-          { new-names new-slots line-number 1 prim + new-status lines } } ]
-      [ drop drop drop status ] if } };
+          { new-variables line-number 1 prim + new-status lines } } ]
+      [ drop drop status ] if } };
 
 : with-newline
   (forall ρ; ρ line:Text -- ρ line:Text)
@@ -60,8 +62,8 @@ import "tokens.firth";
 \ What a line writes, and its problem with the column in front. One or both
 \ are empty.
 : calculate
-  (forall ρ; ρ names:Text slots:Seq Int line:Text
-    -- ρ names:Text slots:Seq Int output:Text problem:Text)
+  (forall ρ; ρ variables:Map Text Int line:Text
+    -- ρ variables:Map Text Int output:Text problem:Text)
   { 0 0 0 0 0 0 } advance locals { at }
   { at kind token.end prim =
     [ drop "" "" ]
@@ -74,17 +76,17 @@ import "tokens.firth";
     [ at advance kind '=' prim = ] [ false ] if };
 
 : assign
-  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
-    -- ρ names:Text slots:Seq Int output:Text problem:Text)
+  (forall ρ; ρ variables:Map Text Int line:Text at:Seq Int
+    -- ρ variables:Map Text Int output:Text problem:Text)
   locals { target }
   { target advance advance expression locals { line now value }
     { now fault none prim =
-      [ line target token-text value table.put "" "" ]
+      [ line target token-text value map.put "" "" ]
       [ "" line now describe ] if } };
 
 : print
-  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
-    -- ρ names:Text slots:Seq Int output:Text problem:Text)
+  (forall ρ; ρ variables:Map Text Int line:Text at:Seq Int
+    -- ρ variables:Map Text Int output:Text problem:Text)
   expression locals { line now value }
   { now fault none prim =
     [ value decimal.show "\n" prim text.concat "" ]
@@ -174,27 +176,27 @@ import "tokens.firth";
 
 \ A comparison with nothing after it.
 : expression
-  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
-    -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
+  (forall ρ; ρ variables:Map Text Int line:Text at:Seq Int
+    -- ρ variables:Map Text Int line:Text at:Seq Int value:Int)
   comparison locals { at value }
   { at kind token.end prim = [ at ] [ at unexpected ] if value };
 
 : comparison
-  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
-    -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
+  (forall ρ; ρ variables:Map Text Int line:Text at:Seq Int
+    -- ρ variables:Map Text Int line:Text at:Seq Int value:Int)
   sum locals { at left }
   { at kind compares?
     [ at advance sum locals { now right } { now left right at apply } ]
     [ at left ] if };
 
 : sum
-  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
-    -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
+  (forall ρ; ρ variables:Map Text Int line:Text at:Seq Int
+    -- ρ variables:Map Text Int line:Text at:Seq Int value:Int)
   product more-terms;
 
 : more-terms
-  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int left:Int
-    -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
+  (forall ρ; ρ variables:Map Text Int line:Text at:Seq Int left:Int
+    -- ρ variables:Map Text Int line:Text at:Seq Int value:Int)
   locals { at left }
   { at kind '+' prim = at kind '-' prim = prim or
     [ at advance product locals { now right }
@@ -202,13 +204,13 @@ import "tokens.firth";
     [ at left ] if };
 
 : product
-  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
-    -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
+  (forall ρ; ρ variables:Map Text Int line:Text at:Seq Int
+    -- ρ variables:Map Text Int line:Text at:Seq Int value:Int)
   unary more-factors;
 
 : more-factors
-  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int left:Int
-    -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
+  (forall ρ; ρ variables:Map Text Int line:Text at:Seq Int left:Int
+    -- ρ variables:Map Text Int line:Text at:Seq Int value:Int)
   locals { at left }
   { at kind '*' prim = at kind divides? prim or
     [ at advance unary locals { now right }
@@ -218,8 +220,8 @@ import "tokens.firth";
 \ The minus is part of a number right after it, for the sake of the least
 \ integer.
 : unary
-  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
-    -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
+  (forall ρ; ρ variables:Map Text Int line:Text at:Seq Int
+    -- ρ variables:Map Text Int line:Text at:Seq Int value:Int)
   locals { at }
   { at kind '-' prim =
     [ at advance locals { next }
@@ -231,8 +233,8 @@ import "tokens.firth";
     [ at primary ] if };
 
 : primary
-  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
-    -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
+  (forall ρ; ρ variables:Map Text Int line:Text at:Seq Int
+    -- ρ variables:Map Text Int line:Text at:Seq Int value:Int)
   locals { at }
   { at kind token.number prim = [ at "" number ]
     [ at kind token.name prim = [ at variable ]
@@ -250,16 +252,19 @@ import "tokens.firth";
     -- ρ line:Text at:Seq Int value:Int)
   locals { line at sign }
   { line sign line at token-text prim text.concat decimal.parse
-    locals { value numeric fits }
-    { fits [ at advance ] [ at too-large reject ] if value } };
+    Result match {
+      ok { value } [ at advance value ]
+      \ A number token has digits only, so it can only be too large.
+      error { problem } [ at too-large reject 0 ] } };
 
 : variable
-  (forall ρ; ρ names:Text slots:Seq Int line:Text at:Seq Int
-    -- ρ names:Text slots:Seq Int line:Text at:Seq Int value:Int)
-  locals { line at }
-  { line at token-text table.get locals { value found }
-    { line at advance found [ none ] [ unknown-variable ] if at record
-      value } };
+  (forall ρ; ρ variables:Map Text Int line:Text at:Seq Int
+    -- ρ variables:Map Text Int line:Text at:Seq Int value:Int)
+  locals { variables line at }
+  { variables line at advance
+    variables line at token-text map.get Option match {
+      some { value } [ value ]
+      none [ unknown-variable at record 0 ] } };
 
 \ ---- Operators
 
@@ -294,13 +299,12 @@ import "tokens.firth";
   (forall ρ; ρ left:Int right:Int kind:Int -- ρ value:Int fault:Int)
   locals { left right op }
   { right 0 prim = [ 0 division-by-zero ]
-    [ op '/' prim =
-      [ left right checked.quotient or-overflow ]
-      [ left right checked.remainder none ] if ] if };
+    [ left right op '/' prim = [ checked.quotient ] [ checked.remainder ] if
+      or-overflow ] if };
 
 : or-overflow
-  (forall ρ; ρ value:Int fits:Bool -- ρ value:Int fault:Int)
-  [ none ] [ overflow ] if;
+  (forall ρ; ρ result:Option Int -- ρ value:Int fault:Int)
+  Option match { some [ none ] none [ 0 overflow ] };
 
 \ The last branch is `!=`.
 : compare

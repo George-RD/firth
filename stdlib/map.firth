@@ -1,0 +1,243 @@
+\ A map from keys to values, kept in the order of the keys.
+\
+\ `Map.empty` is a map with nothing in it. For `Text` keys:
+\ `prices "pen" 120 map.put`, `prices "pen" map.get`. For keys of another type
+\ the words that end in `-by` take the order last, a quotation that says
+\ whether one key comes before another. A map must always be used with the same
+\ order: the words for `Text` keys use that of `prim text.lt`.
+\
+\ A map is a balanced binary search tree. `get`, `put`, `update` and `remove`
+\ look at no more than about 1.44 log2 n of its n entries, 24 for 100,000,
+\ whatever order the keys arrive in. The words that go through the whole map,
+\ `size`, `fold` and `entries`, look at each entry once.
+import "option.firth";
+import "sequence.firth";
+export Map Entry map.get map.has? map.put map.update map.remove map.get-by
+  map.put-by map.update-by map.remove-by map.size map.fold map.entries
+  map.from-entries;
+
+variant Map K V { empty node:map.Node K V }
+
+record Entry K V { key:K value:V }
+
+vocab map {
+  \ Every key in `left` comes before `key`, and every key in `right` after it.
+  \ The heights of the two differ by at most 1.
+  record Node K V { left:Map K V key:K value:V right:Map K V height:Int }
+
+  : get
+    (forall ρ V; ρ m:Map Text V key:Text -- ρ value:Option V)
+    [ prim text.lt ] get-by;
+
+  : has?
+    (forall ρ V; ρ m:Map Text V key:Text -- ρ r:Bool)
+    get Option.is-some;
+
+  \ Adds the key with its value, or replaces the value it has. To change the
+  \ value that a key has, use `map.update`: after `get` the map still holds a
+  \ sequence or a text, so adding to it copies all of it.
+  : put
+    (forall ρ V; ρ m:Map Text V key:Text value:V -- ρ m:Map Text V)
+    [ prim text.lt ] put-by;
+
+  \ Changes the value of the key; a key that is not there starts from `absent`:
+  \ `counts word 0 [ 1 prim + ] map.update` counts words, and
+  \ `groups word prim seq.empty [ line prim seq.push ] map.update` groups lines.
+  \ The map lets go of the value first, so the second does not copy the lines.
+  : update
+    (forall ρ V; ρ m:Map Text V key:Text absent:V change:[ v:V -- v:V ]
+      -- ρ m:Map Text V)
+    [ prim text.lt ] update-by;
+
+  \ Takes the key out with its value, if it is there.
+  : remove
+    (forall ρ V; ρ m:Map Text V key:Text -- ρ m:Map Text V)
+    [ prim text.lt ] remove-by;
+
+  : get-by
+    (forall ρ K V; ρ m:Map K V key:K before:[ a:K b:K -- r:Bool ] -- ρ value:Option V)
+    locals { m key before }
+    { m Map match {
+        empty [ Option.none ]
+        node { n }
+          [ key n Node.key before call [ n Node.left key before get-by ]
+            [ n Node.key key before call [ n Node.right key before get-by ]
+              [ n Node.value Option.some ] if ] if ] } };
+
+  \ Of two different keys that `before` calls equal, the first is kept, here and
+  \ in `update-by`: only the value changes.
+  : put-by
+    (forall ρ K V; ρ m:Map K V key:K value:V before:[ a:K b:K -- r:Bool ] -- ρ m:Map K V)
+    locals { m key value before }
+    { m Map match {
+        empty [ Map.empty key value Map.empty join ]
+        node { n }
+          [ key n Node.key before call
+            [ n Node.left key value before put-by
+              n Node.key n Node.value n Node.right balance ]
+            [ n Node.key key before call
+              [ n Node.left n Node.key n Node.value
+                n Node.right key value before put-by balance ]
+              [ n value Node.set-value Map.node ] if ] if ] } };
+
+  \ Each node on the way is taken apart, so that nothing but the stack holds
+  \ the value when `change` runs. The map is named although it is used at once:
+  \ below the other locals, each step on it would move them out of the way.
+  : update-by
+    (forall ρ K V; ρ m:Map K V key:K absent:V change:[ v:V -- v:V ]
+      before:[ a:K b:K -- r:Bool ] -- ρ m:Map K V)
+    locals { absent change before }
+    { locals { m key }
+    { m Map match {
+        empty [ Map.empty key absent change call Map.empty join ]
+        node { n }
+          [ n Node.unpack drop locals { left here value right }
+            { key here before call
+              [ left key absent change before update-by here value right balance ]
+              [ here key before call
+                [ left here value right key absent change before update-by balance ]
+                [ left here value change call right join ] if ] if } ] } } };
+
+  : remove-by
+    (forall ρ K V; ρ m:Map K V key:K before:[ a:K b:K -- r:Bool ] -- ρ m:Map K V)
+    locals { m key before }
+    { m Map match {
+        empty [ Map.empty ]
+        node { n }
+          [ key n Node.key before call
+            [ n Node.left key before remove-by
+              n Node.key n Node.value n Node.right balance ]
+            [ n Node.key key before call
+              [ n Node.left n Node.key n Node.value
+                n Node.right key before remove-by balance ]
+              [ n Node.left n Node.right join-sides ] if ] if ] } };
+
+  \ The number of keys. It counts them, so the time is in proportion to it.
+  : size
+    (forall ρ K V; ρ m:Map K V -- ρ n:Int)
+    0 [ drop drop 1 prim + ] fold;
+
+  \ Takes each key and its value into `acc`, in the order of the keys.
+  : fold
+    (forall ρ K V U; ρ m:Map K V acc:U f:[ acc:U key:K value:V -- acc:U ] -- ρ acc:U)
+    locals { m acc f }
+    { m Map match {
+        empty [ acc ]
+        node { n }
+          [ n Node.left acc f fold
+            n Node.key n Node.value f call locals { so-far }
+            { n Node.right so-far f fold } ] } };
+
+  \ The keys and values, in the order of the keys.
+  : entries
+    (forall ρ K V; ρ m:Map K V -- ρ entries:Seq (Entry K V))
+    prim seq.empty [ Entry.pack prim seq.push ] fold;
+
+  \ The map of these entries. Of two with the same key, the later one counts.
+  : from-entries
+    (forall ρ V; ρ entries:Seq (Entry Text V) -- ρ m:Map Text V)
+    Map.empty
+    [ locals { m e } { m e Entry.key e Entry.value put } ] seq.fold;
+
+  \ One map of two whose heights differ by at most 1, when every key in `left`
+  \ comes before those in `right`. The first entry of `right` goes on top.
+  : join-sides
+    (forall ρ K V; ρ left:Map K V right:Map K V -- ρ m:Map K V)
+    locals { left right }
+    { right first Option match {
+        none [ left ]
+        some { e } [ left e Entry.key e Entry.value right without-first balance ] } };
+
+  : first
+    (forall ρ K V; ρ m:Map K V -- ρ entry:Option (Entry K V))
+    Map match {
+      empty [ Option.none ]
+      node { n }
+        [ n Node.left first Option match {
+            some [ Option.some ]
+            none [ n Node.key n Node.value Entry.pack Option.some ] } ] };
+
+  : without-first
+    (forall ρ K V; ρ m:Map K V -- ρ m:Map K V)
+    Map match {
+      empty [ Map.empty ]
+      node { n }
+        [ n Node.left height 0 prim =
+          [ n Node.right ]
+          [ n Node.left without-first n Node.key n Node.value n Node.right balance ]
+          if ] };
+
+  \ ---- Balance
+
+  : height
+    (forall ρ K V; ρ m:Map K V -- ρ height:Int)
+    Map match { empty [ 0 ] node [ Node.height ] };
+
+  : taller?
+    (forall ρ K V; ρ a:Map K V b:Map K V -- ρ r:Bool)
+    locals { a b } { a height b height prim > };
+
+  \ One map of two sides that are balanced with each other.
+  : join
+    (forall ρ K V; ρ left:Map K V key:K value:V right:Map K V -- ρ m:Map K V)
+    locals { left key value right }
+    { left key value right
+      left right taller? [ left ] [ right ] if height 1 prim +
+      Node.pack Map.node };
+
+  \ One map of two sides whose heights differ by at most 2, which is as far as
+  \ one `put` or `remove` in either can take them.
+  : balance
+    (forall ρ K V; ρ left:Map K V key:K value:V right:Map K V -- ρ m:Map K V)
+    locals { left key value right }
+    { left height right height prim - locals { lean }
+      { lean 1 prim >
+        [ left lean-left key value right turn-right ]
+        [ lean -1 prim <
+          [ left key value right lean-right turn-left ]
+          [ left key value right join ] if ] if } };
+
+  \ Joins the sides with the top of `left` as the new top. What was between
+  \ the two tops goes with the old one.
+  : turn-right
+    (forall ρ K V; ρ left:Map K V key:K value:V right:Map K V -- ρ m:Map K V)
+    locals { left key value right }
+    { left Map match {
+        empty [ left key value right join ]
+        node { n }
+          [ n Node.left n Node.key n Node.value
+            n Node.right key value right join join ] } };
+
+  \ The same with the top of `right`.
+  : turn-left
+    (forall ρ K V; ρ left:Map K V key:K value:V right:Map K V -- ρ m:Map K V)
+    locals { left key value right }
+    { right Map match {
+        empty [ left key value right join ]
+        node { n }
+          [ left key value n Node.left join
+            n Node.key n Node.value n Node.right join ] } };
+
+  \ `turn-right` moves the inner side of `left` across, which only helps when
+  \ that is not the taller one. This turns such a side first.
+  : lean-left
+    (forall ρ K V; ρ m:Map K V -- ρ m:Map K V)
+    locals { m }
+    { m Map match {
+        empty [ m ]
+        node { n }
+          [ n Node.right n Node.left taller?
+            [ n Node.left n Node.key n Node.value n Node.right turn-left ]
+            [ m ] if ] } };
+
+  \ The same for `turn-left`.
+  : lean-right
+    (forall ρ K V; ρ m:Map K V -- ρ m:Map K V)
+    locals { m }
+    { m Map match {
+        empty [ m ]
+        node { n }
+          [ n Node.left n Node.right taller?
+            [ n Node.left n Node.key n Node.value n Node.right turn-right ]
+            [ m ] if ] } };
+}
