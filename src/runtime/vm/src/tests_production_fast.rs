@@ -664,3 +664,51 @@ fn a_fast_path_checks_the_type_of_what_it_reads() {
         assert_eq!(planted.status, ProductionStatus::Complete, "{code}");
     }
 }
+
+/// A fused instruction on a full stack that cannot grow reports what its first
+/// part does by itself: the allocation failure, before anything is charged.
+#[test]
+fn a_fused_instruction_does_not_run_on_a_full_stack() {
+    const FULL: usize = 512;
+    // The first instructions of each are fused, on a stack with this value on
+    // top.
+    for (code, top, steps) in [
+        ("pushi:1 prim:int.add", Value::Int(4), 2),
+        ("pushq:[ ] pushq:[ ] if", Value::Bool(true), 3),
+        ("pushq:[ ] dip", Value::Int(4), 2),
+    ] {
+        let image = production_image(&[("main", code)]);
+        let mut stack = vec![Value::Int(0); FULL - 1];
+        stack.push(top);
+        let run = |paths, grows: bool, mutant| {
+            let program = ProductionProgram::load(&image, &default_registry())
+                .expect("loads")
+                .on(paths);
+            NO_STACK_GROWTH.set(!grows);
+            let limits = ProductionLimits::default();
+            let report = program.run_configured("main", stack.clone(), limits, None, mutant);
+            NO_STACK_GROWTH.set(false);
+            report
+        };
+        let report = run(Paths::Fused, false, None);
+        let ProductionStatus::Trap {
+            error: VmError::AllocationFailure,
+            location: Some(location),
+        } = &report.status
+        else {
+            panic!("{code}: {:?}", report.status);
+        };
+        assert_eq!((location.pc, report.cost.steps), (0, 0), "{code}");
+        assert_eq!(report.stack, stack, "{code}");
+        assert_eq!(report, run(Paths::Fast, false, None), "{code}");
+        let grown = run(Paths::Fused, true, None);
+        assert_eq!(grown.status, ProductionStatus::Complete, "{code}");
+        assert_eq!(grown.cost.steps, steps, "{code}");
+        // The frame of a fused `IF` in tail position needs no room; that of a
+        // `DIP` does, so it runs by itself here whatever the stack holds.
+        if !code.ends_with("dip") {
+            let planted = run(Paths::Fused, false, Some(ProductionMutant::FusedGrowth));
+            assert_eq!(planted.status, ProductionStatus::Complete, "{code}");
+        }
+    }
+}

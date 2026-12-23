@@ -125,7 +125,9 @@ impl ProdMachine<'_, '_> {
     }
 
     /// Whether `steps` more instructions, with at most `values` more values on
-    /// the stack than now, stay within the limits.
+    /// the stack than now, stay within the limits and do not grow the stack.
+    /// A stack that has to grow does so for the first of the parts by itself,
+    /// which reports a failure.
     #[inline(always)]
     fn within(&self, steps: u64, values: usize) -> bool {
         #[cfg(test)]
@@ -138,9 +140,17 @@ impl ProdMachine<'_, '_> {
             Some(ProductionMutant::FusedRoom) => values - 1,
             _ => values,
         };
+        #[cfg(test)]
+        let grown = match self.mutant {
+            Some(ProductionMutant::FusedGrowth) => 0,
+            _ => values,
+        };
+        #[cfg(not(test))]
+        let grown = values;
         // `run` has checked that one more is.
         self.max_steps - self.cost.steps >= steps
             && self.stack.len() + self.dips.len() + values <= self.max_stack
+            && self.stack.capacity() - self.stack.len() >= grown
     }
 
     /// Whether there is room for one more frame, without growing the vector.

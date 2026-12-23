@@ -22,6 +22,20 @@ std::thread_local! {
     static CROSS_CHECKS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
 }
 
+#[cfg(feature = "std")]
+std::thread_local! {
+    /// While set, the value stack of the production executor cannot grow, as
+    /// when memory has run out.
+    static NO_STACK_GROWTH: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+fn refuses_growth() -> bool {
+    #[cfg(feature = "std")]
+    return NO_STACK_GROWTH.with(core::cell::Cell::get);
+    #[cfg(not(feature = "std"))]
+    false
+}
+
 fn count_cross_check() {
     #[cfg(feature = "std")]
     CROSS_CHECKS.with(|count| count.set(count.get() + 1));

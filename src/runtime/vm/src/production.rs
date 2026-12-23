@@ -224,6 +224,8 @@ enum ProductionMutant {
     FusedFrames,
     /// A fused instruction checks the step limit for its first step only.
     FusedPastLimit,
+    /// A fused instruction runs on a stack that its parts would have to grow.
+    FusedGrowth,
 }
 
 /// The instruction-level resource faults `DroppedSiteLocation` can plant at.

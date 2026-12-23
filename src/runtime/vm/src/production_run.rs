@@ -175,8 +175,12 @@ impl ProdMachine<'_, '_> {
         if self.stack.len() + self.dips.len() + additional > self.max_stack {
             return Err(Halt::Limit(ProductionLimit::Stack));
         }
+        #[cfg(test)]
+        let refused = refuses_growth();
+        #[cfg(not(test))]
+        let refused = false;
         if self.stack.capacity() - self.stack.len() < additional
-            && self.stack.try_reserve(additional).is_err()
+            && (refused || self.stack.try_reserve(additional).is_err())
         {
             return Err(self.trap(VmError::AllocationFailure));
         }
