@@ -401,7 +401,8 @@ def allowed_sources(tools: tuple[str, ...]) -> list[tuple[str, str]]:
 
 def sandbox_command(dir: Path, command: list[str], keep: tuple[str, ...] = (),
                     network: bool = True, uid: int | None = None,
-                    tools: tuple[str, ...] = ()) -> list[str]:
+                    tools: tuple[str, ...] = (), hide: tuple[str, ...] = (),
+                    scratch: str = "") -> list[str]:
     """The command line that runs COMMAND in the sandbox, with the workspace at
     /tmp/work. The sandbox's root is a fresh, read-only tmpfs built from an
     allowlist: the system directories, each `tools` path (the author CLI's
@@ -413,7 +414,8 @@ def sandbox_command(dir: Path, command: list[str], keep: tuple[str, ...] = (),
     is how submitted programs run, while the author keeps its network for the
     model API. With `uid`, the command runs as that user and group instead of
     root; the author and submitted programs each run as a fresh uid
-    (fresh_uid). Run it with
+    (fresh_uid). Each directory in `hide` is shown empty, and `scratch` adds
+    mount options, such as `size=64m`, to the sandbox's /tmp and /dev/shm. Run it with
     `env=sandbox_env()`: the command sees only that environment."""
     if os.geteuid() != 0:
         raise SystemExit("the sandbox needs root (unshare and mount)")
@@ -448,6 +450,9 @@ def sandbox_command(dir: Path, command: list[str], keep: tuple[str, ...] = (),
             bind(src, at)
     for u in unshown:
         lines.append(f"mount -o remount,bind,ro {new}{u} {new}{u}")
+    # A directory that the sandbox does not show at all needs no hiding.
+    lines += [f"[ ! -d {q(new + h)} ] || mount -t tmpfs -o ro,mode=755 tmpfs {q(new + h)}" for h in hide]
+    scratch = "mode=1777" + (f",{scratch}" if scratch else "")
     for f in ETC_MOUNTS:
         if os.path.isfile(f) and not os.path.islink(f):
             lines.append(f"[ -f {new}{f} ] && mount --bind -o ro {f} {new}{f}")
@@ -456,10 +461,10 @@ def sandbox_command(dir: Path, command: list[str], keep: tuple[str, ...] = (),
     lines.append(f"mkdir {new}/dev && mount -t tmpfs -o mode=755 tmpfs {new}/dev")
     for d in DEVICES:
         lines += [f"touch {new}/dev/{d}", f"mount --bind /dev/{d} {new}/dev/{d}"]
-    lines += [f"mkdir {new}/dev/shm", f"mount -t tmpfs -o mode=1777 tmpfs {new}/dev/shm",
+    lines += [f"mkdir {new}/dev/shm", f"mount -t tmpfs -o {scratch} tmpfs {new}/dev/shm",
               f"ln -s /proc/self/fd {new}/dev/fd"]
     lines += [f"ln -s /proc/self/fd/{i} {new}/dev/{n}" for i, n in enumerate(("stdin", "stdout", "stderr"))]
-    lines += [f"mkdir {new}/tmp && mount -t tmpfs -o mode=1777 tmpfs {new}/tmp",
+    lines += [f"mkdir {new}/tmp && mount -t tmpfs -o {scratch} tmpfs {new}/tmp",
               f"mkdir {new}{INSIDE} && mount --bind {q(dir)} {new}{INSIDE}"]
     # The client and its socket stay as the harness wrote them: an author who
     # could replace `try` could run anything through the one allowed command.

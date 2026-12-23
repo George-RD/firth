@@ -1,0 +1,10 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "A planted mistake: the least value of north is -30, as in SPEC.md. CI checks that this case fails.",
+  "source": "csv.firth",
+  "cases": [
+    {"name": "a wrong expected value", "fuel": 1000000,
+     "world": {"args": ["region", "amount"], "stdin": "date,region,amount\n2026-01-05,north,120\n2026-01-05,south,75\n2026-01-06,north,-30\n"},
+     "expect_world": {"stdout": "region,count,sum,min,max\nnorth,2,90,30,120\nsouth,1,75,75,75\n", "stdin_rest": ""}}
+  ]
+}

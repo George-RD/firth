@@ -25,10 +25,12 @@ vocab map {
   \ The heights of the two differ by at most 1.
   record Node K V { left:Map K V key:K value:V right:Map K V height:Int }
 
+  \ The value of the key, if it is there.
   : get
     (forall ρ V; ρ m:Map Text V key:Text -- ρ value:Option V)
     [ prim text.lt ] get-by;
 
+  \ Whether the key is there.
   : has?
     (forall ρ V; ρ m:Map Text V key:Text -- ρ r:Bool)
     get Option.is-some;
@@ -54,6 +56,7 @@ vocab map {
     (forall ρ V; ρ m:Map Text V key:Text -- ρ m:Map Text V)
     [ prim text.lt ] remove-by;
 
+  \ The value of the key, if it is there.
   : get-by
     (forall ρ K V; ρ m:Map K V key:K before:[ a:K b:K -- r:Bool ] -- ρ value:Option V)
     locals { m key before }
@@ -98,6 +101,7 @@ vocab map {
                 [ left here value right key absent change before update-by balance ]
                 [ left here value change call right join ] if ] if } ] } } };
 
+  \ Takes the key out with its value, if it is there.
   : remove-by
     (forall ρ K V; ρ m:Map K V key:K before:[ a:K b:K -- r:Bool ] -- ρ m:Map K V)
     locals { m key before }

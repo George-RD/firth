@@ -1,0 +1,17 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Planted mistakes: the right results are in SPEC.md, and each case expects one that is wrong. CI checks that every case here fails.",
+  "source": "inventory.firth",
+  "cases": [
+    {"name": "partial: the second order gets a unit that is not there", "fuel": 1000000,
+     "world": {"args": ["partial", "stock.txt"],
+               "files": [{"name": "stock.txt", "contents": "bolt 5\n"}],
+               "stdin": "A bolt 7\nB bolt 3\n"},
+     "expect_world": {"stdout": "order A bolt 5 partial\norder B bolt 1 partial\nremaining bolt 0\n", "stdin_rest": ""}},
+    {"name": "a repeated ID is reported on the line it repeats", "fuel": 1000000,
+     "world": {"args": ["partial", "stock.txt"],
+               "files": [{"name": "stock.txt", "contents": "bolt 5\n"}],
+               "stdin": "A bolt 1\nA bolt 1\n"},
+     "expect_world": {"stderr": "inventory: duplicate-id: orders line 1: order ID repeats line 2\n", "status": 1, "stdin_rest": ""}}
+  ]
+}
