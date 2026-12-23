@@ -237,7 +237,9 @@ def run_case(index: int, case: dict[str, Any]) -> dict[str, Any]:
     else:
         with tempfile.TemporaryDirectory(prefix="firth-inventory-") as directory:
             observation = gate.rebuild(
-                {"name": f"case-{index}", "entry": ENTRY, "source": str(SOURCE),
+                # From the root the export has: the names of the allocator's
+                # private words, and so the image, hold the path under it.
+                {"name": f"case-{index}", "entry": ENTRY, "source": str(SOURCE), "source_root": str(ROOT),
                  "source_path": SOURCE.name},
                 Path(directory), stack=decoded, fuel=FUEL)
         image_problems = check_image(

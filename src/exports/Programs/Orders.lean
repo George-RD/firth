@@ -72,12 +72,12 @@ def body : Program :=
   .cons (.lit (.int 0)) <|
   .cons (.roll 3) <|
   .cons (.roll 3) <|
-  .cons (.word "fold-from[@Line,Int]") <|
+  .cons (.word "fold-from..examples!programs!generic-seqs[@Line,Int]") <|
   .empty
 
 /-- The image's `body_digest` for `fold[@Line,Int]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "788ed851ffdbe3a76877610898a235ecb84d6db41a0954ee661213b59a1a60d7"
+def bodyDigest : String := "250c00371b98b30787be336b54bc3f317b0c5a718a1e9711c0a7940d40693e9f"
 
 /-- The erased word type the image records for `fold[@Line,Int]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(@Line)^many,v1:Int^many,v2:[ρ,v0:Int^many,v1:@Line^many--ρ,v0:Int^many]^many--ρ,v0:Int^many)"
@@ -92,12 +92,12 @@ def body : Program :=
   .cons (.lit (.int 0)) <|
   .cons (.roll 3) <|
   .cons (.roll 3) <|
-  .cons (.word "fold-from[@Order,Int]") <|
+  .cons (.word "fold-from..examples!programs!generic-seqs[@Order,Int]") <|
   .empty
 
 /-- The image's `body_digest` for `fold[@Order,Int]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "6c5c937eb0e0f8480e7ef03f8e82a6eb57678990ebacccdb51b8b7a7497254b8"
+def bodyDigest : String := "11576151bfe1cdf993cceb56db86b2e0191a8bed770e22555d9aafcdbfb34b9d"
 
 /-- The erased word type the image records for `fold[@Order,Int]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(@Order)^many,v1:Int^many,v2:[ρ,v0:Int^many,v1:@Order^many--ρ,v0:Int^many]^many--ρ,v0:Int^many)"
@@ -112,12 +112,12 @@ def body : Program :=
   .cons (.lit (.int 0)) <|
   .cons (.roll 3) <|
   .cons (.roll 3) <|
-  .cons (.word "fold-from[@Order,Seq(Int)]") <|
+  .cons (.word "fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]") <|
   .empty
 
 /-- The image's `body_digest` for `fold[@Order,Seq(Int)]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "4aedabc1b32ef3a9f028d3e485212fb6079528895f64dc2f93e8fafdd8fedafb"
+def bodyDigest : String := "463e9a5ae47bd8224eaaf8e7e3a42f9ef2f0fc7bb3ad76efec9a696be87dc24e"
 
 /-- The erased word type the image records for `fold[@Order,Seq(Int)]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(@Order)^many,v1:Seq(Int)^many,v2:[ρ,v0:Seq(Int)^many,v1:@Order^many--ρ,v0:Seq(Int)^many]^many--ρ,v0:Seq(Int)^many)"
@@ -132,12 +132,12 @@ def body : Program :=
   .cons (.lit (.int 0)) <|
   .cons (.roll 3) <|
   .cons (.roll 3) <|
-  .cons (.word "fold-from[@Order,Seq(@Order)]") <|
+  .cons (.word "fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]") <|
   .empty
 
 /-- The image's `body_digest` for `fold[@Order,Seq(@Order)]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "2e96a4bae5c18e5dc04fe25b43f62f343e2bcb6bdc881d02d5acde9acf94c791"
+def bodyDigest : String := "4f32a4cf26b9d02ff7a4aa8c28bc3a3ca3b89d8f79e40dad81e7645f28ea7739"
 
 /-- The erased word type the image records for `fold[@Order,Seq(@Order)]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(@Order)^many,v1:Seq(@Order)^many,v2:[ρ,v0:Seq(@Order)^many,v1:@Order^many--ρ,v0:Seq(@Order)^many]^many--ρ,v0:Seq(@Order)^many)"
@@ -152,12 +152,12 @@ def body : Program :=
   .cons (.lit (.int 0)) <|
   .cons (.roll 3) <|
   .cons (.roll 3) <|
-  .cons (.word "fold-from[@Order,@Option(@Order)]") <|
+  .cons (.word "fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]") <|
   .empty
 
 /-- The image's `body_digest` for `fold[@Order,@Option(@Order)]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "1c02e73fb69b7a1b885a2b754a4fcce400134a08c1e446117a81d60ca5627658"
+def bodyDigest : String := "749d5217c1505dff986cd00541322fdcda3da89bf7ccdb340a9e224028d00a16"
 
 /-- The erased word type the image records for `fold[@Order,@Option(@Order)]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(@Order)^many,v1:@Option(@Order)^many,v2:[ρ,v0:@Option(@Order)^many,v1:@Order^many--ρ,v0:@Option(@Order)^many]^many--ρ,v0:@Option(@Order)^many)"
@@ -172,21 +172,21 @@ def body : Program :=
   .cons (.lit (.int 0)) <|
   .cons (.roll 3) <|
   .cons (.roll 3) <|
-  .cons (.word "fold-from[@Line,@Option(@Line)]") <|
+  .cons (.word "fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]") <|
   .empty
 
 /-- The image's `body_digest` for `fold[@Line,@Option(@Line)]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "161044db6fe581825d0308d69897a2af5e7be15c7d4a86771f414782b17aedd2"
+def bodyDigest : String := "bba6aba864c8ffa5bb8ecc06dac1a418b13cd1bfcdcaa0aef89f76c248cc1b12"
 
 /-- The erased word type the image records for `fold[@Line,@Option(@Line)]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(@Line)^many,v1:@Option(@Line)^many,v2:[ρ,v0:@Option(@Line)^many,v1:@Line^many--ρ,v0:@Option(@Line)^many]^many--ρ,v0:@Option(@Line)^many)"
 
 end «fold[@Line,@Option(@Line)]»
 
-namespace «fold-from[@Line,Int]»
+namespace «fold-from..examples!programs!generic-seqs[@Line,Int]»
 
-/-- The erased kernel program of `fold-from[@Line,Int]`. -/
+/-- The erased kernel program of `fold-from..examples!programs!generic-seqs[@Line,Int]`. -/
 def body : Program :=
   .cons (.pick 2) <|
   .cons (.pick 4) <|
@@ -217,7 +217,7 @@ def body : Program :=
     .cons .dip <|
     .cons (.roll 3) <|
     .cons (.roll 3) <|
-    .cons (.word "fold-from[@Line,Int]") <|
+    .cons (.word "fold-from..examples!programs!generic-seqs[@Line,Int]") <|
     .empty)) <|
   .cons (.quotation (
     .cons .drop <|
@@ -229,18 +229,18 @@ def body : Program :=
   .cons .ifThenElse <|
   .empty
 
-/-- The image's `body_digest` for `fold-from[@Line,Int]`: SHA-256 of `body` lowered to
+/-- The image's `body_digest` for `fold-from..examples!programs!generic-seqs[@Line,Int]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "670a8c8e40b3e145e29caee0ecab786c873dcb7f527aacfd2c39b2121271c84d"
+def bodyDigest : String := "c7e2dca23a904e33a87ff438d52ec03d33a67790a4ecdb24302a144a408c58b1"
 
-/-- The erased word type the image records for `fold-from[@Line,Int]`. -/
+/-- The erased word type the image records for `fold-from..examples!programs!generic-seqs[@Line,Int]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(@Line)^many,v1:Int^many,v2:Int^many,v3:[ρ,v0:Int^many,v1:@Line^many--ρ,v0:Int^many]^many--ρ,v0:Int^many)"
 
-end «fold-from[@Line,Int]»
+end «fold-from..examples!programs!generic-seqs[@Line,Int]»
 
-namespace «fold-from[@Order,Int]»
+namespace «fold-from..examples!programs!generic-seqs[@Order,Int]»
 
-/-- The erased kernel program of `fold-from[@Order,Int]`. -/
+/-- The erased kernel program of `fold-from..examples!programs!generic-seqs[@Order,Int]`. -/
 def body : Program :=
   .cons (.pick 2) <|
   .cons (.pick 4) <|
@@ -271,7 +271,7 @@ def body : Program :=
     .cons .dip <|
     .cons (.roll 3) <|
     .cons (.roll 3) <|
-    .cons (.word "fold-from[@Order,Int]") <|
+    .cons (.word "fold-from..examples!programs!generic-seqs[@Order,Int]") <|
     .empty)) <|
   .cons (.quotation (
     .cons .drop <|
@@ -283,18 +283,18 @@ def body : Program :=
   .cons .ifThenElse <|
   .empty
 
-/-- The image's `body_digest` for `fold-from[@Order,Int]`: SHA-256 of `body` lowered to
+/-- The image's `body_digest` for `fold-from..examples!programs!generic-seqs[@Order,Int]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "b034bd15dee6529a3c4f1f1cd2f11150cc8071e9809335ddfdf5c90a9cccd255"
+def bodyDigest : String := "2443c946cf13f8abd7d9e95bcae116984b2c669e084783afb07ad312a06c78c2"
 
-/-- The erased word type the image records for `fold-from[@Order,Int]`. -/
+/-- The erased word type the image records for `fold-from..examples!programs!generic-seqs[@Order,Int]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(@Order)^many,v1:Int^many,v2:Int^many,v3:[ρ,v0:Int^many,v1:@Order^many--ρ,v0:Int^many]^many--ρ,v0:Int^many)"
 
-end «fold-from[@Order,Int]»
+end «fold-from..examples!programs!generic-seqs[@Order,Int]»
 
-namespace «fold-from[@Order,Seq(Int)]»
+namespace «fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]»
 
-/-- The erased kernel program of `fold-from[@Order,Seq(Int)]`. -/
+/-- The erased kernel program of `fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]`. -/
 def body : Program :=
   .cons (.pick 2) <|
   .cons (.pick 4) <|
@@ -325,7 +325,7 @@ def body : Program :=
     .cons .dip <|
     .cons (.roll 3) <|
     .cons (.roll 3) <|
-    .cons (.word "fold-from[@Order,Seq(Int)]") <|
+    .cons (.word "fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]") <|
     .empty)) <|
   .cons (.quotation (
     .cons .drop <|
@@ -337,18 +337,18 @@ def body : Program :=
   .cons .ifThenElse <|
   .empty
 
-/-- The image's `body_digest` for `fold-from[@Order,Seq(Int)]`: SHA-256 of `body` lowered to
+/-- The image's `body_digest` for `fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "abfa76dd5df94d7f8db4324cf6110bc6014f54af2caea358df6421d7ddf91d9f"
+def bodyDigest : String := "eace86cd99ca973a23a13c448becca38e4e86366390c29c2e8b6d136028dd6f0"
 
-/-- The erased word type the image records for `fold-from[@Order,Seq(Int)]`. -/
+/-- The erased word type the image records for `fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(@Order)^many,v1:Int^many,v2:Seq(Int)^many,v3:[ρ,v0:Seq(Int)^many,v1:@Order^many--ρ,v0:Seq(Int)^many]^many--ρ,v0:Seq(Int)^many)"
 
-end «fold-from[@Order,Seq(Int)]»
+end «fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]»
 
-namespace «fold-from[@Order,Seq(@Order)]»
+namespace «fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]»
 
-/-- The erased kernel program of `fold-from[@Order,Seq(@Order)]`. -/
+/-- The erased kernel program of `fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]`. -/
 def body : Program :=
   .cons (.pick 2) <|
   .cons (.pick 4) <|
@@ -379,7 +379,7 @@ def body : Program :=
     .cons .dip <|
     .cons (.roll 3) <|
     .cons (.roll 3) <|
-    .cons (.word "fold-from[@Order,Seq(@Order)]") <|
+    .cons (.word "fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]") <|
     .empty)) <|
   .cons (.quotation (
     .cons .drop <|
@@ -391,18 +391,18 @@ def body : Program :=
   .cons .ifThenElse <|
   .empty
 
-/-- The image's `body_digest` for `fold-from[@Order,Seq(@Order)]`: SHA-256 of `body` lowered to
+/-- The image's `body_digest` for `fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "e3f0668fb2708af279f8079730727808875b2e41fdc36ce7e7e7a476a4986d9a"
+def bodyDigest : String := "90ff276a3a8520d47da8bf6766f21ef1ccb064dd741421f12c97958e56f3b0b9"
 
-/-- The erased word type the image records for `fold-from[@Order,Seq(@Order)]`. -/
+/-- The erased word type the image records for `fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(@Order)^many,v1:Int^many,v2:Seq(@Order)^many,v3:[ρ,v0:Seq(@Order)^many,v1:@Order^many--ρ,v0:Seq(@Order)^many]^many--ρ,v0:Seq(@Order)^many)"
 
-end «fold-from[@Order,Seq(@Order)]»
+end «fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]»
 
-namespace «fold-from[@Order,@Option(@Order)]»
+namespace «fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]»
 
-/-- The erased kernel program of `fold-from[@Order,@Option(@Order)]`. -/
+/-- The erased kernel program of `fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]`. -/
 def body : Program :=
   .cons (.pick 2) <|
   .cons (.pick 4) <|
@@ -433,7 +433,7 @@ def body : Program :=
     .cons .dip <|
     .cons (.roll 3) <|
     .cons (.roll 3) <|
-    .cons (.word "fold-from[@Order,@Option(@Order)]") <|
+    .cons (.word "fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]") <|
     .empty)) <|
   .cons (.quotation (
     .cons .drop <|
@@ -445,18 +445,18 @@ def body : Program :=
   .cons .ifThenElse <|
   .empty
 
-/-- The image's `body_digest` for `fold-from[@Order,@Option(@Order)]`: SHA-256 of `body` lowered to
+/-- The image's `body_digest` for `fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "e2fe4978a900ee083d263cedd5a950cc1e16cb8fde21c49fec7e2e4c46e005e7"
+def bodyDigest : String := "d35e08f4a5770734a9d4e5e8a5fdd2157cf7b44cae4a0c0013e35d822990fa27"
 
-/-- The erased word type the image records for `fold-from[@Order,@Option(@Order)]`. -/
+/-- The erased word type the image records for `fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(@Order)^many,v1:Int^many,v2:@Option(@Order)^many,v3:[ρ,v0:@Option(@Order)^many,v1:@Order^many--ρ,v0:@Option(@Order)^many]^many--ρ,v0:@Option(@Order)^many)"
 
-end «fold-from[@Order,@Option(@Order)]»
+end «fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]»
 
-namespace «fold-from[@Line,@Option(@Line)]»
+namespace «fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]»
 
-/-- The erased kernel program of `fold-from[@Line,@Option(@Line)]`. -/
+/-- The erased kernel program of `fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]`. -/
 def body : Program :=
   .cons (.pick 2) <|
   .cons (.pick 4) <|
@@ -487,7 +487,7 @@ def body : Program :=
     .cons .dip <|
     .cons (.roll 3) <|
     .cons (.roll 3) <|
-    .cons (.word "fold-from[@Line,@Option(@Line)]") <|
+    .cons (.word "fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]") <|
     .empty)) <|
   .cons (.quotation (
     .cons .drop <|
@@ -499,14 +499,14 @@ def body : Program :=
   .cons .ifThenElse <|
   .empty
 
-/-- The image's `body_digest` for `fold-from[@Line,@Option(@Line)]`: SHA-256 of `body` lowered to
+/-- The image's `body_digest` for `fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "62b89c65347c31efe22c14470f1ccbd1de2fca8638ead036d32c742613970714"
+def bodyDigest : String := "c6705a4ca9018cd611886436cc0151905d868c87664355e281a8dfc39f0f9fc8"
 
-/-- The erased word type the image records for `fold-from[@Line,@Option(@Line)]`. -/
+/-- The erased word type the image records for `fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(@Line)^many,v1:Int^many,v2:@Option(@Line)^many,v3:[ρ,v0:@Option(@Line)^many,v1:@Line^many--ρ,v0:@Option(@Line)^many]^many--ρ,v0:@Option(@Line)^many)"
 
-end «fold-from[@Line,@Option(@Line)]»
+end «fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]»
 
 namespace «map[@Order,Int]»
 
@@ -1063,12 +1063,12 @@ def words : List (String × Program × String × String) := [
   ("fold[@Order,Seq(@Order)]", «fold[@Order,Seq(@Order)]».body, «fold[@Order,Seq(@Order)]».bodyDigest, «fold[@Order,Seq(@Order)]».erasedType),
   ("fold[@Order,@Option(@Order)]", «fold[@Order,@Option(@Order)]».body, «fold[@Order,@Option(@Order)]».bodyDigest, «fold[@Order,@Option(@Order)]».erasedType),
   ("fold[@Line,@Option(@Line)]", «fold[@Line,@Option(@Line)]».body, «fold[@Line,@Option(@Line)]».bodyDigest, «fold[@Line,@Option(@Line)]».erasedType),
-  ("fold-from[@Line,Int]", «fold-from[@Line,Int]».body, «fold-from[@Line,Int]».bodyDigest, «fold-from[@Line,Int]».erasedType),
-  ("fold-from[@Order,Int]", «fold-from[@Order,Int]».body, «fold-from[@Order,Int]».bodyDigest, «fold-from[@Order,Int]».erasedType),
-  ("fold-from[@Order,Seq(Int)]", «fold-from[@Order,Seq(Int)]».body, «fold-from[@Order,Seq(Int)]».bodyDigest, «fold-from[@Order,Seq(Int)]».erasedType),
-  ("fold-from[@Order,Seq(@Order)]", «fold-from[@Order,Seq(@Order)]».body, «fold-from[@Order,Seq(@Order)]».bodyDigest, «fold-from[@Order,Seq(@Order)]».erasedType),
-  ("fold-from[@Order,@Option(@Order)]", «fold-from[@Order,@Option(@Order)]».body, «fold-from[@Order,@Option(@Order)]».bodyDigest, «fold-from[@Order,@Option(@Order)]».erasedType),
-  ("fold-from[@Line,@Option(@Line)]", «fold-from[@Line,@Option(@Line)]».body, «fold-from[@Line,@Option(@Line)]».bodyDigest, «fold-from[@Line,@Option(@Line)]».erasedType),
+  ("fold-from..examples!programs!generic-seqs[@Line,Int]", «fold-from..examples!programs!generic-seqs[@Line,Int]».body, «fold-from..examples!programs!generic-seqs[@Line,Int]».bodyDigest, «fold-from..examples!programs!generic-seqs[@Line,Int]».erasedType),
+  ("fold-from..examples!programs!generic-seqs[@Order,Int]", «fold-from..examples!programs!generic-seqs[@Order,Int]».body, «fold-from..examples!programs!generic-seqs[@Order,Int]».bodyDigest, «fold-from..examples!programs!generic-seqs[@Order,Int]».erasedType),
+  ("fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]", «fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]».body, «fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]».bodyDigest, «fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]».erasedType),
+  ("fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]", «fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]».body, «fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]».bodyDigest, «fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]».erasedType),
+  ("fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]", «fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]».body, «fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]».bodyDigest, «fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]».erasedType),
+  ("fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]", «fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]».body, «fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]».bodyDigest, «fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]».erasedType),
   ("map[@Order,Int]", «map[@Order,Int]».body, «map[@Order,Int]».bodyDigest, «map[@Order,Int]».erasedType),
   ("filter[@Order]", «filter[@Order]».body, «filter[@Order]».bodyDigest, «filter[@Order]».erasedType),
   ("find[@Order]", «find[@Order]».body, «find[@Order]».bodyDigest, «find[@Order]».erasedType),
@@ -1096,12 +1096,12 @@ def dictionary : Dictionary
   | "fold[@Order,Seq(@Order)]" => some { type := adapterWordType, body := «fold[@Order,Seq(@Order)]».body }
   | "fold[@Order,@Option(@Order)]" => some { type := adapterWordType, body := «fold[@Order,@Option(@Order)]».body }
   | "fold[@Line,@Option(@Line)]" => some { type := adapterWordType, body := «fold[@Line,@Option(@Line)]».body }
-  | "fold-from[@Line,Int]" => some { type := adapterWordType, body := «fold-from[@Line,Int]».body }
-  | "fold-from[@Order,Int]" => some { type := adapterWordType, body := «fold-from[@Order,Int]».body }
-  | "fold-from[@Order,Seq(Int)]" => some { type := adapterWordType, body := «fold-from[@Order,Seq(Int)]».body }
-  | "fold-from[@Order,Seq(@Order)]" => some { type := adapterWordType, body := «fold-from[@Order,Seq(@Order)]».body }
-  | "fold-from[@Order,@Option(@Order)]" => some { type := adapterWordType, body := «fold-from[@Order,@Option(@Order)]».body }
-  | "fold-from[@Line,@Option(@Line)]" => some { type := adapterWordType, body := «fold-from[@Line,@Option(@Line)]».body }
+  | "fold-from..examples!programs!generic-seqs[@Line,Int]" => some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Line,Int]».body }
+  | "fold-from..examples!programs!generic-seqs[@Order,Int]" => some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Order,Int]».body }
+  | "fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]" => some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]».body }
+  | "fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]" => some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]».body }
+  | "fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]" => some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]».body }
+  | "fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]" => some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]».body }
   | "map[@Order,Int]" => some { type := adapterWordType, body := «map[@Order,Int]».body }
   | "filter[@Order]" => some { type := adapterWordType, body := «filter[@Order]».body }
   | "find[@Order]" => some { type := adapterWordType, body := «find[@Order]».body }
@@ -1142,23 +1142,23 @@ theorem «fold[@Order,@Option(@Order)]».entry :
 theorem «fold[@Line,@Option(@Line)]».entry :
     dictionary "fold[@Line,@Option(@Line)]" = some { type := adapterWordType, body := «fold[@Line,@Option(@Line)]».body } := rfl
 
-theorem «fold-from[@Line,Int]».entry :
-    dictionary "fold-from[@Line,Int]" = some { type := adapterWordType, body := «fold-from[@Line,Int]».body } := rfl
+theorem «fold-from..examples!programs!generic-seqs[@Line,Int]».entry :
+    dictionary "fold-from..examples!programs!generic-seqs[@Line,Int]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Line,Int]».body } := rfl
 
-theorem «fold-from[@Order,Int]».entry :
-    dictionary "fold-from[@Order,Int]" = some { type := adapterWordType, body := «fold-from[@Order,Int]».body } := rfl
+theorem «fold-from..examples!programs!generic-seqs[@Order,Int]».entry :
+    dictionary "fold-from..examples!programs!generic-seqs[@Order,Int]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Order,Int]».body } := rfl
 
-theorem «fold-from[@Order,Seq(Int)]».entry :
-    dictionary "fold-from[@Order,Seq(Int)]" = some { type := adapterWordType, body := «fold-from[@Order,Seq(Int)]».body } := rfl
+theorem «fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]».entry :
+    dictionary "fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Order,Seq(Int)]».body } := rfl
 
-theorem «fold-from[@Order,Seq(@Order)]».entry :
-    dictionary "fold-from[@Order,Seq(@Order)]" = some { type := adapterWordType, body := «fold-from[@Order,Seq(@Order)]».body } := rfl
+theorem «fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]».entry :
+    dictionary "fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Order,Seq(@Order)]».body } := rfl
 
-theorem «fold-from[@Order,@Option(@Order)]».entry :
-    dictionary "fold-from[@Order,@Option(@Order)]" = some { type := adapterWordType, body := «fold-from[@Order,@Option(@Order)]».body } := rfl
+theorem «fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]».entry :
+    dictionary "fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Order,@Option(@Order)]».body } := rfl
 
-theorem «fold-from[@Line,@Option(@Line)]».entry :
-    dictionary "fold-from[@Line,@Option(@Line)]" = some { type := adapterWordType, body := «fold-from[@Line,@Option(@Line)]».body } := rfl
+theorem «fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]».entry :
+    dictionary "fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[@Line,@Option(@Line)]».body } := rfl
 
 theorem «map[@Order,Int]».entry :
     dictionary "map[@Order,Int]" = some { type := adapterWordType, body := «map[@Order,Int]».body } := rfl

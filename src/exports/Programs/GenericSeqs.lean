@@ -32,12 +32,12 @@ def body : Program :=
   .cons (.lit (.int 0)) <|
   .cons (.roll 3) <|
   .cons (.roll 3) <|
-  .cons (.word "fold-from[Int,Seq(Bool)]") <|
+  .cons (.word "fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]") <|
   .empty
 
 /-- The image's `body_digest` for `fold[Int,Seq(Bool)]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "0b32615921d5a7992b5381d5a0dc978b7398631431a87f3556204caa6c265155"
+def bodyDigest : String := "074304b5c407e4a5c91cc0b94551ade33a42ec789e0cb5fccf8063e7476c10ca"
 
 /-- The erased word type the image records for `fold[Int,Seq(Bool)]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Seq(Bool)^many,v2:[ρ,v0:Seq(Bool)^many,v1:Int^many--ρ,v0:Seq(Bool)^many]^many--ρ,v0:Seq(Bool)^many)"
@@ -52,21 +52,21 @@ def body : Program :=
   .cons (.lit (.int 0)) <|
   .cons (.roll 3) <|
   .cons (.roll 3) <|
-  .cons (.word "fold-from[Int,Seq(Int)]") <|
+  .cons (.word "fold-from..examples!programs!generic-seqs[Int,Seq(Int)]") <|
   .empty
 
 /-- The image's `body_digest` for `fold[Int,Seq(Int)]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "a2600aa8d60a3bf00cffddb41be1fe2fa661c6cfcf311a44f072d762a0a84f35"
+def bodyDigest : String := "ed7b299b27066086473a569902216b67d370722068ce751f3ee42c14ff02c06a"
 
 /-- The erased word type the image records for `fold[Int,Seq(Int)]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Seq(Int)^many,v2:[ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Seq(Int)^many]^many--ρ,v0:Seq(Int)^many)"
 
 end «fold[Int,Seq(Int)]»
 
-namespace «fold-from[Int,Seq(Bool)]»
+namespace «fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]»
 
-/-- The erased kernel program of `fold-from[Int,Seq(Bool)]`. -/
+/-- The erased kernel program of `fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]`. -/
 def body : Program :=
   .cons (.pick 2) <|
   .cons (.pick 4) <|
@@ -97,7 +97,7 @@ def body : Program :=
     .cons .dip <|
     .cons (.roll 3) <|
     .cons (.roll 3) <|
-    .cons (.word "fold-from[Int,Seq(Bool)]") <|
+    .cons (.word "fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]") <|
     .empty)) <|
   .cons (.quotation (
     .cons .drop <|
@@ -109,18 +109,18 @@ def body : Program :=
   .cons .ifThenElse <|
   .empty
 
-/-- The image's `body_digest` for `fold-from[Int,Seq(Bool)]`: SHA-256 of `body` lowered to
+/-- The image's `body_digest` for `fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "48e3e7802bbd5488eafb538b9d725666822d9d7c28d62fa8c64d0924c9db9f45"
+def bodyDigest : String := "ecfd7523717a13fd5d7c6dd056fa11283700bc92b1d4fe61ae29872f03bc80ff"
 
-/-- The erased word type the image records for `fold-from[Int,Seq(Bool)]`. -/
+/-- The erased word type the image records for `fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Seq(Bool)^many,v3:[ρ,v0:Seq(Bool)^many,v1:Int^many--ρ,v0:Seq(Bool)^many]^many--ρ,v0:Seq(Bool)^many)"
 
-end «fold-from[Int,Seq(Bool)]»
+end «fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]»
 
-namespace «fold-from[Int,Seq(Int)]»
+namespace «fold-from..examples!programs!generic-seqs[Int,Seq(Int)]»
 
-/-- The erased kernel program of `fold-from[Int,Seq(Int)]`. -/
+/-- The erased kernel program of `fold-from..examples!programs!generic-seqs[Int,Seq(Int)]`. -/
 def body : Program :=
   .cons (.pick 2) <|
   .cons (.pick 4) <|
@@ -151,7 +151,7 @@ def body : Program :=
     .cons .dip <|
     .cons (.roll 3) <|
     .cons (.roll 3) <|
-    .cons (.word "fold-from[Int,Seq(Int)]") <|
+    .cons (.word "fold-from..examples!programs!generic-seqs[Int,Seq(Int)]") <|
     .empty)) <|
   .cons (.quotation (
     .cons .drop <|
@@ -163,14 +163,14 @@ def body : Program :=
   .cons .ifThenElse <|
   .empty
 
-/-- The image's `body_digest` for `fold-from[Int,Seq(Int)]`: SHA-256 of `body` lowered to
+/-- The image's `body_digest` for `fold-from..examples!programs!generic-seqs[Int,Seq(Int)]`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "4943444903ba68106dd32d68e60ef93583135064c64c35599a96719bafea5f63"
+def bodyDigest : String := "12bc91a003d711bff3d08e0f7aa87cd5ea2940627d1c3a007703111bf641f3e5"
 
-/-- The erased word type the image records for `fold-from[Int,Seq(Int)]`. -/
+/-- The erased word type the image records for `fold-from..examples!programs!generic-seqs[Int,Seq(Int)]`. -/
 def erasedType : String := "(forallρ;ρ,v0:Seq(Int)^many,v1:Int^many,v2:Seq(Int)^many,v3:[ρ,v0:Seq(Int)^many,v1:Int^many--ρ,v0:Seq(Int)^many]^many--ρ,v0:Seq(Int)^many)"
 
-end «fold-from[Int,Seq(Int)]»
+end «fold-from..examples!programs!generic-seqs[Int,Seq(Int)]»
 
 namespace «map[Int,Bool]»
 
@@ -283,8 +283,8 @@ type. -/
 def words : List (String × Program × String × String) := [
   ("fold[Int,Seq(Bool)]", «fold[Int,Seq(Bool)]».body, «fold[Int,Seq(Bool)]».bodyDigest, «fold[Int,Seq(Bool)]».erasedType),
   ("fold[Int,Seq(Int)]", «fold[Int,Seq(Int)]».body, «fold[Int,Seq(Int)]».bodyDigest, «fold[Int,Seq(Int)]».erasedType),
-  ("fold-from[Int,Seq(Bool)]", «fold-from[Int,Seq(Bool)]».body, «fold-from[Int,Seq(Bool)]».bodyDigest, «fold-from[Int,Seq(Bool)]».erasedType),
-  ("fold-from[Int,Seq(Int)]", «fold-from[Int,Seq(Int)]».body, «fold-from[Int,Seq(Int)]».bodyDigest, «fold-from[Int,Seq(Int)]».erasedType),
+  ("fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]", «fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]».body, «fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]».bodyDigest, «fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]».erasedType),
+  ("fold-from..examples!programs!generic-seqs[Int,Seq(Int)]", «fold-from..examples!programs!generic-seqs[Int,Seq(Int)]».body, «fold-from..examples!programs!generic-seqs[Int,Seq(Int)]».bodyDigest, «fold-from..examples!programs!generic-seqs[Int,Seq(Int)]».erasedType),
   ("map[Int,Bool]", «map[Int,Bool]».body, «map[Int,Bool]».bodyDigest, «map[Int,Bool]».erasedType),
   ("filter[Int]", «filter[Int]».body, «filter[Int]».bodyDigest, «filter[Int]».erasedType),
   ("apply[Int,Int,^many]", «apply[Int,Int,^many]».body, «apply[Int,Int,^many]».bodyDigest, «apply[Int,Int,^many]».erasedType),
@@ -294,8 +294,8 @@ def words : List (String × Program × String × String) := [
 def dictionary : Dictionary
   | "fold[Int,Seq(Bool)]" => some { type := adapterWordType, body := «fold[Int,Seq(Bool)]».body }
   | "fold[Int,Seq(Int)]" => some { type := adapterWordType, body := «fold[Int,Seq(Int)]».body }
-  | "fold-from[Int,Seq(Bool)]" => some { type := adapterWordType, body := «fold-from[Int,Seq(Bool)]».body }
-  | "fold-from[Int,Seq(Int)]" => some { type := adapterWordType, body := «fold-from[Int,Seq(Int)]».body }
+  | "fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]" => some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]».body }
+  | "fold-from..examples!programs!generic-seqs[Int,Seq(Int)]" => some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[Int,Seq(Int)]».body }
   | "map[Int,Bool]" => some { type := adapterWordType, body := «map[Int,Bool]».body }
   | "filter[Int]" => some { type := adapterWordType, body := «filter[Int]».body }
   | "apply[Int,Int,^many]" => some { type := adapterWordType, body := «apply[Int,Int,^many]».body }
@@ -310,11 +310,11 @@ theorem «fold[Int,Seq(Bool)]».entry :
 theorem «fold[Int,Seq(Int)]».entry :
     dictionary "fold[Int,Seq(Int)]" = some { type := adapterWordType, body := «fold[Int,Seq(Int)]».body } := rfl
 
-theorem «fold-from[Int,Seq(Bool)]».entry :
-    dictionary "fold-from[Int,Seq(Bool)]" = some { type := adapterWordType, body := «fold-from[Int,Seq(Bool)]».body } := rfl
+theorem «fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]».entry :
+    dictionary "fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[Int,Seq(Bool)]».body } := rfl
 
-theorem «fold-from[Int,Seq(Int)]».entry :
-    dictionary "fold-from[Int,Seq(Int)]" = some { type := adapterWordType, body := «fold-from[Int,Seq(Int)]».body } := rfl
+theorem «fold-from..examples!programs!generic-seqs[Int,Seq(Int)]».entry :
+    dictionary "fold-from..examples!programs!generic-seqs[Int,Seq(Int)]" = some { type := adapterWordType, body := «fold-from..examples!programs!generic-seqs[Int,Seq(Int)]».body } := rfl
 
 theorem «map[Int,Bool]».entry :
     dictionary "map[Int,Bool]" = some { type := adapterWordType, body := «map[Int,Bool]».body } := rfl

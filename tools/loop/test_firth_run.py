@@ -403,7 +403,8 @@ class SavedCaseTests(unittest.TestCase):
 
     def test_check_lists_generic_words_and_run_refuses_one_as_the_entry(self) -> None:
         response = {"status": "success", "checked_words": [], "warnings": [], "erased_word_types": [],
-                    "kernel_programs": [], "generic_words": [{"word": "id", "source_path": "double.firth", "instances": []}]}
+                    "kernel_programs": [], "sources": [{"source_path": "double.firth", "names": [{"name": "id", "kind": "generic"}]}],
+                    "generic_words": [{"word": "id", "source_path": "double.firth", "instances": []}]}
         for arguments, expected in ((["check"], None), (["run", "--entry", "id"], "`id` is generic"),
                                     (["run", "--entry", "id[Int]"], "`id[Int]` is not a word of the source")):
             stdout, stderr = io.StringIO(), io.StringIO()
@@ -415,6 +416,72 @@ class SavedCaseTests(unittest.TestCase):
                 self.assertEqual(json.loads(stdout.getvalue())["generic_words"], ["id"])
             else:
                 self.assertIn(expected, json.loads(stderr.getvalue())["error"])
+
+    def test_check_names_a_word_alike_in_its_words_and_its_warnings(self) -> None:
+        warning = {"code": "LOCAL_HIDES_WORD", "source_path": "mid.firth", "range": {}}
+        response = {"status": "success", "checked_words": [], "warnings": [{**warning, "word": "hh..mid"}],
+                    "sources": [self.names("mid.firth", ("hh..mid", "word")), self.names("double.firth", ("main", "word"))]}
+        stdout = io.StringIO()
+        with patch.object(gate, "build_toolchain"), patch.object(gate, "adapter", return_value=response), \
+                patch.object(gate, "checked_dictionary", return_value={"hh..mid": {}, "main": {}}), \
+                redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+            self.assertEqual(runner.main(["check", str(self.source)]), 0)
+        result = json.loads(stdout.getvalue())
+        self.assertEqual((result["words"], [warning["word"] for warning in result["warnings"]]),
+                         (["hh@mid.firth", "main"], ["hh@mid.firth"]))
+
+    def test_private_names_are_written_as_their_files_write_them(self) -> None:
+        # `dec.private-names`: `low` is exported by a file the root cannot see
+        # and also a word of the root; `help` is private to both files.
+        elaboration = {
+            "sources": [self.names("low.firth", ("low", "word"), ("help..low", "word"), ("keep..low", "generic")),
+                        self.names("main.firth", ("low..!", "word"), ("help", "word"), ("main", "word"))]}
+        words = ["low", "help..low", "low..!", "help", "main"]
+        self.assertEqual([gate.dictionary_name(elaboration, name) for name in
+                          ("low", "help", "main", "low..!", "help..low", "none")],
+                         [("low..!", "word", "main.firth"), ("help", "word", "main.firth"),
+                          ("main", "word", "main.firth"), None, None, None])
+        self.assertEqual([gate.shown_name(elaboration, word) for word in [*words, "keep..low"]],
+                         ["low@low.firth", "help@low.firth", "low", "help", "main", "keep@low.firth"])
+        # A library file as the root has marks on its own names.
+        library = {"sources": [self.names("std:text.firth", ("text.find", "word"), ("text.holds?..std!!text", "word"))]}
+        self.assertEqual(gate.dictionary_entry(library, "text.holds?"), "text.holds?..std!!text")
+        self.assertEqual(gate.shown_name(library, "text.holds?..std!!text"), "text.holds?")
+
+    @staticmethod
+    def names(path: str, *names: tuple[str, str]) -> dict:
+        """The `sources` entry of a file that declares `names`."""
+        return {"source_path": path, "names": [{"name": name, "kind": kind} for name, kind in names]}
+
+    def test_a_name_of_the_root_is_the_entry_or_none_is(self) -> None:
+        # `far.firth`, out of the root's sight, exports a word of each name but
+        # the last two of the root.
+        elaboration = {"sources": [
+            self.names("far.firth", ("choose", "word"), ("Pick.go", "word"), ("Pair", "word"), ("Tone", "word"),
+                       ("plain", "generic"), ("far", "word")),
+            self.names("main.firth", ("plain..!", "word"), ("choose..!", "generic"), ("Pick..!", "record"),
+                       ("Pick..!.pack", "operation"), ("Pick..!.go", "operation"), ("Pair..!", "record"),
+                       ("Tone..!", "variant"), ("id", "generic"))]}
+        self.assertEqual([gate.dictionary_entry(elaboration, name) for name in ("plain", "far")], ["plain..!", "far"])
+        for name, reason in (("choose", "is generic"), ("Pick.go", "is an operation that a type generates"),
+                             ("Pick.pack", "is an operation"), ("Pair", "is a record"), ("Tone", "is a variant"),
+                             ("Pick", "is a record"), ("choose[Int]", "is not a word of the source"),
+                             ("far[Int]", "unknown checked word"),
+                             ("choose..!", "unknown checked word"), ("none", "unknown checked word")):
+            with self.subTest(name=name), self.assertRaisesRegex(gate.GateError, reason):
+                gate.dictionary_entry(elaboration, name)
+        for key, shown in (("choose", "choose@far.firth"), ("Pick.go", "Pick.go@far.firth"), ("Pair", "Pair@far.firth"),
+                           ("plain", "plain@far.firth"), ("plain..!", "plain"), ("choose..!", "choose"),
+                           # Instances, and the types in them.
+                           ("plain[Int]", "plain@far.firth[Int]"), ("choose..![Int,Bool]", "choose[Int,Bool]"),
+                           ("id[Int]", "id[Int]"), ("id[Seq(@Pair..!)]", "id[Seq(@Pair)]")):
+            with self.subTest(key=key):
+                self.assertEqual(gate.shown_name(elaboration, key), shown)
+        # An imported generic word that no name of the root meets.
+        library = {"sources": [self.names("lib.firth", ("swapped", "generic"), ("hid..lib", "generic"), ("Item..lib", "record")),
+                               self.names("main.firth", ("main", "word"))]}
+        self.assertEqual([gate.shown_name(library, key) for key in ("swapped[Int,Bool]", "hid..lib[Int]", "swapped[@Item..lib,Int]")],
+                         ["swapped[Int,Bool]", "hid@lib.firth[Int]", "swapped[@Item@lib.firth,Int]"])
 
     def test_display_names_never_become_scratch_paths(self) -> None:
         self.write({**self.suite, "cases": [{**self.case, "name": "../human readable label"}]})

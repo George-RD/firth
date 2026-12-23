@@ -1,0 +1,5 @@
+import "item.firth";
+export Rec go;
+: go ( -- n:Int ) 1 Item.pack rd twice;
+: twice (forall ρ T; ρ x:T -- ρ x:T) dup drop;
+: hh ( n:Int -- n:Int ) locals { hh } { hh };
