@@ -495,11 +495,14 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
     `prompt_lines`: how many different lines of the prompt its reads showed, of how
     many. `other_agents`: the samples whose agent id is in the log. `injected`: how
     many log lines hold each kind of notice. `output_tokens`: what the author's turns
-    used; the log repeats a turn's figure in each of its lines, so a turn counts once."""
+    used; the log repeats a turn's figure in each of its lines, so a turn counts once.
+    `servers`: the connected servers whose instructions the harness put in. They differ from
+    day to day, so the kind is a known item and the names are kept, but a text that names a
+    language of the trial is counted in `injected`, where no list of known items has it."""
     rounds: list[dict] = []
     reads, shown, total = set(), set(), 0
     injected = dict.fromkeys(INJECTED, 0)
-    others = set()
+    others, servers = set(), set()
     tokens: dict[str, int] = {}
     events = [json.loads(line) for line in lines]
     failed = errored(events)
@@ -526,6 +529,11 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
             elif now.get("ending") != "handed back":
                 now["ending"] = "API error" if api_error(ev, text) else "stopped"
             continue
+        item = ev.get("attachment") or {}
+        if item.get("type") == "mcp_instructions_delta":
+            servers |= set(item.get("addedNames") or [])
+            if re.search("firth|python", json.dumps(item), re.I):
+                injected["a server that names a language"] = 1
         if text.startswith(OURS):
             rounds.append({"ending": "stopped", "complete": False})
         for b in blocks:
@@ -544,7 +552,8 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
     shown = {n for n in shown if n <= total}
     crash = next((n for n, r in enumerate(rounds, 1) if r["ending"] == "API error" and not r["complete"]), None)
     return {"rounds": rounds, "crash": crash, "prompt_lines": [len(shown), total], "other_agents": sorted(others),
-            "output_tokens": sum(tokens.values()), "injected": {k: n for k, n in injected.items() if n}}
+            "output_tokens": sum(tokens.values()), "servers": sorted(servers),
+            "injected": {k: n for k, n in injected.items() if n}}
 
 
 # Scoring the kept samples

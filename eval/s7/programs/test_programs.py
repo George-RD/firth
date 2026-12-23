@@ -951,6 +951,58 @@ def sample_files(here: Path, rounds: int, flagged=()) -> None:
         (here / f"{name}.json").write_text(json.dumps(data))
 
 
+def scrubbed(tmp: Path) -> None:
+    """A log with made-up identifiers of an account, its copy, and what the checks say of both."""
+    org, person, server = "1b4e28ba-2fa1-11d2-883f-0016d3cca427", "6FA459EA-ee8a-3ca4-894e-db77e160355e", "7d444840-9dc0-11d1-b245-5ffdce74fad2"
+    mail, session = "first.last+x@some-company.co.uk", "session_01AbCdEfGhIjKlMnOpQrStUv"
+    me, other, stranger = "a0b1c2d3e4f5a6b7c", "a1111222233334444", "abcdefabcdefabcde"
+    ids, prompt = tmp / "ids.txt", tmp / "prompt.md"
+    ids.write_text(f"r8-001 {me}\nr8-002 {other}\n")
+    in_prompt = "sales@firm-of-the-task.eu"
+    prompt.write_text(f"Write to {in_prompt}.\n")
+    answer = f"### task: t\n```python\nprint('{in_prompt} a@example.com')\n```\n"
+    log = [said("user", programs.OURS[0] + " Read the prompt.", agentId=me, sessionId=org),
+           {"type": "attachment", "attachment": {"type": "credential_org", "organizationUuid": org, "accountUuid": person}},
+           {"type": "attachment", "attachment": {"type": "mcp_instructions_delta", "addedNames": [server, "Docs"],
+                                                 "addedBlocks": [f"To:\n{mail}\nand mcp__{server}__send, {session}"]}},
+           {"type": "attachment", "attachment": {"type": "task_status", "taskId": other, "description": stranger}},
+           use("Write", "w", file_path="/a/answer-1.md", content=answer), use("SubagentHandback", "h", message="done")]
+    raw, copy = tmp / "raw.jsonl", tmp / "out/copy.jsonl"
+    copy.parent.mkdir()
+    raw.write_text("".join(json.dumps(e) + "\n" for e in log))
+
+    def cli(*args) -> tuple[int, str]:
+        p = subprocess.run([sys.executable, "-B", HERE / "scrub.py", *map(str, args)], capture_output=True, text=True)
+        return p.returncode, p.stdout + p.stderr
+    code, said_ = cli("copy", raw, copy, "--ids", ids, "--prompt", prompt)
+    check(code == 0, "a raw log is copied without the account's identifiers", said_)
+    text = copy.read_text()
+    left = [v for v in (org, person, server, mail, session, me, other, stranger) if v.lower() in text.lower()]
+    check(not left and in_prompt in text and "a@example.com" in text, "none is left, and an address of the prompt is", left)
+    was, now = [json.loads(line) for line in raw.read_text().splitlines()], [json.loads(line) for line in text.splitlines()]
+    check([len(json.dumps(e)) for e in was] == [len(json.dumps(e)) for e in now], "every line keeps its length")
+    a = now[1]["attachment"]
+    check(a["organizationUuid"] == now[0]["sessionId"] != a["accountUuid"], "the same value gets the same placeholder", a)
+    cli("copy", ids, tmp / "out/ids.txt", "--ids", ids)
+    looks = [programs.read_log(f.read_text().splitlines(), str(prompt), "r8-001", "t", dict(
+        line.split() for line in i.read_text().splitlines())) for f, i in ((raw, ids), (copy, tmp / "out/ids.txt"))]
+    check(looks[0]["other_agents"] == ["r8-002"] and {**looks[0], "servers": 0} == {**looks[1], "servers": 0},
+          "the log's record is the same for the copy, another author's id included", looks)
+    check(looks[1]["servers"] == ["00000000-0000-0000-0000-000000000003", "Docs"], "and keeps the names of the servers", looks[1])
+    check(cli("check", tmp / "out", "--prompt", prompt) == (0, ""), "the copies hold nothing private")
+    for what, value in (("UUID", person), ("id", session), ("agent id", stranger), ("e-mail address", mail)):
+        (tmp / "out/kept.json").write_text(json.dumps({"x": f"at {value}."}))
+        code, said_ = cli("check", tmp / "out", "--prompt", prompt)
+        check(code == 1 and said_ == f"kept.json: 1 {what}\n", f"a kept file with a planted {what} is named, without the value", said_)
+    (tmp / "out/kept.json").unlink()
+    (tmp / f"out/{stranger}.txt").write_text("")
+    check(cli("check", tmp / "out", "--prompt", prompt)[0] == 1, "and so is one with an id in its own name")
+    named = {"type": "attachment", "attachment": {"type": "mcp_instructions_delta", "addedNames": ["m"], "addedBlocks": ["the Firth notes"]}}
+    got = programs.read_log([json.dumps(named)], str(prompt), "r8-001", "t", {})
+    check(got["injected"] == {"a server that names a language": 1} and not looks[0]["injected"].get("a server that names a language"),
+          "a server's text that names a language needs a ruling", got)
+
+
 def scoring(chain, tmp: Path) -> None:
     """`score` over kept samples, and `agree` on the one that passes."""
     task = tmp / "tasks/say-ok"
@@ -1167,6 +1219,8 @@ def main() -> int:
         for lang in programs.PROGRAM:
             programs.preflight(lang, chain)
         logs(tmp)
+        (tmp / "scrub").mkdir()
+        scrubbed(tmp / "scrub")
         analysis(tmp)
         planted_programs(chain)
         broken_tools(chain)
