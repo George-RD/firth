@@ -12,7 +12,7 @@ the locals out of the way, for that one call:
 
 | The call | Extra steps for each live local |
 | --- | --- |
-| takes a value from below the locals, with no argument above them | 2 (a quotation and `dip`) |
+| takes a value from below the locals, or takes nothing, with no argument above them | 2 (a quotation and `dip`) |
 | takes a value from below them and an argument above them | 3 (`swap` or `roll` first) |
 | is to a word whose effect has no row, or runs a quotation on the word's own row | 3, and for the second 1 for each result |
 
@@ -58,8 +58,9 @@ locals. Naming that value removes the cost today. With four locals and five call
 : out (forall ρ; ρ w:Seq Int x:Int -- ρ w:Seq Int) prim seq-int.push;
 ```
 
-`locals { a b c d } { a out b out c out d out ... }` takes 69 steps, and
-`locals { w a b c d } { w a out b out ... }` takes 22. The one word `skip` of
+`locals { a b c d } { a out b out c out d out a b prim + c prim + d prim + out }`
+takes 69 steps. With the value named, `locals { w a b c d } { w a out b out ... }`
+with the same five calls takes 22. The one word `skip` of
 `calc` on main, with its `line` named, takes 112,744 steps (6.1%) off the 52
 cases. The estimate above gives 80,824 for it.
 
@@ -93,7 +94,7 @@ The kernel and `Γ` stay as they are in all of them.
 3. **Move several locals with one `dip`.** `dip` sets one value aside. Packing `k`
    locals into one quotation takes `k` rolls, `k` `quote`, `k - 1` `compose`,
    a quotation, a `dip` and a `call`: `3k + 2` steps and `2k - 1` closures,
-   against `3k` steps and none. A `dip` that sets aside `k` values would be a new kernel atom.
+   against `2k` or `3k` steps and none. A `dip` that sets aside `k` values would be a new kernel atom.
 4. **Specialise a word to a quotation literal it is given**, as is done for
    types, so that `wanted call` becomes the literal's body, which runs above the
    locals. It would remove "own row" where the argument is a literal. It makes
@@ -109,7 +110,8 @@ Option 1, together with `todo.if-locals-above-values`, which is the same move at
 the start of a branch, and after the tools now being written have merged, so
 that their proofs and pins move once. It is worth it because the cost of a call
 stops depending on whether a value was named, more than for the total: on the
-tools as they are now it saves 0.5% to 2.1%.
+tools on the unmerged branches it saves 0.5% to 2.1%, and on `calc` as it is
+on main 8.8%.
 
 The larger part, "own row", stays. Only option 4 removes it with this kernel.
 Decide on it apart, once there is a program whose time matters.
