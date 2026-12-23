@@ -262,9 +262,10 @@ jobs:
           if-no-files-found: ignore
 
   tools:
-    # Its own job: the cases of calc, compared step by step on the four
-    # executors of `firth test`, would lengthen the language job by a minute. The
-    # name still says three, since a required check may go by it.
+    # Its own job: the cases of the tools take minutes, which would lengthen the
+    # language job. `firth test` compares four executors, and `--trace` adds a
+    # comparison of the reference interpreter with the VM's conformance executor
+    # step by step. The name still says three, since a required check may go by it.
     name: Example tools on the three executors
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -288,11 +289,36 @@ jobs:
         run: .lake/build/bin/firth test --trace examples/tools/calc/calc.cases.json
       - name: Run the cases of calc that pass a limit of two of the executors
         run: .lake/build/bin/firth test examples/tools/calc/deep.cases.json
+      - name: Run the cases of json
+        run: .lake/build/bin/firth test --trace examples/tools/json/json.cases.json
+      - name: Run the case of json at the end of the low surrogates
+        run: .lake/build/bin/firth test --trace examples/tools/json/surrogate.cases.json
+      - name: Run the cases of csv
+        run: |
+          for cases in csv empty-last-field; do
+            .lake/build/bin/firth test --trace "examples/tools/csv/$cases.cases.json"
+          done
+      - name: Run the case of csv that passes a limit of two of the executors
+        run: .lake/build/bin/firth test examples/tools/csv/long-field.cases.json
+      - name: Run the cases of inventory
+        run: |
+          for cases in batch inventory problem; do
+            .lake/build/bin/firth test --trace "examples/tools/inventory/$cases.cases.json"
+          done
       - name: Check that a planted wrong expected value fails
         run: |
+          for tool in calc json csv; do
+            status=0
+            .lake/build/bin/firth test --trace "examples/tools/$tool/planted.cases.json" || status=$?
+            test "$status" -eq 66
+          done
+      - name: Check that planted wrong expected values of inventory fail
+        run: |
           status=0
-          .lake/build/bin/firth test --trace examples/tools/calc/planted.cases.json || status=$?
+          .lake/build/bin/firth test --trace examples/tools/inventory/planted.cases.json > planted.txt || status=$?
+          cat planted.txt
           test "$status" -eq 66
+          ! grep '^ok' planted.txt
 
   # The autonomous loop is frozen (archive/loop/README.md). Cairn's
   # architecture and governance gates now run only on manual dispatch, so
