@@ -37,9 +37,9 @@ before it looks for repeated IDs.
 
 For a batch of n valid requests with no repeated ID, the kernel cost is at most
 
-    165 + 202·n + 163·n(n−1)/2
+    89 + 101·n + 130·n(n−1)/2
 
-which is 341,701 at the 64-request maximum, inside the VM's 1,000,000-step fuel
+which is 268,633 at the 64-request maximum, inside the VM's 1,000,000-step fuel
 cap. What a pair of IDs costs the repeated-ID scan depends only on how their
 four parts compare (equal, ascending or descending), so `measure_cost.py`
 first measures all 80 shapes and fails unless the costliest is the one it
@@ -47,14 +47,11 @@ sweeps with: part 0 shared (the slow path in `same-id`) and parts 1 to 3
 ascending (the negating branch of `distance` three times). It then measures
 n = 0 to 64 on both hosts with those IDs, one run for each allocation branch.
 For n ≥ 2 each run's cost is
-exactly `75 + b·n + 163·n(n−1)/2`, where b is 162 (out-of-stock), 184
-(fulfilled) or 191 (insufficient-stock), plus 30 once for the single partial
-request a batch can have. The stated bound is deliberately looser than any one
-of those: it uses 202 per request and the n = 0 entry cost, so it also covers
-mixed batches and the one partial request. 202 was the costliest request
-(the partial one) when the bound was proved; since `allocate-from` became a
-tail call (#213) a request costs 10 less, and the proved bound was left as it
-is, with that much more slack. An invalid input stops
+exactly `39 + b·n + 130·n(n−1)/2`, where b is 91 (out-of-stock), 99
+(fulfilled) or 100 (insufficient-stock), plus 10 once for the single partial
+request a batch can have. The stated bound is looser than any one
+of those: it uses 101 per request, what the partial one costs, and the n = 0
+entry cost, so it also covers mixed batches. An invalid input stops
 earlier and costs less. `run_cases.py` fails any corpus run over the bound, and
 CI also runs `measure_cost.py`, because the corpus's IDs never reach the
 costliest pairs. An earlier version swept IDs sharing their first 24
@@ -78,7 +75,7 @@ the same output at a kernel cost within the same bound, unless it exceeds the
 256-frame call-depth bound. The contract assumes fewer than 2^63 quantities, so
 every length the run takes is an i64 (`dec.int64-arithmetic`). It does not cap
 the number of requests (the program itself answers code 1 above the
-spec's 64); up to 64 the step bound is at most 361,269, so the
+spec's 64); up to 64 the step bound is at most 268,633, so the
 1,000,000 fuel the cases run with is enough on the target semantics outside
 that exception. `run_cases.py` requires the
 image the VM runs to be the one the record names, word by word, by target name
@@ -154,8 +151,9 @@ toolchain produces:
   one sequence (four Ints per request) instead of four. Since `pick` and `roll`
   (#125) a local costs one step per use. The per-request cost fell from 689 to
   766 steps to 172 to 201, then to 162 to 191 once a self-call ending a nested
-  `locals` block became a tail call (#213), and the scan is back to plain locals, now cheaper
-  than the hand-written version: 163 steps per pair at most.
+  `locals` block became a tail call (#213), and to 91 to 101 once the branches of
+  an `if` stopped being closures (`dec.if-in-place`). The scan is back to plain
+  locals, now cheaper than the hand-written version: 130 steps per pair at most.
 - **There is no Boolean `and` or absolute difference.** Both are written with
   nested `if`.
 - **Integers were naturals** when this was first written. Since signed `Int`

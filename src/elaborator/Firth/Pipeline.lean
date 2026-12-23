@@ -228,7 +228,8 @@ def erasureSpan : ErasureError → Span
   | .missingStackValue span _ | .linearCopy _ span .. | .linearUnused _ span ..
   | .unresolvedEffect _ span | .effectUnderflow _ span _ _ | .usageMismatch _ span
   | .unsupportedLiteral span | .unsupportedAtom _ span | .untrackedStack _ span _
-  | .branchShape span .. | .hiddenLocal _ span => span
+  | .branchShape span .. | .hiddenLocal _ span | .linearBranch _ span ..
+  | .missingCondition span _ => span
 
 /-- Where in the source a report is. -/
 def PipelineDiagnostic.span? : PipelineDiagnostic → Option Span
@@ -293,6 +294,19 @@ private def PipelineDiagnostic.editConsulted : PipelineDiagnostic → List Strin
   | .assumes _ _ _ inner => inner.editConsulted
   | _ => []
 
+/-- Where the two branches of the `if` at `span` are in the source, or the `if`
+itself when it is not written after two quotations. -/
+private partial def branchSpans (span : Span) : List Item → Option (Span × Span)
+  | .quotation onTrue first :: .quotation onFalse second :: .atom name place :: rest =>
+      if place == span then some (first, second) else
+      (branchSpans span onTrue).orElse fun _ => (branchSpans span onFalse).orElse fun _ =>
+        branchSpans span (.atom name place :: rest)
+  | .quotation body _ :: rest | .locals _ body _ :: rest =>
+      (branchSpans span body).orElse fun _ => branchSpans span rest
+  | .atom _ place :: rest => if place == span then some (place, place) else branchSpans span rest
+  | _ :: rest => branchSpans span rest
+  | [] => none
+
 /-- A checker error in a word whose body, followed as written, hands an
 earlier word or primitive a value it does not take (`Account.firstMisfed`),
 or one inside the reported span: reported at that operation instead. The checker infers a quotation's input
@@ -308,7 +322,11 @@ private def withFirstMisfed (config : PipelineConfig) (source : String)
     -- A refused `if` has its own account (`Account.ofIf`), which names an
     -- operation in a branch handed the wrong values, and says which of them
     -- come from below the `if`.
-    if diagnostic.code == "firth.type.branch-mismatch" then none else
+    -- Two are no part of that account: one before both branches, which gave
+    -- them the values they are refused for, and one in a branch handed only
+    -- values the branch pushed, which is wrong whatever is below the `if`.
+    let isIf := diagnostic.code == "firth.type.branch-mismatch"
+    if isIf && diagnostic.branchInput.isNone then none else
     let name ← diagnostic.word
     let word ← words.find? fun (word : WordDefinition) => word.name == name
     let account ← Account.firstMisfed {
@@ -330,6 +348,10 @@ private def withFirstMisfed (config : PipelineConfig) (source : String)
           !(diagnostic.subject == some "dip" || diagnostic.subject == some "compose") &&
           account.missing == 0) ||
         account.span.start.offset ≥ diagnostic.primary.stop.offset then none else
+    let ownFault (branch : Span) := account.missing == 0 && branch.contains account.span &&
+      account.valuesStart.any (branch.start.offset ≤ ·)
+    if isIf && !(branchSpans diagnostic.primary word.body).any (fun (onTrue, onFalse) =>
+        account.span.stop.offset ≤ onTrue.start.offset || ownFault onTrue || ownFault onFalse) then none else
     let subject := ((account.operation.drop 1).dropEnd 1).toString
     if account.missing > 0 then
       pure { diagnostic with
@@ -1479,14 +1501,9 @@ private partial def matchError (config : PipelineConfig) (source : String) (word
     match checked [.literal { span, value := .boolean true } span, .quotation one.2.2 span,
         .quotation other.2.2 other.2.1, .atom "if" info.span] with
     | (_, some error) =>
-        -- The second place is where a body is joined to a local it uses.
+        -- The other places are the arms, where one does not use a local.
         if placeOf error == info.span || placeOf error == span || placeOf error == other.2.1 then some error else none
     | _ => none
-  -- Such an arm is a quotation that cannot be dropped.
-  let capturing (arm : String × Span × List Item) : Bool :=
-    match checked [.quotation arm.2.2 arm.2.1, .atom "drop" info.span] with
-    | (_, some error) => placeOf error == info.span
-    | _ => false
   -- The arms in groups that agree, each with its first arm.
   let groups := arms.foldl (init := ([] : List (List (String × Span × List Item)))) fun groups arm =>
     match groups.findIdx? fun group => group.head?.any fun first => (compared arm first).isNone with
@@ -1496,7 +1513,7 @@ private partial def matchError (config : PipelineConfig) (source : String) (word
   let odd := arms.find? fun (name, _) => !most.any (·.1 == name)
   match odd, most.head? with
   | some arm, some first => (compared arm first).map fun error => .inl {
-      type := info.type, arm := some arm.1, primary := arm.2.1, reason := armsReason (most.map (·.1)) (arms.any capturing) error }
+      type := info.type, arm := some arm.1, primary := arm.2.1, reason := armsReason (most.map (·.1)) error }
   | _, _ => some (.inl { type := info.type, primary := info.keyword, reason := .unlike })
 where
   placeOf : ErasureError ⊕ StackEffect.Diagnostic → Span

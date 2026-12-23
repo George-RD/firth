@@ -51,8 +51,8 @@ The VM's conformance answer, which `firth test` also reads, grows the same
 way in the other factor: each of its trace events (up to 4096) carries the
 whole stack and the frames, so it grows with events times (stack plus
 frames). For `sum` in `examples/programs/sequences.firth` over the numbers
-0 to 1999 (64,023 steps, 4096 events recorded) the conformance answer with a
-trace is 58,834,392 bytes, near `firth`'s 64 MiB output limit; the production
+0 to 1999 (34,013 steps, 4096 events recorded) the conformance answer with a
+trace is 49,435,113 bytes, near `firth`'s 64 MiB output limit; the production
 executor's answer for it is 552 bytes (measured 23 December 2026, release
 `firth-vm`). Plain `firth test` asks for no trace (`dec.firth-test-executors`),
 so this bounds only `firth test --trace`, until the conformance trace stops

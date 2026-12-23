@@ -29,10 +29,9 @@ def body : Program :=
   .cons (.lit (.int 0)) <|
   .cons (.prim (.eq .int)) <|
   .cons (.quotation (
+    .cons .drop <|
     .cons (.lit (.int 1)) <|
     .empty)) <|
-  .cons (.roll 2) <|
-  .cons .quote <|
   .cons (.quotation (
     .cons .dup <|
     .cons (.lit (.int 1)) <|
@@ -41,13 +40,12 @@ def body : Program :=
     .cons .swap <|
     .cons (.prim (.int .mul)) <|
     .empty)) <|
-  .cons .compose <|
   .cons .ifThenElse <|
   .empty
 
 /-- The image's `body_digest` for `fact`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "7cad3a372591a9ac423d43f86500f1566b5be88dea9ffb3c704db68bbd49781b"
+def bodyDigest : String := "e0bb47459e9257020b07d5ebf487bc413225f11b5211265fb9ce95c32ae380ae"
 
 /-- The erased word type the image records for `fact`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many--ρ,v0:Int^many)"
@@ -61,21 +59,13 @@ def body : Program :=
   .cons .dup <|
   .cons (.lit (.int 0)) <|
   .cons (.prim (.eq .int)) <|
-  .cons (.pick 3) <|
-  .cons .quote <|
-  .cons (.quotation (.empty)) <|
-  .cons .compose <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons (.roll 4) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
-    .cons (.pick 2) <|
-    .cons (.roll 2) <|
+    .cons .drop <|
+    .cons .drop <|
+    .empty)) <|
+  .cons (.quotation (
+    .cons (.pick 1) <|
+    .cons (.roll 3) <|
     .cons (.roll 3) <|
     .cons (.prim (.int .add)) <|
     .cons (.roll 2) <|
@@ -83,13 +73,12 @@ def body : Program :=
     .cons (.prim (.int .sub)) <|
     .cons (.word "fib-loop") <|
     .empty)) <|
-  .cons .compose <|
   .cons .ifThenElse <|
   .empty
 
 /-- The image's `body_digest` for `fib-loop`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "7399f4acb6cacd927e88297bde120163aa57741114a22f2dbb1a7bdb2f137ec6"
+def bodyDigest : String := "d109f62504ac7ce7f276db6dd07ee63187da26b2d3e9cadf7426d8b05fb07a72"
 
 /-- The erased word type the image records for `fib-loop`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many)"
@@ -122,31 +111,23 @@ def body : Program :=
   .cons (.pick 1) <|
   .cons (.pick 1) <|
   .cons (.prim (.cmp .lt)) <|
-  .cons (.pick 2) <|
-  .cons .quote <|
   .cons (.quotation (
+    .cons .drop <|
     .cons (.lit (.int 0)) <|
     .cons .swap <|
     .empty)) <|
-  .cons .compose <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
     .cons .swap <|
     .cons (.pick 1) <|
     .cons (.prim (.int .sub)) <|
     .cons .swap <|
     .empty)) <|
-  .cons .compose <|
   .cons .ifThenElse <|
   .empty
 
 /-- The image's `body_digest` for `allocate-partial`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "46dd84032992342c3623448764112afe4f8889b482bf545b0a4abcdc5e64d9b4"
+def bodyDigest : String := "0793dfc1e913be5117b371e863943af87683199562ebfdb8f53efcb545791a98"
 
 /-- The erased word type the image records for `allocate-partial`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many,v1:Int^many)"
@@ -160,156 +141,64 @@ def body : Program :=
   .cons (.pick 2) <|
   .cons (.pick 2) <|
   .cons (.prim (.cmp .lt)) <|
-  .cons (.pick 2) <|
-  .cons .quote <|
-  .cons (.pick 2) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.pick 4) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
-    .cons (.pick 2) <|
-    .cons (.pick 2) <|
-    .cons (.prim (.cmp .lt)) <|
     .cons (.pick 1) <|
-    .cons .quote <|
-    .cons (.pick 4) <|
-    .cons .quote <|
-    .cons .compose <|
-    .cons (.pick 3) <|
-    .cons .quote <|
-    .cons .compose <|
+    .cons (.pick 1) <|
+    .cons (.prim (.cmp .lt)) <|
     .cons (.quotation (
       .cons (.roll 2) <|
       .cons (.roll 2) <|
       .cons (.roll 2) <|
       .empty)) <|
-    .cons .compose <|
-    .cons (.roll 2) <|
-    .cons .quote <|
-    .cons (.roll 3) <|
-    .cons .quote <|
-    .cons .compose <|
-    .cons (.roll 3) <|
-    .cons .quote <|
-    .cons .compose <|
     .cons (.quotation (
       .cons (.pick 2) <|
-      .cons (.pick 2) <|
+      .cons (.pick 1) <|
       .cons (.prim (.cmp .lt)) <|
-      .cons (.pick 3) <|
-      .cons .quote <|
-      .cons (.pick 3) <|
-      .cons .quote <|
-      .cons .compose <|
-      .cons (.pick 2) <|
-      .cons .quote <|
-      .cons .compose <|
+      .cons (.quotation (
+        .cons (.roll 2) <|
+        .cons .swap <|
+        .cons (.roll 2) <|
+        .empty)) <|
       .cons (.quotation (
         .cons (.roll 2) <|
         .cons (.roll 2) <|
-        .cons (.roll 2) <|
         .empty)) <|
-      .cons .compose <|
-      .cons (.roll 3) <|
-      .cons .quote <|
-      .cons (.roll 4) <|
-      .cons .quote <|
-      .cons .compose <|
-      .cons (.roll 3) <|
-      .cons .quote <|
-      .cons .compose <|
-      .cons (.quotation (
-        .cons (.roll 2) <|
-        .cons (.roll 2) <|
-        .cons (.roll 2) <|
-        .empty)) <|
-      .cons .compose <|
       .cons .ifThenElse <|
       .empty)) <|
-    .cons .compose <|
     .cons .ifThenElse <|
     .empty)) <|
-  .cons .compose <|
-  .cons (.roll 4) <|
-  .cons .quote <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons .compose <|
-  .cons (.roll 3) <|
-  .cons .quote <|
-  .cons .compose <|
   .cons (.quotation (
     .cons (.pick 2) <|
-    .cons (.pick 2) <|
-    .cons (.prim (.cmp .lt)) <|
     .cons (.pick 1) <|
-    .cons .quote <|
-    .cons (.pick 4) <|
-    .cons .quote <|
-    .cons .compose <|
-    .cons (.pick 3) <|
-    .cons .quote <|
-    .cons .compose <|
+    .cons (.prim (.cmp .lt)) <|
     .cons (.quotation (
-      .cons (.roll 2) <|
+      .cons .swap <|
       .cons (.roll 2) <|
       .cons (.roll 2) <|
       .empty)) <|
-    .cons .compose <|
-    .cons (.roll 2) <|
-    .cons .quote <|
-    .cons (.roll 3) <|
-    .cons .quote <|
-    .cons .compose <|
-    .cons (.roll 3) <|
-    .cons .quote <|
-    .cons .compose <|
     .cons (.quotation (
-      .cons (.pick 2) <|
-      .cons (.pick 2) <|
+      .cons (.pick 1) <|
+      .cons (.pick 1) <|
       .cons (.prim (.cmp .lt)) <|
-      .cons (.pick 3) <|
-      .cons .quote <|
-      .cons (.pick 3) <|
-      .cons .quote <|
-      .cons .compose <|
-      .cons (.pick 2) <|
-      .cons .quote <|
-      .cons .compose <|
       .cons (.quotation (
-        .cons (.roll 2) <|
-        .cons (.roll 2) <|
+        .cons .swap <|
+        .cons .swap <|
         .cons (.roll 2) <|
         .empty)) <|
-      .cons .compose <|
-      .cons (.roll 3) <|
-      .cons .quote <|
-      .cons (.roll 4) <|
-      .cons .quote <|
-      .cons .compose <|
-      .cons (.roll 3) <|
-      .cons .quote <|
-      .cons .compose <|
       .cons (.quotation (
-        .cons (.roll 2) <|
-        .cons (.roll 2) <|
+        .cons .swap <|
         .cons (.roll 2) <|
         .empty)) <|
-      .cons .compose <|
       .cons .ifThenElse <|
       .empty)) <|
-    .cons .compose <|
     .cons .ifThenElse <|
     .empty)) <|
-  .cons .compose <|
   .cons .ifThenElse <|
   .empty
 
 /-- The image's `body_digest` for `sort3`: SHA-256 of `body` lowered to
 target code, hex encoded. -/
-def bodyDigest : String := "1e7ceddc8fd6fab3eb838b2c2125c1ceadf1eab5a73568f537fe41912cc60365"
+def bodyDigest : String := "d491f78cf787c613e514ba201cee05a0a417b979dd5329cd90c5b9b3ff39b0a2"
 
 /-- The erased word type the image records for `sort3`. -/
 def erasedType : String := "(forallρ;ρ,v0:Int^many,v1:Int^many,v2:Int^many--ρ,v0:Int^many,v1:Int^many,v2:Int^many)"
