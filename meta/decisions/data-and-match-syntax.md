@@ -103,10 +103,10 @@ a type's argument, and carried to the callers as the need to copy is
    Without it, a word names the record twice, once to read and once to set:
    `r r R.f x prim seq.push R.set-f`. The record then holds the sequence while
    it is pushed to, so each push copies all of it: a program of 80,000
-   pushes took 3.7 s of CPU with `firth run`, against 0.27 s for
-   `r R.unpack x prim seq.push R.pack` and 0.29 s for this operation (one run
-   each, on a machine with other work). Two records deep,
-   the names and copies double.
+   pushes takes 4.9 s of CPU with `firth run`, against 0.10 s for
+   `r R.unpack x prim seq.push R.pack` and 0.13 s for this operation (the middle
+   of three runs each, with `dec.if-in-place`, on a machine with other work).
+   Two records deep, the names and copies double.
 
    It lowers to atoms and primitives the kernel has. The other fields are read
    into one quotation for those before `f` and one for those after it, `f` is
@@ -170,6 +170,8 @@ The codes that `dec.typed-records-and-variants` and
 `arm-binder-names`, `arm-body`, `literal-arm` and `malformed-match`. Each has a
 planted case in `src/elaborator/FirthDataTest.lean`, and `spec/surface/syntax.md` sections
 2.2 and 4.1 and `spec/types/type-system.md` section 5 say when each is given.
+(`dec.if-in-place` amends this list: `firth.linearity.match-arm-capture` is
+removed, since an arm may use a linear local.)
 
 A wrong number of type arguments is `firth.type.wrong-type-arity` in a
 declaration and stays `firth.type.unknown-type` in a stack effect, where

@@ -60,7 +60,8 @@ A recursive call followed by more work still nests and traps past 256 frames.
 
 `locals { a b } { ... }` names the top values. Inside the block a name can be
 used any number of times, inside `if` branches, and inside quotations (the
-value is captured when the quotation is built). `locals.firth` has factorial,
+value is captured when the quotation is built; the two quotation literals
+written just before an `if` run where they are written and capture nothing). `locals.firth` has factorial,
 Fibonacci and an allocation step written this way. A `locals` block nested
 inside a quotation can use the outer block's names too.
 
@@ -176,7 +177,9 @@ copies or drops the value (`refused/generic-copies-world.firth`).
 
 A quotation declared `^linear` is used exactly once by the word that takes it
 (`apply`). It may be any quotation, one that captured a value that must be
-used exactly once included.
+used exactly once included. Exactly once means on every path: in both branches
+of an `if` and every arm of a `match`, or in none of them
+(`linear-locals.firth`, `refused/linear-one-branch.firth`).
 
 ## Sequences
 

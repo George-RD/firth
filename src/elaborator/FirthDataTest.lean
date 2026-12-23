@@ -365,13 +365,13 @@ private def refusals : List Refusal :=
     ⟨option ++ ": f (forall ρ; ρ -- ρ o:Option Int) 1 Some ;", "firth.name.unresolved", "Some", ["`Option.some`"]⟩,
     ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ n:Int) item.id ;", "firth.name.unresolved", "item.id", ["`Item.id`"]⟩,
     ⟨option ++ ": g (forall ρ; ρ o:Option<Int> -- ρ) drop ;", "firth.syntax.expected-name", "<", ["`o:Option Int`"]⟩,
-    -- A value that must be used once cannot be a local the arms share.
-    ⟨option ++ ": g (forall ρ; ρ w:World^linear o:Option Int -- ρ w:World^linear n:Int) locals { w o } { o Option match { some [ w swap ] none [ w 2 ] } } ;",
-      "firth.linearity.match-arm-capture", "some [ w swap ]", ["`w` from a local", "on the stack under the matched value"]⟩,
+    -- A local that must be used once is used in every arm or in none.
+    ⟨option ++ ": g (forall ρ; ρ w:World^linear o:Option Int -- ρ w:World^linear n:Int) locals { w o } { o Option match { some [ w swap ] none [ 2 ] } } ;",
+      "firth.linearity.match-arm-usage", "none [ 2 ]", ["the linear local `w`", "the arm `some` uses it", "the arm `none` does not"]⟩,
     ⟨option ++ ": g (forall ρ; ρ o:Option Int h:[ ρ n:Int -- ρ n:Int ]^linear -- ρ n:Int) locals { o h } { o Option match { some [ h call ] none [ 2 ] } } ;",
-      "firth.linearity.match-arm-capture", "none [ 2 ]", ["`h` from a local"]⟩,
-    ⟨option ++ ": g (forall ρ; ρ w:World^linear o:Option Int -- ρ w:World^linear n:Int) locals { w o } { o Option match { some { x } [ w x ] none [ w 2 ] } } ;",
-      "firth.linearity.match-arm-capture", "some { x } [ w x ]", ["`w` from a local"]⟩,
+      "firth.linearity.match-arm-usage", "none [ 2 ]", ["the linear local `h`"]⟩,
+    ⟨"variant Vt { a b c d } : g (forall ρ; ρ w:World^linear v:Vt -- ρ w:World^linear) locals { w v } { v Vt match { a [ w ] b [ w ] c [ ] d [ w ] } } ;",
+      "firth.linearity.match-arm-usage", "c [ ]", ["the linear local `w`", "the arm `c` does not"]⟩,
     -- What a type holds is data, also where only the body of a generic word
     -- puts a value of its variable in one: `World` is refused at the call.
     ⟨holds ++ two ++ atWorld "two" "a:World^linear b:World^linear", "firth.type.non-data-type-argument", "two", ["`two` makes or uses `Ho T`", "main.firth:2:40", "`World^linear`"]⟩,
@@ -591,6 +591,10 @@ private def runLoweringTests : IO Unit := do
   -- and no arm follows them.
   expectEq (← programsOf (option ++ ": match (forall ρ; ρ -- ρ) ; : record (forall ρ; ρ -- ρ) ; : f (forall ρ; ρ a:Int o:Option Int -- ρ n:Int) record match swap swap Option match { some [ prim + ] none [ ] } ;")).getLast?
     (some ("f", "record match swap swap dup prim:node.case[Option(Int)] 1 prim:< [ prim:node.get[Option(Int),0,0] prim:+ ] [ drop ] if")) "words named `match` and `record`"
+  -- Arms that share a local that must be used once: each moves it, `some` by
+  -- bringing `w` above `x` and then `x` above `w`.
+  one (option ++ ": g (forall ρ; ρ w:World^linear o:Option Int -- ρ w:World^linear n:Int) locals { w o } { o Option match { some { x } [ w x ] none [ w 2 ] } } ;")
+    "dup prim:node.case[Option(Int)] 1 prim:< [ prim:node.get[Option(Int),0,0] swap swap ] [ drop 2 ] if"
   -- The primitives that take any type of data, at the type each is used at.
   one ": f (forall ρ; ρ a:Int b:Int -- ρ b:Bool) prim = ;" "prim:="
   one ": f (forall ρ; ρ a:Bool b:Bool -- ρ b:Bool) prim = ;" "prim:eq[Bool]"

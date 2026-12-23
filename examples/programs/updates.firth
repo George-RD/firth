@@ -33,3 +33,20 @@ record Shelf T { label:T item:Item }
 
 : filled (forall ρ; ρ n:Int -- ρ count:Int)
   locals { n } { 1 "pen" prim seq.empty Item.pack n fill Item.sizes prim seq.len };
+
+\ Each branch changes another field, and `n` is used again after the `if`.
+: grow-or-renumber (forall ρ; ρ i:Item n:Int grow:Bool -- ρ i:Item n:Int)
+  locals { i n grow } {
+    i grow [ [ n prim seq.push ] Item.update-sizes ] [ [ n prim + ] Item.update-id ] if n
+  };
+
+\ `edit` can be used only once, and is, on each of the three paths.
+: edit-once (forall ρ; ρ i:Item n:Int edit:[ n:Int -- m:Int ]^linear -- ρ i:Item)
+  locals { i n edit } {
+    i n 0 prim <
+    [ [ drop 0 ] Item.update-id n edit call locals { m } { [ m prim seq.push ] Item.update-sizes } ]
+    [ n 10 prim <
+      [ n edit call locals { m } { [ { 1 2 } m prim seq.push prim seq.concat ] Item.update-sizes } ]
+      [ n edit call drop ] if ] if
+  };
+: edit-by-ten (forall ρ; ρ i:Item n:Int -- ρ i:Item) [ 10 prim * ] edit-once;

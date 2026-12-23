@@ -296,6 +296,9 @@ structure CallAccount where
   values : List String := []
   /-- Their types, where the walk knows them. -/
   types : List (Option AType) := []
+  /-- The byte offset where the source that pushed them starts, when each
+  value was pushed by its own piece of source. -/
+  valuesStart : Option Nat := none
   /-- How many of the values it takes are not on the stack as the body is
   written: `values` is then empty, and `present` names the ones that are,
   bottom to top, with their types in `types`. -/
@@ -399,6 +402,13 @@ inductive ErasureError where
   /-- An operation would take a local that is not yet used, and it could not
   be moved out of the way. A block's locals are off the stack for its body. -/
   | hiddenLocal (name : String) (span : Span)
+  /-- A linear local that one branch of an `if` uses and the other, at `span`,
+  does not, though each path has to use it once. `onTrue` when the true branch
+  is the one that does not; `used` is where the other uses it. -/
+  | linearBranch (name : String) (span : Span) (onTrue : Bool) (used : Span) (quotation : Bool := false)
+  /-- An `if` in a block, after two quotations, with nothing below them but
+  the block's `locals` that are not used yet: its condition is missing. -/
+  | missingCondition (span : Span) (locals : List String)
   deriving Repr, BEq
 
 /-- A word that a local's name hides: the local, the word's key, the file it
@@ -511,6 +521,10 @@ structure State where
   /-- Whether this is the body of a quotation, tried with as many values below
   as it turns out to need: one that reaches for more is tried again. -/
   inQuotation : Bool := false
+  /-- The names each enclosing `locals` block of this body binds, by the
+  block's family, innermost first: such a name means that block's local even
+  once the local has been used and moved. -/
+  scopes : List (Nat × List String) := []
   deriving Repr, BEq
 
 /-- The stack entry of a local: it carries what is known about the quotation
@@ -988,7 +1002,10 @@ private def boundSlots (names : List LocatedName) (state : State) : List Slot :=
 private def enteredLocalState (names : List LocatedName) (state : State) : State :=
   let slots := boundSlots names state
   let named := slots.reverse.map slotEntry
-  { state with stack := nameInPlace named state.stack, nextId := state.nextId + names.length }
+  { state with
+    stack := nameInPlace named state.stack
+    nextId := state.nextId + names.length
+    scopes := (state.nextId, names.map (·.name)) :: state.scopes }
 
 private def localStack (names : List LocatedName) (state : State) : Except ErasureError (State × List Slot) :=
   if (bindable names.length state.stack).length < names.length then
@@ -1006,6 +1023,12 @@ private def restoreParents (slots : List Slot) (stack : List StackEntry) : List 
         { entry with slot := none }
       else entry
   | none => entry
+
+/-- The state after a block that bound `slots`. -/
+def leftBlock (slots : List Slot) (state : State) : State :=
+  { state with
+    stack := restoreParents slots state.stack
+    scopes := state.scopes.filter fun (family, _) => !slots.any (·.family == family) }
 
 private def cleanup (slots : List Slot) (state : State) : Except ErasureError (KernelProgram × State) :=
   let rec loop (fuel : Nat) (current : State) (out : KernelProgram) : Except ErasureError (KernelProgram × State) :=
@@ -1166,13 +1189,41 @@ private def closeQuotation (visible : List String) (fuel : Nat) (span : Span)
           body span] span,
          .atom "compose" span]
 
+/-- An `if` of two literal quotations, `[ onTrue ] [ onFalse ] if`. -/
+structure Branches where
+  onTrue : List Item
+  onFalse : List Item
+  trueSpan : Span
+  falseSpan : Span
+  span : Span
+
+/-- Where the branches start. The `if`s that stand for one `match` have one
+span, so an `if`'s own does not tell it from the others. -/
+def Branches.place (branches : Branches) : Nat × Nat :=
+  (branches.trueSpan.start.offset, branches.falseSpan.start.offset)
+
+/-- The `if` of two literal quotations that `items` starts with, and what
+follows it. -/
+def literalIf : List Item → Option (Branches × List Item)
+  | .quotation onTrue trueSpan :: .quotation onFalse falseSpan :: .atom "if" span :: rest =>
+      some ({ onTrue, onFalse, trueSpan, falseSpan, span }, rest)
+  | _ => none
+
+/-- The branches of a literal `if` are left as they are: they run where they
+are written, on the stack the locals are on (`ErasureRel.branches`). -/
 private def liftCapturesWithFuel (fuel : Nat) (visible : List String) (items : List Item) :
     List Item :=
   match fuel with
   | 0 => items
-  | fuel + 1 => items.flatMap fun item => match item with
-    | .quotation body span => closeQuotation visible fuel span body
-    | other => [other]
+  | fuel + 1 => match items with
+    | [] => []
+    | item :: rest => match literalIf (item :: rest) with
+      | some (branches, rest) =>
+          [.quotation branches.onTrue branches.trueSpan, .quotation branches.onFalse branches.falseSpan,
+            .atom "if" branches.span] ++ liftCapturesWithFuel fuel visible rest
+      | none => (match item with
+          | .quotation body span => closeQuotation visible fuel span body
+          | other => [other]) ++ liftCapturesWithFuel fuel visible rest
 
 private def liftCaptures (visible : List String) (items : List Item) : List Item :=
   liftCapturesWithFuel (itemsFuel items) visible items
@@ -1664,6 +1715,145 @@ def quotationEntry (seeds : Nat) (final : State) : StackEntry :=
     lost := bodyLost final, anchored := final.anchoredRan
     leaves := if final.untracked || final.inexact then [] else final.stack.map (·.carried) }
 
+/-! ## `if` in place
+
+Both branches of `[ a ] [ b ] if` are erased from the stack that is left once
+the condition is taken, so a branch uses the locals where they are. A branch
+starts by dropping the locals that neither it nor the code after the `if`
+uses, and both must leave the locals still to be used in the same places. -/
+
+/-- The unused locals of `stack` that neither `items` nor what follows them,
+`after`, uses. A local whose name an inner block binds again can be named only
+after that block, and is kept. -/
+private def deadLocals (state : State) (items : List Item) (after : List (List Item)) : List Slot :=
+  state.stack.filterMap fun entry => entry.slot.filter fun slot =>
+    slot.available &&
+      !state.scopes.any (fun (family, names) => family > slot.family && names.contains slot.name) &&
+      demandCount slot.name items == 0 && after.all (demandCount slot.name · == 0)
+
+/-- The state a branch starts in: the condition, which lies `depth` places
+down, is taken. -/
+def branchState (depth nextId : Nat) (state : State) : State :=
+  { state with stack := state.stack.eraseIdx depth, nextId }
+
+/-- Moves the value `depth` places down to the top. -/
+def rollEntry (stack : List StackEntry) (depth : Nat) : List StackEntry :=
+  match stack[depth]? with
+  | some entry => entry :: stack.eraseIdx depth
+  | none => stack
+
+def rollEntries (moves : List Nat) (stack : List StackEntry) : List StackEntry :=
+  moves.foldl rollEntry stack
+
+def rollProgram (span : Span) (moves : List Nat) : KernelProgram :=
+  moves.flatMap (focusProgram span)
+
+/-- What `program` costs on a path that is as long as it can be, where `side`
+says which of the quotations at two places is run. A quotation is taken to be
+run once wherever it is written, and of two written one after the other, the
+branches of an `if`, one is. Calls cost one: what they run is the same
+wherever they are written. -/
+private def pathCostWithFuel (fuel : Nat) (side : Span × Span → Option Bool) (program : KernelProgram) : Nat :=
+  match fuel with
+  | 0 => 0
+  | fuel + 1 => match program with
+    | [] => 0
+    | [last] => match last.atom with
+        | .quotation _ => 1 + pathCostWithFuel fuel side last.children
+        | _ => 1
+    | first :: second :: rest => match first.atom, second.atom with
+        | .quotation _, .quotation _ =>
+            let onTrue := pathCostWithFuel fuel side first.children
+            let onFalse := pathCostWithFuel fuel side second.children
+            let branch := match side (first.span, second.span) with
+              | some true => onTrue
+              | some false => onFalse
+              | none => max onTrue onFalse
+            2 + branch + pathCostWithFuel fuel side rest
+        | .quotation _, _ =>
+            1 + pathCostWithFuel fuel side first.children + pathCostWithFuel fuel side (second :: rest)
+        | _, _ => 1 + pathCostWithFuel fuel side (second :: rest)
+
+private partial def kernelSize (program : KernelProgram) : Nat :=
+  program.foldl (init := 1) fun size item => size + 1 + kernelSize item.children
+
+/-- Whether neither way through the `if` with these branches costs more in
+`one` than in `other`. -/
+private def costsNoMore (branches : Branches) (one other : KernelProgram) : Bool :=
+  [true, false].all fun branch =>
+    let cost (program : KernelProgram) := pathCostWithFuel (kernelSize program)
+      (fun place => if place == (branches.trueSpan, branches.falseSpan) then some branch else none) program
+    cost one ≤ cost other
+
+/-- What is where on `stack`: a local still to be used by its identity, and
+any other value by its place among those the body can see. -/
+private def stackLayout (stack : List StackEntry) : List (Bool × Nat) :=
+  (stack.foldl (init := (([] : List (Bool × Nat)), 0)) fun (found, seen) entry =>
+    match entry.slot.filter (·.available) with
+    | some slot => ((true, slot.id) :: found, seen)
+    | none => ((false, seen) :: found, seen + 1)).1.reverse
+
+/-- The fewest moves to the top that turn the layout `current` into `wanted`.
+What is not moved keeps its order below what is, so the values left alone are
+the longest end of `wanted` that is already in that order. -/
+private def movesBetween (current wanted : List (Bool × Nat)) : List Nat :=
+  let moved := ((List.range (wanted.length + 1)).find? fun count =>
+    (wanted.drop count).isSublist current).getD wanted.length
+  ((wanted.take moved).reverse.foldl (init := (([] : List Nat), current)) fun (moves, layout) place =>
+    match layout.idxOf? place with
+    | some depth => (depth :: moves, place :: layout.eraseIdx depth)
+    | none => (moves, layout)).1.reverse
+
+/-- The moves at the end of the true and of the false branch that leave the
+locals in the same places: in one branch only, the one that needs fewer. -/
+private def joinMoves (onTrue onFalse : List StackEntry) : List Nat × List Nat :=
+  let (first, second) := (stackLayout onTrue, stackLayout onFalse)
+  if first == second then ([], []) else
+  let (inTrue, inFalse) := (movesBetween first second, movesBetween second first)
+  if inFalse.length ≤ inTrue.length then ([], inFalse) else (inTrue, [])
+
+/-- What is known of the stack two branches leave, when each leaves as many
+values as the other and the same unused locals in the same places. -/
+private def joinStacks : List StackEntry → List StackEntry → Option (List StackEntry)
+  | [], [] => some []
+  | first :: rest, second :: rest' =>
+      let joined := match hiddenEntry first, hiddenEntry second with
+        | true, true => if first.slot.map Slot.id == second.slot.map Slot.id then some first else none
+        | false, false =>
+            if first == second then some first
+            else some { (joinValues first.carried second.carried).entry with row := first.row && second.row }
+        | _, _ => none
+      joined.bind fun entry => (joinStacks rest rest').map (entry :: ·)
+  | _, _ => none
+
+/-- The state after an `if` whose branches ended in `onTrue` and `onFalse`,
+where `stack` is what both leave. -/
+def joinedState (state onTrue onFalse : State) (stack : List StackEntry) : State :=
+  { state with
+    stack, nextId := onFalse.nextId
+    inexact := onTrue.inexact || onFalse.inexact
+    anchoredRan := onTrue.anchoredRan || onFalse.anchoredRan }
+
+/-- Whether the stack after an `if` is not known: a branch ran a quotation of
+unknown effect, or one with a word that may change the depth ran and the two
+leave different numbers of values. -/
+def losesBranches (onTrue onFalse : State) : Bool :=
+  onTrue.untracked || onFalse.untracked ||
+    (onTrue.stack.length != onFalse.stack.length && (onTrue.inexact || onFalse.inexact))
+
+/-- The state after such an `if`, as after a `call` of unknown effect: the
+stack as it was with the quotations and the condition, less the locals that
+nothing after it uses, and no local may be located from here on. -/
+private def lostState (state : State) (span : Span) (after : List (List Item)) (depth : Nat)
+    (onTrue onFalse : State) : State :=
+  let start := branchState depth state.nextId state
+  let dead := deadLocals start [] after
+  { joinedState state onTrue onFalse
+      (List.replicate 3 { usage := .many } ++ start.stack.filter fun entry => !cleanupCandidate dead entry) with
+    untracked := true
+    lostAt := ((if onTrue.untracked then onTrue.lostAt else none) <|>
+      (if onFalse.untracked then onFalse.lostAt else none)) <|> some { atom := "if", span } }
+
 abbrev ScopeState := State
 abbrev SurfaceItem := Item
 
@@ -1679,6 +1869,8 @@ inductive ErasureSubject where
   | item (item : SurfaceItem) (visible : List String) (after : List (List SurfaceItem))
   | localBody (items : List SurfaceItem) (slots : List Slot) (visible : List String)
       (after : List (List SurfaceItem))
+  /-- An `if` with its two literal quotations. -/
+  | branches (branches : Branches) (visible : List String) (after : List (List SurfaceItem))
 
 inductive ErasureRel (env : EffectEnv) :
     ErasureSubject → ScopeState → KernelProgram → ScopeState → Prop where
@@ -1689,6 +1881,12 @@ inductive ErasureRel (env : EffectEnv) :
       (itemRun : ErasureRel env (.item item visible (rest :: after)) state head next)
       (restRun : ErasureRel env (.items rest visible after) next tail final) :
       ErasureRel env (.items (item :: rest) visible after) state (head ++ tail) final
+  | itemsIf {items rest : List Item} {branches : Branches} {state next final : State}
+      {visible : List String} {after : List (List Item)} {head tail : KernelProgram}
+      (found : literalIf items = some (branches, rest))
+      (ifRun : ErasureRel env (.branches branches visible (rest :: after)) state head next)
+      (restRun : ErasureRel env (.items rest visible after) next tail final) :
+      ErasureRel env (.items items visible after) state (head ++ tail) final
   | literal {literal : Located Literal} {span : Span} {value : Firth.Interpreter.Literal}
       {state : State} {visible : List String} {after : List (List Item)}
       (translated : literalAtom literal.value = some value) :
@@ -1774,7 +1972,7 @@ inductive ErasureRel (env : EffectEnv) :
       (tracked : (!state.untracked || !state.stack.any (cleanupCandidate slots)) = true)
       (cleanup : CleansLocals slots state program cleaned) :
       ErasureRel env (.localBody [] slots visible after) state program
-        { cleaned with stack := restoreParents slots cleaned.stack }
+        (leftBlock slots cleaned)
   | select {name : String} {span : Span} {rest : List Item} {state next final : State}
       {slots : List Slot} {visible : List String} {after : List (List Item)} {slot : Slot}
       {head tail : KernelProgram}
@@ -1800,6 +1998,76 @@ inductive ErasureRel (env : EffectEnv) :
       (itemRun : ErasureRel env (.item item visible (rest :: after)) state head next)
       (restRun : ErasureRel env (.localBody rest slots visible after) next tail final) :
       ErasureRel env (.localBody (item :: rest) slots visible after) state (head ++ tail) final
+  | bodyIf {items rest : List Item} {branches : Branches} {state next final : State}
+      {slots : List Slot} {visible : List String} {after : List (List Item)} {head tail : KernelProgram}
+      (found : literalIf items = some (branches, rest))
+      (ifRun : ErasureRel env (.branches branches visible (rest :: after)) state head next)
+      (restRun : ErasureRel env (.localBody rest slots visible after) next tail final) :
+      ErasureRel env (.localBody items slots visible after) state (head ++ tail) final
+  /-- The condition, the first value the body can see, is brought above any
+  unused locals on top of it. Each branch is then erased from the stack below
+  it, as the rest of a block that binds nothing: it drops the locals nothing
+  uses from here on, runs, and moves the locals still to be used where the
+  other branch has them. Neither quotation captures anything. -/
+  | branches {branches : Branches} {visible : List String} {after : List (List Item)}
+      {state trueStart trueFinal falseStart falseFinal : State} {depth : Nat} {condition : StackEntry}
+      {trueDrops trueProgram falseDrops falseProgram : KernelProgram} {trueMoves falseMoves : List Nat}
+      {stack : List StackEntry}
+      (tracked : state.untracked = false)
+      (tested : state.stack[depth]? = some condition)
+      (above : (state.stack.take depth).all hiddenEntry = true)
+      (trueClean : CleansLocals (deadLocals (branchState depth state.nextId state) branches.onTrue after)
+        (branchState depth state.nextId state) trueDrops trueStart)
+      (trueRun : ErasureRel env (.localBody (liftCaptures visible branches.onTrue) [] visible after)
+        trueStart trueProgram trueFinal)
+      (falseClean : CleansLocals (deadLocals (branchState depth trueFinal.nextId state) branches.onFalse after)
+        (branchState depth trueFinal.nextId state) falseDrops falseStart)
+      (falseRun : ErasureRel env (.localBody (liftCaptures visible branches.onFalse) [] visible after)
+        falseStart falseProgram falseFinal)
+      (exact : losesBranches trueFinal falseFinal = false)
+      (joined : joinStacks (rollEntries trueMoves trueFinal.stack) (rollEntries falseMoves falseFinal.stack)
+        = some stack) :
+      ErasureRel env (.branches branches visible after) state
+        (focusProgram branches.span depth ++
+          [locatedQuotation branches.trueSpan
+              (trueDrops ++ trueProgram ++ rollProgram branches.span trueMoves),
+            locatedQuotation branches.falseSpan
+              (falseDrops ++ falseProgram ++ rollProgram branches.span falseMoves)] ++
+          atomList .ifThenElse branches.span)
+        (joinedState state trueFinal falseFinal stack)
+  /-- The same, where the stack after the `if` is not known. No local is used
+  from there on, so none has to be in the same place in both. -/
+  | branchesLost {branches : Branches} {visible : List String} {after : List (List Item)}
+      {state trueStart trueFinal falseStart falseFinal : State} {depth : Nat} {condition : StackEntry}
+      {trueDrops trueProgram falseDrops falseProgram : KernelProgram}
+      (tracked : state.untracked = false)
+      (tested : state.stack[depth]? = some condition)
+      (above : (state.stack.take depth).all hiddenEntry = true)
+      (trueClean : CleansLocals (deadLocals (branchState depth state.nextId state) branches.onTrue after)
+        (branchState depth state.nextId state) trueDrops trueStart)
+      (trueRun : ErasureRel env (.localBody (liftCaptures visible branches.onTrue) [] visible after)
+        trueStart trueProgram trueFinal)
+      (falseClean : CleansLocals (deadLocals (branchState depth trueFinal.nextId state) branches.onFalse after)
+        (branchState depth trueFinal.nextId state) falseDrops falseStart)
+      (falseRun : ErasureRel env (.localBody (liftCaptures visible branches.onFalse) [] visible after)
+        falseStart falseProgram falseFinal)
+      (lost : losesBranches trueFinal falseFinal = true) :
+      ErasureRel env (.branches branches visible after) state
+        (focusProgram branches.span depth ++
+          [locatedQuotation branches.trueSpan (trueDrops ++ trueProgram),
+            locatedQuotation branches.falseSpan (falseDrops ++ falseProgram)] ++
+          atomList .ifThenElse branches.span)
+        (lostState state branches.span after depth trueFinal falseFinal)
+  /-- The branches as two quotations of their own, and then `if`. This is for
+  an `if` where the stack is no longer known, before it or in a branch: then no
+  local can be found, and each branch is erased from a stack of its own. -/
+  | branchesApart {branches : Branches} {visible : List String} {after : List (List Item)}
+      {state built final : State} {head tail : KernelProgram}
+      (builtRun : ErasureRel env (.localBody (liftCaptures visible
+          [.quotation branches.onTrue branches.trueSpan, .quotation branches.onFalse branches.falseSpan])
+        [] visible ([.atom "if" branches.span] :: after)) state head built)
+      (ifRun : ErasureRel env (.item (.atom "if" branches.span) visible after) built tail final) :
+      ErasureRel env (.branches branches visible after) state (head ++ tail) final
 
 abbrev ErasesToState (env : EffectEnv) (items : List SurfaceItem) (state : ScopeState)
     (visible : List String) (program : KernelProgram) (final : ScopeState) : Prop :=
@@ -1958,14 +2226,24 @@ private structure QuotationKey where
   known : List StackEntry
   deriving BEq
 
-/-- How many values of unknown kind each quotation needed, by where it starts
-and ends: `none` when no number was enough. -/
-private abbrev Needed := Std.HashMap (Nat × Nat) (List (QuotationKey × Option Nat))
+/-- What erasure keeps of what it has tried in a word. -/
+private structure Tried where
+  /-- How many values of unknown kind each quotation needed, by where it starts
+  and ends: `none` when no number was enough. -/
+  needed : Std.HashMap (Nat × Nat) (List (QuotationKey × Option Nat)) := {}
+  /-- By where it is: whether an `if` none of whose branches uses a local is
+  erased as two quotations of their own (`cheaperApart`). -/
+  apart : Std.HashMap (Nat × Nat) Bool := {}
+  /-- How often a refused `if` was erased again as two quotations of their
+  own, by where it is. -/
+  again : Std.HashMap (Nat × Nat) Nat := {}
+  /-- How many `if`s were erased, each time one was: the work done. -/
+  branches : Nat := 0
 
 /-- Erasure keeps what it learns about a quotation after an attempt around it
 fails: each attempt erases the quotations inside again, so without that the
 work would multiply at each level of nesting. -/
-private abbrev EraseM := ExceptT ErasureError (StateM Needed)
+private abbrev EraseM := ExceptT ErasureError (StateM Tried)
 
 /-- What `action` came to, an error included. -/
 private def outcome (action : EraseM α) : EraseM (Except ErasureError α) :=
@@ -2004,9 +2282,10 @@ private def quotationWithProof {env : EffectEnv} {body : List Item} {visible : L
     EraseM (QuotationRun env body visible) := do
   let place := (span.start.offset, span.stop.offset)
   let key : QuotationKey := { body, visible, known }
-  let found := ((← get).get? place).getD []
+  let found := ((← get).needed.get? place).getD []
   let remember (needed : Option Nat) : EraseM Unit :=
-    modify fun state => state.insert place ((key, needed) :: (state.get? place).getD [])
+    modify fun tried => { tried with
+      needed := tried.needed.insert place ((key, needed) :: (tried.needed.get? place).getD []) }
   match found.lookup key with
   | some (some seedCount) => quotationAttemptWithProof known run seedCount
   | some none => throw (.effectUnderflow "quotation" span)
@@ -2019,6 +2298,74 @@ private def quotationWithProof {env : EffectEnv} {body : List Item} {visible : L
           if error == .effectUnderflow "quotation" span then remember none
           throw error
 
+/-- Drops the locals that nothing uses once this branch of an `if` runs. A
+linear one has to be used on every path. -/
+private def startBranch (branches : Branches) (onTrue : Bool) (after : List (List Item)) (state : State) :
+    EraseM (CleanupRun (deadLocals state (if onTrue then branches.onTrue else branches.onFalse) after) state) :=
+  let (span, other) := if onTrue then (branches.trueSpan, branches.onFalse) else (branches.falseSpan, branches.onTrue)
+  let dead := deadLocals state (if onTrue then branches.onTrue else branches.onFalse) after
+  match dead.findSome? fun slot =>
+      if slot.usage == .linear then (demandSpans slot.name other).head?.map (slot, ·) else none with
+  | some (slot, used) => throw (.linearBranch slot.name span onTrue used slot.parameter.isSome)
+  | none => match cleanupWithProof dead state with
+    | .error error => throw error
+    | .ok run => pure run
+
+/-- The report of an `if` whose branches leave different stacks, by what each
+leaves of the stack it starts on. -/
+private def branchesApartError (branches : Branches) (position : Nat) (state onTrue onFalse : State) :
+    ErasureError :=
+  let values (stack : List StackEntry) := (stack.filter (!hiddenEntry ·)).length
+  let start := values (state.stack.eraseIdx position)
+  .branchShape branches.span (start, values onTrue.stack) (start, values onFalse.stack)
+
+/-- Whether an error in a branch erased in place may be better told by the
+branches of the `if` at `span` as quotations of their own. In a quotation,
+running out of values only means that its body is tried again with more. An
+`if` inside a branch has told its own error already, so the ones around it pass
+that on: telling it again at each level would double the work each time. -/
+private def explainedApart (span : Span) (state : State) : ErasureError → Bool
+  | .branchShape place .. => place == span
+  | .effectUnderflow .. | .missingStackValue .. => !state.inQuotation
+  | _ => false
+
+/-- How often one `if` that is refused is erased again to tell its error. Once
+is enough for nearly every program. The limit keeps the work in proportion to
+the size of the word, whatever is nested in what. -/
+private def againLimit : Nat := 4
+
+/-- Whether the `if` with these branches may be erased again to tell its
+error, counting this time. -/
+private def tellAgain (branches : Branches) : EraseM Bool := do
+  let times := ((← get).again.get? branches.place).getD 0
+  if times ≥ againLimit then pure false else
+  modify fun tried => { tried with again := tried.again.insert branches.place (times + 1) }
+  pure true
+
+/-- Whether the branches use none of the locals on the stack, and something
+after the `if` uses one: then the whole `if` may run below those locals, moved
+out of its way once, where each operation in a branch would move them. With
+nothing left to use, the locals are dropped first, and a call at the end of a
+branch stays the word's last action. -/
+private def mayRunBelow (branches : Branches) (after : List (List Item)) (state : State) : Bool :=
+  let names := state.stack.filterMap fun entry => (entry.slot.filter (·.available)).map (·.name)
+  names.any (fun name => after.any (demandCount name · > 0)) &&
+    names.all fun name => demandCount name branches.onTrue == 0 && demandCount name branches.onFalse == 0
+
+/-- Whether the `if` with these branches, erased in place to `inPlace`, is better erased
+as `apart`: as much is known after it, and one way through it costs less. -/
+private def cheaperApart {env : EffectEnv} {subject : ErasureSubject} {state : State}
+    (branches : Branches) (after : List (List Item)) (inPlace apart : ErasureRun env subject state) : Bool :=
+  -- Where the unused locals lie among the values may differ, and one that
+  -- nothing uses any more may be dropped here or at the end of its block.
+  let known (run : ErasureRun env subject state) :=
+    let (locals, values) := run.final.stack.partition hiddenEntry
+    (locals.filter fun (entry : StackEntry) => entry.slot.any fun (slot : Slot) =>
+      after.any (demandCount slot.name · > 0), values)
+  !apart.final.untracked && known apart == known inPlace &&
+    apart.final.inexact == inPlace.final.inexact && apart.final.anchoredRan == inPlace.final.anchoredRan &&
+    !costsNoMore branches inPlace.program apart.program
+
 private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
     (subject : ErasureSubject) (state : State) :
     EraseM (ErasureRun env subject state) :=
@@ -2027,7 +2374,14 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
   | depth + 1 => match subject with
     | .items items visible after => match items with
       | [] => pure { program := [], final := state, evidence := .nil }
-      | item :: rest =>
+      | item :: rest => match foundEq : literalIf (item :: rest) with
+        | some (branches, rest) =>
+          eraseSubjectWithProof depth env (.branches branches visible (rest :: after)) state >>= fun head =>
+          eraseSubjectWithProof depth env (.items rest visible after) head.final >>= fun tail => pure {
+              program := head.program ++ tail.program
+              final := tail.final
+              evidence := .itemsIf foundEq head.evidence tail.evidence }
+        | none =>
           eraseSubjectWithProof depth env (.item item visible (rest :: after)) state >>= fun head =>
           eraseSubjectWithProof depth env (.items rest visible after) head.final >>= fun tail => pure {
               program := head.program ++ tail.program
@@ -2216,14 +2570,21 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
           | .error error => throw error
           | .ok cleaned => pure {
               program := cleaned.program
-              final := { cleaned.final with stack := restoreParents slots cleaned.final.stack }
+              final := leftBlock slots cleaned.final
               evidence := .localDone trackedEq cleaned.evidence }
         else
           let unused := (slots.find? (fun slot => state.stack.any (fun entry =>
             cleanupCandidate slots entry && (entry.slot.map (·.id) == some slot.id)))).getD
               (slots.head?.getD { id := 0, name := "local", usage := .many, origin := emptySpan })
           throw (.untrackedStack unused.name unused.origin state.lostAt)
-      | item :: rest => match item with
+      | item :: rest => match foundEq : literalIf (item :: rest) with
+        | some (branches, rest) =>
+          eraseSubjectWithProof depth env (.branches branches visible (rest :: after)) state >>= fun head =>
+          eraseSubjectWithProof depth env (.localBody rest slots visible after) head.final >>= fun tail => pure {
+              program := head.program ++ tail.program
+              final := tail.final
+              evidence := .bodyIf foundEq head.evidence tail.evidence }
+        | none => match item with
         | .matchOn _ _ _ span => throw (.unsupportedAtom "match" span)
         | .word name localSpan =>
           if activeEq : slots.any (fun slot => slot.name == name) || visible.contains name then
@@ -2320,6 +2681,93 @@ private def eraseSubjectWithProof (depth : Nat) (env : EffectEnv)
                   program := head.program ++ tail.program
                   final := tail.final
                   evidence := .ordinary trivial head.evidence tail.evidence }
+
+    | .branches branches visible after =>
+      let apart : EraseM (ErasureRun env (.branches branches visible after) state) :=
+        eraseSubjectWithProof depth env (.localBody (liftCaptures visible
+            [.quotation branches.onTrue branches.trueSpan, .quotation branches.onFalse branches.falseSpan])
+          [] visible ([.atom "if" branches.span] :: after)) state >>= fun built =>
+        eraseSubjectWithProof depth env (.item (.atom "if" branches.span) visible after)
+            built.final >>= fun final => pure {
+          program := built.program ++ final.program
+          final := final.final
+          evidence := .branchesApart built.evidence final.evidence }
+      if untrackedEq : state.untracked = true then apart else
+      have trackedEq : state.untracked = false := by simpa using untrackedEq
+      let inPlace : EraseM (ErasureRun env (.branches branches visible after) state) :=
+        let position := (state.stack.takeWhile hiddenEntry).length
+        match testedEq : state.stack[position]? with
+        | none => throw (.effectUnderflow "if" branches.span)
+        | some _ =>
+        if aboveEq : (state.stack.take position).all hiddenEntry = true then
+          startBranch branches true after (branchState position state.nextId state) >>= fun trueStart =>
+          eraseSubjectWithProof depth env (.localBody (liftCaptures visible branches.onTrue) [] visible after)
+              trueStart.final >>= fun onTrue =>
+          startBranch branches false after (branchState position onTrue.final.nextId state) >>= fun falseStart =>
+          eraseSubjectWithProof depth env (.localBody (liftCaptures visible branches.onFalse) [] visible after)
+              falseStart.final >>= fun onFalse =>
+          match lostEq : losesBranches onTrue.final onFalse.final with
+          | true => pure {
+              program := focusProgram branches.span position ++
+                [locatedQuotation branches.trueSpan (trueStart.program ++ onTrue.program),
+                  locatedQuotation branches.falseSpan (falseStart.program ++ onFalse.program)] ++
+                atomList .ifThenElse branches.span
+              final := lostState state branches.span after position onTrue.final onFalse.final
+              evidence := .branchesLost trackedEq testedEq aboveEq trueStart.evidence onTrue.evidence
+                falseStart.evidence onFalse.evidence lostEq }
+          | false =>
+            let moves := joinMoves onTrue.final.stack onFalse.final.stack
+            match joinedEq : joinStacks (rollEntries moves.1 onTrue.final.stack)
+                (rollEntries moves.2 onFalse.final.stack) with
+            | none => throw (branchesApartError branches position state onTrue.final onFalse.final)
+            | some stack => pure {
+                program := focusProgram branches.span position ++
+                  [locatedQuotation branches.trueSpan
+                      (trueStart.program ++ onTrue.program ++ rollProgram branches.span moves.1),
+                    locatedQuotation branches.falseSpan
+                      (falseStart.program ++ onFalse.program ++ rollProgram branches.span moves.2)] ++
+                  atomList .ifThenElse branches.span
+                final := joinedState state onTrue.final onFalse.final stack
+                evidence := .branches trackedEq testedEq aboveEq trueStart.evidence onTrue.evidence
+                  falseStart.evidence onFalse.evidence lostEq joinedEq }
+        else throw (.effectUnderflow "if" branches.span)
+      let told : EraseM (ErasureRun env (.branches branches visible after) state) :=
+        outcome inPlace >>= fun
+        | .ok run =>
+          -- Told last: a mistake in a branch has a report of its own.
+          let locals := state.stack.takeWhile hiddenEntry
+          if !locals.isEmpty && state.stack[locals.length]?.any (·.row) then
+            throw (.missingCondition branches.span (locals.filterMap (·.slot.map (·.name))).reverse)
+          else pure run
+        | .error error =>
+          -- What the branches take and leave is worded from the branches as
+          -- quotations of their own. That never makes a program accepted
+          -- whose stack is known.
+          if !explainedApart branches.span state error then throw error else
+          tellAgain branches >>= fun again => if !again then throw error else
+          outcome apart >>= fun
+            | .ok run => if run.final.untracked then pure run else throw error
+            | .error other =>
+                throw (match other with
+                  | .branchShape .. | .effectUnderflow .. | .missingStackValue .. => other
+                  | _ => error)
+      modify (fun tried => { tried with branches := tried.branches + 1 }) >>= fun _ =>
+      if !mayRunBelow branches after state then told else
+      let place := branches.place
+      let decide (below : Bool) : EraseM Unit :=
+        modify fun tried => { tried with apart := tried.apart.insert place below }
+      -- Which way is cheaper is found once: finding it again for each `if`
+      -- around this one would double the work each time.
+      get >>= fun tried => match tried.apart.get? place with
+        | some false => told
+        | some true => outcome apart >>= fun
+            | .ok run => if run.final.untracked then decide false >>= fun _ => told else pure run
+            | .error _ => decide false >>= fun _ => told
+        | none => told >>= fun run => outcome apart >>= fun
+            | .ok other =>
+                let below := cheaperApart branches after run other
+                decide below >>= fun _ => pure (if below then other else run)
+            | .error _ => decide false >>= fun _ => pure run
   termination_by structural depth
 
 private def eraseItemsWithProof (depth : Nat) (env : EffectEnv) (items : List Item)
@@ -2380,6 +2828,11 @@ def erase (env : EffectEnv) (effect : StackEffect) (body : List Item) : Except E
     { program,
       warnings := localDepthWarnings body ++
         (if longestStructuralRun body > 4 then [{ code := "STACK_JUGGLE", span := effect.span }] else []) })
+
+/-- How many times erasing `body` erased an `if`, whether or not it was
+refused: what the tests hold to the size of the word. -/
+def erasedBranches (env : EffectEnv) (effect : StackEffect) (body : List Item) : Nat :=
+  ((eraseItemsWithProof (erasureDepth body) env body (initialState effect) []).run.run {}).2.branches
 
 theorem erase_sound_under (env : EffectEnv) (effect : StackEffect) (body : List Item)
     {result : ErasureResult} (success : erase env effect body = .ok result) :

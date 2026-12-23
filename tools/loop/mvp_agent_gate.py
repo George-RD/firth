@@ -968,6 +968,13 @@ def checked_dictionary(elaboration: dict[str, Any]) -> dict[str, dict[str, Any]]
     return dictionary
 
 
+def closure_atoms(program: list[dict[str, Any]]) -> int:
+    """How many `quote` and `compose` atoms a kernel program has: those that
+    build a quotation while it runs."""
+    return sum((atom.get("kind") in ("quote", "compose")) + closure_atoms(atom.get("body", []))
+               for atom in program)
+
+
 def generic_words(elaboration: dict[str, Any]) -> list[str]:
     """The generic words of an accepted program. `checked_words` has their
     instances, named as `map[Int,Bool]`, and not the words themselves."""
@@ -1271,6 +1278,7 @@ def rebuild(entry: dict[str, Any], workspace: Path, *,
         "stack": vm["stack"],
         "cost": vm["cost"]["total"],
         "kernel_cost": vm["cost"]["kernel"],
+        "closure_atoms": sum(closure_atoms(word["program"]) for word in dictionary.values()),
         "fuel": fuel,
         "trap": vm["trap"],
         "trace_comparison": trace_comparison,

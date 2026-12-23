@@ -101,11 +101,13 @@ def runPipelineTests : IO Unit := do
       -- The locals lower to stack shuffles; the two words differ only in
       -- which local the true branch reads.
       let keep (first second : Atom) : List Atom :=
-        [.pick 1, .pick 1, .prim (.cmp .lt), first, .quote, .quotation .empty, .compose,
-          second, .quote, .quotation .empty, .compose, .ifThenElse]
-      expectEq (minInt.program.map (·.atom)) (keep (.roll 2) (.roll 2))
+        [.pick 1, .pick 1, .prim (.cmp .lt), first, second, .ifThenElse]
+      -- Each branch drops the local it does not leave.
+      let below : Atom := .quotation (.cons .swap (.cons .drop .empty))
+      let top : Atom := .quotation (.cons .drop .empty)
+      expectEq (minInt.program.map (·.atom)) (keep top below)
         "core min-int lowers to a comparison and a choice between its locals"
-      expectEq (maxInt.program.map (·.atom)) (keep .swap (.roll 2))
+      expectEq (maxInt.program.map (·.atom)) (keep below top)
         "core max-int lowers to the same comparison with the branches read the other way"
   | .success program => fail s!"unexpected core vocabulary words: {program.words.map (·.name)}"
   | .failure diagnostics => fail s!"core vocabulary failed: {repr diagnostics}"

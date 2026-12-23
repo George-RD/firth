@@ -8,3 +8,10 @@
 : board (forall ρ; ρ -- ρ rows:Seq (Seq Int)) { { } { 1 2 } { } };
 
 : vowels (forall ρ; ρ -- ρ codes:Seq Int) { 'a' 'e' 'i' 'o' 'u' };
+
+\ A literal in each branch, indexed by a local.
+: shade (forall ρ; ρ warm:Bool i:Int -- ρ count:Int name:Text)
+  locals { warm i } {
+    warm [ { "red" "amber" } dup i prim seq.at ] [ { "blue" "teal" "navy" } dup i prim seq.at ] if
+    swap prim seq.len swap
+  };

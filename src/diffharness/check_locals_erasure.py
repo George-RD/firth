@@ -25,8 +25,18 @@ closure over one of its own. A quotation given to one of those may take fewer va
 word declares, or more. A program is then a word and an entry word that gives
 it the quotations.
 
+With `--branches` the words are mostly `if`s inside each other: each branch
+uses its own choice of locals, some are used again after the `if`, some by
+nothing, and values below the `if` are taken by either branch. Half the words
+take a `^linear` quotation as a local and run it once on every path. Such a
+word that builds no quotation of its own must compile without `quote` and
+`compose`: its branches run where they are written and capture nothing.
+
 `--planted-bug` gives the toolchain a wrong body for one helper, `once` or
-`later`, which still type-checks, and passes only when the comparison reports it.
+`later`, which still type-checks, and passes only when the comparison reports
+it. With `--branches` the bug is `swapped-join`: the code after an `if` finds
+two locals in each other's places when the false branch ran, as it would if
+the branches left them in different orders.
 """
 from __future__ import annotations
 
@@ -338,7 +348,10 @@ class Generator:
         of the types of `after`, so that the two may reach to different depths.
         `None` when `after` holds a value that is not a literal's."""
         stack = list(before)
-        items = self.body(stack, env, nesting)
+        return self.matched(self.body(stack, env, nesting), stack, after)
+
+    def matched(self, items: list, stack: list, after: list) -> list | None:
+        """`items`, which leave `stack`, made to leave the types of `after`."""
         have, want = [type_name(value) for value in stack], [type_name(value) for value in after]
         kept = 0
         while kept < min(len(have), len(want)) and have[kept] is not None and have[kept] == want[kept]:
@@ -461,6 +474,151 @@ class Generator:
         return [("locals", names, body)]
 
 
+# What only a word that makes its own closures needs.
+CLOSING = ("call", "dip", "compose", "quote")
+
+
+class Branching(Generator):
+    """Mostly `if`s. `linear` names a quotation local to run once on every
+    path; `plain` leaves out every quotation but the branches."""
+
+    def __init__(self, rng: random.Random, linear: str | None, plain: bool):
+        super().__init__(rng, maker=linear)
+        self.linear, self.plain = linear, plain
+
+    def choose(self, stack: list, env: dict, nesting: int):
+        if nesting < 3 and len(stack) < MAX_DEPTH and self.rng.random() < 0.45 / (nesting + 1):
+            return self.branch(stack, env, nesting, False)
+        for _ in range(30):
+            chosen = super().choose(stack, env, nesting)
+            if chosen is None or not self.plain or not self.closes(chosen):
+                return chosen
+        return None
+
+    def closes(self, items: list) -> bool:
+        return any(item[0] == "atom" and item[1] in CLOSING or item[0] == "locals" and self.closes(item[2])
+                   for item in items if item != ("atom", "if"))
+
+    def body(self, stack: list, env: dict, nesting: int) -> list:
+        return self.sequence(stack, env, 3, nesting + 1)
+
+    def spend(self, stack: list, env: dict) -> list:
+        items = [*self.integers(1, env), ("ref", self.linear), ("atom", "call")]
+        run(items, stack, env)
+        return items
+
+    def arm(self, stack: list, env: dict, nesting: int, spends: bool) -> list:
+        if not spends:
+            return self.body(stack, env, nesting)
+        way = self.rng.random()
+        if way < 0.35 and nesting < 2:
+            items = self.branch(stack, env, nesting + 1, True)
+            run(items, stack, env)
+            return items
+        if way < 0.7:
+            return self.spend(stack, env) + self.body(stack, env, nesting)
+        return self.body(stack, env, nesting) + self.spend(stack, env)
+
+    def branch(self, stack: list, env: dict, nesting: int, spends: bool) -> list:
+        """An `if` with its condition. With `spends`, each branch runs the
+        linear quotation once."""
+        rng = self.rng
+        condition = [*self.integers(2, env), ("prim", rng.choice(["<", "=", ">="]))]
+        after, below = list(stack), list(stack)
+        first = self.arm(after, env, nesting, spends)
+        second = self.matched(self.arm(below, env, nesting, spends), below, after)
+        if second is None:
+            second = self.mutated(first)
+        branches = [("quot", first), ("quot", second)]
+        rng.shuffle(branches)
+        return [*condition, *branches, ("atom", "if")]
+
+    def word(self, env: dict) -> list:
+        """The body of a word's `locals` block."""
+        rng, stack = self.rng, []
+        items = self.sequence(stack, env, 3, 0)
+        if self.linear:
+            # The quotation is a local of an enclosing block half the time.
+            if rng.random() < 0.5:
+                spent = self.branch(stack, env, 0, True)
+                run(spent, stack, env)
+                items += spent
+            else:
+                name = rng.choice(NAMES)
+                bound = self.integers(1, env)
+                run(bound, stack, env)
+                inner = {**env, name: stack.pop()}
+                body = self.branch(stack, inner, 1, True)
+                run(body, stack, inner)
+                items += [*bound, ("locals", [name], body + self.sequence(stack, inner, 2, 1))]
+        return items + self.sequence(stack, env, 5, 0)
+
+
+def swapped(items: list, one: str, other: str) -> list:
+    """`items` with the locals `one` and `other` in each other's places."""
+    out = []
+    for item in items:
+        if item[0] == "ref":
+            out.append(("ref", {one: other, other: one}.get(item[1], item[1])))
+        elif item[0] == "quot":
+            out.append(("quot", swapped(item[1], one, other)))
+        elif item[0] == "locals" and one not in item[1] and other not in item[1]:
+            out.append(("locals", item[1], swapped(item[2], one, other)))
+        else:
+            out.append(item)
+    return out
+
+
+def used(items: list) -> set:
+    return {name for item in items for name in (
+        [item[1]] if item[0] == "ref" else used(item[-1]) if item[0] in ("quot", "locals") else [])}
+
+
+def swapped_join(body: list, names: list) -> list:
+    """`body` with two of its block's locals, `names`, swapped after its first
+    `if` that both are used after, when the false branch ran."""
+    for index, item in enumerate(body):
+        rest = body[index + 1:]
+        live = [name for name in names if name in used(rest)]
+        if item == ("atom", "if") and len(live) > 1:
+            (_, then), (_, otherwise) = body[index - 2:index]
+            return body[:index - 2] + [("quot", then + rest),
+                                       ("quot", otherwise + swapped(rest, *live[:2])), item]
+    return body
+
+
+def branching_program(rng: random.Random, index: int, planted: str | None = None):
+    """Like `program`, and whether the word may build closures."""
+    arity = rng.randint(1, 4)
+    inputs = [rng.randint(-9, 9) for _ in range(arity)]
+    names = rng.sample(NAMES, arity)
+    linear = "h" if rng.random() < 0.5 else None
+    given = rng.choice(CALLBACKS[(1, 1)])
+    plain = rng.random() < 0.6
+    env = dict(zip(names, inputs)) | ({linear: Closure(given, {})} if linear else {})
+    try:
+        body = Branching(rng, linear, plain).word(env)
+        bound = names + ([linear] if linear else [])
+        stack = list(inputs) + ([env[linear]] if linear else [])
+        items = [("locals", bound, body)]
+        run(items, stack, {})
+    except (Stuck, RecursionError):
+        return None
+    types = [type_name(value) for value in stack]
+    if None in types or any(isinstance(v, int) and abs(v) > 2**62 for v in stack):
+        return None
+    if planted:
+        items = [("locals", bound, swapped_join(body, names))]
+    takes = " ".join(f"i{n}:Int^many" for n in range(arity))
+    leaves = " ".join(f"o{n}:{kind}^many" for n, kind in enumerate(types))
+    taken = f" h:{callback_type((1, 1))}^linear" if linear else ""
+    source = (f": w{index}{'-body' if linear else ''}\n  (forall ρ; ρ {takes}{taken} -- ρ {leaves})\n"
+              f"  {render(items)};\n")
+    if linear:
+        source += f": w{index} (forall ρ; ρ {takes} -- ρ {leaves})\n  [ {render(given)} ] w{index}-body;\n"
+    return source, inputs, stack, items, plain
+
+
 def type_name(value) -> str | None:
     if isinstance(value, bool):
         return "Bool"
@@ -523,16 +681,21 @@ def main(argv: list[str] | None = None) -> int:
     cli.add_argument("--cases", type=int, default=100, help="programs per seed")
     cli.add_argument("--callbacks", action="store_true",
                      help="give the generated words quotations to run")
-    cli.add_argument("--planted-bug", nargs="?", const="once", choices=sorted(PLANTED),
-                     help="with --callbacks, compile this helper wrongly and pass only if it is reported")
+    cli.add_argument("--branches", action="store_true",
+                     help="generate words that are mostly `if`s using different locals")
+    cli.add_argument("--planted-bug", nargs="?", const="once", choices=[*sorted(PLANTED), "swapped-join"],
+                     help="compile this helper (with --callbacks) or the code after an `if` (with "
+                          "--branches) wrongly and pass only if it is reported")
     cli.add_argument("--artifacts", type=Path, default=None,
                      help="directory to keep failing programs in")
     args = cli.parse_args(argv)
-    if args.planted_bug and not args.callbacks:
-        cli.error("--planted-bug needs --callbacks")
+    if args.branches and args.callbacks:
+        cli.error("--branches and --callbacks are two campaigns")
+    if args.planted_bug and not (args.branches if args.planted_bug == "swapped-join" else args.callbacks):
+        cli.error("--planted-bug needs --callbacks, or --branches for swapped-join")
     seeds = args.seed or [0]
     gate.build_toolchain()
-    counts = {"agreed": 0, "refused": 0, "mismatched": 0, "errored": 0}
+    counts = {"closed": 0, "agreed": 0, "refused": 0, "mismatched": 0, "errored": 0}
     refusals: dict[str, int] = {}
     for seed in seeds:
         rng = random.Random(seed)
@@ -540,11 +703,13 @@ def main(argv: list[str] | None = None) -> int:
         attempts = 0
         while made < args.cases and attempts < args.cases * 50:
             attempts += 1
-            generated = program(rng, made, args.callbacks, args.planted_bug)
+            generated = branching_program(rng, made, args.planted_bug) if args.branches else \
+                program(rng, made, args.callbacks, args.planted_bug)
             if generated is None:
                 continue
             made += 1
-            source, inputs, expected, _ = generated
+            source, inputs, expected, *_ = generated
+            plain = args.branches and generated[-1]
             label = f"seed {seed} case {made - 1}"
             with tempfile.TemporaryDirectory(prefix="firth-locals-") as directory:
                 path = Path(directory) / "case.firth"
@@ -571,6 +736,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"MISMATCH {label}: inputs {inputs}, locals semantics {expected}, "
                       f"toolchain {actual}\n{source}")
                 keep(args.artifacts, label, source, inputs, expected, actual)
+            elif plain and observation["closure_atoms"]:
+                counts["closed"] += 1
+                print(f"CLOSURE {label}: a word with no quotation but the branches of its `if`s "
+                      f"compiles to `quote` or `compose`\n{source}")
             else:
                 counts["agreed"] += 1
     print(json.dumps({"seeds": seeds, **counts, "refusals": refusals}, sort_keys=True))
@@ -583,7 +752,7 @@ def main(argv: list[str] | None = None) -> int:
     if counts["agreed"] == 0 or counts["agreed"] < counts["refused"]:
         print("most generated programs were refused; the test proves little")
         return 1
-    return 1 if counts["mismatched"] or counts["errored"] else 0
+    return 1 if counts["mismatched"] or counts["errored"] or counts["closed"] else 0
 
 
 def keep(directory: Path | None, label: str, source: str, inputs, expected, actual) -> None:

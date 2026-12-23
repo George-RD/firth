@@ -16,7 +16,7 @@ takes is an i64 (`dec.int64-arithmetic`), and neither stack holds a `World`
 unless the caller's own values below it do; no other exception is needed. The
 step bound grows with the number of requests and the contract does not cap it;
 the spec's limit of 64 requests is checked by the host. Up to 64 requests the
-step bound is at most 361,269, inside the 1,000,000 fuel the inventory cases
+step bound is at most 268,633, inside the 1,000,000 fuel the inventory cases
 run with, so on the target semantics no batch the host admits runs out of fuel
 outside that exception.
 

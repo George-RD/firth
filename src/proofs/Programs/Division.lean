@@ -34,18 +34,18 @@ theorem divmod (a b : Int) (tail : Stack) (hb : b ≠ 0) (hRange : InInt64 (a / 
 
 theorem abs_of_neg (x : Int) (tail : Stack) (hx : x < 0) (hRange : InInt64 (0 - x)) :
     Runs int64Gamma dictionary defaultCosts (.cons (.word "abs") .empty)
-      (.literal (.int x) :: tail) (.literal (.int (0 - x)) :: tail) 17 16 := by
+      (.literal (.int x) :: tail) (.literal (.int (0 - x)) :: tail) 10 10 := by
   runs_unfold
 
 theorem abs_of_nonneg (x : Int) (tail : Stack) (hx : ¬ x < 0) :
     Runs int64Gamma dictionary defaultCosts (.cons (.word "abs") .empty)
-      (.literal (.int x) :: tail) (.literal (.int x) :: tail) 14 13 := by
+      (.literal (.int x) :: tail) (.literal (.int x) :: tail) 7 7 := by
   runs_unfold
 
 /-- `abs` leaves `|x|` unless `x` is -2^63. -/
 theorem abs_natAbs (x : Int) (tail : Stack) (hRange : InInt64 (0 - x)) :
     RunsWithin int64Gamma dictionary defaultCosts (.cons (.word "abs") .empty)
-      (.literal (.int x) :: tail) (.literal (.int x.natAbs) :: tail) 17 16 := by
+      (.literal (.int x) :: tail) (.literal (.int x.natAbs) :: tail) 10 10 := by
   by_cases hx : x < 0
   · have hAbs : (x.natAbs : Int) = 0 - x := by omega
     rw [hAbs]
@@ -60,7 +60,7 @@ theorem gcd_zero {a result : Int} {tail : Stack} {steps cost : Nat}
       (.literal (.int a) :: tail) (.literal (.int result) :: tail) steps cost) :
     Runs int64Gamma dictionary defaultCosts (.cons (.word "gcd") .empty)
       (.literal (.int 0) :: .literal (.int a) :: tail) (.literal (.int result) :: tail)
-      (17 + steps) (16 + cost) := by
+      (8 + steps) (8 + cost) := by
   runs_unfold
 
 /-- `gcd` with `b ≠ 0` continues with `b` and `a mod b`. -/
@@ -68,7 +68,7 @@ theorem gcd_step {a b : Int} {tail after : Stack} {steps cost : Nat} (hb : b ≠
     (hRec : Runs int64Gamma dictionary defaultCosts (.cons (.word "gcd") .empty)
       (.literal (.int (a % b)) :: .literal (.int b) :: tail) after steps cost) :
     Runs int64Gamma dictionary defaultCosts (.cons (.word "gcd") .empty)
-      (.literal (.int b) :: .literal (.int a) :: tail) after (22 + steps) (20 + cost) := by
+      (.literal (.int b) :: .literal (.int a) :: tail) after (11 + steps) (11 + cost) := by
   runs_unfold
 
 /-- Euclid's step: `gcd(a, b) = gcd(b, a mod b)`. -/
@@ -77,13 +77,13 @@ theorem gcd_emod (a b : Int) : Int.gcd b (a % b) = Int.gcd a b := by
     Int.gcd_comm]
 
 /-- `gcd` leaves the greatest common divisor of `a` and `b`, within
-`22·|b| + 34` transitions at a cost of at most `20·|b| + 32`, for any `a` and
+`11·|b| + 18` transitions at a cost of at most `11·|b| + 18`, for any `a` and
 `b` in i64 whose greatest common divisor is in i64. -/
 theorem gcd (a b : Int) (tail : Stack)
     (ha : InInt64 a) (hb : InInt64 b) (hGcd : (Int.gcd a b : Int) < 2 ^ 63) :
     RunsWithin int64Gamma dictionary defaultCosts (.cons (.word "gcd") .empty)
       (.literal (.int b) :: .literal (.int a) :: tail)
-      (.literal (.int (Int.gcd a b)) :: tail) (22 * b.natAbs + 34) (20 * b.natAbs + 32) := by
+      (.literal (.int (Int.gcd a b)) :: tail) (11 * b.natAbs + 18) (11 * b.natAbs + 18) := by
   induction h : b.natAbs using Nat.strongRecOn generalizing a b with
   | ind n ih =>
     by_cases hZero : b = 0
@@ -108,7 +108,7 @@ theorem gcd_body_zero {a result : Int} {tail : Stack} {steps cost : Nat}
       (.literal (.int a) :: tail) (.literal (.int result) :: tail) steps cost) :
     Runs int64Gamma dictionary defaultCosts «gcd».body
       (.literal (.int 0) :: .literal (.int a) :: tail) (.literal (.int result) :: tail)
-      (16 + steps) (15 + cost) := by
+      (7 + steps) (7 + cost) := by
   runs_chain
 
 /-- `gcd`'s body with `b ≠ 0` calls `gcd` on `b` and `a mod b`. -/
@@ -116,26 +116,26 @@ theorem gcd_body_step {a b : Int} {tail after : Stack} {steps cost : Nat} (hb : 
     (hRec : Runs int64Gamma dictionary defaultCosts (.cons (.word "gcd") .empty)
       (.literal (.int (a % b)) :: .literal (.int b) :: tail) after steps cost) :
     Runs int64Gamma dictionary defaultCosts «gcd».body
-      (.literal (.int b) :: .literal (.int a) :: tail) after (21 + steps) (19 + cost) := by
+      (.literal (.int b) :: .literal (.int a) :: tail) after (10 + steps) (10 + cost) := by
   runs_chain
 
 /-- `gcd`'s contract: for `a` and `b` in i64 whose greatest common divisor is
 in i64 (every pair but those with gcd 2^63), `gcd`'s body leaves `gcd(a, b)`
-within `22·|b| + 33` transitions at a cost of at most `20·|b| + 31`. -/
+within `11·|b| + 17` transitions at a cost of at most `11·|b| + 17`. -/
 def gcdContract : WordContract where
   Args := Int × Int
   pre args := InInt64 args.1 ∧ InInt64 args.2 ∧ (Int.gcd args.1 args.2 : Int) < 2 ^ 63
   input args := [.literal (.int args.2), .literal (.int args.1)]
   output args := [.literal (.int (Int.gcd args.1 args.2))]
-  steps args := 22 * args.2.natAbs + 33
-  cost args := 20 * args.2.natAbs + 31
+  steps args := 11 * args.2.natAbs + 17
+  cost args := 11 * args.2.natAbs + 17
   witness := ⟨(0, 0), by simp only [InInt64, Int.gcd_zero_right]; omega⟩
 
 /-- The recorded contract of `gcd`, under the i64 registry. -/
 theorem gcd_contract : gcdContract.Holds int64Gamma dictionary defaultCosts «gcd».body := by
   intro ⟨a, b⟩ tail ⟨ha, hb, hGcd⟩
   show RunsWithin _ _ _ _ (.literal (.int b) :: .literal (.int a) :: tail)
-    (.literal (.int (Int.gcd a b)) :: tail) (22 * b.natAbs + 33) (20 * b.natAbs + 31)
+    (.literal (.int (Int.gcd a b)) :: tail) (11 * b.natAbs + 17) (11 * b.natAbs + 17)
   by_cases hZero : b = 0
   · subst hZero
     rw [Int.gcd_zero_right] at hGcd ⊢
