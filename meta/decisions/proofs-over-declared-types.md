@@ -36,8 +36,7 @@ Also, the exporter leaves the declarations out, and the audit takes only
      checked against it, like the bodies.
    - The audit builds the statement itself, over the export's own `gamma`. For
      an export that declares no types that is `int64Gamma`, as today.
-     The theorem has to state exactly that, compared without unfolding a
-     definition, so naming another export's registry is refused even where the
+     The theorem has to state exactly that, term for term, so naming another export's registry is refused even where the
      two are equal.
    - The record holds the declarations, and `types_digest`, their SHA-256 as the
      image encodes them (`Target.canonicalTypes`), and a check of an image against
@@ -62,7 +61,8 @@ Also, the exporter leaves the declarations out, and the audit takes only
    returns, and that this is a sorted permutation is in a theorem the record
    never names. Nothing else is added.
    The record prints every field in full, also one taken from another contract,
-   and names the definitions the fields rest on.
+   as the kernel reduces it, and names the definitions the fields rest on and the
+   constants in their instance arguments, which Lean's printer leaves out.
 
 The kernel, `Γ`, the image format and the VM do not change.
 

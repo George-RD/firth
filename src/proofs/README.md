@@ -75,8 +75,13 @@ program declares.
 `n ≥ 0` whose sum is in i64 range, `sum-to` returns `1 + ... + n` at a cost of
 exactly `13·n + 10`, the figure `firth_run.py` reports as `kernel_cost`.
 
-Proofs here are built by `lake build`, which has the Lean kernel check every
-declaration.
+Proofs here are built by `lake build`. A build can be told to add a declaration
+without the kernel's check, so `python3 tools/loop/check_zero_admit.py` sends
+the declarations under `src` to the Lean kernel again, except `unsafe` and
+`partial` ones, which no proof can use. CI runs it. This holds for a module
+whose build-time code does not set out to defeat it. Code that a build runs
+(`run_cmd`, `elab`, `initialize`, a macro that puts a refused word together) can
+forge what the kernel reads or change files, so read it in the diff.
 
 ## Contracts and proof records
 
@@ -108,8 +113,10 @@ statement itself,
 contract.Holds gamma <export>.dictionary costs <export>.«word».body
 ```
 
-and refuses the whole run if the theorem's type is not that statement, compared
-without unfolding any definition. So a theorem with an extra hypothesis, a
+and refuses the whole run if the theorem's type is not that statement, written the
+same way: no definition is unfolded to compare them, and Lean's elaborator is
+not asked, since any module can teach it to unfold a constant to something else.
+The printed fields are reduced by the kernel, for the same reason. So a theorem with an extra hypothesis, a
 weaker conclusion (`∨ True`), a different dictionary or a hand-written
 precondition is refused, however it names the word, and so is one about another
 word that has the same body. It also refuses an entry when:
@@ -139,8 +146,10 @@ from another contract, as in `{ old with cost := c }`, is printed as what it is 
 and a contract that does not reduce to its fields is refused. Lean's printer shows a
 helper by its name and leaves instances out, so `definitions` names every
 definition the fields rest on that is not Lean's, the interpreter's or an
-export's: a `<=` on `Int` under an instance of the module's own prints like the usual one,
-and only this list shows it. The record also carries a
+export's. `instances` names the constants in the instance arguments, Lean's
+own too: a `<=` on `Int` prints like the usual one under any order, and is the
+usual one where the list has `Int.instLEInt` and nothing else that gives an order.
+The record also carries a
 digest of the statement: its text and the declaration (type, value, and an
 inductive type's constructors) of every constant it names, followed through
 every declaration this repository declares, in any namespace, so editing a

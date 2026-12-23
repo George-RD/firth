@@ -152,13 +152,17 @@ theorem otherRegistry :
       Firth.Exports.Programs.Signed.«diff».body :=
   int64Diff
 
-/-- `diff`'s contract behind a definition Lean does not unfold, so that its
-fields cannot be shown. -/
-@[irreducible] def hiddenContract : WordContract := diffContract
+/-- Some contract that `diff` meets. Nothing says which, so its fields cannot
+be shown. -/
+noncomputable def chosen : { contract : WordContract // contract.Holds int64Gamma
+    Firth.Exports.Programs.Signed.dictionary defaultCosts Firth.Exports.Programs.Signed.«diff».body } :=
+  Classical.choice ⟨⟨diffContract, int64Diff⟩⟩
+
+noncomputable def hiddenContract : WordContract := chosen.1
 
 theorem hidden : hiddenContract.Holds int64Gamma Firth.Exports.Programs.Signed.dictionary
-    defaultCosts Firth.Exports.Programs.Signed.«diff».body := by
-  unfold hiddenContract; exact int64Diff
+    defaultCosts Firth.Exports.Programs.Signed.«diff».body :=
+  chosen.2
 
 /-- `diff`'s contract, but run under a dictionary of its own. -/
 theorem foreignDictionary :

@@ -64,6 +64,7 @@ REPORT = ROOT / "src" / "proofs" / "records.json"
 
 FIXTURES = ROOT / "src" / "prooftests"
 REFUSED = "Firth.ProofTests.Refused"
+UNFOLDED = "Firth.ProofTests.Unfolded"
 ACCEPTED = "Firth.ProofTests.Accepted"
 DECLARED = "Firth.ProofTests.Declared"
 PAIRS_GAMMA = "Firth.Exports.Fixtures.Pairs.gamma"
@@ -91,6 +92,9 @@ EXPECTED_REFUSALS = [(name, reason) for name, reason in {
     f"{REFUSED}.targetOrTrue": NOT_THE_TARGET,
     f"{REFUSED}.targetFalseHypothesis": NOT_THE_TARGET,
     f"{REFUSED}.targetOtherWord": NOT_THE_TARGET,
+    # Accepted when Lean's elaborator was asked.
+    f"{UNFOLDED}.seven": NOT_THE_CONTRACT,
+    f"{UNFOLDED}.targetSeven": NOT_THE_TARGET,
     # A program that declares types: every registry but its own, by name or in
     # the theorem, equal or not, and a target theorem over no types.
     f"{DECLARED}.item_contract": f"Firth.Logic.int64Gamma is not the registry of Fixtures.Pairs ({PAIRS_GAMMA})",
@@ -133,6 +137,8 @@ EXPECTED_ACCEPTED = {
     f"{DECLARED}.item_contract": ([("Fixtures.Pairs", "item")], DEFAULT_COSTS),
     f"{DECLARED}.first_contract": ([("Fixtures.Pairs", "first[Int]")], DEFAULT_COSTS),
     f"{ACCEPTED}.misleading": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
+    f"{ACCEPTED}.nested": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
+    f"{UNFOLDED}.disguised": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
 }
 # What a record must say its contract's fields rest on, beyond Lean, the
 # interpreter and the exports; the other fixtures' must say nothing.
@@ -141,6 +147,12 @@ EXPECTED_DEFINITIONS = {
     "Firth.ProofTests.Helper.absAllowed": ["ProofTestHelpers.Allowed"],
     "Firth.ProofTests.Helper.absOk": ["ProofTestHelpers.Ok"],
     f"{ACCEPTED}.misleading": [f"{ACCEPTED}.alwaysLE"],
+}
+# The order each of these uses, which is not the one its printed property seems
+# to use, must be among the constants its record names in instances.
+EXPECTED_INSTANCE_ARGUMENTS = {
+    f"{ACCEPTED}.misleading": f"{ACCEPTED}.alwaysLE",
+    f"{ACCEPTED}.nested": "LE.mk",
 }
 # The declarations of pairs.firth, as its records must state them; the records
 # of the other fixtures must state that there are none.
@@ -310,6 +322,9 @@ def check_fixtures() -> list[str]:
         if statement["definitions"] != EXPECTED_DEFINITIONS.get(name, []):
             problems.append(f"{name} rests on the definitions {statement['definitions']}, "
                             f"expected {EXPECTED_DEFINITIONS.get(name, [])}")
+        wanted = EXPECTED_INSTANCE_ARGUMENTS.get(name)
+        if wanted is not None and wanted not in statement["instances"]:
+            problems.append(f"{name} names the instances {statement['instances']}, without {wanted}")
         types = PAIRS_TYPES if name.startswith(DECLARED) else []
         if records[name]["types"] != types:
             problems.append(f"{name} states the types {records[name]['types']}, expected {types}")
@@ -334,11 +349,16 @@ def check_fixtures() -> list[str]:
                                     f"the export's is {exported.get(row['word'])}")
         elif target is not None:
             problems.append(f"{name} names a target it does not claim")
-    # `misleading` takes its precondition from the contract of `int64Diff`.
-    taken, written = (records[f"{ACCEPTED}.{name}"]["statement"]["pre"]
-                      for name in ("misleading", "int64Diff"))
-    if taken != written:
-        problems.append(f"{ACCEPTED}.misleading prints its precondition as {taken}, not {written}")
+    # Both take their precondition from the contract of `int64Diff`, `disguised`
+    # through a definition that Lean's elaborator unfolds to something else.
+    written = records[f"{ACCEPTED}.int64Diff"]["statement"]["pre"]
+    for name in (f"{ACCEPTED}.misleading", f"{UNFOLDED}.disguised"):
+        taken = records[name]["statement"]["pre"]
+        if taken != written:
+            problems.append(f"{name} prints its precondition as {taken}, not {written}")
+    # The last part of a deep precondition, which Lean's printer cuts off by default.
+    if "Eq 59 59" not in " ".join(records[f"{ACCEPTED}.nested"]["statement"]["pre"].split()):
+        problems.append(f"{ACCEPTED}.nested does not print its precondition to the end")
     if len(set(digests.values())) != len(digests):
         problems.append(f"different cost tables share a digest: {digests}")
     problems += check_malformed_targets()

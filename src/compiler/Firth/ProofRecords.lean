@@ -33,8 +33,9 @@ and refuses the whole run unless, for every contract:
   its name, even when it is equal;
 * `costs` is a `CostTable`, the contract is a `WordContract`, the export and
   word exist, and the export's declarations are well formed (`Decls.fault?`);
-* the theorem's statement is that statement, as Lean compares them without
-  unfolding a definition (`isDefEq` at reducible transparency). A statement
+* the theorem's statement is that statement, term for term. Lean's elaborator
+  is not asked: any module can teach it to unfold a constant to something else
+  (`c._sunfold`). A statement
   with an extra hypothesis, a disjunction, another registry or another
   dictionary is a different proposition and is refused. So is one that names
   another word whose body happens to be the same, as two instances of a generic
@@ -70,15 +71,20 @@ generic word it says which word, types and usages the instance is of. The regist
 the digest of their definitions and every definition of this repository
 they rest on. The contract's arguments, precondition, stacks, bounds and property are printed into
 the record. A field taken from another contract, as in `{ old with cost := c }`,
-is printed as what it is there. Lean's printer leaves instances out, and a helper
-is printed by its name, so the record also lists the `definitions` the fields rest on
+is printed as what it is there, reduced by the kernel. A helper is printed by its
+name, so the record also lists the `definitions` the fields rest on
 that are neither Lean's, the interpreter's nor an export's: a reader has to know
-those to know what is assumed. The record's evidence id is the
+those to know what is assumed. Lean's printer leaves instances out, so the record
+names the constants in them too (`instances`). The record's evidence id is the
 SHA-256 of its canonical text.
 
-The kernel check itself is `lake build`, which elaborates every proof module
-from source and has the Lean kernel check each declaration. This audit reads
-the environment that build produced.
+This audit reads the environment that `lake build` produced from source, and
+does not check proofs itself. A build has the Lean kernel check a declaration
+unless something in the source tells it not to. That none did is what
+`firthAxiomAudit` establishes, by sending the declarations of every module under
+`src` to the kernel again (its header says what each kind is held to, and what it
+does not hold). `tools/loop/check_zero_admit.py` runs it, and CI runs
+both, so a record is evidence only where that check passes too.
 
 Every exported word is then reported as `contract_verified`, naming the
 theorems that cover it, or `type_checked` when none does. `--status` audits
@@ -131,6 +137,8 @@ structure Statement where
   cost : String
   /-- What the fields rest on beyond Lean, the interpreter and the exports. -/
   definitions : List Name
+  /-- The constants in the instance arguments of the fields, which `pp` leaves out. -/
+  instances : List Name
 
 /-- One word of the image a target theorem is about. -/
 structure ImageRow where
@@ -392,16 +400,25 @@ def statementDigest (env : Environment) (statement : Expr) : Option String :=
 
 /-- Runs `x` against `env`, under a heartbeat limit. -/
 def runMeta (env : Environment) (x : MetaM α) : IO (Except String α) := do
+  -- A term is printed whole: by default Lean cuts a deep or a long one short.
   let options : Options := Options.setBool {} `pp.fieldNotation false
+    |>.setBool `pp.deepTerms true |>.set `pp.maxSteps 1000000
   let context : Core.Context :=
     { fileName := "<proof records>", fileMap := default, maxHeartbeats := 2000000, options }
   try
     pure (Except.ok (← (x.run' {} {}).toIO' context { env }))
   catch error => pure (Except.error (toString error))
 
+/-- Whether the kernel takes `a` and `b` to be the same. The elaborator's answer
+(`Meta.isDefEq`, `whnf`) is not evidence: it unfolds a constant `c` through
+`c._sunfold`, which any module can declare to say something else. So whatever
+decides what is recorded asks the kernel, or compares terms as they are written. -/
+private def kernelSame (a b : Expr) : MetaM Bool := do
+  ofExceptKernelException (Kernel.isDefEq (← getEnv) (← getLCtx) a b)
+
 private def constOfType (name : Name) (type : Name) (what : String) : MetaM Expr := do
   let some info := (← getEnv).find? name | throwError "{what} {name}: no such definition"
-  unless ← isDefEq info.type (mkConst type) do
+  unless ← kernelSame info.type (mkConst type) do
     throwError "{what} {name}: not a {type}"
   pure (mkConst name)
 
@@ -409,7 +426,8 @@ private def pp (e : Expr) : MetaM String := do
   pure (toString (← ppExpr (← instantiateMVars e)))
 
 /-- `e` with every field it takes from a `WordContract` replaced by what that
-contract gives it, so that no assumption is printed as `pre (family 1)`. A
+contract gives it, as the kernel reduces it, so that no assumption is printed as
+`pre (family 1)`. A
 contract that does not reduce to its fields is refused. -/
 private def exposeFields (e : Expr) : MetaM Expr :=
   Meta.transform e (pre := fun e => do
@@ -420,7 +438,7 @@ private def exposeFields (e : Expr) : MetaM Expr :=
             (fieldNames.idxOf? field).bind fun index =>
               e.getAppArgs[0]?.map fun struct => (struct, index, e.getAppArgs.extract 1 e.getAppNumArgs)
         | _ => none) | return .continue
-    let value ← whnf struct
+    let value ← ofExceptKernelException (Kernel.whnf (← getEnv) (← getLCtx) struct)
     unless value.isAppOfArity ``Firth.Logic.WordContract.mk fieldNames.length do
       throwError "{struct} does not reduce to the fields of a contract, so they cannot be shown: write them out"
     return .visit ((value.getArg! index).beta rest))
@@ -461,11 +479,30 @@ where
               let found := if info matches .ctorInfo _ | .recInfo _ then found else name :: found
               go (used ++ rest) seen found
 
-/-- Whether a theorem states `expected`. No definition is unfolded to find out,
-so one about another export's word or registry is refused even where the two are
-equal: a claim about `first[Text]` cannot rest on a proof about `first[Int]`. -/
-private def states (theoremType expected : Expr) : MetaM Bool :=
-  withReducible (isDefEq theoremType expected)
+/-- The constants inside the instance arguments of `roots`, sorted. Lean's printer
+leaves those arguments out, so `a ≤ b` prints alike under any order: this names
+`Int.instLEInt` for the usual one, and `LE.mk` for one written in place. -/
+partial def instancesIn (env : Environment) (roots : List Expr) : List Name :=
+  ((roots.foldl walk {}).toList.map fun name => (privateToUserName? name).getD name).mergeSort
+    (fun a b => a.toString ≤ b.toString)
+where
+  walk (found : NameSet) (e : Expr) : NameSet :=
+    match e with
+    | .app .. =>
+        let args := e.getAppArgs
+        let binders := match e.getAppFn with
+          | .const name _ => ((env.find? name).map (binderInfos ·.type)).getD []
+          | _ => []
+        let found := (args.toList.zip binders).foldl (init := found) fun found (arg, info) =>
+          if info.isInstImplicit then arg.getUsedConstants.foldl (·.insert ·) found else found
+        args.foldl walk (walk found e.getAppFn)
+    | .lam _ type body _ | .forallE _ type body _ => walk (walk found type) body
+    | .letE _ type value body _ => walk (walk (walk found type) value) body
+    | .mdata _ body | .proj _ _ body => walk found body
+    | _ => found
+  binderInfos : Expr → List BinderInfo
+    | .forallE _ _ body info => info :: binderInfos body
+    | _ => []
 
 /-- The statement the audit admits for `contract`, about an export with these
 `types`, checked against the theorem's own type, and the contract's fields as
@@ -485,7 +522,7 @@ def statementOf (contract : Contract) (types : Firth.Interpreter.Decls) (theorem
     ``Firth.Interpreter.Program "body"
   let expected := mkAppN (mkConst ``Firth.Logic.WordContract.Holds)
     #[wordContract, gamma, dictionary, costs, body]
-  unless ← states theoremType expected do
+  unless theoremType == expected do
     throwError "its statement is not {← ppExpr expected}"
   let field (name : String) : MetaM Expr :=
     exposeFields (mkApp (mkConst (.str ``Firth.Logic.WordContract name)) wordContract)
@@ -493,7 +530,8 @@ def statementOf (contract : Contract) (types : Firth.Interpreter.Decls) (theorem
   let [args, pre, input, output, property, steps, cost] ← fields.mapM pp
     | throwError "contract {contract.contract}: unexpected fields"
   let definitions := ownDefinitions (← getEnv) (fields.flatMap (·.getUsedConstants.toList))
-  let statement : Statement := { args, pre, input, output, property, steps, cost, definitions }
+  let statement : Statement := { args, pre, input, output, property, steps, cost, definitions,
+                                 instances := instancesIn (← getEnv) fields }
   pure (expected, statement)
 
 /-- The statement the audit admits for a contract's target theorem, checked
@@ -509,8 +547,7 @@ def targetStatementOf (contract : Contract) (types : Firth.Interpreter.Decls) (t
       toExpr contract.word,
       if types.isEmpty then mkApp (mkConst ``List.nil [0]) (mkConst ``Firth.Interpreter.TypeDecl)
       else mkConst (Name.str base "types")]
-  check expected
-  unless ← states theoremType expected do
+  unless theoremType == expected do
     throwError "its target statement is not {← ppExpr expected}"
   pure expected
 
@@ -672,7 +709,8 @@ private def recordBody (record : ProofRecord) : String :=
       \"property\": {quote s.property},
       \"steps\": {quote s.steps},
       \"cost\": {quote s.cost},
-      \"definitions\": [{", ".intercalate (s.definitions.map (quote ·.toString))}]},
+      \"definitions\": [{", ".intercalate (s.definitions.map (quote ·.toString))}],
+      \"instances\": [{", ".intercalate (s.instances.map (quote ·.toString))}]},
     \"statement_digest\": {quote record.statementDigest},
     \"axioms\": [{axioms}],
     \"lean\": {quote Lean.versionString},

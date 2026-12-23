@@ -84,4 +84,18 @@ theorem misleading : misleadingContract.Holds int64Gamma Firth.Exports.Programs.
     defaultCosts Firth.Exports.Programs.Signed.«diff».body :=
   int64Diff
 
+/-- `diffContract` with an order written in place, which prints as the usual one
+too, and a precondition nested deeper than Lean prints by default. The record has to
+name `LE.mk` and to print the precondition to its end. -/
+def nestedContract : WordContract :=
+  { diffContract with
+    pre := fun args => diffContract.pre args ∧ (0 = 0 ∧ 1 = 1 ∧ 2 = 2 ∧ 3 = 3 ∧ 4 = 4 ∧ 5 = 5 ∧ 6 = 6 ∧ 7 = 7 ∧ 8 = 8 ∧ 9 = 9 ∧ 10 = 10 ∧ 11 = 11 ∧ 12 = 12 ∧ 13 = 13 ∧ 14 = 14 ∧ 15 = 15 ∧ 16 = 16 ∧ 17 = 17 ∧ 18 = 18 ∧ 19 = 19 ∧ 20 = 20 ∧ 21 = 21 ∧ 22 = 22 ∧ 23 = 23 ∧ 24 = 24 ∧ 25 = 25 ∧ 26 = 26 ∧ 27 = 27 ∧ 28 = 28 ∧ 29 = 29 ∧ 30 = 30 ∧ 31 = 31 ∧ 32 = 32 ∧ 33 = 33 ∧ 34 = 34 ∧ 35 = 35 ∧ 36 = 36 ∧ 37 = 37 ∧ 38 = 38 ∧ 39 = 39 ∧ 40 = 40 ∧ 41 = 41 ∧ 42 = 42 ∧ 43 = 43 ∧ 44 = 44 ∧ 45 = 45 ∧ 46 = 46 ∧ 47 = 47 ∧ 48 = 48 ∧ 49 = 49 ∧ 50 = 50 ∧ 51 = 51 ∧ 52 = 52 ∧ 53 = 53 ∧ 54 = 54 ∧ 55 = 55 ∧ 56 = 56 ∧ 57 = 57 ∧ 58 = 58 ∧ 59 = 59)
+    property := fun args _ => (LE.mk fun _ _ => True : LE Int).le args.1 args.2
+    witness := ⟨(0, 0), by simp only [diffContract, InInt64]; omega, by decide⟩
+    property_holds := fun _ _ => trivial }
+
+theorem nested : nestedContract.Holds int64Gamma Firth.Exports.Programs.Signed.dictionary
+    defaultCosts Firth.Exports.Programs.Signed.«diff».body :=
+  fun args tail h => int64Diff args tail h.1
+
 end Firth.ProofTests.Accepted
