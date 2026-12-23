@@ -1328,10 +1328,10 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
   -- here, which the VM asks about it, puts a link to another file there. No real
   -- device is named: run by root, a wrong VM would change its permissions.
   let large := (List.replicate 20000 "an image\n").foldl (· ++ ·) "" |>.toUTF8
-  let _ ← shell scratch "cd \"$2/races\" && echo old > old && echo mine > victim && chmod 600 victim && ln -s victim to-file && ln -s missing to-nothing && mkfifo pipe && ln -s pipe to-pipe"
+  let _ ← shell scratch "cd \"$2/races\" && echo old > old && echo new > bytes && echo mine > victim && chmod 600 victim && ln -s victim to-file && ln -s missing to-nothing && mkfifo pipe && ln -s pipe to-pipe"
   for name in ["victim", "to-file", "to-nothing", "pipe", "to-pipe"] do
     expect s!"build: a new file is never what is there: {name}"
-      (s!"echo new | timeout 20 \"$3\" write-replacement \"$2/races/{name}\" \"$2/races/old\"; s=$?; cd \"$2/races\"; test ! -e missing && echo mine | cmp - victim; exit $s")
+      (s!"timeout 20 \"$3\" write-replacement \"$2/races/{name}\" \"$2/races/old\" < \"$2/races/bytes\"; s=$?; cd \"$2/races\"; test ! -e missing && echo mine | cmp - victim; exit $s")
       1 "" s!"cannot make the new file {races / name}: File exists (os error 17)\n"
   let _ ← Pipeline.writeReplacement (← findVm none) "" (races / "large") (races / "old") large
   expectThat counter "build: a new file has all its bytes" ((← IO.FS.readBinFile (races / "large")) == large)
@@ -1359,7 +1359,7 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
     (old "4755" ++ modes "4755") 0 "-rwxr-xr-x\n"
     s!"firth: {races / "4755"}: its permissions are 755 and were 4755, so that nobody gains any: its set-user-ID, set-group-ID or sticky bit is not kept\n"
   expect "build: a pipe in place of the old file is not waited for"
-    "cd \"$2/races\"; echo new | timeout 20 \"$3\" write-replacement unused pipe" 1 "" "cannot make the new file unused: what it is to replace is not a file\n"
+    "cd \"$2/races\"; timeout 20 \"$3\" write-replacement unused pipe < bytes" 1 "" "cannot make the new file unused: what it is to replace is not a file\n"
   -- An `ls`, which the VM asks about the old file, that changes it: as its owner
   -- could at that moment, and as another file put in its place.
   for (name, change) in [("made private", "chmod 600 old"),
@@ -1437,6 +1437,13 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
     expect "build: a file with a list of its own is its owner's alone when rebuilt"
       ("cp \"$2/echo.image\" \"$2/races/own\"; chmod 600 \"$2/races/own\"; python3 \"$2/acl.py\" own \"$2/races/own\"; python3 \"$2/acl.py\" show \"$2/races/own\"\n" ++
         build "examples/io/wc.firth -o \"$2/races/own\"" ++ "; python3 \"$2/acl.py\" show \"$2/races/own\"") 0 "640 4\n600 0\n" (narrowed (races / "own") 600 640 aList)
+    -- Only the time of the last change of state tells this one: the list leaves
+    -- the mode as it is, and comes when `ls` has said that there is none.
+    expect "build: a list an old file gets while it is replaced is noticed"
+      ("mkdir \"$2/looked\" && cd \"$2/looked\" && mkdir bin && echo old > old && echo new > bytes && chmod 640 old\n" ++
+        "printf '#!/bin/sh\\n%s \"$@\"\\nfor last; do :; done\\n[ \"$last\" != old ] || python3 ../acl.py own old\\n' \"$(command -v ls)\" > bin/ls; chmod +x bin/ls\n" ++
+        "PATH=\"$PWD/bin:$PATH\" \"$3\" write-replacement new old < bytes; s=$?; python3 ../acl.py show old; ls -l new | cut -c1-10; cd ..; rm -r looked; exit $s") 1
+      "640 4\n-rw-------\n" "cannot make the new file new: what it is to replace has changed\n"
     expect "build: a new output has what its directory gives"
       (build "examples/io/wc.firth -o \"$2/listed/new\"" ++ "; python3 \"$2/acl.py\" show \"$2/listed/new\"") 0 "660 6\n" ""
   expect "build: a built program is replaced, through a link too"
