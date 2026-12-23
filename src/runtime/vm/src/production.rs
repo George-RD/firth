@@ -114,6 +114,12 @@ pub struct ProductionReport {
     pub status: ProductionStatus,
     pub stack: Vec<Value>,
     pub cost: ProductionCost,
+    /// The part of `cost.kernel` that the instruction that faulted was
+    /// charged. It is 0 where the fault came before the charge, or when a
+    /// frame or the run ended, and says nothing of a run without a fault. The
+    /// reference charges only the steps it takes, so its cost is `cost.kernel`
+    /// less this.
+    pub fault_kernel: u64,
     /// How many times the run called the host.
     pub io_ops: u64,
     /// Bytes of sequences and texts the run copied because they were shared:
@@ -201,6 +207,8 @@ enum ProductionMutant {
     /// The fast paths of `seq.at` and `node.get` do not check the type of what
     /// they read.
     FastAnyResult,
+    /// `fault_kernel` is 0 whatever the faulting instruction was charged.
+    LostFaultCharge,
     /// A fast path that does not take the operands has already popped one.
     FastTakesOperand,
     /// A primitive keeps the default's fast path when the registry gives it
@@ -549,6 +557,7 @@ fn refused(error: VmError) -> ProductionReport {
         },
         stack: Vec::new(),
         cost: ProductionCost::default(),
+        fault_kernel: 0,
         io_ops: 0,
         copied_bytes: 0,
         #[cfg(test)]
@@ -713,6 +722,8 @@ impl ProductionProgram {
             host,
             io_ops: 0,
             cost: StepCounts::default(),
+            kernel_before: 0,
+            fault_kernel: 0,
             max_steps: limits.max_steps.unwrap_or(u64::MAX),
             max_frames: limits.max_frames,
             max_stack: limits.max_stack,
@@ -761,6 +772,7 @@ impl ProductionProgram {
             status,
             stack,
             cost: machine.cost.report(),
+            fault_kernel: machine.fault_kernel,
             io_ops: machine.io_ops,
             copied_bytes: machine.copied_bytes,
             #[cfg(test)]
@@ -1212,6 +1224,10 @@ struct ProdMachine<'p, 'h> {
     /// See `ProductionReport::io_ops`.
     io_ops: u64,
     cost: StepCounts,
+    /// The kernel cost before the last primitive that does not cost one.
+    kernel_before: u64,
+    /// See `ProductionReport::fault_kernel`.
+    fault_kernel: u64,
     max_steps: u64,
     max_frames: usize,
     max_stack: usize,

@@ -270,6 +270,7 @@ fn step_limit_sweep(
                 &registry,
                 None,
                 host.as_mut().map(|host| host as &mut dyn Host),
+                MAX_TRACE_EVENTS,
             );
             runs += 1;
             if let Err(mismatch) =
@@ -343,8 +344,16 @@ fn a_primitive_of_another_registry_runs_its_own_handler_at_its_own_cost() {
         primitives: 3,
     };
     assert_eq!(report.cost, cost);
-    let conformance =
-        conformance_diagnostic_entry(&image, "main", Vec::new(), 100, &registry, None, None);
+    let conformance = conformance_diagnostic_entry(
+        &image,
+        "main",
+        Vec::new(),
+        100,
+        &registry,
+        None,
+        None,
+        MAX_TRACE_EVENTS,
+    );
     assert_eq!(
         compare_production(&conformance, &report, false),
         Ok(Agreement::Agree)
@@ -381,6 +390,7 @@ fn a_cost_past_the_largest_number_stops_there() {
             &registry,
             None,
             None,
+            MAX_TRACE_EVENTS,
         );
         assert_eq!(
             compare_production(&conformance, &report, false),
@@ -406,8 +416,16 @@ fn a_failed_allocation_takes_back_a_cost_past_the_largest_number() {
         .expect("loads")
         .run("main", stack.clone(), limits_for_fuel(10));
     assert_eq!((report.cost.steps, report.cost.total), (2, 2));
-    let conformance =
-        conformance_diagnostic_entry(&image, "main", stack, 10, &registry, None, None);
+    let conformance = conformance_diagnostic_entry(
+        &image,
+        "main",
+        stack,
+        10,
+        &registry,
+        None,
+        None,
+        MAX_TRACE_EVENTS,
+    );
     assert_eq!(
         compare_production(&conformance, &report, false),
         Ok(Agreement::Agree)
@@ -565,8 +583,16 @@ fn a_fast_path_checks_the_type_of_what_it_reads() {
         assert_eq!(location.pc, pc, "{code}");
         let plain = load().without_fast_paths().run("main", Vec::new(), limits);
         assert_eq!(report, plain, "{code}");
-        let conformance =
-            conformance_diagnostic_entry(&image, "main", Vec::new(), 100, &registry, None, None);
+        let conformance = conformance_diagnostic_entry(
+            &image,
+            "main",
+            Vec::new(),
+            100,
+            &registry,
+            None,
+            None,
+            MAX_TRACE_EVENTS,
+        );
         let ExecutionOutcome::Trap(trap) = conformance else {
             panic!("{code}: the conformance executor completes");
         };
@@ -574,5 +600,78 @@ fn a_fast_path_checks_the_type_of_what_it_reads() {
         assert_eq!(trap.location.as_ref(), Some(location), "{code}");
         let planted = run(Some(ProductionMutant::FastAnyResult));
         assert_eq!(planted.status, ProductionStatus::Complete, "{code}");
+    }
+}
+
+/// `fault_kernel` is the kernel cost of the whole run less that of a run that
+/// stops just before the faulting instruction, for every case of the corpus
+/// that faults and for primitives that cost none, three and nearly all of
+/// `u64`.
+#[test]
+fn the_charge_of_a_fault_is_what_its_instruction_added() {
+    type Run<'a> = &'a dyn Fn(u64, Option<ProductionMutant>) -> ProductionReport;
+    // Whether the fault was charged, if `run` ends in one, and whether the
+    // report says what it was charged, with the mutant and without.
+    let check = |run: Run<'_>, name: &str| {
+        let report = run(CORPUS_FUEL, None);
+        if !matches!(report.status, ProductionStatus::Trap { .. }) {
+            return None;
+        }
+        let steps = report.cost.steps;
+        let at_end = report.unlocated_at_end || steps == 0;
+        // A run that may take only the steps charged stops before a fault that
+        // was not.
+        let charged = !at_end && run(steps, None).status == report.status;
+        let expected = if charged {
+            report.cost.kernel - run(steps - 1, None).cost.kernel
+        } else {
+            0
+        };
+        assert_eq!(report.fault_kernel, expected, "{name}");
+        let planted = run(CORPUS_FUEL, Some(ProductionMutant::LostFaultCharge));
+        assert_eq!(planted.fault_kernel == expected, expected == 0, "{name}");
+        Some(expected)
+    };
+    let (mut charged, mut free) = (0, 0);
+    for case in production_corpus() {
+        let Ok(program) = ProductionProgram::load(&case.image, &default_registry()) else {
+            continue;
+        };
+        let run = |fuel, mutant| {
+            let mut host = case.world.clone().map(ScriptedHost::new);
+            let host = host.as_mut().map(|host| host as &mut dyn Host);
+            let limits = limits_for_fuel(fuel);
+            program.run_configured(&case.entry, case.stack.clone(), limits, host, mutant)
+        };
+        match check(&run, &case.name) {
+            Some(0) => free += 1,
+            Some(_) => charged += 1,
+            None => {}
+        }
+    }
+    assert!(charged > 40 && free > 40, "{charged} charged, {free} not");
+
+    // The first division is charged `cost`, and so is the second, which faults.
+    let code = "pushi:6 pushi:2 prim:int.div pushi:0 prim:int.div";
+    let image = production_image(&[("main", code)]);
+    for (cost, expected) in [
+        (0, 0),
+        (3, 3),
+        (u64::MAX / 4, u64::MAX / 4),
+        // The kernel cost stops at the largest number, three below which the
+        // literals and the first division have brought it.
+        (u64::MAX - 6, 3),
+    ] {
+        let mut registry = default_registry();
+        for definition in &mut registry.definitions {
+            if definition.key == PrimKey::Int(IntOp::Div) {
+                definition.cost = cost;
+            }
+        }
+        let program = ProductionProgram::load(&image, &registry).expect("loads");
+        let run = |fuel, mutant| {
+            program.run_configured("main", Vec::new(), limits_for_fuel(fuel), None, mutant)
+        };
+        assert_eq!(check(&run, code), Some(expected), "cost {cost}");
     }
 }

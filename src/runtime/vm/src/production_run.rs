@@ -26,8 +26,40 @@ impl ProdMachine<'_, '_> {
             if checked && self.cost.steps >= self.max_steps {
                 return Err(Halt::Limit(ProductionLimit::Steps));
             }
-            self.step(instruction)?;
+            let before = self.cost.steps;
+            if let Err(halt) = self.step(instruction) {
+                self.fault_kernel = self.fault_charge(instruction, before);
+                return Err(halt);
+            }
         }
+    }
+
+    /// What `instruction`, which has just stopped the run, was charged to the
+    /// kernel cost, given the steps before it. Worked out only here, so that
+    /// the loop keeps one number and not the whole cost.
+    #[cold]
+    #[inline(never)]
+    fn fault_charge(&self, instruction: ProdInstr, steps: u64) -> u64 {
+        #[cfg(test)]
+        if self.mutant == Some(ProductionMutant::LostFaultCharge) {
+            return 0;
+        }
+        if self.cost.steps == steps {
+            return 0;
+        }
+        let cost = match instruction {
+            ProdInstr::PushCapture { .. } => 0,
+            ProdInstr::Prim(index) | ProdInstr::Fast(_, index) => {
+                self.code.prims[index as usize].definition.cost
+            }
+            _ => 1,
+        };
+        let before = match cost {
+            0 => return 0,
+            1 => StepCounts { steps, ..self.cost }.report().kernel,
+            _ => self.kernel_before,
+        };
+        self.cost.report().kernel - before
     }
 
     /// Moves a composed quotation on to its next segment, if it has one.
@@ -161,6 +193,8 @@ impl ProdMachine<'_, '_> {
         if self.mutant == Some(ProductionMutant::LostExtraCost) {
             return;
         }
+        let steps = self.cost.steps - 1;
+        self.kernel_before = StepCounts { steps, ..self.cost }.report().kernel;
         match cost.checked_sub(1) {
             Some(extra) => self.cost.extra = self.cost.extra.saturating_add(extra),
             None => self.cost.unpriced += 1,

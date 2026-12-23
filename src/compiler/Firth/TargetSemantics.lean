@@ -390,10 +390,10 @@ def enter (word : String) (code : List Instruction) (captures : List Value)
   { word, code, captures, consumed, exit, allowTail := !linearValues captures }
 
 /-- What an instruction did once charged: the next stack, frames and cost, or
-a trap with the state it left. An instruction that took operands off the stack
-for a frame it is then refused leaves that frame among the trap's frames, so
-that a `World` it was to own or restore is not lost (`machineWorlds`). The
-frame never ran, and no report shows a trap's frames. -/
+a trap with the state it left. An instruction that is refused the frame it was
+to enter leaves that frame first among the trap's frames, so that a `World` it
+was to own or restore is not lost (`machineWorlds`). The frame never ran. No
+report shows a trap's frames, and `Machine.heldFrames` counts those that ran. -/
 inductive Effect where
   | ok (stack : List Value) (frames : List Frame) (cost : Cost)
   | fault (trap : Trap) (stack : List Value) (frames : List Frame) (cost : Cost)
@@ -488,7 +488,7 @@ def exec (decls : Firth.Interpreter.Decls) (image : List WordEntry) (frame : Fra
           let callee := enter entry.name entry.code [] [] .plain
           if tail then replace stack callee (chargeEntry cost)
           else if maxCallDepth ≤ (here :: callers).length then
-            .fault .callDepthExceeded stack (here :: callers) cost
+            .fault .callDepthExceeded stack (callee :: here :: callers) cost
           else .ok stack (callee :: here :: callers) (chargeEntry cost)
   | .prim key =>
       match primitiveDelta decls key stack with
@@ -528,6 +528,11 @@ inductive Outcome where
   | halted (stack : List Value) (machine : Machine)
   | trapped (trap : Trap) (machine : Machine)
   | outOfBound (machine : Machine)
+
+/-- How many frames a run held when it stopped with `trap`: the one it was
+refused past the depth bound is not one of them. -/
+def Machine.heldFrames (machine : Machine) (trap : Trap) : Nat :=
+  machine.frames.length - (if trap == .callDepthExceeded then 1 else 0)
 
 /-- At most `bound` steps. -/
 def run (decls : Firth.Interpreter.Decls) (image : List WordEntry) : Nat → Machine → Outcome
