@@ -58,10 +58,12 @@ It also refuses, with the same code, a program of more than 4096 words once
 compiled, which one that uses generic words at many types can reach, and one
 whose image takes more than 1 MiB (1,048,576 bytes), which is the VM's own
 bound on it. A `vm-run` request, which `firth run --entry` and `firth test`
-use, is bounded at 1 MiB too, and is larger than the image: it is JSON, and
-also holds the entry's name, the fuel and the initial stack. So the VM can
-refuse a compiled program there as `input-too-large`
-(`todo.compiled-image-size-bound`). `firth run` of a program that takes the
+use, is larger than the image: it is JSON, and also holds the entry's name, the
+fuel, and the initial stack or the world. `vm-run` reads at most 1 MiB of it unless its caller
+gives another limit (`--max-request`), as `firth` does, so there a compiled
+program is not refused for the size of its request. The bounds inside a request
+stay: those of the image, and at most 4096 values of 1 MiB together in the initial
+stack. `firth run` of a program that takes the
 `World` hands over the image and has no such request.
 A data type is bounded in the same way: the type in a primitive's name nests
 at most 32 deep and the type of a literal 33, and the compiler reports

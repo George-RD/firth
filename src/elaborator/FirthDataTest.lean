@@ -919,8 +919,32 @@ private def runImportTests : IO Unit := do
   refused [("main.firth", "import \"a.firth\";\nrecord Item { x:Int }\n"), a]
     ("main.firth", "firth.name.duplicate-canonical", "Item") "`a.firth`"
   -- A type two imports declare is one clash, not one for each operation.
-  refused [("main.firth", "import \"a.firth\";\nimport \"d.firth\";\n: f (forall ρ; ρ -- ρ) ;\n"), a, ("d.firth", "record Item { x:Int }\n")]
+  refused [("main.firth", "import \"a.firth\";\nimport \"d.firth\";\n: f (forall ρ; ρ -- ρ) ;\n"), a, ("d.firth", "export Item;\nrecord Item { x:Int }\n")]
     ("main.firth", "firth.name.duplicate-canonical", "import \"d.firth\"") "`a.firth` and `d.firth`"
+  -- Unless each keeps it to itself: a type of its own for each file, also as the
+  -- argument of one generic type and of one generic word.
+  let pairs (path field : String) := (path, s!"import \"box.firth\";\nexport {field}s;\nrecord Pair \{ {field}:Int }\n: {field}s (forall ρ; ρ -- ρ b:Box Pair) 1 Pair.pack Box.pack keep ;\n")
+  let box := ("box.firth", "export Box keep;\nrecord Box T { held:T }\n: keep (forall ρ T; ρ x:T -- ρ x:T) ;\n")
+  let shared := ("main.firth", "import \"box.firth\";\nimport \"a.firth\";\nimport \"b.firth\";\nrecord Pair { mine:Bool }\n: f (forall ρ; ρ -- ρ) xs drop ys drop true Pair.pack Box.pack keep drop ;\n")
+  expectEq (← instancesOf [shared, box, pairs "a.firth" "x", pairs "b.firth" "y"])
+    [("box.firth", [("Box(@Pair..a)", [("pack", [("held", "@Pair..a")])]), ("Box(@Pair..b)", [("pack", [("held", "@Pair..b")])]),
+       ("Box(@Pair)", [("pack", [("held", "@Pair")])])]),
+     ("a.firth", [("Pair..a", [("pack", [("x", "Int")])])]), ("b.firth", [("Pair..b", [("pack", [("y", "Int")])])]),
+     ("main.firth", [("Pair", [("pack", [("mine", "Bool")])])])] "three types of one name"
+  -- One does not pass for another, and the report says whose it is.
+  refused [("main.firth", "import \"box.firth\";\nimport \"a.firth\";\nrecord Pair { mine:Bool }\n: f (forall ρ; ρ -- ρ b:Box Pair) xs ;\n"), box, pairs "a.firth" "x"]
+    ("main.firth", "firth.type.declared-effect-mismatch", "(forall ρ; ρ -- ρ b:Box Pair)") "Box Pair@a.firth"
+  -- A type two files away that this file cannot name does not take its name either.
+  let apart := ("main.firth", "import \"b.firth\";\nrecord Item { mine:Bool }\n: f (forall ρ; ρ b:Batch -- ρ b:Batch i:Item) Batch.unpack Batch.pack true Item.pack ;\n")
+  match built [apart, a, closed] with
+  | .ok programs =>
+      expectEq ((programs.map fun (source, program) => (source.path, declared program.instances)))
+        [("a.firth", [("Item", [("pack", [("qty", "Int")])])]),
+         ("b.firth", [("Batch", [("pack", [("items", "Seq(@Item)"), ("last", "@Item")])])]),
+         ("main.firth", [("Item..!", [("pack", [("mine", "Bool")])])])] "a type of the name of one that is only held"
+  | .error reports => fail s!"a type of the name of one that is only held was refused: {repr reports}"
+  refused [("main.firth", apart.2.replace "true Item.pack" "dup Batch.last"), a, closed]
+    ("main.firth", "firth.type.declared-effect-mismatch", "(forall ρ; ρ b:Batch -- ρ b:Batch i:Item)") "Item@a.firth"
   -- An alias does not reach a type that its file keeps to itself.
   let hidden := ("a.firth", "export mk;\nvocab inv { record Item { qty:Int } }\n: mk (forall ρ; ρ -- ρ i:inv.Item) 1 inv.Item.pack ;\n")
   let aliased (rest : String) := ("main.firth", "import \"a.firth\";\nvocab mine { : w (forall ρ; ρ -- ρ) ; }\nuse mine as inv;\n" ++ rest)

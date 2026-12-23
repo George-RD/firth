@@ -1,0 +1,3 @@
+{"schema": "firth.cases.v1",
+ "source": "update.firth",
+ "cases": [{"entry": "changed", "stack": [], "expect": [false, 5]}]}

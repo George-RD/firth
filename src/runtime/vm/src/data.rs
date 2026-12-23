@@ -5,8 +5,9 @@
 //
 // The primitives over them are written once, on the shared form
 // (`primitives.rs`). The conformance executor converts its own values to that
-// form for one call and back, so it shares no text or packed sequence and
-// stays a check on the sharing. The operations on a node and on a sequence of
+// form for one call and back. Its own copies of a text or a packed sequence share
+// their contents, but no primitive changes one in place, so it stays a check on
+// the sharing. The operations on a node and on a sequence of
 // anything else are written for each (`PrimitiveContext`, `value_items`):
 // converting such a value for every call would lose what it shares with the
 // rest of the stack, and it can be too large to do without.
@@ -39,8 +40,8 @@ const ITEM_BYTES: usize = 16;
 /// and in its nodes can hold one part many times over.
 #[derive(Debug, Clone)]
 pub enum SeqValue {
-    Ints(Vec<i64>),
-    Bools(Vec<bool>),
+    Ints(Arc<Vec<i64>>),
+    Bools(Arc<Vec<bool>>),
     Items {
         element: DataType,
         items: Arc<Vec<Value>>,
@@ -164,6 +165,14 @@ impl Drop for ProdNode {
 }
 
 impl SeqValue {
+    pub fn ints(items: Vec<i64>) -> Self {
+        Self::Ints(Arc::new(items))
+    }
+
+    pub fn bools(items: Vec<bool>) -> Self {
+        Self::Bools(Arc::new(items))
+    }
+
     pub fn len(&self) -> usize {
         match self {
             Self::Ints(items) => items.len(),
@@ -288,9 +297,13 @@ impl Data for Value {
             Self::Int(value) => Level::Leaf(Leaf::Int(value)),
             Self::Bool(value) => Level::Leaf(Leaf::Bool(value)),
             Self::Unit => Level::Leaf(Leaf::Unit),
-            Self::Text(bytes) => Level::Leaf(Leaf::Text(bytes)),
-            Self::Seq(SeqValue::Ints(items)) => Level::Leaf(Leaf::Ints(items)),
-            Self::Seq(SeqValue::Bools(items)) => Level::Leaf(Leaf::Bools(items)),
+            Self::Text(bytes) => Level::Leaf(Leaf::Text(Arc::unwrap_or_clone(bytes))),
+            Self::Seq(SeqValue::Ints(items)) => {
+                Level::Leaf(Leaf::Ints(Arc::unwrap_or_clone(items)))
+            }
+            Self::Seq(SeqValue::Bools(items)) => {
+                Level::Leaf(Leaf::Bools(Arc::unwrap_or_clone(items)))
+            }
             Self::Seq(SeqValue::Items { element, items }) => {
                 Level::Items(element, Arc::unwrap_or_clone(items))
             }
@@ -312,9 +325,9 @@ impl Data for Value {
             Level::Leaf(Leaf::Int(value)) => Self::Int(value),
             Level::Leaf(Leaf::Bool(value)) => Self::Bool(value),
             Level::Leaf(Leaf::Unit) => Self::Unit,
-            Level::Leaf(Leaf::Text(bytes)) => Self::Text(bytes),
-            Level::Leaf(Leaf::Ints(items)) => Self::Seq(SeqValue::Ints(items)),
-            Level::Leaf(Leaf::Bools(items)) => Self::Seq(SeqValue::Bools(items)),
+            Level::Leaf(Leaf::Text(bytes)) => Self::Text(Arc::new(bytes)),
+            Level::Leaf(Leaf::Ints(items)) => Self::Seq(SeqValue::Ints(Arc::new(items))),
+            Level::Leaf(Leaf::Bools(items)) => Self::Seq(SeqValue::Bools(Arc::new(items))),
             Level::Items(element, items) => Self::Seq(SeqValue::Items {
                 element,
                 items: Arc::new(items),
@@ -476,22 +489,45 @@ fn same_data<T: Data>(left: &[T], right: &[T]) -> bool {
         return false;
     }
     let mut compared = alloc::collections::BTreeSet::new();
-    let mut pending = vec![left.iter().zip(right)];
-    while let Some(top) = pending.last_mut() {
+    let mut top = left.iter().zip(right);
+    // What is still to do outside `top`, none of it finished, so that a long
+    // list takes no room. Most comparisons are of two scalars or texts and
+    // never make one.
+    let mut pending = Vec::new();
+    loop {
         let Some((left, right)) = top.next() else {
-            pending.pop();
+            match pending.pop() {
+                Some(outside) => top = outside,
+                None => return true,
+            }
             continue;
         };
-        // What is finished goes first, so that a long list takes no room.
-        if top.len() == 0 {
-            pending.pop();
-        }
+        // With nothing left to do but what is inside this pair, it cannot come
+        // again, since no value is inside itself: it is looked up and not
+        // recorded, which would allocate.
+        let last = top.len() == 0 && pending.is_empty();
+        #[cfg(test)]
+        let last = last || top.len() == 0 && FORGETS_PENDING.with(core::cell::Cell::get);
         if let (Some((left, left_shared)), Some((right, right_shared))) =
             (left.place(), right.place())
-            && (left == right || (left_shared || right_shared) && !compared.insert((left, right)))
         {
-            continue;
+            if left == right {
+                continue;
+            }
+            let pair = (left, right);
+            let seen = if last {
+                compared.contains(&pair)
+            } else {
+                (left_shared || right_shared) && !compared.insert(pair)
+            };
+            #[cfg(test)]
+            let seen = seen && !(last && COMPARES_LAST_AGAIN.with(core::cell::Cell::get));
+            if seen {
+                continue;
+            }
         }
+        #[cfg(test)]
+        COMPARED_PAIRS.with(|pairs| pairs.set(pairs.get() + 1));
         let inside = match (left.view(), right.view()) {
             (View::Int(left), View::Int(right)) if left == right => continue,
             (View::Bool(left), View::Bool(right)) if left == right => continue,
@@ -513,9 +549,22 @@ fn same_data<T: Data>(left: &[T], right: &[T]) -> bool {
         if inside.0.len() != inside.1.len() {
             return false;
         }
-        pending.push(inside.0.iter().zip(inside.1));
+        let outside = core::mem::replace(&mut top, inside.0.iter().zip(inside.1));
+        if outside.len() > 0 {
+            pending.push(outside);
+        }
     }
-    true
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// The pairs `same_data` has compared on this thread.
+    static COMPARED_PAIRS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    /// A planted defect: `same_data` does not look up a pair it does not record.
+    static COMPARES_LAST_AGAIN: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+    /// A planted defect: `same_data` takes the last pair of a list for the last
+    /// of all, though the lists around it have more.
+    static FORGETS_PENDING: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
 }
 
 /// Calls `visit` on a value and on everything inside it, a value before what
@@ -1072,15 +1121,15 @@ fn read_data(
                 0 => Some(Value::Unit),
                 _ => return Err(VmError::InvalidLiteralEncoding),
             },
-            DataType::Text => Some(Value::Text(reader.bytes()?.to_vec())),
+            DataType::Text => Some(Value::text(reader.bytes()?.to_vec())),
             DataType::Seq(element) => match &**element {
                 DataType::Int => {
                     let items = reader.counted(|reader| reader.signed())?;
-                    Some(Value::Seq(SeqValue::Ints(items)))
+                    Some(Value::Seq(SeqValue::ints(items)))
                 }
                 DataType::Bool => {
                     let items = reader.counted(read_bool)?;
-                    Some(Value::Seq(SeqValue::Bools(items)))
+                    Some(Value::Seq(SeqValue::bools(items)))
                 }
                 element => {
                     open.push(Open {

@@ -57,7 +57,10 @@ out. `files` is an array, in strictly increasing bytewise order of the names,
 of `{"name": ..., "contents": ...}`, or `{"name": ..., "unreadable": true}`
 for one that cannot be read; `"writable": false` marks one that cannot be
 written. Every name, argument and content is a string, or `{"bytes": [...]}`
-for bytes that are not UTF-8. The outcome is one of:
+for bytes that are not UTF-8. `stdin`, a file's `contents`, and `stdout`,
+`stderr` and `stdin_rest` below may instead be `{"file": "<path>"}`, the bytes of
+a file beside the case file, which is read when the case runs. The outcome is one
+of:
 
 * `expect_world`: what the program leaves: `stdout`, `stderr`, `status` (its
   exit status), `files` (all of them, as in `world`) and `stdin_rest` (the
@@ -106,6 +109,10 @@ structure Case where
   world : Option Firth.World.State
   fuel : Nat
   expect : Expectation
+  /-- The case as its file gives it, if it names files beside it, with their
+  paths resolved. `world` and `expect` then have an empty text for each until
+  `withFiles` reads them, so that only the case that runs holds its files. -/
+  pending : Option Json := none
   deriving Inhabited
 
 /-- A case file: its cases and the source root, as a path from the current
@@ -120,6 +127,9 @@ case file has more than 128 cases, and a starting stack of more than 4096
 values (the VM's limit, `Pipeline.maxStartingValues`) makes the case file
 malformed. -/
 def maxCaseFileBytes : Nat := 1024 * 1024
+
+def tooLargeAdvice : String :=
+  "split it into several case files, or give a long input as {\"file\": \"<path>\"}"
 
 private def fail (message : String) : Except String α := .error message
 
@@ -275,11 +285,64 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
     | none => pure (s!"{source.take 256} {entry.take 256} {(Firth.Cli.Pipeline.printable shown.compress).take 256}", true)
   pure ({ name, source, entry, stack, world, fuel, expect }, generated)
 
+/-- The members of a `world` or an `expect_world` that hold bytes a file beside
+the case file can give, as `{"file": "<path>"}`; `contents` of each of its files
+is the other place. -/
+private def textMembers : List String := ["stdin", "stdout", "stderr", "stdin_rest"]
+
+/-- A case with `read label path` in place of each `{"file": path}`. -/
+private def mapFiles {m : Type → Type} [Monad m] (read : String → String → m Json)
+    (label : String) (case : Json) : m Json := do
+  let at' (label : String) (object : Json) (key : String) : m Json := do
+    match (member object key).filter (hasExactly · ["file"]) |>.bind (member · "file") |>.bind asStr? with
+    | some path => pure (object.setObjVal! key (← read s!"{label}.{key}" path))
+    | none => pure object
+  let mut case := case
+  for key in ["world", "expect_world"] do
+    if let some world := member case key then
+      if world matches .obj _ then
+        let mut world := world
+        for name in textMembers do
+          world ← at' s!"{label}.{key}" world name
+        if let some (.arr files) := member world "files" then
+          let files ← files.zipIdx.mapM fun (file, index) => match file with
+            | .obj _ => at' s!"{label}.{key}.files[{index}]" file "contents"
+            | _ => pure file
+          world := world.setObjVal! "files" (.arr files)
+        case := case.setObjVal! key world
+  pure case
+
+/-- The files a case names beside its case file, each as often as it does. -/
+def Case.fileNames (case : Case) : List String :=
+  match case.pending with
+  | none => []
+  | some item => ((mapFiles (m := StateM (List String)) (fun _ path => do
+      modify (path :: ·); pure .null) "" item).run []).2.reverse
+
+/-- The case with the contents of the files it names, which `read` gives. -/
+def Case.withFiles (case : Case) (read : String → IO ByteArray) : IO Case := do
+  let some item := case.pending | pure case
+  let item ← mapFiles (fun _ path => do pure (Firth.Agent.textJson (← read path).toList)) "" item
+  match decodeCase "" (some case.source) false "case" (item.setObjVal! "name" (.str "case")) with
+  | .ok (decoded, _) => pure { case with world := decoded.world, expect := decoded.expect, pending := none }
+  | .error error => throw (IO.userError error)
+
+/-- Decodes a case, with the files it names left for `Case.withFiles`. -/
+private def decodeItem (dir : String) (defaultSource : Option String) (legacy : Bool)
+    (label : String) (item : Json) : Except String (Case × Bool) := do
+  let blank ← mapFiles (fun _ _ => pure (.str "")) label item
+  if blank == item then return ← decodeCase dir defaultSource legacy label item
+  let resolved ← mapFiles (fun label path => do
+    let some path ← str label (some (.str path)) | fail s!"{label}: expected a path"
+    pure (Json.mkObj [("file", .str (← (join dir path).mapError (s!"{label}: " ++ ·)))])) label item
+  let (case, generated) ← decodeCase dir defaultSource legacy label blank
+  pure ({ case with pending := some resolved }, generated)
+
 /-- Decodes a case file's text. `dir` is the case file's directory, as a path
 from the current directory. -/
 def decode (dir text : String) : Except String Suite := do
   if text.utf8ByteSize > maxCaseFileBytes then
-    fail s!"case file: larger than {maxCaseFileBytes} bytes; split it into several case files"
+    fail s!"case file: larger than {maxCaseFileBytes} bytes; {tooLargeAdvice}"
   match Firth.Agent.rejectDuplicateMembers text with
   | .ok () => pure ()
   | .error .duplicate => fail "case file: duplicate JSON member"
@@ -311,7 +374,7 @@ def decode (dir text : String) : Except String Suite := do
   if items.isEmpty then fail "case file: `cases` is empty"
   let mut decoded : Array (Case × Bool) := #[]
   for (item, index) in items.zipIdx do
-    decoded := decoded.push (← decodeCase dir defaultSource legacy s!"cases[{index}]" item)
+    decoded := decoded.push (← decodeItem dir defaultSource legacy s!"cases[{index}]" item)
   -- A name the file gives twice is an error in the file. The names it gives
   -- are reserved first, so a name made up from a case never takes one; a
   -- made-up name already taken is made unique with the case's index, then

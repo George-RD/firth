@@ -142,7 +142,7 @@ below.
 
 | Code | Condition |
 | --- | --- |
-| `firth.name.duplicate-canonical` | two declarations produce one canonical key, in one file or in two files of one program |
+| `firth.name.duplicate-canonical` | two declarations of one file produce one canonical key, two files of one program export one key, or a file declares a key that a file it imports exports to it (section 2.0) |
 | `firth.name.duplicate-alias` | an alias repeats or collides with a visible canonical vocabulary prefix |
 | `firth.name.ambiguous-use` | an unqualified reference has multiple candidates |
 | `firth.name.unresolved` | a use target, qualified or unqualified reference, or `export` name has no candidate (section 2.0 says what an `export` may name) |
@@ -214,9 +214,27 @@ file comes after everything it imports, and the root comes last. An import that
 reaches a file still being loaded is a cycle and is refused.
 
 A word's canonical key is the key it has in its own file, whoever imports it.
-Importing adds no prefix. The whole program is one dictionary, so two files
-that define one key cannot be in one program, even when neither exports it. A
-library avoids collisions by putting its words in a vocabulary.
+Importing adds no prefix. Two files that export one key cannot be in one
+program, and a file cannot declare a key that a file it imports exports to it.
+A library avoids both by putting its exported words in a vocabulary.
+
+A word or type that its file does not export is private to the file, and its key
+clashes with no key of another file that its file cannot see. In the program's
+one dictionary its key is the one it has in its file followed by `..` and the
+file's path (`dec.private-names`), which no source can write. The path is the
+normalised one without `.firth` (a file named `.firth` keeps it): a letter, a digit and `-` stand for
+themselves, `/` is written `!`, the `std:` at the start `std!!`, `.` `?d`, `_`
+`?u`, and any other character, which only the path of a root file may have,
+`?x`, its code point in lower-case hexadecimal and `?`. So `helper` in
+`lib/math.firth` is `helper..lib!math`. What follows the key of a type comes
+after its mark: `Pair..lib!math.first`, and `Seq (Pair)` is
+`Seq(@Pair..lib!math)`. The root of a program has no marks on its names when it
+exports nothing and is no library file, except for a private word or type with
+a key that a file it does not import exports: there `..!` follows it. So it does
+after a type when such a file exports the key of one of its operations, as a
+word `Item.x` is for `record Item { x:Int }`. A message
+writes a private name as its file does, with `@` and the path when it is
+another file's.
 
 `export a b.c T;` lists the words and types the file offers to its importers,
 by canonical key. A file may have several `export` declarations. Each name must

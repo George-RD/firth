@@ -1,0 +1,7 @@
+import "low.firth";
+export mid mark Mark;
+record Inner { n:Int }
+record Mark { inner:Inner }
+: helper (forall ρ; ρ n:Int -- ρ r:Int) 10 prim *;
+: mid (forall ρ; ρ -- ρ n:Int) low helper;
+: mark (forall ρ; ρ n:Int -- ρ m:Mark) Inner.pack Mark.pack;

@@ -283,7 +283,7 @@ impl IoSlot for Slot {
     }
 
     fn of_text(bytes: Vec<u8>) -> Self {
-        Slot::Value(Value::Text(bytes))
+        Slot::Value(Value::text(bytes))
     }
 }
 

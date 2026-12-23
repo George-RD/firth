@@ -1,0 +1,3 @@
+import "far.firth";
+export via;
+: via (forall ρ; ρ -- ρ r:Int) 1 choose;
