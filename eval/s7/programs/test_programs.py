@@ -891,15 +891,43 @@ def analysis(tmp: Path) -> None:
         check([l for l in bare.splitlines() if l not in text.splitlines()] == [
               "- without the tasks ruled out: no task left, so no result"],
               f"{n} closed tasks and the others ruled out: no result on that line alone", bare)
-    for i, l in enumerate(lines):  # and every task closed: the last two by their Python samples
-        if l.split("\t")[1] in ("t3", "t4") and l.split("\t")[2] == "python":
-            shutil.rmtree(base / l.split("\t")[0])
-            files(base / l.split("\t")[0], [10, 10], flagged=["x"])
-            lines[i] = l.replace("\tkept\t", "\tvoid\t")
-    (tmp / "closed.tsv").write_text("\n".join(lines) + "\n")
-    text = analyse.reports(tmp / "closed.tsv", base, manifest, known, ["m"])
+    def lose(*cells) -> str:
+        """The report once every sample of these cells is void."""
+        for i, l in enumerate(lines):
+            if tuple(l.split("\t")[1:3]) in cells and "\tkept\t" in l:
+                shutil.rmtree(base / l.split("\t")[0])
+                files(base / l.split("\t")[0], [10, 10], flagged=["x"])
+                lines[i] = l.replace("\tkept\t", "\tvoid\t").replace("\ts1\t", "\ts0\t")
+        (tmp / "closed.tsv").write_text("\n".join(lines) + "\n")
+        return analyse.reports(tmp / "closed.tsv", base, manifest, known, ["m"])
+    ours = [l.split("\t")[0] for l in lines if "\tfirth\t" in l and "\tkept\t" in l]
+    for which in (ours[:1], ours):
+        for name in which:
+            for f, key in (("solutions-1.json", None), ("hidden-1.json", "source")):
+                data = json.loads((base / name / f).read_text())
+                (data["hashes"] if key else data).update({key: ""} if key else dict.fromkeys(data, ""))
+                (base / name / f).write_text(json.dumps(data))
+        text = lose()
+        check(f"characters of the first program: {'10 (0 to 10)' if which != ours else '0 (0 to 0)'}" in
+              text.split("firth:\n")[1], f"{len(which)} empty of {len(ours)} programs: they count as 0 characters", text)
+    text = lose(("t0", "python"))
+    check("| t0 (closed) | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 |" in text and "| s0 | 0 of 0 | 0 of 0 |" in text,
+          "a task and a session that lost every sample are still listed", text)
+    # Every task closed, both languages with kept samples in part of them.
+    text = lose(("t3", "python"), ("t4", "python"))
     check("Within two rounds: no task left, so no result\n" in text and "Answer: No answer from this run: no task is left.\n" in text
           and "Tasks left out: 5." in text, "every task closed: no result, and a report", text)
+    text = lose(("t3", "firth"), ("t4", "firth"))
+    check(text.count("\nAnswer: ") == 1 and "Answer: No answer from this run: no task is left.\n" in text
+          and "firth 15, closed 5; python 9, closed 3." in text and "- voids and crashes: audit 15\n" in text
+          and "| firth | 0 of 0 | 0 of 0 | 0 of 0 |" in text, "a language that lost every sample is named with its losses", text)
+    rows, alone = [l for l in lines if "\tpython\t" in l], tmp / "one-language"
+    for i, l in enumerate(rows, 1):
+        shutil.copytree(base / l.split("\t")[0], alone / f"r8-{i:03}")
+    (tmp / "closed.tsv").write_text("\n".join([lines[0], *(f"r8-{i:03}" + l[6:] for i, l in enumerate(rows, 1))]) + "\n")
+    text = analyse.reports(tmp / "closed.tsv", alone, manifest, known, ["m"])
+    check("Answer: No answer from this run: all its samples are in python.\n" in text and "python 9, closed 3. Tasks" in text,
+          "a scored run in one language says that it gives no answer", text)
     files(kept / "r8-011", [1, 10], flagged=["x"])
     manifest.write_text(before)
     (tmp / "plan.tsv").write_text("\n".join([*plan, "r8-011\tt1\tfirth\tm\ts1\tvoid\t"]) + "\n")

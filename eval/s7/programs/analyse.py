@@ -296,8 +296,8 @@ def report(plan: list[dict], kept: Path, hashes: dict, per_cell: int, pool: bool
     out = {task for task, _ in closed}
     if unknown := ruled_out - {r["task"] for r in plan}:
         raise SystemExit(f"--ruled-out names no task of the plan: {', '.join(sorted(unknown))}")
-    langs = sorted({s["lang"] for s in samples})
-    tasks = sorted({s["task"] for s in samples})
+    # From the plan and not from the kept samples, so that what lost them all is still named.
+    langs, tasks, sessions = (sorted({r[key] for r in plan}) for key in ("lang", "task", "session"))
     say = ["| Language | Passed, first answer | Passed, within two rounds | Hidden cases passed, last answer |",
            "| --- | --- | --- | --- |"]
     for lang in langs:
@@ -305,15 +305,17 @@ def report(plan: list[dict], kept: Path, hashes: dict, per_cell: int, pool: bool
         cases = [c for s in mine for c in s["hidden"][-1]["cases"] if not c["visible"]]
         say.append(f"| {lang} | {sum(passed(s, 1) for s in mine)} of {len(mine)} | "
                    f"{sum(passed(s, 2) for s in mine)} of {len(mine)} | {sum(c['ok'] for c in cases)} of {len(cases)} |")
-    if len(langs) == 2 and not pool:
+    losses = ("Voids and crashes, and cells closed by three of them: " + "; ".join(
+        f"{lang} {sum(r['lang'] == lang and r['status'] != 'kept' for r in plan)}, "
+        f"closed {sum(l == lang for _, l in closed)}" for lang in langs) + f". Tasks left out: {len(out)}.")
+    if len(langs) < 2 and not pool:
+        say += ["", f"Answer: No answer from this run: all its samples are in {langs[0]}.", losses]
+    elif not pool:
         incomplete = len(out) > TASKS_OUT
         first, second = (verdict(by_task(samples, n, out=out), incomplete) for n in (1, 2))
         say += ["", f"Within two rounds: {line(second)}", f"First answer: {line(first)}",
-                f"Answer: {answer(second, headroom_missed)}",
-                "Voids and crashes, and cells closed by three of them: " + "; ".join(
-                    f"{lang} {sum(r['lang'] == lang and r['status'] != 'kept' for r in plan)}, "
-                    f"closed {sum(l == lang for _, l in closed)}" for lang in langs)
-                + f". Tasks left out: {len(out)}.", "", "Sensitivity, within two rounds, never the headline:"]
+                f"Answer: {answer(second, headroom_missed)}", losses,
+                "", "Sensitivity, within two rounds, never the headline:"]
         for name, view, less in (("without the tasks ruled out", "", ruled_out),
                                  ("error text not compared", "error text", set()),
                                  ("without the marked cases", "marks", set())):
@@ -326,7 +328,7 @@ def report(plan: list[dict], kept: Path, hashes: dict, per_cell: int, pool: bool
             f"{sum(got[t][lang])} of {len(got[t][lang])}" for lang in langs for got in (once, twice)) + " |")
     say += ["", "| Session | " + " | ".join(f"{lang}, two rounds" for lang in langs) + " |",
             "| --- |" + " --- |" * len(langs)]
-    for name in sorted({s["session"] for s in samples}):
+    for name in sessions:
         here = {lang: [passed(s, 2) for s in samples if (s["session"], s["lang"]) == (name, lang)] for lang in langs}
         say.append(f"| {name} | " + " | ".join(f"{sum(here[lang])} of {len(here[lang])}" for lang in langs) + " |")
     lost = {lang: [r["cause"] for r in plan if r["lang"] == lang and r["status"] != "kept"] for lang in langs}
@@ -352,7 +354,7 @@ def report(plan: list[dict], kept: Path, hashes: dict, per_cell: int, pool: bool
                 f"- failed samples by worst case: {tally(sort)}; failed cases: "
                 f"{tally(kind(c) for _, cs in failed for c in cs)}",
                 f"- minutes to the first answer, median and range: {spread([minutes(s) for s in mine])}",
-                f"- characters of the first program: {spread([s['sources'][0] and len(s['sources'][0]) for s in mine])}",
+                f"- characters of the first program: {spread([len(x) for s in mine if (x := s['sources'][0]) is not None])}",
                 f"- read the prompt to all its lines: {sum(a >= b > 0 for a, b in lines)} of {len(lines)} with a log"]
     for r in plan:
         here = kept / r["sample"]
