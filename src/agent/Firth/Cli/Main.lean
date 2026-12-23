@@ -84,8 +84,15 @@ build   Checks and compiles a program once and writes it to one file, which
         last look at a built program and its replacement, or on a file system
         without hard links. Of two builds over one built program the later
         wins. A name for the output that is not UTF-8, or holds U+FFFD, is
-        refused (64). A rebuilt file keeps its permissions to read and
-        write, and is not executable.
+        refused (64).
+        To replace a built program it runs firth-vm (see --vm under Options
+        for how it is found), which gives the new file the old one's
+        permissions, group and owner, and nobody more than they had. Where
+        either file has an access control list, or `ls` is not GNU's and so
+        may not show one, a file that others could use becomes its owner's
+        alone. Where the group or the owner cannot be kept, nobody gets more
+        than both the old group and everybody else had. A line on stderr says
+        when either has happened.
         A built program runs only on a firth-vm with the same image format
         and primitives; another version is refused by name (65).
         The VM checks that the file is a sound image and that its entry has
@@ -491,8 +498,10 @@ def build (options : Options) : CliM UInt32 := do
     return exitRefused
   let (name, image) ← tool (programImage compiled)
   let bytes := programFile name image
-  match ← (writeProgramFile output found bytes).toBaseIO with
-  | .ok () => pure ()
+  let replace (path old : System.FilePath) (bytes : ByteArray) : IO String := do
+    writeReplacement (← findVm none) (← vmBuildCommand) path old bytes
+  match ← (writeProgramFile output found bytes replace).toBaseIO with
+  | .ok said => if !said.isEmpty then warn (printableLine s!"firth: {output}: {said}")
   | .error error => stop exitToolFailure s!"cannot write {output}: {error}"
   say (printableLine s!"{output}: built from {loaded.display loaded.main.path} (entry `{entry}`, {bytes.size} bytes)")
   return exitOk
