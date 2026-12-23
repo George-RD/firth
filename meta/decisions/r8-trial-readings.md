@@ -10,7 +10,7 @@ date: 2026-12-23
 Accepted on 23 December 2026 by the coordinating session
 (`https://claude.ai/code/session_01WyVb4QdvyBkAceWXyZxT9K`), after an independent
 review, under the delegation in `dec.real-software-direction`. When it was written
-no model had been given a task of this trial.
+no subject model had been given a task of this trial.
 
 ## Context
 
@@ -49,6 +49,8 @@ of tasks passed within two rounds, unless it says otherwise. The **ceiling** is
    - On a miss the scored set is made harder once, in ways written down
      beforehand, and a second pool of new tasks of the changed kind checks it:
      at most 13 of 18 in Python.
+   - A pool needs all its 24 or 18 samples, so in the pool a void or crash is
+     replaced however many there are, and no cell closes.
    - The Firth arm runs on the last pool used, at the freeze. At its ceiling (22
      of 24, or 17 of 18) it counts as a miss too. There is one change of
      difficulty and one second pool in all, whichever language causes it.
@@ -81,7 +83,9 @@ of tasks passed within two rounds, unless it says otherwise. The **ceiling** is
    | Departure | Side it could favour |
    | --- | --- |
    | Only the last successful write of an answer file is compared with the kept copy. The todo allows this change | Firth: its answers are longer and are written in pieces more often. In the harder tier, where both languages ran, both samples that the old rule voided were Firth's |
-   | An author that stops, or runs out of output, without a complete answer is a failed sample. October replaced it as a crash. An API or infrastructure error is still a crash, by the rule under the table | Python: in October the output limit reached 7 of 8 Sonnet authors in Firth, who all went on, and none in Python |
+   | An author that stops, or runs out of output, without a complete answer is a failed sample. October replaced it as a crash. What an API or infrastructure error does is under the table | Python: in October the output limit reached 7 of 8 Sonnet authors in Firth, who all went on, and none in Python |
+   | A complete answer counts although its author never handed back, after an API or infrastructure error too. October replaced such a sample as a crash | Not known: October had no crash in either language. Perhaps Firth, whose longer runs meet the output limit and errors more often |
+   | An injected item that is not on the list of known items is ruled on, and the sample may be kept. October voided it | Firth: both samples that October voided this way were Firth's |
    | `AGENTS.md` is not in the authors' directory, unless the probe shows that it cannot be kept out. Then it stays, the pre-registration names its version by commit, and the report lists it as a limit | Python, slightly: the file has some facts about Firth and its commands, though the public documents have them too. It also tells an author that Firth is being measured, and which way that worked is not known |
    | The verdict comes from `firth run`, with no step limit | Firth: only Firth had a step limit in October |
    | Each run may take 60 s in both languages, in place of 300 s in Firth and 30 s in Python. The limits on memory, processes and output are the same in both, and new. The memory limit of 1 GiB is on the data of each process, not on all of them together | Python for the time: it gets twice as much, and Firth a fifth. Not known for the others |
@@ -120,7 +124,9 @@ of tasks passed within two rounds, unless it says otherwise. The **ceiling** is
      language the failed first answers that have no second.
    - **Order.** When the last author has handed back, every void is ruled on and
      the list is committed. Then the hidden cases of all kept answers are scored
-     once, in one pass.
+     once, in one pass. If a sample is found after that to be a void or a crash, its
+     files decide: its hidden results are moved to a named file and reported, and its
+     replacement is run and scored whatever they show.
 7. **A freeze for the trial.** One commit of `main` fixes the language, the
    library, the public documents, the prompts and the author type until the last
    answer is scored. It is chosen before the pool's Firth arm runs, and that arm's
