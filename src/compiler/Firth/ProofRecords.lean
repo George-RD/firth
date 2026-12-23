@@ -400,9 +400,9 @@ def statementDigest (env : Environment) (statement : Expr) : Option String :=
 
 /-- Runs `x` against `env`, under a heartbeat limit. -/
 def runMeta (env : Environment) (x : MetaM α) : IO (Except String α) := do
-  -- A term is printed whole: by default Lean cuts a deep or a long one short.
-  let options : Options := Options.setBool {} `pp.fieldNotation false
-    |>.setBool `pp.deepTerms true |>.set `pp.maxSteps 1000000
+  -- Lean prints what it takes for a proof as `⋯`, and decides that with
+  -- `c._sunfold` too (`kernelSame`), so it must print those as well.
+  let options : Options := Options.setBool {} `pp.fieldNotation false |>.setBool `pp.proofs true
   let context : Core.Context :=
     { fileName := "<proof records>", fileMap := default, maxHeartbeats := 2000000, options }
   try
@@ -527,8 +527,12 @@ def statementOf (contract : Contract) (types : Firth.Interpreter.Decls) (theorem
   let field (name : String) : MetaM Expr :=
     exposeFields (mkApp (mkConst (.str ``Firth.Logic.WordContract name)) wordContract)
   let fields ← ["Args", "pre", "input", "output", "property", "steps", "cost"].mapM field
-  let [args, pre, input, output, property, steps, cost] ← fields.mapM pp
+  let printed ← fields.mapM pp
+  let [args, pre, input, output, property, steps, cost] := printed
     | throwError "contract {contract.contract}: unexpected fields"
+  -- Lean also cuts a deep term short, so a reader would not see all of it.
+  if printed.any (·.contains '⋯') then
+    throwError "contract {contract.contract}: a field is too deep to print whole, so name a part of it"
   let definitions := ownDefinitions (← getEnv) (fields.flatMap (·.getUsedConstants.toList))
   let statement : Statement := { args, pre, input, output, property, steps, cost, definitions,
                                  instances := instancesIn (← getEnv) fields }

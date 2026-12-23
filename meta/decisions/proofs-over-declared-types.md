@@ -76,7 +76,8 @@ Each has a planted case in the PR that builds this:
 - a theorem about one instance listed for another, and a contract that names a
   generic word and no instance;
 - a target theorem over no declarations, for an export that has some;
-- a contract that does not reduce to its fields, so that they cannot be shown;
+- a contract that does not reduce to its fields, or has a field too deep to print
+  whole, so that a reader could not see all it assumes;
 - a record whose `types_digest` or order of fields was changed;
 - a source with two fields of one type exchanged, exported again: the body
   digests stay the same and the record is withdrawn;

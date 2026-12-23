@@ -95,6 +95,8 @@ EXPECTED_REFUSALS = [(name, reason) for name, reason in {
     # Accepted when Lean's elaborator was asked.
     f"{UNFOLDED}.seven": NOT_THE_CONTRACT,
     f"{UNFOLDED}.targetSeven": NOT_THE_TARGET,
+    # Accepted with part of the precondition printed as `⋯`.
+    f"{UNFOLDED}.deep": f"contract {UNFOLDED}.deepContract: a field is too deep to print whole",
     # A program that declares types: every registry but its own, by name or in
     # the theorem, equal or not, and a target theorem over no types.
     f"{DECLARED}.item_contract": f"Firth.Logic.int64Gamma is not the registry of Fixtures.Pairs ({PAIRS_GAMMA})",
@@ -137,8 +139,9 @@ EXPECTED_ACCEPTED = {
     f"{DECLARED}.item_contract": ([("Fixtures.Pairs", "item")], DEFAULT_COSTS),
     f"{DECLARED}.first_contract": ([("Fixtures.Pairs", "first[Int]")], DEFAULT_COSTS),
     f"{ACCEPTED}.misleading": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
-    f"{ACCEPTED}.nested": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
+    f"{ACCEPTED}.inPlace": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
     f"{UNFOLDED}.disguised": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
+    f"{UNFOLDED}.narrowed": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
 }
 # What a record must say its contract's fields rest on, beyond Lean, the
 # interpreter and the exports; the other fixtures' must say nothing.
@@ -147,12 +150,13 @@ EXPECTED_DEFINITIONS = {
     "Firth.ProofTests.Helper.absAllowed": ["ProofTestHelpers.Allowed"],
     "Firth.ProofTests.Helper.absOk": ["ProofTestHelpers.Ok"],
     f"{ACCEPTED}.misleading": [f"{ACCEPTED}.alwaysLE"],
+    f"{UNFOLDED}.narrowed": [f"{UNFOLDED}.Carrier", f"{UNFOLDED}.Hide", f"{UNFOLDED}.narrow"],
 }
 # The order each of these uses, which is not the one its printed property seems
 # to use, must be among the constants its record names in instances.
 EXPECTED_INSTANCE_ARGUMENTS = {
     f"{ACCEPTED}.misleading": f"{ACCEPTED}.alwaysLE",
-    f"{ACCEPTED}.nested": "LE.mk",
+    f"{ACCEPTED}.inPlace": "LE.mk",
 }
 # The declarations of pairs.firth, as its records must state them; the records
 # of the other fixtures must state that there are none.
@@ -356,9 +360,9 @@ def check_fixtures() -> list[str]:
         taken = records[name]["statement"]["pre"]
         if taken != written:
             problems.append(f"{name} prints its precondition as {taken}, not {written}")
-    # The last part of a deep precondition, which Lean's printer cuts off by default.
-    if "Eq 59 59" not in " ".join(records[f"{ACCEPTED}.nested"]["statement"]["pre"].split()):
-        problems.append(f"{ACCEPTED}.nested does not print its precondition to the end")
+    narrowed = records[f"{UNFOLDED}.narrowed"]["statement"]["pre"]
+    if f"{UNFOLDED}.narrow " not in narrowed:
+        problems.append(f"{UNFOLDED}.narrowed prints its precondition without narrow: {narrowed}")
     if len(set(digests.values())) != len(digests):
         problems.append(f"different cost tables share a digest: {digests}")
     problems += check_malformed_targets()
