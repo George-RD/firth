@@ -30,7 +30,7 @@ text and of bytes that are not UTF-8, also on a VM that changes the last byte.
 A program is limited by its image alone (1 MiB, 4096 words and 4096 instructions in
 a body): the test has one of 1,150
 words, whose request is larger, and one with an image of 1,047,569 bytes was judged
-by hand in 37 s. Worlds were measured by hand up to 16 MiB of text and 8 MiB of random bytes
+by hand in 27 s. Worlds were measured by hand up to 16 MiB of text and 8 MiB of random bytes
 (`docs/getting-started.md`).
 
 ## Acceptance criteria

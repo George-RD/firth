@@ -422,14 +422,15 @@ The size of a world is limited by the memory of the machine and not by a number.
 names, each time it names it, and up to 200 if the file is not UTF-8. A case
 that may need more than is free is a tool failure that says how much, and nothing of
 it is run. This is an estimate from the costliest contents measured (control
-characters), so a case can be refused that would have fitted: text takes about half. Measured on a shared container with 4 cores (23 December 2026):
+characters), so a case can be refused that would have fitted: text takes about half. Measured at f674cfa on a container with 4 cores, which other builds
+kept busy (load average 7 to 13, 23 December 2026):
 
 | Case | Time | Memory |
 | --- | --- | --- |
-| counts the lines of 16 MiB of text (2,181,227 steps) | 7 s | 1.9 GB |
-| copies a file of 16 MiB of text | 21 s | 3.4 GB |
-| copies a file of 8 MiB of random bytes | 68 s | 4.0 GB |
-| recurses 1,100,000 levels deep (12,100,013 steps) | 4 s | 0.14 GB |
+| counts the lines of 16 MiB of text (2,181,227 steps) | 13 s | 1.9 GB |
+| copies a file of 16 MiB of text | 30 s | 3.6 GB |
+| copies a file of 8 MiB of random bytes | 87 s | 3.9 GB |
+| recurses 1,100,000 levels deep (12,100,013 steps) | 8 s | 0.14 GB |
 
 The time grows with the size of the world. A program that works on one long text
 by its positions takes far longer, since the reference walks to a position from

@@ -48,8 +48,9 @@ and only up to 2^20 frames and 60 seconds, which are limits of the VM or of
    - Memory is `MemAvailable` and what the control groups of version 2 leave.
      Swap is not counted. A limit of a control group of version 1 is not seen, and
      there the system can still kill `firth` or the VM.
-   - `fuel` is at most 1,000,000,000 steps, about seven minutes of the two
-     executors that decide (42 seconds measured for 100,000,000 steps of a loop).
+   - `fuel` is at most 1,000,000,000 steps, about nine minutes of the two
+     executors that decide (52 seconds measured for 100,000,000 steps of a loop, at
+     f674cfa on a busy container).
      It keeps a mistaken number from running for days. Raising it is one constant
      (`Cases.maxCaseFuel`) and costs nothing else.
    - The program itself keeps the limits of an image: 1 MiB, 4096 words and 4096
