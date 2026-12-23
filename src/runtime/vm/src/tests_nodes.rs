@@ -29,7 +29,8 @@ fn declare(types: &[(&str, Cases<'_>)]) -> Vec<TypeDecl> {
 }
 
 /// A list of integers, a tree that holds its children in a sequence or in two
-/// fields, and a record of a text and the two.
+/// fields, a record of a text and the two, and a type whose cases have the same
+/// fields.
 fn node_types() -> Declarations {
     let seq = |element| DataType::Seq(Arc::new(element));
     Declarations::new(declare(&[
@@ -62,6 +63,13 @@ fn node_types() -> Declarations {
                 ],
             )],
         ),
+        (
+            "Side",
+            &[
+                ("left", &[("at", DataType::Int)]),
+                ("right", &[("at", DataType::Int)]),
+            ],
+        ),
     ]))
     .expect("well formed")
 }
@@ -90,6 +98,10 @@ fn many(label: i64, kids: Vec<Value>) -> Value {
 
 fn two(left: Value, right: Value) -> Value {
     node("Tree", 2, vec![left, right])
+}
+
+fn side(case: u32, at: i64) -> Value {
+    node("Side", case, vec![Value::Int(at)])
 }
 
 fn pack(name: &[u8], items: &[i64], trees: Vec<Value>) -> Value {
