@@ -152,6 +152,14 @@ theorem otherRegistry :
       Firth.Exports.Programs.Signed.«diff».body :=
   int64Diff
 
+/-- `diff`'s contract behind a definition Lean does not unfold, so that its
+fields cannot be shown. -/
+@[irreducible] def hiddenContract : WordContract := diffContract
+
+theorem hidden : hiddenContract.Holds int64Gamma Firth.Exports.Programs.Signed.dictionary
+    defaultCosts Firth.Exports.Programs.Signed.«diff».body := by
+  unfold hiddenContract; exact int64Diff
+
 /-- `diff`'s contract, but run under a dictionary of its own. -/
 theorem foreignDictionary :
     diffContract.Holds int64Gamma (fun _ => none) defaultCosts

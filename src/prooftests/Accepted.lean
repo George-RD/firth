@@ -69,4 +69,19 @@ theorem int64DiffDoubled : diffDoubledContract.Holds int64Gamma
   exact (runs_cons (runs_sub (left := args.1) (right := args.2) tail h)
     (runs_empty _)).within
 
+/-- An order on the integers that always holds. Lean prints a use of it as it
+prints the usual one. It is private, which must not keep it from being named. -/
+@[reducible] private def alwaysLE : LE Int := ⟨fun _ _ => True⟩
+
+/-- `diffContract` with a property that reads as false of `diff`. The record has to
+print the precondition, which comes from `diffContract`, and to name `alwaysLE`. -/
+def misleadingContract : WordContract :=
+  { diffContract with
+    property := fun args _ => alwaysLE.le args.1 args.2
+    property_holds := fun _ _ => trivial }
+
+theorem misleading : misleadingContract.Holds int64Gamma Firth.Exports.Programs.Signed.dictionary
+    defaultCosts Firth.Exports.Programs.Signed.«diff».body :=
+  int64Diff
+
 end Firth.ProofTests.Accepted

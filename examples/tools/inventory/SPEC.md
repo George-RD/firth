@@ -153,7 +153,7 @@ Nothing in v1 is dropped or weakened. Each obligation reads over strings so:
 | 15 | stock and allocations are never negative; no order gets more than it asked for; left plus allocated is the initial stock | the same, per product |
 | 16 | IDs and order are preserved, each with its own quantity and reason | each `order` line has its own ID and product, in input order |
 | 17 | IDs are not numbered or checked for repeats outside Firth | the host passes bytes only |
-| 18 | the calculation ends within a bound derived from the batch bound | the bound to be proved for the allocation word on `n` orders is no higher than today's `165 + 202n + 163n(n-1)/2` |
+| 18 | the calculation ends within a bound derived from the batch bound | the bound to be proved for the allocation word on `n` orders is no higher than `165 + 202n + 163n(n-1)/2`, the bound proved for the v1 allocation word before this tool |
 | 19 | changing the policy is one change and keeps all the rest | one argument; the two importing clients in `examples/inventory/policy-change/` still differ by one token |
 
 The Lean contracts must keep their strength. Today they are about the words that

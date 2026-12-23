@@ -69,7 +69,11 @@ them, with the digest of their encoding in the image. For an instance of a
 generic word it says which word, types and usages the instance is of. The registry and the cost table are recorded with
 the digest of their definitions and every definition of this repository
 they rest on. The contract's arguments, precondition, stacks, bounds and property are printed into
-the record, so a reader sees every assumption. The record's evidence id is the
+the record. A field taken from another contract, as in `{ old with cost := c }`,
+is printed as what it is there. Lean's printer leaves instances out, and a helper
+is printed by its name, so the record also lists the `definitions` the fields rest on
+that are neither Lean's, the interpreter's nor an export's: a reader has to know
+those to know what is assumed. The record's evidence id is the
 SHA-256 of its canonical text.
 
 The kernel check itself is `lake build`, which elaborates every proof module
@@ -125,6 +129,8 @@ structure Statement where
   property : String
   steps : String
   cost : String
+  /-- What the fields rest on beyond Lean, the interpreter and the exports. -/
+  definitions : List Name
 
 /-- One word of the image a target theorem is about. -/
 structure ImageRow where
@@ -402,6 +408,59 @@ private def constOfType (name : Name) (type : Name) (what : String) : MetaM Expr
 private def pp (e : Expr) : MetaM String := do
   pure (toString (← ppExpr (← instantiateMVars e)))
 
+/-- `e` with every field it takes from a `WordContract` replaced by what that
+contract gives it, so that no assumption is printed as `pre (family 1)`. A
+contract that does not reduce to its fields is refused. -/
+private def exposeFields (e : Expr) : MetaM Expr :=
+  Meta.transform e (pre := fun e => do
+    let some (struct, index, rest) := (match e with
+      | .proj ``Firth.Logic.WordContract index struct => some (struct, index, #[])
+      | _ => match e.getAppFn with
+        | .const (.str ``Firth.Logic.WordContract field) _ =>
+            (fieldNames.idxOf? field).bind fun index =>
+              e.getAppArgs[0]?.map fun struct => (struct, index, e.getAppArgs.extract 1 e.getAppNumArgs)
+        | _ => none) | return .continue
+    let value ← whnf struct
+    unless value.isAppOfArity ``Firth.Logic.WordContract.mk fieldNames.length do
+      throwError "{struct} does not reduce to the fields of a contract, so they cannot be shown: write them out"
+    return .visit ((value.getArg! index).beta rest))
+where
+  fieldNames : List String :=
+    ["Args", "pre", "input", "output", "steps", "cost", "witness", "property", "property_holds"]
+
+/-- The definitions that `roots` rest on and that come from a module other than
+Lean's, the interpreter's (`Firth.*`) and the exports. Proofs are not followed, and
+a constant Lean derives from a definition (a `match` in `f` is `f.match_1`) is
+left out only when that definition is itself named, since a writer can choose such a
+name too. -/
+partial def ownDefinitions (env : Environment) (roots : List Name) : List Name :=
+  let found := go roots {} []
+  let derived (name : Name) := found.contains name.getPrefix &&
+    (name.isInternalDetail || name.getString! ∈ ["casesOn", "recOn", "brecOn", "below"])
+  let named := (found.filter (!derived ·)).map fun name => (privateToUserName? name).getD name
+  named.mergeSort (fun a b => a.toString ≤ b.toString)
+where
+  shared (name : Name) : Bool :=
+    match (env.getModuleIdxFor? name).bind fun index => env.header.moduleNames[index.toNat]? with
+    | some module => [`Init, `Std, `Lean, `Lake, `Firth, `exports].contains module.getRoot
+    | none => false
+  go : List Name → NameSet → List Name → List Name
+    | [], _, found => found
+    | name :: rest, seen, found =>
+        if seen.contains name || shared name then go rest seen found
+        else
+          let seen := seen.insert name
+          match env.find? name with
+          | none | some (.thmInfo _) => go rest seen found
+          | some info =>
+              let used := info.type.getUsedConstants.toList ++
+                ((info.value? (allowOpaque := true)).map (·.getUsedConstants.toList)).getD [] ++
+                match info with
+                | .inductInfo induct => induct.ctors
+                | _ => []
+              let found := if info matches .ctorInfo _ | .recInfo _ then found else name :: found
+              go (used ++ rest) seen found
+
 /-- Whether a theorem states `expected`. No definition is unfolded to find out,
 so one about another export's word or registry is refused even where the two are
 equal: a claim about `first[Text]` cannot rest on a proof about `first[Int]`. -/
@@ -428,17 +487,13 @@ def statementOf (contract : Contract) (types : Firth.Interpreter.Decls) (theorem
     #[wordContract, gamma, dictionary, costs, body]
   unless ← states theoremType expected do
     throwError "its statement is not {← ppExpr expected}"
-  -- The fields as written in the contract's definition.
-  let some value ← unfoldDefinition? wordContract
-    | throwError "contract {contract.contract}: cannot unfold its definition"
-  let value ← whnfCore value
-  unless value.isAppOfArity ``Firth.Logic.WordContract.mk 9 do
-    throwError "contract {contract.contract}: not a structure instance"
-  let [args, pre, input, output, steps, cost, _, property, _] := value.getAppArgs.toList
+  let field (name : String) : MetaM Expr :=
+    exposeFields (mkApp (mkConst (.str ``Firth.Logic.WordContract name)) wordContract)
+  let fields ← ["Args", "pre", "input", "output", "property", "steps", "cost"].mapM field
+  let [args, pre, input, output, property, steps, cost] ← fields.mapM pp
     | throwError "contract {contract.contract}: unexpected fields"
-  let statement : Statement :=
-    { args := ← pp args, pre := ← pp pre, input := ← pp input, output := ← pp output,
-      property := ← pp property, steps := ← pp steps, cost := ← pp cost }
+  let definitions := ownDefinitions (← getEnv) (fields.flatMap (·.getUsedConstants.toList))
+  let statement : Statement := { args, pre, input, output, property, steps, cost, definitions }
   pure (expected, statement)
 
 /-- The statement the audit admits for a contract's target theorem, checked
@@ -616,7 +671,8 @@ private def recordBody (record : ProofRecord) : String :=
       \"output\": {quote s.output},
       \"property\": {quote s.property},
       \"steps\": {quote s.steps},
-      \"cost\": {quote s.cost}},
+      \"cost\": {quote s.cost},
+      \"definitions\": [{", ".intercalate (s.definitions.map (quote ·.toString))}]},
     \"statement_digest\": {quote record.statementDigest},
     \"axioms\": [{axioms}],
     \"lean\": {quote Lean.versionString},

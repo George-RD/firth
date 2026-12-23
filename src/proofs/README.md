@@ -134,7 +134,13 @@ every word its body calls, closed under calls, never the rest of the export.
 A record about an instance of a generic word says so in `instance_of`, and is
 evidence for that instance alone.
 Each record carries the contract's fields pretty-printed (`pre`, `input`,
-`output`, `property`, `steps`, `cost`) so a reader sees what was proved. It also carries a
+`output`, `property`, `steps`, `cost`) so a reader sees what was proved. A field taken
+from another contract, as in `{ old with cost := c }`, is printed as what it is there,
+and a contract that does not reduce to its fields is refused. Lean's printer shows a
+helper by its name and leaves instances out, so `definitions` names every
+definition the fields rest on that is not Lean's, the interpreter's or an
+export's: a `<=` on `Int` under an instance of the module's own prints like the usual one,
+and only this list shows it. The record also carries a
 digest of the statement: its text and the declaration (type, value, and an
 inductive type's constructors) of every constant it names, followed through
 every declaration this repository declares, in any namespace, so editing a
@@ -155,7 +161,16 @@ What the audit cannot judge is whether a precondition is the right one. The
 witness shows it can be met, not that it is broad enough: a precondition of
 `x = 0` has a witness too. So review each record's printed `pre` against its
 `claim` in the `records.json` diff; a claim broader than the printed
-precondition is wrong even though the audit accepts it.
+precondition is wrong even though the audit accepts it. Read what
+`definitions` names too.
+
+Nor does the audit compare the contract's input with the word's type. The
+theorem is about the stacks `input` gives, and the interpreter runs a word on
+any stack, so a contract can hold for inputs no typed program passes: one that
+puts an `Int` where the word `first[Text]` takes a sequence of `Text`, or a
+node of a type nobody declared, is accepted and says nothing about the word's use.
+Compare the printed `input` with the record's `erased_type` and `types`
+(`todo.contract-inputs-typed`).
 
 `firthProofRecords --status records.json` audits every record in a written
 report again and counts it only when the audit reproduces it exactly. A record

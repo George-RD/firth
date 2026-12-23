@@ -83,6 +83,7 @@ EXPECTED_REFUSALS = [(name, reason) for name, reason in {
     f"{REFUSED}.uncheckedRegistry": f"{REFUSED}.uncheckedGamma is not the registry of Programs.SumTo",
     f"{REFUSED}.otherRegistry": f"{REFUSED}.renamedGamma is not the registry of Programs.Signed",
     f"{REFUSED}.foreignDictionary": NOT_THE_CONTRACT,
+    f"{REFUSED}.hidden": f"{REFUSED}.hiddenContract does not reduce to the fields of a contract",
     f"{ACCEPTED}.absOnly": NOT_THE_CONTRACT,
     "Firth.ProofTests.Gone.anything": "the source of prooftests.Gone",
     # Target theorems (src/compiler/Firth/ContractTarget.lean), each named for a
@@ -131,6 +132,15 @@ EXPECTED_ACCEPTED = {
     "Firth.ProofTests.Helper.absOk": ([("Programs.Signed", "abs")], DEFAULT_COSTS),
     f"{DECLARED}.item_contract": ([("Fixtures.Pairs", "item")], DEFAULT_COSTS),
     f"{DECLARED}.first_contract": ([("Fixtures.Pairs", "first[Int]")], DEFAULT_COSTS),
+    f"{ACCEPTED}.misleading": ([("Programs.Signed", "diff")], DEFAULT_COSTS),
+}
+# What a record must say its contract's fields rest on, beyond Lean, the
+# interpreter and the exports; the other fixtures' must say nothing.
+EXPECTED_DEFINITIONS = {
+    f"{ACCEPTED}.sumTo": ["Firth.Proofs.Programs.SumTo.triangle"],
+    "Firth.ProofTests.Helper.absAllowed": ["ProofTestHelpers.Allowed"],
+    "Firth.ProofTests.Helper.absOk": ["ProofTestHelpers.Ok"],
+    f"{ACCEPTED}.misleading": [f"{ACCEPTED}.alwaysLE"],
 }
 # The declarations of pairs.firth, as its records must state them; the records
 # of the other fixtures must state that there are none.
@@ -296,6 +306,10 @@ def check_fixtures() -> list[str]:
         if binding["name"] != costs:
             problems.append(f"{name} is bound to cost table {binding}, expected {costs}")
         digests[binding["name"]] = binding["digest"]
+        statement = records[name]["statement"]
+        if statement["definitions"] != EXPECTED_DEFINITIONS.get(name, []):
+            problems.append(f"{name} rests on the definitions {statement['definitions']}, "
+                            f"expected {EXPECTED_DEFINITIONS.get(name, [])}")
         types = PAIRS_TYPES if name.startswith(DECLARED) else []
         if records[name]["types"] != types:
             problems.append(f"{name} states the types {records[name]['types']}, expected {types}")
@@ -320,6 +334,11 @@ def check_fixtures() -> list[str]:
                                     f"the export's is {exported.get(row['word'])}")
         elif target is not None:
             problems.append(f"{name} names a target it does not claim")
+    # `misleading` takes its precondition from the contract of `int64Diff`.
+    taken, written = (records[f"{ACCEPTED}.{name}"]["statement"]["pre"]
+                      for name in ("misleading", "int64Diff"))
+    if taken != written:
+        problems.append(f"{ACCEPTED}.misleading prints its precondition as {taken}, not {written}")
     if len(set(digests.values())) != len(digests):
         problems.append(f"different cost tables share a digest: {digests}")
     problems += check_malformed_targets()
@@ -342,7 +361,8 @@ def verified_words(words: list[dict]) -> set[tuple[str, str]]:
 
 
 def exchange_fields(types: list[dict]) -> bool:
-    """Exchanges the first two neighbouring fields of one type, if there are any."""
+    """Exchanges the first two neighbouring fields of one type. False, with
+    nothing changed, when no declaration has two."""
     for fields in (case["fields"] for decl in types for case in decl["cases"]):
         for index in range(len(fields) - 1):
             if fields[index]["type"] == fields[index + 1]["type"]:
@@ -374,8 +394,7 @@ def plant(record: dict, change: str, words: list[dict], cover: int = 0) -> str |
     elif change == "types digest":
         record["types_digest"] = "0" * 64
     elif change == "field order":
-        if not exchange_fields(record["types"]):
-            raise SystemExit(f"{record['theorem']}: no two neighbouring fields of one type to exchange")
+        exchange_fields(record["types"])
     elif change == "target image":
         record["target"]["image"][cover]["body_digest"] = "0" * 64
     elif change == "target entry":
@@ -405,6 +424,7 @@ def check_staleness(report: str) -> list[str]:
         problems.append("--status does not reproduce the report's words")
     if not parsed["records"]:
         return problems + ["no record, so staleness is untested"]
+    exchanged = False
     for record in parsed["records"]:
         covered = {(item["module"], item["word"]) for item in record["covers"]}
         alone = status(json.dumps({"records": [record]}))
@@ -415,7 +435,9 @@ def check_staleness(report: str) -> list[str]:
                                              "statement digest", "toolchain",
                                              "precondition", "property", "types digest",
                                              "forged cover")]
-        plants += [("field order", 0)] if record["types"] else []
+        if exchange_fields(copy.deepcopy(record["types"])):
+            plants += [("field order", 0)]
+            exchanged = True
         plants += [("body digest", cover) for cover in range(len(record["covers"]))]
         if "target" in record:
             plants += [("target entry", 0)]
@@ -435,6 +457,8 @@ def check_staleness(report: str) -> list[str]:
             if still:
                 problems.append(f"a planted {label} in {record['theorem']} left "
                                 f"{sorted(still)} contract_verified")
+    if not exchanged:
+        problems.append("no record has two neighbouring fields of one type, so their order is untested")
     return problems
 
 

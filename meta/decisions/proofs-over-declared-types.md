@@ -1,15 +1,14 @@
 ---
 id: dec.proofs-over-declared-types
 nodes: [firth.toolchain.interpreter, firth.toolchain.compiler]
-status: proposed
+status: accepted
 related: [dec.declared-data, dec.generic-words, dec.s5-proof-standard, dec.if-in-place, dec.real-software-direction, dec.agent-development-rules]
 date: 2026-12-22
 ---
 # A proof about declared types is bound to the declarations by its record
 
-To be approved by the coordinator under the delegation in
-`dec.real-software-direction`, in the review of the PR that builds it. Until
-then nothing here is in force.
+Approved by the coordinating session under the delegation in
+`dec.real-software-direction`, 23 December 2026.
 
 ## Context
 
@@ -62,6 +61,8 @@ Also, the exporter leaves the declarations out, and the audit takes only
    record of a sort says only that the output is what some Lean function
    returns, and that this is a sorted permutation is in a theorem the record
    never names. Nothing else is added.
+   The record prints every field in full, also one taken from another contract,
+   and names the definitions the fields rest on.
 
 The kernel, `Γ`, the image format and the VM do not change.
 
@@ -75,10 +76,23 @@ Each has a planted case in the PR that builds this:
 - a theorem about one instance listed for another, and a contract that names a
   generic word and no instance;
 - a target theorem over no declarations, for an export that has some;
+- a contract that does not reduce to its fields, so that they cannot be shown;
 - a record whose `types_digest` or order of fields was changed;
 - a source with two fields of one type exchanged, exported again: the body
   digests stay the same and the record is withdrawn;
 - an image with the recorded words and other types.
+
+## What is not checked
+
+The audit does not compare a contract's `input` with the word's type. The
+interpreter runs a word on any stack, so a theorem can be about inputs that no
+typed program passes: `Int`s given to `first[Text]`, or a node of an undeclared
+type. Such a record is true and says nothing of the word's use. A reader has to
+compare the printed `input` with the recorded erased type and declarations.
+Inputs are functions of the arguments, often through helpers and with a length
+that varies, so a check of how they are written would refuse sound contracts or miss
+bad ones. A proof in the contract that each input has the word's type is the
+right check, and it is a change to every contract: `todo.contract-inputs-typed`.
 
 ## The order of the inventory proof
 
