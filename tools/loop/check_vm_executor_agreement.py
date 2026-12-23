@@ -66,6 +66,7 @@ import mvp_agent_gate as gate  # noqa: E402
 PROGRAMS = ROOT / "examples" / "programs"
 IO = ROOT / "examples" / "io"
 MVP = ROOT / "examples" / "mvp"
+PRIVATE = ROOT / "src" / "agent" / "cli-fixtures" / "private"
 S5_SPEC = ROOT / "examples" / "s5" / "protocol-handler.spec.toml"
 INVENTORY = ROOT / "examples" / "inventory"
 INVENTORY_CASES = ROOT / "specs" / "inventory-allocation-cases.json"
@@ -103,6 +104,8 @@ def compile_program(name: str, source: Path, entry: str,
          "gamma_version": gate.GAMMA_VERSION},
         scratch, f"{name} elaborate")
     gate.expect_status(elaboration, "success", f"{name} elaborate")
+    # A case names its entry as the source does (`dec.private-names`).
+    entry = gate.dictionary_entry(elaboration, entry)
     compiled = gate.adapter(
         [str(gate.LEAN_BIN / "firthCompile")],
         {"request_id": name, "entry": entry, "checked_words": elaboration["checked_words"],
@@ -143,7 +146,7 @@ class Compiler:
             initial_stack, world = [], {"world": whole_world(case["world"])}
         else:
             initial_stack = gate.initial_values(case["stack"])
-            gate.validate_initial_stack(elaboration, case["entry"], initial_stack)
+            gate.validate_initial_stack(elaboration, gate.dictionary_entry(elaboration, case["entry"]), initial_stack)
         return {
             **world,
             "request_id": "case",
@@ -159,6 +162,26 @@ def whole_world(world: dict[str, Any]) -> dict[str, Any]:
     """The state a case's `world` starts with (docs/getting-started.md,
     "Programs with input and output"): a member left out is empty."""
     return {"stdin": "", "args": [], "files": [], "stdout": "", "stderr": "", **world}
+
+
+def with_files(case: dict[str, Any], directory: Path) -> dict[str, Any]:
+    """The case with the text of each file it names (`{"file": path}`, relative
+    to the case file) in its place, as `firth test` reads them. A file that is
+    missing or not UTF-8 stops the check."""
+    def text(value: Any) -> Any:
+        if isinstance(value, dict) and set(value) == {"file"}:
+            return (directory / value["file"]).read_bytes().decode("utf-8")
+        return value
+
+    case = dict(case)
+    for key in ("world", "expect_world"):
+        if key in case:
+            world = {name: text(value) for name, value in case[key].items()}
+            if "files" in world:
+                world["files"] = [{name: text(value) if name == "contents" else value
+                                   for name, value in file.items()} for file in world["files"]]
+            case[key] = world
+    return case
 
 
 def check_world(case: dict[str, Any], production: dict[str, Any]) -> str:
@@ -324,6 +347,21 @@ def self_test() -> None:
             planted.append(True)
             continue
         raise SystemExit("self-test: a wrong world or status was accepted")
+    # Worlds whose texts are in files: read as they are, and then compared.
+    with tempfile.TemporaryDirectory(prefix="firth-executors-") as directory:
+        (Path(directory) / "crlf").write_bytes(b"a\r\n")
+        named = with_files({"world": {"stdin": {"file": "crlf"}, "args": ["file"], "files": [
+                                {"name": "f", "contents": {"file": "crlf"}}]},
+                            "expect_world": {"stdin_rest": {"file": "crlf"}}}, Path(directory))
+    if named != {"world": {"stdin": "a\r\n", "args": ["file"], "files": [
+                     {"name": "f", "contents": "a\r\n"}]}, "expect_world": {"stdin_rest": "a\r\n"}}:
+        raise SystemExit(f"self-test: a file a case names was not read: {named}")
+    try:
+        check_expected({**io_case, "expect_world": {**io_case["expect_world"], **named["expect_world"]}}, io_run)
+    except Mismatch:
+        planted.append(True)
+    else:
+        raise SystemExit("self-test: a wrong stdin_rest from a file was accepted")
     trap_case = {"world": {}, "expect_trap": "primitive-fault", "expect_world": {"stdout": "b"}}
     trap_run = {**io_run, "status": "trap", "trap": "primitive-fault", "stack": []}
     check_expected(trap_case, trap_run)
@@ -411,13 +449,23 @@ def cases() -> list[dict[str, Any]]:
     for tests in sorted(IO.glob("*.cases.json")):
         suite = json.loads(tests.read_text(encoding="utf-8"))
         for index, case in enumerate(suite["cases"]):
-            found.append({"entry": "main", **case, "path": IO / suite["source"],
+            found.append({"entry": "main", **with_files(case, IO), "path": IO / suite["source"],
                           "label": f"io/{suite['source']} {case.get('name', index)}"})
     for tests in sorted(MVP.glob("*.tests.json")):
         suite = json.loads(tests.read_text(encoding="utf-8"))
         for case in suite["cases"]:
             found.append({**case, "path": MVP / suite["source"],
                           "label": f"mvp/{suite['source']} {case['name']}"})
+    # A program and a library whose cases name private words. The runner reads
+    # no starting value of a declared type; `firth test` runs those cases.
+    for name in ("library", "main"):
+        suite = json.loads((PRIVATE / f"{name}.cases.json").read_text(encoding="utf-8"))
+        for case in suite["cases"]:
+            if any(isinstance(value, dict) for value in case.get("stack", [])):
+                continue
+            entry = case.get("entry", "main")
+            found.append({**with_files(case, PRIVATE), "entry": entry, "path": PRIVATE / suite["source"],
+                          "label": f"private/{suite['source']} {entry}"})
     manifest = tomllib.loads((ROOT / "tools" / "loop" / "mvp_agent_manifest.toml").read_text())
     for entry in manifest["applications"]["entries"]:
         found.append({"path": ROOT / entry["source_path"], "entry": entry["entry"], "stack": [],

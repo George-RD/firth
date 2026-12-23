@@ -135,7 +135,7 @@ fn fixture_instruction(token: &str) -> Result<Instruction, VmError> {
 fn fixture_value(encoded: &str) -> Result<Value, VmError> {
     let (kind, rest) = encoded.split_once(':').ok_or(VmError::Truncated)?;
     match kind {
-        "text" => fixture_hex(rest).map(Value::Text),
+        "text" => fixture_hex(rest).map(Value::text),
         "data" => {
             let bytes = fixture_hex(rest)?;
             let mut reader = Reader::new(&bytes);

@@ -204,10 +204,10 @@ fn an_initial_text_one_byte_over_the_limit_is_bounded() {
     // A `Text` is measured by its bytes:
     // one byte over the limit is refused, and half the limit is accepted.
     assert_stack_rejected(
-        vec![Value::Text(vec![b'a'; BYTES + 1])],
+        vec![Value::text(vec![b'a'; BYTES + 1])],
         VmError::LengthLimit,
     );
-    let half = vec![Value::Text(vec![b'a'; BYTES / 2])];
+    let half = vec![Value::text(vec![b'a'; BYTES / 2])];
     assert!(execute_report_with_stack(&image(vec![]), half, 0, &default_registry()).is_ok());
 }
 

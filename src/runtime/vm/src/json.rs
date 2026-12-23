@@ -153,8 +153,14 @@ impl<'a> Reader1<'a> {
 }
 
 /// Parses one JSON document, refusing anything outside the accepted grammar.
+/// One of more than `MAX_INPUT_BYTES` bytes is refused.
 pub fn parse_json(input: &str) -> Result<Json, JsonError> {
-    if input.len() > MAX_BYTES {
+    parse_json_within(input, MAX_INPUT_BYTES)
+}
+
+/// `parse_json` with the caller's bound on the bytes of the document.
+pub fn parse_json_within(input: &str, max_bytes: usize) -> Result<Json, JsonError> {
+    if input.len() > max_bytes {
         return Err(JsonError::TooLarge);
     }
     let mut reader = Reader1::new(input.as_bytes());

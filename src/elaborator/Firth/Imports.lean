@@ -1,4 +1,4 @@
-import elaborator.Firth.Pipeline
+import elaborator.Firth.PrivateNames
 
 /-!
 Programs of several files (`dec.multi-file-imports`), some of which may come
@@ -8,7 +8,8 @@ A file names the files it uses with `import "path";` and offers words to them
 with `export name ...;`. This module finds the files of a program, puts them
 in their load order, and checks them one at a time with the single-file
 pipeline: each against the declared effects of the words its direct imports
-export. It never reads the file system; the caller supplies every file.
+export. Then it gives the names a file keeps to itself the file's mark
+(`dec.private-names`), so that they meet no other file's. It never reads the file system; the caller supplies every file.
 -/
 
 namespace Firth.Elaborator
@@ -153,38 +154,55 @@ out. `library` is what the errors may say of the standard library. -/
 def loadProgram (root : Source) (files : List Source) (library : Library := {}) : List LoadedFile :=
   (load files library root {}).loaded
 
-/-- Every canonical key a loaded file brings into a program, with the path of
-the file defining it: its own words and, before them, everything its imports
-bring in. Two files defining one key are reported as
-`firth.name.duplicate-canonical` in the first file whose program holds both:
-at the import that brings the second in, or at the word when the file
-defines it itself. A file's set keeps the first file for each key, so a
-collision is reported once, and a file that imports one where it was
-reported gets `firth.name.import-failed` instead. -/
+/-- A name a file exports, with what an `export` lists to offer it, and the
+file it is defined in. -/
+private structure Offered where
+  key : String
+  owner : String
+  source : String
+
+/-- What a file's program and its importers have of it: every name that it or
+a file it imports, directly or not, exports; and those that its own importers
+can write. -/
+private structure Exports where
+  path : String
+  all : List Offered
+  visible : List Offered
+
+/-- The names of a loaded file that clash with another's: two files of one
+program may not export one name, and a file may not define a name that a file
+it imports exports to it, since the name would mean two things there. They are
+reported as `firth.name.duplicate-canonical` in the first file whose program
+holds both: at the import that brings the second in, or at the word when the
+file defines it itself. A file's set keeps the first file for each key, so a
+collision is reported once, and a file that imports one where it was reported
+gets `firth.name.import-failed` instead. A name that a file does not export
+clashes with none that the file cannot see. -/
 private def collisions (loaded : List LoadedFile) : List (String × List ParseError) :=
-  let step (done : List (String × List (String × String)) × List (String × List ParseError))
-      (file : LoadedFile) :=
-    let (closures, errors) := done
-    let own : List (String × Span) := match file.declarations with
-      | some declarations => (collectWords declarations).map (fun word => (word.name, word.span)) ++
-          typeKeys declarations
-      | none => []
-    let (brought, found) := file.imports.foldl (init := (([] : List (String × String)), ([] : List ParseError)))
-      fun (brought, found) (decl, path) =>
-        let closure := ((closures.find? (·.1 == path)).map (·.2)).getD []
-        closure.foldl (init := (brought, found)) fun (brought, found) (key, source) =>
-          match brought.find? (·.1 == key) with
-          | some (_, other) =>
-              if other == source then (brought, found)
+  let step (done : List Exports × List (String × List ParseError)) (file : LoadedFile) :=
+    let (known, errors) := done
+    let imports := file.imports.filterMap fun (decl, path) => (known.find? (·.path == path)).map (decl, ·)
+    let (brought, found) := imports.foldl (init := (([] : List Offered), ([] : List ParseError)))
+      fun (brought, found) (decl, exports) =>
+        exports.all.foldl (init := (brought, found)) fun (brought, found) name =>
+          match brought.find? (·.key == name.key) with
+          | some other =>
+              if other.source == name.source then (brought, found)
               else (brought, found ++ [{ code := "firth.name.duplicate-canonical", primary := decl.span
-                                         actual := some key, cause := .validation, files := [other, source] }])
-          | none => (brought ++ [(key, source)], found)
-    let found := found ++ own.filterMap fun (key, span) =>
-      (brought.find? (·.1 == key)).map fun (_, other) =>
-        { code := "firth.name.duplicate-canonical", primary := span, actual := some key
-          cause := .validation, files := [other] }
-    let fresh := own.filter fun (key, _) => !brought.any (·.1 == key)
-    (closures ++ [(file.source.path, brought ++ fresh.map fun (key, _) => (key, file.source.path))],
+                                         actual := some name.key, cause := .validation, files := [other.source, name.source] }])
+          | none => (brought ++ [name], found)
+    let seen := imports.flatMap (·.2.visible)
+    let own := (file.declarations.map ownNames).getD []
+    let found := found ++ own.filterMap fun name =>
+      ((if name.exported then brought else seen).find? (·.key == name.key)).map fun other =>
+        { code := "firth.name.duplicate-canonical", primary := name.span, actual := some name.key
+          cause := .validation, files := [other.source] }
+    let offered := own.filterMap fun name =>
+      if name.exported then some { key := name.key, owner := name.owner, source := file.source.path } else none
+    let listed := ((file.declarations.map exportedNames).getD []).map (·.name)
+    (known ++ [{ path := file.source.path
+                 all := brought ++ offered.filter fun name => !brought.any (·.key == name.key)
+                 visible := offered ++ seen.filter (listed.contains ·.owner) }],
       errors ++ [(file.source.path, found.filter (!repeats found ·))])
   (loaded.foldl step ([], [])).2
 where
@@ -231,14 +249,32 @@ def joinInterfaces (interfaces : List ImportedNames) : ImportedNames :=
           if earlier.exported || !type.exported then types
           else types.map fun other => if other.type.key == type.type.key then type else other }
 
+/-- The names of a file that get a mark, where `root` is the program's root and
+`loaded` its files (`dec.private-names`). A library file, which exports
+something or is in the standard library, has its file's on every name it does
+not export, so that its words are the same in every program and alone. So has
+any other imported file. A root that exports nothing is a program, and keeps
+its names; one that a file it does not import exports gets `programMark`, so
+that the library's stays as it is. -/
+def renamingOf (root : Source) (loaded : List LoadedFile) (file : LoadedFile) (types : List DeclaredType) : Renaming :=
+  let declarations := file.declarations.getD []
+  let path := file.source.path
+  if path != root.path || inLibrary path || !(exportedNames declarations).isEmpty then
+    privateNames declarations types (fileMark path)
+  else
+    let elsewhere := (loaded.filter (·.source.path != path)).flatMap fun file =>
+      ((ownNames (file.declarations.getD [])).filter (·.exported)).map (·.key)
+    privateNames declarations types programMark (·.any elsewhere.contains)
+
 /-- Checks a program file by file in load order. `check` checks one file
 against the words of its direct imports, as `elaborateWith` does, and
 `report` renders an import error of that file. A file with import errors is
 refused with them and with any collision in its program; a file that imports a refused file is not checked, not
 even for collisions, and is refused with `firth.name.import-failed` at each
-such import; a file whose program holds a key twice is refused with the
-collision. Every other file is checked. The program is accepted with each file's checked words, in load
-order, when every file is. -/
+such import; a file whose program holds a clash is refused with it
+(`collisions`). Every other file is checked, with its names as it writes them.
+The program is accepted with each file's checked words, in load order, when
+every file is, and then has the names of `renamingOf`. -/
 def elaborateProgram {α : Type} (check : Source → ImportedNames → Except (List α) CheckedProgram)
     (report : Source → ParseError → α) (root : Source) (files : List Source)
     (library : Library := {}) : Except (List α) (List (Source × CheckedProgram)) :=
@@ -250,7 +286,9 @@ def elaborateProgram {α : Type} (check : Source → ImportedNames → Except (L
       let clash := ((clashes.find? (·.1 == file.source.path)).map (·.2)).getD []
       let refused := file.imports.filter fun (_, path) =>
         outcomes.any fun (source, outcome) => source.path == path && outcome matches .error _
-      let imported := joinInterfaces (file.imports.filterMap fun (_, path) => interfaces.lookup path)
+      let declarations := file.declarations.getD []
+      let (imported, back) := (joinInterfaces (file.imports.filterMap fun (_, path) => interfaces.lookup path)).apart
+        ((ownNames declarations).map (·.key))
       let outcome : Except (List α) CheckedProgram :=
         if !file.errors.isEmpty then .error ((file.errors ++ clash).map (report file.source))
         else if !refused.isEmpty then
@@ -258,13 +296,23 @@ def elaborateProgram {α : Type} (check : Source → ImportedNames → Except (L
             (importError "firth.name.import-failed" decl [path]))
         else if !clash.isEmpty then .error (clash.map (report file.source))
         else check file.source imported
+      match outcome with
+      | .ok program =>
+          let names := (renamingOf root loaded file program.types).and back
+          (outcomes ++ [(file.source, .ok (names.inChecked program))],
+            interfaces ++ [(file.source.path, names.inImported (interfaceOf file imported))])
       -- Only the interface of a file that was accepted is read.
-      (outcomes ++ [(file.source, outcome)], interfaces ++ [(file.source.path,
-        if outcome matches .ok _ then interfaceOf file imported else {})])
+      | .error _ => (outcomes ++ [(file.source, outcome)], interfaces)
   match outcomes.flatMap (fun (_, outcome) => match outcome with | .error diagnostics => diagnostics | .ok _ => []) with
-  | [] => .ok (outcomes.filterMap fun (source, outcome) => match outcome with
-      | .ok program => some (source, program)
-      | .error _ => none)
+  | [] =>
+      let programs := outcomes.filterMap fun (source, outcome) => match outcome with
+        | .ok program => some (source, program)
+        | .error _ => none
+      let faults := joinFaults (programs.zip loaded |>.map fun ((source, program), file) =>
+        (source.path, ((ownNames (file.declarations.getD [])).filter (·.exported)).map (·.key), program))
+      if faults.isEmpty then .ok programs else
+        .error (faults.filterMap fun (path, error) =>
+          (loaded.find? (·.source.path == path)).map fun file => report file.source error)
   | diagnostics => .error diagnostics
 
 end Firth.Elaborator
