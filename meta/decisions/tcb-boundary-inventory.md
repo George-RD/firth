@@ -21,6 +21,10 @@ informed_by:
 > SMT solver is included, "SMT policy" among what the validator checks,
 > "SMT" among the existing gates, and the rationale's conditional SMT row.
 > The rest stands.
+>
+> **Amended on 23 December 2026** by `dec.lean-kernel-condition`: the
+> condition of `lean-kernel` says what the check holds, and that it does not
+> hold a module whose build-time code sets out to defeat it.
 
 ## Context
 
