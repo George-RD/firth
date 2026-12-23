@@ -18,7 +18,8 @@ operations and the nominal checks, for types that erased to the flat stack.
 `dec.real-software-direction` made records and variants values and
 `dec.declared-data` gave them primitives in the kernel. The surface needed type
 parameters, and a `match` whose arms are checked against one another. While it
-was written, four questions came up that neither record answers.
+was written, four questions came up that neither record answers; the fifth
+point below was added when literals of more types were.
 
 ## Decision
 
@@ -89,21 +90,43 @@ one cannot be called at `World`. The need is recorded where the body has `T` as
 a type's argument, and carried to the callers as the need to copy is
 (`dec.generic-words`), so the call is refused with the place that needs it.
 
-### Four points
+### Five points
 
-1. **Nested update has no operation yet.** Setting the field `f` of a record
-   inside a word names the record twice, once to read and once to set:
-   `r r R.f 1 prim + R.set-f` with a local, `dup R.f 1 prim + R.set-f`
-   without. An operation that takes a quotation, `R.update-f`, would name it
-   once, but what the quotation may do to the stack below is a question of
-   its own (`todo.nested-record-update`).
+1. **`R.update-f` changes a field with a quotation** (added on 22 December
+   2026, approved by the coordinator under the same delegation; this record
+   had left it open). Its effect is
+   `r:R change:[ ρ v:F -- ρ v:F ] -- r:R`, with `ρ` the stack below the record.
+   So the quotation can use and replace what is there, a `World` too, and needs
+   no `^linear` form. It is generated for every field, of a
+   record with parameters too, and leaves the field's type as it was.
+
+   Without it, a word names the record twice, once to read and once to set:
+   `r r R.f x prim seq.push R.set-f`. The record then holds the sequence while
+   it is pushed to, so each push copies all of it: a program of 80,000
+   pushes takes 4.9 s of CPU with `firth run`, against 0.10 s for
+   `r R.unpack x prim seq.push R.pack` and 0.13 s for this operation (the middle
+   of three runs each, with `dec.if-in-place`, on a machine with other work).
+   Two records deep, the names and copies double. With this operation a push is
+   made in place unless something else still holds the sequence, such as the
+   record used again later: then the sequence is copied once.
+
+   It lowers to atoms and primitives the kernel has. The other fields are read
+   into one quotation for those before `f` and one for those after it, `f` is
+   taken from the last copy of the record, `change` runs under the two with
+   `dip`, and then the record is made again. It runs on the stack of the call,
+   which the other fields would hide if they stayed on it. The steps
+   of a run grow with the number of fields and not with what they hold.
+
+   A field `update-f` beside a field `f` is a clash, reported as the one of
+   point 2 is. A field that only starts with `update-`, such as `update-time`,
+   stays a name, unlike one that starts with `set-`.
 2. **`V.is-c`** is generated for each case `c`, with the effect
    `v:V -- b:Bool`. It takes the value, as every operation does. Without it, a
    question about one case needs an arm for each of the others. It lowers to
    `node.case` and an equality with the index of the case.
    Two operations of one type may not share a name, so a case `c` beside a case
    `is-c` is refused with `firth.type.operation-clash`, naming both, and so is
-   a field `f` beside a field `set-f`. A field that starts with `set-` is
+   a field `f` beside a field `set-f` or `update-f`. A field that starts with `set-` is
    refused with no such neighbour too, as `dec.typed-records-and-variants` has
    it. A case that starts with `is-` is refused only for a clash.
 3. **`c { x } [ body ]`** names the payload. It is exactly
@@ -116,6 +139,17 @@ a type's argument, and carried to the callers as the need to copy is
 4. **`true` and `false` cannot name a case.** They are literals, and an arm
    named `true` would start with one. The report suggests `yes`
    and `no`, and a payload `bool:Bool` for a case that holds either.
+5. **A sequence literal holds literals of any one type** (added on 23 December
+   2026, approved by the coordinator under the same delegation): integers and
+   characters (`Int`), Booleans, strings, and sequence literals, as in
+   `{ "a" "b" }` and `{ { 1 } { } }`. A `{ }` inside another literal takes its
+   type from the elements beside it, however deep. One that no element gives a
+   type, as `{ }` alone, is refused (`firth.syntax.empty-sequence`): a literal
+   says its own type, and an empty sequence whose type comes from the values
+   around it is `prim seq.empty`. An element of another type than those before
+   it, and one that is no literal, are refused where they are. A record or a
+   variant has no literal: `R.pack` and `V.c` make one in as many words. Literals
+   nest at most 32 deep, as types do.
 
 ### Codes
 
@@ -147,7 +181,11 @@ existing tests fix it.
 
 ## What changes in `dec.typed-records-and-variants`
 
-- `V.is-c` joins the generated operations, with its name reserved as theirs are.
+- `V.is-c` and `R.update-f` join the generated operations, with their names
+  reserved as theirs are.
+- Its section on `match` as a keyword says that a sequence literal holds only
+  integer and Boolean literals. It holds literals of any type now (point 5). The
+  rule stands, since a name followed by `[` is still in no literal.
 - A field `set-f` beside a field `f` is reported with the new code.
 - A type can be exported again. `export` may name a type that a directly
   imported file exports, as well as one the file declares, and importers then
@@ -164,7 +202,8 @@ existing tests fix it.
 
 ## Costs
 
-- `V.is-c` adds a name for each case to those a vocabulary cannot use.
+- `V.is-c` adds a name for each case to those a vocabulary cannot use, and
+  `R.update-f` one for each field.
 - An arm has two forms. The second saves the word `locals` and a pair of
   brackets at each arm that names its payload.
 - The kernel program of a match no longer shows one test for each case, and the
@@ -190,6 +229,17 @@ existing tests fix it.
 - **Only `c { x } [ ... ]`, or only `c [ ... ]`.** The first forces a name on an
   arm that starts with the payload, as `some [ ]` does. The second leaves the
   longer spelling in most arms.
+- **An optimisation for `r r R.f ... R.set-f` in the VM or the compiler, and no
+  `R.update-f`.** Programs that exist would get faster. But no author could see
+  whether a word has the form that is made linear, or rely on it, and a small
+  edit could make it quadratic again with no report.
+- **`R.set-f` alone, with `R.unpack` and `R.pack` for a field that grows.** It is
+  linear and needs nothing new. The author must handle every field to change
+  one, a field added to the record breaks each such word, and the slow form is
+  the shorter one.
+- **A quotation on a row of its own, or one that sees only the field.** The first
+  could leave another stack than the call had, which no example needed. The
+  second could not reach a `World` or a count below the record.
 - **Letting a later operation replace an earlier one of the same name.** The
   meaning of `V.is-c` would depend on whether a case of that name exists.
 - **`true` and `false` as case names in an arm only.** They would be cases that
