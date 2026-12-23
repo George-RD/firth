@@ -38,7 +38,8 @@ optional `name` (unique in the file, with no control characters or line separato
 case is named by its source, entry and stack or world, at most 256 characters of
 each, with its index added when that name is already taken, by another case's
 `name` or an earlier unnamed case), `source` (unless the file gives one) and `fuel` (default
-100,000, at most 1,000,000), and exactly one expected outcome:
+100,000, at most 1,000,000,000; two of the executors stop at 1,000,000 steps,
+`dec.firth-test-executors`), and exactly one expected outcome:
 
 * `expect`: the final stack, bottom to top. Compared as typed values, so
   `true` never matches `1`; an empty array takes the type the run returned.
@@ -227,9 +228,9 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
   let fuel : Nat ← match member value "fuel", fuelInt with
     | none, _ => pure defaultFuel
     | some _, some n =>
-        if 0 ≤ n && n.toNat ≤ maxFuel then pure n.toNat
-        else fail s!"{label}.fuel: expected an integer from 0 to {maxFuel}"
-    | some _, none => fail s!"{label}.fuel: expected an integer from 0 to {maxFuel}"
+        if 0 ≤ n && n.toNat ≤ maxCaseFuel then pure n.toNat
+        else fail s!"{label}.fuel: expected an integer from 0 to {maxCaseFuel}"
+    | some _, none => fail s!"{label}.fuel: expected an integer from 0 to {maxCaseFuel}"
   let expectWorld := member value "expect_world"
   if world.isNone && expectWorld.isSome then
     fail s!"{label}: `expect_world` needs a `world`; what a case with a `stack` returns is its `expect`"

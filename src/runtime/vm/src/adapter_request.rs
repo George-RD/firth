@@ -359,6 +359,9 @@ pub struct VmRunRequest {
     /// The execution budget of the conformance executor. Zero, and unused,
     /// when the request selects the production executor.
     pub fuel: u64,
+    /// Whether the conformance executor's answer has its trace. It has, unless
+    /// the request says `"trace": false`.
+    pub traced: bool,
     /// `Some` when the request selects the production executor
     /// (`"executor": "production"`), with the run's limits.
     pub production: Option<ProductionLimits>,
@@ -445,6 +448,9 @@ pub fn decode_vm_run_request(input: &str) -> Result<VmRunRequest, AdapterError> 
     }
     if !production {
         members.push("fuel");
+        if json.member("trace").is_some() {
+            members.push("trace");
+        }
     } else if json.member("limits").is_some() {
         members.push("limits");
     }
@@ -479,6 +485,18 @@ pub fn decode_vm_run_request(input: &str) -> Result<VmRunRequest, AdapterError> 
             ));
         }
         (fuel, None)
+    };
+
+    let traced = match json.member("trace") {
+        None => true,
+        Some(Json::Bool(traced)) => *traced,
+        Some(_) => {
+            return Err(AdapterError::field(
+                "invalid-request",
+                "request.trace",
+                "expected boolean",
+            ));
+        }
     };
 
     let program = member(&json, "request", "target_program")?;
@@ -574,6 +592,7 @@ pub fn decode_vm_run_request(input: &str) -> Result<VmRunRequest, AdapterError> 
         initial_stack,
         world,
         fuel,
+        traced,
         production,
     })
 }
