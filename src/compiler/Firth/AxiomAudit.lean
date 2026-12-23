@@ -68,6 +68,7 @@ it once for each `.lean` file under `src`.
 
 namespace Firth.Compiler.AxiomAudit
 open Lean
+open Firth.Compiler.ProofRecords (Loaded)
 
 /-- Declarations allowed to rest on refused axioms, each with the module that
 must declare it, and why. The same name declared in any other module is
@@ -85,9 +86,9 @@ def isExempt (env : Environment) (name : Name) : Bool :=
     exemptName == name && (env.getModuleIdx? module).isSome &&
       env.getModuleIdxFor? name == env.getModuleIdx? module
 
-/-- The refused axioms `name` reaches. -/
-def refusedFrom (env : Environment) (roots : List Name) : Except String (List Name) := do
-  let (_, axioms) ← Firth.Compiler.ProofRecords.reach.go env roots {} {}
+/-- The refused axioms `roots` reach. -/
+def refusedFrom (loaded : Loaded) (roots : List Name) : Except String (List Name) := do
+  let (_, axioms) ← Firth.Compiler.ProofRecords.reach loaded roots
   pure (axioms.toList.filter (!Firth.Compiler.ProofRecords.allowedAxioms.contains ·)
     |>.mergeSort (fun a b => a.toString ≤ b.toString))
 
@@ -103,7 +104,8 @@ def declaredIn (env : Environment) (module : Name) : List Name :=
 
 /-- Audit the declarations of `module` in `env`. Returns how many there were,
 or the refusals. -/
-def auditModule (env : Environment) (module : Name) : Except (List String) Nat := Id.run do
+def auditModule (loaded : Loaded) (module : Name) : Except (List String) Nat := Id.run do
+  let env := loaded.env
   -- A module missing from its own environment would have no declarations and
   -- pass silently; a module that only re-exports others is fine.
   if (dataOf env module).isNone then
@@ -111,13 +113,13 @@ def auditModule (env : Environment) (module : Name) : Except (List String) Nat :
   let roots := declaredIn env module
   -- One walk from every root settles the common case; only a failure pays for
   -- a walk per root to name the culprits.
-  match refusedFrom env roots with
+  match refusedFrom loaded roots with
   | .error message => .error [s!"{module}: {message}"]
   | .ok [] => .ok roots.length
   | .ok _ =>
       let mut refusals := []
       for root in roots do
-        match refusedFrom env [root] with
+        match refusedFrom loaded [root] with
         | .ok [] => pure ()
         | .ok axioms => refusals := refusals ++ [s!"{root} rests on {axioms}"]
         | .error message => refusals := refusals ++ [s!"{root}: {message}"]
@@ -189,11 +191,12 @@ def main (args : List String) : IO UInt32 := do
   -- executable's root module declares `main`, and the caller audits those
   -- one at a time.
   let env ← importModules (modules.map ({ module := · })).toArray {}
+  let loaded := Loaded.of env
   let mut declarations := 0
   let toolchain ← IO.FS.realPath (sysroot / "lib" / "lean")
   let mut refusals ← importRefusals env toolchain (modules ++ others)
   for module in modules do
-    match auditModule env module with
+    match auditModule loaded module with
     | .ok count => declarations := declarations + count
     | .error found => refusals := refusals ++ found
     if let some message ← replayModule env module then

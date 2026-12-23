@@ -81,7 +81,9 @@ What works, and where to check it:
 Lean mechanises the core kernel metatheory, including determinism, preservation
 and progress. Preservation and progress are proved for a typing judgement that is
 narrower than the specification's, so goal S1 is open again; its row in the
-[roadmap](roadmap.md) says how. The program proofs above run over the reference
+[roadmap](roadmap.md) says how. No theorem connects the checker to that judgement
+either: that a word it accepts is well typed is tested, not proved
+(`todo.kernel-checked-elaboration`). The program proofs above run over the reference
 interpreter, and `src/proofs/records.json` binds each one to the digests of
 the word bodies it covers.
 
@@ -104,7 +106,10 @@ trusted. The VM has two executors. `firth run` uses the production executor, whi
 is tested against the other one and the reference, and which no theorem is about.
 
 `firth test` compares four executors, byte for byte where a program writes
-something ([Getting started](getting-started.md#saved-regression-tests)). The
+something ([Getting started](getting-started.md#saved-regression-tests)). Two of
+them, the VM's second executor and the Lean model of its instructions, stop at 256
+nested calls and at 1,000,000 steps. A case past that is decided by the reference
+and the production executor, and its line says so. The
 older portable runner, `tools/loop/firth_run.py`, compares successful terminal
 outcomes, final stacks and kernel-comparable cost. It validates finite trace
 bounds but does **not** claim full trace equivalence, and it refuses a run over a
@@ -181,12 +186,14 @@ eval README.
 
 ## Known gaps
 
-- Records and variants hold data only, not a quotation or the `World`. A proof
-  record cannot cover a word that names a declared type, and
+- Records and variants hold data only, not a quotation or the `World`, and
   `tools/loop/firth_run.py` does not read or print values of one; the `firth`
   command does (`todo.first-class-data`, `todo.data-declarations-and-match`).
 - There is no network. A file is read or written whole. Source refinement
   annotations are rejected rather than checked.
+- `firth run` on a word that takes a stack stops at 100,000 steps unless `--fuel`
+  raises it, to at most 1,000,000: `sum-to` of 10,000 does not finish at the
+  default. A program that takes the `World` has no step limit.
 - Non-tail recursion stops at 2^20 frames under `firth run`, which says so
   (`todo.vm-production-executor`). `firth test` goes as deep as a case's `fuel`
   and the memory allow.

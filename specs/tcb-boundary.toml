@@ -84,7 +84,7 @@ role = "The operating system as the host of a program that does I/O (firth-vm ex
 [[trusted_components.parts]]
 id = "image-match"
 paths = ["src/compiler/Firth/ProofRecords.lean", "examples/inventory/run_cases.py", "tools/loop/mvp_agent_gate.py"]
-role = "firthProofRecords lowers each exported word and records its target name and body_digest (an evaluated program, not a proof); mvp_agent_gate.rebuild builds the list of names and body digests of the image it hands the VM; run_cases.check_image requires that image to publish exactly those."
+role = "firthProofRecords lowers each exported word and records its target name and body_digest and the types its program declares (an evaluated program, not a proof); mvp_agent_gate.rebuild builds the list of names and body digests of the image it hands the VM, with its types; run_cases.check_image requires that image to publish exactly those words and carry those types."
 
 [[components]]
 id = "firth.language.kernel"
