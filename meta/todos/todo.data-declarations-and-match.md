@@ -45,11 +45,6 @@ two.
 
 Reports that could still say more:
 
-- A match inside a quotation whose arms use a linear local is reported at the
-  `call` that runs the quotation, as a copy or drop of a linear value, and not
-  as `firth.linearity.match-arm-capture`, which the same match gets outside one.
-  A plain `if` has the same limit:
-  `[ locals { w v } { v Vt match { a [ w ] b [ w ] } } ] call`.
 - `t:Pair(Int Int)` in a stack effect asks for a `)`, and `Option::some` in a
   body gets the general hint about words.
 - A wrong number of type arguments is `firth.type.wrong-type-arity` in a

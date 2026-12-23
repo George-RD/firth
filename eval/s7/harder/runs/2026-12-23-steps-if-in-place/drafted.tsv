@@ -1,0 +1,6 @@
+a*x15 on a	142100	success	True
+a*x15 on abc	97232	success	True
+(a|b|c)*x3 .*x3 on a	939346	success	True
+(a|b|c)*x3 .*x3 on abc	943126	success	True
+(a|b|...|m)* .* on a	None	fuel-exhausted	False
+(a|b|...|m)* .* on abc	None	fuel-exhausted	False

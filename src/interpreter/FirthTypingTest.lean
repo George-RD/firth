@@ -335,9 +335,8 @@ def booleansDictionary : Dictionary
         body := «all».body }
   | _ => none
 
-/-- The innermost closure's body: the two captured values pushed back
-(`swap swap` is the erased `locals { xs i } { xs i ... }`), then the
-recursive call. -/
+/-- The branch that goes on: the two locals moved to the top in turn
+(`swap swap` is the erased `xs i`), then the recursive call. -/
 theorem allFrom_recurse :
     ProgramTyping int64Gamma booleansDictionary
       (.cons .swap (.cons .swap (.cons (.lit (.int 1)) (.cons (.prim (.int .add))
@@ -346,31 +345,36 @@ theorem allFrom_recurse :
   exact .cons .swap (.cons .swap (.cons (.lit rfl) (.cons (.prim ⟨_, on _, rfl, rfl, rfl⟩)
     (.cons (.word ⟨_, on _, rfl, rfl, rfl⟩) .empty))))
 
-/-- The outer closure's body, which builds the inner closure with the
-two-capture lowering. -/
+/-- A branch that stops: it drops the two locals and leaves `value`. -/
+theorem allFrom_stop (value : Bool) :
+    ProgramTyping int64Gamma booleansDictionary
+      (.cons .drop (.cons .drop (.cons (.lit (.bool value)) .empty)))
+      (.snoc (.snoc ρ SB) I) (.snoc ρ B) := by
+  exact .cons (.drop rfl) (.cons (.drop rfl) (.cons (.lit rfl) .empty))
+
+/-- The branch for an index inside the sequence, with an `if` of its own on
+the locals it finds on the stack. -/
 theorem allFrom_step :
     ProgramTyping int64Gamma booleansDictionary
-      (.cons (.pick 1) (.cons (.pick 1) (.cons (.prim (.seq .at .bool)) (.cons (.roll 2)
-        (.cons .quote (.cons (.roll 2) (.cons .quote (.cons .compose
+      (.cons (.pick 1) (.cons (.pick 1) (.cons (.prim (.seq .at .bool))
         (.cons (.quotation (.cons .swap (.cons .swap (.cons (.lit (.int 1)) (.cons (.prim (.int .add))
           (.cons (.word "all-from") .empty))))))
-        (.cons .compose (.cons (.quotation (.cons (.lit (.bool false)) .empty))
-        (.cons .ifThenElse .empty))))))))))))
+        (.cons (.quotation (.cons .drop (.cons .drop (.cons (.lit (.bool false)) .empty))))
+        (.cons .ifThenElse .empty))))))
       (.snoc (.snoc ρ SB) I) (.snoc ρ B) := by
   have recurse := allFrom_recurse
+  have stop := allFrom_stop false
   exact .cons (.pick rfl rfl) (.cons (.pick rfl rfl) (.cons (.prim ⟨_, on _, rfl, rfl, rfl⟩)
-    (.cons (.roll rfl) (.cons .quote (.cons (.roll rfl) (.cons .quote (.cons .compose
-    (.cons (.quotation recurse) (.cons .compose
-    (.cons (.quotation (.cons (.lit rfl) .empty)) (.cons .ifThenElse .empty)))))))))))
+    (.cons (.quotation recurse) (.cons (.quotation stop) (.cons .ifThenElse .empty)))))
 
 theorem allFrom_typed :
     ProgramTyping int64Gamma booleansDictionary «all-from».body (.snoc (.snoc ρ SB) I) (.snoc ρ B) := by
   have step := allFrom_step
+  have stop := allFrom_stop true
   unfold «all-from».body
   exact .cons (.dup rfl) (.cons (.pick rfl rfl) (.cons (.prim ⟨_, on _, rfl, rfl, rfl⟩)
-    (.cons (.prim ⟨_, on _, rfl, rfl, rfl⟩) (.cons (.roll rfl) (.cons .quote (.cons (.roll rfl)
-    (.cons .quote (.cons .compose (.cons (.quotation step) (.cons .compose
-    (.cons (.quotation (.cons (.lit rfl) .empty)) (.cons .ifThenElse .empty))))))))))))
+    (.cons (.prim ⟨_, on _, rfl, rfl, rfl⟩) (.cons (.quotation step) (.cons (.quotation stop)
+    (.cons .ifThenElse .empty))))))
 
 theorem booleansDictionary_wellTyped :
     DictionaryWellTyped int64Gamma booleansDictionary := by
@@ -429,15 +433,15 @@ def coreDictionary : Dictionary
   | _ => none
 
 /-- `core.min-int`, `pick 1 pick 1 prim < [ first ] [ second ] if` after
-erasure: `<` at `ρ := ρ·Int·Int`, and each branch a one-capture closure. -/
+erasure: `<` at `ρ := ρ·Int·Int`, and each branch drops the local it does not leave. -/
 theorem minInt_typed :
     ProgramTyping int64Gamma coreDictionary «core.min-int».body (.snoc (.snoc ρ I) I) (.snoc ρ I) := by
   unfold «core.min-int».body
   exact .cons (.pick rfl rfl) (.cons (.pick rfl rfl)
     (.cons (.prim ⟨_, on (.snoc (.snoc ρ I) I), rfl, rfl, rfl⟩)
-    (.cons (.roll rfl) (.cons .quote (.cons (.quotation .empty) (.cons .compose
-    (.cons (.roll rfl) (.cons .quote (.cons (.quotation .empty) (.cons .compose
-    (.cons .ifThenElse .empty)))))))))))
+    (.cons (.quotation (.cons (.drop rfl) .empty))
+    (.cons (.quotation (.cons .swap (.cons (.drop rfl) .empty)))
+    (.cons .ifThenElse .empty)))))
 
 theorem coreDictionary_wellTyped :
     DictionaryWellTyped int64Gamma coreDictionary := by
@@ -455,9 +459,9 @@ theorem coreDictionary_wellTyped :
   · exact minInt
   · exact .cons (.pick rfl rfl) (.cons (.pick rfl rfl)
       (.cons (.prim ⟨_, on (.snoc (.snoc ρ I) I), rfl, rfl, rfl⟩)
-      (.cons .swap (.cons .quote (.cons (.quotation .empty) (.cons .compose
-      (.cons (.roll rfl) (.cons .quote (.cons (.quotation .empty) (.cons .compose
-      (.cons .ifThenElse .empty)))))))))))
+      (.cons (.quotation (.cons .swap (.cons (.drop rfl) .empty)))
+      (.cons (.quotation (.cons (.drop rfl) .empty))
+      (.cons .ifThenElse .empty)))))
 
 /-- The gap `todo.kernel-checked-elaboration` records, not a behaviour this
 PR wants: with `core.example`'s rowless signature written over a free row,

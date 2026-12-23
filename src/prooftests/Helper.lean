@@ -47,8 +47,8 @@ def absAllowedContract : WordContract where
   pre := Allowed
   input x := [.literal (.int x)]
   output x := [.literal (.int x.natAbs)]
-  steps _ := 16
-  cost _ := 15
+  steps _ := 9
+  cost _ := 9
   witness := ⟨0, allowed_zero⟩
 
 theorem absAllowed : absAllowedContract.Holds int64Gamma dictionary defaultCosts «abs».body :=
@@ -60,8 +60,8 @@ def absOkContract : WordContract where
   pre := Ok
   input x := [.literal (.int x)]
   output x := [.literal (.int x.natAbs)]
-  steps _ := 16
-  cost _ := 15
+  steps _ := 9
+  cost _ := 9
   witness := ⟨0, ok_zero⟩
 
 theorem absOk : absOkContract.Holds int64Gamma dictionary defaultCosts «abs».body :=
