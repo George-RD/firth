@@ -54,6 +54,8 @@ enum T {
     U,
     /// A `Tree` of `node_types`, in its second case.
     N,
+    /// A `Side` of `node_types`, in its second case.
+    D,
     Q,
     W,
     X,
@@ -167,6 +169,10 @@ impl Gen {
             ];
             code.push(noise[self.rng.below(noise.len() as u64) as usize].clone());
             *st = vec![T::X; st.len()];
+            return;
+        }
+        if self.rng.chance(3) {
+            self.fast_path(code, st);
             return;
         }
         match self.rng.below(36) {
@@ -515,6 +521,64 @@ impl Gen {
         st.push(result);
     }
 
+    // A primitive with a fast path, on operands of its own: mostly of its
+    // types, now and then with one of another.
+    fn fast_path(&mut self, code: &mut Vec<Instruction>, st: &mut Vec<T>) {
+        const INTS: &[T] = &[T::I, T::I];
+        const BOOLS: &[T] = &[T::B, T::B];
+        let (name, operands, result) = match self.rng.below(24) {
+            0 => ("int.add", INTS, T::I),
+            1 => ("int.sub", INTS, T::I),
+            2 => ("int.mul", INTS, T::I),
+            3 => ("int.div", INTS, T::I),
+            4 => ("int.mod", INTS, T::I),
+            5 => ("cmp.lt", INTS, T::B),
+            6 => ("cmp.le", INTS, T::B),
+            7 => ("cmp.gt", INTS, T::B),
+            8 => ("cmp.ge", INTS, T::B),
+            9 => ("eq[Int]", INTS, T::B),
+            10 => ("bool.and", BOOLS, T::B),
+            11 => ("bool.or", BOOLS, T::B),
+            12 => ("bool.not", &[T::B][..], T::B),
+            13 => ("text.len", &[T::Y][..], T::I),
+            14 => ("text.at", &[T::Y, T::I][..], T::I),
+            15 => ("seq.len[Int]", &[T::S][..], T::I),
+            16 => ("seq.len[Text]", &[T::U][..], T::I),
+            17 => ("seq.at[Int]", &[T::S, T::I][..], T::I),
+            18 => ("seq.at[Text]", &[T::U, T::I][..], T::Y),
+            19 | 20 => ("node.case[Tree]", &[T::N][..], T::I),
+            21 => ("node.get[Side,1,0]", &[T::D][..], T::I),
+            _ => ("node.get[Tree,1,0]", &[T::N][..], T::I),
+        };
+        for kind in operands {
+            let kind = if self.rng.chance(6) { T::X } else { *kind };
+            let value = match kind {
+                T::I => Value::Int(self.small()),
+                T::B => Value::Bool(self.rng.chance(50)),
+                T::Y => text(b"ab"),
+                // A sequence of another element type, now and then.
+                T::S if self.rng.chance(8) => seq_bool(&[true, false]),
+                T::S => seq_int(&[65, 66]),
+                T::U if self.rng.chance(8) => seq_int(&[65, 66]),
+                T::U => seq_text(&[b"a", b"b"]),
+                // Another case, now and then.
+                T::N if self.rng.chance(15) => leaf(),
+                T::N => many(65, vec![leaf()]),
+                T::D => side(u32::from(!self.rng.chance(15)), 65),
+                _ => match self.rng.below(5) {
+                    0 => Value::Int(0),
+                    1 => Value::Bool(false),
+                    2 => chain(&[1]),
+                    3 => rows(&[&[65]]),
+                    _ => seq_bool(&[true, false]),
+                },
+            };
+            code.push(ins(Op::PushLiteral, Some(Operand::Literal(value))));
+        }
+        code.push(p_(name));
+        st.push(result);
+    }
+
     // One I/O primitive, with its arguments, from a stack with the World
     // on top.
     fn effect(&mut self, code: &mut Vec<Instruction>, st: &mut Vec<T>) {
@@ -683,13 +747,18 @@ fn fuzz_world() -> WorldState {
 
 /// Runs `cases` generated programs from `seed` on both executors, the
 /// production one with `mutant` planted. Returns the cases that
-/// disagree and how many ran to completion.
+/// disagree and how many ran to completion. With a mutant it stops at the
+/// first that disagrees; without one, the production executor must also report
+/// the same with its fast paths as without them.
 fn fuzz_structured(seed: u64, cases: u64, mutant: Option<ProductionMutant>) -> (Vec<String>, u64) {
     let registry = default_registry();
     let mut g = Gen { rng: Rng(seed) };
     let mut failures = Vec::new();
     let mut complete = 0;
     for case in 0..cases {
+        if mutant.is_some() && !failures.is_empty() {
+            break;
+        }
         let a = g.recursive("a", "b");
         let b = g.recursive("b", "a");
         let mut st = Vec::new();
@@ -705,6 +774,7 @@ fn fuzz_structured(seed: u64, cases: u64, mutant: Option<ProductionMutant>) -> (
             reference_host = Some(ScriptedHost::new(fuzz_world()));
         }
         let mut host = reference_host.clone();
+        let mut slow_host = reference_host.clone();
         let len = 3 + g.rng.below(14);
         // Now and then the initial stack holds a quotation over a linear one.
         let nested = g.rng.chance(5);
@@ -737,17 +807,28 @@ fn fuzz_structured(seed: u64, cases: u64, mutant: Option<ProductionMutant>) -> (
             complete += 1;
         }
         let stack_copy = stack.clone();
+        let limits = limits_for_fuel(fuel);
+        let mut slow = None;
         let production = match ProductionProgram::load(&image, &registry) {
-            Ok(program) => program.run_configured(
-                "main",
-                stack,
-                limits_for_fuel(fuel),
-                host.as_mut().map(|host| host as &mut dyn Host),
-                mutant,
-            ),
+            Ok(program) => {
+                let host = host.as_mut().map(|host| host as &mut dyn Host);
+                let report = program.run_configured("main", stack.clone(), limits, host, mutant);
+                if mutant.is_none() {
+                    let host = slow_host.as_mut().map(|host| host as &mut dyn Host);
+                    slow = Some(
+                        program
+                            .without_fast_paths()
+                            .run_configured("main", stack, limits, host, None),
+                    );
+                }
+                report
+            }
             Err(error) => refused(error),
         };
         let verdict = compare_production(&conformance, &production, false).and_then(|_| {
+            if let Some(slow) = &slow {
+                same("report without fast paths", slow, &production)?;
+            }
             same(
                 "world",
                 reference_host.map(ScriptedHost::into_state),
@@ -787,7 +868,8 @@ fn on_fuzz_stack<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -
 
 #[test]
 fn seeded_structured_programs_agree_on_both_executors() {
-    let (failures, complete) = on_fuzz_stack(|| {
+    let (failures, complete, counts) = on_fuzz_stack(|| {
+        FAST_COUNTS.take();
         let mut failures = Vec::new();
         let mut complete = 0;
         for seed in FUZZ_SEEDS {
@@ -795,12 +877,13 @@ fn seeded_structured_programs_agree_on_both_executors() {
             failures.extend(found);
             complete += done;
         }
-        (failures, complete)
+        (failures, complete, FAST_COUNTS.take())
     });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     // The generator writes programs that run, not only faults: more than
     // 30% of the 4,000 cases complete.
     assert!(complete * 10 > 3 * 2 * FUZZ_CASES, "{complete} complete");
+    assert_eq!(fast_counts_missing(&counts), vec![], "{counts:?}");
 }
 
 /// Each planted defect makes the seeded fuzzer fail (rule 9), including

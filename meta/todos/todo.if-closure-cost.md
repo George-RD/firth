@@ -83,8 +83,8 @@ loop 0.29 s where it took 0.96 s. The whole program, `wc.firth` on a text of
 1,000,000 bytes, takes 1.7 s where it took 4.8 s. The sort gains least because its loops were
 written to keep their state on the stack and out of the branches.
 
-The sieve allocates nothing per turn. `counts` still allocates twice a byte.
-By the code this is `prim =`, which makes a list for each comparison
+The sieve allocates nothing per turn. `counts` still allocated twice a byte
+then. By the code this was `prim =`, which made a list for each comparison
 (`same_data` in `src/runtime/vm/src/data.rs`), and not a closure
 (`todo.equality-allocates`).
 
