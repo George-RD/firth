@@ -75,23 +75,25 @@ of tasks passed within two rounds, unless it says otherwise. The **ceiling** is
    and subject**.
 6. **Departures from October's protocol.** The todo asks for the existing
    protocol "applied as written". This record changes that line for the points
-   below and for nothing else. The pre-registration states each one, and the two
+   below and for nothing else. The pre-registration states each one, and the
    rules under the table in full.
 
    | Departure | Side it could favour |
    | --- | --- |
    | Only the last successful write of an answer file is compared with the kept copy. The todo allows this change | Firth: its answers are longer and are written in pieces more often. In the harder tier, where both languages ran, both samples that the old rule voided were Firth's |
-   | An author that stops, or runs out of output, without a complete answer is a failed sample. October replaced it as a crash. An API or infrastructure error is still a crash. A complete answer is scored however its author ended | Python: in October the output limit reached 7 of 8 Sonnet authors in Firth, who all went on, and none in Python |
-   | `AGENTS.md` is not in the authors' directory | Python, slightly: the file has some facts about Firth and its commands, though the public documents have them too. It also tells an author that Firth is being measured, and which way that worked is not known |
+   | An author that stops, or runs out of output, without a complete answer is a failed sample. October replaced it as a crash. An API or infrastructure error is still a crash, by the rule under the table | Python: in October the output limit reached 7 of 8 Sonnet authors in Firth, who all went on, and none in Python |
+   | `AGENTS.md` is not in the authors' directory, unless the probe shows that it cannot be kept out. Then it stays, the pre-registration names its version by commit, and the report lists it as a limit | Python, slightly: the file has some facts about Firth and its commands, though the public documents have them too. It also tells an author that Firth is being measured, and which way that worked is not known |
    | The verdict comes from `firth run`, with no step limit | Firth: only Firth had a step limit in October |
-   | Each run may take 60 s in both languages, in place of 300 s in Firth and 30 s in Python. The limits on memory and output are the same in both, and new | Python for the time: it gets twice as much, and Firth a fifth. Not known for the others |
-   | A program that did not start is started again, and then scoring stops. A tool that fails after the start is tried again beside a known good program. If the known good one runs and the tool fails again, the failure counts against the program and scoring goes on | Python: a defect of Firth's own tools can fail a Firth sample |
+   | Each run may take 60 s in both languages, in place of 300 s in Firth and 30 s in Python. The limits on memory, processes and output are the same in both, and new. The memory limit of 1 GiB is on the data of each process, not on all of them together | Python for the time: it gets twice as much, and Firth a fifth. Not known for the others |
+   | A program that did not start is started again, and then scoring stops. A tool that fails after the start is tried again beside a known good program. If the known good one runs and the tool fails again, the failure counts against the program and scoring goes on. A program killed from outside, for example by a machine out of memory, falls under the same rule | Python: a defect of Firth's own tools can fail a Firth sample |
    | One author writes one program and not the whole set | Firth, through the output limit, which reached only Firth authors when each wrote six programs. Perhaps Python, because feedback on one task no longer helps with another |
-   | An answer passes when every visible and every hidden case passes. October's verdict was the hidden cases alone. A second round without a program leaves the first answer standing, which fails, since only a failed visible case brings a second round | Neither, as far as is known |
+   | An answer passes when every visible and every hidden case passes. October's verdict was the hidden cases alone. A second round without a program leaves the first answer standing, which fails, since only a missing answer or a failed visible case brings a second round | Neither, as far as is known |
    | The prompt gives the task first and shows three to five cases. A Firth author also gets the library's files. The feedback shows every visible case and is cut at 20,000 characters | Firth, through the library, which October's authors did not have. Perhaps Python through the cut, since the checker's text is long |
    | Voids and crashes close a cell of one task and language, not of a whole language (below) | The language that loses more samples, since the comparison still gives a result. In October that was Firth: the only cell that reached the cap was Haiku in Firth |
-   | Every void is ruled on before any hidden case is run (below) | Neither: nobody who rules on a void knows a result |
-   | Four authors work at a time. October's worked one at a time | Not known. The scan of each log for other samples covers what they could see of each other |
+   | Every void is ruled on before any hidden case is run (below) | Neither, as far as is known: the visible results are known by then and the hidden ones are not, and the rules on voids and crashes do not look at either |
+   | Four authors work at a time, unless the probe shows that they see each other. Then they work one at a time, as October's did | Not known. The scan of each log for other samples covers what they could see of each other |
+   | A refusal counts as a caught error only with a witness: an input of the task on which the refused program would have gone wrong. October asked whether the corrected answer behaves differently on a hidden test | Python: Firth is credited with a caught error less often |
+   | Cost in kernel steps is measured only for answers that pass, on hidden cases of at most 8 KiB of input. October measured every case that ran to its end | Neither for the pass rate. Firth in what is said of cost: failed answers and large inputs, where cost is highest, are not measured |
    | The permutation test assigns samples within each task, and the bootstrap draws tasks. October's worked over authors, who each wrote every task | Neither: both tests treat the languages alike |
 
    - **Voids.** A void or crashed sample keeps its number and is replaced by the
@@ -100,6 +102,22 @@ of tasks passed within two rounds, unless it says otherwise. The **ceiling** is
      two tasks are out, the comparison is incomplete and is not a result. As this
      rule can favour a language, the report gives voids, crashes and closed cells
      by language beside the result.
+   - **Who rules.** Voids and crashes follow from the audit, the scan of the
+     context and the log alone, and the analysis derives them again from the kept
+     files and refuses a list that differs. When a sample is ruled on, its visible
+     results are known and its hidden ones are not. What the three do not settle, an
+     injected item that is not on the list, is ruled on by a fresh agent that gets
+     that one item, without the language, the answer or its results. The ruling is
+     committed with its reason.
+   - **API errors.** If the round's answer is complete in the files when the error
+     comes, the round counts as finished and goes on as usual. If not, the whole
+     sample is a crash and is replaced, in the first round and in the second alike,
+     whatever the visible results were. A rate limit or an overload is always an API
+     error. The rule is the same in both languages, and the report gives crashes by
+     language and round.
+   - **Feedback.** Every author whose first answer is missing or fails a visible case
+     gets the feedback round, unless the sample is a crash. The report counts by
+     language the failed first answers that have no second.
    - **Order.** When the last author has handed back, every void is ruled on and
      the list is committed. Then the hidden cases of all kept answers are scored
      once, in one pass.
