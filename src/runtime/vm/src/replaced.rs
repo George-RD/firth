@@ -5,6 +5,27 @@
 //! Everything here is done through that descriptor. Nobody but the file's
 //! owner can then do more with it than the old file let them when it was last
 //! looked at.
+//!
+//! Who can open the new file, from the first look at the old one to the rename,
+//! and what was checked last:
+//!
+//! 1. While the contents are written: whoever makes it, by its mode 600 and an
+//!    empty mask of any list. Nothing else is checked, however long it takes.
+//! 2. `keep_permissions` looks at the old file. If it is as at the first look,
+//!    the old owner has the new one for a moment, with the mode 600.
+//! 3. It looks again, having read the list. Then those whom the old file lets in
+//!    can open the new one: first by the list, then by the mode, then its owner.
+//! 4. The caller looks for the last time, and renames.
+//!
+//! So the contents are complete, and the old file has just been looked at, before
+//! anybody else can open the new one. What happens in the few system calls between
+//! a look and the next one stops the replacement, but whoever opened the new file
+//! in them has it open. What happens after the last look is not seen.
+//! `write-replacement` takes its first look when it has the contents, and
+//! `firth build` takes the last one.
+//!
+//! A file that replaces none is open from the start to those whom the usual mode
+//! lets in, and `rename_new` puts it only where there is no file.
 
 use std::format;
 use std::fs::{File, Metadata, Permissions};
@@ -29,17 +50,41 @@ pub fn keep_permissions(
     was: &Metadata,
     set_ids: bool,
 ) -> Result<Option<String>> {
+    let unknown = (
+        overflow("/proc/sys/kernel/overflowuid"),
+        overflow("/proc/sys/kernel/overflowgid"),
+    );
+    keep_known(new, old, was, set_ids, unknown)
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// What a test lets happen while the old file's list is read.
+    static BEFORE_SECOND_LOOK: core::cell::RefCell<std::boxed::Box<dyn FnMut()>> =
+        core::cell::RefCell::new(std::boxed::Box::new(|| {}));
+}
+
+/// `keep_permissions`, where the system shows the ids `unknown` for an owner and
+/// a group it cannot name.
+fn keep_known(
+    new: &File,
+    old: &Path,
+    was: &Metadata,
+    set_ids: bool,
+    unknown: (Option<u32>, Option<u32>),
+) -> Result<Option<String>> {
+    check_unchanged(old, was)?;
     // A directory can give its new files its own group, whose members the old
     // file did not let in. What could not be kept is seen in the metadata.
     let made = new.metadata()?;
-    let known_group = !unknown(was.gid(), "/proc/sys/kernel/overflowgid");
+    let known_group = unknown.1 != Some(was.gid());
     if known_group && made.gid() != was.gid() {
         let _ = fchown(new, None, Some(was.gid()));
     }
     // Whether the owner can be kept decides the mode. But only a file's owner
     // is sure to be allowed to change its list and its mode, so here the
     // file comes back at once, and goes to the old owner at the end.
-    let known_owner = !unknown(was.uid(), "/proc/sys/kernel/overflowuid");
+    let known_owner = unknown.0 != Some(was.uid());
     let other_owner = made.uid() != was.uid();
     if known_owner && other_owner {
         let _ = fchown(new, Some(was.uid()), None);
@@ -52,6 +97,8 @@ pub fn keep_permissions(
     }
 
     let list = lists::of(old);
+    #[cfg(test)]
+    BEFORE_SECOND_LOOK.with_borrow_mut(|happens| happens());
     check_unchanged(old, was)?;
     let refused = keep_list(list, same_owner && same_group, |list| lists::set(new, list));
     let before = was.mode() & 0o7777;
@@ -107,17 +154,29 @@ fn keep_list<E>(
     }
 }
 
-/// Whether the system shows this id for owners or groups it cannot name, such
-/// as those outside a container's user namespace. A file that is given to it
-/// goes to whoever has the id here, so it counts as one that cannot be kept,
-/// also where it is a real one. `setting` is where Linux keeps it.
-fn unknown(id: u32, setting: &str) -> bool {
+/// The id the system shows for owners or groups it cannot name, such as those
+/// outside a container's user namespace; `setting` is where Linux keeps it. A
+/// file that is given to it goes to whoever has the id here, so it counts as one
+/// that cannot be kept, also where it is a real one.
+fn overflow(setting: &str) -> Option<u32> {
     let shown = std::fs::read_to_string(setting).ok();
-    cfg!(target_os = "linux")
-        && id
-            == shown
-                .and_then(|shown| shown.trim().parse().ok())
-                .unwrap_or(65534)
+    let shown = shown.and_then(|shown| shown.trim().parse().ok());
+    cfg!(target_os = "linux").then(|| shown.unwrap_or(65534))
+}
+
+/// Gives the new file at `from` the name `to`, if nothing has it. An error of
+/// kind `WouldBlock` says that something has. `false` where the system or the
+/// file system cannot do this in one step.
+#[cfg(target_os = "linux")]
+pub fn rename_new(from: &Path, to: &Path) -> Result<bool> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use rustix::io::Errno;
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        Ok(()) => Ok(true),
+        Err(Errno::EXIST) => Err(changed()),
+        Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// An error, of kind `WouldBlock`, unless the file at `path` is the one `was`
@@ -258,8 +317,15 @@ mod lists {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_unchanged, keep_list, keep_permissions, replacement_mode, unknown};
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    #[cfg(target_os = "linux")]
+    use super::overflow;
+    use super::{
+        BEFORE_SECOND_LOOK, check_unchanged, keep_known, keep_list, keep_permissions,
+        replacement_mode,
+    };
+    use std::fs::Metadata;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, chown};
+    use std::path::{Path, PathBuf};
     use std::vec;
 
     #[test]
@@ -324,42 +390,120 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn the_id_for_whom_the_system_cannot_name_is_not_kept() {
+    fn the_id_for_whom_the_system_cannot_name_is_known() {
         let setting = "/proc/sys/kernel/overflowgid";
         let shown = std::fs::read_to_string(setting).expect("the setting");
-        let shown: u32 = shown.trim().parse().expect("a number");
-        assert!(unknown(shown, setting));
-        assert!(!unknown(shown - 1, setting));
-        assert!(unknown(65534, "/proc/sys/kernel/no such setting"));
+        assert_eq!(
+            overflow(setting),
+            Some(shown.trim().parse().expect("a number"))
+        );
+        assert_eq!(overflow("/proc/sys/kernel/no such setting"), Some(65534));
     }
 
-    /// `write-replacement` has no other look at the old file after this one.
-    #[test]
-    fn a_file_that_has_changed_gives_the_new_one_nothing() {
+    /// An old file of this mode and a new one of mode 600, in a directory of
+    /// their own.
+    fn files(name: &str, mode: u32) -> (PathBuf, PathBuf, std::fs::File) {
         let directory =
-            std::env::temp_dir().join(std::format!("firth-vm-replaced-{}", std::process::id()));
+            std::env::temp_dir().join(std::format!("firth-vm-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&directory).expect("test directory");
-        let (old, new) = (directory.join("old"), directory.join("new"));
+        let old = directory.join("old");
         std::fs::write(&old, "old").expect("file");
-        let shared = std::fs::Permissions::from_mode(0o644);
-        std::fs::set_permissions(&old, shared).expect("mode");
-        let was = std::fs::symlink_metadata(&old).expect("file");
-        let made = std::fs::OpenOptions::new()
+        set(&old, mode);
+        let new = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .open(&new)
+            .open(directory.join("new"))
             .expect("file");
-        let private = std::fs::Permissions::from_mode(0o600);
-        std::fs::set_permissions(&old, private).expect("mode");
-        let refused = keep_permissions(&made, &old, &was, true);
-        let mode = made.metadata().expect("file").permissions().mode();
+        (directory, old, new)
+    }
+
+    fn set(path: &Path, mode: u32) {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(path, mode).expect("mode");
+    }
+
+    fn mode(file: &std::fs::File) -> u32 {
+        file.metadata().expect("file").mode() & 0o7777
+    }
+
+    /// The new file has the group and the owner already, but here they stand for
+    /// some that the system cannot name.
+    #[test]
+    fn an_id_for_whom_the_system_cannot_name_is_not_kept() {
+        for (name, before, owner, group, after) in [
+            ("known", 0o664, false, false, 0o664),
+            ("group", 0o664, false, true, 0o644),
+            ("owner", 0o466, true, false, 0o444),
+        ] {
+            let (directory, old, new) = files(name, before);
+            let was = std::fs::symlink_metadata(&old).expect("file");
+            let unknown = (owner.then_some(was.uid()), group.then_some(was.gid()));
+            let kept = keep_known(&new, &old, &was, true, unknown);
+            let after_all = mode(&new);
+            std::fs::remove_dir_all(&directory).expect("test directory");
+            assert_eq!(
+                kept.expect("permissions").is_some(),
+                before != after,
+                "{name}"
+            );
+            assert_eq!(after_all, after, "{name}");
+        }
+    }
+
+    /// The list that was read may be another file's than the mode, so neither
+    /// is given.
+    #[test]
+    fn a_file_that_changes_while_its_list_is_read_gives_the_new_one_nothing() {
+        let (directory, old, new) = files("second-look", 0o644);
+        let was = std::fs::symlink_metadata(&old).expect("file");
+        BEFORE_SECOND_LOOK.set(std::boxed::Box::new(move || set(&old, 0o600)));
+        let refused = keep_permissions(&new, &directory.join("old"), &was, true);
+        BEFORE_SECOND_LOOK.set(std::boxed::Box::new(|| {}));
+        let after = mode(&new);
+        std::fs::remove_dir_all(&directory).expect("test directory");
+        let refused = refused.expect_err("the old file has changed").kind();
+        assert_eq!(refused, std::io::ErrorKind::WouldBlock);
+        assert_eq!(after, 0o600);
+    }
+
+    /// `write-replacement` has no other look at the old file after these. The
+    /// new one, which has its contents, goes to nobody before the first: neither
+    /// to the old group nor to the old owner, for however short a time.
+    #[test]
+    fn a_file_that_has_changed_gives_the_new_one_nothing() {
+        let (directory, old, new) = files("changed", 0o644);
+        // A group this user may give a file to, and another owner if it is root.
+        let made = new.metadata().expect("file");
+        let groups = std::process::Command::new("id").arg("-G").output();
+        let groups = std::string::String::from_utf8(groups.expect("id runs").stdout);
+        let groups = groups.expect("numbers");
+        let other = (groups.split_whitespace())
+            .filter_map(|group| group.parse().ok())
+            .find(|group| *group != made.gid());
+        let (owner, other) = if made.uid() == 0 {
+            (Some(1234), Some(4321))
+        } else {
+            (None, other)
+        };
+        if let Some(other) = other {
+            chown(&old, owner, Some(other)).expect("chown");
+        }
+        let was = std::fs::symlink_metadata(&old).expect("file");
+        set(&old, 0o600);
+        let refused = keep_permissions(&new, &old, &was, true);
+        let after = new.metadata().expect("file");
         std::fs::remove_file(&old).expect("file");
         let gone = check_unchanged(&old, &was);
         std::fs::remove_dir_all(&directory).expect("test directory");
         let kind = |error: std::io::Error| error.kind();
         assert_eq!(refused.map_err(kind), Err(std::io::ErrorKind::WouldBlock));
-        assert_eq!(mode & 0o7777, 0o600);
+        // Nor has it been given and taken back: that would change its time.
+        let state = |file: &Metadata| {
+            let time = (file.ctime(), file.ctime_nsec());
+            (file.mode() & 0o7777, file.uid(), file.gid(), time)
+        };
+        assert_eq!(state(&after), state(&made));
         assert_eq!(gone.map_err(kind), Err(std::io::ErrorKind::WouldBlock));
     }
 }

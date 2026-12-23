@@ -522,3 +522,58 @@ fn a_link_that_leads_nowhere_is_not_a_file_that_has_gone() {
         std::io::ErrorKind::PermissionDenied
     );
 }
+
+/// A file that comes to a name that had none, or comes back to it, is another
+/// old file: it is not replaced by one that lets in more.
+#[cfg(unix)]
+#[test]
+fn a_file_that_appears_during_a_write_keeps_its_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = TestDirectory::new("appears");
+    let path = directory.0.join("f");
+    let private = || {
+        std::fs::write(&path, "private").expect("file");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("mode");
+    };
+    for deleted in [false, true] {
+        let _ = std::fs::remove_file(&path);
+        if deleted {
+            private();
+        }
+        let mut attempts = 0;
+        let written = replace_file_again(&path, &mut |file| {
+            attempts += 1;
+            match (deleted, attempts) {
+                (true, 1) => change("deleted", &path),
+                (true, 2) | (false, 1) => private(),
+                _ => {}
+            }
+            std::io::Write::write_all(file, b"new")
+        });
+        assert!(written.is_ok());
+        assert_eq!(attempts, if deleted { 3 } else { 2 });
+        let mode = std::fs::metadata(&path).expect("file").permissions().mode();
+        assert_eq!(mode & 0o7777, 0o600);
+        assert_eq!(std::fs::read(&path).expect("file"), b"new");
+        assert_eq!(directory.entries(), ["f"]);
+    }
+}
+
+/// Both ways to put a new file at a name, since a file system may lack the first.
+#[test]
+fn a_new_file_never_takes_the_name_of_another() {
+    let directory = TestDirectory::new("rename-new");
+    let (from, to) = (directory.0.join("from"), directory.0.join("to"));
+    for rename in [rename_new, look_and_rename] {
+        std::fs::write(&from, "new").expect("file");
+        rename(&from, &to).expect("nothing has the name");
+        std::fs::write(&from, "newer").expect("file");
+        assert_eq!(
+            rename(&from, &to).expect_err("a file has the name").kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(std::fs::read(&to).expect("file"), b"new");
+        assert_eq!(std::fs::read(&from).expect("file"), b"newer");
+        std::fs::remove_file(&to).expect("file");
+    }
+}

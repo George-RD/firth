@@ -15,15 +15,16 @@ Approved by the coordinating session under the delegation in
 `io.write-file` and `firth build` replace a file by a new one. For nobody to gain
 rights the new file needs the old one's group, owner, access control list and
 mode, and must lose a list that its directory gives it. Rust's standard library
-does all but the lists. The VM had no dependency and forbids `unsafe` code, and
+does all but the lists, and a rename that never replaces a file. The VM had no dependency and forbids `unsafe` code, and
 `target-spec.md` asks it to stay dependency-minimal unless a reviewed need is
 recorded. This is that record.
 
 ## Decision
 
-- The VM uses the crate `rustix`, features `fs` and `std` alone, for four calls:
-  `lgetxattr` on the old file, and `fgetxattr`, `fsetxattr` and `fremovexattr`
-  on the new one, by its descriptor. All are in `src/runtime/vm/src/replaced.rs`.
+- The VM uses the crate `rustix`, features `fs` and `std` alone, for five calls:
+  `lgetxattr` on the old file; `fgetxattr`, `fsetxattr` and `fremovexattr` on
+  the new one, by its descriptor; and `renameat2` with `RENAME_NOREPLACE`, for a
+  new file that must not replace one that has appeared meanwhile. All are in `src/runtime/vm/src/replaced.rs`.
 - It is a dependency on Linux only, and only of a build with `std`. The library
   without `std` still has none.
 - `unsafe_code = "forbid"` stays in the VM's own code. On Linux on x86-64 the
@@ -39,7 +40,6 @@ recorded. This is that record.
   filled cargo cache. Before, it needed neither.
 - Code by others, with `unsafe` in it, is part of the trusted VM. An update of
   `Cargo.lock` is a change to the trusted base and is reviewed as one.
-
 - `firth build` narrowed a program to its owner where `ls` was not GNU's, macOS
   among such systems. It now keeps the mode there, and sees no list, so somebody
   whom only a list of macOS, NFSv4 or SMB kept out can gain. `io.write-file` did
@@ -51,7 +51,7 @@ recorded. This is that record.
   that the caller's `PATH` names, with the rights of the Firth program; one that
   hangs stops the write; it costs 1.7 ms a write; and it can only say that there
   is a list, not keep it. A 644 file became 600 wherever `ls` was not GNU's.
-- **`unsafe` code of our own** for the four calls. No dependency, but the VM's
+- **`unsafe` code of our own** for the five calls. No dependency, but the VM's
   code would no longer be free of `unsafe` by the compiler's word, for calls
   that a widely used crate already wraps.
 - **Always narrow** a replaced file to its owner. No calls at all, but each

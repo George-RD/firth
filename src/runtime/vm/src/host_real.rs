@@ -353,7 +353,8 @@ fn write_and_rename(
     #[cfg(unix)]
     let maker = std::os::unix::fs::MetadataExt::uid(&file.metadata()?);
     // The contents come first. Whoever could open the file before them would
-    // read all that is written after the old file was closed to them.
+    // read all that is written after the old file was closed to them. Who can
+    // open it at which moment is written down in `replaced`.
     let written = fill(&mut file)
         .and_then(|()| old.map_or(Ok(()), |old| keep_mode(&file, target, old)))
         .and_then(|()| {
@@ -361,7 +362,10 @@ fn write_and_rename(
             BEFORE_LAST_LOOK.with_borrow_mut(|happens| happens());
             old.map_or(Ok(()), |old| unchanged(target, old))
         })
-        .and_then(|()| std::fs::rename(&temporary, target));
+        .and_then(|()| match old {
+            Some(_) => std::fs::rename(&temporary, target),
+            None => rename_new(&temporary, target),
+        });
     if written.is_err() {
         // In a directory with the sticky bit only its owner may remove it.
         #[cfg(unix)]
@@ -370,6 +374,25 @@ fn write_and_rename(
         let _ = std::fs::remove_file(&temporary);
     }
     written
+}
+
+/// Gives the new file at `from` the name `to`, or says that it has changed if
+/// something has that name by now: it may let in fewer than the new file does.
+fn rename_new(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if replaced::rename_new(from, to)? {
+        return Ok(());
+    }
+    look_and_rename(from, to)
+}
+
+/// `rename_new` in two steps: what gets the name between them is replaced.
+fn look_and_rename(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(to) {
+        Ok(_) => Err(std::io::ErrorKind::WouldBlock.into()),
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        Err(_) => std::fs::rename(from, to),
+    }
 }
 
 #[cfg(test)]
