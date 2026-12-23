@@ -450,7 +450,8 @@ def sandbox_command(dir: Path, command: list[str], keep: tuple[str, ...] = (),
             bind(src, at)
     for u in unshown:
         lines.append(f"mount -o remount,bind,ro {new}{u} {new}{u}")
-    lines += [f"mount -t tmpfs -o ro,mode=755 tmpfs {q(new + h)}" for h in hide]
+    # A directory that the sandbox does not show at all needs no hiding.
+    lines += [f"[ ! -d {q(new + h)} ] || mount -t tmpfs -o ro,mode=755 tmpfs {q(new + h)}" for h in hide]
     scratch = "mode=1777" + (f",{scratch}" if scratch else "")
     for f in ETC_MOUNTS:
         if os.path.isfile(f) and not os.path.islink(f):
