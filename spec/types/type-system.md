@@ -358,6 +358,40 @@ usage: `linear` for `World` and `many` for data. `Int^linear`, and `World`
 declared `many`, are refused. Where the word called needs `T` to be `many`, itself or through a word it hands `T` to,
 `World` is refused.
 
+What a type holds is data, so an argument of a type constructor is never
+`World`. A variable `T` of the calling word is therefore recorded as having to
+be data when a call in its body has `T` as an argument of a type: in the
+effect of the word or primitive called (`Seq T`, `Option T`) or in what the
+call chooses for a variable of it. A call that has `World` for such a `T`,
+directly or through other words, is refused at the call
+(`firth.type.non-data-type-argument`), with the place that needs it. This one
+rule serves the operations of declared types and every primitive with a type
+parameter.
+
+A primitive may have a type parameter, which always stands for data. A call of
+one instantiates it as a call of a generic word does, and the types its values
+have choose the parameter:
+
+| Primitive | Stack effect | Fault |
+| --- | --- | --- |
+| `prim =` | `T T -- Bool` | never |
+| `prim seq.empty` | `-- Seq T` | never |
+| `prim seq.len` | `Seq T -- Int` | never |
+| `prim seq.at` | `Seq T Int -- T` | the index is negative or not below the length |
+| `prim seq.push` | `Seq T T -- Seq T` | never |
+| `prim seq.set` | `Seq T Int T -- Seq T` | as `seq.at` |
+| `prim seq.slice` | `Seq T Int Int -- Seq T` | unless `0 <= start <= end <= length` |
+| `prim seq.concat` | `Seq T Seq T -- Seq T` | never |
+
+`prim =` compares two values of one type by what they hold: two sequences by
+their length and elements, two records by their fields, two variants by their
+case and payload. Nothing around the call of `prim seq.empty` need name a type,
+and then it is refused (`firth.type.undetermined-type-argument`). The kernel has
+one primitive for each type (`dec.generic-sequences`), and the elaborator names
+it once the parameter is known: `prim seq.at` on a `Seq Text` is `seq.at[Text]`.
+`prim seq-int.at` and the like, `prim seq-bool.at` and the like, and `prim
+text.eq` are the same primitives at one type.
+
 After every file of a program is checked, each choice of types and usages that
 the words without variables reach becomes a dictionary word, named as in
 `apply[Int,Bool,^many]`, whose type quantifies rows only. Every word that names
@@ -366,6 +400,55 @@ primitives may differ, and is checked again by the rules above. On a path by whi
 itself, each type passed on must be a variable of the caller or have none, so
 the number of instances is finite. Whether a word is accepted does not depend
 on the words that call it.
+
+### 3.4 Declared types
+
+A `record` or `variant` (`spec/surface/syntax.md` section 2.2) declares a type
+constructor `N` with as many arguments as it has parameters. `N` applied to
+data is data, and is `many`. Two applications unify when their constructors are
+the same declaration and their arguments unify: `Option Int` and `Option Text`
+are different types, and so are two records with the same fields.
+
+Its operations are words with the effects given there, bound over the
+declaration's parameters, and a call instantiates them as section 3.3 says. No
+field holds a `World`, so a type argument may not be one either.
+
+Two rules keep the types of a program finite and useful, checked at the
+declaration. A type may contain itself, but in its own declaration, directly or
+through other types, each of its arguments is a type parameter alone or a type
+with none (`firth.type.non-regular-recursive-type`). And a finite value of the
+type exists, where a sequence may be empty
+(`firth.type.uninhabited-type`). Whether one does is decided for each
+declaration and each choice of which of its parameters have a value, as a least
+fixpoint, and so does not depend on how many instances the type leads to.
+
+A type of data has at most 1024 parts, itself and each argument counted each
+time it is held, and arguments at most 32 deep. A part whose name has more than
+60 bytes counts once for each 60 begun, so that the name of an instance stays
+within the kernel's 65,536 bytes (`dec.declared-data`). A call that would make a larger
+one is refused (`firth.type.type-size`), inside a quotation too, and so are a
+stack effect and a declaration that name one. A generic word is refused itself
+when a type in it is too large whatever its variables stand for. When it is so
+only at the types of a call, the call is refused, and the report names the word
+and the operation that make the type.
+
+(MATCH) `V T₁ … Tₘ match { … }`, for a variant with cases `c₀ … cₙ`:
+
+```text
+body of cₖ : ρ Pₖ -> Σ   for every k, where Pₖ is the payload of cₖ or nothing
+-----------------------------------------------------------------------------
+V match { … } : ρ (V T₁ … Tₘ) -> Σ
+```
+
+The rule is derived. A match is written with the kernel's `if`, and the
+programs of the arms are its branches, so (IF) is what checks them, `many`
+branches included. An error at one of these `if`s is reported as an error of
+the arm the author wrote (`spec/surface/syntax.md` section 4.1).
+
+After the instances of section 3.3, each application the program reaches
+becomes a closed declaration (`dec.declared-data`), each operation becomes the
+kernel's primitives for that declaration, and every word that uses one is
+checked again, with the primitives' types read from the declarations alone.
 
 ## 4. Refinement checking and compatibility
 
@@ -409,9 +492,9 @@ effectful observational replacement is admitted.
 
 Type diagnostics use the versioned agent envelope and the source span of the
 operation that first makes the obligation impossible. The core operation names
-below preserve the existing elaborator and test contract. Surface parsing,
-name-resolution, and signature-provenance diagnostics are delegated to their
-own contracts.
+below preserve the existing elaborator and test contract. Surface parsing, the
+declaration of types, which arms a match has, name-resolution, and
+signature-provenance diagnostics are delegated to their own contracts.
 
 | Code | Condition |
 | --- | --- |
@@ -431,13 +514,21 @@ own contracts.
 | `firth.type.undetermined-type-argument` | nothing at a call says what a type variable of the word called, or of a primitive, is |
 | `firth.type.conflicting-type-argument` | two inputs of a call need different types for one type variable |
 | `firth.type.quotation-type-argument` | a call would have a quotation's type for a type variable |
-| `firth.type.non-data-type-argument` | a call would have for a type variable a type that makes one of the callee's no type, as `Text` in `Seq T` |
+| `firth.type.non-data-type-argument` | a call would have for a type variable a type that makes one of the callee's no type, as `World` in `Seq T`, or `World` where the callee, itself or through another word, holds the value in a type |
 | `firth.linearity.type-argument-usage` | a call would have a type for a type variable with a usage that is not its own, as `Int^linear` or a `World` that is not `linear` |
 | `firth.linearity.type-argument-copied` | a call has `World` for a type variable of a word that copies or drops the value, itself or through another word |
 | `firth.type.polymorphic-recursion` | a generic word reaches itself again at a type that grows |
 | `firth.type.instance-limit` | a program needs more than 4096 instances |
 | `firth.internal.instance-recheck` | an instance, or a word that calls one, was refused although the word in the source was accepted: a defect of the elaborator |
 | `firth.type.branch-mismatch` | `if` branch effects differ |
+| `firth.type.match-not-variant` | the value a match is on is not of its variant, or is linear, or there is none |
+| `firth.type.match-arm-mismatch` | the arms of a match leave different stacks |
+| `firth.type.match-arm-input` | an operation of an arm needs a value where the stack has none at all, or arms in a quotation take different values |
+| `firth.linearity.match-arm-capture` | an arm uses a linear local from around the match |
+| `firth.linearity.match-arm-usage` | one arm copies or drops a linear value on the stack that another uses once |
+| `firth.type.composite-usage` | a usage is written on a declared type or a sequence of one |
+| `firth.type.match-nesting` | quotations around and inside a match nest deeper than a word may have them |
+| `firth.type.type-size` | a type of data has more than 1024 parts or arguments more than 32 deep |
 | `firth.type.stack-underflow` | an atom lacks a required stack entry |
 | `firth.type.unknown-literal` | a literal has no declaration in `Γ` |
 | `firth.type.unknown-type` | a stack effect names a type that is not a declared sort a program can make a value of (`dec.source-type-names`) |

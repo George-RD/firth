@@ -1,0 +1,42 @@
+\ A sheet is a sequence of parts, and a part can hold a sequence.
+import "generic-seqs.firth";
+
+variant Part { title:Text row:Seq Int rule }
+
+: sample (forall ρ; ρ -- ρ parts:Seq Part)
+  prim seq.empty
+  "cost" Part.title prim seq.push
+  { 3 4 } Part.row prim seq.push
+  Part.rule prim seq.push
+  { 5 } Part.row prim seq.push;
+
+: width (forall ρ; ρ p:Part -- ρ n:Int)
+  Part match { title [ prim text.len ] row [ prim seq.len ] rule [ 0 ] };
+
+: widths (forall ρ; ρ parts:Seq Part -- ρ ns:Seq Int) [ width ] map;
+
+: sum-of (forall ρ; ρ parts:Seq Part -- ρ n:Int)
+  0 [ Part match { title [ drop ] row { xs } [ xs swap [ prim + ] fold ] rule [ ] } ] fold;
+
+\ Puts n at the end of the row at place i, and leaves any other part alone.
+: extend (forall ρ; ρ parts:Seq Part i:Int n:Int -- ρ parts:Seq Part)
+  locals { parts i n } {
+    parts i
+    parts i prim seq.at Part match {
+      rule [ Part.rule ]
+      title [ Part.title ]
+      row { xs } [ xs n prim seq.push Part.row ]
+    }
+    prim seq.set
+  };
+
+: rows (forall ρ; ρ parts:Seq Part -- ρ n:Int) [ Part.is-row ] filter prim seq.len;
+
+: sample-sum (forall ρ; ρ -- ρ n:Int) sample sum-of;
+
+: extended (forall ρ; ρ i:Int n:Int -- ρ ns:Seq Int sum:Int)
+  locals { i n } {
+    sample i n extend locals { parts } { parts widths parts sum-of }
+  };
+
+: sample-rows (forall ρ; ρ -- ρ n:Int) sample rows;

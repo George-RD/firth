@@ -9,6 +9,53 @@ created: 2026-12-15
 A program declares records and variants and takes them apart with `match`
 (`dec.real-software-direction` section 2, work order line 9; roadmap R1).
 
+## State
+
+A program declares records and variants, takes them apart with `match`, and
+holds them in sequences, and it runs on the VM, the Lean target semantics and
+the reference interpreter. `dec.data-and-match-syntax` has the syntax, and adds
+the operation `V.is-c`. `src/elaborator/FirthDataTest.lean` has a planted case
+for each refusal, and `examples/programs/` the examples below with expected
+results written by hand: `orders.firth`, `sheet.firth`, `expression.firth`,
+`trees.firth`, `options.firth`, `results.firth` and `data-quotations.firth`.
+
+The elaborator names the kernel's primitives (`dec.declared-data`,
+`dec.generic-sequences`) and gives the declarations of all files in `types`. A
+sequence holds any type of data, and `prim =` and the `prim seq.*` primitives
+work at every one (`spec/types/type-system.md` section 3.3).
+
+What is left:
+
+- `tools/loop/firth_run.py` neither reads nor prints a value of a declared type
+  (`todo.first-class-data`). The `firth` command does both.
+- A sequence of anything but integers or Booleans has no literal
+  (`todo.sequence-literals`), and a nested update names the record twice
+  (`todo.nested-record-update`).
+- The type of a quotation has no bound on its size
+  (`todo.quotation-type-size`).
+- The points below.
+
+Checking a file takes time quadratic in the number of declarations that lead to
+each other: a chain of 1000 records takes about a second and one of 3000 about
+25 s. `leadingTo` walks the declarations again for each type, `inhabitedTypes`
+settles one type a round when they are written in that order, and
+`reachableTypes` walks all a type holds again for each word that names a new
+one. Finding the strongly connected components once would do for the first
+two.
+
+Reports that could still say more:
+
+- A match inside a quotation whose arms use a linear local is reported at the
+  `call` that runs the quotation, as a copy or drop of a linear value, and not
+  as `firth.linearity.match-arm-capture`, which the same match gets outside one.
+  A plain `if` has the same limit:
+  `[ locals { w v } { v Vt match { a [ w ] b [ w ] } } ] call`.
+- `t:Pair(Int Int)` in a stack effect asks for a `)`, and `Option::some` in a
+  body gets the general hint about words.
+- A wrong number of type arguments is `firth.type.wrong-type-arity` in a
+  declaration and `firth.type.unknown-type` in a stack effect; both give the
+  number.
+
 ## Acceptance criteria
 
 - `record` and `variant` declarations with the syntax, naming rules and

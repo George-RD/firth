@@ -167,11 +167,11 @@ private def runRefusalTests : IO Unit := do
         "firth.linearity.type-argument-usage", "i"),
       (": i (forall ρ T; ρ a:T -- ρ a:T) ;\n: m (forall ρ; ρ w:World -- ρ w:World) i ;",
         "firth.linearity.type-argument-usage", "i"),
-      -- `T` is `Text`, which makes `Seq Text`.
-      (": n (forall ρ T; ρ a:T f:[ s:Seq T -- ] -- ρ) drop drop ;\n: m (forall ρ; ρ -- ρ) \"a\" [ drop ] n ;",
+      -- `T` is `World`, which makes `Seq World`.
+      (": n (forall ρ T; ρ a:T f:[ s:Seq T -- ] -- ρ a:T) drop ;\n: m (forall ρ; ρ w:World^linear -- ρ w:World^linear) [ drop ] n ;",
         "firth.type.non-data-type-argument", "n"),
       -- The same, one generic word further in: at the call outside both.
-      (": n (forall ρ T; ρ a:T f:[ s:Seq T -- ] -- ρ) drop drop ;\n: o (forall ρ T; ρ a:T -- ρ) [ drop ] n ;\n: m (forall ρ; ρ -- ρ) \"a\" o ;",
+      (": n (forall ρ T; ρ a:T f:[ s:Seq T -- ] -- ρ a:T) drop ;\n: o (forall ρ T; ρ a:T -- ρ a:T) [ drop ] n ;\n: m (forall ρ; ρ w:World^linear -- ρ w:World^linear) o ;",
         "firth.type.non-data-type-argument", "o"),
       -- `T` is itself a `Seq World`, which has no canonical name either: it is
       -- refused as no data type, not as an instance that could not be named.
@@ -319,6 +319,18 @@ private def runRecheckTests : IO Unit := do
   expectEq (accepts (written.program.zip word.program |>.map fun (new, old) => { new with children := old.children }))
     false "a quotation's two forms at odds"
 
+/-- In the comparison with the source, a primitive may become a key of its own
+family and no other. -/
+private def runPrimitiveNameTests : IO Unit := do
+  let written : KernelProgram := [located emptySpan (.prim (.named "="))]
+  let keyed (key : PrimKey) : KernelProgram := [located emptySpan (.prim key)]
+  expectEq (onlyNamed written (keyed (.eq .text))) true "the equality of texts"
+  expectEq (onlyNamed written (keyed (.cmp .lt))) false "another primitive"
+  expectEq (onlyNamed written (keyed (.seq .push .text))) false "another family"
+  let push : KernelProgram := [located emptySpan (.prim (.named "seq.push"))]
+  expectEq (onlyNamed push (keyed (.seq .push .text))) true "a push of texts"
+  expectEq (onlyNamed push (keyed (.seq .at .text))) false "another operation on sequences"
+
 /-- `monomorphise` itself refuses what it would write, on files whose words
 were tampered with after they were checked. Without its checks, each of these
 is accepted. -/
@@ -361,6 +373,7 @@ private def runTamperedTests : IO Unit := do
   expectEq (onlyNamed word.program (named.map fun (item : LocatedKernel) => match item.atom with
     | .quotation _ => { item with atom := .quotation .empty }
     | _ => item)) false "a quotation emptied"
+  runPrimitiveNameTests
 
 /-! ## A primitive with a type parameter -/
 
@@ -379,11 +392,14 @@ private def runPrimitiveTests : IO Unit := do
     | "seq.at[Int]" => some (at_ int)
     | "seq.at[Bool]" => some (at_ boolean)
     | "seq.empty" => some { empty (.var "T") with typeVariables := ["T"] }
+    | "seq.one" => some { rowVariables := ["ρ"], typeVariables := ["T"], input := .snoc (.row (.rigid "ρ")) (.var "T")
+                          output := .snoc (.row (.rigid "ρ")) (seq (.var "T")) }
     | "seq.empty[Int]" => some (empty int)
     | name => typing.primitive name }
   let erasure : EffectEnv := { Elaborate.gammaErasure with primitive := fun
     | "seq.at" => some { input := [.many, .many], output := [.many], rowPreserving := true }
     | "seq.empty" => some { input := [], output := [.many], rowPreserving := true }
+    | "seq.one" => some { input := [.many], output := [.many], rowPreserving := true }
     | name => Elaborate.gammaErasure.primitive name }
   let primitives (program : KernelProgram) := program.filterMap fun item => match item.atom with
     | .prim key => some key.render
@@ -412,7 +428,13 @@ private def runPrimitiveTests : IO Unit := do
   | .error [report] =>
       expectEq report
         ("main.firth", "firth.type.undetermined-type-argument", "prim seq.empty") "an element type nothing says"
-  | _ => fail "a sequence of unknown elements was accepted"
+  | result => fail s!"an element type nothing says was accepted: {repr (result.toOption.map (·.length))}"
+  -- What a primitive holds is data, as what a declared type holds is.
+  match built (main? (": lose (forall ρ T; ρ x:T -- ρ) prim seq.one drop ;\n: via (forall ρ U; ρ x:U -- ρ) lose ;\n" ++
+      ": m (forall ρ; ρ w:World^linear -- ρ) via ;")) env erasure with
+  | .error [report] =>
+      expectEq report ("main.firth", "firth.type.non-data-type-argument", "via") "the world in a sequence"
+  | result => fail s!"the world in a sequence: {repr (result.toOption.map (·.length))}"
 
 /-! ## Running -/
 

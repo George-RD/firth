@@ -194,9 +194,12 @@ private def stackUsages : Firth.Interpreter.StackType → List Usage
       erasureUsage usage :: stackUsages rest
 
 /-- The kernel primitive a surface primitive names, as `standardGamma` defines
-it. `surfacePrimitives` is the one table all hosts read. -/
+it, or a family's at the marker that stands for its type parameter.
+`surfacePrimitives` is the one table all hosts read, and `genericPrimitives`
+adds the families. -/
 private def kernelSpec (name : String) : Option Firth.Interpreter.PrimitiveSpec :=
-  (Firth.Interpreter.standardGamma []).primitive (.ofSurface name)
+  if genericPrimitives.any (·.1 == name) then genericSpec? name
+  else (Firth.Interpreter.standardGamma []).primitive (.ofSurface name)
 
 /-- The row a kernel stack type sits on. -/
 private def stackRow : Firth.Interpreter.StackType → String
@@ -221,7 +224,8 @@ gives, which the tests check are exactly the `sourceTypes`. -/
 def gammaTyping : Env :=
   { typeInfo := some sourceTypeTable
     literal := defaultLiteralType
-    primitive := fun name => (kernelSpec name).map specScheme }
+    primitive := fun name => if genericPrimitives.any (·.1 == name) then genericScheme? name
+      else (kernelSpec name).map specScheme }
 
 /-- `gammaTyping` for a kernel program, which may also name a key no source
 name stands for, by its spelling (`seq.at[Text]`). The compiler rechecks
@@ -246,29 +250,67 @@ private theorem surface_primitives_specified :
       ((Firth.Interpreter.standardGamma []).primitive entry.2).isSome = true := by
   decide
 
+/-- So has every family, at the marker. -/
+private theorem generic_primitives_specified :
+    ∀ entry ∈ genericPrimitives, (genericSpec? entry.1).isSome = true := by
+  decide
+
+private theorem generic_isSome {name : String} (h : genericPrimitives.any (·.1 == name) = true) :
+    (genericSpec? name).isSome = true := by
+  obtain ⟨entry, member, same⟩ := List.any_eq_true.mp h
+  exact eq_of_beq same ▸ generic_primitives_specified entry member
+
 private theorem kernelSpec_isSome (name : String) :
-    (kernelSpec name).isSome =
-      (Firth.Interpreter.surfacePrimitives.map (·.1)).contains name := by
-  rw [← find?_key_isSome]
-  unfold kernelSpec Firth.Interpreter.PrimKey.ofSurface
-  cases found : Firth.Interpreter.surfacePrimitives.find? (·.1 == name) with
-  | none => rfl
-  | some entry =>
-      simpa using surface_primitives_specified entry (List.mem_of_find?_eq_some found)
+    (kernelSpec name).isSome = languagePrimitives.contains name := by
+  unfold kernelSpec languagePrimitives
+  rw [List.contains_append]
+  split
+  · rename_i family
+    rw [generic_isSome family]
+    obtain ⟨entry, member, same⟩ := List.any_eq_true.mp family
+    symm
+    rw [Bool.or_eq_true]
+    by_cases listed : (Firth.Interpreter.surfacePrimitives.map (·.1)).contains name = true
+    · exact .inl listed
+    · refine .inr (List.contains_iff_mem.mpr (List.mem_filter.mpr ⟨List.mem_map.mpr ⟨entry, member, eq_of_beq same⟩, ?_⟩))
+      simpa using listed
+  · rename_i family
+    have absent : ((genericPrimitives.map (·.1)).filter
+        fun name => !(Firth.Interpreter.surfacePrimitives.map (·.1)).contains name).contains name = false := by
+      rw [Bool.eq_false_iff]
+      intro h
+      obtain ⟨entry, member, same⟩ := List.mem_map.mp (List.mem_filter.mp (List.contains_iff_mem.mp h)).1
+      exact family (List.any_eq_true.mpr ⟨entry, member, beq_iff_eq.mpr same⟩)
+    rw [absent, Bool.or_false, ← find?_key_isSome]
+    unfold Firth.Interpreter.PrimKey.ofSurface
+    cases found : Firth.Interpreter.surfacePrimitives.find? (·.1 == name) with
+    | none => rfl
+    | some entry =>
+        simpa using surface_primitives_specified entry (List.mem_of_find?_eq_some found)
 
 /-- `gammaTyping` gives a signature to exactly the `languagePrimitives`, the
 list checker hints print, for every name. A primitive special-cased in
-`gammaTyping` instead of added to `surfacePrimitives` breaks this theorem. -/
+`gammaTyping` instead of added to `surfacePrimitives` or `genericPrimitives`
+breaks this theorem. -/
 theorem gammaTyping_primitive_isSome (name : String) :
     (gammaTyping.primitive name).isSome = languagePrimitives.contains name := by
-  rw [languagePrimitives, ← kernelSpec_isSome]
-  exact Option.isSome_map
+  rw [← kernelSpec_isSome]
+  unfold gammaTyping kernelSpec
+  dsimp only
+  split
+  · exact Option.isSome_map
+  · exact Option.isSome_map
 
 /-- The same for `gammaErasure`. -/
 theorem gammaErasure_primitive_isSome (name : String) :
     (gammaErasure.primitive name).isSome = languagePrimitives.contains name := by
-  rw [languagePrimitives, ← kernelSpec_isSome]
+  rw [← kernelSpec_isSome]
   exact Option.isSome_map
+
+/- Each family has a signature in both, though `Γ` has no key of its name:
+`PrimKey.ofSurface` gives a name without a type. -/
+#guard ["=", "seq.empty", "seq.len", "seq.at", "seq.set", "seq.push", "seq.slice", "seq.concat"].all fun name =>
+  ((gammaTyping.primitive name).any (!·.typeVariables.isEmpty)) && (gammaErasure.primitive name).isSome
 
 private def quote (value : String) : String := (Json.str value).compress
 
@@ -409,7 +451,8 @@ carries `word`, `code`, `source_path` (the word's own file) and `range`.
 A generic word is not in `checked_words`: its instances are, under names such
 as `map[Int,Bool]`. When the program has generic words, `generic_words` lists
 them, each with its file and its instances' names, and their warnings are in
-`warnings`. -/
+`warnings`. `types` has the declarations of the types the program reaches,
+one for each choice of arguments, and is left out when there are none. -/
 def successJson (request : Request) (programs : List (Source × CheckedProgram)) :
     Except String String := do
   let mut checked : List String := []
@@ -434,10 +477,13 @@ def successJson (request : Request) (programs : List (Source × CheckedProgram))
     obj [("source_path", quote source.path),
          ("source_sha256", quote (Firth.Compiler.Digest.hexOfString source.text)),
          ("words", arr (program.words.map (quote ·.name)))]
+  let types := programs.flatMap (·.2.instances)
   pure (obj ([("request_id", quote request.requestId), ("status", quote "success"),
              ("checked_words", arr checked), ("erased_word_types", arr erased),
              ("kernel_programs", arr kernels), ("warnings", arr warnings),
              ("sources", arr sources)] ++
+    -- As the compile and reference requests take them (`dec.declared-data`).
+    (Firth.Agent.typesMember types).map (fun (name, value) => (name, value.compress)) ++
     if generic.isEmpty then [] else [("generic_words", arr (generic.map fun (source, word, instances) =>
       obj [("word", quote word.name), ("source_path", quote source.path),
            ("instances", arr (instances.map quote))]))]))

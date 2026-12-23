@@ -154,6 +154,33 @@ private def libraryNames : IO Unit := do
         if !(output.contains "firth.name.not-exported" && output.contains hint) || output.contains "Add the word" then
           fail s!"adapter: hint for an unexported word of {file.path}: {output}"
     | .error error => fail s!"adapter: {error}"
+  -- A type the library exports is used like any other, and so is a word's result
+  -- of a type that comes with it.
+  let option := src "std:option.firth" ("export Option wrap hold;\nvariant Option T { some:T none }\nrecord Held { x:Int }\n" ++
+    ": wrap (forall ρ T; ρ x:T -- ρ o:Option T) Option.some;\n: hold (forall ρ; ρ x:Int -- ρ h:Held) Held.pack;")
+  let chosen := src "std:chosen.firth" ("import \"option.firth\"; export choose;\n" ++
+    ": choose (forall ρ; ρ -- ρ o:Option Int) 7 Option.some;")
+  accept "types of the library"
+    (src "main.firth" ("import \"std:option.firth\"; import \"std:chosen.firth\";\n" ++
+      ": main (forall ρ; ρ -- ρ r:Int) 1 hold drop choose Option match { some [ ] none [ 0 wrap drop 2 ] };"))
+    [option, chosen]
+    [("std:option.firth", ["wrap", "hold"]), ("std:chosen.firth", ["choose"]), ("main.firth", ["main"])]
+  -- One it does not export, by each way to name it, is not to be exported by
+  -- the author of the program: what the file exports is named, types included.
+  let importing (path body : String) := src "main.firth" s!"import \"{path}\";\n{body}"
+  let ofOption := "Use one it exports (`Option`, `wrap`, `hold`), or declare the type"
+  for (root, hint) in [
+      (importing "std:option.firth" ": main (forall ρ; ρ -- ρ) 1 Held.pack drop;", ofOption),
+      (importing "std:option.firth" ": main (forall ρ; ρ h:Held -- ρ) drop;", ofOption),
+      (importing "std:option.firth" "record Mine { h:Held }\n: main (forall ρ; ρ -- ρ) ;", ofOption),
+      (importing "std:option.firth" "export Held;\n: main (forall ρ; ρ -- ρ) ;", ofOption),
+      (importing "std:chosen.firth" ": main (forall ρ; ρ -- ρ) 1 Option.some drop;",
+        "Import `std:option.firth` here, if it exports the type, or use one `std:chosen.firth` exports (`choose`), or declare")] do
+    match Firth.Agent.Elaborate.runRequest (elaborateRequest root [option, chosen]) with
+    | .ok output =>
+        if !(output.contains "firth.name.not-exported" && output.contains hint) || output.contains "rite `export" then
+          fail s!"adapter: hint for an unexported type of the library in {root.text}: {output}"
+    | .error error => fail s!"adapter: {error}"
   let withLibrary (library : String) (root : Source) := (elaborateRequest root []).replace "\"files\":[]" ("\"library\":" ++ library)
   let wrongName := src "main.firth" "import \"std:decmal.firth\"; : main ( -- ) ;"
   match Firth.Agent.Elaborate.runRequest

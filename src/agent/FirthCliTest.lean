@@ -126,7 +126,7 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
       " 1 | : main (forall ρ; ρ -- ρ n:Int^many) missing-word ;",
       "   |                                      ^^^^^^^^^^^^",
       "  word: main",
-      "  hint: Define it (definitions may appear in any order), fix the spelling, or bind it as a local with `locals { name } { ... }`. Primitives are written with `prim`: `prim +`, `prim -`, `prim *`, `prim <`, `prim =`, `prim <=`, `prim >`, `prim >=`, `prim div`, `prim mod`, `prim and`, `prim or`, `prim not`, `prim seq-int.empty`, `prim seq-int.len`, `prim seq-int.at`, `prim seq-int.push`, `prim seq-int.set`, `prim seq-bool.empty`, `prim seq-bool.len`, `prim seq-bool.at`, `prim seq-bool.push`, `prim seq-bool.set`, `prim text.len`, `prim text.at`, `prim text.slice`, `prim text.concat`, `prim text.eq`, `prim text.lt`, `prim text.to-bytes`, `prim text.from-bytes`, `prim io.read-line`, `prim io.read-all`, `prim io.write-out`, `prim io.write-err`, `prim io.arg-count`, `prim io.arg`, `prim io.read-file`, `prim io.write-file`. A definition looks like `: name (forall ρ; ρ n:Int^many -- ρ r:Int^many) body;`.",
+      "  hint: Define it (definitions may appear in any order), fix the spelling, or bind it as a local with `locals { name } { ... }`. Primitives are written with `prim`: `prim +`, `prim -`, `prim *`, `prim <`, `prim =`, `prim <=`, `prim >`, `prim >=`, `prim div`, `prim mod`, `prim and`, `prim or`, `prim not`, `prim seq-int.empty`, `prim seq-int.len`, `prim seq-int.at`, `prim seq-int.push`, `prim seq-int.set`, `prim seq-bool.empty`, `prim seq-bool.len`, `prim seq-bool.at`, `prim seq-bool.push`, `prim seq-bool.set`, `prim text.len`, `prim text.at`, `prim text.slice`, `prim text.concat`, `prim text.eq`, `prim text.lt`, `prim text.to-bytes`, `prim text.from-bytes`, `prim io.read-line`, `prim io.read-all`, `prim io.write-out`, `prim io.write-err`, `prim io.arg-count`, `prim io.arg`, `prim io.read-file`, `prim io.write-file`, `prim seq.empty`, `prim seq.len`, `prim seq.at`, `prim seq.set`, `prim seq.push`, `prim seq.slice`, `prim seq.concat`. A definition looks like `: name (forall ρ; ρ n:Int^many -- ρ r:Int^many) body;`.",
       "  code: firth.name.unresolved",
       "",
       "src/agent/cli-fixtures/name-error.firth: refused (1 error)"]))
@@ -217,6 +217,10 @@ private def generics (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "check a library of generic words alone" ["check", dir ++ "words.firth"] 0
     (stdout := some (dir ++ "words.firth: ok (3 generic words checked, 0 warnings)\n"))
   -- `both` is used at `Bool` and `keep` at `Int`; `helper` is not used.
+  let _ ← expectRun counter "check a library of types alone" ["check", dir ++ "types.firth"] 0
+    (stdout := some (dir ++ "types.firth: ok (types checked, no words, 0 warnings)\n"))
+  let _ ← expectRun counter "an unknown entry of a library of types" ["run", dir ++ "types.firth", "--entry", "nope"] 64
+    (stdout := some "") (stderr := some "firth: unknown entry word `nope`; the program declares types and no words\nRun `firth help` for usage.\n")
   let _ ← expectRun counter "an unknown entry of a library of generic words" ["run", dir ++ "words.firth", "--entry", "nope"] 64
     (stdout := some "") (stderr := some "firth: unknown entry word `nope`; every word the program defines is generic, and one is compiled only where another word calls it\nRun `firth help` for usage.\n")
   let _ ← expectRun counter "check a program that imports generic words" ["check", dir ++ "main.firth"] 0

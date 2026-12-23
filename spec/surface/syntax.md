@@ -50,8 +50,10 @@ whose value is the whole sequence, of type `Seq Int` or `Seq Bool`. Its
 elements must all be integers or all Booleans (`firth.syntax.mixed-sequence`),
 and each must be a literal token, not an item to run
 (`firth.syntax.invalid-sequence-element`). `{ }` is refused
-(`firth.syntax.empty-sequence`) because it has no element type; the empty
-sequences are `prim seq-int.empty` and `prim seq-bool.empty`. Elements may be
+(`firth.syntax.empty-sequence`) because it has no element type; an empty
+sequence is `prim seq.empty`, whose type comes from the values around it. A
+sequence of any other type of data is made from that one with `prim seq.push`
+(`todo.sequence-literals`). Elements may be
 negative, as integer literals may.
 
 A string literal `"..."` elaborates to one `lit c` of type `Text`, whose value
@@ -82,22 +84,25 @@ errors.
 ## 2. Source files and vocabularies
 
     file              = { import-declaration } ,
-                        { vocabulary | use-declaration | export-declaration | word-definition } ;
+                        { vocabulary | use-declaration | export-declaration
+                        | type-declaration | word-definition } ;
     import-declaration = "import" , string , ";" ;
     export-declaration = "export" , name , { name } , ";" ;
     vocabulary      = "vocab" , word-name , "{" ,
-                      { vocabulary | use-declaration | word-definition } , "}" ;
+                      { vocabulary | use-declaration | type-declaration | word-definition } , "}" ;
     use-declaration = "use" , name , [ "as" , word-name ] , ";" ;
     word-definition = ":" , word-name , stack-effect , body , ";" ;
     body            = { item } ;
     item            = literal | sequence | quotation | kernel-atom | primitive
-                    | name | local-block ;
+                    | name | local-block | match ;
     sequence        = "{" , integer , { integer } , "}"
                     | "{" , boolean , { boolean } , "}" ;
     quotation       = "[" , { item } , "]" ;
     primitive        = "prim" , name ;
     local-block     = "locals" , "{" , word-name , { word-name } , "}" ,
                       "{" , { item } , "}" ;
+
+`type-declaration` is in section 2.2 and `match` in section 4.1.
 
 The outermost file is an implicit vocabulary with an empty canonical prefix.
 A top-level word named `w` therefore has canonical dictionary key `w`. A
@@ -137,8 +142,8 @@ below.
 | `firth.name.duplicate-canonical` | two declarations produce one canonical key, in one file or in two files of one program |
 | `firth.name.duplicate-alias` | an alias repeats or collides with a visible canonical vocabulary prefix |
 | `firth.name.ambiguous-use` | an unqualified reference has multiple candidates |
-| `firth.name.unresolved` | a use target, qualified or unqualified reference, or `export` name has no candidate (an `export` name must be a word the file defines) |
-| `firth.name.not-exported` | a reference names a word that a directly imported file defines but does not export; the message names the file |
+| `firth.name.unresolved` | a use target, qualified or unqualified reference, or `export` name has no candidate (section 2.0 says what an `export` may name) |
+| `firth.name.not-exported` | a reference names a word or type that a directly imported file has but does not export; the message names the file |
 | `firth.name.duplicate-export` | an `export` lists one name twice |
 | `firth.name.import-path` | an import path is absolute, has an empty segment or a character outside the allowed set, does not end in `.firth`, climbs above the source root or, for a file of the standard library, out of the library, or starts with a prefix other than `std:` |
 | `firth.name.import-not-found` | an import names a file that was not supplied; for a `std:` name the message lists the library's files |
@@ -148,6 +153,10 @@ below.
 | `firth.name.import-failed` | an imported file was refused, so the importer is not checked |
 | `firth.syntax.misplaced-import` | an `import` follows another declaration or appears inside a vocabulary |
 | `firth.syntax.misplaced-export` | an `export` appears inside a vocabulary |
+| `firth.name.unknown-field`, `firth.name.unknown-case` | a name after a declared type and a `.` is none of the type's operations; the message lists its fields or cases (section 2.2) |
+| `firth.name.type-as-word` | a declared type's name stands where a word does |
+| `firth.name.field-of-local` | `x.f`, where `x` is a local: a field is read with `x R.f` |
+| `firth.name.export-operation` | an `export` names an operation of a declared type, which is exported with the type |
 | `firth.name.locals-order` | a `locals` block that opens a word's body binds a name the stack effect gives one input to another input (section 5) |
 
 Name diagnostics identify the declaration or reference span that caused the
@@ -206,19 +215,24 @@ Importing adds no prefix. The whole program is one dictionary, so two files
 that define one key cannot be in one program, even when neither exports it. A
 library avoids collisions by putting its words in a vocabulary.
 
-`export a b.c;` lists words the file offers to its importers, by canonical key.
-A file may have several `export` declarations. Each name must be a word the
-file defines, and may be listed once. Exports matter only to importers: a file
+`export a b.c T;` lists the words and types the file offers to its importers,
+by canonical key. A file may have several `export` declarations. Each name must
+be a word the file defines, a type it declares, or a type that a file it
+imports directly exports, and may be listed once. A type is exported with its
+operations. Exporting an imported type again gives it no new name: it is the
+same type under the same key. A file that only imports and exports types is a
+program too, for its importers to use. Exports matter only to importers: a file
 with no `export` is still a complete program.
 
-An importing file sees the exported words of the files it imports directly, and
-nothing else from them. They join its own words as resolution candidates under
+An importing file sees the exported words and types of the files it imports
+directly, and nothing else from them. They join its own words as resolution candidates under
 the rules above: a qualified reference names a key exactly, and an unqualified
 reference considers the current vocabulary, active `use` declarations and the
 top-level words. A
 `use` may name a vocabulary of a directly imported file only if that vocabulary
-exports at least one word. Imports are not transitive: to use a word of a file
-that an imported file imports, import that file too.
+exports at least one word or type. Imports are not transitive: to use a word of
+a file that an imported file imports, import that file too. A type can be used
+where it is imported from any file that exports it.
 
 Each file is checked once, in load order, against the declared stack effects of
 the words it imports. Diagnostics carry the path of the file they belong to.
@@ -365,6 +379,97 @@ dependency manifests, any semantic or content profile, or the supported-target
 configuration invalidates the accepted contract and requires rechecking before
 curation or publication.
 
+## 2.2 Declared types
+
+    type-declaration    = record-declaration | variant-declaration ;
+    record-declaration  = "record" , word-name , { type-variable } ,
+                          "{" , field , { field } , "}" ;
+    field               = word-name , ":" , type ;
+    variant-declaration = "variant" , word-name , { type-variable } ,
+                          "{" , case , case , { case } , "}" ;
+    case                = word-name , [ ":" , type ] ;
+
+    record Item { id:Int name:Text }
+    variant Option T { some:T none }
+    variant Tree T { leaf:T node:Seq (Tree T) }
+
+A record has fields, at least one. A variant has cases, at least two, and
+each value of it is of one case, with that case's payload if the case has one.
+Fields and cases are separated by spaces, with no `;` after the declaration
+(`dec.typed-records-and-variants`, `dec.data-and-match-syntax`).
+
+`record` and `variant` are keywords only where a declaration may start, and
+`match` only as section 4.1 says. Elsewhere they are ordinary names.
+
+**Names.** A type's name starts with a capital letter
+(`firth.type.type-name-case`) and is not the name of a built-in type or the
+form of a type variable (`firth.type.reserved-type-name`). Its canonical key
+is formed as a word's is, so `Item` in `vocab inv` is `inv.Item`, and lookup,
+`use`, `import` and `export` treat it as they treat a word. A file that can
+hold a value of a type it does not import, because an imported type contains
+one, cannot name that type (`firth.name.not-exported`).
+
+**Operations.** A declaration generates words. `R` is a record with fields
+`f`, and `V` a variant with cases `c`:
+
+| Word | Stack effect | Meaning |
+| --- | --- | --- |
+| `R.pack` | the fields in order `-- r:R` | makes a record |
+| `R.unpack` | `r:R --` the fields in order | takes a record apart |
+| `R.f` | `r:R -- v:F` | reads the field `f` |
+| `R.set-f` | `r:R v:F -- r:R` | gives the record with `f` replaced |
+| `V.c` | the payload, if any `-- v:V` | makes a value of the case `c` |
+| `V.is-c` | `v:V -- b:Bool` | tells whether the value is of the case `c` |
+
+Each consumes its inputs: `dup` a value first to keep it, `V.is-c` included.
+The operations are exported with their type. A word, a vocabulary or a type
+may not have the key of an operation (`firth.name.duplicate-canonical`).
+
+A field or case is named like a word, and may not be a keyword or kernel atom,
+`true` and `false` included, nor `pack`, `unpack` or `seq`, and a field may not
+start with `set-` (`firth.type.reserved-field-name`). Two members that would
+give the type one operation twice are refused, both named: a case `c` beside a
+case `is-c`, and a field `f` beside a field `set-f`
+(`firth.type.operation-clash`).
+
+**Fields.** A field or payload is data: `Int`, `Bool`, `Text`, a declared type
+with its arguments, a type parameter of the declaration, or a sequence of any of
+these. It is no `World` or quotation, and
+takes no usage and no refinement. A type may contain itself, directly or
+through others, if a finite value of it exists.
+
+| Code | Condition |
+| --- | --- |
+| `firth.type.type-name-case` | the type's name does not start with a capital letter |
+| `firth.type.reserved-type-name` | it is a built-in type's name or has the form of a type variable |
+| `firth.type.duplicate-type-parameter` | a type parameter is written twice |
+| `firth.type.empty-record`, `firth.type.too-few-cases` | a record without a field, a variant with fewer than two cases |
+| `firth.type.duplicate-field`, `firth.type.duplicate-case` | a field or case is written twice |
+| `firth.type.reserved-field-name` | a field or case has a name kept for something else |
+| `firth.type.operation-clash` | two fields, or two cases, would give the type one operation twice |
+| `firth.type.linear-field` | a field or payload is declared `^linear` |
+| `firth.type.non-data-field` | a field or payload is `World` or a quotation |
+| `firth.type.non-data-type-argument` | so is an argument of its type |
+| `firth.type.unknown-type-parameter` | a field uses a type variable the declaration does not have |
+| `firth.type.wrong-type-arity` | a type in a declaration has the wrong number of arguments |
+| `firth.type.uninhabited-type` | every value of the type would have to hold another one first |
+| `firth.type.non-regular-recursive-type` | the type contains itself at ever larger arguments |
+| `firth.syntax.invalid-type-parameter` | something other than a type variable stands between the type's name and `{` |
+| `firth.syntax.malformed-type-declaration` | what stands there or among the members cannot be read as either |
+| `firth.syntax.member-separator` | `,`, `;` or `|` between fields or cases |
+| `firth.syntax.field-without-type` | a field has no `:` and type |
+| `firth.syntax.malformed-payload` | a payload is written without its `:`, or a case has two; a case without a payload may not have the name of a type the file can use |
+| `firth.syntax.type-without-field` | a type stands where a field's name should, as in `Int a` |
+| `firth.syntax.bracketed-type` | the type of a field or payload is in brackets, as in `rect:(Int Int)` |
+| `firth.syntax.type-not-closed` | another declaration starts before the `}`, an `export`, `use`, `vocab` or `import` included |
+| `firth.syntax.definition-not-ended` | a `record` or `variant` starts before the `;` of the word before it |
+| `firth.type.composite-usage` | a usage is written on the type of a field or payload, or on a declared type or a sequence of one in a stack effect |
+| `firth.type.type-size` | the type of a field has more than 1024 parts, or arguments nested more than 32 deep |
+| `firth.type.name-too-long` | the name of a type, field or case has more than 65,536 bytes |
+| `firth.type.recursion-limit` | telling which types have a value takes too long, which only types with many parameters that go round in a cycle bring about |
+| `firth.syntax.refinement-in-type` | a refinement on a field, a payload, or a declared type in a stack effect |
+| `firth.syntax.record-literal` | `R { ... }` in a body: a record is made with `R.pack` |
+
 ## 3. Stack effects
 
 The chosen v0.1 annotation is a parenthesised effect at the word boundary:
@@ -389,7 +494,8 @@ The chosen v0.1 annotation is a parenthesised effect at the word boundary:
 A type is a type name applied to its arguments, as in `Seq Int` or
 `Seq (Seq Int)`. The names in `nullary-type` take no arguments, so in
 `( a:Int Bool -- )` the `Bool` is a second item, with no name. A bare
-`type-argument` is a type name that starts with a capital letter and is not
+`type-argument` is a type name that starts with a capital letter, in its last
+part if it is qualified (`Option inv.Item`), and is not
 followed by `:` (a name followed by `:` labels the next item, and a row name
 or a lower-case name ends the type), and an argument that has arguments of
 its own is written in parentheses. A usage belongs to the whole item and is
@@ -410,18 +516,25 @@ order, once (`firth.syntax.duplicate-type-variable`), and binds nothing else
 is refused with `firth.type.unbound-type-variable`, and one that is bound and
 is in no input with `firth.type.undetermined-type-variable`; an input that is
 a quotation counts, for the variables in its type. `Seq T` is a type, and a
-call has to choose a `T` whose sequence is one. Section 3.3 of
+call has to choose data for its `T`. Section 3.3 of
 `spec/types/type-system.md` says what a word with type variables means.
 
 A stack effect may declare only the types a program can make a value of:
-`Int`, `Bool`, `Seq Int`, `Seq Bool` and `Text`, the effect type `World`,
-which the `io` primitives take and give back, and quotation types over these
-and over the word's type variables. A stack effect naming anything else, `Seq` with no element
-type, or the target spellings `SeqInt` and `SeqBool`, is refused with
-`firth.type.unknown-type` at that type (`dec.source-type-names`). So are,
-for now, applications the grammar reads but the language does not have yet,
-such as `Seq (Seq Int)`, `Seq Text` and `Option Int`. `Seq (Int)` is
-`Seq Int`.
+`Int`, `Bool`, `Text`, a declared type with its arguments, a sequence of any of
+these or of another sequence, the effect type `World`, which the `io`
+primitives take and give back, and quotation types over these and over the
+word's type variables. A stack effect naming anything else, `Seq` with no
+element type, or the target spellings `SeqInt` and `SeqBool`, is refused with
+`firth.type.unknown-type` at that type (`dec.source-type-names`). So are
+`Seq World` and a sequence of quotations, since a sequence holds data. `Seq
+(Int)` is `Seq Int`.
+
+A declared type is written by any name that resolves to it, then an argument
+for each of its parameters: `o:Option Int`, `i:inv.Item`. An argument is data
+or a type variable of the word. A value of a declared type, or of a sequence
+of one, is always `many`, so a usage on it is refused
+(`firth.type.composite-usage`), and so is a refinement
+(`firth.syntax.refinement-in-type`).
 
 An item whose value is a quotation has a quotation type: what the quotation
 takes and leaves, bottom to top, as in `f:[ x:Int -- y:Int ]`. A usage of the
@@ -479,6 +592,85 @@ linear value is `linear`. `call`, `dip`, `compose`, `quote`, and `if`
 are ordinary kernel atoms with exactly the frozen typing and stepping rules.
 There is no literal syntax for a quotation value other than brackets. `[` is
 not a list and does not introduce a new data type.
+
+### 4.1 `match`
+
+    match = name , "match" , "{" , arm , { arm } , "}" ;
+    arm   = word-name , [ "{" , word-name , "}" ] , "[" , { item } , "]" ;
+
+`V match { ... }` takes a value of the variant `V` from the top of the stack
+and runs the arm of its case. The type's name comes first, so that the arms
+are known before any type is inferred:
+
+    : or-zero ( forall ρ; ρ o:Option Int -- ρ n:Int )
+      Option match { some [ ] none [ 0 ] } ;
+
+    : area ( forall ρ; ρ s:Shape -- ρ n:Int )
+      Shape match { square { side } [ side side prim * ] empty [ 0 ] } ;
+
+`match` is a keyword only where arms follow it: before a `{` that starts no
+sequence literal, so `match { 1 }` still calls a word named `match`. With no
+name before it, such a `match` is refused, and so is `V match { }`, as a match
+with no arms.
+
+An arm's body starts with the stack that was below the matched value, and with
+the case's payload, if it has one, on top. `c { x } [ body ]` names the
+payload: it means exactly `c [ locals { x } { body } ]`, and `x` is a local in
+every respect (section 5). Both forms may stand in one match. The braces hold
+one name, and only a case with a payload has them. An arm sees the locals
+around the match as a quotation does.
+
+Every case has one arm, in any order, and there is no arm for all other cases.
+To ask only whether a value is of one case, use `V.is-c`. All arms have the
+same effect on the stack, as the branches of an `if` do.
+
+A match erases to the kernel's `if` before locals are erased. The cases, in the
+order declared, are halved until one is left, whatever order the arms are
+written in. `MATCH l h` stands for the cases from `cₗ` up to but not including
+`cₕ`, `case` for the primitive that gives the index of a value's case
+(`dec.declared-data`), and `m` for `l + ⌊(h - l) / 2⌋`:
+
+    MATCH l h = dup prim case m prim < [ MATCH l m ] [ MATCH m h ] if
+    MATCH k (k+1) = ARMₖ
+
+and `V match { ... }` on `n` cases is `MATCH 0 n`. `ARMₖ` is `drop` for a case
+with no payload, or the primitive that reads the payload, and then the arm's
+body. So a match on two cases is one test, and one on `n` cases tests, and
+nests, at most `⌈log₂ n⌉` deep. A word nests quotations at most 32 deep, and a
+match around or inside which one is deeper is refused
+(`firth.type.match-nesting`). `V.is-c` is `prim case k prim =`, where `k` is
+the index of `c`.
+
+An error among these `if`s is reported as one of the match. Each arm is
+checked in the match's place, in the order written, and the first that fails
+there is reported, where it fails. When none does, the first arm that leaves
+another stack than most arms do is.
+
+Since each arm becomes a quotation the kernel can discard, an arm may not use
+a linear local from around the match (`firth.linearity.match-arm-capture`).
+Such a value stays on the stack below the matched value, where every arm finds
+it.
+
+| Code | Condition |
+| --- | --- |
+| `firth.syntax.match-without-type` | `match { ... }` or `V.match { ... }`: no type stands before `match` |
+| `firth.syntax.match-before-value` | `match x { ... }`, as other languages write it |
+| `firth.syntax.wildcard-arm` | an arm `_` |
+| `firth.syntax.qualified-case` | an arm names its case with its type, as in `Option.some [ ... ]` |
+| `firth.syntax.arm-separator` | `,`, `;` or `|` between arms |
+| `firth.syntax.arm-binding` | a payload is named with no braces, as in `some(x)` or `some x` |
+| `firth.syntax.empty-arm-binder` | an arm's braces are empty |
+| `firth.syntax.arm-binder-names` | an arm's braces hold more than one name, or something that is no name, as `_` |
+| `firth.syntax.arm-body` | no body in brackets follows the case, or the name in braces |
+| `firth.syntax.literal-arm` | a literal stands where an arm's case should, as in `Bool match { true [ ... ] ... }` |
+| `firth.syntax.malformed-match` | something else that is no name starts an arm |
+| `firth.type.match-not-type` | the name before `match` is no variant |
+| `firth.type.match-unknown-case` | an arm names a case the variant does not have, `else` included |
+| `firth.type.match-duplicate-case` | a case has two arms |
+| `firth.type.match-no-payload` | braces on the arm of a case without a payload |
+| `firth.type.match-non-exhaustive` | a case has no arm |
+
+The errors of the types of arms are in `spec/types/type-system.md` section 5.
 
 ## 5. Named-local sugar
 

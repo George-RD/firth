@@ -1,0 +1,57 @@
+\ The types of options.firth at several arguments. `Result Int Int` and
+\ `Result (Seq Int) Int` are two types, and so are `Option Int` and
+\ `Option Text`.
+import "options.firth";
+import "generic-seqs.firth";
+
+\ The error is the numerator that could not be divided.
+: divide (forall ρ; ρ a:Int b:Int -- ρ r:Result Int Int)
+  locals { a b } {
+    b 0 prim = [ a Result.error ] [ a b prim div Result.ok ] if
+  };
+
+\ The numbers from 0 up to n, or n itself as the error if it is negative.
+: range (forall ρ; ρ n:Int -- ρ r:Result (Seq Int) Int)
+  locals { n } {
+    n 0 prim < [ n Result.error ] [ prim seq.empty 0 n range-from Result.ok ] if
+  };
+
+: range-from (forall ρ; ρ xs:Seq Int i:Int n:Int -- ρ xs:Seq Int)
+  locals { xs i n } {
+    i n prim < [ xs i prim seq.push i 1 prim + n range-from ] [ xs ] if
+  };
+
+\ a / b, then the numbers below it, then how many there are.
+: count-below (forall ρ; ρ a:Int b:Int -- ρ r:Result Int Int)
+  divide [ range ] and-then [ prim seq.len Result.ok ] and-then;
+
+\ The count, or the error made negative and one less.
+: count-or-error (forall ρ; ρ a:Int b:Int -- ρ n:Int)
+  count-below Result match { ok [ ] error { e } [ -1 e prim - ] };
+
+: first-long (forall ρ; ρ words:Seq Text -- ρ o:Option Text)
+  [ prim text.len 3 prim > ] find;
+
+: first-long-or (forall ρ; ρ words:Seq Text other:Text -- ρ t:Text)
+  locals { words other } { words first-long other or-else };
+
+: first-long-length (forall ρ; ρ words:Seq Text -- ρ n:Int)
+  first-long [ prim text.len ] map-option -1 or-else;
+
+: first-negative (forall ρ; ρ xs:Seq Int -- ρ o:Option Int)
+  [ 0 prim < ] find;
+
+\ A record that holds a sequence of whatever its parameter stands for.
+record Stack T { items:Seq T }
+
+: push (forall ρ T; ρ s:Stack T x:T -- ρ s:Stack T)
+  locals { s x } { s s Stack.items x prim seq.push Stack.set-items };
+
+: clear (forall ρ T; ρ s:Stack T -- ρ s:Stack T n:Int)
+  locals { s } { prim seq.empty Stack.pack s Stack.items prim seq.len };
+
+: push-clear-text (forall ρ; ρ words:Seq Text word:Text -- ρ words:Seq Text n:Int)
+  locals { words word } { words Stack.pack word push clear [ Stack.items ] dip };
+
+: push-clear-row (forall ρ; ρ rows:Seq (Seq Int) row:Seq Int -- ρ rows:Seq (Seq Int) n:Int)
+  locals { rows row } { rows Stack.pack row push clear [ Stack.items ] dip };

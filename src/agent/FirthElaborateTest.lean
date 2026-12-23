@@ -99,14 +99,45 @@ def main : IO Unit := do
     "\"generic_words\":[{\"word\":\"id\",\"source_path\":"
   expectContains "the instances of a generic word" (request generic) "\"instances\":[\"id[Int]\"]"
   expectMissing "no generic words, no list of them" (request increment) "\"generic_words\""
+  -- The types a program declares travel beside its words: the example of
+  -- `dec.declared-data` section 1.4, in words that only pass the values on,
+  -- one of them generic, and nothing for a program that uses none.
+  let declarations := "record Row { name:Text cells:Seq Int }\nvariant Tree T { leaf:T node:Seq (Tree T) }\n"
+  let typesOf (label source : String) : IO (Option Lean.Json) := do
+    match runRequest (request source) >>= Lean.Json.parse with
+    | .ok answer =>
+        expectContains label (request source) "\"status\":\"success\""
+        pure (answer.getObjVal? "types").toOption
+    | .error message => throw <| IO.userError s!"{label}: {message}"
+  let example_ := "[{\"name\": \"Row\", \"cases\": [{\"name\": \"pack\", \"fields\": [
+      {\"name\": \"name\", \"type\": \"Text\"}, {\"name\": \"cells\", \"type\": \"Seq(Int)\"}]}]},
+    {\"name\": \"Tree(Int)\", \"cases\": [
+      {\"name\": \"leaf\", \"fields\": [{\"name\": \"value\", \"type\": \"Int\"}]},
+      {\"name\": \"node\", \"fields\": [{\"name\": \"value\", \"type\": \"Seq(@Tree(Int))\"}]}]}]"
+  -- The order of the types means nothing.
+  let isExample (types : Option Lean.Json) : Bool :=
+    match types.bind (·.getArr?.toOption), (Lean.Json.parse example_).toOption.bind (·.getArr?.toOption) with
+    | some found, some wanted => found.size == wanted.size && wanted.all found.contains
+    | _, _ => false
+  let passed := declarations ++ ": pass (forall ρ; ρ r:Row t:Tree Int -- ρ r:Row t:Tree Int) ;\n"
+  let throughGeneric := declarations ++ ": id (forall ρ T; ρ a:T -- ρ a:T) ;\n: pass (forall ρ; ρ r:Row t:Tree Int -- ρ r:Row t:Tree Int) id ;\n"
+  for source in [passed, throughGeneric] do
+    unless isExample (← typesOf "the declared types" source) do
+      fail s!"the types of {source} are not those of the record"
+  if isExample (← typesOf "another field" ((passed.replace "cells:Seq Int" "cells:Seq Bool"))) then
+    fail "the types of another program pass the comparison"
+  expectContains "a declared type in a word's type" (request passed) "\"name\":\"@Tree(Int)\""
+  unless (← typesOf "no declared type" increment).isNone && (← typesOf "a type no word uses" (declarations ++ increment)).isNone do
+    fail "a program that uses no declared type states types"
   let asking (instances : String) : String :=
     "{\"request_id\":\"a\",\"source_path\":\"t\",\"source_text\":\": id (forall ρ T; ρ a:T -- ρ b:T) ;\"," ++
       "\"language_version\":\"0.1\",\"gamma_version\":\"0.15\",\"instances\":" ++ instances ++ "}"
   expectContains "an instance asked for by name" (asking "[\"id[Text]\"]") "\"word\":\"id[Text]\""
+  expectContains "an instance at a sequence" (asking "[\"id[Seq(Seq(Text))]\"]") "\"word\":\"id[Seq(Seq(Text))]\""
   -- Spelt otherwise, of no generic word, or with too many types.
   for bad in ["[\"id[ Text]\"]", "[\"no[Text]\"]", "[\"id[Text,Int]\"]", "[\"id\"]", "[1]", "{}",
       -- Types that are none, spelt as one is or not.
-      "[\"id[Foo]\"]", "[\"id[@Foo]\"]", "[\"id[Seq]\"]", "[\"id[Seq(Text)]\"]", "[\"id[SeqInt]\"]", "[\"id[Int(Int)]\"]",
+      "[\"id[Foo]\"]", "[\"id[@Foo]\"]", "[\"id[Seq]\"]", "[\"id[Seq(World,Int)]\"]", "[\"id[SeqInt]\"]", "[\"id[Int(Int)]\"]",
       "[\"id[Seq(World)]\"]", "[\"id[Handle]\"]"] do
     expectError s!"instances {bad}" (asking bad)
 

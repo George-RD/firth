@@ -38,16 +38,10 @@ one instance for each choice a program reaches, their names in exports,
 the check for growing types, the limits, the docs, and a refused case for each
 diagnostic (`examples/programs/refused/generic-*.firth`).
 
-Open, so this todo stays open:
-
-- `map`, `fold` and `filter` (`examples/programs/generic-seqs.firth`) are used
-  at `Int` and `Bool` only. `Seq Text` and `Seq (Seq Int)` are not types yet:
-  they need the generic sequences of `todo.first-class-data`.
-- Those words are given `len`, `at` and `push` for the element type as
-  quotations, because no primitive works on every sequence. Once one does, a
-  bare `prim seq.at` is resolved from the types at the call; the step that does
-  it is built and tested with a primitive added for the test
-  (`runPrimitiveTests`, `FirthGenericTest.lean`).
+`map`, `fold` and `filter` (`examples/programs/generic-seqs.firth`) take a
+sequence of any type of data and use `prim seq.len`, `prim seq.at` and `prim
+seq.push` themselves. `generic.firth` uses them at `Int`, `Bool`, `Text` and
+`Seq Int`, and `orders.firth` and `sheet.firth` at a record and a variant.
 
 ## Traceability
 
