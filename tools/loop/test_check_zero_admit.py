@@ -2,11 +2,17 @@
 """The source scan of the zero-admit check refuses each proof escape hatch by
 name, and passes clean source. The environment audit needs Lean; its planted
 modules run inside `check_zero_admit.py` itself on every CI run."""
+import contextlib
+import io
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_zero_admit
 
 CHECK = Path(__file__).resolve().parent / "check_zero_admit.py"
 
@@ -111,6 +117,19 @@ class ZeroAdmitTests(unittest.TestCase):
         # `sorryAx` in prose names the constant; `decide` is not `native_decide`.
         result = run_on("-- refuses sorryAx\ntheorem t : 3 = 3 := by decide\n")
         self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_a_killed_audit_says_so(self):
+        # The machine kills an audit it lacks the memory for, and that one prints nothing.
+        with tempfile.TemporaryDirectory() as root:
+            killed = Path(root) / "killed"
+            killed.write_text("#!/bin/sh\nkill -9 $$\n")
+            killed.chmod(0o755)
+            output = io.StringIO()
+            with mock.patch.object(check_zero_admit, "AUDIT", killed), \
+                    contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as stopped:
+                check_zero_admit.audit(["Some.Module"], root)
+        self.assertEqual(stopped.exception.code, 1)
+        self.assertIn("the audit of Some.Module was killed by signal 9", output.getvalue())
 
     def test_unknown_arguments_are_refused(self):
         result = subprocess.run([sys.executable, str(CHECK), "--skip-audit"],
