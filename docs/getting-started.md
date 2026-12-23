@@ -502,18 +502,19 @@ which can be large (summing a 2,000-element sequence, 34,013 steps, gives an
 answer of 552 bytes). `--fuel` is its step limit: an integer (digits only)
 from 0 to 1,000,000, default 100,000, so a run on a stack is bounded in steps. A program has no
 step limit unless `--fuel` gives one ("Programs with input and output"). The
-production executor also stops a run at 2^20 frames or 2^22 stack values. The
-limit of an answer is 64 MiB.
+production executor also stops a run at 2^20 frames or 2^22 stack values.
 A run that reaches any of these limits exits 70, naming the limit and
 showing the stack before the step that would have passed it. A run on a stack may
 use the memory that is free when it starts, where the system says how much (on
 Linux: what `/proc/meminfo` and the control groups of version 2 leave); one that
-needs more is a tool failure (69). A program has no such limit. `test` uses it too, with the three other executors ("Saved
+needs more is a tool failure (69), as is an answer over 64 MiB. A program has
+neither limit. `test` uses it too, with the three other executors ("Saved
 regression tests"). Each case's `fuel` (0 to 1,000,000,000, default 100,000) is
 its step budget; the conformance executor and the target semantics get at most
 1,000,000 of it. `test` sets no limit of frames or stack values on the production
 executor and no time limit, since the fuel bounds every run, and it reads answers
-as large as the memory of the machine allows. The reference interpreter runs in
+as large as the memory of the machine allows (64 MiB where the system does not say
+how much is free, as on macOS). The reference interpreter runs in
 `firth` itself and holds about 24 bytes for each byte of a text, so a program that
 builds texts larger than its input can still use up the memory during its run,
 and the system then kills `firth`. With `--trace` an answer holds up to 4096 trace

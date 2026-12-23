@@ -896,8 +896,10 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := 
       if detail.startsWith "memory allocation of " then toolError outOfMemory
       toolError s!"firth-vm: exit {code}: {detail}"
     let observation ← parseResponse "vm-run" requestId output
-    -- An allocation that the VM could do without failing the process.
-    if member observation "trap_subcode" == some (.str "allocation-failure") then toolError outOfMemory
+    -- An allocation that failed without ending the process: of a value, or of
+    -- what a primitive of the `World` reads or writes. Nothing else gives these.
+    if [some (.str "allocation-failure"), some (.str "allocation")].contains (member observation "trap_subcode") then
+      toolError outOfMemory
     pure observation
   finally
     try IO.FS.removeDirAll dir catch _ => pure ()

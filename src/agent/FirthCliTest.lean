@@ -2876,6 +2876,18 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
       expectThat counter s!"a VM with {memory} bytes of memory says that it has too little" (match ran with
         | .error error => (toString error).startsWith s!"firth-vm ran out of memory: {memory / 1048576} MiB was free when it started"
         | .ok _ => false) (match ran with | .error error => toString error | .ok _ => "it ran")
+  -- A VM that answers with a fault for lack of memory, in place of the division by
+  -- zero that the case expects: no verdict, whichever of the two subcodes it gives.
+  let vm := dir / "allocation-vm.sh"
+  for (trap, subcode) in [("resource-fault", "allocation-failure"), ("host-error", "allocation")] do
+    IO.FS.writeFile vm (s!"#!/bin/sh\n{shq (← findVm none)} \"$@\" | sed 's/\"trap\":\"primitive-fault\"/\"trap\":\"{trap}\"/; " ++
+      s!"s/\"trap_subcode\":[^,}]*/\"trap_subcode\":\"{subcode}\"/'\n")
+    IO.setAccessRights vm { user := { read := true, write := true, execution := true } }
+    write "examples/programs/division.firth" "{\"name\": \"n\", \"entry\": \"divmod\", \"stack\": [7, 0], \"expect_trap\": \"primitive-fault\"}"
+    test s!"test on a VM that answers {subcode}" 69 ["ERROR n: tool failure: firth-vm ran out of memory"] ["--vm", vm.toString]
+    let ran ← expectRun counter s!"run on a VM that answers {subcode}"
+      ["run", "examples/programs/division.firth", "--root", ".", "--entry", "divmod", "--stack", "[7, 0]", "--vm", vm.toString] 69 (stdout := some "")
+    expectThat counter s!"run on a VM that answers {subcode}: the reason" (ran.stderr.startsWith "firth: firth-vm ran out of memory") ran.stderr
   let ran ← (Pipeline.runVm (← findVm none) request "unit").toBaseIO
   expectThat counter "the VM reads a request of 2.2 MB when it has the memory" (ran matches .ok _)
   expectThat counter "available memory: the line of /proc/meminfo, in KiB"

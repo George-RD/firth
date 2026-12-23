@@ -34,6 +34,19 @@ by hand in 37 s. Worlds were measured by hand up to 16 MiB of text and 8 MiB of 
 
 ## Acceptance criteria
 
+- Met: a case can name a file beside the case file as its input, or as the contents
+  of a file of its world (`largerWorlds` in `src/agent/FirthCliTest.lean`).
+- Met: a world of at least 16 MiB reaches every executor, or is refused with a
+  message before anything runs. By hand: 16 MiB of text reaches all four. In
+  `largerWorlds`: a case whose files need more memory than is free is refused, for
+  2,200,000 bytes and one byte of memory too little.
+- Met: a case over 1 MiB, with a result written by hand, runs on every executor in
+  a stated time. In `largerWorlds`: a copy of 1.5 MiB, and 1,100,000 lines reversed,
+  where the conformance executor and the target semantics stop at 256 frames.
+  `docs/getting-started.md` has the times.
+- Met: a planted wrong byte past the first 1 MiB is reported (`largerWorlds`: byte
+  2,000,000 of the reversed lines, and the last of the 1.5 MiB, in the expected file
+  and in a VM's answer).
 - A program that needs much more memory than its world's is refused with a
   message when the reference runs out of it. Today the reference runs in
   `firth`'s own process, which the system then kills.

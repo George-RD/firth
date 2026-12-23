@@ -736,9 +736,9 @@ the request, `--max-request <bytes>`, and for the response,
 machine can hold. They bound the documents: the program in a request keeps the
 limits of an image, and a trace keeps `MAX_RESPONSE_BYTES`. Per-step rollback restores the stack and
 truncates the append-only trace, cost and frame vectors rather than copying
-the whole machine, so a step costs the slots of the stack, not the trace so far. A
-text, a sequence and a node are held by a reference, so their bytes are not
-copied.
+the whole machine, so a step costs what the stack holds, not the trace so far: each slot,
+and the code and captures of each quotation. A text, a sequence and a node are
+held by a reference, so their contents are not copied.
 
 A quotation whose capture bitmap has a consumed bit set is refused with
 `InvalidCaptureBitmap` by the wire decoder, by direct validation and by the
