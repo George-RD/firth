@@ -398,10 +398,13 @@ def read_log(lines: list[str], prompt: str, sample: str, ids: dict[str, str]) ->
     when the author ended, ran out of output or ran out of context without handing
     back, which is a failed sample. `prompt_lines`: how many different lines of the
     prompt its reads showed, of how many. `other_agents`: the samples whose agent id
-    is in the log. `injected`: how many log lines hold each kind of notice."""
+    is in the log. `injected`: how many log lines hold each kind of notice.
+    `output_tokens`: what the author's turns used; the log repeats a turn's figure
+    in each of its lines, so a turn counts once."""
     end, reads, shown, total = "stopped", set(), set(), 0
     injected = dict.fromkeys(INJECTED, 0)
     others = set()
+    tokens: dict[str, int] = {}
     for line in lines:
         ev = json.loads(line)
         others |= {name for name, i in ids.items() if name != sample and i in line}
@@ -411,6 +414,8 @@ def read_log(lines: list[str], prompt: str, sample: str, ids: dict[str, str]) ->
             {"type": "text", "text": str(content or "")}]
         text = "\n".join(str(b.get("text", "")) for b in blocks if b.get("type") == "text")
         if ev.get("type") == "assistant":
+            used = (msg.get("usage") or {}).get("output_tokens") or 0
+            tokens[msg.get("id")] = max(used, tokens.get(msg.get("id"), 0))
             reads |= {b.get("id") for b in blocks if b.get("name") == "Read"
                       and (b.get("input") or {}).get("file_path") == prompt}
             if any(b.get("name") == "SubagentHandback" for b in blocks):
@@ -434,7 +439,7 @@ def read_log(lines: list[str], prompt: str, sample: str, ids: dict[str, str]) ->
     if Path(prompt).is_file():
         total = Path(prompt).read_text().count("\n")
     return {"ending": end, "prompt_lines": [len(shown), total], "other_agents": sorted(others),
-            "injected": {k: n for k, n in injected.items() if n}}
+            "output_tokens": sum(tokens.values()), "injected": {k: n for k, n in injected.items() if n}}
 
 
 # Scoring the kept samples

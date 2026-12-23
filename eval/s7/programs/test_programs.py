@@ -304,6 +304,10 @@ def logs(tmp: Path) -> None:
     clean = look(start, *read, hand)
     check(clean["prompt_lines"] == [2, 3] and not clean["other_agents"] and not clean["injected"],
           "a clean log shows two of three lines read and nothing injected", clean)
+    turn = [said("assistant", [{"type": "text", "text": "x"}]) for _ in range(3)]
+    for ev, (i, used) in zip(turn, (("m1", 70), ("m1", 70), ("m2", 5))):
+        ev["message"].update(id=i, usage={"output_tokens": used})
+    check(look(start, *turn, hand)["output_tokens"] == 75, "a turn logged in two lines counts its tokens once")
     notice = {"type": "attachment", "attachment": {"type": "task_status", "taskId": "bbbb2222"}}
     got = look(start, *read, notice, hand)
     check(got["other_agents"] == ["r8-002"] and got["injected"] == {"task_status": 1},
@@ -401,12 +405,14 @@ def analysis(tmp: Path) -> None:
         for n, cases in enumerate(answers, 1):
             (here / f"hidden-{n}.json").write_text(json.dumps({"task": task, "lang": lang, "cases": cases}))
             (here / f"solutions-{n}.json").write_text(json.dumps({task: "x" * 10}))
-        (here / "log.json").write_text(json.dumps({"prompt_lines": [9, 10] if i == 1 else [10, 10]}))
+        (here / "log.json").write_text(json.dumps({"output_tokens": 100, "prompt_lines": [9, 10] if i == 1 else [10, 10]}))
         (here / "transcript.json").write_text(json.dumps({"started": "2026-01-01T00:00:00Z", "tool_calls": [
             {"path": "answer-1.md", "at": "2026-01-01T00:04:00Z"}]}))
     (kept / "r8-005/results-1.json").write_text(json.dumps({"refused": True, "said":
         "  code: firth.type.stack-mismatch\n  code: firth.linearity.x\n  code: firth.type.other\n  code: firth.name.y\n"}))
     plan += ["r8-009\tt1\tfirth\tm\tvoid\taudit", "r8-010\tt1\tfirth\tm\tcrash\tapi"]
+    (kept / "r8-009").mkdir()
+    (kept / "r8-009/log.json").write_text(json.dumps({"output_tokens": 7, "prompt_lines": [1, 10]}))
     (tmp / "plan.tsv").write_text("\n".join(plan) + "\n")
     run = lambda n=2: analyse.report(programs.read_plan(tmp / "plan.tsv"), kept, n, False, {"t2"})
     text = run()
@@ -417,7 +423,7 @@ def analysis(tmp: Path) -> None:
                  "without the marked cases: Firth 0.500, Python 1.000", "| t1 | 2 of 2 | 2 of 2 | 1 of 2 | 2 of 2 |",
                  "The voids and crashes of the two languages differ by 2 or more.", "- voids and crashes: api 1, audit 1",
                  "loud 1, only the error text 1; failed cases:", "failed samples by worst case: silent 1; failed cases: silent 1",
-                 "median and range: 4 (4 to 4)", "3 of 4 with a log", "| stack effects | 1 | firth.type.stack-mismatch 1 |",
+                 "median and range: 4 (4 to 4)", "3 of 4 with a log", "Output tokens: 807, from the logs of 9 of 10 samples", "| stack effects | 1 | firth.type.stack-mismatch 1 |",
                  "| checked types | 1 |", "| linear ownership | 1 |", "| other refusal | 1 |", "Refused answers: first 1, second 0"):
         check(what in text, f"the report has {what!r}", text if failures == [] else "")
     refuses("a cell with too few samples is refused", lambda: run(3))

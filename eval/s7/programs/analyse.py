@@ -258,6 +258,10 @@ def report(plan: list[dict], kept: Path, per_cell: int, headroom_missed: bool, r
                 f"- minutes to the first answer, median and range: {spread([minutes(s) for s in mine])}",
                 f"- characters of the first program: {spread([s['sources'][0] and len(s['sources'][0]) for s in mine])}",
                 f"- read the prompt to all its lines: {sum(a >= b > 0 for a, b in read)} of {len(read)} with a log"]
+    # Every author's tokens count, of void and crashed samples too.
+    logs = [json.loads(p.read_text()) for r in plan if (p := kept / r["sample"] / "log.json").is_file()]
+    say += ["", f"Output tokens: {sum(log['output_tokens'] for log in logs)}, "
+                f"from the logs of {len(logs)} of {len(plan)} samples"]
     if "firth" in langs:
         refusals = [(s["sample"], n, r) for s in samples if s["lang"] == "firth"
                     for n, r in enumerate(s["results"], 1) if r and r["refused"]]
