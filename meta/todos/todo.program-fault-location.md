@@ -15,6 +15,8 @@ firth: host-error/io at count_hlines@0: Is a directory (os error 21)
 `count_hlines` is the target's spelling of `count-lines`
 (`Lowering.mangle`), and `@0` counts compiled instructions. Neither is in the
 source. A word on a stack (`firth run --stack`) names no place at all.
+A disagreement under `firth test --trace` names its place in the same way, by
+the compiled word and instruction.
 
 The compiler already emits where every instruction comes from
 (`debug_locations` in the compile response), and `firth` holds it. The VM is
@@ -23,6 +25,7 @@ the one that prints, since it has the process's streams.
 To close: a fault, a limit and a host error under `firth run` name the source
 word, file, line and column, with the excerpt `firth check` prints, for a
 program and for a word on a stack; tests pin the exact text, one of them for a
-fault inside a quotation and one in an imported file.
+fault inside a quotation and one in an imported file. A disagreement under
+`firth test --trace` names the source word too.
 
 Found while building stage IO-4 of `todo.world-io`.
