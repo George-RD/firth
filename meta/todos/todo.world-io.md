@@ -86,9 +86,8 @@ executor stops at 256 frames where the reference goes on
     written to it is lost and the status does not show it (`target-spec.md`,
     "Real host"). Telling needs code that runs before Rust's runtime, which
     the crate's `forbid(unsafe_code)` rules out.
-  - `io.write-file` does not `fsync`, loses access control lists and extended
-    attributes, gives the old group's permissions to the new file's group
-    where the two differ, and a killed run can leave `.firth-<process>-<n>.tmp`.
+  - `io.write-file` does not `fsync`, loses extended attributes, and a killed run
+    can leave `.firth-<process>-<n>.tmp` (`todo.real-host-limits`).
 - IO-3, the compiler proof: `Target.Value.world` carries the state in the Lean
   target semantics (its image bytes stay the one marker byte), which now has
   the eight primitives. `ValRel` relates a `World` to one with the same state,

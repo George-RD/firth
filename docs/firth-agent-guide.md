@@ -645,6 +645,12 @@ all of it if there is none. A last line without a `\n` is still a line, with
 `true`. The flag is `false` only when no input was left, and the text is then
 empty.
 
+`io.write-file` replaces a file that is there and keeps its permissions, group
+and owner, and on Linux its POSIX access control list. Where one of these cannot
+be kept, others can do less with the file afterwards, and the flag is still
+`true`. The lists of macOS, NFSv4 and SMB are not kept, so somebody whom such a
+list kept out may be able to use the new file.
+
 **Keep the `World` on the stack and do not name it.** Bind the values above it
 with `locals`, and the primitives find it below. A local that holds the
 `World` can be used only once: once in each branch of an `if`, as in

@@ -71,8 +71,13 @@ contracts (`divmodContract`, `gcdContract`); `gcd`'s record also covers the
 `n ≥ 0` whose sum is in i64 range, `sum-to` returns `1 + ... + n` at a cost of
 exactly `13·n + 10`, the figure `firth_run.py` reports as `kernel_cost`.
 
-Proofs here are built by `lake build`, which has the Lean kernel check every
-declaration.
+Proofs here are built by `lake build`. A build can be told to add a declaration
+without the kernel's check, so `python3 tools/loop/check_zero_admit.py` sends
+the declarations under `src` to the Lean kernel again, except `unsafe` and
+`partial` ones, which no proof can use. CI runs it. This holds for a module
+whose build-time code does not set out to defeat it. Code that a build runs
+(`run_cmd`, `elab`, `initialize`, a macro that puts a refused word together) can
+forge what the kernel reads or change files, so read it in the diff.
 
 ## Contracts and proof records
 
@@ -102,7 +107,8 @@ contract.Holds gamma <export>.dictionary costs <export>.«word».body
 ```
 
 and refuses the whole run if the theorem's type is not definitionally equal to
-it. So a theorem with an extra hypothesis, a weaker conclusion (`∨ True`), a
+it. The kernel has to say so, not only Lean's elaborator, which any module can
+teach to unfold a constant to something else; the same goes for the printed fields. So a theorem with an extra hypothesis, a weaker conclusion (`∨ True`), a
 different dictionary or a hand-written precondition is refused, however it
 names the word. It also refuses an entry when:
 
@@ -123,7 +129,10 @@ names the word. It also refuses an entry when:
 Coverage comes from the declared word alone: the record covers that word and
 every word its body calls, closed under calls, never the rest of the export.
 Each record carries the contract's fields pretty-printed (`pre`, `input`,
-`output`, `steps`, `cost`) so a reader sees what was proved. It also carries a
+`output`, `steps`, `cost`) so a reader sees what was proved, and a contract with a
+field too deep to print whole is refused. Implicit and instance arguments are not
+printed, so `<` may be an order of the module's own: read its definitions. The
+statement digest covers those arguments too. The record also carries a
 digest of the statement: its text and the declaration (type, value, and an
 inductive type's constructors) of every constant it names, followed through
 every declaration this repository declares, in any namespace, so editing a
