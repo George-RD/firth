@@ -40,9 +40,13 @@ private def checkModule (module source : String)
   -- The source and the files it imports, from the repository root.
   let { main, files, .. } ← Firth.Agent.Sources.load "." source
   -- A library of generic words reaches none of its instances itself, so those
-  -- it exports are asked for by name (`dec.generic-words`).
-  let instances := names.filter fun name => (Firth.Elaborator.readInstanceName name).isSome
-  match ExportLean.exportedWords (if files.isEmpty then source else main.path) main.text files instances with
+  -- it exports are asked for by name (`dec.generic-words`), as the source
+  -- writes it (`dec.private-names`). What the export lists is compared below
+  -- by the names in the program.
+  let path := if files.isEmpty then source else main.path
+  let instances := (names.filter fun name => (Firth.Elaborator.readInstanceName name).isSome).map
+    (Firth.Elaborator.showNames path [])
+  match ExportLean.exportedWords path main.text files instances with
   | .error message => fail s!"{module}: {source} no longer exports: {message}"
   | .ok fresh =>
       if fresh.map (·.name) != names then

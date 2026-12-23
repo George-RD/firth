@@ -123,8 +123,10 @@ toolchain produces:
 - **The allocator alone.** It compiles `allocator.firth` on its own and fails
   unless every allocator word has the same body digest and type in both
   clients' images, so the clients run the words `run_cases.py`, the cost
-  bound and the Lean proofs are about. The mutant must fail this too, with
-  `allocate-one` the one word that differs. The proofs themselves carry over
+  bound and the Lean proofs are about. It builds from the repository root, as
+  the proof records do, and each digest must be the one in `records.json`. The
+  mutant must fail both comparisons, with `allocate-one` the one word that
+  differs. The proofs themselves carry over
   by a theorem, not by this check: `src/proofs/Inventory/Imported.lean`
   restates both allocator contracts for the all-or-nothing client's export,
   whose dictionary extends the allocator's (`WordContract.Holds.extend`), so

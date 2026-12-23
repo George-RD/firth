@@ -97,7 +97,7 @@ while the file is checked, and loses it again after.
 A person reads and writes a private name as its file does. Where it is another
 file's, its file follows: `Pair@std:text.firth`. So it does after a name that
 another file exports where the root has one that is written the same, which
-only `..!` tells apart: `Item@low.firth` beside the root's `Item`. This holds
+only the mark of the root's tells apart: `Item@low.firth` beside the root's `Item`. This holds
 for the messages of `firth check`, `run` and `test` and for the words and
 warnings of `check --json`, and `firth_run.py check` names words and warnings
 so too. A file that does not parse has no marked names, and what a report
@@ -118,7 +118,8 @@ of a type, which no run can start at: the entry is refused, and the message
 says which it is. Words, types and operations share one table, and `ownNames`
 (`Names.lean`) is the one list of them. The `sources` of the elaborate answer
 have it as `names`, each with its kind, and an entry and a displayed name are
-looked up there alone. The name of a vocabulary or an alias names no word, and
+looked up there alone. So is an instance asked for, with each type in it. The
+name of a vocabulary or an alias names no word, and
 a word may have the same, so neither hides one.
 
 The elaborate and compile adapters' answers, traces, images, Lean exports and
@@ -142,7 +143,8 @@ about.
   programs with the same root. The files of the standard library do not have
   this limit.
 - A mark counts in the size of a type (`firth.type.type-size`), as the kernel's
-  limit is for the whole name. A type near the limit in a file with a path of
+  limit is for the whole name. The effects and bodies of generic words and the
+  fields of types are sized again once the marks are there, used or not. A type near the limit in a file with a path of
   more than about 60 bytes can be refused for its path. The report says that
   the path counts when the name it is about is a private one, and not when only
   an argument of the type is (`todo.type-size-private-argument`).

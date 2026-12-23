@@ -170,7 +170,7 @@ other byte is written as it is, including `/`, byte 7F and non-ASCII characters.
 
 ## Sizes
 
-The program must handle these under `firth run`. They are too long for
+The program must handle these under `firth run`. They take minutes under
 `firth test`. Running times are measured and recorded, not promised. The
 expected outputs come from text templates, not from a JSON program.
 

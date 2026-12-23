@@ -1,0 +1,9 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Worked out by hand from SPEC.md, 'Syntax errors': E000 is the first number after the low surrogates (DC00 to DFFF), so the high one before it is unpaired, and the place is its backslash, after the opening quote.",
+  "source": "json.firth",
+  "cases": [
+    {"name": "error: a high surrogate before the escape just above the low ones", "world": {"stdin": "\"\\ud83d\\ue000\""},
+     "expect_world": {"stderr": "json: line 1, column 2, byte 1: unpaired surrogate\n", "status": 1, "stdin_rest": ""}}
+  ]
+}
