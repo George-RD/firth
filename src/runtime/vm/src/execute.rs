@@ -63,6 +63,8 @@ fn new_machine<'h>(
         fuel,
         cost: empty_cost(),
         trace: Vec::new(),
+        trace_bytes: 0,
+        names: alloc::collections::BTreeSet::new(),
         location: None,
         linear_quotes: Vec::new(),
         frames: Vec::new(),
@@ -114,6 +116,11 @@ struct Machine<'h> {
     fuel: u64,
     cost: CostReport,
     trace: Vec<TraceEvent>,
+    /// What recording the trace copied (`TraceEvent::copied_bytes`).
+    /// Past `MAX_RESPONSE_BYTES` it takes no more events.
+    trace_bytes: usize,
+    /// The names in the cost steps, each held once.
+    names: alloc::collections::BTreeSet<Arc<str>>,
     location: Option<TrapLocation>,
     linear_quotes: Vec<(String, usize, Vec<u8>)>,
     frames: Vec<FrameTrace>,
@@ -135,6 +142,7 @@ struct Checkpoint {
     cost_primitives: u64,
     steps_len: usize,
     trace_len: usize,
+    trace_bytes: usize,
     linear_quotes_len: usize,
     frames_len: usize,
     frame_continuation: Option<Continuation>,
@@ -152,6 +160,7 @@ fn checkpoint(machine: &Machine) -> Checkpoint {
         cost_primitives: machine.cost.primitives,
         steps_len: machine.cost.steps.len(),
         trace_len: machine.trace.len(),
+        trace_bytes: machine.trace_bytes,
         linear_quotes_len: machine.linear_quotes.len(),
         frames_len: machine.frames.len(),
         frame_continuation: machine.frames.last().map(|frame| frame.continuation),
@@ -173,6 +182,7 @@ fn rollback(machine: &mut Machine, checkpoint: Checkpoint) {
     machine.cost.primitives = checkpoint.cost_primitives;
     machine.cost.steps.truncate(checkpoint.steps_len);
     machine.trace.truncate(checkpoint.trace_len);
+    machine.trace_bytes = checkpoint.trace_bytes;
     machine.linear_quotes.truncate(checkpoint.linear_quotes_len);
     machine.frames.truncate(checkpoint.frames_len);
     if let (Some(frame), Some(continuation)) =
@@ -191,6 +201,16 @@ fn ensure_call_depth(machine: &Machine) -> Result<(), VmError> {
     } else {
         Ok(())
     }
+}
+
+/// `name`, held once for all the cost steps that have it.
+fn shared_name(machine: &mut Machine, name: &str) -> Arc<str> {
+    if let Some(shared) = machine.names.get(name) {
+        return Arc::clone(shared);
+    }
+    let shared: Arc<str> = Arc::from(name);
+    machine.names.insert(Arc::clone(&shared));
+    shared
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -214,7 +234,8 @@ fn charge(
         return Err(VmError::FuelExhausted);
     }
     reserve(&mut machine.cost.steps, 1)?;
-    let traced = machine.trace.len() < MAX_TRACE_EVENTS;
+    let traced =
+        machine.trace.len() < MAX_TRACE_EVENTS && machine.trace_bytes <= MAX_RESPONSE_BYTES;
     if traced {
         reserve(&mut machine.trace, 1)?;
     }
@@ -235,18 +256,20 @@ fn charge(
     } else {
         cost
     };
+    let word = shared_name(machine, current_word);
+    let primitive = primitive_key.map(|key| shared_name(machine, &key.to_string()));
     machine.cost.steps.push(CostStep {
         cost,
         kernel_cost,
-        word: String::from(current_word),
+        word,
         pc,
         image_version: image.image_version,
-        primitive: primitive_key.map(ToString::to_string),
+        primitive,
     });
     if !traced {
         return Ok(());
     }
-    machine.trace.push(TraceEvent {
+    let event = TraceEvent {
         word: String::from(current_word),
         pc,
         image_version: image.image_version,
@@ -257,7 +280,9 @@ fn charge(
         gamma_version: image.gamma_version,
         io_ops: machine.io_ops,
         frames: machine.frames.clone(),
-    });
+    };
+    machine.trace_bytes = machine.trace_bytes.saturating_add(event.copied_bytes());
+    machine.trace.push(event);
     Ok(())
 }
 // The executor is split so that each opcode's temporaries live in their own

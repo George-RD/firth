@@ -67,7 +67,8 @@ fn quotation_values_round_trip_through_the_request_grammar() {
         adapter_operand_value(
             &without_projection_members(&stack[0]),
             &NO_TYPES,
-            "round-trip"
+            "round-trip",
+            0,
         )
         .expect("the reported body is a request value"),
         Value::Quotation(Quotation {
@@ -93,7 +94,8 @@ fn quotation_values_round_trip_through_the_request_grammar() {
         adapter_operand_value(
             &without_projection_members(&stack[0]),
             &NO_TYPES,
-            "round-trip"
+            "round-trip",
+            0,
         )
         .expect("request value"),
         Value::Quotation(sent)
@@ -419,23 +421,26 @@ fn a_max_nesting_quotation_passes_transport_and_depth_33_is_refused_by_the_decod
         error.message
     );
     assert!(!error.message.contains("depth-limit"));
-    // The same with a literal operand. A quotation nested far deeper reaches
-    // the transport's own bound first. Either refusal is correct; admitting
-    // the program is not.
+    // The same with a literal operand. A quotation nested deeper than that is
+    // refused by the adapter.
     let error = vm_run(&nested_push_quote_request(MAX_NESTING + 1, literal))
         .expect_err("depth 33 with a literal operand is refused");
     assert_eq!(error.code, "invalid-image");
-    for (depth, code) in [
-        (3 * MAX_NESTING, "invalid-image"),
-        (4 * MAX_NESTING, "depth-limit"),
-    ] {
-        let error = vm_run(&nested_push_quote_request(depth, literal)).expect_err("too deep");
-        assert_eq!(error.code, code, "{depth}");
+    // Reading a quotation takes native stack, so the adapter stops there.
+    let deeper = |more: usize| {
+        let open = r#"[{"op":"push-quote","quotation":{"kind":"quotation","code":"#;
+        let close = r#","captures":[],"consumed":[]}}]"#;
+        let inner = alloc::format!("{}{literal}{}", open.repeat(more), close.repeat(more));
+        nested_push_quote_request(MAX_NESTING, literal).replacen(literal, &inner, 1)
+    };
+    for more in [2, 5000] {
+        let error = vm_run(&deeper(more)).expect_err("too deep");
+        assert_eq!(error.code, "depth-limit", "{more}");
     }
 }
 
-/// The deepest literal inside the deepest quotation passes the transport too,
-/// and so does the deepest form of an item: a text that is not UTF-8 is an
+/// A literal of the deepest type inside the deepest quotation is admitted, and
+/// so is the deepest form of an item: a text that is not UTF-8 is an
 /// object with an array.
 #[test]
 fn the_deepest_literal_in_the_deepest_quotation_is_admitted() {

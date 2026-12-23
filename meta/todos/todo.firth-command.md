@@ -72,9 +72,7 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   has no expected stack). Exact text is tested for a type error, a name
   error, a lexical error, a warning, a duplicate definition, a source
   refinement and a `dup` of a linear value. Not met: a compiler refusal has
-  no line, column, caret or hint (`todo.compile-error-location`), and
-  `firth.elaboration.unsupported-literal` has no message
-  (`todo.unsupported-literal-message`). `--json` prints the same content as
+  no line, column, caret or hint (`todo.compile-error-location`). `--json` prints the same content as
   the checker's (or compiler's) JSON, compact on stdout, and exits 65 on a
   refusal; `firth_run.py check` has no such mode and prints a Python repr in
   one `error` string. This does not close `todo.checker-cli-text-output`:
@@ -132,9 +130,12 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   much, `--fuel 1_000`, and closed standard output and standard error.
 - Met: `docs/getting-started.md` uses `firth check`, `firth run` and
   `firth test`.
-- Open: `firth build <file> -o <image>`. It needs a `firth-vm` change (an
-  image written from Lean, or the VM writing one from a compiled program),
-  which the VM work owns.
+- Met: `firth build <file> [--entry <word>] [-o <image>]` writes a program file
+  (`target-spec.md`, "Program file"): the image `firth run` makes, after two
+  lines that name the form and the entry. `firth run <image>` and `firth-vm
+  exec <image>` run it. It is for programs, words that take the `World`; a word
+  that runs on a stack is refused (64). Planted bad files and outputs that must
+  not be replaced are in `firthCliTest` (`builds`).
 - Met for `run`: `firth run` sends `"executor": "production"` with
   `--fuel` as `limits.steps` (default 100,000, so a run is bounded in
   steps), checks the production answer's shape (exactly the spec's members,
@@ -211,6 +212,15 @@ by hand) and `firth test examples/programs/cases.json` unless named.
   4096-event cap, because each reference trace event carries the residual
   program and the whole stack, quotation bodies included
   (`todo.reference-trace-residual-program`, with measurements).
+- Open: only Linux is tested, in CI and by hand, though
+  `docs/getting-started.md` tells a macOS user what to install. The commands need
+  `/bin/sh`, `mktemp`, `mkfifo`, `rm`, `ls` and `cat`, and `/dev/fd`. Done is
+  `firthCliTest`, or a part of it that covers all four commands, passing on
+  macOS, or a statement that only Linux is supported.
+- Open: `firth test` stops a case after 60 seconds on the VM, and no option
+  changes that.
+- Open: what `firth build` does not guard when it replaces a file
+  (`todo.build-output-leftovers`).
 - Gaps found: `todo.reference-trace-residual-program`,
-  `todo.compile-error-location`, `todo.unsupported-literal-message`, and
+  `todo.compile-error-location` and
   `todo.checker-scaling` (checking time on very large inputs).

@@ -292,6 +292,7 @@ fn seq_bool(values: &[bool]) -> Value {
 }
 
 fn seq_of(element: DataType, items: Vec<Value>) -> Value {
+    let items = Arc::new(items);
     Value::Seq(SeqValue::Items { element, items })
 }
 

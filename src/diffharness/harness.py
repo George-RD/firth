@@ -45,6 +45,10 @@ class HarnessError(Exception):
     """A configuration or replay error, not a passing differential result."""
 
 
+class TooMuchWork(HarnessError):
+    """A case whose expected result would take the oracle too long."""
+
+
 def strict_json(text: str) -> Any:
     return json.loads(text, object_pairs_hook=gate._json_object,
                       parse_constant=gate._json_constant, parse_float=gate._json_float)
@@ -683,7 +687,10 @@ def shrink(case: Case, result: Result, execute: Callable[[Case], Result], budget
             if attempts >= budget:
                 return case, result, {"attempts": attempts, "accepted": accepted, "stop": "budget-exhausted"}
             attempts += 1
-            candidate_result = execute(candidate)
+            try:
+                candidate_result = execute(candidate)
+            except TooMuchWork:  # a smaller program can do more, once a fault is gone
+                continue
             if candidate_result.signature == signature:
                 case, result = candidate, candidate_result
                 accepted += 1

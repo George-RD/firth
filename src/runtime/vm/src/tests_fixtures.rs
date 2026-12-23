@@ -161,7 +161,7 @@ fn push_literal_accepts_only_scalars_and_canonical_sequences() {
     // value is not.
     let texts = |items| SeqValue::Items {
         element: DataType::Text,
-        items,
+        items: Arc::new(items),
     };
     let accepted = [
         Value::Unit,
@@ -189,16 +189,16 @@ fn push_literal_accepts_only_scalars_and_canonical_sequences() {
         Value::Seq(texts(vec![Value::Unit])),
         Value::Seq(SeqValue::Items {
             element: DataType::Int,
-            items: vec![Value::Int(1)],
+            items: vec![Value::Int(1)].into(),
         }),
         Value::Seq(SeqValue::Items {
             element: DataType::Named(Arc::from("Request")),
-            items: vec![],
+            items: vec![].into(),
         }),
         // The inner sequence says it holds booleans, the outer integers.
         Value::Seq(SeqValue::Items {
             element: DataType::Seq(Arc::new(DataType::Int)),
-            items: vec![Value::Seq(SeqValue::Bools(vec![]))],
+            items: vec![Value::Seq(SeqValue::Bools(vec![]))].into(),
         }),
     ];
     for value in refused {

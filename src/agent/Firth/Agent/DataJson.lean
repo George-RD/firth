@@ -81,50 +81,171 @@ def literalJson (decls : Decls) (literal : Literal) : Json :=
   | .seq element _ => typed "seq" [("element", .str element.render), value]
   | .node type _ _ => typed "node" [("name", .str type), value]
 
-/-- Reads a value of `type` in the form of `dataJson`. -/
-partial def decodeData (decls : Decls) (context : String) :
-    DataType → Json → Except String Literal
+/-- Reads a value of `type` in the form of `dataJson`. An error is given as the
+parts of the path to it and what is wrong there, to be joined once: a value can
+nest to any depth, and the path at each level would take memory quadratic in
+it. -/
+private partial def decodeDataAt (decls : Decls) : DataType → Json → Except (List String) Literal
   | .int, json => match json.getInt? with
       | .ok value => .ok (.int value)
-      | .error _ => .error s!"{context}: expected an integer"
+      | .error _ => .error [": expected an integer"]
   | .bool, .bool value => .ok (.bool value)
-  | .bool, _ => .error s!"{context}: expected a boolean"
+  | .bool, _ => .error [": expected a boolean"]
   | .unit, .null => .ok .unit
-  | .unit, _ => .error s!"{context}: expected null, the one value of Unit"
-  | .text, json => .text <$> decodeTextJson context json
+  | .unit, _ => .error [": expected null, the one value of Unit"]
+  | .text, json => .text <$> (decodeTextJson "" json).mapError ([·])
   | .seq element, .arr items => do
       -- One item at a time into an array, so a long sequence takes no stack.
       let mut values : Array Literal := #[]
       for item in items do
-        values := values.push (← decodeData decls s!"{context}[]" element item)
+        values := values.push (← under ["[]"] (decodeDataAt decls element item))
       .ok (.seq element values.toList)
-  | .seq element, _ => .error s!"{context}: expected an array of {element.render}"
+  | .seq element, _ => .error [": expected an array of ", element.render]
   | .named name, json => do
-      let some decl := decls.find name | .error s!"{context}: unknown type {name}"
+      let some decl := decls.find name | .error [": unknown type ", name]
       match decl.cases with
-      | [case] => fields name 0 case context json
+      | [case] => fields name 0 case json
       | cases =>
           let names := ", ".intercalate (cases.map (·.name))
           let .obj members := json
-            | .error s!"{context}: expected an object with one case of {name}: {names}"
+            | .error [s!": expected an object with one case of {name}: {names}"]
           let [(given, value)] := members.toList
-            | .error s!"{context}: expected an object with one case of {name}: {names}"
+            | .error [s!": expected an object with one case of {name}: {names}"]
           let some index := cases.findIdx? (·.name == given)
-            | .error s!"{context}: {name} has no case {given}; its cases are {names}"
-          let some case := cases[index]? | .error s!"{context}: {name} has no case {given}"
-          fields name index case s!"{context}.{given}" value
+            | .error [s!": {name} has no case {given}; its cases are {names}"]
+          let some case := cases[index]? | .error [s!": {name} has no case {given}"]
+          under [".", given] (fields name index case value)
 where
+  /-- Puts parts of a path before that of an error. -/
+  under (parts : List String) (read : Except (List String) Literal) : Except (List String) Literal :=
+    match read with
+    | .ok value => .ok value
+    | .error path => .error (parts ++ path)
   /-- The fields of a case from an object with exactly those members. -/
-  fields (type : String) (index : Nat) (case : CaseDecl) (context : String) (json : Json) :
-      Except String Literal := do
-    let .obj members := json | .error s!"{context}: expected an object of the fields of {type}"
+  fields (type : String) (index : Nat) (case : CaseDecl) (json : Json) :
+      Except (List String) Literal := do
+    let .obj members := json | .error [s!": expected an object of the fields of {type}"]
     for (given, _) in members.toList do
       unless case.fields.any (·.1 == given) do
-        .error s!"{context}: {type} has no field {given} here"
+        .error [s!": {type} has no field {given} here"]
     let values ← case.fields.mapM fun (name, type) => do
-      let some value := members.get? name | .error s!"{context}: missing field {name}"
-      decodeData decls s!"{context}.{name}" type value
+      let some value := members.get? name | .error [s!": missing field {name}"]
+      under [".", name] (decodeDataAt decls type value)
     .ok (.node type index values)
+
+/-- Reads a value of `type` in the form of `dataJson`. -/
+def decodeData (decls : Decls) (context : String) (type : DataType) (json : Json) :
+    Except String Literal :=
+  (decodeDataAt decls type json).mapError fun path => String.join (context :: path)
+
+/-- Why a host refuses a value from outside, if it nests too deep. Every host
+gives this message. A value that a run made is read back at any depth. -/
+def tooDeep? (context : String) (literal : Literal) : Option String :=
+  if maxValueNesting < literal.nesting then
+    some s!"{context}: a value nests deeper than {maxValueNesting} levels"
+  else none
+
+/-! ## The size of an answer
+
+A value a program made can hold one part so many times that writing it out would
+take more than any memory, and a trace has the stack of every step. So a runner
+counts what it is about to write before it builds any of it. -/
+
+/-- The most bytes an answer of a runner has, the VM's `MAX_RESPONSE_BYTES`. -/
+def maxResponseBytes : Nat := 64 * 1024 * 1024
+
+/-- Why a runner does not answer. Its error has the code `output-too-large`. -/
+def outputTooLarge : String := s!"the response is larger than {maxResponseBytes} bytes"
+
+/-- `left` less `bytes`, if there are as many. -/
+def takeBytes (bytes left : Nat) : Option Nat :=
+  if bytes ≤ left then some (left - bytes) else none
+
+/-- The bytes of a JSON string that `Json.compress` writes, with its quotes and
+escapes. -/
+def stringBytes (text : String) : Nat :=
+  text.foldl (init := 2) fun bytes c => bytes +
+    if c == '"' || c == '\\' || c == '\n' || c == '\r' then 2
+    else if c.val < 0x20 then 6
+    else c.utf8Size
+
+/-- The bytes of `textJson`: those of a string, or `{"bytes":[1,2]}`. -/
+def textBytes (bytes : List UInt8) : Nat :=
+  match String.fromUTF8? ⟨bytes.toArray⟩ with
+  | some text => stringBytes text
+  | none => bytes.foldl (init := 11) fun total byte =>
+      total + if byte < 10 then 2 else if byte < 100 then 3 else 4
+
+mutual
+  /-- What is left of `left` bytes after a value in the form of `dataJson`, or
+  `none` if it takes more. It counts every byte that is written
+  (`FirthCliTest`), so what fits is known before any of it is built. -/
+  def takeData (decls : Decls) (left : Nat) : Literal → Option Nat
+    | .int value => takeBytes (toString value).length left
+    | .bool value => takeBytes (if value then 4 else 5) left
+    | .unit => takeBytes 4 left
+    | .text bytes => if left < bytes.length then none else takeBytes (textBytes bytes) left
+    | .seq _ items =>
+        match takeBytes (if items.isEmpty then 2 else 1) left with
+        | none => none
+        | some left => takeItems decls left items
+    | .node type case fields =>
+        match decls.find type with
+        | none => takeBytes 4 left
+        | some decl =>
+            match decl.cases[case]? with
+            | none => takeBytes 4 left
+            | some declared =>
+                -- `{"case":` and `}`, then `{`, and each field's name and colon.
+                let own := if decl.cases.length == 1 then 0 else stringBytes declared.name + 3
+                let names := declared.fields.foldl (init := 0) fun total field => total + stringBytes field.1 + 1
+                match takeBytes (own + names + if fields.isEmpty then 2 else 1) left with
+                | none => none
+                | some left => takeItems decls left fields
+
+  /-- The same for the values inside one, with a comma or a bracket after each. -/
+  def takeItems (decls : Decls) (left : Nat) : List Literal → Option Nat
+    | [] => some left
+    | item :: items =>
+        match takeData decls left item with
+        | none => none
+        | some left =>
+            match takeBytes 1 left with
+            | none => none
+            | some left => takeItems decls left items
+end
+
+/-- The same for the form of `literalJson`, again to the byte. -/
+def takeLiteral (decls : Decls) (literal : Literal) (left : Nat) : Option Nat :=
+  -- `{"type":"int","value":` and `}`; `,"element":` and `,"name":` with a name.
+  let around := match literal with
+    | .int _ => 23
+    | .bool _ | .text _ => 24
+    | .unit => 15
+    | .seq .int _ => 27
+    | .seq .bool _ => 28
+    | .seq element _ => 34 + stringBytes element.render
+    | .node name _ _ => 32 + stringBytes name
+  match literal with
+  | .unit => takeBytes around left
+  | _ => (takeBytes around left).bind (takeData decls · literal)
+
+/-- The same for a value of a stack, `{"kind":"literal","literal":...}`. -/
+def takeStackLiteral (decls : Decls) (literal : Literal) (left : Nat) : Option Nat :=
+  (takeBytes 29 left).bind (takeLiteral decls literal)
+
+/-- The answer `text` gives, unless it is too large. `size` counts what the
+values in it take, at most what they are written with. -/
+def boundedResponse (size : Nat → Option Nat) (text : Unit → String) : Except String String :=
+  if (size maxResponseBytes).isNone then .error outputTooLarge
+  else
+    let text := text ()
+    if maxResponseBytes < text.utf8ByteSize then .error outputTooLarge else .ok text
+
+/-- The members of a runner's error. -/
+def errorMembers (message : String) : List (String × Json) :=
+  [("status", Json.str "error"), ("error", Json.str message)] ++
+    if message == outputTooLarge then [("code", Json.str "output-too-large")] else []
 
 /-- Reads a data value with its type, in the form of `literalJson`. -/
 def decodeLiteral (decls : Decls) (context : String) (json : Json) : Except String Literal := do
@@ -279,6 +400,7 @@ def readPlainData (decls : Decls) (context : String) (json : Json) (declared : O
     if maxTypeNesting + 1 < type.nesting then
       .error s!"{context}: arrays nest deeper than {maxTypeNesting + 1}"
     let value ← decodeData decls context type json
+    if let some error := tooDeep? context value then .error error
     if value.inRange then pure value
     else .error s!"{context}: an integer is outside the signed 64-bit range"
   match declared, declared.map accept with
