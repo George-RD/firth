@@ -20,15 +20,17 @@ const LIBRARY: &str = include_str!("../../../../stdlib/map.firth");
 const UPDATE_BY: &str = "  : update-by
     (forall ρ K V; ρ m:Map K V key:K absent:V change:[ v:V -- v:V ]
       before:[ a:K b:K -- r:Bool ] -- ρ m:Map K V)
-    locals { key absent change before }
-    { Map match {
+    locals { absent change before }
+    { locals { m key }
+    { m Map match {
         empty [ Map.empty key absent change call Map.empty join ]
-        node [ Node.unpack drop locals { left here value right }
-          { key here before call
-            [ left key absent change before update-by here value right balance ]
-            [ here key before call
-              [ left here value right key absent change before update-by balance ]
-              [ left here value change call right join ] if ] if } ] } };
+        node { n }
+          [ n Node.unpack drop locals { left here value right }
+            { key here before call
+              [ left key absent change before update-by here value right balance ]
+              [ here key before call
+                [ left here value right key absent change before update-by balance ]
+                [ left here value change call right join ] if ] if } ] } } };
 ";
 
 /// The keys of the map, 1 to 5. One is at the top and the others lie at each

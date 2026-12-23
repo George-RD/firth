@@ -81,19 +81,22 @@ vocab map {
               [ n value Node.set-value Map.node ] if ] if ] } };
 
   \ Each node on the way is taken apart, so that nothing but the stack holds
-  \ the value when `change` runs.
+  \ the value when `change` runs. The map is named although it is used at once:
+  \ below the other locals, each step on it would move them out of the way.
   : update-by
     (forall ρ K V; ρ m:Map K V key:K absent:V change:[ v:V -- v:V ]
       before:[ a:K b:K -- r:Bool ] -- ρ m:Map K V)
-    locals { key absent change before }
-    { Map match {
+    locals { absent change before }
+    { locals { m key }
+    { m Map match {
         empty [ Map.empty key absent change call Map.empty join ]
-        node [ Node.unpack drop locals { left here value right }
-          { key here before call
-            [ left key absent change before update-by here value right balance ]
-            [ here key before call
-              [ left here value right key absent change before update-by balance ]
-              [ left here value change call right join ] if ] if } ] } };
+        node { n }
+          [ n Node.unpack drop locals { left here value right }
+            { key here before call
+              [ left key absent change before update-by here value right balance ]
+              [ here key before call
+                [ left here value right key absent change before update-by balance ]
+                [ left here value change call right join ] if ] if } ] } } };
 
   : remove-by
     (forall ρ K V; ρ m:Map K V key:K before:[ a:K b:K -- r:Bool ] -- ρ m:Map K V)
