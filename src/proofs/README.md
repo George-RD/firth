@@ -75,8 +75,18 @@ program declares.
 types, `eq` among them, and for `bool.and`, `or` and `not`, and `data_chain`, which proves a
 `RunsWithin` bound for a program that branches: it splits at each `if`, and each
 path compares its own total with the limits. `SeqLogic.lean` has the rule for a
-`fold` over a sequence, for every element type and every callback with a bound. Both
-are rules for proofs: no record rests on them yet.
+`fold` over a sequence, for every element type and every callback with a bound.
+
+`Tools/Batch.lean` proves `batch.allocate`, the allocation word of
+`examples/tools/inventory/batch.firth`, with both. `Tools/BatchSpec.lean` says from
+that directory's `SPEC.md` what a batch comes to, without the program. The first
+contract is about IDs of any bytes. The second, in `Tools/BatchHost.lean`, is about ID
+strings: the answer is the one that `hostSpec` in `Inventory/Host.lean` states for
+the first allocator, without its precondition on the IDs. `Tools/BatchTarget.lean`
+carries both to the target semantics, and `Tools/BatchCheck.lean` runs the word on
+known values and finds the proved cost bound met exactly at six sizes. That each
+`order` line which `inventory.firth` prints has its own ID with its own quantity and
+reason is not proved (`todo.inventory-tool-proof`).
 
 `Programs/SumTo.lean` is the worked example: under `int64Gamma`, for every
 `n ≥ 0` whose sum is in i64 range, `sum-to` returns `1 + ... + n` at a cost of
