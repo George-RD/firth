@@ -300,6 +300,11 @@ jobs:
           done
       - name: Run the case of csv that passes a limit of two of the executors
         run: .lake/build/bin/firth test examples/tools/csv/long-field.cases.json
+      - name: Run the cases of inventory
+        run: |
+          for cases in batch inventory problem; do
+            .lake/build/bin/firth test --trace "examples/tools/inventory/$cases.cases.json"
+          done
       - name: Check that a planted wrong expected value fails
         run: |
           for tool in calc json csv; do
@@ -307,6 +312,13 @@ jobs:
             .lake/build/bin/firth test --trace "examples/tools/$tool/planted.cases.json" || status=$?
             test "$status" -eq 66
           done
+      - name: Check that planted wrong expected values of inventory fail
+        run: |
+          status=0
+          .lake/build/bin/firth test --trace examples/tools/inventory/planted.cases.json > planted.txt || status=$?
+          cat planted.txt
+          test "$status" -eq 66
+          ! grep '^ok' planted.txt
 
   # The autonomous loop is frozen (archive/loop/README.md). Cairn's
   # architecture and governance gates now run only on manual dispatch, so
