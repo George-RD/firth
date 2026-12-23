@@ -835,7 +835,7 @@ the reference has no answer, it does this:
   `finish`. Failing at that is a `host-error`, whichever primitive it was for.
   Standard error is not buffered.
 - `io.read-file` gives `false` for whatever the system refuses to open or read.
-  Only running out of memory is a `host-error`.
+  Only running out of memory ends the run.
 - `io.write-file` writes the new contents to a temporary file in the same
   directory (`.firth-<process>-<n>.tmp`), gives it the mode of the old file and
   renames it into place, so a failure leaves the old contents and no reader sees
@@ -916,7 +916,11 @@ does not end in a zero byte, is a usage error. The entry, by default the one a
 program file names and `main` for a plain image,
 must have the type `World^linear -- World^linear` or `World^linear --
 World^linear Int^many` over one row; the `Int` is the exit status. Without
-`--fuel` a run has no step limit. The exit status is:
+`--fuel` a run has no step limit. Its other limit is memory: when it starts, `exec`
+limits its own address space (`setrlimit`) to 7/8 of the free memory, or keeps the
+limit it was started with if that is lower (`dec.run-memory-limit`). Where the
+system does not say how much is free, or takes no limit, a run has the frame and
+value-stack budgets of `vm-run` instead. The exit status is:
 
 | Status | Meaning |
 | --- | --- |
@@ -930,7 +934,8 @@ World^linear Int^many` over one row; the `Int` is the exit status. Without
 | 141 | Nobody reads standard output any more (a closed pipe). Nothing is said about it. |
 
 For 64 to 74 one line on standard error says why; for a trap it is `firth:
-<code>[/<subcode>] at <word>@<pc>`. A control character in a name is escaped,
+<code>[/<subcode>] at <word>@<pc>`, and at the memory limit `firth: memory-limit at
+<word>@<pc>: `, how much the run could have and how to change that. A control character in a name is escaped,
 and so are U+2028 and U+2029.
 The line comes after everything the program wrote. The buffered output is
 handed over before the status is chosen, and failing to do so gives 141 or 74
@@ -1029,14 +1034,14 @@ stack only of a run that completes, and asks for no other
 These limits do not bound everything, and three kinds of run still end the
 process instead of stopping with a status:
 
-- There is no memory limit. The bytes of sequences and of composed
-  quotations are bounded only by the allocator, and their growth aborts the
-  process (or has it killed) when memory runs out. `main: pushi:1 quote
-  word:lp; lp: dup compose word:lp` doubles a quotation each step and exhausts
-  memory well inside a 200-step limit (measured: killed at about 11 GB
-  resident, before values were shared; under a 6 GB address-space limit it
-  now aborts on a 3 GB allocation; the conformance executor is killed the same
-  way).
+- Memory is limited only by the process that runs the executor, as `firth-vm exec`
+  limits its own. A run that has no more ends with `resource-fault/allocation-failure`
+  and an empty stack in its report. `src/runtime/vm/src/memory.rs` says how it stays clear of the
+  allocations that cannot fail and end the process: every one whose size the
+  program chooses can fail and is counted, and after 32,768 steps or 8 MiB counted
+  the run checks that 16 MiB can still be had. A process with less than that
+  left ends the same way. Without `std` there is no such check, and a small
+  allocation can end the process.
 - A report that writes its stack out (`vm-run`, `execute_production`) can
   exhaust memory after the run has ended. `dup` of a 100,000-element sequence
   in a loop reaches `stack-limit` at about 72 MB resident (measured through

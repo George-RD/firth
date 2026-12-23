@@ -18,7 +18,8 @@ Each item is done when the gap is closed with a test, or when a decision record
 accepts it for good and the row says so.
 
 - **Memory.** `io.read-file` and `io.read-all` hold the whole contents, and
-  `io.read-line` a whole line, with no limit of their own. `/dev/zero` ends in a host error or a kill. A program can
+  `io.read-line` a whole line, with no limit of their own. `/dev/zero` ends at the memory limit of the run on Linux (`dec.run-memory-limit`),
+  and in a host error or a kill elsewhere. A program can
   read input in parts, or a stated limit ends the run with a message.
 - **Host errors.** The kernel and the reference have no `host-error`, so
   agreement is claimed only for a run whose host does not fail

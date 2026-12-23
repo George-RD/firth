@@ -55,8 +55,8 @@ steps by default), and under `firth run` only a `--fuel` that you give. `sum-to`
 (every loop runs `if` on quotation branches), so it does not exercise the
 `agreed-prefix` path, which the gate's unit tests cover.
 A recursive call followed by more work still nests, one frame for each level.
-`firth run` goes 2^20 frames deep, and `firth test` as deep as a case's fuel and
-the memory allow; the conformance executor, which
+`firth run` goes as deep as the memory allows, and `firth test` as deep as the
+memory and a case's fuel allow; the conformance executor, which
 `mvp_agent_gate.py` uses, traps past 256.
 
 ## Locals

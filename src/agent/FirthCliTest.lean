@@ -2875,6 +2875,9 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
   IO.FS.writeBinFile (dir / "held") ⟨Array.replicate 100000 1⟩
   write "src/agent/cli-fixtures/executors.firth" "{\"name\": \"fault\", \"entry\": \"held-text-fault\", \"world\": {\"stdin\": {\"file\": \"held\"}}, \"expect_trap\": \"primitive-fault\"}"
   test "test a fault over texts that are held" 0 ["ok    fault: every executor trapped with primitive-fault"]
+  -- A case without a name is shown with its world as the file gives it.
+  write "src/agent/cli-fixtures/executors.firth" "{\"entry\": \"held-text-fault\", \"world\": {\"stdin\": {\"file\": \"held\"}}, \"expect_trap\": \"primitive-fault\"}"
+  test "test a case without a name whose input is a file" 0 ["held-text-fault {\"stdin\":{\"file\":\"held\"}}: every executor trapped"]
   -- What a case can name, and what it cannot.
   let named (path : String) := "{\"name\": \"n\", \"world\": {\"stdin\": " ++ path ++ "}, \"expect_world\": {}}"
   let _ ← (IO.FS.createDirAll (dir / "directory"))
@@ -2907,19 +2910,19 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
     for memory in [6000000, 9000000] do
       let ran ← (Pipeline.runVm (← findVm none) request "unit" (memory := some memory)).toBaseIO
       expectThat counter s!"a VM with {memory} bytes of memory says that it has too little" (match ran with
-        | .error error => (toString error).startsWith s!"firth-vm ran out of memory: {memory / 1048576} MiB was free when it started"
+        | .error error => (toString error).startsWith s!"firth-vm ran out of memory: {memory / 1048576} MiB was free or allowed when it started"
         | .ok _ => false) (match ran with | .error error => toString error | .ok _ => "it ran")
     -- With 1 MiB the VM is not even loaded.
     let ran ← (Pipeline.runVm (← findVm none) request "unit" (memory := some 1048576)).toBaseIO
     expectThat counter "a VM that cannot start names its memory limit" (match ran with
-      | .error error => ((toString error).splitOn "its memory was limited to 1 MiB, what was free when it started").length == 2
+      | .error error => ((toString error).splitOn "its memory was limited to 1 MiB, what was free or allowed when it started").length == 2
       | .ok _ => false) (match ran with | .error error => toString error | .ok _ => "it ran")
   let killed := dir / "killed-vm.sh"
   IO.FS.writeFile killed "#!/bin/sh\nkill -SEGV $$\n"
   IO.setAccessRights killed { user := { read := true, write := true, execution := true } }
   let ran ← (Pipeline.runVm killed.toString request "unit" (memory := some 900000000)).toBaseIO
   expectThat counter "a VM killed by a signal names its memory limit" (match ran with
-    | .error error => toString error == "firth-vm: exit 139: ; its memory was limited to 858 MiB, what was free when it started"
+    | .error error => toString error == "firth-vm: exit 139: ; its memory was limited to 858 MiB, what was free or allowed when it started"
     | .ok _ => false) (match ran with | .error error => toString error | .ok _ => "it ran")
   -- A VM that answers with a fault for lack of memory, in place of the division by
   -- zero that the case expects: no verdict, whichever of the two subcodes it gives.
@@ -2931,8 +2934,37 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
     write "examples/programs/division.firth" "{\"name\": \"n\", \"entry\": \"divmod\", \"stack\": [7, 0], \"expect_trap\": \"primitive-fault\"}"
     test s!"test on a VM that answers {subcode}" 69 ["ERROR n: tool failure: firth-vm ran out of memory"] ["--vm", vm.toString]
     let ran ← expectRun counter s!"run on a VM that answers {subcode}"
-      ["run", "examples/programs/division.firth", "--root", ".", "--entry", "divmod", "--stack", "[7, 0]", "--vm", vm.toString] 69 (stdout := some "")
-    expectThat counter s!"run on a VM that answers {subcode}: the reason" (ran.stderr.startsWith "firth: firth-vm ran out of memory") ran.stderr
+      ["run", "examples/programs/division.firth", "--root", ".", "--entry", "divmod", "--stack", "[7, 0]", "--vm", vm.toString]
+      (if subcode == "allocation" then 69 else 70) (stdout := some "")
+    expectThat counter s!"run on a VM that answers {subcode}: the reason" (ran.stderr.startsWith
+      (if subcode == "allocation" then "firth: firth-vm ran out of memory"
+        else "examples/programs/division.firth: `divmod` reached its memory limit: ")) ran.stderr
+  -- An ordinary run has the memory as its limit, of frames too: 1,100,000 levels are
+  -- more than 2^20 frames. An endless recursion ends at the limit of the memory, on a stack, as a program and as a built file, with what it wrote before.
+  let _ ← expectRun counter "run 1100000 levels" ["run", "src/agent/cli-fixtures/executors.firth", "--entry", "deep",
+    "--stack", "[1100000]"] 0 (stdout := some "[1100000]\n")
+  let built := dir / "endless"
+  let _ ← expectRun counter "build an endless recursion" ["build", "src/agent/cli-fixtures/endless.firth", "-o", built.toString] 0
+  -- A VM with 300,000 KiB, 292 MiB. `firth` itself needs about 4.5 GiB of address space.
+  let small := dir / "small-vm.sh"
+  IO.FS.writeFile small s!"#!/bin/sh\nulimit -v 300000\nexec {shq (← findVm none)} \"$@\"\n"
+  IO.setAccessRights small { user := { read := true, write := true, execution := true } }
+  let endless := "src/agent/cli-fixtures/endless.firth"
+  if (← Pipeline.availableMemory).isSome then
+    for (name, args, stdout, start, told) in [
+        ("on a stack", ["run", endless, "--entry", "levels", "--stack", "[0]"], "", s!"{endless}: `levels` reached its memory limit: it may have ", ""),
+        ("in a program", ["run", endless], "before\n", "firth: memory-limit at levels@", ": it may have 292 MiB, the limit that was set with `ulimit -v`; a higher one, or none, gives it more\n"),
+        ("in a built program", ["run", built.toString], "before\n", "firth: memory-limit at levels@", ": it may have 292 MiB, the limit that was set with `ulimit -v`; a higher one, or none, gives it more\n")] do
+      let ran ← expectRun counter s!"an endless recursion {name}" (args ++ ["--vm", small.toString]) 70 (stdout := some stdout)
+      expectThat counter s!"an endless recursion {name} ends at the memory limit"
+        (ran.stderr.startsWith start && ran.stderr.endsWith told) ran.stderr
+  for (free, own, bytes) in [(some 800, none, some 700), (some 800, some 701, some 700), (some 800, some 699, some 699),
+      (none, some 5, some 5), (none, none, none)] do
+    expectThat counter s!"the memory of a run with {free.getD 0} bytes free and a limit of {own.getD 0}"
+      ((Pipeline.runMemory free own).map (·.1) == bytes)
+  let limits (soft : String) := s!"Limit                     Soft Limit           Hard Limit           Units     \nMax address space         {soft}           unlimited            bytes     \n"
+  expectThat counter "the limit of the address space is read as the kernel writes it"
+    (Pipeline.addressSpaceLimit (limits "1536000000") == some 1536000000 && Pipeline.addressSpaceLimit (limits "unlimited") == none)
   let ran ← (Pipeline.runVm (← findVm none) request "unit").toBaseIO
   expectThat counter "the VM reads a request of 2.2 MB when it has the memory" (ran matches .ok _)
   expectThat counter "available memory: the line of /proc/meminfo, in KiB"

@@ -82,14 +82,20 @@ fn memory_left() -> Result<(), VmError> {
 }
 
 /// Makes room for `additional` more values.
+#[inline]
 fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), VmError> {
-    let before = values.capacity();
+    if values.capacity() - values.len() >= additional {
+        return Ok(());
+    }
+    grow(values, additional)
+}
+
+#[cold]
+#[inline(never)]
+fn grow<T>(values: &mut Vec<T>, additional: usize) -> Result<(), VmError> {
     values
         .try_reserve(additional)
         .map_err(|_| VmError::AllocationFailure)?;
-    if values.capacity() == before {
-        return Ok(());
-    }
     memory_counted(values.capacity().saturating_mul(size_of::<T>()))
 }
 

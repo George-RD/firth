@@ -66,13 +66,13 @@ answer limit. Both kept roadmap row R2 open (`todo.scripted-world-limits`).
 
 - Past a limit less is checked. The production executor's total cost, its step
   count and the subcode of a fault are compared with nothing, since the
-  reference reports none of them. The target semantics, of which the compiler
+  reference reports none of them. `todo.production-checks-past-limits` is about
+  the first two. The target semantics, of which the compiler
   theorem speaks, gives no verdict on the result. No step is compared, and without
   `--trace` neither is the final stack of the two limited executors.
 - Where the case's own `fuel` ran out on every executor, the case fails as
   inconclusive before the stack of the production executor is compared with the
   reference's (`todo.production-checks-past-limits`). It is only shown.
-  `todo.production-checks-past-limits` is about the first two.
 - Plain `firth test` no longer sees two executors that differ at a step and end
   alike. `--trace` does, within the limits.
 

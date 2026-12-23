@@ -704,10 +704,19 @@ def groupAvailable (max current stat : String) : Option Nat := do
     | _ => none).getD 0
   pure (max - (current - cached))
 
-/-- The memory a process started now can have: the least of what the machine and
+/-- The limit of a process's address space in bytes, from its `/proc/self/limits`:
+what `ulimit -v` set, if anything did. -/
+def addressSpaceLimit (limits : String) : Option Nat := do
+  let line ← (limits.splitOn "\n").find? (·.startsWith "Max address space")
+  (← ((line.drop "Max address space".length).toString.splitOn " ").find? (!·.isEmpty)).toNat?
+
+private def ownLimit : IO (Option Nat) := do
+  try pure (addressSpaceLimit (← IO.FS.readFile "/proc/self/limits")) catch _ => pure none
+
+/-- The memory that is free: the least of what the machine and
 each control group (version 2) around this process have left. `none` where the
 system does not say, as on macOS. -/
-def availableMemory : IO (Option Nat) := do
+private def freeMemory : IO (Option Nat) := do
   let read (path : System.FilePath) : IO (Option String) := do
     try pure (some (← IO.FS.readFile path)) catch _ => pure none
   let mut left := (← read "/proc/meminfo").bind meminfoAvailable
@@ -725,6 +734,30 @@ def availableMemory : IO (Option Nat) := do
     if parts.isEmpty then break
     parts := parts.dropLast
   pure left
+
+/-- The memory a process started now can have: what is free, or the limit of this
+process where that is lower. `none` where the system does not say, as on macOS. -/
+def availableMemory : IO (Option Nat) := do
+  match ← freeMemory, ← ownLimit with
+  | some free, some own => pure (some (min free own))
+  | free, own => pure (free <|> own)
+
+/-- The memory of a run without a case's `fuel`: what is free less an eighth, which
+is for others while it lasts, or the limit of this process where that is lower. Says
+too what a run that needs more is told. `firth-vm exec` does the same for a program
+(`src/runtime/vm/src/memory_limit.rs`). -/
+def runMemory (free own : Option Nat) : Option (Nat × String) :=
+  let mib (bytes : Nat) := s!"it may have {bytes / (1024 * 1024)} MiB"
+  let free := free.map fun free => (free - free / 8)
+  let ofFree (bytes : Nat) := (bytes, s!"{mib bytes}, 7/8 of the memory that was free when it started; with more free it gets more, and `ulimit -v <KiB>` in the shell sets a lower limit")
+  let ofOwn (bytes : Nat) := (bytes, s!"{mib bytes}, the limit that was set with `ulimit -v`; a higher one, or none, gives it more")
+  match free, own with
+  | some free, some own => some (if free < own then ofFree free else ofOwn own)
+  | some free, none => some (ofFree free)
+  | none, own => own.map ofOwn
+
+def availableRunMemory : IO (Option (Nat × String)) := do
+  pure (runMemory (← freeMemory) (← ownLimit))
 
 def mebibytes (bytes : Nat) : String := s!"{bytes / (1024 * 1024)} MiB"
 
@@ -796,14 +829,15 @@ check and the read, is beyond what `runVm` can guard against. If `firth` is
 interrupted while the VM runs, the watcher removes the directory and kills
 the group; interrupted just before the VM starts or just after the group is
 killed, it leaves the directory behind, since `firth` installs no signal
-handler. -/
+handler. A run that memory ended is a tool failure, unless `memoryEnds`: then its
+answer is returned. -/
 def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := none)
-    (outputLimit : Nat := vmOutputLimit) (memory : Option Nat := none) : IO Json := do
+    (outputLimit : Nat := vmOutputLimit) (memory : Option Nat := none) (memoryEnds := false) : IO Json := do
   let memory ← match memory with
     | some memory => pure (some memory)
     | none => availableMemory
   let outOfMemory : String := match memory with
-    | some memory => s!"firth-vm ran out of memory: {mebibytes memory} was free when it started, and its request takes {request.utf8ByteSize} bytes"
+    | some memory => s!"firth-vm ran out of memory: {mebibytes memory} was free or allowed when it started, and its request takes {request.utf8ByteSize} bytes"
     | none => "firth-vm ran out of memory"
   let dir ← makeTempDir
   try
@@ -896,12 +930,14 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := 
       -- want of a larger native stack (128 and the signal), and nobody says why. The
       -- cause can be another, so the message names the limit and concludes nothing.
       let limited := if code < 126 then "" else (memory.map fun memory =>
-        s!"; its memory was limited to {mebibytes memory}, what was free when it started").getD ""
+        s!"; its memory was limited to {mebibytes memory}, what was free or allowed when it started").getD ""
       toolError s!"firth-vm: exit {code}: {detail}{limited}"
     let observation ← parseResponse "vm-run" requestId output
     -- An allocation that failed without ending the process: of a value, or of
     -- what a primitive of the `World` reads or writes. Nothing else gives these.
-    if [some (.str "allocation-failure"), some (.str "allocation")].contains (member observation "trap_subcode") then
+    -- `memoryEnds` is for `firth run`, whose limit it is.
+    if member observation "trap_subcode" == some (.str "allocation") ||
+        !memoryEnds && member observation "trap_subcode" == some (.str "allocation-failure") then
       toolError outOfMemory
     pure observation
   finally

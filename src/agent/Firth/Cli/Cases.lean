@@ -205,9 +205,10 @@ private def decodeExpectedWorld (label : String) (start : Firth.World.State) (wi
   let stdin ← text "stdin_rest" start.stdin
   pure ({ start with stdin := stdin, files := files, stdout := stdout, stderr := stderr }, status)
 
-/-- Decodes one case. -/
+/-- Decodes one case. `written` is the case as its file has it, for the name of one
+that has none. -/
 private def decodeCase (dir : String) (defaultSource : Option String) (legacy : Bool)
-    (label : String) (value : Json) : Except String (Case × Bool) := do
+    (label : String) (value written : Json) : Except String (Case × Bool) := do
   if legacy then
     if !hasExactly value ["name", "entry", "stack", "expected_stack"] then
       fail s!"{label}: expected exactly entry, expected_stack, name, stack"
@@ -279,7 +280,7 @@ private def decodeCase (dir : String) (defaultSource : Option String) (legacy : 
           fail s!"{label}: a refused program does not run, so `expect_error` has no `expect_world`"
         pure (.refusal code)
     | _ => fail s!"{label}: give only one of `expect`, `expect_trap` or `expect_error`"
-  let shown := (member value "world").getD stack
+  let shown := (member written "world").getD stack
   let (name, generated) ← match ← str s!"{label}.name" (member value "name") with
     | some name => pure (name, false)
     | none => pure (s!"{source.take 256} {entry.take 256} {(Firth.Cli.Pipeline.printable shown.compress).take 256}", true)
@@ -323,7 +324,8 @@ def Case.fileNames (case : Case) : List String :=
 def Case.withFiles (case : Case) (read : String → IO ByteArray) : IO Case := do
   let some item := case.pending | pure case
   let item ← mapFiles (fun _ path => do pure (Firth.Agent.textJson (← read path).toList)) "" item
-  match decodeCase "" (some case.source) false "case" (item.setObjVal! "name" (.str "case")) with
+  let item := item.setObjVal! "name" (.str "case")
+  match decodeCase "" (some case.source) false "case" item item with
   | .ok (decoded, _) => pure { case with world := decoded.world, expect := decoded.expect, pending := none }
   | .error error => throw (IO.userError error)
 
@@ -331,11 +333,11 @@ def Case.withFiles (case : Case) (read : String → IO ByteArray) : IO Case := d
 private def decodeItem (dir : String) (defaultSource : Option String) (legacy : Bool)
     (label : String) (item : Json) : Except String (Case × Bool) := do
   let blank ← mapFiles (fun _ _ => pure (.str "")) label item
-  if blank == item then return ← decodeCase dir defaultSource legacy label item
+  if blank == item then return ← decodeCase dir defaultSource legacy label item item
   let resolved ← mapFiles (fun label path => do
     let some path ← str label (some (.str path)) | fail s!"{label}: expected a path"
     pure (Json.mkObj [("file", .str (← (join dir path).mapError (s!"{label}: " ++ ·)))])) label item
-  let (case, generated) ← decodeCase dir defaultSource legacy label blank
+  let (case, generated) ← decodeCase dir defaultSource legacy label blank item
   pure ({ case with pending := some resolved }, generated)
 
 /-- Decodes a case file's text. `dir` is the case file's directory, as a path

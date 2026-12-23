@@ -462,7 +462,7 @@ as success.
 | 67 | `test`: the executors disagreed on a case |
 | 69 | tool failure: a file or case file could not be read, a program imports from a standard library that is not there, the VM is missing or failed (its message is shown after `firth-vm:`), the memory of the machine did not suffice for the VM, its answer or a case, no temporary directory could be made, an executor's answer was malformed, a run the comparison cannot judge, or an internal error |
 | 70 | `run`: the program trapped, reached a limit (the `--fuel` step limit, or the VM's frame or stack budget) or returned a status outside 0 to 63 |
-| 74 | `run`: a host error: standard input, output or error, or memory, failed under a program |
+| 74 | `run`: a host error: standard input, output or error failed under a program |
 | 141 | a write to standard output failed because it was closed, for example when the output is piped into `head`; a command that writes nothing there, such as a `run` that traps, keeps its own status |
 
 For `test`, when several apply, the highest of 69, 67 and 66 is returned. A
@@ -503,14 +503,27 @@ does not grow with the number of steps; it still holds the final stack,
 which can be large (summing a 2,000-element sequence, 34,013 steps, gives an
 answer of 552 bytes). `--fuel` is its step limit: an integer (digits only)
 from 0 to 2^53. Without it `run` has no step limit, and it has no time limit, for
-a program and for a word on a stack alike: interrupt a run that does not end. The
-production executor stops a run at 2^20 frames or 2^22 stack values.
-A run that reaches any of these limits exits 70, naming the limit and
-showing the stack before the step that would have passed it. A run on a stack may
-use the memory that is free when it starts, where the system says how much (on
-Linux: what `/proc/meminfo` and the control groups of version 2 leave); one that
-needs more is a tool failure (69), as is an answer over 64 MiB. A program has
-neither limit. `test` uses it too, with the three other executors ("Saved
+a program and for a word on a stack alike. An endless loop that needs no more and
+more memory runs until you interrupt it: Ctrl-C ends `firth` and its VM.
+
+The other limit of a run is memory: 7/8 of what is free when it starts (on
+Linux: what `/proc/meminfo` and the control groups of version 2 leave), or what
+`ulimit -v` allows if that is less. So an endless recursion ends with the message
+`memory-limit`, before the machine runs out, and not at a fixed number of calls.
+What a program wrote before stays written, and a file that it wrote is whole.
+`(ulimit -v 6000000; firth run ...)` gives a run six million KiB. The limit is on
+address space, which is a little more than the memory used. `firth` itself, though
+not the VM, takes about 4.5 GiB of address space that it does not use, so for less
+than that limit the memory of the process with a control group
+(`systemd-run --scope -p MemoryMax=1G firth run ...`), or give `--vm` a script that
+sets `ulimit -v` and starts the VM. Where the system does
+not say how much memory is free (macOS), a run stops at 2^20 frames or 2^22 stack
+values instead, and the memory is not limited.
+
+A run that reaches a limit exits 70 and names it. On a stack, `firth` shows the
+stack before the step that would have passed the limit, unless the limit was
+memory; an answer larger than 1/60 of the free memory, and than 64 MiB, is a
+tool failure (69). `test` uses it too, with the three other executors ("Saved
 regression tests"). Each case's `fuel` (0 to 1,000,000,000, default 100,000) is
 its step budget; the conformance executor and the target semantics get at most
 1,000,000 of it. `test` sets no limit of frames or stack values on the production
@@ -541,8 +554,7 @@ and is never accepted as a successful run. A call in last position (a word
 call, `call` or `if` as the final instruction of a word or quotation body) is a
 tail call: it reuses the current frame, so loops written as tail recursion run
 until fuel rather than hitting a depth limit. Other recursion, one frame per
-level, runs up to 2^20 frames deep under `run` and as deep as the fuel and the
-memory allow under `test`: `tri` in
+level, runs as deep as the memory allows, and under `test` the fuel: `tri` in
 `src/agent/cli-fixtures/limits.firth` gives `[45150]` on `[300]`. Quotations that own linear
 captures keep their own frame. See `examples/programs/` for loops, factorial,
 Fibonacci and an allocator that run on both hosts. The VM and

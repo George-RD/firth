@@ -507,6 +507,8 @@ pub struct ProductionProgram {
 /// Runs `entry` of `image` on the production executor. A refusal before the
 /// run (an image, entry or initial stack the conformance executor would also
 /// refuse) is a `Trap` with an empty stack and no cost, as there.
+/// A run that memory ends has an empty stack too, here and in the two functions
+/// below: there is no memory to write it out in.
 pub fn execute_production(
     image: &Image,
     entry: &str,
@@ -515,7 +517,15 @@ pub fn execute_production(
     limits: ProductionLimits,
 ) -> ProductionReport {
     match ProductionProgram::load(image, registry) {
-        Ok(program) => program.run(entry, initial_stack, limits),
+        Ok(program) => program.run_reporting(
+            entry,
+            initial_stack,
+            limits,
+            None,
+            ReportStack::UnlessOutOfMemory,
+            #[cfg(test)]
+            None,
+        ),
         Err(error) => refused(error),
     }
 }
@@ -532,7 +542,15 @@ pub fn execute_production_world(
     host: &mut dyn Host,
 ) -> ProductionReport {
     match ProductionProgram::load(image, registry) {
-        Ok(program) => program.run_world(entry, limits, host),
+        Ok(program) => program.run_reporting(
+            entry,
+            vec![Value::World],
+            limits,
+            Some(host),
+            ReportStack::UnlessOutOfMemory,
+            #[cfg(test)]
+            None,
+        ),
         Err(error) => refused(error),
     }
 }
@@ -555,12 +573,20 @@ pub fn execute_production_program(
             vec![Value::World],
             limits,
             Some(host),
-            false,
+            ReportStack::IfComplete,
             #[cfg(test)]
             None,
         ),
         Err(error) => refused(error),
     }
+}
+
+/// When a report has the stack that the run left.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReportStack {
+    Always,
+    UnlessOutOfMemory,
+    IfComplete,
 }
 
 fn refused(error: VmError) -> ProductionReport {
@@ -667,21 +693,19 @@ impl ProductionProgram {
             initial_stack,
             limits,
             host,
-            true,
+            ReportStack::Always,
             #[cfg(test)]
             mutant,
         )
     }
 
-    /// `report_stopped` is whether the report has the stack of a run that did
-    /// not complete (`execute_production_program`).
     fn run_reporting(
         &self,
         entry: &str,
         initial_stack: Vec<Value>,
         limits: ProductionLimits,
         host: Option<&mut dyn Host>,
-        report_stopped: bool,
+        report_stack: ReportStack,
         #[cfg(test)] mutant: Option<ProductionMutant>,
     ) -> ProductionReport {
         let Ok(word) = self
@@ -776,17 +800,21 @@ impl ProductionProgram {
             }
         };
         let mut stack = core::mem::take(&mut machine.stack);
-        // A run that memory ended has none for a report of its stack.
-        let out_of_memory = matches!(
-            status,
-            ProductionStatus::Trap {
-                error: VmError::AllocationFailure,
-                ..
-            }
-        );
-        if out_of_memory || !report_stopped && status != ProductionStatus::Complete {
+        let reported = match report_stack {
+            ReportStack::Always => true,
+            ReportStack::UnlessOutOfMemory => !matches!(
+                status,
+                ProductionStatus::Trap {
+                    error: VmError::AllocationFailure,
+                    ..
+                }
+            ),
+            ReportStack::IfComplete => status == ProductionStatus::Complete,
+        };
+        if !reported {
             stack = Vec::new();
         }
+        // Their memory is needed to write the stack out.
         machine.frames = Vec::new();
         machine.dips = Vec::new();
         let stack = stack
@@ -1254,7 +1282,7 @@ struct ProdMachine<'p, 'h> {
     /// See `ProductionReport::fault_kernel`.
     fault_kernel: u64,
     max_steps: u64,
-    /// The steps at which `pause` is next called.
+    /// The steps at which `run_to_pause` stops.
     pause: u64,
     max_frames: usize,
     max_stack: usize,

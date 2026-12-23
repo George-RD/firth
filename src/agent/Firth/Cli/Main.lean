@@ -140,13 +140,14 @@ run     Checks and compiles the program and runs <word> on the Rust VM. What
         makes a temporary directory under $TMPDIR (else $TMP, $TEMP, /tmp)
         per run. run uses the VM's production executor, which keeps no trace,
         so its answer does not grow with the number of steps. Its limits:
-        the VM stops a run at 2^20 frames or 2^22 stack values; a run that
-        reaches a limit exits 70 with the stack before the step that would
-        pass it. The VM refuses a body over 4096
+        --fuel, and memory. A run may take 7/8 of the memory that is free when
+        it starts, or what `ulimit -v` allows if that is less. One that needs
+        more, such as an endless recursion, exits 70 and says so. Where the
+        system does not say how much is free (macOS), a run stops at 2^20
+        frames or 2^22 stack values instead. At --fuel and at those two the
+        stack before the step that would pass the limit is shown. The VM refuses a body over 4096
         instructions and more than 4096 words; --stack holds at most 4096
-        values (more is refused with 64). For such a word the VM may have
-        the memory that is free when it starts, where the system says how
-        much (Linux), and a run that needs more is a tool failure.
+        values (more is refused with 64).
 
 test    Runs every case in a case file (format firth.cases.v1; see
         docs/getting-started.md). The case file names its source files. Each
@@ -205,10 +206,10 @@ Exit status:
        a case, no temporary directory could be made, an executor's answer was
       malformed, a run the comparison cannot judge, or an internal
       error
-  70  run: the program trapped, reached a limit (the --fuel step limit,
-      or the VM's frame or stack budget) or returned a status outside 0 to 63
-  74  run: a host error: standard input, output or error, or memory, failed
-      under a program
+  70  run: the program trapped, reached a limit (the --fuel step limit, or
+      its memory) or returned a status outside 0 to 63
+  74  run: a host error: standard input, output or error failed under a
+      program
   141 a write to standard output failed because it was closed (for example,
       piped into `head`). A command that writes nothing there, such as a run
       that traps, keeps its own status. Writing to a closed standard error is
@@ -606,9 +607,13 @@ def run (options : Options) : CliM UInt32 := do
   let vm ← tool (findVm options.vm)
   -- The production executor: no trace, so the answer's size does not grow with
   -- the number of steps. `--fuel` is its step limit.
-  let memory ← tool availableMemory
-  let observation ← tool (runVm vm (vmProductionRequest compiled stack fuel "run") "run"
-    (outputLimit := largestAnswer 0 memory) (memory := memory))
+  -- Its memory is its other limit. Only where the system does not say how much there
+  -- is do the VM's own limits of frames and stack values stay.
+  let limit ← tool availableRunMemory
+  let memory := limit.map (·.1)
+  let request := vmProductionRequest compiled stack fuel "run" (depth := memory.map fun _ => unlimited)
+  let observation ← tool (runVm vm request "run"
+    (outputLimit := largestAnswer 0 memory) (memory := memory) (memoryEnds := true))
   tool (expectProduction observation)
   let decls ← tool (IO.ofExcept (declaredTypes elaboration))
   let finalStack := (member observation "stack").getD (.arr #[])
@@ -624,6 +629,9 @@ def run (options : Options) : CliM UInt32 := do
       say (plainStack finalStack)
       return exitOk
   | status =>
+      if member observation "trap_subcode" == some (.str "allocation-failure") then
+        warn s!"{loaded.display loaded.main.path}: `{entry}` reached its memory limit: {(limit.map (·.2)).getD "the VM had no more"}"
+        return exitTrapped
       -- `expectProduction` has checked the fault name or the limit; each
       -- value is checked as a portable value, a quotation apart, which is
       -- shown as a marker.

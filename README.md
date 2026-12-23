@@ -137,9 +137,9 @@ eval README.
   imported by name (`import "std:decimal.firth";`), not loaded automatically.
 - Input and output use standard streams, arguments and whole files; there is no
   network. Source refinement annotations are rejected rather than checked.
-- Non-tail recursion stops at 2^20 frames under `firth run`, which says so
-  (`todo.vm-production-executor`). `firth test` goes as deep as a case's `fuel`
-  and the memory allow.
+- Non-tail recursion goes as deep as the memory allows, under `firth test` within
+  a case's `fuel`. Where the system does not say how much memory is free (macOS),
+  `firth run` stops at 2^20 frames (`todo.run-memory-limit-elsewhere`).
 - No package manager, general standard library or language server.
 - Goals S2 (sustained differential fuzzing), S3 (live patching), S4 (a
   self-hosted standard library), S6 (a third-party VM) and S7 (measured
