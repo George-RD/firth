@@ -98,7 +98,7 @@
       {"module": "Programs.Division", "source": "examples/programs/division.firth", "word": "abs", "body_digest": "2b30e9cbd24c6890fd219a4a6a728d0eb27493ddf6671ce7666d57d30ed6d75f", "erased_type": "(forallρ;ρ,v0:Int^many--ρ,v0:Int^many)"},
       {"module": "Programs.Division", "source": "examples/programs/division.firth", "word": "gcd", "body_digest": "02faa60736f3ce65c199b567a013bc02da74785c92fd152bbaf0390fa20751ac", "erased_type": "(forallρ;ρ,v0:Int^many,v1:Int^many--ρ,v0:Int^many)"}]},
   {
-    "evidence": "368ce6a40fb96e15fb738807f1466a326dd40f7ba490661ea5e9d331beda2339",
+    "evidence": "22615843430194e5706c06a2287f26a2ebff4ea72c40e602deef447ecfeb2e66",
     "theorem": "Firth.Proofs.Inventory.Allocate.allocate_batch_contract",
     "module": "proofs.Inventory.Allocate",
     "export": "Inventory.Allocator",
@@ -133,7 +133,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Target.allocate_batch_target",
     "target_module": "proofs.Inventory.Target",
     "target": {
-      "statement_digest": "523097976ece41b159cdc97d7bfd48292e92e5dd4c0520d8e6ed516ed2faf414",
+      "statement_digest": "2ab16762947ad7455c1a5445e7877db9c396ad3d6d433bd3bd775096c451cd7a",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
@@ -148,7 +148,7 @@
         {"word": "allocate-from", "target_word": "allocate_hfrom", "body_digest": "22ec33e053c45145986f7133e072bd718233f6e263e5944ff8917b1f5673049e"},
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "ea9e055dafad8d892df203a8833cdcc4d9e6aa323851daa26d531681a1e0a9d7"}]}},
   {
-    "evidence": "8d35633a67421a74ae221d72673eabfa781b94792beb9f80f6323e79b32406fe",
+    "evidence": "e0c8a8923e67091e5219c3e5d6687e12e79f1ee7a01094fd4dc59fccfbb0d377",
     "theorem": "Firth.Proofs.Inventory.Host.allocate_batch_host_contract",
     "module": "proofs.Inventory.Host",
     "export": "Inventory.Allocator",
@@ -183,7 +183,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Target.allocate_batch_host_target",
     "target_module": "proofs.Inventory.Target",
     "target": {
-      "statement_digest": "284427c5a4efb57ba0bb357380f66ee4daf0d91b1f696cf7c0ff34e12e6bc8cd",
+      "statement_digest": "71a3c7b8f61eb3fb4e7d85723b8dd02e6680866d84c5906435baebb4e3c8efbf",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
@@ -198,7 +198,7 @@
         {"word": "allocate-from", "target_word": "allocate_hfrom", "body_digest": "22ec33e053c45145986f7133e072bd718233f6e263e5944ff8917b1f5673049e"},
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "ea9e055dafad8d892df203a8833cdcc4d9e6aa323851daa26d531681a1e0a9d7"}]}},
   {
-    "evidence": "b1cabfbb0bc637059289224dc1c06f7bcf7b12639966eca87823f6395f074965",
+    "evidence": "250af8843d7d0b66e8f9631fb2cf9438bc8f062649093ecb13262308518bade7",
     "theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_contract",
     "module": "proofs.Inventory.Imported",
     "export": "Inventory.AllOrNothing",
@@ -233,7 +233,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_target",
     "target_module": "proofs.Inventory.Imported",
     "target": {
-      "statement_digest": "a44c2129919460e564b3d78b08a1835450b195ad6b4c2b1ac5901f94ef27f25b",
+      "statement_digest": "c7c3e839d7121387228a32d93654e20c5bb9baee0fb0414a925073428266185c",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
@@ -249,7 +249,7 @@
         {"word": "allocate-batch", "target_word": "allocate_hbatch", "body_digest": "ea9e055dafad8d892df203a8833cdcc4d9e6aa323851daa26d531681a1e0a9d7"},
         {"word": "reserve", "target_word": "reserve", "body_digest": "80b233fd40c84c2d4d1a5f05c70f9e0b2592a38f217e0748770f34bcf5a391d9"}]}},
   {
-    "evidence": "9ae77beb704f8e4aa3e83280e45734309fb65de6d174cbd1bd5a84933684581a",
+    "evidence": "9ac60ce6d559c6283b021ea87226dab370a42df73fdd8e40583069776a40c7ca",
     "theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_host_contract",
     "module": "proofs.Inventory.Imported",
     "export": "Inventory.AllOrNothing",
@@ -284,7 +284,7 @@
     "target_theorem": "Firth.Proofs.Inventory.Imported.allocate_batch_host_target",
     "target_module": "proofs.Inventory.Imported",
     "target": {
-      "statement_digest": "0b28521e924cf129a744ed2ecadcae245f2a820e6264c1fb4007e861bcaaf61d",
+      "statement_digest": "17dc41b864ac161f970731dd424e36f592be29929f16c607f335e298a9f3cb4a",
       "axioms": ["Classical.choice", "Quot.sound", "propext"],
       "entry": "allocate_hbatch",
       "image": [
