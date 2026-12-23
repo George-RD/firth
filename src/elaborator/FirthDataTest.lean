@@ -211,6 +211,9 @@ private def refusals : List Refusal :=
     ⟨item ++ "vocab Item { : update-id (forall ρ; ρ -- ρ n:Int) 1 ; }", "firth.name.duplicate-canonical", "id", ["`R.update-f`"]⟩,
     -- The quotation of `R.update-f` takes the field and leaves one of its type.
     ⟨item ++ ": f (forall ρ; ρ i:Item -- ρ i:Item) [ 1 prim + ] Item.update-name ;", "firth.type.callback-mismatch", "Item.update-name", ["takes Text and leaves Text"]⟩,
+    -- One that uses a linear local is refused there, and not at the `if` round it.
+    ⟨item ++ ": f (forall ρ; ρ i:Item c:Bool h:[ n:Int -- m:Int ]^linear -- ρ i:Item) locals { i c h } { i c [ [ h call ] Item.update-id ] [ [ 0 h call prim + ] Item.update-id ] if } ;",
+      "firth.linearity.callback-captures-linear", "Item.update-id", ["any number of times"]⟩,
     ⟨item ++ "vocab Item { : id (forall ρ; ρ -- ρ n:Int) 1 ; }", "firth.name.duplicate-canonical", "id", ["`R.set-f`"]⟩,
     ⟨option ++ "vocab Option { : is-none (forall ρ; ρ -- ρ n:Int) 1 ; }", "firth.name.duplicate-canonical", "none", ["`V.is-c`"]⟩,
     ⟨"vocab inv { record Item { x:Int } } use inv as Item;" ++ f, "firth.name.duplicate-alias", "use inv as Item;", ["another name"]⟩,
