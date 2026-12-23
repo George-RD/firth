@@ -382,6 +382,31 @@ fn a_cost_past_the_largest_number_stops_there() {
     }
 }
 
+/// A primitive that fails to allocate is not charged, also when its cost would
+/// have taken the total past `u64::MAX`.
+#[test]
+fn a_failed_allocation_takes_back_a_cost_past_the_largest_number() {
+    let mut registry = default_registry();
+    for definition in &mut registry.definitions {
+        if definition.key == PrimKey::Bool(BoolOp::Not) {
+            definition.cost = u64::MAX;
+            definition.body = PrimitiveBody::Pure(|_| Err(VmError::AllocationFailure));
+        }
+    }
+    let image = production_image(&[("main", "dup drop prim:bool.not")]);
+    let stack = vec![Value::Bool(true)];
+    let report = ProductionProgram::load(&image, &registry)
+        .expect("loads")
+        .run("main", stack.clone(), limits_for_fuel(10));
+    assert_eq!((report.cost.steps, report.cost.total), (2, 2));
+    let conformance =
+        conformance_diagnostic_entry(&image, "main", stack, 10, &registry, None, None);
+    assert_eq!(
+        compare_production(&conformance, &report, false),
+        Ok(Agreement::Agree)
+    );
+}
+
 /// Equality of data written the plain way, which recurses.
 fn plainly_equal(left: &Value, right: &Value) -> bool {
     let all = |left: &[Value], right: &[Value]| {
@@ -454,4 +479,93 @@ fn equality_of_data_is_the_plain_one() {
         (left, right) => left == right,
     };
     assert!(disagreements(forgets).0 > 0);
+}
+
+/// A pair of parts that both values hold many times is compared once, the last
+/// time it comes too. Counted, not timed.
+#[test]
+fn equality_of_data_compares_a_shared_pair_once() {
+    const LEVELS: usize = 200;
+    let doubled = || (0..LEVELS).fold(leaf(), |part, _| two(part.clone(), part));
+    let (left, right) = (doubled(), doubled());
+    let shared = |value: &Value| share_data(value.clone()).expect("data");
+    let (left_slot, right_slot) = (shared(&left), shared(&right));
+    let pairs = |equal: &dyn Fn() -> bool| {
+        COMPARED_PAIRS.set(0);
+        assert!(equal());
+        COMPARED_PAIRS.get()
+    };
+    // Each level once, and the leaf. `==` on `Value` starts inside the top one.
+    let forms: [(&dyn Fn() -> bool, usize); 2] = [
+        (&|| left == right, LEVELS),
+        (&|| left_slot.data_eq(&right_slot), LEVELS + 1),
+    ];
+    for (equal, once) in forms {
+        assert_eq!(pairs(equal), once);
+        COMPARES_LAST_AGAIN.set(true);
+        let planted = pairs(equal);
+        COMPARES_LAST_AGAIN.set(false);
+        assert!(planted > once, "{planted} pairs");
+    }
+}
+
+/// What a fast path reads out of a value has the type the primitive gives, or
+/// the handler reports the fault, also where another primitive of the registry
+/// put something else there.
+#[test]
+fn a_fast_path_checks_the_type_of_what_it_reads() {
+    // `node.make[Chain,1]` with the default handler takes a `Bool` for the
+    // `Int` that is its first field.
+    fn loosened(key: &PrimKey, types: &Declarations) -> Option<PrimitiveDefinition> {
+        let mut definition = (default_registry().family)(key, types)?;
+        if matches!(key, PrimKey::Node(NodeOp::Make, _, 1)) {
+            definition.input[0] = PrimitiveType::Data(DataType::Bool);
+        }
+        Some(definition)
+    }
+    // `seq.empty[Text]` gives a sequence that holds an integer.
+    fn integers_as_texts(context: &mut PrimitiveContext<'_>) -> Result<(), VmError> {
+        context.push_slot(ProdSlot::Seq(Rc::new(ProdSeq::Items {
+            element: DataType::Text,
+            items: vec![ProdSlot::Int(1)],
+        })))
+    }
+    let mut registry = default_registry();
+    registry.family = loosened;
+    let empty = PrimKey::Seq(SeqOp::Empty, DataType::Text);
+    let mut definition = (registry.family)(&empty, &node_types()).expect("a primitive");
+    definition.body = PrimitiveBody::Pure(integers_as_texts);
+    registry.definitions.push(definition);
+    for (code, pc) in [
+        (
+            "pushb:true prim:node.make[Chain,0] prim:node.make[Chain,1] prim:node.get[Chain,1,0]",
+            3,
+        ),
+        ("prim:seq.empty[Text] pushi:0 prim:seq.at[Text]", 2),
+    ] {
+        let image = node_image(&[("main", code)]);
+        let load = || ProductionProgram::load(&image, &registry).expect("loads");
+        let limits = limits_for_fuel(100);
+        let run = |mutant| load().run_configured("main", Vec::new(), limits, None, mutant);
+        let report = run(None);
+        let ProductionStatus::Trap {
+            error: VmError::PrimitiveFault,
+            location: Some(location),
+        } = &report.status
+        else {
+            panic!("{code}: {:?}", report.status);
+        };
+        assert_eq!(location.pc, pc, "{code}");
+        let plain = load().without_fast_paths().run("main", Vec::new(), limits);
+        assert_eq!(report, plain, "{code}");
+        let conformance =
+            conformance_diagnostic_entry(&image, "main", Vec::new(), 100, &registry, None, None);
+        let ExecutionOutcome::Trap(trap) = conformance else {
+            panic!("{code}: the conformance executor completes");
+        };
+        assert_eq!(trap.error, VmError::PrimitiveFault, "{code}");
+        assert_eq!(trap.location.as_ref(), Some(location), "{code}");
+        let planted = run(Some(ProductionMutant::FastAnyResult));
+        assert_eq!(planted.status, ProductionStatus::Complete, "{code}");
+    }
 }

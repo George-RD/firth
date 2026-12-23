@@ -915,7 +915,9 @@ by the one that runs. The integer, comparison and Boolean primitives,
 (`production_fast.rs`). It is used only when the registry has the default
 handler and a cost of one, and only for operands on which the primitive does
 not fault; any other operand goes to the handler, which reports the fault.
-Nothing a run reports depends on any of this. Its limits are options, not constants: a
+A value that `seq.at` or `node.get` reads out is checked against the result type
+of the primitive in both cases. Nothing a run reports depends on any of this.
+Its limits are options, not constants: a
 step limit (default: none), a frame budget (default
 `DEFAULT_PRODUCTION_MAX_FRAMES`, 2^20 frames, the running one included) and a
 value-stack budget (default `DEFAULT_PRODUCTION_MAX_STACK`, 2^22 values,

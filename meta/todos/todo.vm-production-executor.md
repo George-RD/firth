@@ -184,7 +184,10 @@ adds `src/runtime/vm/src/production.rs`):
 
 - The scalar primitives and those that only read a value run without a call to
   their handler, a trap is built out of the way of the loop, and the costs are
-  worked out from fewer counters at the end. Nothing a run reports changes.
+  worked out from fewer counters at the end. What a run reports stays the same
+  but for one case: when a primitive whose cost takes the total past `u64::MAX`
+  fails to allocate, the total goes back to what it was before that primitive,
+  where the executor before this branch reported a smaller one.
 - The corpus is 338 cases and the planted defects it rejects 23. It runs
   with the fast paths and without them. The seeded generator counts how often
   each fast path runs and how each one that is left ends, and fails if one never

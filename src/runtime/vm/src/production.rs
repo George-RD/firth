@@ -198,6 +198,9 @@ enum ProductionMutant {
     FastAnyType,
     /// The fast path of `node.get` takes a value of another case.
     FastAnyCase,
+    /// The fast paths of `seq.at` and `node.get` do not check the type of what
+    /// they read.
+    FastAnyResult,
     /// A fast path that does not take the operands has already popped one.
     FastTakesOperand,
     /// A primitive keeps the default's fast path when the registry gives it

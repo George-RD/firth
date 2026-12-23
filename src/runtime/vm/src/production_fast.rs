@@ -2,9 +2,11 @@
 // handler: the scalar ones, and those that only read a value. A fast path
 // takes the operands the primitive is declared for and the inputs it does not
 // fault on. For any others it changes nothing, and `run_primitive` runs the
-// instruction, so every fault is still reported in one place. The corpus and
-// the seeded fuzzer run with the fast paths and without them
-// (`ProductionProgram::without_fast_paths`).
+// instruction, so every fault is still reported in one place. A value read out
+// of another is checked against the primitive's result type, as after a handler
+// (`outputs_valid`): whatever put it there may be a primitive that the registry
+// changed. The corpus and the seeded fuzzer run with the fast paths and without
+// them (`ProductionProgram::without_fast_paths`).
 
 /// A primitive with a fast path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -94,7 +96,7 @@ fn same_name(left: &Arc<str>, right: &Arc<str>) -> bool {
     Arc::ptr_eq(left, right) || left == right
 }
 
-/// The item of `items` at `index`, if it has one.
+/// The item at `index` that `item` gives, if there is one.
 #[inline(always)]
 fn item_at<T>(index: i64, item: impl FnOnce(usize) -> Option<T>) -> Option<T> {
     usize::try_from(index).ok().and_then(item)
@@ -110,14 +112,16 @@ impl ProdMachine<'_, '_> {
         #[cfg(test)]
         let planted = self.mutant;
         #[cfg(test)]
-        let (wraps, any_element, any_type, any_case) = (
+        let (wraps, any_element, any_type, any_case, any_result) = (
             planted == Some(ProductionMutant::FastWraps),
             planted == Some(ProductionMutant::FastAnyElement),
             planted == Some(ProductionMutant::FastAnyType),
             planted == Some(ProductionMutant::FastAnyCase),
+            planted == Some(ProductionMutant::FastAnyResult),
         );
         #[cfg(not(test))]
-        let (wraps, any_element, any_type, any_case) = (false, false, false, false);
+        let (wraps, any_element, any_type, any_case, any_result) =
+            (false, false, false, false, false);
         let definition = &self.code.prims[index as usize].definition;
         match (op, &mut self.stack[..]) {
             (FastPrim::Not, [.., ProdSlot::Bool(value)]) => *value = !*value,
@@ -170,6 +174,9 @@ impl ProdMachine<'_, '_> {
                 let Some(item) = item_at(*at, |at| items.get(at)) else {
                     return false;
                 };
+                if !any_result && !prod_slot_matches_type(&item, &definition.output[0]) {
+                    return false;
+                }
                 *sequence = item;
                 self.stack.pop();
             }
@@ -199,6 +206,9 @@ impl ProdMachine<'_, '_> {
                 let Some(value) = node.fields.get(*field as usize) else {
                     return false;
                 };
+                if !any_result && !prod_slot_matches_type(value, &definition.output[0]) {
+                    return false;
+                }
                 *top = value.clone();
             }
             (op, [.., slot @ ProdSlot::Int(_), ProdSlot::Int(right)]) => {
