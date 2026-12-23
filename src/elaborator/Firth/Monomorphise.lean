@@ -227,6 +227,29 @@ def monomorphise (env : Env) (files : List (Source × CheckedProgram))
     ((files[root.file]?.map fun (source, _) =>
       (source, PipelineDiagnostic.stackEffect { diagnostic with
         primary := root.span, word := some root.word })).toList)
+  -- The marks of private names came after each file was checked, and count in
+  -- the size of a type. What a generic word is used at is sized below, but one
+  -- that nothing uses, and the fields of a type, are sized here.
+  for (file, _, word) in all do
+    if !word.scheme.isGeneric then continue
+    let root : Root := { file, word := word.name, span := word.boundary }
+    if let some type := (word.scheme.input.oversized?).orElse fun _ => word.scheme.output.oversized? then
+      throw <| refusal root {
+        code := "firth.type.type-size", primary := root.span, state := .empty
+        subject := some (match type with | .con name .. => name | _ => word.name), typePlace := some "" }
+    for site in word.sites do
+      let scheme? := if site.primitive then env.primitive site.callee else
+        ((templates.get? site.callee).map (·.2.scheme)).orElse fun _ => operationSchemes.get? site.callee
+      if scheme?.any (callTooLarge · site.types) then
+        throw <| refusal { root with span := site.span } {
+          code := "firth.type.type-size", primary := site.span, state := .empty, subject := some site.callee }
+  for (source, program) in files do
+    for type in program.types do
+      for (field, written) in type.cases.flatMap (·.fields) do
+        if !(fieldType written).fits then
+          throw [(source, .stackEffect {
+            code := "firth.type.type-size", primary := written.span, state := .empty
+            subject := some type.key, typePlace := some field.name })]
   let callsOf (word : CheckedWord) (root : Site → Root) (via : List String) : List Request :=
     word.sites.filterMap fun site =>
       if site.primitive || !templates.contains site.callee then none

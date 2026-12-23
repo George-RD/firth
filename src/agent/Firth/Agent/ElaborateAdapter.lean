@@ -529,10 +529,15 @@ def runRequest (input : String) : Except String String := do
   | .ok programs =>
       -- One that names no generic word, not all its arguments, or a type the
       -- word cannot be used at (`monomorphise` passes these over).
-      for name in request.instances do
-        -- An instance is asked for by the names the root writes.
-        let written (word : CheckedWord) := showNames request.sourcePath [] word.name
-        if !programs.any (·.2.words.any fun word => word.name == name || written word == name) then
+      for (name, word, types, usages) in request.instances.zip instances do
+        -- An instance is asked for by the names the root writes, and what was
+        -- made has to be that one, not one that is written the same.
+        let made : Option CheckedWord := do
+          guard !isPrivateName name
+          let (word, types, usages) ← wantedInstance (programs.map (·.2.names)) word types usages
+          let key ← instanceName word types usages
+          programs.findSome? fun (_, program) => program.words.find? (·.name == key)
+        if made.isNone then
           err s!"request.instances: no generic word has the instance {name}: check the word's name, and that it can be used at each type"
       successJson request programs
   | .error diagnostics => pure (failureJson request diagnostics)
