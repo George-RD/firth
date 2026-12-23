@@ -386,7 +386,9 @@ def statementDigest (env : Environment) (statement : Expr) : Option String :=
 
 /-- Runs `x` against `env`, under a heartbeat limit. -/
 def runMeta (env : Environment) (x : MetaM α) : IO (Except String α) := do
-  let options : Options := Options.setBool {} `pp.fieldNotation false
+  -- Lean prints what it takes for a proof as `⋯`, and decides that with
+  -- `c._sunfold` too (`kernelSame`), so it must print those as well.
+  let options : Options := Options.setBool {} `pp.fieldNotation false |>.setBool `pp.proofs true
   let context : Core.Context :=
     { fileName := "<proof records>", fileMap := default, maxHeartbeats := 2000000, options }
   try
@@ -442,6 +444,9 @@ def statementOf (contract : Contract) (theoremType : Expr) : MetaM (Expr × Stat
   let fields ← value.getAppArgs.toList.take 6 |>.mapM pp
   let [args, pre, input, output, steps, cost] := fields
     | throwError "contract {contract.contract}: unexpected fields"
+  -- Lean also cuts a deep term short, so a reader would not see all of it.
+  if fields.any (·.contains '⋯') then
+    throwError "contract {contract.contract}: a field is too deep to print whole, so name a part of it"
   let statement : Statement := { args, pre, input, output, steps, cost }
   pure (expected, statement)
 

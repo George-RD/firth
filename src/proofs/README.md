@@ -129,7 +129,10 @@ names the word. It also refuses an entry when:
 Coverage comes from the declared word alone: the record covers that word and
 every word its body calls, closed under calls, never the rest of the export.
 Each record carries the contract's fields pretty-printed (`pre`, `input`,
-`output`, `steps`, `cost`) so a reader sees what was proved. It also carries a
+`output`, `steps`, `cost`) so a reader sees what was proved, and a contract with a
+field too deep to print whole is refused. Implicit and instance arguments are not
+printed, so `<` may be an order of the module's own: read its definitions. The
+statement digest covers those arguments too. The record also carries a
 digest of the statement: its text and the declaration (type, value, and an
 inductive type's constructors) of every constant it names, followed through
 every declaration this repository declares, in any namespace, so editing a
