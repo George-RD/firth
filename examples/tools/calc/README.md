@@ -51,6 +51,15 @@ Measured on 22 December 2026 with the `firth` and release `firth-vm` of
 average was near 25, so the time on the clock was several times longer and says
 nothing about a quiet machine.
 
+`calc` keeps its state in records and variants. An earlier version kept it in a
+`Seq Int` and took fewer steps: the records and variants cost 21 per cent more
+on one line of 500 terms (987,724 steps against 815,946) and 11 per cent more on
+the first 60 lines of the running total (750,310 against 674,906). Steps, found
+with `--fuel`, do not depend on the load of the machine.
+
+<!-- Once the `if` that builds no closures is merged: steps and CPU time of both
+versions, d3dd14e and this one, with one toolchain on one machine. -->
+
 The time grows in proportion to the input, but for the look-up of a variable:
 the library's map takes a number of steps in proportion to the logarithm of the
 number of names.
