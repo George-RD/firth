@@ -6,8 +6,8 @@
 names and body digests that each target theorem in `src/proofs/records.json`
 is about. These tests plant miscompiled images, each a change the VM and the
 reference interpreter could agree on (the code of one word changed, two
-words' code swapped, a word missing or added, another entry), and require each
-to be refused. The last test runs `run_case` with the gate and the host
+words' code swapped, a word missing or added, another entry, other declared
+types), and require each to be refused. The last test runs `run_case` with the gate and the host
 stubbed, so removing the call to `check_image` fails it. They need no Lean
 toolchain.
 """
@@ -30,9 +30,10 @@ RECORDS = json.loads(host.RECORDS.read_text(encoding="utf-8"))
 
 def proved_observation() -> dict[str, Any]:
     """What `rebuild` reports for the image the first target theorem is about."""
-    _, entry, words = host.proved_images(RECORDS)[0]
+    _, entry, words, types = host.proved_images(RECORDS)[0]
     return {"target_entry": entry,
-            "image": [{"name": name, "body_digest": digest} for name, digest in words.items()]}
+            "image": [{"name": name, "body_digest": digest} for name, digest in words.items()],
+            "types": copy.deepcopy(types)}
 
 
 class CheckImageTest(unittest.TestCase):
@@ -44,7 +45,7 @@ class CheckImageTest(unittest.TestCase):
 
     def test_both_allocator_records_name_one_image(self) -> None:
         images = host.proved_images(RECORDS)
-        self.assertEqual(sorted(theorem for theorem, _, _ in images), [
+        self.assertEqual(sorted(theorem for theorem, _, _, _ in images), [
             "Firth.Proofs.Inventory.Target.allocate_batch_host_target",
             "Firth.Proofs.Inventory.Target.allocate_batch_target"])
         self.assertEqual(images[0][1:], images[1][1:])
@@ -85,6 +86,22 @@ class CheckImageTest(unittest.TestCase):
         observation = proved_observation()
         observation["target_entry"] = "allocate_hone"
         self.assert_refused(observation, reason="entry")
+
+    def test_other_declared_types_are_refused(self) -> None:
+        """No word changes, so only the comparison of the types can tell. The
+        two fields that change places have one type."""
+        def pair(*names: str) -> list[dict[str, Any]]:
+            fields = [{"name": name, "type": "Int"} for name in names]
+            return [{"name": "Pair", "cases": [{"name": "pack", "fields": fields}]}]
+        observation = proved_observation()
+        observation["types"] = pair("left", "right")
+        self.assert_refused(observation, reason="declares other types")
+        records = copy.deepcopy(RECORDS)
+        for record in records["records"]:
+            record["types"] = pair("left", "right")
+        self.assertEqual(host.check_image(observation, records), [])
+        observation["types"] = pair("right", "left")
+        self.assert_refused(observation, records, reason="declares other types")
 
     def test_records_without_a_target_refuse_every_image(self) -> None:
         records = copy.deepcopy(RECORDS)

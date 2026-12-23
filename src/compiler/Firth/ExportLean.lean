@@ -25,6 +25,10 @@ Two checks keep the module honest after it is checked in:
   and fails unless it hashes to the recorded `bodyDigest`, so the Lean term
   itself, not only its text, is bound to the image's digest.
 
+A program that declares types is exported with them: `types`, and `gamma`, the
+registry they give, so that a proof can only be stated over what the program
+declares (`dec.proofs-over-declared-types`).
+
 The module states nothing about the program. It is the input to proofs, not a
 proof.
 -/
@@ -156,6 +160,14 @@ private def validModule (name : String) : Bool :=
     | first :: rest => first.isUpper && rest.all (fun c => c.isAlphanum || c == '_')
     | [] => false
 
+/-- The declarations as a Lean term, one case to a line. -/
+private def typesTerm (types : Decls) : String :=
+  let field : String × DataType → String := fun (name, type) => s!"({quote name}, {dataTypeTerm type})"
+  let case (case : CaseDecl) := s!"    \{ name := {quote case.name}, fields := {listTerm (case.fields.map field)} }"
+  let decl (decl : TypeDecl) :=
+    s!"  \{ name := {quote decl.name}, cases := [\n{",\n".intercalate (decl.cases.map case)}] }"
+  if types.isEmpty then "[]" else s!"[\n{",\n".intercalate (types.map decl)}]"
+
 /-- One exported word. -/
 structure ExportedWord where
   name : String
@@ -163,16 +175,23 @@ structure ExportedWord where
   erasedType : String
   bodyDigest : String
 
+/-- What a source exports: the types it declares, in the order an image has them
+(by name), and its words. -/
+structure Exported where
+  types : Decls
+  words : List ExportedWord
+
 /-- Elaborates `sourceText`, with `files` the files it imports
 (`dec.multi-file-imports`), and accepts its dictionary exactly as the compile
-adapter's source binding does, returning every word in load order: each
-imported file's words, then the source's own, in declaration order. A generic
+adapter's source binding does, returning the types it and its imports declare
+and every word in load order: each imported file's words, then the source's
+own, in declaration order. A generic
 word has no program of its own (`dec.generic-words`): the instances the
 program reaches are exported in its place, and those `instances` names
 (`map[Int,Bool]`), for a library that calls none. -/
 def exportedWords (sourcePath sourceText : String) (files : List Firth.Elaborator.Source := [])
     (instances : List String := []) :
-    Except String (List ExportedWord) := do
+    Except String Exported := do
   let request := Json.mkObj ([("request_id", Json.str "kernel-export"), ("source_path", Json.str sourcePath),
     ("source_text", Json.str sourceText),
     ("language_version", Json.str Firth.Agent.Elaborate.languageVersion),
@@ -189,23 +208,22 @@ def exportedWords (sourcePath sourceText : String) (files : List Firth.Elaborato
   let entry := match checked.getArrVal? 0 with
     | .ok first => first.getObjValD "name"
     | .error _ => Json.null
-  -- An export has no declarations, so a word at a declared type is refused.
-  let refused (message : String) : String :=
-    match response.getObjVal? "types" with
-    | .ok _ => s!"{sourcePath}: a word uses a declared record or variant, and an exported module cannot hold those yet: {message}"
-    | .error _ => s!"{sourcePath}: compile admission failed: {message}"
-  let decoded ← (Compile.decodeRequest (Json.mkObj [("request_id", "kernel-export"),
+  let refused (message : String) : String := s!"{sourcePath}: compile admission failed: {message}"
+  let decoded ← (Compile.decodeRequest (Json.mkObj ([("request_id", Json.str "kernel-export"),
     ("entry", entry), ("checked_words", checked),
     ("erased_word_types", response.getObjValD "erased_word_types"),
-    ("gamma_version", Compile.gammaVersion), ("target_version", Compile.targetVersion)])).mapError refused
-  match Lowering.compileWords decoded.words with
+    ("gamma_version", Compile.gammaVersion), ("target_version", Compile.targetVersion)] ++
+    match response.getObjVal? "types" with
+    | .ok types => [("types", types)]
+    | .error _ => []))).mapError refused
+  match Lowering.compileWords decoded.words decoded.decls with
   | .error error => err (refused error.message)
   | .ok entries =>
       if entries.length != decoded.words.length then
         err "internal: compiled word count does not match the dictionary"
-      pure ((decoded.words.zip entries).map fun (word, entry) =>
+      pure { types := decoded.decls.sorted, words := (decoded.words.zip entries).map fun (word, entry) =>
         { name := word.name, program := word.program, erasedType := entry.erasedWordType,
-          bodyDigest := Digest.toHex (Target.bodyDigest entry.code) })
+          bodyDigest := Digest.toHex (Target.bodyDigest entry.code) } }
 
 /-- The generated module for `sourcePath`, whose contents are `sourceText`.
 `files` are the files it imports, with `rootPath` its own path relative to
@@ -216,7 +234,7 @@ def exportModule (sourcePath sourceText moduleName : String)
     (instances : List String := []) :
     Except String String := do
   if !validModule moduleName then err s!"invalid export module name: {moduleName}"
-  let words ← exportedWords (if files.isEmpty then sourcePath else rootPath) sourceText files instances
+  let { types, words } ← exportedWords (if files.isEmpty then sourcePath else rootPath) sourceText files instances
   let imported := if files.isEmpty then "" else
     let rows := files.map fun file =>
       s!"  ({quote file.path}, {quote (Digest.hexOfString file.text)})"
@@ -251,6 +269,22 @@ end {ident}
     dictionary {quote word.name} = some \{ type := adapterWordType, body := {ident}.body } := rfl
 "]
     listed := listed ++ [s!"  ({quote word.name}, {ident}.body, {ident}.bodyDigest, {ident}.erasedType)"]
+  -- A search by name through the declarations is slow to repeat in a proof, so
+  -- each case's answer is stated once, as each word's entry is.
+  let fields ← types.flatMapM fun decl => do
+    let ident ← identifier decl.name
+    pure (decl.cases.zipIdx.map fun (case, index) =>
+      s!"theorem {ident}.fields_{index} :
+    types.fields? {quote decl.name} {index} = some {listTerm (case.fields.map (dataTypeTerm ·.2))} := rfl
+")
+  let registry := if types.isEmpty then "" else s!"
+/-- The registry the reference runner executes these words with: the one
+those declarations give. A contract about a word here is stated over it. -/
+abbrev gamma : Gamma := standardGamma types
+
+/-! The fields of each case, which a proof about a primitive on it needs. -/
+
+{"\n".intercalate fields}"
   let namespaceName := s!"Firth.Exports.{moduleName}"
   pure s!"import FirthReferenceRun
 
@@ -264,7 +298,7 @@ compiler accepted, and `bodyDigest` is the `body_digest` of that program in the
 VM image. `FirthExportsTest` lowers every `body` again and fails unless it
 hashes to `bodyDigest`.
 
-`dictionary`, `standardGamma` and `defaultCosts` are exactly what the
+`dictionary`, `standardGamma types` and `defaultCosts` are exactly what the
 reference runner executes these words with.
 -/
 
@@ -275,6 +309,9 @@ open Firth.ReferenceRun
 /-- SHA-256 of the source text these definitions were generated from. -/
 def sourceDigest : String := {quote (Digest.hexOfString sourceText)}
 {imported}
+/-- The types the program declares, in the order an image has them. -/
+def types : Decls := {typesTerm types}
+{registry}
 {"\n".intercalate sections}
 /-- Every word, in declaration order: its name, body, body digest and erased
 type. -/

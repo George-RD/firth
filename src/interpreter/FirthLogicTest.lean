@@ -332,4 +332,40 @@ example : Runs int64Gamma (fun _ => none) defaultCosts
 
 end Int64
 
+section Property
+open Firth.Interpreter
+
+/- A contract that states no property needs no proof of one. -/
+private def plain : WordContract where
+  Args := Nat
+  pre _ := True
+  input _ := []
+  output n := [.literal (.int n)]
+  steps _ := 1
+  cost _ := 1
+  witness := ⟨0, trivial⟩
+
+/- One that states a property is refused without a proof of it. This one is false. -/
+/--
+error: could not synthesize default value for field 'property_holds' of 'Firth.Logic.WordContract' using tactics
+---
+error: Tactic `assumption` failed
+
+args✝ : Nat
+a✝ : True
+⊢ [Value.literal (Literal.int ↑args✝)] = []
+-/
+#guard_msgs in
+example : WordContract where
+  Args := Nat
+  pre _ := True
+  input _ := []
+  output n := [.literal (.int n)]
+  steps _ := 1
+  cost _ := 1
+  witness := ⟨0, trivial⟩
+  property _ output := output = []
+
+end Property
+
 end Firth.LogicTest

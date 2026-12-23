@@ -100,11 +100,10 @@ In this step a data value holds no quotation and no linear value
     in `src/agent/Firth/Agent/DataJson.lean`), so it takes time in proportion to
     cases times nodes: 40,000 nodes of the last of 13,000 cases took the VM 5 s
     and `firthTargetRun` 118 s in review.
-  - A contract over a word that names a declared type is refused by the proof
-    records, since a body digest does not cover the declarations
-    (`dec.declared-data`, Consequences). A word's digest has to cover them, and
-    the audit has to check that a proof is stated under the declarations its
-    export carries.
+  - Done: a contract over a word that names a declared type is stated over the
+    declarations its export carries, and its record holds them
+    (`dec.proofs-over-declared-types`, which replaces the rule that a word's
+    digest would cover them).
 
 ## Traceability
 
