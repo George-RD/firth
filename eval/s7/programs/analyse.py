@@ -355,7 +355,7 @@ def report(plan: list[dict], kept: Path, hashes: dict, per_cell: int, pool: bool
                 f"{tally(kind(c) for _, cs in failed for c in cs)}",
                 f"- minutes to the first answer, median and range: {spread([minutes(s) for s in mine])}",
                 f"- characters of the first program: {spread([len(x) for s in mine if (x := s['sources'][0]) is not None])}",
-                f"- read the prompt to all its lines: {sum(a >= b > 0 for a, b in lines)} of {len(lines)} with a log"]
+                f"- read the prompt to all its lines: {sum(a == b > 0 for a, b in lines)} of {len(lines)} with a log"]
     for r in plan:
         here = kept / r["sample"]
         if ruling := read(here / "ruling.json"):

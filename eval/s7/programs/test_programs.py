@@ -453,6 +453,11 @@ def logs(tmp: Path) -> None:
     clean = look(start, *read, hand)
     check(clean["prompt_lines"] == [2, 3] and not clean["other_agents"] and not clean["injected"],
           "a clean log shows two of three lines read and nothing injected", clean)
+    # The harness numbers the empty rest after the last newline: this prompt's line 4.
+    for lines, want in (((1, 2, 3, 4), [3, 3]), ((1, 2, 4), [2, 3]), ((1, 2, 3), [3, 3])):
+        got = look(start, read[0], said("user", [{"type": "tool_result", "tool_use_id": "r1", "content": "".join(
+            f"     {n}\tx\n" for n in lines)}]), hand)["prompt_lines"]
+        check(got == want, f"numbered lines {lines} of a prompt of three: {want[0]} read", got)
     turn = [said("assistant", [{"type": "text", "text": "x"}]) for _ in range(3)]
     for ev, (i, used) in zip(turn, (("m1", 70), ("m1", 70), ("m2", 5))):
         ev["message"].update(id=i, usage={"output_tokens": used})
@@ -986,6 +991,13 @@ def scoring(chain, tmp: Path) -> None:
     check("r8-002\topen\t" in (got := programs.statuses(p, samples, known)) and "no feedback round" in got,
           "and its status is open, with the reason", got)
     (samples / "r8-002/log.json").write_text(log)
+    log = (samples / "r8-005/log.json").read_text()
+    sample_files(samples / "r8-005", 2)
+    refused_for("scoring a sample that got feedback after a first answer that passed", "passed every visible case, and a second",
+                score)
+    check("r8-005\topen\t" in (got := programs.statuses(p, samples, known)) and "and a second round" in got,
+          "and its status is open, with this reason", got)
+    (samples / "r8-005/log.json").write_text(log)
     check(not list(samples.glob("*/hidden-*")), "and none of these has run a hidden case, of its sample or another")
     p.write_text("\n".join(plan).replace("\tvoid\t", "\tplanned\t") + "\n")
     check(programs.statuses(p, samples, known) == "r8-001\tkept\t\nr8-002\tkept\t\nr8-003\tvoid\taudit\nr8-004\tkept\t\nr8-005\tkept\t\n",

@@ -12,7 +12,10 @@ session log and refuses the run unless, for every author:
 - no `deferred_tools_delta` attachment adds a tool (a deferred tool can be
   loaded and called, so it widens the set);
 - every log line names the working directory, and it is the one the driver
-  fixed before the first author (`--cwd`); a line with none is refused.
+  fixed before the first author (`--cwd`); a line with none is refused, but
+  for the harness's own `data-flow-records` line, which has never had one. It
+  passes only with exactly the keys of BOOKKEEPING, so nothing that the author
+  saw or did can hide in it.
 
 With `--ids`, the list must also name every sub-agent that ran: each
 `agent-<id>.meta.json` or `agent-<id>.jsonl` in the log directory must be a
@@ -43,6 +46,7 @@ from pathlib import Path
 
 AGENT_TYPE = "s7-harder-author"
 ALLOWED = ("Read", "SubagentHandback", "Write")
+BOOKKEEPING = {"type", "v", "sessionId", "agentId", "records"}
 
 
 def check_log(logs: Path, agent: str, cwd: str) -> tuple[dict, list[str]]:
@@ -63,6 +67,8 @@ def check_log(logs: Path, agent: str, cwd: str) -> tuple[dict, list[str]]:
         if not line.strip():
             continue
         o = json.loads(line)
+        if o.get("type") == "data-flow-records" and set(o) == BOOKKEEPING:
+            continue
         if "cwd" not in o:
             errors.append(f"line {n}: no working directory")
         elif o["cwd"] not in cwds:

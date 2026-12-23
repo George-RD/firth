@@ -38,7 +38,8 @@ GOOD = ["Read", "Write", "SubagentHandback"]
 
 
 def write_log(d: Path, agent: str, tools=GOOD, agent_type="s7-harder-author",
-              delta=None, cwds=(CWD,), snapshot=True, nocwd=False) -> None:
+              delta=None, cwds=(CWD,), snapshot=True, nocwd=False,
+              extra=None) -> None:
     (d / f"agent-{agent}.meta.json").write_text(json.dumps(
         {"agentType": agent_type, "model": "sonnet"}))
     lines = [{"type": "user", "cwd": cwds[0]},
@@ -55,6 +56,8 @@ def write_log(d: Path, agent: str, tools=GOOD, agent_type="s7-harder-author",
             "tools": [{"name": t, "description": "", "schema": {}} for t in tools]}})
     if nocwd:
         del lines[-2]["cwd"]
+    if extra:
+        lines.insert(1, extra)
     (d / f"agent-{agent}.jsonl").write_text("".join(json.dumps(l) + "\n" for l in lines))
 
 
@@ -142,6 +145,11 @@ def main() -> int:
         write_log(logs, "elsewhere", cwds=("/home/user/firth-ds",))
         write_log(logs, "emptydelta", delta=[])
         write_log(logs, "nocwd", nocwd=True)
+        flow = {"type": "data-flow-records", "v": 1, "sessionId": "s", "agentId": "a", "records": []}
+        write_log(logs, "flow", extra=flow)
+        write_log(logs, "flow-more", extra={**flow, "content": "x"})
+        write_log(logs, "flow-less", extra={k: v for k, v in flow.items() if k != "records"})
+        write_log(logs, "flow-other", extra={**flow, "type": "attachment"})
 
         def probe(agent, code, needle):
             expect(agent, ["--logs", t, "--cwd", CWD, "--probe", agent], code, needle, failures)
@@ -159,6 +167,11 @@ def main() -> int:
         probe("elsewhere", 1, "working directory ['/home/user/firth-ds']")
         probe("absent", 1, "no log for agent absent")
         probe("nocwd", 1, "line 3: no working directory")
+        # The harness's own line has no directory. With another key, without one or
+        # as another type it is refused like any line.
+        probe("flow", 0, "ok: every author had exactly")
+        for agent in ("flow-more", "flow-less", "flow-other"):
+            probe(agent, 1, "line 2: no working directory")
 
         # A run directory holds only the logs of the sub-agents that ran.
         rd = logs / "run"

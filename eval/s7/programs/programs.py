@@ -538,7 +538,10 @@ def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[st
             for kind, mark in INJECTED.items():
                 injected[kind] += mark in line
     if Path(prompt).is_file():
-        total = Path(prompt).read_text().count("\n")
+        total = len(Path(prompt).read_text().split("\n")) - Path(prompt).read_text().endswith("\n")
+    # A Read also numbers the empty rest after the last newline. Counted, it would make up
+    # for a line that was not read, so the two numbers are the same only if every line was.
+    shown = {n for n in shown if n <= total}
     crash = next((n for n, r in enumerate(rounds, 1) if r["ending"] == "API error" and not r["complete"]), None)
     return {"rounds": rounds, "crash": crash, "prompt_lines": [len(shown), total], "other_agents": sorted(others),
             "output_tokens": sum(tokens.values()), "injected": {k: n for k, n in injected.items() if n}}
@@ -659,6 +662,8 @@ def derived(r: dict, here: Path, known: set[str]) -> tuple[str, str]:
         raise SystemExit(f"{here}: no results-1.json, so what its author was told is not known")
     if not first["passed"] and len(log["rounds"]) < 2:
         raise SystemExit(f"{here}: a first answer that is missing or failed, and no feedback round")
+    if first["passed"] and len(log["rounds"]) > 1:
+        raise SystemExit(f"{here}: a first answer that passed every visible case, and a second round")
     return "kept", "ruled on: " + ", ".join(sorted(new)) if ruling else ""
 
 
