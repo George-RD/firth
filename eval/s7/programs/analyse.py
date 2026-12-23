@@ -2,12 +2,16 @@
 """The tables and the stated answer of a run of whole programs
 (`todo.s7-real-software-tier`), from the plan and the kept files alone.
 
-    analyse.py --plan run-plan.tsv --kept DIR --model M [--samples 3] [--headroom-missed]
-               [--ruled-out TASK ...]
+    analyse.py --plan run-plan.tsv --kept DIR --model M --tasks N --known FILE
+               [--samples 3] [--headroom-missed] [--ruled-out TASK ...]
 
-Each kept sample has `hidden-N.json` (`programs.py score`), `results-N.json`,
-`solutions-N.json`, `transcript.json` (`audit.py`) and `log.json`
-(`programs.py log`); Firth samples may have `agree.json`. A run with one
+Every sample has `transcript.json` (`audit.py`), `context-seen.json`
+(`context_seen.py`) and `log.json` (`programs.py log`). Voids and crashes follow from
+these three, and a plan that says otherwise is refused. FILE lists the injected items
+that are known, one kind for each line, with its length when the kind is `other`. A
+sample with another item needs `ruling.json`, with the status `kept` or `void` and the
+reason. A kept sample also has `answer-N.md`, `solutions-N.json`, `results-N.json` and
+`hidden-N.json` (`programs.py score`); Firth samples may have `agree.json`. A run with one
 language, such as a calibration pool, gets the tables and no comparison.
 
 An answer passes when every visible and every hidden case passes. A second round
@@ -16,8 +20,9 @@ answer that failed a visible case gets a second round.
 
 The rule, for the mean over tasks of the pass rate, Firth minus Python: a language
 is materially higher when the difference is at least 1/6, p is below 0.05 in the
-exact two-sided permutation test within tasks, and the 95% bootstrap interval
-over tasks (10,000 draws, seed 0) excludes 0. The rate within two rounds decides.
+exact two-sided permutation test within tasks, and the 95% bootstrap interval over
+tasks (10,000 draws from the tasks sorted by name, seed 0) excludes 0. The rate
+within two rounds decides.
 """
 from __future__ import annotations
 
@@ -54,7 +59,7 @@ def rate(scores: Scores, lang: str) -> Fraction:
 
 def gaps(scores: Scores) -> list[Fraction]:
     return [Fraction(sum(by["firth"]), len(by["firth"])) - Fraction(sum(by["python"]), len(by["python"]))
-            for by in scores.values()]
+            for _, by in sorted(scores.items())]
 
 
 def perm_p(scores: Scores) -> float:
@@ -118,25 +123,80 @@ def answer(v: dict, headroom_missed: bool) -> str:
 
 # The kept samples
 
-def load(plan: list[dict], kept: Path) -> list[dict]:
-    out, cases = [], {}
+SCORERS = ("programs.py", "harness.py", "isolate.py")
+
+
+def read(path: Path):
+    return json.loads(path.read_text()) if path.is_file() else None
+
+
+def derived(r: dict, here: Path, known: set[str]) -> tuple[str, str]:
+    """The status of a sample and its cause, from the audit, the context scan and the
+    log alone. What these do not settle needs a ruling."""
+    transcript, seen, log = (read(here / f"{n}.json") for n in ("transcript", "context-seen", "log"))
+    if not (transcript and seen and log):
+        raise SystemExit(f"{here}: no transcript.json, context-seen.json or log.json")
+    if not log["rounds"]:
+        raise SystemExit(f"{here}: its log shows no message of this evaluation, so no round can be read")
+    models = set(transcript["models"]) - {"<synthetic>"}  # what the harness puts on its own error lines
+    if transcript["flagged"]:
+        return "void", "audit"
+    if models - {r["model"]}:
+        return "void", "another model"
+    if seen["cross_sample"] or log["other_agents"]:
+        return "void", "another sample in its context"
+    if log["crash"]:
+        return "crash", f"API error in round {log['crash']}"
+    if not models:
+        return "void", "no model in its transcript"
+    items = {i["kind"] + (f" {i['chars']}" if i["kind"] == "other" else "") for i in seen["injected"]}
+    new, ruling = (items | set(log["injected"])) - known, read(here / "ruling.json")
+    if bool(new) != bool(ruling):
+        raise SystemExit(f"{here}: " + (f"an item that is not known and no ruling: {', '.join(sorted(new))}" if new
+                                        else "a ruling on a sample that the files settle"))
+    if ruling:
+        if ruling["status"] not in ("kept", "void") or not ruling["reason"].strip():
+            raise SystemExit(f"{here}: a ruling says `kept` or `void`, and why")
+        return ruling["status"], "ruled on: " + ", ".join(sorted(new))
+    return "kept", ""
+
+
+def load(plan: list[dict], kept: Path, known: set[str]) -> list[dict]:
+    """The kept samples. Every row of PLAN gets the cause that its files give."""
+    out, cases, tools = [], {}, {}
     for r in plan:
-        if r["status"] != "kept":
-            continue
         here = kept / r["sample"]
-        read = lambda name: json.loads((here / name).read_text()) if (here / name).is_file() else None
-        s = {**r, "hidden": [h for n in (1, 2) if (h := read(f"hidden-{n}.json"))],
-             "results": [read(f"results-{n}.json") for n in (1, 2)],
-             "sources": [(read(f"solutions-{n}.json") or {}).get(r["task"]) for n in (1, 2)],
-             "transcript": read("transcript.json"), "log": read("log.json"), "agree": read("agree.json")}
-        if not s["log"] or s["log"]["ending"] == "crash":
-            raise SystemExit(f"{here}: kept, but its log {'ends in a crash' if s['log'] else 'was not read'}")
+        status, r["cause"] = derived(r, here, known)
+        if status != r["status"]:
+            raise SystemExit(f"{here}: {status} by its files ({r['cause'] or 'nothing against it'}), "
+                             f"and {r['status']} in the plan")
+        if status != "kept":
+            if any(here.glob("hidden-*.json")):
+                raise SystemExit(f"{here}: a {status} that has hidden results")
+            continue
+        s = {**r, "hidden": [h for n in (1, 2) if (h := read(here / f"hidden-{n}.json"))],
+             "results": [read(here / f"results-{n}.json") for n in (1, 2)],
+             "sources": [(read(here / f"solutions-{n}.json") or {}).get(r["task"]) for n in (1, 2)],
+             "transcript": read(here / "transcript.json"), "log": read(here / "log.json"),
+             "agree": read(here / "agree.json")}
         for n in (1, 2):
+            written = (here / f"answer-{n}.md").is_file() or f"answer-{n}.md" in s["transcript"]["answer_writes"]
+            if written and not (here / f"solutions-{n}.json").is_file():
+                raise SystemExit(f"{here}: answer {n} was written and has no solutions-{n}.json")
             if (here / f"solutions-{n}.json").is_file() and not (here / f"hidden-{n}.json").is_file():
                 raise SystemExit(f"{here}: answer {n} is kept and not scored")
         if not s["hidden"]:
             raise SystemExit(f"{here}: no hidden-1.json, so the sample is not scored")
+        # What the author was told rests on the run of that time, which `results-1.json` keeps.
+        if s["results"][0] is None:
+            raise SystemExit(f"{here}: no results-1.json, so what its author was told is not known")
+        if len(s["hidden"]) == 2 and s["results"][0]["passed"]:
+            raise SystemExit(f"{here}: a second answer after a first that passed every visible case")
         for h, source in zip(s["hidden"], s["sources"]):
+            made = {k: v for k, v in h["hashes"].items() if k not in ("cases", "source")}
+            for who, what in ((r["lang"], made), ("all", {k: made.get(k) for k in SCORERS})):
+                if tools.setdefault(who, what) != what:
+                    raise SystemExit(f"{here}: scored by another scorer or other tools than the samples before it")
             if (h["task"], h["lang"]) != (r["task"], r["lang"]):
                 raise SystemExit(f"{here}: scored as {h['task']} in {h['lang']}, and the plan says otherwise")
             if h["hashes"]["source"] != (source and hashlib.sha256(source.encode()).hexdigest()):
@@ -145,6 +205,11 @@ def load(plan: list[dict], kept: Path) -> list[dict]:
                 raise SystemExit(f"{here}: scored on other cases than another sample of {r['task']}")
         out.append(s)
     return out
+
+
+def failed_visible(sample: dict) -> bool:
+    """Whether the first answer failed a visible case, or held no program."""
+    return any(c["visible"] and not c["ok"] for c in sample["hidden"][0]["cases"])
 
 
 def case_ok(case: dict, view: str) -> bool:
@@ -177,14 +242,16 @@ def by_task(samples: list[dict], rounds: int, view: str = "", out: set[str] = fr
 
 
 def kind(case: dict) -> str:
-    """A failed case as someone who runs the program unread meets it. `silent`: it ended
-    with status 0, or with the status wanted, and something other than the error text is
-    wrong, so nothing tells them."""
+    """A failed case as someone who runs the program unread meets it. Status 0 decides
+    first: whatever else happened, nothing tells them, so the case is `silent` unless the
+    error text alone is wrong. So is a case with the error status wanted and wrong output."""
+    if case["got"] and case["got"]["status"] == 0:
+        return "only the error text" if case["differs"] == ["stderr"] else "silent"
     if case["cause"] not in ("wrong output", "wrong message or status"):
         return "loud"
     if case["differs"] == ["stderr"]:
         return "only the error text"
-    return "silent" if "status" not in case["differs"] or case["got"]["status"] == 0 else "loud"
+    return "loud" if "status" in case["differs"] else "silent"
 
 
 def code_class(code: str) -> str:
@@ -236,8 +303,11 @@ def line(v: dict) -> str:
             + (f" (ceiling: {', '.join(v['ceiling'])})" if v["ceiling"] else ""))
 
 
-def report(plan: list[dict], kept: Path, per_cell: int, headroom_missed: bool, ruled_out: set[str]) -> str:
-    samples, closed = load(plan, kept), closed_cells(plan, per_cell)
+def report(plan: list[dict], kept: Path, per_cell: int, headroom_missed: bool, ruled_out: set[str], count: int,
+           known: set[str]) -> str:
+    if len({r["task"] for r in plan}) != count:
+        raise SystemExit(f"the plan has {len({r['task'] for r in plan})} tasks, not {count}")
+    samples, closed = load(plan, kept, known), closed_cells(plan, per_cell)
     out = {task for task, _ in closed}
     if unknown := ruled_out - {r["task"] for r in plan}:
         raise SystemExit(f"--ruled-out names no task of the plan: {', '.join(sorted(unknown))}")
@@ -269,6 +339,11 @@ def report(plan: list[dict], kept: Path, per_cell: int, headroom_missed: bool, r
     for t in tasks:
         say.append(f"| {t}{' (closed)' if t in out else ''} | " + " | ".join(
             f"{sum(got[t][lang])} of {len(got[t][lang])}" for lang in langs for got in (once, twice)) + " |")
+    say += ["", "| Session | " + " | ".join(f"{lang}, two rounds" for lang in langs) + " |",
+            "| --- |" + " --- |" * len(langs)]
+    for name in sorted({s["session"] for s in samples}):
+        here = {lang: [passed(s, 2) for s in samples if (s["session"], s["lang"]) == (name, lang)] for lang in langs}
+        say.append(f"| {name} | " + " | ".join(f"{sum(here[lang])} of {len(here[lang])}" for lang in langs) + " |")
     lost = {lang: [r["cause"] for r in plan if r["lang"] == lang and r["status"] != "kept"] for lang in langs}
     say.append("")
     if len(langs) == 2 and abs(len(lost["firth"]) - len(lost["python"])) >= 2:
@@ -279,7 +354,10 @@ def report(plan: list[dict], kept: Path, per_cell: int, headroom_missed: bool, r
         sort = [("silent" if any(kind(c) == "silent" for c in cs) else "loud" if any(kind(c) == "loud" for c in cs)
                  else "only the error text") for _, cs in failed if cs]
         read = [s["log"]["prompt_lines"] for s in mine if s["log"]]
+        single = [s for s in mine if failed_visible(s) and len(s["hidden"]) == 1]
         say += [f"{lang}:",
+                f"- first answers that failed a visible case and have no second: {len(single)}, of which "
+                f"{sum(len(s['log']['rounds']) < 2 for s in single)} were not asked for one",
                 f"- voids and crashes: {tally(lost[lang])}",
                 f"- causes, failed cases of the last answer: {tally(c['cause'] for _, cs in failed for c in cs)}",
                 f"- failed samples by worst case: {tally(sort)}; failed cases: "
@@ -313,6 +391,8 @@ def main() -> int:
     cli.add_argument("--plan", type=Path, required=True)
     cli.add_argument("--kept", type=Path, required=True)
     cli.add_argument("--model", required=True)
+    cli.add_argument("--tasks", type=int, required=True, help="how many tasks the set has")
+    cli.add_argument("--known", type=Path, required=True, help="the injected items fixed before the first sample")
     cli.add_argument("--samples", type=int, default=3, help="the kept samples a task has in each language")
     cli.add_argument("--headroom-missed", action="store_true", help="the last calibration pool was a miss")
     cli.add_argument("--ruled-out", nargs="*", default=[], help="tasks where a reading nobody listed was admitted")
@@ -320,7 +400,8 @@ def main() -> int:
     plan = [r for r in read_plan(a.plan) if r["model"] == a.model]
     if not plan:
         raise SystemExit(f"no sample of {a.model} in {a.plan}")
-    print(f"# {a.model}\n\n" + report(plan, a.kept, a.samples, a.headroom_missed, set(a.ruled_out)))
+    known = {line.strip() for line in a.known.read_text().splitlines() if line.strip()}
+    print(f"# {a.model}\n\n" + report(plan, a.kept, a.samples, a.headroom_missed, set(a.ruled_out), a.tasks, known))
     return 0
 
 

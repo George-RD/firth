@@ -14,7 +14,7 @@ brackets, such as `a sum past the bound [int64]`; `analyse.py` reads them.
     programs.py take ANSWER [--after SOLUTIONS]    solutions-N.json
     programs.py run SOLUTIONS --task TASK --lang L results-N.json, on the visible cases
     programs.py repair SOLUTIONS RESULTS --lang L  repair-N.md, or nothing
-    programs.py log LOG --prompt P --sample S --ids IDS
+    programs.py log LOG --prompt P --sample S --task T --ids IDS
                                                    log.json, what the raw log shows
     programs.py score --plan TSV --kept DIR --tasks DIR
                                                    hidden-N.json in every kept sample
@@ -40,6 +40,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import site
 import subprocess
@@ -52,14 +53,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import harness  # noqa: E402
 import isolate  # noqa: E402
+from audit_subagent import errored  # noqa: E402
 from context_seen import OURS  # noqa: E402
 
 SECONDS = 60
-MEMORY = 2**30
+MEMORY = 2**30  # of each process's own data
+PROCESSES = 256
 FILE_LIMIT = 16 * 2**20
 TOTAL_LIMIT, FILES_LIMIT = 64 * 2**20, 1000  # of everything a program leaves in its directory
 PYTHON = (3, 13)  # what the prompt promises
 STARTS = 3  # how often a start is tried
+KILLED = b"unshare: sigprocmask unblock failed: Invalid argument\n"  # what is left of a program killed from outside
 FEEDBACK_CHARS = 20_000
 KEEP = 20_000  # bytes of each output kept in a results file
 BUILD_SECONDS = 600
@@ -181,10 +185,10 @@ def hidden_packages() -> tuple[str, ...]:
 
 
 def run_case(command: list, program: str, code: bytes, case: dict, tools: tuple[str, ...]) -> dict:
-    """`run_once`, tried again when the program did not start."""
+    """`run_once`, tried again when the program did not start, with the number of starts."""
     for n in range(STARTS):
         try:
-            return run_once(command, program, code, case, tools)
+            return {**run_once(command, program, code, case, tools), "starts": n + 1}
         except NotStarted:
             if n == STARTS - 1:
                 raise
@@ -208,14 +212,15 @@ def run_once(command: list, program: str, code: bytes, case: dict, tools: tuple[
         uid = isolate.fresh_uid()
         isolate.hand_over(work, uid)
         (top / "in").write_bytes(octets(world["stdin"]))
-        status, token = None, f"start-{uid}"
+        status, token = None, f"start-{secrets.token_hex(16)}"
         with (open(top / "in", "rb") as given, open(top / "out", "wb") as out, open(top / "err", "wb") as err,
               open(top / "mark", "wb") as mark):
             # The streams are the program's own, so it may also open /dev/stdin and the like.
             for f in (given, out, err):
                 os.fchown(f.fileno(), uid, uid)
             launch = LAUNCH.format(given.fileno(), mark.fileno())
-            limited = ["prlimit", f"--fsize={FILE_LIMIT}", *([] if firth else [f"--data={MEMORY}"]), "--",
+            limited = ["prlimit", f"--fsize={FILE_LIMIT}", f"--nproc={PROCESSES}",
+                       *([] if firth else [f"--data={MEMORY}"]), "--",
                        "bash", "-c", launch, token, *command, *(octets(a) for a in world["args"])]
             boxed = isolate.sandbox_command(work, limited, network=False, uid=uid, tools=tools,
                                             hide=() if firth else hidden_packages(),
@@ -236,6 +241,8 @@ def run_once(command: list, program: str, code: bytes, case: dict, tools: tuple[
         shutil.rmtree(top, ignore_errors=True)
     if firth and status in (64, 65, 69):  # its own refusals; a program's status is at most 63
         raise Broken(f"firth run ended with {status}: {stderr.decode(errors='replace')[-2000:]}")
+    if status == 1 and stderr.endswith(KILLED) or firth and status == 137:
+        raise Broken(f"the program was killed from outside: status {status}")
     wanted = {octets(f["name"]): UNREADABLE if f.get("unreadable") else octets(f["contents"])
               for f in want["files"]}
     differs = [k for k, same in (("stdout", stdout == octets(want["stdout"])),
@@ -247,7 +254,8 @@ def run_once(command: list, program: str, code: bytes, case: dict, tools: tuple[
     limit = full or FILE_LIMIT in map(
         len, (stdout, stderr, *(f for f in files.values() if f is not None)))
     out_of_memory = b"allocation-failure" in last if firth else last.startswith(b"MemoryError")
-    fault = status is not None and (status >= 64 if firth else status > 128 or b"Traceback (most" in stderr)
+    fault = status is not None and (
+        status < 0 or status >= (64 if firth else 129) or not firth and b"Traceback (most" in stderr)
     cause = (None if not differs else "output limit" if limit else "time" if status is None else
              "memory" if fault and out_of_memory else "trap or traceback" if fault else
              "wrong message or status" if {"stderr", "status"} & set(differs) else "wrong output")
@@ -297,6 +305,8 @@ def preflight(lang: str, chain: Toolchain | None) -> None:
     if lang == "python" and sys.version_info[:2] != PYTHON:
         raise harness.ToolchainError(f"this is Python {sys.version.split()[0]}, and the prompt promises "
                                      + ".".join(map(str, PYTHON)))
+    if lang == "python" and sys.prefix != sys.base_prefix:
+        raise harness.ToolchainError("this is a virtual environment, whose base packages a program would see")
     case = {"name": "known good", "world": {"stdin": "", "args": [], "files": []},
             "want": {"stdout": "ok\n", "stderr": "", "status": 0, "files": []}}
     try:
@@ -308,10 +318,11 @@ def preflight(lang: str, chain: Toolchain | None) -> None:
 
 
 def run_program(source: str | None, lang: str, cases: list[dict], chain: Toolchain | None, jobs: int = 2) -> dict:
-    """The result of one answer. When the tools fail after the program started, a known
-    good program is run: if that fails too, scoring stops; if it runs and the tools fail
-    on this program again, the failure belongs to this program. A program that does not
-    start raises NotStarted, a ToolchainError, which stops scoring in both languages."""
+    """The result of one answer. When the tools fail, or something outside kills the
+    program, after it started, a known good program is run: if that fails too, scoring
+    stops; if it runs and the same comes again on this program, the failure belongs to
+    this program. A program that does not start raises NotStarted, a ToolchainError,
+    which stops scoring in both languages."""
     def failed(cause: str, said: str | None) -> dict:
         return {"refused": False, "said": said, "cases": [
             {"name": c["name"], "ok": False, "cause": cause, "differs": [], "got": None} for c in cases]}
@@ -395,7 +406,8 @@ def instructions(task: str, lang: str) -> str:
             "The program is run on the cases shown and on hidden cases. In each, its standard output, "
             "standard error, exit status and the files it leaves must be right byte for byte. Input may "
             "have CR LF line ends, no newline at its end, and bytes that are not UTF-8 where the "
-            "specification allows free text. Each run may take 60 seconds, 1 GiB of memory, and 16 MiB for "
+            "specification allows free text. Each run may take 60 seconds, 1 GiB of memory (of each "
+            f"process's own data), {PROCESSES} processes, and 16 MiB for "
             "each output or file it writes; its files may take 64 MiB and be 900 in all.\n\n"
             "Do not use any tool except reading this prompt file and writing your answer file, and do not "
             "use the internet. After you answer, the program is run on the cases shown. If one fails you are "
@@ -455,23 +467,37 @@ INJECTED = {"task_status": "task_status", "notification": "<task-notification", 
             "This session is being continued", "queued_command": "queued_command", "wake": "<wake "}
 
 
-def read_log(lines: list[str], prompt: str, sample: str, ids: dict[str, str]) -> dict:
+def api_error(ev: dict, text: str) -> bool:
+    """Whether an event is an API or infrastructure error, and not an author that ran
+    out of output or context. The event's own `error` field decides before its text."""
+    if not ev.get("isApiErrorMessage") or ev.get("error") == "max_output_tokens":
+        return False
+    if ev.get("error") in ("rate_limit", "overloaded", "server_error") or re.search(
+            r"\b(429|529)\b|rate.?limit|overloaded", text, re.I):
+        return True
+    return not re.search(r"output token|prompt is too long|context (window|limit)", text, re.I)
+
+
+def read_log(lines: list[str], prompt: str, sample: str, task: str, ids: dict[str, str]) -> dict:
     """What `context_seen.py` and the audit do not say about an author's raw log.
 
-    `ending`, after the last message this evaluation sent the author: `handed back`;
-    `crash`, an API or infrastructure error, whose sample is replaced; or `stopped`,
-    when the author ended, ran out of output or ran out of context without handing
-    back, which is a failed sample. `prompt_lines`: how many different lines of the
-    prompt its reads showed, of how many. `other_agents`: the samples whose agent id
-    is in the log. `injected`: how many log lines hold each kind of notice.
-    `output_tokens`: what the author's turns used; the log repeats a turn's figure
-    in each of its lines, so a turn counts once."""
-    end, reads, shown, total = "stopped", set(), set(), 0
+    `rounds`: for each message this evaluation sent the author, how its turn ended
+    (`handed back`, `API error`, or `stopped` when the author ended or ran out of
+    output or context), and whether the last successful write of the round's answer
+    holds a whole program. `crash`: the first round that an API error ended with no
+    whole program, or None; that sample is replaced, and any other ending counts.
+    `prompt_lines`: how many different lines of the prompt its reads showed, of how
+    many. `other_agents`: the samples whose agent id is in the log. `injected`: how
+    many log lines hold each kind of notice. `output_tokens`: what the author's turns
+    used; the log repeats a turn's figure in each of its lines, so a turn counts once."""
+    rounds: list[dict] = []
+    reads, shown, total = set(), set(), 0
     injected = dict.fromkeys(INJECTED, 0)
     others = set()
     tokens: dict[str, int] = {}
-    for line in lines:
-        ev = json.loads(line)
+    events = [json.loads(line) for line in lines]
+    failed = errored(events)
+    for line, ev in zip(lines, events):
         others |= {name for name, i in ids.items() if name != sample and i in line}
         msg = ev.get("message") or {}
         content = msg.get("content")
@@ -481,17 +507,21 @@ def read_log(lines: list[str], prompt: str, sample: str, ids: dict[str, str]) ->
         if ev.get("type") == "assistant":
             used = (msg.get("usage") or {}).get("output_tokens") or 0
             tokens[msg.get("id")] = max(used, tokens.get(msg.get("id"), 0))
-            reads |= {b.get("id") for b in blocks if b.get("name") == "Read"
-                      and (b.get("input") or {}).get("file_path") == prompt}
+            now = rounds[-1] if rounds else {}
+            for b in blocks:
+                inp = b.get("input") or {}
+                if b.get("name") == "Read" and inp.get("file_path") == prompt:
+                    reads.add(b.get("id"))
+                if (b.get("name") == "Write" and b.get("id") not in failed
+                        and Path(str(inp.get("file_path", ""))).name == f"answer-{len(rounds)}.md"):
+                    now["complete"] = task in harness.extract(str(inp.get("content", "")))
             if any(b.get("name") == "SubagentHandback" for b in blocks):
-                end = "handed back"
-            elif end != "handed back":
-                out_of_room = ev.get("error") == "max_output_tokens" or re.search(
-                    r"output token|prompt is too long|context (window|limit)", text, re.I)
-                end = "crash" if ev.get("isApiErrorMessage") and not out_of_room else "stopped"
+                now["ending"] = "handed back"
+            elif now.get("ending") != "handed back":
+                now["ending"] = "API error" if api_error(ev, text) else "stopped"
             continue
         if text.startswith(OURS):
-            end = "stopped"
+            rounds.append({"ending": "stopped", "complete": False})
         for b in blocks:
             if b.get("type") == "tool_result" and b.get("tool_use_id") in reads:
                 got = b.get("content")
@@ -503,21 +533,24 @@ def read_log(lines: list[str], prompt: str, sample: str, ids: dict[str, str]) ->
                 injected[kind] += mark in line
     if Path(prompt).is_file():
         total = Path(prompt).read_text().count("\n")
-    return {"ending": end, "prompt_lines": [len(shown), total], "other_agents": sorted(others),
+    crash = next((n for n, r in enumerate(rounds, 1) if r["ending"] == "API error" and not r["complete"]), None)
+    return {"rounds": rounds, "crash": crash, "prompt_lines": [len(shown), total], "other_agents": sorted(others),
             "output_tokens": sum(tokens.values()), "injected": {k: n for k, n in injected.items() if n}}
 
 
 # Scoring the kept samples
 
 def read_plan(path: Path) -> list[dict]:
-    """The rows of the plan: sample, task, lang, model, status and cause. The status is
-    `kept`, `void` or `crash`; `analyse.py` reads the same file."""
+    """The rows of the plan: sample, task, lang, model, session, status and cause. The
+    status is `kept`, `void` or `crash`; `analyse.py` checks it against the kept files."""
     with path.open(newline="") as f:
         rows = list(csv.DictReader(f, delimiter="\t"))
     for r in rows:
         if r["status"] not in ("kept", "void", "crash") or r["lang"] not in PROGRAM:
             raise SystemExit(f"{path}: {r['sample']}: status {r['status']!r} or language {r['lang']!r} not known; "
                              "every sample is ruled on before any is scored")
+    if twice := {r["sample"] for r in rows if sum(r["sample"] == q["sample"] for q in rows) > 1}:
+        raise SystemExit(f"{path}: listed more than once: {', '.join(sorted(twice))}")
     return rows
 
 
@@ -615,6 +648,7 @@ def main() -> int:
     commands["log"].add_argument("log", type=Path)
     commands["log"].add_argument("--prompt", required=True, help="its path, as the author read it")
     commands["log"].add_argument("--sample", required=True)
+    commands["log"].add_argument("--task", required=True, help="the id of its task")
     commands["log"].add_argument("--ids", type=Path, required=True, help="lines of a sample and its agent id")
     for n in ("prompt", "run", "repair"):
         commands[n].add_argument("--lang", required=True, choices=sorted(PROGRAM))
@@ -637,7 +671,7 @@ def main() -> int:
     elif a.cmd == "log":
         ids = dict(line.split()[:2] for line in a.ids.read_text().splitlines() if line.strip())
         lines = [line for line in a.log.read_text().splitlines() if line.strip()]
-        print(json.dumps(read_log(lines, a.prompt, a.sample, ids), indent=1))
+        print(json.dumps(read_log(lines, a.prompt, a.sample, a.task, ids), indent=1))
     elif a.cmd == "score":
         score(a.plan, a.kept, a.tasks, chain, a.jobs)
     else:
