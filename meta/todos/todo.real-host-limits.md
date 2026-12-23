@@ -24,9 +24,10 @@ accepts it for good and the row says so.
   agreement is claimed only for a run whose host does not fail
   (`dec.vm-host-interface`). Either the model gains failure, or the record
   accepts that it has none. A program cannot report one either: `io.read-file`
-  leaves a flag, but `io.read-all` and `io.read-line` do not, so when standard
-  input is a directory, `firth run` stops `examples/tools/count` with status 74
-  before it prints the counts of the files it has read.
+  leaves `false` when it cannot read, but `io.read-all` leaves no flag, and that
+  of `io.read-line` says only whether there was input left. So when standard input
+  is a directory, `firth run` stops `examples/tools/count` with status 74 before
+  it prints the counts of the files it has read.
 - **Streams closed before the start.** Rust's start-up opens the null device in
   their place. What `firth run` writes to a closed standard error is lost and it
   exits 0; `firth-vm exec` loses both streams so. `firth run` ends with 141 when

@@ -1,0 +1,19 @@
+{
+  "schema": "firth.cases.v1",
+  "comment": "Worked out by hand from the specification, beside the program: arguments of kinds that no case of count.cases.json has.",
+  "source": "count.firth",
+  "cases": [
+    {"name": "usage: --help with more after it", "fuel": 1000000,
+     "world": {"args": ["--helpx"], "stdin": "a\n"},
+     "expect_world": {"stderr": "count: unknown option --helpx\nusage: count [<option>...] [--] [<file>...]\n", "status": 2}},
+    {"name": "usage: a letter after two hyphens", "fuel": 1000000,
+     "world": {"args": ["--l"], "stdin": "a\n"},
+     "expect_world": {"stderr": "count: unknown option --l\nusage: count [<option>...] [--] [<file>...]\n", "status": 2}},
+    {"name": "usage: an option of a hyphen, FF, LF and x", "fuel": 1000000,
+     "world": {"args": [{"bytes": [45, 255, 10, 120]}], "stdin": "a\n"},
+     "expect_world": {"stderr": {"bytes": [99, 111, 117, 110, 116, 58, 32, 117, 110, 107, 110, 111, 119, 110, 32, 111, 112, 116, 105, 111, 110, 32, 45, 255, 10, 120, 10, 117, 115, 97, 103, 101, 58, 32, 99, 111, 117, 110, 116, 32, 91, 60, 111, 112, 116, 105, 111, 110, 62, 46, 46, 46, 93, 32, 91, 45, 45, 93, 32, 91, 60, 102, 105, 108, 101, 62, 46, 46, 46, 93, 10]}, "status": 2}},
+    {"name": "a missing file with a line feed in its name", "fuel": 1000000,
+     "world": {"args": ["no\nfile"]},
+     "expect_world": {"stderr": "count: cannot read no\nfile\n", "status": 1}}
+  ]
+}

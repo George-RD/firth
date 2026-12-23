@@ -22,9 +22,9 @@ and `-- -L notes.txt` in place of its arguments prints `8 notes.txt`.
 
 The last runs the 118 cases on the four executors and takes about 10 seconds.
 `count.cases.json` was written from `SPEC.md` before the program was.
-`spelling.cases.json` has two more, for wrong spellings of a long option that
-none of the 118 tries. `planted.cases.json` has two cases with a wrong expected
-value; CI checks that both fail. CI also runs the inputs of `SPEC.md`, "Sizes".
+`arguments.cases.json` has four more, for kinds of argument that none of the 118
+tries. `planted.cases.json` has two cases with a wrong expected value; CI checks
+that both fail. CI also runs the inputs of `SPEC.md`, "Sizes".
 
 | File | Lines | What it holds |
 | --- | --- | --- |
@@ -69,9 +69,10 @@ nothing:
 | `-m` | 1.7, 1.5 | 1.5, 1.6 | 1.5, 1.9 |
 | `-L` | 3.4, 3.5 | 3.2, 3.2 | 5.4, 5.4 |
 
-`-c many.txt` took 0.3 s. One loop for all counts would read each byte once in
-place of four times, but would have to carry the state of all of them together.
-No process used more than 83 MB of memory.
+`-c many.txt` took 0.3 s. `-L` goes through the text twice, once for the end of
+each line and once for its characters, so all five counts together read it five
+times. One loop for all of them would read it once, but would have to carry the
+state of all of them together. No process used more than 83 MB of memory.
 
 Measured on 23 December 2026 with the `firth` and release `firth-vm` of `5d1de14`
 and the library of this commit, on 4 cores shared with other builds. The load

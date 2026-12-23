@@ -16,8 +16,7 @@ the consumers that decide what the language and its library need.
   world and writing output, each with a short specification and expected
   outputs written from that specification before or apart from the program
   (rule 10), and at least one over 500 lines of Firth:
-  1. a word, line and byte counter over standard input or named files
-     (`examples/tools/count`);
+  1. a word, line and byte counter over standard input or named files;
   2. a JSON parser and printer (parse to a declared tree, print it back,
      report the position of a syntax error);
   3. a CSV aggregator (group by a column, sum and count another, sorted

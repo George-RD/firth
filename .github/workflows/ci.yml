@@ -309,7 +309,7 @@ jobs:
           done
       - name: Run the cases of count
         run: |
-          for cases in count spelling; do
+          for cases in count arguments; do
             .lake/build/bin/firth test --trace "examples/tools/count/$cases.cases.json"
           done
       # The inputs and outputs of examples/tools/count/SPEC.md, "Sizes".

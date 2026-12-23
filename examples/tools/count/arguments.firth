@@ -25,11 +25,11 @@ vocab arguments {
     (forall ρ; ρ arguments:Seq Text i:Int asked:Seq Count -- ρ request:Request)
     locals { arguments i asked }
     { i arguments prim seq.len prim =
-      [ arguments i asked count-from ]
+      [ arguments i asked job-from ]
       [ arguments i prim seq.at locals { argument }
         { argument kind-of Kind match {
-            options-end [ arguments i 1 prim + asked count-from ]
-            file [ arguments i asked count-from ]
+            options-end [ arguments i 1 prim + asked job-from ]
+            file [ arguments i asked job-from ]
             help [ Request.help ]
             counts { more }
               [ arguments i 1 prim + asked more prim seq.concat parse-from ]
@@ -37,7 +37,7 @@ vocab arguments {
           } } ] if };
 
   \ The files are the arguments from number `i` on.
-  : count-from
+  : job-from
     (forall ρ; ρ arguments:Seq Text i:Int asked:Seq Count -- ρ request:Request)
     locals { arguments i asked }
     { asked counts.choose arguments i seq.skip Job.pack Request.count };
