@@ -2622,6 +2622,25 @@ private def runIfInPlaceTests : IO Unit := do
   | [envelope] => unless (encode envelope).contains "leave two `^linear` quotations in different orders: the arm `b` in one, and the arm `a` in the other." do
       fail s!"two `^linear` quotations in two orders, from a match: {encode envelope}"
   | envelopes => fail s!"two `^linear` quotations in two orders, from a match: expected one report, got {envelopes.length}"
+  -- The same for two that are not written alike, on the stack, in locals and
+  -- in a match.
+  let unlike := "f:[ x:Int -- y:Int ]^linear k:[ x:Text -- y:Int ]^linear"
+  let both := "locals { p q } { 1 p call \"a\" q call prim + }"
+  for (source, code, needle) in [
+      (s!": g (forall ρ; ρ {unlike} c:Bool -- ρ r:Int) [ ] [ swap ] if {both} ;", "firth.linearity.usage-mismatch",
+        "leave two `^linear` quotations in different orders"),
+      (s!": g (forall ρ; ρ {unlike} c:Bool -- ρ r:Int) locals \{ f k c } \{ c [ f k ] [ k f ] if {both} } ;", "firth.linearity.usage-mismatch",
+        "leave two `^linear` quotations in different orders"),
+      (s!": g (forall ρ; ρ {unlike} c:Bool -- ρ r:Int) locals \{ f k c } \{ c [ 1 f call k ] [ \"a\" k call f ] if locals \{ x q } \{ 1 q call x prim + } } ;",
+        "firth.linearity.usage-mismatch", "do not leave the same `^linear` quotation"),
+      (s!"variant Vt \{ a b }\n: g (forall ρ; ρ {unlike} v:Vt -- ρ r:Int) Vt match \{ a [ ] b [ swap ] } {both} ;",
+        "firth.linearity.match-arm-usage", "leave two `^linear` quotations in different orders: the arm `b` in one"),
+      (s!"variant Vt \{ a b }\n: g (forall ρ; ρ {unlike} v:Vt -- ρ r:Int) locals \{ f k v } \{ v Vt match \{ a [ 1 f call k ] b [ \"a\" k call f ] } locals \{ x q } \{ 1 q call x prim + } } ;",
+        "firth.linearity.match-arm-usage", "do not leave the same `^linear` quotation: the arm `b` on one side")] do
+    match reportsWithCode (elaboratePipeline pipelineContext source agentConfig) code with
+    | [envelope] => unless (encode envelope).contains needle && !(encode envelope).contains "copies or drops" do
+        fail s!"two `^linear` quotations of two types: {encode envelope}"
+    | envelopes => fail s!"two `^linear` quotations of two types: expected one report, got {envelopes.length}: {source}"
   -- Each branch calls one of the two and leaves the other: the places differ,
   -- but not in their order. The third body leaves one and the same besides.
   for (parameters, body) in [("", "locals { f h c } { c [ 1 f call h ] [ 1 h call f ] if locals { x q } { x q call } }"),
@@ -2638,6 +2657,47 @@ private def runIfInPlaceTests : IO Unit := do
   | [envelope] => unless (encode envelope).contains "do not leave the same `^linear` quotation: the arm `b` on one side, and the arm `a` on the other," do
       fail s!"different `^linear` quotations left by a match: {encode envelope}"
   | envelopes => fail s!"different `^linear` quotations left by a match: expected one report, got {envelopes.length}"
+  -- A branch hands a quotation that uses the linear `h` to a word that may run
+  -- it any number of times: reported at that word, and not at the `if` as an `h`
+  -- that one branch does not use. Columns counted by hand.
+  let up := ": up (forall ρ; ρ i:Int f:[ x:Int -- y:Int ] -- ρ r:Int) call ;\n"
+  for (source, line, column) in [
+      (": g (forall ρ; ρ i:Int c:Bool h:[ x:Int -- y:Int ]^linear -- ρ r:Int)\nlocals { i c h } { i c [ [ 1 h call prim + ] up ] [ [ h call ] up ] if } ;", 3, 46),
+      (": g (forall ρ; ρ i:Int c:Bool h:[ x:Int -- y:Int ]^linear -- ρ r:Int)\nlocals { i c h } { i c [ h call ] [ [ h call ] up ] if } ;", 3, 48),
+      (": g (forall ρ; ρ i:Int h:[ x:Int -- y:Int ]^linear c:Bool -- ρ r:Int)\n[ up ] [ up ] if ;", 3, 3),
+      ("variant Vt { a b }\n: g (forall ρ; ρ i:Int v:Vt h:[ x:Int -- y:Int ]^linear -- ρ r:Int)\nlocals { i v h } { i v Vt match { a [ h call ] b [ [ h call ] up ] } } ;", 4, 63),
+      ("variant Vt { a b }\n: g (forall ρ; ρ i:Int h:[ x:Int -- y:Int ]^linear v:Vt -- ρ r:Int)\nVt match { a [ up ] b [ up ] } ;", 4, 16)] do
+    match reportsWithCode (elaboratePipeline pipelineContext (up ++ source) agentConfig) "firth.linearity.callback-captures-linear" with
+    | [envelope] =>
+        for needle in ["`up` in `g` is given a quotation for `f` that must be used exactly once", s!"\"start\":\{\"line\":{line},\"column\":{column}}"] do
+          unless (encode envelope).contains needle do fail s!"a linear quotation handed on in a branch: {encode envelope}"
+    | envelopes => fail s!"a linear quotation handed on in a branch: expected one report, got {envelopes.length}: {source}"
+  -- What is wrong about the `if` itself is still reported there: `h` used in
+  -- one branch only, though that branch hands it on as well, the same in a
+  -- match, and two linear quotations taken for the branches.
+  for (source, code, needle) in [
+      (up ++ ": g (forall ρ; ρ i:Int c:Bool h:[ x:Int -- y:Int ]^linear -- ρ r:Int)\nlocals { i c h } { i c [ [ h call ] up ] [ 1 prim + ] if } ;",
+        "firth.linearity.branch-usage", "`h`"),
+      (up ++ "variant Vt { a b }\n: g (forall ρ; ρ i:Int v:Vt h:[ x:Int -- y:Int ]^linear -- ρ r:Int)\nlocals { i v h } { i v Vt match { a [ h call ] b [ 1 prim + ] } } ;",
+        "firth.linearity.match-arm-usage", "do not all use the linear local `h`"),
+      (": g (forall ρ; ρ i:Int c:Bool p:[ x:Int -- y:Int ]^linear q:[ x:Int -- y:Int ]^linear -- ρ r:Int) if ;",
+        "firth.linearity.usage-mismatch", "`if` in `g` copies or drops a value that must be used exactly once.")] do
+    match reportsWithCode (elaboratePipeline pipelineContext source agentConfig) code with
+    | [envelope] => unless (encode envelope).contains needle do fail s!"a mismatch of the `if` itself: {encode envelope}"
+    | envelopes => fail s!"a mismatch of the `if` itself: expected one {code}, got {envelopes.length}: {source}"
+  -- An inner `if` whose branches leave Int and Bool is reported there also when
+  -- the quotation around it carries only the spans of its operations.
+  let keeps := Firth.Interpreter.Program.empty
+  let replaces := Firth.Interpreter.Program.cons .drop (.cons (.lit (.bool false)) .empty)
+  let inner := Firth.Interpreter.Program.cons (.lit (.bool true)) (.cons (.quotation keeps) (.cons (.quotation replaces) (.cons .ifThenElse .empty)))
+  match Firth.Elaborator.StackEffect.infer { literal := Firth.Elaborator.StackEffect.defaultLiteralType } [{ span := span 1 1 2, atom := .lit (.int 1) },
+      { span := span 1 2 3, atom := .lit (.bool true) },
+      { span := span 1 3 30, atom := .quotation inner, childSpans := [span 1 5 9, span 1 10 12, span 1 13 25, span 1 26 28] },
+      { span := span 1 31 34, atom := .quotation keeps },
+      { span := span 1 35 37, atom := .ifThenElse }] with
+  | .ok _ => fail "an inner if whose branches leave Int and Bool was accepted"
+  | .error diagnostic => unless diagnostic.primary == span 1 26 28 && diagnostic.branchOutputs.isSome do
+      fail s!"an inner `if` in a quotation with spans alone: {repr diagnostic.primary}"
   -- One wrong arm in a long chain of `if`s: the report is of that arm. The
   -- work this takes is held to a bound in FirthErasureTest; if it doubled at
   -- each level, this test would not end.

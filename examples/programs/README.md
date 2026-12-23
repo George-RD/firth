@@ -61,8 +61,8 @@ A recursive call followed by more work still nests and traps past 256 frames.
 `locals { a b } { ... }` names the top values. Inside the block a name can be
 used any number of times, inside `if` branches, and inside quotations (the
 value is captured when the quotation is built; the two quotation literals
-written just before an `if` run where they are written and capture nothing). `locals.firth` has factorial,
-Fibonacci and an allocation step written this way. A `locals` block nested
+written just before an `if` run where they are written and capture nothing).
+`locals.firth` has factorial, Fibonacci and an allocation step written this way. A `locals` block nested
 inside a quotation can use the outer block's names too.
 
 A block takes its values off the stack: in `locals { a } { swap }` the
