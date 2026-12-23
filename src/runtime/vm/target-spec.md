@@ -670,7 +670,9 @@ type. The canonical `Name` lexical form is exactly
 The trusted implementation should therefore remain dependency-minimal and
 reviewable: bounded LEB128 decoding, explicit bounds checks, no dynamic code
 generation, no host I/O outside the host a run is given, and no unsafe code unless a separately
-reviewed implementation need is recorded. The VM may be built `no_std` with
+reviewed implementation need is recorded. The system calls for access control
+lists, which Rust's standard library lacks, come from one crate, `rustix`
+(`dec.vm-system-calls`); a build without `std` has no dependency. The VM may be built `no_std` with
 an injected allocator and host adapters supplied only at the embedding layer;
 the core must not require an operating system. Runtime and emitted artefacts
 use the project's MIT/Apache-2.0 dual-licensing posture.
@@ -823,38 +825,43 @@ the reference has no answer, it does this:
 - `io.read-file` gives `false` for whatever the system refuses to open or read.
   Only running out of memory is a `host-error`.
 - `io.write-file` writes the new contents to a temporary file in the same
-  directory (`.firth-<process>-<n>.tmp`), gives it the mode of the old file
-  and renames it into place, so a failure leaves the old contents and no
-  reader sees half of the new ones. A symbolic link is followed; one that
-  leads nowhere gives `false`. A file without write permission gives `false`.
-  On Unix a temporary file that replaces a file is created with mode 0600 and
-  has its final group, owner and mode before the contents are written, so
-  nobody can open it early and read what the old file's permissions keep from
-  them. If the old file changes meanwhile, the write starts again, and after
-  ten attempts gives `false`. A file that is new gets the usual mode under the
-  umask. Under one that takes the owner's permission away (0222 or 0444, say),
-  a file the program added cannot be written again, or cannot be read; the
-  reference has no such case.
+  directory (`.firth-<process>-<n>.tmp`), gives it the mode of the old file and
+  renames it into place, so a failure leaves the old contents and no reader sees
+  half of the new ones. A symbolic link is followed; one that leads nowhere
+  gives `false`. A file without write permission gives `false`. On Unix a
+  temporary file that replaces a file is created with mode 0600 and has its
+  final group, owner, access control list and mode before the contents are
+  written, so nobody can open it early and read what the old file's permissions
+  keep from them. If the old file changes meanwhile, the write starts again, and
+  after ten attempts gives `false`; so several programs that write one file at
+  once can get `false`, though 14,400 writes by eight at a time did not. A file
+  that is new gets the usual mode under the umask. Under one that takes the
+  owner's permission away (0222 or 0444, say), a file the program added cannot
+  be written again, or cannot be read; the reference has no such case.
 - On Unix the new file gets the old one's group and owner where the system lets
-  the program set them, and its mode, less whatever would let anybody but the
-  owner do more than before. Where the group could not be set, the group and
-  everybody else get only what both had; where the owner could not, neither
-  gets more than the old owner had, and the file belongs to whoever runs the
-  program, who then has the owner's rights. A file whose mode gives rights to
-  the owner alone keeps that mode. For any other, where either file has an
-  access control list (the new one can inherit its directory's), only the
-  owner's rights to read and write are kept. Only GNU `ls` is trusted to say that there is none:
-  where the program's `PATH` has another `ls`, or no `ls`, the same holds.
-  Nothing says that a mode was narrowed. A mode that gives rights to the owner
-  alone needs no `ls`; for any other each write starts one, which took about
-  1.7 ms more than the write itself. The set-user-ID and set-group-ID bits stay
-  only on a file whose owner and group were those a new file of the program
-  gets.
+  the program set them, and then its access control list and its mode. If the
+  old file has no list, one that the directory gives its new files is removed.
+  Whatever would let anybody but the owner do more than before is left out.
+  Where the group could not be set, the group and everybody else get only what
+  both had; where the owner could not, neither gets more than the old owner had,
+  and the file belongs to whoever runs the program, who then has the owner's
+  rights. Where a list could not be read, given or removed, or the old file has
+  one and its group or owner could not be set, only the owner's rights are kept.
+  Nothing tells the program that a mode was narrowed. The set-user-ID and
+  set-group-ID bits stay only on a file whose owner and group were those a new
+  file of the program gets.
+- The lists meant are Linux's POSIX ones (`system.posix_acl_access`). Others,
+  which are macOS's, those of other Unix systems, and on Linux those of NFSv4
+  and SMB file systems, are neither read, given nor removed: the new file has
+  the old mode and the list its directory gives, if any, and not the old file's.
+  So whoever only the old list let in loses that, and whoever only it kept out,
+  or only the directory's lets in, can gain, on macOS perhaps even at mode 600.
+  No such system was tried.
 - That replacement has costs. Other hard links to the old file keep the old
-  contents. Access control lists and extended attributes are lost. A file that
-  may be written in a directory that may not gives `false`. Nothing is forced
-  to the disk (`fsync`), so a crash of the system can lose the new contents. A
-  run that is killed can leave its temporary file.
+  contents. Extended attributes other than the access control list are lost. A
+  file that may be written in a directory that may not gives `false`. Nothing is
+  forced to the disk (`fsync`), so a crash of the system can lose the new
+  contents. A run that is killed can leave its temporary file.
 - Two things are written to directly, not replaced, and there `false` may come
   after some of the bytes. One is what is not a regular file: a terminal, a
   device, a named pipe. The other, on Unix, is whatever standard output or
@@ -933,13 +940,13 @@ exclusively, with mode 600, and does everything through that descriptor, so a
 file, link or pipe already at the new path is an error (1) and is not opened.
 Once the bytes are written it sets the old file's group and owner, where it may,
 and then its mode, without set-user-ID, set-group-ID and sticky bits and less
-whatever would let anybody but the owner do more than before. A mode that gives rights to the owner alone is kept. For any
-other, where either file has an access control list, or `ls` is not GNU's and
-cannot say, only the owner's rights to read and write are kept. Where the group
-could not be set, the group and everybody else get only what both had, and
-where the owner could not, neither gets more than the old owner had, and the
-file belongs to whoever runs the command, who then has the owner's rights. One
-line on standard error says when the mode is not the old one. Unix only.
+whatever would let anybody but the owner do more than before. An access control
+list is kept, or its directory's removed, by the same code and rule as in
+`io.write-file` ("Real host"), limits included. Where the group could not be
+set, the group and everybody else get only what both had, and where the owner
+could not, neither gets more than the old owner had, and the file belongs to
+whoever runs the command, who then has the owner's rights. One line on standard
+error says when the mode is not the old one. Unix only.
 
 ### Production executor
 

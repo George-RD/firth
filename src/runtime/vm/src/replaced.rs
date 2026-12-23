@@ -1,5 +1,5 @@
-//! The group, the owner and the mode of a file that replaces another, for
-//! `io.write-file` and for `firth-vm write-replacement`.
+//! The group, the owner, the access control list and the mode of a file that
+//! replaces another, for `io.write-file` and for `firth-vm write-replacement`.
 //!
 //! Whoever makes the new file makes it with mode 600, by an exclusive open.
 //! Everything here is done through that descriptor. Nobody but the file's
@@ -11,12 +11,11 @@ use std::fs::{File, Metadata, Permissions};
 use std::io::{Error, ErrorKind, Result};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::string::String;
-use std::sync::OnceLock;
 
 /// Gives `new` the group and the owner of the file at `old`, where this process
-/// may, and then its mode, less what would let others do more than before.
+/// may, and then its access control list, or none if it has none, and its mode.
+/// Where one of these cannot be done, `new` gets less, so that nobody gains.
 /// `was` is what the caller saw at `old`. The set-user-ID and set-group-ID bits
 /// go, unless `set_ids` says to keep them and the new file had the old one's
 /// owner and group from the start.
@@ -29,23 +28,59 @@ pub fn keep_permissions(
     was: &Metadata,
     set_ids: bool,
 ) -> Result<Option<String>> {
+    // A directory can give its new files its own group, whose members the old
+    // file did not let in. What could not be kept is seen in the metadata.
     let made = new.metadata()?;
-    let set_ids = set_ids && (was.uid(), was.gid()) == (made.uid(), made.gid());
-    keep_group_and_owner(new, was)?;
+    if made.gid() != was.gid() {
+        let _ = fchown(new, None, Some(was.gid()));
+    }
+    // Whether the owner can be kept decides the mode. But only a file's owner
+    // is sure to be allowed to change its list and its mode, so here the
+    // file comes back at once, and goes to the old owner at the end.
+    let other_owner = made.uid() != was.uid();
+    if other_owner {
+        let _ = fchown(new, Some(was.uid()), None);
+    }
     let now = new.metadata()?;
     let (same_owner, same_group) = (was.uid() == now.uid(), was.gid() == now.gid());
-    // What only the owner may do needs no look at a list.
-    let plain = was.mode() & 0o077 == 0 || show_no_list(old, new)?;
-    check_unchanged(old, was)?;
-    let mut mode = replacement_mode(was.mode(), same_owner, same_group, plain);
-    if set_ids && plain {
-        mode |= was.mode() & 0o6000;
+    if now.uid() != made.uid() {
+        fchown(new, Some(made.uid()), None)?;
     }
-    new.set_permissions(Permissions::from_mode(mode))?;
+
+    let list = lists::of(old);
+    check_unchanged(old, was)?;
+    // Until the mode is set, no list on the new file lets anybody in: the mode
+    // 600 made its mask empty. A list that is given brings its own mask, and
+    // is given only when the file has the group and will have the owner that
+    // go with it.
+    let refused = match list {
+        Ok(None) if lists::remove(new).is_ok() => None,
+        Ok(None) => Some("an access control list from its directory could not be removed"),
+        Ok(Some(_)) if !(same_owner && same_group) => {
+            Some("it has an access control list, and its owner or group could not be kept")
+        }
+        Ok(Some(list)) if lists::give(new, &list).is_ok() => None,
+        Ok(Some(_)) => Some("its access control list could not be kept"),
+        Err(_) => Some("its access control list could not be read"),
+    };
     let before = was.mode() & 0o7777;
+    let mut mode = if refused.is_some() {
+        before & 0o700
+    } else {
+        replacement_mode(before, same_owner, same_group)
+    };
+    if set_ids && !other_owner && made.gid() == was.gid() && refused.is_none() {
+        mode |= before & 0o6000;
+    }
+    // Where there is a list, the group's bits of the old mode are its mask, so
+    // this leaves the mask as it is.
+    new.set_permissions(Permissions::from_mode(mode))?;
+    if other_owner && same_owner {
+        fchown(new, Some(was.uid()), None)?;
+    }
     Ok((mode != before).then(|| {
-        let why = if !plain {
-            "there is an access control list, or `ls` is not GNU's and cannot say"
+        let why = if let Some(why) = refused {
+            why
         } else if mode & 0o777 == before & 0o777 {
             "its set-user-ID, set-group-ID or sticky bit is not kept"
         } else if same_group {
@@ -85,35 +120,12 @@ fn same_state(first: &Metadata, second: &Metadata) -> bool {
     state(first) == state(second)
 }
 
-/// Gives the new file the group and the owner of the old one, where this
-/// process may: a directory can give its new files its own group, whose
-/// members the old file did not let in. What could not be kept is seen in the
-/// file's metadata afterwards.
-fn keep_group_and_owner(file: &File, was: &Metadata) -> Result<()> {
-    let now = file.metadata()?;
-    if now.gid() != was.gid() {
-        let _ = fchown(file, None, Some(was.gid()));
-    }
-    if now.uid() != was.uid() {
-        let _ = fchown(file, Some(was.uid()), None);
-    }
-    Ok(())
-}
-
 /// The mode of a file that replaces one of mode `old`, so that nobody but its
-/// owner can do more with it.
-///
-/// With an access control list on either file (`plain` is false) the group's
-/// bits do not say what the group may do: they bound every user and group
-/// the list names. The file is then its owner's alone, since the standard
-/// library can neither read nor remove a list. Under another group, or another
-/// owner, whoever had the rights of the one now has those of everybody, or the
-/// reverse, so each gets only what both had.
-fn replacement_mode(old: u32, same_owner: bool, same_group: bool, plain: bool) -> u32 {
+/// owner can do more with it. Under another group, or another owner, whoever
+/// had the rights of the one now has those of everybody, or the reverse, so
+/// each gets only what both had.
+fn replacement_mode(old: u32, same_owner: bool, same_group: bool) -> u32 {
     let (owner, mut group, mut other) = (old >> 6 & 7, old >> 3 & 7, old & 7);
-    if !plain {
-        return (owner & 6) << 6;
-    }
     if !same_group {
         group &= other;
         other = group;
@@ -125,43 +137,71 @@ fn replacement_mode(old: u32, same_owner: bool, same_group: bool, plain: bool) -
     owner << 6 | group << 3 | other
 }
 
-/// Whether both files are known to have no access control list. Only a tool
-/// can tell without `unsafe` code or another crate: GNU `ls` puts a `+` after
-/// the permissions of a file that has one. Others may not, so theirs is no
-/// answer. The new file is asked about as `/dev/stdin`, by its descriptor, not
-/// its name.
-fn show_no_list(old: &Path, new: &File) -> Result<bool> {
-    static GNU: OnceLock<bool> = OnceLock::new();
-    let ask = |command: &mut Command| {
-        command
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .map(|output| output.stdout)
-    };
-    let gnu = GNU.get_or_init(|| {
-        ask(Command::new("ls").arg("--version").stdin(Stdio::null()))
-            .is_some_and(|said| said.starts_with(b"ls (GNU coreutils)"))
-    });
-    if !gnu {
-        return Ok(false);
+/// POSIX access control lists, as Linux keeps them.
+#[cfg(target_os = "linux")]
+mod lists {
+    use rustix::fs::{XattrFlags, fgetxattr, fremovexattr, fsetxattr, lgetxattr};
+    use rustix::io::{Errno, Result};
+    use std::fs::File;
+    use std::path::Path;
+    use std::vec::Vec;
+
+    const NAME: &str = "system.posix_acl_access";
+    /// The most bytes Linux keeps under one name (`XATTR_SIZE_MAX`).
+    const LONGEST: usize = 65536;
+
+    /// `None` where there is no list, or the file system has no lists.
+    fn found<T>(answer: Result<T>) -> Result<Option<T>> {
+        match answer {
+            Ok(found) => Ok(Some(found)),
+            Err(Errno::NODATA | Errno::OPNOTSUPP) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
-    // One line for each, in this order (`-U`), whatever the names hold (`-b`).
-    let shown = ask(Command::new("ls")
-        .args(["-ldnLUb", "--"])
-        .arg(old)
-        .arg("/dev/stdin")
-        .stdin(new.try_clone()?));
-    Ok(shown.is_some_and(|lines| {
-        let mut lines = lines.split_inclusive(|byte| *byte == b'\n');
-        let mut plain = || {
-            lines.next().is_some_and(|line| {
-                line.first() == Some(&b'-') && matches!(line.get(10), Some(b' ' | b'.'))
-            })
-        };
-        plain() && plain() && lines.next().is_none()
-    }))
+
+    /// The list of the file at `path`, which is not followed if it is a link.
+    pub fn of(path: &Path) -> Result<Option<Vec<u8>>> {
+        let mut list = std::vec![0; LONGEST];
+        let length = found(lgetxattr(path, NAME, list.as_mut_slice()))?;
+        Ok(length.map(|length| {
+            list.truncate(length);
+            list
+        }))
+    }
+
+    pub fn give(file: &File, list: &[u8]) -> Result<()> {
+        fsetxattr(file, NAME, list, XattrFlags::empty())
+    }
+
+    pub fn remove(file: &File) -> Result<()> {
+        // An empty buffer asks for the length alone.
+        let nowhere: &mut [u8] = &mut [];
+        match found(fgetxattr(file, NAME, nowhere))? {
+            Some(_) => fremovexattr(file, NAME),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Elsewhere lists are neither read nor kept: `src/runtime/vm/target-spec.md`,
+/// Host interface, says what that means.
+#[cfg(not(target_os = "linux"))]
+mod lists {
+    use std::fs::File;
+    use std::io::Result;
+    use std::path::Path;
+
+    pub fn of(_path: &Path) -> Result<Option<std::vec::Vec<u8>>> {
+        Ok(None)
+    }
+
+    pub fn give(_file: &File, _list: &[u8]) -> Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    pub fn remove(_file: &File) -> Result<()> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -169,29 +209,26 @@ mod tests {
     use super::replacement_mode;
 
     #[test]
-    fn a_replacement_keeps_the_permissions_of_a_plain_file() {
+    fn a_replacement_keeps_the_mode() {
         for mode in [0o600, 0o444, 0o640, 0o644, 0o755, 0o604] {
-            assert_eq!(replacement_mode(0o100_000 | mode, true, true, true), mode);
+            assert_eq!(replacement_mode(mode, true, true), mode);
         }
         // No set-user-ID, set-group-ID or sticky bit.
-        assert_eq!(replacement_mode(0o107_755, true, true, true), 0o755);
+        assert_eq!(replacement_mode(0o7755, true, true), 0o755);
     }
 
     #[test]
     fn a_replacement_never_gives_more_than_the_old_file() {
-        for (old, same_owner, same_group, plain, new) in [
-            (0o644, true, true, false, 0o600),
-            (0o444, true, true, false, 0o400),
-            (0o755, true, true, false, 0o600),
-            (0o640, true, false, true, 0o600),
-            (0o604, true, false, true, 0o600),
-            (0o664, true, false, true, 0o644),
-            (0o640, false, true, true, 0o640),
-            (0o466, false, true, true, 0o444),
-            (0o644, false, false, true, 0o644),
+        for (old, same_owner, same_group, new) in [
+            (0o640, true, false, 0o600),
+            (0o604, true, false, 0o600),
+            (0o664, true, false, 0o644),
+            (0o640, false, true, 0o640),
+            (0o466, false, true, 0o444),
+            (0o644, false, false, 0o644),
         ] {
             assert_eq!(
-                replacement_mode(old, same_owner, same_group, plain),
+                replacement_mode(old, same_owner, same_group),
                 new,
                 "{old:o}"
             );

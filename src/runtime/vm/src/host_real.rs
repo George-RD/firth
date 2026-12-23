@@ -242,7 +242,7 @@ impl<I: std::io::Read, O: std::io::Write, E: std::io::Write> Host for RealHost<I
         let written = match self.stream_at(path) {
             Some(Stream::Out) => self.output.get_mut().write_all(contents),
             Some(Stream::Err) => self.error.write_all(contents),
-            None => replace_file_again(path, contents),
+            None => replace_file_again(path, &mut |file| std::io::Write::write_all(file, contents)),
         };
         match written {
             Ok(()) => Ok(true),
@@ -271,13 +271,16 @@ fn file_path(name: &[u8]) -> Option<&std::path::Path> {
     Some(std::path::Path::new(name))
 }
 
+/// Writes the new contents, from the start each time it is called.
+type Fill<'a> = &'a mut dyn FnMut(&mut std::fs::File) -> std::io::Result<()>;
+
 /// `replace_file`, and again, a few times, when another process changed the old
 /// file meanwhile, so that the later write wins.
-fn replace_file_again(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+fn replace_file_again(path: &std::path::Path, fill: Fill) -> std::io::Result<()> {
     let mut attempts = 10;
     loop {
         attempts -= 1;
-        match replace_file(path, contents) {
+        match replace_file(path, fill) {
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && attempts > 0 => {}
             result => return result,
         }
@@ -294,8 +297,7 @@ fn replace_file_again(path: &std::path::Path, contents: &[u8]) -> std::io::Resul
 /// permissions. Something that is not a file (a terminal, `/dev/null`, a
 /// named pipe) is written to directly, since a rename would put a file in its
 /// place.
-fn replace_file(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
+fn replace_file(path: &std::path::Path, fill: Fill) -> std::io::Result<()> {
     // `Path` drops a final `/` or `/.`, but such a name is a directory's.
     let bytes = path.as_os_str().as_encoded_bytes();
     if bytes.ends_with(b"/") || bytes.ends_with(b"/.") {
@@ -311,23 +313,24 @@ fn replace_file(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> 
             let mut file = std::fs::OpenOptions::new().write(true).open(path)?;
             let metadata = file.metadata()?;
             if !metadata.is_file() {
-                return file.write_all(contents);
+                return fill(&mut file);
             }
             resolved = std::fs::canonicalize(path)?;
             (resolved.as_path(), Some(metadata))
         }
     };
-    write_and_rename(target, old.as_ref(), contents)
+    write_and_rename(target, old.as_ref(), fill)
 }
 
-/// Gives `target` these contents, and the permissions of the file it replaces,
-/// less what would let others do more than before (`replaced`), by way of a temporary file, which is gone afterwards whatever happened.
+/// Gives `target` the contents that `fill` writes, and the permissions of the
+/// file it replaces, less what would let others do more than before
+/// (`replaced`), by way of a temporary file, which is gone afterwards whatever
+/// happened.
 fn write_and_rename(
     target: &std::path::Path,
     old: Option<&std::fs::Metadata>,
-    contents: &[u8],
+    fill: Fill,
 ) -> std::io::Result<()> {
-    use std::io::Write;
     let directory = match target.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         Some(_) => std::path::Path::new("."),
@@ -337,7 +340,7 @@ fn write_and_rename(
     // The final group, owner and mode come before the first byte.
     let written = old
         .map_or(Ok(()), |old| keep_mode(&file, target, old))
-        .and_then(|()| file.write_all(contents))
+        .and_then(|()| fill(&mut file))
         .and_then(|()| old.map_or(Ok(()), |old| unchanged(target, old)))
         .and_then(|()| std::fs::rename(&temporary, target));
     if written.is_err() {

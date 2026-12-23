@@ -13,7 +13,13 @@ publish = false
 
 [features]
 default = ["std"]
-std = []
+# The library without `std` has no dependency.
+std = ["dep:rustix"]
+
+# Access control lists, which the standard library cannot read or set
+# (meta/decisions/vm-system-calls.md).
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1.1.7", default-features = false, features = ["fs", "std"], optional = true }
 
 [lib]
 path = "src/lib.rs"
