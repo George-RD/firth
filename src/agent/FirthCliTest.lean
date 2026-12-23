@@ -210,6 +210,104 @@ private def diagnosticTexts (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "check --json success" ["check", "--json", "examples/mvp/double.firth"] 0
     (stdout := some "{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"main\"]}\n")
 
+/-- Names that files keep to themselves (`dec.private-names`): people write and
+read them as their files do, and those of another file with that file. -/
+private def privates (counter : IO.Ref Nat) : IO Unit := do
+  let dir := "src/agent/cli-fixtures/private/"
+  let usage := "Run `firth help` for usage.\n"
+  let _ ← expectRun counter "check --json names each word's file where its name does not say it"
+    ["check", "--json", dir ++ "main.firth"] 0
+    (stdout := some ("{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"low@low.firth\",\"helper@mid.firth\"," ++
+      "\"mid\",\"mark\",\"low\",\"helper\",\"both\",\"inside\",\"marked\"]}\n"))
+  -- `low` is a word of this file and one that a file it cannot see exports
+  -- (7), and `helper` one of this file and a private one of `mid.firth`.
+  for (entry, result) in [("low", "[100]"), ("helper", "[1]"), ("both", "[171]"), ("mid", "[70]")] do
+    let _ ← expectRun counter s!"run the root's own {entry}" ["run", dir ++ "main.firth", "--entry", entry] 0
+      (stdout := some (result ++ "\n"))
+  -- The name in the dictionary is no name for a person.
+  let _ ← expectRun counter "a marked name is no entry" ["run", dir ++ "main.firth", "--entry", "low..!"] 64
+    (stdout := some "") (stderr := some ("firth: unknown entry word `low..!`; the program defines `mid`, `mark`, `low`, `helper`, `both`, `inside`, `marked`\n" ++ usage))
+  let _ ← expectRun counter "an entry that an imported file keeps to itself"
+    ["run", dir ++ "outer.firth", "--entry", "helper"] 64
+    (stdout := some "") (stderr := some ("firth: `helper` is a word of `mid.firth`, which does not export it, so no other file can name it and it is no entry of this program; export it there, or run that file by itself\n" ++ usage))
+  let _ ← expectRun counter "a starting value of a private type"
+    ["run", dir ++ "main.firth", "--entry", "inside", "--stack", "[{\"n\": 3}]"] 64
+    (stdout := some "") (stderr := some ("firth: --stack: initial stack: Inner has no field n here\n" ++ usage))
+  -- `item.firth`, out of sight, exports an `Item` too, and `between.firth`
+  -- keeps the generic word `twice` and the word `hh` to itself.
+  for (entry, type, field) in [("rd", "Item@item.firth", "y"), ("mine", "Item", "x")] do
+    let _ ← expectRun counter s!"a starting value of the wrong Item for {entry}"
+      ["run", dir ++ "same.firth", "--entry", entry, "--stack", s!"[\{\"{field}\": 3}]"] 64
+      (stdout := some "") (stderr := some (s!"firth: --stack: initial stack: {type} has no field {field} here\n" ++ usage))
+  let wrong ← expectRun counter "failing cases about types and words of other files" ["test", dir ++ "same-wrong.cases.json"] 66
+  for reason in ["the expected stack is not a portable stack: initial stack.held: Hold@item.firth has no field b here",
+      "initial stack: Item@item.firth has no field y here", "`twice` is a word of `between.firth`, which does not export it"] do
+    expectThat counter s!"the report says: {reason}" (wrong.stdout.contains reason) wrong.stdout
+  for (file, name) in [("same", "hh@between.firth"), ("between", "hh")] do
+    let run ← expectRun counter s!"check --json {file}.firth" ["check", "--json", dir ++ file ++ ".firth"] 0
+    expectThat counter s!"its words and its warning call the word {name}"
+      ((run.stdout.splitOn s!"\"{name}\"").length > 2 && run.stdout.contains s!"\"word\":\"{name}\"}" && !run.stdout.contains "hh..") run.stdout
+  -- A name the root declares that cannot be an entry is not the word of a file
+  -- it cannot see: `far.firth` exports a word of each name of `own.firth`. The
+  -- same holds where the root is a library file, whose names have its mark.
+  let generic (name : String) := s!"`{name}` is generic: it is compiled for the types a word calls it with, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {name} ... ;`"
+  let operation (name : String) := s!"`{name}` is an operation that a type generates: it is compiled where a word calls it, so it cannot be the entry itself. Name a word that calls it, as in `: main ( -- ) ... {name} ... ;`"
+  let type (name kind : String) := s!"`{name}` is a {kind}, a type and not a word, so it cannot be the entry. Name a word that uses it"
+  let refusals := [("choose", "[5]", generic "choose"), ("Pick.go", "[5]", operation "Pick.go"), ("Kind.stop", "[]", operation "Kind.stop"),
+    ("Pair", "[5]", type "Pair" "record"), ("Tone", "[]", type "Tone" "variant"), ("Box", "{}", type "Box" "record"), ("main", "{}", generic "main")]
+  for file in ["own", "own-library"] do
+    let own := dir ++ file ++ ".firth"
+    for (name, input, message) in refusals do
+      let _ ← expectRun counter s!"run {name} of {file}.firth, which is no entry"
+        (["run", own, "--entry", name] ++ if input == "{}" then [] else ["--stack", input]) 64
+        (stdout := some "") (stderr := some s!"firth: {message}\n{usage}")
+      let _ ← expectRun counter s!"build {name} of {file}.firth, which is no entry"
+        ["build", own, "--entry", name, "-o", ".lake/build/firth-cli-test-own.image"] 64
+        (stdout := some "") (stderr := some s!"firth: {message}\n{usage}")
+    for (command, options) in [("run", []), ("build", ["-o", ".lake/build/firth-cli-test-own.image"])] do
+      let _ ← expectRun counter s!"{command} {file}.firth without an entry, where its main is generic" ([command, own] ++ options) 64
+        (stdout := some "") (stderr := some (s!"firth: {command} needs --entry <word>: the program has no `main` that can be the entry; " ++
+          s!"it defines `group`, `count`, `via`, `plain`, `group.count`, `picked`, `stopped`\n{usage}"))
+    let _ ← expectRun counter s!"cases whose entry {file}.firth declares and is none" ["test", dir ++ file ++ "-wrong.cases.json"] 66
+      (stdout := some (lines (refusals.map (fun (name, input, message) => s!"FAIL  {own} {name} {input}: invalid case: {message}") ++
+        ["7 cases: 0 passed, 7 failed, 0 disagreed, 0 tool failures"])))
+    let far := ["choose", "main", "Pick.go", "Kind.stop", "Pair", "Tone", "Box"].map (s!"\"{·}@far.firth\"")
+    let _ ← expectRun counter s!"check --json {file}.firth gives the file of each word of another" ["check", "--json", own] 0
+      (stdout := some ("{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[" ++ ",".intercalate far ++
+        ",\"group\",\"count\",\"via\",\"plain\",\"group.count\",\"picked\",\"stopped\",\"plain@far.firth\",\"choose\",\"main\"]}\n"))
+  -- An instance is no name in a source. The file that is run keeps nothing from it.
+  let _ ← expectRun counter "an instance of the root's own generic word is no entry"
+    ["run", dir ++ "own-library.firth", "--entry", "choose[Int]", "--stack", "[5]"] 64
+    (stdout := some "") (stderr := some ("firth: unknown entry word `choose[Int]`; the program defines `group`, `count`, `via`, " ++
+      s!"`plain`, `group.count`, `picked`, `stopped`\n{usage}"))
+  -- A file that does not parse is quoted as it is.
+  let unparsed ← expectRun counter "a name that looks like a marked one" ["check", dir ++ "unparsed.firth"] 65
+  expectThat counter "the name is quoted whole" (unparsed.stdout.contains "Unexpected `low..!`") unparsed.stdout
+  let _ ← expectRun counter "run a private word of a file named .firth" ["run", dir ++ ".firth", "--entry", "helper", "--stack", "[4]"] 0
+    (stdout := some "[8]\n")
+  -- A library file has marks as the root too; `main` and the rest are still
+  -- called what the file calls them.
+  let _ ← expectRun counter "run a library file that has a private main" ["run", dir ++ "library.firth"] 6 (stdout := some "")
+  let _ ← expectRun counter "run a private main of a library by name" ["run", dir ++ "library.firth", "--entry", "main"] 6 (stdout := some "")
+  let _ ← expectRun counter "run a private word of a library file" ["run", dir ++ "library.firth", "--entry", "scale", "--stack", "[5]"] 0
+    (stdout := some "[15]\n")
+  let _ ← expectRun counter "check --json of a library file" ["check", "--json", dir ++ "library.firth"] 0
+    (stdout := some "{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"triple\",\"scale\",\"main\"]}\n")
+  -- A refusal of the compiler, about a private word of a file whose directory
+  -- looks as if it had the file's mark: a path is not a name.
+  let odd := dir ++ "x..main/main.firth"
+  let message := "literal has no v0.1 target representation: int literal exceeds the target integer: 9223372036854775808"
+  let _ ← expectRun counter "a compiler refusal of a private word" ["check", odd] 65
+    (stdout := some (lines [s!"{odd}: error: the compiler refused `big`: {message}", "  word: big",
+      "  code: firth.compile.unsupported-literal", "", s!"{odd}: refused (1 error)"]))
+  let refused ← expectRun counter "a compiler refusal of a private word as JSON" ["check", "--json", odd] 65
+  expectThat counter "the JSON names the word as the text does"
+    (refused.stdout.contains "\"word\":\"big\"" && refused.stdout.contains message && !refused.stdout.contains "big..") refused.stdout
+  for (file, count) in [("main", 6), ("library", 4), ("update", 1), ("deep", 5), ("own", 6), ("own-library", 6)] do
+    let run ← expectRun counter s!"cases that name private words of {file}.firth" ["test", dir ++ file ++ ".firth"] 0
+    expectThat counter s!"every case of {file}.firth ran"
+      (run.stdout.contains s!"{count} case{if count == 1 then "" else "s"}: {count} passed, 0 failed, 0 disagreed, 0 tool failures") run.stdout
+
 /-- Generic words of an imported file (`dec.generic-words`): what `check` and
 `run` say names the word the source has, never an instance alone. -/
 private def generics (counter : IO.Ref Nat) : IO Unit := do
@@ -226,7 +324,7 @@ private def generics (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "check a program that imports generic words" ["check", dir ++ "main.firth"] 0
     (stdout := some (dir ++ "main.firth: ok (1 word checked and compiled, 3 generic words checked and compiled as 2 instances, 0 warnings)\n"))
   let _ ← expectRun counter "check --json lists generic words by name" ["check", "--json", dir ++ "main.firth"] 0
-    (stdout := some "{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"main\",\"both\",\"keep\",\"helper\"]}\n")
+    (stdout := some "{\"command\":\"check\",\"status\":\"success\",\"warnings\":[],\"words\":[\"main\",\"both\",\"keep\",\"helper@words.firth\"]}\n")
   let _ ← expectRun counter "run a program that imports generic words" ["run", dir ++ "main.firth",
     "--entry", "main", "--stack", "[7, true]"] 0 (stdout := some "[true, true, 7]\n")
   let _ ← expectRun counter "run a generic word" ["run", dir ++ "main.firth", "--entry", "keep", "--stack", "[7]"] 64
@@ -499,6 +597,20 @@ private def executors (counter : IO.Ref Nat) : IO Unit := do
     let kind := if status == 67 then "DIFF  deep" else "ERROR deep"
     expectThat counter s!"test with {name} changed is reported as that"
       (ran.stdout.startsWith kind && (ran.stdout.splitOn shown).length == 2) ran.stdout
+  -- A value of a private record, changed: the message names its type as the file
+  -- does. Within the limits it is the conformance executor's, past them the
+  -- production executor's, and last a value that is not one of the type's.
+  for (name, production, sed, item, status, shown) in [
+      ("a private record past the limit", true, "s/\"n\":300}/\"n\":299}/", "300", 67, "production executor "),
+      ("a private record within the limits", false, "s/\"n\":3}/\"n\":2}/", "3", 67, "VM "),
+      ("a private record that is malformed", true, "s/\"n\":300}/\"m\":300}/", "300", 69, "Level")] do
+    let vm ← editing "executor" production sed
+    IO.FS.writeFile cases ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", " ++
+      "\"source\": \"../../src/agent/cli-fixtures/private/deep.firth\", \"cases\": [" ++
+      "{\"entry\": \"boxed\", \"stack\": [" ++ item ++ "], \"expect\": [{\"n\": " ++ item ++ "}]}]}")
+    let ran ← expectRun counter s!"test with {name} changed" ["test", cases.toString, "--vm", vm.toString] status
+    expectThat counter s!"test with {name} changed names its type as written"
+      (ran.stdout.contains shown && ran.stdout.contains "Level" && !ran.stdout.contains "Level..") ran.stdout
   -- `decide` on what the four answered, and on each answer changed.
   let loaded ← Pipeline.load "src/agent/cli-fixtures/executors.firth" none
   let elaboration ← Pipeline.elaborate loaded "unit"
@@ -1295,6 +1407,14 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
   let world := "src/agent/cli-fixtures/world.firth"
   expect "build: --entry is the word a built program starts at"
     (build s!"{world} --entry status-63 -o \"$2/chosen.image\"" ++ "; \"$1\" run \"$2/chosen.image\"") 63 "" ""
+  -- A library file's private words have other names in the image.
+  let library := "src/agent/cli-fixtures/private/library.firth"
+  expect "build: a library file with a private main"
+    (s!"\"$1\" build {library} -o \"$2/library.image\" | sed 's/, [0-9]* bytes//; s/^.*built/built/'" ++ "; \"$1\" run \"$2/library.image\"") 6
+    s!"built from {library} (entry `main`)\n" ""
+  expect "build: a private word that is no program is named as it is written"
+    (s!"\"$1\" build {library} --entry scale -o \"$2/scale.image\"") 64 ""
+    ("firth: `scale` is not a program, which takes the World, so it cannot be built; `firth run --entry scale` runs it on a stack\n" ++ usage)
   expect "build: a fault in a built program is named"
     (build s!"{world} --entry fault -o \"$2/fault.image\"" ++ "; \"$1\" run \"$2/fault.image\"") 70
     "before\n" "firth: primitive-fault at fault@4\n"
@@ -1306,6 +1426,17 @@ private def builds (counter : IO.Ref Nat) : IO Unit := do
     ("for d in here 'some where/else'; do mkdir -p \"$2/$d\"; cp examples/io/line-count.firth \"$2/$d/\"; " ++
       build "\"$2/$d/line-count.firth\"" ++ "; done\n" ++
       "cmp \"$2/here/line-count.image\" \"$2/some where/else/line-count.image\" && ! grep -a -q -e line-count.firth -e decimal.firth -e \"$PWD\" -e \"$HOME\" -e 'some where' \"$2/here/line-count.image\"") 0 "" ""
+  -- An imported file's private words carry its path from the source root. So
+  -- the root makes a difference, and where the root is does not.
+  expect "build: the same bytes under one root in two places, and others under a root above"
+    ("for d in 'root one' root-two; do mkdir -p \"$2/$d/app\"; cp src/agent/cli-fixtures/private/*.firth \"$2/$d/app/\"; " ++
+      "printf 'import \"mid.firth\";\n: main ( w:World^linear -- w:World^linear status:Int ) mid drop 7;\n' > \"$2/$d/app/start.firth\"; " ++
+      build "\"$2/$d/app/start.firth\" --root \"$2/$d\" -o \"$2/$d/above.image\"" ++ "; " ++
+      build "\"$2/$d/app/start.firth\" -o \"$2/$d/own.image\"" ++ "; done\n" ++
+      "cmp \"$2/root one/above.image\" \"$2/root-two/above.image\" && cmp \"$2/root one/own.image\" \"$2/root-two/own.image\" || exit 1\n" ++
+      "cmp -s \"$2/root-two/above.image\" \"$2/root-two/own.image\" && exit 2\n" ++
+      "grep -a -q app \"$2/root-two/above.image\" && ! grep -a -q app \"$2/root-two/own.image\" || exit 3\n" ++
+      "\"$1\" run \"$2/root-two/above.image\"; test $? = 7 || exit 4; \"$1\" run \"$2/root-two/own.image\"") 7 "" ""
   -- What a build must not write over.
   let kept (file : String) := s!"firth: {scratch / file} is there and is not a built program, so build does not replace it; name another file with -o, or remove it\n" ++ usage
   for (name, made, file) in [
@@ -2982,6 +3113,7 @@ def main (args : List String) : IO UInt32 := do
   valueBounds counter
   kernelExamples counter
   diagnosticTexts counter
+  privates counter
   generics counter
   runs counter
   tests counter

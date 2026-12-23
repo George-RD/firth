@@ -106,7 +106,8 @@ stdout, and exits 65 on a refusal: the checker's answer with its diagnostic
 envelopes (`status` `failure`, `diagnostics`), or the compiler's answer with
 its `compile_error` (`code`, `word`, `message`), or on success
 `{"command":"check","status":"success","warnings":[...],"words":[...]}`. This
-is not what `python3 tools/loop/firth_run.py check` prints, which is spaced
+names words as the text does (`helper@lib/math.firth` for another file's private
+word). It is not what `python3 tools/loop/firth_run.py check` prints, which is spaced
 JSON on success and, on a refusal, one `error` string on stderr holding the
 diagnostics' Python repr.
 
@@ -388,7 +389,9 @@ names a program other than `main`. A build never replaces a file that is not a
 built program. The file runs only on a `firth-vm` with the same image format and
 primitives; another one refuses it (65), and it must be built again from its
 source. Its code is not checked against source when it runs, so run one only if
-you trust who made it.
+you trust who made it. It holds the paths, from the source root, of files with
+words they do not export, so do not share one built with a `--root` above the
+project.
 
 A case gives a program its input and states everything it must leave:
 
@@ -601,7 +604,7 @@ execution-trace equivalence.
 | Input and output | Standard input, output and error, arguments and whole files, through the linear `World` and the `prim io.*` primitives (see "Programs with input and output"). No network, directories, clock or appending to a file | `examples/io/*.cases.json`; `refused/drop-world.firth`, `refused/dup-world.firth`; `firthCliTest`; `FirthWorldTest.lean`; `tests_host_real.rs` and `tests/exec.rs` for real files and streams |
 | Source refinement annotations `{...}` | Rejected with `firth.refinement.unsupported-source` until source predicates and bodies are translated and checked, even when the annotation happens to be true | `check_trust_boundaries.py` (`firth.refinement.unsupported-source`); `FirthPipelineTest.lean` (code, span and word of the refusal) |
 | Linear values | The `World`, and a quotation that captured it, which a word may take as a `^linear` input. The compiler theorem does not cover a run that captures the `World` (`todo.compiler-linear-captures`). Pushed linear quotation values in kernel input are not supported, and are rejected rather than erased | `greet.firth` and `underline.firth` cases in `examples/io/`; `check_compiler_admission.py` (linear kernel cases and a forged linear quotation push) |
-| Multi-file programs | `import "path.firth";` first in a file, then `export name ...;` to offer words; paths are relative to the importing file and stay inside the source root, or start with `std:` for a file of the standard library; an importer sees the exported words of its direct imports only; one program is one dictionary, so two files defining one name are refused; files load imports first, the root last, and cycles are refused | `FirthImportsTest.lean` (load order, a known-bad program for each import refusal, the loader's source-root refusals, the standard library's names and directory, the compiler's binding of imported files); `examples/inventory/policy_change.py` (both clients import `allocator.firth`); `test_firth_run.py` (`test_a_suite_source_resolves_its_imports_under_the_given_root`); `test_mvp_agent_gate.py` (`test_rebuild_passes_imported_files_to_elaborate_and_compile`) |
+| Multi-file programs | `import "path.firth";` first in a file, then `export name ...;` to offer words; paths are relative to the importing file and stay inside the source root, or start with `std:` for a file of the standard library; an importer sees the exported words of its direct imports only; a name a file does not export is private to it and clashes with no other file's, and two files exporting one name are refused; files load imports first, the root last, and cycles are refused | `FirthImportsTest.lean` (load order, a known-bad program for each import refusal, the loader's source-root refusals, the standard library's names and directory, private names, the compiler's binding of imported files); `examples/inventory/policy_change.py` (both clients import `allocator.firth`); `test_firth_run.py` (`test_a_suite_source_resolves_its_imports_under_the_given_root`); `test_mvp_agent_gate.py` (`test_rebuild_passes_imported_files_to_elaborate_and_compile`) |
 | Core vocabulary | `stdlib/core.firth` exports its words (`export core.identity ...`); a program imports it with `import "std:core.firth";` and may then write `use core;`. It is not automatically imported. `core.min-int` and `core.max-int` leave the smaller and the larger of two integers | `core.min-int` and `core.max-int` cases in `cases.json`, with contracts proved in `src/proofs/Stdlib/Core.lean`; `FirthPipelineTest.lean` (elaborates `stdlib/core.firth` and checks each word's lowered body); `refused/core-not-imported.firth`; the `use` and `use as` cases in `FirthImportsTest.lean` import a vocabulary of the same shape, not `stdlib/core.firth` itself |
 | Decimal text | `stdlib/decimal.firth`, imported with `import "std:decimal.firth";`: `decimal.show` writes an `Int`, and `decimal.parse` leaves the value and two flags, false for a text that is no number and for a number no `Int` can hold | `stdlib/decimal.cases.json`; `firthCliTest` (a program outside the checkout imports it) |
 | General-purpose standard library, package manager, editor language server | Future work | Not applicable: nothing is offered |

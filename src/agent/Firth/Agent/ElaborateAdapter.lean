@@ -448,6 +448,11 @@ entry also carries `spans`, the source span of every atom, so the compiler can
 attribute its debug metadata to source positions. Each `warnings` entry
 carries `word`, `code`, `source_path` (the word's own file) and `range`.
 
+A name that a file keeps to itself has the file's mark in every member
+(`dec.private-names`). `names` of each `sources` entry has every name the file
+declares, each with its `kind`: `word`, `generic`, `record`, `variant` or
+`operation`. What a name is, and whose, is asked there.
+
 A generic word is not in `checked_words`: its instances are, under names such
 as `map[Int,Bool]`. When the program has generic words, `generic_words` lists
 them, each with its file and its instances' names, and their warnings are in
@@ -472,11 +477,13 @@ def successJson (request : Request) (programs : List (Source × CheckedProgram))
   for (source, word, _) in generic do
     warnings := warnings ++ warningsJson source word
   -- Each file of the program in load order, the root last, with the words
-  -- it defines: the compile adapter attributes debug locations to them.
+  -- it defines (the compile adapter attributes debug locations to them), and
+  -- every name it declares with what it is (`ownNames`).
   let sources := programs.map fun (source, program) =>
-    obj [("source_path", quote source.path),
+    obj ([("source_path", quote source.path),
          ("source_sha256", quote (Firth.Compiler.Digest.hexOfString source.text)),
-         ("words", arr (program.words.map (quote ·.name)))]
+         ("words", arr (program.words.map (quote ·.name))),
+         ("names", arr (program.names.map fun (name, kind) => obj [("name", quote name), ("kind", quote kind.text)]))])
   let types := programs.flatMap (·.2.instances)
   pure (obj ([("request_id", quote request.requestId), ("status", quote "success"),
              ("checked_words", arr checked), ("erased_word_types", arr erased),
@@ -523,7 +530,9 @@ def runRequest (input : String) : Except String String := do
       -- One that names no generic word, not all its arguments, or a type the
       -- word cannot be used at (`monomorphise` passes these over).
       for name in request.instances do
-        if !programs.any (·.2.words.any (·.name == name)) then
+        -- An instance is asked for by the names the root writes.
+        let written (word : CheckedWord) := showNames request.sourcePath [] word.name
+        if !programs.any (·.2.words.any fun word => word.name == name || written word == name) then
           err s!"request.instances: no generic word has the instance {name}: check the word's name, and that it can be used at each type"
       successJson request programs
   | .error diagnostics => pure (failureJson request diagnostics)
