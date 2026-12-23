@@ -490,15 +490,29 @@ fn same_data<T: Data>(left: &[T], right: &[T]) -> bool {
             continue;
         };
         // With nothing left to do but what is inside this pair, it cannot come
-        // again: no value is inside itself.
+        // again, since no value is inside itself: it is looked up and not
+        // recorded, which would allocate.
         let last = top.len() == 0 && pending.is_empty();
         if let (Some((left, left_shared)), Some((right, right_shared))) =
             (left.place(), right.place())
-            && (left == right
-                || !last && (left_shared || right_shared) && !compared.insert((left, right)))
         {
-            continue;
+            if left == right {
+                continue;
+            }
+            let pair = (left, right);
+            let seen = if last {
+                compared.contains(&pair)
+            } else {
+                (left_shared || right_shared) && !compared.insert(pair)
+            };
+            #[cfg(test)]
+            let seen = seen && !(last && COMPARES_LAST_AGAIN.with(core::cell::Cell::get));
+            if seen {
+                continue;
+            }
         }
+        #[cfg(test)]
+        COMPARED_PAIRS.with(|pairs| pairs.set(pairs.get() + 1));
         let inside = match (left.view(), right.view()) {
             (View::Int(left), View::Int(right)) if left == right => continue,
             (View::Bool(left), View::Bool(right)) if left == right => continue,
@@ -525,6 +539,14 @@ fn same_data<T: Data>(left: &[T], right: &[T]) -> bool {
             pending.push(outside);
         }
     }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// The pairs `same_data` has compared on this thread.
+    static COMPARED_PAIRS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    /// A planted defect: `same_data` does not look up a pair it does not record.
+    static COMPARES_LAST_AGAIN: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
 }
 
 /// Calls `visit` on a value and on everything inside it, a value before what
