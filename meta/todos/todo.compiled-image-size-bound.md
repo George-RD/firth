@@ -89,7 +89,9 @@ refused; `FirthCompilerTest` checks 4096 and 4097 words against the bound, and
 that the compiler refuses the second.
 (b) is met by that: the 1 MiB is only the default of `vm-run`, and the
 target specification states it apart from the image's.
-Still open: the same with a `Seq Int` literal, and a test of a 4096-word program
+Still open: under a raised `--max-request`, a declared type with very many cases takes
+the VM quadratic time to decode before it refuses the image; only a direct caller of
+`vm-run` can send one. And the same with a `Seq Int` literal, and a test of a 4096-word program
 that is loaded by the VM. Its request takes 1,711,062 bytes, which `firth` can now
 send.
 

@@ -731,8 +731,8 @@ def mebibytes (bytes : Nat) : String := s!"{bytes / (1024 * 1024)} MiB"
 /-- The shell script that runs the VM: `$1` is the VM, `$2` to `$4` are the
 request, answer and error files, `$5` the prefix of the status file's name and
 `$6` their directory. `$7` is the most memory the VM may have, in KiB, or
-empty: past it an allocation fails, so the VM ends with a message where the
-system would have killed it, or something else, without one. `$8` and `$9` are
+empty: past it an allocation fails, so the VM ends itself, mostly with a message,
+where the system would have killed it, or something else. `$8` and `$9` are
 the limits of `vm-run`. The VM reads and writes files, not pipes, so nothing the
 VM leaves behind can hold up `firth`. The VM's exit status is recorded in the
 name of an empty file, `$5.<status>`, so `firth` learns it by listing the
@@ -892,10 +892,17 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := 
       let detail := (said.getLast?.getD "").trimAscii.toString
       -- What Rust says when an allocation fails, and `vm-run` of its request.
       if detail.startsWith "memory allocation of " then toolError outOfMemory
-      toolError s!"firth-vm: exit {code}: {detail}"
+      -- Below a few MiB the system may not load the VM (126, 127) or may kill it for
+      -- want of a larger native stack (128 and the signal), and nobody says why. The
+      -- cause can be another, so the message names the limit and concludes nothing.
+      let limited := if code < 126 then "" else (memory.map fun memory =>
+        s!"; its memory was limited to {mebibytes memory}, what was free when it started").getD ""
+      toolError s!"firth-vm: exit {code}: {detail}{limited}"
     let observation ← parseResponse "vm-run" requestId output
-    -- An allocation that the VM could do without failing the process.
-    if member observation "trap_subcode" == some (.str "allocation-failure") then toolError outOfMemory
+    -- An allocation that failed without ending the process: of a value, or of
+    -- what a primitive of the `World` reads or writes. Nothing else gives these.
+    if [some (.str "allocation-failure"), some (.str "allocation")].contains (member observation "trap_subcode") then
+      toolError outOfMemory
     pure observation
   finally
     try IO.FS.removeDirAll dir catch _ => pure ()
@@ -1067,12 +1074,19 @@ def expectRun (label : String) (observation : Json) (worlds : Bool := false)
   | some (.str "unsupported") => if label == "target-run" then return else
       toolError s!"{label}: status unsupported"
   | _ => toolError s!"{label}: {(member observation "error").map canonical |>.getD (canonical observation)}"
-  if !((member observation "stack").getD .null matches .arr _) then
-    toolError s!"{label}: the answer has no `stack` array"
-  -- A malformed value on the final stack is a tool failure, not a
-  -- disagreement; a quotation is left for the comparison.
-  if let .error error := validateTerminalStack ((member observation "stack").getD .null) label worlds decls then
-    toolError error
+  -- The limited two show no stack where a budget ended a run without a trace.
+  let ended := member observation "trap" == some (.str "fuel-exhausted") ||
+    member observation "trap_subcode" == some (.str "call-depth-exceeded")
+  let shown := trace || label == "reference-run" || !ended
+  if shown then
+    if !((member observation "stack").getD .null matches .arr _) then
+      toolError s!"{label}: the answer has no `stack` array"
+    -- A malformed value on the final stack is a tool failure, not a
+    -- disagreement; a quotation is left for the comparison.
+    if let .error error := validateTerminalStack ((member observation "stack").getD .null) label worlds decls then
+      toolError error
+  else if member observation "stack" != some .null then
+    toolError s!"{label}: the answer has a `stack` where a budget ended a run without a trace"
   match member observation "status", member observation "trap" with
   | some (.str "success"), some .null => pure ()
   | some (.str "success"), _ => toolError s!"{label}: a successful run has a `trap` other than null"
@@ -1100,9 +1114,10 @@ def expectRun (label : String) (observation : Json) (worlds : Bool := false)
   -- for the comparison.
   let world := (member observation "world_observation").getD .null
   expectStates label world
-  if label == "target-run" && !((member observation "live_frames").bind asInt?).any (0 ≤ ·) then
+  if (label == "target-run" || label == "vm-run" && !trace) &&
+      !((member observation "live_frames").bind asInt?).any (0 ≤ ·) then
     toolError s!"{label}: the answer has no `live_frames`"
-  if label == "vm-run" && !((member observation "frames").getD .null matches .arr _) then
+  if label == "vm-run" && trace && !((member observation "frames").getD .null matches .arr _) then
     toolError s!"{label}: the answer has no `frames` array"
   if label != "reference-run" then
     match member observation "trap_subcode" with

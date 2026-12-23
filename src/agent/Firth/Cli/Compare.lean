@@ -415,7 +415,8 @@ def compare (reference target : Json) (name : String) (fuel : Nat)
   compareTraces reference target name referenceCut targetCut worlds decls
 
 /-- Port of `compare_target_semantics`: the VM and the Lean target semantics
-must agree exactly on status, stack, cost (`steps`, `total`, `kernel`), the
+must agree exactly on status, stack (which neither shows where a budget ended a run
+without a trace), cost (`steps`, `total`, `kernel`), the
 implied word-entry charge, and the trap and its subcode. A semantics run that
 ended `unsupported` never agrees. With `exhausted`, runs that ran out of fuel
 are compared too. -/
@@ -430,10 +431,10 @@ def compareTargetSemantics (vm semantics : Json) (name : String) (exhausted : Bo
     fail s!"{label}: a run exhausted its fuel (VM trap {canonical (trapOf vm)}, Lean trap {canonical (trapOf semantics)}), so the comparison is inconclusive"
   if statusOf vm != statusOf semantics then
     fail s!"{label}: status differs: VM {canonical ((statusOf vm).getD .null)}, Lean {canonical ((statusOf semantics).getD .null)}"
-  let some vmStack := (member vm "stack").bind asArray?
-    | fail s!"{label}: stack is not an array on both sides"
-  let some leanStack := (member semantics "stack").bind asArray?
-    | fail s!"{label}: stack is not an array on both sides"
+  let (vmStack, leanStack) ← match member vm "stack", member semantics "stack" with
+    | some .null, some .null => pure ([], [])
+    | some (.arr vmStack), some (.arr leanStack) => pure (vmStack.toList, leanStack.toList)
+    | _, _ => fail s!"{label}: stack is not an array on both sides"
   for index in List.range (max vmStack.length leanStack.length) do
     let left := (vmStack[index]?.map canonical).getD "<absent>"
     let right := (leanStack[index]?.map canonical).getD "<absent>"
@@ -645,13 +646,14 @@ def limitOf (observation : Json) (frames : Option Int) : Option Limit :=
 
 /-- The conformance executor against the production executor, which are two
 executors of one machine: the status, the fault, the stack, the costs and the
-world must be the same. -/
+world must be the same. The conformance executor shows no stack where the fuel ran
+out in a run without a trace. -/
 def compareProduction (vm production : Json) (name : String) : Except String Unit := do
   for (key, shown) in [("status", "status"), ("trap", "fault"), ("stack", "final stack"), ("cost", "cost"),
       ("world_observation", "world")] do
     let left := (member vm key).getD .null
     let right := (member production key).getD .null
-    if left != right then
+    if left != right && !(key == "stack" && left == .null && exhaustedRun vm) then
       fail s!"{name}: the {shown} differs: conformance executor {shortly left}, production executor {shortly right}"
   let subcode := (member production "trap_subcode").getD .null
   if !exhaustedRun vm && (member vm "trap_subcode").getD .null != subcode then
@@ -678,7 +680,10 @@ def decide (vm target production reference : Json) (name : String) (fuel : Nat)
   if statusOf production == some (.str "limit") then
     .unsupported s!"{name}: the production executor stopped at its {((member production "limit").bind asStr?).getD "limit"}, so there is no result to judge"
   else
-  let limit := limitOf vm (((member vm "frames").bind asArray?).map (Int.ofNat ·.length))
+  let frames := match (member vm "live_frames").bind asInt? with
+    | some frames => some frames
+    | none => ((member vm "frames").bind asArray?).map (Int.ofNat ·.length)
+  let limit := limitOf vm frames
   let limit := if limit == limitOf target ((member target "live_frames").bind asInt?) then limit else none
   -- Where the case gives no more than `maxFuel`, running out of it is no limit
   -- of theirs.

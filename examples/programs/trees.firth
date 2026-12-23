@@ -11,8 +11,8 @@ record Fork T { left:Tree T value:T right:Tree T }
       leaf [ Tree.leaf x Tree.leaf Fork.pack Tree.fork ]
       fork { f } [
         x f Fork.value before call
-        [ f f Fork.left x before insert Fork.set-left ]
-        [ f f Fork.right x before insert Fork.set-right ] if
+        [ f [ x before insert ] Fork.update-left ]
+        [ f [ x before insert ] Fork.update-right ] if
         Tree.fork
       ]
     }

@@ -61,7 +61,9 @@ bound on it. A `vm-run` request, which `firth run --entry` and `firth test`
 use, is larger than the image: it is JSON, and also holds the entry's name, the
 fuel, and the initial stack or the world. `vm-run` reads at most 1 MiB of it unless its caller
 gives another limit (`--max-request`), as `firth` does, so there a compiled
-program is not refused for the size of its request. `firth run` of a program that takes the
+program is not refused for the size of its request. The bounds inside a request
+stay: those of the image, and at most 4096 values of 1 MiB together in the initial
+stack. `firth run` of a program that takes the
 `World` hands over the image and has no such request.
 A data type is bounded in the same way: the type in a primitive's name nests
 at most 32 deep and the type of a literal 33, and the compiler reports

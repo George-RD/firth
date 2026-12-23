@@ -200,7 +200,9 @@ Exit status:
   69  tool failure: a file or case file could not be read, or a built
       program written, there is no
       standard library for a program that imports from it, the VM is missing,
-      cannot run programs (an older build), failed, or gave an answer or error output larger than the memory allows, no temporary directory could be made, an executor's answer was
+       cannot run programs (an older build), failed, gave an answer or error output
+       over its limit, the memory did not suffice for the VM, its answer or
+       a case, no temporary directory could be made, an executor's answer was
       malformed, a run the comparison cannot judge, or an internal
       error
   70  run: the program trapped, reached a limit (the --fuel step limit,
@@ -548,10 +550,16 @@ private def runImage (options : Options) (file : String) : CliM UInt32 := do
 byte of it. -/
 def memoryPerAnswerByte : Nat := 60
 
-/-- The largest answer to read from an executor: as large as `memory` can hold,
-and `vmOutputLimit` where that is more or the system does not say. -/
-def largestAnswer (memory : Option Nat) : Nat :=
-  max vmOutputLimit ((memory.map (· / memoryPerAnswerByte)).getD 0)
+/-- The most bytes an executor may answer with. `named` is 0 for `firth run`, and for a case the size of the files that
+the case names, once for each time it names them. A run that leaves the world the
+case expects leaves no more than `named` in it, beside what the case file holds itself.
+JSON takes at most 6 bytes for each, and the reference shows the world twice. So no
+such run is stopped here once `loadFiles` has let its case through. Where a budget
+ends a run of the two limited executors, they show no stack. The stack at a fault
+is compared, so it does count, and can be larger: it, and what else a run leaves,
+may take what `memory` can hold. -/
+def largestAnswer (named : Nat) (memory : Option Nat) : Nat :=
+  max (vmOutputLimit + 12 * named) ((memory.map (· / memoryPerAnswerByte)).getD 0)
 
 /-- `firth run`. -/
 def run (options : Options) : CliM UInt32 := do
@@ -600,7 +608,7 @@ def run (options : Options) : CliM UInt32 := do
   -- the number of steps. `--fuel` is its step limit.
   let memory ← tool availableMemory
   let observation ← tool (runVm vm (vmProductionRequest compiled stack fuel "run") "run"
-    (outputLimit := largestAnswer memory) (memory := memory))
+    (outputLimit := largestAnswer 0 memory) (memory := memory))
   tool (expectProduction observation)
   let decls ← tool (IO.ofExcept (declaredTypes elaboration))
   let finalStack := (member observation "stack").getD (.arr #[])
@@ -663,7 +671,10 @@ def describe (observation : Json) : String :=
     | none => trap
   let costs := ["total", "kernel"].filterMap fun key =>
     ((member cost key).bind asInt?).map (s!"{key} {·}")
-  s!"{status}{trap}, stack {plainStack ((member observation "stack").getD (.arr #[]))}, cost {", ".intercalate costs}"
+  let stack := match (member observation "stack").getD (.arr #[]) with
+    | .null => "not shown"
+    | stack => plainStack stack
+  s!"{status}{trap}, stack {stack}, cost {", ".intercalate costs}"
 
 /-- The exit status on a program's final stack: 0 when there is only the
 `World`, and the `Int` above it otherwise. No other stack is a program's, so
@@ -761,9 +772,11 @@ in a file that is UTF-8, and in another, whose bytes the executors exchange as
 numbers. -/
 def memoryPerByte (utf8 : Bool) : Nat := if utf8 then 130 else 200
 
-/-- Reads the files a case names, unless `memory` does not suffice to judge a case
-with files of that size. A file too large for that is not read. -/
-def loadFiles (case : Cases.Case) (memory : Option Nat) : IO (Except String Cases.Case) := do
+/-- Reads the files a case names, unless `memory` may not suffice to judge a case
+with files of that size: the need is an estimate from the costliest contents
+measured. A file too large for that is not read. Gives the size of the files too,
+once for each time the case names them. -/
+def loadFiles (case : Cases.Case) (memory : Option Nat) : IO (Except String (Cases.Case × Nat)) := do
   let mut read : List (String × ByteArray) := []
   let mut size := 0
   let mut need := 0
@@ -788,8 +801,9 @@ def loadFiles (case : Cases.Case) (memory : Option Nat) : IO (Except String Case
       need := need + bytes.size * memoryPerByte (bytes.validateUTF8)
     if let some memory := memory then
       if memory < need then
-        return .error s!"the case names files of {size} bytes or more, and judging it takes at least {mebibytes need} of memory, where this machine has {mebibytes memory} free; nothing was run"
-  .ok <$> case.withFiles fun path => pure ((read.lookup path).getD .empty)
+        return .error s!"the case names files of {size} bytes or more, and judging it may take up to {mebibytes need} of memory, where this machine has {mebibytes memory} free; nothing was run"
+  let case ← case.withFiles fun path => pure ((read.lookup path).getD .empty)
+  pure (.ok (case, size))
 
 /-- Runs the four executors on one case that compiled, and judges it. With
 `trace`, three of them are compared step by step too. -/
@@ -807,12 +821,16 @@ def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (cas
     | .ok stack => pure stack
     | .error error => return .failed s!"invalid case: {error}"
   let memory ← availableMemory
-  let case ← match ← loadFiles case memory with
-    | .ok case => pure case
+  let (case, named) ← match ← loadFiles case memory with
+    | .ok loaded => pure loaded
     | .error error => return .toolFailure error
-  -- The answer of an executor may be as large as this machine can hold. A
-  -- trace keeps the fixed limit, which the VM has for it too.
-  let largest := if trace then vmOutputLimit else largestAnswer memory
+  -- A trace keeps the fixed limit, which the VM has for it too.
+  let largest := if trace then vmOutputLimit else largestAnswer named memory
+  let answer (run : IO Json) : IO Json := try run catch error =>
+    let text := toString error
+    throw <| IO.userError (if !trace && (text.splitOn s!"larger than {largest} bytes").length > 1 then
+      s!"{text}; that is the most an answer to this case may have, from the size of its files and the memory that is free"
+      else text)
   let decls ← IO.ofExcept (declaredTypes elaboration)
   let world := case.world.map Firth.Agent.worldJson
   let dictionary ← checkedDictionary elaboration
@@ -820,14 +838,14 @@ def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (cas
   let request := vmRequest compiled stack (min case.fuel maxFuel) "case" world trace
   -- The case's `fuel` bounds every run here, and the reference has no other
   -- limit, so the VM has no deadline and no limit of frames or of the stack.
-  let onVm (request : String) : IO Json := runVm vm request "case" none largest
+  let onVm (request : String) : IO Json := answer (runVm vm request "case" none largest)
   let production ← onVm (vmProductionRequest compiled stack case.fuel "case" world (some unlimited))
   expectProductionRun production world.isSome decls
   let vmObservation ← onVm request
   expectRun "vm-run" vmObservation world.isSome decls trace
-  let target ← runTarget request "case" largest
-  expectRun "target-run" target world.isSome decls
-  let reference ← runReference dictionary case.entry stack case.fuel "case" world decls trace largest
+  let target ← answer (runTarget request "case" largest)
+  expectRun "target-run" target world.isSome decls trace
+  let reference ← answer (runReference dictionary case.entry stack case.fuel "case" world decls trace largest)
   expectRun "reference-run" reference world.isSome decls trace
   let outcome (verdict : Verdict) (judged : Agreement → Outcome) : Outcome := match verdict with
     | .unsupported reason => .toolFailure reason

@@ -45,7 +45,7 @@ import "generic-seqs.firth";
 record Stack T { items:Seq T }
 
 : push (forall ρ T; ρ s:Stack T x:T -- ρ s:Stack T)
-  locals { s x } { s s Stack.items x prim seq.push Stack.set-items };
+  locals { s x } { s [ x prim seq.push ] Stack.update-items };
 
 : clear (forall ρ T; ρ s:Stack T -- ρ s:Stack T n:Int)
   locals { s } { prim seq.empty Stack.pack s Stack.items prim seq.len };

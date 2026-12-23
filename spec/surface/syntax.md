@@ -45,16 +45,17 @@ literals inside quotations are checked recursively. A linear resource can enter
 a program only from an input, dictionary word, or primitive result, never from
 a replayable literal.
 
-A sequence literal `{ 1 2 3 }` or `{ true false }` elaborates to one `lit c`
-whose value is the whole sequence, of type `Seq Int` or `Seq Bool`. Its
-elements must all be integers or all Booleans (`firth.syntax.mixed-sequence`),
-and each must be a literal token, not an item to run
-(`firth.syntax.invalid-sequence-element`). `{ }` is refused
-(`firth.syntax.empty-sequence`) because it has no element type; an empty
-sequence is `prim seq.empty`, whose type comes from the values around it. A
-sequence of any other type of data is made from that one with `prim seq.push`
-(`todo.sequence-literals`). Elements may be
-negative, as integer literals may.
+A sequence literal, such as `{ 1 2 3 }`, `{ "a" "b" }` or `{ { 1 } { 2 3 } }`,
+elaborates to one `lit c` whose value is the whole sequence. Its type is `Seq T`,
+where every element is a literal of type `T`: an integer or a character (`Int`),
+a Boolean, a string (`Text`) or a sequence literal. An element that is no literal
+is refused (`firth.syntax.invalid-sequence-element`), and so is the first of
+another type than those before it (`firth.syntax.mixed-sequence`). A record or a
+variant has no literal. `{ }` within another literal takes its type from the
+elements beside it, as in `{ { 1 } { } }`. One that nothing says the type of is
+refused (`firth.syntax.empty-sequence`), as `{ }` alone is: an empty sequence is
+`prim seq.empty`, whose type comes from the values around it. Literals nest at
+most 32 deep (`firth.syntax.sequence-nesting`). Integers may be negative.
 
 A string literal `"..."` elaborates to one `lit c` of type `Text`, whose value
 is the UTF-8 bytes of the characters between the quotes, after the escapes
@@ -95,14 +96,16 @@ errors.
     body            = { item } ;
     item            = literal | sequence | quotation | kernel-atom | primitive
                     | name | local-block | match ;
-    sequence        = "{" , integer , { integer } , "}"
-                    | "{" , boolean , { boolean } , "}" ;
+    sequence        = "{" , { literal | sequence } , "}" ;
     quotation       = "[" , { item } , "]" ;
     primitive        = "prim" , name ;
     local-block     = "locals" , "{" , word-name , { word-name } , "}" ,
                       "{" , { item } , "}" ;
 
-`type-declaration` is in section 2.2 and `match` in section 4.1.
+`type-declaration` is in section 2.2 and `match` in section 4.1. The production
+`sequence` allows more than a program may have: all elements are of one type, and
+a `{ }` whose type no element beside it gives, as one that stands alone, is
+refused (section 1).
 
 The outermost file is an implicit vocabulary with an empty canonical prefix.
 A top-level word named `w` therefore has canonical dictionary key `w`. A
@@ -418,10 +421,17 @@ one, cannot name that type (`firth.name.not-exported`).
 | `R.unpack` | `r:R --` the fields in order | takes a record apart |
 | `R.f` | `r:R -- v:F` | reads the field `f` |
 | `R.set-f` | `r:R v:F -- r:R` | gives the record with `f` replaced |
+| `R.update-f` | `r:R change:[ ρ v:F -- ρ v:F ] -- r:R` | gives the record with `f` as `change` leaves it |
 | `V.c` | the payload, if any `-- v:V` | makes a value of the case `c` |
 | `V.is-c` | `v:V -- b:Bool` | tells whether the value is of the case `c` |
 
 Each consumes its inputs: `dup` a value first to keep it, `V.is-c` included.
+`R.update-f` runs its quotation on the stack below the record, which it may use
+and change if it leaves the same types there. The record no longer holds the
+field while it runs: a primitive that writes to a value held once writes in
+place, so a sequence in a field grows with no copy of it, unless something else
+still holds the sequence, such as `r` used again later: then it is copied once.
+`r r R.f x prim seq.push R.set-f` copies it each time.
 The operations are exported with their type. A word, a vocabulary or a type
 may not have the key of an operation (`firth.name.duplicate-canonical`).
 
@@ -429,7 +439,7 @@ A field or case is named like a word, and may not be a keyword or kernel atom,
 `true` and `false` included, nor `pack`, `unpack` or `seq`, and a field may not
 start with `set-` (`firth.type.reserved-field-name`). Two members that would
 give the type one operation twice are refused, both named: a case `c` beside a
-case `is-c`, and a field `f` beside a field `set-f`
+case `is-c`, and a field `f` beside a field `set-f` or `update-f`
 (`firth.type.operation-clash`).
 
 **Fields.** A field or payload is data: `Int`, `Bool`, `Text`, a declared type

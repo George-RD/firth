@@ -418,17 +418,19 @@ is read when the case runs; one that is missing or not a regular file is a tool
 failure (69).
 
 The size of a world is limited by the memory of the machine and not by a number.
-`firth test` takes about 130 bytes of memory for each byte of a file a case
-names, each time it names it, and about 200 if the file is not UTF-8. A case
-that needs more than is free is a tool failure that says how much, and nothing of
-it is run. Measured on a shared container with 4 cores (23 December 2026):
+`firth test` takes up to 130 bytes of memory for each byte of a file a case
+names, each time it names it, and up to 200 if the file is not UTF-8. A case
+that may need more than is free is a tool failure that says how much, and nothing of
+it is run. This is an estimate from the costliest contents measured (control
+characters), so a case can be refused that would have fitted: text takes about half. Measured at f674cfa on a container with 4 cores, which other builds
+kept busy (load average 7 to 13, 23 December 2026):
 
 | Case | Time | Memory |
 | --- | --- | --- |
-| counts the lines of 16 MiB of text (2,181,227 steps) | 7 s | 1.9 GB |
-| copies a file of 16 MiB of text | 21 s | 3.4 GB |
-| copies a file of 8 MiB of random bytes | 68 s | 4.0 GB |
-| recurses 1,100,000 levels deep (12,100,013 steps) | 4 s | 0.14 GB |
+| counts the lines of 16 MiB of text (2,181,227 steps) | 13 s | 1.9 GB |
+| copies a file of 16 MiB of text | 30 s | 3.6 GB |
+| copies a file of 8 MiB of random bytes | 87 s | 3.9 GB |
+| recurses 1,100,000 levels deep (12,100,013 steps) | 8 s | 0.14 GB |
 
 The time grows with the size of the world. A program that works on one long text
 by its positions takes far longer, since the reference walks to a position from
@@ -507,12 +509,19 @@ A run that reaches any of these limits exits 70, naming the limit and
 showing the stack before the step that would have passed it. A run on a stack may
 use the memory that is free when it starts, where the system says how much (on
 Linux: what `/proc/meminfo` and the control groups of version 2 leave); one that
-needs more is a tool failure (69). A program has no such limit. `test` uses it too, with the three other executors ("Saved
+needs more is a tool failure (69), as is an answer over 64 MiB. A program has
+neither limit. `test` uses it too, with the three other executors ("Saved
 regression tests"). Each case's `fuel` (0 to 1,000,000,000, default 100,000) is
 its step budget; the conformance executor and the target semantics get at most
 1,000,000 of it. `test` sets no limit of frames or stack values on the production
 executor and no time limit, since the fuel bounds every run, and it reads answers
-as large as the memory of the machine allows. The reference interpreter runs in
+of 64 MiB and 12 bytes for each byte of the files the case names, which holds every
+world that such a case can expect, or more where much memory is free. A fault is
+compared with the stack it left, so a program that holds many copies of a large text
+when it faults can pass that limit, which is a tool failure. Memory is what
+`/proc/meminfo` gives as available, without swap, and what control groups of version 2
+leave; other limits, and macOS, are not seen, and there the system may kill `firth`.
+The reference interpreter runs in
 `firth` itself and holds about 24 bytes for each byte of a text, so a program that
 builds texts larger than its input can still use up the memory during its run,
 and the system then kills `firth`. With `--trace` an answer holds up to 4096 trace
@@ -569,11 +578,11 @@ execution-trace equivalence.
 | External inputs and final results | Signed 64-bit integers, Booleans, a sequence of any data as a JSON array (`[1, 2]` is a `Seq Int`, `[true]` a `Seq Bool`; `[]` takes its type from the word's signature); a `Text` as a JSON string (its UTF-8 bytes), or as `{"bytes": [255, 0]}` for any bytes, which is required when they are not UTF-8. A `Text` result prints as a string when its bytes are UTF-8 and as `{"bytes": [...]}` otherwise. `firth run` and `firth test` also take a record as an object of its fields and a variant as `{"some": {"value": 7}}` or `{"none": {}}`; `firth_run.py` does not | `sequences.firth` cases, including `[[]]` for `sum` and `count`; `text.firth` cases (`slice`, `from-bytes` and `reverse` give `{"bytes": ...}` results); `test_firth_run.py` (`test_only_exact_portable_values_are_allowed_in_both_stacks`, `test_sequences_are_arrays_of_one_element_type`, `test_text_inputs_take_one_portable_form`, `test_text_results_print_as_strings_or_byte_lists`); `tests_text.rs` (`portable_text_is_a_string_when_utf8_and_a_byte_list_otherwise`); `test_mvp_agent_gate.py` (`test_input_values_distinguish_booleans_from_integers`, `test_input_integers_cover_the_signed_64_bit_range`) |
 | Source type name for integers | `Int`, signed; literals may be negative (`-3`) | `signed.firth` and `division.firth` cases |
 | Primitive operations | `prim +`, `prim -`, `prim *`, `prim div`, `prim mod` : `Int Int -- Int` (`div` and `mod` trap on a zero divisor); `prim <`, `prim <=`, `prim >`, `prim >=` : `Int Int -- Bool`; `prim =` : `T T -- Bool` for any type of data; `prim and`, `prim or` : `Bool Bool -- Bool`; `prim not` : `Bool -- Bool`; `prim seq.empty`, `.len`, `.at`, `.push`, `.set`, `.slice`, `.concat` on a sequence of any type, and `prim seq-int.empty`, `.len`, `.at`, `.push`, `.set` and the same for `seq-bool` (a length of 2^63 or more would trap, as an overflow does); `prim text.len`, `.at`, `.slice`, `.concat`, `.eq`, `.lt`, `.to-bytes`, `.from-bytes` (see `examples/programs/README.md`) | `division.firth`, `comparisons.firth`, `booleans.firth`, `sequences.firth`, `sort.firth` (`seq-int.set`) and `sieve.firth` (`seq-bool.empty`, `seq-bool.set`) cases, with `refused/bool-plus.firth`; `tail_calls.rs` (`a_zero_divisor_faults` for `div` and `mod`, `comparisons_order_every_pair_of_edge_integers`, `boolean_primitives_match_the_reference_definitions`); overflow cases in `check_language_examples.py`, and the overflow trap cases of `factorial.firth` (`fact` of 21), `signed.firth` and `division.firth`, whose stacks at the trap `FirthCliTest.lean` states by hand |
-| Sequences | `Seq T` for any type of data `T`; a `Seq Int` or `Seq Bool` may be written `{ 1 2 3 }` or `{ true false }`, and any other is built with `prim seq.push`; a negative or out-of-range `at` or `set` index traps with `primitive-fault` on both hosts | `generic.firth` (`lengths`, `all-bytes`, `filled`), `orders.firth` and `sheet.firth` cases; `sequences.firth` trap cases (`element` and `third` for `Seq Int`, `flag` and `clear-flag` for `Seq Bool`), `signed.firth` trap cases, `sort.firth` `replace` trap cases; `tests_fixtures.rs` (`sequence_indexes_past_the_end_fault_at_every_magnitude`, `set_outside_the_sequence_faults_at_every_magnitude`) |
+| Sequences | `Seq T` for any type of data `T`; literals of one type are written `{ 1 2 3 }`, `{ "a" "b" }` or `{ { 1 } { } }`, and any other sequence is built with `prim seq.push`; a negative or out-of-range `at` or `set` index traps with `primitive-fault` on both hosts | `sequence-literals.firth` cases (`colours`, `colour`, `board`, `vowels`), `refused/mixed-sequence.firth` and `refused/empty-sequence.firth`; `generic.firth` (`lengths`, `all-bytes`, `filled`), `orders.firth` and `sheet.firth` cases; `sequences.firth` trap cases (`element` and `third` for `Seq Int`, `flag` and `clear-flag` for `Seq Bool`), `signed.firth` trap cases, `sort.firth` `replace` trap cases; `tests_fixtures.rs` (`sequence_indexes_past_the_end_fault_at_every_magnitude`, `set_outside_the_sequence_faults_at_every_magnitude`) |
 | Definitions | Explicit stack effects, multiple words, qualified vocabulary names, recursion with finite fuel | `factorial.firth` and `fib.firth` cases; `qualified-call.firth` in `check_language_examples.py`; `refused/if-branch-shape.firth`, `refused/reserved-type-name.firth`; the `fuel-exhausted` case in `check_language_examples.py` |
 | Composition | Core stack operations, quotations, `call`, `if`, named locals (a block takes its values off the stack; a local may be used any number of times, inside `if` branches, inside quotations and inside nested blocks. A local can't be used after running a quotation whose stack effect is unknown there, such as `[ call ]`, or one chosen by an `if` whose branches leave quotations of different effects; that is refused with `firth.elaboration.untracked-local`); matching checked effects are required | `locals.firth`, `quotations.firth` and `nested-loop.firth` cases; `refused/call-unknown-effect.firth`, `refused/dip-unknown-effect.firth`, `refused/nested-quotation-result.firth`; `check_locals_erasure.py --branches` |
 | Quotations as inputs and outputs of words | Declared in the stack effect, `f:[ x:Int -- y:Int ]`, over the source types and the word's type variables. A body may run one with other values and locals on the stack. A `^linear` quotation input is used exactly once on every path and takes any quotation | `callbacks.firth` and `linear-locals.firth` cases; `refused/linear-one-branch.firth`; `refused/callback-arity.firth`, `refused/callback-stack-below.firth`, `refused/callback-linear-twice.firth`, `refused/callback-row-not-written.firth`; `FirthQuotationTest.lean`; `check_locals_erasure.py --callbacks` |
-| Records and variants | `record R { f:T }`, `variant V { c:T d }`, with type parameters (`Option T`) and recursion; `R.pack`, `R.unpack`, `R.f`, `R.set-f`, `V.c`, `V.is-c`, and `V match { c { x } [ ... ] d [ ... ] }` with an arm for every case. Exported with `export R;`. `firth run` and `firth test` read and print a value by field and case name (`{"f": 1}`, `{"c": {"value": 1}}`); `tools/loop/firth_run.py` refuses one. A field holds data, not a quotation or the `World` | `results.firth`, `orders.firth`, `sheet.firth`, `expression.firth`, `trees.firth` and `data-quotations.firth` cases, and those of `data.cases.json` by `firth test`; `refused/match-missing-case.firth`, `refused/unknown-field.firth`; `FirthDataTest.lean` |
+| Records and variants | `record R { f:T }`, `variant V { c:T d }`, with type parameters (`Option T`) and recursion; `R.pack`, `R.unpack`, `R.f`, `R.set-f`, `R.update-f` (with a quotation from the old value to the new), `V.c`, `V.is-c`, and `V match { c { x } [ ... ] d [ ... ] }` with an arm for every case. Exported with `export R;`. `firth run` and `firth test` read and print a value by field and case name (`{"f": 1}`, `{"c": {"value": 1}}`); `tools/loop/firth_run.py` refuses one. A field holds data, not a quotation or the `World` | `results.firth`, `orders.firth`, `sheet.firth`, `expression.firth`, `trees.firth` and `data-quotations.firth` cases, and those of `data.cases.json` by `firth test`, with `updates.firth` for `R.update-f`; `refused/update-type.firth`, `refused/update-clash.firth`, `refused/match-missing-case.firth`, `refused/unknown-field.firth`; `FirthDataTest.lean` |
 | Words over any type | Type variables in the `forall`, `(forall ρ T U; ...)`, chosen at each call from the values given; one compiled word for each choice a program uses. A type variable stands for a type of data or for `World` | `generic.firth` cases, whose `map`, `fold` and `filter` come from `generic-seqs.firth`; the ten `refused/generic-*.firth`; `FirthGenericTest.lean` |
 | Quotations as external inputs/results | Explicitly rejected; returned bodies and captures do not yet have a shared comparison format | `test_portable_observations.py` (`test_quotation_results_are_explicitly_unsupported`); a quotation-shaped input in `test_firth_run.py` |
 | Text and characters | `Text`, a sequence of bytes, written `"héllo"` (its UTF-8 bytes, six here; escapes `\\ \" \n \r \t`). `prim text.at` reads a byte, 0 to 255; `text.at` out of range, `text.slice` unless `0 <= start <= end <= length`, and `text.from-bytes` on an element outside 0 to 255 trap with `primitive-fault` on both hosts. `'a'` is the `Int` of its code point (97); only an ASCII character is one byte. Each text primitive costs one step, whatever the length | `text.firth` cases (each primitive, each fault, `count-spaces`, `reverse`), `text-literal.firth`, `char-literal.firth`, `refused/text-plus.firth`; `tests_text.rs`; the text section of `FirthLogicTest.lean` and the text examples in `TargetSemanticsExamples.lean` |

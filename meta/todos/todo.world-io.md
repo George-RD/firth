@@ -80,7 +80,6 @@ compares the reference with the production executor within the limits that
   scripted and a real host, `firth-vm exec` and its exit statuses
   (`dec.vm-host-interface`, `target-spec.md`). The `io-*` rows of `kernel.tsv`
   compare the VM with the reference on scripted worlds. Left open by it:
-  - A `vm-run` request is at most 1 MiB, so a scripted world is too.
   - The real host reads a whole file, and the real standard input, into memory
     with no limit of its own; `/dev/zero` ends in a host error or a kill.
   - A standard stream closed before the start is the null device, so what is
@@ -107,9 +106,6 @@ compares the reference with the production executor within the limits that
   miscompile above.
   Examples with hand-written cases are in `examples/io/` (echo, a line counter,
   a file copy, `wc`, decimal numbers). Left open by it:
-  - A case is run through one `vm-run` request of at most 1 MiB, program and
-    input together. There is no form for a larger input or for one kept in a
-    file beside the case file.
   - `firth build`, which would write the image `firth run` makes, is in
     `todo.firth-command`.
   - `todo.program-fault-location`.

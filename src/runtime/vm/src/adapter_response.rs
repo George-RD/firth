@@ -652,7 +652,8 @@ fn world_observation_json(world: Option<&WorldState>) -> Json {
 
 /// The `firth.observation.v1` members in their pinned order, followed by the
 /// VM-only extensions `frames`, `trap_subcode` and `verification` that the
-/// manifest declares for this adapter.
+/// manifest declares for this adapter. An answer without a trace has the number
+/// `live_frames` in place of `frames`.
 #[allow(clippy::too_many_arguments)]
 fn observation_json(
     request_id: &str,
@@ -662,7 +663,7 @@ fn observation_json(
     cost: Json,
     trap: Json,
     world: Json,
-    frames: Json,
+    frames: (&str, Json),
     trap_subcode: Json,
 ) -> Json {
     Json::Object(vec![
@@ -676,7 +677,7 @@ fn observation_json(
         (String::from("cost"), cost),
         (String::from("trap"), trap),
         (String::from("world_observation"), world),
-        (String::from("frames"), frames),
+        (String::from(frames.0), frames.1),
         (String::from("trap_subcode"), trap_subcode),
         (String::from("verification"), verification_json()),
     ])
@@ -852,6 +853,15 @@ fn respond(request: &VmRunRequest, rendering: &Rendering<'_>) -> Json {
             Json::Null
         }
     };
+    // Without a trace only how many frames there are, whose values can be many
+    // times the program's.
+    let frames = |frames: &[FrameTrace]| {
+        if request.traced {
+            ("frames", frames_json(frames, rendering))
+        } else {
+            ("live_frames", Json::Int(frames.len() as i64))
+        }
+    };
     let world = world_observation_json(host.map(ScriptedHost::into_state).as_ref());
     match outcome {
         ExecutionOutcome::Complete(report) => observation_json(
@@ -862,18 +872,29 @@ fn respond(request: &VmRunRequest, rendering: &Rendering<'_>) -> Json {
             cost_json(report.cost.instructions, &report.cost),
             Json::Null,
             world,
-            frames_json(&report.frames, rendering),
+            frames(&report.frames),
             Json::Null,
         ),
         ExecutionOutcome::Trap(trap) => observation_json(
             &request.request_id,
             "trap",
-            stack_json(&trap.stack, rendering),
+            // Where the run got to when its budget ended decides nothing, and it
+            // can hold a copy of a text for every frame.
+            if !request.traced
+                && matches!(
+                    trap.error,
+                    VmError::FuelExhausted | VmError::CallDepthExceeded
+                )
+            {
+                Json::Null
+            } else {
+                stack_json(&trap.stack, rendering)
+            },
             trace(&trap.trace),
             cost_json(trap.cost.instructions, &trap.cost),
             Json::Str(String::from(trap.code)),
             world,
-            frames_json(&trap.frames, rendering),
+            frames(&trap.frames),
             Json::Str(String::from(trap.error.stable_subcode())),
         ),
     }

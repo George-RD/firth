@@ -1,6 +1,6 @@
 ---
 node: firth.language.surface
-status: open
+status: done
 created: 2026-12-22
 ---
 
@@ -10,10 +10,13 @@ A sequence literal may hold any literal data, not only integers or Booleans.
 
 ## State
 
-`{ 1 2 }` and `{ true }` are literals. `{ "a" "b" }`, `{ { 1 } { 2 } }` and
-`{ }` are refused, so such a sequence is built with `prim seq.empty` and
-`prim seq.push`, as in `examples/programs/orders.firth`. The kernel has the
-values already (`dec.generic-sequences`).
+Done: `spec/surface/syntax.md` section 1 has the rule. `{ }` alone stays
+refused, with `prim seq.empty` as the hint, because a literal says its own type;
+within another literal the elements beside it say it. Records and variants have
+no literal, since `R.pack` and `V.c` make them in as many words. The examples
+are in `examples/programs/sequence-literals.firth` (`colours`, `colour`, `board`,
+`vowels`), and the planted cases in `src/elaborator/FirthParserTest.lean` and
+`examples/programs/refused/`.
 
 ## Acceptance criteria
 
