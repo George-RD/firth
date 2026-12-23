@@ -435,7 +435,9 @@ def targetStatementOf (contract : Contract) (theoremType : Expr) : MetaM Expr :=
   let expected := mkAppN (mkConst ``Firth.Compiler.ContractTarget.TargetHolds)
     #[mkConst contract.contract,
       mkApp (mkConst ``Firth.Compiler.ContractTarget.exportPrograms) (mkConst (Name.str base "words")),
-      toExpr contract.word]
+      toExpr contract.word,
+      -- Under `int64Gamma` there are no declared types.
+      mkApp (mkConst ``List.nil [0]) (mkConst ``Firth.Interpreter.TypeDecl)]
   check expected
   unless ← withTransparency .default (isDefEq theoremType expected) do
     throwError "its target statement is not {← ppExpr expected}"

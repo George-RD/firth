@@ -388,6 +388,28 @@ def «batch.grant».body : Program :=
   .cons (.prim (.node .make "Grant" 0)) <|
   .empty
 
+/-- Every word, in the form of an export. The body digest and the erased type are
+not computed here. -/
+def words : List (String × Program × String × String) := [
+  ("option.map[@Repeat,@Refusal]", «option.map[@Repeat,@Refusal]».body, "", ""),
+  ("seq.fold[Int,@Allocation]", «seq.fold[Int,@Allocation]».body, "", ""),
+  ("seq.fold-from[Int,@Allocation]", «seq.fold-from[Int,@Allocation]».body, "", ""),
+  ("seq.fold-next[Int,@Allocation]", «seq.fold-next[Int,@Allocation]».body, "", ""),
+  ("seq.range", «seq.range».body, "", ""),
+  ("seq.push-range", «seq.push-range».body, "", ""),
+  ("batch.allocate", «batch.allocate».body, "", ""),
+  ("batch.most-orders", «batch.most-orders».body, "", ""),
+  ("batch.most-units", «batch.most-units».body, "", ""),
+  ("batch.refusal", «batch.refusal».body, "", ""),
+  ("batch.range-refusal", «batch.range-refusal».body, "", ""),
+  ("batch.order-refusal", «batch.order-refusal».body, "", ""),
+  ("batch.orderable?", «batch.orderable?».body, "", ""),
+  ("batch.repeat-from", «batch.repeat-from».body, "", ""),
+  ("batch.place-of", «batch.place-of».body, "", ""),
+  ("batch.grant-all", «batch.grant-all».body, "", ""),
+  ("batch.grant-next", «batch.grant-next».body, "", ""),
+  ("batch.grant", «batch.grant».body, "", "")]
+
 def dictionary : Dictionary
   | "option.map[@Repeat,@Refusal]" => some { type := adapterWordType, body := «option.map[@Repeat,@Refusal]».body }
   | "seq.fold[Int,@Allocation]" => some { type := adapterWordType, body := «seq.fold[Int,@Allocation]».body }
