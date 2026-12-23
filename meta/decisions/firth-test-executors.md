@@ -40,14 +40,15 @@ answer limit. Both kept roadmap row R2 open (`todo.scripted-world-limits`).
    what is compared there.
 4. A case's `fuel` may be more than 1,000,000, up to 1,000,000,000. The two
    limited executors then get 1,000,000.
-5. Plain `firth test` asks for no trace. `firth test --trace` compares the steps
-   too, and fails a case that a limited executor did not finish. CI passes it for
-   every case file whose cases it ran before this decision. Two of them,
-   `agree.cases.json` and `long-trap.cases.json` in `src/agent/cli-fixtures`, run
-   both with it and without. So cases that pass a limit are
-   kept in files of their own, which CI runs without it: those of `calc` are in
-   `examples/tools/calc/deep.cases.json`, where `todo.scripted-world-limits` had
-   asked for them in `calc.cases.json`.
+5. Plain `firth test` asks for no trace. `firth test --trace` compares the
+   steps of the reference interpreter and the conformance executor too, and
+   fails a case that a limited executor did not finish. CI passes it for every
+   case file whose cases it ran before this decision. Two of them,
+   `agree.cases.json` and `long-trap.cases.json` in `src/agent/cli-fixtures`,
+   run both with it and without. So cases that pass a limit are kept in files
+   of their own, which CI runs without it: those of `calc` are in
+   `examples/tools/calc/deep.cases.json`, where `todo.scripted-world-limits`
+   had asked for them in `calc.cases.json`.
 6. Any other limit, such as the size of an answer or the nesting of a value, is
    a tool failure with its own message, never a pass.
 
@@ -74,7 +75,8 @@ answer limit. Both kept roadmap row R2 open (`todo.scripted-world-limits`).
   inconclusive before the stack of the production executor is compared with the
   reference's (`todo.production-checks-past-limits`). It is only shown.
 - Plain `firth test` no longer sees two executors that differ at a step and end
-  alike. `--trace` does, within the limits.
+  alike. `--trace` does for the reference interpreter and the conformance
+  executor, within the limits; the other two keep no trace.
 
 ## Alternatives rejected
 

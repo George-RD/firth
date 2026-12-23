@@ -177,8 +177,10 @@ test    Runs every case in a case file (format firth.cases.v1; see
         a case ends by its `fuel` or when the memory of the machine is used
         up. A case whose files need more memory than is free is a tool failure
         (69) and does not run.
-        --trace also compares the stacks and charges at each of the first
-        4096 steps, on all but the production executor. A case that passed a
+        --trace also compares the charge and the stack at each of the first
+        4096 steps, between the reference interpreter and the conformance
+        executor only; the stacks not where one of them holds a quotation
+        (`unsupported-quotation-values`). A case that passed a
         limit above then fails (66), and one whose answer, with the stack and
         frames at each step, is larger than 64 MiB is a tool failure (69).
 
@@ -860,7 +862,8 @@ def loadFiles (case : Cases.Case) (memory : Option Nat) : IO (Except String (Cas
   pure (.ok (case, size))
 
 /-- Runs the four executors on one case that compiled, and judges it. With
-`trace`, three of them are compared step by step too. `word` is the
+`trace`, the reference interpreter and the conformance executor are compared
+step by step too. `word` is the
 dictionary's name for the case's entry. -/
 def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (word : String) (case : Cases.Case) : IO Outcome := do
   let invalid : Option String := match case.world, takesWorld elaboration word with

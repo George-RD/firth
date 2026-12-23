@@ -259,8 +259,8 @@ jobs:
           if-no-files-found: ignore
 
   tools:
-    # Its own job: the cases of calc, compared step by step on the four
-    # executors of `firth test`, would lengthen the language job by a minute. The
+    # Its own job: the cases of calc, run on the four executors of
+    # `firth test` with `--trace`, would lengthen the language job by a minute. The
     # name still says three, since a required check may go by it.
     name: Example tools on the three executors
     runs-on: ubuntu-24.04

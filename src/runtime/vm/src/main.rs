@@ -1,5 +1,6 @@
 #[cfg(feature = "std")]
 mod exec;
+#[cfg(feature = "std")]
 mod memory_limit;
 #[cfg(all(feature = "std", unix))]
 mod replacement;

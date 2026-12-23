@@ -301,8 +301,12 @@ count) and at 1,000,000 steps. A case that they stopped at such a limit is
 decided by the first two; its `ok` line ends with `(reference and production
 executor agree; conformance executor and target semantics stopped at their
 limit of 256 frames)`, and the summary counts such cases. `--trace` also
-compares the stack and the charge at each step, except on the production
-executor; a case that passed a limit then fails. `firth test` prints one line
+compares the charge and the stack at each step, between the reference
+interpreter and the conformance executor only: the production executor and the
+target semantics keep no trace. If any of those stacks holds a quotation, only
+the charges are compared, and the case's line says
+`unsupported-quotation-values`. A case that passed a limit fails with
+`--trace`. `firth test` prints one line
 per case and a summary, and reports three kinds of failure apart:
 
 - `FAIL`: the executors agree, but not with the case (a wrong stack, fault or
@@ -548,7 +552,7 @@ steps times the size of the stack: for the same 2,000-element sum it is
 failure (69). In both, the VM refuses a body over
 4096 instructions and more than 4096 words, and a starting stack holds at
 most 4096 values: `firth` refuses a longer `--stack` (64), and a case file
-with a longer case `stack` is malformed (64). In `test --trace`, each host records
+with a longer case `stack` is malformed (64). In `test --trace`, each of the two executors that keep a trace records
 only the first 4096 trace events; later steps still run and are charged, the
 final stack and kernel cost are compared in full, and the trace comparison is
 then reported as `agreed-prefix` rather than `agreed`. Recursive
@@ -635,8 +639,9 @@ Nothing in the toolchain checks a refinement today. See the
 `firth run` checks the source, compiles the checked representation and runs
 it on the VM. `firth test` also runs every case on the Lean target semantics
 and the Lean reference interpreter, and compares terminal status, final stack
-and kernel-comparable cost. `firth test --trace` compares the two
-traces event by event too, up to 4096 events, after projecting both onto kernel-charged steps: the
+and kernel-comparable cost. `firth test --trace` compares the
+traces of the VM's conformance executor and the reference interpreter event by
+event too, up to 4096 events, after projecting both onto kernel-charged steps: the
 projected lengths and per-step charges must match, and when no intermediate
 stack holds a quotation every stack must be equal (`trace_comparison:
 agreed`). A program whose intermediate stacks hold quotations is labelled
