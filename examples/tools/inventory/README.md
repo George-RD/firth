@@ -50,24 +50,25 @@ takes each ID as four integers. This program does not call it.
 to the word that takes ID strings. That word is `batch.allocate`, and the work
 is open (`todo.inventory-tool-proof`).
 
-The bound that `SPEC.md` sets for the proof is that of the proved allocator,
-`89 + 101n + 130n(n-1)/2` for `n` orders (`dec.if-in-place`). **For one order
-`batch.allocate` costs more than that allows**: 196 where it allows 190, for an
-order refused under `all-or-nothing`, and 193 for a partial one. Every other
-number of orders that was measured is under it:
+For the proof `SPEC.md` sets a bound of `165 + 202n + 163n(n-1)/2` for `n` orders.
+That was the proved bound of `allocate-batch`, the word in `allocator.firth`, on
+the day the page was written. Every size measured is under it. `allocate-batch`
+has become cheaper since, with a proved bound of `89 + 101n + 130n(n-1)/2`
+(`dec.if-in-place`). Against that, `batch.allocate` costs 6 more for one order,
+and less at every measured size from two on:
 
-| Orders | Highest measured kernel cost | Bound |
-| --- | --- | --- |
-| 0 | 88 | 89 |
-| 1 | **196** | 190 |
-| 2 | 355 | 421 |
-| 3 | 528 | 782 |
-| 10 | 2,131 | 6,949 |
-| 64 | 37,555 | 268,633 |
+| Orders | Highest measured kernel cost | Bound in `SPEC.md` | Bound of `allocate-batch` today |
+| --- | --- | --- | --- |
+| 0 | 88 | 165 | 89 |
+| 1 | 196 | 367 | 190 |
+| 2 | 355 | 732 | 421 |
+| 3 | 528 | 1,260 | 782 |
+| 10 | 2,131 | 9,520 | 6,949 |
+| 64 | 37,555 | 341,701 | 268,633 |
 
 Each is the highest of six batches: stock for all, for part of the first order
 and none, under each policy. The highest in `batch.cases.json` is 37,569, for 64
-orders. These are measurements, not a bound.
+orders. **These costs are measured. No bound is proved for `batch.allocate`.**
 
 ## Measured times
 

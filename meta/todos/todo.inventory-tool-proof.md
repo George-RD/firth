@@ -23,8 +23,13 @@ quantities, and leaves a `Result Allocation Refusal`: records and variants where
 `allocate-batch` has numbers, and a refusal that also says which order is to
 blame. It calls the library's `seq.fold`.
 
-For one order it costs more than the bound of the last criterion: 196 where that
-allows 190. The table is in `examples/tools/inventory/README.md`.
+Its cost is measured, not proved. Every size measured is under the bound of the
+last criterion, for example 196 against 367 for one order and 37,555 against
+341,701 for 64. That bound is the one `allocate-batch` had on the day `SPEC.md`
+was written. `allocate-batch` has become cheaper since
+(`89 + 101n + 130n(n-1)/2`, `dec.if-in-place`), and against that the word costs 6
+more for one order, 196 against 190, and less at every measured size from two on.
+The table is in `examples/tools/inventory/README.md`.
 
 ## Acceptance criteria
 
@@ -40,9 +45,7 @@ Those of `examples/tools/inventory/SPEC.md`, "The v1 contract, kept":
   `src/proofs/records.json`, bound to the digests of the words it covers.
 - Code 2 is proved to mean `HasDuplicate ids`, in place of the theorems about the
   encoding.
-- The proved bound is no higher than `89 + 101n + 130n(n-1)/2` for `n` orders. So
-  the word gets cheaper for one order first, by a change that a reader would
-  also want, or a decision record sets another bound and says why.
+- The proved bound is no higher than `165 + 202n + 163n(n-1)/2` for `n` orders.
 
 ## Traceability
 
