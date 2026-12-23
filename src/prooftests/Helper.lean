@@ -1,4 +1,5 @@
 import proofs.Programs.Signed
+import prooftests.Boxed
 
 /-!
 Contracts whose precondition goes through a helper, for the planted helper
@@ -14,7 +15,7 @@ digest that follows the helper's declaration can tell:
   `0 = x * 0`, which always holds, to `0 = x`. An inductive type has no
   value, and the witness's proof term (`rfl`) is the same either way, so a
   digest that followed only values would miss this one;
-- `Std.DTreeMap.instRepr._boxed` is a definition whose name Lean's compiler uses for
+- `Std.DTreeMap.instRepr._boxed`, in `Boxed.lean`, is a definition whose name Lean's compiler uses for
   code in `Std`; the edit rewrites its `∧ 1 = 1` to `∧ 0 = x`. Asked by name, Lean
   says it is `Std`'s, so the digest once left it out and `definitions` did not name it.
 
@@ -31,10 +32,6 @@ def ProofTestHelpers.Allowed (x : Int) : Prop := Firth.Logic.InInt64 (0 - x) ∧
 inductive ProofTestHelpers.Ok : Int → Prop
   | intro (x : Int) : Firth.Logic.InInt64 (0 - x) → 0 = x * 0 → ProofTestHelpers.Ok x
 
--- The arguments the third contract claims `abs` for. Lean refuses a doc comment here:
--- it takes the name for an imported one.
-def Std.DTreeMap.instRepr._boxed (x : Int) : Prop := Firth.Logic.InInt64 (0 - x) ∧ 1 = 1
-
 /-- The witnesses, proved the same way before and after each edit, so the
 contracts' own definitions do not change. -/
 theorem ProofTestHelpers.allowed_zero : ProofTestHelpers.Allowed 0 :=
@@ -44,7 +41,7 @@ theorem ProofTestHelpers.ok_zero : ProofTestHelpers.Ok 0 :=
   .intro 0 (by unfold Firth.Logic.InInt64; omega) rfl
 
 theorem ProofTestHelpers.boxed_zero : Std.DTreeMap.instRepr._boxed 0 :=
-  ⟨by unfold Firth.Logic.InInt64; omega, by simp⟩
+  ⟨by omega, by simp⟩
 
 namespace Firth.ProofTests.Helper
 open Firth.Interpreter Firth.Logic Firth.ReferenceRun

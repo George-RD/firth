@@ -210,7 +210,7 @@ forged cover, one at a time, and fails
 unless the record, read back alone, then makes no word `contract_verified`. Last, it narrows the helpers behind the preconditions
 of the `abs` fixtures in `src/prooftests/Helper.lean`, declared outside the
 `Firth` namespace: a definition, `Allowed`, an inductive type, `Ok`, and a definition
-with a name that Lean gives to code in `Std`. For
+with a name that Lean gives to code in `Std` (in `Boxed.lean`). For
 each it rebuilds that module (the proofs still hold and the printed
 preconditions are unchanged) and fails unless `--status` stops counting that
 record written before the edit. The file is restored and rebuilt afterwards. It

@@ -14,7 +14,8 @@ exactly its expected target image. An audit that stopped refusing, or began to
 overclaim coverage, fails here rather than admitting a proof.
 
 It also plants three narrowed helpers, a definition, an inductive type and a
-definition with a name that Lean gives to code in `Std`, in the preconditions of the `abs` fixtures in `src/prooftests/Helper.lean`. For
+definition with a name that Lean gives to code in `Std`, in the preconditions of
+the `abs` fixtures in `src/prooftests/Helper.lean` (the third is in `Boxed.lean`). For
 each it rebuilds that module and requires `--status` to stop counting that
 record written before the edit, although the printed precondition is
 unchanged. The file is restored and rebuilt afterwards.
@@ -126,17 +127,17 @@ EXPECTED_REFUSALS = [(name, reason) for name, reason in {
 # cost table, so their digests must differ.
 DEFAULT_COSTS = "Firth.Interpreter.defaultCosts"
 HELPER = FIXTURES / "Helper.lean"
-# Each planted helper edit: the theorem whose record it must withdraw, the
+# Each planted helper edit: the file, the theorem whose record it must withdraw, the
 # text it replaces and what it puts there. All narrow the precondition to
 # x = 0 without changing the printed precondition or the contract's own
 # definition. The second edits an inductive type, which has no value.
 HELPER_EDITS = [
-    ("Firth.ProofTests.Helper.absAllowed",
+    (HELPER, "Firth.ProofTests.Helper.absAllowed",
      "InInt64 (0 - x) ∧ True", "InInt64 (0 - x) ∧ x = 0"),
-    ("Firth.ProofTests.Helper.absOk",
+    (HELPER, "Firth.ProofTests.Helper.absOk",
      "→ 0 = x * 0 → ProofTestHelpers.Ok x", "→ 0 = x → ProofTestHelpers.Ok x"),
     # A helper that Lean takes for one of Std's by its name.
-    ("Firth.ProofTests.Helper.absBoxed", "InInt64 (0 - x) ∧ 1 = 1", "InInt64 (0 - x) ∧ 0 = x"),
+    (FIXTURES / "Boxed.lean", "Firth.ProofTests.Helper.absBoxed", "∧ 1 = 1", "∧ 0 = x"),
 ]
 EXPECTED_ACCEPTED = {
     f"{ACCEPTED}.sumTo": ([("Programs.SumTo", "sum-to"), ("Programs.SumTo", "sum-acc")],
@@ -232,27 +233,27 @@ def lake_build(*modules: str) -> subprocess.CompletedProcess[str]:
                           capture_output=True, text=True, check=False)
 
 
-def check_helper_edit(report: str, theorem: str, original_text: str,
+def check_helper_edit(report: str, path: Path, theorem: str, original_text: str,
                       planted_text: str) -> list[str]:
     """Plants one of the reviewer's probes on #138: narrows a helper behind a
     fixture's precondition, which leaves the proof, the printed precondition,
     the contract's definition and every body alone. `--status` on the report
     written before the edit must stop counting that record and keep the
     others. The file is restored and rebuilt whatever happens."""
-    original = HELPER.read_text(encoding="utf-8")
+    original = path.read_text(encoding="utf-8")
     if original.count(original_text) != 1:
-        return [f"{HELPER.relative_to(ROOT)} no longer contains {original_text!r} once"]
+        return [f"{path.relative_to(ROOT)} no longer contains {original_text!r} once"]
     before = fixture_status(report)
     if before.returncode != 0 or theorem not in covering(json.loads(before.stdout)["words"], "abs"):
         return [f"--status does not count {theorem} before the edit:\n{before.stderr}"]
     try:
-        HELPER.write_text(original.replace(original_text, planted_text), encoding="utf-8")
+        path.write_text(original.replace(original_text, planted_text), encoding="utf-8")
         built = lake_build("prooftests.Helper")
         if built.returncode != 0:
             return [f"the planted edit for {theorem} did not build:\n{built.stdout}{built.stderr}"]
         after = fixture_status(report)
     finally:
-        HELPER.write_text(original, encoding="utf-8")
+        path.write_text(original, encoding="utf-8")
         lake_build("prooftests.Helper")
     if after.returncode != 0:
         return [f"--status failed after the planted edit for {theorem}:\n{after.stderr}"]
@@ -407,8 +408,8 @@ def check_fixtures() -> list[str]:
     if len(set(digests.values())) != len(digests):
         problems.append(f"different cost tables share a digest: {digests}")
     problems += check_malformed_targets()
-    for theorem, original_text, planted_text in HELPER_EDITS:
-        problems += check_helper_edit(result.stdout, theorem, original_text, planted_text)
+    for path, theorem, original_text, planted_text in HELPER_EDITS:
+        problems += check_helper_edit(result.stdout, path, theorem, original_text, planted_text)
     problems += check_declaration_edit(result.stdout)
     return problems
 

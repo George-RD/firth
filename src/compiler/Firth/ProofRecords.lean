@@ -219,10 +219,32 @@ def decodeContract (root : Name) (item : Json) : Except String Contract := do
 def decodeContracts (root : Name) (json : Json) : Except String (List Contract) := do
   (← json.getArr?).toList.mapM (decodeContract root)
 
-/-- Every constant reachable from `root` through types, values and inductive
-constructors, and those among them declared without a proof. -/
-partial def reach (env : Environment) (root : Name) : Except String (NameSet × NameSet) :=
-  go [root] {} {}
+/-- An environment, and what each module stores under each name. Lean's own answer
+to where a name is from (`Environment.getModuleIdxFor?`) is not used: it also knows
+names that the compiler made and that are no constants, such as `f._boxed`, and gives
+the first module with the name. A proof module's own `def Std.f._boxed` would pass
+for Std's. -/
+structure Loaded where
+  env : Environment
+  /-- More than one only for a theorem that Lean lets modules share. `env` has one of
+  them, and their proofs can differ. -/
+  stored : Std.HashMap Name (List (Name × ConstantInfo))
+
+def Loaded.of (env : Environment) : Loaded where
+  env
+  stored := Id.run do
+    let mut stored := {}
+    for (module, data) in env.header.moduleNames.zip env.header.moduleData do
+      for (name, info) in data.constNames.zip data.constants do
+        stored := stored.alter name fun others => some ((module, info) :: others.getD [])
+    return stored
+
+/-- Every constant reachable from `roots` through types, values and inductive
+constructors, and those among them declared without a proof. Where modules share a
+theorem, every proof of it is followed: in the one environment two shared theorems can
+rest on each other, and neither show what its proof in its own module rests on. -/
+partial def reach (loaded : Loaded) (roots : List Name) : Except String (NameSet × NameSet) :=
+  go roots {} {}
 where
   go : List Name → NameSet → NameSet → Except String (NameSet × NameSet)
     | [], seen, axioms => .ok (seen, axioms)
@@ -230,11 +252,12 @@ where
         if seen.contains name then go rest seen axioms
         else
           let seen := seen.insert name
-          match env.find? name with
+          match loaded.stored[name]? with
           | none => .error s!"unknown constant {name}"
-          | some info =>
-              let axioms := if info matches .axiomInfo _ then axioms.insert name else axioms
-              let used := info.type.getUsedConstants.toList ++
+          | some versions =>
+              let axioms := if versions.any (·.2 matches .axiomInfo _) then axioms.insert name else axioms
+              let used := versions.flatMap fun (_, info) =>
+                info.type.getUsedConstants.toList ++
                 (match info.value? (allowOpaque := true) with
                  | some value => value.getUsedConstants.toList
                  | none => []) ++
@@ -345,36 +368,18 @@ fields give `price` one digest, and `price` reads another field. -/
 
 end DeclaredTypes
 
-/-- An environment, and the modules that store each of its constants. Lean's own
-answer (`Environment.getModuleIdxFor?`) is not used: it also knows names that the
-compiler made and that are no constants, such as `f._boxed`, and gives the first
-module with the name. A proof module's own `def Std.f._boxed` would pass for Std's. -/
-structure Loaded where
-  env : Environment
-  /-- More than one module only for a theorem that Lean lets them share. -/
-  modules : Std.HashMap Name (List Name)
-
-def Loaded.of (env : Environment) : Loaded where
-  env
-  modules := Id.run do
-    let mut modules := {}
-    for (module, data) in env.header.moduleNames.zip env.header.moduleData do
-      for name in data.constNames do
-        modules := modules.alter name fun others => some (module :: others.getD [])
-    return modules
-
 /-- Whether every module that stores `name`, and there is one, has one of these roots. -/
 def Loaded.isUnder (loaded : Loaded) (roots : List Name) (name : Name) : Bool :=
-  match loaded.modules[name]? with
-  | some modules => modules.all (roots.contains ·.getRoot)
+  match loaded.stored[name]? with
+  | some versions => versions.all (roots.contains ·.1.getRoot)
   | none => false
 
 /-- Refuses `name` unless `module` declares it, and it alone. A name does not say what
 it stands for: any module can declare one that is not in its own imports. -/
 def Loaded.declaredIn (loaded : Loaded) (name module : Name) : Except String Unit :=
-  match loaded.modules[name]? with
-  | some [found] => unless found == module do err s!"{name} is declared in {found}, not in {module}"
-  | some modules => err s!"{name} is declared in {", ".intercalate (modules.map toString)}, not in {module} alone"
+  match loaded.stored[name]? with
+  | some [(found, _)] => unless found == module do err s!"{name} is declared in {found}, not in {module}"
+  | some versions => err s!"{name} is declared in {", ".intercalate (versions.map (toString ·.1))}, not in {module} alone"
   | none => err s!"no imported module declares {name}"
 
 run_cmd do
@@ -790,7 +795,7 @@ def theoremChecks (loaded : Loaded) (theoremName module : Name) :
   let some info := loaded.env.find? theoremName | return .error "no such declaration"
   unless info matches .thmInfo _ do return .error "not a theorem"
   if let .error message := loaded.declaredIn theoremName module then return .error message
-  let axioms ← match reach loaded.env theoremName with
+  let axioms ← match reach loaded [theoremName] with
     | .ok (_, axioms) => pure (axioms.toList.mergeSort (fun a b => a.toString ≤ b.toString))
     | .error message => return .error message
   let refused := axioms.filter (!allowedAxioms.contains ·)
@@ -961,7 +966,7 @@ private partial def clashes (base : Loaded) (modules : List Name) :
       refused := refused ++ [(module, toString error)]
       continue
     let known (name : Name) : Option (Name × ConstantInfo) := declared[name]? <|> do
-      pure (← (← base.modules[name]?).head?, ← base.env.find? name)
+      (← base.stored[name]?).head?
     let clash := added.findSome? fun (own, data) =>
       (data.constNames.zip data.constants).findSome? fun (name, info) => do
         let (other, before) ← known name
