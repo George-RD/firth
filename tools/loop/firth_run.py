@@ -239,7 +239,8 @@ def main(argv: list[str] | None = None) -> int:
                 response = elaborated(loaded, workspace, "check")
                 result = {"status": "success", "command": "check",
                           "words": [gate.shown_name(response, word) for word in gate.checked_dictionary(response)],
-                          "warnings": response.get("warnings", [])}
+                          "warnings": [{**warning, "word": gate.shown_name(response, warning["word"])}
+                                       for warning in response.get("warnings", [])]}
                 if generic := gate.generic_words(response):
                     result["generic_words"] = [gate.shown_name(response, word) for word in generic]
             else:

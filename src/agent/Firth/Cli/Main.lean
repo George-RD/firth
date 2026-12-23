@@ -353,6 +353,13 @@ private def shownWord (elaboration : Json) (words : List String) (word : String)
   if name == word && namedWord elaboration words word != some word then
     s!"{name}@{(fileOfWord elaboration word).getD "?"}" else name
 
+/-- `json` with every string in it as a person reads it (`shown`). -/
+private partial def shownStrings (elaboration : Json) : Json → Json
+  | .str text => .str (shown elaboration text)
+  | .arr items => .arr (items.map (shownStrings elaboration))
+  | .obj members => Json.mkObj (members.toList.map fun (key, value) => (key, shownStrings elaboration value))
+  | json => json
+
 /-- `firth check`. -/
 def check (options : Options) : CliM UInt32 := do
   let [file] := options.positional | stop exitUsage "check takes one source file"
@@ -362,18 +369,22 @@ def check (options : Options) : CliM UInt32 := do
     say (if options.json then elaboration.compress else refusalText loaded elaboration none)
     return exitRefused
   let (words, generic) := sourceWords elaboration
+  let shownWord := shownWord elaboration (words ++ generic)
   -- A generic word is checked for every type, and compiled at each type a
   -- word of the program uses it at. A library of generic words alone leaves
   -- nothing to compile.
   if let some entry := (wordNames elaboration).head? then
     let compiled ← tool (compile loaded elaboration entry "check")
     if member compiled "status" == some (.str "failure") then
-      say (if options.json then compiled.compress else refusalText loaded elaboration (some compiled))
+      say (if options.json then (shownStrings elaboration compiled).compress else refusalText loaded elaboration (some compiled))
       return exitRefused
   if options.json then
     say (Json.mkObj [("status", .str "success"), ("command", .str "check"),
-      ("words", .arr ((words ++ generic).map fun word => Json.str (shownWord elaboration (words ++ generic) word)).toArray),
-      ("warnings", .arr (warnings elaboration).toArray)]).compress
+      ("words", .arr ((words ++ generic).map fun word => Json.str (shownWord word)).toArray),
+      ("warnings", .arr ((warnings elaboration).map fun warning =>
+        match (member warning "word").bind asStr? with
+        | some word => warning.setObjVal! "word" (.str (shownWord word))
+        | none => warning).toArray)]).compress
   else
     for text in warningTexts loaded elaboration do
       say (text ++ "\n")
@@ -582,14 +593,15 @@ private def uncheckedWrites (case : Cases.Case) (observed : Json) : String :=
       if written.isEmpty then "" else
         s!"; it left {", ".intercalate written}, which the case does not check (it has no expect_world)"
 
-/-- The executors' results compared with what the case expects. -/
+/-- The executors' results compared with what the case expects. `shown` is how
+a person reads a name in a report. -/
 def judge (case : Cases.Case) (agreement : Agreement)
-    (decls : Interpreter.Decls := []) : Outcome :=
+    (decls : Interpreter.Decls := []) (shown : String → String := id) : Outcome :=
   match case.expect, agreement.trap with
   | .stack expected, none =>
       let observed := (asArray? agreement.stack).getD []
       match initialValues expected (literalTypes decls observed) (decls := decls) with
-      | .error error => .failed s!"the expected stack is not a portable stack: {error}"
+      | .error error => .failed s!"the expected stack is not a portable stack: {shown error}"
       | .ok typed =>
           if typed == observed then .passed s!"{plainStack agreement.stack} (kernel cost {agreement.kernelCost}, trace {agreement.traceComparison})"
           else .failed s!"wrong result: expected {expected.compress}, every executor gave {plainStack agreement.stack}"
@@ -665,7 +677,7 @@ def runExecutors (vm : String) (compiled elaboration : Json) (word : String) (ca
   | .unsupported reason => return .toolFailure reason
   | .disagreed reason => return .disagreed reason vmObservation target reference
   | .exhausted reason => return .failed reason
-  | .agreed agreement => return judge case agreement decls
+  | .agreed agreement => return judge case agreement decls (shown elaboration)
 
 /-- Runs a step, an exception of it becoming its message. -/
 private def attempt {α : Type} (step : IO α) : StateT Cache IO (Except String α) := do

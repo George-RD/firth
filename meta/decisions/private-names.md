@@ -1,13 +1,13 @@
 ---
 id: dec.private-names
 nodes: [firth.language.surface, firth.toolchain.elaborator, firth.toolchain.agent]
-status: accepted
+status: proposed
 related: [dec.multi-file-imports, dec.standard-library-imports, dec.declared-data, dec.generic-words, dec.real-software-direction, dec.agent-development-rules]
 date: 2026-12-22
 ---
 # A name that a file does not export is its own
 
-Approved by the coordinator under the delegation in
+Proposed for approval by the coordinator under the delegation in
 `dec.real-software-direction`.
 
 ## Context
@@ -15,7 +15,7 @@ Approved by the coordinator under the delegation in
 `dec.multi-file-imports` made a program one dictionary in which every key is
 the one its file gives it. Two files that define one key could not be in one
 program "even when neither exports it". So a program that imports
-`std:text.firth` and has a word `text.holds-at?` of its own was refused for a
+`std:text.firth` and has a word `text.space-start` of its own was refused for a
 word of the library that it can neither see nor call, and a library could not
 gain a helper without the risk of breaking a program
 (`todo.private-names-clash`). Private records, variants and the words these
@@ -31,13 +31,15 @@ image format nor an acceptance criterion.
 
 A word or type that its file does not export has, in the program's dictionary,
 the key that its file gives it, `..`, and the file's path:
-`text.holds-at?..std!!text`. `spec/surface/syntax.md` section 2.0 says how the
+`text.space-start..std!!text`. `spec/surface/syntax.md` section 2.0 says how the
 path is written.
 
 - No source can write it, since no part of a dotted name is empty. So nobody
   outside the file can name it, whatever they write.
-- Two files never have one mark, as the writing of a path is injective and a
-  file has one path. Two imports of a file, by whatever route, are one file.
+- Two files of a program never have one mark. A file has one path, and two
+  paths have one spelling only when they differ by the ending `.firth` alone.
+  A file whose path does not end so, or is `.firth`, can be a root but not be
+  imported or import. Two imports of a file, by whatever route, are one file.
 - It has only characters that the name of a declared type may have in the key
   of a primitive (`isDeclaredTypeName`). So no parser of keys changes, in Lean or
   in Rust.
@@ -91,17 +93,24 @@ while the file is checked, and loses it again after.
 ### What people see
 
 A person reads and writes a private name as its file does. Where it is another
-file's, its file follows: `Pair@std:text.firth`. This holds for the messages of
-`check`, `run` and `test` and for the words `check --json` lists.
+file's, its file follows: `Pair@std:text.firth`. So it does after a name that
+another file exports where the root has one that is written the same, which
+only `..!` tells apart: `Item@low.firth` beside the root's `Item`. This holds
+for the messages of `firth check`, `run` and `test` and for the words and
+warnings of `check --json`, and `firth_run.py check` names words and warnings
+so too. A file that does not parse has no marked names, and what a report quotes of it is left
+as it is.
 `firth.name.not-exported` gives the written name and the file, as before.
 
 `--entry`, a test case's `entry` and an instance asked for by name take a name
 as written. The root file's words are looked up first, and then those that
-other files export. A private word of an imported file is refused, with that
-file named. So `--entry main` runs a private `main` of a library file, and an
+other files export. A private word of an imported file, generic or not, is
+refused, with that file named. So `--entry main` runs a private `main` of a
+library file, and an
 entry is never another file's word of the same name.
 
-Kernel JSON, traces, images, Lean exports and the records of proofs have the
+The elaborate and compile adapters' answers, traces, images, Lean exports and
+the records of proofs have the
 dictionary's name, since that is what they are about.
 
 ## Consequences
@@ -122,8 +131,8 @@ dictionary's name, since that is what they are about.
   this limit.
 - A mark counts in the size of a type (`firth.type.type-size`), as the kernel's
   limit is for the whole name. A type near the limit in a file with a path of
-  more than about 60 bytes can be refused for its path. The report is the
-  usual one, and does not say so.
+  more than about 60 bytes can be refused for its path. The report says that
+  the path counts when the name it is about is a private one.
 - Moving or renaming a library file changes the digests of its private words
   and their callers.
 - A library can add, rename and remove private words and types without

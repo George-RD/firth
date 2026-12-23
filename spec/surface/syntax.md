@@ -219,7 +219,7 @@ A word or type that its file does not export is private to the file, and its key
 clashes with no key of another file that its file cannot see. In the program's
 one dictionary its key is the one it has in its file followed by `..` and the
 file's path (`dec.private-names`), which no source can write. The path is the
-normalised one without `.firth`: a letter, a digit and `-` stand for
+normalised one without `.firth` (a file named `.firth` keeps it): a letter, a digit and `-` stand for
 themselves, `/` is written `!`, the `std:` at the start `std!!`, `.` `?d`, `_`
 `?u`, and any other character, which only the path of a root file may have,
 `?x`, its code point in lower-case hexadecimal and `?`. So `helper` in

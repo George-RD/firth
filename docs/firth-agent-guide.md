@@ -109,10 +109,15 @@ put a library's exported words in a `vocab` (export `util.twice`, then
 A message names another file's private word or type with its file, as in
 `Pair@std:text.firth`. That is not a name to write in a program. The entry of a
 run or a case is written as in its source, private or not, when it is a word of
-the file that is run. In the JSON forms and the kernel, a private name of a file
-that exports something or is imported carries its file, as in
+the file that is run. `check --json` names words in the same way, as in
+`helper@lib/math.firth`. The answers of `firthElaborate` and `firthCompile`,
+traces, images and Lean exports have the kernel's name, in which a private name
+of a file that exports something or is imported carries its file, as in
 `helper..lib!math`. So giving a program its first `export` changes the kernel
-names of its private words, but not how anyone writes them.
+names of its private words, but not how anyone writes them. The path in such a
+name is from the source root, so under another `--root` the private words of the
+same file have other kernel names, and a proof about them does not carry over
+(files of the standard library do not have this limit).
 
 Files load once each, imports first, the root last; cycles are refused. Each
 file is checked on its own. An error in an imported file is reported with that

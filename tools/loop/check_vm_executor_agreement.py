@@ -66,6 +66,7 @@ import mvp_agent_gate as gate  # noqa: E402
 PROGRAMS = ROOT / "examples" / "programs"
 IO = ROOT / "examples" / "io"
 MVP = ROOT / "examples" / "mvp"
+PRIVATE = ROOT / "src" / "agent" / "cli-fixtures" / "private"
 S5_SPEC = ROOT / "examples" / "s5" / "protocol-handler.spec.toml"
 INVENTORY = ROOT / "examples" / "inventory"
 INVENTORY_CASES = ROOT / "specs" / "inventory-allocation-cases.json"
@@ -103,6 +104,8 @@ def compile_program(name: str, source: Path, entry: str,
          "gamma_version": gate.GAMMA_VERSION},
         scratch, f"{name} elaborate")
     gate.expect_status(elaboration, "success", f"{name} elaborate")
+    # A case names its entry as the source does (`dec.private-names`).
+    entry = entry_word(elaboration, entry)
     compiled = gate.adapter(
         [str(gate.LEAN_BIN / "firthCompile")],
         {"request_id": name, "entry": entry, "checked_words": elaboration["checked_words"],
@@ -113,6 +116,12 @@ def compile_program(name: str, source: Path, entry: str,
         scratch, f"{name} compile")
     gate.expect_status(compiled, "success", f"{name} compile")
     return elaboration, compiled["target_program"]
+
+
+def entry_word(elaboration: dict[str, Any], entry: str) -> str:
+    """The dictionary's name for a case's entry. An unknown one is left for the
+    compiler to refuse."""
+    return gate.dictionary_name(elaboration, list(gate.checked_dictionary(elaboration)), entry) or entry
 
 
 class Compiler:
@@ -143,7 +152,7 @@ class Compiler:
             initial_stack, world = [], {"world": whole_world(case["world"])}
         else:
             initial_stack = gate.initial_values(case["stack"])
-            gate.validate_initial_stack(elaboration, case["entry"], initial_stack)
+            gate.validate_initial_stack(elaboration, entry_word(elaboration, case["entry"]), initial_stack)
         return {
             **world,
             "request_id": "case",
@@ -418,6 +427,13 @@ def cases() -> list[dict[str, Any]]:
         for case in suite["cases"]:
             found.append({**case, "path": MVP / suite["source"],
                           "label": f"mvp/{suite['source']} {case['name']}"})
+    # A program and a library whose cases name private words.
+    for tests in sorted(PRIVATE.glob("*.cases.json")):
+        suite = json.loads(tests.read_text(encoding="utf-8"))
+        for case in suite["cases"]:
+            entry = case.get("entry", "main")
+            found.append({**case, "entry": entry, "path": PRIVATE / suite["source"],
+                          "label": f"private/{suite['source']} {entry}"})
     manifest = tomllib.loads((ROOT / "tools" / "loop" / "mvp_agent_manifest.toml").read_text())
     for entry in manifest["applications"]["entries"]:
         found.append({"path": ROOT / entry["source_path"], "entry": entry["entry"], "stack": [],

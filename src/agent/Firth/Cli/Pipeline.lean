@@ -232,10 +232,17 @@ private def fileWords (elaboration : Json) : List (String × List String) :=
       (((member file "words").bind asArray?).getD []).filterMap asStr?)
 
 /-- `text` with the private names in it as a person reads them (`showNames`):
-those of the root file as it writes them, and others with their file. -/
+those of the root file as it writes them, and others with their file. So has a
+type of another file where the root has one of the same name. -/
 def shown (elaboration : Json) (text : String) : String :=
   let files := (fileWords elaboration).map (·.1)
-  showNames (files.getLast?.getD "") files text
+  -- A type that a file the root cannot see exports, where the root has one of
+  -- that name too: the root's has `programMark`.
+  let types := (((member elaboration "sources").bind asArray?).getD []).flatMap fun file =>
+    let path := ((member file "source_path").bind asStr?).getD "?"
+    (((member file "types").bind asArray?).getD []).filterMap fun type => (asStr? type).map (·, path)
+  let twice := types.filter fun (key, _) => types.any (·.1 == key ++ programMark)
+  showNames (files.getLast?.getD "") files (twice.foldl (fun text (key, path) => nameWithFile key path text) text)
 
 /-- The dictionary's name for the word that a person calls `name`: one of the
 root file, as that file writes it, or else one that another file exports. So
@@ -252,7 +259,9 @@ def namedWord (elaboration : Json) (words : List String) (name : String) : Optio
 
 /-- The imported file that keeps to itself a word it calls `name`. -/
 def keptIn (elaboration : Json) (name : String) : Option String :=
-  (fileWords elaboration).findSome? fun (path, words) =>
+  let generic := (((member elaboration "generic_words").bind asArray?).getD []).filterMap fun word => do
+    pure (← (member word "source_path").bind asStr?, [← (member word "word").bind asStr?])
+  (fileWords elaboration ++ generic).findSome? fun (path, words) =>
     if words.any fun word => word != name && writtenName word == name then some path else none
 
 /-- Port of `checked_dictionary`: every checked word with its markers and

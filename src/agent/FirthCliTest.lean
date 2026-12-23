@@ -226,6 +226,25 @@ private def privates (counter : IO.Ref Nat) : IO Unit := do
   let _ ← expectRun counter "a starting value of a private type"
     ["run", dir ++ "main.firth", "--entry", "inside", "--stack", "[{\"n\": 3}]"] 64
     (stdout := some "") (stderr := some ("firth: --stack: initial stack: Inner has no field n here\n" ++ usage))
+  -- `item.firth`, out of sight, exports an `Item` too, and `between.firth`
+  -- keeps the generic word `twice` and the word `hh` to itself.
+  for (entry, type, field) in [("rd", "Item@item.firth", "y"), ("mine", "Item", "x")] do
+    let _ ← expectRun counter s!"a starting value of the wrong Item for {entry}"
+      ["run", dir ++ "same.firth", "--entry", entry, "--stack", s!"[\{\"{field}\": 3}]"] 64
+      (stdout := some "") (stderr := some (s!"firth: --stack: initial stack: {type} has no field {field} here\n" ++ usage))
+  let wrong ← expectRun counter "failing cases about types and words of other files" ["test", dir ++ "same-wrong.cases.json"] 66
+  for reason in ["the expected stack is not a portable stack: initial stack.held: Hold@item.firth has no field b here",
+      "initial stack: Item@item.firth has no field y here", "`twice` is a word of `between.firth`, which does not export it"] do
+    expectThat counter s!"the report says: {reason}" (wrong.stdout.contains reason) wrong.stdout
+  for (file, name) in [("same", "hh@between.firth"), ("between", "hh")] do
+    let run ← expectRun counter s!"check --json {file}.firth" ["check", "--json", dir ++ file ++ ".firth"] 0
+    expectThat counter s!"its words and its warning call the word {name}"
+      ((run.stdout.splitOn s!"\"{name}\"").length > 2 && run.stdout.contains s!"\"word\":\"{name}\"}" && !run.stdout.contains "hh..") run.stdout
+  -- A file that does not parse is quoted as it is.
+  let unparsed ← expectRun counter "a name that looks like a marked one" ["check", dir ++ "unparsed.firth"] 65
+  expectThat counter "the name is quoted whole" (unparsed.stdout.contains "Unexpected `low..!`") unparsed.stdout
+  let _ ← expectRun counter "run a private word of a file named .firth" ["run", dir ++ ".firth", "--entry", "helper", "--stack", "[4]"] 0
+    (stdout := some "[8]\n")
   -- A library file has marks as the root too; `main` and the rest are still
   -- called what the file calls them.
   let _ ← expectRun counter "run a library file that has a private main" ["run", dir ++ "library.firth"] 6 (stdout := some "")

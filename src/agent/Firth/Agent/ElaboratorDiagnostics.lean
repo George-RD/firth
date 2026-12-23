@@ -1590,7 +1590,11 @@ private def explain (diagnostic : Firth.Elaborator.StackEffect.Diagnostic) : Str
       (s!"The program needs more than {Firth.Elaborator.maxInstances} instances of its generic words, and the call of `{at_}`{inWord} asks for one too many.",
         "Each choice of types, and of a `^linear` quotation or not, is an instance. Use fewer different types, or fewer `^linear` parameters in one word.")
   | "firth.type.type-size", _, _ =>
-      let limits := s!"the most is {maxTypeSize} names, counting each argument every time it is held and a name of more than 60 bytes once for each 60, and arguments {maxTypeNesting} deep"
+      let limits := s!"the most is {maxTypeSize} names, counting each argument every time it is held and a name of more than 60 bytes once for each 60, and arguments {maxTypeNesting} deep" ++
+        if [diagnostic.subject, diagnostic.typePlace, diagnostic.typeMaker.map (·.1), diagnostic.typeMaker.map (·.2)].any
+            (·.any Firth.Elaborator.isPrivateName) then
+          ". The name of a word or type that its file does not export counts with the file's path, so a file with a shorter path, or an `export` of the name, makes it smaller"
+        else ""
       let at_ := (at_.splitOn "#").headD at_
       ((match diagnostic.typePlace with
         | some "" => s!"A type in the stack effect{(diagnostic.word.map (s!" of `{·}`")).getD ""} is too large: {limits}."
@@ -2151,7 +2155,12 @@ def elaborateSources (context : EmissionContext) (root : Firth.Elaborator.Source
       Except (List Envelope) Firth.Elaborator.CheckedProgram :=
     match elaboratePipeline (contextFor source) source.text { config with imported } with
     | .success program => .ok program
-    | .failure diagnostics => .error (diagnostics.map (shown source))
+    | .failure diagnostics =>
+        -- A file that did not parse has no marked names, and its reports quote
+        -- its text, which may look like one.
+        match Firth.Elaborator.parse source.text with
+        | .success _ => .error (diagnostics.map (shown source))
+        | .failure _ => .error diagnostics
   match Firth.Elaborator.elaborateProgram check (fun source error => parserEnvelope (contextFor source) error)
       root files library with
   | .ok programs =>

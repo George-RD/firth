@@ -31,9 +31,12 @@ private def markedPath (path : String) : String :=
       | c => s!"?x{String.ofList (Nat.toDigits 16 c.toNat)}?")
 
 /-- The mark of the private names of the file at `path`. `std:` is written
-`std!!`, which no other path is, since none has two `/` together. -/
+`std!!`, which no other path is, since none has two `/` together. A path that
+is `.firth` alone keeps it, so that no mark is empty. Two paths that differ
+only by the ending have one mark, but are never in one program: a file whose
+path no import could have imports nothing (`normalisedPath`). -/
 def fileMark (path : String) : String :=
-  let path := if path.endsWith ".firth" then (path.dropEnd ".firth".length).toString else path
+  let path := if path.endsWith ".firth" && path != ".firth" then (path.dropEnd ".firth".length).toString else path
   ".." ++ if path.startsWith "std:" then "std!!" ++ markedPath (path.drop 4).toString else markedPath path
 
 /-- The mark of a name that the root of a program keeps to itself and a file
@@ -79,6 +82,26 @@ def showNames (here : String) (files : List String) (text : String) : String :=
     match files.find? (fileMark · == mark) with
     | some file => s!"{more}@{file}"
     | none => mark ++ more) text
+
+/-- `text` with the file of the name `key` after it wherever it stands whole:
+for a name another file exports, where the reader has one of their own that is
+written the same and has `programMark` in `text`. -/
+partial def nameWithFile (key file text : String) : String :=
+  let isNamePart (c : Char) : Bool := c.isAlphanum || c == '-' || c == '!' || c == '?' || c == '_'
+  let sign := key.toList
+  -- `Item.` may end a sentence, but `Item.x` and `Item..!` are other names.
+  let ends : List Char → Bool
+    | '.' :: c :: _ => !(c == '.' || isNamePart c)
+    | c :: _ => !isNamePart c
+    | [] => true
+  let rec go (before : Option Char) (done : List Char) : List Char → List Char
+    | [] => done.reverse
+    | c :: rest =>
+        let after := (c :: rest).drop sign.length
+        if !before.any (fun c => isNamePart c || c == '.') && sign.isPrefixOf (c :: rest) && ends after then
+          go (some 'x') ((sign ++ '@' :: file.toList).reverse ++ done) after
+        else go (some c) (c :: done) rest
+  if sign.isEmpty then text else String.ofList (go none [] text.toList)
 
 private partial def collectNamedWords (scopeName : String) : List Declaration → List WordDefinition
   | [] => []

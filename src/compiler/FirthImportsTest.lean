@@ -210,7 +210,8 @@ private def privateNames : IO Unit := do
   -- from the path.
   let marks := [("lib.firth", "..lib"), ("lib/a.firth", "..lib!a"), ("lib-a.firth", "..lib-a"), ("lib.a.firth", "..lib?da"),
     ("lib_a.firth", "..lib?ua"), ("std:text.firth", "..std!!text"), ("std/text.firth", "..std!text"),
-    ("std:lib/text.firth", "..std!!lib!text"), ("my program.firth", "..my?x20?program"), ("é.firth", "..?xe9?"), ("a", "..a")]
+    ("std:lib/text.firth", "..std!!lib!text"), ("my program.firth", "..my?x20?program"), ("é.firth", "..?xe9?"), ("a", "..a"),
+    (".firth", "..?dfirth"), ("lib/.firth", "..lib!"), ("std:.firth", "..std!!")]
   for (path, mark) in marks do
     if fileMark path != mark then fail s!"the mark of {path}: {fileMark path}"
   let files := marks.map (·.1)
@@ -223,6 +224,10 @@ private def privateNames : IO Unit := do
       ("wait... no", "main.firth", "wait... no"), ("x..elsewhere", "main.firth", "x..elsewhere"),
       ("../lib/x.firth", "main.firth", "../lib/x.firth"), ("text.find", "main.firth", "text.find")] do
     if showNames here files text != expected then fail s!"shown in {here}: {showNames here files text}, expected {expected}"
+  -- A name with its file: only where it stands whole.
+  for (text, expected) in [("Item has", "Item@a.firth has"), ("Seq(@Item) `Item`.", "Seq(@Item@a.firth) `Item@a.firth`."),
+      ("an Item.", "an Item@a.firth."), ("Item..! Item..b Item.x v.Item Items MyItem", "Item..! Item..b Item.x v.Item Items MyItem")] do
+    if nameWithFile "Item" "a.firth" text != expected then fail s!"Item with its file: {nameWithFile "Item" "a.firth" text}"
   -- The library's private word clashes with nothing, and each file calls its own.
   let text := src "std:text.firth" ("export text.find;\nvocab text {\n: holds-at? (forall ρ; ρ n:Int -- ρ r:Int) 10 prim *;\n" ++
     ": find (forall ρ; ρ n:Int -- ρ r:Int) holds-at?;\n}")
@@ -296,7 +301,7 @@ private def privateNames : IO Unit := do
     s!": hold ( x:{nest} -- y:{nest} ) ; : go ( -- n:Int ) 1;")
   for (path, refused) in [("a.firth", false), ("".pushn 'd' 180 ++ ".firth", true)] do
     match Firth.Agent.Elaborate.runRequest (elaborateRequest (large path) []) with
-    | .ok output => if output.contains "firth.type.type-size" != refused then
+    | .ok output => if output.contains "firth.type.type-size" != refused || output.contains "counts with the file's path" != refused then
         fail s!"adapter: a large private type in {path}: {output.take 400}"
     | .error error => fail s!"adapter: {error}"
   -- A report about an instance says its word as it is written, with its file.
