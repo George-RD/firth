@@ -28,12 +28,15 @@ and only up to 2^20 frames and 60 seconds, which are limits of the VM or of
    measured. A case that may need more than is free is refused before it runs, so
    one can be refused that would have fitted. The VM gets the memory that is free
    when it starts. Where it runs out, or ends by a signal or cannot start under
-   that limit, the message names the limit. All of these are tool failures, never a
+   that limit, the message names the limit (the cause can still be another). All of these are tool failures, never a
    pass or a disagreement.
    An answer may have 64 MiB and 12 bytes for each byte of the files the case
    names, or 1/60 of the free memory where that is more. The first holds every
-   world that the case can expect, so the limit stops only a run that leaves
-   far more than its case expects, as a tool failure after the run.
+   world that the case can expect. The conformance executor and the target semantics
+   show no stack where their own limit ended the run. So the limit stops only a run
+   that leaves far more than its case expects, or one that ends in a fault or runs out of
+   fuel with many copies of a large text on its stack, which the two executors that
+   decide show. Each is a tool failure after the run.
 3. These limits stay:
    - The conformance executor and the target semantics stop at 256 frames and
      1,000,000 steps. Past them the reference and the production executor alone
@@ -54,6 +57,8 @@ and only up to 2^20 frames and 60 seconds, which are limits of the VM or of
      and not the reference either, runs it. Removing them changes the image
      format's admission on both sides (`todo.compiled-image-size-bound`).
    - A starting stack is at most 4096 values and 1 MiB. A program has none.
+   - The stack at a fault counts towards the limit of an answer (point 2). Removing
+     this takes a digest of the stack in place of the values, on all four executors.
    - `--trace` keeps the 64 MiB of an answer, since a trace repeats the stack at
      each step.
    - The reference runs in the process of `firth`. Memory that a program needs
@@ -68,7 +73,8 @@ and only up to 2^20 frames and 60 seconds, which are limits of the VM or of
 
 - On Linux the VM and the reference are compared on every scripted world of an
   accepted program that the reference finishes within the largest `fuel`, if the
-  estimate of point 2 fits the memory of the machine.
+  estimate of point 2 fits the memory of the machine, except one that faults with a
+  stack over the limit of an answer.
 - A VM that hangs is no longer stopped after 60 seconds under `firth test`.
   `firth run` on a stack still stops it.
 - The `vm-run` default limits stay for every other caller.

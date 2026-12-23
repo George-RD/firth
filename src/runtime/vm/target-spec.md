@@ -727,8 +727,11 @@ number the bounds above limit. A trace of many small stack slots can therefore
 take several GB before `vm-run` refuses it (`todo.bulk-primitive-cost`). The
 reference runner keeps the same prefix, and the gate compares the two prefixes
 and labels the result `agreed-prefix`. A `vm-run` request may say `"trace":
-false`: then nothing is recorded, the response's `trace` is `null`, and only the
-final values and the frames count towards its size. Both readers stop
+false`: then nothing is recorded, the response's `trace` is `null`, `live_frames`,
+the number of frames held at the end, stands in place of `frames`, and `stack` is
+`null` for a run that ended with `fuel-exhausted` or `call-depth-exceeded`, so
+only the other final stacks and the world count towards its size. The target
+semantics leaves the stack out in the same way. Both readers stop
 one byte past `MAX_INPUT_BYTES` (1 MiB) and classify the buffer as
 `InputTooLarge` at zero cost. The caller of `vm-run` may set another limit for
 the request, `--max-request <bytes>`, and for the response,
@@ -1131,7 +1134,7 @@ conformance executor and the Lean target semantics
 (`dec.firth-test-executors`). The first two decide it. The other two must agree
 with each other always, and with the production executor unless they stopped at
 `MAX_CALL_DEPTH` frames or `MAX_FUEL` steps: the response must show that many
-(`frames`, and `live_frames` of the target semantics; `cost.steps`), and the
+(`live_frames`; `cost.steps`), and the
 production executor must have gone at least as far.
 
 The production executor is trusted and tested against the conformance

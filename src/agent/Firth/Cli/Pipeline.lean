@@ -895,9 +895,10 @@ def runVm (vm : String) (request requestId : String) (timeoutMs : Option Nat := 
       -- What Rust says when an allocation fails, and `vm-run` of its request.
       if detail.startsWith "memory allocation of " then toolError outOfMemory
       -- Below a few MiB the system may not load the VM (126, 127) or may kill it for
-      -- want of a larger native stack (128 and the signal), and nobody says why.
+      -- want of a larger native stack (128 and the signal), and nobody says why. The
+      -- cause can be another, so the message names the limit and concludes nothing.
       let limited := if code < 126 then "" else (memory.map fun memory =>
-        s!"; its memory was limited to {mebibytes memory}, what was free when it started, which is the likely cause").getD ""
+        s!"; its memory was limited to {mebibytes memory}, what was free when it started").getD ""
       toolError s!"firth-vm: exit {code}: {detail}{limited}"
     let observation ← parseResponse "vm-run" requestId output
     -- An allocation that failed without ending the process: of a value, or of
@@ -1075,12 +1076,19 @@ def expectRun (label : String) (observation : Json) (worlds : Bool := false)
   | some (.str "unsupported") => if label == "target-run" then return else
       toolError s!"{label}: status unsupported"
   | _ => toolError s!"{label}: {(member observation "error").map canonical |>.getD (canonical observation)}"
-  if !((member observation "stack").getD .null matches .arr _) then
-    toolError s!"{label}: the answer has no `stack` array"
-  -- A malformed value on the final stack is a tool failure, not a
-  -- disagreement; a quotation is left for the comparison.
-  if let .error error := validateTerminalStack ((member observation "stack").getD .null) label worlds decls then
-    toolError error
+  -- The limited two show no stack where a budget ended a run without a trace.
+  let ended := member observation "trap" == some (.str "fuel-exhausted") ||
+    member observation "trap_subcode" == some (.str "call-depth-exceeded")
+  let shown := trace || label == "reference-run" || !ended
+  if shown then
+    if !((member observation "stack").getD .null matches .arr _) then
+      toolError s!"{label}: the answer has no `stack` array"
+    -- A malformed value on the final stack is a tool failure, not a
+    -- disagreement; a quotation is left for the comparison.
+    if let .error error := validateTerminalStack ((member observation "stack").getD .null) label worlds decls then
+      toolError error
+  else if member observation "stack" != some .null then
+    toolError s!"{label}: the answer has a `stack` where a budget ended a run without a trace"
   match member observation "status", member observation "trap" with
   | some (.str "success"), some .null => pure ()
   | some (.str "success"), _ => toolError s!"{label}: a successful run has a `trap` other than null"
@@ -1108,9 +1116,10 @@ def expectRun (label : String) (observation : Json) (worlds : Bool := false)
   -- for the comparison.
   let world := (member observation "world_observation").getD .null
   expectStates label world
-  if label == "target-run" && !((member observation "live_frames").bind asInt?).any (0 ≤ ·) then
+  if (label == "target-run" || label == "vm-run" && !trace) &&
+      !((member observation "live_frames").bind asInt?).any (0 ≤ ·) then
     toolError s!"{label}: the answer has no `live_frames`"
-  if label == "vm-run" && !((member observation "frames").getD .null matches .arr _) then
+  if label == "vm-run" && trace && !((member observation "frames").getD .null matches .arr _) then
     toolError s!"{label}: the answer has no `frames` array"
   if label != "reference-run" then
     match member observation "trap_subcode" with

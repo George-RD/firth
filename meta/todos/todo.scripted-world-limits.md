@@ -51,6 +51,9 @@ by hand in 37 s. Worlds were measured by hand up to 16 MiB of text and 8 MiB of 
 - A program that needs much more memory than its world's is refused with a
   message when the reference runs out of it. Today the reference runs in
   `firth`'s own process, which the system then kills.
+- A program that holds many copies of a large text when it faults is judged: its
+  stack at the fault is compared whole, and an answer over its limit is a tool
+  failure (`dec.firth-test-limits`, point 2).
 - A world of 16 MiB that is not UTF-8 is judged in at most 4 GB. The executors
   exchange such bytes as JSON numbers, about 200 bytes of memory for each.
 - The available memory is known on macOS too, or the decision accepts that it is

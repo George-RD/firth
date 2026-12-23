@@ -652,7 +652,10 @@ def describe (observation : Json) : String :=
     | none => trap
   let costs := ["total", "kernel"].filterMap fun key =>
     ((member cost key).bind asInt?).map (s!"{key} {·}")
-  s!"{status}{trap}, stack {plainStack ((member observation "stack").getD (.arr #[]))}, cost {", ".intercalate costs}"
+  let stack := match (member observation "stack").getD (.arr #[]) with
+    | .null => "not shown"
+    | stack => plainStack stack
+  s!"{status}{trap}, stack {stack}, cost {", ".intercalate costs}"
 
 /-- The exit status on a program's final stack: 0 when there is only the
 `World`, and the `Int` above it otherwise. No other stack is a program's, so
@@ -757,8 +760,10 @@ def memoryPerAnswerByte : Nat := 60
 the case names, once for each time it names them. A run that leaves the world the
 case expects leaves no more than `named` in it, beside what the case file holds itself.
 JSON takes at most 6 bytes for each, and the reference shows the world twice. So no
-such run is stopped here once `loadFiles` has let its case through. A run that leaves
-more may answer with what `memory` can hold. -/
+such run is stopped here once `loadFiles` has let its case through. Where a budget
+ends a run of the two limited executors, they show no stack. The stack at a fault
+is compared, so it does count, and can be larger: it, and what else a run leaves,
+may take what `memory` can hold. -/
 def largestAnswer (named : Nat) (memory : Option Nat) : Nat :=
   max (vmOutputLimit + 12 * named) ((memory.map (· / memoryPerAnswerByte)).getD 0)
 
@@ -834,7 +839,7 @@ def runExecutors (vm : String) (trace : Bool) (compiled elaboration : Json) (cas
   let vmObservation ← onVm request
   expectRun "vm-run" vmObservation world.isSome decls trace
   let target ← answer (runTarget request "case" largest)
-  expectRun "target-run" target world.isSome decls
+  expectRun "target-run" target world.isSome decls trace
   let reference ← answer (runReference dictionary case.entry stack case.fuel "case" world decls trace largest)
   expectRun "reference-run" reference world.isSome decls trace
   let outcome (verdict : Verdict) (judged : Agreement → Outcome) : Outcome := match verdict with

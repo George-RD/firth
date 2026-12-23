@@ -482,12 +482,12 @@ private def executors (counter : IO.Ref Nat) : IO Unit := do
       ("a faulting charge above the cost", true, "s/\"fault_kernel_cost\":1/\"fault_kernel_cost\":36/", fault, 69, "`fault_kernel_cost` must be a part of the kernel cost for a trap, and null otherwise"),
       ("a faulting charge without a fault", true, "s/\"fault_kernel_cost\":null/\"fault_kernel_cost\":0/", deep 255 255, 69, "`fault_kernel_cost` must be a part of the kernel cost for a trap, and null otherwise"),
       ("a conformance stack", false, "s/\"value\":255}/\"value\":254}/", deep 255 255, 67, "target semantics: stack[0] (bottom is 0) differs: "),
-      ("a conformance answer without frames", false, "s/\"frames\":\\[\\],//", deep 255 255, 69, "vm-run: the answer has no `frames` array"),
+      ("a conformance answer without frames", false, "s/\"live_frames\":0,//", deep 255 255, 69, "vm-run: the answer has no `live_frames`"),
       ("a trace that was not asked for", false, "s/\"trace\":null/\"trace\":[]/", deep 255 255, 69, "vm-run: the answer has a `trace`, and none was asked for"),
       ("a production stack past the limit", true, "s/\"value\":300}/\"value\":299}/", deep 300 300, 67, "final stack: reference "),
       ("a production cost past the limit", true, "s/\"kernel\":3308}/\"kernel\":3309}/", deep 300 300, 67, "cost: reference 3308, production executor 3309 "),
-      ("a conformance stop with a frame too few", false, "s/\"frames\":\\[{\"word\"[^}]*},/\"frames\":[/", deep 300 300, 67, ": the status differs: conformance executor "),
-      ("a conformance stop with another stack", false, "s/\"value\":44}/\"value\":46}/", deep 300 300, 67, "target semantics: stack[0] (bottom is 0) differs: ")] do
+      ("a conformance stop with a frame too few", false, "s/\"live_frames\":256/\"live_frames\":255/", deep 300 300, 67, ": the status differs: conformance executor "),
+      ("a conformance stop with a stack", false, "s/\"stack\":null/\"stack\":[]/", deep 300 300, 69, "vm-run: the answer has a `stack` where a budget ended a run without a trace")] do
     let vm ← editing "executor" production sed
     IO.FS.writeFile cases ("{\"schema\": \"firth.cases.v1\", \"root\": \"../..\", " ++
       "\"source\": \"../../src/agent/cli-fixtures/executors.firth\", \"cases\": [" ++ item ++ "]}")
@@ -538,10 +538,14 @@ private def executors (counter : IO.Ref Nat) : IO Unit := do
     (match decide v t p r "unit" defaultFuel with
      | .agreed agreement => agreement.limit == some .frames && agreement.kernelCost == 3308
      | _ => false)
-  let held := (member v "frames").bind asArray?
-  expectThat counter "the limited executors hold 256 frames when they stop"
-    (held.map (·.length) == some 256 && member t "live_frames" == some (256 : Json))
-  let fewer := set ["frames"] (.arr ((held.getD []).drop 1).toArray)
+  expectThat counter "the limited executors hold 256 frames when they stop, and show no stack"
+    ([v, t].all fun answer => member answer "live_frames" == some (256 : Json) && member answer "stack" == some .null)
+  let fewer := set ["live_frames"] (255 : Json)
+  let shownStack ← (Pipeline.expectRun "vm-run" (set ["stack"] (.arr #[]) v) (trace := false)).toBaseIO
+  expectThat counter "a stack where a budget ended a run without a trace is refused"
+    (match shownStack with
+     | .error error => ((toString error).splitOn "vm-run: the answer has a `stack` where a budget ended").length == 2
+     | .ok () => false)
   let seven := Json.arr #[Json.mkObj [("kind", .str "literal"), ("literal", Json.mkObj [("type", .str "int"), ("value", (7 : Json))])]]
   let world := Json.mkObj [("states", .arr #[(1 : Json)])]
   disagrees "both limited executors stopping with 255 frames" (fewer v) (set ["live_frames"] (255 : Json) t) p r defaultFuel "the status differs: conformance executor "
@@ -2856,6 +2860,19 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
   for memory in [some 1131000000, none] do
     expectThat counter s!"the limit of an answer with {memory.getD 0} bytes of memory"
       (largestAnswer (3 * control) memory ≥ 24 * control && 24 * control > Pipeline.vmOutputLimit)
+  -- 1,000,000 control characters held by each of 300 levels: the conformance executor
+  -- and the target semantics stop with 256 of them, 1.5 GB of JSON if they showed it.
+  -- 301 times the length is added up, so the status is 0; planted, 1 is expected.
+  IO.FS.writeBinFile (dir / "held") ⟨Array.replicate 1000000 1⟩
+  let held (name status : String) := s!"\{\"name\": \"{name}\", \"entry\": \"held-text\", \"world\": \{\"stdin\": \{\"file\": \"held\"}}, \"expect_world\": \{\"stdin_rest\": \"\", \"status\": {status}}}"
+  write "src/agent/cli-fixtures/executors.firth" (held "right" "0" ++ ", " ++ held "a wrong status" "1")
+  test "test a text held past 256 frames" 66 ["ok    right: stdout \"\", status 0", "stopped at their limit of 256 frames)",
+    "FAIL  a wrong status: ", "2 cases: 1 passed, 1 failed, 0 disagreed, 0 tool failures"]
+  -- The stack at a fault is compared, so every executor shows it: here 21 texts of
+  -- 100,000 bytes.
+  IO.FS.writeBinFile (dir / "held") ⟨Array.replicate 100000 1⟩
+  write "src/agent/cli-fixtures/executors.firth" "{\"name\": \"fault\", \"entry\": \"held-text-fault\", \"world\": {\"stdin\": {\"file\": \"held\"}}, \"expect_trap\": \"primitive-fault\"}"
+  test "test a fault over texts that are held" 0 ["ok    fault: every executor trapped with primitive-fault"]
   -- What a case can name, and what it cannot.
   let named (path : String) := "{\"name\": \"n\", \"world\": {\"stdin\": " ++ path ++ "}, \"expect_world\": {}}"
   let _ ← (IO.FS.createDirAll (dir / "directory"))
@@ -2893,14 +2910,14 @@ private def largerWorlds (counter : IO.Ref Nat) : IO Unit := do
     -- With 1 MiB the VM is not even loaded.
     let ran ← (Pipeline.runVm (← findVm none) request "unit" (memory := some 1048576)).toBaseIO
     expectThat counter "a VM that cannot start names its memory limit" (match ran with
-      | .error error => ((toString error).splitOn "its memory was limited to 1 MiB, what was free when it started, which is the likely cause").length == 2
+      | .error error => ((toString error).splitOn "its memory was limited to 1 MiB, what was free when it started").length == 2
       | .ok _ => false) (match ran with | .error error => toString error | .ok _ => "it ran")
   let killed := dir / "killed-vm.sh"
   IO.FS.writeFile killed "#!/bin/sh\nkill -SEGV $$\n"
   IO.setAccessRights killed { user := { read := true, write := true, execution := true } }
   let ran ← (Pipeline.runVm killed.toString request "unit" (memory := some 900000000)).toBaseIO
   expectThat counter "a VM killed by a signal names its memory limit" (match ran with
-    | .error error => toString error == "firth-vm: exit 139: ; its memory was limited to 858 MiB, what was free when it started, which is the likely cause"
+    | .error error => toString error == "firth-vm: exit 139: ; its memory was limited to 858 MiB, what was free when it started"
     | .ok _ => false) (match ran with | .error error => toString error | .ok _ => "it ran")
   -- A VM that answers with a fault for lack of memory, in place of the division by
   -- zero that the case expects: no verdict, whichever of the two subcodes it gives.

@@ -515,7 +515,9 @@ its step budget; the conformance executor and the target semantics get at most
 1,000,000 of it. `test` sets no limit of frames or stack values on the production
 executor and no time limit, since the fuel bounds every run, and it reads answers
 of 64 MiB and 12 bytes for each byte of the files the case names, which holds every
-world that such a case can expect, or more where much memory is free. Memory is what
+world that such a case can expect, or more where much memory is free. A fault is
+compared with the stack it left, so a program that holds many copies of a large text
+when it faults can pass that limit, which is a tool failure. Memory is what
 `/proc/meminfo` gives as available, without swap, and what control groups of version 2
 leave; other limits, and macOS, are not seen, and there the system may kill `firth`.
 The reference interpreter runs in
